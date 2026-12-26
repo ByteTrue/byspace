@@ -1,7 +1,36 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import test from "node:test";
 import { partition, timings } from "./ci-shards.mjs";
-import { browserShard, fileFilter } from "./playwright-shard.mjs";
+import { browserShard, fileFilter, filesForShards } from "./playwright-shard.mjs";
+
+const desktop = { project: "browser", name: "sidebar-workspace.spec.ts", ids: ["desktop"] };
+const compact = { project: "compact", name: "../compact/core-flows.spec.ts", ids: ["phone"] };
+
+test("discovery requires both projects, but only desktop tests are sharded", () => {
+  assert.deepEqual(filesForShards([desktop, compact]), { [desktop.name]: desktop.ids });
+  assert.throws(() => filesForShards([desktop]), /core-flows/);
+  assert.throws(() => filesForShards([compact]), /sidebar-workspace/);
+  assert.throws(() => filesForShards([desktop, { ...compact, ids: [] }]), /core-flows/);
+});
+
+test("browser and compact must stay in their own directories and exclude live specs", () => {
+  for (const invalid of [
+    { ...desktop, project: "compact" },
+    { ...compact, project: "browser" },
+    { ...desktop, name: "provider.real.spec.ts" },
+    { ...compact, name: "../compact/provider.real.spec.ts" },
+    { ...desktop, project: "real-provider" },
+  ]) {
+    assert.throws(() => filesForShards([desktop, compact, invalid]), /Unexpected/);
+  }
+});
+
+test("a desktop shard cannot accept compact tests or require the whole inventory", () => {
+  const nested = { ...desktop, name: "nested/feature.spec.ts" };
+  assert.deepEqual(filesForShards([nested], { shard: true }), { [nested.name]: nested.ids });
+  assert.throws(() => filesForShards([nested, compact], { shard: true }), /Unexpected/);
+});
 
 test("long cases balance across shards regardless of discovery order", () => {
   const entries = [
@@ -52,7 +81,17 @@ test("bad shard inputs cannot turn into empty or full-suite runs", () => {
     ...Object.values(timings.browser),
     timings.browserDefault,
     ...Object.values(timings.server),
+    timings.serverDefault,
   ]) {
     assert.ok(Number.isSafeInteger(ms) && ms > 0);
+  }
+});
+
+test("recorded browser timings name current spec files", () => {
+  for (const name of Object.keys(timings.browser)) {
+    assert.ok(
+      existsSync(new URL("../web/e2e/browser/" + name, import.meta.url)),
+      "stale browser timing: " + name,
+    );
   }
 });

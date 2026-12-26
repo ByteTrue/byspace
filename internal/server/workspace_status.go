@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -128,8 +129,8 @@ func (s *Server) computeWorkspaceStatusState() (map[string]string, map[string]st
 
 func (s *Server) overlayLoadedAgentRecords(active map[string]store.AgentRecord) map[string]int {
 	counts := make(map[string]int, len(active))
+	sessions := make(map[string]providers.ManagedSession)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for id := range active {
 		mp := s.agents[id]
 		if mp == nil {
@@ -140,9 +141,13 @@ func (s *Server) overlayLoadedAgentRecords(active map[string]store.AgentRecord) 
 			active[id] = record
 		}
 		if mp.session != nil {
-			if n := len(mp.session.PendingPermissions()); n > 0 {
-				counts[id] = n
-			}
+			sessions[id] = mp.session
+		}
+	}
+	s.mu.Unlock()
+	for id, session := range sessions {
+		if n := len(session.PendingPermissions()); n > 0 {
+			counts[id] = n
 		}
 	}
 	return counts
@@ -279,9 +284,32 @@ func (s *Server) HasActiveAgentWork() bool {
 	if s == nil {
 		return false
 	}
+	type candidate struct {
+		record   store.AgentRecord
+		admitted int
+		session  providers.ManagedSession
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.hasActiveAgentWorkLocked()
+	candidates := make([]candidate, 0, len(s.agents))
+	for _, mp := range s.agents {
+		if mp == nil {
+			continue
+		}
+		candidates = append(candidates, candidate{record: mp.recordSnapshot(), admitted: mp.admittedPrompts, session: mp.session})
+	}
+	s.mu.Unlock()
+	for _, item := range candidates {
+		if item.record.ArchivedAt != nil {
+			continue
+		}
+		if item.record.LastStatus == "running" || item.admitted > 0 {
+			return true
+		}
+		if item.session != nil && len(item.session.PendingPermissions()) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) hasActiveAgentWorkLocked() bool {

@@ -18,11 +18,6 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
-env:
-  # e2e runs on Linux like CI does, so the web UI has to be built before the
-  # Go binary that embeds it.
-  GO_VERSION: "1.27.3"
-
 jobs:
   changes:
     name: changes
@@ -44,7 +39,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22.23.4"
+          node-version-file: .node-version
           package-manager-cache: false
       - name: Select project npm
         run: node scripts/project-npm.mjs --setup-ci
@@ -67,8 +62,6 @@ jobs:
           scripts/go-server-shard.test.mjs
           scripts/ci-shards.test.mjs
           scripts/sync-release-notes-from-changelog.test.mjs
-          scripts/go-parity-audit.test.mjs
-          scripts/go-emit-parity.test.mjs
           scripts/seed-worktree-dev-state.test.mjs
           scripts/cli-surface.test.mjs
           scripts/parity-surface.test.mjs
@@ -80,11 +73,12 @@ jobs:
           scripts/server-record-lock.test.mjs
           scripts/config-schema.test.mjs
           scripts/terminal-hook-providers.test.mjs
-          scripts/web-layout.test.mjs
           scripts/merge-ticket-worktree.test.mjs
           scripts/prepare-agent-worktree.test.mjs
           scripts/verify-parity.test.mjs
           scripts/audit-checkout.test.mjs
+          scripts/audit.test.mjs
+          scripts/ci-toolchain.test.mjs
           scripts/lifecycle-ownership.test.mjs
           scripts/lifecycle-entrypoints.test.mjs
           scripts/e2e-runnable.test.mjs
@@ -101,7 +95,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22.23.4"
+          node-version-file: .node-version
           cache: "npm"
       - name: Select project npm
         run: node scripts/project-npm.mjs --setup-ci
@@ -119,7 +113,7 @@ jobs:
       # parse it (generic methods).
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: false
 
       - name: Check Go formatting
@@ -137,14 +131,14 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22.23.4"
+          node-version-file: .node-version
           cache: "npm"
       - name: Select project npm
         run: node scripts/project-npm.mjs --setup-ci
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: true
 
       - name: Install dependencies
@@ -172,13 +166,17 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22.23.4"
+          node-version-file: .node-version
           cache: "npm"
       - name: Select project npm
         run: node scripts/project-npm.mjs --setup-ci
 
       - name: Install dependencies
         run: node scripts/npm-retry.mjs ci
+
+      # These guards use the project's TypeScript compiler, unavailable in `changes`.
+      - name: Check Web layout and Go protocol parity
+        run: node --test scripts/web-layout.test.mjs scripts/go-parity-audit.test.mjs scripts/go-emit-parity.test.mjs
 
       - name: Typecheck all packages
         run: npm run typecheck
@@ -200,14 +198,14 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22.23.4"
+          node-version-file: .node-version
           cache: "npm"
       - name: Select project npm
         run: node scripts/project-npm.mjs --setup-ci
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: true
 
       - name: Install dependencies
@@ -220,16 +218,15 @@ jobs:
         # we tested against rather than on whatever upstream published this morning.
         run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code opencode-ai@1.19.4
 
+      - name: Exercise local audit sharding with a temporary Go module
+        run: node --test scripts/audit-execution.fixture.mjs
+
       - name: Run Go tests outside the server package
         run: |
           # Only the exact server package is partitioned. Keep subpackages and the root.
           packages=$(go list ./...)
           other=$(grep -vxF 'github.com/ByteTrue/byspace/internal/server' <<< "$packages")
           go test $other
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
 
       # The suite above runs against a binary that embeds no interface, so the test proving the
       # daemon serves what it embeds has nothing to assert there. This exports the bundle into the
@@ -261,14 +258,14 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22.23.4"
+          node-version-file: .node-version
           cache: "npm"
       - name: Select project npm
         run: node scripts/project-npm.mjs --setup-ci
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: true
 
       - name: Install dependencies
@@ -283,10 +280,6 @@ jobs:
 
       - name: Run Linux server tests
         run: node scripts/go-server-shard.mjs ${{ matrix.shard }} ${{ strategy.job-total }}
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
 
   # A plain run fails only when a test happens to interleave the two goroutines that share a
   # managedPi record.
@@ -308,14 +301,14 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22.23.4"
+          node-version-file: .node-version
           cache: "npm"
       - name: Select project npm
         run: node scripts/project-npm.mjs --setup-ci
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: true
 
       - name: Install dependencies
@@ -331,10 +324,6 @@ jobs:
           else
             node scripts/go-server-shard.mjs ${{ strategy.job-index }} $(( ${{ strategy.job-total }} - 1 )) --race
           fi
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
 
   # The kqueue backend is the only one that splits structure events from content discovery, so its
   # real-filesystem contract is checked on a Mac rather than reasoned about from a Linux runner.
@@ -348,11 +337,14 @@ jobs:
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: true
 
       - name: Test native tray
         run: CGO_ENABLED=1 go test ./internal/tray
+
+      - name: Test process identity and daemon handoff
+        run: go test ./internal/proc ./internal/daemon -count=1
 
       - name: Test file observation
         run: go test ./internal/filewatch -count=1
@@ -374,16 +366,25 @@ jobs:
         shard: [1, 2, 3, 4, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Select project npm
+        run: node scripts/project-npm.mjs --setup-ci
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: true
       - name: Run Go tests (server shard)
         if: matrix.shard != 'rest'
         shell: pwsh
         run: |
           $count = ${{ strategy.job-total }} - 1
-          node scripts/go-server-shard.mjs ${{ matrix.shard }} $count
+          node scripts/go-server-shard.mjs ${{ matrix.shard }} $count --verbose
+
+      - name: Exercise local audit sharding with a temporary Go module
+        if: matrix.shard == 'rest'
+        run: node --test scripts/audit-execution.fixture.mjs
 
       - name: Run Go tests (rest shard)
         if: ${{ matrix.shard == 'rest' }}
@@ -408,7 +409,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22.23.4"
+          node-version-file: .node-version
           cache: "npm"
       - name: Select project npm
         run: node scripts/project-npm.mjs --setup-ci
@@ -435,14 +436,14 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22.23.4"
+          node-version-file: .node-version
           cache: "npm"
       - name: Select project npm
         run: node scripts/project-npm.mjs --setup-ci
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: ${{ env.GO_VERSION }}
+          go-version-file: go.mod
           cache: true
 
       - name: Install dependencies with retry
@@ -453,8 +454,8 @@ jobs:
           npm run build:daemon-web-ui
           make build
 
-      - name: Discover browser tests for all shards
-        run: npm exec --workspace=@bytetrue/web -- playwright test --project=browser --list --reporter=../scripts/playwright-shard.mjs
+      - name: Verify desktop and compact discovery and build the desktop shard plan
+        run: npm exec --workspace=@bytetrue/web -- playwright test --project=browser --project=compact --list --reporter=../scripts/playwright-shard.mjs
 
       - name: Upload prebuilt E2E bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -491,7 +492,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "22.23.4"
+          node-version-file: .node-version
           cache: "npm"
       - name: Select project npm
         run: node scripts/project-npm.mjs --setup-ci
@@ -521,8 +522,10 @@ jobs:
         run: |
           files="$(node scripts/playwright-shard.mjs)"
           npm run test:e2e --workspace=@bytetrue/web -- "$files" --reporter=list,../scripts/playwright-shard.mjs
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+
+      - name: Test compact navigation, messaging and reconnect
+        if: matrix.shard == 2
+        run: npm run test:e2e:compact --workspace=@bytetrue/web
 
       - name: Test relay deployment reconnect
         if: matrix.shard == 1

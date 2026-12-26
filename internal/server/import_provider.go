@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -84,19 +85,105 @@ func (s *Server) importProviderTranscript(provider, handle, requestedCwd string)
 	}, nil
 }
 
-// rollbackArchivedImport restores the durable owner and closes any staged runtime
-// if native resume or an explicit selection override fails.
-func (s *Server) rollbackArchivedImport(ctx context.Context, original store.AgentRecord, mp *managedPi) error {
-	archiveErr := s.archiveNativeRecord(ctx, original)
-	var closeErr error
-	if mp != nil {
-		closeErr = s.detachAndCloseRuntime(original.ID, mp)
+// Negotiation and history loading happen before registration. A failed import
+// must not admit callbacks, publish a provisional record or start a handle sync.
+func (s *Server) prepareImportedSession(ctx context.Context, rec store.AgentRecord, overrides map[string]any) (providers.ManagedSession, store.AgentRecord, error) {
+	sess, rec, err := s.prepareAgentSession(rec)
+	if err != nil {
+		s.revokeAgentMCPTokenQuietly(rec.ID)
+		return nil, rec, err
 	}
-	saveErr := s.store.UpsertAgent(original)
-	if saveErr == nil {
-		s.broadcastAgentUpdate(original)
+	selection, err := negotiateACPResumeOverrides(ctx, sess, rec.Provider, overrides)
+	if err != nil {
+		return nil, rec, s.rejectImportedSession(rec.ID, sess, err)
 	}
-	return errors.Join(archiveErr, closeErr, saveErr)
+	applyACPSelection(&rec, selection)
+	return sess, rec, nil
+}
+
+func (s *Server) rejectImportedSession(id string, sess providers.ManagedSession, err error) error {
+	s.revokeAgentMCPTokenQuietly(id)
+	return errors.Join(err, closeUnregisteredSession(sess))
+}
+
+// Keep the local owner archived throughout native restore and override negotiation.
+// Reopening is an update, never a license to recreate an owner that disappeared.
+func (s *Server) reopenArchivedImport(ctx context.Context, original store.AgentRecord, overrides map[string]any) (_ *store.AgentRecord, err error) {
+	defer s.beginLifecycleMutation(original.ID)()
+	current, err := s.store.GetAgent(original.ID)
+	if err != nil {
+		return nil, err
+	}
+	if current == nil || !reflect.DeepEqual(*current, original) {
+		return nil, errors.New("archived agent changed before import")
+	}
+	rec := original.Clone()
+	if strings.TrimSpace(rec.Cwd) != "" {
+		_, ws, err := s.ensureWorkspaceForCwd(rec.Cwd)
+		if err != nil {
+			return nil, err
+		}
+		if ws.WorkspaceID != "" {
+			rec.WorkspaceID = ws.WorkspaceID
+		}
+	}
+	cfg := s.nativeArchiveLaunchConfig(rec)
+	native, err := providers.UnarchiveNativeSession(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if native {
+		defer func() {
+			if err != nil {
+				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+				defer cancel()
+				_, archiveErr := providers.ArchiveNativeSession(cleanup, cfg)
+				err = errors.Join(err, archiveErr)
+			}
+		}()
+	}
+	rec.ArchivedAt = nil
+	rec.LastStatus = "idle"
+	rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	var sess providers.ManagedSession
+	if len(overrides) != 0 {
+		sess, rec, err = s.prepareImportedSession(ctx, rec, overrides)
+		if err != nil {
+			return nil, err
+		}
+	}
+	saved, updated, err := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+		if !reflect.DeepEqual(*current, original) {
+			return false
+		}
+		*current = rec
+		return true
+	})
+	if err == nil && !updated {
+		err = errors.New("archived agent changed during import")
+	}
+	if err != nil {
+		if sess != nil {
+			err = s.rejectImportedSession(rec.ID, sess, err)
+		}
+		return nil, err
+	}
+	if sess != nil {
+		if _, err := s.registerAgentSession(rec, sess); err != nil {
+			_, restored, restoreErr := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+				if current.ArchivedAt != nil || current.UpdatedAt != rec.UpdatedAt || current.Provider != rec.Provider || !samePersistenceIdentity(current.Persistence, rec.Persistence) {
+					return false
+				}
+				*current = original
+				return true
+			})
+			if !restored && restoreErr == nil {
+				restoreErr = errors.New("agent changed before import rollback")
+			}
+			return nil, errors.Join(err, restoreErr)
+		}
+	}
+	return saved, nil
 }
 
 // importFailureMessage turns a launch failure into something a user can act on.

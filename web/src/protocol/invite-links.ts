@@ -1,11 +1,11 @@
-import { encodeConnectionOffer, parseConnectionOfferFromUrl } from "./connection-offer";
+import { encodeConnectionOffer, parseConnectionOfferFromUrl } from "./connection-offer.js";
 import {
   isLoopbackHostname,
   normalizeHostname,
   parseHostPort,
   serializeConnectionUriForStorage,
   serializeRelayConnectionUri,
-} from "./daemon-endpoints";
+} from "./daemon-endpoints.js";
 
 const OFFER_FRAGMENT = "#offer=";
 

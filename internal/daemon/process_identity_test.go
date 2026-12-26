@@ -1,10 +1,13 @@
 package daemon
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -30,14 +33,6 @@ func TestDaemonProcessStandIn(t *testing.T) {
 		}
 	}
 	time.Sleep(time.Minute)
-}
-
-// standInFileName is what an executable called name is called on this platform.
-func standInFileName(name string) string {
-	if runtime.GOOS == "windows" {
-		return name + ".exe"
-	}
-	return name
 }
 
 // startDaemonStandIn runs a copy of this test binary named fileName with args, the way a daemon
@@ -163,6 +158,211 @@ func TestStopRunningSignalsADaemonWhoseExecutableWasMovedAside(t *testing.T) {
 	}
 
 	requireStopped(t, home, cmd)
+}
+
+func TestStopRunningCanRecoverAnUnresponsiveOwner(t *testing.T) {
+	for _, phase := range []string{"starting", "listener closed", "health stalled"} {
+		t.Run(phase, func(t *testing.T) {
+			name := standInFileName("byspace")
+			_, cmd := startDaemonStandIn(t, name)
+			home := t.TempDir()
+			server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				<-r.Context().Done()
+			}))
+			t.Cleanup(server.Close)
+			addr := server.Listener.Addr().String()
+			lock := PIDLockInfo{PID: cmd.Process.Pid, ExeName: name, Listen: &addr}
+			if phase != "starting" {
+				lock.ServerID = "srv_owner"
+			}
+			if phase != "health stalled" {
+				server.Close()
+			}
+			if err := WritePIDLock(home, lock); err != nil {
+				t.Fatal(err)
+			}
+			requireStopped(t, home, cmd)
+		})
+	}
+}
+
+func TestStopRunningRechecksOwnershipAfterHealthProbe(t *testing.T) {
+	name := standInFileName("byspace")
+	_, cmd := startDaemonStandIn(t, name)
+	home := t.TempDir()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		owner, ok := ReadPIDLock(home)
+		if !ok {
+			t.Error("missing initial lock")
+			return
+		}
+		RemovePID(home, owner)
+		if err := WritePIDLock(home, PIDLockInfo{PID: os.Getpid()}); err != nil {
+			t.Error(err)
+			return
+		}
+		_, _ = w.Write([]byte(`{"serverId":"srv_owner"}`))
+	}))
+	t.Cleanup(server.Close)
+	addr := server.Listener.Addr().String()
+	if err := WritePIDLock(home, PIDLockInfo{PID: cmd.Process.Pid, ExeName: name, Listen: &addr, ServerID: "srv_owner"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, stopped, err := StopRunningWithTimeout(home, time.Second); stopped || err == nil {
+		t.Errorf("ownership changed during probe: stopped=%v err=%v", stopped, err)
+	}
+	if successor, ok := ReadPIDLock(home); !ok || successor.PID != os.Getpid() || !ProcessAlive(cmd.Process.Pid) {
+		t.Fatal("stop did not leave the former process and new owner alone")
+	}
+}
+
+// A different service answering on the published address must veto stop: the process is left
+// alone and its lock stays in place until the recorded server ID answers.
+func TestStopRunningRefusesPublishedAddressServingAnotherServer(t *testing.T) {
+	name := standInFileName("byspace")
+	_, cmd := startDaemonStandIn(t, name)
+	home := t.TempDir()
+	var servedID atomic.Value
+	servedID.Store("srv_other")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"serverId":%q}`, servedID.Load().(string))
+	}))
+	t.Cleanup(server.Close)
+	addr := server.Listener.Addr().String()
+	if err := WritePIDLock(home, PIDLockInfo{PID: cmd.Process.Pid, ExeName: name, Listen: &addr, ServerID: "srv_owner"}); err != nil {
+		t.Fatal(err)
+	}
+	pid, stopped, err := StopRunningWithTimeout(home, time.Second)
+	if err == nil || stopped || pid != cmd.Process.Pid {
+		t.Fatalf("conflicting listener: stop = (%d, %v, %v), want refusal for pid %d", pid, stopped, err, cmd.Process.Pid)
+	}
+	if !ProcessAlive(cmd.Process.Pid) {
+		t.Fatal("stop signalled the process behind a conflicting published address")
+	}
+	owner, ok := ReadPIDLock(home)
+	if !ok || owner.PID != cmd.Process.Pid || owner.ServerID != "srv_owner" {
+		t.Fatalf("lock after refusal = %+v (ok=%v), want the original owner preserved", owner, ok)
+	}
+	servedID.Store("srv_owner")
+	requireStopped(t, home, cmd)
+}
+
+// Without a recorded start identity stop must fail closed before signalling, even when the
+// executable and liveness checks would otherwise pass.
+func TestStopRunningRefusesSignalWithoutRecordedStartIdentity(t *testing.T) {
+	name := standInFileName("byspace")
+	_, cmd := startDaemonStandIn(t, name)
+	home := t.TempDir()
+	if err := WritePIDLock(home, PIDLockInfo{PID: cmd.Process.Pid, ExeName: name}); err != nil {
+		t.Fatal(err)
+	}
+	record, ok := ReadPIDLock(home)
+	if !ok || record.ProcessIdentity == "" {
+		t.Fatal("the lock did not record the process start identity")
+	}
+	record.ProcessIdentity = ""
+	data, err := record.bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(PIDPath(home), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pid, stopped, err := StopRunningWithTimeout(home, time.Second)
+	if err == nil || stopped || pid != cmd.Process.Pid {
+		t.Fatalf("stop without start identity = (%d, %v, %v), want refusal for pid %d", pid, stopped, err, cmd.Process.Pid)
+	}
+	if !ProcessAlive(cmd.Process.Pid) {
+		t.Fatal("stop signalled a process without verifying its start identity")
+	}
+	if _, ok := ReadPIDLock(home); !ok {
+		t.Fatal("stop removed the lock without verifying the process identity")
+	}
+}
+
+// The final signal handoff re-reads the lock under its file lock and checks the process start
+// identity again; a missing or changed identity is refused without invoking the signal.
+func TestSignalPIDLockOwnerRequiresCurrentStartIdentity(t *testing.T) {
+	name := standInFileName("byspace")
+	_, cmd := startDaemonStandIn(t, name)
+	for _, change := range []struct {
+		name   string
+		mutate func(*PIDLockInfo)
+	}{
+		{"missing identity", func(lock *PIDLockInfo) { lock.ProcessIdentity = "" }},
+		{"different identity", func(lock *PIDLockInfo) { lock.ProcessIdentity += "-previous" }},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			home := t.TempDir()
+			if err := WritePIDLock(home, PIDLockInfo{PID: cmd.Process.Pid, ExeName: name}); err != nil {
+				t.Fatal(err)
+			}
+			owner, ok := ReadPIDLock(home)
+			if !ok || owner.ProcessIdentity == "" {
+				t.Fatal("the lock did not record the process start identity")
+			}
+			change.mutate(&owner)
+			data, err := owner.bytes()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(PIDPath(home), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			lock, ok := ReadPIDLock(home)
+			if !ok {
+				t.Fatal("lock missing")
+			}
+			signalled := false
+			if err := signalPIDLockOwner(home, lock, func(int) error {
+				signalled = true
+				return nil
+			}); err == nil {
+				t.Fatal("signal accepted without a matching start identity")
+			}
+			if signalled {
+				t.Fatal("signal invoked without a matching start identity")
+			}
+			if !ProcessAlive(cmd.Process.Pid) {
+				t.Fatal("the stand-in process was signalled")
+			}
+			if _, ok := ReadPIDLock(home); !ok {
+				t.Fatal("the lock was removed after refusing the signal")
+			}
+		})
+	}
+}
+
+// A different installation can have the very same binary name and recycle a crashed
+// daemon's pid. The start identity recorded at acquisition must still match at stop.
+func TestStopRunningLeavesSameNameRecycledPIDAlone(t *testing.T) {
+	name := standInFileName("byspace")
+	_, child := startDaemonStandIn(t, name)
+	home := t.TempDir()
+	if err := WritePIDLock(home, PIDLockInfo{PID: child.Process.Pid, ExeName: name}); err != nil {
+		t.Fatal(err)
+	}
+	record, ok := ReadPIDLock(home)
+	if !ok || record.ProcessIdentity == "" {
+		t.Fatal("the lock did not record the process start identity")
+	}
+	record.ProcessIdentity = "previous-process"
+	data, err := record.bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(PIDPath(home), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, stopped, err := StopRunningWithTimeout(home, time.Second); err != nil || stopped {
+		t.Fatalf("stale lock: stopped=%v err=%v", stopped, err)
+	}
+	if !ProcessAlive(child.Process.Pid) {
+		t.Fatal("stop signalled a different instance of the same executable")
+	}
+	if _, ok := ReadPIDLock(home); ok {
+		t.Fatal("the stale lock was not reclaimed")
+	}
 }
 
 // A pid that is alive but runs something else has been recycled, and must not be signalled: stop

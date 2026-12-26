@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -527,9 +528,67 @@ func TestConnectedHostsObserveChangedAndListPermissions(t *testing.T) {
 	}
 }
 
+func TestConnectedHostsPublishCapabilityErrorWithRetryState(t *testing.T) {
+	const id = "destination"
+	serverID := "srv_legacy"
+	hosts := &connectedHosts{rows: []*storedConnectedHost{{
+		RegistrationID: id, ServerID: &serverID, Enabled: true, Status: "connecting", generation: 1,
+	}}}
+	snapshot := func() map[string]any { return hosts.list()["hosts"].([]map[string]any)[0] }
+	checkConnecting := func() {
+		t.Helper()
+		host := snapshot()
+		if host["status"] != "connecting" || host["error"] != nil || host["nextRetryAt"] != nil {
+			t.Errorf("connecting host advertised an incomplete or stale retry: %+v", host)
+		}
+	}
+
+	// A list request can arrive after the handshake but before runLink schedules its retry.
+	failure := hosts.handleServerInfo(id, 1, hostLinkServerInfo{ServerID: serverID})
+	if failure == nil || !failure.unsupported {
+		t.Fatalf("missing capability failure: %v", failure)
+	}
+	checkConnecting()
+	next := formatHostTime(time.Now().Add(time.Minute))
+	hosts.setOfflineState(id, 1, failure.code, failure.message, &next)
+	host := snapshot()
+	detail, _ := host["error"].(map[string]any)
+	if host["status"] != "offline" || detail["code"] != "unsupported_capability" || host["nextRetryAt"] != next {
+		t.Fatalf("incomplete retry state: %+v", host)
+	}
+	hosts.setStatusConnecting(id, 1)
+	checkConnecting()
+}
+
+func TestConnectedHostsNotifyObserversWhenRetryBegins(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const id = "peer"
+		hosts := &connectedHosts{rows: []*storedConnectedHost{{
+			RegistrationID: id, Enabled: true, Status: "connecting", generation: 2,
+		}}}
+		next := formatHostTime(time.Now().Add(time.Minute))
+		hosts.setOfflineState(id, 2, "host_offline", "Connection interrupted", &next)
+		updates := make(chan map[string]any, 3)
+		hosts.onChanged = func() { updates <- hosts.list()["hosts"].([]map[string]any)[0] }
+		hosts.setStatusConnecting(id, 1)
+		synctest.Wait()
+		if len(updates) != 0 {
+			t.Fatal("a replaced link published a retry")
+		}
+		hosts.setStatusConnecting(id, 2)
+		hosts.setStatusConnecting(id, 2)
+		synctest.Wait()
+		if len(updates) != 1 {
+			t.Fatalf("retry notifications = %d, want one for the transition", len(updates))
+		}
+		if row := <-updates; row["status"] != "connecting" || row["error"] != nil || row["nextRetryAt"] != nil {
+			t.Fatalf("retry still shows stale failure: %+v", row)
+		}
+	})
+}
+
 func TestConnectedHostsUnsupportedCapabilityRetriesUntilUpgraded(t *testing.T) {
 	// A minimal legacy daemon that advertises no connected-host capabilities until upgraded.
-	features := map[string]any(nil)
 	var mu sync.Mutex
 	upgraded := false
 	var connectionCount int
@@ -546,7 +605,6 @@ func TestConnectedHostsUnsupportedCapabilityRetriesUntilUpgraded(t *testing.T) {
 		if upgraded {
 			currentFeatures = map[string]any{"connectedHosts": true, "hostMultiplexing": true}
 		}
-		_ = features
 		mu.Unlock()
 		_, raw, err := ws.Read(ctx)
 		if err != nil {
@@ -588,7 +646,7 @@ func TestConnectedHostsUnsupportedCapabilityRetriesUntilUpgraded(t *testing.T) {
 	if unsupported["serverId"] != "srv_legacy" {
 		t.Fatalf("legacy host = %+v", unsupported)
 	}
-	if unsupported["nextRetryAt"] == nil {
+	if unsupported["status"] != "offline" || unsupported["nextRetryAt"] == nil {
 		t.Fatalf("unsupported capability must schedule retry: %+v", unsupported)
 	}
 	// Upgrading the destination lets the pending retry bring it online with its guidance cleared.

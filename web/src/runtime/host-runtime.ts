@@ -20,7 +20,7 @@ import {
   type HostConnection,
   type HostProfile,
 } from "@/types/host-connection";
-import { parseServerInfoStatusPayload } from "@/protocol/messages";
+import { parseServerInfoStatusPayload } from "@/protocol/server-info";
 import { forgetHostKey, guardHostKey, memoryKeyStore } from "@/runtime/host-keys";
 import { getAppDeviceKeyStore } from "@/devices/device-key-store";
 import { HostConfirmations, type HostConfirmationRequest } from "@/runtime/host-confirmation";
@@ -84,7 +84,7 @@ import { encodeImages } from "@/attachments/encode-images";
 import { DirectorySync, type RefreshAgentDirectoryResult } from "@/runtime/directory-sync";
 import { ReplicaCache } from "@/runtime/replica-cache";
 import type { ReplicaRowStore } from "@/runtime/replica-cache/row-store";
-import { createReplicaRowStore } from "@/runtime/replica-cache/row-store-factory";
+import { createReplicaRowStore } from "@/runtime/replica-cache/row-store";
 import {
   createTimelineReplica,
   createViewedTimelineOwner,

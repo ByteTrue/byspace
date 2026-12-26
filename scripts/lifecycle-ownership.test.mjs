@@ -66,7 +66,7 @@ test("a restart is handed to the process owner, and only the owner spawns the su
   // asks the server to restart from somewhere other than the idle watcher. A server cannot
   // restart itself, and two processes must never fight over one daemon.
   assertNoImplementation(
-    ["successor-spawn", "pid-lock", "control-queue", "restart-request"],
+    ["successor-spawn", "pid-lock", "control-queue", "restart-request", "control-channel"],
     "a second restart implementation appeared outside the daemon process",
   );
 });
@@ -154,7 +154,10 @@ const PREFERENCE_HOLDERS = (file) =>
   file.startsWith("web/src/protocol/") ||
   file.startsWith("web/src/i18n/") ||
   file === "internal/cli/login_registration.go" ||
-  file === "web/src/settings/daemon-lifecycle-section.tsx";
+  file === "web/src/settings/daemon-lifecycle-section.tsx" ||
+  // The conformance harness writes one isolated daemon's own config file; it is a test fixture
+  // for that daemon's configuration channel, not a second settings store.
+  file === "scripts/browser-conformance-host.mjs";
 
 test("the lifecycle settings have one channel", () => {
   // The fork: a settings file or a loopback endpoint beside the daemon's configuration RPC, so
@@ -225,6 +228,151 @@ test("the retired start forks stay retired", () => {
   assert.deepEqual(retiredFlags, [], "a flag the convergence removed is back");
 });
 
+test("the scanners cover scripts, workers and build too", () => {
+  const files = new Set(productSources().map((entry) => entry.file));
+  for (const expected of [
+    "scripts/dev-daemon.mjs",
+    "scripts/verify-release.mjs",
+    "workers/relay/build.mjs",
+    "workers/relay/main.go",
+    "build/darwin/Info.plist",
+    "build/windows/winres.json",
+  ]) {
+    assert.ok(files.has(expected), `${expected} is not scanned by the lifecycle guard`);
+  }
+  for (const excluded of [
+    "scripts/lifecycle-surface.mjs",
+    "scripts/lifecycle-ownership.test.mjs",
+    "scripts/browser-conformance.lifecycle.spec.mjs",
+  ]) {
+    assert.ok(!files.has(excluded), `${excluded} is guard/test code, not a product source`);
+  }
+});
+
+test("a kernel process query is not a pid file, even when the same string is used as a path", () => {
+  const sources = [
+    {
+      file: "internal/proc/lookup_darwin.go",
+      source: `package proc
+func lookup() { unix.SysctlKinfoProc("kern.proc.pid", pid) }
+func write() { os.WriteFile("kern.proc.pid", nil, 0600) }`,
+    },
+  ];
+  const hits = implementationOffenders(["pid-lock"], { sources });
+  assert.deepEqual(
+    hits.map((hit) => hit.symbol),
+    ["write"],
+  );
+});
+
+test("a pid write outside the owner fails in scripts, workers and build", () => {
+  // The fork: a launcher, worker or build script claims the daemon's home with its own pid file.
+  const stray = [
+    {
+      file: "internal/tray/stray_lock.go",
+      source: "package tray\nfunc claim() { daemon.AcquirePIDLock(home, lock) }",
+    },
+    {
+      file: "internal/tray/stray_update.go",
+      source: "package tray\nfunc publish() { daemon.UpdatePIDLock(home, lock, lock) }",
+    },
+    {
+      file: "scripts/stray-pid.mjs",
+      source: 'writeFileSync(join(home, "byspace.pid"), String(process.pid));',
+    },
+    {
+      file: "workers/relay/stray_pid.go",
+      source:
+        "package main\nfunc claim(homeDir string) { _ = os.WriteFile(filepath.Join(homeDir, home.PIDFilename), nil, 0o600) }",
+    },
+    {
+      file: "build/stray-pid.mjs",
+      source:
+        'daemon.WritePID(home, process.pid); writeFileSync(join(home, "custom.pid"), String(process.pid));',
+    },
+  ];
+  const offenders = implementationOffenders(["pid-lock"], { sources: stray });
+  assert.deepEqual(
+    [...new Set(offenders.map((offender) => offender.file))].sort(),
+    stray.map((entry) => entry.file).sort(),
+    "a pid write outside the owning module did not fail",
+  );
+});
+
+test("a release feed lookup outside the update core fails in scripts, workers and build", () => {
+  const stray = [
+    {
+      file: "scripts/stray-feed.mjs",
+      source: 'fetch("https://github.com/ByteTrue/byspace/releases/latest");',
+    },
+    {
+      file: "workers/relay/stray_feed.go",
+      source: 'package main\nconst feed = "https://api.github.com/repos/ByteTrue/byspace/releases"',
+    },
+    {
+      file: "build/stray-feed.mjs",
+      source: 'const sums = "https://example.invalid/SHA256SUMS";',
+    },
+  ];
+  const offenders = implementationOffenders(["release-feed"], { sources: stray });
+  assert.deepEqual(
+    offenders.map((offender) => offender.file).sort(),
+    stray.map((entry) => entry.file).sort(),
+    "a release feed lookup outside the update core did not fail",
+  );
+  assert.ok(
+    !implementationOffenders(["release-feed"]).some(
+      (offender) => offender.file === "scripts/verify-release.mjs",
+    ),
+    "the release verifier is a legitimate release tooling entry point",
+  );
+  assert.equal(
+    implementationOffenders(["release-feed"], {
+      sources: [
+        {
+          file: "web/src/changelog/internal/changelog-sheet.tsx",
+          source: 'fetch("https://github.com/ByteTrue/byspace/releases/latest");',
+        },
+      ],
+    }).length,
+    1,
+    "the link-only file exemption must not cover a deeper feed path",
+  );
+});
+
+test("a legitimate script file is still checked for lifecycle implementations", () => {
+  // Release tooling may read the release feed to verify assets; it may not start a daemon.
+  const offenders = implementationOffenders(["start-spawn"], {
+    sources: [
+      {
+        file: "scripts/verify-release.mjs",
+        source: "daemon.StartBackgroundArgs(binary, []);",
+      },
+    ],
+  });
+  assert.equal(offenders.length, 1, "a whole-file exemption hid a lifecycle implementation");
+});
+
+test("a direct control-channel hand-off fails outside the owning functions", () => {
+  const offenders = implementationOffenders(["control-channel"], {
+    sources: [
+      {
+        file: "internal/server/self_update.go",
+        source: "func handOff() { s.requestControl(ControlRequest{Restart: true}) }",
+      },
+      {
+        file: "workers/relay/main.go",
+        source: "func main() { s.requestControlAfterAck(req, nil) }",
+      },
+    ],
+  });
+  assert.deepEqual(
+    offenders.map((offender) => offender.file).sort(),
+    ["internal/server/self_update.go", "workers/relay/main.go"],
+    "a direct control-channel ask did not fail",
+  );
+});
+
 test("the scanners still find the daemon side", () => {
   // A pattern that quietly matches nothing makes every test above pass on an empty surface,
   // which is how the first CLI audit reported "all clear".
@@ -233,7 +381,7 @@ test("the scanners still find the daemon side", () => {
     `only ${productSources().length} product sources were read; the guard is scanning the wrong tree`,
   );
   for (const entry of IMPLEMENTATION) {
-    const hits = matches(entry.pattern).filter((hit) => entry.allowed(hit.where));
+    const hits = matches(entry.pattern).filter((hit) => entry.allowed(hit.where, hit));
     assert.ok(
       hits.length > 0,
       `nothing implements "${entry.what}" any more, so the guard would pass on an empty surface`,

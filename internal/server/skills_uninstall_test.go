@@ -21,7 +21,7 @@ import (
 // wanted every bundled skill and the next boot that saw any drift copied them back — the skills
 // reappeared after the user had removed them.
 func TestUninstallRecordsEmptySelectionSoStartupDoesNotReinstall(t *testing.T) {
-	sourceDir := resolveSkillsSourceDir()
+	sourceDir := bundledSkillsForTest(t)
 	if sourceDir == "" {
 		t.Fatal("expected non-empty bundled skills sourceDir")
 	}

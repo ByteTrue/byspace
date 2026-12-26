@@ -110,16 +110,12 @@ func (s *Server) resolveHandoff(req handoffResolutionRequest) error {
 		s.mu.Unlock()
 		return errors.New("handoff changed; review it again before confirming")
 	}
+	s.mu.Unlock()
 	var result store.AgentRecord
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	saved, updated, err := s.store.UpdateAgent(req.AgentID, func(rec *store.AgentRecord) bool {
 		if !handoffRecordMatchesResolution(*rec, req) {
 			return false
-		}
-		if mp != nil {
-			// Persist the live record so visible runtime history is not
-			// replaced by an older disk snapshot.
-			*rec = runtimeRecord
 		}
 		rec.ProviderHistory.ContextPending = false
 		rec.ProviderHistory.ContextAttemptID = ""
@@ -129,27 +125,29 @@ func (s *Server) resolveHandoff(req handoffResolutionRequest) error {
 	if err == nil && !updated {
 		err = errors.New("handoff changed; review it again before confirming")
 	}
-	if err == nil {
-		if mp != nil {
-			// Preserve runtime-owned visible history while clearing the durable
-			// uncertainty marker; a late event cannot re-arm it.
-			mp.mutateRecord(func(rec *store.AgentRecord) {
-				rec.ProviderHistory.ContextPending = false
-				rec.ProviderHistory.ContextAttemptID = ""
-				rec.UpdatedAt = saved.UpdatedAt
-			})
-			mp.handoffPending = nil
-			mp.settlingTurns++
-			result = mp.recordSnapshot()
-		} else {
-			result = *saved
-		}
-	}
-	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	if mp != nil {
+	appliedLive := false
+	s.mu.Lock()
+	if mp != nil && s.agents[req.AgentID] == mp && !mp.closing.Load() && !s.closing {
+		// Preserve runtime-owned visible history while clearing the durable uncertainty marker.
+		mp.mutateRecord(func(rec *store.AgentRecord) {
+			if rec.ProviderHistory != nil {
+				rec.ProviderHistory.ContextPending = false
+				rec.ProviderHistory.ContextAttemptID = ""
+			}
+			rec.UpdatedAt = saved.UpdatedAt
+		})
+		mp.handoffPending = nil
+		mp.settlingTurns++
+		result = mp.recordSnapshot()
+		appliedLive = true
+	} else {
+		result = *saved
+	}
+	s.mu.Unlock()
+	if mp != nil && appliedLive {
 		defer func() {
 			s.mu.Lock()
 			mp.settlingTurns--

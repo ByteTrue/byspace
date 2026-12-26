@@ -1,5 +1,47 @@
 import { z } from "zod";
 import {
+  DAEMON_PERMISSIONS,
+  DaemonPermissionSchema,
+  type DaemonPermission,
+} from "./daemon-permissions.js";
+import {
+  AgentAttachmentsSchema,
+  TextAttachmentSchema,
+  UploadedFileAttachmentSchema,
+} from "./agent-attachments.js";
+import {
+  AgentModeSchema,
+  AgentPermissionResponseSchema,
+  AgentPermissionUpdateSchema,
+} from "./agent-schemas.js";
+export {
+  AgentModeSchema,
+  AgentPermissionResponseSchema,
+  AgentPermissionUpdateSchema,
+  type AgentMode,
+} from "./agent-schemas.js";
+export {
+  AgentAttachmentSchema,
+  AgentAttachmentsSchema,
+  ExternalResourceAttachmentMetadataSchema,
+  ForgeChangeRequestAttachmentSchema,
+  ForgeIssueAttachmentSchema,
+  ReviewAttachmentCommentSchema,
+  ReviewAttachmentContextLineSchema,
+  ReviewAttachmentSchema,
+  TextAttachmentSchema,
+  UploadedFileAttachmentSchema,
+  type AgentAttachment,
+  type ExternalResourceAttachmentMetadata,
+  type ForgeChangeRequestAttachment,
+  type ForgeIssueAttachment,
+  type ReviewAttachment,
+  type ReviewAttachmentComment,
+  type ReviewAttachmentContextLine,
+  type TextAttachment,
+  type UploadedFileAttachment,
+} from "./agent-attachments.js";
+import {
   WorkspaceScriptTunnelSchema,
   TunnelExposureStateSchema,
   TunnelStabilitySchema,
@@ -12,10 +54,10 @@ import {
   TunnelExposuresListResponseSchema,
   TunnelProvidersListRequestSchema,
   TunnelProvidersListResponseSchema,
-} from "./tunnels";
-export * from "./tunnels";
+} from "./tunnels.js";
 
 import { NotificationPreferencesSchema } from "./notification-preferences.js";
+import { ProjectPlacementPayloadSchema } from "./project-placement.js";
 import { TerminalActivitySchema } from "./terminal-activity.js";
 import { AGENT_LIFECYCLE_STATUSES } from "./agent-lifecycle.js";
 import { MAX_EXPLICIT_AGENT_TITLE_CHARS } from "./agent-title-limits.js";
@@ -81,19 +123,6 @@ export {
 // ---------------------------------------------------------------------------
 // Mutable daemon config schemas (shared between server store and client)
 // ---------------------------------------------------------------------------
-
-export const DAEMON_PERMISSIONS = [
-  "daemon.read",
-  "daemon.manage",
-  "tunnel.manage",
-  "access.manage",
-  "workspace.read",
-  "workspace.write",
-  "workspace.manage",
-  "automation.manage",
-] as const;
-export const DaemonPermissionSchema = z.enum(DAEMON_PERMISSIONS);
-export type DaemonPermission = z.infer<typeof DaemonPermissionSchema>;
 
 export const McpServerTunnelStatusSchema = z.object({
   providerId: z.string(),
@@ -745,35 +774,6 @@ import type {
 // WebSocket payloads have already crossed JSON serialization. Keeping this as
 // unknown avoids zod-aot's recursive z.json() object-codegen regression.
 const JsonWireValueSchema = z.unknown() as z.ZodType<JsonValue>;
-
-export const AgentModeSchema = z.object({
-  id: z.string(),
-  label: z.string(),
-  description: z.string().optional(),
-  icon: z.string().optional(),
-  colorTier: z.string().optional(),
-  permissionTier: z.enum(["planning", "safe", "moderate", "dangerous"]).optional(),
-  isUnattended: z.boolean().optional(),
-});
-
-export const AgentPermissionUpdateSchema = z.record(z.string(), z.unknown());
-
-export const AgentPermissionResponseSchema = z.discriminatedUnion("behavior", [
-  z.object({
-    behavior: z.literal("allow"),
-    metadata: z.record(z.string(), z.unknown()).optional(),
-    selectedActionId: z.string().optional(),
-    updatedInput: z.record(z.string(), z.unknown()).optional(),
-    updatedPermissions: z.array(AgentPermissionUpdateSchema).optional(),
-  }),
-  z.object({
-    behavior: z.literal("deny"),
-    metadata: z.record(z.string(), z.unknown()).optional(),
-    selectedActionId: z.string().optional(),
-    message: z.string().optional(),
-    interrupt: z.boolean().optional(),
-  }),
-]);
 
 export const ProviderInstallationSchema = z.object({
   status: z.enum(["installed", "not_installed", "unsupported", "error"]),
@@ -1561,115 +1561,6 @@ export const WorkspaceRecoveryRestoreRequestSchema = z.object({
   requestId: z.string(),
 });
 
-export const ForgeChangeRequestAttachmentSchema = z.object({
-  type: z.literal("forge_change_request"),
-  mimeType: z.literal("application/byspace-forge-change-request"),
-  forge: z.string().optional().default("github"),
-  number: z.number().int().positive(),
-  title: z.string(),
-  url: z.string(),
-  body: z.string().nullable().optional(),
-  projectPath: z.string().optional(),
-  baseRefName: z.string().nullable().optional(),
-  headRefName: z.string().nullable().optional(),
-});
-
-export const ForgeIssueAttachmentSchema = z.object({
-  type: z.literal("forge_issue"),
-  mimeType: z.literal("application/byspace-forge-issue"),
-  forge: z.string().optional().default("github"),
-  number: z.number().int().positive(),
-  title: z.string(),
-  url: z.string(),
-  body: z.string().nullable().optional(),
-  projectPath: z.string().optional(),
-});
-
-export const ExternalResourceAttachmentMetadataSchema = z.object({
-  provider: z.string(),
-  providerLabel: z.string(),
-  resourceType: z.string(),
-  id: z.string(),
-  identifier: z.string(),
-  title: z.string(),
-  url: z.string(),
-});
-
-export const TextAttachmentSchema = z
-  .object({
-    type: z.literal("text"),
-    mimeType: z.literal("text/plain"),
-    contextKind: z.string().optional(),
-    title: z.string().nullable().optional(),
-    text: z.string(),
-    externalResource: ExternalResourceAttachmentMetadataSchema.optional(),
-  })
-  .transform(({ contextKind, ...attachment }) => ({
-    ...attachment,
-    ...(contextKind === "chat_history" ? { contextKind } : {}),
-  }));
-
-export const ReviewAttachmentContextLineSchema = z.object({
-  oldLineNumber: z.number().int().positive().nullable(),
-  newLineNumber: z.number().int().positive().nullable(),
-  type: z.enum(["add", "remove", "context"]),
-  content: z.string(),
-});
-
-export const ReviewAttachmentCommentSchema = z.object({
-  filePath: z.string(),
-  side: z.enum(["old", "new"]),
-  lineNumber: z.number().int().positive(),
-  body: z.string(),
-  context: z.object({
-    hunkHeader: z.string(),
-    targetLine: ReviewAttachmentContextLineSchema,
-    lines: z.array(ReviewAttachmentContextLineSchema),
-  }),
-});
-
-export const ReviewAttachmentSchema = z.object({
-  type: z.literal("review"),
-  mimeType: z.literal("application/byspace-review"),
-  cwd: z.string(),
-  mode: z.enum(["uncommitted", "base"]),
-  baseRef: z.string().nullable().optional(),
-  comments: z.array(ReviewAttachmentCommentSchema),
-});
-
-export const UploadedFileAttachmentSchema = z.object({
-  type: z.literal("uploaded_file"),
-  id: z.string(),
-  fileName: z.string(),
-  mimeType: z.string(),
-  size: z.number().int().nonnegative(),
-  path: z.string(),
-});
-
-export const AgentAttachmentSchema = z.discriminatedUnion("type", [
-  ForgeChangeRequestAttachmentSchema,
-  ForgeIssueAttachmentSchema,
-  TextAttachmentSchema,
-  ReviewAttachmentSchema,
-  UploadedFileAttachmentSchema,
-]);
-
-function normalizeAgentAttachments(input: unknown): AgentAttachment[] {
-  if (!Array.isArray(input)) {
-    return [];
-  }
-  const normalized: AgentAttachment[] = [];
-  for (const item of input) {
-    const parsed = AgentAttachmentSchema.safeParse(item);
-    if (parsed.success) {
-      normalized.push(parsed.data);
-    }
-  }
-  return normalized;
-}
-
-const AgentAttachmentsSchema = z.unknown().transform(normalizeAgentAttachments).optional();
-
 export const ChangeRequestCheckoutSourceSchema = z.object({
   kind: z.literal("change_request"),
   forge: z.string().optional(),
@@ -1692,7 +1583,7 @@ export const SendAgentMessageSchema = z.object({
   messageId: z.string().optional(), // Client-provided ID for deduplication
   activeTurnBehavior: ActiveTurnBehaviorSchema.optional(),
   images: z.array(ImageAttachmentSchema).optional(),
-  attachments: AgentAttachmentsSchema,
+  attachments: AgentAttachmentsSchema.optional(),
 });
 
 // ============================================================================
@@ -1863,7 +1754,7 @@ export const SendAgentMessageRequestSchema = z.object({
   providerSwitch: ProviderSwitchSchema.optional(),
   activeTurnBehavior: ActiveTurnBehaviorSchema.optional(),
   images: z.array(ImageAttachmentSchema).optional(),
-  attachments: AgentAttachmentsSchema,
+  attachments: AgentAttachmentsSchema.optional(),
 });
 
 export const WaitForFinishRequestSchema = z.object({
@@ -2460,7 +2351,7 @@ export const CreateAgentRequestMessageSchema = z.object({
   messageId: z.string().optional(),
   outputSchema: z.record(z.string(), z.unknown()).optional(),
   images: z.array(ImageAttachmentSchema).optional(),
-  attachments: AgentAttachmentsSchema,
+  attachments: AgentAttachmentsSchema.optional(),
   worktree: CreateAgentWorktreeTargetSchema.optional(),
   autoArchive: z.boolean().optional(),
   labels: z.record(z.string(), z.string()).default({}),
@@ -3235,7 +3126,7 @@ export const BySpaceWorktreeArchiveRequestSchema = z.object({
 
 export const FirstAgentContextSchema = z.object({
   prompt: z.string().optional(),
-  attachments: AgentAttachmentsSchema,
+  attachments: AgentAttachmentsSchema.optional(),
 });
 
 export const CreateBySpaceWorktreeRequestSchema = z.object({
@@ -3874,7 +3765,6 @@ export const ChiefTriggerRequestSchema = z.object({
   type: z.literal("chief.trigger.request"),
   requestId: z.string(),
   action: ChiefTriggerActionSchema,
-  force: z.boolean().optional(),
   wait: z.boolean().optional(),
 });
 
@@ -4132,76 +4022,6 @@ export type SessionInboundMessage = z.infer<typeof SessionInboundMessageSchema>;
 // Session Outbound Messages (Session emits these)
 // ============================================================================
 
-const ServerInfoHostnameSchema = z.unknown().transform((value): string | null => {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-});
-
-const ServerInfoVersionSchema = z.unknown().transform((value): string | null => {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-});
-
-export const ServerInfoStatusPayloadSchema = z
-  .object({
-    status: z.literal("server_info"),
-    serverId: z.string().trim().min(1),
-    hostname: ServerInfoHostnameSchema.optional(),
-    version: ServerInfoVersionSchema.optional(),
-    // Best-effort machine kind detected by the daemon (e.g. "laptop", "mini", "cloud").
-    // Loose string so unknown future kinds stay parseable across versions.
-    machineKind: z.string().nullable().optional(),
-    // VAPID application server public key (base64url, uncompressed P-256 point).
-    // Only meaningful when features.webPush is true.
-    webPushPublicKey: z.string().trim().min(1).optional(),
-    protocolVersion: z.number().int().optional(),
-    permissions: z.array(DaemonPermissionSchema).optional(),
-    passwordConfigured: z.boolean().optional(),
-    passwordManagedByEnv: z.boolean().optional(),
-    localCredentialAuth: z.boolean().optional(),
-    currentAccount: z
-      .object({
-        id: z.string(),
-        label: z.string(),
-        avatarRevision: z.string().nullable(),
-      })
-      .optional(),
-    // Runtime-state gates only — not version gates. App and daemon
-    // ship together, so every always-on capability is unconditional.
-    features: z
-      .object({
-        // Gates browser push: clients only subscribe when this is true and
-        // webPushPublicKey is present. False when the daemon has no VAPID keys.
-        webPush: z.boolean().optional(),
-        connectedClients: z.boolean().optional(),
-        daemonPasswordManagement: z.boolean().optional(),
-        daemonAccounts: z.boolean().optional(),
-        connectedHosts: z.boolean().optional(),
-        hostMultiplexing: z.boolean().optional(),
-        networkTunnel: z.boolean().optional(),
-        routedNetworkTunnel: z.boolean().optional(),
-        tailscale: z.boolean().optional(),
-        mcpServer: z.boolean().optional(),
-        mcpServerOAuth: z.boolean().optional(),
-        workspaceScriptTunnels: z.boolean().optional(),
-        tunnelProviders: z.boolean().optional(),
-        daemonDiagnostics: z.boolean().optional(),
-      })
-      .optional(),
-  })
-  .passthrough()
-  .transform((payload) => ({
-    ...payload,
-    hostname: payload.hostname ?? null,
-    version: payload.version ?? null,
-  }));
-
 export const StatusMessageSchema = z.object({
   type: z.literal("status"),
   payload: z
@@ -4298,64 +4118,6 @@ export const KnownStatusPayloadSchema = z.discriminatedUnion("status", [
 ]);
 
 export type KnownStatusPayload = z.infer<typeof KnownStatusPayloadSchema>;
-
-export const ProjectCheckoutLiteNotGitPayloadSchema = z
-  .object({
-    cwd: z.string(),
-    isGit: z.literal(false),
-    currentBranch: z.null(),
-    remoteUrl: z.null(),
-    worktreeRoot: z.null().optional(),
-    isBySpaceOwnedWorktree: z.literal(false),
-    mainRepoRoot: z.null(),
-  })
-  .transform((value) => ({
-    ...value,
-    worktreeRoot: null,
-  }));
-
-export const ProjectCheckoutLiteGitNonBySpacePayloadSchema = z
-  .object({
-    cwd: z.string(),
-    isGit: z.literal(true),
-    currentBranch: z.string().nullable(),
-    remoteUrl: z.string().nullable(),
-    worktreeRoot: z.string().optional(),
-    isBySpaceOwnedWorktree: z.literal(false),
-    mainRepoRoot: z.string().nullable().optional().default(null),
-  })
-  .transform((value) => ({
-    ...value,
-    worktreeRoot: value.worktreeRoot ?? value.cwd,
-  }));
-
-export const ProjectCheckoutLiteGitBySpacePayloadSchema = z
-  .object({
-    cwd: z.string(),
-    isGit: z.literal(true),
-    currentBranch: z.string().nullable(),
-    remoteUrl: z.string().nullable(),
-    worktreeRoot: z.string().optional(),
-    isBySpaceOwnedWorktree: z.literal(true),
-    mainRepoRoot: z.string(),
-  })
-  .transform((value) => ({
-    ...value,
-    worktreeRoot: value.worktreeRoot ?? value.cwd,
-  }));
-
-export const ProjectCheckoutLitePayloadSchema = z.union([
-  ProjectCheckoutLiteNotGitPayloadSchema,
-  ProjectCheckoutLiteGitNonBySpacePayloadSchema,
-  ProjectCheckoutLiteGitBySpacePayloadSchema,
-]);
-
-export const ProjectPlacementPayloadSchema = z.object({
-  projectKey: z.string(),
-  projectName: z.string(),
-  workspaceName: z.string().nullable().optional(),
-  checkout: ProjectCheckoutLitePayloadSchema,
-});
 
 export const WorkspaceScriptLifecycleSchema = z.enum(["running", "stopped"]);
 export const WorkspaceScriptHealthSchema = z.enum(["healthy", "unhealthy"]);
@@ -7178,7 +6940,6 @@ export type SessionOutboundMessage = z.infer<typeof SessionOutboundMessageSchema
 
 // Type exports for individual message types
 export type StatusMessage = z.infer<typeof StatusMessageSchema>;
-export type ServerInfoStatusPayload = z.infer<typeof ServerInfoStatusPayloadSchema>;
 export type RpcErrorMessage = z.infer<typeof RpcErrorMessageSchema>;
 export type AgentUpdateMessage = z.infer<typeof AgentUpdateMessageSchema>;
 export type WorkspaceSetupProgressMessage = z.infer<typeof WorkspaceSetupProgressMessageSchema>;
@@ -7190,8 +6951,6 @@ export type WorkspaceSetupRunResponseMessage = z.infer<
   typeof WorkspaceSetupRunResponseMessageSchema
 >;
 export type AgentStreamMessage = z.infer<typeof AgentStreamMessageSchema>;
-export type ProjectCheckoutLitePayload = z.infer<typeof ProjectCheckoutLitePayloadSchema>;
-export type ProjectPlacementPayload = z.infer<typeof ProjectPlacementPayloadSchema>;
 export type WorkspaceStateBucket = z.infer<typeof WorkspaceStateBucketSchema>;
 export type WorkspaceDescriptorPayload = z.infer<typeof WorkspaceDescriptorPayloadSchema>;
 export type WorkspaceProjectDescriptorPayload = z.infer<
@@ -7332,12 +7091,7 @@ export type AgentForkContextRequestMessage = z.infer<typeof AgentForkContextRequ
 export type SendAgentMessageRequest = z.infer<typeof SendAgentMessageRequestSchema>;
 export type WaitForFinishRequest = z.infer<typeof WaitForFinishRequestSchema>;
 export type CreateAgentRequestMessage = z.infer<typeof CreateAgentRequestMessageSchema>;
-export type AgentAttachment = z.infer<typeof AgentAttachmentSchema>;
-export type ForgeChangeRequestAttachment = z.infer<typeof ForgeChangeRequestAttachmentSchema>;
-export type ForgeIssueAttachment = z.infer<typeof ForgeIssueAttachmentSchema>;
-export type UploadedFileAttachment = z.infer<typeof UploadedFileAttachmentSchema>;
 export type FirstAgentContext = z.infer<typeof FirstAgentContextSchema>;
-export type ReviewAttachment = z.infer<typeof ReviewAttachmentSchema>;
 export type ListProviderModelsRequestMessage = z.infer<
   typeof ListProviderModelsRequestMessageSchema
 >;
@@ -7778,12 +7532,4 @@ export function wrapSessionMessage(sessionMsg: SessionOutboundMessage): WSOutbou
     type: "session",
     message: sessionMsg,
   };
-}
-
-export function parseServerInfoStatusPayload(payload: unknown): ServerInfoStatusPayload | null {
-  const parsed = ServerInfoStatusPayloadSchema.safeParse(payload);
-  if (!parsed.success) {
-    return null;
-  }
-  return parsed.data;
 }

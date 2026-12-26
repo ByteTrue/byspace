@@ -151,7 +151,11 @@ test("the deploy workflow publishes both channels to the Go Worker", () => {
     /packages\/relay/,
     "nothing deploys packages/relay any more; its Worker adapter is retired",
   );
-  assert.match(workflow, /GO_VERSION/, "the Worker is wasm, so the job needs a Go toolchain");
+  assert.match(
+    workflow,
+    /go-version-file:\s*go\.mod/,
+    "the Worker is wasm, so the job needs a Go toolchain",
+  );
 
   // The stable hostname has to be declared by the Go Worker, or a deploy would leave it pointing at
   // the retired TypeScript Worker and production would go dark. `relay.byspace.cc.cd` is

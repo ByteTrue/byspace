@@ -26,7 +26,8 @@ import {
 } from "@/components/settings";
 import { useToast } from "@/contexts/toast-context";
 import type { AccessAccountEntry, DaemonConnection } from "@/daemon/daemon-connection";
-import type { DaemonPermission, DaemonSessionSummary } from "@/protocol/messages";
+import type { DaemonPermission } from "@/protocol/daemon-permissions";
+import type { DaemonSessionSummary } from "@/protocol/messages";
 import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import { getErrorMessage } from "@/protocol/error-utils";
 import {

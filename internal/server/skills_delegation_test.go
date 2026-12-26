@@ -281,7 +281,7 @@ func TestSkillSelectionRollsBackUpgradeIfAnotherSkillFails(t *testing.T) {
 
 func TestSkillSelectionRejectsBlockedReferenceDirectory(t *testing.T) {
 	userHome := sandboxUserHome(t)
-	source := resolveSkillsSourceDir()
+	source := bundledSkillsForTest(t)
 	dir := filepath.Join(userHome, ".agents", "skills", "byspace-project-setup")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -525,7 +525,10 @@ func TestSkillSaveRejectsUnusableEntryOrGuide(t *testing.T) {
 				t.Fatal(err)
 			}
 			selection, targets := savedSkillsState(srv.Store().LoadDaemonConfig())
-			source := resolveSkillsSourceDir()
+			source, sourceErr := srv.resolveSkillsSourceDir()
+			if sourceErr != nil {
+				t.Fatal(sourceErr)
+			}
 			status := getSkillsStatus(source, userHome, selection, targets)
 			err := applySkillsStatus(source, userHome, status)
 			if err == nil || !strings.Contains(err.Error(), blocked) || !strings.Contains(err.Error(), "retry") {
@@ -569,7 +572,10 @@ func TestSkillRepairChecksCustomDependenciesAndOldMetadata(t *testing.T) {
 	userHome, srv := selectedBySpaceSkills(t)
 	srv.AutoUpdateInstalledSkills()
 	base := filepath.Join(userHome, ".agents/skills")
-	source := resolveSkillsSourceDir()
+	source, sourceErr := srv.resolveSkillsSourceDir()
+	if sourceErr != nil {
+		t.Fatal(sourceErr)
+	}
 	dir := filepath.Join(base, "byspace")
 	entry := filepath.Join(dir, "SKILL.md")
 	guide := filepath.Join(dir, "references/delegation.md")
@@ -653,7 +659,7 @@ func TestSkillRepairOnlyFollowsActualBundledTargets(t *testing.T) {
 	write(entry, "Ask our team for project setup.")
 	write(refs, "personal notes")
 	selection := map[string]any{"mode": "custom", "skills": []any{"byspace", "byspace-project-setup", "byspace-chief"}}
-	source := resolveSkillsSourceDir()
+	source := bundledSkillsForTest(t)
 	status := func() skillsStatus { return getSkillsStatus(source, userHome, selection, SkillTargetIDs) }
 	if err := applySkillsStatus(source, userHome, status()); err != nil {
 		t.Errorf("unrelated custom path blocked save: %v", err)
@@ -850,7 +856,10 @@ func TestSkillPartialEntryAndUnwritableGuide(t *testing.T) {
 		t.Fatal(err)
 	}
 	selection, targets := savedSkillsState(srv.Store().LoadDaemonConfig())
-	source := resolveSkillsSourceDir()
+	source, sourceErr := srv.resolveSkillsSourceDir()
+	if sourceErr != nil {
+		t.Fatal(sourceErr)
+	}
 	status := getSkillsStatus(source, userHome, selection, targets)
 	if err := repairSkills(source, userHome, status); err == nil || !strings.Contains(err.Error(), entry) {
 		t.Errorf("truncated entry was accepted: %v", err)

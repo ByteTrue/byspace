@@ -539,6 +539,15 @@ func (r *mcpServerRuntime) subscribeAccess(listener func()) func() {
 	}
 }
 
+func (r *mcpServerRuntime) listenerCounts() (status, access int) {
+	if r == nil {
+		return 0, 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.statusSubs), len(r.accessSubs)
+}
+
 func (r *mcpServerRuntime) emitStatus() {
 	status := r.getStatus()
 	r.mu.Lock()

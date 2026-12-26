@@ -209,7 +209,7 @@ func (r *connectedHosts) runLink(ctx context.Context, registrationID string, gen
 				delay := acceptanceRetryDelayMs(unsupportedFailures)
 				unsupportedFailures++
 				next := formatHostTime(time.Now().Add(delay))
-				r.setOfflineState(registrationID, generation, "unsupported_capability", attemptErr.message, &next)
+				r.setOfflineState(registrationID, generation, attemptErr.code, attemptErr.message, &next)
 				if !r.waitRetry(ctx, delay) {
 					return
 				}

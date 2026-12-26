@@ -784,6 +784,81 @@ func (s *Server) dropSinkStateLocked(sink frameSink) {
 	delete(s.sinkRouted, sink)
 	delete(s.sinkServesHostLink, sink)
 	delete(s.ownerSinks, sink)
+	delete(s.directorySyncSinks, sink)
+	delete(s.labelSubscribers, sink)
+	delete(s.terminalDelivered, sink)
+	delete(s.pendingChallenges, sink)
+	delete(s.hostsSubscriptions, sink)
+	delete(s.tunnelExposureSubscriptions, sink)
+	delete(s.relayAuthPending_, sink)
+	delete(s.relayPasswordAuthed, sink)
+}
+
+// cleanupConnection releases every resource a connection owns on every disconnect path: direct,
+// relay and tunnel sockets as well as virtual host-channel sinks. Callback-backed resources are
+// detached under s.mu and invoked after the lock is released. Safe to call more than once;
+// callback teardown runs only once because the owning map entries are removed atomically.
+func (s *Server) cleanupConnection(sink frameSink) {
+	if s == nil || sink == nil {
+		return
+	}
+	s.mu.Lock()
+	// Detach before deleting transport state: the session records the last transport for Devices.
+	s.detachClientSinkLocked(sink)
+	s.dropSinkStateLocked(sink)
+
+	var callbacks []func()
+	if byTerminal := s.terminalUnsubscribers[sink]; byTerminal != nil {
+		for _, fns := range byTerminal {
+			callbacks = append(callbacks, fns...)
+		}
+		delete(s.terminalUnsubscribers, sink)
+	}
+	if sub, ok := s.mcpStatusSubscriptions[sink]; ok {
+		delete(s.mcpStatusSubscriptions, sink)
+		if sub.Stop != nil {
+			callbacks = append(callbacks, sub.Stop)
+		}
+	}
+	if sub, ok := s.mcpAccessSubscriptions[sink]; ok {
+		delete(s.mcpAccessSubscriptions, sink)
+		if sub.Stop != nil {
+			callbacks = append(callbacks, sub.Stop)
+		}
+	}
+	for id, sub := range s.fileSubs {
+		if sub.sink == sink {
+			delete(s.fileSubs, id)
+		}
+	}
+	tunnelSession := s.tunnelSessions[sink]
+	delete(s.tunnelSessions, sink)
+	var routes []*serverHostRoute
+	for id, route := range s.hostRoutes {
+		if route.sink == sink {
+			delete(s.hostRoutes, id)
+			routes = append(routes, route)
+		}
+	}
+	s.mu.Unlock()
+	if s.checkoutTracker != nil {
+		callbacks = append(callbacks, s.checkoutTracker.releaseSinkSubscriptions(sink)...)
+	}
+
+	for _, callback := range callbacks {
+		callback()
+	}
+	if tunnelSession != nil {
+		tunnelSession.teardown()
+	}
+	for _, route := range routes {
+		route.close()
+	}
+	// Virtual sinks multiplexed over this socket close with their parent.
+	s.closeHostLinkChannelsForSink(sink)
+	s.relayAuthForget(sink)
+	s.notifyConnectedClientsChanged()
+	s.notePRStatusConnectionsChanged()
 }
 
 func (s *Server) evictClientSessionsMatching(

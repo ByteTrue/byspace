@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/schedule"
@@ -78,15 +79,10 @@ func TestSnapshotAndRestoreRoundTripCoreData(t *testing.T) {
 		t.Fatalf("create schedule: %v", err)
 	}
 
-	for _, rel := range []string{
-		"config.json",
-		filepath.Join("projects", "projects.json"),
-		filepath.Join("projects", "workspaces.json"),
-		filepath.Join("projects", "labels.json"),
-		filepath.Join("schedules", createdSchedule.ID+".json"),
-	} {
-		if _, err := os.Stat(filepath.Join(homeDir, rel)); err != nil {
-			t.Fatalf("expected persisted core file %s before snapshot: %v", rel, err)
+	// A different JSON file at either level must not widen the core backup.
+	for _, rel := range []string{"local.json", "projects/local.json"} {
+		if err := os.WriteFile(filepath.Join(homeDir, rel), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
 		}
 	}
 
@@ -95,20 +91,19 @@ func TestSnapshotAndRestoreRoundTripCoreData(t *testing.T) {
 		t.Fatalf("first Snapshot: arch=%q created=%v err=%v", arch, created, err)
 	}
 
-	if err := os.Remove(filepath.Join(homeDir, "config.json")); err != nil {
-		t.Fatal(err)
-	}
-	for _, dir := range []string{"projects", "schedules"} {
-		if err := os.RemoveAll(filepath.Join(homeDir, dir)); err != nil {
-			t.Fatal(err)
-		}
+	names := keysOf(readTestArchive(t, arch))
+	slices.Sort(names)
+	want := []string{"config.json", "projects/labels.json", "projects/projects.json", "projects/workspaces.json", "schedules/" + createdSchedule.ID + ".json"}
+	if !slices.Equal(names, want) {
+		t.Fatalf("snapshot entries = %v, want %v", names, want)
 	}
 
-	if err := Restore(homeDir, arch); err != nil {
+	restoredHome := t.TempDir()
+	if err := Restore(restoredHome, arch); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
 
-	restored := store.New(homeDir)
+	restored := store.New(restoredHome)
 	projects, err := restored.ListProjects()
 	if err != nil {
 		t.Fatalf("list restored projects: %v", err)
@@ -134,7 +129,7 @@ func TestSnapshotAndRestoreRoundTripCoreData(t *testing.T) {
 	if cfg["autoArchiveAfterMerge"] != true || cfg["appendSystemPrompt"] != "keep me" {
 		t.Fatalf("restored config = %+v", cfg)
 	}
-	restoredSchedules, err := schedule.NewService(homeDir, schedule.Hooks{}).List()
+	restoredSchedules, err := schedule.NewService(restoredHome, schedule.Hooks{}).List()
 	if err != nil {
 		t.Fatalf("list restored schedules: %v", err)
 	}

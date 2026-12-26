@@ -360,15 +360,16 @@ func catalogModesForCacheEncoding(raw any) ([]providers.ModeDefinition, bool, er
 	return modes, true, nil
 }
 
-// persistProviderCatalogCacheLocked snapshots only probed commits, never the static fallback.
-// The caller holds providerCatalogMu so concurrent probes cannot write an older snapshot last.
-func (s *Server) persistProviderCatalogCacheLocked() {
+// providerCatalogCacheDataLocked encodes the cache snapshot without touching the
+// filesystem or the store. The caller holds providerCatalogMu; the returned bytes
+// are written after the lock is released, serialized by catalogCacheWriteMu.
+func (s *Server) providerCatalogCacheDataLocked(configHash string) ([]byte, bool) {
 	if s.providerCatalogCacheClosed {
-		return
+		return nil, false
 	}
 	snapshot := providerCatalogCacheSnapshot{
 		Version:    providerCatalogCacheVersion,
-		ConfigHash: providerCatalogConfigHash(s.store.LoadDaemonConfig(), s.piCommand),
+		ConfigHash: configHash,
 		Catalogs:   make(map[string]providerCatalogCacheEntry, len(s.providerCatalogs)),
 	}
 	for key, catalog := range s.providerCatalogs {
@@ -378,7 +379,7 @@ func (s *Server) persistProviderCatalogCacheLocked() {
 		entries, err := encodeProviderCatalogCacheEntries(catalog.entries)
 		if err != nil {
 			log.Printf("provider catalog cache: encode %q: %v", key, err)
-			return
+			return nil, false
 		}
 		snapshot.Catalogs[key] = providerCatalogCacheEntry{
 			Entries: entries, Hash: catalog.hash, FetchedAt: catalog.fetchedAt,
@@ -389,8 +390,15 @@ func (s *Server) persistProviderCatalogCacheLocked() {
 	data, err := json.Marshal(snapshot)
 	if err != nil {
 		log.Printf("provider catalog cache: marshal: %v", err)
-		return
+		return nil, false
 	}
+	return data, true
+}
+
+// writeProviderCatalogCache writes one encoded cache snapshot. Callers serialize
+// writes with catalogCacheWriteMu, not providerCatalogMu, so readers never wait
+// for disk I/O and an older snapshot cannot overwrite a newer one.
+func (s *Server) writeProviderCatalogCache(data []byte) {
 	if err := home.WriteAtomic(providerCatalogCachePath(s.homeDir), data, 0o600); err != nil {
 		log.Printf("provider catalog cache: write: %v", err)
 	}
@@ -401,15 +409,17 @@ func (s *Server) closeProviderCatalogCache() {
 	if s.providerCatalogSchedule != nil {
 		s.providerCatalogSchedule.stop()
 	}
+	s.catalogCacheWriteMu.Lock()
+	defer s.catalogCacheWriteMu.Unlock()
 	s.providerCatalogPublishMu.Lock()
 	defer s.providerCatalogPublishMu.Unlock()
 	s.providerCatalogMu.Lock()
+	defer s.providerCatalogMu.Unlock()
 	s.providerCatalogCacheClosed = true
 	if s.providerCatalogInvalidated != nil {
 		close(s.providerCatalogInvalidated)
 		s.providerCatalogInvalidated = nil
 	}
-	s.providerCatalogMu.Unlock()
 }
 
 func (s *Server) clearProviderCatalogCache() {

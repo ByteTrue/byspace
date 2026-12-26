@@ -7,7 +7,7 @@ Go 重写把 Node 的每个能力逐条翻译过来，所以「翻译漏了」�
 
 ## 为什么协议校验不够
 
-`web/src/protocol` 的功能字段几乎全是 `.optional()`。方向相反的两个漏法都不会触发校验：
+`web/src/protocol` 的字段大量是 `.optional()`。方向相反的两个漏法都不会触发校验：
 
 - **入站漏解析**：客户端发了，Go 的 struct 没这个字段。`json.Unmarshal` 不报错，值静默丢失。
   真实案例：`project.create_directory` 读的是 `parentDirectory`，协议字段是 `parentPath`，
@@ -20,39 +20,59 @@ Go 重写把 Node 的每个能力逐条翻译过来，所以「翻译漏了」�
 | 命令                            | 查什么                        | 失败意味着                                 |
 | ------------------------------- | ----------------------------- | ------------------------------------------ |
 | `npm run test:go`               | 单测                          | 代码本身有问题                             |
-| `npm run audit:go-parity`       | 入站字段 Go 有没有接住        | 点了没反应                                 |
+| `npm run audit:go-parity`       | 入站字段 Go 有没有接住并使用  | 点了没反应，或字段被解析后丢弃             |
 | `npm run audit:emit`            | 出站字段 Go 有没有发全        | 界面上那块数据永远空着或显示旧值           |
 | `node scripts/e2e-runnable.mjs` | 哪些 spec 能对 Go daemon 说话 | 拿错清单会造出成片假失败                   |
 | `npm run audit:browser`         | 真实浏览器里能不能用          | 页面报错、菜单缺项、状态不对、操作序列后果 |
 
 `audit:browser` 默认用临时 E2E worker 和内嵌页面，不连接已有 daemon。它用仓库里的 Playwright 开无头 Chromium，不动你自己的浏览器；构建、隔离边界和清理验证见 [Disposable browser conformance](ad-hoc-daemon-testing.md#disposable-browser-conformance)。
 
+## 协议模块解析
+
+`scripts/protocol-source.mjs` 用项目依赖的 TypeScript 编译器 AST 解析协议模块，两个对账脚本共用它。它扫描
+`web/src/protocol/` 下所有非测试模块，解析 imports、re-exports（含 `export *`）、对象 spread、工厂函数、
+非导出声明、`.extend()`/`.omit()`/`.pick()`/`.partial()` 链、`.shape`/`.options[...]` 访问和 `payload: SomeSchema` 引用。协议按域拆到
+子模块后，只要声明仍落在 `SessionInboundMessageSchema` / `SessionOutboundMessageSchema` 的成员里，
+入站和出站对账都会继续发现它，不需要改脚本或把声明塞回 `messages.ts`。客户端本地持久化 schema
+不属于 wire protocol，仍由 `scripts/web-layout.test.mjs` 拦在 `web/src/protocol/` 之外。
+
+解析器和两个对账测试使用根 `devDependencies` 里的 `typescript`，运行前需要安装依赖（`npm ci`；agent worktree 先跑
+`node scripts/prepare-agent-worktree.mjs <worktree>` 链接 `node_modules`）。`npm run verify:parity` 和 pre-commit 守卫同样
+假定依赖已安装；这两个测试不能放进不安装 npm 依赖的 CI job。
+
 ## 基线守卫
 
 只有入站字段对账有基线：`scripts/audit-baseline.json` 记录已知缺口数的上限（现在是 0），不超过上限时这一步只算提醒，超过就失败并指出降级办法。缺口修少了也要更新这个文件，否则守卫会一直报「已降到 N」。
 
-其余各步没有基线，失败就是失败。`go-parity-audit.mjs` 打印的「解析了但从未使用」是提醒，不计入退出码。
+其余各步没有基线，失败就是失败。入站对账的「解析了但从未使用」和字段缺口一样计入退出码：只要非零，命令就以 1 失败；
+测试要求它保持 0，不能靠提高基线或增加豁免放行。`go-emit-parity.mjs` 的 `missing`、`optionalGaps`、`nulledOptional`、
+`neverSent` 和过期豁免都会让命令失败。
 
 ## 出站审计能看多深
 
-`scripts/go-emit-parity.mjs` 会**递归下钻**嵌套对象。这是必需的：`agent.lastUsage` 埋在
-`agent` 里面，顶层字段全对，不下钻根本看不见。
+按对象路径核对出站字段。`entries[].detail.note` 只认当前数组元素的 `detail`，同名的顶层字段、兄弟对象、注释和其他函数中的赋值都不算。必填字段要出现在每个可见的嵌套对象里；可选字段允许按条件省略，但所有可见分支都没发过就要核对。即使允许省略，也不能给不可空字段发 `nil`。
 
-验证方式是把赋值删掉再跑——它必须报出来。改这个脚本时，先做这个反向测试。
+改审计时，在临时副本里删掉 `buildAgentSnapshotPayload` 的 `payload["lastUsage"] = rec.Usage` 再跑 `npm run audit:emit`。应看到 `fetch_agent_timeline_response` 的 `agent.lastUsage` 出现在 `OPTIONAL_GAP`；顶层 `agent` 仍然存在。
+
+## 动态出站负载清单
+
+Go 的发送点有些 payload 是变量、循环合并或回调构造（例如 `broadcastDirectoryUpdate`），静态拿不到完整字段。
+这些类型不会被当成确定缺口，而是列进报告：`--verbose` 打印 `DYNAMIC_PAYLOAD`，`--json` 的
+`dynamicPayloads` 给出排序后的类型清单；嵌套变量字段仍在 `UNVERIFIED` 里。清单里的每一条都需要人工核对
+或补行为测试，但它不会随着脚本升级悄悄消失。
 
 ## 已知局限
 
-出站审计有假阳性和假阴性，脚本头部注释写了两类：
-
-- **假阳性**：payload 是变量（`respPayload := map[string]any{...}`）、同一类型多个发送分支时按并集判断
-- **假阴性**：字段值来自循环里构造的切片、或经接口传递
-
-所以它的输出值得人工确认，但不该因为怀疑假阳性就不看。
+顶层字段按同一消息的发送分支取并集；只在一个分支漏发时，另一个分支可能掩盖它。Go 侧只跟踪当前函数里可定位的 map 初始化、发送前的直接赋值和单一返回的 builder，不做完整控制流分析。循环合并、接口传值、动态键、同名函数和递归调用要结合 `UNVERIFIED`、`DYNAMIC_PAYLOAD` 与真实响应测试核对。
 
 ## 豁免要有理由
 
-未实现的子系统在脚本里列进 `DEFERRED_TYPES`，**每条写清楚缺的是什么**。不要用 `_ = req.Field`
-让审计变绿——那是把缺口藏起来，不是修掉。
+未实现的子系统在脚本里列进 `DEFERRED_TYPES`、`DEFERRED_FIELDS` 或 `CONDITIONALLY_OMITTED`，**每条写清楚缺的是什么**。
+`CONDITIONALLY_OMITTED` 只能登记 schema 里确实可选、且按条件省略的字段；`terminal_attention_required`
+曾经过期地留在 `DEFERRED_TYPES` 里，现在已删除，由发送点正常校验。测试和 `--json` 的 `staleExemptions`
+会拒绝指向不存在字段或 Go 已经开始发送的过期条目。
+
+入站字段没有豁免。不要用 `_ = req.Field` 让审计变绿——它既掩盖漏解析，也会把解析后从未使用的字段伪装成已使用。修掉解析或真正把字段接到行为上。
 
 ## 操作序列检查
 
@@ -60,8 +80,8 @@ Go 重写把 Node 的每个能力逐条翻译过来，所以「翻译漏了」�
 与终端、也确实发了 `kind: "remove"`，但没带 `emptyProject`——前端删掉工作区后发现项目下没有子节点，就把整个项目组
 一起删了。归档 workspace 看起来像删了项目。
 
-这类缺陷在静态检查里**结构上不可见**：`workspace_update` 的 payload 是判别联合，字段比对被当作 opaque 跳过，
-而它确实发过，所以连「发没发」都是绿的。
+这类缺陷在静态检查里**结构上不可见**：`workspace_update` 的 payload 是判别联合，分支里的字段不能只靠键名并集
+证明每个操作序列都带齐，而它确实发过，所以连「发没发」都是绿的。
 
 `audit:browser` 里因此有两段序列断言，都对活 daemon 发真实 WebSocket 请求：
 

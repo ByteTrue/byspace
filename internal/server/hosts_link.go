@@ -27,6 +27,8 @@ type hostLinkChannel struct {
 	virtualSink        *hostChannelSink
 	flowControl        bool
 	flow               *hostLinkChannelFlow
+	// inbound owns this routed channel's session handlers for its lifetime.
+	inbound *inboundSession
 
 	mu        sync.Mutex
 	admitted  bool
@@ -192,6 +194,7 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 		return
 	}
 	admitted := channel.admitted
+	inbound := channel.inbound
 	channel.mu.Unlock()
 	server := channel.virtualSink.server
 	if tunnel := server.tunnelSessionForSink(channel.virtualSink); tunnel != nil {
@@ -199,7 +202,10 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 		return
 	}
 	if admitted {
-		server.handleTextFrame(ctx, channel.virtualSink, []byte(data))
+		if inbound == nil {
+			return
+		}
+		inbound.handleTextFrame([]byte(data))
 		return
 	}
 	var probe struct {
@@ -246,7 +252,15 @@ func (channel *hostLinkChannel) handleFrame(ctx context.Context, data string) {
 		server.mu.Unlock()
 		return
 	}
+	inbound = server.openInboundSession(server.backgroundContext(), sink)
+	if inbound == nil {
+		channel.mu.Unlock()
+		server.mu.Unlock()
+		_ = sink.Close(wsCloseServerShutdown, "Server shutting down")
+		return
+	}
 	channel.admitted = true
+	channel.inbound = inbound
 	server.connections[sink] = true
 	if server.sinkPermissions == nil {
 		server.sinkPermissions = make(map[frameSink][]string)
@@ -420,9 +434,14 @@ func (s *Server) closeHostChannelWithNotify(channel *hostLinkChannel, statusCode
 		channel.mu.Lock()
 		alreadyClosed := channel.closed
 		channel.closed = true
+		inbound := channel.inbound
+		channel.inbound = nil
 		channel.mu.Unlock()
 		if alreadyClosed {
 			return
+		}
+		if inbound != nil {
+			inbound.cancelSession()
 		}
 		close(channel.done)
 		if channel.flow != nil {
@@ -438,18 +457,25 @@ func (s *Server) closeHostChannelWithNotify(channel *hostLinkChannel, statusCode
 		if reason == "" {
 			reason = "Host channel closed"
 		}
-		s.cleanupVirtualHostSink(channel.virtualSink)
-		s.mu.Lock()
-		if s.hostLinkChannels[channel.routeID] == channel {
-			delete(s.hostLinkChannels, channel.routeID)
+		finish := func() {
+			s.cleanupConnection(channel.virtualSink)
+			s.mu.Lock()
+			if s.hostLinkChannels[channel.routeID] == channel {
+				delete(s.hostLinkChannels, channel.routeID)
+			}
+			s.mu.Unlock()
+			if notifyParent && channel.parentSink != nil {
+				sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = s.sendSessionMsg(sendCtx, channel.parentSink, "hosts.route.closed", map[string]any{
+					"subscriptionId": channel.routeID, "code": code, "message": reason,
+				})
+			}
 		}
-		s.mu.Unlock()
-		if notifyParent && channel.parentSink != nil {
-			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			_ = s.sendSessionMsg(sendCtx, channel.parentSink, "hosts.route.closed", map[string]any{
-				"subscriptionId": channel.routeID, "code": code, "message": reason,
-			})
+		if inbound != nil {
+			inbound.afterDrain(finish)
+		} else {
+			finish()
 		}
 	})
 }
@@ -469,36 +495,6 @@ func (s *Server) closeHostLinkChannelsForSink(parent frameSink) {
 	for _, channel := range channels {
 		s.closeHostChannelWithNotify(channel, websocket.StatusNormalClosure, "Host link closed", false)
 	}
-}
-
-func (s *Server) cleanupVirtualHostSink(sink frameSink) {
-	if sink == nil {
-		return
-	}
-	s.mu.Lock()
-	s.detachClientSinkLocked(sink)
-	s.dropSinkStateLocked(sink)
-	delete(s.hostsSubscriptions, sink)
-	delete(s.sinkProducers, sink)
-	delete(s.sinkSourceIDs, sink)
-	delete(s.sinkPermissionCeilings, sink)
-	tunnelSession := s.tunnelSessions[sink]
-	delete(s.tunnelSessions, sink)
-	routes := []*serverHostRoute{}
-	for id, route := range s.hostRoutes {
-		if route.sink == sink {
-			delete(s.hostRoutes, id)
-			routes = append(routes, route)
-		}
-	}
-	s.mu.Unlock()
-	if tunnelSession != nil {
-		tunnelSession.teardown()
-	}
-	for _, route := range routes {
-		route.close()
-	}
-	s.notifyConnectedClientsChanged()
 }
 
 func (s *Server) handleHostsLinkAck(ctx context.Context, sink frameSink, raw json.RawMessage) {

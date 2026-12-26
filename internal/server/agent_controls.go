@@ -256,8 +256,7 @@ func (s *Server) applyAgentControls(ctx context.Context, mp *managedPi, config a
 		return ownershipErr
 	}
 
-	s.mu.Lock()
-	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+	apply := func(rec *store.AgentRecord) {
 		if rec.Config == nil {
 			rec.Config = &store.AgentConfig{}
 		}
@@ -288,11 +287,39 @@ func (s *Server) applyAgentControls(ctx context.Context, mp *managedPi, config a
 		}
 		applyEffectiveFeatures(rec, mp.session)
 		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	candidate := mp.recordSnapshot()
+	apply(&candidate)
+	provider := candidate.Provider
+	saved, persisted, saveErr := s.store.UpdateAgent(candidate.ID, func(rec *store.AgentRecord) bool {
+		if rec.Provider != provider || rec.ArchivedAt != nil {
+			return false
+		}
+		rec.Config = candidate.Config
+		rec.RuntimeInfo = candidate.RuntimeInfo
+		rec.LastModeID = candidate.LastModeID
+		rec.UpdatedAt = candidate.UpdatedAt
+		return true
+	})
+	if saveErr != nil {
+		return errors.Join(applyErr, saveErr)
+	}
+	if !persisted || saved == nil {
+		return errors.Join(applyErr, errors.New("agent changed before saving settings"))
+	}
+	savedCopy := saved.Clone()
+	s.mu.Lock()
+	if s.agents[candidate.ID] != mp || mp.closing.Load() {
+		s.mu.Unlock()
+		return errors.Join(applyErr, errors.New("agent session changed while applying settings"))
+	}
+	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
+		rec.Config = savedCopy.Config
+		rec.RuntimeInfo = savedCopy.RuntimeInfo
+		rec.LastModeID = savedCopy.LastModeID
+		rec.UpdatedAt = savedCopy.UpdatedAt
 	})
 	s.mu.Unlock()
-	if err := s.store.UpsertAgent(recCopy); err != nil {
-		return errors.Join(applyErr, err)
-	}
 	// A bundle changes several fields at once; the composer and the picker both read them from the
 	// agent snapshot, so the update has to be pushed rather than left to the response.
 	s.broadcastAgentUpdate(recCopy)

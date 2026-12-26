@@ -65,6 +65,10 @@ it("returns timeout error when provider times out", async () => {
 
 Never remove a test because it's flaky. Find the variance source (time, randomness, race condition, shared state, non-deterministic output, environment drift) and fix it.
 
+A regression test should fail on the original behaviour, not on a build error, a skipped setup or an unrelated timeout. Stop and join fixture workers before cleanup restores environment variables or removes temporary directories. Pass a clock or time zone to the code under test rather than mutating Go's process-wide local time.
+
+Use the [regression check index](lessons.md) to find related cases.
+
 ## Real dependencies over mocks
 
 Mocks are not the default. They require an explicit decision.
@@ -150,12 +154,13 @@ Vitest picks up tests by suffix. The suffix tells the runner which category it b
 | ------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------ |
 | `*.test.ts(x)`      | Unit test — pure, fast, no daemon         | `vitest run <file>` from the package (`cd web` for app tests)                        |
 | `*.browser.test.ts` | App test that needs a real browser (DOM)  | `npm run test:browser` (Vitest browser mode, Playwright provider, headless Chromium) |
-| `*.spec.ts`         | Playwright spec against a real daemon     | `npm run test:e2e` from `web/`                                                       |
+| `browser/*.spec.ts` | Desktop browser against a real daemon     | `npm run test:e2e` from `web/`                                                       |
+| `compact/*.spec.ts` | Phone-sized browser against a real daemon | `npm run test:e2e:compact` from `web/`                                               |
 | `*.real.spec.ts`    | Playwright spec that hits a real provider | `npm run test:e2e:real --workspace=@bytetrue/web`                                    |
 
 Go tests are `*_test.go`, run by `go test ./...`. `scripts/*.test.mjs` are `node --test` contract checks, run by the CI contract step — not by Vitest, which excludes them because importing one executes its assertions. See [Running tests locally](#running-tests-locally).
 
-Browser Playwright specs live in `web/e2e/browser/`. Harness code the specs share lives in `web/e2e/support/`. App Playwright specs that hit real providers use `*.real.spec.ts` and run through `npm run test:e2e:real --workspace=@bytetrue/web`; the default browser project ignores that suffix so CI does not need provider credentials.
+Desktop Playwright specs live in `web/e2e/browser/`; flows that exercise the compact layout live in `web/e2e/compact/`. See [running one browser spec](development.md#running-one-browser-spec-locally) for project selection. Harness code the specs share lives in `web/e2e/support/`. App Playwright specs that hit real providers use `*.real.spec.ts` and run through `npm run test:e2e:real --workspace=@bytetrue/web`; the default browser project ignores that suffix so CI does not need provider credentials.
 
 Live provider smoke tests belong in `*.real.spec.ts`, not `*.spec.ts`, even when guarded by environment variables. Default unit suites must use deterministic provider adapters/fakes so missing credits, auth outages, and upstream model drift do not block normal CI.
 
@@ -173,6 +178,7 @@ Match what an element is, and scope the match to where it lives.
 
 - Daemon: Go tests, `go test ./...` (or `npm run test:go`). Use `newIsolatedTestServer` (or set `BYSPACE_DISABLE_HOME_WORKSPACE=1`, as `newTunnelTestServer` does) in `internal/server` tests unless the test explicitly verifies Home/Chief workspace bootstrap. There is no JS test setup for the daemon — it left with the Node server.
 - Go tests that create commits use the shared fixture identity (`setTestGitIdentity`) rather than the developer's global Git config. `internal/server`'s `TestMain` points `GIT_CONFIG_GLOBAL` at the null device and disables system config so missing fixture identity fails locally as it does in CI.
+- Go test entrypoints isolate the six ambient variable families (`BYSPACE_AGENT_CREDENTIAL`, `BYSPACE_AGENT_ID`, `BYSPACE_HOME`, `BYSPACE_HOST`, `BYSPACE_PASSWORD`, and `PI_*`) through `internal/testutil`. Fixtures that need a value opt in with `t.Setenv` or an explicit config entry.
 - App: `web/vitest.config.ts` resolves modules the way the build does (`@/` to `web/src`) and swaps `@xterm/addon-ligatures` for a stub, since it reads Node's `diagnostics_channel` at import. `web/vitest.setup.ts` sets `__DEV__`, gives jsdom `matchMedia` and `requestAnimationFrame`, and records `@/platform/navigation` calls instead of mounting React Router. Stubbing there is for modules that have no meaningful Node behavior — not a license to mock app code. `*.browser.test.ts(x)` files run in Chromium (the `browser` project). Use `npm run test:web:unit` or `npm run test:web:related -- <files>` for Node-only `web/src/` changes.
 
 ## Running tests locally
@@ -244,7 +250,7 @@ PR checks are routed by the behavior each suite proves, using `.github/ci-paths.
 
 Required matrix legs are declared as statically named jobs. Job-level `if` conditions let GitHub skip an unaffected leg without allocating a runner or losing the required-check name. When verifying a CI run for a change, confirm that the relevant job (`go-tests`, `app-tests`, `playwright`) actually executed rather than being skipped by path filters or cancelled by a later push (`cancel-in-progress`).
 
-Small structural contract tests (`scripts/*.test.mjs`) run unconditionally in the routing job without installing dependencies.
+Most small structural contract tests (`scripts/*.test.mjs`) run in the routing job without installing dependencies. Keep the two [protocol parity audit tests](go-parity-audit.md#协议模块解析) in a job that installs their dependencies.
 
 ## Agent authentication in tests
 

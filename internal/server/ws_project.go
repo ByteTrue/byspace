@@ -1353,10 +1353,12 @@ func (s *Server) addLabelSubscriber(sink frameSink) {
 		return
 	}
 	s.mu.Lock()
-	if s.labelSubscribers == nil {
-		s.labelSubscribers = make(map[frameSink]bool)
+	if _, connected := s.connections[sink]; connected {
+		if s.labelSubscribers == nil {
+			s.labelSubscribers = make(map[frameSink]bool)
+		}
+		s.labelSubscribers[sink] = true
 	}
-	s.labelSubscribers[sink] = true
 	s.mu.Unlock()
 }
 
@@ -1493,6 +1495,22 @@ func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) 
 			// and keeps a new one away: a sweep that interleaved would close the session twice and
 			// write its own record over the archived one.
 			release := s.beginLifecycleMutation(agent.ID)
+			archived, persisted, persistErr := s.store.UpdateAgent(agent.ID, func(rec *store.AgentRecord) bool {
+				if rec.ArchivedAt != nil {
+					return false
+				}
+				*rec = store.BuildArchivedAgentRecord(*rec, archivedAt)
+				return true
+			})
+			if persistErr != nil {
+				release()
+				shutdownErr = errors.Join(shutdownErr, persistErr)
+				continue
+			}
+			if !persisted || archived == nil {
+				release()
+				continue
+			}
 			s.mu.Lock()
 			mp := s.agents[agent.ID]
 			delete(s.agents, agent.ID)
@@ -1504,11 +1522,9 @@ func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) 
 				shutdownErr = errors.Join(shutdownErr, mp.closeForWorkspaceArchive())
 			}
 			s.revokeAgentMCPTokenQuietly(agent.ID)
-			archived := store.BuildArchivedAgentRecord(agent, archivedAt)
-			shutdownErr = errors.Join(shutdownErr, s.store.UpsertAgent(archived))
 			release()
 			s.noteAgentArchived(archived.ID)
-			s.broadcastAgentUpdate(archived)
+			s.broadcastAgentUpdate(*archived)
 			shutdownErr = errors.Join(shutdownErr, s.archiveChildren(agent.ID, archivedAt, workspaceID))
 		}
 	}

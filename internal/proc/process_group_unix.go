@@ -22,7 +22,7 @@ func processTreeAlivePlatform(pid int, rootComplete bool, identity string) bool 
 	if pid <= 0 || identity == "" {
 		return false
 	}
-	current, exists, err := queryProcessIdentity(pid)
+	current, exists, err := queryProcessIdentityPlatform(pid)
 	if err != nil {
 		return true
 	}

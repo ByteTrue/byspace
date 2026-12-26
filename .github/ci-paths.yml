@@ -15,6 +15,7 @@ workspace:
   - "scripts/playwright-shard.mjs"
   - "scripts/shard-timings.json"
   - "scripts/is-main-module.mjs"
+  - ".node-version"
 
 format:
   - ".agents/**/*.{cjs,css,html,js,json,jsonc,jsx,md,mjs,ts,tsx,yaml,yml}"
@@ -23,8 +24,12 @@ format:
 
 quality:
   - "**/*.{cjs,js,json,jsx,mjs,ts,tsx}"
+  # The TS-based protocol checks and go vet also cover changes on the daemon side.
+  - "internal/**/*.go"
 
 go:
+  - "scripts/audit*.mjs"
+  - "scripts/child-process-tree.mjs"
   - "main.go"
   - "internal/**"
   - "third_party/**"

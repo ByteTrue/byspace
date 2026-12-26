@@ -16,13 +16,12 @@ import {
 } from "@/timeline/timeline-replacement";
 import type { TimelineResponsePayload, ViewedTimelineOwner } from "@/timeline/viewed-timeline-sync";
 import type { SessionOutboundMessage } from "@/protocol/messages";
-import { parseServerInfoStatusPayload } from "@/protocol/messages";
+import { parseServerInfoStatusPayload } from "@/protocol/server-info";
 import { createSessionNotifications } from "@/push-notifications/session-notifications";
 import { APP_SETTINGS_QUERY_KEY, type AppSettings } from "@/hooks/use-settings/storage";
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@/protocol/notification-preferences";
 
 import type { DaemonConnection } from "@/daemon/daemon-connection";
-import type { AgentPermissionResponse } from "@/protocol/agent-types";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
   daemonServerInfoFromPayload,
@@ -39,9 +38,6 @@ import {
   rejectInitDeferred,
 } from "@/utils/agent-initialization";
 import { derivePendingPermissionKey } from "@/utils/agent-snapshots";
-import { useToast } from "@/contexts/toast-context";
-import { toErrorMessage } from "@/lib/error-messages";
-import { showProviderNoticeToast } from "@/utils/provider-notice-toast";
 import { applyCheckoutStatusUpdateFromEvent } from "@/git/checkout-status-cache";
 import { useProviderSubagentStore } from "@/subagents/provider-store";
 import { revalidateSessionAfterResume } from "@/contexts/session-resume-revalidation";
@@ -87,16 +83,10 @@ function SessionProviderInternal({
 }: SessionProviderConnectionProps) {
   const queryClient = useQueryClient();
   const isConnected = useHostRuntimeIsConnected(serverId);
-  const toast = useToast();
 
   // Zustand store actions
-  const setIsPlayingAudio = useSessionStore((state) => state.setIsPlayingAudio);
-  const setAgentStreamTail = useSessionStore((state) => state.setAgentStreamTail);
-  const setAgentStreamHead = useSessionStore((state) => state.setAgentStreamHead);
-  const clearAgentStreamHead = useSessionStore((state) => state.clearAgentStreamHead);
   const setInitializingAgents = useSessionStore((state) => state.setInitializingAgents);
   const bumpHistorySyncGeneration = useSessionStore((state) => state.bumpHistorySyncGeneration);
-  const setAgents = useSessionStore((state) => state.setAgents);
   const flushAgentLastActivity = useSessionStore((state) => state.flushAgentLastActivity);
   const setPendingPermissions = useSessionStore((state) => state.setPendingPermissions);
   const updateSessionServerInfo = useSessionStore((state) => state.updateSessionServerInfo);
@@ -110,7 +100,6 @@ function SessionProviderInternal({
   const focusedTerminalId = useSessionStore(
     (state) => state.sessions[serverId]?.focusedTerminalId ?? null,
   );
-  const _sessionStateTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const appStateRef = useRef(AppState.currentState);
   const forcedTimelineTailReplacements = useRef(new TimelineReplacementRequests());
   const viewedTimelineSyncRef = useRef<ViewedTimelineOwner | null>(null);
@@ -177,8 +166,6 @@ function SessionProviderInternal({
 
     updateSessionServerInfo(serverId, daemonServerInfoFromPayload(serverInfo));
   }, [connection, serverId, updateSessionServerInfo]);
-
-  // Voice session registration is retired (issue 025 C8).
 
   // If the connection drops mid-initialization, clear pending flags
   useEffect(() => {
@@ -308,22 +295,14 @@ function SessionProviderInternal({
       if (message.type !== "agent_stream") return;
       const { agentId, event, timestamp, seq, epoch } = message.payload;
       const parsedTimestamp = new Date(timestamp);
-      const streamEvent = event;
-      if (
-        event.type === "turn_started" ||
-        event.type === "turn_completed" ||
-        event.type === "turn_failed" ||
-        event.type === "turn_canceled"
-      ) {
-      }
       const turnLiveness = deriveAgentStreamTurnLiveness([
-        { event: streamEvent, seq, epoch, timestamp: parsedTimestamp },
+        { event, seq, epoch, timestamp: parsedTimestamp },
       ]);
       if (turnLiveness.length > 0) {
         getHostRuntimeStore().applyAgentTurnLiveness(serverId, agentId, turnLiveness);
       }
       owner.enqueueStreamEvent(agentId, {
-        event: streamEvent,
+        event,
         seq,
         epoch,
         timestamp: parsedTimestamp,
@@ -457,131 +436,12 @@ function SessionProviderInternal({
     connection,
     queryClient,
     serverId,
-    setIsPlayingAudio,
-    setAgentStreamTail,
-    setAgentStreamHead,
-    clearAgentStreamHead,
-    setInitializingAgents,
-    setAgents,
     setPendingPermissions,
     notifications,
     applyWorkspaceSetupProgress,
     applyTimelineResponse,
     updateSessionServerInfo,
   ]);
-
-  const _cancelAgentRun = useCallback(
-    (agentId: string) => {
-      if (!connection) {
-        console.warn("[Session] cancelAgent skipped: daemon unavailable");
-        return;
-      }
-      void connection.cancelAgent(agentId).catch((error) => {
-        console.error("[Session] Failed to cancel agent:", error);
-      });
-    },
-    [connection],
-  );
-
-  const _deleteAgent = useCallback(
-    (agentId: string) => {
-      if (!connection) {
-        console.warn("[Session] deleteAgent skipped: daemon unavailable");
-        return;
-      }
-      void connection.deleteAgent(agentId).catch((error) => {
-        console.error("[Session] Failed to delete agent:", error);
-      });
-    },
-    [connection],
-  );
-
-  const _archiveAgent = useCallback(
-    (agentId: string) => {
-      if (!connection) {
-        console.warn("[Session] archiveAgent skipped: daemon unavailable");
-        return;
-      }
-      void connection.archiveAgent(agentId).catch((error) => {
-        console.error("[Session] Failed to archive agent:", error);
-      });
-    },
-    [connection],
-  );
-
-  const _restartServer = useCallback(
-    (reason?: string) => {
-      if (!connection) {
-        console.warn("[Session] restartServer skipped: daemon unavailable");
-        return;
-      }
-      void connection.restartServer(reason).catch((error) => {
-        console.error("[Session] Failed to restart server:", error);
-      });
-    },
-    [connection],
-  );
-
-  const _setAgentMode = useCallback(
-    (agentId: string, modeId: string) => {
-      if (!connection) {
-        console.warn("[Session] setAgentMode skipped: daemon unavailable");
-        return;
-      }
-      void connection
-        .setAgentMode(agentId, modeId)
-        .then((notice) => showProviderNoticeToast(toast, notice))
-        .catch((error) => {
-          console.error("[Session] Failed to set agent mode:", error);
-          toast.error(toErrorMessage(error));
-        });
-    },
-    [connection, toast],
-  );
-
-  const _setAgentModel = useCallback(
-    (agentId: string, modelId: string | null) => {
-      if (!connection) {
-        console.warn("[Session] setAgentModel skipped: daemon unavailable");
-        return;
-      }
-      void connection.setAgentModel(agentId, modelId).catch((error) => {
-        console.error("[Session] Failed to set agent model:", error);
-        toast.error(toErrorMessage(error));
-      });
-    },
-    [connection, toast],
-  );
-
-  const _setAgentThinkingOption = useCallback(
-    (agentId: string, thinkingOptionId: string | null) => {
-      if (!connection) {
-        console.warn("[Session] setAgentThinkingOption skipped: daemon unavailable");
-        return;
-      }
-      void connection
-        .setAgentThinkingOption(agentId, thinkingOptionId)
-        .then((notice) => showProviderNoticeToast(toast, notice))
-        .catch((error) => {
-          console.error("[Session] Failed to set agent thinking option:", error);
-          toast.error(toErrorMessage(error));
-        });
-    },
-    [connection, toast],
-  );
-
-  const _respondToPermission = useCallback(
-    (agentId: string, requestId: string, response: AgentPermissionResponse) => {
-      if (!connection) {
-        console.warn("[Session] respondToPermission skipped: daemon unavailable");
-        return;
-      }
-      void connection.respondToPermission(agentId, requestId, response).catch((error) => {
-        console.error("[Session] Failed to respond to permission:", error);
-      });
-    },
-    [connection],
-  );
 
   return children;
 }

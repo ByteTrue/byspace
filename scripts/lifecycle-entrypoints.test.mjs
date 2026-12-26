@@ -12,8 +12,11 @@ import {
   bodyOf,
   doorBody,
   escape,
+  lifecycleAskOffenders,
   lifecycleAskPattern,
   matches,
+  mcpLifecycleOffenders,
+  productSources,
   stripComments,
   structFields,
   webLifecycleMethods,
@@ -89,24 +92,90 @@ test("the manifest knows every lifecycle ask the daemon dispatches", () => {
   );
 });
 
-test("every lifecycle ask in the Go tree is sent by a declared trigger or by the daemon itself", () => {
-  const declared = new Set([
-    ...DOORS.map((door) => door.file),
-    ...Object.values(TRIGGERS).map((trigger) => trigger.file),
-  ]);
-  const undeclared = matches(new RegExp(LIFECYCLE_ASKS.map(escape).join("|")), {
-    files: (file) => file.endsWith(".go"),
-  }).filter(
-    (hit) =>
-      // The daemon dispatches its own asks, and its permission table names them.
-      !hit.file.startsWith("internal/server/") &&
-      !hit.file.startsWith("internal/authz/") &&
-      !declared.has(hit.file),
-  );
+test("every lifecycle ask in the Go and tooling trees is sent by a declared trigger or by the daemon itself", () => {
+  const undeclared = lifecycleAskOffenders();
   assert.deepEqual(
     describe(undeclared),
     [],
     "a lifecycle ask is sent from a file no door declares",
+  );
+});
+
+test("a lifecycle ask in scripts, workers or build fails", () => {
+  const stray = [
+    {
+      file: "scripts/stray-lifecycle.mjs",
+      source: 'const type = "restart_server_request";',
+    },
+    {
+      file: "workers/relay/stray_lifecycle.go",
+      source: 'package main\nconst ask = "daemon.update.install.request"',
+    },
+    {
+      file: "build/stray-lifecycle.mjs",
+      source: 'const ask = "daemon.config.reload.request";',
+    },
+  ];
+  assert.deepEqual(
+    lifecycleAskOffenders(stray)
+      .map((hit) => hit.file)
+      .sort(),
+    stray.map((entry) => entry.file).sort(),
+    "a lifecycle ask outside the declared doors did not fail",
+  );
+  assert.deepEqual(
+    lifecycleAskOffenders([
+      {
+        file: "internal/cli/update_cli.go",
+        source: 'const ask = "daemon.update.install.request";',
+      },
+      {
+        file: "internal/server/server.go",
+        source:
+          'func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw json.RawMessage) { _ = "restart_server_request" }',
+      },
+    ]),
+    [],
+    "a declared trigger and the daemon dispatch must still pass",
+  );
+});
+
+test("MCP exposes no lifecycle entry", () => {
+  const files = new Set(productSources().map((entry) => entry.file));
+  assert.ok(files.has("internal/server/mcp_server_tools.go"), "MCP tools file is not scanned");
+  assert.ok(
+    [...files].some((file) => file.startsWith("internal/server/mcp_server_")),
+    "no MCP server source is scanned",
+  );
+  assert.deepEqual(
+    describe(mcpLifecycleOffenders()),
+    [],
+    "MCP exposes a lifecycle ask, preference or implementation",
+  );
+  const defs = bodyOf("internal/server/mcp_server_tools.go", "mcpToolDefs");
+  assert.ok(defs, "mcpToolDefs is gone, so the MCP lifecycle guard has nothing to check");
+  assert.deepEqual(
+    describe(
+      mcpLifecycleOffenders([{ file: "internal/server/mcp_server_tools.go", source: defs.body }]),
+    ),
+    [],
+    "mcpToolDefs exposes a lifecycle ask",
+  );
+  const stray = mcpLifecycleOffenders([
+    {
+      file: "internal/server/mcp_server_tools.go",
+      source:
+        'func mcpToolDefs() { return []mcpToolDefinition{{operation: "daemon.update.install.request"}} }',
+    },
+    {
+      file: "internal/server/mcp_server_controls.go",
+      source: "func restart(s *Server) { s.requestControl(ControlRequest{Restart: true}) }",
+    },
+  ]);
+  assert.deepEqual(
+    stray.map((hit) => hit.file),
+    ["internal/server/mcp_server_tools.go", "internal/server/mcp_server_controls.go"],
+    "a new MCP lifecycle entry did not fail the guard",
   );
 });
 
@@ -340,6 +409,6 @@ test("the manifest is honest about what it lists", () => {
       `the manifest lists no ${surface} door`,
     );
   }
-  // 24 since the keep-awake executor moved to the daemon side and stopped being a door.
-  assert.ok(DOORS.length >= 24, `only ${DOORS.length} doors are listed; the manifest has shrunk`);
+  // 23 since the dead session restart callback was removed along with its door.
+  assert.ok(DOORS.length >= 23, `only ${DOORS.length} doors are listed; the manifest has shrunk`);
 });

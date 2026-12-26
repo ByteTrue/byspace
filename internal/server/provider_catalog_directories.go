@@ -144,9 +144,15 @@ func (s *Server) pruneProviderCatalogWorkspaces(ctx context.Context, invalidated
 		s.providerCatalogMu.Unlock()
 	}
 	if removed {
+		configHash := providerCatalogConfigHash(s.store.LoadDaemonConfig(), s.piCommand)
+		s.catalogCacheWriteMu.Lock()
 		s.providerCatalogMu.Lock()
-		s.persistProviderCatalogCacheLocked()
+		data, ok := s.providerCatalogCacheDataLocked(configHash)
 		s.providerCatalogMu.Unlock()
+		if ok {
+			s.writeProviderCatalogCache(data)
+		}
+		s.catalogCacheWriteMu.Unlock()
 	}
 	return live
 }

@@ -32,7 +32,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { DaemonConnection } from "@/daemon/daemon-connection";
-import type { AgentAttachment } from "@/protocol/messages";
+import type { AgentAttachment } from "@/protocol/agent-attachments";
 import type { AgentCapabilityFlags, ToolCallDetail } from "@/protocol/agent-types";
 import { getAgentAttachmentPillContent } from "@/attachments/attachment-pill-content";
 import {

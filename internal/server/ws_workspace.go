@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -567,38 +566,10 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		return
 	}
 	if archived := s.archivedProviderSession(provider, handle); archived != nil {
-		original := archived.Clone()
-		if strings.TrimSpace(archived.Cwd) != "" {
-			if _, ws, wsErr := s.ensureWorkspaceForCwd(archived.Cwd); wsErr != nil {
-				failImport(wsErr.Error())
-				return
-			} else if ws.WorkspaceID != "" && archived.WorkspaceID != ws.WorkspaceID {
-				archived.WorkspaceID = ws.WorkspaceID
-				if err := s.store.UpsertAgent(*archived); err != nil {
-					failImport(err.Error())
-					return
-				}
-			}
-		}
-		reopened, reopenErr := s.unarchiveAgent(ctx, archived.ID)
-		if reopenErr != nil {
-			failImport(errors.Join(reopenErr, s.rollbackArchivedImport(ctx, original, nil)).Error())
+		reopened, err := s.reopenArchivedImport(ctx, *archived, req.Overrides)
+		if err != nil {
+			failImport(err.Error())
 			return
-		}
-		if reopened == nil {
-			reopened = archived
-		}
-		if len(req.Overrides) > 0 {
-			mp, err := s.startOrGetPiAgent(*reopened)
-			if err == nil {
-				err = s.applyACPResumeOverrides(ctx, mp, req.Overrides)
-			}
-			if err != nil {
-				failImport(errors.Join(err, s.rollbackArchivedImport(ctx, original, mp)).Error())
-				return
-			}
-			restored := mp.recordSnapshot()
-			reopened = &restored
 		}
 		s.broadcastAgentUpdate(*reopened)
 		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
@@ -723,34 +694,24 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 	if strings.TrimSpace(req.WorkspaceID) != "" {
 		rec.WorkspaceID = strings.TrimSpace(req.WorkspaceID)
 	}
-	mp, err := s.startOrGetPiAgent(rec)
+	sess, agentRecord, err := s.prepareImportedSession(ctx, rec, req.Overrides)
 	if err != nil {
-		// Starting the imported agent launches its provider CLI. On a host without that CLI the
-		// error is `exec: "claude": executable file not found in $PATH`, which the import sheet
-		// renders verbatim in the user's face.
-		failImport(importFailureMessage(provider, err))
-		return
-	}
-	if err := s.applyACPResumeOverrides(ctx, mp, req.Overrides); err != nil {
-		_ = s.detachAndCloseRuntime(rec.ID, mp)
 		failImport(importFailureMessage(provider, err))
 		return
 	}
 	if spec.Protocol != "pi-rpc" && spec.Protocol != "claude-stream" && spec.Protocol != "codex-rpc" && spec.Protocol != "opencode-http" && spec.Protocol != "omp-rpc" {
-		if loader, ok := mp.session.(interface{ LoadNativeHistory(context.Context) error }); ok {
+		if loader, ok := sess.(interface{ LoadNativeHistory(context.Context) error }); ok {
 			if err := loader.LoadNativeHistory(ctx); err != nil {
-				_ = s.detachAndCloseRuntime(rec.ID, mp)
-				failImport(importFailureMessage(provider, err))
+				failImport(importFailureMessage(provider, s.rejectImportedSession(rec.ID, sess, err)))
 				return
 			}
 		}
 	}
 	if len(history) > 0 {
-		mp.seedHistory(history)
+		sess.SeedTimeline(history)
 	}
-	agentRecord := mp.recordSnapshot()
-	if err := s.store.UpsertAgent(agentRecord); err != nil {
-		_ = s.detachAndCloseRuntime(rec.ID, mp)
+	mp, err := s.commitNewAgent(agentRecord, sess)
+	if err != nil {
 		failImport(err.Error())
 		return
 	}
@@ -878,18 +839,27 @@ func (s *Server) handleCreateTerminal(ctx context.Context, sink frameSink, raw j
 	// Persist the tab list so a restart can recreate it, and let other clients see the new tab.
 	s.broadcastTerminalsChanged(sess.Cwd, sess.WorkspaceID)
 
-	nowMs := time.Now().UnixMilli()
 	_ = s.sendSessionMsg(ctx, sink, "create_terminal_response", map[string]any{
-		"terminal": map[string]any{
-			"id":          sess.ID,
-			"name":        sess.Name,
-			"cwd":         sess.Cwd,
-			"workspaceId": sess.WorkspaceID,
-			"activity":    terminalActivityPayload(sess, nowMs),
-		},
+		"terminal":  terminalInfoPayload(sess, time.Now().UnixMilli()),
 		"error":     nil,
 		"requestId": req.RequestID,
 	})
+}
+
+// Name identifies the shell. Title is a user rename, including one made by
+// another tab between the first announcement and the create response.
+func terminalInfoPayload(sess *terminal.Session, nowMs int64) map[string]any {
+	entry := map[string]any{
+		"id":          sess.ID,
+		"name":        sess.Name,
+		"cwd":         sess.Cwd,
+		"workspaceId": sess.WorkspaceID,
+		"activity":    terminalActivityPayload(sess, nowMs),
+	}
+	if title := sess.TitleValue(); title != "" {
+		entry["title"] = title
+	}
+	return entry
 }
 
 func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -918,19 +888,7 @@ func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw js
 		if checker != nil && !checker.allowsTerminalFields(t.ID, t.WorkspaceID, t.Cwd) {
 			continue
 		}
-		entry := map[string]any{
-			"id":          t.ID,
-			"name":        t.Name,
-			"cwd":         t.Cwd,
-			"workspaceId": t.WorkspaceID,
-			"activity":    terminalActivityPayload(t, nowMs),
-		}
-		// `title` is the rename the user typed; `name` stays the shell. The tab label reads the
-		// title, so omitting it left a renamed terminal looking unrenamed after a reload.
-		if title := t.TitleValue(); title != "" {
-			entry["title"] = title
-		}
-		list = append(list, entry)
+		list = append(list, terminalInfoPayload(t, nowMs))
 	}
 
 	payload := map[string]any{
@@ -1131,21 +1089,28 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 			}
 		}
 	}()
-	s.registerTerminalSubscription(sink, req.TerminalID, func() {
+	cleanupSubscription := func() {
 		unsubscribe()
 		buffer.close()
-	})
+	}
+	if !s.registerTerminalSubscription(sink, req.TerminalID, cleanupSubscription) {
+		cleanupSubscription()
+	}
 }
 
 // registerTerminalSubscription records how to detach a sink from a terminal's output.
 //
 // Keyed by sink and terminal id: the same socket may subscribe to the same terminal twice (a
 // reconnect before the old one is torn down), and both callbacks must be removable.
-func (s *Server) registerTerminalSubscription(sink frameSink, terminalID string, unsubscribe func()) {
+func (s *Server) registerTerminalSubscription(sink frameSink, terminalID string, unsubscribe func()) bool {
 	if unsubscribe == nil {
-		return
+		return false
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, connected := s.connections[sink]; !connected {
+		return false
+	}
 	if s.terminalUnsubscribers == nil {
 		s.terminalUnsubscribers = make(map[frameSink]map[string][]func())
 	}
@@ -1155,7 +1120,7 @@ func (s *Server) registerTerminalSubscription(sink frameSink, terminalID string,
 		s.terminalUnsubscribers[sink] = byTerminal
 	}
 	byTerminal[terminalID] = append(byTerminal[terminalID], unsubscribe)
-	s.mu.Unlock()
+	return true
 }
 
 // releaseTerminalSubscriptions detaches a sink from one terminal, or from all when terminalID
@@ -1207,6 +1172,10 @@ func (s *Server) terminalDeliveredRevision(sink frameSink, terminalID string) (i
 // client keeps its grid across a workspace switch, and a snapshot would clear it.
 func (s *Server) markTerminalDelivered(sink frameSink, terminalID string, revision int64) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, connected := s.connections[sink]; !connected {
+		return
+	}
 	if s.terminalDelivered == nil {
 		s.terminalDelivered = make(map[frameSink]map[string]int64)
 	}
@@ -1216,7 +1185,6 @@ func (s *Server) markTerminalDelivered(sink frameSink, terminalID string, revisi
 		s.terminalDelivered[sink] = byTerminal
 	}
 	byTerminal[terminalID] = revision
-	s.mu.Unlock()
 }
 
 // Terminal output backpressure limits, ported from terminal-restore.ts.
@@ -1464,13 +1432,15 @@ func (s *Server) clearTerminalAttention(terminalID string) {
 	s.mu.Lock()
 	slot, ok := s.terminalSlotsByID[terminalID]
 	session := s.terminals[slot]
+	cwd, workspaceID := "", ""
+	if ok && session != nil {
+		cwd, workspaceID = session.Cwd, session.WorkspaceID
+	}
+	s.mu.Unlock()
 	if !ok || session == nil || session.AttentionReason() == "" {
-		s.mu.Unlock()
 		return
 	}
 	session.ClearAttention()
-	cwd, workspaceID := session.Cwd, session.WorkspaceID
-	s.mu.Unlock()
 	s.broadcastTerminalsChanged(cwd, workspaceID)
 }
 

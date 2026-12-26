@@ -20,6 +20,22 @@ const (
 	PIDFilename       = "byspace.pid"
 )
 
+// Core paths are relative to the home directory. Use forward slashes for
+// archive names and filepath.Join for native filesystem paths.
+const (
+	ConfigFilename   = "config.json"
+	ProjectsFile     = "projects/projects.json"
+	WorkspacesFile   = "projects/workspaces.json"
+	LabelCatalogFile = "projects/labels.json"
+	SchedulesDir     = "schedules"
+)
+
+// CoreFiles returns the fixed backup allow-list. Schedule records are
+// enumerated separately under SchedulesDir.
+func CoreFiles() []string {
+	return []string{ConfigFilename, ProjectsFile, WorkspacesFile, LabelCatalogFile}
+}
+
 // VAPIDKeys holds P-256 Web Push VAPID keys encoded as unpadded base64url.
 type VAPIDKeys struct {
 	PublicKey  string `json:"publicKey"`

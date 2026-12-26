@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { ServerInfoStatusPayloadSchema } from "./server-info.js";
 import {
   FileSubscribeRequestSchema,
   FileSubscribeResponseSchema,
@@ -6,7 +7,6 @@ import {
   FileUpdateSchema,
   FileWriteRequestSchema,
   FileWriteResponseSchema,
-  ServerInfoStatusPayloadSchema,
 } from "./messages.js";
 
 describe("workspace file editing messages", () => {

@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { WSOutboundMessageSchema as GeneratedOutboundSchema } from "./generated/validation/ws-outbound.aot.js";
 import { describe, expect, test } from "vitest";
 import {
   RecentProviderSessionDescriptorPayloadSchema,
   SessionInboundMessageSchema,
   SessionOutboundMessageSchema,
+  WSOutboundMessageSchema,
   WorkspaceCreateRequestSchema,
   WorkspaceDescriptorPayloadSchema,
 } from "./messages.js";
@@ -1089,8 +1091,8 @@ describe("workspace message schemas", () => {
     });
   });
 
-  test("parses legacy fetch_agents_response checkout payloads without worktreeRoot", () => {
-    const result = SessionOutboundMessageSchema.safeParse({
+  test("directory validators require the recorded checkout root instead of inferring it from cwd", () => {
+    const response = (checkoutFields: Record<string, unknown>) => ({
       type: "fetch_agents_response",
       payload: {
         requestId: "req-1",
@@ -1132,12 +1134,13 @@ describe("workspace message schemas", () => {
               projectKey: "remote:github.com/acme/repo",
               projectName: "acme/repo",
               checkout: {
-                cwd: "C:\\repo",
+                cwd: "C:\\repo\\pkg",
                 isGit: true,
                 currentBranch: "main",
                 remoteUrl: "https://github.com/acme/repo.git",
                 isBySpaceOwnedWorktree: false,
                 mainRepoRoot: null,
+                ...checkoutFields,
               },
             },
           },
@@ -1150,16 +1153,30 @@ describe("workspace message schemas", () => {
       },
     });
 
-    expect(result.success).toBe(true);
-    if (!result.success) {
-      return;
+    for (const validator of [WSOutboundMessageSchema, GeneratedOutboundSchema]) {
+      const validate = (fields: Record<string, unknown>) =>
+        validator.safeParse({ type: "session", message: response(fields) });
+      const directory = { isGit: false, worktreeRoot: null, currentBranch: null, remoteUrl: null };
+      const owned = { isBySpaceOwnedWorktree: true, worktreeRoot: "C:\\repo" };
+      expect(validate(directory).success).toBe(true);
+      expect(validate({ ...directory, currentBranch: "main" }).success).toBe(false);
+      expect(validate(owned).success).toBe(false);
+      expect(validate({ ...owned, mainRepoRoot: "C:\\main" }).success).toBe(true);
+      expect(validate({}).success).toBe(false);
+      expect(validate({ worktreeRoot: null }).success).toBe(false);
+      expect(validate({ worktreeRoot: "C:\\repo" })).toMatchObject({
+        success: true,
+        data: {
+          message: {
+            payload: {
+              entries: [
+                { project: { checkout: { worktreeRoot: "C:\\repo", cwd: "C:\\repo\\pkg" } } },
+              ],
+            },
+          },
+        },
+      });
     }
-
-    if (result.data.type !== "fetch_agents_response") {
-      throw new Error("expected fetch_agents_response");
-    }
-    const checkout = result.data.payload.entries[0]?.project.checkout;
-    expect(checkout?.worktreeRoot).toBe("C:\\repo");
   });
 
   test("workspace summary allows omitted forge and round-trips a present forge", () => {

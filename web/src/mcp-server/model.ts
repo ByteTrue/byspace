@@ -1,12 +1,12 @@
+import type { DaemonPermission } from "@/protocol/daemon-permissions";
 import type {
-  DaemonPermission,
   McpServerApproval,
   McpServerConfigureAuthPatch,
   McpServerCredential,
   McpServerStatus,
   SessionOutboundMessage,
-  TunnelProviderInfo,
 } from "@/protocol/messages";
+import type { TunnelProviderInfo } from "@/protocol/tunnels";
 
 /** A daemon subscription as the client hands it out: a snapshot, then change messages. */
 export interface McpServerObservation<Snapshot> {

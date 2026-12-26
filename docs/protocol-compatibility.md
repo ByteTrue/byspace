@@ -12,7 +12,7 @@ is not a supported peer. There is no shim for it.
 
 ## Schema rules
 
-Schemas live in `web/src/protocol/messages.ts`. New RPC names follow [rpc-namespacing.md](rpc-namespacing.md).
+Wire protocol schemas live under `web/src/protocol/` — `messages.ts` plus domain modules. The parity audits parse those modules with the TypeScript compiler AST and resolve imports, re-exports, `.shape` access and `schemaRef` payloads, so splitting a declaration into a domain module does not require changing an audit list. Client-local persistence schemas belong in their state homes (`web/src/stores/`, `web/src/panels/`, `web/src/runtime/replica-cache/`, `web/src/types/host-connection.ts`), not the wire protocol. `scripts/web-layout.test.mjs` enforces this boundary and allows domain-split wire schemas under `web/src/protocol/`; Protocol module guards in `scripts/go-parity-audit.test.mjs` reject import cycles and re-export barrels. New RPC names follow [rpc-namespacing.md](rpc-namespacing.md).
 
 - Change both sides in the same commit. Removing a field, narrowing a type, and flipping optional to required are all allowed — the daemon and app that parse the new shape ship together.
 - Wire schemas are pure structural declarations. No `.transform()`, `.catch()`, or `.preprocess()` on WebSocket message schemas — normalization happens in an explicit pass after validation. The reason is in [protocol-validation.md](protocol-validation.md): inbound validators are generated, and the generator only compiles pure schemas.

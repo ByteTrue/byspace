@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { ServerInfoStatusPayloadSchema } from "./server-info.js";
 import {
   AgentSkillsSaveSelectionRequestSchema,
   MutableDaemonConfigSchema,
-  ServerInfoStatusPayloadSchema,
   SessionInboundMessageSchema,
   SessionOutboundMessageSchema,
-} from "./messages";
+} from "./messages.js";
 
 describe("agent skills protocol", () => {
   it("parses dotted selection requests and confirmation", () => {

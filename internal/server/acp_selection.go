@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -61,52 +62,68 @@ func applyACPSessionInfo(rec *store.AgentRecord, state *sdk.SessionState) {
 	}
 }
 
-func (s *Server) applyACPResumeOverrides(ctx context.Context, mp *managedPi, overrides map[string]any) error {
-	session, ok := mp.session.(*providers.ACPSession)
+func negotiateACPResumeOverrides(ctx context.Context, sess providers.ManagedSession, provider string, overrides map[string]any) (*sdk.SessionState, error) {
+	session, ok := sess.(*providers.ACPSession)
 	if !ok || len(overrides) == 0 {
-		return nil
+		return nil, nil
 	}
 	if model, _ := overrides["model"].(string); strings.TrimSpace(model) != "" && model != "default" {
-		if _, err := session.SetModel(ctx, mp.recordSnapshot().Provider, model); err != nil {
-			return err
+		if _, err := session.SetModel(ctx, provider, model); err != nil {
+			return nil, err
 		}
 	}
 	if mode, _ := overrides["modeId"].(string); strings.TrimSpace(mode) != "" && mode != "default" {
 		if err := session.SetMode(ctx, mode); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if thinking, _ := overrides["thinkingOptionId"].(string); strings.TrimSpace(thinking) != "" && thinking != "default" {
 		if err := session.SetThinkingLevel(ctx, thinking); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	state, err := session.GetState(ctx)
-	if err != nil {
-		return err
-	}
-	rec := mp.mutateRecord(func(rec *store.AgentRecord) { applyACPSelection(rec, state) })
-	return s.store.UpsertAgent(rec)
+	return session.GetState(ctx)
 }
 
 // A failed multi-step selection can still change native state. Keep that confirmed
 // state for controls and the next launch without persisting any rejected request.
 func (s *Server) syncACPSelection(ctx context.Context, mp *managedPi) {
 	state, err := acpSelectionState(ctx, mp.session)
-	if err != nil || state == nil {
+	if err != nil || state == nil || s.checkAgentControl(mp) != nil {
 		return
 	}
-	if err := s.checkAgentControl(mp); err != nil {
+	rec, err := s.persistACPSelection(mp, state)
+	if err != nil {
+		slog.Error("persist confirmed ACP selection", "agentId", mp.recordSnapshot().ID, "error", err)
 		return
-	}
-	s.mu.Lock()
-	rec := mp.mutateRecord(func(rec *store.AgentRecord) {
-		applyACPSelection(rec, state)
-		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	})
-	s.mu.Unlock()
-	if err := s.store.UpsertAgent(rec); err != nil {
-		slog.Error("persist confirmed ACP selection", "agentId", rec.ID, "error", err)
 	}
 	s.broadcastAgentUpdate(rec)
+}
+
+func (s *Server) persistACPSelection(mp *managedPi, state *sdk.SessionState) (store.AgentRecord, error) {
+	owner := mp.recordSnapshot()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	apply := func(rec *store.AgentRecord) {
+		applyACPSelection(rec, state)
+		rec.UpdatedAt = now
+	}
+	_, updated, err := s.store.UpdateAgent(owner.ID, func(rec *store.AgentRecord) bool {
+		if rec.Provider != owner.Provider || rec.ArchivedAt != nil || !samePersistenceIdentity(rec.Persistence, owner.Persistence) {
+			return false
+		}
+		apply(rec)
+		return true
+	})
+	if err != nil {
+		return store.AgentRecord{}, err
+	}
+	if !updated {
+		return store.AgentRecord{}, errors.New("agent changed before saving selection")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.agents[owner.ID] != mp || mp.closing.Load() {
+		return store.AgentRecord{}, errors.New("agent session changed while saving selection")
+	}
+	return mp.mutateRecord(apply), nil
 }

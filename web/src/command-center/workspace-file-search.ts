@@ -9,7 +9,6 @@ import {
   useHostRuntimeIsConnected,
 } from "@/runtime/host-runtime";
 import { openWorkspaceFileFromExplorer } from "@/screens/workspace/workspace-file-open-command";
-import { scorePathMatch } from "@/protocol/search/text-match";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { usePanelStore } from "@/stores/panel-store";
 import { useWorkspaceDirectory } from "@/stores/session-store-hooks";
@@ -18,24 +17,39 @@ import { clearCommandCenterFocusRestoreElement } from "@/command-center/command-
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import {
   describeWorkspaceFilePath,
+  selectWorkspaceFileSearchEntries,
+  workspaceFileSearchQueryKey,
   type WorkspaceFileSearchEntry,
+  type WorkspaceFileSearchResult,
 } from "./workspace-file-search-model";
 
 const FILE_SEARCH_DEBOUNCE_MS = 100;
 const FILE_SEARCH_LIMIT = 100;
 
+export type WorkspaceFileSearchConnection = Pick<DaemonConnection, "getDirectorySuggestions">;
+
+export interface WorkspaceFileSearchQueryScope {
+  serverId: string;
+  cwd: string | null;
+  connection: WorkspaceFileSearchConnection | null;
+  connected: boolean;
+  epoch: number;
+}
+
 interface FileSearchRequest {
   serverId: string;
-  workspaceId: string | null;
-  cwd: string | null;
+  cwd: string;
   epoch: number;
   query: string;
 }
 
-function fileSearchQuery(connection: DaemonConnection | null, request: FileSearchRequest) {
-  const { serverId, workspaceId, cwd, epoch, query } = request;
+function fileSearchQuery(
+  connection: WorkspaceFileSearchConnection | null,
+  request: FileSearchRequest,
+) {
+  const { serverId, cwd, epoch, query } = request;
   if (!connection || !cwd) return skipToken;
-  return async function searchFiles() {
+  return async function searchFiles(): Promise<WorkspaceFileSearchResult | null> {
     const payload = await connection.getDirectorySuggestions({
       cwd,
       query,
@@ -45,8 +59,56 @@ function fileSearchQuery(connection: DaemonConnection | null, request: FileSearc
     });
     if (payload.error) return null;
     const entries = payload.entries.map(({ path }) => describeWorkspaceFilePath(path));
-    return { serverId, workspaceId, cwd, epoch, entries };
+    return { serverId, cwd, epoch, entries };
   };
+}
+
+export function useWorkspaceFileSearchQuery(input: {
+  enabled: boolean;
+  query: string;
+  scope: WorkspaceFileSearchQueryScope;
+}): {
+  entries: readonly WorkspaceFileSearchEntry[];
+  loading: boolean;
+  failed: boolean;
+} {
+  const { serverId, cwd, connection, connected, epoch } = input.scope;
+  const query = useDebouncedValue(input.query, input.query.trim() ? FILE_SEARCH_DEBOUNCE_MS : 0);
+  const active = input.enabled && cwd !== null;
+  const online = connected && Boolean(connection);
+  const debouncing = input.query !== query;
+  const enabled = active && online && !debouncing;
+  const queryFn = fileSearchQuery(connection, { serverId, cwd: cwd ?? "", epoch, query });
+  const search = useFetchQuery({
+    queryKey: workspaceFileSearchQueryKey(serverId, cwd, query),
+    enabled,
+    dataShape: "list",
+    staleTimeMs: 0,
+    gcTime: 0,
+    retry: false,
+    queryFn,
+  });
+  const pending = debouncing || search.isFetching || search.isPending;
+  const loading = active && online && pending;
+  const rejected = search.isError || search.data === null;
+  const failed = active && (!online || (!loading && rejected));
+
+  const entries = useMemo(
+    () =>
+      selectWorkspaceFileSearchEntries({
+        active,
+        failed,
+        loading,
+        serverId,
+        cwd,
+        epoch,
+        query: input.query,
+        data: search.data,
+      }),
+    [active, cwd, epoch, failed, input.query, loading, search.data, serverId],
+  );
+
+  return { entries, loading, failed };
 }
 
 export function useWorkspaceFileSearch(input: { enabled: boolean; query: string }): {
@@ -62,25 +124,11 @@ export function useWorkspaceFileSearch(input: { enabled: boolean; query: string 
   const connection = useHostRuntimeConnection(serverId);
   const connected = useHostRuntimeIsConnected(serverId);
   const epoch = useHostRuntimeConnectionEpoch(serverId);
-  const query = useDebouncedValue(input.query, input.query.trim() ? FILE_SEARCH_DEBOUNCE_MS : 0);
-  const active = input.enabled && cwd !== null;
-  const online = connected && Boolean(connection);
-  const debouncing = input.query !== query;
-  const enabled = active && online && !debouncing;
-  const queryFn = fileSearchQuery(connection, { serverId, workspaceId, cwd, epoch, query });
-  const search = useFetchQuery({
-    queryKey: ["command-center-files", serverId, workspaceId, cwd, epoch, query],
-    enabled,
-    dataShape: "list",
-    staleTimeMs: 0,
-    gcTime: 0,
-    retry: false,
-    queryFn,
+  const { entries, loading, failed } = useWorkspaceFileSearchQuery({
+    enabled: input.enabled,
+    query: input.query,
+    scope: { serverId, cwd, connection, connected, epoch },
   });
-  const pending = debouncing || search.isFetching || search.isPending;
-  const loading = active && online && pending;
-  const rejected = search.isError || search.data === null;
-  const failed = active && (!online || (!loading && rejected));
 
   const openFile = useCallback(
     (path: string) => {
@@ -103,17 +151,6 @@ export function useWorkspaceFileSearch(input: { enabled: boolean; query: string 
     },
     [serverId, workspaceId],
   );
-
-  // Keep matching rows while typing, but never carry them across a workspace or reconnect.
-  const entries = useMemo(() => {
-    const data = search.data;
-    if (!active || failed || !data) return [];
-    const sameWorkspace = data.serverId === serverId && data.workspaceId === workspaceId;
-    const sameSource = data.cwd === cwd && data.epoch === epoch;
-    if (!sameWorkspace || !sameSource) return [];
-    if (!loading) return data.entries;
-    return data.entries.filter((entry) => scorePathMatch(input.query.trim(), entry.path));
-  }, [active, cwd, epoch, failed, input.query, loading, search.data, serverId, workspaceId]);
 
   return { entries, loading, failed, openFile };
 }

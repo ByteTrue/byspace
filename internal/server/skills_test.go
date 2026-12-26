@@ -85,7 +85,7 @@ func TestSkillInstallRequiresAnExplicitSelection(t *testing.T) {
 }
 
 func TestSkillsInstallAndUninstallRemovesAllManagedSkillDirs(t *testing.T) {
-	sourceDir := resolveSkillsSourceDir()
+	sourceDir := bundledSkillsForTest(t)
 	if sourceDir == "" {
 		t.Fatal("expected non-empty bundled skills sourceDir")
 	}

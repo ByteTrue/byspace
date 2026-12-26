@@ -12,7 +12,7 @@ For testing rules, see [testing.md](testing.md).
 - **Functional and declarative** over object-oriented.
 - **`function` declarations** over arrow function assignments.
 - **`interface`** over `type` when both work.
-- **No `index.ts` barrel files** that only re-export — they create indirection and circular-dep risk. Import from the source.
+- **No pure re-export modules** (including `index.ts` barrels) — they create indirection and circular-dep risk. Import from the source.
 
 ## Shell scripts
 
@@ -54,6 +54,12 @@ For testing rules, see [testing.md](testing.md).
 - Fail explicitly. If the caller asked for X and X isn't available, throw — don't silently substitute Y.
 - Every fallible user action owns explicit pending, success, and failure UI. Console logs and unverified platform alerts do not satisfy this contract. See [testing.md](testing.md#fallible-user-actions).
 - A capability advertised to a client means the current runtime can perform the action, not merely that its RPC handler exists. If an unavailable action needs explanatory UI, send the runtime fact or reason separately and keep the server-side refusal fail-closed.
+
+## Go state and lifetimes
+
+- Copy the state you need and release its lock before calling another module, writing to disk or sending to a client. A struct copy still shares its maps and slices. Check that the result still applies before publishing it.
+- A background task needs an owner that stops it and waits for it. Launch child processes through `internal/proc`. See [Server ownership](adr/0014-server-deep-modules-and-concurrency-invariants.md).
+- Distinguish missing data from unreadable data. Preserve an unreadable record and report the failure. Check that sibling entry points honour the same persistence and notification contract.
 
 ## Density
 

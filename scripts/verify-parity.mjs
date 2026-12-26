@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { spawn } from "node:child_process";
+import { terminateProcessTree } from "./child-process-tree.mjs";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainModule } from "./is-main-module.mjs";
 
 // One final gate for parity work: build both halves, run static checks/audits/guards, targeted Go
 // suites, web unit/browser tests, and the five pairing browser E2E specs. Review fixes must rerun
@@ -128,9 +130,9 @@ Options:
   -h, --help             Show this help`);
 }
 
-function resolveExecutable(command) {
+export function resolveExecutable(command, platform = process.platform) {
   if (command === "node") return process.execPath;
-  if (command === "npm") return process.platform === "win32" ? "npm.cmd" : "npm";
+  if (command === "npm") return platform === "win32" ? "npm.cmd" : "npm";
   return command;
 }
 
@@ -138,63 +140,341 @@ function formatStep(step) {
   return `${step.command} ${step.args.join(" ")}`;
 }
 
-function isMainModule() {
-  return process.argv[1] && resolve(fileURLToPath(import.meta.url)) === resolve(process.argv[1]);
+// cmd.exe parses a .cmd/.bat line with its own quoting rules, while Node refuses to spawn a
+// batch file directly and shell:true concatenates argv without escaping. Keep argument text out
+// of the command line: quote each argument for the C runtime and pass it through an environment
+// variable, then reference only those fixed variable names from the cmd.exe /s /c line.
+const WINDOWS_COMMAND_ENV = "BYSPACE_VERIFY_COMMAND";
+const WINDOWS_ARG_ENV_PREFIX = "BYSPACE_VERIFY_ARG_";
+function hasUnsafeWindowsArgument(value) {
+  return value.includes("\0") || value.includes("\r") || value.includes("\n");
 }
 
-function runCli() {
-  const options = parseArgs(process.argv.slice(2));
-  if (options.help) {
+function hasUnsafeWindowsCommandPath(value) {
+  return value.includes('"') || hasUnsafeWindowsArgument(value);
+}
+
+function readEnv(env, name) {
+  const key = Object.keys(env).find((candidate) => candidate.toLowerCase() === name.toLowerCase());
+  return key === undefined ? undefined : env[key];
+}
+
+function resolveCmdShell(env) {
+  const comspec = readEnv(env, "ComSpec");
+  if (comspec && win32.isAbsolute(comspec) && win32.basename(comspec).toLowerCase() === "cmd.exe") {
+    return comspec;
+  }
+  const root = readEnv(env, "SystemRoot") || readEnv(env, "WINDIR") || "C:\\Windows";
+  return win32.join(root, "System32", "cmd.exe");
+}
+
+function isWindowsBatchFile(command) {
+  const extension = win32.extname(command).toLowerCase();
+  return extension === ".cmd" || extension === ".bat";
+}
+
+function resolveWindowsBatchPath(command, { env, cwd }) {
+  if (win32.isAbsolute(command)) return command;
+  if (/[\\/]/.test(command)) return win32.resolve(cwd, command);
+  const pathValue = readEnv(env, "Path") || "";
+  const pathExtensions = (readEnv(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD")
+    .split(";")
+    .filter(Boolean);
+  const names = [command];
+  if (!win32.extname(command)) {
+    for (const extension of pathExtensions) names.push(`${command}${extension}`);
+  }
+  for (const entry of [cwd, ...pathValue.split(";")]) {
+    const directory = entry.trim().replace(/^"(.*)"$/, "$1");
+    if (!directory) continue;
+    for (const name of names) {
+      const candidate = win32.join(directory, name);
+      if (existsSync(candidate) && statSync(candidate).isFile()) return candidate;
+    }
+  }
+  throw new Error(`Command not found on PATH: ${command}`);
+}
+
+// The C runtime understands backslash-escaped quotes, but cmd.exe does not, so doubled quotes
+// keep cmd.exe's quote state balanced while reaching the child as one literal quote. Backslashes
+// before a quote or the closing quote are doubled for the C runtime parser.
+function quoteWindowsArgument(argument) {
+  if (hasUnsafeWindowsArgument(argument)) {
+    throw new Error("Windows batch arguments cannot contain a newline or NUL");
+  }
+  let quoted = '"';
+  let backslashes = 0;
+  for (const character of argument) {
+    if (character === "\\") {
+      backslashes += 1;
+      quoted += character;
+      continue;
+    }
+    if (character === '"') {
+      quoted += "\\".repeat(backslashes) + '""';
+    } else {
+      quoted += character;
+    }
+    backslashes = 0;
+  }
+  quoted += "\\".repeat(backslashes) + '"';
+  return quoted;
+}
+
+function createWindowsBatchInvocation(batchPath, args, env) {
+  if (hasUnsafeWindowsCommandPath(batchPath)) {
+    throw new Error(`Windows batch command path is unsafe: ${batchPath}`);
+  }
+  const childEnv = { ...env, [WINDOWS_COMMAND_ENV]: batchPath };
+  const argumentRefs = args.map((argument, index) => {
+    const name = `${WINDOWS_ARG_ENV_PREFIX}${index}`;
+    childEnv[name] = quoteWindowsArgument(argument);
+    return `%${name}%`;
+  });
+  const commandLine =
+    argumentRefs.length === 0
+      ? `""%${WINDOWS_COMMAND_ENV}%""`
+      : `""%${WINDOWS_COMMAND_ENV}%" ${argumentRefs.join(" ")}"`;
+  return {
+    command: resolveCmdShell(env),
+    args: ["/d", "/e:ON", "/v:OFF", "/s", "/c", commandLine],
+    env: childEnv,
+    options: { windowsVerbatimArguments: true },
+  };
+}
+
+export function createCommandInvocation(command, args, options = {}) {
+  const { platform = process.platform, env = process.env, cwd = ROOT } = options;
+  const executable = resolveExecutable(command, platform);
+  if (platform === "win32" && isWindowsBatchFile(executable)) {
+    const batchPath = resolveWindowsBatchPath(executable, { env, cwd });
+    return createWindowsBatchInvocation(batchPath, args, env);
+  }
+  return { command: executable, args, env, options: {} };
+}
+
+function failedResult(error) {
+  return { ok: false, status: null, signal: null, error, aborted: false, interruption: null };
+}
+
+function cancelledResult(interruption) {
+  return { ok: false, status: null, signal: null, error: null, aborted: true, interruption };
+}
+
+function interruptionLabel(reason) {
+  if (typeof reason === "string" && reason) return reason;
+  if (reason instanceof Error && reason.message) return reason.message;
+  return "aborted";
+}
+
+function interruptionExitCode(interruption) {
+  if (interruption === "SIGINT") return 130;
+  if (interruption === "SIGTERM") return 143;
+  return 1;
+}
+
+// keepGoing must not swallow Ctrl+C: each signal cancels the active step and its descendants.
+function installSignalHandlers(controller) {
+  const onSigint = () => controller.abort("SIGINT");
+  const onSigterm = () => controller.abort("SIGTERM");
+  process.once("SIGINT", onSigint);
+  process.once("SIGTERM", onSigterm);
+  return () => {
+    process.off("SIGINT", onSigint);
+    process.off("SIGTERM", onSigterm);
+  };
+}
+
+export function runVerificationCommand(step, options = {}) {
+  const {
+    cwd = ROOT,
+    env = process.env,
+    platform = process.platform,
+    stdio = "inherit",
+    signal,
+  } = options;
+  if (signal?.aborted) return Promise.resolve(cancelledResult(interruptionLabel(signal.reason)));
+  let invocation;
+  try {
+    invocation = createCommandInvocation(step.command, step.args, { cwd, env, platform });
+  } catch (error) {
+    return Promise.resolve(failedResult(error));
+  }
+  let resolvePromise;
+  const resultPromise = new Promise((resolveResult) => {
+    resolvePromise = resolveResult;
+  });
+  let settled = false;
+  let spawnError = null;
+  let aborted = false;
+  let interruption = null;
+  let cleanup = Promise.resolve();
+  let child;
+  const finish = (result) => {
+    if (settled) return;
+    settled = true;
+    signal?.removeEventListener("abort", onAbort);
+    resolvePromise(cleanup.then((error) => (error ? { ...result, ok: false, error } : result)));
+  };
+  const onAbort = () => {
+    if (aborted) return;
+    aborted = true;
+    interruption = interruptionLabel(signal.reason);
+    cleanup = terminateProcessTree(child, { platform, env }).catch((error) => error);
+  };
+  try {
+    child = spawn(invocation.command, invocation.args, {
+      cwd,
+      env: invocation.env,
+      stdio,
+      windowsHide: platform === "win32",
+      ...invocation.options,
+      detached: platform !== "win32",
+    });
+  } catch (error) {
+    finish(failedResult(error));
+    return resultPromise;
+  }
+  signal?.addEventListener("abort", onAbort, { once: true });
+  if (signal?.aborted) onAbort();
+  child.once("error", (error) => {
+    spawnError = error;
+    if (child.pid === undefined) {
+      finish({ ...failedResult(error), aborted, interruption: aborted ? interruption : null });
+    }
+  });
+  child.once("close", (code, exitSignal) => {
+    finish({
+      ok: !spawnError && !aborted && code === 0,
+      status: code,
+      signal: exitSignal,
+      error: spawnError,
+      aborted,
+      interruption: aborted ? interruption : null,
+    });
+  });
+  return resultPromise;
+}
+
+function describeCommandFailure(result) {
+  if (result.error) return `could not start: ${result.error.message}`;
+  if (result.status !== null && result.status !== undefined) return `exit ${result.status}`;
+  if (result.signal) return `signal ${result.signal}`;
+  return "error";
+}
+
+function stepOutcome(step, result, { keepGoing, errorLog }) {
+  if (result.ok) return { interrupted: null, stop: false };
+  if (result.aborted) {
+    const interrupted = result.interruption ?? "aborted";
+    errorLog(`\n✗ ${step.name} interrupted (${interrupted})`);
+    return { interrupted, stop: true };
+  }
+  errorLog(`\n✗ ${step.name} failed (${describeCommandFailure(result)})`);
+  return { interrupted: null, stop: !keepGoing };
+}
+
+function logVerificationSummary(results, total, interrupted, log) {
+  log("\nVerification summary:");
+  for (const result of results) {
+    log(`  ${result.ok ? "✓" : "✗"} ${result.name}`);
+  }
+  if (results.length >= total) return;
+  const reason = interrupted ? "interruption" : "failure";
+  log(`  (${total - results.length} step(s) skipped after ${reason})`);
+}
+
+export async function runVerificationSteps(steps, options = {}) {
+  const {
+    keepGoing = false,
+    cwd = ROOT,
+    env = process.env,
+    platform = process.platform,
+    signal,
+    stdio = "inherit",
+    log = console.log,
+    errorLog = console.error,
+  } = options;
+  const results = [];
+  let interrupted = null;
+  for (let index = 0; index < steps.length; index += 1) {
+    if (signal?.aborted) {
+      interrupted = interruptionLabel(signal.reason);
+      break;
+    }
+    const step = steps[index];
+    log(`\n[${index + 1}/${steps.length}] ${step.name}: ${formatStep(step)}`);
+    const result = await runVerificationCommand(step, { cwd, env, platform, stdio, signal });
+    results.push({ name: step.name, ok: result.ok });
+    const outcome = stepOutcome(step, result, { keepGoing, errorLog });
+    if (outcome.interrupted) interrupted = outcome.interrupted;
+    if (outcome.stop) break;
+  }
+  logVerificationSummary(results, steps.length, interrupted, log);
+  if (interrupted) return { exitCode: interruptionExitCode(interrupted), results, interrupted };
+  const allOk = results.every((result) => result.ok) && results.length === steps.length;
+  return { exitCode: allOk ? 0 : 1, results, interrupted: null };
+}
+
+function pairingSpecsPresent() {
+  for (const spec of PAIRING_E2E_SPECS) {
+    if (existsSync(join(ROOT, "web", spec))) continue;
+    console.error(`Missing pairing E2E spec: web/${spec}`);
+    return false;
+  }
+  return true;
+}
+
+function createCliSignal(options) {
+  const controller = new AbortController();
+  if (options.signal) return { signal: options.signal, cleanup: () => {} };
+  const cleanup = options.handleSignals === false ? () => {} : installSignalHandlers(controller);
+  return { signal: controller.signal, cleanup };
+}
+
+export async function runCli(options = {}) {
+  const argv = options.argv ?? process.argv.slice(2);
+  const parsed = parseArgs(argv);
+  if (parsed.help) {
     printHelp();
     return 0;
   }
-  const allSteps = createVerificationSteps();
-  for (const spec of PAIRING_E2E_SPECS) {
-    if (!existsSync(join(ROOT, "web", spec))) {
-      console.error(`Missing pairing E2E spec: web/${spec}`);
-      return 1;
-    }
-  }
-  const steps = selectSteps(allSteps, options);
-  if (options.list) {
-    for (const step of steps) console.log(`${step.name}: ${formatStep(step)}`);
+  if (!options.steps && !pairingSpecsPresent()) return 1;
+  const allSteps = options.steps ?? createVerificationSteps(options.repoRoot ?? ROOT);
+  const steps = selectSteps(allSteps, parsed);
+  const log = options.log ?? console.log;
+  const errorLog = options.errorLog ?? console.error;
+  if (parsed.list) {
+    for (const step of steps) log(`${step.name}: ${formatStep(step)}`);
     return 0;
   }
   if (steps.length === 0) {
-    console.error("No verification steps matched --only.");
+    errorLog("No verification steps matched --only.");
     return 1;
   }
-  const results = [];
-  for (let i = 0; i < steps.length; i++) {
-    const step = steps[i];
-    console.log(`\n[${i + 1}/${steps.length}] ${step.name}: ${formatStep(step)}`);
-    const result = spawnSync(resolveExecutable(step.command), step.args, {
-      cwd: ROOT,
-      env: process.env,
-      stdio: "inherit",
+  const { signal, cleanup } = createCliSignal(options);
+  try {
+    const outcome = await runVerificationSteps(steps, {
+      keepGoing: parsed.keepGoing,
+      cwd: options.cwd ?? ROOT,
+      env: options.env ?? process.env,
+      platform: options.platform ?? process.platform,
+      stdio: options.stdio ?? "inherit",
+      signal,
+      log,
+      errorLog,
     });
-    const ok = result.status === 0;
-    results.push({ name: step.name, ok });
-    if (!ok) {
-      console.error(`\n✗ ${step.name} failed (exit ${result.status ?? result.signal ?? "error"})`);
-      if (!options.keepGoing) break;
-    }
+    return outcome.exitCode;
+  } finally {
+    cleanup();
   }
-  console.log("\nVerification summary:");
-  for (const result of results) {
-    console.log(`  ${result.ok ? "✓" : "✗"} ${result.name}`);
-  }
-  if (results.length < steps.length) {
-    console.log(`  (${steps.length - results.length} step(s) skipped after failure)`);
-  }
-  return results.every((result) => result.ok) && results.length === steps.length ? 0 : 1;
 }
 
-if (isMainModule()) {
+if (isMainModule(import.meta.url)) {
   try {
-    process.exit(runCli());
+    process.exitCode = await runCli();
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
+    process.exitCode = 1;
   }
 }

@@ -107,6 +107,8 @@ type connectedHosts struct {
 	closed           bool
 	nextGen          uint64
 	activeRouteCount atomic.Int64
+	// wg tracks each long-lived runLink supervisor so close waits for them to exit.
+	wg sync.WaitGroup
 
 	onChanged func()
 }
@@ -237,7 +239,11 @@ func (r *connectedHosts) startLocked(row *storedConnectedHost) {
 	r.live[row.RegistrationID] = live
 	regID := row.RegistrationID
 	generation := row.generation
-	go r.runLink(ctx, regID, generation, live)
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		r.runLink(ctx, regID, generation, live)
+	}()
 }
 
 func (r *connectedHosts) stopLinkLocked(registrationID, routeCode, routeMessage string) {
@@ -669,6 +675,8 @@ func (r *connectedHosts) close() {
 	}
 	r.rows = nil
 	r.mu.Unlock()
+	// No startLocked can add work after closed is set, so wait for every link supervisor.
+	r.wg.Wait()
 }
 
 // --- Link runtime state transitions ---
@@ -760,7 +768,7 @@ func (r *connectedHosts) handleServerInfo(registrationID string, generation uint
 	}
 	if !info.Features["connectedHosts"] || !info.Features["hostMultiplexing"] {
 		message := "Update the destination daemon to use connected hosts; retrying automatically."
-		row.Error = &hostErrorSummary{Code: "unsupported_capability", Message: message}
+		// runLink publishes the error together with the offline status and retry deadline.
 		r.mu.Unlock()
 		return &hostLinkAttemptError{code: "unsupported_capability", message: message, unsupported: true}
 	}
@@ -822,9 +830,14 @@ func (r *connectedHosts) setStatusConnecting(registrationID string, generation u
 		r.mu.Unlock()
 		return
 	}
+	changed := row.Status != "connecting" || row.NextRetryAt != nil || row.Error != nil
 	row.Status = "connecting"
 	row.NextRetryAt = nil
+	row.Error = nil
 	r.mu.Unlock()
+	if changed {
+		r.notifyChanged()
+	}
 }
 
 // sortedHostKeys is used by tests for deterministic ordering helpers.

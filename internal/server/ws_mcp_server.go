@@ -51,12 +51,7 @@ func (s *Server) handleMCPServerGetStatus(ctx context.Context, sink frameSink, r
 			"subscriptionId": subscriptionID, "status": updated,
 		})
 	})
-	s.mu.Lock()
-	if existing, ok := s.mcpStatusSubscriptions[sink]; ok && existing.Stop != nil {
-		existing.Stop()
-	}
-	s.mcpStatusSubscriptions[sink] = mcpWSSubscription{ID: subscriptionID, Stop: stop}
-	s.mu.Unlock()
+	s.storeMCPStatusSubscription(sink, mcpWSSubscription{ID: subscriptionID, Stop: stop})
 	_ = s.sendSessionMsg(ctx, sink, "mcp_server.get_status.response", map[string]any{
 		"requestId": req.RequestID, "subscriptionId": subscriptionID, "status": status,
 	})
@@ -125,12 +120,7 @@ func (s *Server) handleMCPServerAccessList(ctx context.Context, sink frameSink, 
 		}
 		_ = s.sendSessionMsg(sendCtx, sink, "mcp_server.access.changed", payload)
 	})
-	s.mu.Lock()
-	if existing, ok := s.mcpAccessSubscriptions[sink]; ok && existing.Stop != nil {
-		existing.Stop()
-	}
-	s.mcpAccessSubscriptions[sink] = mcpWSSubscription{ID: subscriptionID, Stop: stop}
-	s.mu.Unlock()
+	s.storeMCPAccessSubscription(sink, mcpWSSubscription{ID: subscriptionID, Stop: stop})
 	payload := map[string]any{"requestId": req.RequestID, "subscriptionId": subscriptionID}
 	for k, v := range access {
 		payload[k] = v
@@ -256,6 +246,48 @@ func (s *Server) handleMCPServerApprovalCodesCreate(ctx context.Context, sink fr
 	_ = s.sendSessionMsg(ctx, sink, "mcp_server.approval_codes.create.response", map[string]any{
 		"requestId": req.RequestID, "code": code, "expiresAt": expiresAt,
 	})
+}
+
+// storeMCPStatusSubscription replaces a sink's status listener, or stops the new listener
+// immediately when the connection already closed. Stop callbacks always run after s.mu is released.
+func (s *Server) storeMCPStatusSubscription(sink frameSink, sub mcpWSSubscription) {
+	var stop func()
+	s.mu.Lock()
+	if _, connected := s.connections[sink]; connected {
+		if existing, ok := s.mcpStatusSubscriptions[sink]; ok && existing.Stop != nil {
+			stop = existing.Stop
+		}
+		if s.mcpStatusSubscriptions == nil {
+			s.mcpStatusSubscriptions = make(map[frameSink]mcpWSSubscription)
+		}
+		s.mcpStatusSubscriptions[sink] = sub
+	} else {
+		stop = sub.Stop
+	}
+	s.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+}
+
+func (s *Server) storeMCPAccessSubscription(sink frameSink, sub mcpWSSubscription) {
+	var stop func()
+	s.mu.Lock()
+	if _, connected := s.connections[sink]; connected {
+		if existing, ok := s.mcpAccessSubscriptions[sink]; ok && existing.Stop != nil {
+			stop = existing.Stop
+		}
+		if s.mcpAccessSubscriptions == nil {
+			s.mcpAccessSubscriptions = make(map[frameSink]mcpWSSubscription)
+		}
+		s.mcpAccessSubscriptions[sink] = sub
+	} else {
+		stop = sub.Stop
+	}
+	s.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
 }
 
 func (s *Server) cleanupMCPStatusSubscription(sink frameSink) {

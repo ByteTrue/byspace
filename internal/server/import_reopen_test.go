@@ -58,7 +58,7 @@ func TestImportedProviderHandlesExcludesArchived(t *testing.T) {
 
 func TestImportReopensArchivedProviderSession(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv := newCleanTestServer(t)
+	srv := newStubFactoryTestServer(t, "pi", "")
 	workDir := t.TempDir()
 	sessionFile := filepath.Join(workDir, "session.jsonl")
 	if err := os.WriteFile(sessionFile, []byte(`{"type":"session","version":3,"id":"sess-1","cwd":`+string(mustJSONServer(t, workDir))+`,"timestamp":"2026-12-19T00:00:00Z"}`+"\n"), 0o600); err != nil {

@@ -13,12 +13,15 @@ import {
 } from "@/widgets/info-hover-card";
 import { useToast } from "@/contexts/toast-context";
 import { useBranchSwitcher, type BranchSuggestionScope } from "@/git/use-branch-switcher";
-import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import {
+  useHostRuntimeConnection,
+  useHostRuntimeConnectionEpoch,
+  useHostRuntimeIsConnected,
+} from "@/runtime/host-runtime";
 
 interface BranchSwitcherProps {
   currentBranchName: string | null;
   serverId: string;
-  workspaceId: string;
   workspaceDirectory: string | null;
   isGitCheckout: boolean;
   testID?: string;
@@ -70,7 +73,6 @@ const BRANCH_OPTION_ICONS: Record<BranchSuggestionScope, ReactElement> = {
 export function BranchSwitcher({
   currentBranchName,
   serverId,
-  workspaceId,
   workspaceDirectory,
   isGitCheckout,
   testID = "workspace-header-branch-switcher",
@@ -78,6 +80,7 @@ export function BranchSwitcher({
   const { t } = useTranslation();
   const anchorRef = useRef<HTMLDivElement>(null);
   const connection = useHostRuntimeConnection(serverId);
+  const connectionEpoch = useHostRuntimeConnectionEpoch(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -85,11 +88,11 @@ export function BranchSwitcher({
   const { branchOptions, isOpen, setIsOpen, handleBranchSelect } = useBranchSwitcher({
     connection,
     normalizedServerId: serverId,
-    normalizedWorkspaceId: workspaceId,
     workspaceDirectory,
     currentBranchName,
     isGitCheckout,
     isConnected,
+    connectionEpoch,
     toast,
     queryClient,
   });

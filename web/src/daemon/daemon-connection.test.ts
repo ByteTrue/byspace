@@ -12,7 +12,7 @@ import {
   decodeFileTransferFrame,
   encodeFileTransferFrame,
   FileTransferOpcode,
-} from "@/protocol/binary-frames/index";
+} from "@/protocol/binary-frames/file-transfer";
 import {
   asUint8Array,
   decodeTerminalResizePayload,
@@ -2875,6 +2875,13 @@ test("sends structured attachments with create_agent_request", async () => {
         baseRefName: "main",
         headRefName: "fix/worktree-race",
       },
+      {
+        type: "text",
+        mimeType: "text/plain",
+        contextKind: "future_context",
+        title: "Future context",
+        text: "Future client hint",
+      },
     ],
   });
 
@@ -2890,6 +2897,12 @@ test("sends structured attachments with create_agent_request", async () => {
       url: "https://github.com/bytetrue/byspace/pull/123",
       baseRefName: "main",
       headRefName: "fix/worktree-race",
+    },
+    {
+      type: "text",
+      mimeType: "text/plain",
+      title: "Future context",
+      text: "Future client hint",
     },
   ]);
 
@@ -2937,6 +2950,13 @@ test("sends structured first-agent context attachments with create_byspace_workt
           title: "Fix race in worktree setup",
           url: "https://github.com/bytetrue/byspace/pull/123",
         },
+        {
+          type: "text",
+          mimeType: "text/plain",
+          contextKind: "future_context",
+          title: "Future context",
+          text: "Future client hint",
+        },
       ],
     },
   });
@@ -2954,6 +2974,12 @@ test("sends structured first-agent context attachments with create_byspace_workt
       number: 123,
       title: "Fix race in worktree setup",
       url: "https://github.com/bytetrue/byspace/pull/123",
+    },
+    {
+      type: "text",
+      mimeType: "text/plain",
+      title: "Future context",
+      text: "Future client hint",
     },
   ]);
 
@@ -2974,6 +3000,137 @@ test("sends structured first-agent context attachments with create_byspace_workt
     workspace: null,
     error: "worktree attachment sentinel",
     setupTerminalId: null,
+  });
+});
+
+test("normalizes send_agent_message_request text attachments before wire validation", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "clsk_send_message_attachments",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  connections.push(connection);
+
+  const connectPromise = connection.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const sendPromise = connection.sendAgentMessage("agent-1", "Continue", {
+    attachments: [
+      {
+        type: "text",
+        mimeType: "text/plain",
+        contextKind: "chat_history",
+        title: "Chat history",
+        text: "Earlier context",
+      },
+      {
+        type: "text",
+        mimeType: "text/plain",
+        contextKind: "future_context",
+        title: "Future context",
+        text: "Future client hint",
+      },
+    ],
+  });
+
+  expect(mock.sent).toHaveLength(1);
+  const request = parseSentFrame(mock.sent[0]);
+  expect(request.attachments).toEqual([
+    {
+      type: "text",
+      mimeType: "text/plain",
+      contextKind: "chat_history",
+      title: "Chat history",
+      text: "Earlier context",
+    },
+    {
+      type: "text",
+      mimeType: "text/plain",
+      title: "Future context",
+      text: "Future client hint",
+    },
+  ]);
+
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "send_agent_message_response",
+      payload: {
+        requestId: request.requestId,
+        agentId: "agent-1",
+        accepted: true,
+        error: null,
+      },
+    }),
+  );
+
+  await expect(sendPromise).resolves.toBeUndefined();
+});
+
+test("normalizes fork-context response attachments for display and storage", async () => {
+  const logger = createMockLogger();
+  const mock = createMockTransport();
+
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "clsk_fork_context_attachments",
+    logger,
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  connections.push(connection);
+
+  const connectPromise = connection.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const forkPromise = connection.buildAgentForkContext("agent-1", {
+    requestId: "req-fork-context-attachments",
+  });
+  const request = parseSentFrame(mock.sent[0]);
+  expect(request).toEqual({
+    type: "agent.fork_context.request",
+    agentId: "agent-1",
+    requestId: "req-fork-context-attachments",
+  });
+
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "agent.fork_context.response",
+      payload: {
+        requestId: "req-fork-context-attachments",
+        agentId: "agent-1",
+        attachment: {
+          type: "text",
+          mimeType: "text/plain",
+          contextKind: "future_context",
+          title: "Future context",
+          text: "Future daemon hint",
+        },
+        itemCount: 1,
+        boundaryMessageId: null,
+        error: null,
+      },
+    }),
+  );
+
+  await expect(forkPromise).resolves.toEqual({
+    requestId: "req-fork-context-attachments",
+    agentId: "agent-1",
+    attachment: {
+      type: "text",
+      mimeType: "text/plain",
+      title: "Future context",
+      text: "Future daemon hint",
+    },
+    itemCount: 1,
+    boundaryMessageId: null,
+    error: null,
   });
 });
 

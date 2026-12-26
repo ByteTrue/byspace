@@ -1,11 +1,5 @@
-import { DatabaseSync } from "node:sqlite";
-import { ReplicaCache } from "@/runtime/replica-cache";
-import {
-  createSqliteReplicaRowStore,
-  type ReplicaSqliteConnection,
-  type SqliteValue,
-} from "@/runtime/replica-cache/row-store-sqlite";
 import { afterEach, describe, expect, it } from "vitest";
+import { createSqliteReplicaCacheFixture } from "@/test/sqlite-replica-row-store";
 import type { DaemonConnection, FetchAgentTimelinePayload } from "@/daemon/daemon-connection";
 import type { SessionOutboundMessage } from "@/protocol/messages";
 import {
@@ -1208,47 +1202,10 @@ describe("DirectorySync session readiness", () => {
   });
 });
 
-function createSqliteCache() {
-  const database = new DatabaseSync(":memory:");
-  let beforeRead = async () => {};
-  const connection: ReplicaSqliteConnection = {
-    async exec(sql) {
-      database.exec(sql);
-    },
-    async run(sql, params = []) {
-      database.prepare(sql).run(...params);
-    },
-    async all<Row>(sql: string, params: readonly SqliteValue[] = []) {
-      const rows = database.prepare(sql).all(...params) as Row[];
-      if (sql.includes("FROM rows") && sql.includes("WHERE")) await beforeRead();
-      return rows;
-    },
-    async transaction(operation) {
-      database.exec("BEGIN IMMEDIATE");
-      try {
-        await operation(connection);
-        database.exec("COMMIT");
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  const storage = createSqliteReplicaRowStore({ open: async () => connection }, 1);
-  const cache = new ReplicaCache(storage);
-  return {
-    cache,
-    database,
-    holdRead: (operation: () => Promise<void>) => {
-      beforeRead = operation;
-    },
-  };
-}
-
 it("fills every cached workspace beneath live updates received during the SQLite read", async () => {
   const serverId = "sqlite-directory-race";
   serverIds.add(serverId);
-  const { cache, database, holdRead } = createSqliteCache();
+  const { cache, database, holdRead } = createSqliteReplicaCacheFixture();
   cache.setHosts([serverId]);
   const project = normalizeProjectDescriptor({
     projectId: "project",

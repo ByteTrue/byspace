@@ -43,13 +43,13 @@ func TestShutdownOwnedRootWithoutTaskkill(t *testing.T) {
 	// but the same PID with an unrelated creation time must never be signalled.
 	t.Setenv("PATH", t.TempDir())
 	terminateOwnedRoot(uint32(pid), 1)
-	if !processAlive(pid) {
+	if !ProcessAlive(pid) {
 		t.Fatal("terminated a foreign root")
 	}
 	if err := ShutdownProcessTree(pid, done, identity); err != nil {
 		t.Fatal(err)
 	}
-	if processAlive(pid) {
+	if ProcessAlive(pid) {
 		t.Fatal("owned root survived force shutdown")
 	}
 }
@@ -65,17 +65,17 @@ func TestProcessIdentityRejectsLiveReplacement(t *testing.T) {
 }
 
 func TestDescendantsRetriesTransientSnapshotFailure(t *testing.T) {
-	oldCreate := createProcessSnapshot
-	t.Cleanup(func() { createProcessSnapshot = oldCreate })
+	ops := defaultWindowsProcOps()
+	oldCreate := ops.createProcessSnapshot
 	calls := 0
-	createProcessSnapshot = func(flags, pid uint32) (windows.Handle, error) {
+	ops.createProcessSnapshot = func(flags, pid uint32) (windows.Handle, error) {
 		calls++
 		if calls < 3 {
 			return 0, windows.ERROR_BAD_LENGTH
 		}
 		return oldCreate(flags, pid)
 	}
-	if _, err := descendants(uint32(os.Getpid()), 0); err != nil {
+	if _, err := ops.descendants(uint32(os.Getpid()), 0); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 3 {
@@ -84,14 +84,13 @@ func TestDescendantsRetriesTransientSnapshotFailure(t *testing.T) {
 }
 
 func TestDescendantsReturnsTerminalSnapshotFailure(t *testing.T) {
-	oldCreate := createProcessSnapshot
-	t.Cleanup(func() { createProcessSnapshot = oldCreate })
+	ops := defaultWindowsProcOps()
 	calls := 0
-	createProcessSnapshot = func(uint32, uint32) (windows.Handle, error) {
+	ops.createProcessSnapshot = func(uint32, uint32) (windows.Handle, error) {
 		calls++
 		return 0, windows.ERROR_BAD_LENGTH
 	}
-	if _, err := descendants(uint32(os.Getpid()), 0); err == nil {
+	if _, err := ops.descendants(uint32(os.Getpid()), 0); err == nil {
 		t.Fatal("terminal snapshot failure was discarded")
 	}
 	if calls != 3 {
@@ -100,32 +99,29 @@ func TestDescendantsReturnsTerminalSnapshotFailure(t *testing.T) {
 }
 
 func TestDescendantsReturnsEnumerationFailure(t *testing.T) {
-	oldCreate := createProcessSnapshot
-	t.Cleanup(func() { createProcessSnapshot = oldCreate })
-	createProcessSnapshot = func(uint32, uint32) (windows.Handle, error) { return 0, nil }
-	if _, err := descendants(uint32(os.Getpid()), 0); err == nil {
+	ops := defaultWindowsProcOps()
+	ops.createProcessSnapshot = func(uint32, uint32) (windows.Handle, error) { return 0, nil }
+	if _, err := ops.descendants(uint32(os.Getpid()), 0); err == nil {
 		t.Fatal("process enumeration failure was discarded")
 	}
 }
 
 func TestKillDescendantsSkipsFailedSnapshot(t *testing.T) {
-	oldList, oldTerminate := listDescendants, terminateProcesses
-	t.Cleanup(func() { listDescendants, terminateProcesses = oldList, oldTerminate })
-	listDescendants = func(uint32, int64) ([]uint32, error) { return nil, errors.New("snapshot failed") }
+	ops := defaultWindowsProcOps()
+	ops.listDescendants = func(uint32, int64) ([]uint32, error) { return nil, errors.New("snapshot failed") }
 	terminated := false
-	terminateProcesses = func([]uint32) { terminated = true }
-	killDescendants(os.Getpid())
+	ops.terminateProcesses = func([]uint32) { terminated = true }
+	ops.killDescendants(os.Getpid())
 	if terminated {
 		t.Fatal("processes were terminated from a failed snapshot")
 	}
 }
 
 func TestForceKillDescendantsRetriesFailedSnapshot(t *testing.T) {
-	oldList, oldTerminate := listDescendants, terminateProcesses
-	t.Cleanup(func() { listDescendants, terminateProcesses = oldList, oldTerminate })
+	ops := defaultWindowsProcOps()
 	pid := os.Getpid()
 	calls := 0
-	listDescendants = func(uint32, int64) ([]uint32, error) {
+	ops.listDescendants = func(uint32, int64) ([]uint32, error) {
 		calls++
 		if calls < 3 {
 			return nil, errors.New("snapshot failed")
@@ -136,8 +132,8 @@ func TestForceKillDescendantsRetriesFailedSnapshot(t *testing.T) {
 		return nil, nil
 	}
 	var terminated []uint32
-	terminateProcesses = func(pids []uint32) { terminated = append(terminated, pids...) }
-	forceKillDescendants(pid, 0, time.Second)
+	ops.terminateProcesses = func(pids []uint32) { terminated = append(terminated, pids...) }
+	ops.forceKillDescendants(pid, 0, time.Second)
 	if len(terminated) != 1 || terminated[0] != uint32(pid) {
 		t.Fatalf("terminated processes = %v, want %d", terminated, pid)
 	}
@@ -147,11 +143,10 @@ func TestForceKillDescendantsRetriesFailedSnapshot(t *testing.T) {
 }
 
 func TestProcessTreeAliveDoesNotTrustFailedDescendantSnapshot(t *testing.T) {
-	oldList := listDescendants
-	t.Cleanup(func() { listDescendants = oldList })
-	listDescendants = func(uint32, int64) ([]uint32, error) { return nil, errors.New("snapshot failed") }
+	ops := defaultWindowsProcOps()
+	ops.listDescendants = func(uint32, int64) ([]uint32, error) { return nil, errors.New("snapshot failed") }
 	pid := os.Getpid()
-	if !processTreeAlivePlatform(pid, true, CaptureProcessIdentity(pid)) {
+	if !ops.processTreeAlive(pid, true, CaptureProcessIdentity(pid)) {
 		t.Fatal("failed descendant snapshot was treated as an exited tree")
 	}
 }
@@ -211,7 +206,7 @@ func spawnRootWithSurvivingDescendant(t *testing.T) (rootPID int, identity strin
 		t.Fatal("descendant PID was not written")
 	}
 	t.Cleanup(func() {
-		if processAlive(descendantPID) {
+		if ProcessAlive(descendantPID) {
 			killAll([]uint32{uint32(descendantPID)})
 		}
 	})
@@ -229,7 +224,7 @@ func shutdownExitedRoot(rootPID int, identity string) {
 func waitForProcessExit(pid int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if !processAlive(pid) {
+		if !ProcessAlive(pid) {
 			return true
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -238,26 +233,19 @@ func waitForProcessExit(pid int, timeout time.Duration) bool {
 }
 
 func TestRootStillOursRejectsAbsentAndForeignHolders(t *testing.T) {
-	oldQuery := queryProcessIdentity
-	t.Cleanup(func() { queryProcessIdentity = oldQuery })
-
-	queryProcessIdentity = func(int) (string, bool, error) { return "", false, nil }
-	if ours, err := rootStillOurs(123, "original"); ours || err != nil {
+	if ours, err := rootStillOursWith(func(int) (string, bool, error) { return "", false, nil }, 123, "original"); ours || err != nil {
 		t.Fatalf("absent root: ours=%v err=%v", ours, err)
 	}
-	queryProcessIdentity = func(int) (string, bool, error) { return "replacement", true, nil }
-	if ours, err := rootStillOurs(123, "original"); ours || err != nil {
+	if ours, err := rootStillOursWith(func(int) (string, bool, error) { return "replacement", true, nil }, 123, "original"); ours || err != nil {
 		t.Fatalf("foreign root: ours=%v err=%v", ours, err)
 	}
-	queryProcessIdentity = func(int) (string, bool, error) { return "", true, errors.New("query failed") }
-	if ours, err := rootStillOurs(123, "original"); ours || err == nil {
+	if ours, err := rootStillOursWith(func(int) (string, bool, error) { return "", true, errors.New("query failed") }, 123, "original"); ours || err == nil {
 		t.Fatalf("unreadable root: ours=%v err=%v", ours, err)
 	}
-	queryProcessIdentity = func(int) (string, bool, error) { return "original", true, nil }
-	if ours, err := rootStillOurs(123, "original"); !ours || err != nil {
+	if ours, err := rootStillOursWith(func(int) (string, bool, error) { return "original", true, nil }, 123, "original"); !ours || err != nil {
 		t.Fatal("our own root was not recognised")
 	}
-	if ours, err := rootStillOurs(123, ""); ours || err != nil {
+	if ours, err := rootStillOursWith(func(int) (string, bool, error) { return "original", true, nil }, 123, ""); ours || err != nil {
 		t.Fatal("a missing identity was trusted")
 	}
 }
@@ -287,33 +275,38 @@ func TestShutdownProcessTreeKillsDescendantAfterRootPidIsRecycled(t *testing.T) 
 	if !ok {
 		t.Fatalf("identity %q is not a start time", identity)
 	}
-	oldStart, oldQuery, oldTerminate := processStartTime, queryProcessIdentity, terminateProcesses
-	t.Cleanup(func() {
-		processStartTime, queryProcessIdentity, terminateProcesses = oldStart, oldQuery, oldTerminate
-	})
+	ops := defaultWindowsProcOps()
+	ops.phase = 100 * time.Millisecond
+	oldStart := ops.processStartTime
+	oldQuery := ops.queryIdentity
+	oldTerminate := ops.terminateProcesses
 	// A later process now owns the root PID: it answers with its own start time, and it is newer
 	// than every process our root created.
-	processStartTime = func(candidate uint32) (int64, bool) {
+	ops.processStartTime = func(candidate uint32) (int64, bool) {
 		if candidate == uint32(rootPID) {
 			return rootStart + int64(time.Hour), true
 		}
 		return oldStart(candidate)
 	}
-	queryProcessIdentity = func(candidate int) (string, bool, error) {
+	ops.queryIdentity = func(candidate int) (string, bool, error) {
 		if candidate == rootPID {
 			return strconv.FormatInt(rootStart+int64(time.Hour), 10), true, nil
 		}
 		return oldQuery(candidate)
 	}
 	var terminated []uint32
-	terminateProcesses = func(pids []uint32) {
+	ops.terminateProcesses = func(pids []uint32) {
 		terminated = append(terminated, pids...)
 		oldTerminate(pids)
 	}
 
-	shutdownExitedRoot(rootPID, identity)
+	done := make(chan struct{})
+	close(done)
+	if err := shutdownProcessTree(ops.shutdownOps(), rootPID, done, identity); err != nil {
+		t.Fatal(err)
+	}
 
-	if ours, err := rootStillOurs(rootPID, identity); ours || err != nil {
+	if ours, err := ops.rootStillOurs(rootPID, identity); ours || err != nil {
 		t.Fatal("a recycled root PID was treated as ours")
 	}
 	killedDescendant := false
@@ -334,18 +327,15 @@ func TestShutdownProcessTreeKillsDescendantAfterRootPidIsRecycled(t *testing.T) 
 }
 
 func TestQueryProcessIdentityRetriesTransientTeardownAccessDenied(t *testing.T) {
-	oldOpen := openProcessForIdentity
-	t.Cleanup(func() { openProcessForIdentity = oldOpen })
-
 	calls := 0
-	openProcessForIdentity = func(uint32, bool, uint32) (windows.Handle, error) {
+	open := func(uint32, bool, uint32) (windows.Handle, error) {
 		calls++
 		if calls < 3 {
 			return 0, windows.ERROR_ACCESS_DENIED
 		}
 		return 0, windows.ERROR_INVALID_PARAMETER
 	}
-	identity, exists, err := queryProcessIdentityPlatform(12345)
+	identity, exists, err := queryProcessIdentityWith(open, 12345)
 	if err != nil || exists || identity != "" {
 		t.Fatalf("transient teardown got (%q, %v, %v), want (\"\", false, nil)", identity, exists, err)
 	}
@@ -354,15 +344,75 @@ func TestQueryProcessIdentityRetriesTransientTeardownAccessDenied(t *testing.T) 
 	}
 
 	calls = 0
-	openProcessForIdentity = func(uint32, bool, uint32) (windows.Handle, error) {
+	open = func(uint32, bool, uint32) (windows.Handle, error) {
 		calls++
 		return 0, windows.ERROR_ACCESS_DENIED
 	}
-	identity, exists, err = queryProcessIdentityPlatform(12345)
+	identity, exists, err = queryProcessIdentityWith(open, 12345)
 	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) || !exists || identity != "" {
 		t.Fatalf("persistent access denied got (%q, %v, %v), want (\"\", true, ERROR_ACCESS_DENIED)", identity, exists, err)
 	}
 	if calls != 8 {
 		t.Fatalf("open calls = %d, want 8", calls)
+	}
+}
+
+func TestShutdownProcessTreeReapsLiveRootAndDescendant(t *testing.T) {
+	pidPath := filepath.Join(t.TempDir(), "child.pid")
+	quoted := "'" + strings.ReplaceAll(pidPath, "'", "''") + "'"
+	script := fmt.Sprintf("$p = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 300'; Set-Content -LiteralPath %s -Value $p.Id; Start-Sleep -Seconds 300", quoted)
+	cmd := exec.Command("powershell", "-NoProfile", "-Command", script)
+	cmd.SysProcAttr = OwnProcessGroup(cmd.SysProcAttr)
+	if err := cmd.Start(); err != nil {
+		t.Skipf("cannot spawn PowerShell: %v", err)
+	}
+	identity := CaptureProcessIdentity(cmd.Process.Pid)
+	if identity == "" {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatal("could not capture root process identity")
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	var descendantPID int
+	t.Cleanup(func() {
+		if ProcessAlive(cmd.Process.Pid) {
+			killAll([]uint32{uint32(cmd.Process.Pid)})
+		}
+		if descendantPID > 0 && ProcessAlive(descendantPID) {
+			killAll([]uint32{uint32(descendantPID)})
+		}
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+		}
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if raw, err := os.ReadFile(pidPath); err == nil {
+			descendantPID, err = strconv.Atoi(strings.TrimSpace(string(raw)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if descendantPID <= 0 {
+		t.Fatal("descendant PID was not written")
+	}
+
+	ops := defaultWindowsProcOps()
+	ops.phase = 200 * time.Millisecond
+	if err := shutdownProcessTree(ops.shutdownOps(), cmd.Process.Pid, done, identity); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("root process was not reaped")
+	}
+	if !waitForProcessExit(descendantPID, 5*time.Second) {
+		t.Fatalf("descendant %d survived controlled tree shutdown", descendantPID)
 	}
 }

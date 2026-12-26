@@ -1,8 +1,24 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+
+import {
+  SOURCE_EXTENSIONS,
+  analyzeWebSources,
+  baselineCountViolations,
+  cyclicDirectoryCount,
+  isTestFile,
+  restrictedLayerViolations,
+  retiredAliasReferences,
+  retiredClientReferences,
+  schemaOwnershipViolations,
+  setBaselineViolations,
+  singleOwnerSharedFiles,
+  sonnerImportViolations,
+  staleSchemaBaselineEntries,
+} from "./web-layout-surface.mjs";
 
 // web/src has these kinds of directory, and the kind is a rule:
 //
@@ -30,43 +46,39 @@ const DAEMON_LAYER = "daemon";
 // daemon's client; the app reaches a daemon through a connection, and the directory says so.
 const RETIRED_DAEMON_LAYER = "client";
 
-// Module specifiers only. A bare "@/..." inside a string literal is data — the app suggests home
-// paths like "~/dev" and parses file links, and those must not be read as imports.
-const SPECIFIER =
-  /(?:\bfrom\s*|\bimport\s*|\bimport\(\s*|\bvi\.mock\(\s*|\brequire\(\s*)["'](@\/[^"']+)["']/g;
-
 // The working tree, not `git ls-files`: a violation in a file that is not committed yet must fail
 // here too, otherwise the guard only catches it after the commit that introduced it.
-function trackedSources() {
-  const out = [];
+function readSources() {
+  const sources = new Map();
   const walk = (dir) => {
     for (const entry of readdirSync(join(repoRoot, dir))) {
       const relative = `${dir}/${entry}`;
       if (statSync(join(repoRoot, relative)).isDirectory()) walk(relative);
-      else if (/\.(ts|tsx)$/.test(entry)) out.push(relative);
+      else if (SOURCE_EXTENSIONS.includes(extname(entry))) {
+        sources.set(relative, readFileSync(join(repoRoot, relative), "utf8"));
+      }
     }
   };
   walk(srcRoot);
-  return out;
+  return sources;
+}
+
+let cachedAnalysis;
+function repoAnalysis() {
+  cachedAnalysis ??= analyzeWebSources(readSources());
+  return cachedAnalysis;
+}
+
+function trackedSources() {
+  return repoAnalysis().files;
 }
 
 test("ui/ and platform/ do not depend on feature directories", () => {
-  const violations = [];
-  for (const file of trackedSources()) {
-    const relative = file.slice(`${srcRoot}/`.length);
-    const role = RESTRICTED.find((name) => relative.startsWith(`${name}/`));
-    if (!role) continue;
-    const source = readFileSync(join(repoRoot, file), "utf8");
-    for (const [, spec] of source.matchAll(SPECIFIER)) {
-      const target = spec.slice("@/".length);
-      const allowed = RESTRICTED.some((name) => target === name || target.startsWith(`${name}/`));
-      if (!allowed) violations.push(`${file} -> ${spec}`);
-    }
-  }
+  const violations = restrictedLayerViolations(repoAnalysis(), RESTRICTED);
   assert.deepEqual(
     violations,
     [],
-    `ui/ and platform/ may only import npm packages, ui/ and platform/:\n${violations.join("\n")}`,
+    `ui/ and platform/ may only import npm packages, ui/ and platform/ (including relative and .js/.mjs imports):\n${violations.join("\n")}`,
   );
 });
 
@@ -82,25 +94,18 @@ test("the daemon-connection layer is daemon/, and nothing imports the retired cl
     `${srcRoot}/${RETIRED_DAEMON_LAYER} is back; the daemon-connection layer is ${srcRoot}/${DAEMON_LAYER}`,
   );
 
-  const retired = `@/${RETIRED_DAEMON_LAYER}`;
-  const stragglers = trackedSources().filter((file) =>
-    new RegExp(`["']${retired}(?:/|["'])`).test(readFileSync(join(repoRoot, file), "utf8")),
-  );
+  const stragglers = retiredClientReferences(repoAnalysis());
   assert.deepEqual(
     stragglers,
     [],
-    `these files still import through ${retired}:\n${stragglers.join("\n")}`,
+    `these files still import through @/${RETIRED_DAEMON_LAYER}:\n${stragglers.join("\n")}`,
   );
 });
 
 test("the app resolves through one alias", () => {
   // `~/` was the second root of the pre-merge layout. Two aliases meant an import said which tree
   // a module came from, which stopped being true once the trees were merged.
-  const stragglers = trackedSources().filter((file) =>
-    /(?:\bfrom\s*|\bimport\s*|\bimport\(\s*|\bvi\.mock\(\s*)["']~\//.test(
-      readFileSync(join(repoRoot, file), "utf8"),
-    ),
-  );
+  const stragglers = retiredAliasReferences(repoAnalysis());
   assert.deepEqual(
     stragglers,
     [],
@@ -140,40 +145,24 @@ const RAW_BUTTON_EXEMPT = new Set([
   "web/src/hosts/add-host-method-modal.tsx",
   "web/src/markdown/renderer.tsx",
   "web/src/panels/new-tab-panel.tsx",
-  "web/src/panels/setup-panel.tsx",
-  "web/src/projects/project-settings-screen.tsx",
   "web/src/projects/projects-screen.tsx",
   "web/src/provider-selection/model-browser.tsx",
-  "web/src/schedules/cadence-editor.tsx",
   "web/src/screens/agent-list.tsx",
-  "web/src/screens/new-workspace-screen.tsx",
   "web/src/screens/open-project-screen.tsx",
-  "web/src/screens/workspace/workspace-desktop-tabs-row.tsx",
-  "web/src/screens/workspace/workspace-screen.tsx",
-  "web/src/settings/appearance-page.tsx",
   "web/src/settings/host-page.tsx",
   "web/src/settings/settings-screen.tsx",
-  "web/src/sidebar/list-parts.tsx",
   "web/src/sidebar/meta-row.tsx",
-  "web/src/sidebar/sidebar-host-filter.tsx",
-  "web/src/sidebar/workspace-list.tsx",
 ]);
 
 const PALETTE_STATUS_EXEMPT = new Set([
   "web/src/components/import-session-sheet.tsx",
   "web/src/components/rename-modal.tsx",
   "web/src/composer/context-window-meter.tsx",
-  "web/src/composer/index.tsx",
   "web/src/file-pane/conflict-alert.tsx",
-  "web/src/panels/agent-panel.tsx",
   "web/src/panels/setup-panel.tsx",
   "web/src/projects/project-settings-screen.tsx",
-  "web/src/schedules/cadence-editor.tsx",
   "web/src/schedules/schedule-form-sheet.tsx",
   "web/src/screens/workspace/workspace-scripts-button.tsx",
-  "web/src/settings/host-page.tsx",
-  "web/src/settings/settings-screen.tsx",
-  "web/src/tunnels/tunnels-screen.tsx",
 ]);
 
 test("feature files use <Spinner />, <Button>, and semantic status tokens (docs/design.md §14)", () => {
@@ -182,7 +171,7 @@ test("feature files use <Spinner />, <Button>, and semantic status tokens (docs/
   const paletteViolations = [];
 
   for (const file of trackedSources()) {
-    if (file.startsWith("web/src/ui/") || /\.(test|spec)\.(ts|tsx)$/.test(file)) continue;
+    if (file.startsWith("web/src/ui/") || isTestFile(file)) continue;
     const source = readFileSync(join(repoRoot, file), "utf8");
     if (/\banimate-spin\b/.test(source)) {
       spinViolations.push(file);
@@ -216,17 +205,7 @@ test("feature files use <Spinner />, <Button>, and semantic status tokens (docs/
 });
 
 test("app toasts go through the toast host, never a second renderer (docs/design.md §11)", () => {
-  const violations = [];
-  for (const file of trackedSources()) {
-    const source = readFileSync(join(repoRoot, file), "utf8");
-    if (
-      /(?:\bfrom\s*|\bimport\s*|\bimport\(\s*|\bvi\.mock\(\s*|\brequire\(\s*)["']sonner(?:\/[^"']*)?["']/.test(
-        source,
-      )
-    ) {
-      violations.push(file);
-    }
-  }
+  const violations = sonnerImportViolations(repoAnalysis());
   assert.deepEqual(
     violations,
     [],
@@ -282,7 +261,7 @@ const JSDOM_TEST_EXEMPT = new Set([
 test("new web tests do not introduce JSDOM or @testing-library/react (docs/testing.md)", () => {
   const violations = [];
   for (const file of trackedSources()) {
-    if (!/\.(test|spec)\.(ts|tsx)$/.test(file) || JSDOM_TEST_EXEMPT.has(file)) continue;
+    if (!isTestFile(file) || JSDOM_TEST_EXEMPT.has(file)) continue;
     const source = readFileSync(join(repoRoot, file), "utf8");
     if (/@vitest-environment\s+jsdom\b|@testing-library\/react\b/.test(source)) {
       violations.push(file);
@@ -303,90 +282,11 @@ function countMatches(source, patterns) {
   return patterns.reduce((total, pattern) => total + (source.match(pattern)?.length ?? 0), 0);
 }
 
-test("new eslint-disable suppressions are not added (docs/coding-standards.md)", () => {
-  const baseline = WEB_HYGIENE_BASELINE.eslintDisable;
-  const violations = [];
-  for (const file of trackedSources()) {
-    const source = readFileSync(join(repoRoot, file), "utf8");
-    const count = countMatches(source, [/eslint-disable/g]);
-    const allowed = baseline[file] ?? 0;
-    if (count > allowed) {
-      violations.push(`${file}: ${count} eslint-disable comment(s), baseline allows ${allowed}`);
-    }
-  }
-  assert.deepEqual(
-    violations,
-    [],
-    `fix the issue instead of adding eslint-disable suppressions; baseline may only shrink:\n${violations.join("\n")}`,
-  );
-});
-
-test("new web tests do not mock module exports with vi.mock or vi.hoisted (docs/testing.md)", () => {
-  const baseline = WEB_HYGIENE_BASELINE.viMock;
-  const violations = [];
-  for (const file of trackedSources()) {
-    if (!isTestFile(file)) continue;
-    const source = readFileSync(join(repoRoot, file), "utf8");
-    const count = countMatches(source, [/\bvi\.mock\s*\(/g, /\bvi\.hoisted\s*\(/g]);
-    const allowed = baseline[file] ?? 0;
-    if (count > allowed) {
-      violations.push(`${file}: ${count} vi.mock/vi.hoisted call(s), baseline allows ${allowed}`);
-    }
-  }
-  assert.deepEqual(
-    violations,
-    [],
-    `write tests through ports/adapters or real E2E instead of vi.mock/vi.hoisted; baseline may only shrink:\n${violations.join("\n")}`,
-  );
-});
-
-test("new unsafe type assertions are not added (docs/coding-standards.md Types)", () => {
-  const baseline = WEB_HYGIENE_BASELINE.typeAssertions;
-  const violations = [];
-  for (const file of trackedSources()) {
-    const source = readFileSync(join(repoRoot, file), "utf8");
-    const count = countMatches(source, [/\bas\s+unknown\s+as\b/g, /\bas\s+never\b/g]);
-    const allowed = baseline[file] ?? 0;
-    if (count > allowed) {
-      violations.push(`${file}: ${count} unsafe assertion(s), baseline allows ${allowed}`);
-    }
-  }
-  assert.deepEqual(
-    violations,
-    [],
-    `use real protocol/runtime types instead of new as unknown as / as never assertions:\n${violations.join("\n")}`,
-  );
-});
-
-test("protocol Zod schema exports live in web/src/protocol/messages.ts", () => {
-  const allowed = new Map(
-    Object.entries(WEB_HYGIENE_BASELINE.protocolSchemaExports).map(([file, names]) => [
-      file,
-      new Set(names),
-    ]),
-  );
-  const violations = [];
-  for (const file of trackedSources()) {
-    if (isTestFile(file) || file === "web/src/protocol/messages.ts") continue;
-    const source = readFileSync(join(repoRoot, file), "utf8");
-    const names = [...source.matchAll(/export const ([A-Za-z0-9_]+Schema)\s*=/g)].map(
-      (match) => match[1],
-    );
-    for (const name of names) {
-      if (!allowed.get(file)?.has(name)) violations.push(`${file}: ${name}`);
-    }
-  }
-  assert.deepEqual(
-    violations,
-    [],
-    `declare new protocol schemas in web/src/protocol/messages.ts (do not add schema exports elsewhere):\n${violations.join("\n")}`,
-  );
-});
-
 // Shared buckets hold cross-domain modules; a helper used by one feature belongs beside it.
 const SHARED_BUCKET_DIRS = new Set([
   "components",
   "utils",
+  "hooks",
   "lib",
   "ui",
   "platform",
@@ -395,105 +295,408 @@ const SHARED_BUCKET_DIRS = new Set([
   "daemon",
 ]);
 
-function sourceModuleKeys(file) {
-  const modulePath = file.slice("web/src/".length).replace(/\.(ts|tsx)$/, "");
-  if (modulePath === "index") return [""];
-  if (modulePath.endsWith("/index")) return [modulePath, modulePath.slice(0, -"/index".length)];
-  return [modulePath];
+function assertCountBaseline(category, actual, baseline, instruction) {
+  const { regressions, stale } = baselineCountViolations(actual, baseline);
+  assert.deepEqual(regressions, [], `${instruction}:\n${regressions.join("\n")}`);
+  assert.deepEqual(
+    stale,
+    [],
+    `${category} baseline has stale entries; lower scripts/web-hygiene-baseline.json:\n${stale.join("\n")}`,
+  );
 }
 
-function isTestFile(file) {
-  return /\.(test|spec)\.(ts|tsx)$/.test(file);
-}
-
-function moduleTargetsByKey(sources) {
-  const moduleTargets = new Map();
-  for (const file of sources) {
-    for (const key of sourceModuleKeys(file)) {
-      const targets = moduleTargets.get(key) ?? [];
-      targets.push(file);
-      moduleTargets.set(key, targets);
-    }
+test("new eslint-disable suppressions are not added (docs/coding-standards.md)", () => {
+  const actual = {};
+  for (const file of trackedSources()) {
+    const count = countMatches(readFileSync(join(repoRoot, file), "utf8"), [/eslint-disable/g]);
+    if (count > 0) actual[file] = count;
   }
-  return moduleTargets;
-}
+  assertCountBaseline(
+    "eslintDisable",
+    actual,
+    WEB_HYGIENE_BASELINE.eslintDisable,
+    "fix the issue instead of adding eslint-disable suppressions",
+  );
+});
 
-function importersByModuleTarget(sources, moduleTargets) {
-  const importersByTarget = new Map();
-  for (const importer of sources) {
-    if (isTestFile(importer)) continue;
-    const source = readFileSync(join(repoRoot, importer), "utf8");
-    for (const match of source.matchAll(SPECIFIER)) {
-      const spec = match[1];
-      if (!spec.startsWith("@/components/") && !spec.startsWith("@/utils/")) continue;
-      const key = spec.slice("@/".length).replace(/\.(ts|tsx)$/, "");
-      for (const target of moduleTargets.get(key) ?? []) {
-        if (target === importer) continue;
-        const importers = importersByTarget.get(target) ?? new Set();
-        importers.add(importer);
-        importersByTarget.set(target, importers);
-      }
-    }
+test("new web tests do not mock module exports with vi.mock or vi.hoisted (docs/testing.md)", () => {
+  const actual = {};
+  for (const file of trackedSources()) {
+    if (!isTestFile(file)) continue;
+    const count = countMatches(readFileSync(join(repoRoot, file), "utf8"), [
+      /\bvi\.mock\s*\(/g,
+      /\bvi\.hoisted\s*\(/g,
+    ]);
+    if (count > 0) actual[file] = count;
   }
-  return importersByTarget;
-}
+  assertCountBaseline(
+    "viMock",
+    actual,
+    WEB_HYGIENE_BASELINE.viMock,
+    "write tests through ports/adapters or real E2E instead of vi.mock/vi.hoisted",
+  );
+});
 
-function featureOwnersForSharedFile(file, importersByTarget) {
-  const featureDirs = new Set();
-  for (const importer of importersByTarget.get(file) ?? []) {
-    const owner = importer.slice("web/src/".length).split("/")[0];
-    if (!SHARED_BUCKET_DIRS.has(owner)) featureDirs.add(owner);
+test("new unsafe type assertions are not added (docs/coding-standards.md Types)", () => {
+  const actual = {};
+  for (const file of trackedSources()) {
+    const count = countMatches(readFileSync(join(repoRoot, file), "utf8"), [
+      /\bas\s+unknown\s+as\b/g,
+      /\bas\s+never\b/g,
+    ]);
+    if (count > 0) actual[file] = count;
   }
-  return featureDirs;
-}
+  assertCountBaseline(
+    "typeAssertions",
+    actual,
+    WEB_HYGIENE_BASELINE.typeAssertions,
+    "use real protocol/runtime types instead of new as unknown as / as never assertions",
+  );
+});
 
-test("new components/ and utils/ modules are shared by more than one feature", () => {
-  const allowed = new Set(WEB_HYGIENE_BASELINE.sharedModules);
-  const sources = trackedSources();
-  const importersByTarget = importersByModuleTarget(sources, moduleTargetsByKey(sources));
-  const violations = [];
-  for (const file of sources) {
-    const relative = file.slice("web/src/".length);
-    if (!relative.startsWith("components/") && !relative.startsWith("utils/")) continue;
-    if (isTestFile(file) || allowed.has(file)) continue;
-    const featureDirs = featureOwnersForSharedFile(file, importersByTarget);
-    if (featureDirs.size < 2) {
-      violations.push(
-        `${file}: imported by ${featureDirs.size} feature(s) [${[...featureDirs].join(", ")}]`,
-      );
-    }
-  }
+test("wire protocol schemas stay under web/src/protocol/ and client persistence schemas have their own homes", () => {
+  const analysis = repoAnalysis();
+  const legacy = WEB_HYGIENE_BASELINE.clientPersistenceSchemaExports;
+  const violations = schemaOwnershipViolations(analysis, legacy);
   assert.deepEqual(
     violations,
     [],
-    `move single-owner modules beside their feature; components/ and utils/ only hold cross-domain modules:\n${violations.join("\n")}`,
+    `wire protocol schemas belong under web/src/protocol/ (domain modules allowed); client persistence schemas belong under stores/, panels/, runtime/replica-cache/, types/host-connection.ts, or the legacy baseline:\n${violations.join("\n")}`,
+  );
+  const stale = staleSchemaBaselineEntries(analysis, legacy);
+  assert.deepEqual(
+    stale,
+    [],
+    `clientPersistenceSchemaExports has stale entries; remove or relocate them:\n${stale.join("\n")}`,
+  );
+});
+
+test("components/, utils/, and hooks/ modules are shared by more than one feature", () => {
+  const { violations, stale } = setBaselineViolations(
+    singleOwnerSharedFiles(repoAnalysis(), ["components", "utils", "hooks"], SHARED_BUCKET_DIRS),
+    WEB_HYGIENE_BASELINE.sharedModules,
+  );
+  assert.deepEqual(
+    violations,
+    [],
+    `move single-owner modules beside their feature; components/, utils/, and hooks/ only hold cross-domain modules:\n${violations.join("\n")}`,
+  );
+  assert.deepEqual(
+    stale,
+    [],
+    `sharedModules baseline has stale entries; remove them:\n${stale.join("\n")}`,
+  );
+});
+
+test("pure re-export modules are not added (docs/coding-standards.md)", () => {
+  const actual = repoAnalysis().pureReExports.filter((file) => !isTestFile(file));
+  const { violations, stale } = setBaselineViolations(actual, WEB_HYGIENE_BASELINE.pureReExports);
+  assert.deepEqual(
+    violations,
+    [],
+    `import from the source instead of adding a pure re-export module:\n${violations.join("\n")}`,
+  );
+  assert.deepEqual(
+    stale,
+    [],
+    `pureReExports baseline has stale entries; remove them:\n${stale.join("\n")}`,
+  );
+});
+
+test("directory SCC stays at the recorded non-increasing baseline", () => {
+  const actual = cyclicDirectoryCount(repoAnalysis());
+  const baseline = WEB_HYGIENE_BASELINE.directoryScc;
+  assert.equal(
+    typeof baseline,
+    "number",
+    "scripts/web-hygiene-baseline.json must record directoryScc",
+  );
+  assert.ok(
+    actual <= baseline,
+    `web/src directory cycles grew from ${baseline} to ${actual} cyclic directories`,
+  );
+  assert.ok(
+    actual >= baseline,
+    `directoryScc baseline ${baseline} is stale (actual ${actual}); lower scripts/web-hygiene-baseline.json`,
+  );
+});
+
+test("hard-coded web exemption lists contain no stale entries", () => {
+  const stale = [];
+  const sourceOf = (file) => {
+    if (!existsSync(join(repoRoot, file))) return null;
+    return readFileSync(join(repoRoot, file), "utf8");
+  };
+  for (const file of RAW_BUTTON_EXEMPT) {
+    const source = sourceOf(file);
+    if (source === null || !/<button\b/.test(source)) stale.push(`RAW_BUTTON_EXEMPT: ${file}`);
+  }
+  for (const file of PALETTE_STATUS_EXEMPT) {
+    const source = sourceOf(file);
+    if (
+      source === null ||
+      !/\b(?:text|bg|border)-(?:emerald|amber|red|green|yellow)-[0-9]{2,3}\b/.test(source)
+    ) {
+      stale.push(`PALETTE_STATUS_EXEMPT: ${file}`);
+    }
+  }
+  for (const file of JSDOM_TEST_EXEMPT) {
+    const source = sourceOf(file);
+    if (
+      source === null ||
+      !/@vitest-environment\s+jsdom\b|@testing-library\/react\b/.test(source)
+    ) {
+      stale.push(`JSDOM_TEST_EXEMPT: ${file}`);
+    }
+  }
+  assert.deepEqual(
+    stale,
+    [],
+    `remove stale entries from hard-coded exemption lists:\n${stale.join("\n")}`,
   );
 });
 
 test("page-level destructive buttons use outline, not ghost/destructive chrome (docs/design.md §3)", () => {
-  const baseline = WEB_HYGIENE_BASELINE.destructiveButtons;
-  const violations = [];
+  const actual = {};
   for (const file of trackedSources()) {
     if (!file.endsWith(".tsx") || isTestFile(file) || file.startsWith("web/src/ui/")) continue;
     const source = readFileSync(join(repoRoot, file), "utf8");
-    const buttons = [];
+    let count = 0;
     for (const match of source.matchAll(/<Button\b[^>]*>/g)) {
       const tag = match[0];
       if (!/\btext-destructive\b/.test(tag)) continue;
       const variant = tag.match(/\bvariant="([^"]+)"/)?.[1];
       if (variant === "outline" || variant === "destructive") continue;
-      buttons.push(tag.replace(/\s+/g, " ").slice(0, 120));
+      count += 1;
     }
-    const allowed = baseline[file] ?? 0;
-    if (buttons.length > allowed) {
-      violations.push(
-        `${file}: ${buttons.length} non-outline destructive button(s), allowed ${allowed}`,
-      );
-    }
+    if (count > 0) actual[file] = count;
   }
-  assert.deepEqual(
-    violations,
-    [],
-    `destructive-colored row actions use <Button variant="outline">; keep destructive styling inside confirmDialog:\n${violations.join("\n")}`,
+  assertCountBaseline(
+    "destructiveButtons",
+    actual,
+    WEB_HYGIENE_BASELINE.destructiveButtons,
+    'destructive-colored row actions use <Button variant="outline">; keep destructive styling inside confirmDialog',
   );
+});
+
+function syntheticSources(files) {
+  return analyzeWebSources(
+    Object.entries(files).map(([file, source]) => [`web/src/${file}`, source]),
+  );
+}
+
+test("layout analysis resolves relative paths and scans .js/.mjs sources", () => {
+  const analysis = syntheticSources({
+    "ui/button.tsx": 'import { button } from "../composer/foo.js";',
+    "ui/legacy.js": 'import { button } from "@/composer/foo";',
+    "ui/aliased.ts": 'import { button } from "@/ui/../composer/foo";',
+    "platform/widget.mjs": 'import { button } from "../composer/foo.mjs";',
+    "composer/foo.ts": "export const button = 1;",
+    "composer/foo.mts": "export const button = 2;",
+    "app/legacy.ts": 'import { button } from "../client/foo";',
+    "client/foo.ts": "export const button = 1;",
+    "app/old-alias.mjs": 'const loaded = import("~/legacy/foo");',
+  });
+
+  assert.ok(analysis.files.includes("web/src/ui/legacy.js"));
+  assert.ok(analysis.files.includes("web/src/platform/widget.mjs"));
+  assert.deepEqual(restrictedLayerViolations(analysis, ["ui", "platform"]), [
+    "web/src/platform/widget.mjs -> ../composer/foo.mjs",
+    "web/src/ui/aliased.ts -> @/ui/../composer/foo",
+    "web/src/ui/button.tsx -> ../composer/foo.js",
+    "web/src/ui/legacy.js -> @/composer/foo",
+  ]);
+  assert.deepEqual(retiredClientReferences(analysis), ["web/src/app/legacy.ts"]);
+  assert.deepEqual(retiredAliasReferences(analysis), ["web/src/app/old-alias.mjs"]);
+});
+
+test("hooks/ files need more than one feature owner, including relative imports", () => {
+  const analysis = syntheticSources({
+    "hooks/use-multi.ts": 'import { single } from "./use-single";\nexport const multi = single;',
+    "hooks/use-single.ts": "export const single = 1;",
+    "alpha/a.ts": 'import { multi } from "../hooks/use-multi.js";',
+    "beta/b.ts": 'import { multi } from "@/hooks/use-multi";',
+    "gamma/g.ts": 'import { single } from "../hooks/use-single";',
+  });
+
+  assert.deepEqual(
+    singleOwnerSharedFiles(analysis, ["components", "utils", "hooks"], SHARED_BUCKET_DIRS),
+    ["web/src/hooks/use-single.ts"],
+  );
+});
+
+test("pure re-export modules are found across TypeScript and JavaScript files", () => {
+  const analysis = syntheticSources({
+    "alpha/index.ts":
+      '// a barrel\nexport { one } from "./one";\nexport type { Two } from "./two";',
+    "beta/index.ts": 'export * from "./x";',
+    "gamma/index.ts": 'export { one } from "./one";\nexport const local = 1;',
+    "delta/index.js": 'export { x } from "./x.js";',
+    "epsilon/index.mjs": 'import "./side.mjs";\nexport { x } from "./x.mjs";',
+  });
+
+  assert.deepEqual(analysis.pureReExports, [
+    "web/src/alpha/index.ts",
+    "web/src/beta/index.ts",
+    "web/src/delta/index.js",
+  ]);
+});
+
+test("wire schemas may split under protocol/ while client persistence schemas keep their homes", () => {
+  const analysis = syntheticSources({
+    "protocol/messages.ts": "export const WireSchema = z.object({});",
+    "protocol/schedules/rpc.ts": "export const ScheduleSchema = z.object({});",
+    "stores/draft.ts": "export const DraftSchema = z.object({});",
+    "panels/file.ts": "export const FileSchema = z.object({});",
+    "runtime/replica-cache/index.ts": "export const CacheSchema = z.object({});",
+    "types/host-connection.ts": "export const HostsSchema = z.object({});",
+    "schedules/feature.ts": "export const LocalSchema: z.ZodType<X> = z.object({});",
+    "components/foo.ts": "export const FooSchema = z.object({});",
+  });
+
+  const legacy = { "web/src/schedules/feature.ts": ["LocalSchema"] };
+  assert.deepEqual(schemaOwnershipViolations(analysis, legacy), [
+    "web/src/components/foo.ts: FooSchema",
+  ]);
+  assert.deepEqual(schemaOwnershipViolations(analysis, {}), [
+    "web/src/components/foo.ts: FooSchema",
+    "web/src/schedules/feature.ts: LocalSchema",
+  ]);
+  assert.deepEqual(
+    staleSchemaBaselineEntries(analysis, {
+      ...legacy,
+      "web/src/schedules/gone.ts": ["GoneSchema"],
+      "web/src/stores/draft.ts": ["DraftSchema"],
+    }),
+    ["web/src/schedules/gone.ts: GoneSchema", "web/src/stores/draft.ts: DraftSchema"],
+  );
+});
+
+test("schema ownership only counts runtime schema exports across declaration, clause, alias, default, and re-export forms", () => {
+  const analysis = syntheticSources({
+    "protocol/wire.ts": "export const WireSchema = z.object({});",
+    "protocol/function.ts": "export function ProtocolFunctionSchema() { return z.object({}); }",
+    "features/const.ts": "export const ConstSchema = z.object({});",
+    "features/let.ts": "export let LetSchema = z.object({});",
+    "features/function.ts": "export function FunctionSchema() { return z.object({}); }",
+    "features/class.ts": "export class ClassSchema { static schema = z.object({}); }",
+    "features/clause.ts": "const ClauseSchema = z.object({});\nexport { ClauseSchema };",
+    "features/alias.ts": "const AliasBase = z.object({});\nexport { AliasBase as AliasSchema };",
+    "features/local-alias.ts":
+      "const LocalAliasSchema = z.object({});\nexport { LocalAliasSchema as localAlias };",
+    "features/default.ts": "const DefaultSchema = z.object({});\nexport default DefaultSchema;",
+    "features/default-function.ts":
+      "export default function DefaultFunctionSchema() { return z.object({}); }",
+    "features/default-anonymous.ts": "export default z.object({});",
+    "features/default-value.ts": "const value = 1;\nexport default value;",
+    "features/default-component.tsx": "export default function App() { return null; }",
+    "features/reexport.ts": 'export { WireSchema } from "@/protocol/wire";',
+    "features/reexport-alias.ts":
+      'export { WireSchema as ReexportedSchema } from "@/protocol/wire";',
+    "features/forwarded.ts":
+      'import { WireSchema } from "@/protocol/wire";\nexport { WireSchema };',
+    "features/forwarded-alias.ts":
+      'import { WireSchema as ImportedSchema } from "@/protocol/wire";\nexport { ImportedSchema as ForwardedSchema };',
+    "features/forwarded-default.ts":
+      'import { WireSchema } from "@/protocol/wire";\nexport default WireSchema;',
+    "features/type-alias.ts": "export type TypeSchema = z.infer<typeof WireSchema>;",
+    "features/interface.ts": "export interface InterfaceSchema { value: string }",
+    "features/type-clause.ts":
+      "type ClauseTypeSchema = z.infer<typeof WireSchema>;\nexport { ClauseTypeSchema };",
+    "features/type-import.ts":
+      'import type { WireSchema } from "@/protocol/wire";\nexport { WireSchema };',
+    "features/type-reexport.ts": 'export type { WireSchema } from "@/protocol/wire";',
+    "features/type-element.ts": 'export { type WireSchema } from "@/protocol/wire";',
+    "features/declared.ts": "export declare const DeclaredSchema: z.ZodType;",
+  });
+
+  assert.deepEqual(
+    [...analysis.schemaExports.entries()],
+    [
+      ["web/src/features/alias.ts", ["AliasSchema"]],
+      ["web/src/features/class.ts", ["ClassSchema"]],
+      ["web/src/features/clause.ts", ["ClauseSchema"]],
+      ["web/src/features/const.ts", ["ConstSchema"]],
+      ["web/src/features/default-anonymous.ts", ["default"]],
+      ["web/src/features/default-function.ts", ["DefaultFunctionSchema"]],
+      ["web/src/features/default.ts", ["DefaultSchema"]],
+      ["web/src/features/function.ts", ["FunctionSchema"]],
+      ["web/src/features/let.ts", ["LetSchema"]],
+      ["web/src/features/local-alias.ts", ["LocalAliasSchema"]],
+      ["web/src/features/reexport-alias.ts", ["ReexportedSchema"]],
+      ["web/src/features/reexport.ts", ["WireSchema"]],
+      ["web/src/protocol/function.ts", ["ProtocolFunctionSchema"]],
+      ["web/src/protocol/wire.ts", ["WireSchema"]],
+    ],
+  );
+
+  assert.deepEqual(schemaOwnershipViolations(analysis, {}), [
+    "web/src/features/alias.ts: AliasSchema",
+    "web/src/features/class.ts: ClassSchema",
+    "web/src/features/clause.ts: ClauseSchema",
+    "web/src/features/const.ts: ConstSchema",
+    "web/src/features/default-anonymous.ts: default",
+    "web/src/features/default-function.ts: DefaultFunctionSchema",
+    "web/src/features/default.ts: DefaultSchema",
+    "web/src/features/function.ts: FunctionSchema",
+    "web/src/features/let.ts: LetSchema",
+    "web/src/features/local-alias.ts: LocalAliasSchema",
+    "web/src/features/reexport-alias.ts: ReexportedSchema",
+    "web/src/features/reexport.ts: WireSchema",
+  ]);
+});
+
+test("schema baselines recognize runtime export forms and mark type or forwarded remnants stale", () => {
+  const analysis = syntheticSources({
+    "protocol/wire.ts": "export const WireSchema = z.object({});",
+    "schedules/function.ts": "export function FunctionSchema() {}",
+    "schedules/class.ts": "export class ClassSchema {}",
+    "schedules/clause.ts": "const ClauseSchema = z.object({});\nexport { ClauseSchema };",
+    "schedules/alias.ts": "const BaseSchema = z.object({});\nexport { BaseSchema as AliasSchema };",
+    "schedules/default.ts": "const DefaultSchema = z.object({});\nexport default DefaultSchema;",
+    "schedules/reexport.ts": 'export { WireSchema } from "@/protocol/wire";',
+    "schedules/became-type.ts":
+      "type TypeSchema = z.infer<typeof WireSchema>;\nexport { TypeSchema };",
+    "schedules/became-forwarded.ts":
+      'import { WireSchema } from "@/protocol/wire";\nexport { WireSchema };',
+  });
+
+  const legacy = {
+    "web/src/schedules/function.ts": ["FunctionSchema"],
+    "web/src/schedules/class.ts": ["ClassSchema"],
+    "web/src/schedules/clause.ts": ["ClauseSchema"],
+    "web/src/schedules/alias.ts": ["AliasSchema"],
+    "web/src/schedules/default.ts": ["DefaultSchema"],
+    "web/src/schedules/reexport.ts": ["WireSchema"],
+    "web/src/schedules/became-type.ts": ["TypeSchema"],
+    "web/src/schedules/became-forwarded.ts": ["WireSchema"],
+  };
+
+  assert.deepEqual(schemaOwnershipViolations(analysis, legacy), []);
+  assert.deepEqual(staleSchemaBaselineEntries(analysis, legacy), [
+    "web/src/schedules/became-forwarded.ts: WireSchema",
+    "web/src/schedules/became-type.ts: TypeSchema",
+  ]);
+});
+
+test("count and membership baselines reject regressions and stale entries", () => {
+  assert.deepEqual(baselineCountViolations({ a: 2, b: 1 }, { a: 1, b: 2, c: 1 }), {
+    regressions: ["a: 2 exceeds baseline 1"],
+    stale: ["b: baseline 2 is stale (actual 1)", "c: baseline 1 is stale (actual 0)"],
+  });
+  assert.deepEqual(setBaselineViolations(["a", "c"], ["a", "b"]), {
+    violations: ["c"],
+    stale: ["b"],
+  });
+});
+
+test("directory SCC count follows relative .js imports", () => {
+  const analysis = syntheticSources({
+    "alpha/a.ts": 'import { b } from "../beta/b.js";',
+    "beta/b.ts": 'import { a } from "../alpha/a";',
+    "gamma/g.ts": 'import { a } from "@/alpha/a";',
+    "delta/d.mjs": "export const d = 1;",
+  });
+
+  assert.equal(cyclicDirectoryCount(analysis), 2);
 });

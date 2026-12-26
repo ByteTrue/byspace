@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -285,14 +286,11 @@ func (s *Server) startScheduledAgent(sched schedule.StoredSchedule, runID string
 			FeatureValues:    config.FeatureValues,
 		},
 	}
-	mp, err := s.startOrGetPiAgent(rec)
+	mp, err := s.startNewAgent(rec)
 	if err != nil {
 		return nil, err
 	}
 	record := mp.recordSnapshot()
-	if err := s.store.UpsertAgent(record); err != nil {
-		return nil, err
-	}
 	s.broadcastAgentUpdate(record)
 	if !record.ManualTitleSet && strings.TrimSpace(sched.Prompt) != "" {
 		s.scheduleAgentAutoName(record, sched.Prompt)
@@ -312,13 +310,27 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 	defer unsubscribe()
 
 	stampedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	record := mp.recordSnapshot()
+	_, updated, persistErr := s.store.UpdateAgent(record.ID, func(rec *store.AgentRecord) bool {
+		if rec.Provider != record.Provider || rec.ArchivedAt != nil {
+			return false
+		}
+		rec.UpdatedAt = stampedAt
+		rec.LastUserMessageAt = &stampedAt
+		return true
+	})
+	if persistErr != nil || !updated {
+		if persistErr == nil {
+			persistErr = errors.New("scheduled agent record changed before send")
+		}
+		return false, persistErr
+	}
 	s.mu.Lock()
-	record := mp.mutateRecord(func(rec *store.AgentRecord) {
+	record = mp.mutateRecord(func(rec *store.AgentRecord) {
 		rec.UpdatedAt = stampedAt
 		rec.LastUserMessageAt = &stampedAt
 	})
 	s.mu.Unlock()
-	_ = s.store.UpsertAgent(record)
 
 	optimisticMessageID := newMessageID()
 	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
@@ -337,12 +349,27 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 	if runStartErr != nil {
 		return false, runStartErr
 	}
-	s.mu.Lock()
-	record = mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
+	status := mp.session.Status()
+	scheduledNow := time.Now().UTC().Format(time.RFC3339Nano)
+	scheduledStatus := resolveAgentStatus(mp.recordSnapshot().LastStatus, status)
+	_, updatedStatus, statusErr := s.store.UpdateAgent(record.ID, func(rec *store.AgentRecord) bool {
+		if rec.Provider != record.Provider || rec.ArchivedAt != nil {
+			return false
+		}
+		rec.LastStatus = scheduledStatus
+		rec.UpdatedAt = scheduledNow
+		return true
 	})
-	s.mu.Unlock()
-	_ = s.store.UpsertAgent(record)
+	if statusErr != nil {
+		slog.Warn("could not save scheduled agent status", "agentId", record.ID, "error", statusErr)
+	} else if updatedStatus {
+		s.mu.Lock()
+		record = mp.mutateRecord(func(rec *store.AgentRecord) {
+			rec.LastStatus = scheduledStatus
+			rec.UpdatedAt = scheduledNow
+		})
+		s.mu.Unlock()
+	}
 
 	if err := mp.session.WaitForFinish(ctx); err != nil {
 		if errors.Is(err, providers.ErrACPTurnCanceled) {
@@ -356,9 +383,10 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 // scheduledTurnError is the failure a finished scheduled turn reports: parked on a permission, or
 // ended in error.
 func (s *Server) scheduledTurnError(mp *managedPi) error {
+	sessionStatus := mp.session.Status()
 	s.mu.Lock()
 	record := mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
+		rec.LastStatus = resolveAgentStatus(rec.LastStatus, sessionStatus)
 	})
 	s.mu.Unlock()
 	status := record.LastStatus

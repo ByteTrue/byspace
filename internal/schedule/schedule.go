@@ -223,7 +223,7 @@ type Service struct {
 
 func NewService(homeDir string, hooks Hooks) *Service {
 	return &Service{
-		baseDir: filepath.Join(homeDir, "schedules"),
+		baseDir: filepath.Join(homeDir, home.SchedulesDir),
 		hooks:   hooks,
 		running: map[string]bool{},
 		stop:    make(chan struct{}),

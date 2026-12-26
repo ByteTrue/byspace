@@ -95,6 +95,18 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
   byspace version                 print version
 `
 
+func runDaemonRoot(version string, args []string, stdout, stderr io.Writer) int {
+	heartbeat := time.NewTicker(daemonHeartbeatInterval)
+	defer heartbeat.Stop()
+	if err := runDaemonProcess(version, args, stdout, heartbeat.C); err != nil {
+		if !errors.Is(err, errRestartUnderSupervisor) {
+			fmt.Fprintln(stderr, "byspace:", err)
+		}
+		return 1
+	}
+	return 0
+}
+
 // Main dispatches command-line arguments and returns the process exit code.
 func Main(version string, args []string, stdout, stderr io.Writer) int {
 	// What has to happen before this process does anything else: a successor waits for the
@@ -104,13 +116,7 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	}
 
 	if len(args) == 0 {
-		if err := runDaemonProcess(version, nil, stdout); err != nil {
-			if !errors.Is(err, errRestartUnderSupervisor) {
-				fmt.Fprintln(stderr, "byspace:", err)
-			}
-			return 1
-		}
-		return 0
+		return runDaemonRoot(version, nil, stdout, stderr)
 	}
 
 	if len(args) >= 3 && args[0] == "--host" {
@@ -144,13 +150,7 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 
 	// Running the executable is the daemon, so the root command takes the daemon's own flags.
 	if strings.HasPrefix(cmd, "-") {
-		if err := runDaemonProcess(version, args, stdout); err != nil {
-			if !errors.Is(err, errRestartUnderSupervisor) {
-				fmt.Fprintln(stderr, "byspace:", err)
-			}
-			return 1
-		}
-		return 0
+		return runDaemonRoot(version, args, stdout, stderr)
 	}
 
 	// A bare path opens that project, the way `code .` does. Checked before the switch so the
@@ -1060,11 +1060,8 @@ func probeRecordedDaemon(explicit, homeDir string) (*healthStatus, error) {
 // is still alive. It is how `daemon status` tells its own daemon from one another home left running
 // on the same port, which the health answer cannot say when it comes from an older build.
 func daemonBelongsToHome(homeDir string) bool {
-	lock, ok := daemon.ReadPIDLock(homeDir)
-	if !ok || !daemon.ProcessAlive(lock.PID) {
-		return false
-	}
-	return true
+	_, alive := daemon.ReadPID(homeDir)
+	return alive
 }
 
 func probeHealth(addr string) (*healthStatus, error) {
@@ -1186,28 +1183,35 @@ func runDaemonCmd(cliVersion string, args []string, stdout io.Writer) error {
 		// Probe the address this daemon will actually use, which may be the home's saved
 		// daemon.listen rather than the packaged default.
 		listenAddr := resolveServeListenAddr(*addr, resolvedHome)
-		recordedPID := 0
-		if lock, ok := daemon.ReadPIDLock(resolvedHome); ok && daemon.ProcessAlive(lock.PID) {
-			recordedPID = lock.PID
+		lock, ok := daemon.ReadPIDLock(resolvedHome)
+		if !ok || daemon.IsStale(resolvedHome, lock) {
+			lock = daemon.PIDLockInfo{}
 		}
 		if st, probeErr := probeHealth(listenAddr); probeErr == nil {
 			srvID, _ := home.GetOrCreateServerID(resolvedHome)
 			if st.ServerID == "" || st.ServerID != srvID {
 				return fmt.Errorf("a daemon that is not this build is already listening on %s; stop it first", listenAddr)
 			}
-			fmt.Fprintf(stdout, "already running  pid=%d  addr=%s  serverId=%s\n", recordedPID, listenAddr, st.ServerID)
+			if lock.PID == 0 {
+				fmt.Fprintf(stdout, "already running  addr=%s  serverId=%s\n", listenAddr, st.ServerID)
+			} else {
+				fmt.Fprintf(stdout, "already running  pid=%d  addr=%s  serverId=%s\n", lock.PID, listenAddr, st.ServerID)
+			}
 			return nil
 		}
 		// The home may already have a daemon on another address. Starting a second one for the same
 		// home loses the bind race, and the pid lock can only describe one daemon, so report the
 		// running one instead. Only the address that home recorded counts: a daemon on the default
 		// port that belongs to a different home is a different daemon.
-		if lock, ok := daemon.ReadPIDLock(resolvedHome); ok && lock.Listen != nil {
+		if lock.Listen != nil {
 			recorded := strings.TrimSpace(*lock.Listen)
 			if recorded != "" && recorded != listenAddr {
 				recorded = daemonHostCandidatesForHome(recorded, resolvedHome)[0]
 				if st, recErr := probeHealth(recorded); recErr == nil {
-					fmt.Fprintf(stdout, "already running  pid=%d  addr=%s  serverId=%s\n", recordedPID, recorded, st.ServerID)
+					if lock.ServerID != "" && st.ServerID != lock.ServerID {
+						return fmt.Errorf("the recorded listener on %s belongs to a different daemon", recorded)
+					}
+					fmt.Fprintf(stdout, "already running  pid=%d  addr=%s  serverId=%s\n", lock.PID, recorded, st.ServerID)
 					fmt.Fprintf(stdout, "note: asked for %s; stop the daemon before changing its address\n", listenAddr)
 					return nil
 				}

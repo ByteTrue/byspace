@@ -16,119 +16,145 @@
  *   npm run audit                                  全跑
  *   npm run audit -- --no-browser                  跳过浏览器验证
  *   npm run audit -- --packages=./internal/tray    仅跑指定 Go 包测试 + 全量字段对账
+ *   npm run audit -- --server-shards=4             指定 internal/server 分片数
+ *   npm run audit -- --package-timeout-ms=300000   单包/分片测试超时（默认 300000）
  *   npm run audit -- --verbose                     打印每一步的完整输出
  *
  * Go 测试期间若 HEAD 或工作树发生变化，该步结果无效，避免把不同源码与二进制混在一起。
  */
 
-import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { captureCheckoutState, checkoutChanged } from "./audit-checkout.mjs";
+import { isMainModule } from "./is-main-module.mjs";
+import { serverShard } from "./go-server-shard.mjs";
+import {
+  DEFAULT_PACKAGE_TIMEOUT_MS,
+  runCommandAsync,
+  runPool,
+  runWithCheckoutGuard,
+  sanitizeEnv,
+} from "./audit-runner.mjs";
 
 // fileURLToPath, not URL#pathname: pathname gives "/C:/..." on Windows, which resolves to a
 // nonexistent cwd and makes every step fail with ENOENT in 0.0s.
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE = path.join(ROOT, "scripts", "audit-baseline.json");
-const args = process.argv.slice(2);
-const argSet = new Set(args);
-const skipBrowser = argSet.has("--no-browser");
-const verbose = argSet.has("--verbose");
-const packagesArg =
-  args.find((arg) => arg.startsWith("--packages="))?.slice("--packages=".length) ?? "";
-const goTargets = packagesArg
-  ? packagesArg
-      .split(",")
-      .map((entry) => entry.trim())
-      .filter(Boolean)
-  : ["./..."];
+export const SERVER_IMPORT_PATH = "github.com/ByteTrue/byspace/internal/server";
 
-function runCommand(cmd, cmdArgs, options = {}) {
-  const { quiet = false, cwd = ROOT } = options;
-  try {
-    const out = execFileSync(cmd, cmdArgs, {
-      cwd,
-      encoding: "utf8",
-      stdio: !quiet && verbose ? "inherit" : "pipe",
-      env: { ...process.env, FORCE_COLOR: "0" },
-    });
-    return { ok: true, out: out ?? "" };
-  } catch (error) {
-    return {
-      ok: false,
-      out: `${error.stdout ?? ""}${error.stderr ?? ""}`,
-      status: error.status,
-    };
-  }
+function auditParallelism() {
+  return Math.max(1, os.availableParallelism?.() ?? os.cpus().length);
 }
 
-function runCommandAsync(cmd, cmdArgs, options = {}) {
-  const { cwd = ROOT } = options;
-  return new Promise((resolve) => {
-    const child = spawn(cmd, cmdArgs, {
-      cwd,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, FORCE_COLOR: "0" },
-    });
-    let out = "";
-    child.stdout.on("data", (chunk) => {
-      out += chunk.toString();
-    });
-    child.stderr.on("data", (chunk) => {
-      out += chunk.toString();
-    });
-    child.on("error", (error) => {
-      resolve({ ok: false, out: out + String(error), status: 1 });
-    });
-    child.on("close", (code) => {
-      resolve({ ok: code === 0, out, status: code ?? 1 });
-    });
-  });
+function defaultConcurrency() {
+  return Math.min(4, Math.max(2, auditParallelism()));
 }
 
-async function runPool(items, concurrency, worker) {
-  let nextIndex = 0;
-  let failure = null;
-  const results = Array.from({ length: items.length });
-  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-    while (!failure) {
-      const index = nextIndex++;
-      if (index >= items.length) break;
-      const result = await worker(items[index], index);
-      results[index] = result;
-      if (!result.ok && !failure) failure = result;
+function defaultServerShards() {
+  return defaultConcurrency();
+}
+
+export function parseAuditArgs(argv) {
+  let skipBrowser = false;
+  let verbose = false;
+  let packagesArg = "";
+  let serverShards = null;
+  let timeoutMs = DEFAULT_PACKAGE_TIMEOUT_MS;
+  for (const arg of argv) {
+    if (arg === "--no-browser") skipBrowser = true;
+    else if (arg === "--verbose") verbose = true;
+    else if (arg.startsWith("--packages=")) {
+      packagesArg = arg.slice("--packages=".length);
+    } else if (arg.startsWith("--server-shards=")) {
+      const value = arg.slice("--server-shards=".length);
+      const parsed = Number(value);
+      if (!/^\d+$/.test(value) || !Number.isSafeInteger(parsed) || parsed < 1) {
+        throw new Error(`Invalid --server-shards value: ${value}`);
+      }
+      serverShards = parsed;
+    } else if (arg.startsWith("--package-timeout-ms=")) {
+      const value = arg.slice("--package-timeout-ms=".length);
+      const parsed = Number(value);
+      if (!/^\d+$/.test(value) || !Number.isSafeInteger(parsed) || parsed < 1) {
+        throw new Error(`Invalid --package-timeout-ms value: ${value}`);
+      }
+      timeoutMs = parsed;
     }
-  });
-  await Promise.all(runners);
-  return { failure, results };
+  }
+  const goTargets = packagesArg
+    ? packagesArg
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+    : ["./..."];
+  return { skipBrowser, verbose, packagesArg, goTargets, serverShards, timeoutMs };
 }
 
-const SERVER_IMPORT_PATH = "github.com/ByteTrue/byspace/internal/server";
-
-async function runGoTestsUnchecked() {
-  if (process.platform !== "win32") {
-    const cmdArgs = verbose ? ["test", "-v", ...goTargets] : ["test", ...goTargets];
-    return runCommand("go", cmdArgs);
+export function planServerShardTasks(pkg, serverTestList, shardCount, options = {}) {
+  const { timeoutMs = DEFAULT_PACKAGE_TIMEOUT_MS } = options;
+  const requested = shardCount ?? defaultServerShards();
+  if (!Number.isInteger(requested) || requested < 1) {
+    throw Error("Invalid server shard count");
   }
-  // On Windows, `go test` hangs inside `go.exe` after `internal/server` completes (observed
-  // spinning post-`ok` cleanup/cache handling). Compiling per package with `go test -c` and
-  // running each `.test.exe` directly in its package directory avoids both handle contention and
-  // the post-test `go.exe` stall while keeping identical `cwd` and runtime coverage. Sharding
-  // `internal/server` and running binaries in a worker pool keeps full-repo audits fast locally.
-  const listResult = runCommand(
-    "go",
-    [
-      "list",
-      "-f",
-      "{{.ImportPath}}\t{{.Dir}}\t{{len .TestGoFiles}}\t{{len .XTestGoFiles}}",
-      ...goTargets,
-    ],
-    { quiet: true },
-  );
-  if (!listResult.ok) return listResult;
-  const packages = listResult.out
+  if (typeof serverTestList !== "string") throw Error("No server tests were listed");
+  const names = serverTestList.split(/\r?\n/).filter((line) => /^(Test|Example|Fuzz)/.test(line));
+  if (names.length === 0) throw Error("No server tests were listed");
+  const count = Math.min(requested, names.length);
+  const tasks = [];
+  for (let index = 1; index <= count; index += 1) {
+    const pattern = serverShard(serverTestList, index, count);
+    tasks.push({
+      kind: "server-shard",
+      label: `${pkg.importPath} [shard ${index}/${count}]`,
+      testBin: pkg.testBin,
+      cwd: pkg.dir,
+      args: ["-test.v", `-test.run=${pattern}`],
+      timeoutMs,
+      shard: `${index}/${count}`,
+    });
+  }
+  return tasks;
+}
+
+export function createTestTasks({
+  compilePlan,
+  serverTestList,
+  serverShards,
+  timeoutMs = DEFAULT_PACKAGE_TIMEOUT_MS,
+}) {
+  const tasks = [];
+  const server = compilePlan.find((item) => item.pkg.importPath === SERVER_IMPORT_PATH);
+  if (server) {
+    tasks.push(
+      ...planServerShardTasks(
+        {
+          importPath: server.pkg.importPath,
+          dir: server.pkg.dir,
+          testBin: server.testBin,
+        },
+        serverTestList,
+        serverShards ?? defaultServerShards(),
+        { timeoutMs },
+      ),
+    );
+  }
+  for (const item of compilePlan) {
+    if (item === server) continue;
+    tasks.push({
+      kind: "package",
+      label: item.pkg.importPath,
+      testBin: item.testBin,
+      cwd: item.pkg.dir,
+      args: ["-test.v"],
+      timeoutMs,
+    });
+  }
+  return tasks;
+}
+
+export function parseGoListOutput(output) {
+  return output
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean)
@@ -141,132 +167,292 @@ async function runGoTestsUnchecked() {
       };
     })
     .filter((pkg) => pkg.hasTests);
+}
 
-  const concurrency = Math.min(4, Math.max(2, os.availableParallelism?.() ?? os.cpus().length));
-  const gitRootMarker = path.join(ROOT, ".git");
+async function compileTestBinaries({
+  compilePlan,
+  root,
+  concurrency,
+  env,
+  timeoutMs,
+  signal,
+  verbose,
+}) {
+  const { failure, results } = await runPool(
+    compilePlan,
+    concurrency,
+    async (item, _index, taskSignal) => {
+      const res = await runCommandAsync(
+        "go",
+        ["test", "-c", "-o", item.testBin, item.pkg.importPath],
+        {
+          cwd: root,
+          env,
+          timeoutMs,
+          signal: taskSignal,
+          label: `compile ${item.pkg.importPath}`,
+        },
+      );
+      return { ...res, item };
+    },
+    { signal },
+  );
+  let out = "";
+  for (const res of results) {
+    if (res) out += res.out;
+  }
+  if (failure) {
+    if (verbose && failure.out) process.stderr.write(failure.out);
+    return { ok: false, out, status: failure.status ?? 1 };
+  }
+  return { ok: true, out, status: 0 };
+}
+
+async function listServerTests(serverItem, { env, timeoutMs, signal }) {
+  const listed = await runCommandAsync(serverItem.testBin, ["-test.list", ".*"], {
+    cwd: serverItem.pkg.dir,
+    env,
+    timeoutMs,
+    signal,
+    label: `list ${SERVER_IMPORT_PATH}`,
+  });
+  return { ok: listed.ok, out: listed.out, status: listed.status ?? 1 };
+}
+
+// Collect top-level outcomes even in quiet mode. The process exit code alone
+// cannot distinguish a platform skip from TestMain exiting before m.Run().
+const GO_OUTCOME = /^--- (?:PASS|SKIP): \S+/m;
+
+function formatTaskOutput(task, res) {
+  const body = res.out ?? "";
+  let block = `\n[audit] 任务：${task.label}\n`;
+  if (body) {
+    block += body;
+    if (!body.endsWith("\n")) block += "\n";
+  }
+  if (!res.ok && !res.cancelled) {
+    block += `[audit] 失败任务：${task.label}（退出码 ${res.status ?? 1}）\n`;
+  }
+  return block;
+}
+
+function markEmptyTestSelection(task, res) {
+  if (!res.ok || GO_OUTCOME.test(res.out ?? "")) return res;
+  const out = res.out ?? "";
+  return {
+    ...res,
+    ok: false,
+    status: 1,
+    out: `${out}${out && !out.endsWith("\n") ? "\n" : ""}[audit] 没有运行任何测试：${task.label}\n`,
+  };
+}
+
+function finishTaskResult(task, res, { verbose, hadGitRoot, gitRootMarker }) {
+  if (verbose) {
+    process.stdout.write(`\n▸ ${task.label}\n`);
+    if (res.out) process.stdout.write(res.out);
+  }
+  if (!hadGitRoot || fs.existsSync(gitRootMarker)) return res;
+  const msg = `\nFATAL: ${task.label} deleted ${gitRootMarker} during execution.\n`;
+  process.stderr.write(msg);
+  return { ...res, ok: false, out: (res.out ?? "") + msg, status: 1 };
+}
+
+async function executeTestTask(task, options, taskSignal) {
+  const result = await options.runCommand(task.testBin, task.args, {
+    cwd: task.cwd,
+    env: options.env,
+    timeoutMs: task.timeoutMs,
+    signal: taskSignal,
+    label: task.label,
+  });
+  return finishTaskResult(task, markEmptyTestSelection(task, result), options);
+}
+
+export async function runTestTasks(
+  tasks,
+  { concurrency, env, verbose, signal, hadGitRoot, gitRootMarker, runCommand = runCommandAsync },
+) {
+  const results = Array.from({ length: tasks.length });
+  const taskOptions = { env, verbose, hadGitRoot, gitRootMarker, runCommand };
+  // The server shards share host resources. They occupy a single pool slot
+  // until the last shard finishes, then the next package can use it.
+  const server = [];
+  const jobs = [];
+  for (const [index, task] of tasks.entries()) {
+    if (task.kind === "server-shard") server.push(index);
+    else jobs.push([index]);
+  }
+  if (server.length) jobs.unshift(server);
+  const { failure } = await runPool(
+    jobs,
+    concurrency,
+    async (indices, _index, taskSignal) => {
+      for (const index of indices) {
+        if (taskSignal.aborted) break;
+        try {
+          results[index] = await executeTestTask(tasks[index], taskOptions, taskSignal);
+        } catch (error) {
+          results[index] = { ok: false, out: String(error?.stack ?? error), status: 1 };
+        }
+        if (!results[index].ok) return results[index];
+      }
+      return { ok: true };
+    },
+    { signal },
+  );
+
+  let out = "";
+  for (let index = 0; index < tasks.length; index += 1) {
+    const res = results[index];
+    if (res) out += formatTaskOutput(tasks[index], res);
+  }
+  return failure ? { ok: false, out, status: failure.status ?? 1 } : { ok: true, out, status: 0 };
+}
+
+export async function runGoTestsUnchecked(options = {}) {
+  const {
+    root = ROOT,
+    goTargets = ["./..."],
+    verbose = false,
+    timeoutMs = DEFAULT_PACKAGE_TIMEOUT_MS,
+    serverShards = defaultServerShards(),
+    concurrency = defaultConcurrency(),
+    env = sanitizeEnv(process.env, { FORCE_COLOR: "0" }),
+    platform = process.platform,
+    signal,
+  } = options;
+
+  const listResult = await runCommandAsync(
+    "go",
+    [
+      "list",
+      "-f",
+      "{{.ImportPath}}\t{{.Dir}}\t{{len .TestGoFiles}}\t{{len .XTestGoFiles}}",
+      ...goTargets,
+    ],
+    { cwd: root, env, timeoutMs, signal, label: "go list" },
+  );
+  if (!listResult.ok) return listResult;
+  const packages = parseGoListOutput(listResult.out);
+  if (packages.length === 0) {
+    return { ok: false, status: 1, out: `[audit] 没有可执行的测试包：${goTargets.join(", ")}\n` };
+  }
+
+  const gitRootMarker = path.join(root, ".git");
   const hadGitRoot = fs.existsSync(gitRootMarker);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "byspace-go-audit-"));
-  let combinedOut = "";
   try {
+    const suffix = platform === "win32" ? ".test.exe" : ".test";
     const compilePlan = packages.map((pkg, index) => ({
       pkg,
-      testBin: path.join(tmpDir, `${index}.test.exe`),
+      testBin: path.join(tmpDir, `${index}${suffix}`),
     }));
-    const { failure: compileFailure, results: compileResults } = await runPool(
+    const compiled = await compileTestBinaries({
       compilePlan,
+      root,
       concurrency,
-      async (item) => {
-        const res = await runCommandAsync("go", [
-          "test",
-          "-c",
-          "-o",
-          item.testBin,
-          item.pkg.importPath,
-        ]);
-        return { ...res, item };
-      },
-    );
-    for (const res of compileResults) {
-      if (!res) continue;
-      combinedOut += res.out;
-    }
-    if (compileFailure) {
-      if (verbose && compileFailure.out) process.stderr.write(compileFailure.out);
-      return { ok: false, out: combinedOut, status: compileFailure.status };
-    }
+      env,
+      timeoutMs,
+      signal,
+      verbose,
+    });
+    if (!compiled.ok) return compiled;
 
-    const serverTasks = [];
-    const otherTasks = [];
-    for (const item of compilePlan) {
-      const task = {
-        label: item.pkg.importPath,
-        testBin: item.testBin,
-        cwd: item.pkg.dir,
-        args: verbose ? ["-test.v"] : [],
-      };
-      if (item.pkg.importPath === SERVER_IMPORT_PATH) {
-        serverTasks.push(task);
-      } else {
-        otherTasks.push(task);
+    const serverItem = compilePlan.find((item) => item.pkg.importPath === SERVER_IMPORT_PATH);
+    let serverTestList;
+    if (serverItem) {
+      const listed = await listServerTests(serverItem, { env, timeoutMs, signal });
+      if (!listed.ok) {
+        return { ok: false, out: compiled.out + listed.out, status: listed.status };
       }
+      serverTestList = listed.out;
     }
 
-    // Start `internal/server` first so its suite runs in parallel with the lighter packages
-    // without running multiple `internal/server` binaries against each other on one host.
-    const runTasks = [...serverTasks, ...otherTasks];
-    const { failure: runFailure, results: runResults } = await runPool(
-      runTasks,
+    let tasks;
+    try {
+      tasks = createTestTasks({
+        compilePlan,
+        serverTestList,
+        serverShards,
+        timeoutMs,
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        out: `${compiled.out}\n[audit] 测试分片失败：${error.message}\n`,
+        status: 1,
+      };
+    }
+
+    const ran = await runTestTasks(tasks, {
       concurrency,
-      async (task) => {
-        const res = await runCommandAsync(task.testBin, task.args, { cwd: task.cwd });
-        if (verbose) {
-          process.stdout.write(`\n▸ ${task.label}\n`);
-          if (res.out) process.stdout.write(res.out);
-        }
-        if (hadGitRoot && !fs.existsSync(gitRootMarker)) {
-          const msg = `\nFATAL: ${task.label} deleted ${gitRootMarker} during execution.\n`;
-          process.stderr.write(msg);
-          return { ok: false, out: res.out + msg, status: 1 };
-        }
-        return res;
-      },
-    );
-    for (const res of runResults) {
-      if (!res) continue;
-      combinedOut += res.out;
-    }
-    if (runFailure) {
-      return { ok: false, out: combinedOut, status: runFailure.status };
-    }
-    return { ok: true, out: combinedOut };
+      env,
+      verbose,
+      signal,
+      hadGitRoot,
+      gitRootMarker,
+    });
+    return { ok: ran.ok, out: compiled.out + ran.out, status: ran.status };
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 
-async function runGoTests() {
-  const before = captureCheckoutState(ROOT);
-  const result = await runGoTestsUnchecked();
-  const after = captureCheckoutState(ROOT);
-  if (!checkoutChanged(before, after)) return result;
-  const notice = `\n本次 Go 测试结果无效：审计期间 HEAD 或工作树发生了变化（${before.head.slice(0, 12)} → ${after.head.slice(0, 12)}）。请在固定 checkout 上重跑。\n`;
-  return { ok: false, status: 1, out: `${result.out}${notice}` };
+export async function runGoTests(options = {}) {
+  const root = options.root ?? ROOT;
+  return runWithCheckoutGuard(root, () => runGoTestsUnchecked({ ...options, root }));
 }
 
-/** 每一步：名字 + 命令 + 失败时的解释。 */
-const STEPS = [
-  {
-    name: "Go 测试",
-    exec: runGoTests,
-    why: "单测挂了说明代码本身有问题，先修这个，其余检查没有意义。",
-  },
-  {
-    name: "入站字段对账",
-    run: ["node", ["scripts/go-parity-audit.mjs"]],
-    why: "客户端发来的字段 Go 没接住 —— 该功能在界面上点了没反应。",
-    // 基线保留在 0：任何新写的 handler 漏字段都会立刻让这一步变红。
-    baseline: "inboundGaps",
-  },
-  {
-    name: "出站字段对账",
-    run: ["node", ["scripts/go-emit-parity.mjs"]],
-    why: "协议要求的字段 Go 没发 —— 界面上那块数据永远空着或显示旧值。",
-  },
-  {
-    name: "浏览器验证",
-    run: ["node", ["scripts/browser-conformance.mjs"]],
-    skip: skipBrowser,
-    why: "真实 Chrome 里页面报错、菜单缺项、状态不对。先构建内嵌 UI 和 daemon；检查会启动临时 E2E worker。",
-  },
-];
+function createSteps(options) {
+  return [
+    {
+      name: "Go 测试",
+      exec: ({ signal }) =>
+        runGoTests({
+          root: ROOT,
+          goTargets: options.goTargets,
+          verbose: options.verbose,
+          timeoutMs: options.timeoutMs,
+          serverShards: options.serverShards ?? defaultServerShards(),
+          concurrency: defaultConcurrency(),
+          signal,
+        }),
+      why: "单测挂了说明代码本身有问题，先修这个，其余检查没有意义。",
+    },
+    {
+      name: "入站字段对账",
+      run: [process.execPath, ["scripts/go-parity-audit.mjs"]],
+      why: "客户端发来的字段 Go 没接住 —— 该功能在界面上点了没反应。",
+      // 基线保留在 0：任何新写的 handler 漏字段都会立刻让这一步变红。
+      baseline: "inboundGaps",
+    },
+    {
+      name: "出站字段对账",
+      run: [process.execPath, ["scripts/go-emit-parity.mjs"]],
+      why: "协议要求的字段 Go 没发 —— 界面上那块数据永远空着或显示旧值。",
+    },
+    {
+      name: "浏览器验证",
+      run: [process.execPath, ["scripts/browser-conformance.mjs"]],
+      skip: options.skipBrowser,
+      why: "真实 Chrome 里页面报错、菜单缺项、状态不对。先构建内嵌 UI 和 daemon；检查会启动临时 E2E worker。",
+    },
+  ];
+}
 
-async function runStep(step) {
-  if (step.exec) return await step.exec();
+async function runStep(step, context) {
+  if (step.exec) return await step.exec(context);
   const [cmd, cmdArgs] = step.run;
-  return runCommand(cmd, cmdArgs);
+  const result = await runCommandAsync(cmd, cmdArgs, {
+    cwd: ROOT,
+    label: step.name,
+    signal: context.signal,
+  });
+  if (context.verbose && result.out) process.stdout.write(result.out);
+  return result;
 }
 
-/** 从输出里抽一行摘要，避免整屏日志。 */
 /** 失败时提示对应的单跑命令，避免把长输出塞进汇总。 */
 function detailScript(step) {
   return (
@@ -285,32 +471,96 @@ function markFor(result, guard) {
   return guard.ok ? "!" : "✘";
 }
 
-function summarizeGoTest(out, ok) {
+function collectGoFailures(out) {
+  const lines = out.split(/\r?\n/);
+  let currentLabel = "";
+  let blockLines = [];
+  const testFailures = [];
+  const failedTasks = [];
+  const failedTaskLabels = new Set();
+  for (const line of lines) {
+    const header = line.match(/^\[audit\] 任务：(.*)$/);
+    if (header) {
+      currentLabel = header[1];
+      blockLines = [];
+      continue;
+    }
+    const failedTask = line.match(/^\[audit\] 失败任务：(.*?)（退出码 (\d+)）$/);
+    if (failedTask) {
+      const label = failedTask[1];
+      if (!failedTaskLabels.has(label)) {
+        failedTaskLabels.add(label);
+        failedTasks.push({
+          label,
+          status: Number(failedTask[2]),
+          block: blockLines.join("\n"),
+        });
+      }
+      continue;
+    }
+    const testFail = line.match(/^--- FAIL: (\S+)/);
+    if (testFail) testFailures.push({ label: currentLabel, name: testFail[1] });
+    blockLines.push(line);
+  }
+
+  const descriptors = [];
+  const coveredLabels = new Set();
+  for (const failure of testFailures) {
+    const descriptor = failure.label ? `${failure.label}: ${failure.name}` : failure.name;
+    if (!descriptors.includes(descriptor)) descriptors.push(descriptor);
+    if (failure.label) coveredLabels.add(failure.label);
+  }
+  for (const task of failedTasks) {
+    if (coveredLabels.has(task.label)) continue;
+    const noTests =
+      task.block.includes("testing: warning: no tests to run") ||
+      out.includes(`[audit] 没有运行任何测试：${task.label}`);
+    const panic = /^panic:/m.test(task.block);
+    let suffix = "";
+    if (noTests) suffix = "（没有运行任何测试）";
+    else if (panic) suffix = "（panic）";
+    descriptors.push(`${task.label}${suffix}`);
+  }
+  return descriptors;
+}
+
+export function summarizeGoTest(out, ok, verbose = false) {
+  const emptySelection = out.match(/^\[audit\] (没有可执行的测试包：.*)$/m);
+  if (emptySelection) return emptySelection[1];
   if (out.includes("本次 Go 测试结果无效")) return "工作树在审计期间变化，结果无效";
-  const failed = [...out.matchAll(/^--- FAIL: (\S+)/gm)].map((x) => x[1]);
+  const timedOut = [...out.matchAll(/^\[audit\] 超时：([^（\r\n]+)/gm)].map((x) => x[1]);
+  if (timedOut.length) return `超时 ${timedOut.length} 个: ${timedOut.slice(0, 3).join(", ")}`;
+  const failed = collectGoFailures(out);
   if (failed.length) return `失败 ${failed.length} 个: ${failed.slice(0, 3).join(", ")}`;
-  if (ok) return "全部通过";
+  if (ok) {
+    const passed = out.match(/^--- PASS: \S+/gm)?.length ?? 0;
+    const skipped = out.match(/^--- SKIP: \S+/gm)?.length ?? 0;
+    return `顶层测试：通过 ${passed}，跳过 ${skipped}`;
+  }
   return verbose ? "存在失败（见上方日志）" : "存在失败（详见 --verbose）";
 }
 
-function summarize(step, out, ok) {
+function summarize(step, out, ok, verbose) {
   if (step.name === "入站字段对账") {
     const m = out.match(/入站字段缺口 \((\d+) 条消息\)/);
     const u = out.match(/未路由入站消息 \((\d+)\)/);
-    if (m || u) return `字段缺口 ${m?.[1] ?? "?"} 条 · 未路由 ${u?.[1] ?? "?"} 条`;
+    const ignored = out.match(/解析了但从未使用 \((\d+)\)/);
+    const unresolved = out.match(/未解析入站 schema \((\d+)\)/);
+    if (m || u) {
+      return `字段缺口 ${m?.[1] ?? "?"} 条 · 未路由 ${u?.[1] ?? "?"} · 未使用 ${ignored?.[1] ?? "?"} · 未解析 ${unresolved?.[1] ?? "0"}`;
+    }
   }
   if (step.name === "出站字段对账") {
-    const miss = out.match(/MISSING（[^）]*）(\d+)/);
-    const opt = out.match(/OPTIONAL_GAP（[^）]*）(\d+)/);
-    const never = out.match(/NEVER_SENT（[^）]*）(\d+)/);
-    if (miss)
-      return `MISSING ${miss[1]} · OPTIONAL ${opt?.[1] ?? "?"} · NEVER_SENT ${never?.[1] ?? "?"}`;
+    const summary = out.match(/^出站字段对账: (.+)$/m);
+    if (summary) return summary[1];
+    const counts = [...out.matchAll(/^== ([A-Z_]+)（[^）]*）(\d+) ==/gm)];
+    return counts.map(([, name, count]) => `${name} ${count}`).join(" · ");
   }
   if (step.name === "浏览器验证") {
     const m = out.match(/(\d+)\/(\d+) checks passed/);
     if (m) return `${m[1]}/${m[2]} 通过`;
   }
-  if (step.name === "Go 测试") return summarizeGoTest(out, ok);
+  if (step.name === "Go 测试") return summarizeGoTest(out, ok, verbose);
   return "";
 }
 
@@ -328,7 +578,10 @@ function readBaseline() {
  * 只有登记了基线的一步才能以提醒放行；其余各步失败就是失败。原来没有基线的一步返回 ok，
  * 于是 Go 单测挂了、浏览器检查挂了都只算「提醒」，audit 照样「全部通过」。
  */
-function checkBaseline(step, out, baseline) {
+function checkBaseline(step, result, baseline) {
+  const { out } = result;
+  if (result.status !== 1 || result.cancelled || result.timedOut || result.signal)
+    return { ok: false };
   const key = step.baseline;
   if (!key) return { ok: false };
   const limit = baseline[key];
@@ -341,6 +594,17 @@ function checkBaseline(step, out, baseline) {
       ok: false,
       reason: `${step.name} 从 ${limit} 涨到 ${current}：新增的 handler 又漏字段了。修掉，或更新 scripts/audit-baseline.json 并说明原因。`,
     };
+  }
+  // Only the measured inbound gap can be advisory. Zero gaps with a nonzero
+  // exit mean a different check failed, or the audit never finished.
+  if (
+    current === 0 ||
+    !out.includes("出站字段缺口 (0 条消息)") ||
+    !out.includes("未路由入站消息 (0)") ||
+    !out.includes("解析了但从未使用 (0)") ||
+    out.includes("未解析入站 schema (")
+  ) {
+    return { ok: false };
   }
   if (current < limit) {
     return {
@@ -359,30 +623,42 @@ function extractCount(step, out) {
   return null;
 }
 
-const baseline = readBaseline();
-const results = [];
-for (const step of STEPS) {
-  if (step.skip) {
-    results.push({ step, skipped: true });
-    continue;
-  }
-  process.stdout.write(`▸ ${step.name} … `);
-  const started = Date.now();
-  const result = await runStep(step);
-  const elapsed = ((Date.now() - started) / 1000).toFixed(1);
-  const summary = summarize(step, result.out, result.ok);
-  const guard = result.ok ? { ok: true } : checkBaseline(step, result.out, baseline);
-  results.push({ step, result, summary, elapsed, guard });
-  const mark = markFor(result, guard);
-  process.stdout.write(`${mark} ${summary}  (${elapsed}s)\n`);
-  if (guard.note) process.stdout.write(`    ${guard.note}\n`);
+export function evaluateAuditResults(results) {
+  const failures = results.filter(
+    (entry) => !entry.skipped && entry.result && !entry.result.ok && !entry.guard?.ok,
+  );
+  const advisoryHits = results.filter(
+    (entry) => !entry.skipped && entry.result && !entry.result.ok && entry.guard?.ok,
+  );
+  const skipped = results.filter((entry) => entry.skipped);
+  return { failures, advisoryHits, skipped, exitCode: failures.length > 0 ? 1 : 0 };
 }
 
-const failures = results.filter((r) => !r.skipped && !r.result.ok && !r.guard.ok);
-const advisoryHits = results.filter((r) => !r.skipped && !r.result.ok && r.guard.ok);
-const skipped = results.filter((r) => r.skipped);
+export async function executeSteps(steps, { baseline, verbose, signal }) {
+  const results = [];
+  for (const step of steps) {
+    if (signal.aborted) break;
+    if (step.skip) {
+      results.push({ step, skipped: true });
+      continue;
+    }
+    process.stdout.write(`▸ ${step.name} … `);
+    const started = Date.now();
+    const result = await runStep(step, { signal, verbose });
+    const elapsed = ((Date.now() - started) / 1000).toFixed(1);
+    const summary = summarize(step, result.out, result.ok, verbose);
+    const guard = result.ok ? { ok: true } : checkBaseline(step, result, baseline);
+    results.push({ step, result, summary, elapsed, guard });
+    const mark = markFor(result, guard);
+    process.stdout.write(`${mark} ${summary}  (${elapsed}s)\n`);
+    if (guard.note) process.stdout.write(`    ${guard.note}\n`);
+    if (signal.aborted) break;
+  }
+  return results;
+}
 
-if (failures.length > 0) {
+function printFailures(failures, verbose) {
+  if (failures.length === 0) return;
   console.log("\n失败项：");
   for (const { step, result, summary, guard } of failures) {
     console.log(`\n  ✘ ${step.name} — ${summary}`);
@@ -397,21 +673,82 @@ if (failures.length > 0) {
   }
 }
 
-if (advisoryHits.length > 0) {
+function printAdvisories(advisoryHits) {
+  if (advisoryHits.length === 0) return;
   console.log("\n提醒项（不阻断，但数字不该涨）：");
   for (const { step, summary } of advisoryHits) {
     console.log(`  ! ${step.name} — ${summary}`);
   }
 }
 
-if (skipped.length > 0) {
+function printSkipped(skipped) {
+  if (skipped.length === 0) return;
   console.log(`\n跳过：${skipped.map((s) => s.step.name).join("、")}`);
 }
 
-console.log(
-  failures.length === 0
-    ? `\n全部通过${advisoryHits.length ? `（${advisoryHits.length} 项提醒）` : ""}`
-    : `\n${failures.length} 项失败`,
-);
+function printCompletion(failures, advisoryHits) {
+  console.log(
+    failures.length === 0
+      ? `\n全部通过${advisoryHits.length ? `（${advisoryHits.length} 项提醒）` : ""}`
+      : `\n${failures.length} 项失败`,
+  );
+}
 
-process.exit(failures.length > 0 ? 1 : 0);
+async function main(argv = process.argv.slice(2)) {
+  let options;
+  try {
+    options = parseAuditArgs(argv);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    return 2;
+  }
+  const baseline = readBaseline();
+  const steps = createSteps(options);
+  const controller = new AbortController();
+  let interruption = null;
+  const onInterrupt = (signalName) => {
+    if (interruption) return;
+    interruption = signalName;
+    controller.abort();
+  };
+  const onSigint = () => onInterrupt("SIGINT");
+  const onSigterm = () => onInterrupt("SIGTERM");
+  process.once("SIGINT", onSigint);
+  process.once("SIGTERM", onSigterm);
+  let results;
+  try {
+    results = await executeSteps(steps, {
+      baseline,
+      verbose: options.verbose,
+      signal: controller.signal,
+    });
+  } finally {
+    process.off("SIGINT", onSigint);
+    process.off("SIGTERM", onSigterm);
+  }
+
+  const outcome = evaluateAuditResults(results);
+  printFailures(outcome.failures, options.verbose);
+  printAdvisories(outcome.advisoryHits);
+  printSkipped(outcome.skipped);
+  if (interruption) {
+    console.log(`\n已中断（${interruption}）`);
+    return interruption === "SIGINT" ? 130 : 143;
+  }
+  printCompletion(outcome.failures, outcome.advisoryHits);
+  return outcome.exitCode;
+}
+
+if (isMainModule(import.meta.url)) {
+  main().then(
+    (code) => {
+      process.exitCode = code;
+      return undefined;
+    },
+    (error) => {
+      console.error(error);
+      process.exitCode = 2;
+      return undefined;
+    },
+  );
+}

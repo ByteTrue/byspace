@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -134,15 +135,15 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 		s.mu.Unlock()
 		return fail(errors.New("agent changed during provider preparation; retry the switch"))
 	}
-	// Retire callback admission and commit before destroying the source. A
-	// failed save leaves both the source runtime and its durable handle intact.
+	// Retire callback admission before the durable commit. The lifecycle gate
+	// holds every other writer out while the write runs outside Server.mu.
 	old.closing.Store(true)
+	s.mu.Unlock()
 	err = s.store.UpsertAgent(target)
 	if err != nil {
+		s.mu.Lock()
 		old.closing.Store(false)
-	}
-	s.mu.Unlock()
-	if err != nil {
+		s.mu.Unlock()
 		return fail(fmt.Errorf("save provider switch: %w", err))
 	}
 	if err = old.closeSession(); err != nil {
@@ -152,9 +153,9 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 		if s.agents[id] == old {
 			delete(s.agents, id)
 		}
+		s.mu.Unlock()
 		rec.LastStatus = "closed"
 		rollbackErr := s.store.UpsertAgent(rec)
-		s.mu.Unlock()
 		return fail(errors.Join(fmt.Errorf("close previous provider: %w", err), rollbackErr))
 	}
 	s.mu.Lock()
@@ -186,19 +187,54 @@ func recordWithProviderState(rec store.AgentRecord, state *sdk.SessionState) sto
 }
 
 func (s *Server) persistProviderSwitchTimeline(mp *managedPi) {
-	if mp.recordSnapshot().ProviderHistory == nil {
+	rec := mp.recordSnapshot()
+	if rec.ProviderHistory == nil {
+		return
+	}
+	s.mu.Lock()
+	owned := s.agents[rec.ID] == mp
+	s.mu.Unlock()
+	if !owned {
 		return
 	}
 	rows := dedupeSubmittedPrompts(visibleTimelineEntries(mp.session.Timeline()))
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.agents[mp.recordSnapshot().ID] != mp {
+	historyPersisted := false
+	_, updated, err := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+		if current.Provider != rec.Provider || current.ArchivedAt != nil ||
+			!sameProviderSwitchHistory(current.ProviderHistory, rec.ProviderHistory) {
+			return false
+		}
+		current.ProviderHistory.Snapshot = rows
+		historyPersisted = true
+		return true
+	})
+	if err != nil {
+		slog.Warn("could not save provider switch timeline", "agentId", rec.ID, "error", err)
 		return
 	}
-	rec := mp.mutateRecord(func(rec *store.AgentRecord) { rec.ProviderHistory.Snapshot = rows })
-	if err := s.store.UpsertAgent(rec); err != nil {
-		slog.Warn("could not save provider switch timeline", "agentId", rec.ID, "error", err)
+	if !updated || !historyPersisted {
+		return
 	}
+	s.mu.Lock()
+	if s.agents[rec.ID] == mp {
+		mp.mutateRecord(func(live *store.AgentRecord) {
+			if sameProviderSwitchHistory(live.ProviderHistory, rec.ProviderHistory) {
+				live.ProviderHistory.Snapshot = rows
+			}
+		})
+	}
+	s.mu.Unlock()
+}
+
+func sameProviderSwitchHistory(a, b *store.ProviderHistory) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Context == b.Context &&
+		a.ContextPending == b.ContextPending &&
+		a.ContextAttemptID == b.ContextAttemptID &&
+		reflect.DeepEqual(a.Prefix, b.Prefix) &&
+		reflect.DeepEqual(a.Previous, b.Previous)
 }
 
 // Native history recovers a turn written before a hard daemon exit. Prefix

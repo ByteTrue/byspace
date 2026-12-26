@@ -1,11 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { BySpaceProviderUsageResult } from "@/daemon";
+import type { ProviderUsageListPayload } from "@/daemon/daemon-connection";
 
 export interface UsageConnection {
   listProviderAccountUsage(options: {
     sourceId: string;
     refresh: true;
-  }): Promise<BySpaceProviderUsageResult>;
+  }): Promise<ProviderUsageListPayload>;
 }
 
 interface RefreshOptions {
@@ -47,13 +47,10 @@ export async function refreshAccountUsage({
     if (controller.signal.aborted) return;
     const result = await connection.listProviderAccountUsage({ sourceId, refresh: true });
     if (controller.signal.aborted) return;
-    queryClient.setQueriesData<BySpaceProviderUsageResult["providers"]>(
-      { queryKey },
-      (previous) => {
-        if (!previous?.some((report) => report.sourceId === sourceId)) return previous;
-        return previous.filter((report) => report.sourceId !== sourceId).concat(result.providers);
-      },
-    );
+    queryClient.setQueriesData<ProviderUsageListPayload["providers"]>({ queryKey }, (previous) => {
+      if (!previous?.some((report) => report.sourceId === sourceId)) return previous;
+      return previous.filter((report) => report.sourceId !== sourceId).concat(result.providers);
+    });
   } catch (error) {
     if (!controller.signal.aborted) throw error;
   } finally {

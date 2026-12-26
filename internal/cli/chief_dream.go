@@ -127,7 +127,6 @@ func reloadChiefSessionsFromCLI(addr string) (bool, string) {
 		"type":      "chief.trigger.request",
 		"requestId": "cli_chief_trigger_reload",
 		"action":    "reload",
-		"force":     false,
 	}, "chief.trigger.response")
 	if err != nil {
 		return false, chief.DreamReloadUnreachableText(err)

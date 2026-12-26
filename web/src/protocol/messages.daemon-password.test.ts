@@ -1,12 +1,11 @@
 import { describe, expect, test } from "vitest";
+import { parseServerInfoStatusPayload, ServerInfoStatusPayloadSchema } from "./server-info.js";
 import {
   DaemonAuthPasswordSetRequestSchema,
   DaemonAuthPasswordSetResponseSchema,
   DaemonClientsChangedSchema,
   DaemonClientsListRequestSchema,
   DaemonClientsListResponseSchema,
-  parseServerInfoStatusPayload,
-  ServerInfoStatusPayloadSchema,
   SessionInboundMessageSchema,
   SessionOutboundMessageSchema,
   WSHelloMessageSchema,

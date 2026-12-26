@@ -1,6 +1,7 @@
 import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
 import { describe, expect, it, vi } from "vitest";
-import type { AgentAttachment, ForgeSearchItem } from "@/protocol/messages";
+import type { AgentAttachment } from "@/protocol/agent-attachments";
+import type { ForgeSearchItem } from "@/protocol/messages";
 import type {
   AttachmentMetadata,
   ComposerAttachment,

@@ -9,6 +9,8 @@ Public runtime defaults are `$BYSPACE_HOME=~/.byspace`, daemon ports `127.0.0.1:
 Internal package, protocol, RPC, schema,
 type, storage, and git metadata names retain their upstream `BySpace` spelling.
 
+For proposed changes and their verification criteria, see the [architecture audit](architecture-audit.md).
+
 ## System overview
 
 ```
@@ -124,12 +126,8 @@ and web client.
 
 ### `web/src/daemon` — Daemon connection layer and E2EE transport
 
-Owns the low-level daemon WebSocket driver (`web/src/daemon/daemon-connection.ts`), the E2EE relay channel primitives (`web/src/daemon/e2ee/`),
-and the higher-level `BySpaceConnection` facade (`web/src/daemon/index.ts`).
-
-`BySpaceApi` is the capability-only boundary over workspaces, agents, terminals, providers, and config.
-`BySpaceConnection` adds connection lifecycle. App plugin surfaces borrow an API over their selected
-host's connection; plugin subprocesses use the same facade over a host-owned IPC transport. Protocol capability ownership and subscription lifetimes follow
+Owns the low-level daemon WebSocket driver (`web/src/daemon/daemon-connection.ts`) and the E2EE relay channel primitives (`web/src/daemon/e2ee/`).
+Features reach a daemon through that connection layer; there is no separate SDK facade. Protocol capability ownership and subscription lifetimes follow
 [the client contract](protocol-compatibility.md#client-capability-ownership).
 
 ### `web` — Web app
@@ -233,7 +231,7 @@ See [SECURITY.md](../SECURITY.md) for the full threat model.
 
 ## WebSocket protocol
 
-Every door — the app, the CLI, the tray — speaks the same WebSocket protocol over a single connection that mixes JSON text frames and a small binary framing for terminal streams. Schemas live in `web/src/protocol/messages.ts`.
+Every door — the app, the CLI, the tray — speaks the same WebSocket protocol over a single connection that mixes JSON text frames and a small binary framing for terminal streams. Wire schemas live under `web/src/protocol/` (`messages.ts` plus domain modules); client persistence schemas live with their state.
 
 **Handshake:**
 

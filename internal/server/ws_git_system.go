@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -701,14 +702,26 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 	case "checkout.forge.get_check_details.request":
 		respType := strings.TrimSuffix(msgType, ".request") + ".response"
 		var checkReq struct {
-			CheckRunID int `json:"checkRunId"`
+			RepoOwner           string `json:"repoOwner"`
+			RepoName            string `json:"repoName"`
+			CheckRunID          int    `json:"checkRunId"`
+			WorkflowRunID       int    `json:"workflowRunId"`
+			ChangeRequestNumber int    `json:"changeRequestNumber"`
 		}
 		_ = json.Unmarshal(raw, &checkReq)
 
 		// Without this the only thing visible on a failing check is "it failed", which does
-		// not say what broke.
-		details, checkErr := workspace.CheckDetails(
-			ctx, workspace.DetectForge(ctx, base.Cwd), base.Cwd, checkReq.CheckRunID)
+		// not say what broke. Gitea Actions runs are addressed by workflowRunId alone and
+		// resolve their head through changeRequestNumber; GitLab resolves the pipeline through
+		// the merge request number when it is supplied.
+		details, checkErr := workspace.GetCheckDetails(
+			ctx, workspace.DetectForge(ctx, base.Cwd), base.Cwd, workspace.CheckDetailsOptions{
+				RepoOwner:           checkReq.RepoOwner,
+				RepoName:            checkReq.RepoName,
+				CheckRunID:          checkReq.CheckRunID,
+				WorkflowRunID:       checkReq.WorkflowRunID,
+				ChangeRequestNumber: checkReq.ChangeRequestNumber,
+			})
 		var checkErrObj any
 		success := checkErr == nil
 		if checkErr != nil {
@@ -1027,17 +1040,21 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 		found := false
 		cwd, workspaceID := "", ""
 		if name != "" {
+			var session *terminal.Session
 			s.mu.Lock()
 			if slot, ok := s.terminalSlotsByID[renameReq.TerminalID]; ok {
-				if session := s.terminals[slot]; session != nil {
-					// The title, not the name: `name` is the shell the terminal runs, and the
-					// picker still needs it after a rename.
-					session.SetTitle(name)
-					found = true
+				session = s.terminals[slot]
+				if session != nil {
 					cwd, workspaceID = session.Cwd, session.WorkspaceID
 				}
 			}
 			s.mu.Unlock()
+			if session != nil {
+				// The title, not the name: `name` is the shell the terminal runs, and the
+				// picker still needs it after a rename.
+				session.SetTitle(name)
+				found = true
+			}
 		}
 		status := map[string]any{
 			"requestId": base.RequestID,
@@ -1159,19 +1176,28 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		agentResults := make([]map[string]any, 0, len(req.AgentIDs))
 		for _, id := range req.AgentIDs {
-			rec, _ := s.store.GetAgent(id)
-			if rec != nil {
-				archived := store.BuildArchivedAgentRecord(*rec, now)
-				_ = s.store.UpsertAgent(archived)
-				s.noteAgentArchived(archived.ID)
-				// Closing a tab is an archive: other clients prune the same tab from this update, and a
-				// silent store write left the conversation open on every socket but the one that asked.
-				s.broadcastAgentUpdate(archived)
-				agentResults = append(agentResults, map[string]any{
-					"agentId":    id,
-					"archivedAt": now,
-				})
+			archived, persisted, persistErr := s.store.UpdateAgent(id, func(rec *store.AgentRecord) bool {
+				if rec.ArchivedAt != nil {
+					return false
+				}
+				*rec = store.BuildArchivedAgentRecord(*rec, now)
+				return true
+			})
+			if persistErr != nil {
+				slog.Warn("could not archive closed agent tab", "agentId", id, "error", persistErr)
+				continue
 			}
+			if !persisted || archived == nil {
+				continue
+			}
+			s.noteAgentArchived(archived.ID)
+			// Closing a tab is an archive: other clients prune the same tab from this update, and a
+			// silent store write left the conversation open on every socket but the one that asked.
+			s.broadcastAgentUpdate(*archived)
+			agentResults = append(agentResults, map[string]any{
+				"agentId":    id,
+				"archivedAt": now,
+			})
 		}
 		termResults := make([]map[string]any, 0, len(req.TerminalIDs))
 		for _, tid := range req.TerminalIDs {
@@ -1399,20 +1425,43 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 				featureErr = s.checkAgentControl(mp)
 			}
 			if featureErr == nil {
-				rec := mp.mutateRecord(func(rec *store.AgentRecord) {
-					if rec.Config == nil {
-						rec.Config = &store.AgentConfig{}
+				candidate := mp.recordSnapshot()
+				if candidate.Config == nil {
+					candidate.Config = &store.AgentConfig{}
+				}
+				if candidate.Config.FeatureValues == nil {
+					candidate.Config.FeatureValues = map[string]any{}
+				}
+				candidate.Config.FeatureValues[featReq.FeatureID] = featReq.Value
+				applyEffectiveFeatures(&candidate, mp.session)
+				candidate.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+				saved, persisted, saveErr := s.store.UpdateAgent(featReq.AgentID, func(rec *store.AgentRecord) bool {
+					if rec.Provider != candidate.Provider || rec.ArchivedAt != nil {
+						return false
 					}
-					if rec.Config.FeatureValues == nil {
-						rec.Config.FeatureValues = map[string]any{}
-					}
-					rec.Config.FeatureValues[featReq.FeatureID] = featReq.Value
-					applyEffectiveFeatures(rec, mp.session)
-					rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+					rec.Config = candidate.Config
+					rec.UpdatedAt = candidate.UpdatedAt
+					return true
 				})
-				featureErr = s.store.UpsertAgent(rec)
-				if featureErr == nil {
-					s.broadcastAgentUpdate(rec)
+				if saveErr != nil || !persisted || saved == nil {
+					if saveErr == nil {
+						saveErr = errors.New("agent changed before saving feature values")
+					}
+					featureErr = saveErr
+				} else {
+					savedCopy := saved.Clone()
+					s.mu.Lock()
+					if s.agents[featReq.AgentID] != mp || mp.closing.Load() {
+						s.mu.Unlock()
+						featureErr = errors.New("agent session changed while applying settings")
+					} else {
+						rec := mp.mutateRecord(func(rec *store.AgentRecord) {
+							rec.Config = savedCopy.Config
+							rec.UpdatedAt = savedCopy.UpdatedAt
+						})
+						s.mu.Unlock()
+						s.broadcastAgentUpdate(rec)
+					}
 				}
 			}
 		}
@@ -1455,10 +1504,15 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				}
 			}
 		}
-		sourceDir := resolveSkillsSourceDir()
+		sourceDir, sourceErr := s.resolveSkillsSourceDir()
+		if sourceErr != nil {
+			s.sendSkillsFailure(ctx, sink, base.RequestID, msgType, "skills_unavailable", sourceErr)
+			return
+		}
 		userHome, homeErr := os.UserHomeDir()
 		if homeErr != nil {
-			userHome = ""
+			s.sendSkillsFailure(ctx, sink, base.RequestID, msgType, "skills_unavailable", fmt.Errorf("cannot resolve the user home for skills: %w; set HOME and retry", homeErr))
+			return
 		}
 		var status skillsStatus
 		var applyErr any
@@ -1489,8 +1543,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		default:
 			status = getSkillsStatus(sourceDir, userHome, sel, targets)
 		}
-		respType := strings.TrimSuffix(msgType, ".request") + ".response"
-		_ = s.sendSessionMsg(ctx, sink, respType, map[string]any{
+		response := map[string]any{
 			"requestId":      base.RequestID,
 			"state":          status.State,
 			"ops":            status.Ops,
@@ -1500,7 +1553,15 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			"targets":        status.Targets,
 			"selectionSaved": ok,
 			"error":          applyErr,
-		})
+		}
+		switch msgType {
+		case "agent.skills.get_status.request":
+			_ = s.sendSessionMsg(ctx, sink, "agent.skills.get_status.response", response)
+		case "agent.skills.reconcile.request":
+			_ = s.sendSessionMsg(ctx, sink, "agent.skills.reconcile.response", response)
+		case "agent.skills.uninstall.request":
+			_ = s.sendSessionMsg(ctx, sink, "agent.skills.uninstall.response", response)
+		}
 
 	case "agent.skills.save_selection.request":
 		var req struct {
@@ -1518,8 +1579,16 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			sel = defaultSkillSelection()
 		}
 		targets := req.Targets
-		sourceDir := resolveSkillsSourceDir()
-		userHome, _ := os.UserHomeDir()
+		sourceDir, sourceErr := s.resolveSkillsSourceDir()
+		if sourceErr != nil {
+			s.sendSkillsSaveFailure(ctx, sink, req.RequestID, msgType, sourceErr)
+			return
+		}
+		userHome, homeErr := os.UserHomeDir()
+		if homeErr != nil {
+			s.sendSkillsSaveFailure(ctx, sink, req.RequestID, msgType, fmt.Errorf("cannot resolve the user home for skills: %w; set HOME and retry", homeErr))
+			return
+		}
 
 		// Narrowing the install targets deletes the copies in the dropped homes. Ask first: the directories can
 		// contain files the user put there, and the client can only show the question if the daemon names the
@@ -2150,11 +2219,15 @@ func (s *Server) loadDaemonConfigView() (map[string]any, error) {
 	return withDaemonRelayConfigView(cfg)
 }
 
-func (s *Server) sendSkillsSaveFailure(ctx context.Context, sink frameSink, requestID, requestType string, err error) {
+func (s *Server) sendSkillsFailure(ctx context.Context, sink frameSink, requestID, requestType, code string, err error) {
 	_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 		"requestId": requestID, "requestType": requestType,
-		"error": err.Error(), "code": "skills_save_failed",
+		"error": err.Error(), "code": code,
 	})
+}
+
+func (s *Server) sendSkillsSaveFailure(ctx context.Context, sink frameSink, requestID, requestType string, err error) {
+	s.sendSkillsFailure(ctx, sink, requestID, requestType, "skills_save_failed", err)
 }
 
 // sendSetDaemonConfigFailure answers a rejected config write with the unchanged view. If that

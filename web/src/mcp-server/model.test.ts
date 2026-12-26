@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import type { DaemonPermission } from "@/protocol/daemon-permissions";
 import type {
-  DaemonPermission,
   McpServerAccess,
   McpServerApproval,
   McpServerStatus,

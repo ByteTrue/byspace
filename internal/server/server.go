@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -35,7 +36,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/e2ee"
-	"github.com/ByteTrue/byspace/internal/gitdiff"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/naming"
 	"github.com/ByteTrue/byspace/internal/providerinstallation"
@@ -78,6 +78,9 @@ type Options struct {
 	// RelayOverride is a --relay launch override: one endpoint that replaces the persisted
 	// endpoint set for this launch without rewriting config.json.
 	RelayOverride string
+	// RelayHTTPClient supplies the transport for both control and data upgrades.
+	// Nil lets websocket.Dial use its default HTTP client.
+	RelayHTTPClient *http.Client
 	// ChiefIdleSweepInterval overrides how often the server looks for Chief sessions that have gone
 	// idle. Zero keeps the one-minute default the chief bridge carries.
 	ChiefIdleSweepInterval time.Duration
@@ -102,12 +105,13 @@ type Options struct {
 type managedPi struct {
 	// recordMu guards record. Read it through recordSnapshot and write it through mutateRecord or
 	// replaceRecord; nothing else touches the field.
-	recordMu        sync.Mutex
-	chiefDispatchMu sync.Mutex // orders daemon prompts and checkpoint delivery for this Chief session
-	permissionMu    sync.Mutex // Serialize the pending check and response across clients.
-	record          store.AgentRecord
-	session         providers.ManagedSession
-	transition      atomic.Pointer[turnTransition]
+	recordMu         sync.Mutex
+	attentionWriteMu sync.Mutex // orders attention commits and projection, never session calls or sends
+	chiefDispatchMu  sync.Mutex // orders daemon prompts and checkpoint delivery for this Chief session
+	permissionMu     sync.Mutex // Serialize the pending check and response across clients.
+	record           store.AgentRecord
+	session          providers.ManagedSession
+	transition       atomic.Pointer[turnTransition]
 	// usageMu guards usageStop. A turn can end from several goroutines at once — the provider's
 	// event stream reports process_exit while the prompt call returns its own error — and each of
 	// them stops the sampler, so an unguarded hand-off panics with "close of closed channel".
@@ -279,23 +283,25 @@ func sinkBuffered(sink frameSink) (int64, bool) {
 }
 
 func (w *wsSink) SendText(ctx context.Context, text string) error {
-	w.writeMu.Lock()
-	defer w.writeMu.Unlock()
-	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	w.pending.Add(int64(len(text)))
-	defer w.pending.Add(-int64(len(text)))
-	return w.ws.Write(wctx, websocket.MessageText, []byte(text))
+	return w.write(ctx, websocket.MessageText, []byte(text))
 }
 
 func (w *wsSink) SendBinary(ctx context.Context, data []byte) error {
+	return w.write(ctx, websocket.MessageBinary, data)
+}
+
+func (w *wsSink) write(ctx context.Context, kind websocket.MessageType, data []byte) error {
 	w.writeMu.Lock()
 	defer w.writeMu.Unlock()
+	// The request may have been canceled while another frame was flushing.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	w.pending.Add(int64(len(data)))
 	defer w.pending.Add(-int64(len(data)))
-	return w.ws.Write(wctx, websocket.MessageBinary, data)
+	return w.ws.Write(wctx, kind, data)
 }
 
 func (w *wsSink) Close(code websocket.StatusCode, reason string) error {
@@ -328,6 +334,12 @@ type Server struct {
 	// not run concurrently with a Wait. bgSpawnClosing is set once, right before that Wait.
 	bgSpawnMu      sync.Mutex
 	bgSpawnClosing bool
+	// inboundMu owns the per-connection inbound sessions and the handler WaitGroup. Close sets
+	// inboundClosing before waiting so a handler Add can never race the shutdown Wait.
+	inboundMu       sync.Mutex
+	inboundClosing  bool
+	inboundSessions map[*inboundSession]struct{}
+	inboundHandlers sync.WaitGroup
 	// directory orders the app's directory replica: projects, workspaces and agents each get a
 	// sequence, and a deletion is remembered as a tombstone so a polling client can be told the row
 	// is gone. See internal/workspace/directorysync.
@@ -338,9 +350,10 @@ type Server struct {
 	store     *store.Store
 	schedules *schedule.Service
 	chief     *chiefBridge
-	// prStatus keeps the PR status of every live checkout fresh while a client is connected.
-	prStatus *prStatusState
-	webUI    *webui.Handler
+	// checkoutTracker owns checkout observation, git invalidation, checkout facts, diff
+	// subscriptions and PR status.
+	*checkoutTracker
+	webUI *webui.Handler
 	// startAtLoginApplier registers BySpace to start at login. The preference lives in the daemon
 	// configuration; the registration is applied through this executor, which the process that
 	// serves the daemon installs (see SetStartAtLoginApplier).
@@ -361,21 +374,6 @@ type Server struct {
 	terminalSlotsByID map[string]uint8
 	downloadTokens    map[string]downloadTokenEntry
 	fileSubs          map[string]fileSubscription
-	diffSubs          map[string]diffSubscription
-	diffGeneration    uint64
-	// Fixed stripes keep a subscription ID on one delivery lock across unregister/re-register.
-	diffDeliveryLocks [256]sync.Mutex
-	// checkoutStatusFingerprints remembers the last pushed dirty/branch state per checkout so the
-	// poller does not re-broadcast an unchanged status every second.
-	checkoutStatusFingerprints map[string]string
-	// checkoutDiffStats caches each checkout's additions/deletions summary. The workspace
-	// descriptor carries it for the composer's diff pill, and a descriptor is built on every
-	// listing, so recomputing git there would be several processes per response.
-	checkoutDiffStats map[string]*workspace.CheckoutDiffStat
-	// checkoutGitRuntimes caches each checkout's branch, dirtiness and remote for the descriptor's
-	// gitRuntime field. Built from the same checkout status the poller already reads, so a listing
-	// never runs git per row and a branch switch still reaches the client.
-	checkoutGitRuntimes map[string]map[string]any
 	// submittedPromptSeqs remembers which timeline row this daemon wrote for each submitted prompt,
 	// keyed by agent then the optimistic message identity. The provider echoes the prompt as a second
 	// row carrying the same identity, and some providers reuse it as their own message id, so the seq
@@ -388,6 +386,11 @@ type Server struct {
 	// whichever goroutine reached the lock first decide which selection survives. Node chains every
 	// command onto one promise queue for the same reason.
 	skillsQueue *serialQueue
+	// embeddedSkills leases the extracted copy of the embedded skills bundle once a skills
+	// command needs it. Close releases it only after the skills queue has drained accepted commands.
+	embeddedSkillsMu     sync.Mutex
+	embeddedSkills       *bundledSkillsLease
+	embeddedSkillsClosed bool
 	// workspaceStatusBuckets caches each workspace's aggregated state bucket. The descriptor
 	// carries it, and a listing builds one descriptor per row, so aggregating every agent per
 	// row would turn one response into N record scans. Refreshed wherever an agent or a
@@ -397,7 +400,6 @@ type Server struct {
 	// activity timestamps per workspace so live sidebar buckets and Done rows sort by recency.
 	workspaceStatusEnteredAt map[string]string
 	workspaceActivityAt      map[string]string
-	checkoutShortHeadSHAs    map[string]string
 	// pendingInitialAgentDeadlines keeps newly created workspaces paired with an initial
 	// agent request in the Running bucket until the agent record lands or the grace window expires.
 	pendingInitialAgentDeadlines map[string]time.Time
@@ -414,26 +416,7 @@ type Server struct {
 	// sent one does not, and stamping it anyway would claim a cursor position it does not hold.
 	directorySyncSinks map[frameSink]bool
 	pollStop           chan struct{}
-	// checkoutSetWake asks the checkout observer to re-read which checkouts it follows. It is
-	// buffered to one so a burst of new workspaces costs one pass.
-	checkoutSetWake  chan struct{}
-	checkoutObserver *checkoutObserver
-	// observation watches working trees and git metadata. Nil on a platform with no backend.
-	observation *observationService
-	// gitInvalidations coalesces classified git metadata changes into refreshes.
-	gitInvalidations *gitInvalidationQueue
-	// gitRefs answers whether a rewritten ref names a different commit.
-	gitRefs *gitRefProbe
-	// diffEngine computes each checkout comparison once and hands every revision to the panes
-	// that asked for it.
-	diffEngine *gitdiff.Engine
-	// diffRefreshed names the last revision whose derived facts (dirty push, diff stat) were
-	// refreshed, so several panes on one comparison refresh them once.
-	diffRefreshed map[gitdiff.Key]uint64
-	// diffSent names the revision at which each pane last received each path's body. Files whose
-	// identity did not move are absent from the next Bodies frame.
-	diffSent         map[string]map[string]uint64
-	allowedHostnames []string
+	allowedHostnames   []string
 	// agentLoads deduplicates concurrent cold-start attempts for one agent.
 	agentLoads map[string]*agentLoad
 	// startProviderSession is the launch seam every agent session goes through. New sets it to
@@ -470,7 +453,8 @@ type Server struct {
 	listenAddr        string
 	// relay owns the relay connection's lifecycle so settings changes take effect without a
 	// restart.
-	relay *relayRuntime
+	relay            *relayRuntime
+	relayDialOptions websocket.DialOptions
 	// relayOverride is a --relay flag that outranks the stored config.
 	relayOverride string
 	// relayUseTLS mirrors --relay-use-tls, which the stored config cannot express for a
@@ -610,8 +594,11 @@ type Server struct {
 	// providerCatalogMu guards providerCatalogValue, which is the provider snapshot served to
 	// clients. It has its own lock: building one shells out to every provider CLI, and holding s.mu
 	// for that would stall every other request.
-	providerCatalogMu          sync.Mutex
-	providerCatalogPublishMu   sync.Mutex
+	providerCatalogMu        sync.Mutex
+	providerCatalogPublishMu sync.Mutex
+	// catalogCacheWriteMu orders cache snapshots and file writes without holding
+	// providerCatalogMu across disk I/O. Write paths take it before providerCatalogMu.
+	catalogCacheWriteMu        sync.Mutex
 	providerCatalogs           map[string]*providerCatalog
 	providerCatalogCacheLoaded bool
 	providerCatalogCacheClosed bool
@@ -720,6 +707,7 @@ func New(opts Options) (*Server, error) {
 		homeDir:                     homeDir,
 		listenAddr:                  opts.ListenAddr,
 		relay:                       newRelayRuntime(),
+		relayDialOptions:            websocket.DialOptions{HTTPClient: opts.RelayHTTPClient},
 		relayOverride:               strings.TrimSpace(opts.RelayOverride),
 		relayUseTLS:                 opts.RelayUseTLS,
 		serverID:                    serverID,
@@ -750,7 +738,6 @@ func New(opts Options) (*Server, error) {
 		terminalDelivered:           make(map[frameSink]map[string]int64),
 		idempotentAgents:            make(map[string]string),
 		fileSubs:                    make(map[string]fileSubscription),
-		diffSubs:                    make(map[string]diffSubscription),
 		connections:                 make(map[frameSink]bool),
 		sinkClients:                 make(map[frameSink]*connectedClientSession),
 		clientSessions:              make(map[string]*connectedClientSession),
@@ -785,9 +772,6 @@ func New(opts Options) (*Server, error) {
 		connectionPresence:          make(map[frameSink]attention.ConnectionPresence),
 		directorySyncSinks:          make(map[frameSink]bool),
 		pollStop:                    make(chan struct{}),
-		gitInvalidations:            newGitInvalidationQueue(),
-		gitRefs:                     newGitRefProbe(),
-		diffEngine:                  gitdiff.New(),
 		skillsQueue:                 newSerialQueue(),
 		startProviderSession:        providers.StartProviderSession,
 		skipProviderCatalogWarmup:   opts.SkipProviderCatalogWarmup,
@@ -795,6 +779,7 @@ func New(opts Options) (*Server, error) {
 		externalUsageReader:         providers.NewExternalUsageReader(opts.UsageTransport),
 		accountUsageReports:         make(map[string]*accountUsageState),
 	}
+	srv.checkoutTracker = newCheckoutTracker(srv)
 	srv.fetchAccountUsageReports = srv.fetchNativeAccountUsageReports
 	srv.installations = providerinstallation.New(providerinstallation.Options{Resolve: srv.installationLaunch, OnUpdated: func(string) { srv.invalidateProviderCatalogs() }})
 	srv.update = NewUpdateCore(ver, srv.updateExecutablePath)
@@ -813,7 +798,6 @@ func New(opts Options) (*Server, error) {
 	srv.skillsQueue.start()
 	srv.lastConfigSnapshot = srv.daemonConfigSnapshot()
 	srv.schedules = schedule.NewService(homeDir, srv.scheduleHooks())
-	srv.prStatus = newPRStatusState()
 	srv.bgCtx, srv.bgCancel = context.WithCancel(context.Background())
 	// Build the catalog before anyone asks for it. Proving which providers are installed and
 	// discovering their models runs each CLI, and a client that asks first must not wait for that
@@ -866,6 +850,13 @@ func (s *Server) Store() *store.Store  { return s.store }
 
 // Close shuts down any live Pi agent subprocesses and PTY sessions.
 func (s *Server) Close() error {
+	var closeErrors []error
+	// A diff registration may be waiting for a replay from the tracker.
+	// Cancel both owners before waiting for either to drain.
+	s.cancelInboundHandlers()
+	s.checkoutTracker.stop()
+	s.skillsQueue.stop()
+	s.inboundHandlers.Wait()
 	s.closeProviderAvailability()
 	if s.installations != nil {
 		s.installations.Close()
@@ -886,7 +877,9 @@ func (s *Server) Close() error {
 		s.networkTunnel.close()
 	}
 	if s.tunnelManager != nil {
-		s.tunnelManager.close()
+		if err := s.tunnelManager.close(); err != nil {
+			closeErrors = append(closeErrors, fmt.Errorf("close tunnel exposures: %w", err))
+		}
 	}
 	if s.connectedHosts != nil {
 		s.connectedHosts.close()
@@ -898,6 +891,10 @@ func (s *Server) Close() error {
 	if s.bgCancel != nil {
 		s.bgCancel()
 	}
+	if s.providerCatalogSchedule != nil {
+		s.providerCatalogSchedule.wait()
+	}
+	s.checkoutTracker.Close()
 	// Provider catalog discovery can start an OpenCode server after shutdown begins. Closing the
 	// cache and cancelling background work prevents new discovery commits and stops scheduled probes.
 	// Wait for started builds after agent persistence drains, before shutting down shared OpenCode pools.
@@ -908,7 +905,6 @@ func (s *Server) Close() error {
 	if s.schedules != nil {
 		s.schedules.Stop()
 	}
-	s.closePRStatus()
 
 	// Tunnels hold local listeners and a reconnect loop per peer. Closing the server has to stop
 	// both, or the daemon leaves ports bound and keeps dialling the relay after shutdown — and every
@@ -926,9 +922,6 @@ func (s *Server) Close() error {
 	default:
 		close(s.pollStop)
 	}
-	if s.observation != nil {
-		s.observation.close()
-	}
 	s.mu.Lock()
 	idleCleanup := s.idleCleanup
 	s.mu.Unlock()
@@ -941,7 +934,6 @@ func (s *Server) Close() error {
 	s.bgSpawnClosing = true
 	s.bgSpawnMu.Unlock()
 	s.bgWg.Wait()
-	s.diffEngine.Close()
 	s.mu.Lock()
 	s.closing = true
 	for id, timer := range s.clientDisconnectTimers {
@@ -969,7 +961,6 @@ func (s *Server) Close() error {
 		go func(sk frameSink) { _ = sk.Close(wsCloseServerShutdown, "Server shutting down") }(sink)
 	}
 
-	var closeErrors []error
 	for _, a := range agents {
 		if a.session == nil {
 			continue
@@ -1000,6 +991,9 @@ func (s *Server) Close() error {
 	providers.ShutdownOpenCodePool()
 	for _, t := range terms {
 		_ = t.Close()
+	}
+	if err := s.closeEmbeddedSkills(); err != nil {
+		closeErrors = append(closeErrors, fmt.Errorf("release embedded skills: %w", err))
 	}
 	return errors.Join(closeErrors...)
 }
@@ -1237,7 +1231,7 @@ func (s *Server) connectRelay(ctx context.Context, relayWSURL string, onConnecte
 	q.Set("v", "2")
 	u.RawQuery = q.Encode()
 
-	ctrlWS, _, err := websocket.Dial(ctx, u.String(), nil)
+	ctrlWS, _, err := websocket.Dial(ctx, u.String(), &s.relayDialOptions)
 	if err != nil {
 		return err
 	}
@@ -1253,57 +1247,61 @@ func (s *Server) connectRelay(ctx context.Context, relayWSURL string, onConnecte
 	// successful pong as the liveness signal is what makes this a watchdog rather than a timer
 	// that disconnects a healthy relay. Cloudflare answers ping at the edge without waking the
 	// hibernated Durable Object, so this does not bill DO CPU.
-	pingCtx, stopPing := context.WithCancel(ctx)
-	defer stopPing()
-	go func() {
+	// Keep the ping loop and every forwarded data session in the supervisor's drain: when Stop
+	// cancels this connection they must exit before the endpoint is reported stopped.
+	var relayWork sync.WaitGroup
+	controlCtx, stopControl := context.WithCancel(ctx)
+	defer func() {
+		stopControl()
+		relayWork.Wait()
+	}()
+	relayWork.Go(func() {
 		ticker := time.NewTicker(relayPingInterval)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-pingCtx.Done():
+			case <-controlCtx.Done():
 				return
 			case <-ticker.C:
-				pctx, cancel := context.WithTimeout(pingCtx, relayPingTimeout)
+				pctx, cancel := context.WithTimeout(controlCtx, relayPingTimeout)
 				err := ctrlWS.Ping(pctx)
 				cancel()
-				if err != nil && pingCtx.Err() == nil {
+				if err != nil && controlCtx.Err() == nil {
 					ctrlWS.CloseNow()
 					return
 				}
 			}
 		}
-	}()
+	})
 
-	activeData := make(map[string]context.CancelFunc)
+	// A connection ID may be reused before its previous data socket finishes
+	// closing. Only the current session can remove that ID from the control map.
+	type dataSession struct{ cancel context.CancelFunc }
+	activeData := make(map[string]*dataSession)
 	var dataMu sync.Mutex
-	defer func() {
-		dataMu.Lock()
-		for _, cancel := range activeData {
-			cancel()
-		}
-		dataMu.Unlock()
-	}()
 
 	spawnData := func(cid string) {
 		if cid == "" {
 			return
 		}
+		dctx, cancel := context.WithCancel(controlCtx)
+		session := &dataSession{cancel: cancel}
 		dataMu.Lock()
-		if prev, ok := activeData[cid]; ok {
-			prev()
+		if prev := activeData[cid]; prev != nil {
+			prev.cancel()
 		}
-		dctx, cancel := context.WithCancel(ctx)
-		activeData[cid] = cancel
+		activeData[cid] = session
 		dataMu.Unlock()
 
-		go func() {
-			defer func() {
-				dataMu.Lock()
-				delete(activeData, cid)
-				dataMu.Unlock()
-			}()
+		relayWork.Go(func() {
+			defer cancel()
 			_ = s.serveRelayDataConn(dctx, relayWSURL, cid)
-		}()
+			dataMu.Lock()
+			if activeData[cid] == session {
+				delete(activeData, cid)
+			}
+			dataMu.Unlock()
+		})
 	}
 
 	for {
@@ -1328,8 +1326,8 @@ func (s *Server) connectRelay(ctx context.Context, relayWSURL string, onConnecte
 			spawnData(evt.ConnectionID)
 		case "disconnected":
 			dataMu.Lock()
-			if cancel, ok := activeData[evt.ConnectionID]; ok {
-				cancel()
+			if session := activeData[evt.ConnectionID]; session != nil {
+				session.cancel()
 				delete(activeData, evt.ConnectionID)
 			}
 			dataMu.Unlock()
@@ -1390,7 +1388,7 @@ func (s *Server) serveRelayDataConn(ctx context.Context, relayWSURL, cid string)
 	q.Set("connectionId", cid)
 	u.RawQuery = q.Encode()
 
-	ws, _, err := websocket.Dial(ctx, u.String(), nil)
+	ws, _, err := websocket.Dial(ctx, u.String(), &s.relayDialOptions)
 	if err != nil {
 		return err
 	}
@@ -1457,64 +1455,23 @@ func (s *Server) serveSessionOnSinkGreeted(
 	readNext func(context.Context) (e2ee.Frame, error),
 	greeted bool,
 ) {
+	// Publish the sink under the same lock Close uses to snapshot live sockets.
+	// A rejected upgrade already owns transport metadata, but no subscriptions.
 	s.mu.Lock()
+	inbound := s.openInboundSession(ctx, sink)
+	if inbound == nil {
+		s.dropSinkStateLocked(sink)
+		s.mu.Unlock()
+		_ = sink.Close(wsCloseServerShutdown, "Server shutting down")
+		return
+	}
 	s.connections[sink] = greeted
 	s.mu.Unlock()
 	s.notePRStatusConnectionsChanged()
 	defer func() {
-		s.mu.Lock()
-		delete(s.connections, sink)
-		delete(s.timelineViews, sink)
-		delete(s.connectionPresence, sink)
-		delete(s.terminalDelivered, sink)
-		// Permissions outlive nothing: a socket that proved the password and then dropped must not
-		// leave its grant behind for a future sink pointer to inherit.
-		delete(s.sinkPermissions, sink)
-		delete(s.sinkAgentIDs, sink)
-		delete(s.sinkAuthMethods, sink)
-		s.detachClientSinkLocked(sink)
-		delete(s.clientSubscriptions, sink)
-		delete(s.sinkTransports, sink)
-		delete(s.sinkRemoteIPs, sink)
-		delete(s.sinkLocalEndpoints, sink)
-		delete(s.sinkUserAgents, sink)
-		delete(s.sinkProducers, sink)
-		delete(s.sinkSourceIDs, sink)
-		delete(s.sinkPermissionCeilings, sink)
-		delete(s.ownerSinks, sink)
-		delete(s.accessSubscriptions, sink)
-		delete(s.sinkScopes, sink)
-		delete(s.sinkAccountIDs, sink)
-		delete(s.sinkCredentialIDs, sink)
-		delete(s.sinkProvenDevices, sink)
-		delete(s.pendingChallenges, sink)
-		delete(s.hostsSubscriptions, sink)
-		delete(s.sinkRouted, sink)
-		delete(s.sinkServesHostLink, sink)
-		delete(s.tunnelExposureSubscriptions, sink)
-		tunnelSession := s.tunnelSessions[sink]
-		delete(s.tunnelSessions, sink)
-		routes := make([]*serverHostRoute, 0)
-		for id, route := range s.hostRoutes {
-			if route.sink == sink {
-				delete(s.hostRoutes, id)
-				routes = append(routes, route)
-			}
-		}
-		s.mu.Unlock()
-		for _, route := range routes {
-			route.close()
-		}
-		if tunnelSession != nil {
-			tunnelSession.teardown()
-		}
-		s.closeHostLinkChannelsForSink(sink)
-		s.relayAuthForget(sink)
-		s.cleanupMCPServerSubscriptions(sink)
-		s.notifyConnectedClientsChanged()
-		s.notePRStatusConnectionsChanged()
-		// A closed socket must stop receiving terminal output; the terminal outlives it.
-		s.releaseTerminalSubscriptions(sink, "")
+		inbound.cancelSession()
+		inbound.wait()
+		s.cleanupConnection(sink)
 	}()
 
 	// A socket that never sends `hello` holds a connection slot and a goroutine forever.
@@ -1528,12 +1485,10 @@ func (s *Server) serveSessionOnSinkGreeted(
 	if !greeted {
 		helloDeadline = time.AfterFunc(wsHelloTimeout, func() {
 			s.mu.Lock()
-			accepted := s.connections[sink]
+			accepted, connected := s.connections[sink]
+			tunneled := s.tunnelSessions[sink] != nil
 			s.mu.Unlock()
-			if accepted {
-				return
-			}
-			if s.tunnelSessions[sink] != nil {
+			if !connected || accepted || tunneled {
 				return
 			}
 			_ = sink.Close(wsCloseHelloTimeout, "Timed out waiting for hello")
@@ -1558,7 +1513,7 @@ func (s *Server) serveSessionOnSinkGreeted(
 			s.handleBinaryFrame(ctx, sink, frame.Data)
 			continue
 		}
-		s.handleTextFrame(ctx, sink, frame.Data)
+		inbound.handleTextFrame(frame.Data)
 	}
 }
 
@@ -1646,11 +1601,14 @@ func (s *Server) ensureTerminalSlot(slot uint8, sink frameSink) *terminal.Sessio
 	})
 	// This helper only knows the slot; the id map is the canonical key and may not have an
 	// entry yet, so key the subscription by the session's own id.
-	s.registerTerminalSubscription(sink, created.ID, unsubscribe)
+	if !s.registerTerminalSubscription(sink, created.ID, unsubscribe) {
+		unsubscribe()
+	}
 	return created
 }
 
-func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte) {
+func (inbound *inboundSession) handleTextFrame(raw []byte) {
+	s, ctx, sink := inbound.server, inbound.rpcCtx, inbound.sink
 	var envelope struct {
 		Type            string          `json:"type"`
 		ConnectionID    string          `json:"connectionId"`
@@ -1680,37 +1638,7 @@ func (s *Server) handleTextFrame(ctx context.Context, sink frameSink, raw []byte
 			}
 			return
 		}
-		// Node dispatches a session message without awaiting the handler (`void
-		// this.dispatchSessionMessage(...)`), so one slow read never delays the frames queued
-		// behind it. Handling them inline here made a send_agent_message wait ~950ms behind an
-		// unrelated checkout_pr_status plus two provider snapshots, and the composer spends
-		// that whole window with submit disabled.
-		if sessionMessageNeedsOrder(envelope.Message) {
-			// Node still registers these before the next frame is read (its handler runs
-			// synchronously up to the first await). Binary transfer frames depend on it: an
-			// upload's metadata frame must land before its first chunk.
-			s.handleSessionMessage(ctx, sink, envelope.Message)
-			return
-		}
-		if sessionMessageSerializes(envelope.Message) {
-			// Enqueued inline so the queue sees the frames in arrival order, but run by the
-			// queue's worker so a slow skills command still does not block the read loop.
-			message := envelope.Message
-			s.skillsQueue.enqueue(func() {
-				s.handleSessionMessage(context.WithoutCancel(ctx), sink, message)
-			})
-			return
-		}
-		go func(ctx context.Context, raw json.RawMessage) {
-			defer func() {
-				if recovered := recover(); recovered != nil {
-					fmt.Fprintf(os.Stderr, "session handler panicked: %v\n%s\n", recovered, debug.Stack())
-				}
-			}()
-			// A disconnect must not abort a handler the client already committed to; Node keeps
-			// running them too.
-			s.handleSessionMessage(context.WithoutCancel(ctx), sink, raw)
-		}(ctx, envelope.Message)
+		inbound.dispatch(envelope.Message)
 	}
 }
 
@@ -1852,7 +1780,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			view[id] = true
 		}
 		s.mu.Lock()
-		s.timelineViews[sink] = view
+		if _, connected := s.connections[sink]; connected {
+			s.timelineViews[sink] = view
+		}
 		s.mu.Unlock()
 		_ = s.sendSessionMsg(ctx, sink, "agent.timeline.set_subscription.response", map[string]any{
 			"requestId": base.RequestID,
@@ -3031,13 +2961,9 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 		projKey := rec.Cwd
 		projName := filepath.Base(rec.Cwd)
 		wsName := projName
-		var branch any
 		ws, hasWorkspace := wsByID[rec.WorkspaceID]
+		prj, hasPrj := prjByID[ws.ProjectID]
 		if hasWorkspace {
-			if ws.Branch != nil {
-				branch = *ws.Branch
-			}
-			prj, hasPrj := prjByID[ws.ProjectID]
 			if hasPrj {
 				projKey = prj.RootPath
 				projName = prj.DisplayName
@@ -3056,7 +2982,7 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 		if reqType == "fetch_agent_history_request" && hasWorkspace {
 			// Node deletes the project record on removal, so a missing or archived project is what
 			// takes the row out of history.
-			if prj, ok := prjByID[ws.ProjectID]; !ok || prj.ArchivedAt != nil {
+			if !hasPrj || prj.ArchivedAt != nil {
 				continue
 			}
 		}
@@ -3066,14 +2992,7 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 				"projectKey":    projKey,
 				"projectName":   projName,
 				"workspaceName": wsName,
-				"checkout": map[string]any{
-					"cwd":                    rec.Cwd,
-					"isGit":                  true,
-					"currentBranch":          branch,
-					"remoteUrl":              nil,
-					"isBySpaceOwnedWorktree": false,
-					"mainRepoRoot":           nil,
-				},
+				"checkout":      agentCheckoutPayload(rec.Cwd, ws, prj.Kind),
 			},
 		}
 		// searchScore / searchMatches let the client highlight the matched span; syncSeq is the
@@ -3361,16 +3280,8 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		},
 	}
 
-	mp, err := s.startOrGetPiAgent(rec)
+	mp, err := s.startNewAgent(rec)
 	if err != nil {
-		fail(err)
-		return
-	}
-
-	if err := s.store.UpsertAgent(mp.recordSnapshot()); err != nil {
-		// The provider process is already running; a create that cannot be recorded has to take it
-		// back, or nothing will ever close it.
-		s.discardCreatedAgent(mp, rec.ID)
 		fail(err)
 		return
 	}
@@ -3419,11 +3330,25 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 		}
 		mp.bindPrompt("", initialOptimisticMessageID)
 		s.appendSubmittedPromptRow(mp.recordSnapshot(), mp.session, initialOptimisticMessageID, createdText)
-		createdRecord := mp.mutateRecord(func(rec *store.AgentRecord) {
-			rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
-			rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		createdRec := mp.recordSnapshot()
+		createdStatus := resolveAgentStatus(createdRec.LastStatus, mp.session.Status())
+		createdNow := time.Now().UTC().Format(time.RFC3339Nano)
+		_, createdUpdated, createdErr := s.store.UpdateAgent(agentID, func(rec *store.AgentRecord) bool {
+			if rec.Provider != createdRec.Provider || rec.ArchivedAt != nil {
+				return false
+			}
+			rec.LastStatus = createdStatus
+			rec.UpdatedAt = createdNow
+			return true
 		})
-		_ = s.store.UpsertAgent(createdRecord)
+		if createdErr != nil {
+			slog.Warn("could not save new agent turn status", "agentId", agentID, "error", createdErr)
+		} else if createdUpdated {
+			mp.mutateRecord(func(rec *store.AgentRecord) {
+				rec.LastStatus = createdStatus
+				rec.UpdatedAt = createdNow
+			})
+		}
 		s.rememberIdempotentAgent(req.IdempotencyKey, agentID)
 	}
 
@@ -3628,13 +3553,37 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	}
 
 	// Stamped before the prompt: the provider's turn_started event can fire while Prompt is still
-	// blocked, and the agent_update it triggers must already carry the new message time.
+	// blocked, and the agent_update it triggers must already carry the new message time. Persist
+	// before advancing memory or dispatching: a failed key write must not start a turn.
 	stampedAt := time.Now().UTC().Format(time.RFC3339Nano)
-	stamped := mp.mutateRecord(func(rec *store.AgentRecord) {
+	ownerID := mp.recordSnapshot().ID
+	provider := mp.recordSnapshot().Provider
+	_, updatedStamp, stampErr := s.store.UpdateAgent(ownerID, func(rec *store.AgentRecord) bool {
+		if rec.Provider != provider || rec.ArchivedAt != nil {
+			return false
+		}
+		rec.UpdatedAt = stampedAt
+		rec.LastUserMessageAt = &stampedAt
+		return true
+	})
+	if stampErr != nil || !updatedStamp {
+		mp.transition.CompareAndSwap(change, nil)
+		if stampErr == nil {
+			stampErr = errors.New("agent record changed before send")
+		}
+		slog.Warn("could not save agent message timestamp", "agentId", ownerID, "error", stampErr)
+		_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+			"requestId": req.RequestID,
+			"agentId":   req.AgentID,
+			"accepted":  false,
+			"error":     "save message timestamp: " + stampErr.Error(),
+		})
+		return
+	}
+	mp.mutateRecord(func(rec *store.AgentRecord) {
 		rec.UpdatedAt = stampedAt
 		rec.LastUserMessageAt = &stampedAt
 	})
-	_ = s.store.UpsertAgent(stamped)
 
 	// The row goes in after the prompt is accepted but before the turn can be observed: the provider
 	// may echo it late or not at all, and the client that just sent it must be able to see it (and
@@ -3720,14 +3669,31 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 		}
 	}
 
-	sent := mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
+	status := resolveAgentStatus(mp.recordSnapshot().LastStatus, mp.session.Status())
+	_, updatedSent, sentErr := s.store.UpdateAgent(ownerID, func(rec *store.AgentRecord) bool {
+		if rec.Provider != provider || rec.ArchivedAt != nil {
+			return false
+		}
+		rec.LastStatus = status
+		return true
 	})
-	_ = s.store.UpsertAgent(sent)
+	sent := mp.recordSnapshot()
+	sentOK := false
+	if sentErr == nil && updatedSent {
+		sent = mp.mutateRecord(func(rec *store.AgentRecord) {
+			rec.LastStatus = status
+		})
+		sentOK = true
+	} else {
+		if sentErr == nil {
+			sentErr = errors.New("agent record changed before status save")
+		}
+		slog.Warn("could not save agent send status", "agentId", ownerID, "error", sentErr)
+	}
 
 	// A steer into a running turn produces no provider turn event, so nothing else would tell the
 	// clients that this agent has a new message time.
-	if joinRunningTurn {
+	if joinRunningTurn && sentOK {
 		s.broadcastAgentUpdate(sent)
 	}
 
@@ -4108,12 +4074,44 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 	}
 
 	// The event goroutine writes the same record when the turn completes, which is what this
-	// request was waiting for. Every read below is from the copy mutateRecord returns.
-	finalRecord := mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
-		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	// request was waiting for. Persist the final status before advancing the live record.
+	waitRecord := mp.recordSnapshot()
+	waitProvider := waitRecord.Provider
+	waitStatus := resolveAgentStatus(waitRecord.LastStatus, mp.session.Status())
+	waitNow := time.Now().UTC().Format(time.RFC3339Nano)
+	_, updatedWait, waitPersistErr := s.store.UpdateAgent(waitRecord.ID, func(rec *store.AgentRecord) bool {
+		if rec.Provider != waitProvider || rec.ArchivedAt != nil {
+			return false
+		}
+		rec.LastStatus = waitStatus
+		rec.UpdatedAt = waitNow
+		return true
 	})
-	_ = s.store.UpsertAgent(finalRecord)
+	if waitPersistErr != nil || !updatedWait {
+		if waitPersistErr == nil {
+			waitPersistErr = errors.New("agent record changed before saving final status")
+		}
+		slog.Warn("could not save wait_for_finish status", "agentId", waitRecord.ID, "error", waitPersistErr)
+		_ = s.sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
+			"requestId":   req.RequestID,
+			"status":      "error",
+			"final":       nil,
+			"error":       waitPersistErr.Error(),
+			"lastMessage": mp.session.LastAssistantText(),
+		})
+		return
+	}
+	var finalRecord store.AgentRecord
+	s.mu.Lock()
+	if s.agents[waitRecord.ID] == mp {
+		finalRecord = mp.mutateRecord(func(rec *store.AgentRecord) {
+			rec.LastStatus = waitStatus
+			rec.UpdatedAt = waitNow
+		})
+	} else {
+		finalRecord = mp.recordSnapshot()
+	}
+	s.mu.Unlock()
 
 	// The schema's enum is idle | error | permission | timeout. A finished turn is "idle", not
 	// "completed" — an invented value made the client reject the response and reject its promise, so
@@ -4279,6 +4277,45 @@ func (s *Server) chiefDreamToolPolicy(rec store.AgentRecord) *pi.ToolPolicy {
 	}
 }
 
+// Record a new session before admitting its callbacks or starting the initial
+// handle sync. Existing sessions must never recreate a record on a failed update.
+func (s *Server) startNewAgent(rec store.AgentRecord) (*managedPi, error) {
+	if _, err := s.sessionProvider(providerOrDefault(rec.Provider)); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	closing := s.closing
+	s.mu.Unlock()
+	if closing {
+		return nil, errors.New("server is closing")
+	}
+	sess, rec, err := s.prepareAgentSession(rec)
+	if err != nil {
+		s.revokeAgentMCPTokenQuietly(rec.ID)
+		return nil, err
+	}
+	return s.commitNewAgent(rec, sess)
+}
+
+func (s *Server) commitNewAgent(rec store.AgentRecord, sess providers.ManagedSession) (*managedPi, error) {
+	if err := s.store.UpsertAgent(rec); err != nil {
+		s.revokeAgentMCPTokenQuietly(rec.ID)
+		return nil, errors.Join(err, closeUnregisteredSession(sess))
+	}
+	mp, err := s.registerAgentSession(rec, sess)
+	if err != nil {
+		return nil, errors.Join(err, s.store.DeleteAgent(rec.ID))
+	}
+	return mp, nil
+}
+
+func closeUnregisteredSession(sess providers.ManagedSession) error {
+	if session, ok := sess.(interface{ CloseAndWait() error }); ok {
+		return session.CloseAndWait()
+	}
+	return sess.Close()
+}
+
 func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
 	if _, err := s.sessionProvider(providerOrDefault(rec.Provider)); err != nil {
 		return nil, err
@@ -4315,13 +4352,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 	if s.closing {
 		s.mu.Unlock()
 		s.revokeAgentMCPTokenQuietly(rec.ID)
-		var closeErr error
-		if session, ok := sess.(interface{ CloseAndWait() error }); ok {
-			closeErr = session.CloseAndWait()
-		} else {
-			closeErr = sess.Close()
-		}
-		return nil, errors.Join(errors.New("server is closing"), closeErr)
+		return nil, errors.Join(errors.New("server is closing"), closeUnregisteredSession(sess))
 	}
 	persistInitially := rec.Persistence == nil && s.registerAgentPersistence()
 	s.agents[rec.ID] = mp
@@ -4556,10 +4587,30 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			if err != nil || state == nil {
 				break
 			}
+			provider := mp.recordSnapshot().Provider
+			_, persisted, persistErr := s.store.UpdateAgent(rec.ID, func(record *store.AgentRecord) bool {
+				if record.Provider != provider || record.ArchivedAt != nil {
+					return false
+				}
+				applyACPSessionInfo(record, state)
+				return true
+			})
+			if persistErr != nil {
+				slog.Warn("could not save session info", "agentId", rec.ID, "error", persistErr)
+				break
+			}
+			if !persisted {
+				break
+			}
+			s.mu.Lock()
+			if s.agents[rec.ID] != mp {
+				s.mu.Unlock()
+				break
+			}
 			updated := mp.mutateRecord(func(record *store.AgentRecord) {
 				applyACPSessionInfo(record, state)
 			})
-			_ = s.store.UpsertAgent(updated)
+			s.mu.Unlock()
 			s.broadcastAgentUpdate(updated)
 
 		case "feature_values_changed":
@@ -4575,6 +4626,8 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 				s.mu.Unlock()
 				return
 			}
+			expectedProvider := mp.recordSnapshot().Provider
+			s.mu.Unlock()
 			setFeatures := func(record *store.AgentRecord) {
 				if record.Config == nil {
 					record.Config = &store.AgentConfig{}
@@ -4588,17 +4641,22 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 				record.UpdatedAt = nowStr
 			}
 			_, changed, err := s.store.UpdateAgent(rec.ID, func(record *store.AgentRecord) bool {
-				if record.ArchivedAt != nil {
+				if record.ArchivedAt != nil || record.Provider != expectedProvider {
 					return false
 				}
 				setFeatures(record)
 				return true
 			})
-			if err != nil || !changed {
+			if err != nil {
+				slog.Error("persist observed agent features", "agentId", rec.ID, "error", err)
+				return
+			}
+			if !changed {
+				return
+			}
+			s.mu.Lock()
+			if s.agents[rec.ID] != mp || mp.closing.Load() || mp.recordSnapshot().ArchivedAt != nil {
 				s.mu.Unlock()
-				if err != nil {
-					slog.Error("persist observed agent features", "agentId", rec.ID, "error", err)
-				}
 				return
 			}
 			updated := mp.mutateRecord(setFeatures)
@@ -4625,6 +4683,8 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 						s.mu.Unlock()
 						return
 					}
+					expectedProvider := mp.recordSnapshot().Provider
+					s.mu.Unlock()
 					setMode := func(record *store.AgentRecord) {
 						if record.Config == nil {
 							record.Config = &store.AgentConfig{}
@@ -4634,17 +4694,22 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 						record.UpdatedAt = nowStr
 					}
 					_, changed, err := s.store.UpdateAgent(rec.ID, func(record *store.AgentRecord) bool {
-						if record.ArchivedAt != nil {
+						if record.ArchivedAt != nil || record.Provider != expectedProvider {
 							return false
 						}
 						setMode(record)
 						return true
 					})
-					if err != nil || !changed {
+					if err != nil {
+						slog.Error("persist observed Claude mode", "agentId", rec.ID, "error", err)
+						return
+					}
+					if !changed {
+						return
+					}
+					s.mu.Lock()
+					if s.agents[rec.ID] != mp || mp.closing.Load() || mp.recordSnapshot().ArchivedAt != nil {
 						s.mu.Unlock()
-						if err != nil {
-							slog.Error("persist observed Claude mode", "agentId", rec.ID, "error", err)
-						}
 						return
 					}
 					updated := mp.mutateRecord(setMode)
@@ -4664,6 +4729,22 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 
 		case "byspace_turn_canceled":
 			defer s.beginChiefSettlement(mp, rec)()
+			provider := mp.recordSnapshot().Provider
+			_, canceledUpdated, cancelPersistErr := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+				if current.Provider != provider || current.ArchivedAt != nil {
+					return false
+				}
+				current.LastStatus = "idle"
+				current.UpdatedAt = nowStr
+				return true
+			})
+			if cancelPersistErr != nil {
+				slog.Warn("could not save canceled agent turn", "agentId", rec.ID, "error", cancelPersistErr)
+				break
+			}
+			if !canceledUpdated {
+				break
+			}
 			turnID, _ := ev["turnId"].(string)
 			mp.turns.record(turnID, turnCanceled, "")
 			s.chief.receiveInbox(mp.recordSnapshot(), inboxEvent{Kind: "canceled", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
@@ -4707,16 +4788,42 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			// card and wait_for_finish all read that difference.
 			defer s.beginChiefSettlement(mp, rec)()
 			mp.stopUsagePolling()
+			provider := mp.recordSnapshot().Provider
+			var errorMessage string
+			if message, ok := ev["error"].(string); ok {
+				errorMessage = message
+			}
+			_, persisted, persistErr := s.store.UpdateAgent(rec.ID, func(rec *store.AgentRecord) bool {
+				if rec.Provider != provider || rec.ArchivedAt != nil {
+					return false
+				}
+				rec.LastStatus = "error"
+				if errorMessage != "" {
+					rec.LastError = &errorMessage
+				}
+				rec.UpdatedAt = nowStr
+				return true
+			})
+			if persistErr != nil {
+				slog.Warn("could not save failed agent turn", "agentId", rec.ID, "error", persistErr)
+				break
+			}
+			if !persisted {
+				break
+			}
 			s.mu.Lock()
+			if s.agents[rec.ID] != mp {
+				s.mu.Unlock()
+				break
+			}
 			recFailedCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
 				rec.LastStatus = "error"
-				if message, ok := ev["error"].(string); ok && message != "" {
-					rec.LastError = &message
+				if errorMessage != "" {
+					rec.LastError = &errorMessage
 				}
 				rec.UpdatedAt = nowStr
 			})
 			s.mu.Unlock()
-			_ = s.store.UpsertAgent(recFailedCopy)
 			turnID, _ := ev["turnId"].(string)
 			mp.turns.record(turnID, turnFailed, derefOr(recFailedCopy.LastError, "Agent failed"))
 			s.chief.receiveInbox(recFailedCopy, inboxEvent{Kind: "failed", TurnID: s.inboxTurnID(mp, turnID), At: nowStr})
@@ -4826,18 +4933,44 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 
 		case "agent_settled":
 			if !isPi {
+				status := sess.Status()
+				provider := mp.recordSnapshot().Provider
+				_, updated, persistErr := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+					if current.Provider != provider || current.ArchivedAt != nil {
+						return false
+					}
+					current.LastStatus = status
+					current.UpdatedAt = nowStr
+					return true
+				})
+				if persistErr != nil {
+					slog.Warn("could not save settled agent state", "agentId", rec.ID, "error", persistErr)
+					break
+				}
+				if !updated {
+					break
+				}
 				s.mu.Lock()
+				if s.agents[rec.ID] != mp {
+					s.mu.Unlock()
+					break
+				}
 				recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-					rec.LastStatus = sess.Status()
+					rec.LastStatus = status
 					rec.UpdatedAt = nowStr
 				})
 				s.mu.Unlock()
-				_ = s.store.UpsertAgent(recCopy)
 				s.broadcastAgentUpdate(recCopy)
 			}
 
 		case "process_exit":
 			mp.stopUsagePolling()
+			reason := "provider process exited"
+			if mp.session != nil {
+				if detail := mp.session.LastError(); detail != "" {
+					reason = detail
+				}
+			}
 			// A provider reports this from cmd.Wait even when the daemon is the one that killed it,
 			// and a session that has already been replaced reports it late. Neither is a failed turn:
 			// nothing was lost, so the record, the timeline and the attention state stay as they are.
@@ -4859,13 +4992,35 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 				}
 				return
 			}
-			reason := "provider process exited"
-			if mp.session != nil {
-				if detail := mp.session.LastError(); detail != "" {
-					reason = detail
-				}
-			}
 			turnSeq := mp.turnSeq
+			provider := mp.recordSnapshot().Provider
+			s.mu.Unlock()
+			_, updatedExit, persistErr := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+				if current.Provider != provider || current.ArchivedAt != nil {
+					return false
+				}
+				current.LastStatus = "error"
+				current.LastError = &reason
+				current.UpdatedAt = nowStr
+				return true
+			})
+			if persistErr != nil || !updatedExit {
+				if persistErr != nil {
+					slog.Warn("could not save unexpected process exit", "agentId", rec.ID, "error", persistErr)
+				}
+				s.mu.Lock()
+				if s.agents[rec.ID] == mp {
+					delete(s.agents, rec.ID)
+				}
+				s.mu.Unlock()
+				s.revokeAgentMCPTokenQuietly(rec.ID)
+				return
+			}
+			s.mu.Lock()
+			if s.agents[rec.ID] != mp {
+				s.mu.Unlock()
+				return
+			}
 			recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
 				rec.LastStatus = "error"
 				rec.LastError = &reason
@@ -4874,7 +5029,6 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			delete(s.agents, rec.ID)
 			s.mu.Unlock()
 			s.revokeAgentMCPTokenQuietly(rec.ID)
-			_ = s.store.UpsertAgent(recCopy)
 			mp.turns.endRuntime(turnFailed, reason)
 			turnKey := fmt.Sprintf("%s:seq:%d", mp.runtimeID, turnSeq)
 			s.chief.receiveInbox(recCopy, inboxEvent{Kind: "interrupted", TurnID: turnKey, At: nowStr})
@@ -4920,47 +5074,60 @@ func (s *Server) currentRecordSnapshot(fallback store.AgentRecord) store.AgentRe
 	return fallback
 }
 
-func (s *Server) clearAgentPermissionAttention(agentID string) {
-	s.mu.Lock()
-	mp := s.agents[agentID]
-	shouldClear := false
-	if mp != nil {
-		rec := mp.recordSnapshot()
-		shouldClear = rec.RequiresAttention && rec.AttentionReason != nil && *rec.AttentionReason == AttentionReasonPermission
-	}
-	s.mu.Unlock()
-	if !shouldClear {
-		if rec, err := s.store.GetAgent(agentID); err == nil && rec != nil && rec.RequiresAttention && rec.AttentionReason != nil && *rec.AttentionReason == AttentionReasonPermission {
-			shouldClear = true
-		}
-	}
-	if shouldClear {
-		s.clearAgentAttention(agentID)
-	}
-}
-
 func (s *Server) handleTurnCompleted(mp *managedPi, sess providers.ManagedSession, rec store.AgentRecord, turnID, nowStr string) {
 	defer s.beginChiefSettlement(mp, rec)()
-	mp.turns.record(turnID, turnCompleted, "")
 	mp.stopUsagePolling()
-	go s.captureFinalUsage(mp, sess)
 
+	var timelineSnapshot []sdk.TimelineEntry
+	if mp.recordSnapshot().ProviderHistory != nil {
+		timelineSnapshot = dedupeSubmittedPrompts(visibleTimelineEntries(sess.Timeline()))
+	}
 	s.mu.Lock()
+	if s.agents[rec.ID] != mp {
+		s.mu.Unlock()
+		return
+	}
 	turnSeq := mp.turnSeq
-	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.LastStatus = "idle"
-		rec.UpdatedAt = nowStr
-		if rec.ProviderHistory != nil {
-			rec.ProviderHistory.Snapshot = dedupeSubmittedPrompts(visibleTimelineEntries(sess.Timeline()))
+	baseline := mp.recordSnapshot()
+	s.mu.Unlock()
+	provider := baseline.Provider
+	_, updated, persistErr := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+		if current.Provider != provider || current.ArchivedAt != nil {
+			return false
 		}
+		current.LastStatus = "idle"
+		current.UpdatedAt = nowStr
+		if current.ProviderHistory != nil {
+			current.ProviderHistory.Snapshot = timelineSnapshot
+		}
+		return true
 	})
+	if persistErr != nil {
+		slog.Warn("could not save completed agent turn", "agentId", rec.ID, "error", persistErr)
+		return
+	}
+	if !updated {
+		return
+	}
+	go s.captureFinalUsage(mp, sess)
+	mp.turns.record(turnID, turnCompleted, "")
+	s.mu.Lock()
+	recCopy := mp.recordSnapshot()
+	if s.agents[rec.ID] == mp && reflect.DeepEqual(recCopy, baseline) {
+		recCopy = mp.mutateRecord(func(rec *store.AgentRecord) {
+			rec.LastStatus = "idle"
+			rec.UpdatedAt = nowStr
+			if rec.ProviderHistory != nil {
+				rec.ProviderHistory.Snapshot = timelineSnapshot
+			}
+		})
+	}
 	s.mu.Unlock()
 
 	turnKey := strings.TrimSpace(turnID)
 	if turnKey == "" {
 		turnKey = fmt.Sprintf("%s:seq:%d", mp.runtimeID, turnSeq)
 	}
-	_ = s.store.UpsertAgent(recCopy)
 	s.chief.receiveInbox(recCopy, inboxEvent{Kind: "completed", TurnID: turnKey, At: nowStr})
 	s.startFinishNotification(recCopy, turnKey, finishReasonFinished)
 	s.markAgentAttention(rec.ID, AttentionReasonFinished, nowStr)
@@ -5063,7 +5230,19 @@ func (s *Server) startAgentPersistenceSync(mp *managedPi) {
 }
 
 func (s *Server) syncPiPersistence(mp *managedPi) {
-	_ = s.syncPiPersistenceChecked(mp)
+	if err := s.syncPiPersistenceChecked(mp); err != nil {
+		slog.Warn("could not save agent persistence state", "agentId", mp.recordSnapshot().ID, "error", err)
+	}
+}
+
+func samePersistenceIdentity(a, b *store.AgentPersistenceHandle) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	if a.Provider != b.Provider || a.SessionID != b.SessionID {
+		return false
+	}
+	return reflect.DeepEqual(a.NativeHandle, b.NativeHandle)
 }
 
 func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
@@ -5090,27 +5269,40 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	if st.SessionFile == "" && st.SessionID != "" {
 		handle = st.SessionID
 	}
+	nativeIdentity := hasNativePersistenceIdentity(mp.session)
 	observedCapabilities := s.agentCapabilities(mp.recordSnapshot(), mp.session)
+	if !nativeIdentity && st.SessionFile != "" {
+		mp.setPiSessionBaseline(st.SessionFile)
+	}
+	// A failed create can discard the agent while GetState is in flight. Check liveness before
+	// writing; the compare-and-write below refuses a record that changed or disappeared, so a
+	// background sync cannot recreate a deleted or archived agent.
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	// A failed create can discard the agent while GetState is in flight. Keep the liveness check
-	// and the write under the same lock so that background sync cannot recreate the deleted record.
 	rec := mp.recordSnapshot()
 	if s.agents[rec.ID] != mp || (mp.closing.Load() && !s.closing) {
+		s.mu.Unlock()
 		return nil
 	}
-	if hasNativePersistenceIdentity(mp.session) {
+	s.mu.Unlock()
+
+	if nativeIdentity {
 		proposed := rec
 		proposed.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: sid, NativeHandle: handle}
 		if !nativePersistenceMatches(mp.session, proposed) ||
 			(rec.Persistence != nil && !nativePersistenceMatches(mp.session, rec)) {
 			return errors.New("native persistence does not match the owned runtime")
 		}
-		// Compare and write under the store lock. A new session may establish its first
-		// handle, but a late writer cannot replace or resurrect an existing conversation.
-		stored, updated, err := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
-			if current.Provider != rec.Provider || current.ArchivedAt != nil || (rec.Persistence != nil && current.Persistence == nil) ||
-				(current.Persistence != nil && !nativePersistenceMatches(mp.session, *current)) {
+		newHandle := &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: sid, NativeHandle: handle}
+		saved, updated, err := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+			if current.Provider != rec.Provider || current.ArchivedAt != nil {
+				return false
+			}
+			if rec.Persistence != nil && current.Persistence == nil {
+				return false
+			}
+			if current.Persistence != nil &&
+				!samePersistenceIdentity(current.Persistence, rec.Persistence) &&
+				!samePersistenceIdentity(current.Persistence, newHandle) {
 				return false
 			}
 			metadata := map[string]any(nil)
@@ -5127,13 +5319,23 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 		if !updated {
 			return errors.New("native persistence record changed or is no longer live")
 		}
-		mp.replaceRecord(*stored)
+		s.mu.Lock()
+		if s.agents[rec.ID] == mp && (!mp.closing.Load() || s.closing) {
+			savedCopy := saved.Clone()
+			mp.mutateRecord(func(live *store.AgentRecord) {
+				live.CapabilitySnapshot = savedCopy.CapabilitySnapshot
+				if samePersistenceIdentity(live.Persistence, rec.Persistence) {
+					live.Persistence = savedCopy.Persistence
+				}
+			})
+		}
+		s.mu.Unlock()
 		return nil
 	}
-	if st.SessionFile != "" {
-		mp.setPiSessionBaseline(st.SessionFile)
-	}
+
 	provider := strings.TrimSpace(rec.Provider)
+	handleValue := handle
+	sidValue := sid
 	var existingMeta map[string]any
 	if prev := rec.Persistence; prev != nil {
 		if provider == "" {
@@ -5142,17 +5344,17 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 		preserveDurablePi := s.recordIsPiBacked(rec) && st.SessionFile == ""
 		if preserveDurablePi {
 			if existingHandle, ok := prev.NativeHandle.(string); ok && existingHandle != "" {
-				handle = existingHandle
+				handleValue = existingHandle
 			}
 			if prev.SessionID != "" {
-				sid = prev.SessionID
+				sidValue = prev.SessionID
 			}
 		} else {
-			if handle == nil || handle == "" {
-				handle = prev.NativeHandle
+			if handleValue == nil || handleValue == "" {
+				handleValue = prev.NativeHandle
 			}
-			if sid == "" {
-				sid = prev.SessionID
+			if sidValue == "" {
+				sidValue = prev.SessionID
 			}
 		}
 		existingMeta = prev.Metadata
@@ -5160,17 +5362,69 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	if provider == "" {
 		provider = "pi"
 	}
-	rec.CapabilitySnapshot = &observedCapabilities
-	if rec.ProviderHistory != nil {
-		rec.ProviderHistory.Snapshot = dedupeSubmittedPrompts(visibleTimelineEntries(mp.session.Timeline()))
-	}
-	rec.Persistence = &store.AgentPersistenceHandle{
+	newPersistence := &store.AgentPersistenceHandle{
 		Provider:     provider,
-		SessionID:    sid,
-		NativeHandle: handle,
+		SessionID:    sidValue,
+		NativeHandle: handleValue,
 		Metadata:     existingMeta,
 	}
-	return s.store.UpsertAgent(mp.replaceRecord(rec))
+	var timelineRows []sdk.TimelineEntry
+	if rec.ProviderHistory != nil {
+		timelineRows = dedupeSubmittedPrompts(visibleTimelineEntries(mp.session.Timeline()))
+	}
+	historyPersisted := false
+	saved, updated, err := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+		if current.Provider != rec.Provider || current.ArchivedAt != nil {
+			return false
+		}
+		if rec.Persistence != nil && current.Persistence == nil {
+			return false
+		}
+		if current.Persistence != nil &&
+			!samePersistenceIdentity(current.Persistence, rec.Persistence) &&
+			!samePersistenceIdentity(current.Persistence, newPersistence) {
+			return false
+		}
+		current.CapabilitySnapshot = &observedCapabilities
+		if rec.ProviderHistory != nil && current.ProviderHistory != nil &&
+			reflect.DeepEqual(current.ProviderHistory, rec.ProviderHistory) {
+			current.ProviderHistory.Snapshot = timelineRows
+			historyPersisted = true
+		}
+		metadata := existingMeta
+		if current.Persistence != nil {
+			metadata = current.Persistence.Metadata
+		}
+		current.Persistence = &store.AgentPersistenceHandle{
+			Provider:     provider,
+			SessionID:    sidValue,
+			NativeHandle: handleValue,
+			Metadata:     metadata,
+		}
+		return true
+	})
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return errors.New("agent persistence record changed or is no longer live")
+	}
+	s.mu.Lock()
+	if s.agents[rec.ID] == mp && (!mp.closing.Load() || s.closing) {
+		savedCopy := saved.Clone()
+		mp.mutateRecord(func(live *store.AgentRecord) {
+			live.CapabilitySnapshot = savedCopy.CapabilitySnapshot
+			if samePersistenceIdentity(live.Persistence, rec.Persistence) {
+				live.Persistence = savedCopy.Persistence
+			}
+			if historyPersisted && live.ProviderHistory != nil &&
+				rec.ProviderHistory != nil && reflect.DeepEqual(live.ProviderHistory, rec.ProviderHistory) {
+				live.ProviderHistory.Snapshot = timelineRows
+			}
+		})
+	}
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *Server) broadcastAgentUpdate(rec store.AgentRecord) {
@@ -5200,6 +5454,10 @@ func (s *Server) broadcastAgentUpdate(rec store.AgentRecord) {
 }
 
 func (s *Server) broadcastSessionMsg(msgType string, payload any) {
+	s.broadcastSessionMsgContext(context.Background(), msgType, payload)
+}
+
+func (s *Server) broadcastSessionMsgContext(ctx context.Context, msgType string, payload any) {
 	// agent_stream is the only per-agent firehose: every turn's tokens, tool rows and status
 	// transitions for every agent. Each socket receives streams only for the timelines in its
 	// explicit subscription set. Other message types stay unconditional.
@@ -5233,7 +5491,6 @@ func (s *Server) broadcastSessionMsg(msgType string, payload any) {
 	}
 	s.mu.Unlock()
 
-	ctx := context.Background()
 	for _, sink := range sinks {
 		_ = s.sendSessionMsg(ctx, sink, msgType, payload)
 	}
@@ -5371,11 +5628,14 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 	s.mu.Lock()
 	if mp, ok := s.agents[rec.ID]; ok && mp.session != nil {
 		session = mp.session
-		status = resolveAgentStatus(rec.LastStatus, mp.session.Status())
-		if pending := mp.session.PendingPermissions(); pending != nil {
+	}
+	s.mu.Unlock()
+	if session != nil {
+		status = resolveAgentStatus(rec.LastStatus, session.Status())
+		if pending := session.PendingPermissions(); pending != nil {
 			pendingPerms = pending
 		}
-		if tid, startedAt := mp.session.ActiveTurn(); tid != "" && status == "running" {
+		if tid, startedAt := session.ActiveTurn(); tid != "" && status == "running" {
 			var sa any
 			if startedAt != "" {
 				sa = startedAt
@@ -5386,7 +5646,6 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 			}
 		}
 	}
-	s.mu.Unlock()
 	if status == "" {
 		status = "closed"
 	}
@@ -5511,16 +5770,10 @@ func (s *Server) buildProjectPlacementForRecord(rec store.AgentRecord) map[strin
 	projKey := rec.Cwd
 	projName := filepath.Base(rec.Cwd)
 	wsName := projName
-	var branch any
-	if ws, ok := wsByID[rec.WorkspaceID]; ok {
-		if ws.Branch != nil {
-			branch = *ws.Branch
-		}
-		var matchedPrj store.ProjectRecord
-		hasPrj := false
-		if prj, ok := prjByID[ws.ProjectID]; ok {
-			matchedPrj = prj
-			hasPrj = true
+	ws, hasWorkspace := wsByID[rec.WorkspaceID]
+	prj, hasProject := prjByID[ws.ProjectID]
+	if hasWorkspace {
+		if hasProject {
 			// The agent placement carries the project id, not the cross-host grouping key. The two
 			// are different things under the same wire name: the sidebar joins on projectKey from
 			// the workspace descriptor, while the fork flow reads this field back as a project id
@@ -5530,28 +5783,18 @@ func (s *Server) buildProjectPlacementForRecord(rec store.AgentRecord) map[strin
 			if prj.CustomName != nil && strings.TrimSpace(*prj.CustomName) != "" {
 				projName = strings.TrimSpace(*prj.CustomName)
 			}
-		}
-		if hasPrj {
-			wsName = deriveWorkspaceDescriptorName(ws, projName, matchedPrj.Kind, ws.Kind)
-		} else if b, ok := branch.(string); ok && strings.TrimSpace(b) != "" && !strings.EqualFold(strings.TrimSpace(b), "HEAD") {
-			wsName = strings.TrimSpace(b)
+			wsName = deriveWorkspaceDescriptorName(ws, projName, prj.Kind, ws.Kind)
+		} else if branch := strings.TrimSpace(derefOr(ws.Branch, "")); branch != "" && !strings.EqualFold(branch, "HEAD") {
+			wsName = branch
 		} else {
 			wsName = ws.DisplayName
 		}
-	}
-	isGit := false
-	isBySpaceOwned := false
-	var mainRepoRoot *string
-	if ws, ok := wsByID[rec.WorkspaceID]; ok {
-		isGit = !isHomeWorkspaceRecord(ws)
-		isBySpaceOwned = ws.IsBySpaceOwnedWorktree
-		mainRepoRoot = ws.MainRepoRoot
 	}
 	return map[string]any{
 		"projectKey":    projKey,
 		"projectName":   projName,
 		"workspaceName": wsName,
-		"checkout":      buildProjectCheckoutPayload(rec.Cwd, isGit, branchPtr(branch), isBySpaceOwned, mainRepoRoot),
+		"checkout":      agentCheckoutPayload(rec.Cwd, ws, prj.Kind),
 	}
 }
 
@@ -5714,13 +5957,7 @@ func buildWorkspaceDescriptorWithMissing(ws store.WorkspaceRecord, prj store.Pro
 			"projectKey":    projectIdentityKey(prj),
 			"projectName":   projectDisplayName,
 			"workspaceName": name,
-			"checkout": buildProjectCheckoutPayload(
-				ws.Cwd,
-				projectKind == "git" && workspaceKind != "directory",
-				ws.Branch,
-				ws.IsBySpaceOwnedWorktree,
-				ws.MainRepoRoot,
-			),
+			"checkout":      buildProjectCheckoutPayload(ws.Cwd, ws, projectKind == "git" && workspaceKind != "directory"),
 		},
 	}
 	if len(labels) > 0 {
@@ -5881,15 +6118,12 @@ func sendJSON(ctx context.Context, sink frameSink, v any) error {
 	if err != nil {
 		return err
 	}
-	return sink.SendText(ctx, string(b))
-}
-
-// branchPtr narrows an `any` branch value back to a *string for the checkout payload builder.
-func branchPtr(v any) *string {
-	if str, ok := v.(string); ok {
-		return &str
+	// A canceled write can close the whole WebSocket, including unrelated
+	// responses still draining on it. Drop late replies before entering the sink.
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return nil
+	return sink.SendText(ctx, string(b))
 }
 
 // isHomeWorkspaceRecord reports whether the workspace carries the daemon-owned home label.
@@ -5902,42 +6136,42 @@ func isHomeWorkspaceRecord(ws store.WorkspaceRecord) bool {
 	return false
 }
 
-// buildProjectCheckoutPayload renders the `project.checkout` discriminated union exactly as
-// ProjectCheckoutLitePayloadSchema demands: the non-git variant forbids a branch name, and the
-// byspace-worktree variant requires mainRepoRoot as a string. Emitting one shape for all three
-// cases makes the whole fetch_workspaces_response fail validation client-side.
-func buildProjectCheckoutPayload(cwd string, isGit bool, branch *string, isBySpaceOwned bool, mainRepoRoot *string) map[string]any {
+func agentCheckoutPayload(cwd string, ws store.WorkspaceRecord, projectKind string) map[string]any {
+	isGit := ws.WorkspaceID != "" && ws.Kind != "directory" && !isHomeWorkspaceRecord(ws) &&
+		(projectKind == "git" || projectKind == "")
+	return buildProjectCheckoutPayload(cwd, ws, isGit)
+}
+
+// The agent's working directory can be a subdirectory of the workspace. Send
+// the checkout root explicitly instead of asking each client to infer it.
+func buildProjectCheckoutPayload(cwd string, ws store.WorkspaceRecord, isGit bool) map[string]any {
 	if !isGit {
 		return map[string]any{
 			"cwd":                    cwd,
 			"isGit":                  false,
 			"currentBranch":          nil,
 			"remoteUrl":              nil,
+			"worktreeRoot":           nil,
 			"isBySpaceOwnedWorktree": false,
 			"mainRepoRoot":           nil,
 		}
 	}
-	if isBySpaceOwned {
-		root := cwd
-		if mainRepoRoot != nil && strings.TrimSpace(*mainRepoRoot) != "" {
-			root = *mainRepoRoot
-		}
-		return map[string]any{
-			"cwd":                    cwd,
-			"isGit":                  true,
-			"currentBranch":          branch,
-			"remoteUrl":              nil,
-			"isBySpaceOwnedWorktree": true,
-			"mainRepoRoot":           root,
-		}
+	root := derefOr(ws.WorktreeRoot, "")
+	if strings.TrimSpace(root) == "" {
+		root = ws.Cwd
+	}
+	mainRoot := ws.MainRepoRoot
+	if ws.IsBySpaceOwnedWorktree && strings.TrimSpace(derefOr(mainRoot, "")) == "" {
+		mainRoot = &root
 	}
 	return map[string]any{
 		"cwd":                    cwd,
 		"isGit":                  true,
-		"currentBranch":          branch,
+		"currentBranch":          nullableStringValue(ws.Branch),
 		"remoteUrl":              nil,
-		"isBySpaceOwnedWorktree": false,
-		"mainRepoRoot":           mainRepoRoot,
+		"worktreeRoot":           root,
+		"isBySpaceOwnedWorktree": ws.IsBySpaceOwnedWorktree,
+		"mainRepoRoot":           nullableStringValue(mainRoot),
 	}
 }
 
@@ -5945,11 +6179,8 @@ func buildProjectCheckoutPayload(cwd string, isGit bool, branch *string, isBySpa
 // transport cannot spawn two agents for one user action.
 func (s *Server) lookupIdempotentAgent(key string) (store.AgentRecord, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.idempotentAgents == nil {
-		return store.AgentRecord{}, false
-	}
 	agentID, ok := s.idempotentAgents[key]
+	s.mu.Unlock()
 	if !ok {
 		return store.AgentRecord{}, false
 	}
@@ -6157,7 +6388,9 @@ func syncFromMetadata(meta directorysync.Metadata) map[string]any {
 func (s *Server) markDirectorySyncSink(sink frameSink) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.directorySyncSinks[sink] = true
+	if _, connected := s.connections[sink]; connected {
+		s.directorySyncSinks[sink] = true
+	}
 }
 
 // directorySyncEnabledFor reports whether this socket asked for directory sequencing.
@@ -6206,6 +6439,10 @@ func (s *Server) broadcastWorkspaceUpsert(ws store.WorkspaceRecord, prj store.Pr
 // and the sidebar would flash the new workspace in the Done group and then move it to Running.
 // Node emits the create update with `status: "running"` for the same reason.
 func (s *Server) broadcastWorkspaceUpsertStatus(ws store.WorkspaceRecord, prj store.ProjectRecord, status string) {
+	s.broadcastWorkspaceUpsertContext(context.Background(), ws, prj, status)
+}
+
+func (s *Server) broadcastWorkspaceUpsertContext(ctx context.Context, ws store.WorkspaceRecord, prj store.ProjectRecord, status string) {
 	// A workspace created, archived or moved changes which checkouts have a PR to poll.
 	defer s.notePRStatusWorkspaceTouched(ws.Cwd, ws.ArchivedAt != nil)
 	if ws.ArchivedAt != nil {
@@ -6219,7 +6456,7 @@ func (s *Server) broadcastWorkspaceUpsertStatus(ws store.WorkspaceRecord, prj st
 	if status != "" {
 		descriptor["status"] = status
 	}
-	s.broadcastDirectoryUpdate("workspace_update", func(includeSequence bool) map[string]any {
+	s.broadcastDirectoryUpdateContext(ctx, "workspace_update", func(includeSequence bool) map[string]any {
 		return s.directory.SequenceWorkspaceUpdate(
 			map[string]any{"kind": "upsert", "workspace": descriptor},
 			descriptor,
@@ -6270,6 +6507,10 @@ func (s *Server) broadcastProjectRemoval(projectID string) {
 // about the same row. The payload is therefore rebuilt for each audience — at most two, so the cost
 // is one extra map.
 func (s *Server) broadcastDirectoryUpdate(msgType string, build func(includeSequence bool) map[string]any) {
+	s.broadcastDirectoryUpdateContext(context.Background(), msgType, build)
+}
+
+func (s *Server) broadcastDirectoryUpdateContext(ctx context.Context, msgType string, build func(includeSequence bool) map[string]any) {
 	var sequenced, plain []frameSink
 	s.mu.Lock()
 	for sink, handshaked := range s.connections {
@@ -6289,7 +6530,6 @@ func (s *Server) broadcastDirectoryUpdate(msgType string, build func(includeSequ
 	}
 	s.mu.Unlock()
 
-	ctx := context.Background()
 	if len(sequenced) > 0 {
 		payload := build(true)
 		for _, sink := range sequenced {
@@ -6938,13 +7178,25 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 	// Seed after start: the new session owns the timeline from here on, and the rows the user
 	// already sees must survive the relaunch.
 	restarted.seedHistory(previous)
-	s.mu.Lock()
-	recCopy := restarted.mutateRecord(func(rec *store.AgentRecord) {
-		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	restartBase := restarted.recordSnapshot()
+	_, updated, persistErr := s.store.UpdateAgent(restartBase.ID, func(rec *store.AgentRecord) bool {
+		if rec.Provider != restartBase.Provider || rec.ArchivedAt != nil {
+			return false
+		}
+		rec.UpdatedAt = now
+		return true
 	})
-	s.mu.Unlock()
-	_ = s.store.UpsertAgent(recCopy)
-	s.broadcastAgentUpdate(recCopy)
+	if persistErr != nil {
+		slog.Warn("could not save restarted agent state", "agentId", restartBase.ID, "error", persistErr)
+	} else if updated {
+		s.mu.Lock()
+		recCopy := restarted.mutateRecord(func(rec *store.AgentRecord) {
+			rec.UpdatedAt = now
+		})
+		s.mu.Unlock()
+		s.broadcastAgentUpdate(recCopy)
+	}
 	return restarted, nil
 }
 
@@ -6965,6 +7217,8 @@ func (s *Server) discardCreatedAgent(mp *managedPi, agentID string) {
 		_ = mp.closeSession()
 	}
 	s.revokeAgentMCPTokenQuietly(agentID)
-	_ = s.store.DeleteAgent(agentID)
+	if err := s.store.DeleteAgent(agentID); err != nil {
+		slog.Warn("could not delete discarded agent record", "agentId", agentID, "error", err)
+	}
 	s.broadcastAgentRemoval(agentID)
 }

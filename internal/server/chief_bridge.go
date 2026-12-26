@@ -317,8 +317,19 @@ func (b *chiefBridge) syncMainAgentConfig(rec store.AgentRecord, cfg chief.Confi
 	}
 	if changed {
 		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		_ = b.srv.store.UpsertAgent(rec)
-		b.srv.broadcastAgentUpdate(rec)
+		saved, updated, err := b.srv.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+			*current = rec.Clone()
+			return true
+		})
+		if err != nil {
+			slog.Warn("chief: could not save main agent config", "agent_id", rec.ID, "err", err)
+			return
+		}
+		if !updated || saved == nil {
+			slog.Warn("chief: main agent config target changed", "agent_id", rec.ID)
+			return
+		}
+		b.srv.broadcastAgentUpdate(*saved)
 	}
 }
 
@@ -407,9 +418,21 @@ func (b *chiefBridge) resolveMainAgent() (*store.AgentRecord, bool, error) {
 		a := &agents[i]
 		if a.WorkspaceID == ws.WorkspaceID && agentlabels.IsChiefMainSession(a.Labels) {
 			if a.ArchivedAt != nil {
-				a.ArchivedAt = nil
-				a.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-				_ = b.srv.store.UpsertAgent(*a)
+				now := time.Now().UTC().Format(time.RFC3339Nano)
+				updated, _, err := b.srv.store.UpdateAgent(a.ID, func(current *store.AgentRecord) bool {
+					if current.ArchivedAt == nil {
+						return false
+					}
+					current.ArchivedAt = nil
+					current.UpdatedAt = now
+					return true
+				})
+				if err != nil {
+					return nil, false, err
+				}
+				if updated != nil {
+					a = updated
+				}
 			}
 			return a, false, nil
 		}
@@ -629,8 +652,6 @@ func (b *chiefBridge) activeAgentForSessionKey(sessionKey string) (*store.AgentR
 // A late provider event persists the loaded record again. Move the binding there too,
 // otherwise the old parent can reclaim the next Telegram prompt after /new or /switch.
 func (b *chiefBridge) assignChiefSessionKey(rec *store.AgentRecord, key string) error {
-	b.srv.mu.Lock()
-	defer b.srv.mu.Unlock()
 	if key == "" && agentlabels.IsChiefMainSession(rec.Labels) {
 		key = chief.MainSessionKey
 	}
@@ -644,12 +665,31 @@ func (b *chiefBridge) assignChiefSessionKey(rec *store.AgentRecord, key string) 
 		}
 		r.Labels[agentlabels.ChiefSessionKeyLabel] = key
 	}
-	if mp := b.srv.agents[rec.ID]; mp != nil {
-		*rec = mp.mutateRecord(set)
-	} else {
-		set(rec)
+	b.srv.mu.Lock()
+	mp := b.srv.agents[rec.ID]
+	b.srv.mu.Unlock()
+	saved, updated, err := b.srv.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+		set(current)
+		return true
+	})
+	if err != nil {
+		return err
 	}
-	return b.srv.store.UpsertAgent(*rec)
+	if !updated || saved == nil {
+		return fmt.Errorf("agent not found: %s", rec.ID)
+	}
+	if mp != nil {
+		b.srv.mu.Lock()
+		if b.srv.agents[rec.ID] == mp {
+			*rec = mp.mutateRecord(set)
+		} else {
+			*rec = *saved
+		}
+		b.srv.mu.Unlock()
+		return nil
+	}
+	*rec = *saved
+	return nil
 }
 
 func (b *chiefBridge) detachSessionKey(agents []store.AgentRecord, sessionKey, exceptID string) error {
@@ -1022,13 +1062,32 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 	b.mu.Unlock()
 
 	stampedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	stampRecord := mp.recordSnapshot()
+	_, updatedStamp, stampErr := b.srv.store.UpdateAgent(stampRecord.ID, func(rec *store.AgentRecord) bool {
+		if rec.Provider != stampRecord.Provider || rec.ArchivedAt != nil {
+			return false
+		}
+		rec.UpdatedAt = stampedAt
+		rec.LastUserMessageAt = &stampedAt
+		return true
+	})
+	if stampErr != nil || !updatedStamp {
+		if stampErr == nil {
+			stampErr = errors.New("Chief agent record changed before send")
+		}
+		b.mu.Lock()
+		delete(b.streams, rec.ID)
+		b.mu.Unlock()
+		stopTyping()
+		_ = p.Reply(ctx, msg.ReplyCtx, "❌ Prompt failed: "+stampErr.Error())
+		return
+	}
 	b.srv.mu.Lock()
 	stamped := mp.mutateRecord(func(rec *store.AgentRecord) {
 		rec.UpdatedAt = stampedAt
 		rec.LastUserMessageAt = &stampedAt
 	})
 	b.srv.mu.Unlock()
-	_ = b.srv.store.UpsertAgent(stamped)
 
 	optimisticMessageID := newMessageID()
 	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
@@ -2358,7 +2417,6 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 	var req struct {
 		RequestID string `json:"requestId"`
 		Action    string `json:"action"`
-		Force     bool   `json:"force"`
 		Wait      bool   `json:"wait"`
 	}
 	_ = json.Unmarshal(raw, &req)

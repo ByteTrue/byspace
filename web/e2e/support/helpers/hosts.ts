@@ -160,9 +160,16 @@ export async function openHostAppearanceSettings(page: Page, serverId: string): 
   await expect(page.getByTestId("host-appearance-preview")).toBeVisible({ timeout: 15_000 });
 }
 
-export async function chooseHostIcon(page: Page, iconLabel: string): Promise<void> {
-  await page.getByTestId("host-appearance-icon-trigger").click();
-  await page.getByRole("button", { name: iconLabel, exact: true }).click();
+// A menu that just closed is still fading out; a press then lands outside it and closes the
+// reopened one. Wait for it to go, as a person's next click does.
+async function expectHostAppearanceMenuClosed(page: Page): Promise<void> {
+  await expect(page.getByRole("menu")).toHaveCount(0);
+}
+
+export async function chooseHostIcon(page: Page, iconLabel: string | RegExp): Promise<void> {
+  await page.getByTestId("host-appearance-icon").click();
+  await page.getByRole("menuitemcheckbox", { name: iconLabel, exact: true }).click();
+  await expectHostAppearanceMenuClosed(page);
 }
 
 // Settings replaces the workspace sidebar, so badge assertions need the app shell back. Going
@@ -185,6 +192,7 @@ export async function renameHostFromSettings(page: Page, name: string): Promise<
 export async function chooseHostColor(page: Page, colorName: string): Promise<void> {
   await page.getByRole("button", { name: /^Color, / }).click();
   await page.getByRole("menuitemcheckbox", { name: colorName, exact: true }).click();
+  await expectHostAppearanceMenuClosed(page);
   await expect(page.getByRole("button", { name: `Color, ${colorName}` })).toBeVisible();
 }
 
@@ -194,6 +202,7 @@ export async function chooseHostBadgeDisplay(
 ): Promise<void> {
   await page.getByTestId("host-appearance-badge-display").click();
   await page.getByRole("menuitemcheckbox", { name: option, exact: true }).click();
+  await expectHostAppearanceMenuClosed(page);
   await expect(page.getByRole("button", { name: `Sidebar badge, ${option}` })).toBeVisible();
 }
 

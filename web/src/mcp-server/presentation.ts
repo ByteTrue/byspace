@@ -1,6 +1,6 @@
+import { type DaemonPermission } from "@/protocol/daemon-permissions";
 import {
   matchMcpServerPermissionPreset,
-  type DaemonPermission,
   type McpServerCredential,
   type McpServerPermissionPreset,
   type McpServerStatus,

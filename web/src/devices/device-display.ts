@@ -1,9 +1,6 @@
 import type { TFunction } from "i18next";
-import {
-  DAEMON_PERMISSIONS,
-  type DaemonPermission,
-  type DaemonSessionSummary,
-} from "@/protocol/messages";
+import { DAEMON_PERMISSIONS, type DaemonPermission } from "@/protocol/daemon-permissions";
+import { type DaemonSessionSummary } from "@/protocol/messages";
 
 export function formatTransportLabel(
   transport: DaemonSessionSummary["transport"],

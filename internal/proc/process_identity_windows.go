@@ -10,9 +10,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var openProcessForIdentity = windows.OpenProcess
-
 func queryProcessIdentityPlatform(pid int) (string, bool, error) {
+	return queryProcessIdentityWith(windows.OpenProcess, pid)
+}
+
+func queryProcessIdentityWith(open func(uint32, bool, uint32) (windows.Handle, error), pid int) (string, bool, error) {
 	if pid <= 0 {
 		return "", false, nil
 	}
@@ -20,7 +22,7 @@ func queryProcessIdentityPlatform(pid int) (string, bool, error) {
 	// An exiting process in Windows kernel teardown briefly returns ERROR_ACCESS_DENIED (from
 	// STATUS_PROCESS_IS_TERMINATING) before disappearing from the process table.
 	for attempt := 0; attempt < 8; attempt++ {
-		h, err := openProcessForIdentity(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+		h, err := open(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 		if err == nil {
 			var created, exited, kernel, user windows.Filetime
 			timesErr := windows.GetProcessTimes(h, &created, &exited, &kernel, &user)

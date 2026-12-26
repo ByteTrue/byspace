@@ -1,6 +1,6 @@
 import { z } from "zod";
+import { AgentModeSchema } from "@/protocol/agent-schemas";
 import {
-  AgentModeSchema,
   AgentStatusSchema,
   AgentTimelineItemPayloadSchema,
   WorkspaceGitHubRuntimePayloadSchema,

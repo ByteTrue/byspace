@@ -25,8 +25,11 @@ func (c *countingSink) Close(_ websocket.StatusCode, _ string) error { return ni
 // Subscribe returns an unsubscribe func. Dropping it meant every subscribe leaked a permanent
 // callback: reopening a terminal doubled its output, and a closed socket kept receiving frames.
 func TestReleaseTerminalSubscriptionsStopsDelivery(t *testing.T) {
-	srv := &Server{terminalUnsubscribers: make(map[frameSink]map[string][]func())}
 	sink := &countingSink{}
+	srv := &Server{
+		connections:           map[frameSink]bool{sink: true},
+		terminalUnsubscribers: make(map[frameSink]map[string][]func()),
+	}
 
 	var delivered int
 	unsub := func() { delivered++ }
@@ -45,8 +48,11 @@ func TestReleaseTerminalSubscriptionsStopsDelivery(t *testing.T) {
 
 // A socket may hold subscriptions to several terminals; teardown clears all of them.
 func TestReleaseAllTerminalSubscriptionsOnSocketClose(t *testing.T) {
-	srv := &Server{terminalUnsubscribers: make(map[frameSink]map[string][]func())}
 	sink := &countingSink{}
+	srv := &Server{
+		connections:           map[frameSink]bool{sink: true},
+		terminalUnsubscribers: make(map[frameSink]map[string][]func()),
+	}
 
 	var mu sync.Mutex
 	freed := 0

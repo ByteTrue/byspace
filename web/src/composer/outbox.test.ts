@@ -162,6 +162,45 @@ describe("composer outbox", () => {
     ]);
   });
 
+  it("normalizes stored chat-history attachment context kinds", () => {
+    const state = readOutbox("host");
+    state.queuedMessages.set("agent", [
+      {
+        id: "queued",
+        text: "later",
+        attachments: [
+          {
+            kind: "chat_history",
+            id: "chat_history:draft-1",
+            attachment: {
+              type: "text",
+              mimeType: "text/plain",
+              contextKind: "future_context",
+              title: "Chat history",
+              text: "Earlier context",
+            },
+            source: { serverId: "local", agentId: "agent-1", itemCount: 1 },
+          },
+        ],
+      },
+    ]);
+    saveOutbox("host", state);
+
+    expect(readOutbox("host").queuedMessages.get("agent")?.at(0)?.attachments).toEqual([
+      {
+        kind: "chat_history",
+        id: "chat_history:draft-1",
+        attachment: {
+          type: "text",
+          mimeType: "text/plain",
+          title: "Chat history",
+          text: "Earlier context",
+        },
+        source: { serverId: "local", agentId: "agent-1", itemCount: 1 },
+      },
+    ]);
+  });
+
   it("rejects a broken attachment with its whole message and keeps unrelated entries", () => {
     const state = readOutbox("host");
     state.queuedMessages.set("agent", [

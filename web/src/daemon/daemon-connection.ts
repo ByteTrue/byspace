@@ -6,13 +6,14 @@ import { ConnectionSubscriptions, type TimelineSubscription } from "./connection
 import type { z } from "zod";
 import type { AgentAttentionNotificationPayload } from "@/protocol/agent-attention-notification";
 import type { McpHubConfigSetRequest } from "@/protocol/mcp-hub/rpc-schemas";
+import { parseServerInfoStatusPayload, type ServerInfoStatusPayload } from "@/protocol/server-info";
+import { normalizeAgentAttachments, normalizeTextAttachment } from "@/protocol/agent-attachments";
 import {
   AgentCreateFailedStatusPayloadSchema,
   AgentCreatedStatusPayloadSchema,
   AgentRefreshedStatusPayloadSchema,
   AgentResumedStatusPayloadSchema,
   CheckoutRenameBranchResponseSchema,
-  parseServerInfoStatusPayload,
   RenameTerminalResponseSchema,
   TerminalShellDetectResponseSchema,
   RestartRequestedStatusPayloadSchema,
@@ -24,14 +25,11 @@ import {
   type HelloRejectedAction,
   type ActiveTurnBehavior,
   type AccessInvitationSummary,
-  type TunnelExposure,
-  type TunnelProviderInfo,
   type HostAdd,
   type HostDirectory,
   type HostSummary,
   type HostUpdate,
   type HelloClientInfo,
-  type ServerInfoStatusPayload,
   type SessionScope,
   type McpServerStatus,
   type McpServerCredential,
@@ -41,13 +39,14 @@ import {
   type WSHelloChallengeMessage,
 } from "@/protocol/messages";
 import { parseHelloRejectedAction } from "@/protocol/hello-rejected-action";
+import type { TunnelExposure, TunnelProviderInfo } from "@/protocol/tunnels";
 import { validateWSOutboundMessage } from "@/protocol/validation/ws-outbound";
 import { signDeviceAuthChallenge, type DeviceKeypair, type DeviceKeyStore } from "./device-auth";
 import { detectBrowserClientInfo } from "./client-info";
+import type { ProjectPlacementPayload } from "@/protocol/project-placement";
 import type {
   AgentStreamEventPayload,
   AgentSnapshotPayload,
-  ProjectPlacementPayload,
   CreateAgentRequestMessage,
   CreateBySpaceWorktreeRequest,
   FileDownloadTokenResponse,
@@ -152,17 +151,18 @@ import type {
 } from "@/protocol/messages";
 import { isRelayClientWebSocketUrl } from "@/protocol/daemon-endpoints";
 import { terminalSubscriptionKey } from "@/protocol/terminal-subscription-key";
+import { decodeDiffFrame, type DiffFrame } from "@/protocol/binary-frames/diff";
 import {
-  asUint8Array,
-  decodeDiffFrame,
   decodeFileTransferFrame,
   encodeFileTransferFrame,
-  decodeTerminalStreamFrame,
   FileTransferOpcode,
-  TerminalStreamOpcode,
-  type DiffFrame,
   type FileTransferFrame,
-} from "@/protocol/binary-frames/index";
+} from "@/protocol/binary-frames/file-transfer";
+import {
+  asUint8Array,
+  decodeTerminalStreamFrame,
+  TerminalStreamOpcode,
+} from "@/protocol/binary-frames/terminal";
 import {
   decodeHostRouteFrame,
   encodeHostRouteFrame,
@@ -562,7 +562,7 @@ type ListAvailableProvidersPayload = ListAvailableProvidersResponse["payload"];
 type GetProvidersSnapshotPayload = GetProvidersSnapshotResponseMessage["payload"];
 type RefreshProvidersSnapshotPayload = RefreshProvidersSnapshotResponseMessage["payload"];
 type ProviderDiagnosticPayload = ProviderDiagnosticResponseMessage["payload"];
-type ProviderUsageListPayload = Extract<
+export type ProviderUsageListPayload = Extract<
   SessionOutboundMessage,
   { type: "provider.usage.list.response" }
 >["payload"];
@@ -690,6 +690,15 @@ export interface AgentForkContextOptions {
   boundaryCursor?: FetchAgentTimelineCursor;
   boundaryMessageId?: string;
   requestId?: string;
+}
+
+function normalizeFirstAgentContext(
+  context: CreateBySpaceWorktreeRequest["firstAgentContext"],
+): CreateBySpaceWorktreeRequest["firstAgentContext"] {
+  if (!context) return context;
+  const { attachments, ...rest } = context;
+  if (attachments === undefined) return rest;
+  return { ...rest, attachments: normalizeAgentAttachments(attachments) };
 }
 
 type AgentRefreshedStatusPayload = z.infer<typeof AgentRefreshedStatusPayloadSchema>;
@@ -3468,7 +3477,7 @@ export class DaemonConnection {
       ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
       ...(options.images && options.images.length > 0 ? { images: options.images } : {}),
       ...(options.attachments && options.attachments.length > 0
-        ? { attachments: options.attachments }
+        ? { attachments: normalizeAgentAttachments(options.attachments) }
         : {}),
       ...(options.worktree ? { worktree: options.worktree } : {}),
       ...(options.autoArchive !== undefined ? { autoArchive: options.autoArchive } : {}),
@@ -4111,7 +4120,10 @@ export class DaemonConnection {
       throw new Error(payload.error);
     }
 
-    return payload;
+    return {
+      ...payload,
+      attachment: payload.attachment ? normalizeTextAttachment(payload.attachment) : null,
+    };
   }
 
   // ============================================================================
@@ -4149,7 +4161,9 @@ export class DaemonConnection {
       ...(options?.activeTurnBehavior ? { activeTurnBehavior: options.activeTurnBehavior } : {}),
       ...(options?.providerSwitch ? { providerSwitch: options.providerSwitch } : {}),
       ...(options?.images ? { images: options.images } : {}),
-      ...(options?.attachments ? { attachments: options.attachments } : {}),
+      ...(options?.attachments
+        ? { attachments: normalizeAgentAttachments(options.attachments) }
+        : {}),
     });
     const payload = await this.sendRequest({
       requestId,
@@ -5045,7 +5059,7 @@ export class DaemonConnection {
         ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
         worktreeSlug: input.worktreeSlug,
         ...(input.firstAgentContext !== undefined
-          ? { firstAgentContext: input.firstAgentContext }
+          ? { firstAgentContext: normalizeFirstAgentContext(input.firstAgentContext) }
           : {}),
         ...(input.refName !== undefined ? { refName: input.refName } : {}),
         ...(input.action !== undefined ? { action: input.action } : {}),
@@ -5068,7 +5082,7 @@ export class DaemonConnection {
         type: "workspace.create.request",
         source: input.source,
         ...(input.firstAgentContext !== undefined
-          ? { firstAgentContext: input.firstAgentContext }
+          ? { firstAgentContext: normalizeFirstAgentContext(input.firstAgentContext) }
           : {}),
       },
       responseType: "workspace.create.response",

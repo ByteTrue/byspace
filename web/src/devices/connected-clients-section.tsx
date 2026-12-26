@@ -9,7 +9,8 @@ import {
 } from "@/components/settings";
 import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { useSessionStore, type DaemonServerInfo } from "@/stores/session-store";
-import type { DaemonPermission, DaemonSessionSummary } from "@/protocol/messages";
+import type { DaemonPermission } from "@/protocol/daemon-permissions";
+import type { DaemonSessionSummary } from "@/protocol/messages";
 import {
   describeSessionStatus,
   formatAppDetail,

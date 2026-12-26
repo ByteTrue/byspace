@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  normalizeAgentAttachments,
+  normalizeTextAttachment,
+  type TextAttachment,
+} from "./agent-attachments.js";
+import {
   AgentForkContextRequestMessageSchema,
   AgentForkContextResponseMessageSchema,
   CreateAgentRequestMessageSchema,
@@ -140,48 +145,51 @@ describe("shared messages attachments", () => {
     ]);
   });
 
-  it("drops malformed review attachments while keeping valid attachments", () => {
-    const parsed = SendAgentMessageRequestSchema.parse({
-      type: "send_agent_message_request",
-      requestId: "req-bad-review",
-      agentId: "agent-1",
-      text: "Review",
-      attachments: [
-        {
-          type: "review",
-          mimeType: "application/byspace-review",
-          cwd: "/tmp/repo",
-          mode: "uncommitted",
-          comments: [
-            {
-              filePath: "src/index.ts",
-              side: "new",
-              lineNumber: "42",
-              body: "This line number is malformed.",
-              context: {
-                hunkHeader: "@@ -40,3 +40,4 @@",
-                targetLine: {
-                  oldLineNumber: null,
-                  newLineNumber: 42,
-                  type: "add",
-                  content: "const value = maybeNull.name;",
-                },
-                lines: [],
+  it("rejects malformed review attachments on the wire and filters them during normalization", () => {
+    const attachments = [
+      {
+        type: "review",
+        mimeType: "application/byspace-review",
+        cwd: "/tmp/repo",
+        mode: "uncommitted",
+        comments: [
+          {
+            filePath: "src/index.ts",
+            side: "new",
+            lineNumber: "42",
+            body: "This line number is malformed.",
+            context: {
+              hunkHeader: "@@ -40,3 +40,4 @@",
+              targetLine: {
+                oldLineNumber: null,
+                newLineNumber: 42,
+                type: "add",
+                content: "const value = maybeNull.name;",
               },
+              lines: [],
             },
-          ],
-        },
-        {
-          type: "forge_issue",
-          mimeType: "application/byspace-forge-issue",
-          number: 55,
-          title: "Improve startup error details",
-          url: "https://github.com/bytetrue/byspace/issues/55",
-        },
-      ],
-    });
+          },
+        ],
+      },
+      {
+        type: "forge_issue",
+        mimeType: "application/byspace-forge-issue",
+        number: 55,
+        title: "Improve startup error details",
+        url: "https://github.com/bytetrue/byspace/issues/55",
+      },
+    ];
+    expect(
+      SendAgentMessageRequestSchema.safeParse({
+        type: "send_agent_message_request",
+        requestId: "req-bad-review",
+        agentId: "agent-1",
+        text: "Review",
+        attachments,
+      }).success,
+    ).toBe(false);
 
-    expect(parsed.attachments).toEqual([
+    expect(normalizeAgentAttachments(attachments)).toEqual([
       {
         type: "forge_issue",
         mimeType: "application/byspace-forge-issue",
@@ -193,35 +201,38 @@ describe("shared messages attachments", () => {
     ]);
   });
 
-  it("keeps known attachments and drops unknown create-agent attachments", () => {
-    const parsed = CreateAgentRequestMessageSchema.parse({
-      type: "create_agent_request",
-      requestId: "req-1",
-      config: {
-        provider: "codex",
-        cwd: "/tmp/repo",
+  it("rejects unknown create-agent attachments on the wire and filters them during normalization", () => {
+    const attachments = [
+      {
+        type: "forge_change_request",
+        mimeType: "application/byspace-forge-change-request",
+        number: 123,
+        title: "Fix race in worktree setup",
+        url: "https://github.com/bytetrue/byspace/pull/123",
+        body: "Body",
+        baseRefName: "main",
+        headRefName: "fix/worktree-race",
       },
-      initialPrompt: "Review this PR",
-      attachments: [
-        {
-          type: "forge_change_request",
-          mimeType: "application/byspace-forge-change-request",
-          number: 123,
-          title: "Fix race in worktree setup",
-          url: "https://github.com/bytetrue/byspace/pull/123",
-          body: "Body",
-          baseRefName: "main",
-          headRefName: "fix/worktree-race",
+      {
+        type: "future_attachment",
+        mimeType: "application/future",
+        foo: "bar",
+      },
+    ];
+    expect(
+      CreateAgentRequestMessageSchema.safeParse({
+        type: "create_agent_request",
+        requestId: "req-1",
+        config: {
+          provider: "codex",
+          cwd: "/tmp/repo",
         },
-        {
-          type: "future_attachment",
-          mimeType: "application/future",
-          foo: "bar",
-        },
-      ],
-    });
+        initialPrompt: "Review this PR",
+        attachments,
+      }).success,
+    ).toBe(false);
 
-    expect(parsed.attachments).toEqual([
+    expect(normalizeAgentAttachments(attachments)).toEqual([
       {
         type: "forge_change_request",
         mimeType: "application/byspace-forge-change-request",
@@ -236,30 +247,33 @@ describe("shared messages attachments", () => {
     ]);
   });
 
-  it("keeps known attachments and drops unknown send-message attachments", () => {
-    const parsed = SendAgentMessageRequestSchema.parse({
-      type: "send_agent_message_request",
-      requestId: "req-2",
-      agentId: "agent-1",
-      text: "Review",
-      attachments: [
-        {
-          type: "forge_issue",
-          mimeType: "application/byspace-forge-issue",
-          number: 55,
-          title: "Improve startup error details",
-          url: "https://github.com/bytetrue/byspace/issues/55",
-          body: "Body",
-        },
-        {
-          type: "future_attachment",
-          mimeType: "application/future",
-          foo: "bar",
-        },
-      ],
-    });
+  it("rejects unknown send-message attachments on the wire and filters them during normalization", () => {
+    const attachments = [
+      {
+        type: "forge_issue",
+        mimeType: "application/byspace-forge-issue",
+        number: 55,
+        title: "Improve startup error details",
+        url: "https://github.com/bytetrue/byspace/issues/55",
+        body: "Body",
+      },
+      {
+        type: "future_attachment",
+        mimeType: "application/future",
+        foo: "bar",
+      },
+    ];
+    expect(
+      SendAgentMessageRequestSchema.safeParse({
+        type: "send_agent_message_request",
+        requestId: "req-2",
+        agentId: "agent-1",
+        text: "Review",
+        attachments,
+      }).success,
+    ).toBe(false);
 
-    expect(parsed.attachments).toEqual([
+    expect(normalizeAgentAttachments(attachments)).toEqual([
       {
         type: "forge_issue",
         mimeType: "application/byspace-forge-issue",
@@ -272,10 +286,77 @@ describe("shared messages attachments", () => {
     ]);
   });
 
-  it("keeps known text attachment context kinds and ignores future ones", () => {
+  it("normalizes text attachment context kinds for display and storage", () => {
+    const chatHistory: TextAttachment = {
+      type: "text",
+      mimeType: "text/plain",
+      contextKind: "chat_history",
+      title: "Chat history",
+      text: "Earlier context",
+    };
+    const futureContext: TextAttachment = {
+      type: "text",
+      mimeType: "text/plain",
+      contextKind: "future_context",
+      title: "Future context",
+      text: "Future client hint",
+    };
+
+    expect(normalizeAgentAttachments([chatHistory, futureContext])).toEqual([
+      {
+        type: "text",
+        mimeType: "text/plain",
+        contextKind: "chat_history",
+        title: "Chat history",
+        text: "Earlier context",
+      },
+      {
+        type: "text",
+        mimeType: "text/plain",
+        title: "Future context",
+        text: "Future client hint",
+      },
+    ]);
+    expect(normalizeTextAttachment(futureContext)).toEqual({
+      type: "text",
+      mimeType: "text/plain",
+      title: "Future context",
+      text: "Future client hint",
+    });
+  });
+
+  it("preserves raw fork-context text attachment context kinds on the wire", () => {
+    const parsed = AgentForkContextResponseMessageSchema.parse({
+      type: "agent.fork_context.response",
+      payload: {
+        requestId: "fork-raw-context",
+        agentId: "agent-1",
+        attachment: {
+          type: "text",
+          mimeType: "text/plain",
+          contextKind: "future_context",
+          title: "Future context",
+          text: "Future daemon hint",
+        },
+        itemCount: 1,
+        boundaryMessageId: null,
+        error: null,
+      },
+    });
+
+    expect(parsed.payload.attachment).toEqual({
+      type: "text",
+      mimeType: "text/plain",
+      contextKind: "future_context",
+      title: "Future context",
+      text: "Future daemon hint",
+    });
+  });
+
+  it("preserves raw text attachment context kinds on the wire", () => {
     const parsed = SendAgentMessageRequestSchema.parse({
       type: "send_agent_message_request",
-      requestId: "req-text-context",
+      requestId: "req-raw-context",
       agentId: "agent-1",
       text: "Continue",
       attachments: [
@@ -307,10 +388,78 @@ describe("shared messages attachments", () => {
       {
         type: "text",
         mimeType: "text/plain",
+        contextKind: "future_context",
         title: "Future context",
         text: "Future client hint",
       },
     ]);
+  });
+
+  it("rejects malformed or unknown attachments at the wire boundary", () => {
+    expect(
+      SendAgentMessageRequestSchema.safeParse({
+        type: "send_agent_message_request",
+        requestId: "req-unknown-attachment",
+        agentId: "agent-1",
+        text: "Review",
+        attachments: [
+          {
+            type: "forge_issue",
+            mimeType: "application/byspace-forge-issue",
+            number: 55,
+            title: "Improve startup error details",
+            url: "https://github.com/bytetrue/byspace/issues/55",
+          },
+          {
+            type: "future_attachment",
+            mimeType: "application/future",
+            foo: "bar",
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      SendAgentMessageRequestSchema.safeParse({
+        type: "send_agent_message_request",
+        requestId: "req-malformed-review",
+        agentId: "agent-1",
+        text: "Review",
+        attachments: [
+          {
+            type: "review",
+            mimeType: "application/byspace-review",
+            cwd: "/tmp/repo",
+            mode: "uncommitted",
+            comments: [
+              {
+                filePath: "src/index.ts",
+                side: "new",
+                lineNumber: "42",
+                body: "Malformed line number.",
+                context: {
+                  hunkHeader: "@@ -1 +1 @@",
+                  targetLine: {
+                    oldLineNumber: null,
+                    newLineNumber: 42,
+                    type: "add",
+                    content: "x",
+                  },
+                  lines: [],
+                },
+              },
+            ],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateBySpaceWorktreeRequestSchema.safeParse({
+        type: "create_byspace_worktree_request",
+        requestId: "req-invalid-context-attachments",
+        cwd: "/tmp/repo",
+        firstAgentContext: { prompt: "x", attachments: "nope" },
+      }).success,
+    ).toBe(false);
   });
 
   it("preserves neutral external-resource presentation on text attachments", () => {
@@ -357,30 +506,40 @@ describe("shared messages attachments", () => {
     ]);
   });
 
-  it("keeps known firstAgentContext attachments and drops unknown ones", () => {
+  it("rejects unknown firstAgentContext attachments and keeps known ones", () => {
+    const known = {
+      type: "forge_change_request",
+      mimeType: "application/byspace-forge-change-request",
+      number: 99,
+      title: "Fork-safe PR checkout",
+      url: "https://github.com/bytetrue/byspace/pull/99",
+    };
+    const unknown = {
+      type: "future_attachment",
+      mimeType: "application/future",
+      foo: "bar",
+    };
+    expect(
+      CreateBySpaceWorktreeRequestSchema.safeParse({
+        type: "create_byspace_worktree_request",
+        requestId: "req-3",
+        cwd: "/tmp/repo",
+        firstAgentContext: {
+          prompt: "Investigate flaky test",
+          attachments: [known, unknown],
+        },
+      }).success,
+    ).toBe(false);
+
     const parsed = CreateBySpaceWorktreeRequestSchema.parse({
       type: "create_byspace_worktree_request",
       requestId: "req-3",
       cwd: "/tmp/repo",
       firstAgentContext: {
         prompt: "Investigate flaky test",
-        attachments: [
-          {
-            type: "forge_change_request",
-            mimeType: "application/byspace-forge-change-request",
-            number: 99,
-            title: "Fork-safe PR checkout",
-            url: "https://github.com/bytetrue/byspace/pull/99",
-          },
-          {
-            type: "future_attachment",
-            mimeType: "application/future",
-            foo: "bar",
-          },
-        ],
+        attachments: [known],
       },
     });
-
     expect(parsed.firstAgentContext?.attachments).toEqual([
       {
         type: "forge_change_request",
@@ -392,6 +551,16 @@ describe("shared messages attachments", () => {
       },
     ]);
     expect(parsed.firstAgentContext?.prompt).toBe("Investigate flaky test");
+    expect(normalizeAgentAttachments([known, unknown])).toEqual([
+      {
+        type: "forge_change_request",
+        mimeType: "application/byspace-forge-change-request",
+        forge: "github",
+        number: 99,
+        title: "Fork-safe PR checkout",
+        url: "https://github.com/bytetrue/byspace/pull/99",
+      },
+    ]);
   });
 
   it("parses worktree-create payloads without a firstAgentContext", () => {

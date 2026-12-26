@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
+import { parseServerInfoStatusPayload, ServerInfoStatusPayloadSchema } from "./server-info.js";
 import {
   AgentSnapshotPayloadSchema,
   AgentTimelineItemPayloadSchema,
-  ServerInfoStatusPayloadSchema,
   SessionOutboundMessageSchema,
   WSHelloMessageSchema,
   WorkspaceSetupSnapshotSchema,
@@ -58,8 +58,43 @@ describe("wire schema compatibility", () => {
     });
   });
 
+  test("server info keeps display metadata unchanged on the wire and normalizes it on read", () => {
+    const input = {
+      status: "server_info",
+      serverId: "srv_1",
+      hostname: "  linux  ",
+      version: "  ",
+    };
+    expect(ServerInfoStatusPayloadSchema.parse(input)).toEqual(input);
+    expect(parseServerInfoStatusPayload(input)).toEqual({
+      ...input,
+      hostname: "linux",
+      version: null,
+    });
+    expect(parseServerInfoStatusPayload({ ...input, serverId: "  " })).toBeNull();
+    expect(parseServerInfoStatusPayload({ ...input, permissions: ["unrecognised"] })).toBeNull();
+  });
+
+  test("invalid display metadata does not discard server identity or permissions", () => {
+    const input = {
+      status: "server_info",
+      serverId: "srv_1",
+      hostname: 42,
+      version: false,
+      permissions: [],
+      features: { webPush: true },
+    };
+    expect(parseServerInfoStatusPayload(input)).toEqual({
+      ...input,
+      hostname: null,
+      version: null,
+    });
+    expect(parseServerInfoStatusPayload({ ...input, permissions: ["unrecognised"] })).toBeNull();
+    expect(parseServerInfoStatusPayload({ ...input, serverId: false })).toBeNull();
+  });
+
   test("server info strips unknown feature keys", () => {
-    const parsed = ServerInfoStatusPayloadSchema.parse({
+    const parsed = parseServerInfoStatusPayload({
       status: "server_info",
       serverId: "legacy-server",
       features: {

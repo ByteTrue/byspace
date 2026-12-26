@@ -358,6 +358,13 @@ func (s *Session) Subscribe(fn func(OutputEvent)) (unsubscribe func(), currentRe
 	}, rev
 }
 
+// OutputListenerCount reports active output callbacks, including clients restoring a pane.
+func (s *Session) OutputListenerCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.subscribers)
+}
+
 func (s *Session) ResumeSince(revision int64) *Resumption {
 	return s.backlog.Since(revision)
 }

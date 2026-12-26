@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 )
@@ -73,13 +72,16 @@ func subscribeFrame(t *testing.T, requestID string, agentIDs []string) []byte {
 // receives no agent timelines at all.
 func TestAgentStreamIsScopedToViewedAgents(t *testing.T) {
 	srv := newTimelineTestServer()
-	ctx := context.Background()
 
 	selective := &recordingSink{}
 	unsubscribed := &recordingSink{}
-	srv.handleTextFrame(ctx, selective, helloFrame(t))
-	srv.handleTextFrame(ctx, unsubscribed, helloFrame(t))
-	srv.handleTextFrame(ctx, selective, subscribeFrame(t, "r1", []string{"agent_viewed"}))
+	first := srv.openInboundSession(t.Context(), selective)
+	defer first.cancelSession()
+	second := srv.openInboundSession(t.Context(), unsubscribed)
+	defer second.cancelSession()
+	first.handleTextFrame(helloFrame(t))
+	second.handleTextFrame(helloFrame(t))
+	first.handleTextFrame(subscribeFrame(t, "r1", []string{"agent_viewed"}))
 
 	selective.reset()
 	unsubscribed.reset()
@@ -102,7 +104,7 @@ func TestAgentStreamIsScopedToViewedAgents(t *testing.T) {
 	}
 
 	// An empty subscription clears the view rather than leaving the old set applied.
-	srv.handleTextFrame(ctx, selective, subscribeFrame(t, "r2", []string{}))
+	first.handleTextFrame(subscribeFrame(t, "r2", []string{}))
 	selective.reset()
 	srv.broadcastSessionMsg("agent_stream", map[string]any{"agentId": "agent_viewed", "event": "y"})
 	if got := sessionTypes(selective); len(got) != 0 {

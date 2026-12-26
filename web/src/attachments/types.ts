@@ -1,4 +1,5 @@
-import type { AgentAttachment, ForgeSearchItem, UploadedFileAttachment } from "@/protocol/messages";
+import type { AgentAttachment, UploadedFileAttachment } from "@/protocol/agent-attachments";
+import type { ForgeSearchItem } from "@/protocol/messages";
 import type { ReviewDraftComment } from "@/review/state";
 
 export type AttachmentStorageType = "web-indexeddb" | "desktop-file" | "native-file";

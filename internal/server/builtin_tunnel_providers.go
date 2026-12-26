@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -19,7 +18,10 @@ import (
 	"github.com/ByteTrue/byspace/internal/proc"
 )
 
-const tunnelProbeTimeout = 5 * time.Second
+const (
+	tunnelProbeTimeout       = 5 * time.Second
+	tunnelOutputDrainTimeout = 2 * time.Second
+)
 
 type cloudflaredTunnelProvider struct{}
 
@@ -90,30 +92,17 @@ func (p *cloudflaredTunnelProvider) Open(ctx context.Context, _ string, target m
 	}
 	binary := cloudflaredBinary()
 	cmd := proc.Command(binary, "tunnel", "--no-autoupdate", "--url", formatTunnelTargetURL(host, port))
-	reader, writer := io.Pipe()
-	cmd.Stdout = writer
-	cmd.Stderr = writer
-	if err := cmd.Start(); err != nil {
-		_ = writer.Close()
-		_ = reader.Close()
+	handle, err := startTunnelCLIProcess(cmd, ctx, events, func(handle *tunnelCLIProcessHandle, line string) bool {
+		match := cloudflaredURLPattern.FindString(line)
+		if match == "" || strings.EqualFold(hostOfURL(match), "api.trycloudflare.com") {
+			return false
+		}
+		handle.reportReady(match, "ephemeral", "")
+		return true
+	})
+	if err != nil {
 		return nil, fmt.Errorf("could not start cloudflared: %w", err)
 	}
-	var handle *tunnelCLIProcessHandle
-	handle = &tunnelCLIProcessHandle{
-		cmd: cmd, writer: writer, events: events, context: ctx,
-		onLine: func(line string) bool {
-			match := cloudflaredURLPattern.FindString(line)
-			if match == "" || strings.EqualFold(hostOfURL(match), "api.trycloudflare.com") {
-				return false
-			}
-			handle.reportReady(match, "ephemeral", "")
-			return true
-		},
-		ready: false,
-		done:  make(chan struct{}),
-	}
-	go handle.watchContext(ctx)
-	go handle.runScanner(reader)
 	return handle, nil
 }
 
@@ -127,14 +116,62 @@ func hostOfURL(raw string) string {
 
 type tunnelCLIProcessHandle struct {
 	cmd     *exec.Cmd
-	writer  *io.PipeWriter
+	reader  *os.File
 	events  tunnelExposureProviderEvents
 	context context.Context
 	onLine  func(string) bool
-	ready   bool
-	mu      sync.Mutex
-	closed  bool
-	done    chan struct{}
+
+	identity    string
+	processDone chan struct{}
+	done        chan struct{}
+	waitErr     error
+
+	readerCloseOnce sync.Once
+	mu              sync.Mutex
+	ready           bool
+	closed          bool
+
+	shutdownProcessTree func(pid int, done <-chan struct{}, identity string) error
+	shutdownMu          sync.Mutex
+	shutdownComplete    bool
+}
+
+// startTunnelCLIProcess owns the tunnel CLI's process group and identity so shutdown can target
+// the whole tree without relying on a PID that may already have exited or been recycled.
+func startTunnelCLIProcess(cmd *exec.Cmd, ctx context.Context, events tunnelExposureProviderEvents, onLine func(*tunnelCLIProcessHandle, string) bool) (*tunnelCLIProcessHandle, error) {
+	handle := &tunnelCLIProcessHandle{
+		cmd:                 cmd,
+		context:             ctx,
+		events:              events,
+		processDone:         make(chan struct{}),
+		done:                make(chan struct{}),
+		shutdownProcessTree: proc.ShutdownProcessTree,
+	}
+	handle.onLine = func(line string) bool {
+		if onLine == nil {
+			return false
+		}
+		return onLine(handle, line)
+	}
+	cmd.SysProcAttr = proc.OwnProcessGroup(cmd.SysProcAttr)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stdout = writer
+	cmd.Stderr = writer
+	if err := cmd.Start(); err != nil {
+		_ = writer.Close()
+		_ = reader.Close()
+		return nil, err
+	}
+	_ = writer.Close()
+	handle.reader = reader
+	handle.identity = proc.CaptureProcessIdentity(cmd.Process.Pid)
+	go handle.waitProcess()
+	go handle.runScanner(reader)
+	go handle.watchContext(ctx)
+	return handle, nil
 }
 
 func (h *tunnelCLIProcessHandle) reportReady(url, stability, detail string) {
@@ -151,6 +188,9 @@ func (h *tunnelCLIProcessHandle) reportReady(url, stability, detail string) {
 }
 
 func (h *tunnelCLIProcessHandle) watchContext(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
 	select {
 	case <-ctx.Done():
 		_ = h.Close()
@@ -158,17 +198,55 @@ func (h *tunnelCLIProcessHandle) watchContext(ctx context.Context) {
 	}
 }
 
-func (h *tunnelCLIProcessHandle) runScanner(reader io.Reader) {
-	if h.done == nil {
-		h.done = make(chan struct{})
+// waitProcess keeps Wait independent of the output pipe so a descendant holding stdout open
+// cannot hide the root's natural exit. Any surviving descendants are then shut down, and output
+// left held open by an unrelated writer is drained for a bounded grace period before the reader
+// is closed so the buffered tail is still delivered.
+func (h *tunnelCLIProcessHandle) waitProcess() {
+	h.waitErr = h.cmd.Wait()
+	close(h.processDone)
+	_ = h.shutdownTree()
+	timer := time.NewTimer(tunnelOutputDrainTimeout)
+	defer timer.Stop()
+	select {
+	case <-h.done:
+	case <-timer.C:
+		h.closeReader()
 	}
+}
+
+func (h *tunnelCLIProcessHandle) closeReader() {
+	h.readerCloseOnce.Do(func() {
+		if h.reader != nil {
+			_ = h.reader.Close()
+		}
+	})
+}
+
+func (h *tunnelCLIProcessHandle) shutdownTree() error {
+	h.shutdownMu.Lock()
+	defer h.shutdownMu.Unlock()
+	if h.shutdownComplete {
+		return nil
+	}
+	if h.cmd == nil || h.cmd.Process == nil {
+		h.shutdownComplete = true
+		return nil
+	}
+	shutdown := h.shutdownProcessTree
+	if shutdown == nil {
+		shutdown = proc.ShutdownProcessTree
+	}
+	if err := shutdown(h.cmd.Process.Pid, h.processDone, h.identity); err != nil {
+		return err
+	}
+	h.shutdownComplete = true
+	return nil
+}
+
+func (h *tunnelCLIProcessHandle) runScanner(reader *os.File) {
 	defer close(h.done)
-	waitCh := make(chan error, 1)
-	go func() {
-		waitErr := h.cmd.Wait()
-		_ = h.writer.Close()
-		waitCh <- waitErr
-	}()
+	defer h.closeReader()
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
@@ -182,7 +260,7 @@ func (h *tunnelCLIProcessHandle) runScanner(reader io.Reader) {
 			continue
 		}
 	}
-	waitErr := <-waitCh
+	<-h.processDone
 	h.mu.Lock()
 	closed := h.closed
 	ready := h.ready
@@ -194,8 +272,8 @@ func (h *tunnelCLIProcessHandle) runScanner(reader io.Reader) {
 		return
 	}
 	message := ""
-	if waitErr != nil {
-		message = waitErr.Error()
+	if h.waitErr != nil {
+		message = h.waitErr.Error()
 	}
 	if !ready {
 		if message == "" {
@@ -215,25 +293,13 @@ func (h *tunnelCLIProcessHandle) runScanner(reader io.Reader) {
 }
 
 func (h *tunnelCLIProcessHandle) Close() error {
-	h.mu.Lock()
-	if h.closed {
-		h.mu.Unlock()
-		return nil
+	if err := h.shutdownTree(); err != nil {
+		return err
 	}
+	h.mu.Lock()
 	h.closed = true
 	h.mu.Unlock()
-	if h.cmd != nil && h.cmd.Process != nil {
-		terminateProcess(h.cmd.Process)
-		go func() {
-			time.Sleep(2 * time.Second)
-			if h.cmd != nil && h.cmd.Process != nil {
-				_ = h.cmd.Process.Kill()
-			}
-		}()
-	}
-	if h.writer != nil {
-		_ = h.writer.Close()
-	}
+	h.closeReader()
 	return nil
 }
 
@@ -454,34 +520,23 @@ func (p *tailscaleFunnelProvider) Open(ctx context.Context, exposureID string, t
 		events.OnEvent("connecting", "", "", "Starting Tailscale Funnel...", "")
 	}
 	cmd := proc.Command(binary, "funnel", fmt.Sprintf("--https=%d", port), formatTunnelTargetURL(host, portTarget))
-	reader, writer := io.Pipe()
-	cmd.Stdout = writer
-	cmd.Stderr = writer
-	if err := cmd.Start(); err != nil {
-		releaseTailscaleFunnelPort(port, exposureID)
-		_ = writer.Close()
-		_ = reader.Close()
-		return nil, fmt.Errorf("could not start Tailscale Funnel: %w", err)
-	}
 	url := "https://" + dnsName
 	if port != 443 {
 		url = fmt.Sprintf("%s:%d", url, port)
 	}
-	var handle *tunnelCLIProcessHandle
-	handle = &tunnelCLIProcessHandle{
-		cmd: cmd, writer: writer, events: events, context: ctx,
-		onLine: func(line string) bool {
-			if !strings.Contains(strings.ToLower(line), "available on the internet") {
-				return false
-			}
-			handle.reportReady(url, "stable", "")
-			return true
-		},
-		done: make(chan struct{}),
+	handle, err := startTunnelCLIProcess(cmd, ctx, events, func(handle *tunnelCLIProcessHandle, line string) bool {
+		if !strings.Contains(strings.ToLower(line), "available on the internet") {
+			return false
+		}
+		handle.reportReady(url, "stable", "")
+		return true
+	})
+	if err != nil {
+		releaseTailscaleFunnelPort(port, exposureID)
+		return nil, fmt.Errorf("could not start Tailscale Funnel: %w", err)
 	}
-	go handle.watchContext(ctx)
 	go func() {
-		handle.runScanner(reader)
+		<-handle.done
 		releaseTailscaleFunnelPort(port, exposureID)
 	}()
 	return handle, nil
