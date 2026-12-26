@@ -627,7 +627,6 @@ func (s *Server) attachClientSessionLocked(sink frameSink, input clientSessionAt
 		}
 		existing.Routed = input.Routed
 		existing.ViaSessionID = input.ViaSessionID
-		existing.Permissions = clonePermissionList(input.Permissions)
 		existing.LastTransport = transport
 		existing.LastRemoteIP = input.RemoteIP
 		existing.LastLocalEndpoint = input.LocalEndpoint
@@ -635,11 +634,18 @@ func (s *Server) attachClientSessionLocked(sink frameSink, input clientSessionAt
 		if existing.Sinks == nil {
 			existing.Sinks = make(map[frameSink]bool)
 		}
+		if s.sinkPermissions == nil {
+			s.sinkPermissions = make(map[frameSink][]string)
+		}
+		if _, ok := s.sinkPermissions[sink]; !ok {
+			s.sinkPermissions[sink] = clonePermissionList(input.Permissions)
+		}
 		existing.Sinks[sink] = true
 		if existing.Scope != nil {
 			s.sinkScopes[sink] = existing.Scope
 		}
 		s.sinkClients[sink] = existing
+		s.syncClientSessionPermissionsLocked(existing)
 		return existing
 	}
 
@@ -670,7 +676,40 @@ func (s *Server) attachClientSessionLocked(sink frameSink, input clientSessionAt
 	s.clientSessions[session.SessionID] = session
 	s.clientSessionsByKey[key] = session
 	s.sinkClients[sink] = session
+	if s.sinkPermissions == nil {
+		s.sinkPermissions = make(map[frameSink][]string)
+	}
+	if _, ok := s.sinkPermissions[sink]; !ok {
+		s.sinkPermissions[sink] = clonePermissionList(input.Permissions)
+	}
+	s.syncClientSessionPermissionsLocked(session)
 	return session
+}
+
+// syncClientSessionPermissionsLocked derives the logical session's advertised permissions from
+// its active sockets. Each socket keeps its own ceiling for authorization; the shared summary
+// uses their intersection so it never widens above any attached socket.
+func (s *Server) syncClientSessionPermissionsLocked(session *connectedClientSession) {
+	if session == nil {
+		return
+	}
+	var next []string
+	found := false
+	for sink := range session.Sinks {
+		permissions, ok := s.sinkPermissions[sink]
+		if !ok {
+			continue
+		}
+		if !found {
+			next = clonePermissionList(permissions)
+			found = true
+			continue
+		}
+		next = intersectHostPermissions(next, permissions)
+	}
+	if found {
+		session.Permissions = clonePermissionList(next)
+	}
 }
 
 func (s *Server) deleteClientSessionLocked(session *connectedClientSession) {
@@ -719,6 +758,9 @@ func (s *Server) detachClientSinkLocked(sink frameSink) {
 		return
 	}
 	delete(session.Sinks, sink)
+	if len(session.Sinks) > 0 {
+		s.syncClientSessionPermissionsLocked(session)
+	}
 	if len(session.Sinks) == 0 {
 		if transport, ok := s.sinkTransports[sink]; ok {
 			session.LastTransport = transport

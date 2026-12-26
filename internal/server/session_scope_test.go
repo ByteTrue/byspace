@@ -588,4 +588,11 @@ func TestSessionScopeOutboundFailsClosedAndAllowsKnownResponses(t *testing.T) {
 	if _, ok := srv.scopeOutboundMessage(scopedSink, "tunnel.exposure.changed", outOfScopeTunnel); ok {
 		t.Fatal("out-of-scope script tunnel event leaked to scoped session")
 	}
+	labelUpdate := map[string]any{
+		"kind": "upsert", "generation": "g1", "seq": 1,
+		"label": map[string]any{"name": "global", "color": "sky"},
+	}
+	if _, ok := srv.scopeOutboundMessage(scopedSink, "workspace.label.update", labelUpdate); !ok {
+		t.Fatal("global label catalog event was dropped for scoped session")
+	}
 }

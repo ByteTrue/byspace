@@ -1109,7 +1109,8 @@ func scopeOutboundIsGlobal(msgType string) bool {
 		"hosts.route.closed",
 		"mcp_server.status.changed",
 		"mcp_server.access.changed",
-		"providers_snapshot_update":
+		"providers_snapshot_update",
+		"workspace.label.update":
 		return true
 	}
 	return false

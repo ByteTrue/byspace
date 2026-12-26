@@ -57,6 +57,29 @@ func (s *Server) authorizationForRequest(ctx context.Context, sink frameSink) *a
 	return snapshot.Principal().Authorization()
 }
 
+// outboundMessageAllowed applies the receive side of the semantic permission table. Status is
+// also the handshake and operation-outcome envelope: server_info and correlated status replies
+// must reach the admitted connection even when it does not hold daemon.read, while broadcast
+// statuses such as daemon_config_changed remain permission-filtered.
+func (s *Server) outboundMessageAllowed(ctx context.Context, sink frameSink, msgType string, payload any) bool {
+	if msgType == "status" && outboundStatusEnvelopeDelivered(payload) {
+		return true
+	}
+	return s.authorizationForRequest(ctx, sink).AllowsOutbound(msgType)
+}
+
+func outboundStatusEnvelopeDelivered(payload any) bool {
+	fields, ok := scopePayloadMap(payload)
+	if !ok {
+		return false
+	}
+	if status, _ := fields["status"].(string); status == "server_info" {
+		return true
+	}
+	_, correlated := fields["requestId"]
+	return correlated
+}
+
 var agentCredentialPermissions = []string{"workspace.read", "workspace.write"}
 
 func (s *Server) bindSinkAgentIdentity(sink frameSink, agentID string) {
@@ -121,18 +144,12 @@ func (s *Server) SetSinkPermissions(sink frameSink, permissions []string) {
 	if s.sinkPermissions == nil {
 		s.sinkPermissions = make(map[frameSink][]string)
 	}
+	if ceiling, ok := s.sinkPermissionCeilings[sink]; ok && ceiling != nil {
+		effective = intersectHostPermissions(effective, ceiling)
+	}
 	s.sinkPermissions[sink] = clonePermissionList(effective)
 	if session := s.sinkClients[sink]; session != nil {
-		next := clonePermissionList(effective)
-		for other := range session.Sinks {
-			if other == sink {
-				continue
-			}
-			if otherPermissions, ok := s.sinkPermissions[other]; ok {
-				next = intersectHostPermissions(next, otherPermissions)
-			}
-		}
-		session.Permissions = clonePermissionList(next)
+		s.syncClientSessionPermissionsLocked(session)
 	}
 	s.mu.Unlock()
 }

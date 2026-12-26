@@ -5811,9 +5811,13 @@ func newAgentID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// sendSessionMsg is the single session-message send path. Scoped sinks get outbound events and
-// directory entries filtered to their session scope; unscoped sockets receive the payload untouched.
+// sendSessionMsg is the single session-message send path. Outbound permission classification
+// decides what a connection may receive; scoped sinks additionally get events and directory
+// entries filtered to their session scope.
 func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType string, payload any) error {
+	if !s.outboundMessageAllowed(ctx, sink, msgType, payload) {
+		return nil
+	}
 	filtered, ok := s.scopeOutboundMessageForRequest(ctx, sink, msgType, payload)
 	if !ok {
 		return nil
