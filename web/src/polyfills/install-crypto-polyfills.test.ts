@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { installCryptoPolyfills } from "./install-crypto-polyfills";
+import { installCryptoPolyfills, type CryptoPolyfillTarget } from "./install-crypto-polyfills";
 
 const TEST_BYTES = Uint8Array.from([
   0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
 ]);
 
-function cryptoWithoutRandomUUID(): Crypto {
+function cryptoWithoutRandomUUID(): CryptoPolyfillTarget {
   return {
     getRandomValues: <T extends ArrayBufferView | null>(array: T): T => {
       if (array && ArrayBuffer.isView(array)) {
@@ -13,7 +13,7 @@ function cryptoWithoutRandomUUID(): Crypto {
       }
       return array;
     },
-  } as unknown as Crypto;
+  };
 }
 
 describe("installCryptoPolyfills", () => {
@@ -22,7 +22,7 @@ describe("installCryptoPolyfills", () => {
 
     installCryptoPolyfills(crypto);
 
-    expect(crypto.randomUUID()).toBe("00112233-4455-4677-8899-aabbccddeeff");
+    expect(crypto.randomUUID?.()).toBe("00112233-4455-4677-8899-aabbccddeeff");
   });
 
   it("keeps the browser's own randomUUID", () => {

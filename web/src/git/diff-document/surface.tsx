@@ -14,7 +14,7 @@ import { useTranslation } from "react-i18next";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { CompactNavigation } from "./compact-navigation";
 import { useToast } from "@/contexts/toast-context";
-import { InlineReviewAddButton, InlineReviewThread } from "@/review";
+import { InlineReviewAddButton, InlineReviewThread } from "@/review/surface";
 import * as Clipboard from "@/platform/clipboard";
 import type { ReviewableDiffTarget } from "@/git/diff-layout";
 import { deviceCanvasPixels, fillCanvas, opaqueContext } from "@/git/diff-document/device-canvas";

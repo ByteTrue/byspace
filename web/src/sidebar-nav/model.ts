@@ -1,4 +1,4 @@
-import { z } from "zod";
+import type { SidebarNavPreference } from "@/stores/sidebar-nav-preference";
 
 export const BUILTIN_SIDEBAR_NAV_IDS = [
   "new-workspace",
@@ -46,14 +46,6 @@ export const DEFAULT_OVERFLOW_SIDEBAR_NAV_IDS = ["schedules", "import-session", 
 export function defaultSidebarNavItemCompact(id: BuiltinSidebarNavId): boolean {
   return !(DEFAULT_OVERFLOW_SIDEBAR_NAV_IDS as readonly string[]).includes(id);
 }
-
-/** Persisted shape. Array order is the display order. */
-export const SidebarNavPreferenceSchema = z.object({
-  key: z.string(),
-  visible: z.boolean(),
-  compact: z.boolean().optional(),
-});
-export type SidebarNavPreference = z.infer<typeof SidebarNavPreferenceSchema>;
 
 export interface BuiltinSidebarNavItem {
   kind: "builtin";

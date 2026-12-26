@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ComposerAttachment } from "@/attachments/types";
 import type { QueuedComposerMessage } from "@/composer/actions";
-import { ReviewDraftCommentSchema } from "@/review/state";
+import { ReviewDraftCommentSchema } from "@/stores/review-draft-state";
 import {
   ReviewAttachmentSchema,
   TextAttachmentSchema,

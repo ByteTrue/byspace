@@ -2875,7 +2875,7 @@ export class HostRuntimeStore {
     const next = this.hosts.map((host) =>
       host.serverId === serverId ? { ...apply(host), updatedAt } : host,
     );
-    this.setHostsAndSync(next);
+    this.replaceHosts(next);
     await Promise.all([this.persistHosts(), this.awaitControllerUpdate(serverId)]);
   }
 
@@ -2985,7 +2985,7 @@ export class HostRuntimeStore {
       host.serverId === serverId ? { ...apply(host), updatedAt } : host,
     );
     await this.persistHosts(next);
-    this.setHostsAndSync(next);
+    this.replaceHosts(next);
   }
 
   async removeHost(serverId: string): Promise<void> {
@@ -2996,7 +2996,7 @@ export class HostRuntimeStore {
     });
     this.services.clearOutbox(serverId);
     const remaining = this.hosts.filter((daemon) => daemon.serverId !== serverId);
-    this.setHostsAndSync(remaining);
+    this.replaceHosts(remaining);
     await this.persistHosts();
   }
 
@@ -3056,7 +3056,7 @@ export class HostRuntimeStore {
         } satisfies HostProfile;
       })
       .filter((entry): entry is HostProfile => entry !== null);
-    this.setHostsAndSync(next);
+    this.replaceHosts(next);
     await Promise.all([this.persistHosts(), this.awaitControllerUpdate(serverId)]);
   }
 
@@ -3089,7 +3089,7 @@ export class HostRuntimeStore {
         console.error("[HostRuntime] Failed to forget replaced host key", error),
       );
     }
-    this.setHostsAndSync(next, {
+    this.replaceHosts(next, {
       initialConnectionByServerId: input.existingConnection
         ? new Map([
             [
@@ -3112,7 +3112,7 @@ export class HostRuntimeStore {
     return profile;
   }
 
-  private setHostsAndSync(
+  replaceHosts(
     hosts: HostProfile[],
     options?: {
       initialConnectionByServerId?: Map<

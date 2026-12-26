@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { ComposerAttachment } from "@/attachments/types";
 import type { ParsedDiffFile } from "@/git/use-diff-query";
+import { SerializedReviewDraftStateSchema } from "@/stores/review-draft-state";
 import {
   addCommentToState,
   clearReviewInState,
@@ -13,7 +14,6 @@ import {
   type ReviewDraftSide,
   type ReviewDraftStoreState,
   serializeReviewDraftState,
-  SerializedReviewDraftStateSchema,
   updateCommentInState,
 } from "@/review/state";
 import { generateMessageId } from "@/timeline/stream";

@@ -1,178 +1,56 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("@xterm/addon-clipboard", () => ({
-  ClipboardAddon: class ClipboardAddon {
-    dispose(): void {}
-  },
-}));
-
-vi.mock("@xterm/addon-fit", () => ({
-  FitAddon: class FitAddon {
-    dispose(): void {}
-  },
-}));
-
-vi.mock("@xterm/addon-image", () => ({
-  ImageAddon: class ImageAddon {
-    dispose(): void {}
-  },
-}));
-
-vi.mock("@xterm/addon-ligatures/lib/addon-ligatures.mjs", () => ({
-  LigaturesAddon: class LigaturesAddon {
-    dispose(): void {}
-  },
-}));
-
-vi.mock("@xterm/addon-search", () => ({
-  SearchAddon: class SearchAddon {
-    dispose(): void {}
-  },
-}));
-
-vi.mock("@xterm/addon-unicode11", () => ({
-  Unicode11Addon: class Unicode11Addon {
-    dispose(): void {}
-  },
-}));
-
-vi.mock("@xterm/addon-web-links", () => ({
-  WebLinksAddon: class WebLinksAddon {
-    dispose(): void {}
-  },
-}));
-
-vi.mock("@xterm/addon-webgl", () => ({
-  WebglAddon: class WebglAddon {
-    onContextLoss(): void {}
-    dispose(): void {}
-  },
-}));
-
-const terminalConstructorOptions = vi.hoisted(() => ({
-  values: [] as unknown[],
-}));
-
-vi.mock("@xterm/xterm", () => ({
-  Terminal: class Terminal {
-    rows = 24;
-    cols = 80;
-    unicode = { activeVersion: "" };
-    parser = {
-      registerCsiHandler: () => undefined,
-      registerOscHandler: () => undefined,
-    };
-    constructor(options: unknown) {
-      terminalConstructorOptions.values.push(options);
-    }
-    loadAddon(): void {}
-    registerLinkProvider(): { dispose: () => void } {
-      return { dispose: () => undefined };
-    }
-    open(): void {}
-    onData(): { dispose: () => void } {
-      return { dispose: () => undefined };
-    }
-    onSelectionChange(): { dispose: () => void } {
-      return { dispose: () => undefined };
-    }
-    attachCustomKeyEventHandler(): void {}
-    hasSelection(): boolean {
-      return false;
-    }
-    dispose(): void {}
-    refresh(): void {}
-  },
-}));
-
+import { describe, expect, it, vi } from "vitest";
+import type { TerminalInputModeState } from "@/protocol/terminal-input-mode";
 import {
+  createTerminalLinkHandler,
   createTerminalResizeEvent,
   encodeTerminalOutput,
-  TerminalEmulatorRuntime,
 } from "./terminal-emulator-runtime";
+import { TerminalOutputPipeline, type TerminalOutputSurface } from "./terminal-output-pipeline";
 
-interface StubTerminal {
-  write: (data: string | Uint8Array, callback?: () => void) => void;
-  reset: () => void;
-  resize?: (cols: number, rows: number) => void;
-  focus: () => void;
-  hasSelection: () => boolean;
-  refresh?: (start: number, end: number) => void;
-  options?: { theme?: unknown; scrollback?: number; fontFamily?: string; fontSize?: number };
-  rows?: number;
-  cols?: number;
+class StubTerminalSurface implements TerminalOutputSurface {
+  cols = 0;
+  rows = 0;
+  resetCalls = 0;
+  readonly writeTexts: string[] = [];
+  readonly writeCallbacks: Array<() => void> = [];
+
+  write(data: Uint8Array, callback?: () => void): void {
+    const text = decodeTerminalOutput(data);
+    // The pipeline submits a zero-length sentinel write to gate barrier ops behind the
+    // drained write run. Keep its callback (the gate resolves through it) but exclude the
+    // empty payload from writeTexts so assertions read like real terminal output.
+    if (text.length > 0) {
+      this.writeTexts.push(text);
+    }
+    if (callback) {
+      this.writeCallbacks.push(callback);
+    }
+  }
+
+  reset(): void {
+    this.resetCalls += 1;
+  }
+
+  resize(cols: number, rows: number): void {
+    this.cols = cols;
+    this.rows = rows;
+  }
 }
 
-interface RuntimeFitProbe {
-  fitAndEmitResize: (input?: {
-    forceRefresh?: boolean;
-    shouldClaim?: boolean;
-    forceClaim?: boolean;
-  }) => void;
-}
-
-function createRuntimeWithTerminal(): {
-  runtime: TerminalEmulatorRuntime;
-  terminal: StubTerminal & {
-    resetCalls: number;
-  };
-  writeCallbacks: Array<() => void>;
-  writeTexts: string[];
+function createPipeline(): {
+  pipeline: TerminalOutputPipeline;
+  surface: StubTerminalSurface;
+  inputModeChanges: TerminalInputModeState[];
 } {
-  const runtime = new TerminalEmulatorRuntime();
-  const terminalState = attachStubTerminal(runtime);
-
-  return {
-    runtime,
-    ...terminalState,
-  };
-}
-
-function attachStubTerminal(runtime: TerminalEmulatorRuntime): {
-  terminal: StubTerminal & {
-    resetCalls: number;
-  };
-  writeCallbacks: Array<() => void>;
-  writeTexts: string[];
-} {
-  const writeCallbacks: Array<() => void> = [];
-  const writeTexts: string[] = [];
-  let resetCalls = 0;
-
-  const terminal: StubTerminal & { resetCalls: number } = {
-    write: (data: string | Uint8Array, callback?: () => void) => {
-      const text = decodeTerminalOutput(data);
-      // The runtime submits a zero-length sentinel write to gate barrier ops behind the
-      // drained write run. Keep its callback (the gate resolves through it) but exclude the
-      // empty payload from writeTexts so assertions read like real terminal output.
-      if (text.length > 0) {
-        writeTexts.push(text);
-      }
-      if (callback) {
-        writeCallbacks.push(callback);
-      }
+  const surface = new StubTerminalSurface();
+  const inputModeChanges: TerminalInputModeState[] = [];
+  const pipeline = new TerminalOutputPipeline({
+    onInputModeChange: (state) => {
+      inputModeChanges.push(state);
     },
-    reset: () => {
-      resetCalls += 1;
-      terminal.resetCalls = resetCalls;
-    },
-    resize: () => {},
-    focus: () => {},
-    hasSelection: () => false,
-    refresh: () => {},
-    options: { theme: undefined },
-    rows: 0,
-    cols: 0,
-    resetCalls,
-  };
-
-  (runtime as unknown as { terminal: StubTerminal }).terminal = terminal;
-
-  return {
-    terminal,
-    writeCallbacks,
-    writeTexts,
-  };
+  });
+  pipeline.attach(surface);
+  return { pipeline, surface, inputModeChanges };
 }
 
 function terminalOutput(text: string): Uint8Array {
@@ -186,43 +64,29 @@ function decodeTerminalOutput(data: string | Uint8Array): string {
   return new TextDecoder().decode(data);
 }
 
-describe("terminal-emulator-runtime", () => {
-  const originalWindow = (globalThis as { window?: unknown }).window;
-
-  beforeEach(() => {
-    (globalThis as { window?: { __byspaceTerminal?: unknown } }).window = {
-      __byspaceTerminal: undefined,
-    };
-    terminalConstructorOptions.values = [];
-  });
-
-  afterEach(() => {
-    (globalThis as { window?: unknown }).window = originalWindow;
-    vi.useRealTimers();
-  });
-
+describe("terminal output pipeline", () => {
   it("drains contiguous plain writes without waiting for each commit, gating a clear behind them", () => {
-    const { runtime, terminal, writeCallbacks, writeTexts } = createRuntimeWithTerminal();
+    const { pipeline, surface } = createPipeline();
     const committed: string[] = [];
 
-    runtime.write({
+    pipeline.write({
       data: terminalOutput("first"),
       onCommitted: () => {
         committed.push("first");
       },
     });
-    runtime.write({
+    pipeline.write({
       data: terminalOutput("second"),
       onCommitted: () => {
         committed.push("second");
       },
     });
-    runtime.clear({
+    pipeline.clear({
       onCommitted: () => {
         committed.push("clear");
       },
     });
-    runtime.write({
+    pipeline.write({
       data: terminalOutput("third"),
       onCommitted: () => {
         committed.push("third");
@@ -231,117 +95,107 @@ describe("terminal-emulator-runtime", () => {
 
     // Both plain writes are submitted back-to-back; neither waited on the other's callback.
     // The clear and the write after it stay queued behind the barrier gate (sentinel write).
-    expect(writeTexts).toEqual(["first", "second"]);
-    expect(terminal.resetCalls).toBe(0);
+    expect(surface.writeTexts).toEqual(["first", "second"]);
+    expect(surface.resetCalls).toBe(0);
     expect(committed).toEqual([]);
 
     // writeCallbacks: [0]=first, [1]=second, [2]=barrier-gate sentinel.
-    writeCallbacks[0]?.();
-    writeCallbacks[1]?.();
+    surface.writeCallbacks[0]?.();
+    surface.writeCallbacks[1]?.();
     expect(committed).toEqual(["first", "second"]);
-    expect(terminal.resetCalls).toBe(0);
+    expect(surface.resetCalls).toBe(0);
 
     // Resolving the sentinel releases the clear, which resets and then drains "third".
-    writeCallbacks[2]?.();
+    surface.writeCallbacks[2]?.();
     expect(committed).toEqual(["first", "second", "clear"]);
-    expect(terminal.resetCalls).toBe(1);
-    expect(writeTexts).toEqual(["first", "second", "third"]);
+    expect(surface.resetCalls).toBe(1);
+    expect(surface.writeTexts).toEqual(["first", "second", "third"]);
 
     // "third" still commits through its own write callback.
-    writeCallbacks[3]?.();
+    surface.writeCallbacks[3]?.();
     expect(committed).toEqual(["first", "second", "clear", "third"]);
   });
 
   it("falls back to timeout commit for a barrier op when the gate sentinel never fires", () => {
     vi.useFakeTimers();
-    const { runtime, terminal } = createRuntimeWithTerminal();
+    const { pipeline, surface } = createPipeline();
     const onCommitted = vi.fn();
 
     // restoreOutput is a barrier; if xterm never commits the gate sentinel, the barrier still
     // applies (and commits) after the 5s safety timeout instead of stalling forever.
-    runtime.restoreOutput({
+    pipeline.restoreOutput({
       data: terminalOutput("stuck"),
       onCommitted,
     });
 
     expect(onCommitted).not.toHaveBeenCalled();
-    expect(terminal.resetCalls).toBe(0);
+    expect(surface.resetCalls).toBe(0);
     vi.advanceTimersByTime(5_000);
     // The barrier now runs (write submitted) but its own commit still waits on xterm; advance
     // again to fire the barrier's own write timeout.
     vi.advanceTimersByTime(5_000);
     expect(onCommitted).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
   });
 
   it("reports input mode changes from terminal output and resets them on snapshots", () => {
-    const { runtime, writeCallbacks } = createRuntimeWithTerminal();
-    const inputModeChanges: Array<{
+    const { surface } = createPipeline();
+    const changes: Array<{
       kittyKeyboardFlags: number;
       win32InputMode: boolean;
       bracketedPaste: boolean;
     }> = [];
-    runtime.setCallbacks({
-      callbacks: {
-        onInputModeChange: (state) => {
-          inputModeChanges.push({
-            kittyKeyboardFlags: state.kittyKeyboardFlags,
-            win32InputMode: state.win32InputMode,
-            bracketedPaste: Boolean(state.bracketedPaste),
-          });
-        },
+    const pipeline = new TerminalOutputPipeline({
+      onInputModeChange: (state) => {
+        changes.push({
+          kittyKeyboardFlags: state.kittyKeyboardFlags,
+          win32InputMode: state.win32InputMode,
+          bracketedPaste: Boolean(state.bracketedPaste),
+        });
       },
     });
+    pipeline.attach(surface);
 
-    runtime.write({ data: terminalOutput("\x1b[>7u") });
-    runtime.renderSnapshot({
-      state: {
-        rows: 2,
-        cols: 8,
-        scrollback: [],
-        grid: [[{ char: "$" }, { char: " " }]],
-        cursor: {
-          row: 0,
-          col: 2,
-        },
-      },
-    });
+    pipeline.write({ data: terminalOutput("\x1b[>7u") });
+    pipeline.restoreOutput({ data: terminalOutput("snapshot") });
     // The plain write reports kitty flags synchronously during drain; the snapshot resets
-    // them only after its barrier gate (the sentinel write callback) resolves.
-    expect(inputModeChanges).toEqual([
+    // them only after its gate sentinel write callback resolves.
+    expect(changes).toEqual([
       { kittyKeyboardFlags: 7, win32InputMode: false, bracketedPaste: false },
     ]);
 
     // The plain write carries no onCommitted, so it registers no callback; writeCallbacks[0]
     // is the barrier gate sentinel.
-    writeCallbacks[0]?.();
+    surface.writeCallbacks[0]?.();
 
-    expect(inputModeChanges).toEqual([
+    expect(changes).toEqual([
       { kittyKeyboardFlags: 7, win32InputMode: false, bracketedPaste: false },
       { kittyKeyboardFlags: 0, win32InputMode: false, bracketedPaste: false },
     ]);
+    expect(pipeline.getInputModeState()).toMatchObject({ bracketedPaste: false });
   });
 
   it("exposes the tracked input mode state", () => {
-    const { runtime } = createRuntimeWithTerminal();
+    const { pipeline } = createPipeline();
 
-    runtime.write({ data: terminalOutput("\x1b[?2004h") });
+    pipeline.write({ data: terminalOutput("\x1b[?2004h") });
 
-    expect(runtime.getInputModeState()).toMatchObject({
+    expect(pipeline.getInputModeState()).toMatchObject({
       bracketedPaste: true,
     });
   });
 
-  it("commits each drained plain write through its own xterm callback", () => {
-    const { runtime, writeTexts, writeCallbacks } = createRuntimeWithTerminal();
+  it("commits each drained plain write through its own surface callback", () => {
+    const { pipeline, surface } = createPipeline();
     const committed: string[] = [];
 
-    runtime.write({
+    pipeline.write({
       data: terminalOutput("first"),
       onCommitted: () => {
         committed.push("first");
       },
     });
-    runtime.write({
+    pipeline.write({
       data: terminalOutput("second"),
       onCommitted: () => {
         committed.push("second");
@@ -349,33 +203,33 @@ describe("terminal-emulator-runtime", () => {
     });
 
     // Both submitted without waiting; each commits independently when its callback fires.
-    expect(writeTexts).toEqual(["first", "second"]);
+    expect(surface.writeTexts).toEqual(["first", "second"]);
     expect(committed).toEqual([]);
 
-    writeCallbacks[1]?.();
+    surface.writeCallbacks[1]?.();
     expect(committed).toEqual(["second"]);
 
-    writeCallbacks[0]?.();
+    surface.writeCallbacks[0]?.();
     expect(committed).toEqual(["second", "first"]);
   });
 
   it("applies a snapshot after the writes ahead of it, never interleaving the reset", () => {
-    const { runtime, terminal, writeTexts, writeCallbacks } = createRuntimeWithTerminal();
+    const { pipeline, surface } = createPipeline();
     const committed: string[] = [];
 
-    runtime.write({
+    pipeline.write({
       data: terminalOutput("before-a"),
       onCommitted: () => {
         committed.push("before-a");
       },
     });
-    runtime.write({
+    pipeline.write({
       data: terminalOutput("before-b"),
       onCommitted: () => {
         committed.push("before-b");
       },
     });
-    runtime.restoreOutput({
+    pipeline.restoreOutput({
       data: terminalOutput("snap"),
       onCommitted: () => {
         committed.push("snap");
@@ -383,143 +237,116 @@ describe("terminal-emulator-runtime", () => {
     });
 
     // Plain writes are submitted up front; the snapshot's reset+write has not run yet.
-    expect(writeTexts).toEqual(["before-a", "before-b"]);
+    expect(surface.writeTexts).toEqual(["before-a", "before-b"]);
 
     // writeCallbacks: [0]=before-a, [1]=before-b, [2]=barrier gate sentinel.
     // The snapshot is gated behind the prior writes; resolving the gate runs it after them.
-    writeCallbacks[2]?.();
-    expect(writeTexts).toEqual(["before-a", "before-b", "csnap"]);
+    surface.writeCallbacks[2]?.();
+    expect(surface.writeTexts).toEqual(["before-a", "before-b", "\u001bcsnap"]);
 
     // Snapshot commit fires only after its own write callback, strictly after the writes.
-    writeCallbacks[3]?.();
+    surface.writeCallbacks[3]?.();
     expect(committed).toEqual(["snap"]);
-    expect(terminal.resetCalls).toBe(0);
+    expect(surface.resetCalls).toBe(0);
   });
 
   it("applies a barrier immediately when no writes precede it, suppressing input at once", () => {
-    const { runtime, writeCallbacks } = createRuntimeWithTerminal();
-    const readSuppressInput = () =>
-      (runtime as unknown as { suppressInput: boolean }).suppressInput;
+    const { pipeline, surface } = createPipeline();
 
-    expect(readSuppressInput()).toBe(false);
+    expect(pipeline.inputSuppressed).toBe(false);
 
     // No plain writes precede this barrier (mount), so there is nothing to gate: it starts
     // at once with no sentinel, flipping suppressInput synchronously.
-    runtime.restoreOutput({ data: terminalOutput("snapshot") });
-    expect(readSuppressInput()).toBe(true);
+    pipeline.restoreOutput({ data: terminalOutput("snapshot") });
+    expect(pipeline.inputSuppressed).toBe(true);
 
     // writeCallbacks[0] is the barrier's own snapshot write; committing it restores input.
-    writeCallbacks[0]?.();
-    expect(readSuppressInput()).toBe(false);
+    surface.writeCallbacks[0]?.();
+    expect(pipeline.inputSuppressed).toBe(false);
   });
 
   it("gates a barrier behind a preceding plain write before suppressing input", () => {
-    const { runtime, writeCallbacks } = createRuntimeWithTerminal();
-    const readSuppressInput = () =>
-      (runtime as unknown as { suppressInput: boolean }).suppressInput;
+    const { pipeline, surface } = createPipeline();
 
     // A plain write is now ungated, so the following barrier must wait on the sentinel.
-    runtime.write({ data: terminalOutput("output") });
-    runtime.restoreOutput({ data: terminalOutput("snapshot") });
+    pipeline.write({ data: terminalOutput("output") });
+    pipeline.restoreOutput({ data: terminalOutput("snapshot") });
 
     // The plain write carries no onCommitted so it registers no callback; writeCallbacks[0]
     // is the sentinel gate. suppressInput only flips once the gate resolves the barrier.
-    expect(readSuppressInput()).toBe(false);
-    writeCallbacks[0]?.();
-    expect(readSuppressInput()).toBe(true);
+    expect(pipeline.inputSuppressed).toBe(false);
+    surface.writeCallbacks[0]?.();
+    expect(pipeline.inputSuppressed).toBe(true);
 
     // writeCallbacks[1] is the barrier's own snapshot write; committing it restores input.
-    writeCallbacks[1]?.();
-    expect(readSuppressInput()).toBe(false);
+    surface.writeCallbacks[1]?.();
+    expect(pipeline.inputSuppressed).toBe(false);
   });
 
   it("commits pending output operations during unmount to avoid deadlock", () => {
-    const { runtime } = createRuntimeWithTerminal();
+    const { pipeline } = createPipeline();
     const onCommittedA = vi.fn();
     const onCommittedB = vi.fn();
 
-    runtime.write({
+    pipeline.write({
       data: terminalOutput("a"),
       onCommitted: onCommittedA,
     });
-    runtime.write({
+    pipeline.write({
       data: terminalOutput("b"),
       onCommitted: onCommittedB,
     });
 
-    runtime.unmount();
+    pipeline.flushForUnmount();
+    pipeline.detach();
 
     expect(onCommittedA).toHaveBeenCalledTimes(1);
     expect(onCommittedB).toHaveBeenCalledTimes(1);
   });
 
   it("clears ungated writes on unmount so remount barriers apply immediately", () => {
-    const { runtime } = createRuntimeWithTerminal();
+    const { pipeline, surface } = createPipeline();
 
-    runtime.write({ data: terminalOutput("before unmount") });
-    runtime.unmount();
+    pipeline.write({ data: terminalOutput("before unmount") });
+    pipeline.flushForUnmount();
+    pipeline.resetAfterUnmount();
+    pipeline.detach();
 
-    const remounted = attachStubTerminal(runtime);
-    runtime.restoreOutput({ data: terminalOutput("restored screen") });
+    const remountedSurface = new StubTerminalSurface();
+    pipeline.attach(remountedSurface);
+    pipeline.restoreOutput({ data: terminalOutput("restored screen") });
 
-    expect(remounted.writeTexts).toEqual(["\u001bcrestored screen"]);
-    expect(remounted.writeCallbacks).toHaveLength(1);
+    expect(remountedSurface.writeTexts).toEqual(["\u001bcrestored screen"]);
+    expect(remountedSurface.writeCallbacks).toHaveLength(1);
+    expect(surface.writeTexts).toEqual(["before unmount"]);
   });
 
   it("replays snapshots through a single write without first painting a reset terminal", () => {
-    const { runtime, terminal, writeTexts, writeCallbacks } = createRuntimeWithTerminal();
+    const { pipeline, surface } = createPipeline();
 
-    runtime.renderSnapshot({
-      state: {
-        rows: 2,
-        cols: 8,
-        scrollback: [],
-        grid: [
-          [{ char: "h" }, { char: "i" }],
-          [{ char: "$" }, { char: " " }],
-        ],
-        cursor: {
-          row: 1,
-          col: 2,
-        },
-      },
+    pipeline.restoreOutput({
+      data: terminalOutput("hi"),
     });
 
     // The snapshot is a barrier; its write applies after the gate sentinel (writeCallbacks[0]).
-    writeCallbacks[0]?.();
+    surface.writeCallbacks[0]?.();
 
-    expect(terminal.resetCalls).toBe(0);
-    expect(writeTexts).toHaveLength(1);
-    expect(writeTexts[0]?.startsWith("\u001bc")).toBe(true);
-    expect(writeTexts[0]).toContain("hi");
+    expect(surface.resetCalls).toBe(0);
+    expect(surface.writeTexts).toHaveLength(1);
+    expect(surface.writeTexts[0]?.startsWith("\u001bc")).toBe(true);
+    expect(surface.writeTexts[0]).toContain("hi");
   });
 
   it("restores server-rendered ANSI snapshots through the snapshot write path", () => {
-    const { runtime, terminal, writeTexts, writeCallbacks } = createRuntimeWithTerminal();
+    const { pipeline, surface } = createPipeline();
 
-    runtime.restoreOutput({ data: terminalOutput("restored screen") });
+    pipeline.restoreOutput({ data: terminalOutput("restored screen") });
 
     // restoreOutput is a barrier (suppressInput); it applies after the gate sentinel.
-    writeCallbacks[0]?.();
+    surface.writeCallbacks[0]?.();
 
-    expect(terminal.resetCalls).toBe(0);
-    expect(writeTexts).toEqual(["\u001bcrestored screen"]);
-  });
-
-  it("forces a refit when resize is requested", () => {
-    const runtime = new TerminalEmulatorRuntime();
-    const fitAndEmitResize = vi.fn();
-
-    (runtime as unknown as RuntimeFitProbe).fitAndEmitResize = fitAndEmitResize;
-
-    runtime.resize();
-    runtime.resize({ forceRefresh: true, shouldClaim: false });
-
-    expect(fitAndEmitResize).toHaveBeenNthCalledWith(1, undefined);
-    expect(fitAndEmitResize).toHaveBeenNthCalledWith(2, {
-      forceRefresh: true,
-      shouldClaim: false,
-    });
+    expect(surface.resetCalls).toBe(0);
+    expect(surface.writeTexts).toEqual(["\u001bcrestored screen"]);
   });
 
   it("marks explicit resize claims as forced so another client can reclaim the same size", () => {
@@ -538,211 +365,21 @@ describe("terminal-emulator-runtime", () => {
     });
   });
 
-  it("updates terminal theme without remounting", () => {
-    const runtime = new TerminalEmulatorRuntime();
-    const refresh = vi.fn();
-    const terminal: StubTerminal = {
-      write: () => {},
-      reset: () => {},
-      focus: () => {},
-      hasSelection: () => false,
-      refresh,
-      options: { theme: { background: "before" } },
-      rows: 12,
-      cols: 40,
-    };
-    (runtime as unknown as { terminal: StubTerminal }).terminal = terminal;
+  it("routes OSC 8 hyperlink activation to onOpenExternalUrl and prevents default", () => {
+    const opened: string[] = [];
+    const handler = createTerminalLinkHandler((url) => opened.push(url));
+    let prevented = false;
 
-    runtime.setTheme({ theme: { background: "after" } as never });
-
-    expect(terminal.options?.theme).toEqual({
-      background: "after",
-      overviewRulerBorder: "after",
-    });
-    expect(refresh).toHaveBeenCalledWith(0, 11);
-  });
-
-  it("updates terminal scrollback without remounting", () => {
-    const runtime = new TerminalEmulatorRuntime();
-    const refresh = vi.fn();
-    const terminal: StubTerminal = {
-      write: () => {},
-      reset: () => {},
-      focus: () => {},
-      hasSelection: () => false,
-      refresh,
-      options: { scrollback: 10_000 },
-      rows: 12,
-      cols: 40,
-    };
-    (runtime as unknown as { terminal: StubTerminal }).terminal = terminal;
-
-    runtime.setScrollback({ lines: 42_000 });
-
-    expect(terminal.options?.scrollback).toBe(42_000);
-    expect(refresh).toHaveBeenCalledWith(0, 11);
-  });
-
-  it("updates terminal font without remounting", () => {
-    const runtime = new TerminalEmulatorRuntime();
-    const refresh = vi.fn();
-    const fitAndEmitResize = vi.fn();
-    const terminal: StubTerminal = {
-      write: () => {},
-      reset: () => {},
-      focus: () => {},
-      hasSelection: () => false,
-      refresh,
-      options: { fontFamily: "before", fontSize: 13 },
-      rows: 12,
-      cols: 40,
-    };
-    (runtime as unknown as { terminal: StubTerminal }).terminal = terminal;
-    (runtime as unknown as RuntimeFitProbe).fitAndEmitResize = fitAndEmitResize;
-
-    runtime.setFont({ fontFamily: "  Menlo  ", fontSize: 18 });
-
-    expect(terminal.options?.fontFamily).toBe("Menlo");
-    expect(terminal.options?.fontSize).toBe(18);
-    expect(fitAndEmitResize).toHaveBeenCalledWith({
-      forceRefresh: true,
-      shouldClaim: false,
-    });
-    expect(refresh).toHaveBeenCalledWith(0, 11);
-  });
-
-  it("passively refits when the page becomes visible again", () => {
-    const runtime = new TerminalEmulatorRuntime();
-    const fitAndEmitResize = vi.fn();
-
-    (runtime as unknown as RuntimeFitProbe).fitAndEmitResize = fitAndEmitResize;
-    (globalThis as { document?: { visibilityState?: string } }).document = {
-      visibilityState: "visible",
-    };
-
-    (
-      runtime as unknown as {
-        handleVisibilityRestore: () => void;
-      }
-    ).handleVisibilityRestore();
-
-    expect(fitAndEmitResize).toHaveBeenCalledWith({
-      forceRefresh: true,
-      shouldClaim: false,
-    });
-  });
-
-  it("does not refit while the page is still hidden", () => {
-    const runtime = new TerminalEmulatorRuntime();
-    const fitAndEmitResize = vi.fn();
-
-    (runtime as unknown as RuntimeFitProbe).fitAndEmitResize = fitAndEmitResize;
-    (globalThis as { document?: { visibilityState?: string } }).document = {
-      visibilityState: "hidden",
-    };
-
-    (
-      runtime as unknown as {
-        handleVisibilityRestore: () => void;
-      }
-    ).handleVisibilityRestore();
-
-    expect(fitAndEmitResize).not.toHaveBeenCalled();
-  });
-
-  it("registers linkHandler to route OSC 8 hyperlinks to onOpenExternalUrl callback", () => {
-    const runtime = new TerminalEmulatorRuntime();
-    const onOpenExternalUrl = vi.fn();
-    runtime.setCallbacks({
-      callbacks: {
-        onOpenExternalUrl,
-      },
-    });
-
-    const host = {
-      innerHTML: "",
-      style: {},
-      querySelector: () => null,
-      querySelectorAll: () => [],
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      getBoundingClientRect: () => ({ width: 800, height: 600, top: 0, left: 0 }),
-      ownerDocument: {
-        documentElement: { style: {} },
-        body: { style: {} },
-        defaultView: {
-          devicePixelRatio: 1,
+    handler.activate(
+      {
+        preventDefault: () => {
+          prevented = true;
         },
       },
-    } as unknown as HTMLDivElement;
+      "https://example.com/test",
+    );
 
-    const originalDocument = (globalThis as { document?: unknown }).document;
-    (globalThis as { document?: unknown }).document = {
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      documentElement: {
-        style: {
-          overflow: "",
-          width: "",
-          height: "",
-          getPropertyValue: () => "",
-          setProperty: () => undefined,
-          removeProperty: () => undefined,
-        },
-      },
-      body: {
-        style: {
-          overflow: "",
-          width: "",
-          height: "",
-          margin: "",
-          padding: "",
-          getPropertyValue: () => "",
-          setProperty: () => undefined,
-          removeProperty: () => undefined,
-        },
-      },
-    };
-
-    const originalResizeObserver = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
-    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    };
-
-    const priorWindow = (globalThis as { window?: unknown }).window;
-    (globalThis as { window?: unknown }).window = {
-      __byspaceTerminal: undefined,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      setTimeout: globalThis.setTimeout.bind(globalThis),
-      clearTimeout: globalThis.clearTimeout.bind(globalThis),
-    };
-
-    try {
-      runtime.mount({
-        root: host,
-        host,
-        initialSnapshot: null,
-        scrollback: 1000,
-        theme: {},
-      });
-
-      const options = terminalConstructorOptions.values.at(-1) as {
-        linkHandler?: { activate: (event: { preventDefault: () => void }, text: string) => void };
-      };
-
-      expect(options.linkHandler).toBeDefined();
-      const preventDefault = vi.fn();
-      options.linkHandler?.activate({ preventDefault }, "https://example.com/test");
-
-      expect(preventDefault).toHaveBeenCalled();
-      expect(onOpenExternalUrl).toHaveBeenCalledWith("https://example.com/test");
-    } finally {
-      (globalThis as { document?: unknown }).document = originalDocument;
-      (globalThis as { ResizeObserver?: unknown }).ResizeObserver = originalResizeObserver;
-      (globalThis as { window?: unknown }).window = priorWindow;
-    }
+    expect(prevented).toBe(true);
+    expect(opened).toEqual(["https://example.com/test"]);
   });
 });

@@ -20,13 +20,13 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Check, ChevronRight, Pencil, Plus, Search, Settings } from "lucide-react";
 import type { AgentProvider } from "@/protocol/agent-types";
-import {
-  AgentProfileGlyph,
-  type AgentProfile,
-  type AgentProfilePicker,
-  type AgentProfilePickerRow as AgentProfilePickerRowModel,
-  type AgentProfileSeed,
-} from "@/agent-profiles";
+import { AgentProfileGlyph } from "@/agent-profiles/internal/agent-profile-glyph";
+import type { AgentProfile } from "@/protocol/messages";
+import type {
+  AgentProfilePicker,
+  AgentProfilePickerRow as AgentProfilePickerRowModel,
+} from "@/agent-profiles/internal/use-agent-profile-picker";
+import type { AgentProfileSeed } from "@/agent-profiles/internal/profile-form-model";
 import { focusCameFromKeyboard } from "@/provider-selection/model-browser-focus";
 import type { SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { Button } from "@/ui/button";

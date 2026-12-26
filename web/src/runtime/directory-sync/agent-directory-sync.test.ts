@@ -262,7 +262,21 @@ describe("replaceFetchedAgentDirectory", () => {
     );
     store.setPendingPermissions(
       serverId,
-      new Map([["permission", { key: "permission", agentId, request: null as never }]]),
+      new Map([
+        [
+          "permission",
+          {
+            key: "permission",
+            agentId,
+            request: {
+              id: "permission",
+              provider: agent.provider,
+              name: "test-permission",
+              kind: "other",
+            },
+          },
+        ],
+      ]),
     );
     store.setInitializingAgents(serverId, new Map([[agentId, true]]));
     setAgentArchiving({ queryClient, serverId, agentId, isArchiving: true });

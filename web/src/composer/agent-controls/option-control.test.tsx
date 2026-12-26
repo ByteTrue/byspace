@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import React from "react";
+import { Bot } from "lucide-react";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ComposerOptionControl } from "./option-control";
@@ -68,7 +69,7 @@ afterEach(() => {
 function renderControl(props: Partial<React.ComponentProps<typeof ComposerOptionControl>> = {}) {
   return render(
     <ComposerOptionControl
-      icon={"Bot" as never}
+      icon={Bot}
       surface="toolbar"
       label="Select option"
       testID="option-control-trigger"

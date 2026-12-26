@@ -1,5 +1,5 @@
-import type { TFunction } from "i18next";
 import { describe, expect, it } from "vitest";
+import type { Translate } from "@/i18n/translate";
 import type { OverviewSummary } from "./model";
 import { formatOverviewSummary } from "./summary";
 
@@ -15,9 +15,8 @@ const EMPTY: OverviewSummary = {
 };
 
 // Echoes the key plus the count so the assertions can check both the entry picked and the order.
-function buildT(): TFunction {
-  return ((key: string, options?: { count?: number }) =>
-    options?.count === undefined ? key : key + ":" + options.count) as unknown as TFunction;
+function buildT(): Translate {
+  return (key, options) => (typeof options?.count === "number" ? key + ":" + options.count : key);
 }
 
 describe("formatOverviewSummary", () => {

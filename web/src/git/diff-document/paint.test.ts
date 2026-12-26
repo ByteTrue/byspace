@@ -1,6 +1,36 @@
 import { describe, expect, it } from "vitest";
-import { paintWebViewport } from "./paint";
+import { paintWebViewport, type DiffPaintContext } from "./paint";
 import type { DiffCell, DiffDocumentModel, DiffLineRow, DiffPalette, DiffSelection } from "./types";
+
+function createPaintContext(overrides: Partial<DiffPaintContext> = {}): DiffPaintContext {
+  return {
+    setTransform() {},
+    clearRect() {},
+    fillRect() {},
+    save() {},
+    restore() {},
+    beginPath() {},
+    rect() {},
+    clip() {},
+    fillText() {},
+    translate() {},
+    scale() {},
+    roundRect() {},
+    moveTo() {},
+    lineTo() {},
+    stroke() {},
+    measureText: () => ({ width: 0, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 }),
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+    lineCap: "butt",
+    lineJoin: "miter",
+    globalAlpha: 1,
+    font: "",
+    textBaseline: "alphabetic",
+    ...overrides,
+  };
+}
 
 describe("web diff text shaping", () => {
   it("matches the 30px file-header alignment rails exactly", () => {
@@ -8,29 +38,18 @@ describe("web diff text shaping", () => {
     const labels: Array<{ text: string; x: number; y: number; color: string; font: string }> = [];
     let fillStyle = "";
     let font = "";
-    const context = {
-      setTransform() {},
+    const context: DiffPaintContext = {
+      ...createPaintContext(),
       clearRect() {},
       fillRect(x: number, y: number, width: number, height: number) {
         fills.push({ color: fillStyle, x, y, width, height });
       },
-      save() {},
-      restore() {},
-      beginPath() {},
-      rect() {},
-      clip() {},
-      translate() {},
-      scale() {},
-      roundRect() {},
-      moveTo() {},
-      lineTo() {},
-      stroke() {},
       measureText(text: string) {
         return {
           width: text.length * 6,
           actualBoundingBoxAscent: 8,
           actualBoundingBoxDescent: 2,
-        } as TextMetrics;
+        };
       },
       fillText(text: string, x: number, y: number) {
         labels.push({ text, x, y, color: fillStyle, font });
@@ -47,11 +66,7 @@ describe("web diff text shaping", () => {
       set font(value: string) {
         font = value;
       },
-      strokeStyle: "",
-      lineWidth: 1,
-      lineCap: "butt",
-      lineJoin: "miter",
-    } as unknown as CanvasRenderingContext2D;
+    };
 
     paintWebViewport({
       context,
@@ -97,9 +112,8 @@ describe("web diff text shaping", () => {
 
   it("paints syntax colors by clipping the complete measured shaped fragment", () => {
     const paintedText: string[] = [];
-    const context = {
-      setTransform() {},
-      clearRect() {},
+    const context: DiffPaintContext = {
+      ...createPaintContext(),
       fillRect() {},
       save() {},
       restore() {},
@@ -113,7 +127,7 @@ describe("web diff text shaping", () => {
       globalAlpha: 1,
       font: "",
       textBaseline: "alphabetic",
-    } as unknown as CanvasRenderingContext2D;
+    };
 
     paintWebViewport({
       context,
@@ -137,28 +151,18 @@ describe("web diff text shaping", () => {
   it("paints review space with the surface color and continues the gutter divider", () => {
     const fills: Array<{ color: string; x: number; y: number; width: number; height: number }> = [];
     let fillStyle = "";
-    const context = {
-      setTransform() {},
-      clearRect() {},
+    const context: DiffPaintContext = {
+      ...createPaintContext(),
       fillRect(x: number, y: number, width: number, height: number) {
         fills.push({ color: fillStyle, x, y, width, height });
       },
-      save() {},
-      restore() {},
-      beginPath() {},
-      rect() {},
-      clip() {},
-      fillText() {},
       get fillStyle() {
         return fillStyle;
       },
       set fillStyle(value: string | CanvasGradient | CanvasPattern) {
         fillStyle = String(value);
       },
-      globalAlpha: 1,
-      font: "",
-      textBaseline: "alphabetic",
-    } as unknown as CanvasRenderingContext2D;
+    };
 
     paintWebViewport({
       context,
@@ -183,28 +187,18 @@ describe("web diff text shaping", () => {
   it("paints every expanded file body's bottom border", () => {
     const fills: Array<{ color: string; x: number; y: number; width: number; height: number }> = [];
     let fillStyle = "";
-    const context = {
-      setTransform() {},
-      clearRect() {},
+    const context: DiffPaintContext = {
+      ...createPaintContext(),
       fillRect(x: number, y: number, width: number, height: number) {
         fills.push({ color: fillStyle, x, y, width, height });
       },
-      save() {},
-      restore() {},
-      beginPath() {},
-      rect() {},
-      clip() {},
-      fillText() {},
       get fillStyle() {
         return fillStyle;
       },
       set fillStyle(value: string | CanvasGradient | CanvasPattern) {
         fillStyle = String(value);
       },
-      globalAlpha: 1,
-      font: "",
-      textBaseline: "alphabetic",
-    } as unknown as CanvasRenderingContext2D;
+    };
     const borderedModel: DiffDocumentModel = {
       ...model,
       height: 38,
@@ -303,9 +297,8 @@ function paintSelection(model: DiffDocumentModel, selection: DiffSelection): Sel
   let fillStyle = "";
   let pendingRectangle: Rectangle | null = null;
   let currentClip: Rectangle | null = null;
-  const context = {
-    setTransform() {},
-    clearRect() {},
+  const context: DiffPaintContext = {
+    ...createPaintContext(),
     fillRect(x: number, y: number, width: number, height: number) {
       if (fillStyle === palette.selection) {
         paints.push({ x, y, width, height, clip: currentClip });
@@ -333,10 +326,7 @@ function paintSelection(model: DiffDocumentModel, selection: DiffSelection): Sel
     set fillStyle(value: string | CanvasGradient | CanvasPattern) {
       fillStyle = String(value);
     },
-    globalAlpha: 1,
-    font: "",
-    textBaseline: "alphabetic",
-  } as unknown as CanvasRenderingContext2D;
+  };
 
   paintWebViewport({
     context,

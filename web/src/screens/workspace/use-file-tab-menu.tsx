@@ -1,7 +1,8 @@
 import type { ReactElement } from "react";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { useWorkspaceDirectory } from "@/stores/session-store-hooks";
-import { useWorkspaceFileActions, WorkspaceFileActionItems } from "@/workspace/file-actions";
+import { useWorkspaceFileActions } from "@/workspace/file-actions/use-workspace-file-actions";
+import { WorkspaceFileActionItems } from "@/workspace/file-actions/menu-items";
 
 /** The file rows of a file tab's menu, or null for every other kind of tab. */
 export function useFileTabMenu({

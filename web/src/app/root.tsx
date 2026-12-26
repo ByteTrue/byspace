@@ -13,7 +13,7 @@ import { WebAppProvider } from "@/app/web-app";
 import { AppChrome } from "@/app/app-chrome";
 import { DownloadToast } from "@/app/download-toast";
 import { AppDiagnosticHost } from "@/app/diagnostic-host";
-import { ChangelogHost } from "@/changelog";
+import { ChangelogHost } from "@/changelog/changelog-host";
 import { ProviderSettingsHost } from "@/app/provider-settings-host";
 import { ConfirmDialogHost } from "@/app/confirm-dialog-host";
 import { McpServerApprovalPrompts } from "@/mcp-server/approval-prompt";

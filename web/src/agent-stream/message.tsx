@@ -38,11 +38,11 @@ import type { AgentCapabilityFlags, ToolCallDetail } from "@/protocol/agent-type
 import { getAgentAttachmentPillContent } from "@/attachments/attachment-pill-content";
 import {
   AssistantInlineCodePathLink,
-  type AssistantFileLinkSource,
   AssistantMarkdownCodeLink,
   AssistantMarkdownLink,
-  useAssistantFileLinkActions,
-} from "@/assistant-file-links";
+} from "@/assistant-file-links/link";
+import type { AssistantFileLinkSource } from "@/assistant-file-links/resolver";
+import { useAssistantFileLinkActions } from "@/assistant-file-links/use-file-link";
 import {
   assistantThumbnailSize,
   GROUPED_THUMBNAIL_SIZE,
@@ -116,7 +116,7 @@ import { Spinner } from "@/ui/spinner";
 import { markdownNodeText, type MarkdownAstNode } from "@/markdown/ast";
 import { copyTag, MarkdownBody, type MarkdownRules } from "@/markdown/render";
 
-export type { InlinePathTarget } from "@/assistant-file-links";
+export type { InlinePathTarget } from "@/assistant-file-links/parse";
 export type { AssistantForkTarget };
 export type { ToolCallProps, ToolCallSubagentBinding } from "@/tool-calls/tool-call-subagent-row";
 export { areToolCallPropsEqual } from "@/tool-calls/tool-call-subagent-row";

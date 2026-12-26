@@ -974,7 +974,9 @@ export const DEFAULT_BINDINGS: readonly ParsedShortcutBinding[] =
 
 export type ShortcutOverrides = Record<string, string | null>;
 
-export function buildEffectiveBindings(overrides: ShortcutOverrides): ParsedShortcutBinding[] {
+export function buildEffectiveBindings(
+  overrides: Readonly<Record<string, unknown>>,
+): ParsedShortcutBinding[] {
   return DEFAULT_BINDINGS.map(function (binding) {
     const override = overrides[binding.id];
     if (override === UNASSIGNED_COMBO) {
@@ -1367,7 +1369,7 @@ export function getDefaultKeysForAction(
  */
 export function resolveShortcutKeysForAction(
   actionId: string,
-  overrides: ShortcutOverrides,
+  overrides: Readonly<Record<string, unknown>>,
   platform: { isMac: boolean },
 ): ShortcutKey[][] | null {
   const bindingId = getBindingIdForAction(actionId, platform);

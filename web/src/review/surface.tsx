@@ -256,7 +256,7 @@ function CommentRow({
           <Pencil size={14} />
         </Button>
         <Button
-          variant="ghost"
+          variant="outline"
           size="icon-xs"
           type="button"
           aria-label={t("review.comment.delete")}

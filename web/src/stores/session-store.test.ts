@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { WorkspaceDescriptorPayload } from "@/protocol/messages";
+import {
+  WorkspaceDescriptorPayloadSchema,
+  type WorkspaceDescriptorPayload,
+} from "@/protocol/messages";
+import { normalizeWorkspaceDescriptorPayload } from "@/protocol/normalize";
 
 import {
   normalizeWorkspaceDescriptor,
@@ -566,20 +570,23 @@ describe("normalizeWorkspaceDescriptor", () => {
   });
 
   it("defaults missing archivingAt to null", () => {
-    const payload = {
-      id: "1",
-      projectId: "1",
-      projectDisplayName: "Project 1",
-      projectRootPath: "/repo",
-      workspaceDirectory: "/repo",
-      projectKind: "git",
-      workspaceKind: "local_checkout",
-      name: "main",
-      status: "done",
-      activityAt: null,
-      diffStat: null,
-      scripts: [],
-    } as unknown as WorkspaceDescriptorPayload;
+    const payload = normalizeWorkspaceDescriptorPayload(
+      WorkspaceDescriptorPayloadSchema.parse({
+        id: "1",
+        projectId: "1",
+        projectDisplayName: "Project 1",
+        projectRootPath: "/repo",
+        workspaceDirectory: "/repo",
+        projectKind: "git",
+        workspaceKind: "local_checkout",
+        name: "main",
+        status: "done",
+        statusEnteredAt: null,
+        activityAt: null,
+        diffStat: null,
+        scripts: [],
+      }),
+    );
 
     const workspace = normalizeWorkspaceDescriptor(payload);
 

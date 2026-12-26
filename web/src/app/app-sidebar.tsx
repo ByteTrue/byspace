@@ -3,7 +3,7 @@ import { GitBranch } from "lucide-react";
 import { useSidebarModel } from "@/sidebar/sidebar-model";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { SidebarCalloutViewport } from "@/sidebar/sidebar-callout-context";
-import { SidebarSelectionHost } from "@/sidebar-selection";
+import { SidebarSelectionHost } from "@/sidebar-selection/internal/sidebar-selection-host";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarViewStore } from "@/sidebar/view-store";
 import { SidebarContent } from "@/ui/sidebar";

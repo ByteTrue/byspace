@@ -1,4 +1,5 @@
-import { isLanguageSupported, type HighlightToken } from "@/highlight";
+import { isLanguageSupported } from "@/highlight/parsers";
+import type { HighlightToken } from "@/highlight/types";
 import { extensionFromPath, tokenizeToLines } from "@/highlight/cache";
 import type { DiffLine } from "@/tool-calls/tool-call-parsers";
 

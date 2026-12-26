@@ -1,4 +1,4 @@
-import type { TFunction } from "i18next";
+import type { Translate } from "@/i18n/translate";
 import type { SendBehavior } from "@/hooks/use-settings/storage";
 
 export function resolveSubmitAccessibilityLabel(input: {
@@ -7,7 +7,7 @@ export function resolveSubmitAccessibilityLabel(input: {
   defaultActionQueues: boolean;
   defaultSendBehavior: SendBehavior;
   isAgentRunning: boolean;
-  t: TFunction;
+  t: Translate;
 }): string {
   if (input.submitButtonAccessibilityLabel) return input.submitButtonAccessibilityLabel;
   if (input.canPressLoadingButton) return input.t("composer.input.interruptAgent");
@@ -25,7 +25,7 @@ export function resolveSubmitAccessibilityLabel(input: {
 export function resolveSendTooltipLabel(input: {
   submitButtonAccessibilityLabel: string | undefined;
   defaultActionQueues: boolean;
-  t: TFunction;
+  t: Translate;
 }): string {
   if (input.submitButtonAccessibilityLabel) return input.submitButtonAccessibilityLabel;
   return input.defaultActionQueues

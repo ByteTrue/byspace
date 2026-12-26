@@ -105,10 +105,8 @@ import {
 } from "@/agent-stream/bottom-anchor-controller";
 import { createAssistantImageOccurrenceKey } from "@/assistant-image/acquisition-cache";
 import { AssistantSelectionCopySurface } from "@/assistant-selection-copy/surface";
-import {
-  AssistantFileLinkResolverProvider,
-  normalizeInlinePathTarget,
-} from "@/assistant-file-links";
+import { AssistantFileLinkResolverProvider } from "@/assistant-file-links/provider";
+import { normalizeInlinePathTarget } from "@/assistant-file-links/parse";
 import {
   createWorkspaceFileTabTarget,
   normalizeWorkspaceFileLocation,

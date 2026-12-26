@@ -16,7 +16,7 @@ function layoutWithTarget(
       },
     },
     focusedPaneId: "pane-1",
-  } as WorkspaceLayout;
+  };
 }
 
 describe("focused chat target", () => {
@@ -48,7 +48,7 @@ describe("focused chat target", () => {
   });
 
   it("targets a utility tab's parent chat", () => {
-    const layout = {
+    const layout: WorkspaceLayout = {
       root: {
         kind: "pane",
         pane: {
@@ -67,7 +67,7 @@ describe("focused chat target", () => {
       },
       focusedPaneId: "pane-1",
       parentTabIdByTabId: { "changes-tab": "agent-tab" },
-    } as WorkspaceLayout;
+    };
 
     expect(resolveFocusedChatTarget({ serverId: "server-1", layout })).toEqual({
       tabId: "agent-tab",
@@ -75,7 +75,7 @@ describe("focused chat target", () => {
     });
   });
   it("targets a chat in a neighbouring pane when the focused pane holds none", () => {
-    const layout = {
+    const layout: WorkspaceLayout = {
       root: {
         kind: "group",
         group: {
@@ -111,7 +111,7 @@ describe("focused chat target", () => {
         },
       },
       focusedPaneId: "explorer",
-    } as unknown as WorkspaceLayout;
+    };
 
     expect(resolveFocusedChatTarget({ serverId: "server-1", layout })).toEqual({
       tabId: "agent-tab",

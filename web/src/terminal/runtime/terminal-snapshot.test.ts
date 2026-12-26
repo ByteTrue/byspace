@@ -2,7 +2,7 @@ import { Terminal as HeadlessTerminal } from "@xterm/headless";
 import { Terminal as ClientTerminal } from "@xterm/xterm";
 import { describe, expect, it } from "vitest";
 
-import { renderTerminalSnapshotToAnsi } from "./terminal-snapshot";
+import { renderTerminalSnapshotToAnsi } from "@/protocol/terminal-snapshot";
 
 interface SnapshotCell {
   char: string;
@@ -38,6 +38,10 @@ async function writeToTerminal(
   });
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
 function extractState(terminal: ClientTerminal | HeadlessTerminal): SnapshotState {
   const grid: SnapshotCell[][] = [];
   const scrollback: SnapshotCell[][] = [];
@@ -62,26 +66,19 @@ function extractState(terminal: ClientTerminal | HeadlessTerminal): SnapshotStat
 
 function extractCursorState(terminal: ClientTerminal | HeadlessTerminal): SnapshotState["cursor"] {
   const buffer = terminal.buffer.active;
-  const coreService = (
-    terminal as unknown as {
-      _core?: {
-        coreService?: {
-          decPrivateModes?: { cursorStyle?: string; cursorBlink?: boolean };
-          isCursorHidden?: boolean;
-        };
-      };
-    }
-  )._core?.coreService;
-  const cursorStyle = coreService?.decPrivateModes?.cursorStyle;
+  const core: unknown = Reflect.get(terminal, "_core");
+  const coreService = isRecord(core) ? core.coreService : undefined;
+  const decPrivateModes = isRecord(coreService) ? coreService.decPrivateModes : undefined;
+  const cursorStyle = isRecord(decPrivateModes) ? decPrivateModes.cursorStyle : undefined;
   const normalizedCursorStyle =
     cursorStyle === "block" || cursorStyle === "underline" || cursorStyle === "bar"
       ? cursorStyle
       : undefined;
   const cursorBlink =
-    typeof coreService?.decPrivateModes?.cursorBlink === "boolean"
-      ? coreService.decPrivateModes.cursorBlink
+    isRecord(decPrivateModes) && typeof decPrivateModes.cursorBlink === "boolean"
+      ? decPrivateModes.cursorBlink
       : undefined;
-  const hidden = Boolean(coreService?.isCursorHidden);
+  const hidden = isRecord(coreService) && coreService.isCursorHidden === true;
 
   return {
     row: buffer.cursorY,

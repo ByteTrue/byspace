@@ -2,7 +2,9 @@ import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Bot } from "lucide-react";
 import type { AgentProvider } from "@/protocol/agent-types";
-import type { AgentProfile, AgentProfilePicker, AgentProfileSeed } from "@/agent-profiles";
+import type { AgentProfile } from "@/protocol/messages";
+import type { AgentProfilePicker } from "@/agent-profiles/internal/use-agent-profile-picker";
+import type { AgentProfileSeed } from "@/agent-profiles/internal/profile-form-model";
 import { SettingsCard, SettingsDetailRow } from "@/components/settings";
 import { ComposerToolbarGlyph } from "@/composer/agent-controls/glyph";
 import {

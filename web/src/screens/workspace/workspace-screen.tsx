@@ -196,7 +196,7 @@ import {
   classifyBulkClosableTabs,
 } from "@/screens/workspace/workspace-bulk-close";
 import { useWorkspaceBulkClose } from "@/screens/workspace/use-workspace-bulk-close";
-import { resolveCloseAgentTabPolicy } from "@/subagents";
+import { resolveCloseAgentTabPolicy } from "@/subagents/close-tab-policy";
 import {
   getPanelInstanceAttributes,
   useModifiedPanelTabIds,

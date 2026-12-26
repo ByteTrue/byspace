@@ -1,12 +1,29 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AttachmentStore } from "@/attachments/types";
+import { __setAttachmentStoreForTests } from "@/attachments/store";
 import { requestWorkspaceDraftAgent } from "./create-agent-request";
 
-vi.mock("@/attachments/encode-images", () => ({
-  encodeImages: vi.fn(async () => [{ data: "aGVsbG8=", mimeType: "image/png" }]),
-}));
-
 describe("requestWorkspaceDraftAgent", () => {
+  afterEach(() => {
+    __setAttachmentStoreForTests(null);
+  });
+
   it("preserves an empty initial prompt when an image carries the content", async () => {
+    const store: AttachmentStore = {
+      storageType: "web-indexeddb",
+      async save() {
+        throw new Error("unexpected save");
+      },
+      async encodeBase64({ attachment }) {
+        return attachment.id === "image-1" ? "aGVsbG8=" : "";
+      },
+      async resolvePreviewUrl() {
+        return "";
+      },
+      async delete() {},
+      async garbageCollect() {},
+    };
+    __setAttachmentStoreForTests(store);
     const createAgent = vi.fn().mockResolvedValue({});
     const connection = {
       agent: { createAgent },

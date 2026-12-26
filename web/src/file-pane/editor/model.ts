@@ -44,9 +44,11 @@ export interface FileObservationSource {
 
 type ObservedDiskState = FileEditorObservation | { status: "unsettled"; version: FileVersion };
 
+export type FileEditorTimerHandle = ReturnType<typeof setTimeout> | number;
+
 export interface FileEditorClock {
-  setTimeout(callback: () => void, delayMs: number): ReturnType<typeof setTimeout>;
-  clearTimeout(handle: ReturnType<typeof setTimeout>): void;
+  setTimeout(callback: () => void, delayMs: number): FileEditorTimerHandle;
+  clearTimeout(handle: FileEditorTimerHandle): void;
 }
 
 const systemClock: FileEditorClock = {
@@ -63,7 +65,7 @@ export class FileEditorModel {
   private readonly clock: FileEditorClock;
   private readonly listeners = new Set<() => void>();
   private snapshot: FileEditorSnapshot;
-  private autosave: ReturnType<typeof setTimeout> | null = null;
+  private autosave: FileEditorTimerHandle | null = null;
   private saveSequence = 0;
   private disposed = false;
   private observedWhileSaving: FileEditorObservation | null = null;

@@ -1,7 +1,7 @@
 import { isChiefEphemeralSession, isChiefMainSession } from "@/protocol/agent-labels";
 import type { Agent } from "@/stores/session-store";
 import type { WorkspaceTabSnapshot } from "@/stores/workspace-layout-actions";
-import { isWorkspaceRootAgent } from "@/subagents/policies";
+import { isWorkspaceRootAgent } from "@/subagents/workspace-root-policy";
 import { normalizeWorkspaceOpaqueId } from "@/utils/workspace-identity";
 
 export interface WorkspaceAgentVisibility {

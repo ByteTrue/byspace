@@ -436,7 +436,7 @@ export function DaemonPasswordFormContent({
         <div className="flex flex-col gap-3">
           <div className="h-px bg-border" />
           <Button
-            variant="ghost"
+            variant="outline"
             className="text-destructive"
             onClick={handleRequestRemove}
             disabled={state.submitting}

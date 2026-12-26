@@ -1,6 +1,6 @@
 import { IDENTITY_COLOR_NAMES, type IdentityColorName } from "@/styles/identity-colors";
+import { HostAppearanceSchema } from "@/stores/host-appearance";
 import type { HostProfile } from "@/types/host-connection";
-import { z } from "zod";
 
 export type HostColor = "none" | IdentityColorName;
 
@@ -34,12 +34,6 @@ export interface HostAppearance {
   badgeDisplay: HostBadgeDisplay;
   icon?: string;
 }
-
-export const HostAppearanceSchema: z.ZodType<HostAppearance> = z.strictObject({
-  color: z.enum(["none", ...IDENTITY_COLOR_NAMES]),
-  badgeDisplay: z.enum(["auto", "name", "icon", "hidden"]),
-  icon: z.string().optional(),
-});
 
 export const DEFAULT_HOST_APPEARANCE: HostAppearance = {
   color: "none",

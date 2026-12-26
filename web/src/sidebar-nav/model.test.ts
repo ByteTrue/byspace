@@ -5,8 +5,8 @@ import {
   resolveSidebarNavItems,
   setSidebarNavItemCompact,
   setSidebarNavItemVisible,
-  type SidebarNavPreference,
 } from "./model";
+import type { SidebarNavPreference } from "@/stores/sidebar-nav-preference";
 
 // Plugin sidebar groups are retired (issue 025 C6); these tests cover the
 // builtin-only behavior that remains.

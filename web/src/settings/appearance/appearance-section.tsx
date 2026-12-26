@@ -14,7 +14,8 @@ import {
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, Monitor, Moon, Sun } from "lucide-react";
-import { SYNTAX_THEME_OPTIONS, type SyntaxThemeId, type SyntaxThemeOption } from "@/highlight";
+import { SYNTAX_THEME_OPTIONS } from "@/highlight/themes";
+import type { SyntaxThemeId, SyntaxThemeOption } from "@/highlight/themes";
 import { SettingsCard, SettingsSwitch } from "@/components/settings";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import {

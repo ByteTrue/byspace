@@ -1,8 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
-
-vi.hoisted(() => {
-  (globalThis as unknown as { __DEV__: boolean }).__DEV__ = false;
-});
+import { describe, expect, it } from "vitest";
 
 import {
   resolveWorkspaceHeader,

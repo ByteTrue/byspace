@@ -13,7 +13,12 @@ function createUuidV4(crypto: Pick<Crypto, "getRandomValues">): RandomUUID {
     .join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10, 16).join("")}` as RandomUUID;
 }
 
-export function installCryptoPolyfills(crypto: Crypto): void {
+export interface CryptoPolyfillTarget {
+  getRandomValues: Crypto["getRandomValues"];
+  randomUUID?: Crypto["randomUUID"];
+}
+
+export function installCryptoPolyfills(crypto: CryptoPolyfillTarget): void {
   if (typeof crypto.randomUUID === "function") return;
   crypto.randomUUID = () => createUuidV4(crypto);
 }

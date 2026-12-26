@@ -10,7 +10,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, ChevronDown, Layers } from "lucide-react";
 import { cn } from "cn";
-import type { AgentProfilePickerRow } from "@/agent-profiles";
+import type { AgentProfilePickerRow } from "@/agent-profiles/internal/use-agent-profile-picker";
 import { SettingsCard } from "@/components/settings";
 import {
   MODEL_PICKER_ROW_HEIGHT,

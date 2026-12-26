@@ -4,7 +4,7 @@ import { applyArchivedAgentCloseResults } from "@/hooks/use-archive-agent";
 import { i18n } from "@/i18n/i18next";
 import { getOpenAgentTabLabel } from "@/protocol/agent-labels";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { resolveCloseAgentTabPolicy } from "@/subagents";
+import { resolveCloseAgentTabPolicy } from "@/subagents/close-tab-policy";
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { getOrCreateConnectionId } from "@/utils/connection-id";

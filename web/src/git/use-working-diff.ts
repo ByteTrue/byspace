@@ -3,11 +3,8 @@ import {
   buildWorkspaceAttachmentScopeKey,
   useWorkspaceAttachmentsStore,
 } from "@/attachments/workspace-attachments-store";
-import {
-  buildReviewDraftKey,
-  useInlineReviewController,
-  useReviewAttachmentSnapshot,
-} from "@/review";
+import { buildReviewDraftKey, useReviewAttachmentSnapshot } from "@/review/store";
+import { useInlineReviewController } from "@/review/surface";
 import { useCheckoutDiffQuery } from "@/git/use-diff-query";
 import { useCheckoutStatusQuery } from "@/git/use-status-query";
 import { useWorkingDiffComparison } from "@/git/working-diff-comparison";

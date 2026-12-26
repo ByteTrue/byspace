@@ -6,16 +6,15 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useReviewDraftStore, type ReviewDraftComment } from "./store";
 import { buildReviewableDiffTargetKey, type ReviewableDiffTarget } from "@/git/diff-layout";
+import { getInlineReviewThreadState, getSplitInlineReviewThreadState } from "@/review/geometry";
 import {
-  getInlineReviewThreadState,
   getInlineReviewThreadViewportStyle,
-  getSplitInlineReviewThreadState,
   groupInlineReviewCommentsByTarget,
   InlineReviewEditor,
   InlineReviewThread,
   useInlineReviewController,
-  type InlineReviewActions,
-} from "./index";
+} from "@/review/surface";
+import type { InlineReviewActions } from "@/review/geometry";
 
 void testI18n;
 

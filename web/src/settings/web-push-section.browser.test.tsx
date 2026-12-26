@@ -8,6 +8,12 @@ import { page } from "vitest/browser";
 import { i18n } from "@/i18n/i18next";
 import { APP_SETTINGS_QUERY_KEY, DEFAULT_APP_SETTINGS } from "@/hooks/use-settings/storage";
 import type { PushConnection } from "@/push-notifications/internal/types";
+import {
+  createFakePushManager,
+  createFakePushRegistration,
+  createFakePushSubscription,
+  createFakePushWorker,
+} from "@/test/fake-push-registration";
 import { WebPushHostControls } from "./web-push-section";
 
 let root: Root | undefined;
@@ -23,43 +29,39 @@ it("reports registration and revocation failures in the host row and permits ret
   await i18n.changeLanguage("en");
   vi.stubGlobal("Notification", { permission: "granted" });
   let subscribed = false;
-  const subscription = {
-    options: { applicationServerKey: new Uint8Array([1, 2, 3]).buffer },
-    toJSON: () => ({
-      endpoint: "https://push.example/browser",
-      keys: { p256dh: "key", auth: "auth" },
-    }),
-    unsubscribe: async () => {
+  const subscription = createFakePushSubscription({
+    endpoint: "https://push.example/browser",
+    keys: { p256dh: "key", auth: "auth" },
+    onUnsubscribe: () => {
       subscribed = false;
-      return true;
     },
-  };
-  const registration = {
-    scope: `${location.origin}/push/browser-host/`,
-    update: async () => undefined,
-    active: {
-      state: "activated",
-      scriptURL: `${location.origin}/sw.js`,
-      postMessage: (_message: unknown, ports: MessagePort[]) => {
+  });
+  const active = createFakePushWorker({
+    scriptURL: `${location.origin}/sw.js`,
+    onMessage: (ports) => {
+      const port = ports[0];
+      if (port instanceof MessagePort) {
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- MessagePort.
-        ports[0]!.postMessage({ result: true });
-      },
+        port.postMessage({ result: true });
+      }
     },
-    pushManager: {
-      getSubscription: async () => (subscribed ? subscription : null),
-      subscribe: async () => {
-        subscribed = true;
-        return subscription;
-      },
+  });
+  const pushManager = createFakePushManager({
+    getSubscription: () => (subscribed ? subscription : null),
+    subscribe: () => {
+      subscribed = true;
+      return subscription;
     },
-  };
+  });
+  const registration = createFakePushRegistration({
+    scope: `${location.origin}/push/browser-host/`,
+    active,
+    pushManager,
+    subscription,
+  });
   // These are browser/daemon boundaries, not mocked application collaborators.
-  vi.spyOn(navigator.serviceWorker, "getRegistration").mockResolvedValue(
-    registration as unknown as ServiceWorkerRegistration,
-  );
-  vi.spyOn(navigator.serviceWorker, "register").mockResolvedValue(
-    registration as unknown as ServiceWorkerRegistration,
-  );
+  vi.spyOn(navigator.serviceWorker, "getRegistration").mockResolvedValue(registration);
+  vi.spyOn(navigator.serviceWorker, "register").mockResolvedValue(registration);
   const registerPushToken = vi
     .fn<PushConnection["registerPushToken"]>()
     .mockRejectedValueOnce(new Error("registration rejected"))

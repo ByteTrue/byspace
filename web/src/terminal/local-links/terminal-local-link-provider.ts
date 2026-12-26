@@ -3,12 +3,51 @@
  * Copyright (c) Microsoft Corporation.
  */
 
-import type { IBufferCell, IBufferRange, ILink, ILinkProvider, Terminal } from "@xterm/xterm";
+import type { IBufferRange, ILink } from "@xterm/xterm";
 import {
   detectTerminalLocalLinks,
   type TerminalLinkSuffix,
   type TerminalParsedLink,
 } from "./terminal-local-link-parsing";
+
+export interface TerminalLocalLinkCell {
+  getWidth(): number;
+  getChars(): string;
+}
+
+export interface TerminalLocalLinkLine {
+  readonly isWrapped: boolean;
+  readonly length: number;
+  translateToString(trimRight?: boolean): string;
+  getCell(x: number, cell?: TerminalLocalLinkCell): TerminalLocalLinkCell | undefined;
+}
+
+export interface TerminalLocalLinkTerminal {
+  readonly buffer: {
+    readonly active: {
+      readonly length: number;
+      getLine(y: number): TerminalLocalLinkLine | undefined;
+      getNullCell(): TerminalLocalLinkCell;
+    };
+  };
+}
+
+export interface TerminalLocalLinkActivationEvent {
+  preventDefault(): void;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+}
+
+export interface TerminalLocalFileLink extends Omit<ILink, "activate"> {
+  activate(event: TerminalLocalLinkActivationEvent, text: string): void;
+}
+
+export interface TerminalLocalFileLinkProvider {
+  provideLinks(
+    bufferLineNumber: number,
+    callback: (links: TerminalLocalFileLink[] | undefined) => void,
+  ): Promise<void>;
+}
 
 export interface TerminalLocalFileLinkSource {
   text: string;
@@ -28,7 +67,7 @@ export interface TerminalLocalFileLinkProviderOptions {
   openLink: (
     target: TerminalLocalFileLinkTarget,
     disposition: "main" | "side",
-    event: MouseEvent,
+    event: TerminalLocalLinkActivationEvent,
   ) => void;
 }
 
@@ -37,23 +76,23 @@ const MAX_LINK_LENGTH = 500;
 const MAX_RESOLVED_LINKS_IN_LINE = 10;
 
 export function createTerminalLocalFileLinkProvider(
-  terminal: Terminal,
+  terminal: TerminalLocalLinkTerminal,
   options: TerminalLocalFileLinkProviderOptions,
-): ILinkProvider {
-  return new TerminalLocalFileLinkProvider(terminal, options);
+): TerminalLocalFileLinkProvider {
+  return new TerminalLocalFileLinkProviderImpl(terminal, options);
 }
 
-class TerminalLocalFileLinkProvider implements ILinkProvider {
-  private readonly activeRequests = new Map<number, Promise<ILink[]>>();
+class TerminalLocalFileLinkProviderImpl implements TerminalLocalFileLinkProvider {
+  private readonly activeRequests = new Map<number, Promise<TerminalLocalFileLink[]>>();
 
   constructor(
-    private readonly terminal: Terminal,
+    private readonly terminal: TerminalLocalLinkTerminal,
     private readonly options: TerminalLocalFileLinkProviderOptions,
   ) {}
 
   async provideLinks(
     bufferLineNumber: number,
-    callback: (links: ILink[] | undefined) => void,
+    callback: (links: TerminalLocalFileLink[] | undefined) => void,
   ): Promise<void> {
     let activeRequest = this.activeRequests.get(bufferLineNumber);
     if (activeRequest) {
@@ -68,14 +107,14 @@ class TerminalLocalFileLinkProvider implements ILinkProvider {
     callback(links.length > 0 ? links : undefined);
   }
 
-  private async provideLinksForLine(bufferLineNumber: number): Promise<ILink[]> {
+  private async provideLinksForLine(bufferLineNumber: number): Promise<TerminalLocalFileLink[]> {
     const windowed = getWindowedLineContent(this.terminal, bufferLineNumber - 1);
     if (!windowed || windowed.text.length === 0 || windowed.text.length > MAX_LINE_LENGTH) {
       return [];
     }
 
     const parsedLinks = detectTerminalLocalLinks(windowed.text);
-    const links: ILink[] = [];
+    const links: TerminalLocalFileLink[] = [];
     let resolvedLinkCount = 0;
     for (const parsedLink of parsedLinks) {
       if (parsedLink.path.text.length > MAX_LINK_LENGTH) {
@@ -118,7 +157,7 @@ function createLocalFileLink(input: {
   source: TerminalLocalFileLinkSource;
   target: TerminalLocalFileLinkTarget;
   options: TerminalLocalFileLinkProviderOptions;
-}): ILink {
+}): TerminalLocalFileLink {
   return {
     range: input.range,
     text: input.source.text,
@@ -196,7 +235,7 @@ function getParsedLinkEndIndex(parsedLink: TerminalParsedLink): number {
 }
 
 function getWindowedLineContent(
-  terminal: Terminal,
+  terminal: TerminalLocalLinkTerminal,
   requestedLine: number,
 ): { text: string; startLine: number } | null {
   let startLine = requestedLine;
@@ -251,7 +290,7 @@ function getWindowedLineContent(
 }
 
 function toBufferRange(input: {
-  terminal: Terminal;
+  terminal: TerminalLocalLinkTerminal;
   startLine: number;
   startIndex: number;
   endIndex: number;
@@ -272,7 +311,7 @@ function toBufferRange(input: {
 }
 
 function mapStringOffsetToBuffer(
-  terminal: Terminal,
+  terminal: TerminalLocalLinkTerminal,
   startLine: number,
   offset: number,
 ): { y: number; x: number } | null {
@@ -290,7 +329,7 @@ function mapStringOffsetToBuffer(
       if (charsRemaining <= 0) {
         return { y, x: column };
       }
-      const currentCell = line.getCell(column, cell) as IBufferCell | undefined;
+      const currentCell = line.getCell(column, cell);
       const chars = currentCell?.getChars() ?? "";
       const width = currentCell?.getWidth() ?? 0;
       if (width) {
@@ -320,8 +359,8 @@ function mapStringOffsetToBuffer(
 }
 
 function isWrappedWideCharacterContinuation(input: {
-  buffer: Terminal["buffer"]["active"];
-  cell: IBufferCell;
+  buffer: TerminalLocalLinkTerminal["buffer"]["active"];
+  cell: TerminalLocalLinkCell;
   lineLength: number;
   column: number;
   y: number;

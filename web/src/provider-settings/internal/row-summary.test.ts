@@ -1,13 +1,12 @@
-import type { TFunction } from "i18next";
 import { describe, expect, it } from "vitest";
 import type { ProviderSnapshotEntry } from "@/protocol/agent-types";
 import { readRowSummary } from "./row-summary";
 
-const t = ((key: string, values?: Record<string, unknown>) => {
+const t = (key: string, values?: Record<string, unknown>) => {
   if (key === "settings.providers.models.many") return `${values?.count} models`;
   if (key === "settings.providers.models.one") return "1 model";
   return key;
-}) as unknown as TFunction;
+};
 
 function makeEntry(overrides: Partial<ProviderSnapshotEntry> = {}): ProviderSnapshotEntry {
   return {

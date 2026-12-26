@@ -1,7 +1,7 @@
 import type { AgentModelDefinition, ProviderSnapshotEntry } from "@/protocol/agent-types";
 import { ChiefProviderOptionsSchema } from "@/protocol/messages";
 import type { ChiefConfig, ChiefConfigPatch, ChiefProvider } from "@/protocol/messages";
-import type { TFunction } from "i18next";
+import type { Translate } from "@/i18n/translate";
 import { Check, CircleAlert, Copy, QrCode, RefreshCw } from "lucide-react";
 import QRCode from "qrcode";
 import {
@@ -177,7 +177,7 @@ function parsePositiveInt(raw: string): number | null {
 
 export function validateChiefSettingsDraft(
   draft: ChiefSettingsDraft,
-  t: TFunction,
+  t: Translate,
 ): ChiefSettingsValidationResult {
   const hbInterval = parsePositiveInt(draft.heartbeatIntervalMins);
   const heartbeatError =
@@ -258,7 +258,7 @@ export function buildChiefConfigPatch(draft: ChiefSettingsDraft): ChiefConfigPat
 
 function buildModelOptions(
   models: readonly AgentModelDefinition[],
-  t: TFunction,
+  t: Translate,
 ): SelectFieldOption<string>[] {
   const opts: SelectFieldOption<string>[] = [
     {
@@ -283,7 +283,7 @@ function buildModelOptions(
 
 function buildThinkingOptions(
   rawThinking: AgentModelDefinition["thinkingOptions"],
-  t: TFunction,
+  t: Translate,
 ): SelectFieldOption<string>[] {
   const opts: SelectFieldOption<string>[] = [
     {
@@ -637,7 +637,7 @@ interface ChiefTelegramCardProps {
   clearSaveError: () => void;
 }
 
-function resolveTelegramStatusText(connected: boolean, botUsername: string, t: TFunction): string {
+function resolveTelegramStatusText(connected: boolean, botUsername: string, t: Translate): string {
   if (!connected) {
     return t("settings.host.chief.telegram.disconnected");
   }
@@ -1034,7 +1034,7 @@ function useChiefCatalogOptions(
   entries: ReturnType<typeof useProvidersSnapshot>["entries"],
   provider: ChiefProvider,
   selectedModelId: string,
-  t: TFunction,
+  t: Translate,
 ): {
   modelOptions: SelectFieldOption<string>[];
   thinkingOptions: SelectFieldOption<string>[];

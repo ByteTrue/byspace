@@ -9,7 +9,7 @@ import {
   useEffect,
   useRef,
   useState,
-  type KeyboardEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
   type ReactNode,
 } from "react";
@@ -174,15 +174,24 @@ function initializeTrackRowTabStops(panel: HTMLDivElement | null) {
   }
 }
 
-export function handleTrackNavigation(event: KeyboardEvent<HTMLDivElement>) {
+export interface ComposerTrackNavigationEvent {
+  key: string;
+  target: EventTarget | null;
+  currentTarget: ParentNode;
+  preventDefault(): void;
+}
+
+export function handleTrackNavigation(event: ComposerTrackNavigationEvent) {
   if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
-  const row = (event.target as HTMLElement).closest("[data-composer-track-row]");
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const row = target.closest<HTMLElement>("[data-composer-track-row]");
   if (row !== event.target) return;
   const allRows = Array.from(
     event.currentTarget.querySelectorAll<HTMLElement>("[data-composer-track-row]"),
   );
   const rows = allRows.filter((candidate) => candidate.getAttribute("aria-disabled") !== "true");
-  const index = rows.indexOf(row as HTMLElement);
+  const index = row ? rows.indexOf(row) : -1;
   if (rows.length === 0) return;
   event.preventDefault();
   let next: HTMLElement;
@@ -227,7 +236,7 @@ export function ComposerTrackRow({
     onPress?.();
   }, [closeOnSelect, closePanel, disabled, onPress]);
   const handleKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLDivElement>) => {
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
       if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " "))
         return;
       event.preventDefault();

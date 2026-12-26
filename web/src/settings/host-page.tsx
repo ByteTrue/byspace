@@ -4,7 +4,7 @@ import { ArrowRightLeft, ChevronRight, Globe, Monitor, RotateCw } from "lucide-r
 import type { TFunction } from "i18next";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AgentProfilesPage } from "@/agent-profiles";
+import { AgentProfilesPage } from "@/agent-profiles/settings/agent-profiles-section";
 import { AgentSkillsSection } from "@/agent-skills";
 import { ChiefMemorySection } from "@/settings/chief-memory-section";
 import { ChiefRoutingSection } from "@/settings/chief-routing-section";
@@ -12,7 +12,11 @@ import { IdleRuntimeCleanupSection } from "@/settings/idle-runtime-cleanup-secti
 import { McpHubSettings } from "@/mcp-hub/settings";
 import { McpServerSettings } from "@/mcp-server/settings-page";
 import { ProviderAccountUsage } from "@/provider-settings/account-usage";
-import { ProviderList, ProviderRefreshButton, useProviderListRefresh } from "@/provider-settings";
+import {
+  ProviderList,
+  ProviderRefreshButton,
+  useProviderListRefresh,
+} from "@/provider-settings/provider-list";
 import { openProviderSettings } from "@/navigation/settings-navigation";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { SettingsTextArea } from "@/widgets/settings-textarea";

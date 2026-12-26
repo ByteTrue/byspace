@@ -2,7 +2,9 @@ import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject 
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import type { AgentProvider } from "@/protocol/agent-types";
-import type { AgentProfile, AgentProfilePicker, AgentProfileSeed } from "@/agent-profiles";
+import type { AgentProfile } from "@/protocol/messages";
+import type { AgentProfilePicker } from "@/agent-profiles/internal/use-agent-profile-picker";
+import type { AgentProfileSeed } from "@/agent-profiles/internal/profile-form-model";
 import { Button } from "@/ui/button";
 import {
   AdaptiveModalSheet,

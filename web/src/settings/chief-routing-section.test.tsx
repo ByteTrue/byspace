@@ -4,8 +4,11 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MutableDaemonConfig, MutableDaemonConfigPatch } from "@/protocol/messages";
-import type { TFunction } from "i18next";
+import type {
+  ChiefConfig,
+  MutableDaemonConfig,
+  MutableDaemonConfigPatch,
+} from "@/protocol/messages";
 import {
   buildChiefConfigPatch,
   buildChiefSettingsDraft,
@@ -16,7 +19,7 @@ import {
 
 const { configState, patchConfigMock, chiefStatusState } = vi.hoisted(() => ({
   configState: {
-    config: null as MutableDaemonConfig | null,
+    config: null as { chief?: ChiefConfig } | null,
     isLoading: false,
   },
   patchConfigMock: vi.fn(
@@ -55,7 +58,7 @@ const { configState, patchConfigMock, chiefStatusState } = vi.hoisted(() => ({
   },
 }));
 
-const tStub = ((key: string) => key) as unknown as TFunction;
+const tStub = (key: string) => key;
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -250,7 +253,7 @@ describe("ChiefRoutingSection component", () => {
           intervalHours: 6,
         },
       },
-    } as unknown as MutableDaemonConfig;
+    };
     patchConfigMock.mockClear();
     container = document.createElement("div");
     document.body.appendChild(container);

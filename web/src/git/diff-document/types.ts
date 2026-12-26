@@ -1,6 +1,6 @@
 import type { ParsedDiffFile } from "@/protocol/messages";
 import type { ReviewBatch } from "@/review/compact-delivery";
-import type { InlineReviewActions } from "@/review";
+import type { InlineReviewActions } from "@/review/geometry";
 import type { ReviewableDiffTarget } from "@/git/diff-layout";
 
 interface DiffDocumentBaseProps {
