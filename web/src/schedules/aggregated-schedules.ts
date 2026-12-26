@@ -1,4 +1,4 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { SchedulesClient } from "@/daemon/daemon-connection";
 import type { ScheduleSummary } from "@/protocol/schedule/types";
 import { toErrorMessage } from "@/lib/error-messages";
 
@@ -16,7 +16,7 @@ export interface ScheduleRuntimeSnapshot {
 }
 
 export interface ScheduleRuntime {
-  getDaemonConnection(serverId: string): Pick<DaemonConnection, "scheduleList"> | null;
+  getDaemonConnection(serverId: string): Pick<SchedulesClient, "scheduleList"> | null;
   getSnapshot(serverId: string): ScheduleRuntimeSnapshot | null | undefined;
 }
 

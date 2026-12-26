@@ -1,5 +1,5 @@
 import type {
-  DaemonConnection,
+  AgentClient,
   FetchAgentHistoryOptions,
   FetchAgentHistoryPageInfo,
 } from "@/daemon/daemon-connection";
@@ -60,7 +60,7 @@ export function agentHistoryRowKey(agent: { serverId: string; id: string }): str
   return `${agent.serverId}:${agent.id}`;
 }
 
-export type AgentHistoryConnection = Pick<DaemonConnection, "fetchAgentHistory">;
+export type AgentHistoryConnection = Pick<AgentClient, "fetchAgentHistory">;
 
 /**
  * A host that could not be reached while at least one other could. Its sessions

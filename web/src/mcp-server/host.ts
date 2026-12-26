@@ -16,7 +16,7 @@ export function mcpServerModelFor(serverId: string): McpServerModel {
     const runtime = getHostRuntimeStore();
     model = createMcpServerModel({
       // The daemon client implements more than this; the model needs only MCP Server calls.
-      getClient: (): McpServerClient | null => runtime.getDaemonConnection(serverId),
+      getClient: (): McpServerClient | null => runtime.getDaemonConnection(serverId)?.mcp ?? null,
       subscribe: (listener) => runtime.subscribe(serverId, listener),
     });
     models.set(serverId, model);

@@ -1,14 +1,16 @@
 import { expect, test, vi } from "vitest";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { ConnectionState } from "@/daemon/daemon-connection";
+import type { SessionOutboundMessage } from "@/protocol/messages";
 import { createRoutedTransportFactory } from "./routed-transport";
 
+type HostRouteFrameMessage = Extract<SessionOutboundMessage, { type: "hosts.route.frame" }>;
+type HostRouteClosedMessage = Extract<SessionOutboundMessage, { type: "hosts.route.closed" }>;
+
 function fakeOrigin() {
-  const messageListeners = new Map<
-    string,
-    Set<(message: { type: string; payload: Record<string, unknown> }) => void>
-  >();
+  const frameMessageListeners = new Set<(message: HostRouteFrameMessage) => void>();
+  const closedMessageListeners = new Set<(message: HostRouteClosedMessage) => void>();
   const frameListeners = new Set<(frame: { routeId: string; payload: Uint8Array }) => void>();
-  const statusListeners = new Set<(status: { status: string }) => void>();
+  const statusListeners = new Set<(status: ConnectionState) => void>();
   let resolveOpen: ((id: string) => void) | null = null;
   let rejectOpen: ((error: Error) => void) | null = null;
   const sentFrames: Array<{ routeId: string; data: string | Uint8Array }> = [];
@@ -17,20 +19,19 @@ function fakeOrigin() {
   const openCalls: Array<{ serverId: string; scopeId: string }> = [];
   const origin = {
     isConnected: true,
-    on(
-      type: string,
-      handler: (message: { type: string; payload: Record<string, unknown> }) => void,
-    ) {
-      const set = messageListeners.get(type) ?? new Set();
-      set.add(handler);
-      messageListeners.set(type, set);
-      return () => set.delete(handler);
+    onHostRouteFrame(handler: (message: HostRouteFrameMessage) => void) {
+      frameMessageListeners.add(handler);
+      return () => frameMessageListeners.delete(handler);
+    },
+    onHostRouteClosed(handler: (message: HostRouteClosedMessage) => void) {
+      closedMessageListeners.add(handler);
+      return () => closedMessageListeners.delete(handler);
     },
     subscribeHostFrames(handler: (frame: { routeId: string; payload: Uint8Array }) => void) {
       frameListeners.add(handler);
       return () => frameListeners.delete(handler);
     },
-    subscribeConnectionStatus(handler: (status: { status: string }) => void) {
+    subscribeConnectionStatus(handler: (status: ConnectionState) => void) {
       statusListeners.add(handler);
       handler({ status: "connected" });
       return () => statusListeners.delete(handler);
@@ -61,25 +62,25 @@ function fakeOrigin() {
     cancelledScopes,
     resolveRoute: (id: string) => resolveOpen?.(id),
     rejectRoute: (error: Error) => rejectOpen?.(error),
-    emitMessage: (type: string, payload: Record<string, unknown>) => {
-      for (const handler of messageListeners.get(type) ?? []) handler({ type, payload });
+    emitRouteFrame: (payload: HostRouteFrameMessage["payload"]) => {
+      for (const handler of frameMessageListeners) handler({ type: "hosts.route.frame", payload });
+    },
+    emitRouteClosed: (payload: HostRouteClosedMessage["payload"]) => {
+      for (const handler of closedMessageListeners)
+        handler({ type: "hosts.route.closed", payload });
     },
     emitFrame: (frame: { routeId: string; payload: Uint8Array }) => {
       for (const handler of frameListeners) handler(frame);
     },
-    emitStatus: (status: string) => {
-      for (const handler of statusListeners) handler({ status });
+    emitStatus: (status: ConnectionState) => {
+      for (const handler of statusListeners) handler(status);
     },
   };
 }
 
 test("routed transport opens a host route and forwards text and binary frames", async () => {
   const fake = fakeOrigin();
-  const factory = createRoutedTransportFactory(
-    () => fake.origin as unknown as DaemonConnection,
-    "srv_b",
-    "scope_1",
-  );
+  const factory = createRoutedTransportFactory(() => fake.origin, "srv_b", "scope_1");
   const transport = factory({ url: "ws://routed-host/ws" });
   const onOpen = vi.fn();
   const onMessage = vi.fn();
@@ -99,7 +100,7 @@ test("routed transport opens a host route and forwards text and binary frames", 
     { routeId: "route_1", data: new Uint8Array([1, 2, 3]) },
   ]);
 
-  fake.emitMessage("hosts.route.frame", {
+  fake.emitRouteFrame({
     subscriptionId: "route_1",
     data: '{"ok":true}',
     binary: false,
@@ -108,7 +109,7 @@ test("routed transport opens a host route and forwards text and binary frames", 
   fake.emitFrame({ routeId: "route_1", payload: new Uint8Array([9, 8]) });
   expect(onMessage).toHaveBeenLastCalledWith(new Uint8Array([9, 8]), true);
 
-  fake.emitMessage("hosts.route.closed", {
+  fake.emitRouteClosed({
     subscriptionId: "route_1",
     code: "resource_limit",
     message: "Host channel output limit reached",
@@ -120,7 +121,7 @@ test("routed transport opens a host route and forwards text and binary frames", 
 test("routed transport surfaces route-open errors and origin disconnects", async () => {
   const fake = fakeOrigin();
   const transport = createRoutedTransportFactory(
-    () => fake.origin as unknown as DaemonConnection,
+    () => fake.origin,
     "srv_b",
     "scope_2",
   )({
@@ -136,7 +137,7 @@ test("routed transport surfaces route-open errors and origin disconnects", async
 
   const fake2 = fakeOrigin();
   const transport2 = createRoutedTransportFactory(
-    () => fake2.origin as unknown as DaemonConnection,
+    () => fake2.origin,
     "srv_b",
     "scope_3",
   )({
@@ -146,14 +147,14 @@ test("routed transport surfaces route-open errors and origin disconnects", async
   transport2.onClose(onClose2);
   fake2.resolveRoute("route_2");
   await vi.waitFor(() => expect(fake2.sentFrames).toEqual([]));
-  fake2.emitStatus("disconnected");
+  fake2.emitStatus({ status: "disconnected" });
   await vi.waitFor(() => expect(onClose2).toHaveBeenCalled());
 });
 
 test("closing a routed transport before or after opening cancels the right route", async () => {
   const fake = fakeOrigin();
   const transport = createRoutedTransportFactory(
-    () => fake.origin as unknown as DaemonConnection,
+    () => fake.origin,
     "srv_b",
     "scope_4",
   )({
@@ -164,7 +165,7 @@ test("closing a routed transport before or after opening cancels the right route
 
   const fake2 = fakeOrigin();
   const transport2 = createRoutedTransportFactory(
-    () => fake2.origin as unknown as DaemonConnection,
+    () => fake2.origin,
     "srv_b",
     "scope_5",
   )({

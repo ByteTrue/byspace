@@ -1,6 +1,6 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
 
-type TimelineConnection = Pick<DaemonConnection, "fetchAgentTimeline">;
+type TimelineConnection = Pick<AgentClient, "fetchAgentTimeline">;
 type TimelineRequest = Parameters<TimelineConnection["fetchAgentTimeline"]>[1];
 type TimelinePage = Awaited<ReturnType<TimelineConnection["fetchAgentTimeline"]>>;
 

@@ -8,7 +8,7 @@ import {
 import { useTranslation } from "react-i18next";
 import type {
   CreateScheduleOptions,
-  DaemonConnection,
+  SchedulesClient,
   UpdateScheduleOptions,
 } from "@/daemon/daemon-connection";
 import type { ScheduleSummary } from "@/protocol/schedule/types";
@@ -51,7 +51,20 @@ export function updateAggregatedSchedulesData(
   return { ...current, data: updateSchedules(current.data) };
 }
 
-function requireConnection(serverId: string, unavailableMessage: string): DaemonConnection {
+type ScheduleMutationsConnection = Pick<
+  SchedulesClient,
+  | "scheduleCreate"
+  | "scheduleUpdate"
+  | "schedulePause"
+  | "scheduleResume"
+  | "scheduleDelete"
+  | "scheduleRunOnce"
+>;
+
+function requireConnection(
+  serverId: string,
+  unavailableMessage: string,
+): ScheduleMutationsConnection {
   const connection = useSessionStore.getState().sessions[serverId]?.connection ?? null;
   if (!connection) {
     throw new Error(unavailableMessage);
