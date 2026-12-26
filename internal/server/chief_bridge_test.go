@@ -149,16 +149,21 @@ func TestChiefBridgeEnsureMainAgentReusesSessionDuringBroadcast(t *testing.T) {
 	srv := newTestServer(t, t.TempDir())
 	broadcastStarted := make(chan struct{}, 1)
 	resumeBroadcast := make(chan struct{})
-	sink := &recordingSink{onText: func(string) {
+	sink := &recordingSink{onText: func(text string) {
+		var frame struct {
+			Message struct{ Type string } `json:"message"`
+		}
+		if json.Unmarshal([]byte(text), &frame) != nil || frame.Message.Type != "agent_update" {
+			return
+		}
 		select {
 		case broadcastStarted <- struct{}{}:
 			<-resumeBroadcast
 		default:
 		}
 	}}
-	srv.mu.Lock()
-	srv.connections[sink] = true
-	srv.mu.Unlock()
+	addConnectedSink(srv, sink)
+	defer srv.cleanupConnection(sink)
 
 	created := make(chan error, 1)
 	go func() {
