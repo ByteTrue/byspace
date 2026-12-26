@@ -35,8 +35,41 @@ import type {
 
 const CODE_LEFT_PADDING = 8;
 
+export interface DiffPaintTextMetrics {
+  width: number;
+  actualBoundingBoxAscent: number;
+  actualBoundingBoxDescent: number;
+}
+
+export interface DiffPaintContext {
+  fillStyle: string | CanvasGradient | CanvasPattern;
+  strokeStyle: string | CanvasGradient | CanvasPattern;
+  lineWidth: number;
+  lineCap: CanvasLineCap;
+  lineJoin: CanvasLineJoin;
+  globalAlpha: number;
+  font: string;
+  textBaseline: CanvasTextBaseline;
+  setTransform(a: number, b: number, c: number, d: number, e: number, f: number): void;
+  clearRect(x: number, y: number, width: number, height: number): void;
+  fillRect(x: number, y: number, width: number, height: number): void;
+  save(): void;
+  restore(): void;
+  beginPath(): void;
+  rect(x: number, y: number, width: number, height: number): void;
+  clip(): void;
+  fillText(text: string, x: number, y: number): void;
+  measureText(text: string): DiffPaintTextMetrics;
+  translate(x: number, y: number): void;
+  scale(x: number, y: number): void;
+  roundRect(x: number, y: number, width: number, height: number, radii: number): void;
+  moveTo(x: number, y: number): void;
+  lineTo(x: number, y: number): void;
+  stroke(): void;
+}
+
 export interface PaintWebViewportInput {
-  context: CanvasRenderingContext2D;
+  context: DiffPaintContext;
   model: DiffDocumentModel;
   palette: DiffPalette;
   typography: DiffTypography;
@@ -129,7 +162,7 @@ export function paintWebViewport(input: PaintWebViewportInput): void {
 }
 
 export function paintWebFileHeader(input: {
-  context: CanvasRenderingContext2D;
+  context: DiffPaintContext;
   file: DiffFileSection;
   palette: DiffPalette;
   typography: DiffHeaderTypography;
@@ -199,13 +232,13 @@ export function paintWebFileHeader(input: {
   context.restore();
 }
 
-function centeredTextBaseline(context: CanvasRenderingContext2D, centerY: number): number {
+function centeredTextBaseline(context: DiffPaintContext, centerY: number): number {
   const metrics = context.measureText("Mg");
   return centerY + (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2 + 1;
 }
 
 function fitHeaderText(
-  context: CanvasRenderingContext2D,
+  context: DiffPaintContext,
   name: string,
   directory: string,
   available: number,
@@ -220,11 +253,7 @@ function fitHeaderText(
   };
 }
 
-function truncateCanvasText(
-  context: CanvasRenderingContext2D,
-  text: string,
-  maximumWidth: number,
-): string {
+function truncateCanvasText(context: DiffPaintContext, text: string, maximumWidth: number): string {
   if (context.measureText(text).width <= maximumWidth) return text;
   const ellipsis = "…";
   if (context.measureText(ellipsis).width > maximumWidth) return "";
@@ -240,7 +269,7 @@ function truncateCanvasText(
 }
 
 function paintChangeIcon(
-  context: CanvasRenderingContext2D,
+  context: DiffPaintContext,
   file: DiffFileSection,
   x: number,
   y: number,

@@ -83,7 +83,7 @@ import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { usePublishWorkingDiffAttachment, useWorkingDiff } from "@/git/use-working-diff";
 import type { CheckoutStatusPayload } from "@/git/use-status-query";
 import { DiffTooLargeState } from "@/git/diff-too-large-state";
-import { useWorkspaceFileActions } from "@/workspace/file-actions";
+import { useWorkspaceFileActions } from "@/workspace/file-actions/use-workspace-file-actions";
 import { PullRequestStateIcon } from "@/git/pull-request-state-icon";
 import { openExternalUrl } from "@/platform/open-external-url";
 import { openWorkspacePullRequest } from "@/workspace-tabs/open-supporting-view";

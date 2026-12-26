@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { TFunction } from "i18next";
 import type { DaemonSessionSummary } from "@/protocol/messages";
 import {
   describeSessionStatus,
@@ -32,12 +31,13 @@ const translations: Record<string, string> = {
   "devices.status.reconnecting": "Reconnecting",
 };
 
-const t = ((key: string, options?: { host?: string }) => {
-  if (key === "devices.transport.via" && options?.host) {
-    return `Via ${options.host}`;
+const t = (key: string, options?: Record<string, unknown>) => {
+  const host = typeof options?.host === "string" ? options.host : undefined;
+  if (key === "devices.transport.via" && host) {
+    return `Via ${host}`;
   }
   return translations[key] ?? key;
-}) as unknown as TFunction;
+};
 
 function makeSession(overrides: Partial<DaemonSessionSummary> = {}): DaemonSessionSummary {
   return {

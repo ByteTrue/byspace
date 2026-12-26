@@ -1,6 +1,12 @@
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  createFakePushManager,
+  createFakePushRegistration,
+  createFakePushSubscription,
+  createFakePushWorker,
+} from "@/test/fake-push-registration";
+import {
   DEFAULT_APP_SETTINGS,
   APP_SETTINGS_KEY,
   APP_SETTINGS_QUERY_KEY,
@@ -25,38 +31,37 @@ let statusListener: Parameters<PushConnection["host"]["subscribeConnectionStatus
 let values: Map<string, string>;
 let subscribed: boolean;
 
-function createRegistration() {
-  const subscription = {
-    options: { applicationServerKey: new Uint8Array([1, 2, 3]).buffer },
-    toJSON: () => ({
-      endpoint: "https://push.example/device",
-      keys: { p256dh: "public", auth: "auth" },
-    }),
-    unsubscribe: vi.fn(async () => {
+function createRegistration(): ReturnType<typeof createFakePushRegistration> {
+  const subscription = createFakePushSubscription({
+    endpoint: "https://push.example/device",
+    keys: { p256dh: "public", auth: "auth" },
+    onUnsubscribe: () => {
       subscribed = false;
-      return true;
-    }),
-  };
-  return {
-    scope: "https://app.example/push/s1/",
-    update: vi.fn(async () => undefined),
-    active: {
-      state: "activated",
-      scriptURL: "https://app.example/sw.js",
-      postMessage: vi.fn((_message: unknown, ports: MessagePort[]) => {
+    },
+  });
+  const active = createFakePushWorker({
+    scriptURL: "https://app.example/sw.js",
+    onMessage: (ports) => {
+      const port = ports[0];
+      if (port instanceof MessagePort) {
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- MessagePort, not Window.
-        ports[0]!.postMessage({ result: true });
-      }),
+        port.postMessage({ result: true });
+      }
     },
-    pushManager: {
-      getSubscription: async () => (subscribed ? subscription : null),
-      subscribe: vi.fn(async () => {
-        subscribed = true;
-        return subscription;
-      }),
+  });
+  const pushManager = createFakePushManager({
+    getSubscription: () => (subscribed ? subscription : null),
+    subscribe: () => {
+      subscribed = true;
+      return subscription;
     },
+  });
+  return createFakePushRegistration({
+    scope: "https://app.example/push/s1/",
+    active,
+    pushManager,
     subscription,
-  };
+  });
 }
 
 beforeEach(() => {
@@ -149,11 +154,15 @@ it("updates an existing worker before its first policy message", async () => {
   const order: string[] = [];
   registration.update.mockImplementation(async () => {
     order.push("update");
+    return registration;
   });
-  registration.active.postMessage.mockImplementation((message: unknown, ports: MessagePort[]) => {
+  registration.active.postMessage.mockImplementation((_message, transferOrOptions) => {
     order.push("message");
-    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- MessagePort, not Window.
-    ports[0]!.postMessage({ result: true });
+    const port = Array.isArray(transferOrOptions) ? transferOrOptions[0] : undefined;
+    if (port instanceof MessagePort) {
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- MessagePort, not Window.
+      port.postMessage({ result: true });
+    }
   });
   expect(await enableWebPush(input())).toBe("enabled");
   expect(order[0]).toBe("update");
@@ -283,6 +292,7 @@ it("waits for the scoped worker to activate before subscribing", async () => {
   });
   registration.update.mockImplementation(async () => {
     expect(installing.state).toBe("activated");
+    return registration;
   });
   const register = vi.fn(async () => ({ ...registration, active: null, installing }));
   vi.stubGlobal("navigator", {
@@ -295,8 +305,7 @@ it("waits for the scoped worker to activate before subscribing", async () => {
   installing.state = "activated";
   installing.dispatchEvent(new Event("statechange"));
   // getState must see the newly activated registration too.
-  navigator.serviceWorker.getRegistration = async () =>
-    registration as unknown as ServiceWorkerRegistration;
+  navigator.serviceWorker.getRegistration = async () => registration;
   expect(await enabling).toBe("enabled");
 });
 

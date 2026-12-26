@@ -66,7 +66,8 @@ import {
   type FileFilterMatch,
 } from "@/file-explorer/filter";
 import { useScrollToRevealedEntry } from "@/file-explorer/use-scroll-to-revealed-entry";
-import { useWorkspaceFileActions, type WorkspaceFileCommands } from "@/workspace/file-actions";
+import { useWorkspaceFileActions } from "@/workspace/file-actions/use-workspace-file-actions";
+import type { WorkspaceFileCommands } from "@/workspace/file-actions/internal/commands";
 import { usePanelStore, type ExpandedPathsUpdate, type SortOption } from "@/stores/panel-store";
 import { buildAbsoluteExplorerPath } from "@/file-explorer/explorer-paths";
 import { isHiddenExplorerPath } from "@/file-explorer/visibility";

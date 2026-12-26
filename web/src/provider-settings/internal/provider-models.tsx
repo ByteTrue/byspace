@@ -23,10 +23,8 @@ import { Input } from "@/ui/input";
 import { Spinner } from "@/ui/spinner";
 import { SearchField } from "@/widgets/search-field";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
-import {
-  resolveProviderDiscoveredModels,
-  type ProviderDiscoveredModelsCache,
-} from "./discovered-models";
+import { resolveProviderDiscoveredModels } from "@/app/provider-diagnostic-models";
+import type { ProviderDiscoveredModelsCache } from "@/app/provider-diagnostic-models";
 import type { ProviderEntry } from "./provider-config";
 import { ProviderRefreshButton, useCheckedLabel, type ProviderRefresh } from "./provider-refresh";
 import { arrangeShownFirst, countShownModels } from "./shown-models";

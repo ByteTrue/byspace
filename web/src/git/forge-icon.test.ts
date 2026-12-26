@@ -35,10 +35,10 @@ describe("getForgeBrandColorMapping", () => {
       return;
     }
     const mapping = getForgeBrandColorMapping(branded.id);
-    expect(mapping?.({ colorScheme: "light" } as never)).toEqual({
+    expect(mapping?.({ colorScheme: "light" })).toEqual({
       color: branded.brandColor.light,
     });
-    expect(mapping?.({ colorScheme: "dark" } as never)).toEqual({
+    expect(mapping?.({ colorScheme: "dark" })).toEqual({
       color: branded.brandColor.dark,
     });
   });

@@ -1,8 +1,12 @@
-import { isSyntaxThemeId, type SyntaxThemeId } from "@/highlight";
+import { isSyntaxThemeId } from "@/highlight/themes";
+import type { SyntaxThemeId } from "@/highlight/themes";
 import type { ActiveTurnBehavior } from "@/protocol/messages";
 import type { QueryClient } from "@tanstack/react-query";
 import type { AppLanguage } from "@/i18n/locales";
-import { SidebarNavPreferenceSchema, type SidebarNavPreference } from "@/sidebar-nav/model";
+import {
+  SidebarNavPreferenceSchema,
+  type SidebarNavPreference,
+} from "@/stores/sidebar-nav-preference";
 import {
   DEFAULT_SIDEBAR_CHECKS_DISPLAY,
   type SidebarChecksDisplay,

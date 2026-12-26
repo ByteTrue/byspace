@@ -1,6 +1,7 @@
 import { IDBFactory } from "fake-indexeddb";
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@/protocol/notification-preferences";
 import { notificationLaunchRoute } from "@/app/notification-routing";
+import { runInNewContext } from "node:vm";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -41,13 +42,16 @@ function loadWorker(options: { clients?: FakeClient[]; database?: IDBFactory } =
     },
   };
 
-  // eslint-disable-next-line no-new-func -- loading the static worker under a fake global is the point.
-  new Function("self", "indexedDB", "MessageChannel", "Notification", source)(
+  runInNewContext(source, {
     self,
-    options.database ?? new IDBFactory(),
+    indexedDB: options.database ?? new IDBFactory(),
     MessageChannel,
-    { permission: "granted" },
-  );
+    Notification: { permission: "granted" },
+    URL,
+    URLSearchParams,
+    setTimeout,
+    clearTimeout,
+  });
 
   const dispatch = async (type: string, event: Record<string, unknown>) => {
     const listener = listeners.get(type);

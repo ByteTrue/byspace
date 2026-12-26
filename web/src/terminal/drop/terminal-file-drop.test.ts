@@ -7,31 +7,36 @@ import {
   prepareDroppedPathsForTerminal,
 } from "./terminal-file-drop";
 
-function dataTransfer(input: { types?: string[]; files?: File[] }): DataTransfer {
+function dataTransfer(input: { types?: string[]; files?: object[] }): {
+  types: string[];
+  files: object[];
+} {
   return {
     types: input.types ?? [],
     files: input.files ?? [],
-  } as unknown as DataTransfer;
+  };
 }
 
-function fakeFile(input: { name: string; legacyPath?: string }): File {
-  const file = { name: input.name } as unknown as File;
+function fakeFile(input: { name: string; legacyPath?: string }): { name: string; path?: string } {
+  const file: { name: string; path?: string } = { name: input.name };
   if (input.legacyPath !== undefined) {
-    Object.defineProperty(file, "path", {
-      configurable: true,
-      value: input.legacyPath,
-    });
+    file.path = input.legacyPath;
   }
   return file;
 }
 
-function makeNode(children: readonly EventTarget[] = []): EventTarget {
-  return {
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => false,
-    contains: (other: EventTarget | null) => other !== null && children.includes(other),
-  } as unknown as EventTarget;
+class FakeDropNode extends EventTarget {
+  constructor(private readonly children: readonly EventTarget[] = []) {
+    super();
+  }
+
+  contains(other: EventTarget | null): boolean {
+    return other !== null && this.children.includes(other);
+  }
+}
+
+function makeNode(children: readonly EventTarget[] = []): FakeDropNode {
+  return new FakeDropNode(children);
 }
 
 describe("terminal file drop", () => {

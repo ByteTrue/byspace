@@ -4985,17 +4985,13 @@ describe("HostRuntimeStore", () => {
         getConnectionId: async () => "cid_test_runtime",
       },
     });
-    (
-      store as unknown as {
-        hosts: HostProfile[];
-      }
-    ).hosts = [
-      makeHost({
-        serverId: "local:lan:6767",
-        label: "local:lan:6767",
-        connections: [connection],
-      }),
-    ];
+    // replaceHosts goes through the same in-memory sync path as direct pairing.
+    const profile = makeHost({
+      serverId: "local:lan:6767",
+      label: "local:lan:6767",
+      connections: [connection],
+    });
+    store.replaceHosts([profile]);
 
     await store.probeAndUpsertConnection({ connection });
 

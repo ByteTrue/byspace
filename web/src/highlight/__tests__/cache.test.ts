@@ -4,7 +4,7 @@ import {
   highlightToKeyedLines,
   MAX_HIGHLIGHT_CHARS,
   tokenizeToLines,
-} from "./cache";
+} from "../cache";
 
 describe("extensionFromPath", () => {
   it("extracts a lowercased extension regardless of absolute/relative path", () => {

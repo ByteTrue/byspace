@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement, type KeyboardEvent } from "react";
+import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import { ComposerTrackBar, ComposerTrackPill, handleTrackNavigation } from "./tracks";
@@ -15,7 +15,7 @@ function dispatch(target: HTMLElement, currentTarget: HTMLElement, key: string) 
     preventDefault: () => {
       prevented = true;
     },
-  } as unknown as KeyboardEvent<HTMLDivElement>);
+  });
   return prevented;
 }
 

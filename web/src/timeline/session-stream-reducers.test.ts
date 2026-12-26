@@ -4681,7 +4681,7 @@ describe("processAgentStreamEvent", () => {
         },
         error: null,
       },
-    } as unknown as AgentStreamEventPayload;
+    };
     const currentCursor: TimelineCursor = {
       epoch: "epoch-1",
       startSeq: 1,

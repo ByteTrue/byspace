@@ -8,11 +8,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { LigaturesAddon } from "@xterm/addon-ligatures/lib/addon-ligatures.mjs";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import type { TerminalState } from "@/protocol/messages";
-import {
-  type TerminalInputModeState,
-  TerminalInputModeTracker,
-  terminalInputModeStatesEqual,
-} from "@/protocol/terminal-input-mode";
+import type { TerminalInputModeState } from "@/protocol/terminal-input-mode";
 import {
   type PendingTerminalModifiers,
   isAppleHandheldPlatform,
@@ -22,7 +18,8 @@ import {
   normalizeTerminalTransportKey,
   shouldInterceptDomTerminalKey,
 } from "@/terminal/keys";
-import { renderTerminalSnapshotToAnsi } from "./terminal-snapshot";
+import { renderTerminalSnapshotToAnsi } from "@/protocol/terminal-snapshot";
+import { TerminalOutputPipeline, type TerminalOutputSurface } from "./terminal-output-pipeline";
 import {
   createTerminalLocalFileLinkProvider,
   type TerminalLocalFileLinkSource,
@@ -30,9 +27,37 @@ import {
 } from "../local-links/terminal-local-link-provider";
 import type { TerminalClipboardWriter } from "./terminal-clipboard-writer";
 import { resolveTerminalFontFamily, resolveTerminalFontSize } from "./terminal-font";
-import { nativePerformanceTrace, traceInstant } from "@/performance/native-trace";
 
 export type TerminalOutputData = Uint8Array;
+
+export interface TerminalLinkHandlerEvent {
+  preventDefault?(): void;
+}
+
+export interface TerminalLinkHandler {
+  activate(event: TerminalLinkHandlerEvent, text: string): void;
+}
+
+export function createTerminalLinkHandler(
+  onOpenExternalUrl: (url: string) => void,
+): TerminalLinkHandler {
+  return {
+    activate: (event, text) => {
+      event.preventDefault?.();
+      onOpenExternalUrl(text);
+    },
+  };
+}
+
+export interface TerminalEmulatorWebglAddon {
+  activate(terminal: Terminal): void;
+  onContextLoss(callback: () => void): void;
+  dispose(): void;
+}
+
+export interface TerminalEmulatorRuntimeAdapters {
+  createWebglAddon?: () => TerminalEmulatorWebglAddon;
+}
 
 export interface TerminalClipboardImage {
   bytes: Uint8Array;
@@ -123,15 +148,6 @@ interface TerminalEmulatorRuntimeDisposables {
   disposeTerminal: () => void;
 }
 
-interface TerminalOutputOperation {
-  type: "write" | "clear" | "snapshot";
-  data: TerminalOutputData;
-  rows?: number;
-  cols?: number;
-  suppressInput?: boolean;
-  onCommitted?: () => void;
-}
-
 declare global {
   interface Window {
     __byspaceTerminal?: Terminal;
@@ -157,9 +173,6 @@ const isAppleHandheld =
 const DEFAULT_TOUCH_SCROLL_LINE_HEIGHT_PX = 18;
 const TOUCH_SELECTION_LONG_PRESS_MS = 500;
 const FIT_TIMEOUT_DELAYS_MS = [0, 16, 48, 120, 250, 500, 1_000, 2_000];
-const OUTPUT_OPERATION_TIMEOUT_MS = 5_000;
-const EMPTY_TERMINAL_OUTPUT = new Uint8Array(0);
-const RESET_TERMINAL_OUTPUT = new Uint8Array([0x1b, 0x63]);
 const MAX_TERMINAL_CLIPBOARD_IMAGE_BYTES = 50 * 1024 * 1024;
 const TERMINAL_CLIPBOARD_IMAGE_EXTENSIONS: Readonly<Record<string, string>> = {
   "image/png": "png",
@@ -255,16 +268,6 @@ export function encodeTerminalOutput(text: string): TerminalOutputData {
   return terminalOutputEncoder.encode(text);
 }
 
-function prependTerminalOutput(
-  prefix: TerminalOutputData,
-  data: TerminalOutputData,
-): TerminalOutputData {
-  const output = new Uint8Array(prefix.length + data.length);
-  output.set(prefix, 0);
-  output.set(data, prefix.length);
-  return output;
-}
-
 function withOverviewRulerBorderHidden(theme: ITheme): ITheme {
   return {
     ...theme,
@@ -284,25 +287,22 @@ export class TerminalEmulatorRuntime {
   private fitAndEmitResize: ((input?: TerminalResizeRequest) => void) | null = null;
   private lastSize: { rows: number; cols: number } | null = null;
   private cleanup: (() => void) | null = null;
-  private outputOperations: TerminalOutputOperation[] = [];
-  private inFlightOutputOperation: TerminalOutputOperation | null = null;
-  private inFlightOutputOperationTimeout: ReturnType<typeof setTimeout> | null = null;
-  // Plain writes are submitted to xterm without waiting, so their onCommitted callbacks are
-  // pending until xterm commits the write. unmount() disposes xterm before those fire, so we
-  // track them here to flush remaining callbacks and avoid stalling upstream backpressure.
-  private pendingWriteCommits = new Set<() => void>();
-  // True once a plain write has been submitted to xterm that no later barrier has gated
-  // yet. A barrier only needs the sentinel-write gate when this is set; at mount or right
-  // after another barrier it's false and the barrier applies immediately, saving a parse
-  // cycle of latency. Cleared when a barrier starts (it gates every write before it).
-  private hasUngatedWrites = false;
-  private readonly inputModeDecoder = new TextDecoder();
-  private suppressInput = false;
-  private readonly inputModeTracker = new TerminalInputModeTracker();
-  private lastInputModeState: TerminalInputModeState = this.inputModeTracker.getState();
+  private readonly outputPipeline: TerminalOutputPipeline;
+  private readonly createWebglAddon: () => TerminalEmulatorWebglAddon;
   private themeBackgroundElements: HTMLElement[] = [];
   private touchSelectionEnabled = false;
   private clipboardPasteQueue: Promise<void> = Promise.resolve();
+
+  constructor(input?: { adapters?: TerminalEmulatorRuntimeAdapters }) {
+    this.createWebglAddon =
+      input?.adapters?.createWebglAddon ??
+      (() => new WebglAddon() satisfies TerminalEmulatorWebglAddon);
+    this.outputPipeline = new TerminalOutputPipeline({
+      onInputModeChange: (state) => {
+        this.callbacks.onInputModeChange?.(state);
+      },
+    });
+  }
 
   private handleVisibilityRestore = (): void => {
     if (typeof document !== "undefined" && document.visibilityState !== "visible") {
@@ -454,7 +454,7 @@ export class TerminalEmulatorRuntime {
   }
 
   getInputModeState(): TerminalInputModeState {
-    return this.inputModeTracker.getState();
+    return this.outputPipeline.getInputModeState();
   }
 
   mount(input: TerminalEmulatorRuntimeMountInput): void {
@@ -462,8 +462,7 @@ export class TerminalEmulatorRuntime {
 
     input.host.innerHTML = "";
     this.lastSize = null;
-    this.inputModeTracker.reset();
-    this.emitInputModeChange();
+    this.outputPipeline.resetAfterUnmount();
 
     const terminal = new Terminal({
       allowProposedApi: true,
@@ -473,12 +472,9 @@ export class TerminalEmulatorRuntime {
       fontFamily: resolveTerminalFontFamily(input.fontFamily),
       fontSize: resolveTerminalFontSize(input.fontSize),
       lineHeight: 1.0,
-      linkHandler: {
-        activate: (event, text) => {
-          event.preventDefault?.();
-          void this.callbacks.onOpenExternalUrl?.(text);
-        },
-      },
+      linkHandler: createTerminalLinkHandler((text) => {
+        void this.callbacks.onOpenExternalUrl?.(text);
+      }),
       macOptionIsMeta: true,
       minimumContrastRatio: 1,
       rescaleOverlappingGlyphs: true,
@@ -490,7 +486,7 @@ export class TerminalEmulatorRuntime {
     });
     const fitAddon = new FitAddon();
     const unicode11Addon = new Unicode11Addon();
-    let webglAddon: WebglAddon | null = null;
+    let webglAddon: TerminalEmulatorWebglAddon | null = null;
     let imageAddon: ImageAddon | null = null;
     let canSignalRendererReady = false;
     let didSignalRendererReady = false;
@@ -584,7 +580,7 @@ export class TerminalEmulatorRuntime {
       webglAddonRaf = null;
       try {
         disposeWebglRenderer();
-        webglAddon = new WebglAddon();
+        webglAddon = this.createWebglAddon();
         webglAddon.onContextLoss(() => {
           disposeWebglRenderer();
         });
@@ -608,6 +604,7 @@ export class TerminalEmulatorRuntime {
 
     this.terminal = terminal;
     this.fitAddon = fitAddon;
+    this.outputPipeline.attach(terminal satisfies TerminalOutputSurface);
     window.__byspaceTerminal = terminal;
 
     const fitAndEmitResize = (resizeInput?: TerminalResizeRequest): void => {
@@ -661,7 +658,7 @@ export class TerminalEmulatorRuntime {
     fitAndEmitResize({ forceRefresh: true, shouldClaim: false });
 
     const inputDisposable = terminal.onData((data) => {
-      if (this.suppressInput) {
+      if (this.outputPipeline.inputSuppressed) {
         return;
       }
       this.callbacks.onInput?.(data);
@@ -707,7 +704,7 @@ export class TerminalEmulatorRuntime {
         return true;
       }
 
-      const inputModeState = this.inputModeTracker.getState();
+      const inputModeState = this.outputPipeline.getInputModeState();
       if (
         !shouldInterceptDomTerminalKey({
           key: normalizedKey,
@@ -716,7 +713,7 @@ export class TerminalEmulatorRuntime {
           altKey: event.altKey,
           metaKey: event.metaKey,
           pendingModifiers: this.pendingModifiers,
-          enhancedInputActive: this.inputModeTracker.supportsModifiedEnter(),
+          enhancedInputActive: this.outputPipeline.supportsModifiedEnter(),
           win32InputMode: inputModeState.win32InputMode,
           kittyKeyboardFlags: inputModeState.kittyKeyboardFlags,
           altGraph: event.getModifierState("AltGraph"),
@@ -806,7 +803,7 @@ export class TerminalEmulatorRuntime {
       this.renderSnapshot({ state: input.initialSnapshot });
     }
 
-    this.processOutputQueue();
+    this.outputPipeline.resume();
 
     const disposables: TerminalEmulatorRuntimeDisposables = {
       disposeInput: () => {
@@ -883,33 +880,11 @@ export class TerminalEmulatorRuntime {
     suppressInput?: boolean;
     onCommitted?: () => void;
   }): void {
-    if (input.data.length === 0) {
-      input.onCommitted?.();
-      return;
-    }
-    this.outputOperations.push({
-      type: "write",
-      data: input.data,
-      suppressInput: input.suppressInput ?? false,
-      ...(input.onCommitted ? { onCommitted: input.onCommitted } : {}),
-    });
-    if (nativePerformanceTrace.isEnabled()) {
-      traceInstant("byspace.terminal.runtime-write-enqueued", {
-        size: String(input.data.byteLength),
-        queueDepth: String(this.outputOperations.length),
-      });
-    }
-    this.processOutputQueue();
+    this.outputPipeline.write(input);
   }
 
   clear(input?: { onCommitted?: () => void }): void {
-    this.outputOperations.push({
-      type: "clear",
-      data: EMPTY_TERMINAL_OUTPUT,
-      suppressInput: false,
-      ...(input?.onCommitted ? { onCommitted: input.onCommitted } : {}),
-    });
-    this.processOutputQueue();
+    this.outputPipeline.clear(input);
   }
 
   paste(text: string): void {
@@ -964,15 +939,7 @@ export class TerminalEmulatorRuntime {
     cols?: number;
     onCommitted?: () => void;
   }): void {
-    this.outputOperations.push({
-      type: "snapshot",
-      data: prependTerminalOutput(RESET_TERMINAL_OUTPUT, input.data),
-      rows: input.rows,
-      cols: input.cols,
-      suppressInput: true,
-      ...(input.onCommitted ? { onCommitted: input.onCommitted } : {}),
-    });
-    this.processOutputQueue();
+    this.outputPipeline.restoreOutput(input);
   }
 
   resize(input?: TerminalResizeRequest): boolean {
@@ -1096,20 +1063,7 @@ export class TerminalEmulatorRuntime {
 
   unmount(): void {
     this.clipboardPasteQueue = Promise.resolve();
-    this.clearInFlightOutputTimeout();
-    const inFlightOperation = this.inFlightOutputOperation;
-    this.inFlightOutputOperation = null;
-    if (inFlightOperation?.onCommitted) {
-      inFlightOperation.onCommitted();
-    }
-    const pendingOperations = this.outputOperations.splice(0, this.outputOperations.length);
-    for (const operation of pendingOperations) {
-      operation.onCommitted?.();
-    }
-    for (const commit of Array.from(this.pendingWriteCommits)) {
-      commit();
-    }
-    this.hasUngatedWrites = false;
+    this.outputPipeline.flushForUnmount();
 
     if (this.terminal?.hasSelection()) {
       this.callbacks.onSelectionChange?.(false);
@@ -1124,207 +1078,8 @@ export class TerminalEmulatorRuntime {
     this.fitAndEmitResize = null;
     this.lastSize = null;
     this.themeBackgroundElements = [];
-    this.suppressInput = false;
-    this.inputModeDecoder.decode();
-    this.inputModeTracker.reset();
-    this.emitInputModeChange();
-  }
-
-  // A barrier op mutates terminal geometry or toggles suppressInput and must apply in
-  // isolation: clear/snapshot reset/resize the terminal, and any write carrying
-  // suppressInput flips input handling around the commit. Plain writes are fast-pathed.
-  private isBarrierOperation(operation: TerminalOutputOperation): boolean {
-    return operation.type !== "write" || Boolean(operation.suppressInput);
-  }
-
-  private processOutputQueue(): void {
-    if (this.inFlightOutputOperation) {
-      return;
-    }
-
-    const terminal = this.terminal;
-    if (!terminal) {
-      return;
-    }
-
-    // Fast path: drain contiguous plain writes back-to-back without waiting for each
-    // write's completion callback. xterm buffers internally and parses in submission
-    // order, so serializing one frame per parse tick only adds latency under burst.
-    while (this.outputOperations[0] && !this.isBarrierOperation(this.outputOperations[0])) {
-      const writeOperation = this.outputOperations.shift();
-      if (!writeOperation) {
-        break;
-      }
-      this.submitWrite(terminal, writeOperation);
-    }
-
-    const operation = this.outputOperations.shift();
-    if (!operation) {
-      return;
-    }
-
-    // The next op is a barrier. Before clear()/reset()/resize() touches the terminal, any
-    // ungated plain writes still parsing in xterm's buffer must finish — otherwise a
-    // synchronous reset could interleave with them. When none are ungated (mount, or right
-    // after another barrier) there is nothing to wait for, so apply the barrier at once.
-    if (!this.hasUngatedWrites) {
-      this.startBarrierOperation(terminal, operation);
-      return;
-    }
-    // Otherwise a zero-length sentinel write commits after every outstanding write, so
-    // waiting on its callback gates the barrier behind them. Plain writes never wait.
-    let started = false;
-    const startBarrier = () => {
-      // unmount() clears the in-flight op and disposes the terminal while we wait on the
-      // sentinel; bail if either changed so we don't reset/resize a torn-down terminal.
-      if (started || this.inFlightOutputOperation !== operation || this.terminal !== terminal) {
-        return;
-      }
-      started = true;
-      this.clearInFlightOutputTimeout();
-      this.startBarrierOperation(terminal, operation);
-    };
-    this.inFlightOutputOperation = operation;
-    this.inFlightOutputOperationTimeout = setTimeout(startBarrier, OUTPUT_OPERATION_TIMEOUT_MS);
-    try {
-      terminal.write(EMPTY_TERMINAL_OUTPUT, startBarrier);
-    } catch {
-      startBarrier();
-    }
-  }
-
-  private submitWrite(terminal: Terminal, operation: TerminalOutputOperation): void {
-    const traceEnabled = nativePerformanceTrace.isEnabled();
-    if (traceEnabled) {
-      traceInstant("byspace.terminal.runtime-operation-start", {
-        size: String(operation.data.byteLength),
-      });
-    }
-    // Synchronous per-write tracking must run in frame order; doing it here in the drain
-    // loop preserves that ordering even though the writes are submitted without waiting.
-    const text = this.inputModeDecoder.decode(operation.data, { stream: true });
-    const result = this.inputModeTracker.feed(text);
-    if (result.changed) {
-      this.emitInputModeChange();
-    }
-    this.hasUngatedWrites = true;
-    const onCommitted = operation.onCommitted;
-    if (!onCommitted) {
-      try {
-        if (traceEnabled) {
-          traceInstant("byspace.terminal.runtime-xterm-write", {
-            size: String(operation.data.byteLength),
-          });
-        }
-        terminal.write(operation.data);
-      } catch {
-        // Match existing behavior: a failed write still proceeds with no commit callback.
-      }
-      return;
-    }
-    const commit = () => {
-      if (!this.pendingWriteCommits.delete(commit)) {
-        return;
-      }
-      onCommitted();
-    };
-    this.pendingWriteCommits.add(commit);
-    try {
-      if (traceEnabled) {
-        traceInstant("byspace.terminal.runtime-xterm-write", {
-          size: String(operation.data.byteLength),
-        });
-      }
-      terminal.write(operation.data, commit);
-    } catch {
-      commit();
-    }
-  }
-
-  private startBarrierOperation(terminal: Terminal, operation: TerminalOutputOperation): void {
-    this.inFlightOutputOperation = operation;
-    // This barrier gates every write submitted before it (the sentinel guaranteed they
-    // parsed, or there were none), so the next barrier can skip the sentinel until the
-    // next write arrives.
-    this.hasUngatedWrites = false;
-    const previousSuppressInput = this.suppressInput;
-    if (operation.suppressInput) {
-      this.suppressInput = Boolean(operation.suppressInput);
-    }
-    const finalizeOperation = (expectedOperation: TerminalOutputOperation) => {
-      if (this.inFlightOutputOperation !== expectedOperation) {
-        return;
-      }
-      this.inFlightOutputOperation = null;
-      this.clearInFlightOutputTimeout();
-      this.suppressInput = previousSuppressInput;
-      expectedOperation.onCommitted?.();
-      this.processOutputQueue();
-    };
-
-    if (operation.type === "clear") {
-      this.inputModeDecoder.decode();
-      this.inputModeTracker.reset();
-      this.emitInputModeChange();
-      terminal.reset();
-      finalizeOperation(operation);
-      return;
-    }
-
-    if (operation.type === "snapshot") {
-      this.inputModeDecoder.decode();
-      this.inputModeTracker.reset();
-      this.emitInputModeChange();
-      try {
-        if (
-          typeof operation.cols === "number" &&
-          typeof operation.rows === "number" &&
-          (terminal.cols !== operation.cols || terminal.rows !== operation.rows)
-        ) {
-          terminal.resize(operation.cols, operation.rows);
-        }
-      } catch {
-        finalizeOperation(operation);
-        return;
-      }
-    }
-
-    const data = operation.data;
-    if (operation.type === "write") {
-      const text = this.inputModeDecoder.decode(data, { stream: true });
-      const result = this.inputModeTracker.feed(text);
-      if (result.changed) {
-        this.emitInputModeChange();
-      }
-    }
-    this.inFlightOutputOperationTimeout = setTimeout(() => {
-      finalizeOperation(operation);
-    }, OUTPUT_OPERATION_TIMEOUT_MS);
-
-    try {
-      terminal.write(data, () => {
-        finalizeOperation(operation);
-      });
-    } catch {
-      finalizeOperation(operation);
-    }
-  }
-
-  private clearInFlightOutputTimeout(): void {
-    if (!this.inFlightOutputOperationTimeout) {
-      return;
-    }
-    clearTimeout(this.inFlightOutputOperationTimeout);
-    this.inFlightOutputOperationTimeout = null;
-  }
-
-  private emitInputModeChange(): void {
-    const state = this.inputModeTracker.getState();
-    if (terminalInputModeStatesEqual(state, this.lastInputModeState)) {
-      return;
-    }
-    this.lastInputModeState = state;
-    this.callbacks.onInputModeChange?.(state);
+    this.outputPipeline.detach();
+    this.outputPipeline.resetAfterUnmount();
   }
 
   private applyDocumentBoundsStyles(input: { root: HTMLDivElement }): () => void {

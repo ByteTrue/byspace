@@ -17,6 +17,7 @@ export interface SplitPane {
   id: string;
   tabIds: string[];
   focusedTabId: string | null;
+  tabs?: WorkspaceTab[];
   hidden?: boolean;
 }
 

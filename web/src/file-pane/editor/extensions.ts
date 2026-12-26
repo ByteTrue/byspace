@@ -13,7 +13,8 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
-import { createCodeMirrorHighlightStyle, type HighlightStyle } from "@/highlight";
+import { createCodeMirrorHighlightStyle } from "@/highlight/syntax-roles";
+import type { HighlightStyle } from "@/highlight/types";
 
 export interface EditorVisualTheme {
   colorScheme: "light" | "dark";

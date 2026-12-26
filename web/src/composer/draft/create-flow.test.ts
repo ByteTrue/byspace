@@ -21,11 +21,13 @@ describe("useDraftAgentCreateFlow", () => {
       storageKey: "image-key",
       createdAt: 123,
     };
-    const attachment = {
+    const attachment: AgentAttachment = {
       type: "review",
+      mimeType: "application/byspace-review",
       cwd: "/repo",
-      summary: "Review",
-    } as unknown as AgentAttachment;
+      mode: "uncommitted",
+      comments: [],
+    };
     const attempt: DraftCreateAttempt = {
       optimisticMessageId: "msg-prepared",
       text: "build this",

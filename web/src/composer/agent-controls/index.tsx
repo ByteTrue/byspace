@@ -84,15 +84,15 @@ import { AgentControlTrigger } from "@/composer/agent-controls/control";
 import { ComposerOptionControl } from "@/composer/agent-controls/option-control";
 import { CompactModelSheet } from "@/composer/agent-controls/model-sheet";
 import type { AgentProfile } from "@/protocol/messages";
-import {
-  useAgentProfileEditor,
-  useAgentProfilePicker,
-  type AgentProfileApplyTarget,
-  type AgentProfileEditorControls,
-  type AgentProfilePicker,
-  type AgentProfileSeed,
-  type DraftAgentProfileControls,
-} from "@/agent-profiles";
+import { useAgentProfileEditor } from "@/agent-profiles/agent-profile-editor";
+import { useAgentProfilePicker } from "@/agent-profiles/internal/use-agent-profile-picker";
+import type {
+  AgentProfileApplyTarget,
+  AgentProfilePicker,
+  DraftAgentProfileControls,
+} from "@/agent-profiles/internal/use-agent-profile-picker";
+import type { AgentProfileEditorControls } from "@/agent-profiles/agent-profile-editor";
+import type { AgentProfileSeed } from "@/agent-profiles/internal/profile-form-model";
 import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
 import { useThemeObject } from "@/app/theme-object";
 import { blurActiveElement } from "@/platform/blur-active-element";

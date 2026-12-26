@@ -1,6 +1,10 @@
-import type { IBufferCell, Terminal } from "@xterm/xterm";
 import { describe, expect, it, vi } from "vitest";
-import { createTerminalLocalFileLinkProvider } from "./terminal-local-link-provider";
+import {
+  createTerminalLocalFileLinkProvider,
+  type TerminalLocalFileLinkProvider,
+  type TerminalLocalLinkCell,
+  type TerminalLocalLinkTerminal,
+} from "./terminal-local-link-provider";
 
 describe("createTerminalLocalFileLinkProvider", () => {
   it("resolves before exposing a local file link", async () => {
@@ -45,7 +49,7 @@ describe("createTerminalLocalFileLinkProvider", () => {
     });
 
     const [link] = (await provideLinks(provider, 1)) ?? [];
-    link?.activate({ preventDefault: vi.fn(), ctrlKey: true } as unknown as MouseEvent, link.text);
+    link?.activate({ preventDefault: vi.fn(), ctrlKey: true }, link.text);
 
     expect(openLink).toHaveBeenCalledWith(target, "side", expect.anything());
   });
@@ -61,19 +65,15 @@ describe("createTerminalLocalFileLinkProvider", () => {
   });
 });
 
-function provideLinks(
-  provider: ReturnType<typeof createTerminalLocalFileLinkProvider>,
-  bufferLineNumber: number,
-) {
+function provideLinks(provider: TerminalLocalFileLinkProvider, bufferLineNumber: number) {
   return new Promise<Parameters<Parameters<typeof provider.provideLinks>[1]>[0]>((resolve) => {
     provider.provideLinks(bufferLineNumber, resolve);
   });
 }
 
-function createTerminal(lines: string[]): Terminal {
+function createTerminal(lines: string[]): TerminalLocalLinkTerminal {
   const bufferLines = lines.map((line) => new FakeBufferLine(line));
   return {
-    cols: 80,
     buffer: {
       active: {
         length: bufferLines.length,
@@ -81,7 +81,7 @@ function createTerminal(lines: string[]): Terminal {
         getNullCell: () => new FakeBufferCell(""),
       },
     },
-  } as unknown as Terminal;
+  };
 }
 
 class FakeBufferLine {
@@ -92,13 +92,13 @@ class FakeBufferLine {
     this.length = text.length;
   }
 
-  getCell(x: number, cell?: IBufferCell): IBufferCell | undefined {
+  getCell(x: number, cell?: TerminalLocalLinkCell): TerminalLocalLinkCell | undefined {
     const value = this.text[x] ?? "";
     if (cell instanceof FakeBufferCell) {
       cell.setValue(value);
-      return cell as unknown as IBufferCell;
+      return cell;
     }
-    return new FakeBufferCell(value) as unknown as IBufferCell;
+    return new FakeBufferCell(value);
   }
 
   translateToString(): string {

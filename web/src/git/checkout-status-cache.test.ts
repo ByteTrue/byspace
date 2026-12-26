@@ -24,14 +24,6 @@ import {
   fetchCheckoutStatus,
 } from "./checkout-status-cache";
 
-vi.mock("@/platform/local-storage-async", () => ({
-  default: {
-    getItem: vi.fn(async () => null),
-    setItem: vi.fn(async () => undefined),
-    removeItem: vi.fn(async () => undefined),
-  },
-}));
-
 const serverId = "server-1";
 const cwd = "/repo";
 

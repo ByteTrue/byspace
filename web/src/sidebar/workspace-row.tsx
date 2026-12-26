@@ -51,8 +51,8 @@ import {
   useIsSidebarSelectionMode,
   useIsWorkspaceBulkSelected,
   useSidebarSelectionStore,
-  useWorkspaceSelectionPress,
-} from "@/sidebar-selection";
+} from "@/sidebar-selection/internal/selection-store";
+import { useWorkspaceSelectionPress } from "@/sidebar-selection/internal/workspace-selection-press";
 import { Checkbox } from "@/ui/checkbox";
 import { cn } from "cn";
 import { contextMenuKit, dropdownMenuKit, type MenuKit } from "@/widgets/menu-kit";

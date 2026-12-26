@@ -1,16 +1,24 @@
 const DANGEROUS_NON_WINDOWS_PATH_CHARS = /[`$|&>~#!^*;<]/g;
 
-function getLegacyFilePath(file: File): string | null {
+interface ContainsTarget extends EventTarget {
+  contains: (other: EventTarget | null) => boolean;
+}
+
+export interface TerminalFileDrag {
+  readonly types: ArrayLike<string>;
+}
+
+export interface TerminalDropSource {
+  readonly files: ArrayLike<object>;
+}
+
+function getLegacyFilePath(file: object): string | null {
   const path = Reflect.get(file, "path");
   return typeof path === "string" && path.length > 0 ? path : null;
 }
 
-export function isTerminalFileDrag(dataTransfer: DataTransfer | null): boolean {
+export function isTerminalFileDrag(dataTransfer: TerminalFileDrag | null): boolean {
   return Boolean(dataTransfer && Array.from(dataTransfer.types).includes("Files"));
-}
-
-interface ContainsTarget extends EventTarget {
-  contains: (other: EventTarget | null) => boolean;
 }
 
 function isContainsTarget(value: EventTarget | null): value is ContainsTarget {
@@ -27,7 +35,7 @@ export function isTerminalDragLeaveOutside(input: {
   return !input.currentTarget.contains(input.relatedTarget);
 }
 
-export function extractTerminalDropPaths(dataTransfer: DataTransfer | null): string[] {
+export function extractTerminalDropPaths(dataTransfer: TerminalDropSource | null): string[] {
   if (!dataTransfer) {
     return [];
   }

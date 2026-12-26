@@ -13,13 +13,13 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, ChevronDown, ChevronRight, Layers, Pencil, Plus } from "lucide-react";
 import type { AgentProvider } from "@/protocol/agent-types";
-import {
-  AgentProfileGlyph,
-  type AgentProfile,
-  type AgentProfilePicker,
-  type AgentProfilePickerRow,
-  type AgentProfileSeed,
-} from "@/agent-profiles";
+import { AgentProfileGlyph } from "@/agent-profiles/internal/agent-profile-glyph";
+import type { AgentProfile } from "@/protocol/messages";
+import type {
+  AgentProfilePicker,
+  AgentProfilePickerRow,
+} from "@/agent-profiles/internal/use-agent-profile-picker";
+import type { AgentProfileSeed } from "@/agent-profiles/internal/profile-form-model";
 import { SheetSearchField, type SheetHeaderSearch } from "@/widgets/adaptive-modal-sheet";
 import { Combobox, type ComboboxDesktopPlacement, type ComboboxOption } from "@/widgets/combobox";
 import { focusedModelBrowserControlOwnsEnter } from "@/provider-selection/model-browser-focus";

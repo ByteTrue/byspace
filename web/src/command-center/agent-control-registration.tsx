@@ -13,7 +13,8 @@ import {
   PlanModeIcon,
   ThinkingIcon,
 } from "@/agent-controls/icons";
-import { AgentProfileGlyph, type AgentProfilePicker } from "@/agent-profiles";
+import { AgentProfileGlyph } from "@/agent-profiles/internal/agent-profile-glyph";
+import type { AgentProfilePicker } from "@/agent-profiles/internal/use-agent-profile-picker";
 import { getProviderIcon } from "@/widgets/provider-icons";
 import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
 import {

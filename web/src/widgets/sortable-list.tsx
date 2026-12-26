@@ -17,7 +17,8 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { getDragActivationConstraints, useDragReorderState } from "@/widgets/drag-reorder";
+import { getDragActivationConstraints } from "@/widgets/drag-reorder/pointer-activation";
+import { useDragReorderState } from "@/widgets/drag-reorder/use-drag-reorder-state";
 
 // Same activation as the Expo app's DraggableList: a 6px drag with the mouse, a 180ms hold on touch.
 const DRAG_ACTIVATION = getDragActivationConstraints(true, {

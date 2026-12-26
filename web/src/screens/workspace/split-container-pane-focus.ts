@@ -7,14 +7,23 @@ const INTERACTIVE_TARGET_SELECTOR = [
   "[data-byspace-pane-focus-exempt='true']",
 ].join(", ");
 
-function isInteractiveTarget(
-  target: EventTarget | null,
-): target is EventTarget & { closest(selector: string): Element | null } {
-  return target !== null && "closest" in target && typeof target.closest === "function";
+interface ClosestTarget {
+  closest(selector: string): unknown;
 }
 
-export function shouldFocusPaneFromEventTarget(target: EventTarget | null): boolean {
-  if (!isInteractiveTarget(target)) {
+function isClosestTarget(value: unknown): value is ClosestTarget {
+  return Boolean(
+    value !== null &&
+    (typeof value === "object" || typeof value === "function") &&
+    "closest" in value &&
+    typeof value.closest === "function",
+  );
+}
+
+export function shouldFocusPaneFromEventTarget(
+  target: EventTarget | ClosestTarget | null,
+): boolean {
+  if (!isClosestTarget(target)) {
     return true;
   }
 

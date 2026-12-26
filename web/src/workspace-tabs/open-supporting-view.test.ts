@@ -1,12 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("@/platform/local-storage-async", () => ({
-  default: {
-    getItem: vi.fn(async () => null),
-    setItem: vi.fn(async () => undefined),
-    removeItem: vi.fn(async () => undefined),
-  },
-}));
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { DEFAULT_SETTINGS } from "@/hooks/use-settings";
 import { usePanelStore } from "@/stores/panel-store";

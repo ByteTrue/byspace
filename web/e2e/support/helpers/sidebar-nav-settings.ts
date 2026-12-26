@@ -24,7 +24,7 @@ const SHELL_ROW_TEST_IDS = {
 
 export type SidebarNavKey = keyof typeof SHELL_ROW_TEST_IDS;
 
-import type { SidebarNavPreference } from "@/sidebar-nav/model";
+import type { SidebarNavPreference } from "@/stores/sidebar-nav-preference";
 export type { SidebarNavPreference };
 
 function shellRow(page: Page, key: SidebarNavKey): Locator {

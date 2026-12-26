@@ -10,7 +10,8 @@ import React, {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Archive, Check, ChevronRight, Folder, X } from "lucide-react";
-import { useArchivedWorkspaceSearch, type ArchivedWorkspace } from "@/archived-workspaces";
+import { useArchivedWorkspaceSearch } from "@/archived-workspaces/internal/use-archived-workspace-search";
+import type { ArchivedWorkspace } from "@/archived-workspaces/internal/group";
 import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
 import type { AggregatedAgent } from "@/types/agent-directory";
 import { useProjects } from "@/hooks/use-projects";

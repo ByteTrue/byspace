@@ -10,22 +10,6 @@ import type { StreamItem } from "@/types/stream";
 import type { StreamRenderInput, StreamSegmentRenderers, StreamViewportHandle } from "./strategy";
 import { createWebStreamStrategy } from "./strategy-web";
 
-vi.hoisted(() => {
-  Object.defineProperty(window, "matchMedia", {
-    configurable: true,
-    value: () => ({
-      addEventListener: () => {},
-      addListener: () => {},
-      dispatchEvent: () => false,
-      matches: false,
-      media: "",
-      onchange: null,
-      removeEventListener: () => {},
-      removeListener: () => {},
-    }),
-  });
-});
-
 vi.mock("@/app/theme-object", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/app/theme-object")>()),
   withTheme: (Component: React.ComponentType) => Component,
@@ -1257,7 +1241,7 @@ describe("createWebStreamStrategy", () => {
     const observed = new Map<Element, ResizeObservation>();
     Object.defineProperty(globalThis, "ResizeObserver", {
       configurable: true,
-      value: class TestResizeObserver {
+      value: class TestResizeObserver implements ResizeObserver {
         readonly disconnect = vi.fn();
 
         constructor(private readonly callback: ResizeObserverCallback) {}
@@ -1266,9 +1250,11 @@ describe("createWebStreamStrategy", () => {
           observed.set(target, {
             callback: this.callback,
             disconnect: this.disconnect,
-            observer: this as unknown as ResizeObserver,
+            observer: this,
           });
         }
+
+        unobserve(): void {}
       },
     });
     const notifyResize = (...targets: Element[]) => {

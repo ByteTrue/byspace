@@ -1,81 +1,31 @@
+import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createIndexedDbAttachmentStore } from "./indexeddb-attachment-store";
 
-type Listener = () => void;
-
-class FakeRequest {
-  result!: unknown;
-  error: Error | null = null;
-  private listeners = new Map<string, Listener[]>();
-
-  addEventListener(event: string, listener: Listener): void {
-    this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener]);
-  }
-
-  emit(event: string): void {
-    for (const listener of this.listeners.get(event) ?? []) {
-      listener();
-    }
-  }
-}
-
-class FakeObjectStore {
-  constructor(private readonly onPut: (record: unknown) => void) {}
-
-  put(record: unknown): FakeRequest {
-    this.onPut(record);
-    const request = new FakeRequest();
-    queueMicrotask(() => request.emit("success"));
-    return request;
-  }
-}
-
-class FakeTransaction {
-  error: Error | null = null;
-
-  constructor(private readonly store: FakeObjectStore) {}
-
-  objectStore(): FakeObjectStore {
-    return this.store;
-  }
-
-  addEventListener(): void {}
-}
-
-class FakeDatabase {
-  readonly objectStoreNames = {
-    contains: () => true,
-  };
-
-  constructor(private readonly store: FakeObjectStore) {}
-
-  createObjectStore(): void {}
-
-  transaction(): FakeTransaction {
-    return new FakeTransaction(this.store);
-  }
-
-  close(): void {}
+function readStoredRecord(id: string): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("byspace-attachment-bytes", 1);
+    open.addEventListener("upgradeneeded", () =>
+      open.result.createObjectStore("attachments", { keyPath: "id" }),
+    );
+    open.addEventListener("error", () => reject(open.error));
+    open.addEventListener("success", () => {
+      const db = open.result;
+      const request = db.transaction("attachments", "readonly").objectStore("attachments").get(id);
+      request.addEventListener("error", () => reject(request.error));
+      request.addEventListener("success", () => {
+        db.close();
+        resolve(request.result);
+      });
+    });
+  });
 }
 
 describe("indexeddb attachment store", () => {
-  let storedRecord: unknown;
-
   beforeEach(() => {
-    storedRecord = null;
     Object.defineProperty(globalThis, "indexedDB", {
       configurable: true,
-      value: {
-        open: () => {
-          const store = new FakeObjectStore((record) => {
-            storedRecord = record;
-          });
-          const request = new FakeRequest();
-          request.result = new FakeDatabase(store);
-          queueMicrotask(() => request.emit("success"));
-          return request;
-        },
-      } as unknown as IDBFactory,
+      value: new IDBFactory(),
     });
   });
 
@@ -94,7 +44,7 @@ describe("indexeddb attachment store", () => {
       source: { kind: "bytes", bytes },
     });
 
-    expect(storedRecord).toEqual({
+    expect(await readStoredRecord("att_bytes")).toEqual({
       id: "att_bytes",
       blob: new Blob([bytes], { type: "image/png" }),
       createdAt: expect.any(Number),

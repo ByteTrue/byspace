@@ -11,11 +11,11 @@ import {
 import {
   type HostAppearance,
   defaultHostAppearance,
-  HostAppearanceSchema,
   normalizeStoredHostAppearance,
 } from "@/hosts/appearance";
 import { RELAY_ROUTE_ID_PATTERN, type ConnectionOffer } from "@/protocol/connection-offer";
 import { normalizeRelayEndpointAddress } from "@/hosts/relay-endpoints";
+import { HostAppearanceSchema } from "@/stores/host-appearance";
 import { z } from "zod";
 
 export { DirectTcpHostConnectionSchema };

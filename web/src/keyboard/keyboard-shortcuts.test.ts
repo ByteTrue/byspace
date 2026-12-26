@@ -915,8 +915,8 @@ describe("unassigned shortcuts", () => {
 
     it("falls back to the default for a non-string stored value", () => {
       // Storage is unvalidated JSON, so a corrupt value must not throw.
-      const overrides = { [TAB_NEW_BINDING]: 42 } as unknown as ShortcutOverrides;
-      const bindings = buildEffectiveBindings(overrides);
+      const terminalOverrides: Readonly<Record<string, unknown>> = { [TAB_NEW_BINDING]: 42 };
+      const bindings = buildEffectiveBindings(terminalOverrides);
 
       const result = resolveShortcut({
         event: { key: "t", code: "KeyT", ctrlKey: true },
@@ -971,7 +971,7 @@ describe("unassigned shortcuts", () => {
     });
 
     it("falls back to the default keys for a non-string stored value", () => {
-      const overrides = { [TAB_NEW_BINDING]: 42 } as unknown as ShortcutOverrides;
+      const overrides: Readonly<Record<string, unknown>> = { [TAB_NEW_BINDING]: 42 };
       expect(resolveShortcutKeysForAction("workspace-tab-new", overrides, desktopNonMac)).toEqual([
         ["ctrl", "T"],
       ]);

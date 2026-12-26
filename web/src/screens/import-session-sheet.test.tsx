@@ -33,10 +33,6 @@ const { theme } = vi.hoisted(() => ({
   },
 }));
 
-vi.hoisted(() => {
-  (globalThis as unknown as { __DEV__: boolean }).__DEV__ = false;
-});
-
 vi.mock("@/app/theme-object", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/app/theme-object")>()),
   useThemeObject: () => theme,

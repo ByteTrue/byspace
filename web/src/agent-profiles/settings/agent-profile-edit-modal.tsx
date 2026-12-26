@@ -78,7 +78,7 @@ export function AgentProfileEditModal({
         <div className="flex flex-row items-center">
           {canRemove ? (
             <Button
-              variant="ghost"
+              variant="outline"
               size={buttonSize}
               onClick={handleRemove}
               disabled={state.isSubmitting}

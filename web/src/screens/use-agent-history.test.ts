@@ -7,12 +7,6 @@ import type {
 import type { AgentHistoryConnection, AgentHistoryHost } from "./use-agent-history";
 import { allAgentHistoryQueryKey } from "../hooks/agent-history-query-key";
 
-(
-  globalThis as unknown as {
-    __DEV__: boolean;
-  }
-).__DEV__ = false;
-
 type UseAgentHistoryModule = typeof import("./use-agent-history");
 
 let fetchAgentHistoryBatch: UseAgentHistoryModule["fetchAgentHistoryBatch"];

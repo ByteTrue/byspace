@@ -43,10 +43,8 @@ import {
   normalizeWorkspacePath,
   resolveWorkspaceMapKeyByIdentity,
 } from "@/utils/workspace-identity";
-import {
-  createAgentLastActivityCoalescer,
-  type AgentLastActivityCommitter,
-} from "@/runtime/activity";
+import { createAgentLastActivityCoalescer } from "@/runtime/activity/last-activity-coalescer";
+import type { AgentLastActivityCommitter } from "@/runtime/activity/types";
 import {
   buildWorkspaceAgentActivityIndex,
   type WorkspaceAgentActivity,

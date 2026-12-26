@@ -100,7 +100,7 @@ describe("app diagnostics report", () => {
       useTls: true,
       daemonPublicKeyB64: "daemon-public-key-secret",
       routeId,
-    } as never);
+    });
     const redacted = redactAppDiagnosticReport(
       [
         "Desktop app log tail",

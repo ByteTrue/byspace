@@ -171,17 +171,21 @@ import {
   HOST_ROUTE_OPCODE,
   type HostRouteFrame,
 } from "@/protocol/binary-frames/host-route";
+import { createRelayE2eeTransportFactory } from "./daemon-connection-relay-e2ee-transport.js";
 import {
-  createRelayE2eeTransportFactory,
   createWebSocketTransportFactory,
-  decodeMessageData,
   defaultWebSocketFactory,
+} from "./daemon-connection-websocket-transport.js";
+import {
+  decodeMessageData,
   describeTransportClose,
   describeTransportError,
-  type DaemonTransport,
-  type DaemonTransportFactory,
-  type WebSocketFactory,
-} from "./daemon-connection-transport.js";
+} from "./daemon-connection-transport-utils.js";
+import type {
+  DaemonTransport,
+  DaemonTransportFactory,
+  WebSocketFactory,
+} from "./daemon-connection-transport-types.js";
 import { DaemonConnectionRuntimeMetrics } from "./daemon-connection-runtime-metrics.js";
 import {
   normalizeProviderSnapshotUpdateMessage,
@@ -321,7 +325,7 @@ export type {
   DaemonTransportFactory,
   WebSocketFactory,
   WebSocketLike,
-} from "./daemon-connection-transport.js";
+} from "./daemon-connection-transport-types.js";
 
 export type { TerminalStreamEvent };
 

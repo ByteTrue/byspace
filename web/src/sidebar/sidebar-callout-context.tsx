@@ -10,10 +10,10 @@ import {
 } from "react";
 import { SidebarCallout, type SidebarCalloutProps } from "@/sidebar/sidebar-callout";
 import { useStableEvent } from "@/lib/use-stable-event";
+import { DismissedCalloutKeysSchema } from "@/stores/sidebar-callout-dismissals";
 import {
   clearSidebarCallouts,
   createSidebarCalloutState,
-  DismissedCalloutKeysSchema,
   dismissSidebarCallout,
   loadDismissedCalloutKeys,
   selectActiveSidebarCallout,

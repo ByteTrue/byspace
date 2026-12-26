@@ -1,4 +1,5 @@
-import { highlightCode, type HighlightToken } from "@/highlight";
+import { highlightCode } from "@/highlight/highlighter";
+import type { HighlightToken } from "@/highlight/types";
 
 // Shared, theme-independent tokenization + cache for syntax highlighting.
 // Used by markdown code blocks, file preview, and tool-call detail blocks

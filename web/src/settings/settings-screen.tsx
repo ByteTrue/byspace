@@ -87,10 +87,10 @@ import { WebPushSection } from "@/settings/web-push-section";
 import { NotificationsSection } from "@/settings/notifications-section";
 import { KeyboardShortcutsSection } from "@/settings/keyboard-shortcuts-section";
 import { HostDetailPage, HostsSection } from "@/settings/device-hosts-page";
-import { ProviderDetailPage } from "@/provider-settings";
+import { ProviderDetailPage } from "@/provider-settings/provider-detail-page";
 import { WebAppActions } from "@/app/web-app";
 import { resolveAppVersion } from "@/utils/app-version";
-import { openChangelog } from "@/changelog";
+import { openChangelog } from "@/changelog/open-changelog";
 import { useAppDiagnosticStore } from "@/diagnostics/store";
 import {
   LANGUAGE_OPTIONS,

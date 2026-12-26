@@ -1,4 +1,3 @@
-import type { TFunction } from "i18next";
 import { describe, expect, it } from "vitest";
 import type { ChiefConfig } from "@/protocol/messages";
 import {
@@ -8,7 +7,7 @@ import {
   validateChiefMemoryDraft,
 } from "./chief-memory";
 
-const tStub = ((key: string) => key) as unknown as TFunction;
+const tStub = (key: string) => key;
 
 function chiefConfig(overrides: Partial<ChiefConfig>): ChiefConfig {
   return { provider: "pi", ...overrides };
