@@ -9,6 +9,7 @@ import {
   analyzeWebSources,
   baselineCountViolations,
   cyclicDirectoryCount,
+  cyclicDirectoryMembers,
   isTestFile,
   navigationStoreImportViolations,
   restrictedLayerViolations,
@@ -17,12 +18,14 @@ import {
   runtimeLayerViolations,
   schemaOwnershipViolations,
   setBaselineViolations,
+  sharedHomeCycleViolations,
   singleOwnerSharedFiles,
   sonnerImportViolations,
   staleSchemaBaselineEntries,
   topLevelCallViolations,
   typesOnlyModuleViolations,
   valueImportSpecifiers,
+  widgetsLayerViolations,
 } from "./web-layout-surface.mjs";
 
 // web/src has these kinds of directory, and the kind is a rule:
@@ -216,6 +219,47 @@ test("workspace layout, focus, and viewed timelines meet through a port binding"
   );
 });
 
+test("widgets may depend only on shared homes, ui and platform (no reverse feature dependencies)", () => {
+  const violations = widgetsLayerViolations(repoAnalysis());
+  assert.deepEqual(
+    violations,
+    [],
+    `widgets/ may only import ui/, platform/, lib/, widgets/, protocol/, styles/, or constants/:\n${violations.join("\n")}`,
+  );
+  const synthetic = syntheticSources({
+    "widgets/warning.tsx": 'import { rule } from "@/sidebar/state";',
+    "widgets/local.tsx": 'import { thing } from "../git/thing";',
+    "widgets/ok.tsx":
+      'import { Button } from "@/ui/button";\nimport { helper } from "@/lib/helper";',
+    "sidebar/state.ts": "export const rule = 1;",
+    "git/thing.ts": "export const thing = 1;",
+    "ui/button.tsx": "export const Button = 1;",
+    "lib/helper.ts": "export const helper = 1;",
+  });
+  assert.deepEqual(widgetsLayerViolations(synthetic), [
+    "web/src/widgets/local.tsx -> ../git/thing",
+    "web/src/widgets/warning.tsx -> @/sidebar/state",
+  ]);
+});
+
+test("shared homes stay outside cross-layer directory cycles", () => {
+  const analysis = repoAnalysis();
+  const violations = sharedHomeCycleViolations(analysis);
+  assert.deepEqual(
+    violations,
+    [],
+    `shared homes must not participate in directory cycles:\n${violations.join("\n")}`,
+  );
+  const cyclic = cyclicDirectoryMembers(analysis);
+  assert.ok(!cyclic.includes("widgets"));
+  assert.ok(!cyclic.includes("components"));
+  const synthetic = syntheticSources({
+    "widgets/warning.tsx": 'import { panel } from "@/composer/panel";',
+    "composer/panel.tsx": 'import { Widget } from "@/widgets/warning";',
+  });
+  assert.deepEqual(sharedHomeCycleViolations(synthetic), ["web/src/widgets"]);
+});
+
 test("the app resolves through one alias", () => {
   // `~/` was the second root of the pre-merge layout. Two aliases meant an import said which tree
   // a module came from, which stopped being true once the trees were merged.
@@ -252,7 +296,7 @@ test("shadcn CLI installs into the vendored root", () => {
 const RAW_BUTTON_EXEMPT = new Set([
   "web/src/agent-stream/chat-outline/rail.tsx",
   "web/src/agent-stream/message.tsx",
-  "web/src/components/import-session-sheet.tsx",
+  "web/src/screens/import-session-sheet.tsx",
   "web/src/composer/context-window-meter.tsx",
   "web/src/git/commits-section/commit-row.tsx",
   "web/src/git/pull-request-panel/pane.tsx",
@@ -269,7 +313,7 @@ const RAW_BUTTON_EXEMPT = new Set([
 ]);
 
 const PALETTE_STATUS_EXEMPT = new Set([
-  "web/src/components/import-session-sheet.tsx",
+  "web/src/screens/import-session-sheet.tsx",
   "web/src/components/rename-modal.tsx",
   "web/src/composer/context-window-meter.tsx",
   "web/src/file-pane/conflict-alert.tsx",
@@ -340,7 +384,7 @@ const JSDOM_TEST_EXEMPT = new Set([
   "web/src/assistant-file-links/use-file-link.test.tsx",
   "web/src/attachments/attachment-lightbox.test.tsx",
   "web/src/chief/chief-mission-panel.test.tsx",
-  "web/src/components/import-session-sheet.test.tsx",
+  "web/src/screens/import-session-sheet.test.tsx",
   "web/src/components/rename-modal.test.tsx",
   "web/src/composer/agent-controls/control.test.tsx",
   "web/src/composer/agent-controls/option-control.test.tsx",

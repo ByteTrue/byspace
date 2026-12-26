@@ -8,7 +8,7 @@ import { Combobox, type ComboboxOption, type ComboboxProps } from "@/widgets/com
 import { Shortcut } from "@/widgets/shortcut";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
 import { AgentControlTrigger } from "@/composer/agent-controls/control";
-import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { ShortcutKey } from "@/lib/format-shortcut";
 
 export interface ComposerOptionControlProps {
   icon: AgentControlIcon;

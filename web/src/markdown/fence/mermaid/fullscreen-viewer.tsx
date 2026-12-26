@@ -10,7 +10,7 @@ import {
 } from "@/markdown/fence/mermaid/iframe-runtime";
 import type { DiagramColorScheme } from "@/markdown/fence/mermaid/render-model";
 import { useMermaidRenderModel } from "@/markdown/fence/mermaid/use-render-model";
-import { ZoomableViewport } from "@/components/zoomable-viewport";
+import { ZoomableViewport } from "@/widgets/zoomable-viewport";
 import { SPACING } from "@/styles/theme";
 
 // The diagram is already in the render cache, so the viewport knows its size before the

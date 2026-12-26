@@ -16,7 +16,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { TreeRail } from "@/git/tree-rail";
 import { TreeRailToggle } from "@/git/tree-rail-toggle";
-import { DiffStat } from "@/widgets/diff-stat";
+import { DiffStat } from "@/git/diff-stat";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import {
   AlignJustify,

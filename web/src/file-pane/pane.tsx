@@ -34,9 +34,10 @@ import type { FileConflictAlertState } from "@/file-pane/conflict-alert";
 import type { LiveFileModel } from "@/file-pane/live-file/model";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { usePublishPanelInstanceAttributes } from "@/panels/panel-instance-attributes";
-import { ZoomableImage } from "@/components/zoomable-viewport/image";
+import { ZoomableImage } from "@/widgets/zoomable-viewport/image";
 
 import { Spinner } from "@/ui/spinner";
+import { formatFileSize } from "@/lib/format-size";
 import { useThemeObject } from "@/app/theme-object";
 
 const CENTER_STATE = "flex flex-1 flex-col items-center justify-center gap-3 p-4";
@@ -71,16 +72,6 @@ function trimNonEmpty(value: string | null | undefined): string | null {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
-}
-
-function formatFileSize({ size }: { size: number }): string {
-  if (size < 1024) {
-    return `${size} B`;
-  }
-  if (size < 1024 * 1024) {
-    return `${(size / 1024).toFixed(1)} KB`;
-  }
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function ReadonlySource({
@@ -129,7 +120,7 @@ function TooLargeSource({ size }: { size?: number }) {
   return (
     <div className={CENTER_STATE} data-testid="file-source-too-large">
       <span className={EMPTY_TEXT}>{t("panels.file.tooLargeToDisplay")}</span>
-      {size ? <span className={META_TEXT}>{formatFileSize({ size })}</span> : null}
+      {size ? <span className={META_TEXT}>{formatFileSize(size)}</span> : null}
     </div>
   );
 }
@@ -205,7 +196,7 @@ function FilePreviewBody({
   return (
     <div className={CENTER_STATE}>
       <span className={EMPTY_TEXT}>{t("panels.file.binaryPreviewUnavailable")}</span>
-      <span className={META_TEXT}>{formatFileSize({ size: preview.size })}</span>
+      <span className={META_TEXT}>{formatFileSize(preview.size)}</span>
     </div>
   );
 }

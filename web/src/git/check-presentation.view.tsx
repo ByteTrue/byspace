@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { CircleCheck, CircleDot, CircleSlash, CircleX } from "lucide-react";
-import { ManualStatusIcon } from "@/components/icons/manual-status-icon";
+import { ManualStatusIcon } from "@/git/icons/manual-status-icon";
 import type { Theme } from "@/styles/theme";
 import type { CheckPresentation } from "./check-presentation";
 import { withTheme } from "@/app/theme-object";

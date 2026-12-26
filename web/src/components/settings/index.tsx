@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/ui/switch";
 import { ICON_SIZE } from "@/styles/theme";
 
-export { SettingsGroup } from "@/components/settings/headings/settings-group";
+export { SettingsGroup } from "@/widgets/settings-group";
 export { SettingsSection } from "@/components/settings/headings/settings-section";
 
 export interface SettingsSelectOption<TValue extends string = string> {

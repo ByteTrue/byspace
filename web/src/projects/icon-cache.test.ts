@@ -25,10 +25,17 @@ const target = createProjectIconTarget({
 if (!target) throw new Error("Expected project icon target");
 const icon = { data: "aWNvbg==", mimeType: "image/png" };
 
-function connectionWith(iconResult: typeof icon | null) {
+function connectionWith(
+  iconResult: typeof icon | null,
+): Pick<WorkspaceGitClient, "getProjectIcon"> {
   return {
-    getProjectIcon: async () => ({ requestId: "icon", icon: iconResult }),
-  } as unknown as Pick<WorkspaceGitClient, "getProjectIcon">;
+    getProjectIcon: async (projectId) => ({
+      projectId,
+      icon: iconResult,
+      error: null,
+      requestId: "icon",
+    }),
+  };
 }
 
 describe("ProjectIconCache", () => {

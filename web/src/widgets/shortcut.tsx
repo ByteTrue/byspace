@@ -1,7 +1,7 @@
 import { normalizeDisplayChord } from "@/widgets/normalize-display-chord";
-import { useKeyboardShortcutsAvailable } from "@/keyboard/availability";
-import { formatShortcut, type ShortcutKey } from "@/utils/format-shortcut";
-import { getShortcutOs } from "@/utils/shortcut-platform";
+import { useKeyboardShortcutsAvailable } from "@/lib/keyboard-availability";
+import { formatShortcut, type ShortcutKey } from "@/lib/format-shortcut";
+import { getShortcutOs } from "@/lib/shortcut-platform";
 import { Kbd, KbdGroup } from "@/ui/kbd";
 
 /** The Expo app's Shortcut on shadcn's Kbd: one key cap per combo, nothing when keys are unavailable. */

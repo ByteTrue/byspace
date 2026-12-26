@@ -1,5 +1,5 @@
 import { compareMatchScores, scoreTextFields } from "@/protocol/search/text-match";
-import { getNextActiveIndex } from "@/widgets/combobox-keyboard";
+import { getNextActiveIndex } from "@/lib/combobox-keyboard";
 import {
   filterAndRankModelRows,
   getAllProviderModelRows,

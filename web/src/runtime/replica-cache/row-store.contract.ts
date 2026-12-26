@@ -111,10 +111,12 @@ export function runReplicaRowStoreContract(
     });
 
     it("rolls back the entire apply when one write fails", async () => {
-      const invalidRow = {
-        ...row("server-a", "agent", "invalid", "invalid"),
-        serverId: undefined,
-      } as unknown as ReplicaRow;
+      const invalidRow = new Proxy(row("server-a", "agent", "invalid", "invalid"), {
+        get(target, property, receiver) {
+          if (property === "serverId") return undefined;
+          return Reflect.get(target, property, receiver);
+        },
+      });
 
       await expect(
         store.apply({

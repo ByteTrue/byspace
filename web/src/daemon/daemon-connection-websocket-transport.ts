@@ -163,12 +163,11 @@ export function bindWsHandler(
     };
   }
   const prop = `on${event}`;
-  const wsRecord = ws as unknown as Record<string, unknown>;
-  const previous = wsRecord[prop];
-  wsRecord[prop] = handler;
+  const previous = Reflect.get(ws, prop);
+  Reflect.set(ws, prop, handler);
   return () => {
-    if (wsRecord[prop] === handler) {
-      wsRecord[prop] = previous ?? null;
+    if (Reflect.get(ws, prop) === handler) {
+      Reflect.set(ws, prop, previous ?? null);
     }
   };
 }

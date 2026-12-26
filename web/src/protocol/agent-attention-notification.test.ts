@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildAgentAttentionNotificationPayload,
+  buildNotificationPreview,
   findLatestAssistantMessageFromTimeline,
   findLatestPermissionRequest,
 } from "./agent-attention-notification.js";
@@ -89,6 +90,18 @@ describe("buildAgentAttentionNotificationPayload", () => {
         reason: "error",
       },
     });
+  });
+});
+
+describe("buildNotificationPreview", () => {
+  it("strips terminal escapes, html tags and invisible controls before normalizing", () => {
+    const esc = String.fromCharCode(0x1b);
+    const bel = String.fromCharCode(0x07);
+    const text = `${esc}[31mRed${esc}[0m <b>bold</b>${esc}]0;title${bel}\u200b`.concat(
+      "hidden\u202e\n\n  text",
+    );
+
+    expect(buildNotificationPreview(text)).toBe("Red boldhidden text");
   });
 });
 

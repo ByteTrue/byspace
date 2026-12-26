@@ -4,7 +4,7 @@ import type { CSSProperties, ReactElement, ReactNode } from "react";
 import { Button } from "@/ui/button";
 import { Shortcut } from "@/widgets/shortcut";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
-import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { ShortcutKey } from "@/lib/format-shortcut";
 
 interface HeaderToggleButtonState {
   hovered: boolean;

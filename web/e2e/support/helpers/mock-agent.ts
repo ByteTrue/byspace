@@ -44,7 +44,7 @@ export async function seedMockAgentWorkspace(
       workspaceId: workspace.workspaceId,
       title: options.title,
       modeId: options.modeId ?? "load-test",
-      model: options.model ?? "e2e-fast-stream",
+      model: options.model ?? "ten-second-stream",
       initialPrompt: options.initialPrompt,
       featureValues: options.featureValues,
     });

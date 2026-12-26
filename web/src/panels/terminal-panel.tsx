@@ -15,6 +15,7 @@ import { buildTerminalsQueryKey } from "@/screens/workspace/terminals/state";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceDirectory, useWorkspaceFields } from "@/stores/session-store-hooks";
+import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 
 type ListTerminalsPayload = ListTerminalsResponse["payload"];
 
@@ -27,9 +28,12 @@ function trimNonEmpty(value: string | null | undefined): string | null {
 }
 
 function useTerminalPanelDescriptor(
-  target: { kind: "terminal"; terminalId: string },
+  target: WorkspaceTabTarget,
   context: { serverId: string; workspaceId: string },
 ): PanelDescriptor {
+  if (target.kind !== "terminal") {
+    throw new Error(`Terminal panel descriptor requires terminal target, got ${target.kind}`);
+  }
   const { t } = useTranslation();
   const connection = useSessionStore(
     (state) => state.sessions[context.serverId]?.connection?.terminal ?? null,

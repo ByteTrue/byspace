@@ -24,7 +24,7 @@ export function useActiveWorktreeNewAction() {
         serverId,
         sourceDirectory: activeGitWorkspace.projectRootPath,
         projectId: activeGitWorkspace.projectId,
-      }) as never,
+      }),
     );
     return true;
   }, [activeGitWorkspace, serverId]);

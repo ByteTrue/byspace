@@ -4,9 +4,14 @@ import {
   DaemonConnection,
   type AgentClient,
   type ConnectionState,
+  type DaemonEventHandler,
   type FetchAgentsEntry,
   type FetchAgentsOptions,
+  type HostClient,
+  type McpClient,
+  type WorkspaceGitClient,
 } from "@/daemon/daemon-connection";
+import type { ServerInfoStatusPayload } from "@/protocol/server-info";
 import { DaemonConnectionTestError } from "@/utils/test-daemon-connection";
 import type { ConnectionOffer } from "@/protocol/connection-offer";
 import type { SessionOutboundMessage } from "@/protocol/messages";
@@ -30,7 +35,7 @@ import {
 import type { ReplicaRow, ReplicaRowStore } from "./replica-cache/row-store";
 import type { AppStateStatus } from "@/platform/app-state";
 
-class FakeDaemonConnection {
+class FakeDaemonConnection extends DaemonConnection {
   private state: ConnectionState = { status: "idle" };
   private listeners = new Set<(status: ConnectionState) => void>();
   private error: string | null = null;
@@ -52,28 +57,52 @@ class FakeDaemonConnection {
   public sentAgentMessages: Array<Parameters<AgentClient["sendAgentMessage"]>> = [];
   public sendAgentMessageFailures: Error[] = [];
   public sendAgentMessageResponses: Promise<void>[] = [];
-  public serverInfo: { features?: Record<string, boolean> } | null = null;
-  private agentUpdateListeners = new Set<
-    (message: Extract<SessionOutboundMessage, { type: "agent_update" }>) => void
+  public serverInfo: ServerInfoStatusPayload | null = null;
+  private messageHandlers = new Map<
+    SessionOutboundMessage["type"],
+    Set<(message: SessionOutboundMessage) => void>
   >();
   private fetchWaiters = new Set<() => void>();
   private agentListenerWaiters = new Set<() => void>();
   private sentMessageWaiters = new Set<() => void>();
 
-  on(
-    type: "agent_update",
-    listener: (message: Extract<SessionOutboundMessage, { type: "agent_update" }>) => void,
+  constructor() {
+    super({ url: "ws://127.0.0.1:1", connectionId: "host-runtime-test" });
+  }
+
+  override on<TType extends SessionOutboundMessage["type"]>(
+    type: TType,
+    listener: (message: Extract<SessionOutboundMessage, { type: TType }>) => void,
+  ): () => void;
+  override on(handler: DaemonEventHandler): () => void;
+  override on(
+    arg1: SessionOutboundMessage["type"] | DaemonEventHandler,
+    arg2?: (message: SessionOutboundMessage) => void,
   ): () => void {
-    if (type === "agent_update") this.agentUpdateListeners.add(listener);
-    for (const waiter of this.agentListenerWaiters) waiter();
-    return () => this.agentUpdateListeners.delete(listener);
+    if (typeof arg1 === "function") {
+      return super.on(arg1);
+    }
+    const handlers = this.messageHandlers.get(arg1) ?? new Set();
+    const listener = arg2!;
+    const registered: (message: SessionOutboundMessage) => void = (message) => {
+      if (message.type === arg1) listener(message);
+    };
+    handlers.add(registered);
+    this.messageHandlers.set(arg1, handlers);
+    if (arg1 === "agent_update") {
+      for (const waiter of this.agentListenerWaiters) waiter();
+    }
+    return () => {
+      handlers.delete(registered);
+      if (handlers.size === 0) this.messageHandlers.delete(arg1);
+    };
   }
 
   async waitForAgentUpdates(): Promise<void> {
-    if (this.agentUpdateListeners.size > 0) return;
+    if ((this.messageHandlers.get("agent_update")?.size ?? 0) > 0) return;
     await new Promise<void>((resolve) => {
       const waiter = () => {
-        if (this.agentUpdateListeners.size === 0) return;
+        if ((this.messageHandlers.get("agent_update")?.size ?? 0) === 0) return;
         this.agentListenerWaiters.delete(waiter);
         resolve();
       };
@@ -82,17 +111,21 @@ class FakeDaemonConnection {
   }
 
   agentUpdate(payload: Extract<SessionOutboundMessage, { type: "agent_update" }>["payload"]): void {
-    for (const listener of this.agentUpdateListeners) {
-      listener({ type: "agent_update", payload });
+    const message: Extract<SessionOutboundMessage, { type: "agent_update" }> = {
+      type: "agent_update",
+      payload,
+    };
+    for (const listener of this.messageHandlers.get("agent_update") ?? []) {
+      listener(message);
     }
   }
 
-  async connect(): Promise<void> {
+  override async connect(): Promise<void> {
     this.connectCalls += 1;
     this.setConnectionState({ status: "connected" });
   }
 
-  async close(): Promise<void> {
+  override async close(): Promise<void> {
     this.setConnectionState({ status: "disconnected", reason: "connection_closed" });
   }
 
@@ -119,50 +152,48 @@ class FakeDaemonConnection {
     });
   }
 
-  ensureConnected(): void {
+  override ensureConnected(options?: { verifyLiveness?: boolean }): void {
+    void options;
     this.ensureConnectedCalls += 1;
     if (this.state.status !== "connected") {
       this.setConnectionState({ status: "connected" });
     }
   }
 
-  getConnectionState(): ConnectionState {
+  override getConnectionState(): ConnectionState {
     return this.state;
   }
 
-  getLastServerInfoMessage(): { features?: Record<string, boolean> } | null {
+  override get isConnected(): boolean {
+    return this.state.status === "connected";
+  }
+
+  override get isConnecting(): boolean {
+    return this.state.status === "connecting";
+  }
+
+  getLastServerInfoMessage(): ServerInfoStatusPayload | null {
     return this.serverInfo;
   }
 
-  get mcp() {
+  override get mcp(): McpClient {
     return {
+      ...super.mcp,
       getLastServerInfoMessage: () => this.getLastServerInfoMessage(),
     };
   }
 
-  get host() {
+  override get host(): HostClient {
     return {
-      on: (
-        type: SessionOutboundMessage["type"],
-        listener: (message: SessionOutboundMessage) => void,
-      ) => {
-        if (type === "agent_update") {
-          return this.on(
-            "agent_update",
-            listener as (
-              message: Extract<SessionOutboundMessage, { type: "agent_update" }>,
-            ) => void,
-          );
-        }
-        return () => {};
-      },
-      subscribeConnectionStatus: (listener: (status: ConnectionState) => void) =>
-        this.subscribeConnectionStatus(listener),
+      ...super.host,
+      on: this.on.bind(this),
+      subscribeConnectionStatus: (listener) => this.subscribeConnectionStatus(listener),
     };
   }
 
-  get agent() {
+  override get agent(): AgentClient {
     return {
+      ...super.agent,
       fetchAgents: (options?: FetchAgentsOptions) => this.fetchAgents(options),
       fetchAgentTimeline: (
         agentId: string,
@@ -204,8 +235,9 @@ class FakeDaemonConnection {
     };
   }
 
-  get workspaceGit() {
+  override get workspaceGit(): WorkspaceGitClient {
     return {
+      ...super.workspaceGit,
       fetchWorkspaces: async () => ({
         requestId: "workspaces",
         entries: [],
@@ -221,11 +253,11 @@ class FakeDaemonConnection {
     };
   }
 
-  subscribeRawMessages(): () => void {
+  override subscribeRawMessages(): () => void {
     return () => {};
   }
 
-  subscribeConnectionStatus(listener: (status: ConnectionState) => void): () => void {
+  override subscribeConnectionStatus(listener: (status: ConnectionState) => void): () => void {
     this.listeners.add(listener);
     listener(this.state);
     return () => {
@@ -233,7 +265,7 @@ class FakeDaemonConnection {
     };
   }
 
-  get lastError(): string | null {
+  override get lastError(): string | null {
     return this.error;
   }
 
@@ -264,11 +296,23 @@ class FakeDaemonConnection {
     });
   }
 
-  async ping(): Promise<{ rttMs: number }> {
-    return { rttMs: 0 };
+  override async ping(): Promise<{
+    requestId: string;
+    connectionSentAt: number;
+    serverReceivedAt: number;
+    serverSentAt: number;
+    rttMs: number;
+  }> {
+    return {
+      requestId: "ping",
+      connectionSentAt: 0,
+      serverReceivedAt: 0,
+      serverSentAt: 0,
+      rttMs: 0,
+    };
   }
 
-  async measureLatency(params?: { timeoutMs?: number }): Promise<number> {
+  override async measureLatency(params?: { timeoutMs?: number }): Promise<number> {
     this.latencyMeasurementsRequested.push(params ?? {});
     if (this.latencyMeasurementFailure) {
       throw this.latencyMeasurementFailure;
@@ -277,11 +321,11 @@ class FakeDaemonConnection {
     return result.rttMs;
   }
 
-  setReconnectEnabled(enabled: boolean): void {
+  override setReconnectEnabled(enabled: boolean): void {
     this.reconnectEnabledChanges.push(enabled);
   }
 
-  getLastLivenessRttMs(): number | null {
+  override getLastLivenessRttMs(): number | null {
     return this.heartbeatRttMs;
   }
 
@@ -339,6 +383,25 @@ function useHostRuntimeClock(): void {
   vi.useFakeTimers({
     toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
   });
+}
+
+function pong(rttMs: number) {
+  return {
+    requestId: "ping",
+    connectionSentAt: 0,
+    serverReceivedAt: 0,
+    serverSentAt: 0,
+    rttMs,
+  };
+}
+
+function expectFakeConnection(
+  connection: DaemonConnection | null | undefined,
+): FakeDaemonConnection {
+  if (!(connection instanceof FakeDaemonConnection)) {
+    throw new Error("Expected a FakeDaemonConnection");
+  }
+  return connection;
 }
 
 function makeFetchAgentsPayload(input: {
@@ -507,7 +570,7 @@ function makeDeps(
     createConnection: () => {
       const connection = new FakeDaemonConnection();
       createdConnections.push(connection);
-      return connection as unknown as DaemonConnection;
+      return connection;
     },
     connectToDaemon: async ({ host, connection }) => {
       const readLatency = (): number => {
@@ -524,10 +587,10 @@ function makeDeps(
       const daemonConnection = new FakeDaemonConnection();
       daemonConnection.connectCalls = 1;
       daemonConnection.setConnectionState({ status: "connected" });
-      daemonConnection.ping = async () => ({ rttMs: readLatency() });
+      daemonConnection.ping = async () => pong(readLatency());
       createdConnections.push(daemonConnection);
       return {
-        connection: daemonConnection as unknown as DaemonConnection,
+        connection: daemonConnection,
         serverId: host.serverId,
         hostname: host.label ?? null,
       };
@@ -554,18 +617,18 @@ function makeConnectedProbeConnection(latencyMs: number): FakeDaemonConnection {
   const connection = new FakeDaemonConnection();
   connection.connectCalls = 1;
   connection.setConnectionState({ status: "connected" });
-  connection.ping = async () => ({ rttMs: latencyMs });
+  connection.ping = async () => pong(latencyMs);
   return connection;
 }
 
 function connectedProbeDaemonConnection(
   connectionOrLatency: number | FakeDaemonConnection,
-): DaemonConnection {
+): FakeDaemonConnection {
   const connection =
     typeof connectionOrLatency === "number"
       ? makeConnectedProbeConnection(connectionOrLatency)
       : connectionOrLatency;
-  return connection as unknown as DaemonConnection;
+  return connection;
 }
 
 function createMemoryHostRuntimeStorage(entries: Record<string, string> = {}): HostRuntimeStorage {
@@ -698,10 +761,10 @@ describe("HostRuntimeController", () => {
         createConnection: ({ connection }) => {
           const daemonConnection = new FakeDaemonConnection();
           createdConnections.push({ daemonConnection, connection });
-          return daemonConnection as unknown as DaemonConnection;
+          return daemonConnection;
         },
         connectToDaemon: async ({ host, connection }) => ({
-          connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+          connection: makeConnectedProbeConnection(5),
           serverId: host.serverId,
           hostname: connection.id,
         }),
@@ -737,7 +800,7 @@ describe("HostRuntimeController", () => {
     });
     const idleConnection = new FakeDaemonConnection();
     const deps: HostRuntimeControllerDeps = {
-      createConnection: () => idleConnection as unknown as DaemonConnection,
+      createConnection: () => idleConnection,
       connectToDaemon: async () => {
         throw new Error("probe unavailable");
       },
@@ -777,7 +840,7 @@ describe("HostRuntimeController", () => {
       deps: {
         createConnection: ({ connectionId }) => {
           seenConnectionIds.push(connectionId);
-          return fakeConnection as unknown as DaemonConnection;
+          return fakeConnection;
         },
         connectToDaemon: async () => {
           throw new Error("probe unavailable");
@@ -799,7 +862,7 @@ describe("HostRuntimeController", () => {
     const controller = new HostRuntimeController({
       host,
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ host: hostProfile, connection }) => ({
           connection: connectedProbeDaemonConnection(10),
           serverId: hostProfile.serverId,
@@ -814,7 +877,7 @@ describe("HostRuntimeController", () => {
       autoProbe: false,
       initialConnection: {
         connectionId: "direct:lan:6767",
-        existingConnection: fakeConnection as unknown as DaemonConnection,
+        existingConnection: fakeConnection,
       },
     });
 
@@ -873,11 +936,11 @@ describe("HostRuntimeController", () => {
             connection.id === "direct:lan:6767" ? 12 : 30,
           );
           if (connection.id === "relay:relay.byspace.cc.cd:443") {
-            daemonConnection.ping = async () => ({ rttMs: await slowPing.promise });
+            daemonConnection.ping = async () => pong(await slowPing.promise);
           }
           connections.push(daemonConnection);
           return {
-            connection: daemonConnection as unknown as DaemonConnection,
+            connection: daemonConnection,
             serverId: hostProfile.serverId,
             hostname: hostProfile.label ?? null,
           };
@@ -944,7 +1007,7 @@ describe("HostRuntimeController", () => {
             throw new Error(`${connection.id} unavailable`);
           }
           return {
-            connection: makeConnectedProbeConnection(0.6) as unknown as DaemonConnection,
+            connection: makeConnectedProbeConnection(0.6),
             serverId: host.serverId,
             hostname: host.label,
           };
@@ -1157,7 +1220,7 @@ describe("HostRuntimeController", () => {
 
     await controller.start({ autoProbe: false });
     expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
-    const oldActive = controller.getSnapshot().daemonConnection as unknown as FakeDaemonConnection;
+    const oldActive = expectFakeConnection(controller.getSnapshot().daemonConnection);
     probeAttempts.length = 0;
 
     await controller.updateHost({ ...host, pinnedConnectionId: relay.id });
@@ -1224,8 +1287,7 @@ describe("HostRuntimeController", () => {
 
     await controller.start({ autoProbe: false });
     expect(controller.getSnapshot().activeConnectionId).toBe(relay.id);
-    const activeConnection = controller.getSnapshot()
-      .daemonConnection as unknown as FakeDaemonConnection;
+    const activeConnection = expectFakeConnection(controller.getSnapshot().daemonConnection);
     probeAttempts.length = 0;
     relayHealthy = false;
     activeConnection.setConnectionState({ status: "disconnected", reason: "network lost" });
@@ -1376,8 +1438,7 @@ describe("HostRuntimeController", () => {
 
     await controller.start({ autoProbe: false });
     expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
-    const activeConnection = controller.getSnapshot()
-      .daemonConnection as unknown as FakeDaemonConnection;
+    const activeConnection = expectFakeConnection(controller.getSnapshot().daemonConnection);
     probeAttempts.length = 0;
 
     activeConnection.heartbeatReportsRtt(5);
@@ -1388,9 +1449,7 @@ describe("HostRuntimeController", () => {
 
     expect(probeAttempts).toEqual([]);
     expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
-    expect(controller.getSnapshot().daemonConnection).toBe(
-      activeConnection as unknown as DaemonConnection,
-    );
+    expect(controller.getSnapshot().daemonConnection).toBe(activeConnection);
     expect(controller.getSnapshot().probeByConnectionId.get(direct.id)).toEqual({
       status: "available",
       latencyMs: 80,
@@ -1418,10 +1477,10 @@ describe("HostRuntimeController", () => {
           probeAttempts.push(connection.id);
           const daemonConnection = makeConnectedProbeConnection(10);
           if (deferRelayProbe) {
-            daemonConnection.ping = async () => ({ rttMs: await relayProbe.promise });
+            daemonConnection.ping = async () => pong(await relayProbe.promise);
           }
           return {
-            connection: daemonConnection as unknown as DaemonConnection,
+            connection: daemonConnection,
             serverId: host.serverId,
             hostname: host.label,
           };
@@ -1432,9 +1491,8 @@ describe("HostRuntimeController", () => {
 
     await controller.start({ autoProbe: false });
     expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
-    const activeConnection = controller.getSnapshot()
-      .daemonConnection as unknown as FakeDaemonConnection;
-    activeConnection.ping = async () => ({ rttMs: 33 });
+    const activeConnection = expectFakeConnection(controller.getSnapshot().daemonConnection);
+    activeConnection.ping = async () => pong(33);
     activeConnection.clearLatencyMeasurements();
     probeAttempts.length = 0;
     deferRelayProbe = true;
@@ -1453,7 +1511,7 @@ describe("HostRuntimeController", () => {
 
     const snapshot = controller.getSnapshot();
     expect(snapshot.activeConnectionId).toBe(direct.id);
-    expect(snapshot.daemonConnection).toBe(activeConnection as unknown as DaemonConnection);
+    expect(snapshot.daemonConnection).toBe(activeConnection);
     expect(snapshot.probeByConnectionId.get(direct.id)).toEqual({
       status: "available",
       latencyMs: 33,
@@ -1490,8 +1548,7 @@ describe("HostRuntimeController", () => {
       latencyMs: 120,
     });
 
-    const activeConnection = controller.getSnapshot()
-      .daemonConnection as unknown as FakeDaemonConnection;
+    const activeConnection = expectFakeConnection(controller.getSnapshot().daemonConnection);
     activeConnection.setConnectionState({ status: "disconnected", reason: "network lost" });
     await controller.runProbeCycleNow();
 
@@ -1523,11 +1580,11 @@ describe("HostRuntimeController", () => {
           const daemonConnection = makeConnectedProbeConnection(latency);
           if (connection.id === direct.id && slowDirectPing) {
             const pendingPing = slowDirectPing;
-            daemonConnection.ping = async () => ({ rttMs: await pendingPing.promise });
+            daemonConnection.ping = async () => pong(await pendingPing.promise);
             slowDirectConnections.push(daemonConnection);
           }
           return {
-            connection: daemonConnection as unknown as DaemonConnection,
+            connection: daemonConnection,
             serverId: host.serverId,
             hostname: host.label,
           };
@@ -1627,8 +1684,7 @@ describe("HostRuntimeController", () => {
 
     await controller.start({ autoProbe: false });
     expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
-    const activeConnection = controller.getSnapshot()
-      .daemonConnection as unknown as FakeDaemonConnection;
+    const activeConnection = expectFakeConnection(controller.getSnapshot().daemonConnection);
     probeAttempts.length = 0;
     directHealthy = false;
     activeConnection.setConnectionState({ status: "disconnected", reason: "network lost" });
@@ -1681,8 +1737,7 @@ describe("HostRuntimeController", () => {
     });
 
     await controller.start({ autoProbe: false });
-    const activeConnection = controller.getSnapshot()
-      .daemonConnection as unknown as FakeDaemonConnection;
+    const activeConnection = expectFakeConnection(controller.getSnapshot().daemonConnection);
     directHealthy = false;
     relayHealthy = false;
     probeAttempts.length = 0;
@@ -1742,10 +1797,9 @@ describe("HostRuntimeController", () => {
 
     await controller.start({ autoProbe: false });
     expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
-    const activeConnection = controller.getSnapshot()
-      .daemonConnection as unknown as FakeDaemonConnection;
+    const activeConnection = expectFakeConnection(controller.getSnapshot().daemonConnection);
     activeConnection.heartbeatReportsRtt(42);
-    activeConnection.ping = async () => ({ rttMs: 33 });
+    activeConnection.ping = async () => pong(33);
     activeConnection.clearLatencyMeasurements();
     probeAttempts.length = 0;
 
@@ -1795,7 +1849,7 @@ describe("HostRuntimeController", () => {
 
     await controller.start({ autoProbe: false });
     expect(controller.getSnapshot().activeConnectionId).toBe(relay.id);
-    const oldActive = controller.getSnapshot().daemonConnection as unknown as FakeDaemonConnection;
+    const oldActive = expectFakeConnection(controller.getSnapshot().daemonConnection);
     probeAttempts.length = 0;
 
     oldActive.setConnectionState({ status: "disconnected", reason: "network lost" });
@@ -1803,9 +1857,7 @@ describe("HostRuntimeController", () => {
 
     expect(probeAttempts).toEqual([relay.id]);
     expect(controller.getSnapshot().connectionStatus).toBe("online");
-    expect(controller.getSnapshot().daemonConnection).not.toBe(
-      oldActive as unknown as DaemonConnection,
-    );
+    expect(controller.getSnapshot().daemonConnection).not.toBe(oldActive);
     expect(oldActive.isDisposed()).toBe(true);
     expect(controller.getSnapshot().probeByConnectionId.get(relay.id)).toEqual({
       status: "available",
@@ -1831,7 +1883,7 @@ describe("HostRuntimeController", () => {
           throw new Error("should not create an active connection");
         },
         connectToDaemon: async () => ({
-          connection: mismatchedConnection as unknown as DaemonConnection,
+          connection: mismatchedConnection,
           serverId: "srv_current",
           hostname: "current host",
         }),
@@ -1872,8 +1924,7 @@ describe("HostRuntimeController", () => {
 
     await controller.start({ autoProbe: false });
     expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
-    const activeConnection = controller.getSnapshot()
-      .daemonConnection as unknown as FakeDaemonConnection;
+    const activeConnection = expectFakeConnection(controller.getSnapshot().daemonConnection);
     activeConnection.latencyMeasurementsFailWith("active measurement failed");
     latencies[relay.id] = 42;
 
@@ -1882,7 +1933,7 @@ describe("HostRuntimeController", () => {
     const snapshot = controller.getSnapshot();
     expect(snapshot.activeConnectionId).toBe(direct.id);
     expect(snapshot.connectionStatus).toBe("online");
-    expect(snapshot.daemonConnection).toBe(activeConnection as unknown as DaemonConnection);
+    expect(snapshot.daemonConnection).toBe(activeConnection);
     expect(activeConnection.isDisposed()).toBe(false);
     const directProbe = snapshot.probeByConnectionId.get(direct.id);
     expect(directProbe).toMatchObject({ status: "unavailable", latencyMs: 15 });
@@ -1916,7 +1967,7 @@ describe("HostRuntimeController", () => {
       autoProbe: false,
       initialConnection: {
         connectionId: direct.id,
-        existingConnection: activeConnection as unknown as DaemonConnection,
+        existingConnection: activeConnection,
       },
     });
 
@@ -1997,10 +2048,10 @@ describe("HostRuntimeController", () => {
           probeAttempts.push(connection.id);
           const daemonConnection = makeConnectedProbeConnection(10);
           if (connection.id === direct.id) {
-            daemonConnection.ping = async () => ({ rttMs: await directPing.promise });
+            daemonConnection.ping = async () => pong(await directPing.promise);
           }
           return {
-            connection: daemonConnection as unknown as DaemonConnection,
+            connection: daemonConnection,
             serverId: host.serverId,
             hostname: host.label,
           };
@@ -2060,7 +2111,7 @@ describe("HostRuntimeController", () => {
       deps: {
         createConnection: ({ connection }) => {
           expect(connection.id).toBe(relay.id);
-          return newRelay as unknown as DaemonConnection;
+          return newRelay;
         },
         connectToDaemon: async () => {
           throw new Error("probe unavailable");
@@ -2072,7 +2123,7 @@ describe("HostRuntimeController", () => {
       autoProbe: false,
       initialConnection: {
         connectionId: direct.id,
-        existingConnection: oldDirect as unknown as DaemonConnection,
+        existingConnection: oldDirect,
       },
     });
     expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
@@ -2083,16 +2134,14 @@ describe("HostRuntimeController", () => {
     expect(oldDirect.isDisposed()).toBe(false);
     expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
     expect(controller.getSnapshot().connectionStatus).toBe("online");
-    expect(controller.getSnapshot().daemonConnection).toBe(
-      oldDirect as unknown as DaemonConnection,
-    );
+    expect(controller.getSnapshot().daemonConnection).toBe(oldDirect);
 
     releaseConnect.resolve();
     await switchPromise;
 
     expect(controller.getSnapshot().activeConnectionId).toBe(relay.id);
     expect(controller.getSnapshot().connectionStatus).toBe("online");
-    expect(controller.getSnapshot().daemonConnection).toBe(newRelay as unknown as DaemonConnection);
+    expect(controller.getSnapshot().daemonConnection).toBe(newRelay);
     expect(oldDirect.isDisposed()).toBe(true);
     expect(newRelay.isDisposed()).toBe(false);
   });
@@ -2119,7 +2168,7 @@ describe("HostRuntimeController", () => {
     const controller = new HostRuntimeController({
       host,
       deps: {
-        createConnection: () => newRelay as unknown as DaemonConnection,
+        createConnection: () => newRelay,
         connectToDaemon: async () => {
           throw new Error("probe unavailable");
         },
@@ -2130,7 +2179,7 @@ describe("HostRuntimeController", () => {
       autoProbe: false,
       initialConnection: {
         connectionId: direct.id,
-        existingConnection: oldDirect as unknown as DaemonConnection,
+        existingConnection: oldDirect,
       },
     });
 
@@ -2138,9 +2187,7 @@ describe("HostRuntimeController", () => {
 
     expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
     expect(controller.getSnapshot().connectionStatus).toBe("online");
-    expect(controller.getSnapshot().daemonConnection).toBe(
-      oldDirect as unknown as DaemonConnection,
-    );
+    expect(controller.getSnapshot().daemonConnection).toBe(oldDirect);
     expect(oldDirect.isDisposed()).toBe(false);
     expect(newRelay.isDisposed()).toBe(true);
   });
@@ -2162,7 +2209,7 @@ describe("HostRuntimeController", () => {
     });
     await controller.start({ autoProbe: false });
     expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
-    const oldActive = controller.getSnapshot().daemonConnection as unknown as FakeDaemonConnection;
+    const oldActive = expectFakeConnection(controller.getSnapshot().daemonConnection);
 
     await controller.updateHost({
       ...host,
@@ -2197,7 +2244,7 @@ describe("HostRuntimeController", () => {
     });
     await controller.start({ autoProbe: false });
     expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
-    const oldActive = controller.getSnapshot().daemonConnection as unknown as FakeDaemonConnection;
+    const oldActive = expectFakeConnection(controller.getSnapshot().daemonConnection);
 
     await controller.updateHost({
       ...host,
@@ -2451,7 +2498,7 @@ describe("HostRuntimeController", () => {
           };
         }
         createdConnections.push(daemonConnection);
-        return daemonConnection as unknown as DaemonConnection;
+        return daemonConnection;
       },
       connectToDaemon: async ({ host: hostProfile }) => ({
         connection: connectedProbeDaemonConnection(10),
@@ -2523,7 +2570,7 @@ describe("HostRuntimeController", () => {
     const controller = new HostRuntimeController({
       host,
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ host: hostProfile }) => {
           probeCalls += 1;
           const connection = new FakeDaemonConnection();
@@ -2531,12 +2578,12 @@ describe("HostRuntimeController", () => {
           connection.setConnectionState({ status: "connected" });
           connection.ping = async () => {
             if (probeCalls === 1) {
-              return { rttMs: await slowProbe.promise };
+              return pong(await slowProbe.promise);
             }
             throw new Error("unexpected probe call");
           };
           return {
-            connection: connection as unknown as DaemonConnection,
+            connection: connection,
             serverId: hostProfile.serverId,
             hostname: hostProfile.label ?? null,
           };
@@ -2577,12 +2624,12 @@ describe("HostRuntimeController", () => {
         createConnection: () => {
           const connection = new FakeDaemonConnection();
           createdConnections.push(connection);
-          return connection as unknown as DaemonConnection;
+          return connection;
         },
         connectToDaemon: async ({ host: hostProfile }) => {
           const connection = makeConnectedProbeConnection(10);
           return {
-            connection: connection as unknown as DaemonConnection,
+            connection: connection,
             serverId: hostProfile.serverId,
             hostname: hostProfile.label ?? null,
           };
@@ -2657,14 +2704,14 @@ describe("HostRuntimeStore", () => {
             hostA.serverId,
             {
               connectionId: hostAConnection.id,
-              existingConnection: connectionA as unknown as DaemonConnection,
+              existingConnection: connectionA,
             },
           ],
           [
             hostB.serverId,
             {
               connectionId: hostBConnection.id,
-              existingConnection: connectionB as unknown as DaemonConnection,
+              existingConnection: connectionB,
             },
           ],
         ]),
@@ -2795,8 +2842,7 @@ describe("HostRuntimeStore", () => {
     });
     await store.boot();
     await waitForHostOnline(store, host.serverId);
-    const oldActive = store.getSnapshot(host.serverId)
-      ?.daemonConnection as unknown as FakeDaemonConnection;
+    const oldActive = expectFakeConnection(store.getSnapshot(host.serverId)?.daemonConnection);
     expect(store.getSnapshot(host.serverId)?.activeConnectionId).toBe(direct.id);
 
     await store.removeConnection(host.serverId, direct.id);
@@ -3227,9 +3273,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async ({ host: hostProfile }) => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: hostProfile.serverId,
           hostname: hostProfile.label ?? null,
         }),
@@ -3270,9 +3316,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async ({ host: hostProfile }) => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: hostProfile.serverId,
           hostname: hostProfile.label ?? null,
         }),
@@ -3280,9 +3326,7 @@ describe("HostRuntimeStore", () => {
       },
     });
 
-    useSessionStore
-      .getState()
-      .initializeSession(host.serverId, fakeConnection as unknown as DaemonConnection, 1);
+    useSessionStore.getState().initializeSession(host.serverId, fakeConnection, 1);
     useSessionStore.getState().updateSessionServerInfo(host.serverId, {
       serverId: host.serverId,
       hostname: null,
@@ -3344,9 +3388,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async ({ host: hostProfile }) => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: hostProfile.serverId,
           hostname: hostProfile.label ?? null,
         }),
@@ -3600,9 +3644,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async ({ host: hostProfile }) => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: hostProfile.serverId,
           hostname: hostProfile.label ?? null,
         }),
@@ -3610,9 +3654,7 @@ describe("HostRuntimeStore", () => {
       },
     });
 
-    useSessionStore
-      .getState()
-      .initializeSession(host.serverId, fakeConnection as unknown as DaemonConnection, 1);
+    useSessionStore.getState().initializeSession(host.serverId, fakeConnection, 1);
     store.syncHosts([host]);
     await waitForHostOnline(store, host.serverId);
     const load = store.refreshAgentDirectory({
@@ -3686,9 +3728,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async () => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: host.serverId,
           hostname: null,
         }),
@@ -3696,7 +3738,7 @@ describe("HostRuntimeStore", () => {
       },
     });
     const sessionStore = useSessionStore.getState();
-    sessionStore.initializeSession(host.serverId, fakeConnection as unknown as DaemonConnection, 1);
+    sessionStore.initializeSession(host.serverId, fakeConnection, 1);
     sessionStore.setAgents(
       host.serverId,
       new Map([[recoveredAgent.agent.id, replicaAgent(recoveredAgent.agent, host.serverId)]]),
@@ -3786,9 +3828,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async () => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: host.serverId,
           hostname: null,
         }),
@@ -3835,18 +3877,16 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async () => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: host.serverId,
           hostname: null,
         }),
         getConnectionId: async () => "cid_overlap",
       },
     });
-    useSessionStore
-      .getState()
-      .initializeSession(host.serverId, fakeConnection as unknown as DaemonConnection, 1);
+    useSessionStore.getState().initializeSession(host.serverId, fakeConnection, 1);
     store.syncHosts([host]);
     await waitForHostOnline(store, host.serverId);
     await store.refreshAgentDirectory({ serverId: host.serverId });
@@ -3904,18 +3944,16 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async () => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: host.serverId,
           hostname: null,
         }),
         getConnectionId: async () => "cid_overlap_failure",
       },
     });
-    useSessionStore
-      .getState()
-      .initializeSession(host.serverId, fakeConnection as unknown as DaemonConnection, 1);
+    useSessionStore.getState().initializeSession(host.serverId, fakeConnection, 1);
     store.syncHosts([host]);
     await waitForHostOnline(store, host.serverId);
     await store.refreshAgentDirectory({ serverId: host.serverId });
@@ -3969,9 +4007,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async () => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: host.serverId,
           hostname: null,
         }),
@@ -3979,7 +4017,7 @@ describe("HostRuntimeStore", () => {
       },
     });
     const sessionStore = useSessionStore.getState();
-    sessionStore.initializeSession(host.serverId, fakeConnection as unknown as DaemonConnection, 1);
+    sessionStore.initializeSession(host.serverId, fakeConnection, 1);
     store.syncHosts([host]);
     await waitForHostOnline(store, host.serverId);
     await store.refreshAgentDirectory({ serverId: host.serverId });
@@ -3988,11 +4026,7 @@ describe("HostRuntimeStore", () => {
 
     const refresh = store.refreshAgentDirectory({ serverId: host.serverId });
     await fakeConnection.waitForFetches(2);
-    sessionStore.updateSessionConnection(
-      host.serverId,
-      fakeConnection as unknown as DaemonConnection,
-      2,
-    );
+    sessionStore.updateSessionConnection(host.serverId, fakeConnection, 2);
     stalePage.resolve(
       makeFetchAgentsPayload({
         entries: [
@@ -4020,9 +4054,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async () => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: host.serverId,
           hostname: null,
         }),
@@ -4030,7 +4064,7 @@ describe("HostRuntimeStore", () => {
       },
     });
     const sessionStore = useSessionStore.getState();
-    sessionStore.initializeSession(host.serverId, fakeConnection as unknown as DaemonConnection, 1);
+    sessionStore.initializeSession(host.serverId, fakeConnection, 1);
     sessionStore.setQueuedMessages(
       host.serverId,
       new Map([["agent", [{ id: "first", text: "send once", attachments: [] }]]]),
@@ -4093,9 +4127,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async () => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: host.serverId,
           hostname: null,
         }),
@@ -4103,7 +4137,7 @@ describe("HostRuntimeStore", () => {
       },
     });
     const sessionStore = useSessionStore.getState();
-    sessionStore.initializeSession(host.serverId, fakeConnection as unknown as DaemonConnection, 1);
+    sessionStore.initializeSession(host.serverId, fakeConnection, 1);
     sessionStore.setAgents(
       host.serverId,
       new Map([
@@ -4179,9 +4213,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async () => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: host.serverId,
           hostname: null,
         }),
@@ -4189,7 +4223,7 @@ describe("HostRuntimeStore", () => {
       },
     });
     const sessionStore = useSessionStore.getState();
-    sessionStore.initializeSession(host.serverId, fakeConnection as unknown as DaemonConnection, 1);
+    sessionStore.initializeSession(host.serverId, fakeConnection, 1);
     sessionStore.updateSessionServerInfo(host.serverId, {
       serverId: host.serverId,
       hostname: null,
@@ -4244,9 +4278,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async () => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: host.serverId,
           hostname: null,
         }),
@@ -4254,7 +4288,7 @@ describe("HostRuntimeStore", () => {
       },
     });
     const sessionStore = useSessionStore.getState();
-    sessionStore.initializeSession(host.serverId, fakeConnection as unknown as DaemonConnection, 1);
+    sessionStore.initializeSession(host.serverId, fakeConnection, 1);
     sessionStore.setQueuedMessages(
       host.serverId,
       new Map([
@@ -4376,9 +4410,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async () => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: host.serverId,
           hostname: null,
         }),
@@ -4386,7 +4420,7 @@ describe("HostRuntimeStore", () => {
       },
     });
     const sessionStore = useSessionStore.getState();
-    sessionStore.initializeSession(host.serverId, fakeConnection as unknown as DaemonConnection, 1);
+    sessionStore.initializeSession(host.serverId, fakeConnection, 1);
     sessionStore.setQueuedMessages(
       host.serverId,
       new Map([["agent", [{ id: "first", text: "send once", attachments: [] }]]]),
@@ -4412,9 +4446,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async () => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: host.serverId,
           hostname: null,
         }),
@@ -4422,7 +4456,7 @@ describe("HostRuntimeStore", () => {
       },
     });
     const sessionStore = useSessionStore.getState();
-    sessionStore.initializeSession(host.serverId, fakeConnection as unknown as DaemonConnection, 1);
+    sessionStore.initializeSession(host.serverId, fakeConnection, 1);
     sessionStore.updateSessionServerInfo(host.serverId, {
       serverId: host.serverId,
       hostname: null,
@@ -4509,9 +4543,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async () => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: host.serverId,
           hostname: null,
         }),
@@ -4519,7 +4553,7 @@ describe("HostRuntimeStore", () => {
       },
     });
     const sessionStore = useSessionStore.getState();
-    sessionStore.initializeSession(host.serverId, fakeConnection as unknown as DaemonConnection, 1);
+    sessionStore.initializeSession(host.serverId, fakeConnection, 1);
     sessionStore.setAgents(
       host.serverId,
       new Map([
@@ -4604,9 +4638,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async ({ host: hostProfile }) => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: hostProfile.serverId,
           hostname: hostProfile.label ?? null,
         }),
@@ -4614,9 +4648,7 @@ describe("HostRuntimeStore", () => {
       },
     });
 
-    useSessionStore
-      .getState()
-      .initializeSession(host.serverId, fakeConnection as unknown as DaemonConnection, 1);
+    useSessionStore.getState().initializeSession(host.serverId, fakeConnection, 1);
     store.syncHosts([host]);
     await waitForHostOnline(store, host.serverId);
     await store.refreshAgentDirectory({
@@ -4687,9 +4719,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => fakeConnection as unknown as DaemonConnection,
+        createConnection: () => fakeConnection,
         connectToDaemon: async ({ host: hostProfile }) => ({
-          connection: fakeConnection as unknown as DaemonConnection,
+          connection: fakeConnection,
           serverId: hostProfile.serverId,
           hostname: hostProfile.label ?? null,
         }),
@@ -4697,9 +4729,7 @@ describe("HostRuntimeStore", () => {
       },
     });
 
-    useSessionStore
-      .getState()
-      .initializeSession(host.serverId, fakeConnection as unknown as DaemonConnection, 1);
+    useSessionStore.getState().initializeSession(host.serverId, fakeConnection, 1);
     useSessionStore.getState().setAgents(host.serverId, () => {
       const stale = makeFetchAgentsEntry({
         id: "agent-archived",
@@ -4794,9 +4824,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ host }) => ({
-          connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+          connection: makeConnectedProbeConnection(5),
           serverId: host.serverId,
           hostname: host.label ?? null,
         }),
@@ -4828,9 +4858,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ host }) => ({
-          connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+          connection: makeConnectedProbeConnection(5),
           serverId: host.serverId,
           hostname: advertisedHostname,
         }),
@@ -4863,9 +4893,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ host }) => ({
-          connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+          connection: makeConnectedProbeConnection(5),
           serverId: host.serverId,
           hostname: host.label ?? null,
         }),
@@ -4906,12 +4936,12 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ host, connection: probedConnection }) => {
           seenProbeHosts.push(host.serverId);
           expect(probedConnection).toEqual(connection);
           return {
-            connection: probeConnection as unknown as DaemonConnection,
+            connection: probeConnection,
             serverId: "srv_real_direct",
             hostname: "mbp",
           };
@@ -4946,9 +4976,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async () => ({
-          connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+          connection: makeConnectedProbeConnection(5),
           serverId: "srv_real_direct",
           hostname: "mbp",
         }),
@@ -4979,9 +5009,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ host }) => ({
-          connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+          connection: makeConnectedProbeConnection(5),
           serverId: host.serverId,
           hostname: host.label ?? null,
         }),
@@ -5004,9 +5034,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ host }) => ({
-          connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+          connection: makeConnectedProbeConnection(5),
           serverId: host.serverId,
           hostname: host.label ?? null,
         }),
@@ -5026,9 +5056,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ host }) => ({
-          connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+          connection: makeConnectedProbeConnection(5),
           serverId: host.serverId,
           hostname: host.label ?? null,
         }),
@@ -5051,9 +5081,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ host }) => ({
-          connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+          connection: makeConnectedProbeConnection(5),
           serverId: host.serverId,
           hostname: host.label ?? null,
         }),
@@ -5173,9 +5203,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ host }) => ({
-          connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+          connection: makeConnectedProbeConnection(5),
           serverId: host.serverId,
           hostname: host.label ?? null,
         }),
@@ -5215,9 +5245,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ host }) => ({
-          connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+          connection: makeConnectedProbeConnection(5),
           serverId: host.serverId,
           hostname: host.label ?? null,
         }),
@@ -5250,9 +5280,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ host }) => ({
-          connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+          connection: makeConnectedProbeConnection(5),
           serverId: host.serverId,
           hostname: host.label ?? null,
         }),
@@ -5288,9 +5318,9 @@ describe("HostRuntimeStore", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ host }) => ({
-          connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+          connection: makeConnectedProbeConnection(5),
           serverId: host.serverId,
           hostname: host.label ?? null,
         }),
@@ -5358,13 +5388,13 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ connection }) => {
           if (connection.type === "directTcp") {
             seenProbes.push({ endpoint: connection.endpoint, useTls: connection.useTls });
           }
           return {
-            connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+            connection: makeConnectedProbeConnection(5),
             serverId: "srv_hint",
             hostname: "hint host",
           };
@@ -5400,7 +5430,7 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ connection }) => {
           if (connection.type === "directTcp") {
             seenProbes.push({ endpoint: connection.endpoint, useTls: connection.useTls });
@@ -5446,7 +5476,7 @@ describe("Host-level password and hello refusal", () => {
       services: createAppHostRuntimeServices(),
       storage,
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ host: hostProfile }) => {
           passwordsSeen.push(hostProfile.password);
           if (hostProfile.password !== "correct") {
@@ -5460,7 +5490,7 @@ describe("Host-level password and hello refusal", () => {
             });
           }
           return {
-            connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+            connection: makeConnectedProbeConnection(5),
             serverId: hostProfile.serverId,
             hostname: hostProfile.label ?? null,
           };
@@ -5516,7 +5546,7 @@ describe("Host-level password and hello refusal", () => {
         "@byspace:e2e": "1",
       }),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ host: hostProfile }) => {
           probeAttempts += 1;
           if (!allowConnect) {
@@ -5527,7 +5557,7 @@ describe("Host-level password and hello refusal", () => {
             });
           }
           return {
-            connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+            connection: makeConnectedProbeConnection(5),
             serverId: hostProfile.serverId,
             hostname: hostProfile.label ?? null,
           };
@@ -5669,7 +5699,7 @@ describe("Local Web initial connection hint", () => {
       services: createAppHostRuntimeServices(),
       storage: createMemoryHostRuntimeStorage(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async () => {
           throw new DaemonConnectionTestError("Password required", {
             reason: "password_required",
@@ -5706,11 +5736,11 @@ describe("Local Web initial connection hint", () => {
       services: createAppHostRuntimeServices(),
       storage: createMemoryHostRuntimeStorage(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async ({ connection }) => {
           seen.push(connection.type);
           return {
-            connection: makeConnectedProbeConnection(5) as unknown as DaemonConnection,
+            connection: makeConnectedProbeConnection(5),
             serverId: "srv_socket",
             hostname: "socket-host",
           };
@@ -5744,7 +5774,7 @@ describe("connection failure persistence", () => {
       deps: makeDeps({ "direct:lan:6767": 12 }, connections),
     });
     await controller.start({ autoProbe: false });
-    const active = controller.getSnapshot().daemonConnection as unknown as FakeDaemonConnection;
+    const active = expectFakeConnection(controller.getSnapshot().daemonConnection);
 
     active.setConnectionState({ status: "disconnected", reason: "connect ECONNREFUSED" });
     expect(controller.getSnapshot()).toMatchObject({
@@ -5775,7 +5805,7 @@ describe("connection failure persistence", () => {
     const store = new HostRuntimeStore({
       services: createAppHostRuntimeServices(),
       deps: {
-        createConnection: () => new FakeDaemonConnection() as unknown as DaemonConnection,
+        createConnection: () => new FakeDaemonConnection(),
         connectToDaemon: async () => {
           throw new Error("connect ECONNREFUSED 127.0.0.1:6777");
         },

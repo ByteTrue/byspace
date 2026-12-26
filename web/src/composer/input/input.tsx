@@ -33,8 +33,8 @@ import { focusWithRetries } from "@/platform/web-focus";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
 import { Shortcut } from "@/widgets/shortcut";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
-import { formatShortcut, type ShortcutKey } from "@/utils/format-shortcut";
-import { getShortcutOs } from "@/utils/shortcut-platform";
+import { formatShortcut, type ShortcutKey } from "@/lib/format-shortcut";
+import { getShortcutOs } from "@/lib/shortcut-platform";
 import type { MessageInputKeyboardActionKind } from "@/keyboard/actions";
 import { isImeComposingKeyboardEvent } from "@/keyboard/ime";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -46,7 +46,7 @@ import type { NativePastedFile } from "@/composer/native-pasted-image";
 import {
   EditingTextInput,
   type EditingTextInputHandle as ComposerTextInputHandle,
-} from "@/widgets/text-input";
+} from "@/composer/text-input";
 import { resolveSendTooltipLabel, resolveSubmitAccessibilityLabel } from "@/composer/input/labels";
 import {
   resolveComposerSurfacePresentation,
@@ -431,8 +431,7 @@ function useAutoFocusOnWebEffect(
       },
       deferInitialAttempt: true,
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoFocus, autoFocusKey]);
+  }, [autoFocus, autoFocusKey, textInputRef]);
 }
 
 function MessageInputAutoFocus({

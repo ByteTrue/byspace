@@ -1,11 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import { DaemonConnection, type WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { queryClient as appQueryClient } from "@/data/query-client";
 import { useSessionStore } from "@/stores/session-store";
 import {
   __resetCheckoutGitActionsStoreForTests,
   useCheckoutGitActionsStore,
 } from "@/git/actions-store";
+
+class FakeCheckoutForgeConnection extends DaemonConnection {
+  constructor(
+    private readonly checkoutForgeSetAutoMerge: WorkspaceGitClient["checkoutForgeSetAutoMerge"],
+  ) {
+    super({ url: "ws://127.0.0.1:1", connectionId: "actions-store-test" });
+  }
+
+  override get workspaceGit(): WorkspaceGitClient {
+    return { ...super.workspaceGit, checkoutForgeSetAutoMerge: this.checkoutForgeSetAutoMerge };
+  }
+}
 
 vi.mock("@/platform/local-storage-async", () => ({
   default: {
@@ -226,15 +238,17 @@ describe("checkout-git-actions-store", () => {
   // RPC and the feature-flag gate were removed with the version-drift compat layer.
   for (const method of ["squash", "merge"] as const) {
     it(`enables PR auto-merge with the ${method} method`, async () => {
-      const setAutoMerge = vi.fn(async () => ({
-        enabled: true,
-        success: true,
-        error: null,
-      }));
-      const connection = { checkoutForgeSetAutoMerge: setAutoMerge };
-      useSessionStore
-        .getState()
-        .initializeSession(serverId, { workspaceGit: connection } as unknown as DaemonConnection);
+      const setAutoMerge = vi.fn<WorkspaceGitClient["checkoutForgeSetAutoMerge"]>(
+        async (directory, input) => ({
+          cwd: directory,
+          enabled: input.enabled,
+          success: true,
+          error: null,
+          requestId: "auto-merge-test",
+        }),
+      );
+      const connection = new FakeCheckoutForgeConnection(setAutoMerge);
+      useSessionStore.getState().initializeSession(serverId, connection);
       useSessionStore.getState().updateSessionServerInfo(serverId, {
         serverId,
         hostname: null,
@@ -254,15 +268,17 @@ describe("checkout-git-actions-store", () => {
   }
 
   it("disables PR auto-merge through the forge RPC", async () => {
-    const setAutoMerge = vi.fn(async () => ({
-      enabled: false,
-      success: true,
-      error: null,
-    }));
-    const connection = { checkoutForgeSetAutoMerge: setAutoMerge };
-    useSessionStore
-      .getState()
-      .initializeSession(serverId, { workspaceGit: connection } as unknown as DaemonConnection);
+    const setAutoMerge = vi.fn<WorkspaceGitClient["checkoutForgeSetAutoMerge"]>(
+      async (directory) => ({
+        cwd: directory,
+        enabled: false,
+        success: true,
+        error: null,
+        requestId: "auto-merge-test",
+      }),
+    );
+    const connection = new FakeCheckoutForgeConnection(setAutoMerge);
+    useSessionStore.getState().initializeSession(serverId, connection);
     useSessionStore.getState().updateSessionServerInfo(serverId, {
       serverId,
       hostname: null,

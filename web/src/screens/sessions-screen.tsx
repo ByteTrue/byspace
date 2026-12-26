@@ -14,7 +14,7 @@ import { router } from "@/platform/navigation";
 import { ChevronLeft, Import } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { MenuHeader } from "@/components/headers/menu-header";
+import { MenuHeader } from "@/app/menu-header";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import { AgentList } from "@/screens/agent-list";
@@ -24,7 +24,7 @@ import { HostFilter } from "@/hosts/host-filter";
 import { ALL_HOSTS_OPTION_ID } from "@/hosts/host-picker";
 import { type AgentHistoryHostError, useAgentHistory } from "@/screens/use-agent-history";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
-import { useImportSession } from "@/hooks/use-import-session";
+import { useImportSession } from "@/screens/use-import-session";
 import { useHosts } from "@/runtime/host-runtime";
 import { buildOpenProjectRoute } from "@/utils/host-routes";
 

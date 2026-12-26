@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "vitest";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { useSessionStore } from "@/stores/session-store";
 import type { UserMessageItem } from "@/types/stream";
 import { createMessageSubmissionWriter } from "./writer";
@@ -18,7 +17,7 @@ function submittedMessage(optimisticMessageId: string): UserMessageItem {
 
 function initializeSession(serverId: string, features: Record<string, boolean>): void {
   const store = useSessionStore.getState();
-  store.initializeSession(serverId, null as unknown as DaemonConnection);
+  store.initializeSession(serverId, null);
   store.updateSessionServerInfo(serverId, {
     serverId,
     hostname: null,

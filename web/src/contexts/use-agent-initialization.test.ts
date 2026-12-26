@@ -16,8 +16,13 @@ const agentId = "agent-1";
 class FakeDaemonConnection {
   readonly refreshedAgentIds: string[] = [];
 
-  async refreshAgent(requestedAgentId: string): Promise<void> {
+  async refreshAgent(requestedAgentId: string) {
     this.refreshedAgentIds.push(requestedAgentId);
+    return {
+      status: "agent_refreshed" as const,
+      agentId: requestedAgentId,
+      requestId: "refresh-test",
+    };
   }
 }
 
@@ -34,7 +39,24 @@ class FakeTimelineRuntime {
     request,
   ) => {
     this.requests.push({ serverId: requestedServerId, agentId: requestedAgentId, request });
-    return undefined as never;
+    return {
+      requestId: request?.requestId ?? "timeline-test",
+      agentId: requestedAgentId,
+      agent: null,
+      direction: request?.direction ?? "tail",
+      projection: request?.projection ?? "projected",
+      epoch: "epoch-1",
+      reset: false,
+      staleCursor: false,
+      gap: false,
+      window: { minSeq: 0, maxSeq: 0, nextSeq: 1 },
+      startCursor: null,
+      endCursor: null,
+      hasOlder: false,
+      hasNewer: false,
+      entries: [],
+      error: null,
+    };
   };
 }
 
@@ -52,7 +74,7 @@ describe("ensureAgentIsInitialized", () => {
   it("catches up after loaded authoritative history", () => {
     const connection = new FakeDaemonConnection();
     const runtime = new FakeTimelineRuntime();
-    useSessionStore.getState().initializeSession(serverId, connection as never);
+    useSessionStore.getState().initializeSession(serverId, null);
     useSessionStore
       .getState()
       .setAgentTimelineCursor(
@@ -64,7 +86,7 @@ describe("ensureAgentIsInitialized", () => {
     void ensureAgentIsInitialized({
       serverId,
       agentId,
-      connection: connection as never,
+      connection,
       runtime,
       setAgentInitializing: bindSetAgentInitializing(),
     });
@@ -87,12 +109,12 @@ describe("ensureAgentIsInitialized", () => {
   it("requests a bounded projected tail when no authoritative cursor is available", () => {
     const connection = new FakeDaemonConnection();
     const runtime = new FakeTimelineRuntime();
-    useSessionStore.getState().initializeSession(serverId, connection as never);
+    useSessionStore.getState().initializeSession(serverId, null);
 
     void ensureAgentIsInitialized({
       serverId,
       agentId,
-      connection: connection as never,
+      connection,
       runtime,
       setAgentInitializing: bindSetAgentInitializing(),
     });
@@ -135,7 +157,7 @@ describe("ensureAgentIsInitialized", () => {
     void ensureAgentIsInitialized({
       serverId,
       agentId,
-      connection: connection as never,
+      connection,
       runtime,
       setAgentInitializing: bindSetAgentInitializing(),
     });
@@ -178,7 +200,7 @@ describe("ensureAgentIsInitialized", () => {
     void ensureAgentIsInitialized({
       serverId,
       agentId,
-      connection: connection as never,
+      connection,
       runtime,
       setAgentInitializing: bindSetAgentInitializing(),
     });
@@ -202,12 +224,12 @@ describe("ensureAgentIsInitialized", () => {
     vi.useFakeTimers();
     const connection = new FakeDaemonConnection();
     const runtime = new FakeTimelineRuntime();
-    useSessionStore.getState().initializeSession(serverId, connection as never);
+    useSessionStore.getState().initializeSession(serverId, null);
 
     const promise = ensureAgentIsInitialized({
       serverId,
       agentId,
-      connection: connection as never,
+      connection,
       runtime,
       setAgentInitializing: bindSetAgentInitializing(),
     });
@@ -229,14 +251,14 @@ describe("ensureAgentIsInitialized", () => {
     vi.useFakeTimers();
     const connection = new FakeDaemonConnection();
     const runtime = new FakeTimelineRuntime();
-    useSessionStore.getState().initializeSession(serverId, connection as never);
+    useSessionStore.getState().initializeSession(serverId, null);
     const setAgentInitializing = bindSetAgentInitializing();
     const key = getInitKey(serverId, agentId);
 
     const promise = ensureAgentIsInitialized({
       serverId,
       agentId,
-      connection: connection as never,
+      connection,
       runtime,
       setAgentInitializing,
     });
@@ -264,12 +286,12 @@ describe("refreshAgent", () => {
   it("fetches a bounded projected tail after refreshing the agent", async () => {
     const connection = new FakeDaemonConnection();
     const runtime = new FakeTimelineRuntime();
-    useSessionStore.getState().initializeSession(serverId, connection as never);
+    useSessionStore.getState().initializeSession(serverId, null);
 
     await refreshAgent({
       serverId,
       agentId,
-      connection: connection as never,
+      connection,
       runtime,
       setAgentInitializing: bindSetAgentInitializing(),
     });

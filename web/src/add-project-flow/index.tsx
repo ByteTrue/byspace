@@ -7,8 +7,11 @@ import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";
 import { Shortcut } from "@/widgets/shortcut";
-import { useHardwareKeyboardPresent, useKeyboardShortcutsAvailable } from "@/keyboard/availability";
-import { getShortcutOs } from "@/utils/shortcut-platform";
+import {
+  useHardwareKeyboardPresent,
+  useKeyboardShortcutsAvailable,
+} from "@/lib/keyboard-availability";
+import { getShortcutOs } from "@/lib/shortcut-platform";
 import type { AddProjectFlowRequest } from "@/add-project-flow/add-project-flow-store";
 import { useAddProjectFlowStore } from "@/add-project-flow/add-project-flow-store";
 import { useSessionStore } from "@/stores/session-store";

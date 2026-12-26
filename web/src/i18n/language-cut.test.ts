@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { APP_SETTINGS_KEY, loadAppSettingsFromStorage } from "../hooks/use-settings/storage";
-import { createInMemoryKeyValueStorage } from "../hooks/use-settings/fakes";
+import { createInMemoryKeyValueStorage } from "@/test/in-memory-key-value-storage";
 import { LANGUAGE_OPTIONS, parseAppLanguage } from "./locales";
 
 // Guards the product decision to ship only English and Simplified Chinese:

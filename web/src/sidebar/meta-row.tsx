@@ -19,7 +19,7 @@ import {
   type WorkspaceServiceSummary,
 } from "@/sidebar/workspace-meta-row/service-summary";
 import { getForgePresentation, normalizeForge } from "@/git/forge";
-import { DiffStat } from "@/widgets/diff-stat";
+import { DiffStat } from "@/git/diff-stat";
 import type { PrHint } from "@/git/pr-hint";
 import type { HostBadgeModel } from "@/hosts/appearance";
 import { useCompactTimeAgo } from "@/hooks/use-compact-time-ago";

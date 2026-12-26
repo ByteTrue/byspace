@@ -1,6 +1,6 @@
 import { seedSessionHosts } from "@/test/seed-session";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import type { DaemonConnection, WorkspaceGitClient } from "@/daemon/daemon-connection";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearWorkspaceArchivePending,
@@ -95,7 +95,7 @@ function storedWorkspace(id: string): WorkspaceDescriptor | undefined {
 
 beforeEach(() => {
   seedSessionHosts([SERVER_ID, SECOND_SERVER_ID]);
-  useSessionStore.getState().initializeSession(SERVER_ID, {} as DaemonConnection);
+  useSessionStore.getState().initializeSession(SERVER_ID, null);
 });
 
 afterEach(() => {
@@ -380,7 +380,7 @@ describe("workspaceArchiveUndo.archive", () => {
       workspaceDirectory: "/repo/project/workspace-2",
       name: "workspace-2",
     });
-    useSessionStore.getState().initializeSession(SECOND_SERVER_ID, {} as DaemonConnection);
+    useSessionStore.getState().initializeSession(SECOND_SERVER_ID, null);
     getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [first]);
     getHostRuntimeStore().acceptWorkspaceSnapshots(SECOND_SERVER_ID, [second]);
 

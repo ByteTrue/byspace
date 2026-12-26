@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { ACP_PROVIDER_ICON_SVGS } from "@/assets/acp-provider-icons";
+import { ACP_PROVIDER_ICON_SVGS } from "@/widgets/acp-provider-icons";
 import type { MutableDaemonConfigPatch } from "@/protocol/messages";
 import {
   ACP_PROVIDER_CATALOG,

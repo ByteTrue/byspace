@@ -1,11 +1,13 @@
+import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core";
+
 export interface DraggableListDragHandleProps {
   /**
    * Web-only drag handle props (from dnd-kit). Spread these onto the element
    * that should initiate the drag. Native uses the `drag()` callback instead.
    */
-  attributes?: Record<string, unknown>;
-  listeners?: Record<string, unknown>;
-  setActivatorNodeRef?: (node: unknown) => void;
+  attributes?: DraggableAttributes;
+  listeners?: DraggableSyntheticListeners;
+  setActivatorNodeRef?: (node: HTMLElement | null) => void;
 }
 
 export interface DraggableRenderItemInfo<T> {

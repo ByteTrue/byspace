@@ -231,9 +231,10 @@ const changesTreePresentation = {
   icon: FileDiff,
 } satisfies PanelPresentation;
 
-function useCommitDiffPanelDescriptor(
-  target: Extract<WorkspaceTabTarget, { kind: "commit_diff" }>,
-): PanelDescriptor {
+function useCommitDiffPanelDescriptor(target: WorkspaceTabTarget): PanelDescriptor {
+  if (target.kind !== "commit_diff") {
+    throw new Error(`Commit diff panel descriptor requires commit_diff target, got ${target.kind}`);
+  }
   const { t } = useTranslation();
   return {
     label: target.sha.slice(0, 7),

@@ -7,7 +7,7 @@ import { AppearanceProvider } from "@/appearance/provider";
 import { SidebarCalloutProvider } from "@/sidebar/sidebar-callout-context";
 import { ToastProvider } from "@/contexts/toast-context";
 import { queryClient } from "@/data/query-client";
-import { I18nProvider } from "@/i18n/provider";
+import { I18nProvider } from "@/app/i18n-provider";
 import { KeyboardActionDispatcherProvider } from "@/keyboard/keyboard-action-dispatcher-context";
 import { WebAppProvider } from "@/app/web-app";
 import { AppChrome } from "@/app/app-chrome";

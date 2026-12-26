@@ -19,6 +19,7 @@ import {
 import { generateMessageId } from "@/timeline/stream";
 import { buildNumberedDiffHunks, type NumberedDiffLine } from "@/git/diff-layout";
 import type { AgentAttachment } from "@/protocol/agent-attachments";
+import { normalizeCwd } from "@/lib/path";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
 
 export type { ReviewDraftComment, ReviewDraftMode, ReviewDraftSide } from "@/review/state";
@@ -70,14 +71,6 @@ type ReviewDraftStore = ReviewDraftStoreState & ReviewDraftStoreActions;
 
 function encodeKeyPart(value: string): string {
   return encodeURIComponent(value.trim());
-}
-
-function normalizeCwd(cwd: string): string {
-  const trimmed = cwd.trim();
-  if (trimmed === "/") {
-    return trimmed;
-  }
-  return trimmed.replace(/\/+$/, "");
 }
 
 function normalizeBaseRef(baseRef: string | null | undefined): string {

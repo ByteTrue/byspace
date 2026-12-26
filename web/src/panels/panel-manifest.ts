@@ -12,7 +12,7 @@ type PanelManifestByKind = {
   [K in WorkspaceTabTarget["kind"]]: PanelManifest<K>;
 };
 
-const manifests = {
+const manifests: PanelManifestByKind = {
   new_tab: {
     kind: "new_tab",
     supportedHosts: ["main", "explorer"],
@@ -90,7 +90,7 @@ const manifests = {
 } satisfies PanelManifestByKind;
 
 export function getPanelManifest<K extends WorkspaceTabTarget["kind"]>(kind: K): PanelManifest<K> {
-  return manifests[kind] as unknown as PanelManifest<K>;
+  return manifests[kind];
 }
 
 export function panelSupportsHost(kind: WorkspaceTabTarget["kind"], host: PaneHost): boolean {
@@ -99,5 +99,5 @@ export function panelSupportsHost(kind: WorkspaceTabTarget["kind"], host: PaneHo
 
 export function panelResourceKey(target: WorkspaceTabTarget): string {
   const manifest = getPanelManifest(target.kind);
-  return `${target.kind}:${manifest.resourceKey(target as never)}`;
+  return `${target.kind}:${manifest.resourceKey(target)}`;
 }

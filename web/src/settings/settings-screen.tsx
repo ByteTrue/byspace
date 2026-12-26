@@ -57,9 +57,9 @@ import {
 } from "@/ui/sidebar";
 import { HostIcon } from "@/hosts/host-icon";
 import { HostPicker as SharedHostPicker } from "@/hosts/host-picker";
-import { HostStatusDot } from "@/widgets/host-status-dot";
+import { HostStatusDot } from "@/hosts/host-status-dot";
 import { ScreenTitle } from "@/components/headers/screen-title";
-import { HeaderIconBadge } from "@/components/headers/header-icon-badge";
+import { HeaderIconBadge } from "@/settings/header-icon-badge";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { AppearanceSection, ChatSection } from "@/settings/appearance/appearance-section";
 import { SidebarNavSection } from "@/settings/appearance/sidebar-nav-section";
@@ -133,6 +133,7 @@ import {
   type SettingsView,
 } from "@/navigation/settings-navigation";
 import { useThemeObject } from "@/app/theme-object";
+import { formatVersionWithPrefix } from "@/lib/format-version";
 import { ICON_SIZE } from "@/styles/theme";
 import { Input } from "@/ui/input";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
@@ -499,11 +500,6 @@ function WhatsNewRow() {
 /** Web: the built-in daemon option never shows (desktop-only affordance). */
 function useEnableBuiltInDaemonOption(): { visible: false; onPress: () => void } {
   return { visible: false, onPress: () => undefined };
-}
-
-function formatVersionWithPrefix(version: string | null | undefined): string {
-  if (!version) return "—";
-  return version.startsWith("v") ? version : `v${version}`;
 }
 
 // ---------------------------------------------------------------------------

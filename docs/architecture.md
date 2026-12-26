@@ -134,11 +134,13 @@ Features reach a daemon through that layer; there is no separate SDK facade. Pro
 ### `web` — Web app
 
 React, Vite, and shadcn/ui app that connects to one or more daemons. `web/src` is one tree with a
-single `@/` alias and three directory roles: `ui/` is vendored shadcn (`npx shadcn add` writes here,
+single `@/` alias and three shared homes: `ui/` is vendored shadcn (`npx shadcn add` writes here,
 never restyled), `platform/` is the web stand-ins for the React Native and Expo APIs the app was
-ported from, and every other directory is a feature. `ui/` and `platform/` may import only npm
-packages and each other; features are free to import anything. `scripts/web-layout.test.mjs`
-enforces both rules and the alias.
+ported from, `lib/` is domain-free helpers, and `widgets/` is app components built on shadcn; every
+other directory is a feature. `ui/` and `platform/` may import only npm packages and each other;
+`widgets/` may import only `ui/`, `platform/`, `lib/`, other `widgets/`, `protocol/`, `styles/`, and
+`constants/`; features are free to import anything. `scripts/web-layout.test.mjs` enforces those
+rules, shared-bucket ownership, cross-layer directory cycles, and the alias.
 
 - React Router routes at the Expo app's URLs (`/h/[serverId]/workspace/[workspaceId]`, `/h/[serverId]/agent/[agentId]`, etc.); see [routing.md](routing.md). The `workspaceId` URL segment is an opaque workspace id, not a directly meaningful filesystem path.
 - `HostRuntimeController` manages saved host routes, reconnection, and per-host runtime state. One saved order covers every route, Relay and direct/local; dragging writes the Host's `connections` order. Selection is either automatic or one device-local pinned route (`pinnedConnectionId`). Automatic mode probes available routes in parallel on connect or reconnect and activates the first healthy route in saved order, then stops probing and never switches for latency; losing the active route reruns selection, and failed routes keep age-based backoff while offline. A pinned route bypasses selection, retries only itself with no fallback, and keeps its failure visible. Probe latency is last-known information refreshed by probes, reconnects, and the manual test action. Route edits and removals invalidate in-flight probes, clear removed route probe/backoff state, and clean up an active connection whose route disappeared. Direct TCP, socket/pipe, routed, and relay connections use the ordinary client transport; Remote SSH is not available in the web app; stored Remote SSH connections are marked unsupported and removable rather than dialed. Connection failures carry a structured classification (timeout/DNS/refused/TLS/relay/E2EE/hello refusal, close code/reason, phase/transport, best-effort relay health) with details across Add host, host rows/detail, workspace routes and diagnostics; the last failure stays visible through reconnect attempts and is cleared on online. Host refusals drive structured recovery actions inline and in an episode-scoped sheet, and diagnostics reports redact offer/connect/invite/route/preimage/grant/token secrets. The daemon-served Local Web injects a default-port bootstrap hint and does not fall back to SPA HTML for `/mcp`, `/.well-known/*` or `/_internal/*`.

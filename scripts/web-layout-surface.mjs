@@ -308,7 +308,7 @@ function directoryOf(file) {
   return file.slice("web/src/".length).split("/")[0] || null;
 }
 
-function cyclicDirectoryCountFor(files, importsByFile) {
+function cyclicDirectoryComponentsFor(files, importsByFile) {
   const directories = new Set();
   for (const file of files) {
     if (isTestFile(file)) continue;
@@ -331,7 +331,7 @@ function cyclicDirectoryCountFor(files, importsByFile) {
   }
 
   let nextIndex = 0;
-  let cyclicDirectories = 0;
+  const cyclicComponents = [];
   const stack = [];
   const onStack = new Set();
   const indices = new Map();
@@ -362,13 +362,20 @@ function cyclicDirectoryCountFor(files, importsByFile) {
       component.push(member);
       if (member === directory) break;
     }
-    if (component.length > 1) cyclicDirectories += component.length;
+    if (component.length > 1) cyclicComponents.push(component);
   };
 
   for (const directory of [...directories].sort()) {
     if (!indices.has(directory)) connect(directory);
   }
-  return cyclicDirectories;
+  return cyclicComponents;
+}
+
+function cyclicDirectoryCountFor(files, importsByFile) {
+  return cyclicDirectoryComponentsFor(files, importsByFile).reduce(
+    (total, component) => total + component.length,
+    0,
+  );
 }
 
 export function analyzeWebSources(entries) {
@@ -700,4 +707,52 @@ export function setBaselineViolations(actual, baseline) {
 
 export function cyclicDirectoryCount(analysis) {
   return analysis.cyclicDirectoryCount;
+}
+
+export function cyclicDirectoryMembers(analysis) {
+  return cyclicDirectoryComponentsFor(analysis.files, analysis.importsByFile).flat().sort();
+}
+
+const SHARED_HOME_DIRECTORIES = new Set([
+  "ui",
+  "platform",
+  "protocol",
+  "lib",
+  "widgets",
+  "components",
+  "styles",
+  "constants",
+  "highlight",
+]);
+
+export function sharedHomeCycleViolations(analysis) {
+  return cyclicDirectoryMembers(analysis)
+    .filter((directory) => SHARED_HOME_DIRECTORIES.has(directory))
+    .map((directory) => `web/src/${directory}`);
+}
+
+const WIDGET_LAYER_ALLOWED_DIRECTORIES = new Set([
+  "ui",
+  "platform",
+  "lib",
+  "widgets",
+  "protocol",
+  "styles",
+  "constants",
+]);
+
+export function widgetsLayerViolations(analysis) {
+  const violations = new Set();
+  for (const [file, imports] of analysis.importsByFile) {
+    if (isTestFile(file) || !file.startsWith("web/src/widgets/")) continue;
+    for (const edge of imports) {
+      if (!edge.internal) continue;
+      const target = edge.resolved ?? edge.candidate;
+      if (!target || !target.startsWith("web/src/")) continue;
+      const directory = target.slice("web/src/".length).split("/")[0];
+      if (WIDGET_LAYER_ALLOWED_DIRECTORIES.has(directory)) continue;
+      violations.add(`${file} -> ${edge.specifier}`);
+    }
+  }
+  return [...violations].sort();
 }

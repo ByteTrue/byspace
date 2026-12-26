@@ -6,8 +6,8 @@ import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useAttachmentPreviewUrl } from "@/attachments/use-attachment-preview-url";
-import type { ViewportSize } from "@/components/zoomable-viewport/geometry";
-import { ZoomableImage } from "@/components/zoomable-viewport/image";
+import type { ViewportSize } from "@/widgets/zoomable-viewport/geometry";
+import { ZoomableImage } from "@/widgets/zoomable-viewport/image";
 import { SPACING } from "@/styles/theme";
 import type { AttachmentMetadata } from "@/types/attachment";
 

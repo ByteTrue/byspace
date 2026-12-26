@@ -1,6 +1,6 @@
 import { useCallback, useMemo, type ReactElement, type RefObject } from "react";
 import { Github } from "lucide-react";
-import type { ProjectGithubCloneProtocol } from "@/hooks/open-project";
+import type { ProjectGithubCloneProtocol } from "@/add-project-flow/open-project";
 import { SearchField } from "@/widgets/search-field";
 import type { AddProjectHost, GithubRepositoryChoice } from "./model";
 import {

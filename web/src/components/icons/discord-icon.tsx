@@ -1,4 +1,4 @@
-import type { SvgPathIconProps } from "./svg-path-icon";
+import type { SvgPathIconProps } from "@/widgets/svg-path-icon";
 
 export function DiscordIcon({ size = 16, color = "currentColor", className }: SvgPathIconProps) {
   return (

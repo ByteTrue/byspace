@@ -5,7 +5,7 @@ import {
   type HeartbeatConnection,
   createAppActivityTracker,
   HEARTBEAT_INTERVAL_MS,
-} from "../hooks/app-activity-tracker";
+} from "./app-activity-tracker";
 import { AppState } from "@/platform/app-state";
 
 interface AppActivityOptions {

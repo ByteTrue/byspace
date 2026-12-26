@@ -73,7 +73,7 @@ vi.mock("lucide-react", () => {
   };
 });
 
-vi.mock("@/components/zoomable-viewport/image", () => ({
+vi.mock("@/widgets/zoomable-viewport/image", () => ({
   ZoomableImage: (props: Record<string, unknown>) => {
     const actions = props.actions as Array<{
       label: string;

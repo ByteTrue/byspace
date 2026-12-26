@@ -11,7 +11,7 @@ import { Button } from "@/ui/button";
 import { useSidebar } from "@/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
 import { parseHostWorkspaceRouteFromPathname } from "@/utils/host-routes";
-import { getShortcutOs } from "@/utils/shortcut-platform";
+import { getShortcutOs } from "@/lib/shortcut-platform";
 import { extraMutedIconColorMapping } from "@/widgets/icon-color";
 import { Shortcut } from "@/widgets/shortcut";
 

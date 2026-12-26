@@ -21,7 +21,7 @@ export {
 export interface EnsureAgentIsInitializedInput {
   serverId: string;
   agentId: string;
-  connection: Pick<AgentClient, "fetchAgentTimeline"> | null;
+  connection: Pick<AgentClient, "refreshAgent"> | null;
   runtime: Pick<HostRuntimeStore, "fetchAgentTimeline">;
   setAgentInitializing: SetAgentInitializing;
   hostDisconnectedMessage?: string;

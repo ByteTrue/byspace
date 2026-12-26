@@ -15,7 +15,7 @@ import {
   archiveAgentFailureToastId,
   showArchiveAgentFailureToast,
   showUnexpectedArchiveError,
-} from "@/widgets/archive-agent-failure-toast";
+} from "@/agent-archive/archive-agent-failure-toast";
 import type { ToastApi } from "@/widgets/toast-host";
 
 export const ARCHIVE_AGENT_PENDING_QUERY_KEY = ["archive-agent-pending"] as const;

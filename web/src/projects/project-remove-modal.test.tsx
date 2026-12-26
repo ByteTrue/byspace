@@ -33,7 +33,7 @@ vi.mock("@/app/theme-object", async (importOriginal) => ({
   withTheme: (comp: unknown) => comp,
 }));
 
-vi.mock("@/widgets/host-status-dot", () => ({
+vi.mock("@/hosts/host-status-dot", () => ({
   HostStatusDot: () => React.createElement("div", { "data-testid": "host-status-dot" }),
 }));
 

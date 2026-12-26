@@ -7,7 +7,7 @@ import { Shortcut } from "@/widgets/shortcut";
 import { Empty, EmptyHeader, EmptyTitle } from "@/ui/empty";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
 import { useKeyboardShortcutsStore } from "@/keyboard/shortcuts-store";
-import { getShortcutOs } from "@/utils/shortcut-platform";
+import { getShortcutOs } from "@/lib/shortcut-platform";
 import {
   buildEffectiveBindings,
   buildKeyboardShortcutHelpSections,

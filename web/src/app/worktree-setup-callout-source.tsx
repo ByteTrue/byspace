@@ -10,7 +10,7 @@ import {
   buildWorktreeSetupCalloutPolicy,
   selectActiveGitWorkspaceProject,
   shouldShowWorktreeSetupCallout,
-} from "../components/worktree-setup-callout-policy";
+} from "./worktree-setup-callout-policy";
 
 function workspaceGitConnection(connection: ReturnType<typeof useHostRuntimeConnection>) {
   return connection?.workspaceGit ?? null;

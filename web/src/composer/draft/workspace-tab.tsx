@@ -8,7 +8,7 @@ import { isHomeWorkspace } from "@/chief/home-workspace";
 import { useChiefStatus } from "@/chief/use-chief-missions";
 import invariant from "tiny-invariant";
 import { Composer } from "@/composer";
-import { FileDropZone } from "@/components/file-drop/file-drop-zone";
+import { FileDropZone } from "@/attachments/file-drop/file-drop-zone";
 import { ComposerImportPill } from "@/composer/draft/import-pill";
 import { AgentStreamView } from "@/agent-stream/view";
 import { composerWorkspaceAttachment } from "@/composer/attachments/workspace";

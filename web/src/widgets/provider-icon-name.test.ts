@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+import {
+  BUILTIN_PROVIDER_ICON_NAMES,
+  KNOWN_PROVIDER_ICON_NAMES,
+} from "@/protocol/provider-icon-names";
+import { ACP_PROVIDER_ICON_SVGS } from "@/widgets/acp-provider-icons";
+import {
+  ACP_PROVIDER_ICON_ALIASES,
+  replaceProviderSnapshotIcons,
+  resolveProviderIconName,
+} from "./provider-icon-name";
+
+describe("resolveProviderIconName", () => {
+  it("returns the built-in identifier for known provider ids", () => {
+    expect(resolveProviderIconName("kiro")).toEqual({ kind: "builtin", id: "kiro" });
+    expect(resolveProviderIconName("claude")).toEqual({ kind: "builtin", id: "claude" });
+    expect(resolveProviderIconName("minimax")).toEqual({ kind: "builtin", id: "minimax" });
+  });
+
+  it("returns the catalog identifier for ACP catalog provider ids that ship an icon", () => {
+    expect(resolveProviderIconName("amp-acp")).toEqual({ kind: "catalog", id: "amp-acp" });
+    expect(resolveProviderIconName("gemini")).toEqual({ kind: "catalog", id: "gemini" });
+    expect(resolveProviderIconName("gjc")).toEqual({ kind: "catalog", id: "gjc" });
+    expect(resolveProviderIconName("traecli")).toEqual({ kind: "catalog", id: "traecli" });
+    // Copilot is no longer built in; it connects through the ACP catalog.
+    expect(resolveProviderIconName("copilot")).toEqual({ kind: "catalog", id: "copilot" });
+  });
+
+  it("falls back to the bot icon for unknown custom providers", () => {
+    expect(resolveProviderIconName("custom-claude-profile")).toEqual({ kind: "bot" });
+    // Oh My Pi is no longer built in and has no ACP catalog entry, so it gets the generic icon.
+    expect(resolveProviderIconName("omp")).toEqual({ kind: "bot" });
+  });
+
+  it("resolves a snapshot SVG for a custom provider", () => {
+    const svg = '<svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z" /></svg>';
+
+    replaceProviderSnapshotIcons("server-1", [{ provider: "snapshot-provider", iconSvg: svg }]);
+
+    expect(resolveProviderIconName("snapshot-provider", "server-1")).toEqual({ kind: "svg", svg });
+  });
+
+  it("replaces each host snapshot without leaking icons across hosts", () => {
+    const secondSvg = "<svg id='second' />";
+    replaceProviderSnapshotIcons("server-1", [
+      { provider: "removed-provider", iconSvg: "<svg />" },
+      { provider: "snapshot-provider", iconSvg: "<svg />" },
+      { provider: "claude", iconSvg: "<svg />" },
+    ]);
+    replaceProviderSnapshotIcons("server-2", [
+      { provider: "snapshot-provider", iconSvg: secondSvg },
+    ]);
+
+    expect(resolveProviderIconName("snapshot-provider", "server-1")).toEqual({
+      kind: "svg",
+      svg: "<svg />",
+    });
+    expect(resolveProviderIconName("snapshot-provider", "server-2")).toEqual({
+      kind: "svg",
+      svg: secondSvg,
+    });
+    expect(resolveProviderIconName("claude", "server-1")).toEqual({
+      kind: "builtin",
+      id: "claude",
+    });
+
+    replaceProviderSnapshotIcons("server-1", [{ provider: "snapshot-provider" }]);
+
+    expect(resolveProviderIconName("removed-provider", "server-1")).toEqual({ kind: "bot" });
+    expect(resolveProviderIconName("snapshot-provider", "server-1")).toEqual({ kind: "bot" });
+    expect(resolveProviderIconName("snapshot-provider", "server-2")).toEqual({
+      kind: "svg",
+      svg: secondSvg,
+    });
+  });
+});
+
+describe("known provider icon names", () => {
+  it("keeps every registered ACP icon id backed by a vendored SVG", () => {
+    const builtin = new Set(BUILTIN_PROVIDER_ICON_NAMES);
+    const catalogIdsWithIcons = new Set([
+      ...Object.keys(ACP_PROVIDER_ICON_SVGS),
+      ...Object.keys(ACP_PROVIDER_ICON_ALIASES),
+    ]);
+    for (const name of KNOWN_PROVIDER_ICON_NAMES) {
+      if (!builtin.has(name)) {
+        expect(catalogIdsWithIcons).toContain(name);
+      }
+    }
+  });
+});
