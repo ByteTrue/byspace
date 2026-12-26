@@ -98,6 +98,11 @@ type MuseSession struct {
 	childTimelines      map[string][]sdk.TimelineEntry
 }
 
+func validateMuseProviderOptions(_ ProviderSpec, options map[string]any) error {
+	_, err := museLaunchArgs(nil, options)
+	return err
+}
+
 func museLaunchArgs(args []string, options map[string]any) ([]string, error) {
 	out := append([]string(nil), args...)
 	for key := range options {

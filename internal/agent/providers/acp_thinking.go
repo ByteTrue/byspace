@@ -15,7 +15,7 @@ type acpReasoningEffort struct {
 }
 
 func acpPerModelThinking(providerID string) bool {
-	return providerID == "antigravity" || providerID == "agy" || providerID == "kimi"
+	return acpPresetPerModelThinking(providerID)
 }
 
 func acpModelConfigMetadata(options []any) map[string]map[string]any {

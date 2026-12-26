@@ -80,6 +80,15 @@ type OpenCodeSession struct {
 	eventTimelineIndex int
 }
 
+func validateOpenCodeProviderOptions(spec ProviderSpec, options map[string]any) error {
+	if value := options["agent"]; value != nil {
+		if _, ok := value.(string); !ok {
+			return invalidProviderOption(spec.ID, "agent", "a string")
+		}
+	}
+	return nil
+}
+
 func openCodeProviderAgent(options map[string]any) string {
 	agent, _ := options["agent"].(string)
 	return strings.TrimSpace(agent)

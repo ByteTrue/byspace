@@ -14,10 +14,7 @@ var vibeCommands = map[string]bool{
 }
 
 func acpCommandKind(provider, name string) string {
-	if provider == "mistral-vibe" && !vibeCommands[name] {
-		return "skill"
-	}
-	return "command"
+	return acpPresetCommandKind(provider, name)
 }
 
 func decorateVibeModes(modes []ModeDefinition) {

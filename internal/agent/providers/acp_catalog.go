@@ -30,7 +30,8 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 		return ProviderCatalog{}, err
 	}
 	preset := spec.acpPreset
-	if preset == "hoplite" && strings.TrimSpace(cwd) == "" {
+	presetAdapter := acpPresetFor(preset)
+	if presetAdapter.emptyCatalogWithoutCwd && strings.TrimSpace(cwd) == "" {
 		return ProviderCatalog{Models: []sdk.CatalogModel{}, Modes: []ModeDefinition{}, ModelsProvided: true, ModesProvided: true}, nil
 	}
 	if cwd == "" {
@@ -68,8 +69,8 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 	modelOption := acpOption(session.configOptions, "model")
 	modelChoices := session.modelChoicesLocked()
 	// Kimi's sole model already has session options; its setter may not exist.
-	probeModels := preset != "kimi" || len(modelChoices) > 1
-	perModelThinking := acpPerModelThinking(preset) && modelOption.hasChoices && probeModels
+	probeModels := !presetAdapter.singleModelReadOnly || len(modelChoices) > 1
+	perModelThinking := presetAdapter.perModelThinking && modelOption.hasChoices && probeModels
 	originalOptions := append([]any(nil), session.configOptions...)
 	for _, choice := range modelChoices {
 		catalog.Models = append(catalog.Models, sdk.CatalogModel{
@@ -81,12 +82,7 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 	if len(catalog.Modes) == 0 {
 		catalog.Modes = acpOption(session.configOptions, "mode").choices
 	}
-	if preset == "hermes" {
-		catalog.Modes = session.hermesModesLocked()
-	}
-	if preset == "mistral-vibe" {
-		decorateVibeModes(catalog.Modes)
-	}
+	catalog.Modes = session.presetModesLocked(catalog.Modes)
 	session.mu.Unlock()
 
 	for i := range catalog.Models {
@@ -112,10 +108,10 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 			session.mu.Lock()
 			selectedModelID := acpOption(session.configOptions, "model").current
 			session.mu.Unlock()
-			if preset == "kimi" || model.ID != selectedModelID {
+			if presetAdapter.probesSelectedModel || model.ID != selectedModelID {
 				if _, err := session.SetModel(ctx, providerID, model.ID); err != nil {
 					interrupted := ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
-					if preset == "kimi" && !interrupted {
+					if presetAdapter.tolerateModelRejection && !interrupted {
 						// Kimi permits per-model rejection. Keep its other advertised models
 						// and leave the rejected model without borrowed thinking options.
 						if model.ID == defaultModelID {
@@ -137,7 +133,7 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 			session.mu.Unlock()
 			model.ThinkingOptions, model.DefaultThinkingOptionID = acpThinkingOptions(choices, current)
 		}
-		if isAntigravity(preset) && defaultModelID != "" {
+		if presetAdapter.antigravity && defaultModelID != "" {
 			session.mu.Lock()
 			selectedModelID := acpOption(session.configOptions, "model").current
 			session.mu.Unlock()
@@ -148,19 +144,6 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 			}
 		}
 	}
-	if preset == "cursor" {
-		cursorModels, err := fetchCursorACPModels(ctx, session, defaultModelID)
-		if err != nil {
-			catalog.Error = cursorCatalogError(err).Error()
-		} else if len(cursorModels) > 0 {
-			catalog.Models = cursorModels
-		} else {
-			catalog.Error = "Cursor model catalog returned no models. Check that the Cursor CLI is installed and signed in."
-		}
-	}
-	if isAntigravity(preset) {
-		catalog.Modes = agyModes(catalog.Modes)
-	}
 	// A successful probe may omit the modes block. Only a preset's declared
 	// inventory (including an explicitly modeless preset) can fill that gap.
 	// Never publish the generic ACP placeholder or replace a negotiated empty list.
@@ -168,8 +151,8 @@ func FetchACPProviderCatalog(ctx context.Context, providerID string, providerCon
 		catalog.Modes = spec.Modes
 		catalog.ModesProvided = true
 	}
-	if preset == "goose" {
-		catalog = session.gooseCatalog(ctx, catalog)
+	if augment := presetAdapter.augmentCatalog; augment != nil {
+		catalog = augment(ctx, session, catalog, defaultModelID)
 	}
 	catalog.Features = acpFeaturesForProvider(preset, originalOptions)
 	return catalog, nil
@@ -222,34 +205,29 @@ func mapCursorACPModels(provider string, entries []any, defaultModelID string) [
 
 func acpFeaturesForProvider(providerID string, options []any) []FeatureDefinition {
 	features := []FeatureDefinition{}
-	if providerID != "copilot" && providerID != "cursor" && providerID != "hermes" && !isAntigravity(providerID) {
+	if acpPresetSupportsAutoAccept(providerID) {
 		features = append(features, FeatureDefinition{
 			ID: acpAutoAcceptFeatureID, Label: "Auto Accept",
 			Description: "Automatically approves ACP permission prompts.", Kind: "toggle", DefaultValue: false,
 		})
 	}
-	category, id, label, description := "", "", "", ""
-	switch providerID {
-	case "copilot":
-		category, id, label, description = "_agent", "agent", "Agent", "Use a Copilot custom agent profile"
-	case "cursor":
-		category, id, label, description = "fast", "fast", "Cursor Fast Mode", "Select Cursor fast mode"
-	default:
+	feature := acpPresetSelectFeature(providerID)
+	if feature == nil {
 		return features
 	}
-	selection := acpOption(options, category)
+	selection := acpOption(options, feature.Category)
 	if selection.id == "" || len(selection.choices) == 0 {
 		return features
 	}
 	choices := make([]sdk.ThinkingOption, 0, len(selection.choices))
 	for _, choice := range selection.choices {
-		if providerID == "copilot" && (choice.ID == "" || choice.ID == "default") {
+		if feature.CopilotAgent && (choice.ID == "" || choice.ID == "default") {
 			choice.ID = ""
 			choice.Label = "Default"
 		}
 		choices = append(choices, sdk.ThinkingOption{ID: choice.ID, Label: choice.Label, Description: choice.Description})
 	}
-	if providerID == "copilot" && !slices.ContainsFunc(choices, func(choice sdk.ThinkingOption) bool { return choice.ID == "" }) {
+	if feature.CopilotAgent && !slices.ContainsFunc(choices, func(choice sdk.ThinkingOption) bool { return choice.ID == "" }) {
 		choices = append(choices, sdk.ThinkingOption{ID: "", Label: "Default"})
 	}
 	var current any
@@ -257,7 +235,7 @@ func acpFeaturesForProvider(providerID string, options []any) []FeatureDefinitio
 		current = selection.current
 	}
 	return append(features, FeatureDefinition{
-		ID: id, Label: label, Description: description,
+		ID: feature.ID, Label: feature.Label, Description: feature.Description,
 		Kind: "select", DefaultValue: current, Options: choices,
 	})
 }
