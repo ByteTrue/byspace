@@ -175,7 +175,7 @@ jobs:
 
       # These guards use the project's TypeScript compiler, unavailable in `changes`.
       - name: Check Web layout and Go protocol parity
-        run: node --test scripts/web-layout.test.mjs scripts/go-parity-audit.test.mjs scripts/go-emit-parity.test.mjs
+        run: node --test scripts/web-layout.test.mjs scripts/go-parity-audit.test.mjs scripts/go-emit-parity.test.mjs scripts/protocol-domain-codegen.test.mjs
 
       - name: Typecheck all packages
         run: npm run typecheck

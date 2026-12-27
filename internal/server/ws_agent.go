@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/pathutil"
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 	"github.com/ByteTrue/byspace/internal/schedule"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/workspace"
@@ -479,71 +481,162 @@ func (s *Server) sendCreateBySpaceWorktreeFailure(ctx context.Context, sink fram
 	})
 }
 
-func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID    string `json:"requestId"`
-		Cwd          string `json:"cwd"`
-		WorktreeSlug string `json:"worktreeSlug"`
-		BranchName   string `json:"branchName"`
-		RefName      string `json:"refName"`
-		// `action` and `checkoutSource` decide *what* to create; reading only `refName`
-		// meant "check out this PR" and "check out this existing branch" both became
-		// "create a new branch from refName".
-		Action         string `json:"action"`
-		CheckoutSource *struct {
-			Kind        string `json:"kind"`
-			Forge       string `json:"forge"`
-			Number      int    `json:"number"`
-			ProjectPath string `json:"projectPath"`
-		} `json:"checkoutSource"`
-		// ProjectID names the project when the caller is not inside it — the sidebar creates a
-		// worktree from a project row, and without the id the new worktree was registered under
-		// whatever directory happened to be current.
-		ProjectID string `json:"projectId"`
-		// NameContext is an optional string on the wire. Decode it raw so a wrong type fails
-		// the request explicitly instead of being accepted as a map or silently dropped.
-		NameContext       json.RawMessage `json:"nameContext"`
-		FirstAgentContext json.RawMessage `json:"firstAgentContext"`
+func rawWorktreeCreateFields(raw json.RawMessage) (map[string]json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal(raw, &req); err != nil {
-		s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, "invalid_request", "Invalid worktree create request: "+err.Error())
+	if fields == nil {
+		return nil, errors.New("request body must be a JSON object")
+	}
+	return fields, nil
+}
+
+func rawWorktreeCreateString(fields map[string]json.RawMessage, key string) string {
+	value, _ := rawWorktreeCreateOptionalString(fields, key)
+	return value
+}
+
+func rawWorktreeCreateOptionalString(fields map[string]json.RawMessage, key string) (string, bool) {
+	raw, present := fields[key]
+	if !present {
+		return "", true
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return "", true
+	}
+	var value string
+	if err := json.Unmarshal(trimmed, &value); err != nil {
+		return "", false
+	}
+	return value, true
+}
+
+func rawWorktreeCreateNameContext(fields map[string]json.RawMessage) (string, bool) {
+	raw, present := fields["nameContext"]
+	if !present {
+		return "", true
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '"' {
+		return "", false
+	}
+	return rawWorktreeCreateString(fields, "nameContext"), true
+}
+
+func decodeWorktreeCreateRequest(
+	fields map[string]json.RawMessage,
+	firstAgent *workspaceFirstAgent,
+) (protocoldto.CreateBySpaceWorktreeRequest, error) {
+	normalized := make(map[string]json.RawMessage, len(fields))
+	for key, value := range fields {
+		normalized[key] = value
+	}
+	if firstAgent != nil {
+		context := make(map[string]any, 2)
+		if firstAgent.Prompt != "" {
+			context["prompt"] = firstAgent.Prompt
+		}
+		if firstAgent.Attachments != nil {
+			context["attachments"] = firstAgent.Attachments
+		}
+		encodedContext, err := json.Marshal(context)
+		if err != nil {
+			return protocoldto.CreateBySpaceWorktreeRequest{}, err
+		}
+		normalized["firstAgentContext"] = encodedContext
+	}
+	encoded, err := json.Marshal(normalized)
+	if err != nil {
+		return protocoldto.CreateBySpaceWorktreeRequest{}, err
+	}
+	var req protocoldto.CreateBySpaceWorktreeRequest
+	if err := json.Unmarshal(encoded, &req); err != nil {
+		return protocoldto.CreateBySpaceWorktreeRequest{}, err
+	}
+	return req, nil
+}
+
+func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	fields, fieldsErr := rawWorktreeCreateFields(raw)
+	if fieldsErr != nil {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, "", "invalid_request", "Invalid worktree create request: "+fieldsErr.Error())
 		return
 	}
+	requestID := rawWorktreeCreateString(fields, "requestId")
+	branchName, branchNameValid := rawWorktreeCreateOptionalString(fields, "branchName")
 	// Unmarshal already validated the JSON. The field is optional, not nullable;
 	// the explicit slug and branch still determine the worktree name.
-	if len(req.NameContext) != 0 && req.NameContext[0] != '"' {
-		s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, "invalid_request", "nameContext must be a string")
+	if _, valid := rawWorktreeCreateNameContext(fields); !valid {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, requestID, "invalid_request", "nameContext must be a string")
+		return
+	}
+	if !branchNameValid {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, requestID, "invalid_request", "Invalid worktree create request: branchName must be a string")
 		return
 	}
 
-	firstAgent, err := parseWorkspaceFirstAgent(req.FirstAgentContext)
-	if err != nil {
-		s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, "invalid_request", err.Error())
+	firstAgent, firstAgentErr := parseWorkspaceFirstAgent(fields["firstAgentContext"])
+	if firstAgentErr != nil {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, requestID, "invalid_request", firstAgentErr.Error())
 		return
 	}
 
+	var req protocoldto.CreateBySpaceWorktreeRequest
+	decodeErr := json.Unmarshal(raw, &req)
+	if decodeErr != nil {
+		// The hand-written first-agent policy accepts variant-specific extra fields and
+		// equivalent JSON numbers; normalize from that validated source before the flattened
+		// generated union DTO decodes it.
+		if retryReq, retryErr := decodeWorktreeCreateRequest(fields, firstAgent); retryErr == nil {
+			req = retryReq
+			decodeErr = nil
+		}
+	}
+	if decodeErr != nil {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, requestID, "invalid_request", "Invalid worktree create request: "+decodeErr.Error())
+		return
+	}
+	if req.RequestId != "" {
+		requestID = req.RequestId
+	}
+	if req.Type != "" && req.Type != "workspace.worktree.create.request" {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, requestID, "invalid_request", "Invalid worktree create request: unexpected type")
+		return
+	}
+	if len(bytes.TrimSpace(fields["nameContext"])) > 0 && req.NameContext == nil {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, requestID, "invalid_request", "nameContext must be a string")
+		return
+	}
+	if (firstAgent != nil) != (req.FirstAgentContext != nil) {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, requestID, "invalid_request", "Invalid firstAgentContext")
+		return
+	}
+
+	worktreeSlug := derefString(req.WorktreeSlug)
 	// Normalize a supplied slug with the same rules the client uses, so a name that passed in
 	// the UI is not rejected here and a third-party client's name is held to the same standard.
-	if normalized := workspace.NormalizeWorktreeSlug(req.WorktreeSlug); normalized != "" {
-		req.WorktreeSlug = normalized
+	if normalized := workspace.NormalizeWorktreeSlug(worktreeSlug); normalized != "" {
+		worktreeSlug = normalized
 	}
 
 	intentInput := workspace.WorktreeIntentInput{
-		WorktreeSlug: req.WorktreeSlug,
-		BranchName:   req.BranchName,
-		RefName:      req.RefName,
-		Action:       req.Action,
+		WorktreeSlug: worktreeSlug,
+		BranchName:   branchName,
+		RefName:      derefString(req.RefName),
+		Action:       derefString(req.Action),
 	}
 	if req.CheckoutSource != nil {
 		intentInput.CheckoutSource = &workspace.CheckoutSource{
 			Kind:        req.CheckoutSource.Kind,
-			Forge:       req.CheckoutSource.Forge,
+			Forge:       derefString(req.CheckoutSource.Forge),
 			Number:      req.CheckoutSource.Number,
-			ProjectPath: req.CheckoutSource.ProjectPath,
+			ProjectPath: derefString(req.CheckoutSource.ProjectPath),
 		}
 	}
 
-	wsRec, prj, err := s.createWorktreeWorkspaceWithProject(ctx, req.Cwd, req.ProjectID, intentInput, firstAgent, true)
+	wsRec, prj, err := s.createWorktreeWorkspaceWithProject(ctx, req.Cwd, derefString(req.ProjectId), intentInput, firstAgent, true)
 	if err != nil {
 		errMsg := err.Error()
 		errCode := "worktree_create_failed"
@@ -555,7 +648,7 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 			errCode = code
 			errMsg = msg
 		}
-		s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, errCode, errMsg)
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, requestID, errCode, errMsg)
 		return
 	}
 
@@ -568,12 +661,19 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 		"workspace":       desc,
 		"error":           nil,
 		"setupTerminalId": nil,
-		"requestId":       req.RequestID,
+		"requestId":       requestID,
 	}
 	if setupSkippedReason != nil {
 		respPayload["setupSkippedReason"] = setupSkippedReason
 	}
 	_ = s.sendSessionMsg(ctx, sink, "workspace.worktree.create.response", respPayload)
+}
+
+func derefString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 func (s *Server) handleBySpaceWorktreeList(ctx context.Context, sink frameSink, raw json.RawMessage) {

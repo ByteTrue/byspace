@@ -21,8 +21,10 @@ Keep normalization at the consumer boundary. Wire schemas preserve raw values: f
 - `scripts/watch-validation-aot.mjs` reruns generation while editing protocol sources.
 - `web/src/protocol/generated/validation/ws-outbound.aot.ts` is generated runtime code and is gitignored.
 - `web/src/protocol/validation/ws-outbound-schema-metadata.ts` is runtime schema metadata for zod-aot fallback/default references.
+- `scripts/generate-protocol-domain.mjs` extracts the production structural contract from the canonical Zod declarations through `scripts/protocol-source.mjs` and generates the checked-in Go DTOs (`internal/protocol/protocoldto/*.gen.go`) and TypeScript validator/types (`web/src/protocol/generated/domains/*.gen.ts`). The canonical Zod schemas stay the single authoring source; no second handwritten contract is stored. The first production domain is `workspace.worktree.create.request`: its generated Go DTO decodes the daemon request (keeping the existing first-agent policy as the strict gate), and its generated TypeScript validator/types guard the client request send path. The response, other messages and zod-aot envelope validation remain on their existing paths.
+- Domain generation supports pure structural objects, discriminated unions, string enums/literals, primitive-leaf defaults, nullability/optionality, arrays, records and the string/number constraints present in the migrated schemas; it fails explicitly on unsupported modifiers instead of approximating them. `npm run generate:protocol` regenerates these artifacts, `npm run check:protocol-generated` verifies them, and `npm run generate:validators` runs both zod-aot and domain generation.
 
-Generation runs automatically before `web`'s `dev`, `build`, `typecheck`, and `pretest` scripts (plus root `npm run generate:validators` and `npm run watch:validators`).
+Generation runs automatically before `web`'s `dev`, `build`, `typecheck`, and `pretest` scripts for zod-aot (plus root `npm run generate:validators` and `npm run watch:validators`). Committed domain artifacts are guarded against drift by `scripts/protocol-domain-codegen.test.mjs`.
 
 ## Regression Tests
 
@@ -35,6 +37,7 @@ zod-aot is exact-pinned and young enough that compiler patches are treated as pa
 - the generated WebSocket envelope accepts a minimal valid message and rejects a corrupted one
 - the generated and runtime validators agree on pure structural schemas, including omitted containers, open future values, and rejected malformed containers
 - the shipped validation boundary applies the explicit normalizer after validation without repairing invalid input
+- `scripts/protocol-domain-codegen.test.mjs` keeps generation deterministic, rejects stale committed artifacts and compares the generated TypeScript validator with the canonical Zod schema on success, failure and boundary inputs. `web/src/protocol/workspace-worktree-create.test.ts` covers defaults, nullable fields, every attachment variant, malformed inputs and issue paths at the consumer boundary.
 
 ## Schema Purity
 

@@ -3017,6 +3017,62 @@ test("sends structured first-agent context attachments with workspace.worktree.c
   });
 });
 
+test("keeps workspace worktree create request pairing and rejects it on connection loss", async () => {
+  const mock = createMockTransport();
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "clsk_worktree_pairing",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  connections.push(connection);
+  const connected = connection.connect();
+  mock.triggerOpen();
+  await connected;
+
+  const pending = connection.workspaceGit.createBySpaceWorktree({
+    cwd: "/tmp/project",
+    worktreeSlug: "pairing",
+  });
+  const request = parseSentFrame(mock.sent[0]);
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "workspace.worktree.create.response",
+      payload: {
+        requestId: "stale-request",
+        workspace: null,
+        error: "stale",
+        setupTerminalId: null,
+      },
+    }),
+  );
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "workspace.worktree.create.response",
+      payload: {
+        requestId: request.requestId,
+        workspace: null,
+        error: "paired failure",
+        setupTerminalId: null,
+      },
+    }),
+  );
+  await expect(pending).resolves.toEqual({
+    requestId: request.requestId,
+    workspace: null,
+    error: "paired failure",
+    setupTerminalId: null,
+  });
+
+  const interrupted = connection.workspaceGit.createBySpaceWorktree({
+    cwd: "/tmp/project",
+    worktreeSlug: "interrupted",
+  });
+  mock.triggerClose({ code: 1006, reason: "network lost" });
+  await expect(interrupted).rejects.toThrow(/network lost|disconnected|closed/i);
+});
+
 test("normalizes agent.message.send.request text attachments before wire validation", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
