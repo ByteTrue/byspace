@@ -23,7 +23,7 @@ import (
 
 // Hold the user's prompt admission until the review owner has consumed its
 // terminal event. Provider idle alone can still leave a reply in flight.
-func (s *Server) yieldChiefReview(ctx context.Context, mp *managedPi) error {
+func (s *Server) yieldChiefReview(ctx context.Context, mp *managedAgent) error {
 	s.mu.Lock()
 	review := mp.review
 	if review == nil {
@@ -155,7 +155,7 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 
 // promptSession is the only server entry to a new provider prompt. Persistent Chief sessions
 // serialize here, attach undelivered checkpoints, and acknowledge them only after a model request starts.
-func (s *Server) promptSessionWithChief(ctx context.Context, mp *managedPi, prompt string, images []sdk.ImageContent) error {
+func (s *Server) promptSessionWithChief(ctx context.Context, mp *managedAgent, prompt string, images []sdk.ImageContent) error {
 	if mp == nil || mp.session == nil {
 		return fmt.Errorf("agent session is unavailable")
 	}
@@ -235,7 +235,7 @@ func (s *Server) promptSessionWithChief(ctx context.Context, mp *managedPi, prom
 	return nil
 }
 
-func (s *Server) observeChiefProviderTurnStart(mp *managedPi, session providers.ManagedSession, eventType string, event map[string]any) {
+func (s *Server) observeChiefProviderTurnStart(mp *managedAgent, session providers.ManagedSession, eventType string, event map[string]any) {
 	turnID, _ := event["turnId"].(string)
 	started := providerConfirmedTurnStart(session, eventType, event)
 	if !started {
@@ -296,7 +296,7 @@ func (s *Server) startChiefIdleSweep() {
 	})
 }
 
-func (s *Server) inboxTurnID(mp *managedPi, id string) string {
+func (s *Server) inboxTurnID(mp *managedAgent, id string) string {
 	if id != "" {
 		return id
 	}
@@ -338,7 +338,7 @@ func (s *Server) handleChiefInboxList(ctx context.Context, sink frameSink, raw j
 
 // An inbox wake while a provider callback or its usage broadcast still owns
 // the runtime would be rejected as busy. The last reservation delivers it.
-func (s *Server) releaseAgentSettlement(mp *managedPi) {
+func (s *Server) releaseAgentSettlement(mp *managedAgent) {
 	s.mu.Lock()
 	mp.settlingTurns--
 	if mp.settlingTurns != 0 || !mp.inboxWakePending {

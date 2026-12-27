@@ -53,7 +53,7 @@ func buildCodexControlPeer(t *testing.T) string {
 	return binary
 }
 
-func codexControlServer(t *testing.T, binary, provider string, features map[string]any, version string, optionLayers ...map[string]any) (*Server, *managedPi, string) {
+func codexControlServer(t *testing.T, binary, provider string, features map[string]any, version string, optionLayers ...map[string]any) (*Server, *managedAgent, string) {
 	t.Helper()
 	requireCodexFixtureFile(t, binary)
 	home := t.TempDir()
@@ -81,7 +81,7 @@ func codexControlServer(t *testing.T, binary, provider string, features map[stri
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}

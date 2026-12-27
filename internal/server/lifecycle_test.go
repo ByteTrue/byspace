@@ -67,7 +67,7 @@ func TestServerCloseIsIdempotentAndJoinsConcurrentCallers(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.mu.Lock()
-	srv.agents[rec.ID] = &managedPi{record: rec, session: session}
+	srv.agents[rec.ID] = &managedAgent{record: rec, session: session}
 	srv.mu.Unlock()
 
 	firstDone := make(chan error, 1)

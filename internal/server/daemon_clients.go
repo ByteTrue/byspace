@@ -520,7 +520,7 @@ func (s *Server) notifyConnectedClientsChanged() {
 
 func clientSessionKeyFor(principalID, clientID, authMethod, credentialID, provenPublicKeyB64 string) clientSessionKey {
 	trustScope := "remote"
-	if authMethod == "local_credential" {
+	if authMethod == "owner_ipc" {
 		trustScope = authMethod
 	}
 	return clientSessionKey{
@@ -1064,7 +1064,7 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 	result, err := s.passwords.setPassword(setDaemonPasswordInput{
 		Password:          req.Password,
 		CurrentPassword:   req.CurrentPassword,
-		IsLocalCredential: s.sinkAuthMethodOf(sink) == "local_credential",
+		IsLocalCredential: s.sinkAuthMethodOf(sink) == "owner_ipc",
 	})
 	if err != nil {
 		if passwordErr, ok := err.(*daemonPasswordError); ok {
@@ -1130,7 +1130,7 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 func (s *Server) evictPasswordSessions(exceptSink frameSink, closeReason string) int {
 	return s.evictClientSessionsMatching(exceptSink, closeReason, func(session *connectedClientSession) bool {
 		switch session.AuthMethod {
-		case "local_credential", "agent_credential":
+		case "owner_ipc", "agent_credential":
 			return false
 		default:
 			return true

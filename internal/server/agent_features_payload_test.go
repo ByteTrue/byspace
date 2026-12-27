@@ -31,7 +31,7 @@ func TestAgentSnapshotFeatureInventoryContract(t *testing.T) {
 		rec := store.AgentRecord{ID: id, Provider: "pi", Cwd: cwd, LastStatus: "idle", Labels: map[string]string{}}
 		session := &controlledFeatureSession{idleStubSession: &idleStubSession{}, features: features}
 		srv.mu.Lock()
-		srv.agents[id] = &managedPi{session: session}
+		srv.agents[id] = &managedAgent{session: session}
 		srv.mu.Unlock()
 		return rec
 	}
@@ -118,7 +118,7 @@ func TestAgentSnapshotWireOmitsNilFeatureInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.mu.Lock()
-	srv.agents[rec.ID] = &managedPi{session: &controlledFeatureSession{idleStubSession: &idleStubSession{}, features: nil}}
+	srv.agents[rec.ID] = &managedAgent{session: &controlledFeatureSession{idleStubSession: &idleStubSession{}, features: nil}}
 	srv.mu.Unlock()
 
 	sink := &recordingSink{}

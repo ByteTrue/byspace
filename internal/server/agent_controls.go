@@ -17,7 +17,7 @@ import (
 // Settings share the replacement lane so a native acknowledgement cannot race
 // another setting, archive, restart, or provider switch. Recheck the generation
 // after acquiring the lane: loading may have completed just before a replacement.
-func (s *Server) beginAgentControl(agentID, expectedProvider string) (*managedPi, func(), error) {
+func (s *Server) beginAgentControl(agentID, expectedProvider string) (*managedAgent, func(), error) {
 	mp, err := s.ensureAgentLoaded(agentID)
 	if err != nil {
 		return nil, func() {}, err
@@ -32,7 +32,7 @@ func (s *Server) beginAgentControl(agentID, expectedProvider string) (*managedPi
 	return mp, release, nil
 }
 
-func (s *Server) checkAgentControl(mp *managedPi) error {
+func (s *Server) checkAgentControl(mp *managedAgent) error {
 	mp.projectionMu.Lock()
 	defer mp.projectionMu.Unlock()
 	owner := mp.recordSnapshot()
@@ -67,7 +67,7 @@ func normalizedControl(value *string) *string {
 	return &trimmed
 }
 
-func (s *Server) applyModelControl(ctx context.Context, mp *managedPi, value *string) (*string, bool, error) {
+func (s *Server) applyModelControl(ctx context.Context, mp *managedAgent, value *string) (*string, bool, error) {
 	value = normalizedControl(value)
 	model := ""
 	if value != nil {
@@ -96,7 +96,7 @@ func (s *Server) applyModelControl(ctx context.Context, mp *managedPi, value *st
 
 // OpenCode acknowledges a model/variant pair, just as ACP acknowledges negotiated
 // selections. Keep its compound persisted ID while leaving adapter wire IDs native.
-func (s *Server) agentControlState(ctx context.Context, mp *managedPi) (*sdk.SessionState, error) {
+func (s *Server) agentControlState(ctx context.Context, mp *managedAgent) (*sdk.SessionState, error) {
 	rec := mp.recordSnapshot()
 	if s.recordProtocol(rec) != sdk.ProtocolOpenCodeHTTP {
 		return acpSelectionState(ctx, mp.session)
@@ -119,7 +119,7 @@ type agentOptionApplier interface {
 	ApplyOptions(context.Context, map[string]any) error
 }
 
-func applyFeatureControl(ctx context.Context, mp *managedPi, values map[string]any) error {
+func applyFeatureControl(ctx context.Context, mp *managedAgent, values map[string]any) error {
 	if setter, ok := mp.session.(providers.FeatureValueApplier); ok {
 		return setter.ApplyFeatureValues(ctx, values)
 	}
@@ -280,7 +280,7 @@ func agentControlOwnsRecord(rec *store.AgentRecord, owner store.AgentRecord, sta
 	return recorded == "" || recorded == state.SessionID
 }
 
-func (s *Server) persistAgentControlProjection(mp *managedPi, owner store.AgentRecord, projection agentControlProjection, onlyIfChanged bool) (store.AgentRecord, bool, error) {
+func (s *Server) persistAgentControlProjection(mp *managedAgent, owner store.AgentRecord, projection agentControlProjection, onlyIfChanged bool) (store.AgentRecord, bool, error) {
 	mp.projectionMu.Lock()
 	defer mp.projectionMu.Unlock()
 	live := mp.recordSnapshot()
@@ -355,7 +355,7 @@ type agentControlConfig struct {
 
 // applyAgentControls runs under the caller's lifecycle reservation. Both live
 // settings and a queued turn keep the acknowledged prefix on partial failure.
-func (s *Server) applyAgentControls(ctx context.Context, mp *managedPi, config agentControlConfig) error {
+func (s *Server) applyAgentControls(ctx context.Context, mp *managedAgent, config agentControlConfig) error {
 	if err := s.checkAgentControl(mp); err != nil {
 		return err
 	}

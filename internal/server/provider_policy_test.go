@@ -331,7 +331,7 @@ func TestDerivedPiExternalModificationPolicy(t *testing.T) {
 		{"acp-pi", false},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
-			mp := &managedPi{record: store.AgentRecord{ID: "agent_ext", Provider: tc.provider, Persistence: &store.AgentPersistenceHandle{Provider: tc.provider, SessionID: path, NativeHandle: path}}}
+			mp := &managedAgent{record: store.AgentRecord{ID: "agent_ext", Provider: tc.provider, Persistence: &store.AgentPersistenceHandle{Provider: tc.provider, SessionID: path, NativeHandle: path}}}
 			srv.markPiSessionBaseline(mp)
 			if err := os.WriteFile(path, []byte("{\"appended\":true}\n"), 0o600); err != nil {
 				t.Fatal(err)

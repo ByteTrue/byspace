@@ -32,7 +32,7 @@ func TestMuseRejectedControlDoesNotPersistTheDraft(t *testing.T) {
 	}
 	session := &rejectedMuseControlSession{idleStubSession: &idleStubSession{}}
 	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return session, nil }
-	if _, err := srv.startOrGetPiAgent(rec); err != nil {
+	if _, err := srv.startOrGetAgent(rec); err != nil {
 		t.Fatal(err)
 	}
 

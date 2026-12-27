@@ -726,7 +726,7 @@ func TestLockedIOGuardDetectsCounterexamples(t *testing.T) {
 		"server.go": `package server
 type session interface { Status() string }
 type store interface { UpsertAgent() error }
-type managedPi struct { session session }
+type managedAgent struct { session session }
 type frameSink interface { SendText() error }
 type Server struct {
 	mu sync.Mutex
@@ -736,7 +736,7 @@ type Server struct {
 	labelSubscribersMu sync.Mutex
 	tunnelSubscriptionsMu sync.Mutex
 	diffDeliveryLocks [256]sync.Mutex
-	agents map[string]*managedPi
+	agents map[string]*managedAgent
 	store store
 	diffSent map[string]map[string]uint64
 }

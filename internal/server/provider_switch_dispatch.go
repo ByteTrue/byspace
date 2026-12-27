@@ -16,7 +16,7 @@ var errHandoffUncertain = errors.New("previous provider handoff delivery is unce
 // Journal the attempt before transmission. Native user rows are not admission
 // receipts: some adapters record them before rejecting a prompt. If the outcome
 // cannot be saved, restoration must refuse rather than guess and re-inject.
-func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string, images []sdk.ImageContent, messageID string) (err error) {
+func (s *Server) promptSession(ctx context.Context, mp *managedAgent, prompt string, images []sdk.ImageContent, messageID string) (err error) {
 	if mp == nil || mp.session == nil {
 		return errors.New("agent session is unavailable")
 	}
@@ -68,7 +68,7 @@ func (s *Server) promptSession(ctx context.Context, mp *managedPi, prompt string
 	return err
 }
 
-func (s *Server) commitHandoffAttempt(mp *managedPi, rec store.AgentRecord, pending *chiefTurnConfirmation) error {
+func (s *Server) commitHandoffAttempt(mp *managedAgent, rec store.AgentRecord, pending *chiefTurnConfirmation) error {
 	mp.projectionMu.Lock()
 	defer mp.projectionMu.Unlock()
 	ownerID := rec.ID
@@ -103,7 +103,7 @@ func (s *Server) commitHandoffAttempt(mp *managedPi, rec store.AgentRecord, pend
 	return nil
 }
 
-func (s *Server) observeHandoffAdmission(mp *managedPi, session providers.ManagedSession, eventType string, event map[string]any) {
+func (s *Server) observeHandoffAdmission(mp *managedAgent, session providers.ManagedSession, eventType string, event map[string]any) {
 	started := providerConfirmedTurnStart(session, eventType, event)
 	turnID, _ := event["turnId"].(string)
 	s.mu.Lock()
@@ -137,7 +137,7 @@ func (s *Server) observeHandoffAdmission(mp *managedPi, session providers.Manage
 // A native rejection is observable even when storage fails. Re-announce only
 // the already-journaled attempt, never a new error state, attention or retry.
 // A refused update (deleted or retired owner) is not a storage failure.
-func (s *Server) reportUncertainHandoffRejection(mp *managedPi, event map[string]any, timestamp string, timelineEndSeq int) {
+func (s *Server) reportUncertainHandoffRejection(mp *managedAgent, event map[string]any, timestamp string, timelineEndSeq int) {
 	if event["admissionRejected"] != true {
 		return
 	}
@@ -157,7 +157,7 @@ func (s *Server) reportUncertainHandoffRejection(mp *managedPi, event map[string
 
 // Persist the handoff outcome before advancing the live runtime. A failed write
 // leaves the attempt pending so the caller can retry or resolve it explicitly.
-func (s *Server) finishHandoffAttempt(mp *managedPi, pending *chiefTurnConfirmation, admitted bool) error {
+func (s *Server) finishHandoffAttempt(mp *managedAgent, pending *chiefTurnConfirmation, admitted bool) error {
 	mp.projectionMu.Lock()
 	defer mp.projectionMu.Unlock()
 	s.mu.Lock()

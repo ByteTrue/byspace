@@ -40,7 +40,7 @@ func TestClaudeFirstFailureSurvivesColdLoad(t *testing.T) {
 		rec.Cwd = cwd
 		session := &gatewayFailureSession{idleStubSession: &idleStubSession{}}
 		srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return session, nil }
-		if _, err := srv.startOrGetPiAgent(rec); err != nil {
+		if _, err := srv.startOrGetAgent(rec); err != nil {
 			t.Fatal(err)
 		}
 		srv.agentPersistence.Wait()
@@ -92,7 +92,7 @@ func TestClaudeGatewayModelRoundTrip(t *testing.T) {
 				}
 				return sess, nil
 			}
-			if _, err := srv.startOrGetPiAgent(rec); err != nil {
+			if _, err := srv.startOrGetAgent(rec); err != nil {
 				t.Fatal(err)
 			}
 			for _, tc := range []struct {
@@ -121,7 +121,7 @@ func TestProviderFeatureUpdateFromSessionPersistsNegotiatedValue(t *testing.T) {
 	rec := coldAgent(t, srv, "agent_copilot_feature_sync", "copilot")
 	session := &idleStubSession{}
 	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return session, nil }
-	if _, err := srv.startOrGetPiAgent(rec); err != nil {
+	if _, err := srv.startOrGetAgent(rec); err != nil {
 		t.Fatal(err)
 	}
 	session.mu.Lock()
@@ -157,7 +157,7 @@ func TestAgentSnapshotUsesNegotiatedProviderFeatureDefinitions(t *testing.T) {
 		features:        []providers.FeatureDefinition{{ID: "custom_option", Label: "Custom option", Kind: "select", DefaultValue: "accepted"}},
 	}
 	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return session, nil }
-	if _, err := srv.startOrGetPiAgent(rec); err != nil {
+	if _, err := srv.startOrGetAgent(rec); err != nil {
 		t.Fatal(err)
 	}
 	payload := srv.buildAgentSnapshotPayload(rec)

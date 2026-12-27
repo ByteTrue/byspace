@@ -99,7 +99,7 @@ func TestACPSelectorDaemonRejectedControlsKeepSelection(t *testing.T) {
 				t.Fatalf("rejected bundle response = %+v", payload)
 			}
 			requireACPStoredSelection(t, srv, rec.ID, "gemini-4-neon", "high")
-			mp, err := srv.startOrGetPiAgent(rec)
+			mp, err := srv.startOrGetAgent(rec)
 			if err != nil {
 				t.Fatal(err)
 			}

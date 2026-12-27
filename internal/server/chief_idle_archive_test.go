@@ -213,7 +213,7 @@ func (f *idleChiefFixture) load(rec store.AgentRecord, timeline []sdk.TimelineEn
 	session := newIdleChiefSession(rec.Cwd)
 	session.SeedTimeline(timeline)
 	f.srv.mu.Lock()
-	f.srv.agents[rec.ID] = &managedPi{record: rec, session: session}
+	f.srv.agents[rec.ID] = &managedAgent{record: rec, session: session}
 	f.srv.mu.Unlock()
 	return session
 }
@@ -289,7 +289,7 @@ func (f *idleChiefFixture) addManagedChild(status string) store.AgentRecord {
 		child.startTurn("turn-child")
 	}
 	f.srv.mu.Lock()
-	f.srv.agents[rec.ID] = &managedPi{record: rec, session: child}
+	f.srv.agents[rec.ID] = &managedAgent{record: rec, session: child}
 	f.srv.mu.Unlock()
 	return rec
 }
@@ -681,7 +681,7 @@ func TestChiefIdleSweepRunsFromTheServerAndStopsOnClose(t *testing.T) {
 	session := newIdleChiefSession(rec.Cwd)
 	session.SeedTimeline(idleChiefTimeline())
 	srv.mu.Lock()
-	srv.agents[rec.ID] = &managedPi{record: *rec, session: session}
+	srv.agents[rec.ID] = &managedAgent{record: *rec, session: session}
 	srv.mu.Unlock()
 	bridge.archiveRunner = func(string) (string, error) { return idleChiefCheckpoint, nil }
 

@@ -236,7 +236,7 @@ func (s *Server) findActiveWorkspaceByDirectory(cwd string) (store.WorkspaceReco
 // Ported from the createAgent call in executeSchedule: the run is unattended (so with no mode named
 // it starts in the provider's unattended mode), titled from the schedule, and labelled with the
 // schedule and run it belongs to.
-func (s *Server) startScheduledAgent(sched schedule.StoredSchedule, runID string, config schedule.TargetConfig, ws store.WorkspaceRecord) (*managedPi, error) {
+func (s *Server) startScheduledAgent(sched schedule.StoredSchedule, runID string, config schedule.TargetConfig, ws store.WorkspaceRecord) (*managedAgent, error) {
 	provider := strings.TrimSpace(config.Provider)
 	var requestedMode *string
 	if mode := strings.TrimSpace(config.ModeID); mode != "" {
@@ -302,7 +302,7 @@ func (s *Server) startScheduledAgent(sched schedule.StoredSchedule, runID string
 
 // runScheduledTurn submits a prompt the way a user message is submitted and waits for the turn to
 // end. It reports whether the turn was canceled.
-func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text string) (bool, error) {
+func (s *Server) runScheduledTurn(ctx context.Context, mp *managedAgent, text string) (bool, error) {
 	var canceled atomic.Bool
 	unsubscribe := mp.session.OnEvent(func(ev map[string]any) {
 		if eventType, _ := ev["type"].(string); eventType == "byspace_turn_canceled" {
@@ -357,7 +357,7 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 
 // scheduledTurnError is the failure a finished scheduled turn reports: parked on a permission, or
 // ended in error.
-func (s *Server) scheduledTurnError(mp *managedPi) error {
+func (s *Server) scheduledTurnError(mp *managedAgent) error {
 	sessionStatus := mp.session.Status()
 	s.mu.Lock()
 	record := mp.mutateRecord(func(rec *store.AgentRecord) {

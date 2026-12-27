@@ -177,7 +177,7 @@ func nativePersistenceMatches(sess providers.ManagedSession, rec store.AgentReco
 // collectIdleRuntime closes one runtime whose whole family was found idle. It returns false when
 // the runtime has to stay: the family changed, a veto appeared, or the close failed. A false return
 // restarts the full idle period.
-func (s *Server) collectIdleRuntime(mp *managedPi, revalidate func() bool) bool {
+func (s *Server) collectIdleRuntime(mp *managedAgent, revalidate func() bool) bool {
 	if mp == nil {
 		return false
 	}

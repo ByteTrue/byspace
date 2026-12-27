@@ -612,7 +612,7 @@ func TestMCPProviderProfileAndPermissionTools(t *testing.T) {
 		"title": "Need input", "input": map[string]any{"prompt": "Pick one"}, "detail": nil,
 	}}
 	srv.mu.Lock()
-	srv.agents[agentID] = &managedPi{record: rec, session: sess}
+	srv.agents[agentID] = &managedAgent{record: rec, session: sess}
 	srv.mu.Unlock()
 	pendingResult, pendingPayload := callMCPTool(t, session, "list_pending_permissions", map[string]any{})
 	if pendingResult.IsError {

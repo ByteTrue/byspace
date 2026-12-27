@@ -37,7 +37,7 @@ func TestNativeOptionControlAppliesOnlyExplicitAutoAccept(t *testing.T) {
 				if err := srv.store.UpsertAgent(rec); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := srv.startOrGetPiAgent(rec); err != nil {
+				if _, err := srv.startOrGetAgent(rec); err != nil {
 					t.Fatal(err)
 				}
 				srv.agentPersistence.Wait()
@@ -74,7 +74,7 @@ func TestNativeOptionControlRejectsPermissionRuleChanges(t *testing.T) {
 	}
 	session := &nativeOptionSession{idleStubSession: &idleStubSession{}}
 	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return session, nil }
-	if _, err := srv.startOrGetPiAgent(rec); err != nil {
+	if _, err := srv.startOrGetAgent(rec); err != nil {
 		t.Fatal(err)
 	}
 	srv.agentPersistence.Wait()
@@ -125,7 +125,7 @@ func TestNativeModelResetPersistsUnsetAndClearedVariant(t *testing.T) {
 			if err := srv.store.UpsertAgent(rec); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := srv.startOrGetPiAgent(rec); err != nil {
+			if _, err := srv.startOrGetAgent(rec); err != nil {
 				t.Fatal(err)
 			}
 			sink := &recordingSink{}

@@ -48,7 +48,7 @@ func TestAgentCapabilitySnapshotSurvivesUnloadAndRestore(t *testing.T) {
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestNegotiatedCapabilityWireRoundTrip(t *testing.T) {
 	if _, err := os.Stat(log); !os.IsNotExist(err) {
 		t.Fatalf("snapshot launched a peer: %v", err)
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestNegotiatedCapabilityWireRoundTrip(t *testing.T) {
 	if string(after) != string(before) {
 		t.Fatal("unloaded snapshot contacted a provider")
 	}
-	resumed, err := srv.startOrGetPiAgent(*persisted)
+	resumed, err := srv.startOrGetAgent(*persisted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestNegotiatedCapabilityWireRoundTrip(t *testing.T) {
 	if cold["canSelectModel"] != false {
 		t.Fatalf("changed adapter reused old negotiation: %#v", cold)
 	}
-	disabled, err := srv.startOrGetPiAgent(*persisted)
+	disabled, err := srv.startOrGetAgent(*persisted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -504,7 +504,7 @@ func TestCapabilitySnapshotBindsEnvironmentBeforeProviderStartup(t *testing.T) {
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}

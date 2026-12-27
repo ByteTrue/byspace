@@ -382,7 +382,7 @@ func TestSessionImportRejectsDisabledAndUnconfiguredProviders(t *testing.T) {
 			if status["status"] != "agent_create_failed" || !strings.Contains(stringField(status, "error"), "provider") {
 				t.Fatalf("import status = %#v", status)
 			}
-			if _, err := srv.startOrGetPiAgent(store.AgentRecord{ID: "agt_ineligible", Provider: id, Cwd: t.TempDir(), Persistence: &store.AgentPersistenceHandle{Provider: id, NativeHandle: "native-handle"}}); err == nil {
+			if _, err := srv.startOrGetAgent(store.AgentRecord{ID: "agt_ineligible", Provider: id, Cwd: t.TempDir(), Persistence: &store.AgentPersistenceHandle{Provider: id, NativeHandle: "native-handle"}}); err == nil {
 				t.Fatal("resume accepted an ineligible provider")
 			}
 		})

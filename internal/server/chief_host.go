@@ -51,13 +51,13 @@ type chiefHost interface {
 	broadcastAgentUpdate(rec store.AgentRecord)
 	broadcastChiefStatus(status map[string]any)
 
-	ensureAgentLoaded(agentID string) (*managedPi, error)
-	startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error)
-	discardCreatedAgent(mp *managedPi, agentID string)
-	interruptAgentTurn(ctx context.Context, mp *managedPi) error
-	loadedAgent(agentID string) *managedPi
-	loadedWorkspaceSessions(workspaceID string) []*managedPi
-	readRuntime(agentID string) (*managedPi, *store.AgentRecord, error)
+	ensureAgentLoaded(agentID string) (*managedAgent, error)
+	startOrGetAgent(rec store.AgentRecord) (*managedAgent, error)
+	discardCreatedAgent(mp *managedAgent, agentID string)
+	interruptAgentTurn(ctx context.Context, mp *managedAgent) error
+	loadedAgent(agentID string) *managedAgent
+	loadedWorkspaceSessions(workspaceID string) []*managedAgent
+	readRuntime(agentID string) (*managedAgent, *store.AgentRecord, error)
 	historyOnDisk(rec store.AgentRecord) ([]pi.TimelineEntry, bool)
 	beginLifecycleMutation(agentID string) func()
 	resetChiefArchivePosition(rec store.AgentRecord) error
@@ -69,22 +69,22 @@ type chiefHost interface {
 	startChiefEventTask(fn func())
 	launchBackground(fn func()) bool
 	backgroundContext() context.Context
-	mutateLoadedAgentRecord(agentID string, loaded *managedPi, fallback store.AgentRecord, mutate func(*store.AgentRecord)) store.AgentRecord
+	mutateLoadedAgentRecord(agentID string, loaded *managedAgent, fallback store.AgentRecord, mutate func(*store.AgentRecord)) store.AgentRecord
 	replaceLoadedAgentRecord(rec store.AgentRecord)
 
-	holdPromptAdmission(mp *managedPi) bool
-	releasePromptAdmission(mp *managedPi)
-	stampAgentPrompt(mp *managedPi) (store.AgentRecord, error)
-	promptSession(ctx context.Context, mp *managedPi, prompt string, images []sdk.ImageContent, messageID string) error
+	holdPromptAdmission(mp *managedAgent) bool
+	releasePromptAdmission(mp *managedAgent)
+	stampAgentPrompt(mp *managedAgent) (store.AgentRecord, error)
+	promptSession(ctx context.Context, mp *managedAgent, prompt string, images []sdk.ImageContent, messageID string) error
 	appendSubmittedPromptRow(rec store.AgentRecord, session providers.ManagedSession, optimisticMessageID, text string)
-	yieldChiefReview(ctx context.Context, mp *managedPi) error
-	reviewActive(mp *managedPi) bool
-	beginChiefReview(mp *managedPi, recID string, change *turnTransition, review *chiefReview) bool
-	endChiefReview(mp *managedPi, change *turnTransition, review *chiefReview)
-	clearTurnTransition(mp *managedPi, change *turnTransition)
-	permissionTurnID(mp *managedPi) string
-	inboxRuntimeID(mp *managedPi, turnID string) string
-	syncPiPersistenceChecked(mp *managedPi) error
+	yieldChiefReview(ctx context.Context, mp *managedAgent) error
+	reviewActive(mp *managedAgent) bool
+	beginChiefReview(mp *managedAgent, recID string, change *turnTransition, review *chiefReview) bool
+	endChiefReview(mp *managedAgent, change *turnTransition, review *chiefReview)
+	clearTurnTransition(mp *managedAgent, change *turnTransition)
+	permissionTurnID(mp *managedAgent) string
+	inboxRuntimeID(mp *managedAgent, turnID string) string
+	syncPiPersistenceChecked(mp *managedAgent) error
 
 	recoverChiefInbox() error
 	listChiefInbox(inactive chiefInactiveInboxEvents) ([]inboxEvent, error)
@@ -319,35 +319,35 @@ func (h *serverChiefHost) broadcastChiefStatus(status map[string]any) {
 	h.srv.broadcastSessionMsg("chief.status.update", map[string]any{"status": status})
 }
 
-func (h *serverChiefHost) ensureAgentLoaded(agentID string) (*managedPi, error) {
+func (h *serverChiefHost) ensureAgentLoaded(agentID string) (*managedAgent, error) {
 	if h == nil || h.srv == nil {
 		return nil, errStoreUnavailable
 	}
 	return h.srv.ensureAgentLoaded(agentID)
 }
 
-func (h *serverChiefHost) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
+func (h *serverChiefHost) startOrGetAgent(rec store.AgentRecord) (*managedAgent, error) {
 	if h == nil || h.srv == nil {
 		return nil, errStoreUnavailable
 	}
-	return h.srv.startOrGetPiAgent(rec)
+	return h.srv.startOrGetAgent(rec)
 }
 
-func (h *serverChiefHost) discardCreatedAgent(mp *managedPi, agentID string) {
+func (h *serverChiefHost) discardCreatedAgent(mp *managedAgent, agentID string) {
 	if h == nil || h.srv == nil {
 		return
 	}
 	h.srv.discardCreatedAgent(mp, agentID)
 }
 
-func (h *serverChiefHost) interruptAgentTurn(ctx context.Context, mp *managedPi) error {
+func (h *serverChiefHost) interruptAgentTurn(ctx context.Context, mp *managedAgent) error {
 	if mp == nil {
 		return nil
 	}
 	return mp.interruptTurn(ctx)
 }
 
-func (h *serverChiefHost) loadedAgent(agentID string) *managedPi {
+func (h *serverChiefHost) loadedAgent(agentID string) *managedAgent {
 	if h == nil || h.srv == nil {
 		return nil
 	}
@@ -356,13 +356,13 @@ func (h *serverChiefHost) loadedAgent(agentID string) *managedPi {
 	return h.srv.agents[agentID]
 }
 
-func (h *serverChiefHost) loadedWorkspaceSessions(workspaceID string) []*managedPi {
+func (h *serverChiefHost) loadedWorkspaceSessions(workspaceID string) []*managedAgent {
 	if h == nil || h.srv == nil {
 		return nil
 	}
 	h.srv.mu.Lock()
 	defer h.srv.mu.Unlock()
-	sessions := make([]*managedPi, 0, len(h.srv.agents))
+	sessions := make([]*managedAgent, 0, len(h.srv.agents))
 	for _, mp := range h.srv.agents {
 		if mp != nil && mp.session != nil && mp.recordSnapshot().WorkspaceID == workspaceID {
 			sessions = append(sessions, mp)
@@ -371,7 +371,7 @@ func (h *serverChiefHost) loadedWorkspaceSessions(workspaceID string) []*managed
 	return sessions
 }
 
-func (h *serverChiefHost) readRuntime(agentID string) (*managedPi, *store.AgentRecord, error) {
+func (h *serverChiefHost) readRuntime(agentID string) (*managedAgent, *store.AgentRecord, error) {
 	if h == nil || h.srv == nil {
 		return nil, nil, errStoreUnavailable
 	}
@@ -429,7 +429,7 @@ func (h *serverChiefHost) reloadChiefSession(ctx context.Context, rec store.Agen
 	mp := s.agents[rec.ID]
 	if mp != nil && mp.session != nil {
 		// The persisted record is authoritative after a Chief workspace move or config patch.
-		// Restarting from managedPi's stale copy would reopen the old cwd and provider options.
+		// Restarting from managedAgent's stale copy would reopen the old cwd and provider options.
 		mp.replaceRecord(rec)
 	}
 	s.mu.Unlock()
@@ -472,7 +472,7 @@ func (h *serverChiefHost) backgroundContext() context.Context {
 	return h.srv.backgroundContext()
 }
 
-func (h *serverChiefHost) mutateLoadedAgentRecord(agentID string, loaded *managedPi, fallback store.AgentRecord, mutate func(*store.AgentRecord)) store.AgentRecord {
+func (h *serverChiefHost) mutateLoadedAgentRecord(agentID string, loaded *managedAgent, fallback store.AgentRecord, mutate func(*store.AgentRecord)) store.AgentRecord {
 	if h == nil || h.srv == nil || loaded == nil {
 		return fallback
 	}
@@ -496,28 +496,28 @@ func (h *serverChiefHost) replaceLoadedAgentRecord(rec store.AgentRecord) {
 	}
 }
 
-func (h *serverChiefHost) holdPromptAdmission(mp *managedPi) bool {
+func (h *serverChiefHost) holdPromptAdmission(mp *managedAgent) bool {
 	if h == nil || h.srv == nil {
 		return false
 	}
 	return h.srv.holdPromptAdmission(mp)
 }
 
-func (h *serverChiefHost) releasePromptAdmission(mp *managedPi) {
+func (h *serverChiefHost) releasePromptAdmission(mp *managedAgent) {
 	if h == nil || h.srv == nil {
 		return
 	}
 	h.srv.releasePromptAdmission(mp)
 }
 
-func (h *serverChiefHost) stampAgentPrompt(mp *managedPi) (store.AgentRecord, error) {
+func (h *serverChiefHost) stampAgentPrompt(mp *managedAgent) (store.AgentRecord, error) {
 	if h == nil || h.srv == nil {
 		return store.AgentRecord{}, errStoreUnavailable
 	}
 	return h.srv.stampAgentPrompt(mp)
 }
 
-func (h *serverChiefHost) promptSession(ctx context.Context, mp *managedPi, prompt string, images []sdk.ImageContent, messageID string) error {
+func (h *serverChiefHost) promptSession(ctx context.Context, mp *managedAgent, prompt string, images []sdk.ImageContent, messageID string) error {
 	if h == nil || h.srv == nil {
 		return errStoreUnavailable
 	}
@@ -531,14 +531,14 @@ func (h *serverChiefHost) appendSubmittedPromptRow(rec store.AgentRecord, sessio
 	h.srv.appendSubmittedPromptRow(rec, session, optimisticMessageID, text)
 }
 
-func (h *serverChiefHost) yieldChiefReview(ctx context.Context, mp *managedPi) error {
+func (h *serverChiefHost) yieldChiefReview(ctx context.Context, mp *managedAgent) error {
 	if h == nil || h.srv == nil {
 		return nil
 	}
 	return h.srv.yieldChiefReview(ctx, mp)
 }
 
-func (h *serverChiefHost) reviewActive(mp *managedPi) bool {
+func (h *serverChiefHost) reviewActive(mp *managedAgent) bool {
 	if h == nil || h.srv == nil || mp == nil {
 		return false
 	}
@@ -547,7 +547,7 @@ func (h *serverChiefHost) reviewActive(mp *managedPi) bool {
 	return mp.review != nil
 }
 
-func (h *serverChiefHost) beginChiefReview(mp *managedPi, recID string, change *turnTransition, review *chiefReview) bool {
+func (h *serverChiefHost) beginChiefReview(mp *managedAgent, recID string, change *turnTransition, review *chiefReview) bool {
 	if h == nil || h.srv == nil || mp == nil {
 		return false
 	}
@@ -561,7 +561,7 @@ func (h *serverChiefHost) beginChiefReview(mp *managedPi, recID string, change *
 	return true
 }
 
-func (h *serverChiefHost) endChiefReview(mp *managedPi, change *turnTransition, review *chiefReview) {
+func (h *serverChiefHost) endChiefReview(mp *managedAgent, change *turnTransition, review *chiefReview) {
 	if mp == nil {
 		return
 	}
@@ -577,14 +577,14 @@ func (h *serverChiefHost) endChiefReview(mp *managedPi, change *turnTransition, 
 	h.srv.mu.Unlock()
 }
 
-func (h *serverChiefHost) clearTurnTransition(mp *managedPi, change *turnTransition) {
+func (h *serverChiefHost) clearTurnTransition(mp *managedAgent, change *turnTransition) {
 	if mp == nil {
 		return
 	}
 	mp.transition.CompareAndSwap(change, nil)
 }
 
-func (h *serverChiefHost) permissionTurnID(mp *managedPi) string {
+func (h *serverChiefHost) permissionTurnID(mp *managedAgent) string {
 	if mp == nil {
 		return ""
 	}
@@ -592,7 +592,7 @@ func (h *serverChiefHost) permissionTurnID(mp *managedPi) string {
 	return turn.id
 }
 
-func (h *serverChiefHost) inboxRuntimeID(mp *managedPi, turnID string) string {
+func (h *serverChiefHost) inboxRuntimeID(mp *managedAgent, turnID string) string {
 	if mp == nil || turnID == "" {
 		return ""
 	}
@@ -602,7 +602,7 @@ func (h *serverChiefHost) inboxRuntimeID(mp *managedPi, turnID string) string {
 	return ""
 }
 
-func (h *serverChiefHost) syncPiPersistenceChecked(mp *managedPi) error {
+func (h *serverChiefHost) syncPiPersistenceChecked(mp *managedAgent) error {
 	if h == nil || h.srv == nil {
 		return errStoreUnavailable
 	}

@@ -48,7 +48,7 @@ func (b *chiefBridge) receiveMessage(rec store.AgentRecord, id, at string) {
 	}
 }
 
-func (b *chiefBridge) receivePermission(mp *managedPi, request map[string]any, at string) {
+func (b *chiefBridge) receivePermission(mp *managedAgent, request map[string]any, at string) {
 	id, _ := request["id"].(string)
 	if id == "" {
 		return

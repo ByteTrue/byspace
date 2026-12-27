@@ -330,7 +330,7 @@ func TestDiscardedAgentCannotBeRecreatedByPersistenceSync(t *testing.T) {
 		entered:        make(chan struct{}),
 		release:        make(chan struct{}),
 	}
-	mp := &managedPi{
+	mp := &managedAgent{
 		record:  store.AgentRecord{ID: "discarded-during-sync", Provider: "mock", Cwd: cwd},
 		session: session,
 	}

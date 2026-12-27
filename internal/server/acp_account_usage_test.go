@@ -104,7 +104,7 @@ func TestACPAccountUsageBoundariesThroughAttachedPeers(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = session.Close() })
 			srv.mu.Lock()
-			srv.agents["attached-"+provider] = &managedPi{record: store.AgentRecord{ID: "attached-" + provider, Provider: provider}, session: session}
+			srv.agents["attached-"+provider] = &managedAgent{record: store.AgentRecord{ID: "attached-" + provider, Provider: provider}, session: session}
 			srv.mu.Unlock()
 			if err := session.Prompt(t.Context(), "synthetic local turn", nil); err != nil {
 				t.Fatal(err)

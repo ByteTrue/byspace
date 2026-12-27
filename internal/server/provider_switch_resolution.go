@@ -109,7 +109,7 @@ func (s *Server) resolveHandoff(req handoffResolutionRequest) error {
 	return nil
 }
 
-func (s *Server) commitHandoffResolution(mp *managedPi, req handoffResolutionRequest) (store.AgentRecord, bool, error) {
+func (s *Server) commitHandoffResolution(mp *managedAgent, req handoffResolutionRequest) (store.AgentRecord, bool, error) {
 	if mp != nil {
 		mp.projectionMu.Lock()
 		defer mp.projectionMu.Unlock()

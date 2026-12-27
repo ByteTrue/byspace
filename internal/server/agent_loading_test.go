@@ -40,7 +40,7 @@ func TestEnsureAgentLoadedDeduplicatesConcurrentLoads(t *testing.T) {
 	}
 
 	var wg sync.WaitGroup
-	got := make([]*managedPi, 8)
+	got := make([]*managedAgent, 8)
 	for i := range got {
 		wg.Add(1)
 		go func(idx int) {

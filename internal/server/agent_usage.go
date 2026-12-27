@@ -17,13 +17,13 @@ type usageSample struct {
 	done   chan struct{} // this worker only; usageDrained joins the entire runtime
 }
 
-func (mp *managedPi) startUsagePolling(s *Server, sess providers.ManagedSession) {
+func (mp *managedAgent) startUsagePolling(s *Server, sess providers.ManagedSession) {
 	mp.startUsageSample(s, sess, false)
 }
 
 // Pi rejects get_session_stats while streaming, so take a last sample after
 // completion. Don't start an old lookup underneath a newer turn.
-func (s *Server) startFinalUsage(mp *managedPi, sess providers.ManagedSession, turnSeq int64) {
+func (s *Server) startFinalUsage(mp *managedAgent, sess providers.ManagedSession, turnSeq int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if mp.turnSeq == turnSeq && s.agents[mp.recordSnapshot().ID] == mp {
@@ -31,7 +31,7 @@ func (s *Server) startFinalUsage(mp *managedPi, sess providers.ManagedSession, t
 	}
 }
 
-func (mp *managedPi) startUsageSample(s *Server, sess providers.ManagedSession, final bool) {
+func (mp *managedAgent) startUsageSample(s *Server, sess providers.ManagedSession, final bool) {
 	mp.usageMu.Lock()
 	// Repeated starts for model steps must not restart the 3s ticker. A new
 	// turn can supersede an idle lookup; the reverse is never allowed.
@@ -78,9 +78,9 @@ func (mp *managedPi) startUsageSample(s *Server, sess providers.ManagedSession, 
 }
 
 // Cancellation must reach Usage itself, not just the next ticker iteration.
-func (mp *managedPi) stopUsagePolling() { mp.endUsageSample(nil) }
+func (mp *managedAgent) stopUsagePolling() { mp.endUsageSample(nil) }
 
-func (mp *managedPi) endUsageSample(finished *usageSample) {
+func (mp *managedAgent) endUsageSample(finished *usageSample) {
 	mp.usageMu.Lock()
 	current := mp.usage
 	if current != nil && (finished == nil || finished == current) {
@@ -99,14 +99,14 @@ func (mp *managedPi) endUsageSample(finished *usageSample) {
 
 // Once closing is set no new sampler can register. Also join canceled workers
 // superseded by a later turn, not just the current lookup.
-func (mp *managedPi) stopAndDrainUsage() {
+func (mp *managedAgent) stopAndDrainUsage() {
 	mp.stopUsagePolling()
 	if done := mp.usageDrain(); done != nil {
 		<-done
 	}
 }
 
-func (mp *managedPi) usageDrain() <-chan struct{} {
+func (mp *managedAgent) usageDrain() <-chan struct{} {
 	mp.usageMu.Lock()
 	defer mp.usageMu.Unlock()
 	return mp.usageDrained
@@ -115,7 +115,7 @@ func (mp *managedPi) usageDrain() <-chan struct{} {
 // A switch may follow WaitForFinish while the final lookup is delivering
 // its last frame. Cancel that lookup and join the delivery before testing
 // the source's settlement reservations. Never interrupt a running sampler.
-func (mp *managedPi) drainFinalUsage(ctx context.Context) error {
+func (mp *managedAgent) drainFinalUsage(ctx context.Context) error {
 	mp.usageMu.Lock()
 	current := mp.usage
 	mp.usageMu.Unlock()
@@ -126,7 +126,7 @@ func (mp *managedPi) drainFinalUsage(ctx context.Context) error {
 	return waitUsageDrain(ctx, current.done)
 }
 
-func (mp *managedPi) waitForUsage(ctx context.Context) error {
+func (mp *managedAgent) waitForUsage(ctx context.Context) error {
 	return waitUsageDrain(ctx, mp.usageDrain())
 }
 
@@ -141,13 +141,13 @@ func waitUsageDrain(ctx context.Context, done <-chan struct{}) error {
 	return nil
 }
 
-func (mp *managedPi) usagePollingActive() bool {
+func (mp *managedAgent) usagePollingActive() bool {
 	mp.usageMu.Lock()
 	defer mp.usageMu.Unlock()
 	return mp.usage != nil && !mp.usage.final
 }
 
-func (s *Server) captureFinalUsage(parent context.Context, mp *managedPi, sess providers.ManagedSession) {
+func (s *Server) captureFinalUsage(parent context.Context, mp *managedAgent, sess providers.ManagedSession) {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	for attempt := 0; attempt < 3 && ctx.Err() == nil; attempt++ {
@@ -165,7 +165,7 @@ func (s *Server) captureFinalUsage(parent context.Context, mp *managedPi, sess p
 	}
 }
 
-func (s *Server) publishAgentUsage(ctx context.Context, mp *managedPi, usage *sdk.AgentUsage) {
+func (s *Server) publishAgentUsage(ctx context.Context, mp *managedAgent, usage *sdk.AgentUsage) {
 	s.mu.Lock()
 	if ctx.Err() != nil || s.agents[mp.recordSnapshot().ID] != mp || mp.closing.Load() {
 		s.mu.Unlock()

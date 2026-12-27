@@ -261,7 +261,7 @@ func TestAgentCredentialPersistenceFailureFailsProviderLaunchClosed(t *testing.T
 		t.Fatal(err)
 	}
 	rec := store.AgentRecord{ID: "agt_no_launch", Cwd: t.TempDir(), Provider: "mock"}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err == nil || !strings.Contains(err.Error(), "credential") {
 		t.Fatalf("provider launch did not fail on credential persistence: session=%v err=%v", mp, err)
 	}

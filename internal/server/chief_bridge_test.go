@@ -288,7 +288,7 @@ func TestChiefCustomWorkspaceControlsHomeAndMemoryPaths(t *testing.T) {
 	session := providers.StartMockSession(providers.MockLaunchOptions{Cwd: customWorkspace})
 	session.AppendTimelineItem(sdk.TimelineItem{Type: "user_message", Text: "remember the custom workspace"})
 	srv.mu.Lock()
-	srv.agents[main.ID] = &managedPi{record: *main, session: session}
+	srv.agents[main.ID] = &managedAgent{record: *main, session: session}
 	srv.mu.Unlock()
 	srv.chief.archiveRunner = func(string) (string, error) { return "[durable] the custom workspace decision", nil }
 	if err := srv.chief.archiveSession(srv.agents[main.ID], main); err != nil {

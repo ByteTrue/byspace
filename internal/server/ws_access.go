@@ -960,7 +960,7 @@ func (s *Server) adoptSinkCredential(sink frameSink, credentialID string) {
 
 func (s *Server) evictAccessSessions(exceptSink frameSink, closeReason string, filter func(authMethod, transport, accountID, credentialID, sessionID string) bool) int {
 	return s.evictClientSessionsMatching(exceptSink, closeReason, func(session *connectedClientSession) bool {
-		if session.AuthMethod == "local_credential" || session.AuthMethod == "agent_credential" {
+		if session.AuthMethod == "owner_ipc" || session.AuthMethod == "agent_credential" {
 			return false
 		}
 		return filter(

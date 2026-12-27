@@ -111,7 +111,7 @@ func newChiefCommandFixture(t *testing.T) (*chiefBridge, *fakeChiefCommandSessio
 	}
 	session := &fakeChiefCommandSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: rec.Cwd})}
 	srv.mu.Lock()
-	srv.agents[rec.ID] = &managedPi{record: *rec, session: session}
+	srv.agents[rec.ID] = &managedAgent{record: *rec, session: session}
 	srv.mu.Unlock()
 	msg := &chief.TelegramMessage{SessionKey: "telegram:1", ReplyCtx: chief.TelegramReplyContext{ChatID: 1}}
 	return srv.chief, session, msg, &fakeChiefCommandPlatform{}
@@ -353,7 +353,7 @@ func TestChiefTelegramFailedAgentWriteRestoresDefaults(t *testing.T) {
 	}
 	other := &fakeChiefCommandSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: side.Cwd}), thinking: "low"}
 	bridge.hostServer(t).mu.Lock()
-	bridge.hostServer(t).agents[side.ID] = &managedPi{record: *side, session: other}
+	bridge.hostServer(t).agents[side.ID] = &managedAgent{record: *side, session: other}
 	bridge.hostServer(t).mu.Unlock()
 	before := rec.UpdatedAt
 	rec.RuntimeInfo = &store.AgentRuntimeInfo{Extra: map[string]any{"unencodable": make(chan int)}}

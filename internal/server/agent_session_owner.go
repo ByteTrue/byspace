@@ -34,7 +34,7 @@ var errSessionChanged = errors.New("agent session changed before saving the upda
 
 // Stamp the same owner for interactive, scheduled and Telegram prompts.
 // A rejected write must stop dispatch, not leave an optimistic live stamp.
-func (s *Server) stampAgentPrompt(mp *managedPi) (store.AgentRecord, error) {
+func (s *Server) stampAgentPrompt(mp *managedAgent) (store.AgentRecord, error) {
 	at := time.Now().UTC().Format(time.RFC3339Nano)
 	return s.projectSessionUpdate(mp, mp.recordSnapshot(), func(rec *store.AgentRecord) {
 		rec.UpdatedAt = laterRFC3339(rec.UpdatedAt, at)
@@ -45,7 +45,7 @@ func (s *Server) stampAgentPrompt(mp *managedPi) (store.AgentRecord, error) {
 // Called under projectionMu when a provider state read has committed.
 // Remember only the first identity this runtime established from nil. A
 // loaded record or a replacement subsequently read from disk is not proof.
-func (mp *managedPi) applyPersistenceHandle(live *store.AgentRecord, previous, saved *store.AgentPersistenceHandle) {
+func (mp *managedAgent) applyPersistenceHandle(live *store.AgentRecord, previous, saved *store.AgentPersistenceHandle) {
 	if !samePersistenceIdentity(live.Persistence, previous) {
 		return
 	}
@@ -59,7 +59,7 @@ func (mp *managedPi) applyPersistenceHandle(live *store.AgentRecord, previous, s
 
 // Caller holds projectionMu. A first-handle sync can complete while a
 // control, a provider read or an archive plan waits for this runtime.
-func (mp *managedPi) sameRuntimeProjection(live, owner store.AgentRecord) bool {
+func (mp *managedAgent) sameRuntimeProjection(live, owner store.AgentRecord) bool {
 	if owner.Persistence == nil {
 		owner.Persistence = mp.firstPersistence
 	}
@@ -68,7 +68,7 @@ func (mp *managedPi) sameRuntimeProjection(live, owner store.AgentRecord) bool {
 
 // Snapshot the owner before calling the provider. Its response may arrive
 // after a handoff, even one that reuses the same native session ID.
-func (s *Server) projectSessionUpdate(mp *managedPi, owner store.AgentRecord, apply func(*store.AgentRecord)) (store.AgentRecord, error) {
+func (s *Server) projectSessionUpdate(mp *managedAgent, owner store.AgentRecord, apply func(*store.AgentRecord)) (store.AgentRecord, error) {
 	mp.projectionMu.Lock()
 	defer mp.projectionMu.Unlock()
 	live := mp.recordSnapshot()
@@ -81,7 +81,7 @@ func (s *Server) projectSessionUpdate(mp *managedPi, owner store.AgentRecord, ap
 // Caller holds mp.projectionMu and passes the live snapshot taken under it.
 // Apply the same field-level change to disk, then to the admitted runtime.
 // The callback must never call the provider or send a frame.
-func (s *Server) projectSessionUpdateLocked(mp *managedPi, owner store.AgentRecord, apply func(*store.AgentRecord)) (store.AgentRecord, error) {
+func (s *Server) projectSessionUpdateLocked(mp *managedAgent, owner store.AgentRecord, apply func(*store.AgentRecord)) (store.AgentRecord, error) {
 	s.mu.Lock()
 	active := s.agents[owner.ID] == mp && !mp.closing.Load()
 	s.mu.Unlock()
@@ -108,7 +108,7 @@ func (s *Server) projectSessionUpdateLocked(mp *managedPi, owner store.AgentReco
 
 // Status can block while the next turn starts. Compare the admission
 // sequence inside the serializer shared with commitTurnStart.
-func (s *Server) projectSettledStatus(mp *managedPi, owner store.AgentRecord, seq int64, status, at string) (store.AgentRecord, error) {
+func (s *Server) projectSettledStatus(mp *managedAgent, owner store.AgentRecord, seq int64, status, at string) (store.AgentRecord, error) {
 	mp.projectionMu.Lock()
 	defer mp.projectionMu.Unlock()
 	live, current := s.currentTurnRecord(mp, owner.ID, seq)

@@ -261,7 +261,7 @@ func (s *Server) handleHello(ctx context.Context, sink frameSink, raw json.RawMe
 	relay := !owner && s.relayAuthIsPending(sink)
 	if owner {
 		s.finalizeHello(ctx, sink, hello, true, relay, helloAdmission{
-			method: "local_credential", principal: "owner", accountID: "owner",
+			method: "owner_ipc", principal: "owner", accountID: "owner",
 			permissions: authz.OwnerPermissions(),
 		})
 		return
@@ -541,7 +541,7 @@ func (s *Server) revalidateHelloAdmission(relay bool, admission helloAdmission) 
 			}
 		}
 		switch admission.method {
-		case "local_credential":
+		case "owner_ipc":
 			admission.principal = "owner"
 			admission.accountID = "owner"
 			admission.permissions = authz.OwnerPermissions()
@@ -852,7 +852,7 @@ func (s *Server) buildServerInfoPayloadForSink(sink frameSink) map[string]any {
 		"permissions":          permissions,
 		"passwordConfigured":   passwordConfigured,
 		"passwordManagedByEnv": passwordManagedByEnv,
-		"localCredentialAuth":  authMethod == "local_credential",
+		"localCredentialAuth":  authMethod == "owner_ipc",
 		// Runtime-state capabilities only. App and daemon ship together, so
 		// always-on capabilities are unconditional and have no wire flags.
 		"features": s.buildServerFeatures(),

@@ -47,14 +47,14 @@ type recentTurns struct {
 
 // Restored rows keep their native turn IDs for history and can share those
 // IDs with a new turn. Only rows appended in this runtime can identify it.
-func (mp *managedPi) runtimeTimeline() []sdk.TimelineEntry {
+func (mp *managedAgent) runtimeTimeline() []sdk.TimelineEntry {
 	mp.turns.mu.Lock()
 	defer mp.turns.mu.Unlock()
 	rows := mp.session.Timeline()
 	return rows[min(mp.turns.historyRows, len(rows)):]
 }
 
-func (mp *managedPi) seedHistory(rows []sdk.TimelineEntry) {
+func (mp *managedAgent) seedHistory(rows []sdk.TimelineEntry) {
 	mp.turns.mu.Lock()
 	defer mp.turns.mu.Unlock()
 	mp.session.SeedTimeline(rows)
@@ -62,7 +62,7 @@ func (mp *managedPi) seedHistory(rows []sdk.TimelineEntry) {
 }
 
 // A rewind may cut into restored history or keep part of the live timeline.
-func (mp *managedPi) retainTimeline(rows []sdk.TimelineEntry) {
+func (mp *managedAgent) retainTimeline(rows []sdk.TimelineEntry) {
 	mp.turns.mu.Lock()
 	defer mp.turns.mu.Unlock()
 	mp.session.SeedTimeline(rows)
@@ -71,7 +71,7 @@ func (mp *managedPi) retainTimeline(rows []sdk.TimelineEntry) {
 
 // A provider may start a turn before it echoes the user row. Bind the
 // accepted prompt while the daemon still owns the turn transition.
-func (mp *managedPi) bindPrompt(previousID, messageID string) {
+func (mp *managedAgent) bindPrompt(previousID, messageID string) {
 	activeID, _ := mp.session.ActiveTurn()
 	r := &mp.turns
 	r.mu.Lock()
@@ -116,7 +116,7 @@ func (r *recentTurns) notifyLocked() {
 
 // Provider turn IDs can repeat after a restart. Only qualify the IDs used by
 // inspect and scoped waits; events and history use the provider's native ID.
-func (mp *managedPi) scopedTurnID(id string) string {
+func (mp *managedAgent) scopedTurnID(id string) string {
 	if id == "" {
 		return ""
 	}
@@ -135,7 +135,7 @@ func (s *Server) currentTurn(agentID string) turnOutcome {
 	return mp.withRequests(t)
 }
 
-func (mp *managedPi) withRequests(t turnOutcome) turnOutcome {
+func (mp *managedAgent) withRequests(t turnOutcome) turnOutcome {
 	if t.state != turnRunning {
 		return t
 	}
@@ -208,7 +208,7 @@ func (r *recentTurns) lookup(id string) (turnOutcome, <-chan struct{}) {
 	return turnOutcome{id: id, state: turnUnknown}, nil
 }
 
-func (mp *managedPi) waitTurn(ctx context.Context, target turnSelector) turnOutcome {
+func (mp *managedAgent) waitTurn(ctx context.Context, target turnSelector) turnOutcome {
 	var id string
 	if target.TurnID != "" {
 		var ok bool

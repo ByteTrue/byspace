@@ -12,7 +12,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import type { AgentModelDefinition } from "@/protocol/agent-types";
-import type { ProviderProfileModel } from "@/protocol/provider-config";
+import type { ProviderOverrideModel } from "@/protocol/provider-config";
 import { compareMatchScores, scoreTextFields } from "@/protocol/search/text-match";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
@@ -349,7 +349,7 @@ function CustomModelRow({
   deleting,
   onDelete,
 }: {
-  model: ProviderProfileModel;
+  model: ProviderOverrideModel;
   first: boolean;
   deleting: boolean;
   onDelete: (modelId: string) => void;
@@ -390,7 +390,7 @@ function AddCustomModelSheet({
 }: {
   serverId: string;
   provider: string;
-  additionalModels: ProviderProfileModel[];
+  additionalModels: ProviderOverrideModel[];
   visible: boolean;
   onClose: () => void;
 }) {

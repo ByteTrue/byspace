@@ -101,7 +101,7 @@ func TestDedicatedCursorFeatureAcknowledgement(t *testing.T) {
 	})
 	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0600) })
 	rec := createTestAgent(t, srv, map[string]any{"config": map[string]any{"provider": "cursor", "cwd": t.TempDir(), "model": "standard"}})
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}

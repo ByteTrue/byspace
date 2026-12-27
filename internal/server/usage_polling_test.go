@@ -225,10 +225,10 @@ func (p *archiveUsageSession) CloseAndWait() error { return p.Close() }
 func TestRuntimeCloseDrainsUsageBeforeClosingProvider(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
-		closeRuntime func(*managedPi) error
+		closeRuntime func(*managedAgent) error
 	}{
-		{"replacement", (*managedPi).closeSession},
-		{"workspace archive", (*managedPi).closeForArchive},
+		{"replacement", (*managedAgent).closeSession},
+		{"workspace archive", (*managedAgent).closeForArchive},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -236,7 +236,7 @@ func TestRuntimeCloseDrainsUsageBeforeClosingProvider(t *testing.T) {
 					entered: make(chan context.Context, 1), release: make(chan struct{}),
 					exited: make(chan struct{}), closed: make(chan struct{}),
 				}}
-				mp := &managedPi{session: peer}
+				mp := &managedAgent{session: peer}
 				mp.startUsageSample(&Server{}, peer, true)
 				request := <-peer.entered
 				result := make(chan error, 1)
@@ -267,7 +267,7 @@ func TestSwitchWaitsForOnlyTheCapturedFinalLookup(t *testing.T) {
 			entered: make(chan context.Context, 1), release: make(chan struct{}), exited: make(chan struct{}),
 		}
 		srv := &Server{}
-		mp := &managedPi{session: peer}
+		mp := &managedAgent{session: peer}
 		mp.startUsageSample(srv, peer, true)
 		request := <-peer.entered
 		result := make(chan error, 1)
@@ -300,7 +300,7 @@ func TestRuntimeCloseWaitsForSupersededFinalUsage(t *testing.T) {
 			exited: make(chan struct{}), closed: make(chan struct{}),
 		}
 		srv := &Server{}
-		mp := &managedPi{session: peer}
+		mp := &managedAgent{session: peer}
 		mp.startUsageSample(srv, peer, true)
 		request := <-peer.entered
 		mp.startUsagePolling(srv, peer)
@@ -330,7 +330,7 @@ func TestStopUsagePollingStopsTheSamplerOnceAcrossConcurrentTurnEnds(t *testing.
 	synctest.Test(t, func(t *testing.T) {
 		srv := &Server{}
 		peer := &gatedUsageSession{entered: make(chan context.Context, 1), release: make(chan struct{}), exited: make(chan struct{})}
-		mp := &managedPi{session: peer}
+		mp := &managedAgent{session: peer}
 		mp.startUsagePolling(srv, peer)
 		mp.startUsagePolling(srv, peer)
 		var request context.Context

@@ -123,7 +123,7 @@ func TestOwnerIPCServesHTTPAndWSAsOwnerWithPasswordConfigured(t *testing.T) {
 		t.Fatalf("sessions = %+v", list["sessions"])
 	}
 	entry := sessions[0].(map[string]any)
-	if entry["authMethod"] != "local_credential" || entry["transport"] != "local_ipc" {
+	if entry["authMethod"] != "owner_ipc" || entry["transport"] != "local_ipc" {
 		t.Fatalf("owner session summary = %+v", entry)
 	}
 }

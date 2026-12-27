@@ -35,7 +35,7 @@ func capabilitySnapshotJSON(t *testing.T, snapshot *sdk.CapabilitySnapshot) stri
 	return string(encoded)
 }
 
-func sourceCapabilityFixture(t *testing.T) (switchPeerFixture, *managedPi, storeRecordCapability) {
+func sourceCapabilityFixture(t *testing.T) (switchPeerFixture, *managedAgent, storeRecordCapability) {
 	t.Helper()
 	f := newSwitchPeerFixture(t)
 	if ok, err := f.send(t, "source", "source capability history", nil, ""); !ok {
@@ -83,7 +83,7 @@ func controlledTargetLaunch(f switchPeerFixture, target *switchCapabilitySession
 	}
 }
 
-func assertSourceObservationIntact(t *testing.T, f switchPeerFixture, old *managedPi, before storeRecordCapability) {
+func assertSourceObservationIntact(t *testing.T, f switchPeerFixture, old *managedAgent, before storeRecordCapability) {
 	t.Helper()
 	stored, err := f.server.store.GetAgent(f.id)
 	if err != nil || stored == nil {
@@ -113,14 +113,14 @@ func TestProviderSwitchCapabilityObservationsAreTargetOnlyAndAtomic(t *testing.T
 		target := &switchCapabilitySession{caps: targetCaps, modes: append([]providers.ModeDefinition(nil), targetModes...)}
 		controlledTargetLaunch(f, target, nil, started, release)
 		done := make(chan struct {
-			mp      *managedPi
+			mp      *managedAgent
 			release func()
 			err     error
 		}, 1)
 		go func() {
 			mp, unlock, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: new("target")}}, false, "")
 			done <- struct {
-				mp      *managedPi
+				mp      *managedAgent
 				release func()
 				err     error
 			}{mp, unlock, err}
