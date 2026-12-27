@@ -686,6 +686,8 @@ export type AgentSnapshotPayload = Omit<AgentSnapshotPayloadWire, "labels"> & {
   labels: Record<string, string>;
 };
 
+export type { RecentProviderSessionDescriptorPayload } from "../generated/domains/agent-messages.gen.js";
+
 export type AgentStreamEventPayload = z.infer<typeof AgentStreamEventPayloadSchema>;
 
 export const RecentProviderSessionDescriptorPayloadSchema = z.object({
@@ -698,7 +700,3 @@ export const RecentProviderSessionDescriptorPayloadSchema = z.object({
   lastPromptPreview: z.string().nullable(),
   lastActivityAt: z.string(),
 });
-
-export type RecentProviderSessionDescriptorPayload = z.infer<
-  typeof RecentProviderSessionDescriptorPayloadSchema
->;

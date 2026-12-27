@@ -12,7 +12,9 @@ export const NotificationPreferencesSchema = z.object({
   }),
 });
 
-export type NotificationPreferences = z.infer<typeof NotificationPreferencesSchema>;
+import type { NotificationPreferences } from "./generated/domains/daemon-messages.gen.js";
+export type { NotificationPreferences };
+
 export type NotificationEvent = keyof NotificationPreferences["events"];
 
 export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {

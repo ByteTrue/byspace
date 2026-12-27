@@ -11,12 +11,10 @@ export const WORKSPACE_LABEL_COLORS = [
   "blue",
 ] as const;
 
-export type WorkspaceLabelColor = (typeof WORKSPACE_LABEL_COLORS)[number];
-
-export interface WorkspaceLabelDefinition {
-  name: string;
-  color: WorkspaceLabelColor;
-}
+export type {
+  WorkspaceLabelColor,
+  WorkspaceLabelDefinition,
+} from "./generated/domains/workspace-messages.gen.js";
 
 export function normalizeWorkspaceLabelName(name: string): string {
   return name.replace(/\s+/g, " ").trim();

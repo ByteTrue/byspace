@@ -11,4 +11,4 @@ export const DAEMON_PERMISSIONS = [
   "automation.manage",
 ] as const;
 export const DaemonPermissionSchema = z.enum(DAEMON_PERMISSIONS);
-export type DaemonPermission = z.infer<typeof DaemonPermissionSchema>;
+export type { DaemonPermission } from "./generated/domains/access.gen.js";

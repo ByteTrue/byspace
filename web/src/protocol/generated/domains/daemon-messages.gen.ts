@@ -119,6 +119,7 @@ export interface StatusMessage {
 
 export interface StatusMessagePayload {
   status: string;
+  [key: string]: unknown;
 }
 
 export interface PongMessage {
@@ -182,6 +183,7 @@ export interface DaemonGetStatusResponsePayload {
   extraListeners?: Array<ExtraListenerStatus>;
   relayEndpoints: Array<RelayEndpointState>;
   providers: Array<DaemonGetStatusResponsePayloadProvidersItem>;
+  [key: string]: unknown;
 }
 
 export interface TailscaleStatus {
@@ -227,6 +229,7 @@ export interface DaemonGetPairingOfferResponse {
 export interface DaemonGetPairingOfferResponsePayload {
   requestId: string;
   offers: Array<DaemonPairingOffer>;
+  [key: string]: unknown;
 }
 
 export interface DaemonPairingOffer {
@@ -357,6 +360,7 @@ export interface DaemonConfigReloadResponsePayload {
   overrideControlledPaths: Array<string>;
   providerConfigError?: DaemonProviderConfigError;
   chiefProviderError?: DaemonConfigReloadResponsePayloadChiefProviderError;
+  [key: string]: unknown;
 }
 
 export interface DaemonProviderConfigError {
@@ -380,6 +384,7 @@ export interface DiagnosticsResponse {
 export interface DiagnosticsResponsePayload {
   requestId: string;
   diagnostic: string;
+  [key: string]: unknown;
 }
 
 export interface GetDaemonConfigResponseMessage {
@@ -390,6 +395,7 @@ export interface GetDaemonConfigResponseMessage {
 export interface GetDaemonConfigResponseMessagePayload {
   requestId: string;
   config: MutableDaemonConfig;
+  [key: string]: unknown;
 }
 
 export interface MutableDaemonConfig {
@@ -414,6 +420,7 @@ export interface MutableDaemonConfig {
   update: DaemonUpdatePreferences;
   keepAwake: KeepAwakeLevel;
   startAtLogin: boolean;
+  [key: string]: unknown;
 }
 
 export interface RelayEndpoint {
@@ -428,6 +435,7 @@ export interface RelayEndpoint {
 
 export interface MutableDaemonConfigCors {
   allowedOrigins: Array<string>;
+  [key: string]: unknown;
 }
 
 export interface MutableDaemonConfigGit {
@@ -443,6 +451,7 @@ export interface MutableDaemonConfigProvidersValue {
   enabled?: boolean;
   additionalModels?: Array<MutableDaemonProviderModel>;
   shownModels?: Array<string>;
+  [key: string]: unknown;
 }
 
 export interface MutableDaemonProviderModel {
@@ -450,17 +459,20 @@ export interface MutableDaemonProviderModel {
   label: string;
   description?: string;
   isDefault?: boolean;
+  [key: string]: unknown;
 }
 
 export interface MutableMetadataGenerationConfig {
   providers?: Array<MutableStructuredGenerationProvider>;
   instructions?: string;
+  [key: string]: unknown;
 }
 
 export interface MutableStructuredGenerationProvider {
   provider: string;
   model?: string;
   thinkingOptionId?: string;
+  [key: string]: unknown;
 }
 
 export interface AgentProfile {
@@ -476,6 +488,7 @@ export interface AgentProfile {
   systemPrompt?: string;
   tier?: AgentProfileTier;
   notes?: string;
+  [key: string]: unknown;
 }
 
 export type AgentProfileTier = "fast" | "standard" | "strong";
@@ -493,6 +506,7 @@ export interface ChiefConfig {
   telegram?: ChiefTelegramConfig | null;
   heartbeat?: ChiefHeartbeatConfig | null;
   dream?: ChiefDreamConfig | null;
+  [key: string]: unknown;
 }
 
 export interface ChiefTelegramConfig {
@@ -504,11 +518,13 @@ export interface ChiefTelegramConfig {
   groupReplyAll: boolean;
   showThinking: boolean;
   showTools: boolean;
+  [key: string]: unknown;
 }
 
 export interface ChiefHeartbeatConfig {
   enabled: boolean;
   intervalMins: number;
+  [key: string]: unknown;
 }
 
 export interface ChiefDreamConfig {
@@ -516,6 +532,7 @@ export interface ChiefDreamConfig {
   intervalHours: number;
   cron?: string;
   modelOverride?: string;
+  [key: string]: unknown;
 }
 
 export interface MutableDaemonConfigSkills {
@@ -538,6 +555,7 @@ export type AgentSkillTargetId = "agents" | "claude";
 export interface MutableDaemonConfigNetwork {
   allowLanAccess: boolean;
   tcpPort: number | null;
+  [key: string]: unknown;
 }
 
 export interface DaemonUpdatePreferences {
@@ -559,6 +577,7 @@ export interface SetDaemonConfigResponseMessagePayload {
   config: MutableDaemonConfig;
   error?: string;
   providerError?: SetDaemonConfigResponseMessagePayloadProviderError;
+  [key: string]: unknown;
 }
 
 export type SetDaemonConfigResponseMessagePayloadProviderError = DaemonProviderConfigError | ChiefProviderError;
@@ -721,17 +740,20 @@ export interface MutableDaemonConfigPatch {
   keepAwake?: KeepAwakeLevel;
   startAtLogin?: boolean;
   cors?: MutableDaemonConfigPatchCors;
+  [key: string]: unknown;
 }
 
 export interface MutableDaemonConfigPatchProvidersValue {
   enabled?: boolean;
   additionalModels?: Array<MutableDaemonProviderModel>;
   shownModels?: Array<string>;
+  [key: string]: unknown;
 }
 
 export interface MutableMetadataGenerationConfigPatch {
   providers?: Array<MutableStructuredGenerationProvider>;
   instructions?: string;
+  [key: string]: unknown;
 }
 
 export interface ChiefConfigPatch {
@@ -747,6 +769,7 @@ export interface ChiefConfigPatch {
   telegram?: ChiefTelegramPatchConfig | null;
   heartbeat?: ChiefHeartbeatPatchConfig | null;
   dream?: ChiefDreamPatchConfig | null;
+  [key: string]: unknown;
 }
 
 export interface ChiefTelegramPatchConfig {
@@ -758,11 +781,13 @@ export interface ChiefTelegramPatchConfig {
   groupReplyAll?: boolean;
   showThinking?: boolean;
   showTools?: boolean;
+  [key: string]: unknown;
 }
 
 export interface ChiefHeartbeatPatchConfig {
   enabled?: boolean;
   intervalMins?: number;
+  [key: string]: unknown;
 }
 
 export interface ChiefDreamPatchConfig {
@@ -770,14 +795,17 @@ export interface ChiefDreamPatchConfig {
   intervalHours?: number;
   cron?: string;
   modelOverride?: string;
+  [key: string]: unknown;
 }
 
 export interface MutableDaemonConfigPatchNetwork {
   allowLanAccess?: boolean;
+  [key: string]: unknown;
 }
 
 export interface MutableDaemonConfigPatchApp {
   baseUrl?: string;
+  [key: string]: unknown;
 }
 
 export interface MutableDaemonConfigPatchUpdate {
@@ -789,6 +817,7 @@ export interface MutableDaemonConfigPatchUpdate {
 
 export interface MutableDaemonConfigPatchCors {
   allowedOrigins?: Array<string>;
+  [key: string]: unknown;
 }
 
 export interface ReadProjectConfigRequestMessage {

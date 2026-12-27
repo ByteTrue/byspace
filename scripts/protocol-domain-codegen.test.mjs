@@ -1,13 +1,14 @@
 /* eslint-disable complexity, max-depth -- exhaustive structural sample generator for Zod parity */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { createJiti } from "jiti";
+import ts from "typescript";
 import { analyzeProtocol } from "./protocol-source.mjs";
-import { extractProtocolContracts, extractDomainContract } from "./protocol-codegen/contract.mjs";
-import { validateContract } from "./protocol-codegen/emit.mjs";
+import { extractProtocolContracts } from "./protocol-codegen/contract.mjs";
+import { validateContract, generateTypeScript } from "./protocol-codegen/emit.mjs";
 import {
   checkProtocolDomainArtifacts,
   collectProtocolDomainMessages,
@@ -81,6 +82,11 @@ test("every production message is generated or explicitly listed as unsupported"
   const { program, messages, byKey } = messageMap();
   assert.equal(messages.length, 451);
   assert.equal(UNSUPPORTED_PROTOCOL_MESSAGES.size, 3);
+  assert.deepEqual([...UNSUPPORTED_PROTOCOL_MESSAGES.keys()].sort(), [
+    "project.config.read.response",
+    "project.config.write.request",
+    "project.config.write.response",
+  ]);
   for (const [key, reason] of UNSUPPORTED_PROTOCOL_MESSAGES.entries()) {
     assert.ok(byKey.has(key), `stale unsupported entry ${key}`);
     try {
@@ -100,7 +106,7 @@ test("every production message is generated or explicitly listed as unsupported"
         message.domainId === domain.id && !UNSUPPORTED_PROTOCOL_MESSAGES.has(message.message),
     );
     if (domainMessages.length === 0) continue;
-    const contract = extractDomainContract(program, {
+    const contract = extractProtocolContracts(program, {
       messages: domainMessages.map(({ message, schemaName }) => ({ message, schemaName })),
     });
     validateContract(contract);
@@ -773,6 +779,281 @@ test("generated validators cover trim, strict, catchall, records, unions and num
   );
 
   assert.equal(boundaryContract.types.CheckoutStatusUpdate.kind, "object");
+});
+
+// Handwritten protocol types are allowed only when they intentionally differ from the generated
+// wire type. Anything else must re-export the generated type so one canonical schema owns both
+// the runtime validator and the TypeScript surface.
+const RETAINED_NORMALIZED_PROTOCOL_TYPES = new Map([
+  [
+    "web/src/protocol/agent-types.ts#AgentCapabilityFlags",
+    "schema constant is typed as z.ZodType<AgentCapabilityFlags> and UI code enumerates named optional capability keys",
+  ],
+  [
+    "web/src/protocol/agent-types.ts#JsonValue",
+    "recursive JSON authoring type used by canonical schemas and app storage types",
+  ],
+  [
+    "web/src/protocol/domains/agent-payloads.ts#AgentSnapshotPayload",
+    "normalization makes labels required; the generated wire type keeps labels optional",
+  ],
+  [
+    "web/src/protocol/domains/agent-payloads.ts#AgentStreamEventPayload",
+    "canonical schema is typed as z.ZodType<AgentTimelineItem, unknown>, which generated structural output cannot reproduce",
+  ],
+  [
+    "web/src/protocol/domains/checkout-messages.ts#PullRequestTimelineItem",
+    "normalization assigns review/comment kinds and leaf defaults after the open wire shape",
+  ],
+  [
+    "web/src/protocol/domains/checkout-messages.ts#PullRequestTimelineResponse",
+    "normalized timeline response shape; the generated type is the pre-normalization wire shape",
+  ],
+  [
+    "web/src/protocol/domains/daemon-config.ts#MutableDaemonConfig",
+    "normalization fills providers and metadataGeneration; the generated wire fields are optional",
+  ],
+  [
+    "web/src/protocol/mcp-hub/rpc-schemas.ts#McpHubVideoApi",
+    "UI vendor list excludes the wire empty-string unconfigured value",
+  ],
+  [
+    "web/src/protocol/mcp-hub/rpc-schemas.ts#McpHubVisionApi",
+    "UI vendor list excludes the wire empty-string unconfigured value",
+  ],
+  [
+    "web/src/protocol/messages.ts#AgentStreamMessage",
+    "canonical schema carries AgentStreamEventPayload's custom z.ZodType annotation",
+  ],
+  [
+    "web/src/protocol/messages.ts#AgentUpdateMessage",
+    "normalized outbound variant carries the normalized agent snapshot",
+  ],
+  [
+    "web/src/protocol/messages.ts#WorkspaceDescriptorPayload",
+    "normalized workspace defaults; generated type is the raw wire shape",
+  ],
+  [
+    "web/src/protocol/messages.ts#FetchAgentsResponseMessage",
+    "normalized outbound variant carries normalized agent entries",
+  ],
+  [
+    "web/src/protocol/messages.ts#FetchAgentHistoryResponseMessage",
+    "normalized outbound variant carries normalized agent entries",
+  ],
+  [
+    "web/src/protocol/messages.ts#FetchWorkspacesResponseMessage",
+    "normalized outbound variant carries normalized workspace entries",
+  ],
+  [
+    "web/src/protocol/messages.ts#OpenProjectResponseMessage",
+    "normalized outbound variant carries normalized workspace defaults",
+  ],
+  [
+    "web/src/protocol/messages.ts#FetchAgentResponseMessage",
+    "normalized outbound variant carries the normalized agent snapshot",
+  ],
+  [
+    "web/src/protocol/messages.ts#FetchAgentTimelineResponseMessage",
+    "normalized outbound variant carries the normalized agent snapshot",
+  ],
+  [
+    "web/src/protocol/messages.ts#CancelAgentResponseMessage",
+    "normalized outbound variant carries the normalized agent snapshot",
+  ],
+  [
+    "web/src/protocol/messages.ts#ProjectRemoveResponse",
+    "normalized outbound variant carries removedWorkspaceIds default",
+  ],
+  [
+    "web/src/protocol/messages.ts#ProjectRemoveResponsePayload",
+    "normalized payload makes removedWorkspaceIds required",
+  ],
+  [
+    "web/src/protocol/messages.ts#WaitForFinishResponseMessage",
+    "normalized outbound variant carries the normalized final agent",
+  ],
+  ["web/src/protocol/messages.ts#CheckoutStatusUpdate", "normalized checkout status update shape"],
+  ["web/src/protocol/messages.ts#CheckoutCheckDetails", "normalized check details shape"],
+  ["web/src/protocol/messages.ts#CheckoutPipeline", "normalized pipeline shape"],
+  ["web/src/protocol/messages.ts#CheckoutPipelineStage", "normalized pipeline stage shape"],
+  [
+    "web/src/protocol/messages.ts#CheckoutForgeGetCheckDetailsResponse",
+    "normalized outbound variant carries normalized check details",
+  ],
+  [
+    "web/src/protocol/messages.ts#CheckoutPrStatusResponse",
+    "normalized outbound variant carries normalized PR status",
+  ],
+  [
+    "web/src/protocol/messages.ts#PullRequestTimelineItem",
+    "normalized timeline item carries declared review/comment kinds",
+  ],
+  [
+    "web/src/protocol/messages.ts#PullRequestTimelineResponse",
+    "normalized timeline response carries normalized items and defaults",
+  ],
+  [
+    "web/src/protocol/messages.ts#DirectorySuggestionsResponse",
+    "normalized outbound variant carries entries default",
+  ],
+  [
+    "web/src/protocol/messages.ts#ClearAgentAttentionResponseMessage",
+    "normalized outbound variant carries normalized agents",
+  ],
+  [
+    "web/src/protocol/messages.ts#ListTerminalsResponse",
+    "normalized outbound variant carries normalized terminal activity",
+  ],
+  [
+    "web/src/protocol/messages.ts#TerminalsChanged",
+    "normalized outbound variant carries normalized terminal activity",
+  ],
+  [
+    "web/src/protocol/messages.ts#CreateTerminalResponse",
+    "normalized outbound variant carries normalized terminal activity",
+  ],
+  [
+    "web/src/protocol/normalize.ts#WorkspaceGitHubRuntimePayload",
+    "consumer-normalized payload type; the wire generated type is the pre-normalization shape",
+  ],
+  [
+    "web/src/protocol/normalize.ts#WorkspaceDescriptorPayload",
+    "consumer-normalized payload type; the wire generated type is the pre-normalization shape",
+  ],
+  [
+    "web/src/protocol/normalize.ts#ProjectRemoveResponsePayload",
+    "consumer-normalized payload type; the wire generated type is the pre-normalization shape",
+  ],
+  [
+    "web/src/protocol/normalize.ts#FetchWorkspacesResponseMessagePayload",
+    "consumer-normalized payload type; the wire generated type is the pre-normalization shape",
+  ],
+  [
+    "web/src/protocol/normalize.ts#DirectorySuggestionsResponsePayload",
+    "consumer-normalized payload type; the wire generated type is the pre-normalization shape",
+  ],
+  [
+    "web/src/protocol/normalize.ts#CheckoutPrStatus",
+    "normalization degrades mergeable and fills checks",
+  ],
+  ["web/src/protocol/normalize.ts#CheckoutPrStatusPayload", "normalized PR status payload"],
+  ["web/src/protocol/normalize.ts#CheckoutPipelineStage", "normalization fills jobs"],
+  ["web/src/protocol/normalize.ts#CheckoutPipeline", "normalization fills stages"],
+  [
+    "web/src/protocol/normalize.ts#CheckoutCheckDetails",
+    "normalization fills annotations, failedJobs and pipeline",
+  ],
+  [
+    "web/src/protocol/normalize.ts#CheckoutForgeGetCheckDetailsResponsePayload",
+    "normalized check details payload",
+  ],
+  ["web/src/protocol/normalize.ts#CheckoutStatusUpdate", "normalized checkout status update"],
+  [
+    "web/src/protocol/normalize.ts#AgentSlashCommand",
+    "normalization degrades command kind to command or skill",
+  ],
+  [
+    "web/src/protocol/terminal-activity.ts#TerminalActivity",
+    "normalization degrades unknown wire states to known activity states",
+  ],
+]);
+
+function listProtocolSourceFiles(root) {
+  const protocolRoot = resolve(root, "web/src/protocol");
+  const out = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (["generated", "codegen", "validation"].includes(entry.name)) continue;
+        walk(full);
+      } else if (
+        /\.tsx?$/.test(entry.name) &&
+        !/\.test\./.test(entry.name) &&
+        !entry.name.endsWith(".d.ts")
+      ) {
+        out.push(relative(root, full).replaceAll("\\", "/"));
+      }
+    }
+  };
+  walk(protocolRoot);
+  return out.sort();
+}
+
+test("generated TypeScript preserves open passthrough object index signatures", () => {
+  const contract = {
+    contractVersion: 1,
+    messages: { "passthrough.example": { $ref: "PassthroughExample" } },
+    types: {
+      PassthroughExample: {
+        kind: "object",
+        unknownKeys: "passthrough",
+        fields: [
+          { name: "type", type: { kind: "literal", value: "passthrough.example" } },
+          { name: "label", type: { kind: "string" } },
+        ],
+      },
+    },
+  };
+  validateContract(contract);
+  const output = generateTypeScript(contract, { source: "fixture" });
+  assert.ok(output.includes("[key: string]: unknown;"));
+});
+
+test("production protocol modules reuse generated types instead of redeclaring them", () => {
+  const generatedTypes = new Set();
+  const generatedDir = resolve(ROOT, "web/src/protocol/generated/domains");
+  for (const file of readdirSync(generatedDir)) {
+    if (!file.endsWith(".gen.ts")) continue;
+    const source = readFileSync(resolve(generatedDir, file), "utf8");
+    for (const match of source.matchAll(/^export (?:type|interface) (\w+)/gm)) {
+      generatedTypes.add(match[1]);
+    }
+  }
+  const duplicates = [];
+  for (const file of listProtocolSourceFiles(ROOT)) {
+    const source = readFileSync(resolve(ROOT, file), "utf8");
+    const sourceFile = ts.createSourceFile(
+      file,
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS,
+    );
+    for (const statement of sourceFile.statements) {
+      if (!ts.isTypeAliasDeclaration(statement) && !ts.isInterfaceDeclaration(statement)) continue;
+      if (!statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)) {
+        continue;
+      }
+      const name = statement.name.text;
+      if (!generatedTypes.has(name)) continue;
+      if (RETAINED_NORMALIZED_PROTOCOL_TYPES.has(`${file}#${name}`)) continue;
+      duplicates.push(`${file}#${name}`);
+    }
+  }
+  assert.deepEqual(
+    duplicates,
+    [],
+    `re-export the generated type instead of redeclaring a duplicate protocol type:\n${duplicates.join("\n")}`,
+  );
+  const staleRetained = [...RETAINED_NORMALIZED_PROTOCOL_TYPES.keys()].filter((key) => {
+    const [file, name] = key.split("#");
+    const source = readFileSync(resolve(ROOT, file), "utf8");
+    const sourceFile = ts.createSourceFile(
+      file,
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS,
+    );
+    return !sourceFile.statements.some(
+      (statement) =>
+        (ts.isTypeAliasDeclaration(statement) || ts.isInterfaceDeclaration(statement)) &&
+        statement.name.text === name,
+    );
+  });
+  assert.deepEqual(staleRetained, [], "remove stale retained-type exceptions");
 });
 
 test("production wiring imports generated request validators, types and Go DTOs", () => {

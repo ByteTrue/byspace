@@ -976,7 +976,7 @@ func (s *Server) evictClientSessionsMatching(
 func (s *Server) handleDaemonClientsList(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.DaemonClientsListRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "daemon.clients.list.request") {
+	if req.Type != "" && req.Type != "daemon.clients.list.request" {
 		return
 	}
 	observe := derefBool(req.Observe)

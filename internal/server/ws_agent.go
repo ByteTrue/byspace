@@ -687,14 +687,10 @@ func derefInt(value *int) int {
 	return *value
 }
 
-func generatedRequestTypeMatches(actual, expected string) bool {
-	return actual == "" || actual == expected
-}
-
 func (s *Server) handleBySpaceWorktreeList(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.BySpaceWorktreeListRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "workspace.worktree.list.request") {
+	if req.Type != "" && req.Type != "workspace.worktree.list.request" {
 		return
 	}
 	root := strings.TrimSpace(derefString(req.RepoRoot))

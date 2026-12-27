@@ -73,7 +73,7 @@ export const WorkspaceScriptTunnelSchema = z.object({
 export type { TunnelExposureState, TunnelProviderAvailability, TunnelProviderInfo };
 export type { TunnelExposureTarget, TunnelExposure };
 export type TunnelStabilityWire = TunnelStability;
-export type WorkspaceScriptTunnel = z.infer<typeof WorkspaceScriptTunnelSchema>;
+export type { WorkspaceScriptTunnel } from "./generated/domains/workspace-messages.gen.js";
 
 export const TunnelProvidersListRequestSchema = z.object({
   type: z.literal("tunnel.providers.list.request"),

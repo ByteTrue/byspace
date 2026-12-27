@@ -376,6 +376,9 @@ function emitTsInterface(name, type, lines) {
   for (const field of type.fields) {
     lines.push(`  ${tsFieldDeclaration(field)}`);
   }
+  if (type.unknownKeys === "passthrough") {
+    lines.push("  [key: string]: unknown;");
+  }
   if (type.unknownKeys === "catchall") {
     lines.push(`  [key: string]: ${tsTypeOf(type.catchall)} | undefined;`);
   }

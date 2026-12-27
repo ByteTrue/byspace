@@ -40,15 +40,6 @@ export function parseInboundUnionMembers(source) {
   return unionMemberNamesFromSource(source, "SessionInboundMessageSchema");
 }
 
-export function parseProtocolEnumMap(source) {
-  const enumDefs = new Map();
-  for (const m of source.matchAll(/(?:export\s+)?const\s+(\w+)\s*=\s*z\.enum\(\[([^\]]+)\]\)/g)) {
-    const values = [...m[2].matchAll(/"([^"]+)"/g)].map((entry) => entry[1]);
-    enumDefs.set(m[1], values);
-  }
-  return enumDefs;
-}
-
 export function parseProtocolSchemas(source) {
   return parseProtocolSchemaListFromSource(source);
 }

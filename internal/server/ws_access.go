@@ -77,7 +77,7 @@ func (s *Server) sendAccessRPCError(ctx context.Context, sink frameSink, request
 func (s *Server) handleAccessStatusGet(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.AccessStatusGetRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "access.status.get.request") {
+	if req.Type != "" && req.Type != "access.status.get.request" {
 		return
 	}
 	caller := s.callerForRequest(ctx, sink)
@@ -100,7 +100,7 @@ func (s *Server) handleAccessStatusGet(ctx context.Context, sink frameSink, raw 
 func (s *Server) handleAccessPolicySet(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.AccessPolicySetRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "access.policy.set.request") {
+	if req.Type != "" && req.Type != "access.policy.set.request" {
 		return
 	}
 	caller := s.callerForRequest(ctx, sink)
@@ -140,7 +140,7 @@ func (s *Server) notifyAccessAccountsChanged() {
 func (s *Server) handleAccessAccountsList(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.AccessAccountsListRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "access.accounts.list.request") {
+	if req.Type != "" && req.Type != "access.accounts.list.request" {
 		return
 	}
 	caller := s.callerForRequest(ctx, sink)
@@ -360,7 +360,7 @@ func (s *Server) handleAccessAccountAvatarSet(ctx context.Context, sink frameSin
 func (s *Server) handleAccessAccountAvatarGet(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.AccessAccountAvatarGetRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "access.account.avatar.get.request") {
+	if req.Type != "" && req.Type != "access.account.avatar.get.request" {
 		return
 	}
 	result, err := s.access.getAccountAvatar(req.AccountId)
@@ -811,7 +811,7 @@ func (s *Server) handleAccessInvitationCreate(ctx context.Context, sink frameSin
 func (s *Server) handleAccessInvitationList(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.AccessInvitationListRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "access.invitation.list.request") {
+	if req.Type != "" && req.Type != "access.invitation.list.request" {
 		return
 	}
 	invitations, accessErr := s.access.listInvitations(s.callerForRequest(ctx, sink))
@@ -827,7 +827,7 @@ func (s *Server) handleAccessInvitationList(ctx context.Context, sink frameSink,
 func (s *Server) handleAccessInvitationRevoke(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.AccessInvitationRevokeRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "access.invitation.revoke.request") {
+	if req.Type != "" && req.Type != "access.invitation.revoke.request" {
 		return
 	}
 	if strings.TrimSpace(req.InvitationId) == "" {

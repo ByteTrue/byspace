@@ -1511,7 +1511,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "ping":
 		var ping protocoldto.PingMessage
 		_ = json.Unmarshal(raw, &ping)
-		if !generatedRequestTypeMatches(ping.Type, "ping") {
+		if ping.Type != "" && ping.Type != "ping" {
 			return
 		}
 		now := time.Now().UnixMilli()
@@ -1530,7 +1530,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if err := json.Unmarshal(raw, &beat); err != nil {
 			return
 		}
-		if !generatedRequestTypeMatches(beat.Type, "connection_heartbeat") {
+		if beat.Type != "" && beat.Type != "connection_heartbeat" {
 			return
 		}
 		s.recordConnectionPresence(sink, beat.AppVisible, beat.FocusedAgentId.Value, beat.FocusedTerminalId.Value, beat.LastActivityAt)

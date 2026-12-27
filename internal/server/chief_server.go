@@ -48,7 +48,7 @@ func (s *Server) yieldChiefReview(ctx context.Context, mp *managedAgent) error {
 func (s *Server) handleChiefGetStatus(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.ChiefGetStatusRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "chief.get_status.request") {
+	if req.Type != "" && req.Type != "chief.get_status.request" {
 		return
 	}
 	var status any
@@ -73,7 +73,7 @@ func (s *Server) reloadChiefSessions(ctx context.Context) ([]string, error) {
 func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.ChiefTriggerRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "chief.trigger.request") {
+	if req.Type != "" && req.Type != "chief.trigger.request" {
 		return
 	}
 	action := string(req.Action)
@@ -311,7 +311,7 @@ func (s *Server) inboxTurnID(mp *managedAgent, id string) string {
 func (s *Server) handleChiefInboxAck(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.ChiefInboxAckRequest
 	err := json.Unmarshal(raw, &req)
-	if err == nil && !generatedRequestTypeMatches(req.Type, "chief.inbox.ack.request") {
+	if err == nil && req.Type != "" && req.Type != "chief.inbox.ack.request" {
 		return
 	}
 	if err == nil {
@@ -327,7 +327,7 @@ func (s *Server) handleChiefInboxAck(ctx context.Context, sink frameSink, raw js
 func (s *Server) handleChiefInboxList(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.ChiefInboxListRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "chief.inbox.list.request") {
+	if req.Type != "" && req.Type != "chief.inbox.list.request" {
 		return
 	}
 	items, err := s.chief.listInbox()
@@ -361,7 +361,7 @@ func (s *Server) releaseAgentSettlement(mp *managedAgent) {
 func (s *Server) handleChiefInventoryList(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.ChiefInventoryListRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "chief.inventory.list.request") {
+	if req.Type != "" && req.Type != "chief.inventory.list.request" {
 		return
 	}
 	commands, err := s.chief.nativeCommandsForTelegram(s.chief.rpcSessionKey(derefString(req.SessionKey)))

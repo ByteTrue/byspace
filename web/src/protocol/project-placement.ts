@@ -38,4 +38,4 @@ export const ProjectPlacementPayloadSchema = z.object({
   checkout: z.discriminatedUnion("isGit", [DirectoryCheckoutSchema, GitCheckoutSchema]),
 });
 
-export type ProjectPlacementPayload = z.infer<typeof ProjectPlacementPayloadSchema>;
+export type { ProjectPlacementPayload } from "./generated/domains/agent-messages.gen.js";
