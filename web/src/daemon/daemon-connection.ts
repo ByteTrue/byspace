@@ -43,6 +43,10 @@ import {
 import { parseHelloRejectedAction } from "@/protocol/hello-rejected-action";
 import type { TunnelExposure, TunnelProviderInfo } from "@/protocol/tunnels";
 import { validateWSOutboundMessage } from "@/protocol/validation/ws-outbound";
+import {
+  protocolSchemas as workspaceWorktreeCreateSchemas,
+  type CreateBySpaceWorktreeRequest as GeneratedCreateBySpaceWorktreeRequest,
+} from "@/protocol/generated/domains/workspace-worktree-create.gen";
 import { signDeviceAuthChallenge, type DeviceKeypair, type DeviceKeyStore } from "./device-auth";
 import { detectBrowserClientInfo } from "./client-info";
 import type { ProjectPlacementPayload } from "@/protocol/project-placement";
@@ -50,7 +54,6 @@ import type {
   AgentStreamEventPayload,
   AgentSnapshotPayload,
   CreateAgentRequestMessage,
-  CreateBySpaceWorktreeRequest,
   FileDownloadTokenResponse,
   FileUploadResponse,
   FileExplorerResponse,
@@ -482,7 +485,7 @@ export interface CreateAgentRequestOptions extends AgentConfigOverrides {
 }
 
 export interface CreateBySpaceWorktreeInput extends Pick<
-  CreateBySpaceWorktreeRequest,
+  GeneratedCreateBySpaceWorktreeRequest,
   | "cwd"
   | "projectId"
   | "worktreeSlug"
@@ -694,12 +697,19 @@ export interface AgentForkContextOptions {
 }
 
 function normalizeFirstAgentContext(
-  context: CreateBySpaceWorktreeRequest["firstAgentContext"],
-): CreateBySpaceWorktreeRequest["firstAgentContext"] {
+  context: GeneratedCreateBySpaceWorktreeRequest["firstAgentContext"],
+): GeneratedCreateBySpaceWorktreeRequest["firstAgentContext"] {
   if (!context) return context;
   const { attachments, ...rest } = context;
   if (attachments === undefined) return rest;
   return { ...rest, attachments: normalizeAgentAttachments(attachments) };
+}
+
+function validateCreateBySpaceWorktreeRequest(
+  message: SessionInboundMessage,
+): SessionInboundMessage {
+  if (message.type !== "workspace.worktree.create.request") return message;
+  return workspaceWorktreeCreateSchemas["workspace.worktree.create.request"].parse(message);
 }
 
 type AgentRefreshedStatusPayload = z.infer<typeof AgentRefreshedStatusPayloadSchema>;
@@ -3257,12 +3267,14 @@ class DaemonConnectionImpl
     responseType: TResponseType;
     timeout?: number;
     selectPayload?: (payload: CorrelatedResponsePayload<TResponseType>) => TResult | null;
+    validateMessage?: (message: SessionInboundMessage) => SessionInboundMessage;
   }): Promise<TResult> {
     const resolvedRequestId = this.createRequestId(params.requestId);
-    const message = SessionInboundMessageSchema.parse({
+    const parsedMessage = SessionInboundMessageSchema.parse({
       ...params.message,
       requestId: resolvedRequestId,
     });
+    const message = params.validateMessage ? params.validateMessage(parsedMessage) : parsedMessage;
     return this.sendCorrelatedRequest({
       requestId: resolvedRequestId,
       message,
@@ -5716,6 +5728,7 @@ class DaemonConnectionImpl
         ...(input.checkoutSource !== undefined ? { checkoutSource: input.checkoutSource } : {}),
       },
       responseType: "workspace.worktree.create.response",
+      validateMessage: validateCreateBySpaceWorktreeRequest,
     });
   }
 

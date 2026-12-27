@@ -267,6 +267,7 @@ function cloneNode(node, patch = {}) {
     optional: patch.optional !== undefined ? patch.optional : node.optional,
     nullable: patch.nullable !== undefined ? patch.nullable : node.nullable,
     hasDefault: patch.hasDefault !== undefined ? patch.hasDefault : node.hasDefault,
+    defaultValue: "defaultValue" in patch ? patch.defaultValue : node.defaultValue,
   };
 }
 
@@ -419,6 +420,7 @@ export function createProtocolProgram(fileSources) {
       optional: Boolean(node.optional || resolved.optional),
       nullable: Boolean(node.nullable || resolved.nullable),
       hasDefault: Boolean(node.hasDefault || resolved.hasDefault),
+      defaultValue: node.hasDefault ? node.defaultValue : resolved.defaultValue,
     });
   }
 
@@ -539,22 +541,41 @@ export function createProtocolProgram(fileSources) {
     if (property === "discriminatedUnion" || property === "union") {
       const arrayNode = property === "discriminatedUnion" ? rawArgs[1] : rawArgs[0];
       const variants = [];
+      const variantNames = [];
+      const variantRefs = [];
       if (arrayNode) {
         const arrayValue = resolveNode(evalExpression(mod, arrayNode, env, seen), seen);
         if (arrayValue.kind === "array") {
           for (const item of arrayValue.items) {
             if (item.kind === "spread") continue;
             const resolved = resolveNode(item, seen);
-            if (resolved.kind !== "unknown") variants.push(resolved);
+            if (resolved.kind !== "unknown") {
+              variants.push(resolved);
+              variantNames.push(item.kind === "ref" ? item.name : null);
+              variantRefs.push(item.kind === "ref" ? { mod: item.mod, name: item.name } : null);
+            }
           }
         }
       }
-      return { kind: "union", variants };
+      const union = { kind: "union", variants };
+      if (property === "discriminatedUnion") {
+        union.variantNames = variantNames;
+        union.variantRefs = variantRefs;
+        if (rawArgs[0]) {
+          const discriminator = literalValue(resolveNode(evalArg(0), seen), mod, env, seen);
+          if (typeof discriminator === "string") union.discriminator = discriminator;
+        }
+      }
+      return union;
     }
     if (property === "intersection") {
       return { kind: "intersection", left: evalArg(0), right: evalArg(1) };
     }
     if (property === "array") return { kind: "array", item: evalArg(0) };
+    if (property === "record") {
+      const values = rawArgs[1] ? resolveNode(evalArg(1), seen) : { kind: "unknown" };
+      return { kind: "record", values };
+    }
     if (property === "enum") {
       const resolved = rawArgs[0] ? resolveNode(evalArg(0), seen) : null;
       let values = [];
@@ -579,7 +600,6 @@ export function createProtocolProgram(fileSources) {
       }
       return { kind: "unknown" };
     }
-    if (property === "record") return { kind: "unknown" };
     return { kind: property };
   }
 
@@ -590,12 +610,26 @@ export function createProtocolProgram(fileSources) {
     return arg.fields.map((field) => field.name);
   }
 
+  function regexPatternFromNode(node) {
+    if (!node) return null;
+    const raw = unwrapExpression(node);
+    if (!raw || raw.kind !== ts.SyntaxKind.RegularExpressionLiteral) return null;
+    const text = raw.text;
+    const end = text.lastIndexOf("/");
+    if (end <= 0) return null;
+    return text.slice(1, end);
+  }
+
   function applyMethod(rawReceiver, method, rawArgs, mod, env, seen) {
     const resolveForShape = ["extend", "merge", "and", "omit", "pick", "partial"];
     const resolved = resolveForShape.includes(method)
       ? resolveNode(rawReceiver, seen)
       : rawReceiver;
     const argNode = rawArgs[0];
+    const markUnsupported = () =>
+      cloneNode(resolved, {
+        unsupported: [...(resolved.unsupported ?? []), method],
+      });
     if (method === "extend") {
       if (resolved.kind === "object" && argNode) {
         const extra = resolveNode(evalExpression(mod, argNode, env, seen), seen);
@@ -648,30 +682,57 @@ export function createProtocolProgram(fileSources) {
     if (method === "nullable") return cloneNode(resolved, { nullable: true });
     if (method === "nullish") return cloneNode(resolved, { optional: true, nullable: true });
     if (method === "default" || method === "prefault") {
-      return cloneNode(resolved, { hasDefault: true });
+      const defaultValue = argNode
+        ? literalValue(evalExpression(mod, argNode, env, seen), mod, env, seen)
+        : undefined;
+      return cloneNode(resolved, { hasDefault: true, defaultValue });
+    }
+    if (method === "passthrough" || method === "strict" || method === "strip") {
+      if (resolved.kind !== "object") return resolved;
+      if (method === "passthrough") return cloneNode(resolved, { unknownKeys: "passthrough" });
+      if (method === "strict") return cloneNode(resolved, { unknownKeys: "strict" });
+      return cloneNode(resolved, { unknownKeys: "strip" });
+    }
+    if (method === "int") return cloneNode(resolved, { integer: true });
+    if (method === "positive" || method === "nonnegative" || method === "negative") {
+      if (resolved.kind !== "number") return resolved;
+      if (method === "positive") {
+        if (resolved.integer) return cloneNode(resolved, { minimum: 1 });
+        return cloneNode(resolved, { exclusiveMinimum: 0 });
+      }
+      if (method === "nonnegative") return cloneNode(resolved, { minimum: 0 });
+      if (resolved.integer) return cloneNode(resolved, { maximum: -1 });
+      return cloneNode(resolved, { exclusiveMaximum: 0 });
+    }
+    if (method === "min" || method === "max") {
+      const bound = argNode
+        ? literalValue(evalExpression(mod, argNode, env, seen), mod, env, seen)
+        : undefined;
+      if (typeof bound !== "number") return resolved;
+      if (resolved.kind === "number") {
+        return cloneNode(resolved, method === "min" ? { minimum: bound } : { maximum: bound });
+      }
+      if (resolved.kind === "string") {
+        return cloneNode(resolved, method === "min" ? { minLength: bound } : { maxLength: bound });
+      }
+      return resolved;
+    }
+    if (method === "regex") {
+      const pattern = regexPatternFromNode(argNode);
+      return pattern ? cloneNode(resolved, { pattern }) : resolved;
+    }
+    if (method === "transform" || method === "catch" || method === "trim" || method === "pipe") {
+      return markUnsupported();
     }
     if (
       [
-        "transform",
-        "strict",
-        "passthrough",
-        "strip",
         "readonly",
-        "catch",
         "refine",
         "superRefine",
         "describe",
         "meta",
         "brand",
         "check",
-        "regex",
-        "int",
-        "positive",
-        "nonnegative",
-        "negative",
-        "min",
-        "max",
-        "trim",
         "datetime",
         "length",
         "nonempty",
