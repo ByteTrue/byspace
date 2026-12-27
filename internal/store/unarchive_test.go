@@ -55,6 +55,60 @@ func TestEnsureWorkspaceForCwdUnarchives(t *testing.T) {
 	}
 }
 
+// An orphaned workspace must be repaired during activation instead of permanently blocking the
+// directory with a stale foreign key.
+func TestEnsureWorkspaceForCwdRepairsOrphanedWorkspaces(t *testing.T) {
+	st := New(t.TempDir())
+	dir := t.TempDir()
+	archived := "2026-01-01T00:00:00Z"
+	if err := st.UpsertWorkspace(WorkspaceRecord{
+		WorkspaceID: "wks_orphan_active", ProjectID: "prj_missing", Cwd: dir, Kind: "directory",
+		DisplayName: "work", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	project, workspace, err := st.EnsureWorkspaceForCwd(dir)
+	if err != nil {
+		t.Fatalf("EnsureWorkspaceForCwd on active orphan: %v", err)
+	}
+	if workspace.WorkspaceID != "wks_orphan_active" || workspace.ProjectID != project.ProjectID {
+		t.Fatalf("orphan workspace not repaired: %+v project %+v", workspace, project)
+	}
+
+	secondDir := t.TempDir()
+	if err := st.UpsertWorkspace(WorkspaceRecord{
+		WorkspaceID: "wks_orphan_archived", ProjectID: "prj_gone", Cwd: secondDir, Kind: "directory",
+		DisplayName: "old", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z",
+		ArchivedAt: &archived,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	project, workspace, err = st.EnsureWorkspaceForCwd(secondDir)
+	if err != nil {
+		t.Fatalf("EnsureWorkspaceForCwd on archived orphan: %v", err)
+	}
+	if workspace.ProjectID != project.ProjectID || workspace.ArchivedAt != nil {
+		t.Fatalf("new workspace = %+v project %+v", workspace, project)
+	}
+	projects, err := st.ListProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectIDs := map[string]bool{}
+	for _, prj := range projects {
+		projectIDs[prj.ProjectID] = true
+	}
+	workspaces, err := st.ListWorkspaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ws := range workspaces {
+		if !projectIDs[ws.ProjectID] {
+			t.Fatalf("orphaned workspace remained: %+v", ws)
+		}
+	}
+}
+
 // A workspace inside an archived project cannot be reopened without reopening the project: the
 // sidebar does not render archived projects, so the workspace would be invisible.
 func TestEnsureWorkspaceForCwdUnarchivesProject(t *testing.T) {

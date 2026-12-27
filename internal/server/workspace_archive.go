@@ -235,9 +235,9 @@ func (s *Server) removeArchivedDirectory(ctx context.Context, target store.Works
 // Without them a second workspace on the same checkout calls itself an ordinary local checkout:
 // the sidebar loses the worktree badge, and archiving either workspace cannot tell that the
 // directory is BySpace's to delete once both are gone.
-func (s *Server) adoptWorktreePlacement(ctx context.Context, rec *store.WorkspaceRecord) {
+func (s *Server) adoptWorktreePlacement(ctx context.Context, rec *store.WorkspaceRecord) error {
 	if rec.IsBySpaceOwnedWorktree {
-		return
+		return nil
 	}
 	ownership := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)
 	root := ""
@@ -248,7 +248,7 @@ func (s *Server) adoptWorktreePlacement(ctx context.Context, rec *store.Workspac
 		var linked bool
 		root, linked = linkedWorktreeRoot(ctx, rec.Cwd)
 		if !linked {
-			return
+			return nil
 		}
 	}
 	rec.Kind = "worktree"
@@ -256,7 +256,7 @@ func (s *Server) adoptWorktreePlacement(ctx context.Context, rec *store.Workspac
 	if repoRoot := workspace.WorktreeMainRepoRoot(ctx, root); repoRoot != "" {
 		rec.MainRepoRoot = &repoRoot
 	}
-	_ = s.store.UpsertWorkspace(*rec)
+	return s.store.UpsertWorkspace(*rec)
 }
 
 // workspaceRecord reads one workspace record, archived or not.

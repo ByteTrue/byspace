@@ -73,7 +73,7 @@ func readDaemonConfigDisk(homeDir string) (map[string]any, error) {
 		return nil, err
 	}
 	if disk == nil {
-		disk = map[string]any{}
+		return nil, fmt.Errorf("parse %s: expected a JSON object", home.ConfigFilename)
 	}
 	return disk, nil
 }

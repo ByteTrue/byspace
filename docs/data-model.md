@@ -48,6 +48,10 @@ All server-side stores live under `$BYSPACE_HOME` (defaults to `~/.byspace`).
 
 Store APIs own persistence atomicity and should not make services coordinate raw reads and writes. A good store method maps cleanly to one SQL statement or one SQL transaction, even when the current implementation is JSON files. If a caller needs a queue, lock, read-merge-write loop, or uniqueness race workaround, that behavior belongs behind the store surface.
 
+All five domains share one mutex. Create, reactivate, restore and label commits serialize, and create/restore paths recheck active workspace constraints inside that lock rather than trusting a caller's earlier check. Mutation paths repair an orphaned workspace `projectId` when they touch its directory instead of leaving the directory blocked by a dangling foreign key. Cross-file writes snapshot the files they change and restore earlier files when a later synchronous write fails, returning the original error joined with any rollback failure. This is in-process failure rollback, not a crash journal; a process exit between files still needs the separate crash-commit handling.
+
+Agent IDs are validated single path segments. A move to another cwd writes the new record and removes stale copies of that ID; if the write or cleanup fails the previous files are restored and the error is returned. Listings skip corrupt or filename-mismatched agent records and deduplicate by ID (newest `updatedAt` wins), while targeted reads and writes surface a corrupt target instead of treating it as missing. Targeted lookups scan filenames rather than parsing unrelated agent records; full-record scans remain for listings and blast-radius-sensitive cascades.
+
 ---
 
 ## Directory layout
@@ -108,7 +112,7 @@ The `agents/{sanitized-cwd}/` directory name is derived from the agent's `cwd` b
 
 **Path:** `$BYSPACE_HOME/agents/{project-dir}/{agentId}.json`
 
-Each agent is stored as a separate JSON file, grouped by project directory.
+Each agent is stored as a separate JSON file, grouped by project directory. The directory name derived from `cwd` is only a layout bucket: distinct directories that sanitize to the same name stay separate records because every operation keys by validated agent ID and stores `cwd` in the record.
 
 | Field                | Type                                     | Description                                                                                                                                                                                                                                   |
 | -------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -360,7 +364,7 @@ remains authoritative during reload.
 
 **Path:** `$BYSPACE_HOME/schedules/{id}.json`
 
-One file per schedule. ID is 8 hex characters.
+One file per schedule. ID is 8 hex characters. Listing skips corrupt files and files whose stored `id` does not match the filename so one bad record cannot stop the remaining schedules from ticking; a targeted read surfaces the parse error, and saving refuses to overwrite a damaged or mismatched file.
 
 | Field       | Type                                  | Description                      |
 | ----------- | ------------------------------------- | -------------------------------- |
@@ -429,7 +433,8 @@ Uploading a file and pasting a website or image URL are two ways of _acquiring_ 
 icon. The client fetches URL imports and sends their bytes through the upload RPC. The daemon never
 receives or fetches the URL; it validates the uploaded bytes, stores them, and records a new
 `customIconRevision`. Going back to automatic deletes the stored image, as does removing the
-project.
+project. The icon bytes and the project record commit together: if the registry write fails, the
+previous icon bytes (or absence) are restored.
 
 Active exact roots are idempotent using lexical platform-equivalence semantics. Existing IDs
 remain stable, including duplicate roots; reconciliation never

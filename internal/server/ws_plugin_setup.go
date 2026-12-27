@@ -73,7 +73,16 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 		return
 	}
 
-	workspaces, _ := s.store.ListWorkspaces()
+	workspaces, err := s.store.ListWorkspaces()
+	if err != nil {
+		_ = s.sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{
+			"requestId":   req.RequestID,
+			"workspaceId": req.WorkspaceID,
+			"started":     false,
+			"error":       err.Error(),
+		})
+		return
+	}
 	var target *store.WorkspaceRecord
 	for i := range workspaces {
 		if workspaces[i].WorkspaceID == req.WorkspaceID {
@@ -96,9 +105,30 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 	// prepared, which is exactly the action the gate was waiting for ("Run setup to allow them").
 	// Clearing the source makes the same request work from here on.
 	if target.UntrustedSource != nil {
-		target.UntrustedSource = nil
-		target.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		_ = s.store.UpsertWorkspace(*target)
+		updated, err := s.store.UpdateWorkspace(req.WorkspaceID, func(rec *store.WorkspaceRecord) error {
+			rec.UntrustedSource = nil
+			rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			return nil
+		})
+		if err != nil {
+			_ = s.sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{
+				"requestId":   req.RequestID,
+				"workspaceId": req.WorkspaceID,
+				"started":     false,
+				"error":       err.Error(),
+			})
+			return
+		}
+		if updated == nil {
+			_ = s.sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{
+				"requestId":   req.RequestID,
+				"workspaceId": req.WorkspaceID,
+				"started":     false,
+				"error":       "workspace not found",
+			})
+			return
+		}
+		target = updated
 	}
 
 	commands := workspace.ReadSetupCommands(target.Cwd)
