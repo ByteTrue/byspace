@@ -36,6 +36,30 @@ func TestParseMockDirectives(t *testing.T) {
 			func(d MockDirectives) bool { return d.ImageMarkdown == "![shot](./shot.png)" },
 			"a settled assistant image",
 		},
+		{
+			"Stream reasoning for the tail pin. Repeat reasoning 12 times.",
+			func(d MockDirectives) bool { return d.ReasoningRepeat == 12 },
+			"a repeated reasoning block",
+		},
+		{
+			"Render the requested Mermaid diagram. Stream the configured assistant response every 150ms.",
+			func(d MockDirectives) bool {
+				return d.StreamAssistantResponse && d.StreamAssistantResponseIntervalMs == 150
+			},
+			"a streamed configured assistant response",
+		},
+		{
+			"emit 1 coalesced agent stream updates for failed rewind turn. Mock rewind error: No file checkpoint found for message rewind-failure-e2e.",
+			func(d MockDirectives) bool {
+				return d.RewindError == "No file checkpoint found for message rewind-failure-e2e."
+			},
+			"a scripted rewind failure",
+		},
+		{
+			"Keep this turn active while a Steer request fails. Fail the next steer request.",
+			func(d MockDirectives) bool { return d.SteerAmbiguousFailures == 1 },
+			"a scripted steer failure",
+		},
 	}
 	for _, testCase := range cases {
 		directives := ParseMockDirectives(testCase.prompt)

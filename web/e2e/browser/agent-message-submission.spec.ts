@@ -1400,8 +1400,7 @@ test.describe("Agent message submission", () => {
     const agent = await startRunningMockAgent(page, {
       prefix: `steer-ambiguous-${testInfo.workerIndex}-`,
       model: "one-minute-stream",
-      prompt: "Keep this turn active while a Steer request fails.",
-      featureValues: { mockSteerAmbiguousFailures: 1 },
+      prompt: "Keep this turn active while a Steer request fails. Fail the next steer request.",
     });
     try {
       await configureSteerInSettings(page);

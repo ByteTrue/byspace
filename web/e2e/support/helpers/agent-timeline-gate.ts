@@ -348,7 +348,7 @@ export async function delayCreatedAgentInitialTailResponse(
     server.onMessage((message) => {
       const sessionMessage = getSessionMessage(message);
       const payload = sessionMessage ? getPayload(sessionMessage) : null;
-      if (sessionMessage?.type === "status" && payload?.status === "agent_created") {
+      if (sessionMessage?.type === "agent.create.response" && payload?.status === "agent_created") {
         const agentId = payload.agentId;
         if (typeof agentId === "string") {
           createdAgentId = agentId;
