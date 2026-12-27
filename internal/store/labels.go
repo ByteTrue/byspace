@@ -428,6 +428,9 @@ func (s *LabelStore) retryLabelRollbackLocked() error {
 			return labelRollbackError()
 		}
 	}
+	if err := s.removeLabelCommitJournalLocked(); err != nil {
+		return labelRollbackError()
+	}
 	s.pendingLabelRollback = nil
 	return nil
 }
@@ -436,12 +439,30 @@ func labelRollbackError() error {
 	return &LabelError{Code: "workspace_label_storage_uncertain", Message: "Label rollback failed. Check the workspace and label files before retrying."}
 }
 
+func labelCommitRecoveryFailure(cause error) error {
+	return fmt.Errorf("%w: %v", &LabelError{Code: "workspace_label_storage_uncertain", Message: "Cannot recover an interrupted label commit. Check the label catalog and workspace files before retrying."}, cause)
+}
+
+// finishLabelRollbackLocked clears the journal after restoring the previous live files. If the
+// journal cannot be removed, keep the in-memory rollback so a later label operation retries the
+// cleanup instead of letting startup recovery apply the rejected commit.
+func (s *LabelStore) finishLabelRollbackLocked(before, after []byte, cause error) error {
+	if err := s.removeLabelCommitJournalLocked(); err != nil {
+		s.pendingLabelRollback = &labelRollback{before: before, after: after}
+		return labelRollbackError()
+	}
+	return cause
+}
+
 func labelStorageError() error {
 	return &LabelError{Code: "workspace_label_storage_uncertain", Message: "Cannot read or save workspace labels. Check the label catalog and retry."}
 }
 
 func (s *LabelStore) loadLabelCatalogLocked() (LabelCatalog, error) {
 	if err := s.retryLabelRollbackLocked(); err != nil {
+		return LabelCatalog{}, err
+	}
+	if err := s.store.recoverLabelCommitLocked(); err != nil {
 		return LabelCatalog{}, err
 	}
 	// A missing sequence must not decode to the legitimate initial zero.
@@ -460,15 +481,11 @@ func (s *LabelStore) loadLabelCatalogLocked() (LabelCatalog, error) {
 	if invalidRevision || disk.Labels == nil {
 		return LabelCatalog{}, labelStorageError()
 	}
-	seen := make(map[string]bool, len(disk.Labels))
-	for _, label := range disk.Labels {
-		key := LabelKey(label.Name)
-		if key == "" || seen[key] || !validLabelColor(label.Color) {
-			return LabelCatalog{}, labelStorageError()
-		}
-		seen[key] = true
+	catalog := LabelCatalog{Generation: disk.Generation, HeadSeq: *disk.HeadSeq, Labels: disk.Labels}
+	if err := validateLabelCatalogShape(catalog); err != nil {
+		return LabelCatalog{}, labelStorageError()
 	}
-	return LabelCatalog{Generation: disk.Generation, HeadSeq: *disk.HeadSeq, Labels: disk.Labels}, nil
+	return catalog, nil
 }
 
 // LabelRevision identifies a committed update, not a second mutation at broadcast time.
@@ -477,12 +494,12 @@ type LabelRevision struct {
 	Seq        int
 }
 
-// Nil inputs leave the corresponding file untouched. If the second atomic write
-// fails, undo any assignment changes while still holding the store lock. This
-// covers synchronous failures, not a process crash between the two files.
+// Nil inputs leave the corresponding file untouched. Cross-file edits write a durable commit
+// journal first, so restart recovery can finish a process exit between the two files. A
+// synchronous failure still rolls back immediately while holding the store lock.
 func (s *LabelStore) commitLabelsLocked(catalog *LabelCatalog, workspaces []WorkspaceRecord) (LabelRevision, error) {
 	var revision LabelRevision
-	var data, previous, assignments []byte
+	var data, assignments []byte
 	var err error
 	if catalog != nil {
 		catalog.HeadSeq++
@@ -496,30 +513,66 @@ func (s *LabelStore) commitLabelsLocked(catalog *LabelCatalog, workspaces []Work
 		revision = LabelRevision{Generation: catalog.Generation, Seq: catalog.HeadSeq}
 	}
 	if workspaces != nil {
-		if catalog != nil {
-			previous, err = os.ReadFile(s.store.ProjectStore.workspacesPath())
-			if err != nil {
-				return LabelRevision{}, err
-			}
-		}
 		assignments, err = home.EncodeJSON(workspaces)
 		if err != nil {
 			return LabelRevision{}, err
 		}
-		if err := home.WriteAtomic(s.store.ProjectStore.workspacesPath(), assignments, 0600); err != nil {
-			return LabelRevision{}, err
-		}
 	}
-	if catalog != nil {
+	if catalog != nil && workspaces == nil {
 		if err := s.writeLabelFile(s.labelCatalogPath(), data, 0o600); err != nil {
-			if previous != nil {
-				if restoreErr := s.writeLabelFile(s.store.ProjectStore.workspacesPath(), previous, 0o600); restoreErr != nil {
-					s.pendingLabelRollback = &labelRollback{before: previous, after: assignments}
-					return LabelRevision{}, labelRollbackError()
-				}
-			}
 			return LabelRevision{}, fmt.Errorf("save label catalog: %w", err)
 		}
+		return revision, nil
 	}
+	if catalog == nil && workspaces != nil {
+		if err := s.writeAtomic(s.store.ProjectStore.workspacesPath(), assignments, 0o600); err != nil {
+			return LabelRevision{}, err
+		}
+		return revision, nil
+	}
+	if catalog == nil && workspaces == nil {
+		return revision, nil
+	}
+
+	catalogBefore, err := readLabelFileSnapshot(s.labelCatalogPath())
+	if err != nil {
+		return LabelRevision{}, err
+	}
+	workspacesBefore, err := readLabelFileSnapshot(s.store.ProjectStore.workspacesPath())
+	if err != nil {
+		return LabelRevision{}, err
+	}
+	journal := labelCommitJournal{
+		Version:                labelCommitJournalVersion,
+		Generation:             catalog.Generation,
+		Seq:                    catalog.HeadSeq,
+		CatalogBeforeSHA256:    catalogBefore.sha256(),
+		CatalogAfterSHA256:     sha256Hex(data),
+		WorkspacesBeforeSHA256: workspacesBefore.sha256(),
+		WorkspacesAfterSHA256:  sha256Hex(assignments),
+		Catalog:                *catalog,
+		Workspaces:             workspaces,
+	}
+	journalData, err := home.EncodeJSON(journal)
+	if err != nil {
+		return LabelRevision{}, err
+	}
+	if err := s.writeAtomic(s.labelCommitPath(), journalData, 0o600); err != nil {
+		return LabelRevision{}, fmt.Errorf("write label commit journal: %w", err)
+	}
+	if err := s.writeAtomic(s.store.ProjectStore.workspacesPath(), assignments, 0o600); err != nil {
+		return LabelRevision{}, s.finishLabelRollbackLocked(workspacesBefore.data, assignments, err)
+	}
+	if err := s.writeLabelFile(s.labelCatalogPath(), data, 0o600); err != nil {
+		saveErr := fmt.Errorf("save label catalog: %w", err)
+		if restoreErr := s.writeLabelFile(s.store.ProjectStore.workspacesPath(), workspacesBefore.data, 0o600); restoreErr != nil {
+			s.pendingLabelRollback = &labelRollback{before: workspacesBefore.data, after: assignments}
+			return LabelRevision{}, labelRollbackError()
+		}
+		return LabelRevision{}, s.finishLabelRollbackLocked(workspacesBefore.data, assignments, saveErr)
+	}
+	// Both files now hold the target revision. A leftover journal is harmless: recovery removes
+	// it when both hashes already match the target.
+	_ = s.removeLabelCommitJournalLocked()
 	return revision, nil
 }
