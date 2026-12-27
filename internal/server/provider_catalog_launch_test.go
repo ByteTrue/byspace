@@ -240,7 +240,6 @@ func providerSnapshotEntryForTest(t *testing.T, entries []map[string]any, provid
 func TestCatalogDiscoversDerivedCodexSelectedLauncher(t *testing.T) {
 	cwd, config := catalogSelectedLauncherConfig(t, "codex")
 	srv := newProviderCatalogCacheServer(t.TempDir())
-	srv.skipProviderCatalogWarmup = true
 	providerConfig := map[string]any{"fixture-codex": config}
 	for _, id := range []string{"claude", "codex", "opencode", "pi"} {
 		providerConfig[id] = map[string]any{"enabled": false}
@@ -271,7 +270,6 @@ func TestCatalogDiscoversCodexEnvironmentLauncher(t *testing.T) {
 	config["command"].([]any)[0] = filepath.Join(t.TempDir(), "must-not-launch")
 	t.Setenv("CODEX_COMMAND", exe)
 	srv := newProviderCatalogCacheServer(t.TempDir())
-	srv.skipProviderCatalogWarmup = true
 	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"codex": config}})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -287,7 +285,6 @@ func TestCatalogDiscoversClaudeEnvironmentLauncher(t *testing.T) {
 	config["command"].([]any)[0] = filepath.Join(t.TempDir(), "must-not-launch")
 	t.Setenv("FIXTURE_CLAUDE_COMMAND", exe)
 	srv := newProviderCatalogCacheServer(t.TempDir())
-	srv.skipProviderCatalogWarmup = true
 	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"fixture-claude": config}})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -305,7 +302,6 @@ func TestCatalogExternalOpenCodeFailureDoesNotProbeHostCLI(t *testing.T) {
 	}))
 	defer peer.Close()
 	srv := newProviderCatalogCacheServer(t.TempDir())
-	srv.skipProviderCatalogWarmup = true
 	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"opencode": map[string]any{
 		"env": map[string]any{"OPENCODE_SERVER_URL": peer.URL, "OPENCODE_SERVER_PASSWORD": ""},
 	}}})
@@ -335,7 +331,6 @@ func TestCatalogExternalOpenCodeFailureDoesNotLaunchCLI(t *testing.T) {
 	config["env"].(map[string]any)["OPENCODE_SERVER_URL"] = peer.URL
 	t.Setenv("FIXTURE_OPENCODE_COMMAND", "")
 	srv := newProviderCatalogCacheServer(t.TempDir())
-	srv.skipProviderCatalogWarmup = true
 	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"fixture-opencode": config}})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

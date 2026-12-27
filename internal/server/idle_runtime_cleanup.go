@@ -23,25 +23,14 @@ func (s *Server) startIdleRuntimeCleanup() {
 		Enabled:  s.idleRuntimeCleanupEnabled,
 		Runtimes: s.idleRuntimeCandidates,
 	})
-	s.bgWg.Add(1)
-	go func() {
-		defer s.bgWg.Done()
-		ticker := time.NewTicker(idlecleanup.SweepInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-s.pollStop:
-				return
-			case <-ticker.C:
-				s.mu.Lock()
-				cleanup := s.idleCleanup
-				s.mu.Unlock()
-				if cleanup != nil {
-					cleanup.Sweep()
-				}
-			}
+	s.startBackgroundLoop(idlecleanup.SweepInterval, func(time.Time) {
+		s.mu.Lock()
+		cleanup := s.idleCleanup
+		s.mu.Unlock()
+		if cleanup != nil {
+			cleanup.Sweep()
 		}
-	}()
+	})
 }
 
 // idleCleanupRunner returns the sweep the daemon built, or nil when it never started.

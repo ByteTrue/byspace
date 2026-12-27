@@ -731,6 +731,10 @@ func (s *Server) scheduleClientSessionCleanupLocked(session *connectedClientSess
 	}
 	sessionID := session.SessionID
 	timer := time.AfterFunc(connectedClientDisconnectGrace, func() {
+		if !s.registerBackgroundGoroutine() {
+			return
+		}
+		defer s.bgWg.Done()
 		s.mu.Lock()
 		current := s.clientSessions[sessionID]
 		remove := current == session && len(session.Sinks) == 0

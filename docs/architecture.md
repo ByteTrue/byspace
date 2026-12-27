@@ -72,6 +72,16 @@ Starting never opens that interface: `byspace web [link]` and the tray's "Open i
 
 Layout: `internal/server/` owns the WebSocket API and session loop, `internal/agent/` the provider drivers, `internal/workspace/` git and files, `internal/terminal/`, `internal/schedule/`, `internal/relay/`, `internal/tray/` the tray and its menu, `internal/webui/` (embedded web interface assets).
 
+**Startup and shutdown have one owner.** `New` constructs the `Server` and starts its runtime
+services in dependency order from `internal/server/lifecycle.go`; `Close` stops them in the
+matching fixed order, cancels accepted background work, and waits for it to return before
+finishing. `Close` is idempotent and concurrent callers join the same shutdown. Every long-lived
+goroutine and delayed task belongs to a service or the server's background owner; reconnect grace
+timers and automatic naming cleanup cannot outlive shutdown. The Go package stays flat: transitions
+live behind the module that owns their state (`agent_runtime.go`, `provider_catalog.go`,
+`checkout_tracker.go`, `access_control.go`, `connection_registry.go`), not in one handler file per
+domain (see [ADR-0014](adr/0014-server-deep-modules-and-concurrency-invariants.md)).
+
 **Restart and stop belong to the process owner.** `restart_server_request` and
 `shutdown_server_request` are acknowledged with a status frame, then queued to the process that
 owns the daemon: a server cannot restart itself. The owner stops serving, drops the pid lock and,
@@ -97,7 +107,13 @@ not retain non-Git directories.
 | Module                                                     | Responsibility                                              |
 | ---------------------------------------------------------- | ----------------------------------------------------------- |
 | `internal/cli/main.go`                                     | Unified command dispatch and process entry points           |
-| `internal/server/server.go`                                | HTTP/WebSocket server, client sessions, and RPC dispatch    |
+| `internal/server/server.go`                                | HTTP/WebSocket entry, client sessions, and RPC dispatch     |
+| `internal/server/lifecycle.go`                             | Server startup/shutdown order and owned background work     |
+| `internal/server/agent_runtime.go`                         | Agent lifecycle owner, cold loads, and lifecycle gates      |
+| `internal/server/provider_catalog.go`                      | Provider catalog snapshots, probes, and refresh schedule    |
+| `internal/server/checkout_tracker.go`                      | Checkout observation, Git invalidation, diff and PR state   |
+| `internal/server/access_control.go`                        | Versioned access changes and eviction ordering              |
+| `internal/server/connection_registry.go`                   | Connection lifetime context and idempotent cleanup          |
 | `internal/agent/providers/`                                | Provider adapters (see "Agent providers" below)             |
 | `internal/workspace/directorysync/`                        | Latest-state sequences for projects, workspaces, and agents |
 | `internal/store/`                                          | File-backed JSON persistence under `$BYSPACE_HOME`          |
@@ -354,9 +370,10 @@ initializing → idle ⇄ running
 - `error` — last attempt failed; session is still attached
 - `closed` — terminal state, no live session
 
-`ManagedAgent` is a discriminated union over those lifecycle tags. Notes:
+Notes:
 
-- **AgentManager** is the source of truth for agent state and broadcasts updates to all subscribers
+- **The agent runtime** (`internal/server/agent_runtime.go`) is the source of truth for live agent
+  state and broadcasts updates to all subscribers
 - Timeline sequence allocation is append-only with epochs (each run starts a new epoch). The one
   permitted in-place enrichment adds a provider message id to the manager-owned row for an accepted
   prompt; it preserves the row's sequence, content, and timestamp. Storage uses sequence numbers for
@@ -425,8 +442,8 @@ Tool scope is the calling agent's, not the daemon's. `byspace ls` defaults to th
 ## Data flow: running an agent
 
 1. Client sends `CreateAgentRequestMessage` with config (prompt, cwd, provider, model, mode)
-2. Session routes to `AgentManager.create()`
-3. AgentManager creates a `ManagedAgent`, initializes provider session
+2. Session routes to the agent command port in the daemon
+3. The agent runtime creates the agent record and initializes its provider session
 4. Provider runs the agent → emits `AgentStreamEvent` items
 5. Events append to the agent timeline, broadcast to all subscribed clients
 6. Tool calls are normalized to `ToolCallDetail` (shell, read, edit, write, search, etc.)
