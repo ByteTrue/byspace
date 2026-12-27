@@ -3,13 +3,13 @@
   "meta": {
     "prototype": "issue-403-three-message-protocol-codegen",
     "sourceOfTruth": "web/src/protocol/messages.ts, web/src/protocol/agent-schemas.ts, web/src/protocol/provider-manifest.ts at 168d8b1e1",
-    "scope": "server_info payload, create_byspace_worktree_request, providers_snapshot_update"
+    "scope": "server_info payload, workspace.worktree.create.request, providers_snapshot_update"
   },
   "messages": {
     "server_info": {
       "$ref": "ServerInfoPayload"
     },
-    "create_byspace_worktree_request": {
+    "workspace.worktree.create.request": {
       "$ref": "CreateBySpaceWorktreeRequest"
     },
     "providers_snapshot_update": {
@@ -269,7 +269,7 @@
           "name": "type",
           "type": {
             "kind": "literal",
-            "value": "create_byspace_worktree_request"
+            "value": "workspace.worktree.create.request"
           }
         },
         {

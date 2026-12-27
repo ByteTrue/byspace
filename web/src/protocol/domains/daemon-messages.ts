@@ -78,24 +78,24 @@ export const NetworkTunnelCreateTicketResponseSchema = z.object({
 });
 
 export const GetDaemonConfigRequestMessageSchema = z.object({
-  type: z.literal("get_daemon_config_request"),
+  type: z.literal("daemon.config.get.request"),
   requestId: z.string(),
 });
 
 export const SetDaemonConfigRequestMessageSchema = z.object({
-  type: z.literal("set_daemon_config_request"),
+  type: z.literal("daemon.config.set.request"),
   requestId: z.string(),
   config: MutableDaemonConfigPatchSchema,
 });
 
 export const ReadProjectConfigRequestMessageSchema = z.object({
-  type: z.literal("read_project_config_request"),
+  type: z.literal("project.config.read.request"),
   requestId: z.string(),
   repoRoot: z.string(),
 });
 
 export const WriteProjectConfigRequestMessageSchema = z.object({
-  type: z.literal("write_project_config_request"),
+  type: z.literal("project.config.write.request"),
   requestId: z.string(),
   repoRoot: z.string(),
   config: BySpaceConfigRawSchema,
@@ -118,7 +118,7 @@ export const PingMessageSchema = z.object({
 });
 
 export const RegisterPushTokenMessageSchema = z.object({
-  type: z.literal("register_push_token"),
+  type: z.literal("push.register.request"),
   requestId: z.string(),
   token: z.string(),
   preferences: NotificationPreferencesSchema,
@@ -243,10 +243,20 @@ export const KnownStatusPayloadSchema = z.discriminatedUnion("status", [
   DaemonConfigChangedStatusPayloadSchema,
 ]);
 
+export const DaemonRestartResponseSchema = z.object({
+  type: z.literal("daemon.restart.response"),
+  payload: RestartRequestedStatusPayloadSchema,
+});
+
+export const DaemonShutdownResponseSchema = z.object({
+  type: z.literal("daemon.shutdown.response"),
+  payload: ShutdownRequestedStatusPayloadSchema,
+});
+
 export type KnownStatusPayload = z.infer<typeof KnownStatusPayloadSchema>;
 
 export const GetDaemonConfigResponseMessageSchema = z.object({
-  type: z.literal("get_daemon_config_response"),
+  type: z.literal("daemon.config.get.response"),
   payload: z
     .object({
       requestId: z.string(),
@@ -417,7 +427,7 @@ export const DiagnosticsResponseSchema = z.object({
 });
 
 export const SetDaemonConfigResponseMessageSchema = z.object({
-  type: z.literal("set_daemon_config_response"),
+  type: z.literal("daemon.config.set.response"),
   payload: z
     .object({
       requestId: z.string(),
@@ -432,7 +442,7 @@ export const SetDaemonConfigResponseMessageSchema = z.object({
 });
 
 export const ReadProjectConfigResponseMessageSchema = z.object({
-  type: z.literal("read_project_config_response"),
+  type: z.literal("project.config.read.response"),
   // zod-aot 0.2.0 miscompiles boolean discriminators as string options
   // (`"true"`/`"false"`), so keep this sequential until upstream fixes it.
   payload: z.union([
@@ -454,7 +464,7 @@ export const ReadProjectConfigResponseMessageSchema = z.object({
 });
 
 export const WriteProjectConfigResponseMessageSchema = z.object({
-  type: z.literal("write_project_config_response"),
+  type: z.literal("project.config.write.response"),
   // zod-aot 0.2.0 miscompiles boolean discriminators as string options
   // (`"true"`/`"false"`), so keep this sequential until upstream fixes it.
   payload: z.union([

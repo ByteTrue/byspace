@@ -74,7 +74,7 @@ async function expectSafeBulkCloseFailureToast(page: Page, expectedText: string)
 // Delay unmodified frames on the real socket. Only the daemon answers the RPC.
 async function watchBulkClose(page: Page) {
   const gate = await installDaemonWebSocketGate(page);
-  const request = "close_items_request";
+  const request = "agent.close_items.request";
   let held = false;
   return {
     holdNext: () => gate.holdNextConnectionRequest(request),
@@ -116,7 +116,7 @@ async function seedBulkCloseWorkspace(repoPrefix: string): Promise<{
 }
 
 test.describe("Workspace bulk close archive failures", () => {
-  test("keeps tabs for agents omitted from close_items_response and retries after repair", async ({
+  test("keeps tabs for agents omitted from agent.close_items.response and retries after repair", async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -219,9 +219,9 @@ test.describe("Workspace bulk close archive failures", () => {
         cwd: failingCwd,
         agentId: failing.id,
       });
-      gate.holdNextServerMessage("close_items_response");
+      gate.holdNextServerMessage("agent.close_items.response");
       await closeOtherTabsFrom(page, anchor.id, 1);
-      await gate.waitForHeldServerMessage("close_items_response");
+      await gate.waitForHeldServerMessage("agent.close_items.response");
       await expect(drafts).toHaveCount(0);
       await gate.drop();
       await gate.waitForBlockedConnection();
@@ -231,13 +231,13 @@ test.describe("Workspace bulk close archive failures", () => {
 
       await brokenWrite.repair();
       brokenWrite = null;
-      gate.holdNextServerMessage("fetch_agents_response");
+      gate.holdNextServerMessage("agent.list.response");
       gate.restore();
-      await gate.waitForHeldServerMessage("fetch_agents_response");
-      gate.releaseHeldServerMessage("fetch_agents_response");
+      await gate.waitForHeldServerMessage("agent.list.response");
+      gate.releaseHeldServerMessage("agent.list.response");
       await expectWorkspaceTabVisible(page, failing.id);
       await expectSafeBulkCloseFailureToast(page, "The host connection is unavailable.");
-      expect(gate.getConnectionRequestCount("close_items_request")).toBe(1);
+      expect(gate.getConnectionRequestCount("agent.close_items.request")).toBe(1);
       const retryStartedAt = Date.now();
       const toast = page.getByTestId("workspace-bulk-close-failure-toast");
       await toast.getByRole("button", { name: "Retry" }).click();
@@ -245,7 +245,7 @@ test.describe("Workspace bulk close archive failures", () => {
       await expectWorkspaceTabHidden(page, failing.id);
       await expectArchivedAtOrAfter(workspace.connection, failing.id, retryStartedAt);
       await expectWorkspaceTabVisible(page, anchor.id);
-      expect(gate.getConnectionRequestCount("close_items_request")).toBe(2);
+      expect(gate.getConnectionRequestCount("agent.close_items.request")).toBe(2);
     } finally {
       gate.restore();
       await brokenWrite?.repair();

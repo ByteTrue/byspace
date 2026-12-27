@@ -56,7 +56,7 @@ func (b testBrowser) register(t *testing.T, s *Server, enabled, hidden bool, eve
 	for _, event := range events {
 		filters[event] = true
 	}
-	raw, _ := json.Marshal(map[string]any{"type": "register_push_token", "requestId": "register", "token": b.token, "locale": "zh-CN", "preferences": map[string]any{"enabled": enabled, "hidePreviews": hidden, "events": filters}})
+	raw, _ := json.Marshal(map[string]any{"type": "push.register.request", "requestId": "register", "token": b.token, "locale": "zh-CN", "preferences": map[string]any{"enabled": enabled, "hidePreviews": hidden, "events": filters}})
 	var ack bool
 	s.handleSessionMessage(t.Context(), &recordingSink{onText: func(message string) {
 		ack = strings.Contains(message, `"type":"push.register.response"`) && strings.Contains(message, `"error":null`)

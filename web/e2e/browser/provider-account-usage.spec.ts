@@ -166,7 +166,7 @@ test("catalog Antigravity preset refreshes only explicitly through its ACP launc
         const preset = envelope.message?.config?.providers?.agy;
         if (
           envelope.type === "session" &&
-          envelope.message?.type === "set_daemon_config_request" &&
+          envelope.message?.type === "daemon.config.set.request" &&
           preset
         ) {
           expect(preset).toMatchObject({

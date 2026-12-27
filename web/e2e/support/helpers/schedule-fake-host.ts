@@ -192,9 +192,9 @@ export async function installFakeScheduleHost(input: {
             }),
           );
           return;
-        case "fetch_workspaces_request":
+        case "workspace.list.request":
           ws.send(
-            buildSessionMessage("fetch_workspaces_response", {
+            buildSessionMessage("workspace.list.response", {
               requestId,
               entries: [input.workspace],
               emptyProjects: [],
@@ -218,35 +218,35 @@ export async function installFakeScheduleHost(input: {
             }),
           );
           return;
-        case "fetch_agents_request":
+        case "agent.list.request":
           ws.send(
-            buildSessionMessage("fetch_agents_response", {
+            buildSessionMessage("agent.list.response", {
               requestId,
               entries: [],
               pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
             }),
           );
           return;
-        case "get_providers_snapshot_request":
+        case "provider.snapshot.get.request":
           ws.send(
-            buildSessionMessage("get_providers_snapshot_response", {
+            buildSessionMessage("provider.snapshot.get.response", {
               requestId,
               entries: buildFakeProviderEntries(nowIso),
               generatedAt: nowIso,
             }),
           );
           return;
-        case "refresh_providers_snapshot_request":
+        case "provider.snapshot.refresh.request":
           ws.send(
-            buildSessionMessage("refresh_providers_snapshot_response", {
+            buildSessionMessage("provider.snapshot.refresh.response", {
               requestId,
               acknowledged: true,
             }),
           );
           return;
-        case "schedule/list":
+        case "schedule.list.request":
           ws.send(
-            buildSessionMessage("schedule/list/response", {
+            buildSessionMessage("schedule.list.response", {
               requestId,
               schedules: input.schedules ?? [],
               error: null,

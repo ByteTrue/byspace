@@ -138,11 +138,11 @@ test("edits during switch startup apply before the next turn", async ({ page }) 
       page.getByText("source: original before edits; model base; thinking low", { exact: true }),
     ).toBeVisible();
     await choose(page, "switch-target", "base");
-    gate.holdNextServerMessage("send_agent_message_response");
+    gate.holdNextServerMessage("agent.message.send.response");
     await send(page, "start target before edit");
-    await gate.waitForHeldServerMessage("send_agent_message_response");
+    await gate.waitForHeldServerMessage("agent.message.send.response");
     await choose(page, "switch-target", "alt");
-    gate.releaseHeldServerMessage("send_agent_message_response");
+    gate.releaseHeldServerMessage("agent.message.send.response");
     await expect(page.getByTestId("provider-switch-draft")).toHaveCount(0);
     await send(page, "after startup edit");
     await expect(

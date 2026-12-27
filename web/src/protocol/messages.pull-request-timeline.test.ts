@@ -16,14 +16,14 @@ describe("pull request timeline message schemas", () => {
   test("requires request identity fields", () => {
     expect(() =>
       PullRequestTimelineRequestSchema.parse({
-        type: "pull_request_timeline_request",
+        type: "checkout.pr.timeline.get.request",
       }),
     ).toThrow();
   });
 
   test("parses request fields", () => {
     const parsed = PullRequestTimelineRequestSchema.parse({
-      type: "pull_request_timeline_request",
+      type: "checkout.pr.timeline.get.request",
       cwd: "/tmp/repo",
       prNumber: 42,
       repoOwner: "bytetrue",
@@ -32,7 +32,7 @@ describe("pull request timeline message schemas", () => {
     });
 
     expect(parsed).toEqual({
-      type: "pull_request_timeline_request",
+      type: "checkout.pr.timeline.get.request",
       cwd: "/tmp/repo",
       prNumber: 42,
       repoOwner: "bytetrue",
@@ -43,7 +43,7 @@ describe("pull request timeline message schemas", () => {
 
   test("parses request through the inbound message union", () => {
     const parsed = SessionInboundMessageSchema.parse({
-      type: "pull_request_timeline_request",
+      type: "checkout.pr.timeline.get.request",
       cwd: "/tmp/repo",
       prNumber: 42,
       repoOwner: "bytetrue",
@@ -52,7 +52,7 @@ describe("pull request timeline message schemas", () => {
     });
 
     expect(parsed).toEqual({
-      type: "pull_request_timeline_request",
+      type: "checkout.pr.timeline.get.request",
       cwd: "/tmp/repo",
       prNumber: 42,
       repoOwner: "bytetrue",
@@ -63,14 +63,14 @@ describe("pull request timeline message schemas", () => {
 
   test("defaults optional response payload and malformed timeline item fields", () => {
     const parsed = parseTimeline({
-      type: "pull_request_timeline_response",
+      type: "checkout.pr.timeline.get.response",
       payload: {
         items: [{}, { kind: "review" }],
       },
     });
 
     expect(parsed).toEqual({
-      type: "pull_request_timeline_response",
+      type: "checkout.pr.timeline.get.response",
       payload: {
         cwd: "",
         prNumber: null,
@@ -102,7 +102,7 @@ describe("pull request timeline message schemas", () => {
 
   test("normalizes unknown timeline item kinds to comments", () => {
     const parsed = parseTimeline({
-      type: "pull_request_timeline_response",
+      type: "checkout.pr.timeline.get.response",
       payload: {
         items: [
           {
@@ -131,7 +131,7 @@ describe("pull request timeline message schemas", () => {
 
   test("parses optional author avatar, author URL, and inline comment location fields", () => {
     const parsed = parseTimeline({
-      type: "pull_request_timeline_response",
+      type: "checkout.pr.timeline.get.response",
       payload: {
         items: [
           {
@@ -202,7 +202,7 @@ describe("pull request timeline message schemas", () => {
 
   test("parses response through the outbound message union", () => {
     const parsed = SessionOutboundMessageSchema.parse({
-      type: "pull_request_timeline_response",
+      type: "checkout.pr.timeline.get.response",
       payload: {
         cwd: "/tmp/repo",
         prNumber: 42,
@@ -231,12 +231,12 @@ describe("pull request timeline message schemas", () => {
       },
     });
 
-    expect(parsed.type).toBe("pull_request_timeline_response");
+    expect(parsed.type).toBe("checkout.pr.timeline.get.response");
   });
 
   test("normalizes future error kinds to unknown", () => {
     const parsed = parseTimeline({
-      type: "pull_request_timeline_response",
+      type: "checkout.pr.timeline.get.response",
       payload: {
         error: { kind: "future_kind", message: "x" },
       },
@@ -249,7 +249,7 @@ describe("pull request timeline message schemas", () => {
     "normalizes malformed error kind %j to unknown",
     (kind) => {
       const parsed = parseTimeline({
-        type: "pull_request_timeline_response",
+        type: "checkout.pr.timeline.get.response",
         payload: {
           error: { kind },
         },
@@ -263,7 +263,7 @@ describe("pull request timeline message schemas", () => {
 describe("checkout PR status message schema", () => {
   test("parses a checkout PR status response with provider-specific facts", () => {
     const parsed = CheckoutPrStatusResponseSchema.parse({
-      type: "checkout_pr_status_response",
+      type: "checkout.pr.get_status.response",
       payload: {
         cwd: "/tmp/repo",
         status: {

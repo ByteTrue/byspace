@@ -39,7 +39,7 @@ function getSessionMessage(message: WebSocketMessage): Record<string, unknown> |
 }
 
 // The draft mode control in New Workspace only mutates local form state; it never sends
-// set_agent_mode_request. So the only source of such a request while the New Workspace
+// agent.mode.set.request. So the only source of such a request while the New Workspace
 // composer is focused is a *live* agent's mode control. Recording those, keyed by agentId,
 // gives a direct signal that Shift+Tab leaked into a backgrounded agent.
 async function recordSetAgentModeRequests(page: Page): Promise<{
@@ -50,7 +50,7 @@ async function recordSetAgentModeRequests(page: Page): Promise<{
     const server = ws.connectToServer();
     ws.onMessage((message) => {
       const sessionMessage = getSessionMessage(message);
-      if (sessionMessage?.type === "set_agent_mode_request") {
+      if (sessionMessage?.type === "agent.mode.set.request") {
         const agentId = typeof sessionMessage.agentId === "string" ? sessionMessage.agentId : "";
         const modeId = typeof sessionMessage.modeId === "string" ? sessionMessage.modeId : "";
         seen.push({ agentId, modeId });

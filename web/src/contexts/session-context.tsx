@@ -188,8 +188,8 @@ function SessionProviderInternal({
       notifications.agent(notification);
     });
 
-    const unsubAgentTimeline = connection.host.on("fetch_agent_timeline_response", (message) => {
-      if (message.type !== "fetch_agent_timeline_response") return;
+    const unsubAgentTimeline = connection.host.on("agent.timeline.get.response", (message) => {
+      if (message.type !== "agent.timeline.get.response") return;
       runtime.flushAgentStream(serverId, message.payload.agentId);
       runtime.applyAgentTimelineResponse(serverId, message.payload);
     });
@@ -229,9 +229,9 @@ function SessionProviderInternal({
     );
 
     const unsubWorkspaceSetupStatusResponse = connection.host.on(
-      "workspace_setup_status_response",
+      "workspace.setup.get_status.response",
       (message) => {
-        if (message.type !== "workspace_setup_status_response") return;
+        if (message.type !== "workspace.setup.get_status.response") return;
         const { workspaceId, snapshot } = message.payload;
         if (snapshot) {
           applyWorkspaceSetupProgress({ workspaceId, ...snapshot });
@@ -248,8 +248,8 @@ function SessionProviderInternal({
       }
     });
 
-    const unsubPermissionRequest = connection.host.on("agent_permission_request", (message) => {
-      if (message.type !== "agent_permission_request") return;
+    const unsubPermissionRequest = connection.host.on("agent.permission.requested", (message) => {
+      if (message.type !== "agent.permission.requested") return;
       const { agentId, request } = message.payload;
 
       setPendingPermissions(serverId, (prev) => {

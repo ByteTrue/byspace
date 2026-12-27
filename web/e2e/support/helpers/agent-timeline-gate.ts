@@ -76,7 +76,7 @@ export async function trackAgentTimelineRequests(
     ws.onMessage((message) => {
       const sessionMessage = getSessionMessage(message);
       if (
-        sessionMessage?.type === "fetch_agent_timeline_request" &&
+        sessionMessage?.type === "agent.timeline.get.request" &&
         sessionMessage.agentId === agentId
       ) {
         const rawCursor = sessionMessage.cursor;
@@ -102,10 +102,7 @@ export async function trackAgentTimelineRequests(
     server.onMessage((message) => {
       const sessionMessage = getSessionMessage(message);
       const payload = sessionMessage ? getPayload(sessionMessage) : null;
-      if (
-        sessionMessage?.type === "fetch_agent_timeline_response" &&
-        payload?.agentId === agentId
-      ) {
+      if (sessionMessage?.type === "agent.timeline.get.response" && payload?.agentId === agentId) {
         responseSeen = true;
         resolveResponse?.();
       }
@@ -133,7 +130,7 @@ export async function trackPromptJumpRequests(
     ws.onMessage((message) => {
       const sessionMessage = getSessionMessage(message);
       if (
-        sessionMessage?.type === "fetch_agent_timeline_request" &&
+        sessionMessage?.type === "agent.timeline.get.request" &&
         sessionMessage.agentId === agentId &&
         sessionMessage.direction === "before" &&
         sessionMessage.mergeWindow === true
@@ -359,7 +356,7 @@ export async function delayCreatedAgentInitialTailResponse(
         }
       }
 
-      if (sessionMessage?.type === "fetch_agent_timeline_response") {
+      if (sessionMessage?.type === "agent.timeline.get.response") {
         const agentId = payload?.agentId;
         const direction = payload?.direction;
         if (
@@ -431,7 +428,7 @@ export async function holdAgentOlderTimelinePages(
     ws.onMessage((message) => {
       const sessionMessage = getSessionMessage(message);
       if (
-        sessionMessage?.type === "fetch_agent_timeline_request" &&
+        sessionMessage?.type === "agent.timeline.get.request" &&
         sessionMessage.agentId === agentId &&
         sessionMessage.direction === "before"
       ) {
@@ -444,7 +441,7 @@ export async function holdAgentOlderTimelinePages(
       const sessionMessage = getSessionMessage(message);
       const payload = sessionMessage ? getPayload(sessionMessage) : null;
       if (
-        sessionMessage?.type === "fetch_agent_timeline_response" &&
+        sessionMessage?.type === "agent.timeline.get.response" &&
         payload?.agentId === agentId &&
         payload.direction === "before"
       ) {
@@ -507,7 +504,7 @@ export async function delayAgentBootstrapTailResponse(
       const sessionMessage = getSessionMessage(message);
       const payload = sessionMessage ? getPayload(sessionMessage) : null;
       const isTimelineResponse =
-        sessionMessage?.type === "fetch_agent_timeline_response" && payload?.agentId === agentId;
+        sessionMessage?.type === "agent.timeline.get.response" && payload?.agentId === agentId;
       if (isTimelineResponse && payload.direction === "tail") {
         resolveDelayedTail?.();
         if (tailReleased) ws.send(message);
@@ -561,7 +558,7 @@ async function delayAgentTimelineResponse(
       const payload = sessionMessage ? getPayload(sessionMessage) : null;
       if (
         !delayedResponseSeen &&
-        sessionMessage?.type === "fetch_agent_timeline_response" &&
+        sessionMessage?.type === "agent.timeline.get.response" &&
         payload?.agentId === agentId &&
         payload.direction === direction
       ) {

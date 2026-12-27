@@ -169,7 +169,7 @@ export const ChiefConfigPatchSchema = z
     thinkingOptionId: z.string().nullable().optional(),
     modeId: z.string().nullable().optional(),
     // Loose on purpose: an unknown zone, a negative window, or a mode the daemon rejects has to
-    // reach set_daemon_config_request so the card can show the daemon's validation message.
+    // reach daemon.config.set.request so the card can show the daemon's validation message.
     sessionTtlMinutes: z.number().optional(),
     timezone: z.string().optional(),
     timezoneMode: z.string().optional(),

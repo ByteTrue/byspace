@@ -53,7 +53,7 @@ type workspaceOperationResult struct {
 }
 
 const (
-	archiveOperation = "archive_workspace_request"
+	archiveOperation = "workspace.archive.request"
 	undoOperation    = "workspace.archive.undo.request"
 	restoreOperation = "workspace.recovery.restore.request"
 )

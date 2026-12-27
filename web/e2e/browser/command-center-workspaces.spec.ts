@@ -61,7 +61,7 @@ test.describe("Command center workspaces", () => {
   }) => {
     const seeded = await seedWorkspace({ repoPrefix: "pending-search-" });
     try {
-      const takeReply = await holdSearchReplies(page, "fetch_agent_history_response");
+      const takeReply = await holdSearchReplies(page, "agent.history.list.response");
       await gotoAppShell(page);
       const panel = await openCommandCenter(page);
       const input = panel.getByTestId("command-center-input");
@@ -139,7 +139,7 @@ test.describe("Command center workspaces", () => {
   }) => {
     const seeded = await seedWorkspace({ repoPrefix: "cached-search-" });
     try {
-      const takeReply = await holdSearchReplies(page, "fetch_agent_history_response");
+      const takeReply = await holdSearchReplies(page, "agent.history.list.response");
       await gotoAppShell(page);
       const panel = await openCommandCenter(page);
       await panel.getByTestId("command-center-tab-workspaces").click();
@@ -181,7 +181,7 @@ test.describe("Command center workspaces", () => {
       expect(
         (await seeded.connection.workspaceGit.archiveWorkspace(seeded.workspaceId)).error,
       ).toBeNull();
-      const takeReply = await holdSearchReplies(page, "fetch_agent_history_response");
+      const takeReply = await holdSearchReplies(page, "agent.history.list.response");
       await gotoAppShell(page);
       const panel = await openCommandCenter(page);
       await panel.getByTestId("command-center-tab-workspaces").click();
@@ -227,7 +227,7 @@ test.describe("Command center workspaces", () => {
       expect(
         (await seeded.connection.workspaceGit.archiveWorkspace(seeded.workspaceId)).error,
       ).toBeNull();
-      const takeReply = await holdSearchReplies(page, "fetch_agent_history_response");
+      const takeReply = await holdSearchReplies(page, "agent.history.list.response");
       await gotoAppShell(page);
       const panel = await openCommandCenter(page);
       await panel.getByTestId("command-center-tab-workspaces").click();
@@ -265,7 +265,7 @@ test.describe("Command center workspaces", () => {
       expect(
         (await seeded.connection.workspaceGit.archiveWorkspace(seeded.workspaceId)).error,
       ).toBeNull();
-      await failSearchRequests(page, "fetch_agent_history_request", "zxqfailed");
+      await failSearchRequests(page, "agent.history.list.request", "zxqfailed");
       await gotoAppShell(page);
       const panel = await openCommandCenter(page);
       const input = panel.getByTestId("command-center-input");
@@ -431,7 +431,7 @@ test.describe("Command center workspaces: compact Chinese search", () => {
         if (offline) await socket.close();
         else socket.connectToServer();
       });
-      const takeReply = await holdSearchReplies(page, "fetch_agent_history_response");
+      const takeReply = await holdSearchReplies(page, "agent.history.list.response");
       await gotoAppShell(page);
       await addConnectedHostAndReload(page, {
         serverId: secondary.serverId,

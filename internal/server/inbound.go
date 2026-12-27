@@ -49,13 +49,13 @@ func classifyInbound(raw json.RawMessage) inboundRequest {
 		// Each update replaces the socket's entire view. Serialize them even
 		// when a burst makes the first one wait for a handler slot.
 		req.kind = inboundTimeline
-	case "subscribe_checkout_diff_request", "unsubscribe_checkout_diff_request":
+	case "checkout.diff.subscribe.request", "checkout.diff.unsubscribe.request":
 		// Only a later change to the same pane depends on the initial Git read.
 		req.kind, req.diffID = inboundDiff, head.SubscriptionID
-	case "register_push_token", "push.unregister.request",
-		"archive_workspace_request", "byspace_worktree_archive_request", "workspace.archive.undo.request", "workspace.recovery.restore.request",
-		"file.upload.request", "create_terminal_request", "subscribe_terminal_request", "subscribe_terminals_request",
-		"unsubscribe_terminal_request", "unsubscribe_terminals_request",
+	case "push.register.request", "push.unregister.request",
+		"workspace.archive.request", "workspace.worktree.archive.request", "workspace.archive.undo.request", "workspace.recovery.restore.request",
+		"file.upload.request", "terminal.create.request", "terminal.subscribe.request", "terminal.list.subscribe.request",
+		"terminal.unsubscribe.request", "terminal.list.unsubscribe.request",
 		"fs.file.subscribe.request":
 		// The following frame can depend on the registration (e.g. upload bytes).
 		req.kind = inboundInline
@@ -347,12 +347,15 @@ func (session *inboundSession) rejectOverflow(raw json.RawMessage) {
 	if json.Unmarshal(raw, &base) != nil {
 		return
 	}
+	if base.Type == "checkout.diff.unsubscribe.request" {
+		// An overflowed unsubscribe has no safe synchronous recovery: either the
+		// subscription must be released on disconnect or the client silently keeps
+		// receiving a stream it believes it closed. Disconnect and let reconnect
+		// restore only the subscriptions the client still owns.
+		_ = session.sink.Close(websocket.StatusTryAgainLater, "Too many pending subscription changes")
+		return
+	}
 	if base.RequestID == "" {
-		if base.Type == "unsubscribe_checkout_diff_request" {
-			// There is no correlated error for this one-way frame. Disconnect
-			// to release the subscription rather than silently keeping it live.
-			_ = session.sink.Close(websocket.StatusTryAgainLater, "Too many pending subscription changes")
-		}
 		return
 	}
 	ctx, cancel := context.WithTimeout(session.rpcCtx, 2*time.Second)

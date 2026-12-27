@@ -19,20 +19,20 @@ const ListCommandsDraftConfigSchema = z.object({
 });
 
 export const ListProviderFeaturesRequestMessageSchema = z.object({
-  type: z.literal("list_provider_features_request"),
+  type: z.literal("provider.features.list.request"),
   draftConfig: ListCommandsDraftConfigSchema,
   requestId: z.string(),
 });
 
 export const ListCommandsRequestSchema = z.object({
-  type: z.literal("list_commands_request"),
+  type: z.literal("agent.commands.list.request"),
   agentId: z.string(),
   draftConfig: ListCommandsDraftConfigSchema.optional(),
   requestId: z.string(),
 });
 
 export const ListProviderModelsResponseMessageSchema = z.object({
-  type: z.literal("list_provider_models_response"),
+  type: z.literal("provider.models.list.response"),
   payload: z.object({
     provider: AgentProviderSchema,
     models: z.array(AgentModelDefinitionSchema).optional(),
@@ -43,7 +43,7 @@ export const ListProviderModelsResponseMessageSchema = z.object({
 });
 
 export const ListProviderModesResponseMessageSchema = z.object({
-  type: z.literal("list_provider_modes_response"),
+  type: z.literal("provider.modes.list.response"),
   payload: z.object({
     provider: AgentProviderSchema,
     modes: z.array(AgentModeSchema).optional(),
@@ -54,7 +54,7 @@ export const ListProviderModesResponseMessageSchema = z.object({
 });
 
 export const ListProviderFeaturesResponseMessageSchema = z.object({
-  type: z.literal("list_provider_features_response"),
+  type: z.literal("provider.features.list.response"),
   payload: z.object({
     provider: AgentProviderSchema,
     features: z.array(AgentFeatureSchema).optional(),
@@ -71,7 +71,7 @@ const ProviderAvailabilitySchema = z.object({
 });
 
 export const ListAvailableProvidersResponseSchema = z.object({
-  type: z.literal("list_available_providers_response"),
+  type: z.literal("provider.availability.list.response"),
   payload: z.object({
     providers: z.array(ProviderAvailabilitySchema),
     error: z.string().nullable().optional(),
@@ -81,7 +81,7 @@ export const ListAvailableProvidersResponseSchema = z.object({
 });
 
 export const GetProvidersSnapshotResponseMessageSchema = z.object({
-  type: z.literal("get_providers_snapshot_response"),
+  type: z.literal("provider.snapshot.get.response"),
   payload: z.object({
     cwd: z.string().optional(),
     entries: z.array(ProviderSnapshotEntrySchema),
@@ -107,7 +107,7 @@ export const ProvidersSnapshotUpdateMessageSchema = z.object({
 });
 
 export const RefreshProvidersSnapshotResponseMessageSchema = z.object({
-  type: z.literal("refresh_providers_snapshot_response"),
+  type: z.literal("provider.snapshot.refresh.response"),
   payload: z.object({
     requestId: z.string(),
     acknowledged: z.boolean(),
@@ -124,7 +124,7 @@ export const ProviderUsageListResponseMessageSchema = z.object({
 });
 
 export const ProviderDiagnosticResponseMessageSchema = z.object({
-  type: z.literal("provider_diagnostic_response"),
+  type: z.literal("provider.diagnostic.get.response"),
   payload: z.object({
     provider: AgentProviderSchema,
     diagnostic: z.string(),
@@ -140,7 +140,7 @@ const AgentSlashCommandSchema = z.object({
 });
 
 export const ListCommandsResponseSchema = z.object({
-  type: z.literal("list_commands_response"),
+  type: z.literal("agent.commands.list.response"),
   payload: z.object({
     agentId: z.string(),
     commands: z.array(AgentSlashCommandSchema),

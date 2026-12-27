@@ -430,7 +430,7 @@ type Server struct {
 	// updates through a fetch request's `subscribe` object.
 	directorySubscribers map[frameSink]directorySubscription
 	// terminalDirectorySubscribers records per-socket workspace terminal-list scopes requested
-	// through subscribe_terminals_request.
+	// through terminal.list.subscribe.request.
 	terminalDirectorySubscribers map[frameSink]map[string]terminalDirectorySubscription
 	pollStop                     chan struct{}
 	allowedHostnames             []string
@@ -1681,7 +1681,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			"providers":      statusProviders,
 		})
 
-	case "get_daemon_config_request":
+	case "daemon.config.get.request":
 		configView, viewErr := s.loadDaemonConfigView()
 		if viewErr != nil {
 			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
@@ -1690,21 +1690,21 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			})
 			return
 		}
-		_ = s.sendSessionMsg(ctx, sink, "get_daemon_config_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "daemon.config.get.response", map[string]any{
 			"requestId": base.RequestID,
 			"config":    configView,
 		})
 
-	case "list_available_providers_request":
+	case "provider.availability.list.request":
 		now := time.Now().UTC().Format(time.RFC3339Nano)
-		_ = s.sendSessionMsg(ctx, sink, "list_available_providers_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "provider.availability.list.response", map[string]any{
 			"requestId": base.RequestID,
 			"fetchedAt": now,
 			"error":     nil,
 			"providers": s.queries().providerAvailability(ctx),
 		})
 
-	case "get_providers_snapshot_request":
+	case "provider.snapshot.get.request":
 		var req struct {
 			RequestID   string `json:"requestId"`
 			Cwd         string `json:"cwd"`
@@ -1719,9 +1719,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// daemon identity reported "not modified" after a providers edit, so a removed provider
 		// stayed visible in the sheet until something else invalidated it.
 		notModified := req.IfNoneMatch != "" && req.IfNoneMatch == catalog.hash
-		_ = s.sendSessionMsg(ctx, sink, "get_providers_snapshot_response", catalog.payload(base.RequestID, req.Cwd, notModified))
+		_ = s.sendSessionMsg(ctx, sink, "provider.snapshot.get.response", catalog.payload(base.RequestID, req.Cwd, notModified))
 
-	case "refresh_providers_snapshot_request":
+	case "provider.snapshot.refresh.request":
 		// `cwd` scopes the probe — a provider's model list can depend on the project — and
 		// `providers` narrows it to the cards the user touched, so refreshing one does not re-probe
 		// every provider. Both are optional: an empty request refreshes everything.
@@ -1738,12 +1738,12 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		s.invalidateProviderAvailability(refreshReq.Providers)
 		s.notifyProviderCatalogRefresh()
 		s.pushProviderSnapshot(ctx, s.store.LoadDaemonConfig(), refreshReq.Providers, refreshReq.Cwd)
-		_ = s.sendSessionMsg(ctx, sink, "refresh_providers_snapshot_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "provider.snapshot.refresh.response", map[string]any{
 			"requestId":    base.RequestID,
 			"acknowledged": true,
 		})
 
-	case "list_provider_models_request", "list_provider_modes_request":
+	case "provider.models.list.request", "provider.modes.list.request":
 		var req struct {
 			Provider string `json:"provider"`
 			Cwd      string `json:"cwd"`
@@ -1753,7 +1753,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		payload := map[string]any{"requestId": base.RequestID, "provider": prov, "fetchedAt": time.Now().UTC().Format(time.RFC3339Nano), "error": nil}
 		if prov == "" {
 			payload["error"] = "provider id is required"
-		} else if base.Type == "list_provider_models_request" {
+		} else if base.Type == "provider.models.list.request" {
 			// Catalog reads may inspect configured or built-in providers even when they
 			// cannot currently be launched. Never use caller-supplied draft launchers.
 			if models, err := s.queries().providerModels(ctx, prov, req.Cwd); err != nil {
@@ -1766,13 +1766,13 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		} else {
 			payload["modes"] = providerModePayloads(modes)
 		}
-		if base.Type == "list_provider_modes_request" {
-			_ = s.sendSessionMsg(ctx, sink, "list_provider_modes_response", payload)
+		if base.Type == "provider.modes.list.request" {
+			_ = s.sendSessionMsg(ctx, sink, "provider.modes.list.response", payload)
 		} else {
-			_ = s.sendSessionMsg(ctx, sink, "list_provider_models_response", payload)
+			_ = s.sendSessionMsg(ctx, sink, "provider.models.list.response", payload)
 		}
 
-	case "list_provider_features_request":
+	case "provider.features.list.request":
 		var req struct {
 			RequestID string `json:"requestId"`
 			Provider  string `json:"provider"`
@@ -1796,7 +1796,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		providerCfg := mergeProviderConfig(s.providerConfigFor(prov), req.DraftConfig)
 		spec, _, specErr := providers.ProviderSpecForLaunch(prov, providerCfg)
 		if specErr != nil {
-			_ = s.sendSessionMsg(ctx, sink, "list_provider_features_response", map[string]any{"requestId": base.RequestID, "provider": prov, "error": specErr.Error(), "fetchedAt": now})
+			_ = s.sendSessionMsg(ctx, sink, "provider.features.list.response", map[string]any{"requestId": base.RequestID, "provider": prov, "error": specErr.Error(), "fetchedAt": now})
 			return
 		}
 		modelID := draftModelFromConfig(req.DraftConfig)
@@ -1829,9 +1829,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		if features != nil {
 			payload["features"] = features
 		}
-		_ = s.sendSessionMsg(ctx, sink, "list_provider_features_response", payload)
+		_ = s.sendSessionMsg(ctx, sink, "provider.features.list.response", payload)
 
-	case "file_explorer_request":
+	case "file.explorer.request":
 		s.handleFileExplorer(ctx, sink, raw)
 
 	case "fs.file.subscribe.request":
@@ -1852,7 +1852,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "fs.entry.delete.request":
 		s.handleFileEntryDelete(ctx, sink, raw)
 
-	case "checkout_status_request":
+	case "checkout.get_status.request":
 		s.handleCheckoutStatus(ctx, sink, raw)
 
 	case "checkout.commits.list.request":
@@ -1861,19 +1861,19 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "checkout.worktrees.list.request":
 		s.handleCheckoutWorktreesList(ctx, sink, raw)
 
-	case "fetch_recent_provider_sessions_request":
+	case "provider.session.list_recent.request":
 		s.handleFetchRecentProviderSessions(ctx, sink, raw)
 
-	case "import_agent_request", "resume_agent_request":
+	case "agent.import.request", "agent.resume.request":
 		s.handleImportAgent(ctx, sink, raw)
 
-	case "create_terminal_request":
+	case "terminal.create.request":
 		s.handleCreateTerminal(ctx, sink, raw)
 
-	case "list_terminals_request":
+	case "terminal.list.request":
 		s.handleListTerminals(ctx, sink, raw)
 
-	case "subscribe_terminal_request":
+	case "terminal.subscribe.request":
 		s.handleSubscribeTerminal(ctx, sink, raw)
 
 	case "terminal.shell.detect.request":
@@ -1905,16 +1905,16 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "project.list.request":
 		s.handleProjectList(ctx, sink, raw)
 
-	case "fetch_workspaces_request":
+	case "workspace.list.request":
 		s.handleFetchWorkspaces(ctx, sink, raw)
 
 	case "workspace.create.request":
 		s.handleWorkspaceCreate(ctx, sink, raw)
 
-	case "fetch_agents_request", "fetch_agent_history_request":
+	case "agent.list.request", "agent.history.list.request":
 		s.handleFetchAgents(ctx, sink, base.Type, raw)
 
-	case "fetch_agent_request":
+	case "agent.get.request":
 		var req struct {
 			IncludeInputs bool   `json:"includeInputs"`
 			RequestID     string `json:"requestId"`
@@ -1939,30 +1939,30 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 				result["recentInputs"] = inputs
 			}
 		}
-		_ = s.sendSessionMsg(ctx, sink, "fetch_agent_response", result)
+		_ = s.sendSessionMsg(ctx, sink, "agent.get.response", result)
 
-	case "create_agent_request":
+	case "agent.create.request":
 		s.handleCreateAgent(ctx, sink, raw)
 
 	case "agent.message.get_delivery.request":
 		s.handleMessageDelivery(ctx, sink, raw)
-	case "send_agent_message_request":
+	case "agent.message.send.request":
 		s.handleSendAgentMessage(ctx, sink, raw)
 
-	case "fetch_agent_timeline_request":
+	case "agent.timeline.get.request":
 		s.handleFetchAgentTimeline(ctx, sink, raw)
 
-	case "wait_for_finish_request":
+	case "agent.wait_for_finish.request":
 		s.handleWaitForFinish(ctx, sink, raw)
 
-	case "cancel_agent_request":
+	case "agent.cancel.request":
 		var req struct {
 			RequestID string `json:"requestId"`
 			AgentID   string `json:"agentId"`
 		}
 		_ = json.Unmarshal(raw, &req)
 		agentSnapshot, cancelErr := s.commands().cancelAgent(ctx, req.AgentID)
-		_ = s.sendSessionMsg(ctx, sink, "cancel_agent_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "agent.cancel.response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
 			"agent":     agentSnapshot,
@@ -1977,13 +1977,13 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			"requestId": req.RequestID,
 		})
 
-	case "set_agent_model_request":
+	case "agent.model.set.request":
 		s.handleSetAgentModel(ctx, sink, raw)
 
-	case "set_agent_thinking_request":
+	case "agent.thinking.set.request":
 		s.handleSetAgentThinking(ctx, sink, raw)
 
-	case "set_agent_mode_request":
+	case "agent.mode.set.request":
 		s.handleSetAgentMode(ctx, sink, raw)
 
 	case "agent.profile.list.request":
@@ -1995,43 +1995,43 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "agent.config.apply.request":
 		s.handleAgentConfigApply(ctx, sink, raw)
 
-	case "delete_agent_request":
+	case "agent.delete.request":
 		s.handleDeleteAgent(ctx, sink, raw)
 
-	case "archive_agent_request":
+	case "agent.archive.request":
 		s.handleArchiveAgent(ctx, sink, raw)
 
-	case "update_agent_request":
+	case "agent.update.request":
 		s.handleUpdateAgent(ctx, sink, raw)
 
-	case "list_commands_request":
+	case "agent.commands.list.request":
 		s.handleListCommands(ctx, sink, raw)
 
-	case "create_byspace_worktree_request":
+	case "workspace.worktree.create.request":
 		s.handleCreateBySpaceWorktree(ctx, sink, raw)
 
-	case "byspace_worktree_list_request":
+	case "workspace.worktree.list.request":
 		s.handleBySpaceWorktreeList(ctx, sink, raw)
 
-	case "subscribe_checkout_diff_request":
+	case "checkout.diff.subscribe.request":
 		s.handleSubscribeCheckoutDiff(ctx, sink, raw)
 
-	case "checkout_commit_request":
+	case "checkout.commit.request":
 		s.handleCheckoutCommit(ctx, sink, raw)
 		s.notePRStatusCheckoutChanged(requestCwd(raw))
 
 	case "checkout.discard_changes.request":
 		s.handleCheckoutDiscardChanges(ctx, sink, raw)
 
-	case "schedule/create",
-		"schedule/list",
-		"schedule/inspect",
-		"schedule/logs",
-		"schedule/pause",
-		"schedule/resume",
-		"schedule/delete",
-		"schedule/run-once",
-		"schedule/update":
+	case "schedule.create.request",
+		"schedule.list.request",
+		"schedule.inspect.request",
+		"schedule.logs.request",
+		"schedule.pause.request",
+		"schedule.resume.request",
+		"schedule.delete.request",
+		"schedule.run_once.request",
+		"schedule.update.request":
 		s.handleScheduleMessage(ctx, sink, base.Type, raw)
 
 	case "agent.permission.respond.request":
@@ -2077,7 +2077,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "daemon.get_pairing_offer.request":
 		s.handleGetPairingOffer(ctx, sink, raw)
 
-	case "register_push_token", "push.unregister.request":
+	case "push.register.request", "push.unregister.request":
 		s.handlePushSubscription(ctx, sink, raw, base.Type == "push.unregister.request")
 
 	case "diagnostics.request":
@@ -2100,13 +2100,13 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "project.icon.set.request", "project.icon.get.request":
 		s.handleProjectIcon(ctx, sink, base.Type, raw)
 
-	case "open_project_request":
+	case "project.open.request":
 		s.handleOpenProject(ctx, sink, raw)
 
-	case "directory_suggestions_request":
+	case "project.directory.suggest.request":
 		s.handleDirectorySuggestions(ctx, sink, raw)
 
-	case "archive_workspace_request", "byspace_worktree_archive_request", "workspace.archive.undo.request", "workspace.recovery.restore.request":
+	case "workspace.archive.request", "workspace.worktree.archive.request", "workspace.archive.undo.request", "workspace.recovery.restore.request":
 		if !s.registerBackgroundGoroutine() {
 			return
 		}
@@ -2134,54 +2134,50 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		"workspace.label.delete.inspect.request":
 		s.handleWorkspaceLabels(ctx, sink, base.Type, raw)
 
-	case "workspace.setup.run.request", "workspace_setup_status_request":
+	case "workspace.setup.run.request", "workspace.setup.get_status.request":
 		s.handleWorkspaceSetupProject(ctx, sink, base.Type, raw)
 
 	case "workspace.recovery.inspect.request":
 		s.handleWorkspaceRecoveryInspect(ctx, sink, raw)
 
-	case "read_project_config_request", "write_project_config_request":
+	case "project.config.read.request", "project.config.write.request":
 		s.handleProjectConfig(ctx, sink, base.Type, raw)
 
-	// The flat name `start_workspace_script_request` is still sent by the client's startWorkspaceScript
-	// method (the response carries terminalId); the dotted names are the status-bearing variants.
-	// All reach the same handler.
-	case "start_workspace_script_request",
+	case "workspace.script.start.request",
 		"workspace.script.list.request",
-		"workspace.script.start.request",
 		"workspace.script.stop.request",
 		"workspace.script.tunnel.open.request",
 		"workspace.script.tunnel.close.request":
 		s.handleWorkspaceScripts(ctx, sink, base.Type, raw)
 
-	case "fs.entry.duplicate.request", "file_download_token_request", "file.upload.request":
+	case "fs.entry.duplicate.request", "file.download_token.request", "file.upload.request":
 		s.handleFileExtraOps(ctx, sink, base.Type, raw)
 
-	case "unsubscribe_checkout_diff_request",
+	case "checkout.diff.unsubscribe.request",
 		"checkout.refresh.request",
 		"checkout.commits.file_diff.request",
-		"validate_branch_request",
-		"branch_suggestions_request",
-		"checkout_switch_branch_request",
+		"checkout.validate_branch.request",
+		"checkout.suggest_branches.request",
+		"checkout.switch_branch.request",
 		"checkout.rename_branch.request",
-		"checkout_push_request",
-		"checkout_pull_request",
-		"checkout_merge_request",
-		"checkout_merge_from_base_request",
-		"stash_list_request",
-		"stash_save_request",
-		"stash_pop_request":
+		"checkout.push.request",
+		"checkout.pull.request",
+		"checkout.merge.request",
+		"checkout.merge_from_base.request",
+		"checkout.stash.list.request",
+		"checkout.stash.save.request",
+		"checkout.stash.pop.request":
 		s.handleGitParityOps(ctx, sink, base.Type, raw)
 		switch base.Type {
-		case "checkout_switch_branch_request", "checkout.rename_branch.request", "checkout_push_request",
-			"checkout_pull_request", "checkout_merge_request", "checkout_merge_from_base_request", "checkout.refresh.request":
+		case "checkout.switch_branch.request", "checkout.rename_branch.request", "checkout.push.request",
+			"checkout.pull.request", "checkout.merge.request", "checkout.merge_from_base.request", "checkout.refresh.request":
 			s.notePRStatusCheckoutChanged(requestCwd(raw))
 		}
 
-	case "checkout_pr_status_request",
-		"checkout_pr_create_request",
-		"checkout_pr_merge_request",
-		"pull_request_timeline_request",
+	case "checkout.pr.get_status.request",
+		"checkout.pr.create.request",
+		"checkout.pr.merge.request",
+		"checkout.pr.timeline.get.request",
 		"checkout.forge.set_auto_merge.request",
 		"checkout.forge.get_check_details.request",
 		"forge.search.request",
@@ -2189,43 +2185,43 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		"project.github.clone.request":
 		s.handleForgeParityOps(ctx, sink, base.Type, raw)
 		switch base.Type {
-		case "checkout_pr_create_request", "checkout_pr_merge_request",
+		case "checkout.pr.create.request", "checkout.pr.merge.request",
 			"checkout.forge.set_auto_merge.request":
 			s.notePRStatusCheckoutChanged(requestCwd(raw))
 		}
 
-	case "subscribe_terminals_request",
-		"unsubscribe_terminals_request",
-		"unsubscribe_terminal_request",
-		"terminal_input",
-		"kill_terminal_request",
-		"capture_terminal_request",
+	case "terminal.list.subscribe.request",
+		"terminal.list.unsubscribe.request",
+		"terminal.unsubscribe.request",
+		"terminal.input.request",
+		"terminal.kill.request",
+		"terminal.capture.request",
 		"terminal.rename.request":
 		s.handleTerminalParityOps(ctx, sink, base.Type, raw)
 
-	case "clear_agent_attention",
-		"refresh_agent_request",
-		"close_items_request",
+	case "agent.clear_attention.request",
+		"agent.refresh.request",
+		"agent.close_items.request",
 		"agent.detach.request",
 		"agent.rewind.request",
 		"agent.fork_context.request",
 		"agent.timeline.list_prompts.request",
-		"set_agent_feature_request":
+		"agent.feature.set.request":
 		s.handleAgentParityOps(ctx, sink, base.Type, raw)
 
 	case "agent.skills.get_status.request",
 		"agent.skills.reconcile.request",
 		"agent.skills.uninstall.request",
 		"agent.skills.save_selection.request",
-		"provider_diagnostic_request",
-		"set_daemon_config_request",
+		"provider.diagnostic.get.request",
+		"daemon.config.set.request",
 		"daemon.config.reload.request",
 		"daemon.update.get_state.request",
 		"daemon.update.check.request",
 		"daemon.update.check_and_install.request",
 		"daemon.update.install.request",
-		"restart_server_request",
-		"shutdown_server_request":
+		"daemon.restart.request",
+		"daemon.shutdown.request":
 		s.handleSystemParityOps(ctx, sink, base.Type, raw)
 	case "chief.get_status.request":
 		s.handleChiefGetStatus(ctx, sink, raw)
@@ -2302,7 +2298,7 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 	if sequenced && req.Filter != nil {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId":   req.RequestID,
-			"requestType": "fetch_workspaces_request",
+			"requestType": "workspace.list.request",
 			"error":       "Sequenced workspace directory reads do not support filters.",
 			"code":        "invalid_request",
 		})
@@ -2378,7 +2374,7 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 	if req.Subscribe != nil && req.Subscribe.SubscriptionID != "" {
 		payload["subscriptionId"] = req.Subscribe.SubscriptionID
 	}
-	_ = s.sendSessionMsg(ctx, sink, "fetch_workspaces_response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "workspace.list.response", payload)
 }
 
 func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -2587,7 +2583,7 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 		// History pages over the whole directory: Node defaults it to includeArchived, so both
 		// archived and live agents belong in the result. Defaulting to "archived" hid every
 		// session that had not been archived yet.
-		if reqType == "fetch_agent_history_request" {
+		if reqType == "agent.history.list.request" {
 			scope = "all"
 		} else {
 			scope = "active"
@@ -2615,7 +2611,7 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 			_, _ = s.chief.EnsureMainAgent()
 		}
 	}
-	if reqType == "fetch_agents_request" && subscribeRequestObject(raw) {
+	if reqType == "agent.list.request" && subscribeRequestObject(raw) {
 		s.markDirectorySubscribed(sink, true, false)
 	}
 
@@ -2672,7 +2668,7 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 		// a session whose project was removed stops showing up in history. Synthesizing a placement
 		// from the cwd keeps it in every later query, and a search cannot filter out what a
 		// different host already answered for.
-		if reqType == "fetch_agent_history_request" && hasWorkspace {
+		if reqType == "agent.history.list.request" && hasWorkspace {
 			// Node deletes the project record on removal, so a missing or archived project is what
 			// takes the row out of history.
 			if !hasPrj || prj.ArchivedAt != nil {
@@ -2699,9 +2695,9 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 		entries = append(entries, entry)
 	}
 
-	respType := "fetch_agents_response"
-	if reqType == "fetch_agent_history_request" {
-		respType = "fetch_agent_history_response"
+	respType := "agent.list.response"
+	if reqType == "agent.history.list.request" {
+		respType = "agent.history.list.response"
 	}
 	payload := map[string]any{
 		"requestId": req.RequestID,
@@ -2722,7 +2718,7 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 	}
 	payload["entries"] = entries
 	payload["sync"] = syncFromMetadata(meta)
-	if reqType == "fetch_agent_history_request" {
+	if reqType == "agent.history.list.request" {
 		payload["searchTruncated"] = false
 	}
 	_ = s.sendSessionMsg(ctx, sink, respType, payload)
@@ -2735,12 +2731,12 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	}
 	result, err := s.commands().createAgent(ctx, req)
 	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "agent.create.response", map[string]any{
 			"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error(),
 		})
 		return
 	}
-	_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "agent.create.response", map[string]any{
 		"status":    "agent_created",
 		"agentId":   result.Snapshot.ID,
 		"requestId": req.RequestID,
@@ -2758,7 +2754,7 @@ func (s *Server) handleSendAgentMessage(ctx context.Context, sink frameSink, raw
 	if err != nil {
 		problem = err.Error()
 	}
-	_ = s.sendSessionMsg(ctx, sink, "send_agent_message_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "agent.message.send.response", map[string]any{
 		"requestId": req.RequestID, "agentId": req.AgentID, "accepted": accepted, "error": problem,
 	})
 }
@@ -2797,7 +2793,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 		// Node's shape for an agent that cannot be loaded (session.ts): every required field present
 		// and empty. Leaving out agent/window/cursors/hasOlder/hasNewer made the client reject the
 		// response as invalid and retry it forever instead of showing the error.
-		_ = s.sendSessionMsg(ctx, sink, "fetch_agent_timeline_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "agent.timeline.get.response", map[string]any{
 			"requestId":   req.RequestID,
 			"agentId":     req.AgentID,
 			"agent":       nil,
@@ -2888,7 +2884,7 @@ func (s *Server) handleFetchAgentTimeline(ctx context.Context, sink frameSink, r
 		startCursor = map[string]any{"epoch": s.epoch, "seq": page.startSeq}
 		endCursor = map[string]any{"epoch": s.epoch, "seq": page.endSeq}
 	}
-	_ = s.sendSessionMsg(ctx, sink, "fetch_agent_timeline_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "agent.timeline.get.response", map[string]any{
 		"requestId":   req.RequestID,
 		"agentId":     req.AgentID,
 		"agent":       s.buildAgentSnapshotPayload(read.record),
@@ -3085,7 +3081,7 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 		loaded := s.agents[req.AgentID] != nil
 		s.mu.Unlock()
 		if !loaded {
-			_ = s.sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "agent.wait_for_finish.response", map[string]any{
 				"requestId":   req.RequestID,
 				"status":      "error",
 				"final":       s.buildAgentSnapshotPayload(*rec),
@@ -3098,7 +3094,7 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 
 	mp, err := s.ensureAgentLoaded(req.AgentID)
 	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "agent.wait_for_finish.response", map[string]any{
 			"requestId": req.RequestID,
 			"status":    "error",
 			"final":     nil,
@@ -3118,7 +3114,7 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 
 	if err := mp.session.WaitForFinish(wctx); err != nil {
 		status := waitForFinishFailureStatus(err)
-		_ = s.sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "agent.wait_for_finish.response", map[string]any{
 			"requestId":   req.RequestID,
 			"status":      status,
 			"final":       nil,
@@ -3147,7 +3143,7 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 			waitPersistErr = errors.New("agent record changed before saving final status")
 		}
 		slog.Warn("could not save wait_for_finish status", "agentId", waitRecord.ID, "error", waitPersistErr)
-		_ = s.sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "agent.wait_for_finish.response", map[string]any{
 			"requestId":   req.RequestID,
 			"status":      "error",
 			"final":       nil,
@@ -3197,7 +3193,7 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 		waitErr = message
 	}
 	finalText := mp.session.LastAssistantText()
-	_ = s.sendSessionMsg(ctx, sink, "wait_for_finish_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "agent.wait_for_finish.response", map[string]any{
 		"requestId": req.RequestID,
 		"status":    finalStatus,
 		// `final` is the full agent snapshot, not an ad-hoc summary: clients merge it into
@@ -3481,7 +3477,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 				s.chief.receivePermission(mp, perm, nowStr)
 				// Two consumers: the timeline renders an inline card from the agent_stream
 				// event, and the permission modal listens for the dedicated
-				// agent_permission_request message. Sending only the former left the modal
+				// agent.permission.requested message. Sending only the former left the modal
 				// empty — `ask_user` prompts never appeared.
 				s.broadcastSessionMsg("agent_stream", map[string]any{
 					"agentId":   rec.ID,
@@ -3493,7 +3489,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 						"request":  perm,
 					},
 				})
-				s.broadcastSessionMsg("agent_permission_request", map[string]any{
+				s.broadcastSessionMsg("agent.permission.requested", map[string]any{
 					"agentId": rec.ID,
 					"request": perm,
 				})
@@ -3652,7 +3648,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			// A provider reporting a permission request in its own vocabulary (the scripted provider does this;
 			// pi reports through extension_ui_request). Both messages are needed for the same reason: the
 			// timeline renders an inline card from agent_stream, and the modal listens for the dedicated
-			// agent_permission_request. Handling only pi's shape left every other provider's modal empty.
+			// agent.permission.requested. Handling only pi's shape left every other provider's modal empty.
 			request, _ := ev["request"].(map[string]any)
 			if request != nil {
 				s.chief.receivePermission(mp, request, nowStr)
@@ -3666,7 +3662,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 						"request":  request,
 					},
 				})
-				s.broadcastSessionMsg("agent_permission_request", map[string]any{
+				s.broadcastSessionMsg("agent.permission.requested", map[string]any{
 					"agentId": rec.ID,
 					"request": request,
 				})
@@ -4872,7 +4868,7 @@ func buildProjectCheckoutPayload(cwd string, ws store.WorkspaceRecord, isGit boo
 	}
 }
 
-// idempotentAgents deduplicates create_agent_request retries by idempotencyKey so a flaky
+// idempotentAgents deduplicates agent.create.request retries by idempotencyKey so a flaky
 // transport cannot spawn two agents for one user action.
 func (s *Server) lookupIdempotentAgent(key string) (store.AgentRecord, bool) {
 	s.mu.Lock()
@@ -5151,7 +5147,7 @@ func createdWorkspaceStatusOverride(firstAgentContext *workspaceFirstAgent) stri
 
 // broadcastCheckoutStatusUpdate pushes a fresh git status for one checkout.
 //
-// The app subscribes to this and patches its query cache; polling `checkout_status_request`
+// The app subscribes to this and patches its query cache; polling `checkout.get_status.request`
 // instead would mean every open workspace re-reads git on a timer.
 func (s *Server) broadcastCheckoutStatusUpdate(ctx context.Context, cwd string) {
 	if strings.TrimSpace(cwd) == "" {

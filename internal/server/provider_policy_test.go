@@ -18,11 +18,11 @@ func TestMissingProviderNeverSelectsPi(t *testing.T) {
 		t.Error("missing selection reached launch")
 		return nil, errors.New("unexpected launch")
 	}
-	for _, kind := range []string{"list_provider_models_request", "list_provider_modes_request", "list_provider_features_request", "provider_diagnostic_request"} {
+	for _, kind := range []string{"provider.models.list.request", "provider.modes.list.request", "provider.features.list.request", "provider.diagnostic.get.request"} {
 		t.Run(kind, func(t *testing.T) {
 			payload := availabilityRPC(t, srv, t.Context(), kind, map[string]any{"provider": "  "})
 			message, _ := payload["error"].(string)
-			if kind == "provider_diagnostic_request" {
+			if kind == "provider.diagnostic.get.request" {
 				message, _ = payload["diagnostic"].(string)
 			}
 			if payload["provider"] != "" || !strings.Contains(message, "provider id is required") {
@@ -30,11 +30,12 @@ func TestMissingProviderNeverSelectsPi(t *testing.T) {
 			}
 		})
 	}
-	for _, kind := range []string{"import_agent_request", "resume_agent_request", "create_agent_request"} {
+	for _, kind := range []string{"agent.import.request", "agent.resume.request", "agent.create.request"} {
 		t.Run(kind, func(t *testing.T) {
 			sink := &recordingSink{}
 			srv.handleSessionMessage(t.Context(), sink, []byte(`{"type":"`+kind+`","requestId":"empty","providerHandleId":"session","config":{"provider":"  "}}`))
-			status := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+			responseType := kind[:len(kind)-len(".request")] + ".response"
+			status := lastSessionPayload[struct{ Status, Error string }](t, sink, responseType)
 			if status.Status != "agent_create_failed" || !strings.Contains(status.Error, "provider id is required") {
 				t.Fatalf("missing selection = %+v", status)
 			}
@@ -228,7 +229,7 @@ func TestSetDaemonConfigRejectsInvalidProviderResolutionBeforePersisting(t *test
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newIsolatedTestServer(t, t.TempDir())
-			response := availabilityRPC(t, srv, t.Context(), "set_daemon_config_request", map[string]any{
+			response := availabilityRPC(t, srv, t.Context(), "daemon.config.set.request", map[string]any{
 				"config": map[string]any{"providers": tc.providers},
 			})
 			if got, _ := response["error"].(string); !strings.Contains(got, tc.wantError) {
@@ -252,7 +253,7 @@ func TestSetDaemonConfigRejectsInvalidProviderResolutionBeforePersisting(t *test
 
 func TestSetDaemonConfigAllowsOrdinaryACPProviderWithoutChiefSelection(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
-	response := availabilityRPC(t, srv, t.Context(), "set_daemon_config_request", map[string]any{
+	response := availabilityRPC(t, srv, t.Context(), "daemon.config.set.request", map[string]any{
 		"config": map[string]any{"providers": map[string]any{
 			"workspace-acp": map[string]any{"extends": "acp", "label": "Workspace ACP", "command": []any{"agent", "acp"}},
 		}},

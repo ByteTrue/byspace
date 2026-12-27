@@ -105,7 +105,7 @@ func TestAgentCredentialProviderModelsIgnoresDraftConfig(t *testing.T) {
 	} else {
 		command = []any{"/bin/sh", "-c", "echo spawned > '" + marker + "'"}
 	}
-	frame := agentCredentialRPCFrameWithParams("agent_provider_draft", "list_provider_models_request", map[string]any{
+	frame := agentCredentialRPCFrameWithParams("agent_provider_draft", "provider.models.list.request", map[string]any{
 		"provider": "x",
 		"draftConfig": map[string]any{
 			"extends": "pi",
@@ -117,7 +117,7 @@ func TestAgentCredentialProviderModelsIgnoresDraftConfig(t *testing.T) {
 	if err := ws.Write(ctx, websocket.MessageText, []byte(frame)); err != nil {
 		t.Fatal(err)
 	}
-	resp := readUntilSessionType(t, ctx, ws, "list_provider_models_response", "")
+	resp := readUntilSessionType(t, ctx, ws, "provider.models.list.response", "")
 	if errText, _ := resp["error"].(string); errText != "" {
 		t.Fatalf("provider models rejected: %s", errText)
 	}
@@ -379,23 +379,23 @@ type agentCredentialRPCTransport struct {
 // catalog reads succeed, while daemon configuration and update state stay behind daemon.read.
 func assertAgentCredentialProviderAccess(t *testing.T, transport agentCredentialRPCTransport) {
 	t.Helper()
-	transport.send(t, "agent_provider_list", "list_available_providers_request", nil)
-	providers := transport.read(t, "list_available_providers_response", "")
+	transport.send(t, "agent_provider_list", "provider.availability.list.request", nil)
+	providers := transport.read(t, "provider.availability.list.response", "")
 	if providers["error"] != nil {
 		t.Fatalf("agent credential list providers error = %v", providers["error"])
 	}
 	if list, _ := providers["providers"].([]any); len(list) == 0 {
 		t.Fatalf("agent credential list providers returned no providers: %+v", providers)
 	}
-	transport.send(t, "agent_provider_models", "list_provider_models_request", map[string]any{"provider": "claude"})
-	models := transport.read(t, "list_provider_models_response", "")
+	transport.send(t, "agent_provider_models", "provider.models.list.request", map[string]any{"provider": "claude"})
+	models := transport.read(t, "provider.models.list.response", "")
 	if models["error"] != nil {
 		t.Fatalf("agent credential list provider models error = %v", models["error"])
 	}
 	if list, _ := models["models"].([]any); len(list) == 0 {
 		t.Fatalf("agent credential list provider models returned no models: %+v", models)
 	}
-	for _, method := range []string{"get_daemon_config_request", "daemon.update.get_state.request"} {
+	for _, method := range []string{"daemon.config.get.request", "daemon.update.get_state.request"} {
 		transport.send(t, "agent_denied_"+method, method, nil)
 		denied := transport.read(t, "status", "error")
 		errText, _ := denied["error"].(string)

@@ -165,7 +165,9 @@ function respondToScheduleRequest(
   request: Record<string, unknown>,
 ): void {
   const responseType =
-    request.type === "schedule/create" ? "schedule/create/response" : "schedule/update/response";
+    request.type === "schedule.create.request"
+      ? "schedule.create.response"
+      : "schedule.update.response";
 
   mock.triggerMessage(
     wrapSessionMessage({
@@ -501,13 +503,13 @@ test("sends the optimistic message identity of a create request as messageId", a
 
   const request = parseSentFrame(mock.sent[0]);
   expect(request).toEqual(
-    expect.objectContaining({ type: "create_agent_request", messageId: "opt-1" }),
+    expect.objectContaining({ type: "agent.create.request", messageId: "opt-1" }),
   );
   expect(request).not.toHaveProperty("clientMessageId");
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "status",
+      type: "agent.create.response",
       payload: {
         status: "agent_create_failed",
         requestId: request.requestId,
@@ -746,7 +748,7 @@ test("dedupes in-flight checkout status requests per agentId", async () => {
   const response = {
     type: "session",
     message: {
-      type: "checkout_status_response",
+      type: "checkout.get_status.response",
       payload: {
         cwd: "/tmp/project",
         error: null,
@@ -943,7 +945,7 @@ test("sends new-agent run options when creating schedules", async () => {
 
   const request = parseSentFrame(mock.sent[0]);
   expect(request).toEqual({
-    type: "schedule/create",
+    type: "schedule.create.request",
     requestId: "request-1",
     prompt: "Run the task",
     cadence: { type: "cron", expression: "* * * * *" },
@@ -996,7 +998,7 @@ test("sends new-agent run options when updating schedules", async () => {
 
   const request = parseSentFrame(mock.sent[0]);
   expect(request).toEqual({
-    type: "schedule/update",
+    type: "schedule.update.request",
     requestId: "request-1",
     scheduleId: "schedule-1",
     newAgentConfig: {
@@ -1171,12 +1173,12 @@ test("registers device policy only after the daemon acknowledges it and surfaces
   };
   const registration = connection.registerPushToken("subscription", preferences, "zh-CN");
   const rejected = expect(registration).rejects.toMatchObject({
-    requestType: "register_push_token",
+    requestType: "push.register.request",
     detail: "invalid subscription",
   });
   const request = parseSentFrame(mock.sent.at(-1));
   expect(request).toEqual({
-    type: "register_push_token",
+    type: "push.register.request",
     requestId: expect.any(String),
     token: "subscription",
     preferences,
@@ -1289,7 +1291,7 @@ test("defaults session RPC waiters to sixty seconds", async () => {
   );
 
   expect(parseSentFrame(mock.sent[0])).toEqual({
-    type: "fetch_agent_request",
+    type: "agent.get.request",
     requestId: "req-agent-1",
     agentId: "agent-1",
   });
@@ -1373,7 +1375,7 @@ test("waits five minutes for an archive, which outlives the default session RPC 
   );
 
   expect(parseSentFrame(mock.sent[0])).toEqual({
-    type: "archive_workspace_request",
+    type: "workspace.archive.request",
     requestId: "req-archive-1",
     workspaceId: "workspace-1",
   });
@@ -1424,7 +1426,7 @@ test("honors explicit fetchAgent timeout below the session RPC default", async (
   );
 
   expect(parseSentFrame(mock.sent[0])).toEqual({
-    type: "fetch_agent_request",
+    type: "agent.get.request",
     requestId: "req-agent-1",
     agentId: "agent-1",
   });
@@ -1474,7 +1476,7 @@ test("honors explicit fetchAgentTimeline timeout below the session RPC default",
   );
 
   expect(parseSentFrame(mock.sent[0])).toEqual({
-    type: "fetch_agent_timeline_request",
+    type: "agent.timeline.get.request",
     requestId: "req-timeline-1",
     agentId: "agent-1",
     direction: "tail",
@@ -1570,7 +1572,7 @@ test("honors explicit fetchAgents timeout below the session RPC default", async 
   );
 
   expect(parseSentFrame(mock.sent[0])).toEqual({
-    type: "fetch_agents_request",
+    type: "agent.list.request",
     requestId: "req-agents-1",
     scope: "active",
   });
@@ -1617,7 +1619,7 @@ test("honors explicit shutdownServer timeout below the session RPC default", asy
   );
 
   expect(parseSentFrame(mock.sent[0])).toEqual({
-    type: "shutdown_server_request",
+    type: "daemon.shutdown.request",
     requestId: "req-shutdown-1",
   });
 
@@ -1752,7 +1754,7 @@ test("keeps waitForAgentUpsert initial fetch inside the requested deadline", asy
   );
 
   expect(parseSentFrame(mock.sent[0])).toEqual({
-    type: "fetch_agent_request",
+    type: "agent.get.request",
     requestId: expect.any(String),
     agentId: "agent-1",
   });
@@ -2284,7 +2286,7 @@ test("listDirectory sends a list file explorer request and returns directory ent
   expect(JSON.parse(assertStr(mock.sent[0]))).toEqual({
     type: "session",
     message: {
-      type: "file_explorer_request",
+      type: "file.explorer.request",
       cwd: "/tmp/project",
       path: "src",
       mode: "list",
@@ -2294,7 +2296,7 @@ test("listDirectory sends a list file explorer request and returns directory ent
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "file_explorer_response",
+      type: "file.explorer.response",
       payload: {
         cwd: "/tmp/project",
         path: "src",
@@ -2354,7 +2356,7 @@ test("readFile hides legacy base64 behind bytes", async () => {
   expect(JSON.parse(assertStr(mock.sent[0]))).toEqual({
     type: "session",
     message: {
-      type: "file_explorer_request",
+      type: "file.explorer.request",
       cwd: "/tmp/project",
       path: "logo.png",
       mode: "file",
@@ -2365,7 +2367,7 @@ test("readFile hides legacy base64 behind bytes", async () => {
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "file_explorer_response",
+      type: "file.explorer.response",
       payload: {
         cwd: "/tmp/project",
         path: "logo.png",
@@ -2423,7 +2425,7 @@ test("readFile resolves from binary file frames when the daemon supports them", 
   expect(JSON.parse(assertStr(mock.sent[0]))).toEqual({
     type: "session",
     message: {
-      type: "file_explorer_request",
+      type: "file.explorer.request",
       cwd: "/tmp/project",
       path: "logo.png",
       mode: "file",
@@ -2706,7 +2708,7 @@ test("normalizes workspace_setup_progress into a workspace-scoped daemon event",
   });
 });
 
-test("sends create_agent_request with workspace and caller identity", async () => {
+test("sends agent.create.request with workspace and caller identity", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
 
@@ -2737,7 +2739,7 @@ test("sends create_agent_request with workspace and caller identity", async () =
   const request = parseSentFrame(mock.sent[0]);
   expect(request).toEqual(
     expect.objectContaining({
-      type: "create_agent_request",
+      type: "agent.create.request",
       idempotencyKey: "one-creation",
       workspaceId: "ws-feature-a",
       callerAgentId: "parent-agent",
@@ -2746,7 +2748,7 @@ test("sends create_agent_request with workspace and caller identity", async () =
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "status",
+      type: "agent.create.response",
       payload: {
         status: "agent_create_failed",
         requestId: request.requestId,
@@ -2758,7 +2760,7 @@ test("sends create_agent_request with workspace and caller identity", async () =
   await expect(createPromise).rejects.toThrow("compat test sentinel");
 });
 
-test("sends worktree target and autoArchive in create_agent_request", async () => {
+test("sends worktree target and autoArchive in agent.create.request", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
 
@@ -2790,7 +2792,7 @@ test("sends worktree target and autoArchive in create_agent_request", async () =
   const request = parseSentFrame(mock.sent[0]);
   expect(request).toEqual(
     expect.objectContaining({
-      type: "create_agent_request",
+      type: "agent.create.request",
       worktree: {
         mode: "branch-off",
         newBranch: "agent-lifecycle-dispatch",
@@ -2802,7 +2804,7 @@ test("sends worktree target and autoArchive in create_agent_request", async () =
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "status",
+      type: "agent.create.response",
       payload: {
         status: "agent_create_failed",
         requestId: request.requestId,
@@ -2814,7 +2816,7 @@ test("sends worktree target and autoArchive in create_agent_request", async () =
   await expect(createPromise).rejects.toThrow("worktree auto archive sentinel");
 });
 
-test("preserves an empty initial prompt when create_agent_request has images", async () => {
+test("preserves an empty initial prompt when agent.create.request has images", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
   const connection = new DaemonConnection({
@@ -2844,7 +2846,7 @@ test("preserves an empty initial prompt when create_agent_request has images", a
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "status",
+      type: "agent.create.response",
       payload: {
         status: "agent_create_failed",
         requestId: request.requestId,
@@ -2855,7 +2857,7 @@ test("preserves an empty initial prompt when create_agent_request has images", a
   await expect(createPromise).rejects.toThrow("image-only test sentinel");
 });
 
-test("sends structured attachments with create_agent_request", async () => {
+test("sends structured attachments with agent.create.request", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
 
@@ -2920,7 +2922,7 @@ test("sends structured attachments with create_agent_request", async () => {
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "status",
+      type: "agent.create.response",
       payload: {
         status: "agent_create_failed",
         requestId: request.requestId,
@@ -2932,7 +2934,7 @@ test("sends structured attachments with create_agent_request", async () => {
   await expect(createPromise).rejects.toThrow("attachment test sentinel");
 });
 
-test("sends structured first-agent context attachments with create_byspace_worktree_request", async () => {
+test("sends structured first-agent context attachments with workspace.worktree.create.request", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
 
@@ -2997,7 +2999,7 @@ test("sends structured first-agent context attachments with create_byspace_workt
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "create_byspace_worktree_response",
+      type: "workspace.worktree.create.response",
       payload: {
         requestId: request.requestId,
         workspace: null,
@@ -3015,7 +3017,7 @@ test("sends structured first-agent context attachments with create_byspace_workt
   });
 });
 
-test("normalizes send_agent_message_request text attachments before wire validation", async () => {
+test("normalizes agent.message.send.request text attachments before wire validation", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
 
@@ -3071,7 +3073,7 @@ test("normalizes send_agent_message_request text attachments before wire validat
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "send_agent_message_response",
+      type: "agent.message.send.response",
       payload: {
         requestId: request.requestId,
         agentId: "agent-1",
@@ -3482,7 +3484,7 @@ test("sends project.remove.request", async () => {
   await expect(removePromise).resolves.toEqual({ removedWorkspaceIds: ["ws-main"] });
 });
 
-test("sends worktree base-ref fields in create_byspace_worktree_request", async () => {
+test("sends worktree base-ref fields in workspace.worktree.create.request", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
 
@@ -3514,7 +3516,7 @@ test("sends worktree base-ref fields in create_byspace_worktree_request", async 
   expect(mock.sent).toHaveLength(1);
   const request = parseSentFrame(mock.sent[0]);
   expect(request).toEqual({
-    type: "create_byspace_worktree_request",
+    type: "workspace.worktree.create.request",
     cwd: "/tmp/project",
     projectId: "remote:github.com/acme/project",
     worktreeSlug: "review-pr-123",
@@ -3526,7 +3528,7 @@ test("sends worktree base-ref fields in create_byspace_worktree_request", async 
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "create_byspace_worktree_response",
+      type: "workspace.worktree.create.response",
       payload: {
         requestId: request.requestId,
         workspace: null,
@@ -3544,7 +3546,7 @@ test("sends worktree base-ref fields in create_byspace_worktree_request", async 
   });
 });
 
-test("omitting create_byspace_worktree_request worktree base-ref fields preserves legacy wire shape", async () => {
+test("omitting workspace.worktree.create.request worktree base-ref fields preserves legacy wire shape", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
 
@@ -3573,7 +3575,7 @@ test("omitting create_byspace_worktree_request worktree base-ref fields preserve
     JSON.stringify({
       type: "session",
       message: {
-        type: "create_byspace_worktree_request",
+        type: "workspace.worktree.create.request",
         cwd: "/tmp/project",
         worktreeSlug: "feature-a",
         requestId: "req-worktree-legacy",
@@ -3583,7 +3585,7 @@ test("omitting create_byspace_worktree_request worktree base-ref fields preserve
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "create_byspace_worktree_response",
+      type: "workspace.worktree.create.response",
       payload: {
         requestId: "req-worktree-legacy",
         workspace: null,
@@ -3601,7 +3603,7 @@ test("omitting create_byspace_worktree_request worktree base-ref fields preserve
   });
 });
 
-test("sends explicit shutdown_server_request via shutdownServer", async () => {
+test("sends explicit daemon.shutdown.request via shutdownServer", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
 
@@ -3624,13 +3626,13 @@ test("sends explicit shutdown_server_request via shutdownServer", async () => {
   expect(mock.sent).toHaveLength(1);
   const request = parseSentFrame(mock.sent[0]);
   expect(request).toEqual({
-    type: "shutdown_server_request",
+    type: "daemon.shutdown.request",
     requestId: "req-shutdown-1",
   });
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "status",
+      type: "daemon.shutdown.response",
       payload: {
         status: "shutdown_requested",
         connectionId: "clsk_unit_test",
@@ -3646,7 +3648,7 @@ test("sends explicit shutdown_server_request via shutdownServer", async () => {
   });
 });
 
-test("restartServer remains restart-only and sends restart_server_request", async () => {
+test("restartServer remains restart-only and sends daemon.restart.request", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
 
@@ -3668,14 +3670,14 @@ test("restartServer remains restart-only and sends restart_server_request", asyn
   expect(mock.sent).toHaveLength(1);
   const request = parseSentFrame(mock.sent[0]);
   expect(request).toEqual({
-    type: "restart_server_request",
+    type: "daemon.restart.request",
     reason: "settings_update",
     requestId: "req-restart-1",
   });
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "status",
+      type: "daemon.restart.response",
       payload: {
         status: "restart_requested",
         connectionId: "clsk_unit_test",
@@ -3850,7 +3852,7 @@ test("subscribes to checkout diff updates via RPC handshake", async () => {
 
   expect(mock.sent).toHaveLength(1);
   const request = parseSentFrame(mock.sent[0]);
-  expect(request.type).toBe("subscribe_checkout_diff_request");
+  expect(request.type).toBe("checkout.diff.subscribe.request");
   expect(request.subscriptionId).toBe("checkout-sub-1");
   expect(request.cwd).toBe("/tmp/project");
   expect(request.compare).toEqual({ mode: "uncommitted" });
@@ -3859,7 +3861,7 @@ test("subscribes to checkout diff updates via RPC handshake", async () => {
     JSON.stringify({
       type: "session",
       message: {
-        type: "subscribe_checkout_diff_response",
+        type: "checkout.diff.subscribe.response",
         payload: {
           subscriptionId: "checkout-sub-1",
           cwd: "/tmp/project",
@@ -3904,7 +3906,7 @@ test("getCheckoutDiff uses one-shot subscription protocol", async () => {
 
   expect(mock.sent).toHaveLength(1);
   const subscribeRequest = parseSentFrame(mock.sent[0]);
-  expect(subscribeRequest.type).toBe("subscribe_checkout_diff_request");
+  expect(subscribeRequest.type).toBe("checkout.diff.subscribe.request");
   expect(subscribeRequest.cwd).toBe("/tmp/project");
   expect(subscribeRequest.compare).toEqual({
     mode: "base",
@@ -3915,7 +3917,7 @@ test("getCheckoutDiff uses one-shot subscription protocol", async () => {
     JSON.stringify({
       type: "session",
       message: {
-        type: "subscribe_checkout_diff_response",
+        type: "checkout.diff.subscribe.response",
         payload: {
           subscriptionId: subscribeRequest.subscriptionId,
           cwd: "/tmp/project",
@@ -3936,7 +3938,7 @@ test("getCheckoutDiff uses one-shot subscription protocol", async () => {
 
   expect(mock.sent).toHaveLength(2);
   const unsubscribeRequest = parseSentFrame(mock.sent[1]);
-  expect(unsubscribeRequest.type).toBe("unsubscribe_checkout_diff_request");
+  expect(unsubscribeRequest.type).toBe("checkout.diff.unsubscribe.request");
   expect(unsubscribeRequest.subscriptionId).toBe(subscribeRequest.subscriptionId);
 });
 
@@ -3964,7 +3966,7 @@ test("requests branch suggestions via RPC", async () => {
 
   expect(mock.sent).toHaveLength(1);
   const request = parseSentFrame(mock.sent[0]);
-  expect(request.type).toBe("branch_suggestions_request");
+  expect(request.type).toBe("checkout.suggest_branches.request");
   expect(request.cwd).toBe("/tmp/project");
   expect(request.query).toBe("mai");
   expect(request.limit).toBe(5);
@@ -3974,7 +3976,7 @@ test("requests branch suggestions via RPC", async () => {
     JSON.stringify({
       type: "session",
       message: {
-        type: "branch_suggestions_response",
+        type: "checkout.suggest_branches.response",
         payload: {
           branches: ["main"],
           error: null,
@@ -4012,14 +4014,14 @@ test("reads project config via correlated RPC", async () => {
   expect(mock.sent).toHaveLength(1);
   const request = parseSentFrame(mock.sent[0]);
   expect(request).toEqual({
-    type: "read_project_config_request",
+    type: "project.config.read.request",
     requestId: "read-project-config-1",
     repoRoot: "/repo/app",
   });
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "read_project_config_response",
+      type: "project.config.read.response",
       payload: {
         requestId: "read-project-config-1",
         repoRoot: "/repo/app",
@@ -4065,7 +4067,7 @@ test("writes project config via correlated RPC and returns inline failures", asy
   expect(mock.sent).toHaveLength(1);
   const request = parseSentFrame(mock.sent[0]);
   expect(request).toEqual({
-    type: "write_project_config_request",
+    type: "project.config.write.request",
     requestId: "write-project-config-1",
     repoRoot: "/repo/app",
     config: { worktree: { setup: ["npm install"] } },
@@ -4074,7 +4076,7 @@ test("writes project config via correlated RPC and returns inline failures", asy
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "write_project_config_response",
+      type: "project.config.write.response",
       payload: {
         requestId: "write-project-config-1",
         repoRoot: "/repo/app",
@@ -4129,7 +4131,7 @@ test("requests directory suggestions via RPC", async () => {
 
   expect(mock.sent).toHaveLength(1);
   const request = parseSentFrame(mock.sent[0]);
-  expect(request.type).toBe("directory_suggestions_request");
+  expect(request.type).toBe("project.directory.suggest.request");
   expect(request.query).toBe("proj");
   expect(request.cwd).toBe("/tmp/project");
   expect(request.includeFiles).toBe(true);
@@ -4142,7 +4144,7 @@ test("requests directory suggestions via RPC", async () => {
     JSON.stringify({
       type: "session",
       message: {
-        type: "directory_suggestions_response",
+        type: "project.directory.suggest.response",
         payload: {
           directories: ["/Users/test/projects/byspace"],
           entries: [{ path: "README.md", kind: "file" }],
@@ -4186,7 +4188,7 @@ test("requests checkout merge from base via RPC", async () => {
 
   expect(mock.sent).toHaveLength(1);
   const request = parseSentFrame(mock.sent[0]);
-  expect(request.type).toBe("checkout_merge_from_base_request");
+  expect(request.type).toBe("checkout.merge_from_base.request");
   expect(request.cwd).toBe("/tmp/project");
   expect(request.baseRef).toBe("main");
   expect(request.requireCleanTarget).toBe(true);
@@ -4196,7 +4198,7 @@ test("requests checkout merge from base via RPC", async () => {
     JSON.stringify({
       type: "session",
       message: {
-        type: "checkout_merge_from_base_response",
+        type: "checkout.merge_from_base.response",
         payload: {
           cwd: "/tmp/project",
           requestId: "req-merge-from-base",
@@ -4431,7 +4433,7 @@ test("requests checkout pull via RPC", async () => {
 
   expect(mock.sent).toHaveLength(1);
   const request = parseSentFrame(mock.sent[0]);
-  expect(request.type).toBe("checkout_pull_request");
+  expect(request.type).toBe("checkout.pull.request");
   expect(request.cwd).toBe("/tmp/project");
   expect(request.requestId).toBe("req-pull");
 
@@ -4439,7 +4441,7 @@ test("requests checkout pull via RPC", async () => {
     JSON.stringify({
       type: "session",
       message: {
-        type: "checkout_pull_response",
+        type: "checkout.pull.response",
         payload: {
           cwd: "/tmp/project",
           requestId: "req-pull",
@@ -4604,7 +4606,7 @@ test("resubscribes checkout diff streams after reconnect", async () => {
   const initialRequest = parseSentFrame(first.sent[0]);
   first.triggerMessage(
     wrapSessionMessage({
-      type: "subscribe_checkout_diff_response",
+      type: "checkout.diff.subscribe.response",
       payload: {
         subscriptionId: "checkout-sub-1",
         cwd: "/tmp/project",
@@ -4623,7 +4625,7 @@ test("resubscribes checkout diff streams after reconnect", async () => {
 
   expect(second.sent).toHaveLength(1);
   const request = parseSentFrame(second.sent[0]);
-  expect(request.type).toBe("subscribe_checkout_diff_request");
+  expect(request.type).toBe("checkout.diff.subscribe.request");
   expect(request.subscriptionId).toBe("checkout-sub-1");
   expect(request.cwd).toBe("/tmp/project");
   expect(request.compare).toEqual({ mode: "base", baseRef: "main" });
@@ -4660,7 +4662,7 @@ test("fetches agents via RPC with filters, sort, and pagination", async () => {
 
   expect(mock.sent).toHaveLength(1);
   const request = parseSentFrame(mock.sent[0]);
-  expect(request.type).toBe("fetch_agents_request");
+  expect(request.type).toBe("agent.list.request");
   expect(request.sort).toEqual([
     { key: "status_priority", direction: "asc" },
     { key: "created_at", direction: "desc" },
@@ -4672,7 +4674,7 @@ test("fetches agents via RPC with filters, sort, and pagination", async () => {
     JSON.stringify({
       type: "session",
       message: {
-        type: "fetch_agents_response",
+        type: "agent.list.response",
         payload: {
           requestId: request.requestId,
           subscriptionId: "sub-1",
@@ -4826,7 +4828,7 @@ test("throws a structured handoff resolution error when the operator RPC rejects
   });
 });
 
-test("sends active-scoped fetch_agents_request", async () => {
+test("sends active-scoped agent.list.request", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
 
@@ -4851,7 +4853,7 @@ test("sends active-scoped fetch_agents_request", async () => {
   expect(mock.sent).toHaveLength(1);
   const request = parseSentFrame(mock.sent[0]);
   expect(request).toMatchObject({
-    type: "fetch_agents_request",
+    type: "agent.list.request",
     scope: "active",
   });
 
@@ -4859,7 +4861,7 @@ test("sends active-scoped fetch_agents_request", async () => {
     JSON.stringify({
       type: "session",
       message: {
-        type: "fetch_agents_response",
+        type: "agent.list.response",
         payload: {
           requestId: request.requestId,
           entries: [],
@@ -4903,14 +4905,14 @@ test("fetches paginated agent history separately from active agents", async () =
 
   expect(mock.sent).toHaveLength(1);
   const request = parseSentFrame(mock.sent[0]);
-  expect(request.type).toBe("fetch_agent_history_request");
+  expect(request.type).toBe("agent.history.list.request");
   expect(request.page).toEqual({ limit: 25, cursor: "cursor-1" });
 
   mock.triggerMessage(
     JSON.stringify({
       type: "session",
       message: {
-        type: "fetch_agent_history_response",
+        type: "agent.history.list.response",
         payload: {
           requestId: request.requestId,
           entries: [],
@@ -4964,7 +4966,7 @@ test("fetches scoped recent provider sessions", async () => {
   const request = JSON.parse(String(mock.sent[0])) as {
     type: "session";
     message: {
-      type: "fetch_recent_provider_sessions_request";
+      type: "provider.session.list_recent.request";
       requestId: string;
       cwd?: string;
       providers?: string[];
@@ -4974,7 +4976,7 @@ test("fetches scoped recent provider sessions", async () => {
     };
   };
   expect(request.message).toMatchObject({
-    type: "fetch_recent_provider_sessions_request",
+    type: "provider.session.list_recent.request",
     cwd: "/tmp/repo",
     providers: ["my-claude"],
     since: "2026-04-30T00:00:00.000Z",
@@ -4986,7 +4988,7 @@ test("fetches scoped recent provider sessions", async () => {
     JSON.stringify({
       type: "session",
       message: {
-        type: "fetch_recent_provider_sessions_response",
+        type: "provider.session.list_recent.response",
         payload: {
           requestId: request.message.requestId,
           entries: [
@@ -5050,7 +5052,7 @@ test("imports an agent by provider handle id", async () => {
   const request = JSON.parse(String(mock.sent[0])) as {
     type: "session";
     message: {
-      type: "import_agent_request";
+      type: "agent.import.request";
       requestId: string;
       providerId?: string;
       providerHandleId?: string;
@@ -5059,7 +5061,7 @@ test("imports an agent by provider handle id", async () => {
     };
   };
   expect(request.message).toMatchObject({
-    type: "import_agent_request",
+    type: "agent.import.request",
     providerId: "custom-codex",
     providerHandleId: "thread-1",
     cwd: "/tmp/repo",
@@ -5068,7 +5070,7 @@ test("imports an agent by provider handle id", async () => {
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "status",
+      type: "agent.import.response",
       payload: {
         status: "agent_resumed",
         requestId: request.message.requestId,
@@ -5181,13 +5183,13 @@ test("lists available providers via RPC", async () => {
   expect(mock.sent).toHaveLength(1);
 
   const request = parseSentFrame(mock.sent[0]);
-  expect(request.type).toBe("list_available_providers_request");
+  expect(request.type).toBe("provider.availability.list.request");
 
   mock.triggerMessage(
     JSON.stringify({
       type: "session",
       message: {
-        type: "list_available_providers_response",
+        type: "provider.availability.list.response",
         payload: {
           providers: [
             { provider: "claude", available: true, error: null },
@@ -5229,14 +5231,14 @@ test("requests provider snapshots conditionally and expands the compact response
   const promise = connection.getProvidersSnapshot({ cwd: "/repo", ifNoneMatch: "previous-hash" });
   const request = parseSentFrame(mock.sent[0]);
   expect(request).toMatchObject({
-    type: "get_providers_snapshot_request",
+    type: "provider.snapshot.get.request",
     cwd: "/repo",
     ifNoneMatch: "previous-hash",
   });
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "get_providers_snapshot_response",
+      type: "provider.snapshot.get.response",
       payload: {
         entries: [],
         compactSnapshot: {
@@ -5317,7 +5319,7 @@ test("lists commands with draft config via RPC", async () => {
   expect(mock.sent).toHaveLength(1);
 
   const request = parseSentFrame(mock.sent[0]);
-  expect(request.type).toBe("list_commands_request");
+  expect(request.type).toBe("agent.commands.list.request");
   expect(request.agentId).toBe("__new_agent__");
   expect(request.draftConfig).toEqual({
     provider: "codex",
@@ -5331,7 +5333,7 @@ test("lists commands with draft config via RPC", async () => {
     JSON.stringify({
       type: "session",
       message: {
-        type: "list_commands_response",
+        type: "agent.commands.list.response",
         payload: {
           agentId: "__new_agent__",
           commands: [{ name: "help", description: "Show help", argumentHint: "" }],
@@ -5374,7 +5376,7 @@ test("lists commands with explicit requestId via RPC", async () => {
   expect(mock.sent).toHaveLength(1);
 
   const request = parseSentFrame(mock.sent[0]);
-  expect(request.type).toBe("list_commands_request");
+  expect(request.type).toBe("agent.commands.list.request");
   expect(request.agentId).toBe("agent-1");
   expect(request.requestId).toBe("req-commands");
   expect(request.draftConfig).toBeUndefined();
@@ -5383,7 +5385,7 @@ test("lists commands with explicit requestId via RPC", async () => {
     JSON.stringify({
       type: "session",
       message: {
-        type: "list_commands_response",
+        type: "agent.commands.list.response",
         payload: {
           agentId: "agent-1",
           commands: [],
@@ -5430,7 +5432,7 @@ test("emits output events for the active terminal stream", async () => {
   const subscribePromise = connection.terminal.subscribeTerminal("term-1", "sub-1");
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "subscribe_terminal_response",
+      type: "terminal.subscribe.response",
       payload: {
         terminalId: "term-1",
         slot: 11,
@@ -5482,7 +5484,7 @@ test("emits snapshot events for the subscribed terminal stream", async () => {
   const subscribePromise = connection.terminal.subscribeTerminal("term-1", "sub-2");
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "subscribe_terminal_response",
+      type: "terminal.subscribe.response",
       payload: {
         terminalId: "term-1",
         slot: 12,
@@ -5531,7 +5533,7 @@ test("sends input and resize frames for the subscribed terminal slot", async () 
   const subscribePromise = connection.terminal.subscribeTerminal("term-1", "sub-3");
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "subscribe_terminal_response",
+      type: "terminal.subscribe.response",
       payload: {
         terminalId: "term-1",
         slot: 13,
@@ -5597,7 +5599,7 @@ test("routes concurrent terminal stream frames by slot", async () => {
   const subscribeFirstPromise = connection.terminal.subscribeTerminal("term-1", "sub-multi-1");
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "subscribe_terminal_response",
+      type: "terminal.subscribe.response",
       payload: {
         terminalId: "term-1",
         slot: 21,
@@ -5611,7 +5613,7 @@ test("routes concurrent terminal stream frames by slot", async () => {
   const subscribeSecondPromise = connection.terminal.subscribeTerminal("term-2", "sub-multi-2");
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "subscribe_terminal_response",
+      type: "terminal.subscribe.response",
       payload: {
         terminalId: "term-2",
         slot: 22,
@@ -5687,7 +5689,7 @@ test("ignores terminal stream frames after terminal_stream_exit", async () => {
   const subscribePromise = connection.terminal.subscribeTerminal("term-1", "sub-4");
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "subscribe_terminal_response",
+      type: "terminal.subscribe.response",
       payload: {
         terminalId: "term-1",
         slot: 14,
@@ -5845,7 +5847,7 @@ test("drops legacy agent_stream tool_call payloads and logs validation warning",
   expect(logger.warn).toHaveBeenCalled();
 });
 
-test("parses canonical fetch_agent_timeline_response payloads without crashing", async () => {
+test("parses canonical agent.timeline.get.response payloads without crashing", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
 
@@ -5863,13 +5865,13 @@ test("parses canonical fetch_agent_timeline_response payloads without crashing",
   await connectPromise;
 
   const received: unknown[] = [];
-  const unsubscribe = connection.on("fetch_agent_timeline_response", (msg) => {
+  const unsubscribe = connection.on("agent.timeline.get.response", (msg) => {
     received.push(msg);
   });
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "fetch_agent_timeline_response",
+      type: "agent.timeline.get.response",
       payload: {
         requestId: "req-1",
         agentId: "agent_cli",
@@ -5959,7 +5961,7 @@ test("rejects and logs a correlated response that violates the protocol schema",
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "fetch_agent_timeline_response",
+      type: "agent.timeline.get.response",
       payload: {
         requestId: "req-invalid",
         agentId: "agent_cli",
@@ -6006,7 +6008,7 @@ test("rejects and logs a correlated response that violates the protocol schema",
     message: expect.stringMatching(/validation/i),
   });
   expect(warnings).toEqual([
-    "Message validation failed: fetch_agent_timeline_response (envelope session)",
+    "Message validation failed: agent.timeline.get.response (envelope session)",
   ]);
 });
 
@@ -6142,17 +6144,17 @@ test("sends subscribe/unsubscribe terminals messages", async () => {
   expect(mock.sent).toHaveLength(2);
   expect(JSON.parse(assertStr(mock.sent[0]))).toEqual({
     type: "session",
-    message: {
-      type: "subscribe_terminals_request",
+    message: expect.objectContaining({
+      type: "terminal.list.subscribe.request",
       cwd: "/tmp/project",
-    },
+    }),
   });
   expect(JSON.parse(assertStr(mock.sent[1]))).toEqual({
     type: "session",
-    message: {
-      type: "unsubscribe_terminals_request",
+    message: expect.objectContaining({
+      type: "terminal.list.unsubscribe.request",
       cwd: "/tmp/project",
-    },
+    }),
   });
 });
 
@@ -6179,28 +6181,34 @@ test("resubscribes active terminal directory scopes after reconnect", async () =
   await initialConnect;
 
   connection.terminal.subscribeTerminals({ cwd: "/tmp/project", workspaceId: "wks_1" });
-  expect(parseSentFrame(first.sent[0])).toEqual({
-    type: "subscribe_terminals_request",
-    cwd: "/tmp/project",
-    workspaceId: "wks_1",
-  });
+  expect(parseSentFrame(first.sent[0])).toEqual(
+    expect.objectContaining({
+      type: "terminal.list.subscribe.request",
+      cwd: "/tmp/project",
+      workspaceId: "wks_1",
+    }),
+  );
 
   first.triggerClose({ code: 1001, reason: "link dropped" });
   const reconnecting = connection.connect();
   second.triggerOpen();
   await reconnecting;
 
-  expect(parseSentFrame(second.sent[0])).toEqual({
-    type: "subscribe_terminals_request",
-    cwd: "/tmp/project",
-    workspaceId: "wks_1",
-  });
+  expect(parseSentFrame(second.sent[0])).toEqual(
+    expect.objectContaining({
+      type: "terminal.list.subscribe.request",
+      cwd: "/tmp/project",
+      workspaceId: "wks_1",
+    }),
+  );
   connection.terminal.unsubscribeTerminals({ cwd: "/tmp/project", workspaceId: "wks_1" });
-  expect(parseSentFrame(second.sent[1])).toEqual({
-    type: "unsubscribe_terminals_request",
-    cwd: "/tmp/project",
-    workspaceId: "wks_1",
-  });
+  expect(parseSentFrame(second.sent[1])).toEqual(
+    expect.objectContaining({
+      type: "terminal.list.unsubscribe.request",
+      cwd: "/tmp/project",
+      workspaceId: "wks_1",
+    }),
+  );
 });
 
 test("dispatches terminals_changed events to typed listeners", async () => {
@@ -6253,7 +6261,7 @@ test("dispatches terminals_changed events to typed listeners", async () => {
   ]);
 });
 
-test("sends close_items_request and resolves close_items_response", async () => {
+test("sends agent.close_items.request and resolves agent.close_items.response", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
 
@@ -6281,7 +6289,7 @@ test("sends close_items_request and resolves close_items_response", async () => 
   expect(JSON.parse(assertStr(mock.sent[0]))).toEqual({
     type: "session",
     message: {
-      type: "close_items_request",
+      type: "agent.close_items.request",
       agentIds: ["agent-1"],
       terminalIds: ["term-1"],
       requestId: "req-close-items",
@@ -6290,7 +6298,7 @@ test("sends close_items_request and resolves close_items_response", async () => 
 
   mock.triggerMessage(
     wrapSessionMessage({
-      type: "close_items_response",
+      type: "agent.close_items.response",
       payload: {
         agents: [{ agentId: "agent-1", archivedAt: "2026-04-01T00:00:00.000Z" }],
         terminals: [{ terminalId: "term-1", success: true }],
@@ -6329,7 +6337,7 @@ test("waitForFinish with timeout=0 omits timeoutMs and has no connection deadlin
 
     expect(mock.sent).toHaveLength(1);
     const request = parseSentFrame(mock.sent[0]);
-    expect(request.type).toBe("wait_for_finish_request");
+    expect(request.type).toBe("agent.wait_for_finish.request");
     expect(request.agentId).toBe("agent-wait-zero-timeout");
     expect(request).not.toHaveProperty("timeoutMs");
 
@@ -6350,7 +6358,7 @@ test("waitForFinish with timeout=0 omits timeoutMs and has no connection deadlin
 
     mock.triggerMessage(
       wrapSessionMessage({
-        type: "wait_for_finish_response",
+        type: "agent.wait_for_finish.response",
         payload: {
           requestId: request.requestId,
           status: "idle",
@@ -6413,7 +6421,7 @@ test("wire snapshot callers own expansion and receive hash references unchanged"
     requestId: sent.requestId,
   };
   transport.triggerMessage(
-    wrapSessionMessage({ type: "get_providers_snapshot_response", payload: body }),
+    wrapSessionMessage({ type: "provider.snapshot.get.response", payload: body }),
   );
   expect(await request).toEqual(body);
 });

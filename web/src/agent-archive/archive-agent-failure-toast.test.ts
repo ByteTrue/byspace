@@ -7,7 +7,7 @@ function rpcError(detail: string, code?: string): DaemonRpcError {
   return new DaemonRpcError({
     requestId: "req-1",
     error: detail,
-    requestType: "archive_agent_request",
+    requestType: "agent.archive.request",
     ...(code ? { code } : {}),
   });
 }

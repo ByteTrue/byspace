@@ -120,9 +120,9 @@ function defaultResponses(): RequestHandler {
   return (message) => {
     const requestId = message.requestId ?? "";
     switch (message.type) {
-      case "fetch_agents_request":
+      case "agent.list.request":
         return {
-          type: "fetch_agents_response",
+          type: "agent.list.response",
           payload: {
             requestId,
             entries: [],
@@ -131,21 +131,21 @@ function defaultResponses(): RequestHandler {
         };
       case "project.list.request":
         return { type: "project.list.response", payload: { requestId, projects: [] } };
-      case "list_terminals_request":
-        return { type: "list_terminals_response", payload: { requestId, terminals: [] } };
+      case "terminal.list.request":
+        return { type: "terminal.list.response", payload: { requestId, terminals: [] } };
       case "hosts.route.open.request":
         return {
           type: "hosts.route.open.response",
           payload: { requestId, routeId: "route-1" },
         };
-      case "schedule/list":
+      case "schedule.list.request":
         return {
-          type: "schedule/list/response",
+          type: "schedule.list.response",
           payload: { requestId, schedules: [], error: null },
         };
-      case "checkout_status_request":
+      case "checkout.get_status.request":
         return {
-          type: "checkout_status_response",
+          type: "checkout.get_status.response",
           payload: {
             cwd: "/repo",
             error: null,
@@ -163,9 +163,9 @@ function defaultResponses(): RequestHandler {
             remoteUrl: null,
           },
         };
-      case "get_daemon_config_request":
+      case "daemon.config.get.request":
         return {
-          type: "get_daemon_config_response",
+          type: "daemon.config.get.response",
           payload: {
             requestId,
             config: {
@@ -182,9 +182,9 @@ function defaultResponses(): RequestHandler {
             },
           },
         };
-      case "get_providers_snapshot_request":
+      case "provider.snapshot.get.request":
         return {
-          type: "get_providers_snapshot_response",
+          type: "provider.snapshot.get.response",
           payload: {
             entries: [],
             compactSnapshot: { entries: [], thinkingSets: [] },
@@ -366,12 +366,12 @@ test("one connection serves every domain client over the same transport kernel",
         .map((frame) => frame.message?.type)
         .sort(),
     ).toEqual([
-      "fetch_agents_request",
+      "agent.list.request",
       "hosts.route.open.request",
-      "list_terminals_request",
       "mcp_server.approvals.decide.request",
       "project.list.request",
-      "schedule/list",
+      "schedule.list.request",
+      "terminal.list.request",
     ]);
   } finally {
     await connection.close();
@@ -411,8 +411,8 @@ test("retained access, provider, config, and chief entries share the transport k
     ).toEqual([
       "access.status.get.request",
       "chief.get_status.request",
-      "get_daemon_config_request",
-      "get_providers_snapshot_request",
+      "daemon.config.get.request",
+      "provider.snapshot.get.request",
     ]);
   } finally {
     await connection.close();
@@ -466,13 +466,13 @@ test("host domain event methods subscribe and release on the shared connection",
 test("domain clients surface daemon RPC errors and the connection recovers", async () => {
   let failed = false;
   const harness = createHarness((message) => {
-    if (message.type === "schedule/list" && !failed) {
+    if (message.type === "schedule.list.request" && !failed) {
       failed = true;
       return {
         type: "rpc_error",
         payload: {
           requestId: message.requestId ?? "",
-          requestType: "schedule/list",
+          requestType: "schedule.list.request",
           error: "schedule host unavailable",
           code: "unavailable",
         },
@@ -501,7 +501,7 @@ test("domain clients surface daemon RPC errors and the connection recovers", asy
     expect(failure).toMatchObject({
       detail: "schedule host unavailable",
       code: "unavailable",
-      requestType: "schedule/list",
+      requestType: "schedule.list.request",
     });
 
     await expect(connection.schedules.scheduleList()).resolves.toMatchObject({
@@ -564,7 +564,7 @@ test("domain clients use the replacement transport after reconnect", async () =>
 
     expect(
       [...first.sent, ...second.sent].filter(
-        (frame) => frame.type === "session" && frame.message?.type === "schedule/list",
+        (frame) => frame.type === "session" && frame.message?.type === "schedule.list.request",
       ),
     ).toHaveLength(2);
   } finally {
@@ -575,13 +575,13 @@ test("domain clients use the replacement transport after reconnect", async () =>
 test("a migrated caller keeps errors and reconnect recovery through its workspaceGit handle", async () => {
   let failNext = true;
   const first = createHarness((message) => {
-    if (message.type === "checkout_status_request" && failNext) {
+    if (message.type === "checkout.get_status.request" && failNext) {
       failNext = false;
       return {
         type: "rpc_error",
         payload: {
           requestId: message.requestId ?? "",
-          requestType: "checkout_status_request",
+          requestType: "checkout.get_status.request",
           error: "checkout unavailable",
           code: "unavailable",
         },
@@ -613,7 +613,7 @@ test("a migrated caller keeps errors and reconnect recovery through its workspac
     ).rejects.toMatchObject({
       detail: "checkout unavailable",
       code: "unavailable",
-      requestType: "checkout_status_request",
+      requestType: "checkout.get_status.request",
     });
 
     first.triggerClose({ code: 1001, reason: "link dropped" });
@@ -627,7 +627,8 @@ test("a migrated caller keeps errors and reconnect recovery through its workspac
     ).resolves.toMatchObject({ cwd: "/repo", requestId: expect.any(String), isGit: false });
     expect(
       second.sent.some(
-        (frame) => frame.type === "session" && frame.message?.type === "checkout_status_request",
+        (frame) =>
+          frame.type === "session" && frame.message?.type === "checkout.get_status.request",
       ),
     ).toBe(true);
   } finally {
@@ -638,13 +639,13 @@ test("a migrated caller keeps errors and reconnect recovery through its workspac
 test("a migrated caller keeps errors and reconnect recovery through its workspaceGit handle", async () => {
   let failNext = true;
   const first = createHarness((message) => {
-    if (message.type === "checkout_status_request" && failNext) {
+    if (message.type === "checkout.get_status.request" && failNext) {
       failNext = false;
       return {
         type: "rpc_error",
         payload: {
           requestId: message.requestId ?? "",
-          requestType: "checkout_status_request",
+          requestType: "checkout.get_status.request",
           error: "checkout unavailable",
           code: "unavailable",
         },
@@ -676,7 +677,7 @@ test("a migrated caller keeps errors and reconnect recovery through its workspac
     ).rejects.toMatchObject({
       detail: "checkout unavailable",
       code: "unavailable",
-      requestType: "checkout_status_request",
+      requestType: "checkout.get_status.request",
     });
 
     first.triggerClose({ code: 1001, reason: "link dropped" });
@@ -690,7 +691,8 @@ test("a migrated caller keeps errors and reconnect recovery through its workspac
     ).resolves.toMatchObject({ cwd: "/repo", requestId: expect.any(String), isGit: false });
     expect(
       second.sent.some(
-        (frame) => frame.type === "session" && frame.message?.type === "checkout_status_request",
+        (frame) =>
+          frame.type === "session" && frame.message?.type === "checkout.get_status.request",
       ),
     ).toBe(true);
   } finally {

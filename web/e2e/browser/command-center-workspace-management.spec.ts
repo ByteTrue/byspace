@@ -211,7 +211,7 @@ test.describe("Command center workspace management", () => {
       await page.keyboard.press("ControlOrMeta+Shift+Y");
       await expect.poll(() => activeWorkspaceIds(first)).not.toContain(current.workspaceId);
       expect(await activeWorkspaceIds(first)).toContain(first.workspaceId);
-      expect(gate.getConnectionRequestCount("archive_workspace_request")).toBe(1);
+      expect(gate.getConnectionRequestCount("workspace.archive.request")).toBe(1);
     } finally {
       await current.cleanup();
       await first.cleanup();

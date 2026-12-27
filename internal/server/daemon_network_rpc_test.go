@@ -30,14 +30,14 @@ func TestSetDaemonConfigTogglesLANThroughDaemonListen(t *testing.T) {
 	patch := func(config map[string]any) map[string]any {
 		t.Helper()
 		frame, _ := json.Marshal(map[string]any{"type": "session", "message": map[string]any{
-			"type":      "set_daemon_config_request",
+			"type":      "daemon.config.set.request",
 			"requestId": "req_network",
 			"config":    config,
 		}})
 		if err := ws.Write(ctx, websocket.MessageText, frame); err != nil {
 			t.Fatal(err)
 		}
-		return readUntilSessionType(t, ctx, ws, "set_daemon_config_response", "")
+		return readUntilSessionType(t, ctx, ws, "daemon.config.set.response", "")
 	}
 	setPassword := func(password any) map[string]any {
 		t.Helper()
@@ -147,11 +147,11 @@ func TestRawListenAndRelayConfigPatchesEnforcePasswordInvariant(t *testing.T) {
 	patch := func(config map[string]any) map[string]any {
 		t.Helper()
 		sendSessionFrame(t, ctx, ws, map[string]any{
-			"type":      "set_daemon_config_request",
+			"type":      "daemon.config.set.request",
 			"requestId": "raw_invariant",
 			"config":    config,
 		})
-		return readUntilSessionType(t, ctx, ws, "set_daemon_config_response", "")
+		return readUntilSessionType(t, ctx, ws, "daemon.config.set.response", "")
 	}
 	if resp := patch(map[string]any{"listen": "0.0.0.0:6777"}); resp["error"] == nil {
 		t.Fatal("raw listen patch opened LAN without a password")

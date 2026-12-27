@@ -45,7 +45,7 @@ type Subscription struct {
 	Auth     string // base64url, 16 bytes
 }
 
-// ParseSubscription reads the opaque token a browser sent in register_push_token.
+// ParseSubscription reads the opaque token a browser sent in push.register.request.
 //
 // Keeping the subscription inside the existing token field is what lets one token store carry
 // both Expo tokens and browser subscriptions without a protocol change.

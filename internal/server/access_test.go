@@ -349,7 +349,7 @@ func TestAccessRPCsPolicyEvictionAndSessionScope(t *testing.T) {
 	}
 
 	sendSessionFrame(t, ctx, freshWS, map[string]any{
-		"type": "create_agent_request", "requestId": "create_1",
+		"type": "agent.create.request", "requestId": "create_1",
 		"config": map[string]any{"provider": "pi", "cwd": "/tmp/outside-scope"},
 	})
 	denied := readUntilSessionType(t, ctx, freshWS, "rpc_error", "")
@@ -357,7 +357,7 @@ func TestAccessRPCsPolicyEvictionAndSessionScope(t *testing.T) {
 		t.Fatalf("scoped denial = %+v", denied)
 	}
 	sendSessionFrame(t, ctx, freshWS, map[string]any{
-		"type": "fetch_agent_request", "requestId": "fetch_1", "agentId": "agent_missing",
+		"type": "agent.get.request", "requestId": "fetch_1", "agentId": "agent_missing",
 	})
 	denied = readUntilSessionType(t, ctx, freshWS, "rpc_error", "")
 	if denied["code"] != "access_denied" {

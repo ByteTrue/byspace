@@ -44,7 +44,7 @@ type setupSnapshot struct {
 	mu            sync.Mutex
 }
 
-// handleWorkspaceSetupProject serves workspace.setup.run.request and workspace_setup_status_request.
+// handleWorkspaceSetupProject serves workspace.setup.run.request and workspace.setup.get_status.request.
 // It runs the project's `setup` commands from byspace.json inside a real PTY-free shell and streams nothing
 // the frontend does not ask for, keeping the snapshot available for later status polls.
 func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
@@ -54,7 +54,7 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	if msgType == "workspace_setup_status_request" {
+	if msgType == "workspace.setup.get_status.request" {
 		s.mu.Lock()
 		snap := s.setupSnapshots[req.WorkspaceID]
 		s.mu.Unlock()
@@ -65,7 +65,7 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 		if snap != nil {
 			snapshot = s.setupSnapshotPayload(snap)["snapshot"]
 		}
-		_ = s.sendSessionMsg(ctx, sink, "workspace_setup_status_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "workspace.setup.get_status.response", map[string]any{
 			"requestId":   req.RequestID,
 			"workspaceId": req.WorkspaceID,
 			"snapshot":    snapshot,

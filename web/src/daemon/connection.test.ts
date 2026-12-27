@@ -110,10 +110,10 @@ test("provider references fetch a body only for interested SDK listeners", async
     );
     h.receive({ type: "providers_snapshot_update", payload });
     h.receive({ type: "providers_snapshot_update", payload });
-    const requests = h.sent.filter((f) => f.message?.type === "get_providers_snapshot_request");
+    const requests = h.sent.filter((f) => f.message?.type === "provider.snapshot.get.request");
     expect(requests).toHaveLength(1);
     h.receive({
-      type: "get_providers_snapshot_response",
+      type: "provider.snapshot.get.response",
       payload: {
         ...payload,
         requestId: requests[0].message?.requestId,
@@ -145,7 +145,7 @@ test("provider references fetch a body only for interested SDK listeners", async
       ]);
     off();
     h.receive({ type: "providers_snapshot_update", payload: { ...payload, snapshotHash: "next" } });
-    expect(h.sent.filter((f) => f.message?.type === "get_providers_snapshot_request")).toHaveLength(
+    expect(h.sent.filter((f) => f.message?.type === "provider.snapshot.get.request")).toHaveLength(
       1,
     );
   } finally {
@@ -220,7 +220,7 @@ test("an unresolved provider reference is fetched again after reconnect", async 
   const h = connection();
   const received: unknown[] = [];
   const payload = { entries: [], snapshotHash: "updated", generatedAt: "2026-09-08T00:00:00.000Z" };
-  const requests = () => h.sent.filter((f) => f.message?.type === "get_providers_snapshot_request");
+  const requests = () => h.sent.filter((f) => f.message?.type === "provider.snapshot.get.request");
   try {
     const connect = h.connection.connect();
     h.open();
@@ -238,7 +238,7 @@ test("an unresolved provider reference is fetched again after reconnect", async 
     await reconnect;
     expect(requests()).toHaveLength(2);
     h.receive({
-      type: "get_providers_snapshot_response",
+      type: "provider.snapshot.get.response",
       payload: {
         ...payload,
         requestId: requests()[1].message?.requestId,
@@ -297,7 +297,7 @@ test("unsubscribing while disconnected discards unresolved provider demand", asy
     const reconnect = h.connection.connect();
     h.open();
     await reconnect;
-    expect(h.sent.filter((f) => f.message?.type === "get_providers_snapshot_request")).toHaveLength(
+    expect(h.sent.filter((f) => f.message?.type === "provider.snapshot.get.request")).toHaveLength(
       1,
     );
   } finally {

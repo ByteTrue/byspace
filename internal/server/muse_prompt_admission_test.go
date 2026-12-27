@@ -125,12 +125,12 @@ func TestAcceptedPromptFailureBeforeTurnStartedSettlesTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first := deliveryRequest(t, srv, `{"type":"send_agent_message_request","requestId":"first","agentId":"muse-notify-parent","text":"first"}`, "send_agent_message_response")
+	first := deliveryRequest(t, srv, `{"type":"agent.message.send.request","requestId":"first","agentId":"muse-notify-parent","text":"first"}`, "agent.message.send.response")
 	if first["accepted"] != true {
 		t.Fatalf("first send: %v", first)
 	}
-	_ = deliveryRequest(t, srv, `{"type":"list_commands_request","requestId":"finish-first","agentId":"muse-notify-parent"}`, "list_commands_response")
-	firstDone := deliveryRequest(t, srv, `{"type":"wait_for_finish_request","requestId":"wait-first","agentId":"muse-notify-parent","turn":{},"timeoutMs":5000}`, "wait_for_finish_response")
+	_ = deliveryRequest(t, srv, `{"type":"agent.commands.list.request","requestId":"finish-first","agentId":"muse-notify-parent"}`, "agent.commands.list.response")
+	firstDone := deliveryRequest(t, srv, `{"type":"agent.wait_for_finish.request","requestId":"wait-first","agentId":"muse-notify-parent","turn":{},"timeoutMs":5000}`, "agent.wait_for_finish.response")
 	if firstDone["state"] != "completed" || firstDone["status"] != "idle" {
 		t.Fatalf("first turn did not complete: %v", firstDone)
 	}
@@ -138,8 +138,8 @@ func TestAcceptedPromptFailureBeforeTurnStartedSettlesTurn(t *testing.T) {
 	// The notification prompt is accepted, promptSession returns and the caller
 	// releases its admission, but the fixture has not delivered turn/started yet.
 	srv.notifyParentChildFinished(context.Background(), child.ID, "build", finishReasonFinished)
-	_ = deliveryRequest(t, srv, `{"type":"list_commands_request","requestId":"crash-second","agentId":"muse-notify-parent"}`, "list_commands_response")
-	secondDone := deliveryRequest(t, srv, `{"type":"wait_for_finish_request","requestId":"wait-second","agentId":"muse-notify-parent","turn":{},"timeoutMs":5000}`, "wait_for_finish_response")
+	_ = deliveryRequest(t, srv, `{"type":"agent.commands.list.request","requestId":"crash-second","agentId":"muse-notify-parent"}`, "agent.commands.list.response")
+	secondDone := deliveryRequest(t, srv, `{"type":"agent.wait_for_finish.request","requestId":"wait-second","agentId":"muse-notify-parent","turn":{},"timeoutMs":5000}`, "agent.wait_for_finish.response")
 	if secondDone["state"] != "failed" || secondDone["status"] != "error" {
 		t.Fatalf("accepted prompt failure was not settled: %v", secondDone)
 	}
@@ -147,7 +147,7 @@ func TestAcceptedPromptFailureBeforeTurnStartedSettlesTurn(t *testing.T) {
 	if !strings.Contains(errText, "exit status 1") {
 		t.Fatalf("turn failure error = %q, want process exit", errText)
 	}
-	agent := deliveryRequest(t, srv, `{"type":"fetch_agent_request","requestId":"fetch","agentId":"muse-notify-parent"}`, "fetch_agent_response")
+	agent := deliveryRequest(t, srv, `{"type":"agent.get.request","requestId":"fetch","agentId":"muse-notify-parent"}`, "agent.get.response")
 	snapshot, _ := agent["agent"].(map[string]any)
 	lastError, _ := snapshot["lastError"].(string)
 	if !strings.Contains(lastError, "exit status 1") {

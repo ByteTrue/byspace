@@ -45,7 +45,7 @@ func TestNativeOptionControlAppliesOnlyExplicitAutoAccept(t *testing.T) {
 				if bundle {
 					srv.handleAgentConfigApply(t.Context(), sink, request(t, map[string]any{"agentId": rec.ID, "config": map[string]any{"featureValues": map[string]any{"auto_accept": true}}}))
 				} else {
-					srv.handleAgentParityOps(t.Context(), sink, "set_agent_feature_request", request(t, map[string]any{"agentId": rec.ID, "featureId": "auto_accept", "value": true}))
+					srv.handleAgentParityOps(t.Context(), sink, "agent.feature.set.request", request(t, map[string]any{"agentId": rec.ID, "featureId": "auto_accept", "value": true}))
 				}
 				if responsePayload(t, sink)["accepted"] != !reject {
 					t.Fatal(responsePayload(t, sink))

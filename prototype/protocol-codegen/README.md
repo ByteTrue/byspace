@@ -3,7 +3,7 @@
 > **Prototype only.** This branch answers one question and is not a production migration.
 > Question: **can one pure structural contract generate a compilable Go DTO and a TypeScript
 > validator that are equivalent to the current real contracts for `server_info`,
-> `create_byspace_worktree_request`, and `providers_snapshot_update`?**
+> `workspace.worktree.create.request`, and `providers_snapshot_update`?**
 
 Base: `168d8b1e1cbe1a7e5bb2c3feea97d0724ac670d1` (H1 initial protocol submodule resolver).
 Branch: `prototype/protocol-codegen`. No UI, daemon, credentials, `node_modules` edits, zod-aot
@@ -35,18 +35,18 @@ node --test prototype/protocol-codegen/codegen.test.mjs
 
 ## What is in the prototype
 
-| File                                  | Role                                                                                                                                                                                                                                      |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `contract.json`                       | One language-neutral, pure structural contract: 3 message roots + nested named types, optional/nullable/default-leaf/unknown-key policy, constraints and a discriminated union.                                                           |
-| `generate.mjs`                        | Self-contained generator (no npm imports, no zod-aot, no patches): contract -> standalone TypeScript validator and Go DTO. Validates the contract (defaults only on primitive leaves, refs, union discriminators).                        |
-| `cases.json`                          | 64 real-shape cases (positive and negative) covering real nested declarations, optional/nullable fields, defaults, passthrough/strip, error paths, and the three messages' current semantics.                                             |
-| `generated/protocol_validator.gen.ts` | Deterministic generated TypeScript validator exporting `prototypeSchemas.{server_info,create_byspace_worktree_request,providers_snapshot_update}` (`safeParse` with `{path, code, message}` issues + `parse` throwing `ValidationError`). |
-| `generated/protocol_dto.go`           | Deterministic generated Go DTO (`protocoldto` package) including `Nullable[T]` presence-aware wrapper and a flattened discriminated-union DTO.                                                                                            |
-| `harness/main.go`                     | Real Go `encoding/json` decode + re-marshal harness over `cases.json`.                                                                                                                                                                    |
-| `run.mjs`                             | One-click evidence runner (generation determinism, Source-of-truth alignment with H1 `scripts/protocol-source.mjs`, TS/Go compile timing, TS vs Zod equivalence, Go DTO behavior, artifact size, report writer).                          |
-| `codegen.test.mjs`                    | `node:test` behavioral checks.                                                                                                                                                                                                            |
-| `evidence/report.json`                | Machine-readable evidence: per-case results, error paths, diffs, measurements.                                                                                                                                                            |
-| `evidence/report.md`                  | Human-readable summary generated from the same run.                                                                                                                                                                                       |
+| File                                  | Role                                                                                                                                                                                                                                        |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `contract.json`                       | One language-neutral, pure structural contract: 3 message roots + nested named types, optional/nullable/default-leaf/unknown-key policy, constraints and a discriminated union.                                                             |
+| `generate.mjs`                        | Self-contained generator (no npm imports, no zod-aot, no patches): contract -> standalone TypeScript validator and Go DTO. Validates the contract (defaults only on primitive leaves, refs, union discriminators).                          |
+| `cases.json`                          | 64 real-shape cases (positive and negative) covering real nested declarations, optional/nullable fields, defaults, passthrough/strip, error paths, and the three messages' current semantics.                                               |
+| `generated/protocol_validator.gen.ts` | Deterministic generated TypeScript validator exporting `prototypeSchemas.{server_info,workspace.worktree.create.request,providers_snapshot_update}` (`safeParse` with `{path, code, message}` issues + `parse` throwing `ValidationError`). |
+| `generated/protocol_dto.go`           | Deterministic generated Go DTO (`protocoldto` package) including `Nullable[T]` presence-aware wrapper and a flattened discriminated-union DTO.                                                                                              |
+| `harness/main.go`                     | Real Go `encoding/json` decode + re-marshal harness over `cases.json`.                                                                                                                                                                      |
+| `run.mjs`                             | One-click evidence runner (generation determinism, Source-of-truth alignment with H1 `scripts/protocol-source.mjs`, TS/Go compile timing, TS vs Zod equivalence, Go DTO behavior, artifact size, report writer).                            |
+| `codegen.test.mjs`                    | `node:test` behavioral checks.                                                                                                                                                                                                              |
+| `evidence/report.json`                | Machine-readable evidence: per-case results, error paths, diffs, measurements.                                                                                                                                                              |
+| `evidence/report.md`                  | Human-readable summary generated from the same run.                                                                                                                                                                                         |
 
 ## Verdict (measured on this worktree)
 
@@ -55,11 +55,11 @@ node --test prototype/protocol-codegen/codegen.test.mjs
 - **Structural cases: 64/64 equivalent** for acceptance, parsed output, and error paths.
 - **All corpus cases: 64/64 equivalent.**
 
-| Message                           | Full corpus | Pure structural | Acceptance | Output on mutual accept | Error paths on mutual reject |
-| --------------------------------- | ----------- | --------------- | ---------- | ----------------------- | ---------------------------- |
-| `server_info`                     | 18/18       | 18/18           | 18/18      | 8/8                     | 10/10                        |
-| `providers_snapshot_update`       | 21/21       | 21/21           | 21/21      | 5/5                     | 16/16                        |
-| `create_byspace_worktree_request` | 25/25       | 25/25           | 25/25      | 7/7                     | 18/18                        |
+| Message                             | Full corpus | Pure structural | Acceptance | Output on mutual accept | Error paths on mutual reject |
+| ----------------------------------- | ----------- | --------------- | ---------- | ----------------------- | ---------------------------- |
+| `server_info`                       | 18/18       | 18/18           | 18/18      | 8/8                     | 10/10                        |
+| `providers_snapshot_update`         | 21/21       | 21/21           | 21/21      | 5/5                     | 16/16                        |
+| `workspace.worktree.create.request` | 25/25       | 25/25           | 25/25      | 7/7                     | 18/18                        |
 
 The contract was checked against the H1 real declaration resolver for 21 named types
 (`scripts/protocol-source.mjs` `analyzeProtocol().schemaMap()`) and matched fields, optional sets,

@@ -110,7 +110,7 @@ test("profile editor preserves opaque options and a cross-Provider profile reach
     const server = ws.connectToServer();
     ws.onMessage((raw) => {
       const envelope = JSON.parse(raw.toString());
-      if (envelope.message?.type === "create_agent_request") creates.push(envelope.message.config);
+      if (envelope.message?.type === "agent.create.request") creates.push(envelope.message.config);
       server.send(raw);
     });
     server.onMessage((raw) => ws.send(raw));
@@ -245,7 +245,7 @@ test("legacy Ultracode profile Off, reset and On reach the native launch separat
     const server = ws.connectToServer();
     ws.onMessage((raw) => {
       const envelope = JSON.parse(raw.toString());
-      if (envelope.message?.type === "create_agent_request") creates.push(envelope.message.config);
+      if (envelope.message?.type === "agent.create.request") creates.push(envelope.message.config);
       server.send(raw);
     });
     server.onMessage((raw) => ws.send(raw));
@@ -353,10 +353,10 @@ test("lost draft controls return without a late model response overwriting them"
     ws.onMessage((raw) => {
       const envelope = JSON.parse(raw.toString());
       const message = envelope.message;
-      if (message?.type === "create_agent_request") creates.push(message.config);
+      if (message?.type === "agent.create.request") creates.push(message.config);
       if (
         holdHaiku &&
-        message?.type === "list_provider_features_request" &&
+        message?.type === "provider.features.list.request" &&
         message.draftConfig?.model === "claude-haiku-4-5"
       )
         delayedRequest = message.requestId;

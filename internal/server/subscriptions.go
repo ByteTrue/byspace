@@ -87,7 +87,7 @@ func workspaceLabelSubscribes(raw json.RawMessage) bool {
 }
 
 // terminalDirectorySubscription is one (cwd, workspaceId) scope a socket subscribed to through
-// subscribe_terminals_request.
+// terminal.list.subscribe.request.
 type terminalDirectorySubscription struct {
 	cwd         string
 	workspaceID string

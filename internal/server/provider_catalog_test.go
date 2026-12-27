@@ -106,7 +106,7 @@ func TestArchiveWaitsForCheckoutCatalogProcesses(t *testing.T) {
 	}
 	sink := &recordingSink{}
 	srv.handleWorkspaceMutation(t.Context(), sink, archiveOperation, []byte(fmt.Sprintf(`{"requestId":"archive","workspaceId":%q,"force":true}`, ws.WorkspaceID)))()
-	if result := decodeLastSessionPayload(t, sink, "archive_workspace_response"); result["error"] != nil || result["directoryLeftBehind"] != nil {
+	if result := decodeLastSessionPayload(t, sink, "workspace.archive.response"); result["error"] != nil || result["directoryLeftBehind"] != nil {
 		t.Fatalf("catalog shutdown: %v", result)
 	}
 }

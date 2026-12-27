@@ -68,11 +68,11 @@ function createTimelineConnection(
 
 function unsupportedTimelineError(): Error {
   const error = new Error(
-    "Unknown request, try upgrading the daemon requestType=pull_request_timeline_request code=unknown_schema",
+    "Unknown request, try upgrading the daemon requestType=checkout.pr.timeline.get.request code=unknown_schema",
   ) as Error & { code: string; requestType: string };
   error.name = "DaemonRpcError";
   error.code = "unknown_schema";
-  error.requestType = "pull_request_timeline_request";
+  error.requestType = "checkout.pr.timeline.get.request";
   return error;
 }
 
@@ -317,7 +317,7 @@ describe("fetchPrPaneTimelinePage", () => {
 });
 
 describe("isUnsupportedTimelineError", () => {
-  it("matches the daemon's unknown-schema error for pull_request_timeline_request", () => {
+  it("matches the daemon's unknown-schema error for checkout.pr.timeline.get.request", () => {
     expect(isUnsupportedTimelineError(unsupportedTimelineError())).toBe(true);
   });
 

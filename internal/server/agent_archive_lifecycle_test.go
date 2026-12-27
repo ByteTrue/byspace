@@ -339,10 +339,10 @@ func TestCloseItemsArchivesThroughAgentLifecycle(t *testing.T) {
 
 	respSink := &recordingSink{}
 	raw := request(t, map[string]any{
-		"type": "close_items_request", "requestId": "close", "agentIds": []string{"root"}, "terminalIds": []string{},
+		"type": "agent.close_items.request", "requestId": "close", "agentIds": []string{"root"}, "terminalIds": []string{},
 	})
-	srv.handleAgentParityOps(context.Background(), respSink, "close_items_request", raw)
-	response := decodeLastSessionPayload(t, respSink, "close_items_response")
+	srv.handleAgentParityOps(context.Background(), respSink, "agent.close_items.request", raw)
+	response := decodeLastSessionPayload(t, respSink, "agent.close_items.response")
 	agents, _ := response["agents"].([]any)
 	if len(agents) != 1 {
 		t.Fatalf("close_items agents = %v, want root", response["agents"])
@@ -399,10 +399,10 @@ func TestCloseItemsPersistenceFailureLeavesAgentActiveForRetry(t *testing.T) {
 
 	sink := &recordingSink{}
 	raw := request(t, map[string]any{
-		"type": "close_items_request", "requestId": "close-failed", "agentIds": []string{"root"}, "terminalIds": []string{},
+		"type": "agent.close_items.request", "requestId": "close-failed", "agentIds": []string{"root"}, "terminalIds": []string{},
 	})
-	srv.handleAgentParityOps(context.Background(), sink, "close_items_request", raw)
-	response := decodeLastSessionPayload(t, sink, "close_items_response")
+	srv.handleAgentParityOps(context.Background(), sink, "agent.close_items.request", raw)
+	response := decodeLastSessionPayload(t, sink, "agent.close_items.response")
 	if agents, _ := response["agents"].([]any); len(agents) != 0 {
 		t.Fatalf("failed close_items reported archived agents: %v", response["agents"])
 	}
@@ -421,10 +421,10 @@ func TestCloseItemsPersistenceFailureLeavesAgentActiveForRetry(t *testing.T) {
 	restore()
 	retrySink := &recordingSink{}
 	retryRaw := request(t, map[string]any{
-		"type": "close_items_request", "requestId": "close-retry", "agentIds": []string{"root"}, "terminalIds": []string{},
+		"type": "agent.close_items.request", "requestId": "close-retry", "agentIds": []string{"root"}, "terminalIds": []string{},
 	})
-	srv.handleAgentParityOps(context.Background(), retrySink, "close_items_request", retryRaw)
-	retryResponse := decodeLastSessionPayload(t, retrySink, "close_items_response")
+	srv.handleAgentParityOps(context.Background(), retrySink, "agent.close_items.request", retryRaw)
+	retryResponse := decodeLastSessionPayload(t, retrySink, "agent.close_items.response")
 	if agents, _ := retryResponse["agents"].([]any); len(agents) != 1 {
 		t.Fatalf("close_items retry result = %v", retryResponse["agents"])
 	}

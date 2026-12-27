@@ -649,7 +649,7 @@ func TestSendAgentMessageTimestampWriteFailureDoesNotPrompt(t *testing.T) {
 	response := lastSessionPayload[struct {
 		Accepted bool   `json:"accepted"`
 		Error    string `json:"error"`
-	}](t, sink, "send_agent_message_response")
+	}](t, sink, "agent.message.send.response")
 	if response.Accepted || response.Error == "" {
 		t.Fatalf("send accepted after timestamp persistence failure: %+v", response)
 	}
@@ -671,7 +671,7 @@ func TestSendAgentMessageTimestampWriteFailureDoesNotPrompt(t *testing.T) {
 	response = lastSessionPayload[struct {
 		Accepted bool   `json:"accepted"`
 		Error    string `json:"error"`
-	}](t, sink, "send_agent_message_response")
+	}](t, sink, "agent.message.send.response")
 	if !response.Accepted {
 		t.Fatalf("send failed after storage repair: %+v", response)
 	}

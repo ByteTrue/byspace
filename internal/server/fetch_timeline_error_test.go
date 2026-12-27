@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// An agent that cannot be loaded still gets a complete fetch_agent_timeline_response, in Node's
+// An agent that cannot be loaded still gets a complete agent.timeline.get.response, in Node's
 // shape. The client validates every required field: a partial payload was rejected as invalid and
 // the request retried forever instead of showing the error.
 func TestFetchAgentTimelineErrorIsCompleteResponse(t *testing.T) {

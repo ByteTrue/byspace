@@ -9,15 +9,15 @@ import (
 // changes only depend on earlier changes for the same subscription, not the reader.
 func TestSessionMessageNeedsOrderCoversStateRegistrations(t *testing.T) {
 	ordered := []string{
-		"archive_workspace_request", "byspace_worktree_archive_request",
+		"workspace.archive.request", "workspace.worktree.archive.request",
 		"workspace.archive.undo.request", "workspace.recovery.restore.request",
-		"register_push_token", "push.unregister.request",
+		"push.register.request", "push.unregister.request",
 		"file.upload.request",
-		"create_terminal_request",
-		"subscribe_terminal_request",
-		"subscribe_terminals_request",
-		"unsubscribe_terminal_request",
-		"unsubscribe_terminals_request",
+		"terminal.create.request",
+		"terminal.subscribe.request",
+		"terminal.list.subscribe.request",
+		"terminal.unsubscribe.request",
+		"terminal.list.unsubscribe.request",
 		"fs.file.subscribe.request",
 	}
 	if classifyInbound(json.RawMessage(`{"type":"agent.timeline.set_subscription.request"}`)).kind != inboundTimeline {
@@ -30,13 +30,13 @@ func TestSessionMessageNeedsOrderCoversStateRegistrations(t *testing.T) {
 		}
 	}
 
-	for _, msgType := range []string{"send_agent_message_request", "get_providers_snapshot_request", "ping"} {
+	for _, msgType := range []string{"agent.message.send.request", "provider.snapshot.get.request", "ping"} {
 		raw, _ := json.Marshal(map[string]any{"type": msgType})
 		if classifyInbound(raw).kind != inboundConcurrent {
 			t.Errorf("%s holds no socket state and must not block the read loop", msgType)
 		}
 	}
-	for _, msgType := range []string{"subscribe_checkout_diff_request", "unsubscribe_checkout_diff_request"} {
+	for _, msgType := range []string{"checkout.diff.subscribe.request", "checkout.diff.unsubscribe.request"} {
 		raw, _ := json.Marshal(map[string]any{"type": msgType, "subscriptionId": "pane"})
 		if got := classifyInbound(raw); got.kind != inboundDiff || got.diffID != "pane" {
 			t.Errorf("%s must be ordered with other changes to the same pane", msgType)
@@ -60,7 +60,7 @@ func TestSessionMessageSerializesSkillsCommands(t *testing.T) {
 		}
 	}
 
-	for _, msgType := range []string{"send_agent_message_request", "get_providers_snapshot_request"} {
+	for _, msgType := range []string{"agent.message.send.request", "provider.snapshot.get.request"} {
 		raw, _ := json.Marshal(map[string]any{"type": msgType})
 		if classifyInbound(raw).kind == inboundSkills {
 			t.Errorf("%s does not touch the skills directories", msgType)

@@ -124,10 +124,10 @@ test.describe("Command Center agent controls", () => {
       const choices = commandCenterRows(panel, { name: /^(Mode|Model) ›/ });
       const approval = commandCenterRows(panel, { name: "Mode › Approval test" });
       const writes = () => [
-        ...gate.getConnectionRequests("set_agent_mode_request"),
-        ...gate.getConnectionRequests("set_agent_model_request"),
-        ...gate.getConnectionRequests("set_agent_feature_request"),
-        ...gate.getConnectionRequests("set_agent_thinking_request"),
+        ...gate.getConnectionRequests("agent.mode.set.request"),
+        ...gate.getConnectionRequests("agent.model.set.request"),
+        ...gate.getConnectionRequests("agent.feature.set.request"),
+        ...gate.getConnectionRequests("agent.thinking.set.request"),
       ];
       const expectLiveChoices = async () => {
         await expectCommandCenterAgentControlSelected({
@@ -188,7 +188,7 @@ test.describe("Command Center agent controls", () => {
         modeId: "approval-test",
       });
       expect(writes()).toMatchObject([
-        { type: "set_agent_mode_request", agentId: focused.id, modeId: "approval-test" },
+        { type: "agent.mode.set.request", agentId: focused.id, modeId: "approval-test" },
       ]);
     } finally {
       gate.restore();

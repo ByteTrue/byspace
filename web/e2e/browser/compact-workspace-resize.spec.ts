@@ -16,7 +16,7 @@ test("accepted terminal creation survives widening while the tabs sheet closes",
     await page.getByTestId("workspace-tab-switcher-trigger").click();
     const sheet = page.getByRole("dialog", { name: "Workspace tabs", exact: true });
     await expect(sheet).toBeVisible();
-    gate.holdNextConnectionRequest("create_terminal_request");
+    gate.holdNextConnectionRequest("terminal.create.request");
     await sheet.getByRole("button", { name: "New terminal", exact: true }).click();
     await page.setViewportSize({ width: 1000, height: 844 });
     await gate.waitForHeldConnectionRequest();

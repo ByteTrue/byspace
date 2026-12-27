@@ -8,11 +8,11 @@ import (
 
 func TestAgentReloadWaitsForRefreshed(t *testing.T) {
 	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
-		if req["type"] != "refresh_agent_request" || req["agentId"] != "agent-1" {
+		if req["type"] != "agent.refresh.request" || req["agentId"] != "agent-1" {
 			t.Fatalf("unexpected reload request: %+v", req)
 		}
 		return mockChiefResponse{
-			MessageType: "status",
+			MessageType: "agent.refresh.response",
 			Payload: map[string]any{
 				"status":       "agent_refreshed",
 				"agentId":      "agent-1",
@@ -32,11 +32,11 @@ func TestAgentReloadWaitsForRefreshed(t *testing.T) {
 
 func TestAgentImportWaitsForResumed(t *testing.T) {
 	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
-		if req["type"] != "import_agent_request" || req["providerHandleId"] != "/tmp/session.jsonl" {
+		if req["type"] != "agent.import.request" || req["providerHandleId"] != "/tmp/session.jsonl" {
 			t.Fatalf("unexpected import request: %+v", req)
 		}
 		return mockChiefResponse{
-			MessageType: "status",
+			MessageType: "agent.import.response",
 			Payload: map[string]any{
 				"status":       "agent_resumed",
 				"agentId":      "agent-1",

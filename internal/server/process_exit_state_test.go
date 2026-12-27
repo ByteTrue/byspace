@@ -170,24 +170,24 @@ func TestScopedWaitEndsWhenProviderExits(t *testing.T) {
 		t.Fatal(err)
 	}
 	var turnID string
-	const request = `{"type":"wait_for_finish_request","requestId":"wait","agentId":"waiting","turn":{},"timeoutMs":1500}`
+	const request = `{"type":"agent.wait_for_finish.request","requestId":"wait","agentId":"waiting","turn":{},"timeoutMs":1500}`
 	const reason = "unexpected process exit"
 	sink := &recordingSink{}
 	synctest.Test(t, func(t *testing.T) {
 		inspect := &recordingSink{}
-		srv.handleSessionMessage(t.Context(), inspect, []byte(`{"type":"fetch_agent_request","requestId":"inspect","agentId":"waiting"}`))
-		turnID, _ = decodeLastSessionPayload(t, inspect, "fetch_agent_response")["turnId"].(string)
+		srv.handleSessionMessage(t.Context(), inspect, []byte(`{"type":"agent.get.request","requestId":"inspect","agentId":"waiting"}`))
+		turnID, _ = decodeLastSessionPayload(t, inspect, "agent.get.response")["turnId"].(string)
 		go srv.handleSessionMessage(t.Context(), sink, []byte(request))
 		synctest.Wait()
 		session.SimulateProcessExit(reason)
 	})
-	got := decodeLastSessionPayload(t, sink, "wait_for_finish_response")
+	got := decodeLastSessionPayload(t, sink, "agent.wait_for_finish.response")
 	if turnID == "" || got["state"] != "failed" || got["turnId"] != turnID || got["error"] != reason || got["lastMessage"] != nil {
 		t.Fatalf("wait on provider exit: %v", got)
 	}
 	later := &recordingSink{}
 	srv.handleSessionMessage(t.Context(), later, []byte(request))
-	if result := decodeLastSessionPayload(t, later, "wait_for_finish_response"); result["state"] != "unknown" || result["lastMessage"] != nil {
+	if result := decodeLastSessionPayload(t, later, "agent.wait_for_finish.response"); result["state"] != "unknown" || result["lastMessage"] != nil {
 		t.Fatalf("wait after the runtime was released: %v", result)
 	}
 }
@@ -227,9 +227,9 @@ func TestScopedWaitReleasesUncommittedProviderExit(t *testing.T) {
 					t.Fatal(err)
 				}
 				inspect := &recordingSink{}
-				srv.handleSessionMessage(t.Context(), inspect, []byte(`{"type":"fetch_agent_request","requestId":"inspect","agentId":"waiting"}`))
-				turnID, _ := decodeLastSessionPayload(t, inspect, "fetch_agent_response")["turnId"].(string)
-				const request = `{"type":"wait_for_finish_request","requestId":"wait","agentId":"waiting","turn":{},"timeoutMs":1500}`
+				srv.handleSessionMessage(t.Context(), inspect, []byte(`{"type":"agent.get.request","requestId":"inspect","agentId":"waiting"}`))
+				turnID, _ := decodeLastSessionPayload(t, inspect, "agent.get.response")["turnId"].(string)
+				const request = `{"type":"agent.wait_for_finish.request","requestId":"wait","agentId":"waiting","turn":{},"timeoutMs":1500}`
 				waiting := &recordingSink{}
 				done := make(chan struct{})
 				go func() {
@@ -249,7 +249,7 @@ func TestScopedWaitReleasesUncommittedProviderExit(t *testing.T) {
 				session.SimulateProcessExit("unexpected process exit")
 				<-done
 				restore()
-				got := decodeLastSessionPayload(t, waiting, "wait_for_finish_response")
+				got := decodeLastSessionPayload(t, waiting, "agent.wait_for_finish.response")
 				if got["state"] != "unknown" || got["turnId"] != turnID || got["lastMessage"] != nil || got["error"] != nil {
 					t.Errorf("uncommitted exit left a waiter with state=%v turn=%v error=%v", got["state"], got["turnId"], got["error"])
 				}
@@ -262,7 +262,7 @@ func TestScopedWaitReleasesUncommittedProviderExit(t *testing.T) {
 				}
 				later := &recordingSink{}
 				srv.handleSessionMessage(t.Context(), later, []byte(request))
-				if result := decodeLastSessionPayload(t, later, "wait_for_finish_response"); result["state"] != "unknown" || result["turnId"] != "" {
+				if result := decodeLastSessionPayload(t, later, "agent.wait_for_finish.response"); result["state"] != "unknown" || result["turnId"] != "" {
 					t.Errorf("later wait reused the dead runtime: %v", result)
 				}
 			})

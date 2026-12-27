@@ -98,9 +98,9 @@ export async function runBrowserConformance({ base, daemonBase = base, serverId 
       const json = JSON.parse(data.toString());
       const p = json?.message?.payload;
       if (p?.status === "server_info") {
-        ws.send(JSON.stringify({ type: "session", message: { type: "get_providers_snapshot_request", requestId: "conf-1" } }));
+        ws.send(JSON.stringify({ type: "session", message: { type: "provider.snapshot.get.request", requestId: "conf-1" } }));
       }
-      if (json?.message?.type === "get_providers_snapshot_response" || json?.message?.type === "providers_snapshot_update") {
+      if (json?.message?.type === "provider.snapshot.get.response" || json?.message?.type === "providers_snapshot_update") {
         const entries = p.entries ?? [];
         const pi = entries.find((entry) => entry.provider === "pi");
         if (pi && pi.status !== "loading") finish(entries);
@@ -183,12 +183,12 @@ ws.on("message", (raw) => {
   }
   if (env?.message?.type === "workspace.create.response") {
     const wsId = payload?.workspace?.id;
-    // The project this workspace belongs to. archive_workspace_response does not carry it (the
+    // The project this workspace belongs to. workspace.archive.response does not carry it (the
     // protocol has no field for it) and the remove update deliberately omits projectId, so the
     // only place it appears is here and in the upsert.
     globalThis.__projectId = payload?.workspace?.projectId ?? null;
     globalThis.__wsId = wsId;
-    send({ type: "archive_workspace_request", requestId: "a", workspaceId: wsId });
+    send({ type: "workspace.archive.request", requestId: "a", workspaceId: wsId });
     return;
   }
   // project.update carries the project-table changes. The directory replica is driven by it, so a
@@ -196,7 +196,7 @@ ws.on("message", (raw) => {
   if (env?.message?.type === "workspace_update" || env?.message?.type === "project.update") {
     out.updates.push({ ...payload, __messageType: env.message.type });
   }
-  if (env?.message?.type === "archive_workspace_response") {
+  if (env?.message?.type === "workspace.archive.response") {
     out.archived = { workspaceId: payload.workspaceId, error: payload.error };
     send({ type: "project.remove.request", requestId: "r", projectId: globalThis.__projectId });
     return;
@@ -315,13 +315,13 @@ const send = (message) => ws.send(JSON.stringify({ type: "session", message }));
 ws.on("open", () => ws.send(JSON.stringify({ type: "hello", clientId: "wks-probe", clientType: "browser", protocolVersion: 1 })));
 ws.on("message", (raw) => {
   const env = JSON.parse(raw.toString());
-  if (env?.message?.type === "fetch_workspaces_response") {
+  if (env?.message?.type === "workspace.list.response") {
     const id = env.message.payload?.entries?.[0]?.id ?? null;
     console.log(JSON.stringify({ id }));
     process.exit(0);
   }
   if (env?.message?.payload?.status === "server_info") {
-    send({ type: "fetch_workspaces_request", requestId: "w", page: { limit: 1 } });
+    send({ type: "workspace.list.request", requestId: "w", page: { limit: 1 } });
   }
 });
 setTimeout(() => { console.log(JSON.stringify({ id: null })); process.exit(0); }, 15000);

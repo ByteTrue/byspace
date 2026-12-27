@@ -86,14 +86,14 @@ test("keeps the persisted value and shows the reason when the daemon refuses the
       ws.onMessage((message) => {
         const request = readConnectionRequest(message);
         if (
-          request?.type === "set_daemon_config_request" &&
+          request?.type === "daemon.config.set.request" &&
           typeof request.requestId === "string"
         ) {
           ws.send(
             JSON.stringify({
               type: "session",
               message: {
-                type: "set_daemon_config_response",
+                type: "daemon.config.set.response",
                 payload: { requestId: request.requestId, config: unchanged, error: refusal },
               },
             }),

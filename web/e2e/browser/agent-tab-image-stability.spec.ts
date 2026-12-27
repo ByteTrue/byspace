@@ -310,7 +310,7 @@ test("simultaneous previews share a large PNG transfer while the composer accept
       if (typeof message === "string") {
         const request = JSON.parse(message).message;
         if (
-          request?.type === "file_explorer_request" &&
+          request?.type === "file.explorer.request" &&
           request.mode === "file" &&
           request.path === image.relativePath
         ) {
@@ -321,10 +321,10 @@ test("simultaneous previews share a large PNG transfer while the composer accept
       server.send(message);
     });
     server.onMessage((message) => {
-      if (typeof message === "string" && message.includes("file_explorer_response")) {
+      if (typeof message === "string" && message.includes("file.explorer.response")) {
         const response = JSON.parse(message).message;
         if (
-          response?.type === "file_explorer_response" &&
+          response?.type === "file.explorer.response" &&
           response.payload.file?.path === image.relativePath
         ) {
           transfers++;
@@ -372,7 +372,7 @@ test("a new preview shows rewritten bytes before the closed Agent’s response a
   await page.routeWebSocket(daemonWsRoutePattern(), (browser) => {
     const server = browser.connectToServer();
     server.onMessage((message) => {
-      if (hold && typeof message === "string" && message.includes("file_explorer_response")) {
+      if (hold && typeof message === "string" && message.includes("file.explorer.response")) {
         const response = JSON.parse(message).message;
         if (response?.payload?.file?.path === image.relativePath) {
           replies.push(browser.send.bind(browser, message));
@@ -407,9 +407,9 @@ test("a remounted preview transfers only cold, rewritten and evicted bytes", asy
   const payloads: number[] = [];
   page.on("websocket", (socket) => {
     socket.on("framereceived", ({ payload }) => {
-      if (typeof payload !== "string" || !payload.includes("file_explorer_response")) return;
+      if (typeof payload !== "string" || !payload.includes("file.explorer.response")) return;
       const message = JSON.parse(payload).message;
-      if (message?.type !== "file_explorer_response" || message.payload.path !== input.fileName)
+      if (message?.type !== "file.explorer.response" || message.payload.path !== input.fileName)
         return;
       const file = message.payload.file;
       if (file?.kind !== "image") return;

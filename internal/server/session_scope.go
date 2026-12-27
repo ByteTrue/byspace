@@ -533,7 +533,7 @@ func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool
 		}
 	}
 
-	if msgType == "resume_agent_request" {
+	if msgType == "agent.resume.request" {
 		handle, _ := fields["handle"].(map[string]any)
 		provider, _ := handle["provider"].(string)
 		sessionID, _ := handle["sessionId"].(string)
@@ -567,7 +567,7 @@ func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool
 			}
 		}
 	}
-	if msgType == "byspace_worktree_archive_request" {
+	if msgType == "workspace.worktree.archive.request" {
 		workspaceID := scopeFieldString(fields, "workspaceId")
 		if workspaceID == "" {
 			targets := c.server.worktreeArchiveTargets(
@@ -721,14 +721,14 @@ func (c *scopeChecker) explicitRequestAllowed(msgType string, raw json.RawMessag
 		}
 		return true, "", true
 
-	case "schedule/create", "schedule/inspect", "schedule/logs", "schedule/pause", "schedule/resume", "schedule/delete", "schedule/run-once", "schedule/update":
+	case "schedule.create.request", "schedule.inspect.request", "schedule.logs.request", "schedule.pause.request", "schedule.resume.request", "schedule.delete.request", "schedule.run_once.request", "schedule.update.request":
 		return c.scheduleRequestAllowed(msgType, raw, fields)
 	}
 	return false, "", false
 }
 
 func (c *scopeChecker) scheduleRequestAllowed(msgType string, raw json.RawMessage, fields map[string]any) (bool, string, bool) {
-	if msgType == "schedule/create" {
+	if msgType == "schedule.create.request" {
 		var req struct {
 			Target *struct {
 				Type    string `json:"type"`
@@ -779,7 +779,7 @@ func (c *scopeChecker) scheduleRequestAllowed(msgType string, raw json.RawMessag
 	if !c.allowsScheduleTarget(sched.Target) {
 		return false, "Schedule " + schedID + " target is outside session scope", true
 	}
-	if msgType == "schedule/update" {
+	if msgType == "schedule.update.request" {
 		var req struct {
 			NewAgentConfig *struct {
 				Cwd string `json:"cwd"`
@@ -802,13 +802,13 @@ func scopeMessageUnrestricted(msgType string) bool {
 	}
 	switch msgType {
 	case "ping", "client_heartbeat",
-		"fetch_agent_history_request", "fetch_agents_request", "fetch_workspaces_request",
-		"project.list.request", "project.suggestions.request",
-		"list_available_providers_request",
-		"get_daemon_config_request", "diagnostics.request",
-		"workspace.label.list.request", "schedule/list",
-		"agent.skills.get_status.request", "unsubscribe_terminal_request",
-		"unsubscribe_checkout_diff_request", "diff.unsubscribe.request",
+		"agent.history.list.request", "agent.list.request", "workspace.list.request",
+		"project.list.request",
+		"provider.availability.list.request",
+		"daemon.config.get.request", "diagnostics.request",
+		"workspace.label.list.request", "schedule.list.request",
+		"agent.skills.get_status.request", "terminal.unsubscribe.request",
+		"checkout.diff.unsubscribe.request",
 		"fs.file.unsubscribe.request":
 		return true
 	default:
@@ -818,11 +818,11 @@ func scopeMessageUnrestricted(msgType string) bool {
 
 func scopeRequiresTarget(msgType string) bool {
 	switch msgType {
-	case "create_agent_request", "agent.create.request", "create_terminal_request",
-		"workspace.create.request", "import_agent_request",
-		"project.add.request", "open_project_request",
+	case "agent.create.request", "terminal.create.request",
+		"workspace.create.request", "agent.import.request",
+		"project.add.request", "project.open.request",
 		"fs.file.write.request", "fs.entry.delete.request",
-		"file_explorer_request", "fs.file.subscribe.request":
+		"file.explorer.request", "fs.file.subscribe.request":
 		return true
 	default:
 		return false
@@ -845,7 +845,7 @@ func (s *Server) scopeOutboundMessageForScope(scope *sessionAccessScope, msgType
 		return payload, true
 	}
 	switch msgType {
-	case "agent_stream", "agent_permission_request", "agent_permission_resolved",
+	case "agent_stream", "agent.permission.requested", "agent_permission_resolved",
 		"agent.timeline.replacement", "agent_attention_required", "agent_archived":
 		m, ok := scopePayloadMap(payload)
 		if !ok {
@@ -1097,7 +1097,7 @@ func scopeOutboundIsResponse(msgType string) bool {
 	if msgType == "rpc_error" || msgType == "status" || msgType == "pong" || msgType == "file.upload.accepted" {
 		return true
 	}
-	return strings.HasSuffix(msgType, ".response") || strings.HasSuffix(msgType, "/response") || strings.HasSuffix(msgType, "_response")
+	return strings.HasSuffix(msgType, ".response")
 }
 
 func scopeOutboundIsGlobal(msgType string) bool {

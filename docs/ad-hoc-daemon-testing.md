@@ -100,6 +100,6 @@ Run one file: `go test ./internal/server -run TestSomething`. The temp home is t
 
 ## Gotchas
 
-- **Provider snapshots are async.** Providers are probed in the background after start, so an early `get_providers_snapshot_request` returns `status: "loading"` for most entries. Poll until the provider you care about settles.
+- **Provider snapshots are async.** Providers are probed in the background after start, so an early `provider.snapshot.get.request` returns `status: "loading"` for most entries. Poll until the provider you care about settles.
 - **ACP providers spawn real processes.** Probing an ACP provider (e.g. Gemini with `extends: "acp"`) runs its binary, which must be installed and on PATH, and takes 5–15 seconds. Default suites use the built-in mock provider instead.
-- **`fetch_agents_request` before most reads.** The session expects that handshake first; without it some requests appear to hang.
+- **`agent.list.request` before most reads.** The session expects that handshake first; without it some requests appear to hang.

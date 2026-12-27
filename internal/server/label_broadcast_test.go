@@ -87,10 +87,10 @@ func TestLabelRenameAndDeleteBroadcastTheWorkspaces(t *testing.T) {
 		}
 	}
 	send(map[string]any{
-		"type": "fetch_workspaces_request", "requestId": "label_workspace_subscribe",
+		"type": "workspace.list.request", "requestId": "label_workspace_subscribe",
 		"subscribe": map[string]any{},
 	})
-	_ = readUntilSessionType(t, ctx, ws, "fetch_workspaces_response", "")
+	_ = readUntilSessionType(t, ctx, ws, "workspace.list.response", "")
 	labelsInUpdate := func() []string {
 		t.Helper()
 		update := readUntilSessionType(t, ctx, ws, "workspace_update", "")

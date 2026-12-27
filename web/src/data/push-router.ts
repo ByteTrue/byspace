@@ -24,7 +24,7 @@ type ProvidersSnapshotUpdateMessage = Extract<
 type CheckoutDiffUpdateMessage = Extract<SessionOutboundMessage, { type: "checkout_diff_update" }>;
 type SubscribeCheckoutDiffResponseMessage = Extract<
   SessionOutboundMessage,
-  { type: "subscribe_checkout_diff_response" }
+  { type: "checkout.diff.subscribe.response" }
 >;
 type StatusMessage = Extract<SessionOutboundMessage, { type: "status" }>;
 type TerminalsChangedMessage = Extract<SessionOutboundMessage, { type: "terminals_changed" }>;
@@ -321,7 +321,7 @@ export function mountServerDataPushRouter(input: PushRouterInput): () => void {
     },
   );
   const unsubscribeCheckoutDiffResponse = input.connection.host.on(
-    "subscribe_checkout_diff_response",
+    "checkout.diff.subscribe.response",
     (message) => {
       applyCheckoutDiffSubscribeResponse({
         activeCheckoutDiffSubscriptions,

@@ -534,19 +534,19 @@ export const LIFECYCLE_ASKS = [
   "daemon.update.check.request",
   "daemon.update.check_and_install.request",
   "daemon.update.install.request",
-  "restart_server_request",
-  "shutdown_server_request",
+  "daemon.restart.request",
+  "daemon.shutdown.request",
   "daemon.config.reload.request",
 ];
 
 // The one settings channel: the daemon's configuration RPC.
-export const CONFIG_ASKS = ["get_daemon_config_request", "set_daemon_config_request"];
+export const CONFIG_ASKS = ["daemon.config.get.request", "daemon.config.set.request"];
 
 export const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // A pattern that matches any lifecycle ask by its wire name.
 export function lifecycleAskPattern() {
-  return new RegExp(LIFECYCLE_ASKS.map(escape).join("|"));
+  return new RegExp(`\\b(?:${LIFECYCLE_ASKS.map(escape).join("|")})\\b`);
 }
 
 // The daemon's own lifecycle preferences, by the keys its configuration stores them under. A
@@ -570,7 +570,7 @@ export const TRIGGERS = {
   daemonControl: {
     file: "internal/cli/commands_daemon_extra.go",
     symbol: "daemonControl",
-    asks: ["restart_server_request", "shutdown_server_request"],
+    asks: ["daemon.restart.request", "daemon.shutdown.request"],
     forbids: ["update"],
   },
   runDaemonUpdateCmd: {
@@ -582,7 +582,7 @@ export const TRIGGERS = {
   setStartAtLoginThroughDaemon: {
     file: "internal/cli/login_registration.go",
     symbol: "setStartAtLoginThroughDaemon",
-    asks: ["set_daemon_config_request"],
+    asks: ["daemon.config.set.request"],
     forbids: ["restart"],
   },
   "daemonConnection.UpdateState": {
@@ -600,13 +600,13 @@ export const TRIGGERS = {
   "daemonConnection.RestartNow": {
     file: "internal/tray/daemon_api.go",
     symbol: "RestartNow",
-    asks: ["restart_server_request"],
+    asks: ["daemon.restart.request"],
     forbids: ["update"],
   },
   "daemonConnection.Stop": {
     file: "internal/tray/daemon_api.go",
     symbol: "Stop",
-    asks: ["shutdown_server_request"],
+    asks: ["daemon.shutdown.request"],
     forbids: ["update"],
   },
 };
@@ -667,7 +667,7 @@ export const DOORS = [
     file: "internal/cli/update_cli.go",
     symbol: "reportUpdateStatus",
     via: [],
-    asks: ["daemon.update.get_state.request", "get_daemon_config_request"],
+    asks: ["daemon.update.get_state.request", "daemon.config.get.request"],
   },
   {
     verb: "restart",
@@ -677,7 +677,7 @@ export const DOORS = [
     symbol: "runDaemonCmd",
     switchCase: "restart",
     via: ["daemonControl"],
-    asks: ["restart_server_request"],
+    asks: ["daemon.restart.request"],
     allows: ["signal"],
     asksFirst: true,
   },
@@ -689,7 +689,7 @@ export const DOORS = [
     symbol: "runDaemonCmd",
     switchCase: "stop",
     via: ["daemonControl"],
-    asks: ["shutdown_server_request"],
+    asks: ["daemon.shutdown.request"],
     allows: ["signal"],
     asksFirst: true,
   },
@@ -724,7 +724,7 @@ export const DOORS = [
     file: "internal/cli/login_registration.go",
     symbol: "runLoginRegistration",
     via: ["setStartAtLoginThroughDaemon"],
-    asks: ["set_daemon_config_request"],
+    asks: ["daemon.config.set.request"],
     // With no daemon to ask, the registration is applied directly and stored in the daemon's
     // configuration, which the daemon applies again when it next starts.
     allows: ["login-registration"],
@@ -771,7 +771,7 @@ export const DOORS = [
     symbol: "trayMenuActions",
     callback: "onRestart",
     via: ["daemonConnection.RestartNow"],
-    asks: ["restart_server_request"],
+    asks: ["daemon.restart.request"],
   },
   {
     verb: "stop",
@@ -781,7 +781,7 @@ export const DOORS = [
     symbol: "trayMenuActions",
     callback: "onQuit",
     via: ["daemonConnection.Stop"],
-    asks: ["shutdown_server_request"],
+    asks: ["daemon.shutdown.request"],
   },
   {
     verb: "open",
@@ -841,7 +841,7 @@ export const DOORS = [
     file: "web/src/settings/daemon-update-card.tsx",
     symbol: "handleRestart",
     via: ["restartServer"],
-    asks: ["restart_server_request"],
+    asks: ["daemon.restart.request"],
     forbids: ["update"],
   },
   {
@@ -851,7 +851,7 @@ export const DOORS = [
     file: "web/src/settings/host-page.tsx",
     symbol: "RestartDaemonCard",
     via: ["restartServer"],
-    asks: ["restart_server_request"],
+    asks: ["daemon.restart.request"],
   },
   {
     verb: "restart",
@@ -860,7 +860,7 @@ export const DOORS = [
     file: "web/src/settings/network-section.tsx",
     symbol: "promptRestart",
     via: ["restartServer"],
-    asks: ["restart_server_request"],
+    asks: ["daemon.restart.request"],
   },
   {
     verb: "restart",
@@ -869,7 +869,7 @@ export const DOORS = [
     file: "web/src/settings/daemon-restart.ts",
     symbol: "restartDaemonFromSettings",
     via: ["restartServer"],
-    asks: ["restart_server_request"],
+    asks: ["daemon.restart.request"],
   },
   {
     verb: "settings",
@@ -905,7 +905,7 @@ export function doorBody(door) {
 export const FORBIDDEN = {
   // An update or a reload never restarts: the daemon relaunches itself when nothing is busy.
   restart:
-    /\b(?:restart_server_request|daemonControl|RestartNow|RequestRestart)\b|\b(?:daemon\.StartBackground\w*|daemon\.StopRunning\w*)\b|\brestartServer\s*\(/,
+    /\b(?:daemon.restart.request|daemonControl|RestartNow|RequestRestart)\b|\b(?:daemon\.StartBackground\w*|daemon\.StopRunning\w*)\b|\brestartServer\s*\(/,
   // A restart door never looks a release up.
   update: /daemon\.update\.|(?:getDaemonUpdateState|checkAndInstallDaemonUpdate)\s*\(/,
   // A reload never signals the process; it reports what needs a restart.

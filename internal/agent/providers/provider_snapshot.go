@@ -8,7 +8,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
-// BuildSnapshotEntries builds the `entries` array for `get_providers_snapshot_response`,
+// BuildSnapshotEntries builds the `entries` array for `provider.snapshot.get.response`,
 // including the 4 built-in providers plus any custom/derived providers configured in config.json.
 //
 // discoverCatalog is called only for an enabled provider whose binary resolved, and may be nil.

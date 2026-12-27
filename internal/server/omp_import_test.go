@@ -51,7 +51,7 @@ func TestFetchRecentProviderSessionsDiscoversDerivedOMPProvider(t *testing.T) {
 	command := []string{executable, "-test.run=^TestStubFactoryPeer$", "--", "stub-factory", " argument with spaces "}
 	srv := newConfiguredFactoryTestServer(t, "omp", command, map[string]any{"BYSPACE_STUB_FACTORY_PEER": "1", "OMP_HOME": ompHome, "PI_CODING_AGENT_SESSION_DIR": ""})
 	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"derived-omp": map[string]any{"extends": "omp"}}})
-	req, _ := json.Marshal(map[string]any{"type": "fetch_recent_provider_sessions_request", "requestId": "omp-discovery", "providers": []string{"derived-omp"}, "cwd": cwd})
+	req, _ := json.Marshal(map[string]any{"type": "provider.session.list_recent.request", "requestId": "omp-discovery", "providers": []string{"derived-omp"}, "cwd": cwd})
 	sink := &recordingSink{}
 	srv.handleFetchRecentProviderSessions(context.Background(), sink, req)
 	if len(sink.texts) == 0 {
@@ -89,7 +89,7 @@ func TestImportOMPProviderRestoresNativeHistoryForDerivedID(t *testing.T) {
 		}
 		return session, nil
 	}
-	req, _ := json.Marshal(map[string]any{"type": "import_agent_request", "requestId": "omp-import", "providerId": "derived-omp", "providerHandleId": sessionPath, "cwd": cwd})
+	req, _ := json.Marshal(map[string]any{"type": "agent.import.request", "requestId": "omp-import", "providerId": "derived-omp", "providerHandleId": sessionPath, "cwd": cwd})
 	sink := &recordingSink{}
 	srv.handleImportAgent(context.Background(), sink, req)
 	if !session.loaded {

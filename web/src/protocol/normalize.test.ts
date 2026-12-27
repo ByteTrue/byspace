@@ -32,7 +32,7 @@ import { TerminalActivitySchema, normalizeTerminalActivity } from "./terminal-ac
 describe("wire normalization after validation", () => {
   it("fills workspace container defaults and degrades unknown mergeability", () => {
     const message = SessionOutboundMessageSchema.parse({
-      type: "fetch_workspaces_response",
+      type: "workspace.list.response",
       payload: {
         requestId: "req-workspaces",
         entries: [
@@ -67,8 +67,8 @@ describe("wire normalization after validation", () => {
     });
 
     const normalized = normalizeSessionOutboundMessage(message);
-    expect(normalized.type).toBe("fetch_workspaces_response");
-    if (normalized.type !== "fetch_workspaces_response") return;
+    expect(normalized.type).toBe("workspace.list.response");
+    if (normalized.type !== "workspace.list.response") return;
     expect(normalized.payload.emptyProjects).toEqual([]);
     expect(normalized.payload.entries[0]?.scripts).toEqual([]);
     expect(normalized.payload.entries[0]?.githubRuntime?.pullRequest?.mergeable).toBe("UNKNOWN");
@@ -94,7 +94,7 @@ describe("wire normalization after validation", () => {
       githubRuntime: null,
     };
     const parsed = FetchWorkspacesResponseMessageSchema.parse({
-      type: "fetch_workspaces_response",
+      type: "workspace.list.response",
       payload: {
         requestId: "req-workspaces",
         entries: [base],
@@ -159,6 +159,23 @@ describe("wire normalization after validation", () => {
     );
     expect(status.type).toBe("status");
     expect((status.payload as { agent?: { labels?: unknown } }).agent?.labels).toEqual({});
+
+    const created = normalizeSessionOutboundMessage(
+      SessionOutboundMessageSchema.parse({
+        type: "agent.create.response",
+        payload: {
+          status: "agent_created",
+          agentId: "agent-1",
+          requestId: "req-create",
+          agent: snapshot,
+        },
+      }),
+    );
+    expect(created.type).toBe("agent.create.response");
+    if (created.type !== "agent.create.response" || created.payload.status !== "agent_created") {
+      return;
+    }
+    expect(created.payload.agent.labels).toEqual({});
   });
 
   it("fills daemon config containers while preserving passthrough keys", () => {
@@ -185,12 +202,12 @@ describe("wire normalization after validation", () => {
 
     const response = normalizeSessionOutboundMessage(
       SessionOutboundMessageSchema.parse({
-        type: "get_daemon_config_response",
+        type: "daemon.config.get.response",
         payload: { requestId: "req-config", config: parsed },
       }),
     );
-    expect(response.type).toBe("get_daemon_config_response");
-    if (response.type !== "get_daemon_config_response") return;
+    expect(response.type).toBe("daemon.config.get.response");
+    if (response.type !== "daemon.config.get.response") return;
     expect(response.payload.config.providers).toEqual({});
   });
 
@@ -250,7 +267,7 @@ describe("wire normalization after validation", () => {
 
     const timeline = normalizePullRequestTimelineResponse(
       PullRequestTimelineResponseSchema.parse({
-        type: "pull_request_timeline_response",
+        type: "checkout.pr.timeline.get.response",
         payload: {
           items: [{}, { kind: "review" }, { kind: "future-kind", id: "1" }],
           error: { kind: "future-error", message: "x" },
@@ -270,7 +287,7 @@ describe("wire normalization after validation", () => {
     expect(timeline.payload.error).toEqual({ kind: "unknown", message: "x" });
 
     const missingPayload = normalizePullRequestTimelineResponse(
-      PullRequestTimelineResponseSchema.parse({ type: "pull_request_timeline_response" }),
+      PullRequestTimelineResponseSchema.parse({ type: "checkout.pr.timeline.get.response" }),
     );
     expect(missingPayload.payload).toEqual({
       cwd: "",
@@ -286,7 +303,7 @@ describe("wire normalization after validation", () => {
   it("normalizes list commands and terminal activity after structural validation", () => {
     const commands = normalizeSessionOutboundMessage(
       SessionOutboundMessageSchema.parse({
-        type: "list_commands_response",
+        type: "agent.commands.list.response",
         payload: {
           agentId: "agent-1",
           requestId: "req-commands",
@@ -299,7 +316,7 @@ describe("wire normalization after validation", () => {
         },
       }),
     );
-    if (commands.type !== "list_commands_response") return;
+    if (commands.type !== "agent.commands.list.response") return;
     expect(commands.payload.commands.map((command) => command.kind)).toEqual([
       "skill",
       "command",
@@ -328,7 +345,7 @@ describe("wire normalization after validation", () => {
 
     const terminals = normalizeSessionOutboundMessage(
       SessionOutboundMessageSchema.parse({
-        type: "list_terminals_response",
+        type: "terminal.list.response",
         payload: {
           requestId: "req-terminals",
           terminals: [
@@ -342,7 +359,7 @@ describe("wire normalization after validation", () => {
         },
       }),
     );
-    if (terminals.type !== "list_terminals_response") return;
+    if (terminals.type !== "terminal.list.response") return;
     expect(terminals.payload.terminals[0]?.activity).toEqual({
       state: "working",
       attentionReason: null,
@@ -377,11 +394,11 @@ describe("wire normalization after validation", () => {
 
     const open = normalizeSessionOutboundMessage(
       OpenProjectResponseMessageSchema.parse({
-        type: "open_project_response",
+        type: "project.open.response",
         payload: { requestId: "req-open", workspace: null, error: "no", errorCode: "future" },
       }),
     );
-    if (open.type !== "open_project_response") return;
+    if (open.type !== "project.open.response") return;
     expect(open.payload.errorCode).toBeNull();
 
     const config = BySpaceConfigRawSchema.parse({
@@ -398,7 +415,7 @@ describe("wire normalization after validation", () => {
 
     const read = normalizeSessionOutboundMessage(
       SessionOutboundMessageSchema.parse({
-        type: "read_project_config_response",
+        type: "project.config.read.response",
         payload: {
           requestId: "req-read",
           repoRoot: "/repo",
@@ -408,7 +425,7 @@ describe("wire normalization after validation", () => {
         },
       }),
     );
-    if (read.type !== "read_project_config_response" || read.payload.ok === false) return;
+    if (read.type !== "project.config.read.response" || read.payload.ok === false) return;
     expect(read.payload.config?.metadataGeneration).toEqual({
       branchName: {},
       commitMessage: {},
@@ -418,7 +435,7 @@ describe("wire normalization after validation", () => {
   it("keeps runtime schema validation structural and rejects malformed containers", () => {
     expect(
       FetchWorkspacesResponseMessageSchema.safeParse({
-        type: "fetch_workspaces_response",
+        type: "workspace.list.response",
         payload: {
           requestId: "req",
           entries: "not-an-array",
@@ -435,7 +452,7 @@ describe("wire normalization after validation", () => {
     ).toBe(false);
     expect(
       ListCommandsResponseSchema.safeParse({
-        type: "list_commands_response",
+        type: "agent.commands.list.response",
         payload: { agentId: "a", requestId: "r", error: null, commands: "not-an-array" },
       }).success,
     ).toBe(false);
@@ -447,13 +464,13 @@ describe("wire normalization after validation", () => {
     ).toBe(true);
     expect(
       DirectorySuggestionsResponseSchema.safeParse({
-        type: "directory_suggestions_response",
+        type: "project.directory.suggest.response",
         payload: { directories: [], error: null, requestId: "r" },
       }).success,
     ).toBe(true);
     expect(
       ListTerminalsResponseSchema.safeParse({
-        type: "list_terminals_response",
+        type: "terminal.list.response",
         payload: {
           requestId: "r",
           terminals: [

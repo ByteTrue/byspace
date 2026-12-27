@@ -659,7 +659,7 @@ export async function delayBrowserAgentCreatedStatus(
 
     ws.onMessage((message) => {
       const sessionMessage = getSessionMessage(message);
-      if (sessionMessage?.type === "create_agent_request") {
+      if (sessionMessage?.type === "agent.create.request") {
         const requestId = getStringField(sessionMessage, "requestId");
         if (requestId) {
           createRequestIds.add(requestId);
@@ -731,7 +731,7 @@ export async function delayBrowserWorkspaceCreatedResponse(
 
     ws.onMessage((message) => {
       const sessionMessage = getSessionMessage(message);
-      if (sessionMessage?.type === "create_agent_request")
+      if (sessionMessage?.type === "agent.create.request")
         agentRequests.push(sessionMessage as CreateAgentRequestMessage);
       if (sessionMessage?.type === "workspace.create.request") {
         const requestId = getStringField(sessionMessage, "requestId");

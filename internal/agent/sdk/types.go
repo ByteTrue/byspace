@@ -241,7 +241,7 @@ type SlashCommand struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	// ArgumentHint names the argument's shape (`<message>`, `[on|off|toggle]`). Required by the
-	// protocol: an omitted value fails the whole list_commands_response, so the palette would be empty
+	// protocol: an omitted value fails the whole agent.commands.list.response, so the palette would be empty
 	// for every provider rather than for one.
 	ArgumentHint string `json:"argumentHint"`
 	// Kind is "command" or "skill". Optional on the wire, defaulting to "command".

@@ -20,7 +20,7 @@ type ProvidersSnapshotUpdateMessage = Extract<
 type CheckoutDiffUpdateMessage = Extract<SessionOutboundMessage, { type: "checkout_diff_update" }>;
 type SubscribeCheckoutDiffResponseMessage = Extract<
   SessionOutboundMessage,
-  { type: "subscribe_checkout_diff_response" }
+  { type: "checkout.diff.subscribe.response" }
 >;
 type StatusMessage = Extract<SessionOutboundMessage, { type: "status" }>;
 type TerminalsChangedMessage = Extract<SessionOutboundMessage, { type: "terminals_changed" }>;
@@ -204,7 +204,7 @@ describe("server data push router", () => {
     }));
     const publish = (incomingFiles: Payload["files"], requestId: string) => {
       fake.emit({
-        type: "subscribe_checkout_diff_response",
+        type: "checkout.diff.subscribe.response",
         payload: { subscriptionId, cwd, files: incomingFiles, requestId, error: null },
       });
       return queryClient.getQueryData<Payload>(queryKey)!;
@@ -304,7 +304,7 @@ describe("server data push router", () => {
     ]);
 
     fake.emit({
-      type: "subscribe_checkout_diff_response",
+      type: "checkout.diff.subscribe.response",
       payload: {
         subscriptionId,
         cwd,

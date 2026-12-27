@@ -221,22 +221,22 @@ func executeMCPTool(ctx context.Context, r *mcpServerRuntime, def mcpToolDefinit
 		output, err := r.mcpListSchedules(timeoutCtx, permissions)
 		return nil, output, err
 	case "inspect_schedule":
-		output, err := r.mcpScheduleOperation(timeoutCtx, permissions, "schedule/inspect", input)
+		output, err := r.mcpScheduleOperation(timeoutCtx, permissions, "schedule.inspect.request", input)
 		return nil, output, err
 	case "pause_schedule":
-		output, err := r.mcpScheduleOperation(timeoutCtx, permissions, "schedule/pause", input)
+		output, err := r.mcpScheduleOperation(timeoutCtx, permissions, "schedule.pause.request", input)
 		return nil, output, err
 	case "resume_schedule":
-		output, err := r.mcpScheduleOperation(timeoutCtx, permissions, "schedule/resume", input)
+		output, err := r.mcpScheduleOperation(timeoutCtx, permissions, "schedule.resume.request", input)
 		return nil, output, err
 	case "delete_schedule":
-		output, err := r.mcpScheduleOperation(timeoutCtx, permissions, "schedule/delete", input)
+		output, err := r.mcpScheduleOperation(timeoutCtx, permissions, "schedule.delete.request", input)
 		return nil, output, err
 	case "schedule_logs":
-		output, err := r.mcpScheduleOperation(timeoutCtx, permissions, "schedule/logs", input)
+		output, err := r.mcpScheduleOperation(timeoutCtx, permissions, "schedule.logs.request", input)
 		return nil, output, err
 	case "run_schedule_once":
-		output, err := r.mcpScheduleOperation(timeoutCtx, permissions, "schedule/run-once", input)
+		output, err := r.mcpScheduleOperation(timeoutCtx, permissions, "schedule.run_once.request", input)
 		return nil, output, err
 	case "update_schedule":
 		output, err := r.mcpUpdateSchedule(timeoutCtx, permissions, input)

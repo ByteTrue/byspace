@@ -83,10 +83,10 @@ for (const rejected of [false, true]) {
       await add("Original comment");
       await add("Edit in progress");
       await expect(page.getByTestId("composer-review-attachment-pill")).toBeVisible();
-      gate.holdNextConnectionRequest("send_agent_message_request");
+      gate.holdNextConnectionRequest("agent.message.send.request");
       await submitMessage(page, "Review these");
       await gate.waitForHeldConnectionRequest();
-      const request = gate.getConnectionRequests("send_agent_message_request")[0];
+      const request = gate.getConnectionRequests("agent.message.send.request")[0];
       expect(request).toMatchObject({
         agentId: workspace.agentId,
         attachments: [
@@ -114,7 +114,7 @@ for (const rejected of [false, true]) {
       await editor.fill("Unsaved change");
       await page.screenshot({ path: testInfo.outputPath("pending.png") });
       gate.releaseHeldConnectionRequest();
-      await gate.waitForServerMessage("send_agent_message_response");
+      await gate.waitForServerMessage("agent.message.send.response");
       if (rejected)
         await expect(
           page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),

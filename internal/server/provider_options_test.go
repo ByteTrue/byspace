@@ -7,7 +7,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
-// create_agent_request had no `providerOptions` field, so every provider-specific setting the user
+// agent.create.request had no `providerOptions` field, so every provider-specific setting the user
 // configured in the provider sheet was dropped at create time: reasoning effort, a model provider, a
 // sandbox flag. The agent then ran on the provider's defaults and the sheet kept showing the values.
 func TestCreateAgentKeepsProviderOptions(t *testing.T) {

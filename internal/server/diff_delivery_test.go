@@ -280,7 +280,7 @@ func TestDiffRegistrationWithAlreadyCanceledContextExitsWithoutSending(t *testin
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	raw := request(t, map[string]any{
-		"type": "subscribe_checkout_diff_request", "requestId": "canceled",
+		"type": "checkout.diff.subscribe.request", "requestId": "canceled",
 		"subscriptionId": "canceled_sub", "cwd": dir, "compare": compare,
 	})
 	srv.handleSubscribeCheckoutDiff(ctx, sink, raw)
@@ -328,7 +328,7 @@ func TestDiffRegistrationCancelStopsBlockedReplay(t *testing.T) {
 	t.Cleanup(func() { srv.checkoutTracker.stop() })
 	ctx, cancel := context.WithCancel(t.Context())
 	raw := request(t, map[string]any{
-		"type": "subscribe_checkout_diff_request", "requestId": "replay",
+		"type": "checkout.diff.subscribe.request", "requestId": "replay",
 		"subscriptionId": "registration_cancel", "cwd": dir, "compare": compare,
 	})
 	handlerDone := make(chan struct{})
@@ -364,7 +364,7 @@ func TestCheckoutTrackerCloseCancelsReplayWithLiveRegistrationContext(t *testing
 	sink := &cancelAwareBlockingSink{started: make(chan struct{}), canceled: make(chan struct{})}
 	addConnectedSink(srv, sink)
 	raw := request(t, map[string]any{
-		"type": "subscribe_checkout_diff_request", "requestId": "replay",
+		"type": "checkout.diff.subscribe.request", "requestId": "replay",
 		"subscriptionId": "registration_close", "cwd": dir, "compare": compare,
 	})
 	handlerDone := make(chan struct{})
@@ -489,7 +489,7 @@ func TestDiffSharedFactsRefreshSurvivesCanceledPaneContext(t *testing.T) {
 	sinkA.mu.Unlock()
 	addConnectedSink(srv, sinkA)
 	raw := request(t, map[string]any{
-		"type": "subscribe_checkout_diff_request", "requestId": "facts",
+		"type": "checkout.diff.subscribe.request", "requestId": "facts",
 		"subscriptionId": "facts_a", "cwd": dir, "compare": compare,
 	})
 	srv.handleSubscribeCheckoutDiff(ctxA, sinkA, raw)
@@ -623,8 +623,8 @@ func TestDiffDelayedUnsubscribeFromOldSinkKeepsReplacement(t *testing.T) {
 	srv.RegisterDiffSubscription("shared", newSink, dir, compare)
 	awaitSignal(t, newEnds, "new sink initial replay")
 
-	raw := request(t, map[string]any{"type": "unsubscribe_checkout_diff_request", "subscriptionId": "shared"})
-	srv.handleGitParityOps(t.Context(), oldSink, "unsubscribe_checkout_diff_request", raw)
+	raw := request(t, map[string]any{"type": "checkout.diff.unsubscribe.request", "subscriptionId": "shared"})
+	srv.handleGitParityOps(t.Context(), oldSink, "checkout.diff.unsubscribe.request", raw)
 
 	writeRepoFile(t, dir, "a.txt", "one\ntwo\nthree\n")
 	srv.markWorkingTreeChange(dir)

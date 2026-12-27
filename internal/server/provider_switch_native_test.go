@@ -55,7 +55,7 @@ func (f switchPeerFixture) send(t *testing.T, id, text string, choice any, behav
 	p := lastSessionPayload[struct {
 		Accepted bool   `json:"accepted"`
 		Error    string `json:"error"`
-	}](t, sink, "send_agent_message_response")
+	}](t, sink, "agent.message.send.response")
 	return p.Accepted, p.Error
 }
 
@@ -151,7 +151,7 @@ func TestProviderSwitchNativeContextAndRecovery(t *testing.T) {
 	status := lastSessionPayload[struct {
 		Status string `json:"status"`
 		Error  string `json:"error"`
-	}](t, sink, "status")
+	}](t, sink, "agent.import.response")
 	if status.Status != "agent_create_failed" || !strings.Contains(status.Error, "already imported") {
 		t.Fatalf("previous session lost ownership: %+v", status)
 	}

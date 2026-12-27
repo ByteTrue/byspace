@@ -73,7 +73,7 @@ func TestProviderFeaturesWireOmitsNilAndKeepsOptionError(t *testing.T) {
 	for _, provider := range []string{"pi", "opencode"} {
 		sink := &recordingSink{}
 		srv.handleSessionMessage(context.Background(), sink, request(t, map[string]any{
-			"type": "list_provider_features_request", "requestId": "features-" + provider,
+			"type": "provider.features.list.request", "requestId": "features-" + provider,
 			"provider": provider, "draftConfig": map[string]any{"provider": provider, "cwd": cwd},
 		}))
 		response := responsePayload(t, sink)
@@ -91,7 +91,7 @@ func TestProviderFeaturesWireOmitsNilAndKeepsOptionError(t *testing.T) {
 
 	sink := &recordingSink{}
 	srv.handleSessionMessage(context.Background(), sink, request(t, map[string]any{
-		"type": "list_provider_features_request", "requestId": "features-rejected",
+		"type": "provider.features.list.request", "requestId": "features-rejected",
 		"provider": "pi",
 		"draftConfig": map[string]any{
 			"provider": "pi", "cwd": cwd,
@@ -123,7 +123,7 @@ func TestAgentSnapshotWireOmitsNilFeatureInventory(t *testing.T) {
 
 	sink := &recordingSink{}
 	srv.handleSessionMessage(context.Background(), sink, request(t, map[string]any{
-		"type": "fetch_agents_request", "requestId": "agents-featureless",
+		"type": "agent.list.request", "requestId": "agents-featureless",
 	}))
 	if strings.Contains(sink.texts[0], `"features":null`) {
 		t.Fatalf("fetch_agents frame serialized null features: %s", sink.texts[0])

@@ -462,8 +462,7 @@ export class DirectorySync {
     // Timeline listeners can drain a restored queue before the RPC promise resolves.
     // Publish this page's agent first so they never act on a cached idle turn.
     const unsubscribe = connection.subscribeRawMessages((message) => {
-      if (message.type !== "fetch_agent_timeline_response" || reader !== this.timelineReader)
-        return;
+      if (message.type !== "agent.timeline.get.response" || reader !== this.timelineReader) return;
       const page = message.payload;
       if (page.requestId !== requestId || page.agentId !== agentId || page.error || !page.agent)
         return;

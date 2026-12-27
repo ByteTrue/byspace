@@ -257,7 +257,7 @@ func TestProviderCoordinationWorkspaceAnnouncementResolvesCompleteCompactCatalog
 	sink := attachTestBroadcastClient(t, srv)
 	// The request selects one provider; the resulting announcement still owns the entire scope.
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
-		"type": "refresh_providers_snapshot_request", "requestId": "refresh", "cwd": cwd,
+		"type": "provider.snapshot.refresh.request", "requestId": "refresh", "cwd": cwd,
 		"providers": []string{"fixture-codex"},
 	}))
 	frames := decodeRecordedMessages(t, sink)
@@ -273,7 +273,7 @@ func TestProviderCoordinationWorkspaceAnnouncementResolvesCompleteCompactCatalog
 		t.Fatalf("expected scoped reference: %v", payload)
 	}
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
-		"type": "get_providers_snapshot_request", "requestId": "body", "cwd": cwd,
+		"type": "provider.snapshot.get.request", "requestId": "body", "cwd": cwd,
 	}))
 	frames = decodeRecordedMessages(t, sink)
 	body := frames[2]["message"].(map[string]any)["payload"].(map[string]any)

@@ -12,7 +12,7 @@ it("keeps a bulk RPC rejection actionable without displaying its raw detail", as
   await i18n.changeLanguage("en");
   const error = new DaemonRpcError({
     requestId: "close-request",
-    requestType: "close_items_request",
+    requestType: "agent.close_items.request",
     code: "resource_limit",
     error: "Too many in-flight requests on this connection",
   });

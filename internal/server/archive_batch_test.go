@@ -281,12 +281,12 @@ func TestCloseItemsIncludesCommittedAgentOnFailedClose(t *testing.T) {
 	}
 	sink := &recordingSink{}
 	raw := request(t, map[string]any{"requestId": "close", "agentIds": []string{rec.ID}})
-	srv.handleAgentParityOps(t.Context(), sink, "close_items_request", raw)
+	srv.handleAgentParityOps(t.Context(), sink, "agent.close_items.request", raw)
 	saved, err := srv.store.GetAgent(rec.ID)
 	if err != nil || saved == nil || saved.ArchivedAt == nil || peer.attempts != 1 {
 		t.Fatalf("did not reach committed cleanup: %+v %v attempts=%d", saved, err, peer.attempts)
 	}
-	ack := decodeLastSessionPayload(t, sink, "close_items_response")
+	ack := decodeLastSessionPayload(t, sink, "agent.close_items.response")
 	agents, _ := ack["agents"].([]any)
 	if len(agents) != 1 {
 		t.Fatalf("committed agent missing from bulk reply: %+v", ack)

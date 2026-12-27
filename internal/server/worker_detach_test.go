@@ -27,7 +27,7 @@ func TestWorkerDetachSurvivesLatePersistence(t *testing.T) {
 	if err := srv.Store().UpsertAgent(*late); err != nil {
 		t.Fatal(err)
 	}
-	info := deliveryRequest(t, srv, `{"type":"fetch_agent_request","agentId":"worker","requestId":"inspect"}`, "fetch_agent_response")
+	info := deliveryRequest(t, srv, `{"type":"agent.get.request","agentId":"worker","requestId":"inspect"}`, "agent.get.response")
 	agent := info["agent"].(map[string]any)
 	labels := agent["labels"].(map[string]any)
 	if labels[ParentAgentIDLabel] != nil || labels[OpenAgentTabLabelPrefix+"user"] != nil || agent["status"] != "idle" {

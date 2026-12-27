@@ -6,26 +6,28 @@ import { TerminalActivitySchema } from "../terminal-activity.js";
 // ============================================================================
 
 export const ListTerminalsRequestSchema = z.object({
-  type: z.literal("list_terminals_request"),
+  type: z.literal("terminal.list.request"),
   cwd: z.string().optional(),
   workspaceId: z.string().optional(),
   requestId: z.string(),
 });
 
 export const SubscribeTerminalsRequestSchema = z.object({
-  type: z.literal("subscribe_terminals_request"),
+  type: z.literal("terminal.list.subscribe.request"),
   cwd: z.string(),
   workspaceId: z.string().optional(),
+  requestId: z.string(),
 });
 
 export const UnsubscribeTerminalsRequestSchema = z.object({
-  type: z.literal("unsubscribe_terminals_request"),
+  type: z.literal("terminal.list.unsubscribe.request"),
   cwd: z.string(),
   workspaceId: z.string().optional(),
+  requestId: z.string(),
 });
 
 export const CreateTerminalRequestSchema = z.object({
-  type: z.literal("create_terminal_request"),
+  type: z.literal("terminal.create.request"),
   cwd: z.string(),
   workspaceId: z.string().optional(),
   name: z.string().optional(),
@@ -77,13 +79,6 @@ export const TerminalShellDetectResponseSchema = z.object({
   }),
 });
 
-export const StartWorkspaceScriptRequestSchema = z.object({
-  type: z.literal("start_workspace_script_request"),
-  workspaceId: z.string(),
-  scriptName: z.string(),
-  requestId: z.string(),
-});
-
 export const WorkspaceScriptListRequestSchema = z.object({
   type: z.literal("workspace.script.list.request"),
   workspaceId: z.string(),
@@ -120,7 +115,7 @@ export const WorkspaceScriptTunnelCloseRequestSchema = z.object({
 });
 
 export const SubscribeTerminalRequestSchema = z.object({
-  type: z.literal("subscribe_terminal_request"),
+  type: z.literal("terminal.subscribe.request"),
   terminalId: z.string(),
   requestId: z.string(),
   restore: z
@@ -140,8 +135,9 @@ export const SubscribeTerminalRequestSchema = z.object({
 });
 
 export const UnsubscribeTerminalRequestSchema = z.object({
-  type: z.literal("unsubscribe_terminal_request"),
+  type: z.literal("terminal.unsubscribe.request"),
   terminalId: z.string(),
+  requestId: z.string(),
 });
 
 const TerminalAppMessageSchema = z.discriminatedUnion("type", [
@@ -162,19 +158,20 @@ const TerminalAppMessageSchema = z.discriminatedUnion("type", [
 ]);
 
 export const TerminalInputSchema = z.object({
-  type: z.literal("terminal_input"),
+  type: z.literal("terminal.input.request"),
   terminalId: z.string(),
   message: TerminalAppMessageSchema,
+  requestId: z.string(),
 });
 
 export const KillTerminalRequestSchema = z.object({
-  type: z.literal("kill_terminal_request"),
+  type: z.literal("terminal.kill.request"),
   terminalId: z.string(),
   requestId: z.string(),
 });
 
 export const CaptureTerminalRequestSchema = z.object({
-  type: z.literal("capture_terminal_request"),
+  type: z.literal("terminal.capture.request"),
   terminalId: z.string(),
   start: z.number().int().optional(),
   end: z.number().int().optional(),
@@ -234,12 +231,44 @@ export const TerminalStateSchema = z.object({
   scrollbackWrapped: z.array(z.boolean()).optional(),
 });
 
+const TerminalListResponsePayloadSchema = z.object({
+  cwd: z.string().optional(),
+  terminals: z.array(TerminalInfoSchema.partial({ cwd: true })),
+  requestId: z.string(),
+});
+
 export const ListTerminalsResponseSchema = z.object({
-  type: z.literal("list_terminals_response"),
+  type: z.literal("terminal.list.response"),
+  payload: TerminalListResponsePayloadSchema,
+});
+
+export const TerminalListSubscribeResponseSchema = z.object({
+  type: z.literal("terminal.list.subscribe.response"),
+  payload: TerminalListResponsePayloadSchema,
+});
+
+export const TerminalListUnsubscribeResponseSchema = z.object({
+  type: z.literal("terminal.list.unsubscribe.response"),
   payload: z.object({
-    cwd: z.string().optional(),
-    terminals: z.array(TerminalInfoSchema.partial({ cwd: true })),
     requestId: z.string(),
+    cwd: z.string(),
+    workspaceId: z.string().optional(),
+  }),
+});
+
+export const TerminalUnsubscribeResponseSchema = z.object({
+  type: z.literal("terminal.unsubscribe.response"),
+  payload: z.object({
+    requestId: z.string(),
+    terminalId: z.string(),
+  }),
+});
+
+export const TerminalInputResponseSchema = z.object({
+  type: z.literal("terminal.input.response"),
+  payload: z.object({
+    requestId: z.string(),
+    terminalId: z.string(),
   }),
 });
 
@@ -252,7 +281,7 @@ export const TerminalsChangedSchema = z.object({
 });
 
 export const CreateTerminalResponseSchema = z.object({
-  type: z.literal("create_terminal_response"),
+  type: z.literal("terminal.create.response"),
   payload: z.object({
     terminal: TerminalInfoSchema.nullable(),
     error: z.string().nullable(),
@@ -270,7 +299,7 @@ export const RenameTerminalResponseSchema = z.object({
 });
 
 export const SubscribeTerminalResponseSchema = z.object({
-  type: z.literal("subscribe_terminal_response"),
+  type: z.literal("terminal.subscribe.response"),
   payload: z.union([
     z.object({
       terminalId: z.string(),
@@ -287,7 +316,7 @@ export const SubscribeTerminalResponseSchema = z.object({
 });
 
 export const KillTerminalResponseSchema = z.object({
-  type: z.literal("kill_terminal_response"),
+  type: z.literal("terminal.kill.response"),
   payload: z.object({
     terminalId: z.string(),
     success: z.boolean(),
@@ -296,7 +325,7 @@ export const KillTerminalResponseSchema = z.object({
 });
 
 export const CaptureTerminalResponseSchema = z.object({
-  type: z.literal("capture_terminal_response"),
+  type: z.literal("terminal.capture.response"),
   payload: z.object({
     terminalId: z.string(),
     lines: z.array(z.string()),
