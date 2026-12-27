@@ -29,7 +29,7 @@ Workspace archive runs lifecycle teardown from the exact `cwd` but removes only 
 `worktreeRoot` after its last active reference disappears. Worktree recovery recreates that backing
 checkout from `mainRepoRoot`, then restores the relative path from `worktreeRoot` to `cwd`.
 
-BySpace uses **file-based JSON persistence** instead of a traditional database. The Go daemon decodes records into the types in `internal/store` and writes durable updates through atomic temp-file renames. There is no schema-versioning or migration framework.
+BySpace uses **file-based JSON persistence** instead of a traditional database. `internal/store` owns five responsibility domains — configuration, projects/workspaces, labels, Agents, and schedules — exposed as embedded services on `Store` and sharing one lock and JSON persistence path. Records decode and encode through `internal/home` (`ReadJSONFile`, `EncodeJSON`, `WriteJSONFile`): reads strip an optional UTF-8 BOM, writes produce indented newline-terminated JSON through an atomic temp-file rename, and unreadable data propagates to the caller instead of being overwritten. There is no schema-versioning or migration framework.
 
 All server-side stores live under `$BYSPACE_HOME` (defaults to `~/.byspace`).
 
@@ -55,37 +55,52 @@ Store APIs own persistence atomicity and should not make services coordinate raw
 ```
 $BYSPACE_HOME/
 ├── config.json                          # Daemon configuration (listen, auth.password bcrypt, mcpServer, providers, ...)
+├── config.lock                          # Cross-process lock for config.json writers
 ├── server-id                            # Stable daemon identifier (plain text, "srv_<base64url>")
 ├── daemon-keypair.json                  # E2EE keypair for relay (mode 0600)
+├── web-push-keys.json                   # Web Push VAPID keypair (mode 0600)
 ├── access.json                          # Access policy, accounts, credential hashes, invitations (mode 0600)
+├── accounts/
+│   └── avatars/
+│       └── {sha256(accountId)}.bin      # Account avatar image (mode 0600)
 ├── hosts.json                           # Outbound connected-host registrations (mode 0600; never stores target secrets in responses)
 ├── mcp-server-credentials.json          # MCP Server token/OAuth credential metadata and secret hashes only (mode 0600)
 ├── agent-mcp-tokens.json                # Per-agent MCP capability token hashes only (mode 0600)
 ├── agent-credentials/                   # Per-agent CLI credential records (mode 0700; files 0600)
 │   └── {sha256(agentId)}.json           # Agent id and SHA-256 token digest only
 ├── mcp-server-oauth-key.json            # 32-byte OAuth client-ID signing key, base64url JSON (created lazily, mode 0600)
-├── byspace.pid                            # Daemon PID lock file
+├── mcp-hub.json                         # MCP Hub settings and credentials (owner-only)
+├── provider-catalog.json                # Cached provider catalog snapshots
+├── byspace.pid                          # Daemon PID lock file
 ├── daemon.log                           # Default log file (path configurable)
 ├── agents/
 │   └── {sanitized-cwd}/
 │       └── {agentId}.json               # One file per agent
+├── agent-inputs/
+│   └── {sha256(agentId)}.json           # Recent accepted agent message references (bounded)
+├── deliveries/
+│   └── {sha256(agentId)}/
+│       └── {sha256(messageId)}.json     # Durable message delivery receipt
+├── chief-inbox.json                     # Chief delegation receipts and pending inbox events
 ├── chief/                               # Chief workspace; see "Chief workspace"
 ├── schedules/
 │   └── {scheduleId}.json                # One file per schedule
-├── terminals/
-│   └── terminals.json                   # Terminal tab metadata for daemon-restart restore
+├── terminal-sessions.json               # Terminal tab metadata for daemon-restart restore
 ├── projects/
 │   ├── projects.json                    # Project registry
 │   ├── workspaces.json                  # Workspace registry
 │   ├── labels.json                      # Shared host-local label catalog
-│   └── icons/                           # Host-local custom project icon images
-├── runtime/
-│   └── managed-processes/
-│       └── {recordId}.json              # Helper processes owned by BySpace; reconciled on daemon bootstrap
-└── push-tokens.json                     # Web Push subscriptions
+│   └── icons/
+│       └── {sha256(projectId)}.bin      # Host-local custom project icon image
+├── workspaces/                          # Managed workspace directories
+├── worktrees/                           # Default root for new BySpace worktrees
+├── push-tokens.json                     # Web Push subscriptions
+└── backups/
+    ├── byspace-backup-*.tar.gz          # Rolling snapshots of core home data
+    └── .last-sha256                     # Deduplication digest of the last snapshot
 ```
 
-The `agents/{sanitized-cwd}/` directory name is derived from the agent's `cwd` by stripping the filesystem root and replacing path separators with `-` (Windows drive letters become a `C-` style prefix). Persistent server stores write atomically by writing a temp file in the target directory and then renaming it into place.
+The `agents/{sanitized-cwd}/` directory name is derived from the agent's `cwd` by stripping the filesystem root and replacing path separators with `-` (Windows drive letters become a `C-` style prefix). Persistent stores write atomically by writing a temp file in the target directory and then renaming it into place.
 
 ---
 

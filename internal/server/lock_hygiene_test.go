@@ -227,6 +227,56 @@ func (s *Server) transitiveReentry() {
 	}
 }
 
+// Domain services embed the shared storeCore and promote their methods onto *Store; the guard must
+// keep seeing their locks and cross-domain calls after the split.
+func TestNoReentrantStoreCallbackLocksCoversDomainServices(t *testing.T) {
+	storeSources := map[string]string{
+		"core.go": `package store
+import "sync"
+type storeCore struct { mu sync.RWMutex }
+type AgentStore struct { *storeCore; store *Store }
+type ProjectStore struct { *storeCore; store *Store }
+type Store struct { *AgentStore; *ProjectStore }
+func (a *AgentStore) Save() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+}
+func (a *AgentStore) WithCallback(fn func()) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	fn()
+}
+func (p *ProjectStore) Rebuild() {
+	p.store.AgentStore.Save()
+}
+`,
+	}
+	serverSources := map[string]string{
+		"server.go": `package server
+import "github.com/ByteTrue/byspace/internal/store"
+type Server struct { store *store.Store }
+func (s *Server) rebuildStore() {
+	s.store.Rebuild()
+}
+func (s *Server) directReentry() {
+	s.store.WithCallback(func() {
+		s.store.Save()
+	})
+}
+func (s *Server) transitiveReentry() {
+	s.store.WithCallback(func() {
+		s.rebuildStore()
+	})
+}
+`,
+	}
+	violations := findReentrantStoreCallbackLocks(t, storeSources, serverSources)
+	joined := strings.Join(violations, "\n")
+	if len(violations) != 2 || !strings.Contains(joined, "directReentry") || !strings.Contains(joined, "transitiveReentry") {
+		t.Fatalf("got violations = %v, want domain directReentry and transitiveReentry only", violations)
+	}
+}
+
 func readGoSources(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
@@ -257,11 +307,37 @@ func findReentrantStoreCallbackLocks(t *testing.T, storeSources, serverSources m
 	storeCalls := map[string][]string{}
 	// callbackLockingParams maps Store method name -> parameter indices invoked while s.mu is held.
 	callbackLockingParams := map[string]map[int]bool{}
+	storeLockReceivers := map[string]bool{"Store": true}
+	for _, file := range storeFiles {
+		ast.Inspect(file, func(n ast.Node) bool {
+			spec, ok := n.(*ast.TypeSpec)
+			if !ok {
+				return true
+			}
+			structType, ok := spec.Type.(*ast.StructType)
+			if !ok {
+				return true
+			}
+			for _, field := range structType.Fields.List {
+				if len(field.Names) != 0 {
+					continue
+				}
+				star, ok := field.Type.(*ast.StarExpr)
+				if !ok {
+					continue
+				}
+				if id, ok := star.X.(*ast.Ident); ok && id.Name == "storeCore" {
+					storeLockReceivers[spec.Name.Name] = true
+				}
+			}
+			return true
+		})
+	}
 
 	for _, file := range storeFiles {
 		ast.Inspect(file, func(n ast.Node) bool {
 			fn, ok := n.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || !hasReceiverNamed(fn, "Store") {
+			if !ok || fn.Body == nil || !storeLockReceivers[receiverTypeName(fn)] {
 				return true
 			}
 			recvName := receiverIdent(fn)
@@ -298,12 +374,30 @@ func findReentrantStoreCallbackLocks(t *testing.T, storeSources, serverSources m
 				if !ok {
 					return true
 				}
-				if id, ok := call.Fun.(*ast.Ident); ok && locked > 0 {
-					if paramIdx, isParam := funcParams[id.Name]; isParam {
-						if callbackLockingParams[fn.Name.Name] == nil {
-							callbackLockingParams[fn.Name.Name] = map[int]bool{}
+				if locked > 0 {
+					callbackName := ""
+					if id, ok := call.Fun.(*ast.Ident); ok {
+						callbackName = id.Name
+					}
+					if callbackName != "" {
+						if paramIdx, isParam := funcParams[callbackName]; isParam {
+							if callbackLockingParams[fn.Name.Name] == nil {
+								callbackLockingParams[fn.Name.Name] = map[int]bool{}
+							}
+							callbackLockingParams[fn.Name.Name][paramIdx] = true
 						}
-						callbackLockingParams[fn.Name.Name][paramIdx] = true
+					}
+					for _, arg := range call.Args {
+						argID, ok := arg.(*ast.Ident)
+						if !ok {
+							continue
+						}
+						if paramIdx, isParam := funcParams[argID.Name]; isParam {
+							if callbackLockingParams[fn.Name.Name] == nil {
+								callbackLockingParams[fn.Name.Name] = map[int]bool{}
+							}
+							callbackLockingParams[fn.Name.Name][paramIdx] = true
+						}
 					}
 				}
 				sel, ok := call.Fun.(*ast.SelectorExpr)
@@ -319,8 +413,8 @@ func findReentrantStoreCallbackLocks(t *testing.T, storeSources, serverSources m
 					}
 					return true
 				}
-				if id, ok := sel.X.(*ast.Ident); ok && id.Name == recvName {
-					callees = append(callees, sel.Sel.Name)
+				if callee := storeReceiverCallee(sel, recvName); callee != "" {
+					callees = append(callees, callee)
 				}
 				return true
 			})
@@ -448,15 +542,44 @@ func parseSourceMap(t *testing.T, fset *token.FileSet, sources map[string]string
 }
 
 func hasReceiverNamed(fn *ast.FuncDecl, typeName string) bool {
+	return receiverTypeName(fn) == typeName
+}
+
+func receiverTypeName(fn *ast.FuncDecl) string {
 	if fn.Recv == nil || len(fn.Recv.List) == 0 {
-		return false
+		return ""
 	}
 	t := fn.Recv.List[0].Type
 	if star, ok := t.(*ast.StarExpr); ok {
 		t = star.X
 	}
 	id, ok := t.(*ast.Ident)
-	return ok && id.Name == typeName
+	if !ok {
+		return ""
+	}
+	return id.Name
+}
+
+// storeReceiverCallee returns the called method name when the selector chain is rooted at the
+// receiver, including calls routed through the shared Store (s.store.Domain.Method).
+func storeReceiverCallee(sel *ast.SelectorExpr, recvName string) string {
+	if recvName == "" {
+		return ""
+	}
+	var expr ast.Expr = sel.X
+	for {
+		switch current := expr.(type) {
+		case *ast.Ident:
+			if current.Name == recvName {
+				return sel.Sel.Name
+			}
+			return ""
+		case *ast.SelectorExpr:
+			expr = current.X
+		default:
+			return ""
+		}
+	}
 }
 
 func receiverIdent(fn *ast.FuncDecl) string {

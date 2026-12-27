@@ -3,7 +3,6 @@ package store
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"path/filepath"
 	"strings"
 
@@ -18,7 +17,7 @@ import (
 // is this package's business: the wire carries the plaintext, the file carries the hash, and the
 // translation has to happen between those two without the server reaching into the file format.
 
-// daemonPasswordBcryptCost matches the node daemon so an existing hash verifies unchanged.
+// daemonPasswordBcryptCost matches the cost used by stored hashes, so an existing hash verifies unchanged.
 const daemonPasswordBcryptCost = 12
 
 // HashDaemonPassword produces the stored bcrypt hash.
@@ -45,7 +44,7 @@ func VerifyDaemonPassword(hash, password string) bool {
 //
 // Read from the config on every call rather than cached: changing the password must take
 // effect without a restart, and a cache would silently keep accepting the old one.
-func (s *Store) DaemonPasswordHash() string {
+func (s *ConfigStore) DaemonPasswordHash() string {
 	cfg := s.loadDaemonConfigRaw()
 	if cfg == nil {
 		return ""
@@ -64,7 +63,7 @@ func (s *Store) DaemonPasswordHash() string {
 // merge of settings, while the password is a single value that is either replaced or removed.
 // An empty hash removes the whole auth block, which is what turning the password off means —
 // leaving `auth: {}` behind would keep a settings page claiming a section it no longer has.
-func (s *Store) SetDaemonPasswordHash(hash string) error {
+func (s *ConfigStore) SetDaemonPasswordHash(hash string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	unlock, err := lockDaemonConfig(s.homeDir)
@@ -89,11 +88,7 @@ func (s *Store) SetDaemonPasswordHash(hash string) error {
 		daemon["auth"] = map[string]any{daemonPasswordHashKey: hash}
 	}
 	disk["daemon"] = daemon
-	b, err := json.MarshalIndent(disk, "", "  ")
-	if err != nil {
-		return err
-	}
-	return home.WriteAtomic(filepath.Join(s.homeDir, home.ConfigFilename), append(b, '\n'), 0o600)
+	return home.WriteJSONFile(filepath.Join(s.homeDir, home.ConfigFilename), disk, 0o600)
 }
 
 // DaemonAuthFingerprint returns a digest of the stored hash, or "" when no password is set.
@@ -102,7 +97,7 @@ func (s *Store) SetDaemonPasswordHash(hash string) error {
 // persisted value is the hash. A digest keeps that comparison meaningful — rotating a password must
 // show up as a change even though `passwordSet` stays true — without putting the hash itself into a
 // snapshot that is held in memory and may end up in a log line.
-func (s *Store) DaemonAuthFingerprint() string {
+func (s *ConfigStore) DaemonAuthFingerprint() string {
 	hash := s.DaemonPasswordHash()
 	if hash == "" {
 		return ""
