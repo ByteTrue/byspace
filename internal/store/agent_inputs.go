@@ -3,7 +3,6 @@ package store
 import (
 	"crypto/sha256"
 	"fmt"
-	"os"
 	"path/filepath"
 )
 
@@ -22,25 +21,22 @@ type AgentInput struct {
 	SelectedActionID string         `json:"selectedActionId,omitempty"`
 }
 
-func (s *Store) inputsPath(agentID string) string {
+func (s *AgentStore) inputsPath(agentID string) string {
 	return filepath.Join(s.homeDir, "agent-inputs", fmt.Sprintf("%x.json", sha256.Sum256([]byte(agentID))))
 }
 
-func (s *Store) RecentAgentInputs(agentID string) ([]AgentInput, error) {
+func (s *AgentStore) RecentAgentInputs(agentID string) ([]AgentInput, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return readJSONArray[AgentInput](s.inputsPath(agentID))
 }
 
-func (s *Store) RecordAgentInput(agentID string, input AgentInput) error {
+func (s *AgentStore) RecordAgentInput(agentID string, input AgentInput) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	path := s.inputsPath(agentID)
 	rows, err := readJSONArray[AgentInput](path)
 	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
 	rows = append(rows, input)

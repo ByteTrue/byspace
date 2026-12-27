@@ -4,8 +4,6 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,15 +145,13 @@ func GetOrCreateServerID(homeDir string) (string, error) {
 // LoadOrCreateKeyPair loads or creates $BYSPACE_HOME/daemon-keypair.json (v2 format).
 func LoadOrCreateKeyPair(homeDir string) (e2ee.KeyPair, string, error) {
 	kpPath := filepath.Join(homeDir, KeyPairFilename)
-	if raw, err := os.ReadFile(kpPath); err == nil {
-		var stored storedKeyPair
-		if err := json.Unmarshal(raw, &stored); err == nil && stored.V == 2 {
-			pub, errPub := e2ee.ImportKey(stored.PublicKeyB64)
-			sec, errSec := e2ee.ImportKey(stored.SecretKeyB64)
-			if errPub == nil && errSec == nil {
-				kp := e2ee.KeyPair{PublicKey: pub, SecretKey: sec}
-				return kp, e2ee.ExportKey(pub), nil
-			}
+	var stored storedKeyPair
+	if ReadJSONFile(kpPath, &stored) == nil && stored.V == 2 {
+		pub, errPub := e2ee.ImportKey(stored.PublicKeyB64)
+		sec, errSec := e2ee.ImportKey(stored.SecretKeyB64)
+		if errPub == nil && errSec == nil {
+			kp := e2ee.KeyPair{PublicKey: pub, SecretKey: sec}
+			return kp, e2ee.ExportKey(pub), nil
 		}
 	}
 
@@ -165,15 +161,11 @@ func LoadOrCreateKeyPair(homeDir string) (e2ee.KeyPair, string, error) {
 	}
 	pubB64 := e2ee.ExportKey(kp.PublicKey)
 	secB64 := e2ee.ExportKey(kp.SecretKey)
-	payload, err := json.MarshalIndent(storedKeyPair{
+	if err := WriteJSONFile(kpPath, storedKeyPair{
 		V:            2,
 		PublicKeyB64: pubB64,
 		SecretKeyB64: secB64,
-	}, "", "  ")
-	if err != nil {
-		return e2ee.KeyPair{}, "", fmt.Errorf("marshal keypair: %w", err)
-	}
-	if err := WriteAtomic(kpPath, append(payload, '\n'), 0o600); err != nil {
+	}, 0o600); err != nil {
 		return e2ee.KeyPair{}, "", err
 	}
 	return kp, pubB64, nil
@@ -183,14 +175,12 @@ func LoadOrCreateKeyPair(homeDir string) (e2ee.KeyPair, string, error) {
 // using a P-256 keypair (65-byte uncompressed public point + 32-byte private key in base64url).
 func LoadOrCreateVAPIDKeys(homeDir string) (VAPIDKeys, error) {
 	vpPath := filepath.Join(homeDir, VAPIDKeysFilename)
-	if raw, err := os.ReadFile(vpPath); err == nil {
-		var stored VAPIDKeys
-		if json.Unmarshal(raw, &stored) == nil {
-			pubBytes, err1 := base64.RawURLEncoding.DecodeString(stored.PublicKey)
-			privBytes, err2 := base64.RawURLEncoding.DecodeString(stored.PrivateKey)
-			if err1 == nil && err2 == nil && len(pubBytes) == 65 && pubBytes[0] == 0x04 && len(privBytes) == 32 {
-				return stored, nil
-			}
+	var stored VAPIDKeys
+	if ReadJSONFile(vpPath, &stored) == nil {
+		pubBytes, err1 := base64.RawURLEncoding.DecodeString(stored.PublicKey)
+		privBytes, err2 := base64.RawURLEncoding.DecodeString(stored.PrivateKey)
+		if err1 == nil && err2 == nil && len(pubBytes) == 65 && pubBytes[0] == 0x04 && len(privBytes) == 32 {
+			return stored, nil
 		}
 	}
 
@@ -202,11 +192,7 @@ func LoadOrCreateVAPIDKeys(homeDir string) (VAPIDKeys, error) {
 		PublicKey:  base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes()),
 		PrivateKey: base64.RawURLEncoding.EncodeToString(priv.Bytes()),
 	}
-	payload, err := json.MarshalIndent(keys, "", "  ")
-	if err != nil {
-		return VAPIDKeys{}, err
-	}
-	if err := WriteAtomic(vpPath, append(payload, '\n'), 0o600); err != nil {
+	if err := WriteJSONFile(vpPath, keys, 0o600); err != nil {
 		return VAPIDKeys{}, err
 	}
 	return keys, nil

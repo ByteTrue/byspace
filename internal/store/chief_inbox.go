@@ -2,7 +2,6 @@ package store
 
 import (
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -50,19 +49,15 @@ type inboxFile struct {
 // Run them outside Store.mu, retrying against the new file if mail changed.
 type InactiveInboxEvents func([]ChiefInboxEvent) (map[string]bool, error)
 
-func (s *Store) updateInbox(inactive InactiveInboxEvents, change func(*inboxFile) bool) error {
+func (s *AgentStore) updateInbox(inactive InactiveInboxEvents, change func(*inboxFile) bool) error {
 	path := filepath.Join(s.homeDir, "chief-inbox.json")
 	for {
 		s.mu.RLock()
 		revision := s.inboxRevision
-		data, err := os.ReadFile(path)
-		s.mu.RUnlock()
 		var f inboxFile
-		if err == nil {
-			if err := json.Unmarshal(data, &f); err != nil {
-				return err
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
+		err := home.ReadJSONFile(path, &f)
+		s.mu.RUnlock()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		dirty := false
@@ -85,11 +80,7 @@ func (s *Store) updateInbox(inactive InactiveInboxEvents, change func(*inboxFile
 		if !change(&f) && !dirty {
 			return nil
 		}
-		data, err = json.Marshal(f)
-		if err != nil {
-			return err
-		}
-		if err := home.WriteAtomic(path, data, 0600); err != nil {
+		if err := home.WriteJSONFile(path, f, 0600); err != nil {
 			return err
 		}
 		s.inboxRevision++
@@ -137,7 +128,7 @@ func (f *inboxFile) boundBacklog(source string) {
 	f.Items = slices.DeleteFunc(f.Items, func(item ChiefInboxEvent) bool { return item.EventID == "" })
 }
 
-func (s *Store) ReceiveChiefInbox(item ChiefInboxEvent, runtimeID string) (bool, error) {
+func (s *AgentStore) ReceiveChiefInbox(item ChiefInboxEvent, runtimeID string) (bool, error) {
 	item.State = "pending"
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(item.ChiefID+"\x00"+item.AgentID+"\x00"+item.TurnID+"\x00"+item.Kind+"\x00"+item.RequestID+"\x00"+item.MessageID)))
 	if item.AdoptionID != "" {
@@ -182,7 +173,7 @@ func (s *Store) ReceiveChiefInbox(item ChiefInboxEvent, runtimeID string) (bool,
 
 // RecoverChiefInbox never resubmits a claimed turn. A saved local result
 // with no external delivery required is already complete.
-func (s *Store) RecoverChiefInbox() error {
+func (s *AgentStore) RecoverChiefInbox() error {
 	return s.updateInbox(nil, func(f *inboxFile) bool {
 		dirty := len(f.Running) > 0
 		for _, start := range f.Running {
@@ -208,13 +199,13 @@ func (s *Store) RecoverChiefInbox() error {
 	})
 }
 
-func (s *Store) ListChiefInbox(inactive InactiveInboxEvents) ([]ChiefInboxEvent, error) {
+func (s *AgentStore) ListChiefInbox(inactive InactiveInboxEvents) ([]ChiefInboxEvent, error) {
 	var items []ChiefInboxEvent
 	err := s.updateInbox(inactive, func(f *inboxFile) bool { items = f.Items; return false })
 	return items, err
 }
 
-func (s *Store) ClaimChiefInbox(id, batch string, inactive InactiveInboxEvents) ([]ChiefInboxEvent, error) {
+func (s *AgentStore) ClaimChiefInbox(id, batch string, inactive InactiveInboxEvents) ([]ChiefInboxEvent, error) {
 	var items []ChiefInboxEvent
 	err := s.updateInbox(inactive, func(f *inboxFile) bool {
 		// One delegation per turn keeps a stale answer or a detached worker
@@ -253,7 +244,7 @@ func (s *Store) ClaimChiefInbox(id, batch string, inactive InactiveInboxEvents) 
 // Record the result before any external delivery. A crash after this point
 // either has a local receipt or leaves a visible, uncertain delivery. The
 // batch ID is also the optimistic message ID in the Chief timeline.
-func (s *Store) RecordChiefInboxResult(batch, text string, notify bool, inactive InactiveInboxEvents) (bool, error) {
+func (s *AgentStore) RecordChiefInboxResult(batch, text string, notify bool, inactive InactiveInboxEvents) (bool, error) {
 	publish := false
 	err := s.updateInbox(inactive, func(f *inboxFile) bool {
 		var source ChiefInboxEvent
@@ -304,7 +295,7 @@ func (s *Store) RecordChiefInboxResult(batch, text string, notify bool, inactive
 
 // Acknowledgment confirms manual reconciliation. Never requeue the batch or
 // clear its deduplication keys, even if the original delivery is uncertain.
-func (s *Store) AcknowledgeChiefInbox(batch string, inactive InactiveInboxEvents) error {
+func (s *AgentStore) AcknowledgeChiefInbox(batch string, inactive InactiveInboxEvents) error {
 	if batch == "" {
 		return errors.New("batchId is required")
 	}
@@ -324,7 +315,7 @@ func (s *Store) AcknowledgeChiefInbox(batch string, inactive InactiveInboxEvents
 	return nil
 }
 
-func (s *Store) FinishChiefInbox(batch string, success bool) error {
+func (s *AgentStore) FinishChiefInbox(batch string, success bool) error {
 	return s.updateInbox(nil, func(f *inboxFile) bool {
 		if success {
 			before := len(f.Items)

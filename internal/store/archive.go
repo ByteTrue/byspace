@@ -25,7 +25,7 @@ type ArchivePlan struct {
 var ErrArchiveChanged = errors.New("archive targets changed during preparation")
 var ErrArchiveRollback = errors.New("archive rollback failed")
 
-func (s *Store) PlanAgentArchive(id string) (ArchivePlan, error) {
+func (s *AgentStore) PlanAgentArchive(id string) (ArchivePlan, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if id == "" {
@@ -34,13 +34,13 @@ func (s *Store) PlanAgentArchive(id string) (ArchivePlan, error) {
 	return s.planArchiveLocked(id, nil, nil)
 }
 
-func (s *Store) PlanWorkspaceArchive(workspaces []WorkspaceRecord, project *ProjectRecord) (ArchivePlan, error) {
+func (s *AgentStore) PlanWorkspaceArchive(workspaces []WorkspaceRecord, project *ProjectRecord) (ArchivePlan, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.planArchiveLocked("", workspaces, project)
 }
 
-func (s *Store) planArchiveLocked(id string, workspaces []WorkspaceRecord, project *ProjectRecord) (ArchivePlan, error) {
+func (s *AgentStore) planArchiveLocked(id string, workspaces []WorkspaceRecord, project *ProjectRecord) (ArchivePlan, error) {
 	records, err := s.scanAgentsLocked(agentScan{strict: true})
 	if err != nil {
 		return ArchivePlan{}, err
@@ -131,7 +131,7 @@ func sameArchiveTargets(before, current []AgentRecord) bool {
 
 // CommitArchive owns the read/validate/write boundary. A failed later write
 // restores earlier records before other readers can see a partial cascade.
-func (s *Store) CommitArchive(plan ArchivePlan, stamp string) (ArchivePlan, error) {
+func (s *AgentStore) CommitArchive(plan ArchivePlan, stamp string) (ArchivePlan, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var rootID string
@@ -195,8 +195,8 @@ func (s *Store) CommitArchive(plan ArchivePlan, stamp string) (ArchivePlan, erro
 // Write each registry once. Workspaces precede the project; restore the
 // original registry if the final write fails. Other workspaces and unrelated
 // fields come from the commit-time snapshot, never from the provider phase.
-func (s *Store) saveArchiveRegistriesLocked(plan *ArchivePlan, stamp string) error {
-	before, err := readJSONArray[WorkspaceRecord](s.workspacesPath())
+func (s *AgentStore) saveArchiveRegistriesLocked(plan *ArchivePlan, stamp string) error {
+	before, err := readJSONArray[WorkspaceRecord](s.store.ProjectStore.workspacesPath())
 	if err != nil {
 		return err
 	}
@@ -232,7 +232,7 @@ func (s *Store) saveArchiveRegistriesLocked(plan *ArchivePlan, stamp string) err
 	}
 	var projects []ProjectRecord
 	if plan.Project != nil {
-		projects, err = readJSONArray[ProjectRecord](s.projectsPath())
+		projects, err = readJSONArray[ProjectRecord](s.store.ProjectStore.projectsPath())
 		if err != nil {
 			return err
 		}
@@ -244,16 +244,16 @@ func (s *Store) saveArchiveRegistriesLocked(plan *ArchivePlan, stamp string) err
 		plan.Project = &projects[idx]
 	}
 	if len(plan.Workspaces) != 0 {
-		if err := writeJSONArray(s.workspacesPath(), workspaces); err != nil {
+		if err := writeJSONArray(s.store.ProjectStore.workspacesPath(), workspaces); err != nil {
 			return err
 		}
 	}
 	if plan.Project == nil {
 		return nil
 	}
-	if err := writeJSONArray(s.projectsPath(), projects); err != nil {
+	if err := writeJSONArray(s.store.ProjectStore.projectsPath(), projects); err != nil {
 		if len(plan.Workspaces) != 0 {
-			if restoreErr := writeJSONArray(s.workspacesPath(), before); restoreErr != nil {
+			if restoreErr := writeJSONArray(s.store.ProjectStore.workspacesPath(), before); restoreErr != nil {
 				return errors.Join(err, fmt.Errorf("%w for workspaces: %w", ErrArchiveRollback, restoreErr))
 			}
 		}

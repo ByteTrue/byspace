@@ -112,11 +112,6 @@ func validateDaemonConfigMap(cfg map[string]any, served map[string]bool) error {
 			return err
 		}
 	}
-	if raw, ok := cfg["network"]; ok && raw != nil {
-		if err := validateNetwork(raw); err != nil {
-			return err
-		}
-	}
 	if raw, ok := cfg["relayEndpoints"]; ok && raw != nil {
 		if _, err := ParseRelayEndpoints(raw); err != nil {
 			return err
@@ -470,8 +465,6 @@ func validateChiefDream(raw any) error {
 			return fmt.Errorf("chief.dream.intervalHours: must be a positive integer")
 		}
 	}
-	// A "minEntries" key written by an older daemon is ignored: Dream has no minimum-entry
-	// threshold any more.
 	if val, ok := dream["cron"]; ok && val != nil {
 		expr, isString := val.(string)
 		if !isString {
@@ -671,36 +664,4 @@ func validateUpdatePreferences(raw any) error {
 		}
 	}
 	return nil
-}
-
-func validateNetwork(raw any) error {
-	network, isObject := raw.(map[string]any)
-	if !isObject {
-		return fmt.Errorf("network: must be an object")
-	}
-	if value, ok := network["tcpPort"]; ok && value != nil {
-		port, isNumber := toFloatValue(value)
-		if !isNumber || port < 1 || port > 65535 {
-			return fmt.Errorf("network.tcpPort: must be a port number")
-		}
-	}
-	if value, ok := network["allowLanAccess"]; ok && value != nil {
-		if _, isBool := value.(bool); !isBool {
-			return fmt.Errorf("network.allowLanAccess: must be a boolean")
-		}
-	}
-	return nil
-}
-
-func toFloatValue(value any) (float64, bool) {
-	switch v := value.(type) {
-	case float64:
-		return v, true
-	case int:
-		return float64(v), true
-	case int64:
-		return float64(v), true
-	default:
-		return 0, false
-	}
 }
