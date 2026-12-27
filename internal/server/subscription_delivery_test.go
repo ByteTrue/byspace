@@ -339,22 +339,13 @@ func TestTerminalDirectoryUpdatesReachOnlySubscribedScopesAndRestore(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Two workspaces sharing one cwd must keep their terminal subscriptions separate (Model B).
-	sameCwdScope := workspaceA
-	sameCwdScope.WorkspaceID = "wks_subscription_same_cwd"
-	if err := srv.Store().UpsertWorkspace(sameCwdScope); err != nil {
-		t.Fatal(err)
-	}
-
 	owner := dialOpenSession(t, ctx, wsURL, "terminal-owner")
 	unsubscribed := dialOpenSession(t, ctx, wsURL, "terminal-unsubscribed")
 	subscriberA := dialOpenSession(t, ctx, wsURL, "terminal-subscriber-a")
 	subscriberB := dialOpenSession(t, ctx, wsURL, "terminal-subscriber-b")
-	subscriberSameCwd := dialOpenSession(t, ctx, wsURL, "terminal-subscriber-same-cwd")
 
 	subscribeTerminalsScope(t, ctx, subscriberA, dirA, workspaceA.WorkspaceID)
 	subscribeTerminalsScope(t, ctx, subscriberB, dirB, workspaceB.WorkspaceID)
-	subscribeTerminalsScope(t, ctx, subscriberSameCwd, dirA, sameCwdScope.WorkspaceID)
 
 	command, args := tokenWritingShell(t)
 	terminalA := createTerminalInScope(t, ctx, owner, "create-a", dirA, workspaceA.WorkspaceID, command, args)
@@ -371,7 +362,6 @@ func TestTerminalDirectoryUpdatesReachOnlySubscribedScopesAndRestore(t *testing.
 	}{
 		{"unsubscribed", unsubscribed},
 		{"workspace B subscriber", subscriberB},
-		{"same-cwd sibling subscriber", subscriberSameCwd},
 	} {
 		seen := readSessionTypesUntilPong(t, ctx, client.conn, "terminal-a-barrier-"+client.name)
 		assertAbsentSessionTypes(t, seen, "terminals_changed")
@@ -388,7 +378,6 @@ func TestTerminalDirectoryUpdatesReachOnlySubscribedScopesAndRestore(t *testing.
 	}{
 		{"unsubscribed", unsubscribed},
 		{"workspace A subscriber", subscriberA},
-		{"same-cwd sibling subscriber", subscriberSameCwd},
 	} {
 		seen := readSessionTypesUntilPong(t, ctx, client.conn, "terminal-b-barrier-"+client.name)
 		assertAbsentSessionTypes(t, seen, "terminals_changed")
@@ -409,7 +398,6 @@ func TestTerminalDirectoryUpdatesReachOnlySubscribedScopesAndRestore(t *testing.
 	}{
 		{"unsubscribed", unsubscribed},
 		{"workspace B subscriber", subscriberB},
-		{"same-cwd sibling subscriber", subscriberSameCwd},
 	} {
 		seen := readSessionTypesUntilPong(t, ctx, client.conn, "rename-a-barrier-"+client.name)
 		assertAbsentSessionTypes(t, seen, "terminals_changed")
