@@ -393,7 +393,7 @@ func TestTunnelExposureCloseRPCHandlerReturnsOnCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	sink := &recordingSink{}
-	raw := json.RawMessage(`{"requestId":"req-close","exposureId":"rpc-cancel"}`)
+	raw := json.RawMessage(`{"type":"tunnel.exposure.close.request","requestId":"req-close","exposureId":"rpc-cancel"}`)
 	handlerDone := make(chan struct{})
 	go func() {
 		srv.handleTunnelExposureClose(ctx, sink, raw)

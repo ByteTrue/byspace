@@ -43,7 +43,8 @@ import {
 import { parseHelloRejectedAction } from "@/protocol/hello-rejected-action";
 import type { TunnelExposure, TunnelProviderInfo } from "@/protocol/tunnels";
 import { validateWSOutboundMessage } from "@/protocol/validation/ws-outbound";
-import { generatedProtocolSchemas } from "@/protocol/generated/domains/index.gen";
+import { generatedInboundProtocolSchemas } from "@/protocol/generated/domains/index.gen";
+import type { GeneratedInboundProtocolMessageType } from "@/protocol/generated/domains/index.gen";
 import type { CreateBySpaceWorktreeRequest as GeneratedCreateBySpaceWorktreeRequest } from "@/protocol/generated/domains/workspace-messages.gen";
 import { signDeviceAuthChallenge, type DeviceKeypair, type DeviceKeyStore } from "./device-auth";
 import { detectBrowserClientInfo } from "./client-info";
@@ -703,11 +704,15 @@ function normalizeFirstAgentContext(
   return { ...rest, attachments: normalizeAgentAttachments(attachments) };
 }
 
+function isGeneratedInboundMessageType(
+  type: SessionInboundMessage["type"],
+): type is GeneratedInboundProtocolMessageType & SessionInboundMessage["type"] {
+  return Object.prototype.hasOwnProperty.call(generatedInboundProtocolSchemas, type);
+}
+
 function validateGeneratedRequest(message: SessionInboundMessage): SessionInboundMessage {
-  const schema = generatedProtocolSchemas[message.type as keyof typeof generatedProtocolSchemas] as
-    | { parse(input: unknown): unknown }
-    | undefined;
-  return schema ? (schema.parse(message) as SessionInboundMessage) : message;
+  if (!isGeneratedInboundMessageType(message.type)) return message;
+  return generatedInboundProtocolSchemas[message.type].parse(message);
 }
 
 type AgentRefreshedStatusPayload = z.infer<typeof AgentRefreshedStatusPayloadSchema>;

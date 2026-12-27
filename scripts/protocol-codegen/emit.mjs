@@ -480,7 +480,7 @@ function emitCommonTsTypes(lines) {
     "export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };",
   );
   lines.push("");
-  lines.push("interface __StringSchema {");
+  lines.push("export interface __StringSchema {");
   lines.push('  kind: "string";');
   lines.push("  trimmed?: boolean;");
   lines.push("  minLength?: number;");
@@ -489,7 +489,7 @@ function emitCommonTsTypes(lines) {
   lines.push("  patternFlags?: string;");
   lines.push('  format?: "guid";');
   lines.push("}");
-  lines.push("interface __NumberSchema {");
+  lines.push("export interface __NumberSchema {");
   lines.push('  kind: "number";');
   lines.push("  integer?: boolean;");
   lines.push("  minimum?: number;");
@@ -497,101 +497,88 @@ function emitCommonTsTypes(lines) {
   lines.push("  exclusiveMinimum?: number;");
   lines.push("  exclusiveMaximum?: number;");
   lines.push("}");
-  lines.push("interface __BooleanSchema {");
+  lines.push("export interface __BooleanSchema {");
   lines.push('  kind: "boolean";');
   lines.push("}");
-  lines.push("interface __UnknownSchema {");
+  lines.push("export interface __UnknownSchema {");
   lines.push('  kind: "unknown";');
   lines.push("}");
-  lines.push("interface __JsonSchema {");
+  lines.push("export interface __JsonSchema {");
   lines.push('  kind: "json";');
   lines.push("}");
-  lines.push("interface __LiteralSchema {");
+  lines.push("export interface __LiteralSchema {");
   lines.push('  kind: "literal";');
   lines.push("  value: string | number | boolean | null;");
   lines.push("}");
-  lines.push("interface __EnumSchema {");
+  lines.push("export interface __EnumSchema {");
   lines.push('  kind: "enum";');
   lines.push("  values: string[];");
   lines.push("}");
-  lines.push("interface __ArraySchema {");
+  lines.push("export interface __ArraySchema {");
   lines.push('  kind: "array";');
   lines.push("  items: __Schema;");
   lines.push("  minItems?: number;");
   lines.push("  maxItems?: number;");
   lines.push("}");
-  lines.push("interface __RecordSchema {");
+  lines.push("export interface __RecordSchema {");
   lines.push('  kind: "record";');
   lines.push("  keys: __Schema;");
   lines.push("  values: __Schema;");
   lines.push("}");
-  lines.push("interface __ReferenceSchema {");
+  lines.push("export interface __ReferenceSchema {");
   lines.push('  kind: "ref";');
   lines.push("  name: string;");
   lines.push("}");
-  lines.push("interface __UnionSchema {");
+  lines.push("export interface __UnionSchema {");
   lines.push('  kind: "union";');
   lines.push("  variants: __Schema[];");
   lines.push("  extraFields?: __FieldDescriptor[];");
   lines.push("}");
   lines.push(
-    "type __Schema = __StringSchema | __NumberSchema | __BooleanSchema | __UnknownSchema | __JsonSchema | __LiteralSchema | __EnumSchema | __ArraySchema | __RecordSchema | __ReferenceSchema | __UnionSchema;",
+    "export type __Schema = __StringSchema | __NumberSchema | __BooleanSchema | __UnknownSchema | __JsonSchema | __LiteralSchema | __EnumSchema | __ArraySchema | __RecordSchema | __ReferenceSchema | __UnionSchema;",
   );
-  lines.push("interface __FieldDescriptor {");
+  lines.push("export interface __FieldDescriptor {");
   lines.push("  name: string;");
   lines.push("  type: __Schema;");
   lines.push("  optional?: boolean;");
   lines.push("  nullable?: boolean;");
   lines.push("  default?: unknown;");
   lines.push("}");
-  lines.push("interface __ObjectType {");
+  lines.push("export interface __ObjectType {");
   lines.push('  kind: "object";');
   lines.push('  unknownKeys?: "passthrough" | "strip" | "strict" | "catchall";');
   lines.push("  catchall?: __Schema;");
   lines.push("  fields: __FieldDescriptor[];");
   lines.push("}");
-  lines.push("interface __UnionVariantDescriptor {");
+  lines.push("export interface __UnionVariantDescriptor {");
   lines.push("  name: string;");
   lines.push("  tags: Array<string | number | boolean | null>;");
   lines.push("}");
-  lines.push("interface __DiscriminatedUnionType {");
+  lines.push("export interface __DiscriminatedUnionType {");
   lines.push('  kind: "discriminatedUnion";');
   lines.push("  discriminator: string;");
   lines.push("  variants: __UnionVariantDescriptor[];");
   lines.push("}");
-  lines.push("interface __PlainUnionType {");
+  lines.push("export interface __PlainUnionType {");
   lines.push('  kind: "union";');
   lines.push("  variants: __Schema[];");
   lines.push("  extraFields?: __FieldDescriptor[];");
   lines.push("}");
-  lines.push("interface __EnumType {");
+  lines.push("export interface __EnumType {");
   lines.push('  kind: "enum";');
   lines.push("  values: string[];");
   lines.push("}");
   lines.push(
-    "type __NamedType = __ObjectType | __DiscriminatedUnionType | __PlainUnionType | __EnumType | __LiteralSchema;",
+    "export type __NamedType = __ObjectType | __DiscriminatedUnionType | __PlainUnionType | __EnumType | __LiteralSchema;",
   );
-  lines.push("interface __ProtocolContract {");
+  lines.push("export interface __ProtocolContract {");
   lines.push("  types: Record<string, __NamedType>;");
   lines.push("  messages: Record<string, string>;");
   lines.push("}");
   lines.push("");
 }
 
-export function generateTypeScript(contract, metadata) {
-  const lines = [];
-  lines.push(
-    `// AUTO-GENERATED by scripts/generate-protocol-domain.mjs from ${metadata.source}. DO NOT EDIT.`,
-  );
-  lines.push(
-    "// The canonical Zod schemas remain the authoring source; this file is derived output.",
-  );
-  lines.push("");
-  emitCommonTsTypes(lines);
-  for (const [name, type] of Object.entries(contract.types)) {
-    emitTsInterface(name, type, lines);
-    lines.push("");
-  }
+function emitContractAndSchemas(contract, lines) {
   const descriptor = {
     types: Object.fromEntries(
       Object.entries(contract.types).map(([name, type]) => [
@@ -605,6 +592,29 @@ export function generateTypeScript(contract, metadata) {
   };
   lines.push(`const __contract: __ProtocolContract = ${emitTsDescriptorValue(descriptor, 0)};`);
   lines.push("");
+  lines.push("export const protocolSchemas = {");
+  for (const [message, ref] of Object.entries(contract.messages)) {
+    const typeName = ref.$ref ?? ref.name;
+    lines.push(`  ${JSON.stringify(message)}: {`);
+    lines.push(`    safeParse(input: unknown): ValidationResult<${typeName}> {`);
+    lines.push(
+      `      return __safeParse<${typeName}>(__contract, ${JSON.stringify(message)}, input);`,
+    );
+    lines.push("    },");
+    lines.push(`    parse(input: unknown): ${typeName} {`);
+    lines.push(
+      `      const result = __safeParse<${typeName}>(__contract, ${JSON.stringify(message)}, input);`,
+    );
+    lines.push("      if (!result.success) throw new ValidationError(result.error.issues);");
+    lines.push("      return result.data;");
+    lines.push("    },");
+    lines.push("  },");
+  }
+  lines.push("} as const;");
+  lines.push("");
+}
+
+function emitValidationRuntime(lines) {
   lines.push("function __isRecord(value: unknown): value is Record<string, unknown> {");
   lines.push('  return typeof value === "object" && value !== null && !Array.isArray(value);');
   lines.push("}");
@@ -996,7 +1006,7 @@ export function generateTypeScript(contract, metadata) {
   lines.push("}");
   lines.push("");
   lines.push(
-    "function __safeParse<T>(contract: __ProtocolContract, message: string, input: unknown): ValidationResult<T> {",
+    "export function __safeParse<T>(contract: __ProtocolContract, message: string, input: unknown): ValidationResult<T> {",
   );
   lines.push("  const rootName = contract.messages[message];");
   lines.push("  if (!rootName) throw new Error(`Unknown generated protocol message: ${message}`);");
@@ -1006,26 +1016,81 @@ export function generateTypeScript(contract, metadata) {
   lines.push("  return { success: true, data: __cast<T>(data) };");
   lines.push("}");
   lines.push("");
-  lines.push("export const protocolSchemas = {");
-  for (const [message, ref] of Object.entries(contract.messages)) {
-    const typeName = ref.$ref ?? ref.name;
-    lines.push(`  ${JSON.stringify(message)}: {`);
-    lines.push(`    safeParse(input: unknown): ValidationResult<${typeName}> {`);
-    lines.push(
-      `      return __safeParse<${typeName}>(__contract, ${JSON.stringify(message)}, input);`,
-    );
-    lines.push("    },");
-    lines.push(`    parse(input: unknown): ${typeName} {`);
-    lines.push(
-      `      const result = __safeParse<${typeName}>(__contract, ${JSON.stringify(message)}, input);`,
-    );
-    lines.push("      if (!result.success) throw new ValidationError(result.error.issues);");
-    lines.push("      return result.data;");
-    lines.push("    },");
-    lines.push("  },");
-  }
-  lines.push("} as const;");
+}
+
+export function generateSharedTypeScript(sharedTypes, metadata) {
+  const lines = [];
+  lines.push(
+    `// AUTO-GENERATED by scripts/generate-protocol-domain.mjs from ${metadata.source}. DO NOT EDIT.`,
+  );
+  lines.push(
+    "// The canonical Zod schemas remain the authoring source; this file is derived output.",
+  );
   lines.push("");
+  emitCommonTsTypes(lines);
+  for (const [name, type] of Object.entries(sharedTypes)) {
+    emitTsInterface(name, type, lines);
+    lines.push("");
+  }
+  emitValidationRuntime(lines);
+  return lines.join("\n");
+}
+
+export function generateDomainTypeScript(contract, metadata, sharedTypeNames) {
+  const lines = [];
+  lines.push(
+    `// AUTO-GENERATED by scripts/generate-protocol-domain.mjs from ${metadata.source}. DO NOT EDIT.`,
+  );
+  lines.push(
+    "// The canonical Zod schemas remain the authoring source; this file is derived output.",
+  );
+  lines.push("");
+  const sharedDomainNames = Object.keys(contract.types).filter((name) => sharedTypeNames.has(name));
+  const bodyLines = [];
+  for (const [name, type] of Object.entries(contract.types)) {
+    if (sharedTypeNames.has(name)) continue;
+    emitTsInterface(name, type, bodyLines);
+    bodyLines.push("");
+  }
+  emitContractAndSchemas(contract, bodyLines);
+  const body = bodyLines.join("\n");
+  const candidateImports = [
+    "__Issue",
+    "__Path",
+    "ValidationResult",
+    "JsonValue",
+    ...sharedDomainNames,
+  ];
+  const usedTypeImports = candidateImports.filter((name) => new RegExp(`\\b${name}\\b`).test(body));
+  const typeImports = [...new Set(["__ProtocolContract", ...usedTypeImports])].sort();
+  const reexportTypes = [
+    ...new Set(["__Issue", "__Path", "ValidationResult", "JsonValue", ...sharedDomainNames]),
+  ].sort();
+  lines.push('import { ValidationError, __safeParse } from "./shared.gen.js";');
+  lines.push(`import type { ${typeImports.join(", ")} } from "./shared.gen.js";`);
+  lines.push(`export type { ${reexportTypes.join(", ")} } from "./shared.gen.js";`);
+  lines.push("export { ValidationError };");
+  lines.push("");
+  lines.push(...bodyLines);
+  return lines.join("\n");
+}
+
+export function generateTypeScript(contract, metadata) {
+  const lines = [];
+  lines.push(
+    `// AUTO-GENERATED by scripts/generate-protocol-domain.mjs from ${metadata.source}. DO NOT EDIT.`,
+  );
+  lines.push(
+    "// The canonical Zod schemas remain the authoring source; this file is derived output.",
+  );
+  lines.push("");
+  emitCommonTsTypes(lines);
+  for (const [name, type] of Object.entries(contract.types)) {
+    emitTsInterface(name, type, lines);
+    lines.push("");
+  }
+  emitContractAndSchemas(contract, lines);
+  emitValidationRuntime(lines);
   return lines.join("\n");
 }
 
@@ -1232,6 +1297,24 @@ export function generateGoSupport(packageName, metadata) {
   lines.push("}");
   lines.push("");
   return lines.join("\n");
+}
+
+export function generateGoContract(contract, packageName, metadata) {
+  const lines = [];
+  lines.push(
+    `// Code generated by scripts/generate-protocol-domain.mjs from ${metadata.source}. DO NOT EDIT.`,
+  );
+  lines.push("");
+  lines.push(`package ${packageName}`);
+  lines.push("");
+  lines.push(
+    "// protocolContractJSON embeds the single generated structural contract consumed by validate.go.",
+  );
+  lines.push(`const protocolContractJSON = ${JSON.stringify(JSON.stringify(contract))}`);
+  lines.push("");
+  const formatted = spawnSync("gofmt", [], { input: lines.join("\n"), encoding: "utf8" });
+  if (formatted.status !== 0) throw new Error(`gofmt failed: ${formatted.stderr}`);
+  return formatted.stdout;
 }
 
 export function generateGo(contract, packageName, metadata, options = {}) {

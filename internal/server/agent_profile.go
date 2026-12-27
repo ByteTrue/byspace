@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 )
 
 // AgentProfileSummary is the launch summary visible to Agent creators and configuration readers. Only the daemon
@@ -81,19 +83,16 @@ func (s *Server) agentProfiles(target string) ([]agentProfile, error) {
 }
 
 func (s *Server) handleAgentProfileList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		Target    string `json:"target"`
-	}
-	if json.Unmarshal(raw, &req) != nil {
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.AgentProfileListRequestMessage]("agent.profile.list.request", raw)
+	if decodeErr != nil {
 		return
 	}
-	profiles, err := s.queries().agentProfiles(req.Target)
+	profiles, err := s.queries().agentProfiles(derefString(req.Target))
 	summaries := make([]AgentProfileSummary, 0, len(profiles))
 	for _, p := range profiles {
 		summaries = append(summaries, p.AgentProfileSummary)
 	}
-	payload := map[string]any{"requestId": req.RequestID, "profiles": summaries}
+	payload := map[string]any{"requestId": req.RequestId, "profiles": summaries}
 	if err != nil {
 		payload["error"] = err.Error()
 	}

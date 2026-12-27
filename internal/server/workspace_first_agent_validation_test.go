@@ -734,8 +734,24 @@ func TestPromptAttachmentPolicySharedByParseAndRender(t *testing.T) {
 	if err != nil || emptyFirst == nil || len(emptyFirst.Attachments) != 5 {
 		t.Fatalf("empty-value firstAgentContext = %+v, err=%v", emptyFirst, err)
 	}
-	if emptyFirst.Attachments[0].Forge != "github" || emptyFirst.Attachments[1].Forge != "github" {
-		t.Fatalf("empty forge default = %q/%q, want github/github", emptyFirst.Attachments[0].Forge, emptyFirst.Attachments[1].Forge)
+	if emptyFirst.Attachments[0].Forge != "" || emptyFirst.Attachments[1].Forge != "" {
+		t.Fatalf("explicit empty forge = %q/%q, want canonical schema empty strings", emptyFirst.Attachments[0].Forge, emptyFirst.Attachments[1].Forge)
+	}
+	// The generated contract applies the schema default only when forge is omitted; rendering
+	// still uses the shared GitHub fallback for an explicitly empty forge.
+	omittedForge, err := parseWorkspaceFirstAgent(mapToRawJSON(t, map[string]any{
+		"attachments": []any{
+			map[string]any{
+				"type": "forge_change_request", "mimeType": "application/byspace-forge-change-request",
+				"number": 1, "title": "", "url": "",
+			},
+		},
+	}))
+	if err != nil || omittedForge == nil || len(omittedForge.Attachments) != 1 || omittedForge.Attachments[0].Forge != "github" {
+		t.Fatalf("omitted forge = %+v, err=%v; want github", omittedForge, err)
+	}
+	if got := renderAttachment(emptyFirst.Attachments[0], "fallback"); !strings.Contains(got, "GitHub PR #1") {
+		t.Fatalf("empty forge render = %q, want GitHub fallback", got)
 	}
 }
 
