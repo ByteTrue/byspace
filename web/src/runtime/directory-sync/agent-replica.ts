@@ -69,8 +69,7 @@ export class AgentDirectoryReplica {
     if (token.version !== (this.lifecycleVersions.get(token.agentId) ?? 0)) return false;
     if (this.members.has(agent.id)) return false;
     this.members.add(agent.id);
-    this.storeProjection.accept(agent);
-    this.storeProjection.publishActivity(agent);
+    this.storeProjection.acceptCachedAgent(agent);
     return true;
   }
 

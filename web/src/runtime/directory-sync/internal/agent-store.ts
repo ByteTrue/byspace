@@ -63,6 +63,20 @@ function mergeAgentLastActivityBatch(
   return new Map(updates);
 }
 
+function mergeAgentLastActivity(
+  previous: Map<string, Date>,
+  agents: Iterable<Agent>,
+): Map<string, Date> {
+  let next: Map<string, Date> | null = null;
+  for (const agent of agents) {
+    const current = (next ?? previous).get(agent.id);
+    if (current && current.getTime() >= agent.lastActivityAt.getTime()) continue;
+    next ??= new Map(previous);
+    next.set(agent.id, agent.lastActivityAt);
+  }
+  return next ?? previous;
+}
+
 function withAgents(session: SessionState, agents: Map<string, Agent>): SessionState {
   return {
     ...session,
@@ -108,28 +122,38 @@ export class AgentStoreProjection {
     const merged = new Map(agents);
     for (const [agentId, agent] of this.snapshot()) merged.set(agentId, agent);
     const target = transaction ?? this.transaction();
-    target.add(({ session }) => ({
+    target.add(({ session, agentLastActivity }) => ({
       session: withAgents(session, merged),
+      agentLastActivity: mergeAgentLastActivity(agentLastActivity, merged.values()),
     }));
     if (!transaction) target.commit(this.serverId);
-    for (const agent of merged.values()) this.publishActivity(agent);
     return merged;
   }
 
-  publishActivity(agent: Agent): void {
-    useSessionStore.getState().setAgentLastActivity(agent.id, agent.lastActivityAt);
+  accept(agent: Agent): Agent {
+    return this.acceptAgent(agent, false);
   }
 
-  accept(agent: Agent): Agent {
+  acceptCachedAgent(agent: Agent): Agent {
+    return this.acceptAgent(agent, true);
+  }
+
+  private acceptAgent(agent: Agent, includeActivity: boolean): Agent {
     let accepted = agent;
     const transaction = this.transaction();
-    transaction.add(({ session }) => {
+    transaction.add(({ session, agentLastActivity }) => {
       const previous = session.agents.get(agent.id);
       accepted = acceptAgentDirectoryUpdate(previous, mergeSnapshotTurn(previous, agent));
-      if (accepted === previous) return null;
-      const agents = new Map(session.agents);
-      agents.set(agent.id, accepted);
-      return { session: withAgents(session, agents) };
+      if (accepted === previous && !includeActivity) return null;
+      const agents =
+        accepted === previous ? session.agents : new Map(session.agents).set(agent.id, accepted);
+      const nextSession = agents === session.agents ? session : withAgents(session, agents);
+      return {
+        ...(nextSession === session ? {} : { session: nextSession }),
+        ...(includeActivity
+          ? { agentLastActivity: mergeAgentLastActivity(agentLastActivity, [accepted]) }
+          : {}),
+      };
     });
     transaction.commit(this.serverId);
     return accepted;
@@ -138,7 +162,7 @@ export class AgentStoreProjection {
   acceptTimelineAgent(agent: Agent): Agent {
     let accepted = agent;
     const transaction = this.transaction();
-    transaction.add(({ session }) => {
+    transaction.add(({ session, agentLastActivity }) => {
       const previous = session.agents.get(agent.id);
       accepted = acceptAgentDirectoryUpdate(previous, mergeSnapshotTurn(previous, agent));
       const agents =
@@ -150,10 +174,10 @@ export class AgentStoreProjection {
       const nextSession = agents === session.agents ? session : withAgents(session, agents);
       return {
         session: { ...nextSession, pendingPermissions },
+        agentLastActivity: mergeAgentLastActivity(agentLastActivity, [accepted]),
       };
     });
     transaction.commit(this.serverId);
-    this.publishActivity(accepted);
     return accepted;
   }
 
@@ -170,7 +194,7 @@ export class AgentStoreProjection {
     let previous: Agent | undefined;
     let accepted: Agent = normalized;
     const transaction = this.transaction();
-    transaction.add(({ session }) => {
+    transaction.add(({ session, agentLastActivity }) => {
       previous = session.agents.get(normalized.id) ?? session.agentDetails.get(normalized.id);
       const incoming: Agent = {
         ...normalized,
@@ -189,13 +213,13 @@ export class AgentStoreProjection {
       const nextSession = agents === session.agents ? session : withAgents(session, agents);
       return {
         session: { ...nextSession, pendingPermissions },
+        agentLastActivity: mergeAgentLastActivity(agentLastActivity, [accepted]),
       };
     });
     transaction.commit(this.serverId);
     if (accepted.archivedAt) {
       this.ports.archive.clearAgentPending(this.serverId, accepted.id);
     }
-    this.publishActivity(accepted);
     return {
       agentId: accepted.id,
       stoppedRunning: previous?.turn.phase === "open" && accepted.turn.phase === "idle",

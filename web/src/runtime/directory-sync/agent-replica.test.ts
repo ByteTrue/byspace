@@ -470,4 +470,297 @@ describe("AgentDirectoryReplica", () => {
       store.clearSession(serverId);
     }
   });
+
+  it("commits an agent delta's metadata and activity in one session projection", () => {
+    const serverId = "agent-delta-activity-atomic";
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, null);
+    const replica = new AgentDirectoryReplica(
+      serverId,
+      () => undefined,
+      () => undefined,
+    );
+    replica.commitSnapshot([entry(payload("idle"))], []);
+    const projection = () => {
+      const state = useSessionStore.getState();
+      return {
+        title: state.sessions[serverId]?.agents.get("agent")?.title,
+        activity: state.agentLastActivity.get("agent")?.toISOString(),
+      };
+    };
+    const projections: Array<ReturnType<typeof projection>> = [];
+    const unsubscribe = useSessionStore.subscribe(() => projections.push(projection()));
+
+    try {
+      replica.applyDelta({
+        kind: "upsert",
+        agent: {
+          ...payload("updated activity"),
+          updatedAt: "2026-07-17T00:02:00.000Z",
+        },
+        project: entry(payload("project")).project,
+      });
+
+      expect(projection()).toEqual({
+        title: "updated activity",
+        activity: "2026-07-17T00:02:00.000Z",
+      });
+      store.flushAgentLastActivity();
+      expect(projections).toEqual([
+        { title: "updated activity", activity: "2026-07-17T00:02:00.000Z" },
+      ]);
+    } finally {
+      unsubscribe();
+      store.clearSession(serverId);
+    }
+  });
+
+  it("commits a timeline agent's permissions and activity in one session projection", () => {
+    const serverId = "agent-timeline-activity-atomic";
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, null);
+    const replica = new AgentDirectoryReplica(
+      serverId,
+      () => undefined,
+      () => undefined,
+    );
+    const token = replica.captureTimeline("agent");
+    const projection = () => {
+      const state = useSessionStore.getState();
+      return {
+        title: state.sessions[serverId]?.agents.get("agent")?.title,
+        pending: [...(state.sessions[serverId]?.pendingPermissions.keys() ?? [])],
+        activity: state.agentLastActivity.get("agent")?.toISOString(),
+      };
+    };
+    const projections: Array<ReturnType<typeof projection>> = [];
+    const unsubscribe = useSessionStore.subscribe(() => projections.push(projection()));
+
+    try {
+      replica.submitTimelineAgent(token, {
+        ...payload("timeline agent"),
+        updatedAt: "2026-07-17T00:05:00.000Z",
+        pendingPermissions: [
+          { id: "permission-timeline", provider: "codex", name: "tool", kind: "tool" },
+        ],
+      });
+
+      expect(projection()).toEqual({
+        title: "timeline agent",
+        pending: ["agent:permission-timeline"],
+        activity: "2026-07-17T00:05:00.000Z",
+      });
+      store.flushAgentLastActivity();
+      expect(projections).toEqual([
+        {
+          title: "timeline agent",
+          pending: ["agent:permission-timeline"],
+          activity: "2026-07-17T00:05:00.000Z",
+        },
+      ]);
+    } finally {
+      unsubscribe();
+      store.clearSession(serverId);
+    }
+  });
+
+  it("commits a cached agent and its activity in one session projection", () => {
+    const serverId = "agent-cached-single-activity-atomic";
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, null);
+    const replica = new AgentDirectoryReplica(
+      serverId,
+      () => undefined,
+      () => undefined,
+    );
+    const cached = normalizeAgentSnapshot(
+      { ...payload("cached agent"), updatedAt: "2026-07-17T00:03:00.000Z" },
+      serverId,
+    );
+    const token = replica.captureCache(cached.id);
+    const projection = () => {
+      const state = useSessionStore.getState();
+      return {
+        title: state.sessions[serverId]?.agents.get(cached.id)?.title,
+        activity: state.agentLastActivity.get(cached.id)?.toISOString(),
+      };
+    };
+    const projections: Array<ReturnType<typeof projection>> = [];
+    const unsubscribe = useSessionStore.subscribe(() => projections.push(projection()));
+
+    try {
+      expect(replica.commitCachedAgent(token, cached)).toBe(true);
+
+      expect(projection()).toEqual({
+        title: "cached agent",
+        activity: "2026-07-17T00:03:00.000Z",
+      });
+      store.flushAgentLastActivity();
+      expect(projections).toEqual([
+        { title: "cached agent", activity: "2026-07-17T00:03:00.000Z" },
+      ]);
+    } finally {
+      unsubscribe();
+      store.clearSession(serverId);
+    }
+  });
+
+  it("commits cached directory agents and activity in one session projection", () => {
+    const serverId = "agent-cached-directory-activity-atomic";
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, null);
+    const replica = new AgentDirectoryReplica(
+      serverId,
+      () => undefined,
+      () => undefined,
+    );
+    const cached = normalizeAgentSnapshot(
+      { ...payload("cached directory"), updatedAt: "2026-07-17T00:04:00.000Z" },
+      serverId,
+    );
+    const projection = () => {
+      const state = useSessionStore.getState();
+      return {
+        title: state.sessions[serverId]?.agents.get(cached.id)?.title,
+        activity: state.agentLastActivity.get(cached.id)?.toISOString(),
+      };
+    };
+    const projections: Array<ReturnType<typeof projection>> = [];
+    const unsubscribe = useSessionStore.subscribe(() => projections.push(projection()));
+
+    try {
+      replica.commitCached(new Map([[cached.id, cached]]));
+
+      expect(projection()).toEqual({
+        title: "cached directory",
+        activity: "2026-07-17T00:04:00.000Z",
+      });
+      store.flushAgentLastActivity();
+      expect(projections).toEqual([
+        { title: "cached directory", activity: "2026-07-17T00:04:00.000Z" },
+      ]);
+    } finally {
+      unsubscribe();
+      store.clearSession(serverId);
+    }
+  });
+
+  it("keeps newer activity timestamps and unrelated agents across a directory delta", () => {
+    const serverId = "agent-delta-activity-merge";
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, null);
+    const replica = new AgentDirectoryReplica(
+      serverId,
+      () => undefined,
+      () => undefined,
+    );
+    replica.commitSnapshot(
+      [entry(payload("agent")), entry({ ...payload("other"), id: "other" })],
+      [],
+    );
+    store.setAgentLastActivityBatch(
+      new Map([
+        ["agent", new Date("2026-07-17T00:10:00.000Z")],
+        ["other", new Date("2026-07-17T00:08:00.000Z")],
+      ]),
+    );
+    const projections: Array<{
+      title: string | null | undefined;
+      agentActivity: string | undefined;
+      otherActivity: string | undefined;
+    }> = [];
+    const unsubscribe = useSessionStore.subscribe((state) => {
+      projections.push({
+        title: state.sessions[serverId]?.agents.get("agent")?.title,
+        agentActivity: state.agentLastActivity.get("agent")?.toISOString(),
+        otherActivity: state.agentLastActivity.get("other")?.toISOString(),
+      });
+    });
+
+    try {
+      replica.applyDelta({
+        kind: "upsert",
+        agent: { ...payload("updated"), updatedAt: "2026-07-17T00:05:00.000Z" },
+        project: entry(payload("project")).project,
+      });
+
+      store.flushAgentLastActivity();
+      expect(projections).toEqual([
+        {
+          title: "updated",
+          agentActivity: "2026-07-17T00:10:00.000Z",
+          otherActivity: "2026-07-17T00:08:00.000Z",
+        },
+      ]);
+    } finally {
+      unsubscribe();
+      store.clearSession(serverId);
+    }
+  });
+
+  it("keeps an in-flight cancellation and new activity in one session projection", () => {
+    const serverId = "agent-delta-cancellation-activity-atomic";
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, null);
+    const replica = new AgentDirectoryReplica(
+      serverId,
+      () => undefined,
+      () => undefined,
+    );
+    replica.commitSnapshot(
+      [
+        entry({
+          ...payload("running"),
+          status: "running",
+          activeTurn: { turnId: "turn-1", startedAt: "2026-07-17T00:01:00.000Z" },
+        }),
+      ],
+      [],
+    );
+    replica.applyTurnLiveness("agent", { type: "cancellation_started", requestId: 7 });
+    const projection = () => {
+      const state = useSessionStore.getState();
+      const turn = state.sessions[serverId]?.agents.get("agent")?.turn;
+      return {
+        title: state.sessions[serverId]?.agents.get("agent")?.title,
+        activity: state.agentLastActivity.get("agent")?.toISOString(),
+        phase: turn?.phase,
+        cancellationRequestId: turn?.phase === "open" ? turn.cancellationRequestId : null,
+      };
+    };
+    const projections: Array<ReturnType<typeof projection>> = [];
+    const unsubscribe = useSessionStore.subscribe(() => projections.push(projection()));
+
+    try {
+      replica.applyDelta({
+        kind: "upsert",
+        agent: {
+          ...payload("still cancelling"),
+          updatedAt: "2026-07-17T00:06:00.000Z",
+          status: "running",
+          activeTurn: { turnId: "turn-1", startedAt: "2026-07-17T00:01:00.000Z" },
+        },
+        project: entry(payload("project")).project,
+      });
+
+      expect(projection()).toEqual({
+        title: "still cancelling",
+        activity: "2026-07-17T00:06:00.000Z",
+        phase: "open",
+        cancellationRequestId: 7,
+      });
+      store.flushAgentLastActivity();
+      expect(projections).toEqual([
+        {
+          title: "still cancelling",
+          activity: "2026-07-17T00:06:00.000Z",
+          phase: "open",
+          cancellationRequestId: 7,
+        },
+      ]);
+    } finally {
+      unsubscribe();
+      store.clearSession(serverId);
+    }
+  });
 });
