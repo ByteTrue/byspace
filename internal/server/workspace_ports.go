@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,37 +67,50 @@ type workspaceCatalogData struct {
 }
 
 func (q *queryPort) workspaceCatalog() (workspaceCatalogData, error) {
-	projects, _ := q.s.store.ListProjects()
-	workspaces, err := q.s.store.ListWorkspaces()
-	if err != nil {
-		return workspaceCatalogData{}, err
-	}
+	projects, projectsErr := q.s.store.ListProjects()
+	workspaces, workspacesErr := q.s.store.ListWorkspaces()
 	byID := make(map[string]store.ProjectRecord, len(projects))
 	for _, prj := range projects {
 		byID[prj.ProjectID] = prj
 	}
-	return workspaceCatalogData{Projects: projects, Workspaces: workspaces, ProjectByID: byID}, nil
+	return workspaceCatalogData{
+		Projects: projects, Workspaces: workspaces, ProjectByID: byID,
+	}, errors.Join(projectsErr, workspacesErr)
 }
 
-func (q *queryPort) workspaceRecord(workspaceID string) (store.WorkspaceRecord, bool) {
-	return q.s.workspaceRecord(workspaceID)
+func (q *queryPort) workspaceRecord(workspaceID string) (store.WorkspaceRecord, bool, error) {
+	workspaces, err := q.s.store.ListWorkspaces()
+	if err != nil {
+		return store.WorkspaceRecord{}, false, err
+	}
+	for _, ws := range workspaces {
+		if ws.WorkspaceID == workspaceID {
+			return ws, true, nil
+		}
+	}
+	return store.WorkspaceRecord{}, false, nil
 }
 
-func (q *queryPort) workspaceProject(ws store.WorkspaceRecord) (store.ProjectRecord, bool) {
+func (q *queryPort) workspaceProject(ws store.WorkspaceRecord) (store.ProjectRecord, bool, error) {
 	if strings.TrimSpace(ws.ProjectID) == "" {
-		return store.ProjectRecord{}, false
+		return store.ProjectRecord{}, false, nil
 	}
-	prj, ok := q.s.projectForWorkspace(ws.ProjectID)
-	if !ok {
-		return store.ProjectRecord{}, false
+	projects, err := q.s.store.ListProjects()
+	if err != nil {
+		return store.ProjectRecord{}, false, err
 	}
-	return prj, true
+	for _, prj := range projects {
+		if prj.ProjectID == ws.ProjectID {
+			return prj, true, nil
+		}
+	}
+	return store.ProjectRecord{}, false, nil
 }
 
-func (q *queryPort) workspaceLastUserMessages() map[string]string {
+func (q *queryPort) workspaceLastUserMessages() (map[string]string, error) {
 	agents, err := q.s.store.ListAgents()
 	if err != nil {
-		return map[string]string{}
+		return nil, err
 	}
 	latest := make(map[string]string)
 	for _, rec := range agents {
@@ -112,15 +126,7 @@ func (q *queryPort) workspaceLastUserMessages() map[string]string {
 			latest[rec.WorkspaceID] = next
 		}
 	}
-	return latest
-}
-
-func (q *queryPort) workspaceLastUserMessageAt(workspaceID string) any {
-	latest := q.workspaceLastUserMessages()[workspaceID]
-	if latest == "" {
-		return nil
-	}
-	return latest
+	return latest, nil
 }
 
 type workspaceInspectQueryResult struct {
@@ -132,23 +138,46 @@ type workspaceInspectQueryResult struct {
 	Archived          bool
 }
 
-func (q *queryPort) workspaceInspect(workspaceID string) workspaceInspectQueryResult {
-	ws, ok := q.s.workspaceRecord(workspaceID)
-	if !ok {
-		return workspaceInspectQueryResult{}
+func (q *queryPort) workspaceInspect(workspaceID string) (workspaceInspectQueryResult, error) {
+	workspaces, err := q.s.store.ListWorkspaces()
+	if err != nil {
+		return workspaceInspectQueryResult{}, err
+	}
+	var ws store.WorkspaceRecord
+	found := false
+	for _, candidate := range workspaces {
+		if candidate.WorkspaceID == workspaceID {
+			ws = candidate
+			found = true
+			break
+		}
+	}
+	if !found {
+		return workspaceInspectQueryResult{}, nil
 	}
 	if ws.ArchivedAt != nil {
-		return workspaceInspectQueryResult{Workspace: ws, Found: true, Archived: true}
+		return workspaceInspectQueryResult{Workspace: ws, Found: true, Archived: true}, nil
 	}
 	q.s.refreshWorkspaceStatusBuckets()
-	prj, hasPrj := q.workspaceProject(ws)
+	prj, hasPrj, err := q.workspaceProject(ws)
+	if err != nil {
+		return workspaceInspectQueryResult{Workspace: ws, Found: true}, err
+	}
+	latestMessages, err := q.workspaceLastUserMessages()
+	if err != nil {
+		return workspaceInspectQueryResult{Workspace: ws, Project: prj, HasProject: hasPrj, Found: true}, err
+	}
+	var lastUserMessageAt any
+	if latest := latestMessages[workspaceID]; latest != "" {
+		lastUserMessageAt = latest
+	}
 	return workspaceInspectQueryResult{
 		Workspace:         ws,
 		Project:           prj,
 		HasProject:        hasPrj,
-		LastUserMessageAt: q.workspaceLastUserMessageAt(workspaceID),
+		LastUserMessageAt: lastUserMessageAt,
 		Found:             true,
-	}
+	}, nil
 }
 
 type workspaceCreateInput struct {
@@ -330,7 +359,13 @@ func (c *commandPort) archiveWorkspace(ctx context.Context, request workspaceArc
 
 func (c *commandPort) broadcastWorkspaceUpdate(ws store.WorkspaceRecord) {
 	s := c.s
-	prj, _ := s.queries().workspaceProject(ws)
+	prj, hasPrj, err := s.queries().workspaceProject(ws)
+	if err != nil {
+		slog.Warn("could not read projects for workspace broadcast", "workspaceId", ws.WorkspaceID, "error", err)
+	}
+	if err != nil || !hasPrj {
+		prj = store.ProjectRecord{}
+	}
 	s.broadcastWorkspaceUpsert(ws, prj)
 }
 

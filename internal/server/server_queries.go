@@ -40,7 +40,21 @@ type terminalListRow struct {
 
 // listTerminals snapshots terminal sessions and applies the shared directory/workspace scope
 // filter. Callers add any additional per-connection session scope filtering.
-func (q *queryPort) listTerminals(cwd, workspaceID string, nowMs int64) []terminalListRow {
+func (q *queryPort) listTerminals(cwd, workspaceID string, nowMs int64) ([]terminalListRow, error) {
+	root := cwd
+	if workspaceID != "" {
+		workspaces, err := q.s.store.ListWorkspaces()
+		if err != nil {
+			return nil, err
+		}
+		for _, ws := range workspaces {
+			if ws.WorkspaceID == workspaceID {
+				root = ws.Cwd
+				break
+			}
+		}
+	}
+
 	s := q.s
 	s.mu.Lock()
 	all := make([]*terminal.Session, 0, len(s.terminals))
@@ -51,12 +65,12 @@ func (q *queryPort) listTerminals(cwd, workspaceID string, nowMs int64) []termin
 
 	rows := make([]terminalListRow, 0, len(all))
 	for _, t := range all {
-		if !q.terminalInScope(t, cwd, workspaceID) {
+		if !terminalInScope(t, root, workspaceID) {
 			continue
 		}
 		rows = append(rows, terminalListRow{Session: t, Payload: terminalInfoPayload(t, nowMs)})
 	}
-	return rows
+	return rows, nil
 }
 
 // terminalInScope reports whether a terminal belongs to the workspace the caller asked about.
@@ -64,20 +78,9 @@ func (q *queryPort) listTerminals(cwd, workspaceID string, nowMs int64) []termin
 // Filtering on workspaceId alone is not enough: unscoped terminals would leak into every list.
 // A workspace owns the terminals whose cwd sits at or below its root, and the terminal's own
 // workspaceId must agree when both sides know it.
-func (q *queryPort) terminalInScope(t *terminal.Session, cwd, workspaceID string) bool {
+func terminalInScope(t *terminal.Session, root, workspaceID string) bool {
 	if workspaceID != "" && t.WorkspaceID != "" && t.WorkspaceID != workspaceID {
 		return false
-	}
-	root := cwd
-	if workspaceID != "" {
-		if workspaces, err := q.s.store.ListWorkspaces(); err == nil {
-			for _, ws := range workspaces {
-				if ws.WorkspaceID == workspaceID {
-					root = ws.Cwd
-					break
-				}
-			}
-		}
 	}
 	if root == "" {
 		return true
@@ -121,12 +124,15 @@ type workspaceScriptsQueryResult struct {
 	Active  bool
 }
 
-func (q *queryPort) workspaceScripts(workspaceID string) workspaceScriptsQueryResult {
+func (q *queryPort) workspaceScripts(workspaceID string) (workspaceScriptsQueryResult, error) {
 	trimmed := strings.TrimSpace(workspaceID)
 	if trimmed == "" {
-		return workspaceScriptsQueryResult{Scripts: []map[string]any{}}
+		return workspaceScriptsQueryResult{Scripts: []map[string]any{}}, nil
 	}
-	workspaces, _ := q.s.store.ListWorkspaces()
+	workspaces, err := q.s.store.ListWorkspaces()
+	if err != nil {
+		return workspaceScriptsQueryResult{}, err
+	}
 	var cwd string
 	found := false
 	active := false
@@ -142,7 +148,7 @@ func (q *queryPort) workspaceScripts(workspaceID string) workspaceScriptsQueryRe
 	if scripts == nil {
 		scripts = []map[string]any{}
 	}
-	return workspaceScriptsQueryResult{Scripts: scripts, Found: found, Active: active}
+	return workspaceScriptsQueryResult{Scripts: scripts, Found: found, Active: active}, nil
 }
 
 func (q *queryPort) workspaceScriptSnapshot(workspaceID, name string) map[string]any {

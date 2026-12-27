@@ -80,8 +80,18 @@ func (q *queryPort) resolveAgentID(requested string) (string, *store.AgentRecord
 	return "", nil, fmt.Errorf("Agent %s not found", want)
 }
 
-func (q *queryPort) agentPayload(agentID string) any {
-	return q.s.getAgentPayload(agentID)
+func (q *queryPort) agentPayload(agentID string) (any, error) {
+	rec, err := q.s.store.GetAgent(agentID)
+	if err != nil {
+		return nil, err
+	}
+	if payload := q.s.getAgentPayload(agentID); payload != nil {
+		return payload, nil
+	}
+	if rec == nil {
+		return nil, nil
+	}
+	return q.s.buildAgentSnapshotPayload(*rec), nil
 }
 
 type agentStatusQueryResult struct {
@@ -91,19 +101,35 @@ type agentStatusQueryResult struct {
 	Project   any
 }
 
-func (q *queryPort) agentStatus(agentID string) agentStatusQueryResult {
+func (q *queryPort) agentStatus(agentID string) (agentStatusQueryResult, error) {
+	rec, err := q.s.store.GetAgent(agentID)
+	if err != nil {
+		return agentStatusQueryResult{}, err
+	}
 	payload := q.s.getAgentPayload(agentID)
 	turn := q.s.currentTurn(agentID)
-	var project any
-	if rec, _ := q.s.store.GetAgent(agentID); rec != nil {
-		project = q.s.buildProjectPlacementForRecord(*rec)
-	}
-	return agentStatusQueryResult{
+	result := agentStatusQueryResult{
 		Agent:     payload,
 		TurnID:    turn.id,
 		TurnState: string(turn.state),
-		Project:   project,
 	}
+	if rec != nil {
+		placement, err := q.agentProjectPlacement(*rec)
+		if err != nil {
+			return result, err
+		}
+		result.Project = placement
+	}
+	return result, nil
+}
+
+func (q *queryPort) agentProjectPlacement(rec store.AgentRecord) (map[string]any, error) {
+	projects, projectsErr := q.s.store.ListProjects()
+	workspaces, workspacesErr := q.s.store.ListWorkspaces()
+	if err := errors.Join(projectsErr, workspacesErr); err != nil {
+		return nil, err
+	}
+	return buildProjectPlacementForRecordWith(rec, projects, workspaces), nil
 }
 
 type agentCatalogData struct {
@@ -115,12 +141,9 @@ type agentCatalogData struct {
 }
 
 func (q *queryPort) agentCatalog() (agentCatalogData, error) {
-	records, err := q.s.store.ListAgents()
-	if err != nil {
-		return agentCatalogData{}, err
-	}
-	projects, _ := q.s.store.ListProjects()
-	workspaces, _ := q.s.store.ListWorkspaces()
+	records, recordsErr := q.s.store.ListAgents()
+	projects, projectsErr := q.s.store.ListProjects()
+	workspaces, workspacesErr := q.s.store.ListWorkspaces()
 	prjByID := make(map[string]store.ProjectRecord, len(projects))
 	for _, prj := range projects {
 		prjByID[prj.ProjectID] = prj
@@ -135,7 +158,7 @@ func (q *queryPort) agentCatalog() (agentCatalogData, error) {
 		Workspaces:    workspaces,
 		ProjectByID:   prjByID,
 		WorkspaceByID: wsByID,
-	}, nil
+	}, errors.Join(recordsErr, projectsErr, workspacesErr)
 }
 
 func (q *queryPort) agentHistoryForRead(agentID string) (historyRead, error) {

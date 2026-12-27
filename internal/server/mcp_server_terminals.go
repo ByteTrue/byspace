@@ -19,7 +19,10 @@ func (r *mcpServerRuntime) mcpListTerminals(ctx context.Context, permissions []s
 		}
 		cwd = expandUserPath(resolved)
 	}
-	rows := r.s.queries().listTerminals(cwd, "", time.Now().UnixMilli())
+	rows, err := r.s.queries().listTerminals(cwd, "", time.Now().UnixMilli())
+	if err != nil {
+		return nil, err
+	}
 	terminals := make([]any, 0, len(rows))
 	for _, row := range rows {
 		entry := row.Payload
