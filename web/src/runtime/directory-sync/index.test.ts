@@ -244,6 +244,27 @@ function createAgent(serverId: string, id: string) {
   };
 }
 
+function holdRejectedAgentFetch(connection: FakeDirectoryConnection): {
+  started: Promise<void>;
+  reject: (error: Error) => void;
+} {
+  let markStarted: (() => void) | null = null;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  let rejectFetch: ((error: Error) => void) | null = null;
+  connection.fetchAgents = () => {
+    markStarted?.();
+    return new Promise<AgentFetchResult>((_resolve, reject) => {
+      rejectFetch = reject;
+    });
+  };
+  return {
+    started,
+    reject: (error) => rejectFetch?.(error),
+  };
+}
+
 afterEach(() => {
   for (const serverId of serverIds) useSessionStore.getState().clearSession(serverId);
   serverIds.clear();
@@ -1335,6 +1356,7 @@ describe("DirectorySync session readiness", () => {
 
     const projections: Array<{
       agents: number;
+      activity: string | null;
       workspaces: number;
       projects: number;
       snapshot: boolean;
@@ -1343,6 +1365,7 @@ describe("DirectorySync session readiness", () => {
       const session = state.sessions[serverId];
       projections.push({
         agents: session?.agents.size ?? 0,
+        activity: state.agentLastActivity.get(cachedAgent.id)?.toISOString() ?? null,
         workspaces: session?.workspaces.size ?? 0,
         projects: session?.projects.size ?? 0,
         snapshot: session?.hasWorkspaceDirectorySnapshot ?? false,
@@ -1350,7 +1373,16 @@ describe("DirectorySync session readiness", () => {
     });
     try {
       await directory.restoreCachedDirectory();
-      expect(projections).toEqual([{ agents: 1, workspaces: 1, projects: 1, snapshot: true }]);
+      store.flushAgentLastActivity();
+      expect(projections).toEqual([
+        {
+          agents: 1,
+          activity: "2026-08-26T00:00:00.000Z",
+          workspaces: 1,
+          projects: 1,
+          snapshot: true,
+        },
+      ]);
     } finally {
       unsubscribe();
       directory.dispose();
@@ -1441,6 +1473,156 @@ describe("DirectorySync session readiness", () => {
         workspaces: { generation: "generation", afterSeq: 6 },
       });
     } finally {
+      directory.dispose();
+    }
+  });
+
+  it("restores a cached agent and activity in one session projection", async () => {
+    const serverId = "cached-agent-activity-atomic";
+    serverIds.add(serverId);
+    const connection = new FakeDirectoryConnection();
+    const cachedAgent = createAgent(serverId, "agent-1");
+    const directory = new DirectorySync(
+      serverId,
+      {
+        onAgentStoppedRunning: () => undefined,
+        markAgentLoading: () => undefined,
+        markAgentReady: () => undefined,
+        markAgentError: () => undefined,
+      },
+      {
+        readAgent: async () => cachedAgent,
+        readWorkspace: async () => undefined,
+        readDirectory: async () => ({
+          agents: new Map(),
+          workspaces: new Map(),
+          projects: new Map(),
+        }),
+        commitDirectoryMutations: () => undefined,
+      },
+    );
+    directory.connectionChanged({
+      daemonConnection: connection,
+      status: "online",
+      source: { connectionGeneration: 1, connectionEpoch: 1 },
+    });
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, connection, 1);
+    const projections: Array<{ title: string | null | undefined; activity: string | undefined }> =
+      [];
+    const unsubscribe = useSessionStore.subscribe((state) => {
+      projections.push({
+        title: state.sessions[serverId]?.agents.get(cachedAgent.id)?.title,
+        activity: state.agentLastActivity.get(cachedAgent.id)?.toISOString(),
+      });
+    });
+
+    try {
+      await directory.loadCachedAgent(cachedAgent.id);
+      store.flushAgentLastActivity();
+      expect(projections).toEqual([{ title: "Cached", activity: "2026-08-26T00:00:00.000Z" }]);
+    } finally {
+      unsubscribe();
+      directory.dispose();
+    }
+  });
+
+  it("replays buffered agent activity on reconnect in one session projection", async () => {
+    const serverId = "reconnect-agent-activity-atomic";
+    const { connection, directory } = createDirectory(serverId);
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, connection, 1);
+    store.updateSessionServerInfo(serverId, { serverId, hostname: null, version: "test" });
+    const heldFetch = holdRejectedAgentFetch(connection);
+    const projections: Array<{ title: string | null | undefined; activity: string | undefined }> =
+      [];
+    const unsubscribe = useSessionStore.subscribe((state) => {
+      projections.push({
+        title: state.sessions[serverId]?.agents.get("agent-1")?.title,
+        activity: state.agentLastActivity.get("agent-1")?.toISOString(),
+      });
+    });
+
+    try {
+      const refresh = directory.refreshAgents({ subscribe: {} });
+      await heldFetch.started;
+      const updated = {
+        ...createAgent(serverId, "agent-1"),
+        title: "live after reconnect",
+        updatedAt: new Date("2026-09-01T12:00:00.000Z"),
+        lastActivityAt: new Date("2026-09-01T12:00:00.000Z"),
+      };
+      connection.emit({
+        type: "agent_update",
+        payload: { kind: "upsert", agent: projectAgentSnapshot(updated) },
+      });
+      directory.connectionChanged({
+        daemonConnection: connection,
+        status: "online",
+        source: { connectionGeneration: 2, connectionEpoch: 2 },
+      });
+      heldFetch.reject(new Error("superseded by reconnect"));
+      await expect(refresh).rejects.toThrow("superseded by reconnect");
+      const immediate = {
+        activity: store.getSession(serverId)?.agents.get("agent-1")?.lastActivityAt.toISOString(),
+        topLevelActivity: useSessionStore
+          .getState()
+          .agentLastActivity.get("agent-1")
+          ?.toISOString(),
+      };
+      store.flushAgentLastActivity();
+      expect({ immediate, projections }).toEqual({
+        immediate: {
+          activity: "2026-09-01T12:00:00.000Z",
+          topLevelActivity: "2026-09-01T12:00:00.000Z",
+        },
+        projections: [{ title: "live after reconnect", activity: "2026-09-01T12:00:00.000Z" }],
+      });
+    } finally {
+      unsubscribe();
+      directory.dispose();
+    }
+  });
+
+  it("replays buffered agent activity when a refresh fails in one session projection", async () => {
+    const serverId = "refresh-failure-agent-activity-atomic";
+    const { connection, directory } = createDirectory(serverId);
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, connection, 1);
+    store.updateSessionServerInfo(serverId, { serverId, hostname: null, version: "test" });
+    const heldFetch = holdRejectedAgentFetch(connection);
+    const projections: Array<{ title: string | null | undefined; activity: string | undefined }> =
+      [];
+    const unsubscribe = useSessionStore.subscribe((state) => {
+      projections.push({
+        title: state.sessions[serverId]?.agents.get("agent-1")?.title,
+        activity: state.agentLastActivity.get("agent-1")?.toISOString(),
+      });
+    });
+
+    try {
+      const refresh = directory.refreshAgents({ subscribe: {} });
+      await heldFetch.started;
+      const updated = {
+        ...createAgent(serverId, "agent-1"),
+        title: "replayed after failure",
+        updatedAt: new Date("2026-09-01T12:05:00.000Z"),
+        lastActivityAt: new Date("2026-09-01T12:05:00.000Z"),
+      };
+      connection.emit({
+        type: "agent_update",
+        payload: { kind: "upsert", agent: projectAgentSnapshot(updated) },
+      });
+      heldFetch.reject(new Error("refresh failed"));
+      await expect(refresh).rejects.toThrow("refresh failed");
+      const immediate = useSessionStore.getState().agentLastActivity.get("agent-1")?.toISOString();
+      store.flushAgentLastActivity();
+      expect({ immediate, projections }).toEqual({
+        immediate: "2026-09-01T12:05:00.000Z",
+        projections: [{ title: "replayed after failure", activity: "2026-09-01T12:05:00.000Z" }],
+      });
+    } finally {
+      unsubscribe();
       directory.dispose();
     }
   });
