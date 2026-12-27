@@ -483,16 +483,16 @@ func subscribeConnectionResources(t *testing.T, ctx context.Context, conn *webso
 		"sync": map[string]any{},
 	}, "project.list.response")
 	_ = sendSessionAwait(t, ctx, conn, map[string]any{
-		"type": "fetch_agents_request", "requestId": "agents_" + suffix,
+		"type": "agent.list.request", "requestId": "agents_" + suffix,
 		"scope": "active", "subscribe": map[string]any{},
-	}, "fetch_agents_response")
+	}, "agent.list.response")
 	_ = sendSessionAwait(t, ctx, conn, map[string]any{
-		"type": "fetch_workspaces_request", "requestId": "workspaces_" + suffix,
+		"type": "workspace.list.request", "requestId": "workspaces_" + suffix,
 		"subscribe": map[string]any{},
-	}, "fetch_workspaces_response")
+	}, "workspace.list.response")
 	_ = sendSessionAwait(t, ctx, conn, map[string]any{
-		"type": "subscribe_terminals_request", "cwd": repo,
-	}, "list_terminals_response")
+		"type": "terminal.list.subscribe.request", "requestId": "terminal_list_" + suffix, "cwd": repo,
+	}, "terminal.list.subscribe.response")
 	_ = sendSessionAwait(t, ctx, conn, map[string]any{
 		"type": "workspace.label.list.request", "requestId": "label_" + suffix,
 		"subscribe": map[string]any{"subscriptionId": "label_sub_" + suffix},
@@ -502,14 +502,14 @@ func subscribeConnectionResources(t *testing.T, ctx context.Context, conn *webso
 		"subscriptionId": "file_sub_" + suffix, "cwd": filepath.Dir(watched), "path": filepath.Base(watched),
 	}, "fs.file.subscribe.response")
 	_ = sendSessionAwait(t, ctx, conn, map[string]any{
-		"type": "subscribe_checkout_diff_request", "requestId": "diff_" + suffix,
+		"type": "checkout.diff.subscribe.request", "requestId": "diff_" + suffix,
 		"subscriptionId": "diff_sub_" + suffix, "cwd": repo,
 		"compare": map[string]any{"mode": "uncommitted"},
-	}, "subscribe_checkout_diff_response")
+	}, "checkout.diff.subscribe.response")
 	_ = sendSessionAwait(t, ctx, conn, map[string]any{
-		"type": "subscribe_terminal_request", "requestId": "terminal_" + suffix,
+		"type": "terminal.subscribe.request", "requestId": "terminal_" + suffix,
 		"terminalId": termID, "restore": map[string]any{"mode": "live"},
-	}, "subscribe_terminal_response")
+	}, "terminal.subscribe.response")
 	mcp := sendSessionAwait(t, ctx, conn, map[string]any{
 		"type": "mcp_server.get_status.request", "requestId": "mcp_" + suffix, "observe": true,
 	}, "mcp_server.get_status.response")
@@ -644,9 +644,9 @@ func TestEvictedConnectionReleasesConnectionResources(t *testing.T) {
 	// A fresh connection with the same client identity recovers with a new context.
 	recovered := dialOpenSession(t, ctx, wsURL, "evict-victim")
 	sendSessionFrame(t, ctx, recovered, map[string]any{
-		"type": "fetch_workspaces_request", "requestId": "recovered_after_evict",
+		"type": "workspace.list.request", "requestId": "recovered_after_evict",
 	})
-	recoveredResp := readUntilSessionType(t, ctx, recovered, "fetch_workspaces_response", "")
+	recoveredResp := readUntilSessionType(t, ctx, recovered, "workspace.list.response", "")
 	if recoveredResp["requestId"] != "recovered_after_evict" {
 		t.Fatalf("recovered response = %+v", recoveredResp)
 	}
@@ -721,16 +721,16 @@ func TestRealClientDisconnectReleasesConnectionResources(t *testing.T) {
 	lateMessages := []map[string]any{
 		{"type": "workspace.label.list.request", "requestId": "late_label", "subscribe": map[string]any{"subscriptionId": "late_label_sub"}},
 		{"type": "project.list.request", "requestId": "late_project", "sync": map[string]any{}},
-		{"type": "fetch_agents_request", "requestId": "late_agents", "scope": "active", "subscribe": map[string]any{}},
-		{"type": "fetch_workspaces_request", "requestId": "late_workspaces", "subscribe": map[string]any{}},
-		{"type": "subscribe_terminals_request", "cwd": repo},
+		{"type": "agent.list.request", "requestId": "late_agents", "scope": "active", "subscribe": map[string]any{}},
+		{"type": "workspace.list.request", "requestId": "late_workspaces", "subscribe": map[string]any{}},
+		{"type": "terminal.list.subscribe.request", "requestId": "late_terminal_list", "cwd": repo},
 		{"type": "mcp_server.get_status.request", "requestId": "late_mcp", "observe": true},
 		{"type": "agent.timeline.set_subscription.request", "requestId": "late_timeline", "agentIds": []string{"agent_late"}},
 		{"type": "fs.file.subscribe.request", "requestId": "late_file", "subscriptionId": "late_file_sub",
 			"cwd": filepath.Dir(watched), "path": filepath.Base(watched)},
-		{"type": "subscribe_checkout_diff_request", "requestId": "late_diff", "subscriptionId": "late_diff_sub",
+		{"type": "checkout.diff.subscribe.request", "requestId": "late_diff", "subscriptionId": "late_diff_sub",
 			"cwd": repo, "compare": map[string]any{"mode": "uncommitted"}},
-		{"type": "subscribe_terminal_request", "requestId": "late_terminal", "terminalId": termID,
+		{"type": "terminal.subscribe.request", "requestId": "late_terminal", "terminalId": termID,
 			"restore": map[string]any{"mode": "live"}},
 	}
 	for _, message := range lateMessages {
@@ -811,16 +811,16 @@ func subscribeVirtualConnectionResources(t *testing.T, ctx context.Context, conn
 		"type": "project.list.request", "requestId": "vproject_" + suffix, "sync": map[string]any{},
 	}, "project.list.response")
 	_ = sendRouteAwait(t, ctx, conn, routeID, map[string]any{
-		"type": "fetch_agents_request", "requestId": "vagents_" + suffix,
+		"type": "agent.list.request", "requestId": "vagents_" + suffix,
 		"scope": "active", "subscribe": map[string]any{},
-	}, "fetch_agents_response")
+	}, "agent.list.response")
 	_ = sendRouteAwait(t, ctx, conn, routeID, map[string]any{
-		"type": "fetch_workspaces_request", "requestId": "vworkspaces_" + suffix,
+		"type": "workspace.list.request", "requestId": "vworkspaces_" + suffix,
 		"subscribe": map[string]any{},
-	}, "fetch_workspaces_response")
+	}, "workspace.list.response")
 	_ = sendRouteAwait(t, ctx, conn, routeID, map[string]any{
-		"type": "subscribe_terminals_request", "cwd": repo,
-	}, "list_terminals_response")
+		"type": "terminal.list.subscribe.request", "requestId": "vterminal_list_" + suffix, "cwd": repo,
+	}, "terminal.list.subscribe.response")
 	_ = sendRouteAwait(t, ctx, conn, routeID, map[string]any{
 		"type": "workspace.label.list.request", "requestId": "vlabel_" + suffix,
 		"subscribe": map[string]any{"subscriptionId": "vlabel_sub_" + suffix},
@@ -830,14 +830,14 @@ func subscribeVirtualConnectionResources(t *testing.T, ctx context.Context, conn
 		"subscriptionId": "vfile_sub_" + suffix, "cwd": filepath.Dir(watched), "path": filepath.Base(watched),
 	}, "fs.file.subscribe.response")
 	_ = sendRouteAwait(t, ctx, conn, routeID, map[string]any{
-		"type": "subscribe_checkout_diff_request", "requestId": "vdiff_" + suffix,
+		"type": "checkout.diff.subscribe.request", "requestId": "vdiff_" + suffix,
 		"subscriptionId": "vdiff_sub_" + suffix, "cwd": repo,
 		"compare": map[string]any{"mode": "uncommitted"},
-	}, "subscribe_checkout_diff_response")
+	}, "checkout.diff.subscribe.response")
 	_ = sendRouteAwait(t, ctx, conn, routeID, map[string]any{
-		"type": "subscribe_terminal_request", "requestId": "vterminal_" + suffix,
+		"type": "terminal.subscribe.request", "requestId": "vterminal_" + suffix,
 		"terminalId": termID, "restore": map[string]any{"mode": "live"},
-	}, "subscribe_terminal_response")
+	}, "terminal.subscribe.response")
 	_ = sendRouteAwait(t, ctx, conn, routeID, map[string]any{
 		"type": "mcp_server.get_status.request", "requestId": "vmcp_" + suffix, "observe": true,
 	}, "mcp_server.get_status.response")
@@ -1311,40 +1311,40 @@ func TestRelayConnectionDisconnectReleasesConnectionResources(t *testing.T) {
 		if err := client.send(ctx, map[string]any{
 			"type": "session",
 			"message": map[string]any{
-				"type": "fetch_agents_request", "requestId": "relay_agents_" + cid,
+				"type": "agent.list.request", "requestId": "relay_agents_" + cid,
 				"scope": "active", "subscribe": map[string]any{},
 			},
 		}, false); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := client.nextSession(ctx, "fetch_agents_response"); err != nil {
+		if _, err := client.nextSession(ctx, "agent.list.response"); err != nil {
 			t.Fatal(err)
 		}
 		if err := client.send(ctx, map[string]any{
 			"type": "session",
 			"message": map[string]any{
-				"type": "fetch_workspaces_request", "requestId": "relay_workspaces_" + cid,
+				"type": "workspace.list.request", "requestId": "relay_workspaces_" + cid,
 				"subscribe": map[string]any{},
 			},
 		}, false); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := client.nextSession(ctx, "fetch_workspaces_response"); err != nil {
+		if _, err := client.nextSession(ctx, "workspace.list.response"); err != nil {
 			t.Fatal(err)
 		}
 		if err := client.send(ctx, map[string]any{
 			"type": "session",
 			"message": map[string]any{
-				"type": "subscribe_terminals_request", "cwd": repo,
+				"type": "terminal.list.subscribe.request", "requestId": "relay_terminal_list_" + cid, "cwd": repo,
 			},
 		}, false); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := client.nextSession(ctx, "list_terminals_response"); err != nil {
+		if _, err := client.nextSession(ctx, "terminal.list.subscribe.response"); err != nil {
 			t.Fatal(err)
 		}
 
-		created := client.request(t, ctx, "create_terminal_request", map[string]any{
+		created := client.request(t, ctx, "terminal.create.request", map[string]any{
 			"requestId": "relay_term_" + cid, "cwd": repo, "command": shell, "args": shellArgs,
 		})
 		terminalInfo, _ := created["terminal"].(map[string]any)
@@ -1352,12 +1352,12 @@ func TestRelayConnectionDisconnectReleasesConnectionResources(t *testing.T) {
 		if terminalID == "" {
 			t.Fatalf("relay create_terminal response has no terminal: %+v", created)
 		}
-		_ = client.request(t, ctx, "subscribe_terminal_request", map[string]any{
+		_ = client.request(t, ctx, "terminal.subscribe.request", map[string]any{
 			"requestId": "relay_terminal_sub_" + cid, "terminalId": terminalID,
 			"restore": map[string]any{"mode": "live"},
 		})
 		diffSubID := "relay_diff_sub_" + cid
-		_ = client.request(t, ctx, "subscribe_checkout_diff_request", map[string]any{
+		_ = client.request(t, ctx, "checkout.diff.subscribe.request", map[string]any{
 			"requestId": "relay_diff_" + cid, "subscriptionId": diffSubID, "cwd": repo,
 			"compare": map[string]any{"mode": "uncommitted"},
 		})

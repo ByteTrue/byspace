@@ -94,7 +94,7 @@ func TestAgentCredentialArchiveDeleteAndRestoreLifecycle(t *testing.T) {
 
 	// Deleting the agent proactively revokes the restored credential too.
 	raw, _ := json.Marshal(map[string]any{
-		"type": "delete_agent_request", "requestId": "delete_credential", "agentId": rec.ID,
+		"type": "agent.delete.request", "requestId": "delete_credential", "agentId": rec.ID,
 	})
 	srv.handleDeleteAgent(context.Background(), &recordingSink{}, raw)
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {

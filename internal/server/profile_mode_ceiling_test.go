@@ -78,7 +78,7 @@ func TestProfileModeCeilingDefaultCallerDoesNotInferUnattended(t *testing.T) {
 		"agentProfile":  "Bypass",
 		"config":        map[string]any{"cwd": cwd},
 	}))
-	response := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+	response := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
 	if response.Status != "agent_create_failed" || !strings.Contains(response.Error, "unattended") {
 		t.Fatalf("default caller inferred unattended authority: %+v", response)
 	}
@@ -127,7 +127,7 @@ func TestProfileModeCeilingRejectsSameModeUnattendedInTargetWorkspace(t *testing
 		"agentProfile":  "Shared",
 		"config":        map[string]any{"cwd": childCwd},
 	}))
-	response := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+	response := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
 	if response.Status != "agent_create_failed" || !strings.Contains(response.Error, "unattended") {
 		t.Fatalf("same mode id bypassed target-workspace unattended check: %+v", response)
 	}

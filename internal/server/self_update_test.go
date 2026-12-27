@@ -395,12 +395,12 @@ func TestRestartNowAfterAnInstallReachesTheProcessOwnerImmediately(t *testing.T)
 
 	frame, _ := json.Marshal(map[string]any{
 		"type":    "session",
-		"message": map[string]any{"type": "restart_server_request", "requestId": "req_restart", "reason": "apply the installed update"},
+		"message": map[string]any{"type": "daemon.restart.request", "requestId": "req_restart", "reason": "apply the installed update"},
 	})
 	if err := ws.Write(ctx, websocket.MessageText, frame); err != nil {
 		t.Fatal(err)
 	}
-	ack := readUntilSessionType(t, ctx, ws, "status", "restart_requested")
+	ack := readUntilSessionType(t, ctx, ws, "daemon.restart.response", "restart_requested")
 	if ack["requestId"] != "req_restart" {
 		t.Fatalf("restart ack carried requestId %v", ack["requestId"])
 	}

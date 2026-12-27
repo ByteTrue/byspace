@@ -476,12 +476,12 @@ func TestConnectedHostsRouteFramesAndPermissionCeiling(t *testing.T) {
 	// A routed session request reaches B and its response flows back through the route.
 	sendSessionFrame(t, ctx, ws, map[string]any{
 		"type": "hosts.route.frame.request", "routeId": routeID, "binary": false,
-		"data": `{"type":"session","message":{"type":"fetch_workspaces_request","requestId":"ws_req_1"}}`,
+		"data": `{"type":"session","message":{"type":"workspace.list.request","requestId":"ws_req_1"}}`,
 	})
 	responseData := readRouted(func(raw string) bool {
-		return strings.Contains(raw, `"fetch_workspaces_response"`)
+		return strings.Contains(raw, `"workspace.list.response"`)
 	})
-	if !strings.Contains(responseData, `"fetch_workspaces_response"`) ||
+	if !strings.Contains(responseData, `"workspace.list.response"`) ||
 		!strings.Contains(responseData, `"ws_req_1"`) {
 		t.Fatalf("routed response data = %s", responseData)
 	}

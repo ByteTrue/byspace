@@ -49,12 +49,12 @@ func runDaemonReload(args []string, stdout io.Writer) error {
 	restartHint := func() string {
 		const restartNow = "byspace restart restarts now"
 		if err := sendSessionReq(ctx, ws, map[string]any{
-			"type":      "get_daemon_config_request",
+			"type":      "daemon.config.get.request",
 			"requestId": "cli_reload_config",
 		}); err != nil {
 			return restartNow
 		}
-		configPayload, configErr := waitSessionResp(ctx, ws, "get_daemon_config_response", "")
+		configPayload, configErr := waitSessionResp(ctx, ws, "daemon.config.get.response", "")
 		if configErr != nil {
 			return restartNow
 		}
@@ -119,9 +119,9 @@ func daemonControl(addr, reason string, restart bool) bool {
 		return false
 	}
 	defer ws.CloseNow()
-	msgType, wantStatus := "shutdown_server_request", "shutdown_requested"
+	msgType, wantStatus, wantType := "daemon.shutdown.request", "shutdown_requested", "daemon.shutdown.response"
 	if restart {
-		msgType, wantStatus = "restart_server_request", "restart_requested"
+		msgType, wantStatus, wantType = "daemon.restart.request", "restart_requested", "daemon.restart.response"
 	}
 	if err := sendSessionReq(ctx, ws, map[string]any{
 		"type":      msgType,
@@ -130,7 +130,7 @@ func daemonControl(addr, reason string, restart bool) bool {
 	}); err != nil {
 		return false
 	}
-	_, err = waitSessionResp(ctx, ws, "status", wantStatus)
+	_, err = waitSessionResp(ctx, ws, wantType, wantStatus)
 	return err == nil
 }
 

@@ -20,12 +20,12 @@ func TestProviderCommandConfigRPCRejectsMalformedAndPreservesSavedConfig(t *test
 	}
 	ctx, ws := dialUpdateSession(t, srv)
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "set_daemon_config_request", "requestId": "invalid-command-301",
+		"type": "daemon.config.set.request", "requestId": "invalid-command-301",
 		"config": map[string]any{"providers": map[string]any{
 			"fixture-301": map[string]any{"extends": "acp", "command": []any{"synthetic-301", "private-argument", ""}},
 		}},
 	})
-	response := readUntilSessionType(t, ctx, ws, "set_daemon_config_response", "")
+	response := readUntilSessionType(t, ctx, ws, "daemon.config.set.response", "")
 	message, _ := response["error"].(string)
 	if !strings.Contains(message, "providers.fixture-301.command[2]") || strings.Contains(message, "private-argument") {
 		t.Fatalf("config error = %q", message)
@@ -45,7 +45,7 @@ func TestPersistedInvalidFileBackedProviderListingReportsErrors(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	response := availabilityRPC(t, srv, t.Context(), "fetch_recent_provider_sessions_request", map[string]any{"providers": []string{"pi", "claude"}, "cwd": t.TempDir()})
+	response := availabilityRPC(t, srv, t.Context(), "provider.session.list_recent.request", map[string]any{"providers": []string{"pi", "claude"}, "cwd": t.TempDir()})
 	if errors, _ := response["providerErrors"].([]any); len(errors) != 2 {
 		t.Fatalf("file-backed listing omitted config failures: %#v", response)
 	}
@@ -102,7 +102,7 @@ func TestPersistedInvalidProviderCommandFailsClosedAcrossConsumers(t *testing.T)
 		t.Fatal(err)
 	}
 	before := srv.providerConfigFor("fixture-301")
-	for _, kind := range []string{"list_available_providers_request", "daemon.get_status.request"} {
+	for _, kind := range []string{"provider.availability.list.request", "daemon.get_status.request"} {
 		rows := availabilityRows(t, availabilityRPC(t, srv, t.Context(), kind, nil))
 		message, _ := rows["fixture-301"]["error"].(string)
 		if rows["fixture-301"]["available"] != false || !strings.Contains(message, "command[2]") {
@@ -119,11 +119,11 @@ func TestPersistedInvalidProviderCommandFailsClosedAcrossConsumers(t *testing.T)
 	if _, err := srv.listNativeProviderSessions(t.Context(), "fixture-301", t.TempDir(), 5); err == nil || !strings.Contains(err.Error(), "command[2]") {
 		t.Fatalf("listing error = %v", err)
 	}
-	response := availabilityRPC(t, srv, t.Context(), "fetch_recent_provider_sessions_request", map[string]any{"providers": []string{"fixture-301"}, "cwd": t.TempDir()})
+	response := availabilityRPC(t, srv, t.Context(), "provider.session.list_recent.request", map[string]any{"providers": []string{"fixture-301"}, "cwd": t.TempDir()})
 	if errors, _ := response["providerErrors"].([]any); len(errors) != 1 {
 		t.Fatalf("listing omitted targeted failure: %#v", response)
 	}
-	draft := availabilityRPC(t, srv, t.Context(), "list_commands_request", map[string]any{"draftConfig": map[string]any{"provider": "fixture-301", "model": "default", "cwd": t.TempDir()}})
+	draft := availabilityRPC(t, srv, t.Context(), "agent.commands.list.request", map[string]any{"draftConfig": map[string]any{"provider": "fixture-301", "model": "default", "cwd": t.TempDir()}})
 	if message, _ := draft["error"].(string); !strings.Contains(message, "command[2]") {
 		t.Fatalf("draft did not report the invalid command: %#v", draft)
 	}

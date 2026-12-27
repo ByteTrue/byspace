@@ -195,7 +195,7 @@ func TestArchiveWorkspacesKeepsForeignCheckout(t *testing.T) {
 	}
 }
 
-// worktreeArchiveTargets decides what a byspace_worktree_archive_request covers. scope "worktree"
+// worktreeArchiveTargets decides what a workspace.worktree.archive.request covers. scope "worktree"
 // takes every workspace on the directory; the default takes exactly one, preferring the record that
 // calls itself a worktree.
 func TestWorktreeArchiveTargetsScope(t *testing.T) {

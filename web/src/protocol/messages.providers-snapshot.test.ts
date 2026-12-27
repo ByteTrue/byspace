@@ -63,7 +63,7 @@ describe("provider snapshot message schemas", () => {
 
   test("defaults missing enabled state in providers snapshot response entries", () => {
     const parsed = GetProvidersSnapshotResponseMessageSchema.parse({
-      type: "get_providers_snapshot_response",
+      type: "provider.snapshot.get.response",
       payload: {
         entries: [
           {

@@ -103,11 +103,11 @@ func requireScopedSnapshot(t *testing.T, srv *Server, rec store.AgentRecord, wan
 func scopedListModes(t *testing.T, srv *Server, cwd string) []providers.ModeDefinition {
 	t.Helper()
 	sink := &recordingSink{}
-	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{"type": "list_provider_modes_request", "requestId": "modes", "provider": "scoped-acp", "cwd": cwd}))
+	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{"type": "provider.modes.list.request", "requestId": "modes", "provider": "scoped-acp", "cwd": cwd}))
 	response := lastSessionPayload[struct {
 		Modes []providers.ModeDefinition
 		Error *string
-	}](t, sink, "list_provider_modes_response")
+	}](t, sink, "provider.modes.list.response")
 	if response.Error != nil {
 		t.Fatal(*response.Error)
 	}
@@ -121,7 +121,7 @@ func TestScopedModesACPEmptyInventoryRejectsExplicitMode(t *testing.T) {
 	// A successful native session with no modes is not the generic ACP "agent" mode.
 	sink := &recordingSink{}
 	srv.handleCreateAgent(t.Context(), sink, request(t, map[string]any{"config": map[string]any{"provider": "scoped-acp", "cwd": cwd, "modeId": "agent"}}))
-	response := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+	response := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
 	if response.Status != "agent_create_failed" || !strings.Contains(response.Error, "Available modes: (none)") {
 		t.Fatalf("response = %+v", response)
 	}
@@ -173,7 +173,7 @@ func TestScopedModesACPWorkspaceCreateProfileSnapshotAndSchedule(t *testing.T) {
 	}
 	sink := &recordingSink{}
 	srv.handleCreateAgent(t.Context(), sink, request(t, map[string]any{"callerAgentId": parent.ID, "config": map[string]any{"cwd": b, "provider": "scoped-acp"}}))
-	response := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+	response := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
 	if response.Status != "agent_create_failed" || !strings.Contains(response.Error, "Available modes: review-b") {
 		t.Fatalf("cross-workspace inherit = %+v", response)
 	}
@@ -224,7 +224,7 @@ func TestScopedModesConstrainedCallerCannotElevateThroughProfile(t *testing.T) {
 	for _, tc := range []struct{ profile, message string }{{"Edit", "more permissive"}, {"Bypass", "unattended"}} {
 		sink := &recordingSink{}
 		srv.handleCreateAgent(t.Context(), sink, request(t, map[string]any{"callerAgentId": "parent", "agentProfile": tc.profile, "config": map[string]any{"cwd": cwd}}))
-		response := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+		response := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
 		if response.Status != "agent_create_failed" || !strings.Contains(response.Error, tc.message) {
 			t.Fatalf("profile %s elevated caller: %+v", tc.profile, response)
 		}
@@ -282,7 +282,7 @@ func TestScopedModesOptionalProfilesAndLiveCatalog(t *testing.T) {
 			if tc.modeCount == 0 {
 				sink := &recordingSink{}
 				srv.handleCreateAgent(t.Context(), sink, request(t, map[string]any{"launchSelection": map[string]any{"provider": tc.provider, "modeId": "agent"}, "config": map[string]any{"cwd": cwd}}))
-				response := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+				response := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
 				if response.Status != "agent_create_failed" || !strings.Contains(response.Error, "(none)") {
 					t.Fatalf("modeless profile validation = %+v", response)
 				}
@@ -313,8 +313,8 @@ func TestScopedModesRejectInvalidConfiguredCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink := &recordingSink{}
-	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{"type": "list_provider_modes_request", "provider": "invalid-native", "cwd": t.TempDir()}))
-	response := lastSessionPayload[map[string]any](t, sink, "list_provider_modes_response")
+	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{"type": "provider.modes.list.request", "provider": "invalid-native", "cwd": t.TempDir()}))
+	response := lastSessionPayload[map[string]any](t, sink, "provider.modes.list.response")
 	message, _ := response["error"].(string)
 	if !strings.Contains(message, "command[2]") || strings.Contains(message, "private-argument") {
 		t.Fatalf("invalid command not preserved as a redacted mode error: %+v", response)
@@ -342,13 +342,13 @@ func TestScopedModesReadsDoNotDiscoverAndInvalidationDropsInventory(t *testing.T
 	writeScopedInventory(t, a, `{"error":"fixture catalog refused"}`)
 	sink := &recordingSink{}
 	srv.handleCreateAgent(t.Context(), sink, request(t, map[string]any{"config": map[string]any{"provider": "scoped-acp", "cwd": a, "modeId": "review-a"}}))
-	response := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+	response := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
 	if response.Status != "agent_create_failed" || !strings.Contains(response.Error, "fixture catalog refused") {
 		t.Fatalf("native error = %+v", response)
 	}
 	listSink := &recordingSink{}
-	srv.handleSessionMessage(t.Context(), listSink, request(t, map[string]any{"type": "list_provider_modes_request", "provider": "scoped-acp", "cwd": a}))
-	listed := lastSessionPayload[map[string]any](t, listSink, "list_provider_modes_response")
+	srv.handleSessionMessage(t.Context(), listSink, request(t, map[string]any{"type": "provider.modes.list.request", "provider": "scoped-acp", "cwd": a}))
+	listed := lastSessionPayload[map[string]any](t, listSink, "provider.modes.list.response")
 	if message, ok := listed["error"].(string); !ok || !strings.Contains(message, "fixture catalog refused") {
 		t.Fatalf("lost list error: %+v", listed)
 	}

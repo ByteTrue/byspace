@@ -114,10 +114,10 @@ func TestFeatureAcknowledgementCannotChangeReplacedSegment(t *testing.T) {
 	peer.onRead = func() { replaceHandoffAttempt(t, srv, rec.ID) }
 	observer := attachRecordingSink(srv)
 	sink := &recordingSink{}
-	srv.handleAgentParityOps(t.Context(), sink, "set_agent_feature_request", request(t, map[string]any{
+	srv.handleAgentParityOps(t.Context(), sink, "agent.feature.set.request", request(t, map[string]any{
 		"agentId": rec.ID, "requestId": "feature", "featureId": "auto_accept", "value": true,
 	}))
-	payload := decodeLastSessionPayload(t, sink, "set_agent_feature_response")
+	payload := decodeLastSessionPayload(t, sink, "agent.feature.set.response")
 	if payload["accepted"] != false || payload["error"] == nil {
 		t.Errorf("acknowledged a setting on the wrong segment: %+v", payload)
 	}

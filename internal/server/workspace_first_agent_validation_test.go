@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	firstAgentCreateWorktreeOp  = "create_byspace_worktree_request"
+	firstAgentCreateWorktreeOp  = "workspace.worktree.create.request"
 	firstAgentWorkspaceCreateOp = "workspace.create.request"
 	firstAgentPromptCanary      = "TOP-SECRET-first-agent-prompt"
 )
@@ -46,7 +46,7 @@ func sendFirstAgentRequest(t *testing.T, ctx context.Context, ws *websocket.Conn
 	if operation == firstAgentWorkspaceCreateOp {
 		return readUntilSessionType(t, ctx, ws, "workspace.create.response", "")
 	}
-	return readUntilSessionType(t, ctx, ws, "create_byspace_worktree_response", "")
+	return readUntilSessionType(t, ctx, ws, "workspace.worktree.create.response", "")
 }
 
 func firstAgentAttachmentContext(attachment any) map[string]any {

@@ -670,7 +670,7 @@ func TestIdleNativeFastRejectionCannotRaceCollection(t *testing.T) {
 	sink, completed := &recordingSink{}, make(chan struct{})
 	req := request(t, map[string]any{"agentId": rec.ID, "featureId": "fast_mode", "value": true})
 	go func() {
-		srv.handleAgentParityOps(ctx, sink, "set_agent_feature_request", req)
+		srv.handleAgentParityOps(ctx, sink, "agent.feature.set.request", req)
 		close(completed)
 	}()
 	waitForCondition(t, 3*time.Second, func() bool { _, err := os.Stat(started); return err == nil }, "native Fast request")

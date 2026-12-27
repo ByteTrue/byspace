@@ -95,11 +95,11 @@ func sendSessionFrame(t *testing.T, ctx context.Context, ws *websocket.Conn, mes
 func setUpdatePreferences(t *testing.T, ctx context.Context, ws *websocket.Conn, prefs map[string]any) {
 	t.Helper()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "set_daemon_config_request",
+		"type":      "daemon.config.set.request",
 		"requestId": "req_prefs",
 		"config":    map[string]any{"update": prefs},
 	})
-	resp := readUntilSessionType(t, ctx, ws, "set_daemon_config_response", "")
+	resp := readUntilSessionType(t, ctx, ws, "daemon.config.set.response", "")
 	if errText, _ := resp["error"].(string); errText != "" {
 		t.Fatalf("the daemon rejected the preferences: %s", errText)
 	}
@@ -176,11 +176,11 @@ func (s *watchSession) RespondToPermission(string, map[string]any) error {
 func loadAgent(t *testing.T, ctx context.Context, ws *websocket.Conn, agentID string) {
 	t.Helper()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "refresh_agent_request",
+		"type":      "agent.refresh.request",
 		"requestId": "req_refresh",
 		"agentId":   agentID,
 	})
-	readUntilSessionType(t, ctx, ws, "status", "agent_refreshed")
+	readUntilSessionType(t, ctx, ws, "agent.refresh.response", "agent_refreshed")
 }
 
 // answerPermission resolves the pending permission the way the permission modal does.
@@ -228,7 +228,7 @@ func waitForFeedLookups(t *testing.T, feed *updateFeed, want int64) {
 func createPendingSchedule(t *testing.T, ctx context.Context, ws *websocket.Conn) {
 	t.Helper()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":        "schedule/create",
+		"type":        "schedule.create.request",
 		"requestId":   "req_schedule",
 		"prompt":      "nightly report",
 		"cadence":     map[string]any{"type": "every", "everyMs": 24 * 60 * 60 * 1000},
@@ -238,7 +238,7 @@ func createPendingSchedule(t *testing.T, ctx context.Context, ws *websocket.Conn
 			"config": map[string]any{"provider": "mock", "cwd": t.TempDir()},
 		},
 	})
-	resp := readUntilSessionType(t, ctx, ws, "schedule/create/response", "")
+	resp := readUntilSessionType(t, ctx, ws, "schedule.create.response", "")
 	if errText, _ := resp["error"].(string); errText != "" {
 		t.Fatalf("the schedule was not created: %s", errText)
 	}
@@ -283,13 +283,13 @@ func tokenWritingShell(t *testing.T) (string, []string) {
 func createTerminal(t *testing.T, ctx context.Context, ws *websocket.Conn, cwd, command string, args []string) string {
 	t.Helper()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "create_terminal_request",
+		"type":      "terminal.create.request",
 		"requestId": "req_terminal",
 		"cwd":       cwd,
 		"command":   command,
 		"args":      args,
 	})
-	resp := readUntilSessionType(t, ctx, ws, "create_terminal_response", "")
+	resp := readUntilSessionType(t, ctx, ws, "terminal.create.response", "")
 	if errText, _ := resp["error"].(string); errText != "" {
 		t.Fatalf("the terminal did not start: %s", errText)
 	}
@@ -305,11 +305,11 @@ func createTerminal(t *testing.T, ctx context.Context, ws *websocket.Conn, cwd, 
 func capturedTerminalText(t *testing.T, ctx context.Context, ws *websocket.Conn, terminalID string) string {
 	t.Helper()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":       "capture_terminal_request",
+		"type":       "terminal.capture.request",
 		"requestId":  "req_capture",
 		"terminalId": terminalID,
 	})
-	resp := readUntilSessionType(t, ctx, ws, "capture_terminal_response", "")
+	resp := readUntilSessionType(t, ctx, ws, "terminal.capture.response", "")
 	lines, _ := resp["lines"].([]any)
 	var text strings.Builder
 	for _, line := range lines {
@@ -370,12 +370,12 @@ func reportTerminalActivity(t *testing.T, baseURL, terminalID, token, state stri
 func startAgentTurn(t *testing.T, ctx context.Context, ws *websocket.Conn, agentID string) {
 	t.Helper()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "send_agent_message_request",
+		"type":      "agent.message.send.request",
 		"requestId": "req_turn",
 		"agentId":   agentID,
 		"text":      "start a long task",
 	})
-	resp := readUntilSessionType(t, ctx, ws, "send_agent_message_response", "")
+	resp := readUntilSessionType(t, ctx, ws, "agent.message.send.response", "")
 	if resp["accepted"] != true {
 		t.Fatalf("the daemon did not start a turn: %+v", resp)
 	}

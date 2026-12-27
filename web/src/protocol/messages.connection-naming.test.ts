@@ -74,19 +74,19 @@ describe("connection naming", () => {
 describe("optimistic message identity", () => {
   test("a create request carries it as messageId", () => {
     const parsed = SessionInboundMessageSchema.parse({
-      type: "create_agent_request",
+      type: "agent.create.request",
       requestId: "req-1",
       messageId: "opt-1",
       config: { provider: "claude", cwd: "/tmp/project" },
       initialPrompt: "hello",
     });
-    expect(parsed).toMatchObject({ type: "create_agent_request", messageId: "opt-1" });
+    expect(parsed).toMatchObject({ type: "agent.create.request", messageId: "opt-1" });
     expect(parsed).not.toHaveProperty("clientMessageId");
   });
 
   test("a create request that names the retired field carries no identity", () => {
     const parsed = SessionInboundMessageSchema.parse({
-      type: "create_agent_request",
+      type: "agent.create.request",
       requestId: "req-2",
       clientMessageId: "legacy-1",
       config: { provider: "claude", cwd: "/tmp/project" },

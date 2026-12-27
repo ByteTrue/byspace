@@ -266,7 +266,7 @@ func TestAgentCLILostAck(t *testing.T) {
 		}()
 		for {
 			kind, data, err := upstream.Read(ctx)
-			if err != nil || bytes.Contains(data, []byte("send_agent_message_response")) {
+			if err != nil || bytes.Contains(data, []byte("agent.message.send.response")) {
 				return
 			}
 			if client.Write(ctx, kind, data) != nil {

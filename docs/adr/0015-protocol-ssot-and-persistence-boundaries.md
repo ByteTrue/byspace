@@ -6,7 +6,7 @@ The daemon and Web app [ship together](../protocol-compatibility.md). Maintainin
 
 Keep pure structural schemas in domain modules. Normalize defaults and transform values outside validation. Make [parity checks](../go-parity-audit.md) follow references across modules before moving declarations. Migrate request and response pairs together by domain under the [RPC naming convention](../rpc-namespacing.md). Keep dynamic features and remove constant version flags.
 
-The production generator depends on [a three-message experiment](https://github.com/ByteTrue/byspace/issues/403): `server_info`, `create_byspace_worktree_request` and `providers_snapshot_update`. Require matching acceptance and rejection, useful diagnostics, reproducible Go DTOs and TypeScript validators, a clean compile and measured build cost without modifying installed dependencies. If the experiment fails, retain the current checks and revise the design. Retire each manual check only when its replacement detects the same mismatches.
+The production generator depends on [a three-message experiment](https://github.com/ByteTrue/byspace/issues/403): `server_info`, `workspace.worktree.create.request` and `providers_snapshot_update`. Require matching acceptance and rejection, useful diagnostics, reproducible Go DTOs and TypeScript validators, a clean compile and measured build cost without modifying installed dependencies. If the experiment fails, retain the current checks and revise the design. Retire each manual check only when its replacement detects the same mismatches.
 
 ## Home data
 

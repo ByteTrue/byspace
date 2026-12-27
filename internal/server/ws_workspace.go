@@ -38,7 +38,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 	}
 	cwd := strings.TrimSpace(req.Cwd)
 	if cwd == "" {
-		_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "file.explorer.response", map[string]any{
 			"cwd":       req.Cwd,
 			"path":      relPath,
 			"mode":      req.Mode,
@@ -53,7 +53,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 	if req.Mode == "list" {
 		dir, err := workspace.ListDirectory(cwd, relPath)
 		if err != nil {
-			_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "file.explorer.response", map[string]any{
 				"cwd":       cwd,
 				"path":      relPath,
 				"mode":      req.Mode,
@@ -75,7 +75,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 			copied.Entries = filtered
 			dir = &copied
 		}
-		_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "file.explorer.response", map[string]any{
 			"cwd":       cwd,
 			"path":      dir.Path,
 			"mode":      req.Mode,
@@ -89,7 +89,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 
 	fc, err := workspace.ReadFileIfImageChanged(cwd, relPath, req.MaxBytes, req.IfImageDigest)
 	if err == workspace.ErrFileTooLarge {
-		_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "file.explorer.response", map[string]any{
 			"cwd":       cwd,
 			"path":      relPath,
 			"mode":      req.Mode,
@@ -102,7 +102,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 		return
 	}
 	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "file.explorer.response", map[string]any{
 			"cwd":       cwd,
 			"path":      relPath,
 			"mode":      req.Mode,
@@ -119,7 +119,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 		fc.Content = ""
 		fc.Encoding = "none"
 	}
-	_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "file.explorer.response", map[string]any{
 		"cwd":       cwd,
 		"path":      fc.Path,
 		"mode":      req.Mode,
@@ -271,7 +271,7 @@ func (s *Server) handleCheckoutStatus(ctx context.Context, sink frameSink, raw j
 	}
 	_ = json.Unmarshal(raw, &req)
 	st := workspace.GetCheckoutStatus(ctx, req.Cwd, req.RequestID)
-	_ = s.sendSessionMsg(ctx, sink, "checkout_status_response", st)
+	_ = s.sendSessionMsg(ctx, sink, "checkout.get_status.response", st)
 }
 
 func (s *Server) handleCheckoutCommitsList(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -426,7 +426,7 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 		entries = entries[:req.Limit]
 	}
 
-	_ = s.sendSessionMsg(ctx, sink, "fetch_recent_provider_sessions_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "provider.session.list_recent.response", map[string]any{
 		"requestId": req.RequestID,
 		"entries":   entries,
 		// The import picker shows "N already imported" beside the list; it was hardcoded to 0 and
@@ -491,6 +491,7 @@ func (s *Server) listNativeProviderSessions(ctx context.Context, provider, cwd s
 
 func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
+		Type      string `json:"type"`
 		RequestID string `json:"requestId"`
 		// `providerId` is the protocol field; `provider` was my own name, so an imported
 		// session was always attributed to whatever the daemon defaults to.
@@ -531,8 +532,12 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 	if strings.TrimSpace(req.ProviderHandleID) == "" {
 		req.ProviderHandleID = req.SessionID
 	}
+	responseType := "agent.import.response"
+	if req.Type == "agent.resume.request" {
+		responseType = "agent.resume.response"
+	}
 	failImport := func(message string) {
-		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, responseType, map[string]any{
 			"status":    "agent_create_failed",
 			"requestId": req.RequestID,
 			"error":     message,
@@ -569,7 +574,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 			return
 		}
 		s.broadcastAgentUpdate(*reopened)
-		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, responseType, map[string]any{
 			"status":       "agent_resumed",
 			"agentId":      reopened.ID,
 			"requestId":    req.RequestID,
@@ -716,9 +721,10 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 	// this one's directory store, which the agent panel reads titles and status from — needs the
 	// same upsert Node emits when it registers the imported session.
 	s.broadcastAgentUpdate(agentRecord)
-	// The client waits for `agent_resumed`: that is the status its import request selects on, and
-	// answering with `agent_created` left the import sheet open forever.
-	_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
+	// The client waits for the resume response on an import request: that is the response its
+	// import request selects on, and answering with `agent_created` left the import sheet open
+	// forever.
+	_ = s.sendSessionMsg(ctx, sink, responseType, map[string]any{
 		"status":       "agent_resumed",
 		"agentId":      agentRecord.ID,
 		"requestId":    req.RequestID,
@@ -777,14 +783,14 @@ func (s *Server) handleCreateTerminal(ctx context.Context, sink frameSink, raw j
 		Cols:        cols,
 	})
 	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "create_terminal_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "terminal.create.response", map[string]any{
 			"terminal":  nil,
 			"error":     err.Error(),
 			"requestId": req.RequestID,
 		})
 		return
 	}
-	_ = s.sendSessionMsg(ctx, sink, "create_terminal_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "terminal.create.response", map[string]any{
 		"terminal":  payload,
 		"error":     nil,
 		"requestId": req.RequestID,
@@ -809,6 +815,7 @@ func terminalInfoPayload(sess *terminal.Session, nowMs int64) map[string]any {
 
 func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
+		Type        string `json:"type"`
 		RequestID   string `json:"requestId"`
 		Cwd         string `json:"cwd"`
 		WorkspaceID string `json:"workspaceId"`
@@ -835,7 +842,11 @@ func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw js
 	if req.Cwd != "" {
 		payload["cwd"] = req.Cwd
 	}
-	_ = s.sendSessionMsg(ctx, sink, "list_terminals_response", payload)
+	responseType := "terminal.list.response"
+	if req.Type == "terminal.list.subscribe.request" {
+		responseType = "terminal.list.subscribe.response"
+	}
+	_ = s.sendSessionMsg(ctx, sink, responseType, payload)
 }
 
 // pathWithinRoot reports whether candidate is root or lives below it.
@@ -881,7 +892,7 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 	s.mu.Unlock()
 
 	if sess == nil {
-		_ = s.sendSessionMsg(ctx, sink, "subscribe_terminal_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "terminal.subscribe.response", map[string]any{
 			"terminalId": req.TerminalID,
 			"error":      "Terminal not found",
 			"requestId":  req.RequestID,
@@ -889,7 +900,7 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 		return
 	}
 
-	_ = s.sendSessionMsg(ctx, sink, "subscribe_terminal_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "terminal.subscribe.response", map[string]any{
 		"terminalId": req.TerminalID,
 		"slot":       slot,
 		"error":      nil,

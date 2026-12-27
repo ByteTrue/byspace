@@ -21,7 +21,7 @@ func TestProviderSwitchDoesNotMergeReusedNativeToolIDs(t *testing.T) {
 				CallID string `json:"callId"`
 			} `json:"item"`
 		} `json:"entries"`
-	}](t, sink, "fetch_agent_timeline_response")
+	}](t, sink, "agent.timeline.get.response")
 	count := 0
 	for _, row := range result.Entries {
 		if row.Item.Type == "tool_call" {

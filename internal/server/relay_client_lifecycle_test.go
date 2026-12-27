@@ -614,7 +614,7 @@ func (c *relayTestClient) request(t *testing.T, ctx context.Context, typeName st
 		t.Fatal(err)
 	}
 	for {
-		message, err := c.nextSession(ctx, typeName[:len(typeName)-len("_request")]+"_response")
+		message, err := c.nextSession(ctx, strings.TrimSuffix(typeName, ".request")+".response")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -624,22 +624,16 @@ func (c *relayTestClient) request(t *testing.T, ctx context.Context, typeName st
 	}
 }
 
-// requestResponse sends one session request whose response name may use either the legacy
-// _request/_response suffix or the dotted .request/.response convention.
+// requestResponse sends one session request and waits for its dotted .response pair.
 func (c *relayTestClient) requestResponse(t *testing.T, ctx context.Context, typeName string, payload map[string]any) map[string]any {
 	t.Helper()
 	if err := c.send(ctx, map[string]any{"type": "session", "message": payloadWithType(typeName, payload)}, false); err != nil {
 		t.Fatal(err)
 	}
-	var wantType string
-	switch {
-	case strings.HasSuffix(typeName, "_request"):
-		wantType = strings.TrimSuffix(typeName, "_request") + "_response"
-	case strings.HasSuffix(typeName, ".request"):
-		wantType = strings.TrimSuffix(typeName, ".request") + ".response"
-	default:
+	if !strings.HasSuffix(typeName, ".request") {
 		t.Fatalf("cannot derive response type for %s", typeName)
 	}
+	wantType := strings.TrimSuffix(typeName, ".request") + ".response"
 	for {
 		message, err := c.nextSession(ctx, wantType)
 		if err != nil {
@@ -697,7 +691,7 @@ func localRequest(t *testing.T, ctx context.Context, ws *websocket.Conn, typeNam
 	if err := ws.Write(ctx, websocket.MessageText, raw); err != nil {
 		t.Fatal(err)
 	}
-	wantResponse := typeName[:len(typeName)-len("_request")] + "_response"
+	wantResponse := strings.TrimSuffix(typeName, ".request") + ".response"
 	for {
 		_, data, err := ws.Read(ctx)
 		if err != nil {
@@ -775,7 +769,7 @@ func TestRelayAgentRunsOfflineAndReconnectsFromTimelineCursor(t *testing.T) {
 	local := newLocalTestClient(t, ctx, srv)
 
 	raw, err := json.Marshal(map[string]any{"type": "session", "message": map[string]any{
-		"type": "create_agent_request", "requestId": "create", "initialPrompt": "first",
+		"type": "agent.create.request", "requestId": "create", "initialPrompt": "first",
 		"config": map[string]any{"provider": "pi", "cwd": workDir},
 	}})
 	if err != nil {
@@ -784,12 +778,12 @@ func TestRelayAgentRunsOfflineAndReconnectsFromTimelineCursor(t *testing.T) {
 	if err := local.Write(ctx, websocket.MessageText, raw); err != nil {
 		t.Fatal(err)
 	}
-	created := readUntilSessionType(t, ctx, local, "status", "agent_created")
+	created := readUntilSessionType(t, ctx, local, "agent.create.response", "agent_created")
 	agentID, _ := created["agentId"].(string)
 	if agentID == "" {
 		t.Fatalf("create response has no agent: %+v", created)
 	}
-	finished := localRequest(t, ctx, local, "wait_for_finish_request", map[string]any{
+	finished := localRequest(t, ctx, local, "agent.wait_for_finish.request", map[string]any{
 		"requestId": "wait-first", "agentId": agentID, "timeoutMs": 3000,
 	})
 	if finished["status"] != "idle" {
@@ -798,7 +792,7 @@ func TestRelayAgentRunsOfflineAndReconnectsFromTimelineCursor(t *testing.T) {
 
 	first := newRelayTestClient(t, ctx, relayURL, srv, "agent-first")
 	first.hello(t, ctx, "remote-first")
-	initial := first.request(t, ctx, "fetch_agent_timeline_request", map[string]any{
+	initial := first.request(t, ctx, "agent.timeline.get.request", map[string]any{
 		"requestId": "timeline-first", "agentId": agentID,
 	})
 	initialEntries, _ := initial["entries"].([]any)
@@ -811,10 +805,10 @@ func TestRelayAgentRunsOfflineAndReconnectsFromTimelineCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	localRequest(t, ctx, local, "send_agent_message_request", map[string]any{
+	localRequest(t, ctx, local, "agent.message.send.request", map[string]any{
 		"requestId": "send-second", "agentId": agentID, "text": "second",
 	})
-	finished = localRequest(t, ctx, local, "wait_for_finish_request", map[string]any{
+	finished = localRequest(t, ctx, local, "agent.wait_for_finish.request", map[string]any{
 		"requestId": "wait-second", "agentId": agentID, "timeoutMs": 3000,
 	})
 	if finished["status"] != "idle" {
@@ -829,7 +823,7 @@ func TestRelayAgentRunsOfflineAndReconnectsFromTimelineCursor(t *testing.T) {
 
 	second := newRelayTestClient(t, ctx, relayURL, srv, "agent-second")
 	second.hello(t, ctx, "remote-second")
-	after := second.request(t, ctx, "fetch_agent_timeline_request", map[string]any{
+	after := second.request(t, ctx, "agent.timeline.get.request", map[string]any{
 		"requestId": "timeline-after", "agentId": agentID, "direction": "after", "cursor": endCursor,
 	})
 	if after["gap"] != false || after["staleCursor"] != false || after["reset"] != false {
@@ -861,7 +855,7 @@ func TestRelayTerminalStopsAfterLastClientWithoutStoppingLocal(t *testing.T) {
 	srv, observed, relayURL, ctx, cancel := startObservedDaemon(t, Options{})
 	defer cancel()
 	local := newLocalTestClient(t, ctx, srv)
-	created := localRequest(t, ctx, local, "create_terminal_request", map[string]any{
+	created := localRequest(t, ctx, local, "terminal.create.request", map[string]any{
 		"requestId": "terminal-create", "command": "/bin/sh", "args": []string{
 			"-c", `while IFS= read -r line; do printf 'tick:%s\n' "$line"; done`,
 		},
@@ -871,19 +865,19 @@ func TestRelayTerminalStopsAfterLastClientWithoutStoppingLocal(t *testing.T) {
 	if terminalID == "" {
 		t.Fatalf("terminal was not created: %+v", created)
 	}
-	localSubscribed := localRequest(t, ctx, local, "subscribe_terminal_request", map[string]any{
+	localSubscribed := localRequest(t, ctx, local, "terminal.subscribe.request", map[string]any{
 		"requestId": "local-subscribe", "terminalId": terminalID, "restore": map[string]any{"mode": "live"},
 	})
 	slot := uint8(localSubscribed["slot"].(float64))
 
 	first := newRelayTestClient(t, ctx, relayURL, srv, "terminal-first")
 	first.hello(t, ctx, "terminal-first")
-	first.request(t, ctx, "subscribe_terminal_request", map[string]any{
+	first.request(t, ctx, "terminal.subscribe.request", map[string]any{
 		"requestId": "remote-subscribe-1", "terminalId": terminalID, "restore": map[string]any{"mode": "live"},
 	})
 	second := newRelayTestClient(t, ctx, relayURL, srv, "terminal-second")
 	second.hello(t, ctx, "terminal-second")
-	second.request(t, ctx, "subscribe_terminal_request", map[string]any{
+	second.request(t, ctx, "terminal.subscribe.request", map[string]any{
 		"requestId": "remote-subscribe-2", "terminalId": terminalID, "restore": map[string]any{"mode": "live"},
 	})
 	writeInput := func(text string) {
@@ -927,7 +921,7 @@ func TestRelayTerminalStopsAfterLastClientWithoutStoppingLocal(t *testing.T) {
 
 	reconnected := newRelayTestClient(t, ctx, relayURL, srv, "terminal-reconnected")
 	reconnected.hello(t, ctx, "terminal-reconnected")
-	reconnected.request(t, ctx, "subscribe_terminal_request", map[string]any{
+	reconnected.request(t, ctx, "terminal.subscribe.request", map[string]any{
 		"requestId": "remote-subscribe-3", "terminalId": terminalID, "restore": map[string]any{"mode": "live"},
 	})
 	replayed, err := waitRemoteTerminalText(ctx, reconnected, "tick:three")

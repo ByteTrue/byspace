@@ -93,7 +93,7 @@ func TestACPRecoveryDaemonRestoresNativeStateWithoutSavedDefaults(t *testing.T) 
 			// A refresh must use the durable launch inputs, not mistake the
 			// provider's negotiated observations for a conflicting user edit.
 			sink := &recordingSink{}
-			srv.handleAgentParityOps(t.Context(), sink, "refresh_agent_request", request(t, map[string]any{
+			srv.handleAgentParityOps(t.Context(), sink, "agent.refresh.request", request(t, map[string]any{
 				"agentId": rec.ID, "requestId": "refresh-native",
 			}))
 			if p := responsePayload(t, sink); p["status"] != "agent_refreshed" || p["requestId"] != "refresh-native" {
@@ -181,7 +181,7 @@ func TestACPRecoveryDaemonResumeUsesExplicitOverrides(t *testing.T) {
 	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"recovery": map[string]any{"extends": "acp", "command": []any{exe, "-test.run=^TestACPRecoveryDaemonPeer$"}, "env": map[string]any{"BYSPACE_ACP_DAEMON_RECOVERY_PEER": "1"}}}})
 	sink := &recordingSink{}
 	srv.handleImportAgent(t.Context(), sink, request(t, map[string]any{
-		"type": "resume_agent_request", "requestId": "resume",
+		"type": "agent.resume.request", "requestId": "resume",
 		"handle":    map[string]any{"provider": "recovery", "sessionId": "restored", "nativeHandle": "restored"},
 		"overrides": map[string]any{"cwd": t.TempDir(), "model": "requested-model", "modeId": "requested-mode", "thinkingOptionId": "high"},
 	}))

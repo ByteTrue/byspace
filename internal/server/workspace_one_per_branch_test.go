@@ -203,7 +203,7 @@ func TestCreateBySpaceWorktreeRejectsNonGitConflict(t *testing.T) {
 	texts := append([]string(nil), sink.texts...)
 	sink.mu.Unlock()
 	if len(texts) == 0 {
-		t.Fatal("expected create_byspace_worktree_response")
+		t.Fatal("expected workspace.worktree.create.response")
 	}
 	var env struct {
 		Message struct {
@@ -215,7 +215,7 @@ func TestCreateBySpaceWorktreeRejectsNonGitConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	if env.Message.Payload["workspace"] != nil || env.Message.Payload["errorCode"] != store.WorkspaceConflictAlreadyExists {
-		t.Fatalf("unexpected create_byspace_worktree_response: %+v", env.Message.Payload)
+		t.Fatalf("unexpected workspace.worktree.create.response: %+v", env.Message.Payload)
 	}
 }
 

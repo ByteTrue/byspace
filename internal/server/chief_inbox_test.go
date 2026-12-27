@@ -556,9 +556,9 @@ func TestChiefInboxExplicitAdoption(t *testing.T) {
 	sink := &recordingSink{}
 	srv.bindSinkAgentIdentity(sink, main)
 	srv.handleSessionMessage(context.Background(), sink, request(t, map[string]any{
-		"type": "update_agent_request", "requestId": "follow", "agentId": "existing", "labels": map[string]string{"byspace.chief-follow-agent-id": main},
+		"type": "agent.update.request", "requestId": "follow", "agentId": "existing", "labels": map[string]string{"byspace.chief-follow-agent-id": main},
 	}))
-	if !lastSessionPayload[struct{ Accepted bool }](t, sink, "update_agent_response").Accepted {
+	if !lastSessionPayload[struct{ Accepted bool }](t, sink, "agent.update.response").Accepted {
 		t.Fatal("adoption declined")
 	}
 	worker.event("started", "adopted")

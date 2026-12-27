@@ -58,18 +58,22 @@ func TestProjectCheckoutMatchesAcrossDirectoryHistoryDetailAndWorkspace(t *testi
 					t.Errorf("%s checkout = %+v, want %+v", source, checkout, tc.want)
 				}
 			}
-			for _, operation := range []string{"fetch_agents", "fetch_agent_history"} {
+			for _, operation := range []struct{ request, response, name string }{{
+				"agent.list.request", "agent.list.response", "fetch_agents",
+			}, {
+				"agent.history.list.request", "agent.history.list.response", "fetch_agent_history",
+			}} {
 				sink := &recordingSink{}
-				srv.handleFetchAgents(context.Background(), sink, operation+"_request", json.RawMessage(`{"requestId":"placement"}`))
+				srv.handleFetchAgents(context.Background(), sink, operation.request, json.RawMessage(`{"requestId":"placement"}`))
 				payload := lastSessionPayload[struct {
 					Entries []struct {
 						Project struct{ Checkout map[string]any }
 					}
-				}](t, sink, operation+"_response")
+				}](t, sink, operation.response)
 				if len(payload.Entries) != 1 {
-					t.Fatalf("%s entries = %+v", operation, payload.Entries)
+					t.Fatalf("%s entries = %+v", operation.name, payload.Entries)
 				}
-				check(operation, agent.Cwd, payload.Entries[0].Project.Checkout)
+				check(operation.name, agent.Cwd, payload.Entries[0].Project.Checkout)
 			}
 			check("detail", agent.Cwd, srv.buildProjectPlacementForRecord(agent)["checkout"])
 			check("workspace", ws.Cwd, buildWorkspaceDescriptor(ws, prj)["project"].(map[string]any)["checkout"])

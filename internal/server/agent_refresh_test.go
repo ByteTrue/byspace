@@ -19,7 +19,7 @@ import (
 func requestAgentRefresh(t *testing.T, srv *Server, id string) map[string]any {
 	t.Helper()
 	sink := &recordingSink{}
-	srv.handleAgentParityOps(t.Context(), sink, "refresh_agent_request", request(t, map[string]any{"agentId": id, "requestId": "refresh"}))
+	srv.handleAgentParityOps(t.Context(), sink, "agent.refresh.request", request(t, map[string]any{"agentId": id, "requestId": "refresh"}))
 	return responsePayload(t, sink)
 }
 
@@ -161,16 +161,16 @@ func TestRefreshAgentRestartsLoadedProviderAndPreservesTimeline(t *testing.T) {
 		}
 	}
 	writeRequest(map[string]any{
-		"type": "create_agent_request", "requestId": "create",
+		"type": "agent.create.request", "requestId": "create",
 		"initialPrompt": "remember this",
 		"config":        map[string]any{"provider": "pi", "cwd": tmp},
 	})
-	created := readUntilSessionType(t, ctx, ws, "status", "agent_created")
+	created := readUntilSessionType(t, ctx, ws, "agent.create.response", "agent_created")
 	agentID := created["agentId"].(string)
 	writeRequest(map[string]any{
-		"type": "wait_for_finish_request", "requestId": "wait", "agentId": agentID, "timeoutMs": 3000,
+		"type": "agent.wait_for_finish.request", "requestId": "wait", "agentId": agentID, "timeoutMs": 3000,
 	})
-	_ = readUntilSessionType(t, ctx, ws, "wait_for_finish_response", "")
+	_ = readUntilSessionType(t, ctx, ws, "agent.wait_for_finish.response", "")
 
 	srv.mu.Lock()
 	before := srv.agents[agentID].session
@@ -186,8 +186,8 @@ func TestRefreshAgentRestartsLoadedProviderAndPreservesTimeline(t *testing.T) {
 	if err := os.WriteFile(sessionPath, []byte(sessionRows), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	writeRequest(map[string]any{"type": "refresh_agent_request", "requestId": "refresh", "agentId": agentID})
-	response := readUntilSessionType(t, ctx, ws, "status", "agent_refreshed")
+	writeRequest(map[string]any{"type": "agent.refresh.request", "requestId": "refresh", "agentId": agentID})
+	response := readUntilSessionType(t, ctx, ws, "agent.refresh.response", "agent_refreshed")
 	if response["agentId"] != agentID || response["timelineSize"] != float64(3) {
 		t.Fatalf("refresh response = %+v", response)
 	}

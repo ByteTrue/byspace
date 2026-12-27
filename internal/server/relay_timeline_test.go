@@ -16,7 +16,7 @@ func TestRelayRecoversConcurrentToolsAcrossPages(t *testing.T) {
 	local := newLocalTestClient(t, ctx, srv)
 
 	raw, err := json.Marshal(map[string]any{"type": "session", "message": map[string]any{
-		"type": "create_agent_request", "requestId": "create", "initialPrompt": "emit 1 coalesced agent stream updates",
+		"type": "agent.create.request", "requestId": "create", "initialPrompt": "emit 1 coalesced agent stream updates",
 		"config": map[string]any{"provider": "mock", "cwd": workDir},
 	}})
 	if err != nil {
@@ -25,12 +25,12 @@ func TestRelayRecoversConcurrentToolsAcrossPages(t *testing.T) {
 	if err := local.Write(ctx, websocket.MessageText, raw); err != nil {
 		t.Fatal(err)
 	}
-	created := readUntilSessionType(t, ctx, local, "status", "agent_created")
+	created := readUntilSessionType(t, ctx, local, "agent.create.response", "agent_created")
 	agentID, _ := created["agentId"].(string)
 	if agentID == "" {
 		t.Fatalf("create response has no agent: %+v", created)
 	}
-	finished := localRequest(t, ctx, local, "wait_for_finish_request", map[string]any{
+	finished := localRequest(t, ctx, local, "agent.wait_for_finish.request", map[string]any{
 		"requestId": "wait-first", "agentId": agentID, "timeoutMs": 3000,
 	})
 	if finished["status"] != "idle" {
@@ -39,7 +39,7 @@ func TestRelayRecoversConcurrentToolsAcrossPages(t *testing.T) {
 
 	first := newRelayTestClient(t, ctx, relayURL, srv, "agent-first")
 	first.hello(t, ctx, "remote-first")
-	initial := first.request(t, ctx, "fetch_agent_timeline_request", map[string]any{
+	initial := first.request(t, ctx, "agent.timeline.get.request", map[string]any{
 		"requestId": "timeline-first", "agentId": agentID,
 	})
 	initialEntries, _ := initial["entries"].([]any)
@@ -53,10 +53,10 @@ func TestRelayRecoversConcurrentToolsAcrossPages(t *testing.T) {
 	}
 
 	// The local turn runs while no remote data socket exists.
-	localRequest(t, ctx, local, "send_agent_message_request", map[string]any{
+	localRequest(t, ctx, local, "agent.message.send.request", map[string]any{
 		"requestId": "overlap", "agentId": agentID, "text": "replay overlapping tool calls",
 	})
-	finished = localRequest(t, ctx, local, "wait_for_finish_request", map[string]any{
+	finished = localRequest(t, ctx, local, "agent.wait_for_finish.request", map[string]any{
 		"requestId": "wait-overlap", "agentId": agentID, "timeoutMs": 3000,
 	})
 	if finished["status"] != "idle" {
@@ -66,7 +66,7 @@ func TestRelayRecoversConcurrentToolsAcrossPages(t *testing.T) {
 	second.hello(t, ctx, "remote-second")
 	defer second.close(t, ctx)
 	fetch := func(direction string, cursor any, limit int) map[string]any {
-		return second.request(t, ctx, "fetch_agent_timeline_request", map[string]any{
+		return second.request(t, ctx, "agent.timeline.get.request", map[string]any{
 			"requestId": direction, "agentId": agentID, "direction": direction,
 			"projection": "projected", "cursor": cursor, "limit": limit,
 		})

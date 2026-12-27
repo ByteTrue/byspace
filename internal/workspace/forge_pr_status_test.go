@@ -9,7 +9,7 @@ import (
 
 // A `gh pr view --json ...,statusCheckRollup` payload maps to the protocol's PR status the way
 // Node's toCurrentPullRequestStatus did. isMerged is required by the protocol: without it the
-// client rejects the whole checkout_pr_status_response.
+// client rejects the whole checkout.pr.get_status.response.
 func TestGitHubPRStatusFromView(t *testing.T) {
 	raw := `{
 		"number": 16,

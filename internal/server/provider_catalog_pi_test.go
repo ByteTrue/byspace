@@ -415,7 +415,7 @@ func TestProviderCatalogRefreshKeepsPiSnapshotAndModelsAligned(t *testing.T) {
 
 	sink := &recordingSink{}
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
-		"type": "refresh_providers_snapshot_request", "requestId": "refresh",
+		"type": "provider.snapshot.refresh.request", "requestId": "refresh",
 		"providers": []any{"pi"}, "cwd": "",
 	}))
 	cached := srv.cachedProviderCatalog("")
@@ -428,7 +428,7 @@ func TestProviderCatalogRefreshKeepsPiSnapshotAndModelsAligned(t *testing.T) {
 
 	sink = &recordingSink{}
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
-		"type": "get_providers_snapshot_request", "requestId": "snapshot",
+		"type": "provider.snapshot.get.request", "requestId": "snapshot",
 		"cwd": "", "ifNoneMatch": oldHash,
 	}))
 	snapshot := lastSessionPayload[struct {
@@ -438,7 +438,7 @@ func TestProviderCatalogRefreshKeepsPiSnapshotAndModelsAligned(t *testing.T) {
 			Provider string             `json:"provider"`
 			Models   []sdk.CatalogModel `json:"models"`
 		} `json:"entries"`
-	}](t, sink, "get_providers_snapshot_response")
+	}](t, sink, "provider.snapshot.get.response")
 	if snapshot.NotModified || snapshot.SnapshotHash != cached.hash {
 		t.Fatalf("snapshot response = hash %q notModified %t, want %q", snapshot.SnapshotHash, snapshot.NotModified, cached.hash)
 	}
@@ -458,13 +458,13 @@ func TestProviderCatalogRefreshKeepsPiSnapshotAndModelsAligned(t *testing.T) {
 
 	sink = &recordingSink{}
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
-		"type": "list_provider_models_request", "requestId": "models",
+		"type": "provider.models.list.request", "requestId": "models",
 		"provider": "pi", "cwd": "",
 	}))
 	listed := lastSessionPayload[struct {
 		Error  any                `json:"error"`
 		Models []sdk.CatalogModel `json:"models"`
-	}](t, sink, "list_provider_models_response")
+	}](t, sink, "provider.models.list.response")
 	if listed.Error != nil || len(listed.Models) != 1 || listed.Models[0].ID != "fixture/new" {
 		t.Fatalf("listed Pi models = %#v error=%v, want fixture/new", listed.Models, listed.Error)
 	}

@@ -13,7 +13,7 @@ Go 重写把 Node 的每个能力逐条翻译过来，所以「翻译漏了」�
   真实案例：`project.create_directory` 读的是 `parentDirectory`，协议字段是 `parentPath`，
   于是新建的项目目录落到了 daemon 自己的工作目录下。
 - **出站漏发送**：协议要求这个字段，Go 的 payload 里没有。`agent.lastUsage` 缺失让上下文
-  用量环一直是空的；`agent_permission_request` 从未发送让 `ask_user` 弹窗永不出现。
+  用量环一直是空的；`agent.permission.requested` 从未发送让 `ask_user` 弹窗永不出现。
 
 ## 四个检查，各挡一类
 
@@ -54,7 +54,7 @@ Go 重写把 Node 的每个能力逐条翻译过来，所以「翻译漏了」�
 
 按对象路径核对出站字段。`entries[].detail.note` 只认当前数组元素的 `detail`，同名的顶层字段、兄弟对象、注释和其他函数中的赋值都不算。必填字段要出现在每个可见的嵌套对象里；可选字段允许按条件省略，但所有可见分支都没发过就要核对。即使允许省略，也不能给不可空字段发 `nil`。
 
-改审计时，在临时副本里删掉 `buildAgentSnapshotPayload` 的 `payload["lastUsage"] = rec.Usage` 再跑 `npm run audit:emit`。应看到 `fetch_agent_timeline_response` 的 `agent.lastUsage` 出现在 `OPTIONAL_GAP`；顶层 `agent` 仍然存在。
+改审计时，在临时副本里删掉 `buildAgentSnapshotPayload` 的 `payload["lastUsage"] = rec.Usage` 再跑 `npm run audit:emit`。应看到 `agent.timeline.get.response` 的 `agent.lastUsage` 出现在 `OPTIONAL_GAP`；顶层 `agent` 仍然存在。
 
 ## 动态出站负载清单
 

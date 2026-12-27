@@ -108,7 +108,7 @@ func TestDedicatedCursorFeatureAcknowledgement(t *testing.T) {
 	original := mp.session
 	setFast := func(value string) map[string]any {
 		sink := &recordingSink{}
-		srv.handleAgentParityOps(t.Context(), sink, "set_agent_feature_request", request(t, map[string]any{"agentId": rec.ID, "featureId": "fast", "value": value}))
+		srv.handleAgentParityOps(t.Context(), sink, "agent.feature.set.request", request(t, map[string]any{"agentId": rec.ID, "featureId": "fast", "value": value}))
 		return responsePayload(t, sink)
 	}
 	if response := setFast("on"); response["accepted"] != true {
@@ -172,7 +172,7 @@ func TestDedicatedProfileFeaturesExpandHome(t *testing.T) {
 	srv := dedicatedACPServer(t, "copilot", "success", nil)
 	sink := &recordingSink{}
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
-		"type": "list_provider_features_request", "requestId": "profile-home", "provider": "copilot",
+		"type": "provider.features.list.request", "requestId": "profile-home", "provider": "copilot",
 		"draftConfig": map[string]any{"provider": "copilot", "cwd": "~", "model": "standard"},
 	}))
 	response := responsePayload(t, sink)

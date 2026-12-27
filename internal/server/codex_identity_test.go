@@ -92,11 +92,11 @@ func TestCodexIdentityRawSettingsRoundTrip(t *testing.T) {
 	config := peer.Config("work-codex")
 	config["options"] = map[string]any{"nested": map[string]any{"enabled": false, "value": nil}, "model_providers": map[string]any{"local": map[string]any{"wire_api": "responses"}}}
 	config["models"] = []any{map[string]any{"id": "org/model", "label": "Fixture model", "isDefault": true}}
-	response := availabilityRPC(t, srv, t.Context(), "set_daemon_config_request", map[string]any{"config": map[string]any{"providers": map[string]any{"work-codex": config}}})
+	response := availabilityRPC(t, srv, t.Context(), "daemon.config.set.request", map[string]any{"config": map[string]any{"providers": map[string]any{"work-codex": config}}})
 	if response["error"] != nil {
 		t.Fatalf("Settings save failed: %#v", response)
 	}
-	response = availabilityRPC(t, srv, t.Context(), "get_daemon_config_request", nil)
+	response = availabilityRPC(t, srv, t.Context(), "daemon.config.get.request", nil)
 	view := response["config"].(map[string]any)["providers"].(map[string]any)["work-codex"]
 	if !reflect.DeepEqual(view, config) {
 		t.Fatalf("raw Settings round-trip changed input: %#v", view)

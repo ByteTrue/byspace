@@ -75,10 +75,10 @@ func TestWSAndMCPSurfacesShareWorkspaceCommandsAndQueries(t *testing.T) {
 	defer closeSession()
 
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "fetch_workspaces_request", "requestId": "ws_subscribe",
+		"type": "workspace.list.request", "requestId": "ws_subscribe",
 		"subscribe": map[string]any{"subscriptionId": "parity-workspaces"},
 	})
-	readUntilSessionType(t, ctx, ws, "fetch_workspaces_response", "")
+	readUntilSessionType(t, ctx, ws, "workspace.list.response", "")
 
 	dir := t.TempDir()
 	sendSessionFrame(t, ctx, ws, map[string]any{
@@ -121,7 +121,7 @@ func TestWSAndMCPSurfacesShareWorkspaceCommandsAndQueries(t *testing.T) {
 	}
 
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "fetch_workspaces_request", "requestId": "ws_list_after_update",
+		"type": "workspace.list.request", "requestId": "ws_list_after_update",
 	})
 	_, listedPayload := readSessionResponseForTestRequest(t, ctx, ws, "ws_list_after_update")
 	wsList := listedPayload
@@ -138,9 +138,9 @@ func TestWSAndMCPSurfacesShareWorkspaceCommandsAndQueries(t *testing.T) {
 		return payload["kind"] == "remove" && payload["id"] == workspaceID
 	})
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "fetch_workspaces_request", "requestId": "ws_list_after_archive",
+		"type": "workspace.list.request", "requestId": "ws_list_after_archive",
 	})
-	afterPayload := readUntilSessionType(t, ctx, ws, "fetch_workspaces_response", "")
+	afterPayload := readUntilSessionType(t, ctx, ws, "workspace.list.response", "")
 	if findWorkspaceEntry(t, afterPayload, workspaceID) != nil {
 		t.Fatalf("WS fetch_workspaces still listed MCP-archived workspace: %+v", afterPayload)
 	}
@@ -154,10 +154,10 @@ func TestWSAndMCPSurfacesShareWorkspaceCommandsAndQueries(t *testing.T) {
 		t.Fatalf("MCP archive missing workspace = %s", mcpErrorText(missingMCP))
 	}
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "archive_workspace_request", "requestId": "ws_archive_missing", "workspaceId": "wks_missing",
+		"type": "workspace.archive.request", "requestId": "ws_archive_missing", "workspaceId": "wks_missing",
 	})
 	wsMissingType, wsMissing := readSessionResponseForTestRequest(t, ctx, ws, "ws_archive_missing")
-	if wsMissingType != "archive_workspace_response" || !strings.Contains(strings.ToLower(mcpStringField(wsMissing, "error")), "not found") {
+	if wsMissingType != "workspace.archive.response" || !strings.Contains(strings.ToLower(mcpStringField(wsMissing, "error")), "not found") {
 		t.Fatalf("WS archive missing workspace = %s %+v", wsMissingType, wsMissing)
 	}
 }
@@ -203,11 +203,11 @@ func TestWSAndMCPSurfacesShareAgentCommandsAndQueries(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "fetch_agent_request", "requestId": "ws_agent_status", "agentId": agentID,
+		"type": "agent.get.request", "requestId": "ws_agent_status", "agentId": agentID,
 	})
 	wsStatusType, wsStatus := readSessionResponseForTestRequest(t, ctx, ws, "ws_agent_status")
-	if wsStatusType != "fetch_agent_response" {
-		t.Fatalf("WS fetch_agent_request = %s %+v", wsStatusType, wsStatus)
+	if wsStatusType != "agent.get.response" {
+		t.Fatalf("WS agent.get.request = %s %+v", wsStatusType, wsStatus)
 	}
 	wsSnapshot, _ := wsStatus["agent"].(map[string]any)
 	mcpSnapshot, _ := status["snapshot"].(map[string]any)
@@ -222,7 +222,7 @@ func TestWSAndMCPSurfacesShareAgentCommandsAndQueries(t *testing.T) {
 		t.Fatalf("MCP get_agent_activity = %+v %s", activity, mcpErrorText(activityRes))
 	}
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "fetch_agent_timeline_request", "requestId": "ws_timeline", "agentId": agentID,
+		"type": "agent.timeline.get.request", "requestId": "ws_timeline", "agentId": agentID,
 	})
 	_, timeline := readSessionResponseForTestRequest(t, ctx, ws, "ws_timeline")
 	if timeline["agentId"] != agentID || timeline["error"] != nil {
@@ -236,13 +236,13 @@ func TestWSAndMCPSurfacesShareAgentCommandsAndQueries(t *testing.T) {
 		t.Fatalf("MCP update_agent = %+v %s", updated, mcpErrorText(updateRes))
 	}
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "fetch_agent_request", "requestId": "ws_agent_after_update", "agentId": agentID,
+		"type": "agent.get.request", "requestId": "ws_agent_after_update", "agentId": agentID,
 	})
 	_, wsUpdated := readSessionResponseForTestRequest(t, ctx, ws, "ws_agent_after_update")
 	wsUpdatedSnap, _ := wsUpdated["agent"].(map[string]any)
 	wsUpdatedLabels, _ := wsUpdatedSnap["labels"].(map[string]any)
 	if wsUpdatedSnap["title"] != "Renamed Parity" || wsUpdatedLabels["team"] != "shared" {
-		t.Fatalf("WS fetch_agent_request did not reflect MCP update: %+v", wsUpdatedSnap)
+		t.Fatalf("WS agent.get.request did not reflect MCP update: %+v", wsUpdatedSnap)
 	}
 
 	modeRes, modeOut := callMCPTool(t, session, "set_agent_mode", map[string]any{"agentId": agentID, "modeId": "approval-test"})
@@ -250,12 +250,12 @@ func TestWSAndMCPSurfacesShareAgentCommandsAndQueries(t *testing.T) {
 		t.Fatalf("MCP set_agent_mode = %+v %s", modeOut, mcpErrorText(modeRes))
 	}
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "fetch_agent_request", "requestId": "ws_agent_mode", "agentId": agentID,
+		"type": "agent.get.request", "requestId": "ws_agent_mode", "agentId": agentID,
 	})
 	_, wsMode := readSessionResponseForTestRequest(t, ctx, ws, "ws_agent_mode")
 	modeSnap, _ := wsMode["agent"].(map[string]any)
 	if modeSnap["currentModeId"] != "approval-test" {
-		t.Fatalf("WS fetch_agent_request did not reflect MCP mode: %+v", modeSnap)
+		t.Fatalf("WS agent.get.request did not reflect MCP mode: %+v", modeSnap)
 	}
 
 	sendRes, sent := callMCPTool(t, session, "send_agent_prompt", map[string]any{"agentId": agentID, "prompt": "Second parity prompt"})
@@ -272,7 +272,7 @@ func TestWSAndMCPSurfacesShareAgentCommandsAndQueries(t *testing.T) {
 		return payload["agentId"] == agentID
 	})
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "fetch_agents_request", "requestId": "ws_agents_after_archive",
+		"type": "agent.list.request", "requestId": "ws_agents_after_archive",
 	})
 	_, wsAgents := readSessionResponseForTestRequest(t, ctx, ws, "ws_agents_after_archive")
 	if findAgentEntry(t, wsAgents, agentID) != nil {
@@ -296,11 +296,11 @@ func TestWSAndMCPSurfacesShareAgentCommandsAndQueries(t *testing.T) {
 		t.Fatalf("MCP kill_agent = %+v %s", killed, mcpErrorText(killRes))
 	}
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "fetch_agent_request", "requestId": "ws_killed_agent", "agentId": secondID,
+		"type": "agent.get.request", "requestId": "ws_killed_agent", "agentId": secondID,
 	})
 	_, killedPayload := readSessionResponseForTestRequest(t, ctx, ws, "ws_killed_agent")
 	if killedPayload["agent"] != nil {
-		t.Fatalf("WS fetch_agent_request still returned killed agent: %+v", killedPayload)
+		t.Fatalf("WS agent.get.request still returned killed agent: %+v", killedPayload)
 	}
 	if _, ok := srv.workspaceRecord(workspaceID); !ok {
 		t.Fatal("workspace vanished while exercising agent commands")
@@ -308,7 +308,7 @@ func TestWSAndMCPSurfacesShareAgentCommandsAndQueries(t *testing.T) {
 
 	// A missing agent fails on both surfaces without changing state.
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "archive_agent_request", "requestId": "ws_archive_missing", "agentId": "agt_missing",
+		"type": "agent.archive.request", "requestId": "ws_archive_missing", "agentId": "agt_missing",
 	})
 	missingType, missingPayload := readSessionResponseForTestRequest(t, ctx, ws, "ws_archive_missing")
 	if missingType != "rpc_error" || !strings.Contains(strings.ToLower(mcpStringField(missingPayload, "error")), "not found") {
@@ -333,10 +333,10 @@ func TestWSAndMCPSurfacesShareTerminalScriptAndScheduleCommands(t *testing.T) {
 	// Terminal: WS create, MCP list/capture/send/kill, WS observe removal.
 	cwd := t.TempDir()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "create_terminal_request", "requestId": "ws_terminal_create", "cwd": cwd, "name": "Parity Shell",
+		"type": "terminal.create.request", "requestId": "ws_terminal_create", "cwd": cwd, "name": "Parity Shell",
 	})
 	terminalType, terminalPayload := readSessionResponseForTestRequest(t, ctx, ws, "ws_terminal_create")
-	if terminalType != "create_terminal_response" {
+	if terminalType != "terminal.create.response" {
 		t.Fatalf("WS create_terminal = %s %+v", terminalType, terminalPayload)
 	}
 	terminalEntry, _ := terminalPayload["terminal"].(map[string]any)
@@ -368,7 +368,7 @@ func TestWSAndMCPSurfacesShareTerminalScriptAndScheduleCommands(t *testing.T) {
 	captured := ""
 	for time.Now().Before(deadline) {
 		sendSessionFrame(t, ctx, ws, map[string]any{
-			"type": "capture_terminal_request", "requestId": "ws_capture", "terminalId": terminalID, "stripAnsi": true,
+			"type": "terminal.capture.request", "requestId": "ws_capture", "terminalId": terminalID, "stripAnsi": true,
 		})
 		_, capturePayload := readSessionResponseForTestRequest(t, ctx, ws, "ws_capture")
 		lines, _ := capturePayload["lines"].([]any)
@@ -395,7 +395,7 @@ func TestWSAndMCPSurfacesShareTerminalScriptAndScheduleCommands(t *testing.T) {
 		t.Fatalf("MCP kill_terminal = %+v %s", killed, mcpErrorText(killRes))
 	}
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "list_terminals_request", "requestId": "ws_terms_after_kill",
+		"type": "terminal.list.request", "requestId": "ws_terms_after_kill",
 	})
 	_, afterTerms := readSessionResponseForTestRequest(t, ctx, ws, "ws_terms_after_kill")
 	for _, raw := range afterTerms["terminals"].([]any) {
@@ -459,7 +459,7 @@ func TestWSAndMCPSurfacesShareTerminalScriptAndScheduleCommands(t *testing.T) {
 	// Schedules: WS create/inspect/delete and MCP list/update/pause/resume share the store transition.
 	scheduleCwd := t.TempDir()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "schedule/create", "requestId": "ws_schedule_create",
+		"type": "schedule.create.request", "requestId": "ws_schedule_create",
 		"name": "WS Schedule", "prompt": "Run parity",
 		"cadence": map[string]any{"type": "cron", "expression": "0 0 1 1 *"},
 		"target": map[string]any{
@@ -493,7 +493,7 @@ func TestWSAndMCPSurfacesShareTerminalScriptAndScheduleCommands(t *testing.T) {
 		t.Fatalf("MCP update_schedule = %+v %s", updatedSchedule, mcpErrorText(updateScheduleRes))
 	}
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "schedule/inspect", "requestId": "ws_schedule_inspect", "scheduleId": scheduleID,
+		"type": "schedule.inspect.request", "requestId": "ws_schedule_inspect", "scheduleId": scheduleID,
 	})
 	_, wsInspect := readSessionResponseForTestRequest(t, ctx, ws, "ws_schedule_inspect")
 	wsSchedule, _ := wsInspect["schedule"].(map[string]any)
@@ -505,7 +505,7 @@ func TestWSAndMCPSurfacesShareTerminalScriptAndScheduleCommands(t *testing.T) {
 		t.Fatalf("MCP pause_schedule = %+v %s", paused, mcpErrorText(pauseRes))
 	}
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "schedule/inspect", "requestId": "ws_schedule_paused", "scheduleId": scheduleID,
+		"type": "schedule.inspect.request", "requestId": "ws_schedule_paused", "scheduleId": scheduleID,
 	})
 	_, wsPaused := readSessionResponseForTestRequest(t, ctx, ws, "ws_schedule_paused")
 	if wsPaused["schedule"].(map[string]any)["status"] != "paused" {
@@ -516,7 +516,7 @@ func TestWSAndMCPSurfacesShareTerminalScriptAndScheduleCommands(t *testing.T) {
 		t.Fatalf("MCP resume_schedule = %+v %s", resumed, mcpErrorText(resumeRes))
 	}
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "schedule/delete", "requestId": "ws_schedule_delete", "scheduleId": scheduleID,
+		"type": "schedule.delete.request", "requestId": "ws_schedule_delete", "scheduleId": scheduleID,
 	})
 	_, deleted := readSessionResponseForTestRequest(t, ctx, ws, "ws_schedule_delete")
 	if deleted["error"] != nil {
@@ -531,7 +531,7 @@ func TestWSAndMCPSurfacesShareTerminalScriptAndScheduleCommands(t *testing.T) {
 		t.Fatalf("MCP inspect missing schedule must fail: %+v", missingSchedule)
 	}
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "schedule/inspect", "requestId": "ws_schedule_missing", "scheduleId": "missing",
+		"type": "schedule.inspect.request", "requestId": "ws_schedule_missing", "scheduleId": "missing",
 	})
 	missingType, missingScheduleWS := readSessionResponseForTestRequest(t, ctx, ws, "ws_schedule_missing")
 	if missingType != "rpc_error" || mcpStringField(missingScheduleWS, "error") == "" {
@@ -567,9 +567,9 @@ func TestMCPToolsAndWSSessionsSharePermissionGate(t *testing.T) {
 
 	// Both surfaces can read the same workspace.
 	sendSessionFrame(t, ctx, restrictedWS, map[string]any{
-		"type": "fetch_workspaces_request", "requestId": "restricted_list",
+		"type": "workspace.list.request", "requestId": "restricted_list",
 	})
-	restrictedList := readUntilSessionType(t, ctx, restrictedWS, "fetch_workspaces_response", "")
+	restrictedList := readUntilSessionType(t, ctx, restrictedWS, "workspace.list.response", "")
 	if findWorkspaceEntry(t, restrictedList, workspaceID) == nil {
 		t.Fatalf("restricted WS could not read workspace: %+v", restrictedList)
 	}
@@ -648,15 +648,15 @@ func TestMCPCancellationFailureAndReconnectStayOnSharedState(t *testing.T) {
 	// A WebSocket connection can disconnect and reconnect while MCP calls keep the shared state.
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
 	first := dialOpenSession(t, ctx, wsURL, "reconnect-one")
-	sendSessionFrame(t, ctx, first, map[string]any{"type": "fetch_workspaces_request", "requestId": "first_list"})
-	if payload := readUntilSessionType(t, ctx, first, "fetch_workspaces_response", ""); findWorkspaceEntry(t, payload, workspaceID) != nil {
+	sendSessionFrame(t, ctx, first, map[string]any{"type": "workspace.list.request", "requestId": "first_list"})
+	if payload := readUntilSessionType(t, ctx, first, "workspace.list.response", ""); findWorkspaceEntry(t, payload, workspaceID) != nil {
 		t.Fatalf("archived workspace leaked before reconnect: %+v", payload)
 	}
 	_ = first.Close(websocket.StatusNormalClosure, "test reconnect")
 
 	second := dialOpenSession(t, ctx, wsURL, "reconnect-two")
-	sendSessionFrame(t, ctx, second, map[string]any{"type": "fetch_workspaces_request", "requestId": "second_list"})
-	if payload := readUntilSessionType(t, ctx, second, "fetch_workspaces_response", ""); findWorkspaceEntry(t, payload, workspaceID) != nil {
+	sendSessionFrame(t, ctx, second, map[string]any{"type": "workspace.list.request", "requestId": "second_list"})
+	if payload := readUntilSessionType(t, ctx, second, "workspace.list.response", ""); findWorkspaceEntry(t, payload, workspaceID) != nil {
 		t.Fatalf("archived workspace leaked after reconnect: %+v", payload)
 	}
 	// MCP tool calls continue to work after the WS churn and never register a capture sink.

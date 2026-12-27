@@ -66,11 +66,11 @@ func newOwnerRelayClient(t *testing.T, srv *Server, ctx context.Context) *websoc
 func ownerPatchRelayConfig(t *testing.T, ctx context.Context, ws *websocket.Conn, config map[string]any) map[string]any {
 	t.Helper()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "set_daemon_config_request",
+		"type":      "daemon.config.set.request",
 		"requestId": "req_relay_patch",
 		"config":    config,
 	})
-	return readUntilSessionType(t, ctx, ws, "set_daemon_config_response", "")
+	return readUntilSessionType(t, ctx, ws, "daemon.config.set.response", "")
 }
 
 func ownerRelayStatus(t *testing.T, ctx context.Context, ws *websocket.Conn) []map[string]any {
@@ -93,10 +93,10 @@ func ownerRelayStatus(t *testing.T, ctx context.Context, ws *websocket.Conn) []m
 func ownerRelayConfig(t *testing.T, ctx context.Context, ws *websocket.Conn) map[string]any {
 	t.Helper()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "get_daemon_config_request",
+		"type":      "daemon.config.get.request",
 		"requestId": "req_relay_config",
 	})
-	resp := readUntilSessionType(t, ctx, ws, "get_daemon_config_response", "")
+	resp := readUntilSessionType(t, ctx, ws, "daemon.config.get.response", "")
 	config, _ := resp["config"].(map[string]any)
 	return config
 }

@@ -20,13 +20,13 @@ const CheckoutDiffCompareSchema = z.object({
 });
 
 export const CheckoutStatusRequestSchema = z.object({
-  type: z.literal("checkout_status_request"),
+  type: z.literal("checkout.get_status.request"),
   cwd: z.string(),
   requestId: z.string(),
 });
 
 export const SubscribeCheckoutDiffRequestSchema = z.object({
-  type: z.literal("subscribe_checkout_diff_request"),
+  type: z.literal("checkout.diff.subscribe.request"),
   subscriptionId: z.string(),
   cwd: z.string(),
   compare: CheckoutDiffCompareSchema,
@@ -34,12 +34,13 @@ export const SubscribeCheckoutDiffRequestSchema = z.object({
 });
 
 export const UnsubscribeCheckoutDiffRequestSchema = z.object({
-  type: z.literal("unsubscribe_checkout_diff_request"),
+  type: z.literal("checkout.diff.unsubscribe.request"),
   subscriptionId: z.string(),
+  requestId: z.string(),
 });
 
 export const CheckoutCommitRequestSchema = z.object({
-  type: z.literal("checkout_commit_request"),
+  type: z.literal("checkout.commit.request"),
   cwd: z.string(),
   message: z.string().optional(),
   addAll: z.boolean().optional(),
@@ -47,7 +48,7 @@ export const CheckoutCommitRequestSchema = z.object({
 });
 
 export const CheckoutMergeRequestSchema = z.object({
-  type: z.literal("checkout_merge_request"),
+  type: z.literal("checkout.merge.request"),
   cwd: z.string(),
   baseRef: z.string().optional(),
   strategy: z.enum(["merge", "squash"]).optional(),
@@ -56,7 +57,7 @@ export const CheckoutMergeRequestSchema = z.object({
 });
 
 export const CheckoutMergeFromBaseRequestSchema = z.object({
-  type: z.literal("checkout_merge_from_base_request"),
+  type: z.literal("checkout.merge_from_base.request"),
   cwd: z.string(),
   baseRef: z.string().optional(),
   requireCleanTarget: z.boolean().optional(),
@@ -64,13 +65,13 @@ export const CheckoutMergeFromBaseRequestSchema = z.object({
 });
 
 export const CheckoutPullRequestSchema = z.object({
-  type: z.literal("checkout_pull_request"),
+  type: z.literal("checkout.pull.request"),
   cwd: z.string(),
   requestId: z.string(),
 });
 
 export const CheckoutPushRequestSchema = z.object({
-  type: z.literal("checkout_push_request"),
+  type: z.literal("checkout.push.request"),
   cwd: z.string(),
   requestId: z.string(),
 });
@@ -89,7 +90,7 @@ export const CheckoutDiscardChangesRequestSchema = z.object({
 });
 
 export const CheckoutPrCreateRequestSchema = z.object({
-  type: z.literal("checkout_pr_create_request"),
+  type: z.literal("checkout.pr.create.request"),
   cwd: z.string(),
   title: z.string().optional(),
   body: z.string().optional(),
@@ -98,7 +99,7 @@ export const CheckoutPrCreateRequestSchema = z.object({
 });
 
 export const CheckoutPrMergeRequestSchema = z.object({
-  type: z.literal("checkout_pr_merge_request"),
+  type: z.literal("checkout.pr.merge.request"),
   cwd: z.string(),
   mergeMethod: z.enum(["merge", "squash", "rebase"]),
   requestId: z.string(),
@@ -179,13 +180,13 @@ export const CheckoutForgeGetCheckDetailsRequestSchema =
   });
 
 export const CheckoutPrStatusRequestSchema = z.object({
-  type: z.literal("checkout_pr_status_request"),
+  type: z.literal("checkout.pr.get_status.request"),
   cwd: z.string(),
   requestId: z.string(),
 });
 
 export const PullRequestTimelineRequestSchema = z.object({
-  type: z.literal("pull_request_timeline_request"),
+  type: z.literal("checkout.pr.timeline.get.request"),
   cwd: z.string(),
   prNumber: z.number(),
   repoOwner: z.string(),
@@ -194,14 +195,14 @@ export const PullRequestTimelineRequestSchema = z.object({
 });
 
 export const ValidateBranchRequestSchema = z.object({
-  type: z.literal("validate_branch_request"),
+  type: z.literal("checkout.validate_branch.request"),
   cwd: z.string(),
   branchName: z.string(),
   requestId: z.string(),
 });
 
 export const CheckoutSwitchBranchRequestSchema = z.object({
-  type: z.literal("checkout_switch_branch_request"),
+  type: z.literal("checkout.switch_branch.request"),
   cwd: z.string(),
   branch: z.string(),
   requestId: z.string(),
@@ -215,7 +216,7 @@ export const CheckoutRenameBranchRequestSchema = z.object({
 });
 
 export const StashSaveRequestSchema = z.object({
-  type: z.literal("stash_save_request"),
+  type: z.literal("checkout.stash.save.request"),
   cwd: z.string(),
   /** Branch name to tag the stash with for later identification. */
   branch: z.string().optional(),
@@ -223,15 +224,15 @@ export const StashSaveRequestSchema = z.object({
 });
 
 export const StashPopRequestSchema = z.object({
-  type: z.literal("stash_pop_request"),
+  type: z.literal("checkout.stash.pop.request"),
   cwd: z.string(),
-  /** Zero-based index from stash_list_response. */
+  /** Zero-based index from checkout.stash.list.response. */
   stashIndex: z.number().int().min(0),
   requestId: z.string(),
 });
 
 export const StashListRequestSchema = z.object({
-  type: z.literal("stash_list_request"),
+  type: z.literal("checkout.stash.list.request"),
   cwd: z.string(),
   /** If true, only return byspace-created stashes. Default true. */
   byspaceOnly: z.boolean().optional(),
@@ -239,7 +240,7 @@ export const StashListRequestSchema = z.object({
 });
 
 export const BranchSuggestionsRequestSchema = z.object({
-  type: z.literal("branch_suggestions_request"),
+  type: z.literal("checkout.suggest_branches.request"),
   cwd: z.string(),
   query: z.string().optional(),
   limit: z.number().int().min(1).max(200).optional(),
@@ -336,7 +337,7 @@ const CheckoutStatusGitBySpaceSchema = CheckoutStatusCommonSchema.extend({
 });
 
 export const CheckoutStatusResponseSchema = z.object({
-  type: z.literal("checkout_status_response"),
+  type: z.literal("checkout.get_status.response"),
   payload: z.union([
     CheckoutStatusNotGitSchema,
     CheckoutStatusGitNonBySpaceSchema,
@@ -441,9 +442,17 @@ const CheckoutDiffSubscriptionPayloadSchema = z.object({
 });
 
 export const SubscribeCheckoutDiffResponseSchema = z.object({
-  type: z.literal("subscribe_checkout_diff_response"),
+  type: z.literal("checkout.diff.subscribe.response"),
   payload: CheckoutDiffSubscriptionPayloadSchema.extend({
     requestId: z.string(),
+  }),
+});
+
+export const UnsubscribeCheckoutDiffResponseSchema = z.object({
+  type: z.literal("checkout.diff.unsubscribe.response"),
+  payload: z.object({
+    requestId: z.string(),
+    subscriptionId: z.string(),
   }),
 });
 
@@ -453,7 +462,7 @@ export const CheckoutDiffUpdateSchema = z.object({
 });
 
 export const CheckoutCommitResponseSchema = z.object({
-  type: z.literal("checkout_commit_response"),
+  type: z.literal("checkout.commit.response"),
   payload: z.object({
     cwd: z.string(),
     success: z.boolean(),
@@ -463,7 +472,7 @@ export const CheckoutCommitResponseSchema = z.object({
 });
 
 export const CheckoutMergeResponseSchema = z.object({
-  type: z.literal("checkout_merge_response"),
+  type: z.literal("checkout.merge.response"),
   payload: z.object({
     cwd: z.string(),
     success: z.boolean(),
@@ -473,7 +482,7 @@ export const CheckoutMergeResponseSchema = z.object({
 });
 
 export const CheckoutMergeFromBaseResponseSchema = z.object({
-  type: z.literal("checkout_merge_from_base_response"),
+  type: z.literal("checkout.merge_from_base.response"),
   payload: z.object({
     cwd: z.string(),
     success: z.boolean(),
@@ -483,7 +492,7 @@ export const CheckoutMergeFromBaseResponseSchema = z.object({
 });
 
 export const CheckoutPullResponseSchema = z.object({
-  type: z.literal("checkout_pull_response"),
+  type: z.literal("checkout.pull.response"),
   payload: z.object({
     cwd: z.string(),
     success: z.boolean(),
@@ -493,7 +502,7 @@ export const CheckoutPullResponseSchema = z.object({
 });
 
 export const CheckoutPushResponseSchema = z.object({
-  type: z.literal("checkout_push_response"),
+  type: z.literal("checkout.push.response"),
   payload: z.object({
     cwd: z.string(),
     success: z.boolean(),
@@ -513,7 +522,7 @@ export const CheckoutRefreshResponseSchema = z.object({
 });
 
 export const CheckoutPrCreateResponseSchema = z.object({
-  type: z.literal("checkout_pr_create_response"),
+  type: z.literal("checkout.pr.create.response"),
   payload: z.object({
     cwd: z.string(),
     url: z.string().nullable(),
@@ -524,7 +533,7 @@ export const CheckoutPrCreateResponseSchema = z.object({
 });
 
 export const CheckoutPrMergeResponseSchema = z.object({
-  type: z.literal("checkout_pr_merge_response"),
+  type: z.literal("checkout.pr.merge.response"),
   payload: z.object({
     cwd: z.string(),
     success: z.boolean(),
@@ -679,7 +688,7 @@ export const CheckoutForgeGetCheckDetailsResponseSchema = z.object({
 });
 
 export const CheckoutPrStatusResponseSchema = z.object({
-  type: z.literal("checkout_pr_status_response"),
+  type: z.literal("checkout.pr.get_status.response"),
   payload: CheckoutPrStatusPayloadSchema,
 });
 
@@ -778,7 +787,7 @@ export const PullRequestTimelineItemSchema = z.object({
 export const PullRequestTimelineErrorWireSchema = z.unknown();
 
 export const PullRequestTimelineResponseSchema = z.object({
-  type: z.literal("pull_request_timeline_response"),
+  type: z.literal("checkout.pr.timeline.get.response"),
   payload: z
     .object({
       cwd: z.string().optional().default(""),
@@ -806,7 +815,7 @@ export interface PullRequestTimelinePayload {
   authState?: unknown;
 }
 export interface PullRequestTimelineResponse {
-  type: "pull_request_timeline_response";
+  type: "checkout.pr.timeline.get.response";
   payload: PullRequestTimelinePayload;
 }
 
@@ -853,7 +862,7 @@ export function normalizePullRequestTimelineResponse(
 type RecordsLike = Record<string, unknown>;
 
 export const CheckoutSwitchBranchResponseSchema = z.object({
-  type: z.literal("checkout_switch_branch_response"),
+  type: z.literal("checkout.switch_branch.response"),
   payload: z.object({
     cwd: z.string(),
     success: z.boolean(),
@@ -883,7 +892,7 @@ export const StashEntrySchema = z.object({
 });
 
 export const StashSaveResponseSchema = z.object({
-  type: z.literal("stash_save_response"),
+  type: z.literal("checkout.stash.save.response"),
   payload: z.object({
     cwd: z.string(),
     success: z.boolean(),
@@ -893,7 +902,7 @@ export const StashSaveResponseSchema = z.object({
 });
 
 export const StashPopResponseSchema = z.object({
-  type: z.literal("stash_pop_response"),
+  type: z.literal("checkout.stash.pop.response"),
   payload: z.object({
     cwd: z.string(),
     success: z.boolean(),
@@ -903,7 +912,7 @@ export const StashPopResponseSchema = z.object({
 });
 
 export const StashListResponseSchema = z.object({
-  type: z.literal("stash_list_response"),
+  type: z.literal("checkout.stash.list.response"),
   payload: z.object({
     cwd: z.string(),
     entries: z.array(StashEntrySchema),
@@ -913,7 +922,7 @@ export const StashListResponseSchema = z.object({
 });
 
 export const ValidateBranchResponseSchema = z.object({
-  type: z.literal("validate_branch_response"),
+  type: z.literal("checkout.validate_branch.response"),
   payload: z.object({
     exists: z.boolean(),
     resolvedRef: z.string().nullable(),
@@ -924,7 +933,7 @@ export const ValidateBranchResponseSchema = z.object({
 });
 
 export const BranchSuggestionsResponseSchema = z.object({
-  type: z.literal("branch_suggestions_response"),
+  type: z.literal("checkout.suggest_branches.response"),
   payload: z.object({
     branches: z.array(z.string()),
     branchDetails: z

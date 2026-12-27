@@ -33,13 +33,13 @@ func TestWaitSessionRespSurfacesStatusError(t *testing.T) {
 	}
 	defer ws.CloseNow()
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "list_available_providers_request",
+		"type":      "provider.availability.list.request",
 		"requestId": "req_provider",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = waitSessionResp(ctx, ws, "list_available_providers_response", "")
-	if err == nil || !strings.Contains(err.Error(), "Permission denied for list_available_providers_request") {
+	_, err = waitSessionResp(ctx, ws, "provider.availability.list.response", "")
+	if err == nil || !strings.Contains(err.Error(), "Permission denied for provider.availability.list.request") {
 		t.Fatalf("waitSessionResp error = %v, want the daemon's permission denial", err)
 	}
 }

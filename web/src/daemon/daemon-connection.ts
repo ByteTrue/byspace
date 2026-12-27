@@ -296,12 +296,7 @@ function extractCorrelatedResponseIdentity(input: unknown): CorrelatedResponseId
   const message = envelope.message as { type?: unknown; payload?: unknown };
   if (
     typeof message.type !== "string" ||
-    !(
-      message.type === "rpc_error" ||
-      message.type.endsWith("_response") ||
-      message.type.endsWith(".response") ||
-      message.type.endsWith("/response")
-    )
+    !(message.type === "rpc_error" || message.type.endsWith(".response"))
   ) {
     return null;
   }
@@ -382,7 +377,7 @@ export type DaemonEvent =
   | { type: "status"; payload: { status: string } & Record<string, unknown> }
   | { type: "agent_deleted"; agentId: string }
   | {
-      type: "agent_permission_request";
+      type: "agent.permission.requested";
       agentId: string;
       request: AgentPermissionRequest;
     }
@@ -500,7 +495,7 @@ export interface CreateBySpaceWorktreeInput extends Pick<
 type CheckoutStatusPayload = CheckoutStatusResponse["payload"];
 type SubscribeCheckoutDiffPayload = Extract<
   SessionOutboundMessage,
-  { type: "subscribe_checkout_diff_response" }
+  { type: "checkout.diff.subscribe.response" }
 >["payload"];
 type CheckoutDiffPayload = Omit<SubscribeCheckoutDiffPayload, "subscriptionId">;
 type CheckoutCommitPayload = CheckoutCommitResponse["payload"];
@@ -528,14 +523,14 @@ type BySpaceWorktreeListPayload = BySpaceWorktreeListResponse["payload"];
 type BySpaceWorktreeArchivePayload = BySpaceWorktreeArchiveResponse["payload"];
 type CreateBySpaceWorktreePayload = Extract<
   SessionOutboundMessage,
-  { type: "create_byspace_worktree_response" }
+  { type: "workspace.worktree.create.response" }
 >["payload"];
 type WorkspaceCreatePayload = Extract<
   SessionOutboundMessage,
   { type: "workspace.create.response" }
 >["payload"];
 type FileExplorerPayload = FileExplorerResponse["payload"];
-type FileExplorerRequest = Extract<SessionInboundMessage, { type: "file_explorer_request" }>;
+type FileExplorerRequest = Extract<SessionInboundMessage, { type: "file.explorer.request" }>;
 type FileExplorerInput = Omit<FileExplorerRequest, "type" | "requestId"> & { requestId?: string };
 export type ImageReadInput = Pick<FileExplorerRequest, "cwd" | "ifImageDigest"> & { path: string };
 export type FileExplorerDirectoryPayload = NonNullable<FileExplorerPayload["directory"]>;
@@ -577,11 +572,11 @@ type DaemonPairingOfferPayload = DaemonGetPairingOfferResponse["payload"];
 type DiagnosticsPayload = DiagnosticsResponse["payload"];
 type ReadProjectConfigPayload = Extract<
   SessionOutboundMessage,
-  { type: "read_project_config_response" }
+  { type: "project.config.read.response" }
 >["payload"];
 type WriteProjectConfigPayload = Extract<
   SessionOutboundMessage,
-  { type: "write_project_config_response" }
+  { type: "project.config.write.response" }
 >["payload"];
 
 type ListCommandsPayload = ListCommandsResponse["payload"];
@@ -616,39 +611,39 @@ type KillTerminalPayload = KillTerminalResponse["payload"];
 type CaptureTerminalPayload = CaptureTerminalResponse["payload"];
 type ScheduleCreatePayload = Extract<
   SessionOutboundMessage,
-  { type: "schedule/create/response" }
+  { type: "schedule.create.response" }
 >["payload"];
 type ScheduleListPayload = Extract<
   SessionOutboundMessage,
-  { type: "schedule/list/response" }
+  { type: "schedule.list.response" }
 >["payload"];
 type ScheduleInspectPayload = Extract<
   SessionOutboundMessage,
-  { type: "schedule/inspect/response" }
+  { type: "schedule.inspect.response" }
 >["payload"];
 type ScheduleLogsPayload = Extract<
   SessionOutboundMessage,
-  { type: "schedule/logs/response" }
+  { type: "schedule.logs.response" }
 >["payload"];
 type SchedulePausePayload = Extract<
   SessionOutboundMessage,
-  { type: "schedule/pause/response" }
+  { type: "schedule.pause.response" }
 >["payload"];
 type ScheduleResumePayload = Extract<
   SessionOutboundMessage,
-  { type: "schedule/resume/response" }
+  { type: "schedule.resume.response" }
 >["payload"];
 type ScheduleDeletePayload = Extract<
   SessionOutboundMessage,
-  { type: "schedule/delete/response" }
+  { type: "schedule.delete.response" }
 >["payload"];
 type ScheduleRunOncePayload = Extract<
   SessionOutboundMessage,
-  { type: "schedule/run-once/response" }
+  { type: "schedule.run_once.response" }
 >["payload"];
 type ScheduleUpdatePayload = Extract<
   SessionOutboundMessage,
-  { type: "schedule/update/response" }
+  { type: "schedule.update.response" }
 >["payload"];
 export type FetchAgentTimelinePayload = FetchAgentTimelineResponseMessage["payload"];
 export type AgentForkContextPayload = AgentForkContextResponseMessage["payload"];
@@ -769,9 +764,9 @@ type DaemonUpdateCheckAndInstallResult = z.infer<
 >["payload"];
 type FetchAgentsPayload = Extract<
   SessionOutboundMessage,
-  { type: "fetch_agents_response" }
+  { type: "agent.list.response" }
 >["payload"];
-type FetchAgentsRequest = Extract<SessionInboundMessage, { type: "fetch_agents_request" }>;
+type FetchAgentsRequest = Extract<SessionInboundMessage, { type: "agent.list.request" }>;
 export type FetchAgentsOptions = Omit<FetchAgentsRequest, "type" | "requestId"> & {
   requestId?: string;
   timeout?: number;
@@ -780,11 +775,11 @@ export type FetchAgentsEntry = FetchAgentsPayload["entries"][number];
 export type FetchAgentsPageInfo = FetchAgentsPayload["pageInfo"];
 type FetchAgentHistoryPayload = Extract<
   SessionOutboundMessage,
-  { type: "fetch_agent_history_response" }
+  { type: "agent.history.list.response" }
 >["payload"];
 type FetchAgentHistoryRequest = Extract<
   SessionInboundMessage,
-  { type: "fetch_agent_history_request" }
+  { type: "agent.history.list.request" }
 >;
 export type FetchAgentHistoryOptions = Omit<FetchAgentHistoryRequest, "type" | "requestId"> & {
   requestId?: string;
@@ -793,11 +788,11 @@ export type FetchAgentHistoryEntry = FetchAgentHistoryPayload["entries"][number]
 export type FetchAgentHistoryPageInfo = FetchAgentHistoryPayload["pageInfo"];
 type FetchRecentProviderSessionsPayload = Extract<
   SessionOutboundMessage,
-  { type: "fetch_recent_provider_sessions_response" }
+  { type: "provider.session.list_recent.response" }
 >["payload"];
 type FetchRecentProviderSessionsRequest = Extract<
   SessionInboundMessage,
-  { type: "fetch_recent_provider_sessions_request" }
+  { type: "provider.session.list_recent.request" }
 >;
 export type FetchRecentProviderSessionsOptions = Omit<
   FetchRecentProviderSessionsRequest,
@@ -808,9 +803,9 @@ export type FetchRecentProviderSessionsOptions = Omit<
 export type FetchRecentProviderSessionEntry = FetchRecentProviderSessionsPayload["entries"][number];
 type FetchWorkspacesPayload = Extract<
   SessionOutboundMessage,
-  { type: "fetch_workspaces_response" }
+  { type: "workspace.list.response" }
 >["payload"];
-type FetchWorkspacesRequest = Extract<SessionInboundMessage, { type: "fetch_workspaces_request" }>;
+type FetchWorkspacesRequest = Extract<SessionInboundMessage, { type: "workspace.list.request" }>;
 export type FetchWorkspacesOptions = Omit<FetchWorkspacesRequest, "type" | "requestId"> & {
   requestId?: string;
 };
@@ -1000,11 +995,11 @@ interface BinaryFileTransferState extends PendingBinaryFileRead {
 type RpcWaitResult<T> = { kind: "ok"; value: T } | { kind: "error"; error: DaemonRpcError };
 type GetDaemonConfigResponse = Extract<
   SessionOutboundMessage,
-  { type: "get_daemon_config_response" }
+  { type: "daemon.config.get.response" }
 >;
 type SetDaemonConfigResponse = Extract<
   SessionOutboundMessage,
-  { type: "set_daemon_config_response" }
+  { type: "daemon.config.set.response" }
 >;
 type CorrelatedResponseMessage =
   | Extract<SessionOutboundMessage, { payload: { requestId: string } }>
@@ -1568,7 +1563,7 @@ export interface WorkspaceGitClient {
     scriptName: string,
     requestId?: string,
   ): Promise<
-    Extract<SessionOutboundMessage, { type: "start_workspace_script_response" }>["payload"]
+    Extract<SessionOutboundMessage, { type: "workspace.script.start.response" }>["payload"]
   >;
   listWorkspaceScripts(
     workspaceId: string,
@@ -3300,7 +3295,7 @@ class DaemonConnectionImpl
   async clearAgentAttention(agentId: string | string[]): Promise<void> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
-      type: "clear_agent_attention",
+      type: "agent.clear_attention.request",
       agentId,
       requestId,
     });
@@ -3309,7 +3304,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "clear_agent_attention_response") {
+        if (msg.type !== "agent.clear_attention.response") {
           return null;
         }
         if (msg.payload.requestId !== requestId) {
@@ -3383,14 +3378,14 @@ class DaemonConnectionImpl
     const requestId = this.createRequestId();
     const response = await this.sendCorrelatedSessionRequest({
       requestId,
-      message: { type: "register_push_token", token, preferences, locale, requestId },
+      message: { type: "push.register.request", token, preferences, locale, requestId },
       responseType: "push.register.response",
       timeout: PUSH_TOKEN_REVOCATION_TIMEOUT_MS,
     });
     if (response.error !== null)
       throw new DaemonRpcError({
         requestId,
-        requestType: "register_push_token",
+        requestType: "push.register.request",
         error: response.error,
       });
   }
@@ -3588,7 +3583,7 @@ class DaemonConnectionImpl
   async fetchAgents(options?: FetchAgentsOptions): Promise<FetchAgentsPayload> {
     const resolvedRequestId = this.createRequestId(options?.requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "fetch_agents_request",
+      type: "agent.list.request",
       requestId: resolvedRequestId,
       ...(options?.scope ? { scope: options.scope } : {}),
       ...(options?.filter ? { filter: options.filter } : {}),
@@ -3603,7 +3598,7 @@ class DaemonConnectionImpl
       timeout: options?.timeout,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "fetch_agents_response") {
+        if (msg.type !== "agent.list.response") {
           return null;
         }
         if (msg.payload.requestId !== resolvedRequestId) {
@@ -3617,7 +3612,7 @@ class DaemonConnectionImpl
   async fetchAgentHistory(options?: FetchAgentHistoryOptions): Promise<FetchAgentHistoryPayload> {
     const resolvedRequestId = this.createRequestId(options?.requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "fetch_agent_history_request",
+      type: "agent.history.list.request",
       requestId: resolvedRequestId,
       ...(options?.filter ? { filter: options.filter } : {}),
       ...(options?.search ? { search: options.search } : {}),
@@ -3629,7 +3624,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "fetch_agent_history_response") {
+        if (msg.type !== "agent.history.list.response") {
           return null;
         }
         if (msg.payload.requestId !== resolvedRequestId) {
@@ -3645,7 +3640,7 @@ class DaemonConnectionImpl
   ): Promise<FetchRecentProviderSessionsPayload> {
     const resolvedRequestId = this.createRequestId(options?.requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "fetch_recent_provider_sessions_request",
+      type: "provider.session.list_recent.request",
       requestId: resolvedRequestId,
       ...(options?.cwd ? { cwd: options.cwd } : {}),
       ...(options?.providers ? { providers: options.providers } : {}),
@@ -3658,7 +3653,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "fetch_recent_provider_sessions_response") {
+        if (msg.type !== "provider.session.list_recent.response") {
           return null;
         }
         if (msg.payload.requestId !== resolvedRequestId) {
@@ -3672,7 +3667,7 @@ class DaemonConnectionImpl
   async fetchWorkspaces(options?: FetchWorkspacesOptions): Promise<FetchWorkspacesPayload> {
     const resolvedRequestId = this.createRequestId(options?.requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "fetch_workspaces_request",
+      type: "workspace.list.request",
       requestId: resolvedRequestId,
       ...(options?.filter ? { filter: options.filter } : {}),
       ...(options?.sort ? { sort: options.sort } : {}),
@@ -3685,7 +3680,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "fetch_workspaces_response") {
+        if (msg.type !== "workspace.list.response") {
           return null;
         }
         if (msg.payload.requestId !== resolvedRequestId) {
@@ -3795,10 +3790,10 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "open_project_request",
+        type: "project.open.request",
         cwd,
       },
-      responseType: "open_project_response",
+      responseType: "project.open.response",
     });
   }
 
@@ -3871,16 +3866,16 @@ class DaemonConnectionImpl
     scriptName: string,
     requestId?: string,
   ): Promise<
-    Extract<SessionOutboundMessage, { type: "start_workspace_script_response" }>["payload"]
+    Extract<SessionOutboundMessage, { type: "workspace.script.start.response" }>["payload"]
   > {
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "start_workspace_script_request",
+        type: "workspace.script.start.request",
         workspaceId,
         scriptName,
       },
-      responseType: "start_workspace_script_response",
+      responseType: "workspace.script.start.response",
     });
   }
 
@@ -3978,11 +3973,11 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "archive_workspace_request",
+        type: "workspace.archive.request",
         workspaceId,
         ...(options?.force ? { force: true } : {}),
       },
-      responseType: "archive_workspace_response",
+      responseType: "workspace.archive.response",
       timeout: ARCHIVE_WORKSPACE_TIMEOUT_MS,
     });
   }
@@ -4009,10 +4004,10 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "workspace_setup_status_request",
+        type: "workspace.setup.get_status.request",
         workspaceId,
       },
-      responseType: "workspace_setup_status_response",
+      responseType: "workspace.setup.get_status.response",
     });
   }
 
@@ -4029,7 +4024,7 @@ class DaemonConnectionImpl
   async fetchAgent(options: FetchAgentOptions): Promise<FetchAgentResult | null> {
     const resolvedRequestId = this.createRequestId(options.requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "fetch_agent_request",
+      type: "agent.get.request",
       requestId: resolvedRequestId,
       agentId: options.agentId,
     });
@@ -4039,7 +4034,7 @@ class DaemonConnectionImpl
       timeout: options.timeout,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "fetch_agent_response") {
+        if (msg.type !== "agent.get.response") {
           return null;
         }
         if (msg.payload.requestId !== resolvedRequestId) {
@@ -4063,7 +4058,7 @@ class DaemonConnectionImpl
     }
     for (const [subscriptionId, subscription] of this.checkoutDiffSubscriptions) {
       const message = SessionInboundMessageSchema.parse({
-        type: "subscribe_checkout_diff_request",
+        type: "checkout.diff.subscribe.request",
         subscriptionId,
         cwd: subscription.cwd,
         compare: subscription.compare,
@@ -4079,11 +4074,12 @@ class DaemonConnectionImpl
     }
     for (const subscription of this.terminalDirectorySubscriptions.values()) {
       this.sendSessionMessage({
-        type: "subscribe_terminals_request",
+        type: "terminal.list.subscribe.request",
         cwd: subscription.cwd,
         ...(subscription.workspaceId !== undefined
           ? { workspaceId: subscription.workspaceId }
           : {}),
+        requestId: this.createRequestId(),
       });
     }
   }
@@ -4113,7 +4109,7 @@ class DaemonConnectionImpl
     const config = resolveAgentConfig(options);
 
     const message = SessionInboundMessageSchema.parse({
-      type: "create_agent_request",
+      type: "agent.create.request",
       requestId,
       config,
       ...(options.env ? { env: options.env } : {}),
@@ -4138,7 +4134,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "status") {
+        if (msg.type !== "agent.create.response") {
           return null;
         }
         const created = AgentCreatedStatusPayloadSchema.safeParse(msg.payload);
@@ -4162,7 +4158,7 @@ class DaemonConnectionImpl
   async deleteAgent(agentId: string): Promise<void> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
-      type: "delete_agent_request",
+      type: "agent.delete.request",
       agentId,
       requestId,
     });
@@ -4171,7 +4167,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "agent_deleted") {
+        if (msg.type !== "agent.delete.response") {
           return null;
         }
         if (msg.payload.requestId !== requestId) {
@@ -4227,7 +4223,7 @@ class DaemonConnectionImpl
   async archiveAgent(agentId: string): Promise<{ archivedAt: string }> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
-      type: "archive_agent_request",
+      type: "agent.archive.request",
       agentId,
       requestId,
     });
@@ -4236,7 +4232,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "agent_archived") {
+        if (msg.type !== "agent.archive.response") {
           return null;
         }
         if (msg.payload.requestId !== requestId) {
@@ -4288,7 +4284,7 @@ class DaemonConnectionImpl
   ): Promise<void> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
-      type: "update_agent_request",
+      type: "agent.update.request",
       agentId,
       ...(updates.name !== undefined ? { name: updates.name } : {}),
       ...(updates.labels && Object.keys(updates.labels).length > 0
@@ -4301,7 +4297,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "update_agent_response") {
+        if (msg.type !== "agent.update.response") {
           return null;
         }
         if (msg.payload.requestId !== requestId) {
@@ -4424,7 +4420,7 @@ class DaemonConnectionImpl
   ): Promise<AgentSnapshotPayload> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
-      type: "resume_agent_request",
+      type: "agent.resume.request",
       requestId,
       handle,
       ...(overrides ? { overrides } : {}),
@@ -4435,16 +4431,23 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "status") {
+        if (msg.type !== "agent.resume.response") {
           return null;
         }
         const resumed = AgentResumedStatusPayloadSchema.safeParse(msg.payload);
         if (resumed.success && resumed.data.requestId === requestId) {
           return { ...resumed.data, agent: normalizeAgentSnapshotPayload(resumed.data.agent) };
         }
+        const failed = AgentCreateFailedStatusPayloadSchema.safeParse(msg.payload);
+        if (failed.success && failed.data.requestId === requestId) {
+          return failed.data;
+        }
         return null;
       },
     });
+    if (status.status === "agent_create_failed") {
+      throw new Error(status.error);
+    }
 
     return status.agent;
   }
@@ -4452,7 +4455,7 @@ class DaemonConnectionImpl
   async importAgent(input: ImportAgentInput): Promise<AgentSnapshotPayload> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
-      type: "import_agent_request",
+      type: "agent.import.request",
       requestId,
       ...("providerId" in input
         ? { providerId: input.providerId, providerHandleId: input.providerHandleId }
@@ -4467,7 +4470,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "status") {
+        if (msg.type !== "agent.import.response") {
           return null;
         }
         const resumed = AgentResumedStatusPayloadSchema.safeParse(msg.payload);
@@ -4494,7 +4497,7 @@ class DaemonConnectionImpl
   async refreshAgent(agentId: string, requestId?: string): Promise<AgentRefreshedStatusPayload> {
     const resolvedRequestId = this.createRequestId(requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "refresh_agent_request",
+      type: "agent.refresh.request",
       agentId,
       requestId: resolvedRequestId,
     });
@@ -4503,7 +4506,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "status") {
+        if (msg.type !== "agent.refresh.response") {
           return null;
         }
         const refreshed = AgentRefreshedStatusPayloadSchema.safeParse(msg.payload);
@@ -4521,7 +4524,7 @@ class DaemonConnectionImpl
   ): Promise<FetchAgentTimelinePayload> {
     const resolvedRequestId = this.createRequestId(options.requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "fetch_agent_timeline_request",
+      type: "agent.timeline.get.request",
       agentId,
       requestId: resolvedRequestId,
       ...(options.direction ? { direction: options.direction } : {}),
@@ -4537,7 +4540,7 @@ class DaemonConnectionImpl
       timeout: options.timeout,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "fetch_agent_timeline_response") {
+        if (msg.type !== "agent.timeline.get.response") {
           return null;
         }
         if (msg.payload.requestId !== resolvedRequestId) {
@@ -4799,7 +4802,7 @@ class DaemonConnectionImpl
     const requestId = this.createRequestId();
     const messageId = options?.messageId ?? crypto.randomUUID();
     const message = SessionInboundMessageSchema.parse({
-      type: "send_agent_message_request",
+      type: "agent.message.send.request",
       requestId,
       agentId,
       text,
@@ -4816,7 +4819,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "send_agent_message_response") {
+        if (msg.type !== "agent.message.send.response") {
           return null;
         }
         if (msg.payload.requestId !== requestId) {
@@ -4873,7 +4876,7 @@ class DaemonConnectionImpl
   async cancelAgent(agentId: string): Promise<void> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
-      type: "cancel_agent_request",
+      type: "agent.cancel.request",
       agentId,
       requestId,
     });
@@ -4882,7 +4885,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "cancel_agent_response") {
+        if (msg.type !== "agent.cancel.response") {
           return null;
         }
         if (msg.payload.requestId !== requestId) {
@@ -4903,7 +4906,7 @@ class DaemonConnectionImpl
   ): Promise<AgentProviderNotice | null> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
-      type: "set_agent_mode_request",
+      type: "agent.mode.set.request",
       expectedProvider: options?.expectedProvider,
       agentId,
       modeId,
@@ -4914,7 +4917,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "set_agent_mode_response") {
+        if (msg.type !== "agent.mode.set.response") {
           return null;
         }
         if (msg.payload.requestId !== requestId) {
@@ -4936,7 +4939,7 @@ class DaemonConnectionImpl
   ): Promise<void> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
-      type: "set_agent_model_request",
+      type: "agent.model.set.request",
       expectedProvider: options?.expectedProvider,
       agentId,
       modelId,
@@ -4947,7 +4950,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "set_agent_model_response") {
+        if (msg.type !== "agent.model.set.response") {
           return null;
         }
         if (msg.payload.requestId !== requestId) {
@@ -4969,7 +4972,7 @@ class DaemonConnectionImpl
   ): Promise<void> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
-      type: "set_agent_feature_request",
+      type: "agent.feature.set.request",
       expectedProvider: options?.expectedProvider,
       agentId,
       featureId,
@@ -4981,7 +4984,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "set_agent_feature_response") {
+        if (msg.type !== "agent.feature.set.response") {
           return null;
         }
         if (msg.payload.requestId !== requestId) {
@@ -5002,7 +5005,7 @@ class DaemonConnectionImpl
   ): Promise<AgentProviderNotice | null> {
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
-      type: "set_agent_thinking_request",
+      type: "agent.thinking.set.request",
       expectedProvider: options?.expectedProvider,
       agentId,
       thinkingOptionId,
@@ -5013,7 +5016,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "set_agent_thinking_response") {
+        if (msg.type !== "agent.thinking.set.response") {
           return null;
         }
         if (msg.payload.requestId !== requestId) {
@@ -5070,7 +5073,7 @@ class DaemonConnectionImpl
   async restartServer(reason?: string, requestId?: string): Promise<RestartRequestedStatusPayload> {
     const resolvedRequestId = this.createRequestId(requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "restart_server_request",
+      type: "daemon.restart.request",
       ...(reason && reason.trim().length > 0 ? { reason } : {}),
       requestId: resolvedRequestId,
     });
@@ -5079,7 +5082,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "status") {
+        if (msg.type !== "daemon.restart.response") {
           return null;
         }
         const restarted = RestartRequestedStatusPayloadSchema.safeParse(msg.payload);
@@ -5097,7 +5100,7 @@ class DaemonConnectionImpl
   async shutdownServer(options?: ShutdownServerOptions): Promise<ShutdownRequestedStatusPayload> {
     const resolvedRequestId = this.createRequestId(options?.requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "shutdown_server_request",
+      type: "daemon.shutdown.request",
       requestId: resolvedRequestId,
     });
     return this.sendRequest({
@@ -5106,7 +5109,7 @@ class DaemonConnectionImpl
       timeout: options?.timeout,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "status") {
+        if (msg.type !== "daemon.shutdown.response") {
           return null;
         }
         const shutdown = ShutdownRequestedStatusPayloadSchema.safeParse(msg.payload);
@@ -5187,7 +5190,7 @@ class DaemonConnectionImpl
 
     const resolvedRequestId = this.createRequestId(requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "checkout_status_request",
+      type: "checkout.get_status.request",
       cwd,
       requestId: resolvedRequestId,
     });
@@ -5197,7 +5200,7 @@ class DaemonConnectionImpl
       message,
       options: { skipQueue: true },
       select: (msg) => {
-        if (msg.type !== "checkout_status_response") {
+        if (msg.type !== "checkout.get_status.response") {
           return null;
         }
         if (msg.payload.requestId !== resolvedRequestId) {
@@ -5284,7 +5287,7 @@ class DaemonConnectionImpl
 
     const resolvedRequestId = this.createRequestId(options?.requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "subscribe_checkout_diff_request",
+      type: "checkout.diff.subscribe.request",
       subscriptionId,
       cwd,
       compare: normalizedCompare,
@@ -5295,7 +5298,7 @@ class DaemonConnectionImpl
       return await this.sendCorrelatedRequest({
         requestId: resolvedRequestId,
         message,
-        responseType: "subscribe_checkout_diff_response",
+        responseType: "checkout.diff.subscribe.response",
         options: { skipQueue: true },
         selectPayload: (payload) => {
           if (payload.subscriptionId !== subscriptionId) {
@@ -5318,8 +5321,9 @@ class DaemonConnectionImpl
     this.checkoutDiffSubscriptions.delete(subscriptionId);
     this.diffFrames.forget(subscriptionId);
     this.sendSessionMessage({
-      type: "unsubscribe_checkout_diff_request",
+      type: "checkout.diff.unsubscribe.request",
       subscriptionId,
+      requestId: this.createRequestId(),
     });
   }
 
@@ -5332,12 +5336,12 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "checkout_commit_request",
+        type: "checkout.commit.request",
         cwd,
         message: input.message,
         addAll: input.addAll,
       },
-      responseType: "checkout_commit_response",
+      responseType: "checkout.commit.response",
       timeout: timeout ?? CHECKOUT_GIT_METADATA_TIMEOUT_MS,
     });
   }
@@ -5350,13 +5354,13 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "checkout_merge_request",
+        type: "checkout.merge.request",
         cwd,
         baseRef: input.baseRef,
         strategy: input.strategy,
         requireCleanTarget: input.requireCleanTarget,
       },
-      responseType: "checkout_merge_response",
+      responseType: "checkout.merge.response",
     });
   }
 
@@ -5368,12 +5372,12 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "checkout_merge_from_base_request",
+        type: "checkout.merge_from_base.request",
         cwd,
         baseRef: input.baseRef,
         requireCleanTarget: input.requireCleanTarget,
       },
-      responseType: "checkout_merge_from_base_response",
+      responseType: "checkout.merge_from_base.response",
     });
   }
 
@@ -5381,10 +5385,10 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "checkout_pull_request",
+        type: "checkout.pull.request",
         cwd,
       },
-      responseType: "checkout_pull_response",
+      responseType: "checkout.pull.response",
     });
   }
 
@@ -5392,10 +5396,10 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "checkout_push_request",
+        type: "checkout.push.request",
         cwd,
       },
-      responseType: "checkout_push_response",
+      responseType: "checkout.push.response",
     });
   }
 
@@ -5480,13 +5484,13 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "checkout_pr_create_request",
+        type: "checkout.pr.create.request",
         cwd,
         title: input.title,
         body: input.body,
         baseRef: input.baseRef,
       },
-      responseType: "checkout_pr_create_response",
+      responseType: "checkout.pr.create.response",
       timeout: timeout ?? CHECKOUT_GIT_METADATA_TIMEOUT_MS,
     });
   }
@@ -5499,11 +5503,11 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "checkout_pr_merge_request",
+        type: "checkout.pr.merge.request",
         cwd,
         mergeMethod: input.method,
       },
-      responseType: "checkout_pr_merge_response",
+      responseType: "checkout.pr.merge.response",
     });
   }
 
@@ -5556,10 +5560,10 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "checkout_pr_status_request",
+        type: "checkout.pr.get_status.request",
         cwd,
       },
-      responseType: "checkout_pr_status_response",
+      responseType: "checkout.pr.get_status.response",
     });
   }
 
@@ -5570,13 +5574,13 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "pull_request_timeline_request",
+        type: "checkout.pr.timeline.get.request",
         cwd: input.cwd,
         prNumber: input.prNumber,
         repoOwner: input.repoOwner,
         repoName: input.repoName,
       },
-      responseType: "pull_request_timeline_response",
+      responseType: "checkout.pr.timeline.get.response",
     });
   }
 
@@ -5588,11 +5592,11 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "checkout_switch_branch_request",
+        type: "checkout.switch_branch.request",
         cwd,
         branch,
       },
-      responseType: "checkout_switch_branch_response",
+      responseType: "checkout.switch_branch.response",
     });
   }
 
@@ -5616,11 +5620,11 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "stash_save_request",
+        type: "checkout.stash.save.request",
         cwd,
         branch: options?.branch,
       },
-      responseType: "stash_save_response",
+      responseType: "checkout.stash.save.response",
     });
   }
 
@@ -5628,11 +5632,11 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "stash_pop_request",
+        type: "checkout.stash.pop.request",
         cwd,
         stashIndex,
       },
-      responseType: "stash_pop_response",
+      responseType: "checkout.stash.pop.response",
     });
   }
 
@@ -5644,11 +5648,11 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "stash_list_request",
+        type: "checkout.stash.list.request",
         cwd,
         byspaceOnly: options?.byspaceOnly,
       },
-      responseType: "stash_list_response",
+      responseType: "checkout.stash.list.response",
     });
   }
 
@@ -5659,11 +5663,11 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "byspace_worktree_list_request",
+        type: "workspace.worktree.list.request",
         cwd: input.cwd,
         repoRoot: input.repoRoot,
       },
-      responseType: "byspace_worktree_list_response",
+      responseType: "workspace.worktree.list.response",
     });
   }
 
@@ -5681,7 +5685,7 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "byspace_worktree_archive_request",
+        type: "workspace.worktree.archive.request",
         ...(input.force ? { force: true } : {}),
         worktreePath: input.worktreePath,
         repoRoot: input.repoRoot,
@@ -5689,7 +5693,7 @@ class DaemonConnectionImpl
         ...(input.workspaceId !== undefined ? { workspaceId: input.workspaceId } : {}),
         ...(input.scope !== undefined ? { scope: input.scope } : {}),
       },
-      responseType: "byspace_worktree_archive_response",
+      responseType: "workspace.worktree.archive.response",
     });
   }
 
@@ -5700,7 +5704,7 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "create_byspace_worktree_request",
+        type: "workspace.worktree.create.request",
         cwd: input.cwd,
         ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
         worktreeSlug: input.worktreeSlug,
@@ -5711,7 +5715,7 @@ class DaemonConnectionImpl
         ...(input.action !== undefined ? { action: input.action } : {}),
         ...(input.checkoutSource !== undefined ? { checkoutSource: input.checkoutSource } : {}),
       },
-      responseType: "create_byspace_worktree_response",
+      responseType: "workspace.worktree.create.response",
     });
   }
 
@@ -5742,11 +5746,11 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "validate_branch_request",
+        type: "checkout.validate_branch.request",
         cwd: options.cwd,
         branchName: options.branchName,
       },
-      responseType: "validate_branch_response",
+      responseType: "checkout.validate_branch.response",
     });
   }
 
@@ -5757,12 +5761,12 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "branch_suggestions_request",
+        type: "checkout.suggest_branches.request",
         cwd: options.cwd,
         query: options.query,
         limit: options.limit,
       },
-      responseType: "branch_suggestions_response",
+      responseType: "checkout.suggest_branches.response",
     });
   }
 
@@ -5798,7 +5802,7 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "directory_suggestions_request",
+        type: "project.directory.suggest.request",
         query: options.query,
         cwd: options.cwd,
         includeFiles: options.includeFiles,
@@ -5806,7 +5810,7 @@ class DaemonConnectionImpl
         matchMode: options.matchMode,
         limit: options.limit,
       },
-      responseType: "directory_suggestions_response",
+      responseType: "project.directory.suggest.response",
       // Home-tree scans on large home dirs can take several seconds; don't cut
       // the suggestion request off early (it would surface as an empty list).
     });
@@ -5822,8 +5826,8 @@ class DaemonConnectionImpl
   }: FileExplorerInput): Promise<FileExplorerPayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
-      message: { type: "file_explorer_request", ...input },
-      responseType: "file_explorer_response",
+      message: { type: "file.explorer.request", ...input },
+      responseType: "file.explorer.response",
     });
   }
 
@@ -6084,11 +6088,11 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "file_download_token_request",
+        type: "file.download_token.request",
         cwd,
         path,
       },
-      responseType: "file_download_token_response",
+      responseType: "file.download_token.response",
     });
   }
 
@@ -6168,11 +6172,11 @@ class DaemonConnectionImpl
     const payload = await this.sendCorrelatedSessionRequest({
       requestId: options?.requestId,
       message: {
-        type: "list_provider_models_request",
+        type: "provider.models.list.request",
         provider,
         cwd: options?.cwd,
       },
-      responseType: "list_provider_models_response",
+      responseType: "provider.models.list.response",
       // Provider SDK cold starts (especially model discovery) can exceed 60s.
       timeout: 90000,
     });
@@ -6186,11 +6190,11 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId: options?.requestId,
       message: {
-        type: "list_provider_modes_request",
+        type: "provider.modes.list.request",
         provider,
         cwd: options?.cwd,
       },
-      responseType: "list_provider_modes_response",
+      responseType: "provider.modes.list.response",
       timeout: 90000,
     });
   }
@@ -6202,10 +6206,10 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId: options?.requestId,
       message: {
-        type: "list_provider_features_request",
+        type: "provider.features.list.request",
         draftConfig,
       },
-      responseType: "list_provider_features_response",
+      responseType: "provider.features.list.response",
       timeout: 90000,
     });
   }
@@ -6216,9 +6220,9 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId: options?.requestId,
       message: {
-        type: "list_available_providers_request",
+        type: "provider.availability.list.request",
       },
-      responseType: "list_available_providers_response",
+      responseType: "provider.availability.list.response",
     });
   }
 
@@ -6239,11 +6243,11 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId: options?.requestId,
       message: {
-        type: "get_providers_snapshot_request",
+        type: "provider.snapshot.get.request",
         cwd: options?.cwd,
         ifNoneMatch: options?.ifNoneMatch,
       },
-      responseType: "get_providers_snapshot_response",
+      responseType: "provider.snapshot.get.response",
     });
   }
 
@@ -6253,9 +6257,9 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "get_daemon_config_request",
+        type: "daemon.config.get.request",
       },
-      responseType: "get_daemon_config_response",
+      responseType: "daemon.config.get.response",
     });
   }
 
@@ -6566,10 +6570,10 @@ class DaemonConnectionImpl
     const payload = await this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "set_daemon_config_request",
+        type: "daemon.config.set.request",
         config,
       },
-      responseType: "set_daemon_config_response",
+      responseType: "daemon.config.set.response",
     });
     // A refused write answers with the unchanged config plus the daemon's reason, so without this
     // the caller reads a rejection as a save.
@@ -6583,10 +6587,10 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "read_project_config_request",
+        type: "project.config.read.request",
         repoRoot,
       },
-      responseType: "read_project_config_response",
+      responseType: "project.config.read.response",
     });
   }
 
@@ -6594,12 +6598,12 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId: input.requestId,
       message: {
-        type: "write_project_config_request",
+        type: "project.config.write.request",
         repoRoot: input.repoRoot,
         config: input.config,
         expectedRevision: input.expectedRevision,
       },
-      responseType: "write_project_config_response",
+      responseType: "project.config.write.response",
     });
   }
 
@@ -6611,11 +6615,11 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId: options?.requestId,
       message: {
-        type: "refresh_providers_snapshot_request",
+        type: "provider.snapshot.refresh.request",
         cwd: options?.cwd,
         providers: options?.providers,
       },
-      responseType: "refresh_providers_snapshot_response",
+      responseType: "provider.snapshot.refresh.response",
       timeout: 120000,
     });
   }
@@ -6627,10 +6631,10 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId: options?.requestId,
       message: {
-        type: "provider_diagnostic_request",
+        type: "provider.diagnostic.get.request",
         provider,
       },
-      responseType: "provider_diagnostic_response",
+      responseType: "provider.diagnostic.get.response",
       timeout: 180000,
     });
   }
@@ -6639,11 +6643,11 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId: options.requestId,
       message: {
-        type: "list_commands_request",
+        type: "agent.commands.list.request",
         agentId: options.agentId,
         ...(options.draftConfig ? { draftConfig: options.draftConfig } : {}),
       },
-      responseType: "list_commands_response",
+      responseType: "agent.commands.list.response",
     });
   }
 
@@ -6809,7 +6813,7 @@ class DaemonConnectionImpl
     const requestId = this.createRequestId();
     const hasTimeout = Number.isFinite(timeout) && timeout > 0;
     const message = SessionInboundMessageSchema.parse({
-      type: "wait_for_finish_request",
+      type: "agent.wait_for_finish.request",
       requestId,
       agentId,
       ...(hasTimeout ? { timeoutMs: timeout } : {}),
@@ -6817,7 +6821,7 @@ class DaemonConnectionImpl
     const payload = await this.sendCorrelatedRequest({
       requestId,
       message,
-      responseType: "wait_for_finish_response",
+      responseType: "agent.wait_for_finish.response",
       timeout: hasTimeout ? timeout + 5000 : 0,
       options: { skipQueue: true },
     });
@@ -6842,9 +6846,10 @@ class DaemonConnectionImpl
       return;
     }
     this.sendSessionMessage({
-      type: "subscribe_terminals_request",
+      type: "terminal.list.subscribe.request",
       cwd: input.cwd,
       ...(input.workspaceId !== undefined ? { workspaceId: input.workspaceId } : {}),
+      requestId: this.createRequestId(),
     });
   }
 
@@ -6856,9 +6861,10 @@ class DaemonConnectionImpl
       return;
     }
     this.sendSessionMessage({
-      type: "unsubscribe_terminals_request",
+      type: "terminal.list.unsubscribe.request",
       cwd: input.cwd,
       ...(input.workspaceId !== undefined ? { workspaceId: input.workspaceId } : {}),
+      requestId: this.createRequestId(),
     });
   }
 
@@ -6869,7 +6875,7 @@ class DaemonConnectionImpl
   ): Promise<ListTerminalsPayload> {
     const resolvedRequestId = this.createRequestId(requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "list_terminals_request",
+      type: "terminal.list.request",
       ...(cwd === undefined ? {} : { cwd }),
       ...(options?.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
       requestId: resolvedRequestId,
@@ -6877,7 +6883,7 @@ class DaemonConnectionImpl
     return this.sendCorrelatedRequest({
       requestId: resolvedRequestId,
       message,
-      responseType: "list_terminals_response",
+      responseType: "terminal.list.response",
       options: { skipQueue: true },
     });
   }
@@ -6896,7 +6902,7 @@ class DaemonConnectionImpl
   ): Promise<CreateTerminalPayload> {
     const resolvedRequestId = this.createRequestId(requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "create_terminal_request",
+      type: "terminal.create.request",
       cwd,
       name,
       agentId: options?.agentId,
@@ -6909,7 +6915,7 @@ class DaemonConnectionImpl
     return this.sendCorrelatedRequest({
       requestId: resolvedRequestId,
       message,
-      responseType: "create_terminal_response",
+      responseType: "terminal.create.response",
       options: { skipQueue: true },
     });
   }
@@ -6949,7 +6955,7 @@ class DaemonConnectionImpl
       typeof optionsOrRequestId === "object" ? optionsOrRequestId.requestId : optionsOrRequestId;
     const resolvedRequestId = this.createRequestId(requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "subscribe_terminal_request",
+      type: "terminal.subscribe.request",
       terminalId,
       requestId: resolvedRequestId,
       ...(restore ? { restore } : {}),
@@ -6957,7 +6963,7 @@ class DaemonConnectionImpl
     const payload = await this.sendCorrelatedRequest({
       requestId: resolvedRequestId,
       message,
-      responseType: "subscribe_terminal_response",
+      responseType: "terminal.subscribe.response",
       options: { skipQueue: true },
     });
     if (payload.error === null) {
@@ -6969,8 +6975,9 @@ class DaemonConnectionImpl
   unsubscribeTerminal(terminalId: string): void {
     this.terminalStreams.removeTerminal(terminalId);
     this.sendSessionMessage({
-      type: "unsubscribe_terminal_request",
+      type: "terminal.unsubscribe.request",
       terminalId,
+      requestId: this.createRequestId(),
     });
   }
 
@@ -6988,23 +6995,24 @@ class DaemonConnectionImpl
       return;
     }
     this.sendSessionMessage({
-      type: "terminal_input",
+      type: "terminal.input.request",
       terminalId,
       message,
+      requestId: this.createRequestId(),
     });
   }
 
   async killTerminal(terminalId: string, requestId?: string): Promise<KillTerminalPayload> {
     const resolvedRequestId = this.createRequestId(requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "kill_terminal_request",
+      type: "terminal.kill.request",
       terminalId,
       requestId: resolvedRequestId,
     });
     return this.sendCorrelatedRequest({
       requestId: resolvedRequestId,
       message,
-      responseType: "kill_terminal_response",
+      responseType: "terminal.kill.response",
       options: { skipQueue: true },
     });
   }
@@ -7015,7 +7023,7 @@ class DaemonConnectionImpl
   ): Promise<CloseItemsPayload> {
     const resolvedRequestId = this.createRequestId(requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "close_items_request",
+      type: "agent.close_items.request",
       agentIds: input.agentIds ?? [],
       terminalIds: input.terminalIds ?? [],
       requestId: resolvedRequestId,
@@ -7023,7 +7031,7 @@ class DaemonConnectionImpl
     return this.sendCorrelatedRequest({
       requestId: resolvedRequestId,
       message,
-      responseType: "close_items_response",
+      responseType: "agent.close_items.response",
       options: { skipQueue: true },
     });
   }
@@ -7035,7 +7043,7 @@ class DaemonConnectionImpl
   ): Promise<CaptureTerminalPayload> {
     const resolvedRequestId = this.createRequestId(requestId);
     const message = SessionInboundMessageSchema.parse({
-      type: "capture_terminal_request",
+      type: "terminal.capture.request",
       terminalId,
       ...(options?.start === undefined ? {} : { start: options.start }),
       ...(options?.end === undefined ? {} : { end: options.end }),
@@ -7045,7 +7053,7 @@ class DaemonConnectionImpl
     return this.sendCorrelatedRequest({
       requestId: resolvedRequestId,
       message,
-      responseType: "capture_terminal_response",
+      responseType: "terminal.capture.response",
       options: { skipQueue: true },
     });
   }
@@ -7054,7 +7062,7 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId: options.requestId,
       message: {
-        type: "schedule/create",
+        type: "schedule.create.request",
         prompt: options.prompt,
         cadence: options.cadence,
         target: options.target,
@@ -7063,7 +7071,7 @@ class DaemonConnectionImpl
         ...(options.expiresAt ? { expiresAt: options.expiresAt } : {}),
         ...(typeof options.runOnCreate === "boolean" ? { runOnCreate: options.runOnCreate } : {}),
       },
-      responseType: "schedule/create/response",
+      responseType: "schedule.create.response",
     });
   }
 
@@ -7071,9 +7079,9 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "schedule/list",
+        type: "schedule.list.request",
       },
-      responseType: "schedule/list/response",
+      responseType: "schedule.list.response",
     });
   }
 
@@ -7081,10 +7089,10 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId: options.requestId,
       message: {
-        type: "schedule/inspect",
+        type: "schedule.inspect.request",
         scheduleId: options.id,
       },
-      responseType: "schedule/inspect/response",
+      responseType: "schedule.inspect.response",
     });
   }
 
@@ -7092,10 +7100,10 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId: options.requestId,
       message: {
-        type: "schedule/logs",
+        type: "schedule.logs.request",
         scheduleId: options.id,
       },
-      responseType: "schedule/logs/response",
+      responseType: "schedule.logs.response",
     });
   }
 
@@ -7103,10 +7111,10 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId: options.requestId,
       message: {
-        type: "schedule/pause",
+        type: "schedule.pause.request",
         scheduleId: options.id,
       },
-      responseType: "schedule/pause/response",
+      responseType: "schedule.pause.response",
     });
   }
 
@@ -7114,10 +7122,10 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId: options.requestId,
       message: {
-        type: "schedule/resume",
+        type: "schedule.resume.request",
         scheduleId: options.id,
       },
-      responseType: "schedule/resume/response",
+      responseType: "schedule.resume.response",
     });
   }
 
@@ -7125,10 +7133,10 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId: options.requestId,
       message: {
-        type: "schedule/delete",
+        type: "schedule.delete.request",
         scheduleId: options.id,
       },
-      responseType: "schedule/delete/response",
+      responseType: "schedule.delete.response",
     });
   }
 
@@ -7136,10 +7144,10 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId: options.requestId,
       message: {
-        type: "schedule/run-once",
+        type: "schedule.run_once.request",
         scheduleId: options.id,
       },
-      responseType: "schedule/run-once/response",
+      responseType: "schedule.run_once.response",
     });
   }
 
@@ -7147,7 +7155,7 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId: options.requestId,
       message: {
-        type: "schedule/update",
+        type: "schedule.update.request",
         scheduleId: options.id,
         ...(options.name !== undefined ? { name: options.name } : {}),
         ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
@@ -7156,7 +7164,7 @@ class DaemonConnectionImpl
         ...(options.maxRuns !== undefined ? { maxRuns: options.maxRuns } : {}),
         ...(options.expiresAt !== undefined ? { expiresAt: options.expiresAt } : {}),
       },
-      responseType: "schedule/update/response",
+      responseType: "schedule.update.response",
     });
   }
 
@@ -7691,7 +7699,7 @@ class DaemonConnectionImpl
       revision: transfer.revision,
     });
     this.handleSessionMessage({
-      type: "file_explorer_response",
+      type: "file.explorer.response",
       payload: {
         cwd: transfer.cwd,
         path: transfer.path,
@@ -8084,9 +8092,9 @@ class DaemonConnectionImpl
         return { type: "status", payload: msg.payload };
       case "agent_deleted":
         return { type: "agent_deleted", agentId: msg.payload.agentId };
-      case "agent_permission_request":
+      case "agent.permission.requested":
         return {
-          type: "agent_permission_request",
+          type: "agent.permission.requested",
           agentId: msg.payload.agentId,
           request: msg.payload.request,
         };

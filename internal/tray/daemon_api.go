@@ -75,17 +75,17 @@ func (c *daemonConnection) CheckForUpdates(ctx context.Context, progress func(da
 // RestartNow asks the daemon to restart. The daemon hands the restart to the process that owns
 // it, so the tray holds no relaunch of its own.
 func (c *daemonConnection) RestartNow(ctx context.Context) error {
-	message := trayRequest("restart_server_request", "tray_restart")
+	message := trayRequest("daemon.restart.request", "tray_restart")
 	message["reason"] = "restart requested from the tray"
-	_, err := c.ask(ctx, trayAskTimeout, message, "status", "restart_requested", nil)
+	_, err := c.ask(ctx, trayAskTimeout, message, "daemon.restart.response", "restart_requested", nil)
 	return err
 }
 
 // Stop asks the daemon to stop.
 func (c *daemonConnection) Stop(ctx context.Context) error {
-	message := trayRequest("shutdown_server_request", "tray_quit")
+	message := trayRequest("daemon.shutdown.request", "tray_quit")
 	message["reason"] = "stop requested from the tray"
-	_, err := c.ask(ctx, trayAskTimeout, message, "status", "shutdown_requested", nil)
+	_, err := c.ask(ctx, trayAskTimeout, message, "daemon.shutdown.response", "shutdown_requested", nil)
 	return err
 }
 

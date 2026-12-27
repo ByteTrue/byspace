@@ -38,12 +38,12 @@ Connecting creates no timeline or event demand. Subscriptions own their network 
 release it on unsubscribe, and restore it after reconnect. Raw message observers inspect traffic
 without requesting streams. Application caches and which agents are visible remain caller-owned.
 
-A directory subscription is the `subscribe` object on `fetch_agents_request` or
-`fetch_workspaces_request` (`{}` or `{ subscriptionId? }`, never a boolean); it gates
+A directory subscription is the `subscribe` object on `agent.list.request` or
+`workspace.list.request` (`{}` or `{ subscriptionId? }`, never a boolean); it gates
 `agent_update` and `workspace_update`/`project.update` delivery for that socket. Terminal list
-events (`terminals_changed`) follow the socket's `subscribe_terminals_request` scopes
-(`cwd` + optional `workspaceId`, released by `unsubscribe_terminals_request`); individual terminal
-output streams follow `subscribe_terminal_request` and close on unsubscribe or disconnect. Label
+events (`terminals_changed`) follow the socket's `terminal.list.subscribe.request` scopes
+(`cwd` + optional `workspaceId`, released by `terminal.list.unsubscribe.request`); individual terminal
+output streams follow `terminal.subscribe.request` and close on unsubscribe or disconnect. Label
 catalog events (`workspace.label.update`) follow the `subscribe` object on
 `workspace.label.list.request` (`{ subscriptionId }` with a non-empty id).
 

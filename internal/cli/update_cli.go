@@ -454,10 +454,10 @@ func reportUpdateStatus(stdout io.Writer, addr string) {
 
 	prefs := server.ResolveUpdatePreferences(nil)
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "get_daemon_config_request",
+		"type":      "daemon.config.get.request",
 		"requestId": "cli_status_config",
 	}); err == nil {
-		if configPayload, configErr := waitSessionResp(ctx, ws, "get_daemon_config_response", ""); configErr == nil {
+		if configPayload, configErr := waitSessionResp(ctx, ws, "daemon.config.get.response", ""); configErr == nil {
 			if config, ok := configPayload["config"].(map[string]any); ok {
 				if stored, ok := config["update"].(map[string]any); ok {
 					prefs = server.ResolveUpdatePreferences(stored)

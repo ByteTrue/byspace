@@ -78,7 +78,7 @@ describe("agent feature schemas", () => {
 
   it("parses valid requests", () => {
     const parsed = SetAgentFeatureRequestMessageSchema.parse({
-      type: "set_agent_feature_request",
+      type: "agent.feature.set.request",
       agentId: "agent-123",
       featureId: "fast_mode",
       value: true,
@@ -91,7 +91,7 @@ describe("agent feature schemas", () => {
 
   it("parses valid responses", () => {
     const parsed = SetAgentFeatureResponseMessageSchema.parse({
-      type: "set_agent_feature_response",
+      type: "agent.feature.set.response",
       payload: {
         requestId: "req-123",
         agentId: "agent-123",
@@ -201,31 +201,31 @@ describe("agent feature schemas", () => {
       fetchedAt: "2026-04-03T12:00:00.000Z",
     };
     const omitted = SessionOutboundMessageSchema.parse({
-      type: "list_provider_features_response",
+      type: "provider.features.list.response",
       payload,
     });
-    if (omitted.type !== "list_provider_features_response") throw new Error("wrong response type");
+    if (omitted.type !== "provider.features.list.response") throw new Error("wrong response type");
     expect(omitted.payload.features).toBeUndefined();
     expect(omitted.payload.error).toBeNull();
 
     const empty = SessionOutboundMessageSchema.parse({
-      type: "list_provider_features_response",
+      type: "provider.features.list.response",
       payload: { ...payload, features: [] },
     });
-    if (empty.type !== "list_provider_features_response") throw new Error("wrong response type");
+    if (empty.type !== "provider.features.list.response") throw new Error("wrong response type");
     expect(empty.payload.features).toEqual([]);
 
     const rejected = SessionOutboundMessageSchema.parse({
-      type: "list_provider_features_response",
+      type: "provider.features.list.response",
       payload: { ...payload, error: 'provider "pi" option "command" is owned by the host' },
     });
-    if (rejected.type !== "list_provider_features_response") throw new Error("wrong response type");
+    if (rejected.type !== "provider.features.list.response") throw new Error("wrong response type");
     expect(rejected.payload.error).toBe('provider "pi" option "command" is owned by the host');
     expect(rejected.payload.features).toBeUndefined();
 
     expect(
       SessionOutboundMessageSchema.safeParse({
-        type: "list_provider_features_response",
+        type: "provider.features.list.response",
         payload: { ...payload, features: null },
       }).success,
     ).toBe(false);

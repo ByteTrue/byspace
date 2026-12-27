@@ -16,9 +16,9 @@ func sendCreateBySpaceWorktreeRequestOverWS(
 	request map[string]any,
 ) map[string]any {
 	t.Helper()
-	request["type"] = "create_byspace_worktree_request"
+	request["type"] = "workspace.worktree.create.request"
 	sendSessionFrame(t, ctx, ws, request)
-	return readUntilSessionType(t, ctx, ws, "create_byspace_worktree_response", "")
+	return readUntilSessionType(t, ctx, ws, "workspace.worktree.create.response", "")
 }
 
 func TestCreateBySpaceWorktreeNameContextOmittedOrString(t *testing.T) {
@@ -56,7 +56,7 @@ func TestCreateBySpaceWorktreeNameContextOmittedOrString(t *testing.T) {
 				t.Fatalf("requestId = %v, want %q", payload["requestId"], requestID)
 			}
 			if payload["error"] != nil {
-				t.Fatalf("unexpected create_byspace_worktree_response error: %+v", payload)
+				t.Fatalf("unexpected workspace.worktree.create.response error: %+v", payload)
 			}
 			if workspace, ok := payload["workspace"].(map[string]any); !ok || workspace == nil {
 				t.Fatalf("workspace = %v, want created workspace", payload["workspace"])

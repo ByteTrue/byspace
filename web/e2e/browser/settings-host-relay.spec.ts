@@ -165,7 +165,7 @@ async function interceptHostDaemon(page: Page, port: number): Promise<RelayFault
         browser.send(message);
         return;
       }
-      if (messageType === "get_daemon_config_response") {
+      if (messageType === "daemon.config.get.response") {
         if (controls.holdConfig && !controls.configHeld) {
           controls.configHeld = true;
           await new Promise<void>((resolve) => {

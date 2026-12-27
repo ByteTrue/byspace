@@ -66,9 +66,9 @@ func TestFetchAgentsHidesThrowawayChiefTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv.handleFetchAgents(context.Background(), sink, "fetch_agents_request", json.RawMessage(`{"requestId":"r1"}`))
+	srv.handleFetchAgents(context.Background(), sink, "agent.list.request", json.RawMessage(`{"requestId":"r1"}`))
 
-	response := lastSessionPayload[fetchAgentsTestResponse](t, sink, "fetch_agents_response")
+	response := lastSessionPayload[fetchAgentsTestResponse](t, sink, "agent.list.response")
 	ids := make([]string, 0, len(response.Entries))
 	for _, entry := range response.Entries {
 		ids = append(ids, entry.Agent.ID)

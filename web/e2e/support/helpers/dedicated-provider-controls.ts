@@ -76,7 +76,7 @@ export async function addProvider(
         }
         if (!isRecord(envelope.message)) throw new Error("Invalid daemon envelope");
         const message = envelope.message;
-        if (message.type !== "set_daemon_config_request" || saved !== null) {
+        if (message.type !== "daemon.config.set.request" || saved !== null) {
           server.send(raw);
           return;
         }

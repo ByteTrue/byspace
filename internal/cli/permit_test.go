@@ -119,7 +119,7 @@ func TestPermitPassesExpectedRequirementWithoutLookingUpNewStage(t *testing.T) {
 func TestPermitListsRequirementFromAgentSnapshot(t *testing.T) {
 	permission := map[string]any{"id": "approval", "metadata": map[string]any{"requirementId": map[string]any{"approvalId": "approval", "sourceIndex": float64(1)}}}
 	addr, _ := startPermitPeer(t, func(req map[string]any) []mockChiefResponse {
-		return []mockChiefResponse{{MessageType: "fetch_agents_response", Payload: map[string]any{"entries": []any{map[string]any{"agent": map[string]any{"id": "agent", "pendingPermissions": []any{permission}}}}}}}
+		return []mockChiefResponse{{MessageType: "agent.list.response", Payload: map[string]any{"entries": []any{map[string]any{"agent": map[string]any{"id": "agent", "pendingPermissions": []any{permission}}}}}}}
 	})
 	var output bytes.Buffer
 	if err := runPermitGroupCmd([]string{"ls", "--addr", addr, "--agent", "agent"}, &output); err != nil {

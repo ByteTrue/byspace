@@ -128,8 +128,8 @@ func (d *recordingDaemon) answer(ctx context.Context, ws *websocket.Conn, messag
 	config, state, progress := d.config, d.state, d.progress
 	d.mu.Unlock()
 	switch messageType {
-	case "get_daemon_config_request":
-		d.send(ctx, ws, "get_daemon_config_response", map[string]any{
+	case "daemon.config.get.request":
+		d.send(ctx, ws, "daemon.config.get.response", map[string]any{
 			"requestId": requestID,
 			"config":    map[string]any{"update": config},
 		})
@@ -155,10 +155,10 @@ func (d *recordingDaemon) answer(ctx context.Context, ws *websocket.Conn, messag
 			"refusal":   nil,
 			"state":     state,
 		})
-	case "restart_server_request":
-		d.send(ctx, ws, "status", map[string]any{"status": "restart_requested", "connectionId": "", "requestId": requestID})
-	case "shutdown_server_request":
-		d.send(ctx, ws, "status", map[string]any{"status": "shutdown_requested", "connectionId": "", "requestId": requestID})
+	case "daemon.restart.request":
+		d.send(ctx, ws, "daemon.restart.response", map[string]any{"status": "restart_requested", "connectionId": "", "requestId": requestID})
+	case "daemon.shutdown.request":
+		d.send(ctx, ws, "daemon.shutdown.response", map[string]any{"status": "shutdown_requested", "connectionId": "", "requestId": requestID})
 	}
 }
 

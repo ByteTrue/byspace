@@ -295,7 +295,7 @@ func TestCodexCapabilitiesAndControlOwnership(t *testing.T) {
 				t.Fatal(responsePayload(t, sink))
 			}
 			sink = &recordingSink{}
-			srv.handleAgentParityOps(t.Context(), sink, "set_agent_feature_request", request(t, map[string]any{"agentId": id, "featureId": "service_tier", "value": "flex"}))
+			srv.handleAgentParityOps(t.Context(), sink, "agent.feature.set.request", request(t, map[string]any{"agentId": id, "featureId": "service_tier", "value": "flex"}))
 			if responsePayload(t, sink)["accepted"] != (version == "0.156.0") {
 				t.Fatal(responsePayload(t, sink))
 			}
@@ -321,7 +321,7 @@ func TestCodexCapabilitiesAndControlOwnership(t *testing.T) {
 				t.Fatal(err)
 			}
 			sink = &recordingSink{}
-			srv.handleAgentParityOps(t.Context(), sink, "set_agent_feature_request", request(t, map[string]any{"agentId": id, "featureId": "service_tier", "value": "default"}))
+			srv.handleAgentParityOps(t.Context(), sink, "agent.feature.set.request", request(t, map[string]any{"agentId": id, "featureId": "service_tier", "value": "default"}))
 			if responsePayload(t, sink)["accepted"] != false {
 				t.Fatal("archived owner accepted a control")
 			}

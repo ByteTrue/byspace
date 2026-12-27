@@ -592,7 +592,7 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 	// makes the flag useless to a script.
 	outputSchema := fs.String("output-schema", "", "JSON Schema the reply must satisfy (object or @file)")
 	features := launchFlag(fs, "features", "provider feature values as a JSON object, e.g. '{\"fast_mode\":true}'")
-	// Worktree group. The three modes are what `create_agent_request.worktree` accepts; exposing
+	// Worktree group. The three modes are what `agent.create.request.worktree` accepts; exposing
 	// them here is what lets a CLI user get the same isolation the app's "new worktree" button
 	// gives, instead of every agent sharing the main checkout.
 	worktreeMode := fs.String("worktree-mode", "", "branch-off | checkout-branch | checkout-pr")
@@ -697,7 +697,7 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 		cfg["cwd"] = workDir
 	}
 	request := map[string]any{
-		"type":          "create_agent_request",
+		"type":          "agent.create.request",
 		"requestId":     "cli_create",
 		"initialPrompt": prompt,
 		"config":        cfg,
@@ -713,7 +713,7 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 	if caller := strings.TrimSpace(os.Getenv("BYSPACE_AGENT_ID")); caller != "" {
 		request["callerAgentId"] = caller
 	}
-	// env is a top-level field of create_agent_request, not part of config. The daemon stores it
+	// env is a top-level field of agent.create.request, not part of config. The daemon stores it
 	// with the agent and hands it to the provider process on every launch.
 	if len(env) > 0 {
 		request["env"] = env
@@ -840,7 +840,7 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 		return err
 	}
 
-	created, err := waitSessionResp(ctx, ws, "status", "agent_created")
+	created, err := waitSessionResp(ctx, ws, "agent.create.response", "agent_created")
 	if err != nil {
 		return err
 	}
@@ -855,14 +855,14 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 	}
 
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "wait_for_finish_request",
+		"type":      "agent.wait_for_finish.request",
 		"requestId": "cli_wait",
 		"agentId":   agentID,
 		"timeoutMs": waitBudget(*waitTimeout),
 	}); err != nil {
 		return err
 	}
-	waitResp, err := waitSessionResp(ctx, ws, "wait_for_finish_response", "")
+	waitResp, err := waitSessionResp(ctx, ws, "agent.wait_for_finish.response", "")
 	if err != nil {
 		return err
 	}
@@ -884,12 +884,12 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 
 // lastAssistantTextFromTimeline reads the newest assistant message from an agent's timeline.
 //
-// Needed because `wait_for_finish_response.lastMessage` can be empty while the transcript holds the
+// Needed because `agent.wait_for_finish.response.lastMessage` can be empty while the transcript holds the
 // answer. Printing the agent id instead is a silent failure: a script gets an opaque string and no
 // way to tell it apart from a real reply.
 func lastAssistantTextFromTimeline(ctx context.Context, ws cliWS, agentID string) string {
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "fetch_agent_timeline_request",
+		"type":      "agent.timeline.get.request",
 		"requestId": "cli_timeline",
 		"agentId":   agentID,
 		"direction": "tail",
@@ -897,7 +897,7 @@ func lastAssistantTextFromTimeline(ctx context.Context, ws cliWS, agentID string
 	}); err != nil {
 		return ""
 	}
-	resp, err := waitSessionResp(ctx, ws, "fetch_agent_timeline_response", "")
+	resp, err := waitSessionResp(ctx, ws, "agent.timeline.get.response", "")
 	if err != nil {
 		return ""
 	}
@@ -935,11 +935,11 @@ func runLogs(args []string, stdout io.Writer) error {
 		if c.json && *tail == 0 {
 			*tail = 50
 		}
-		req := map[string]any{"type": "fetch_agent_timeline_request", "limit": *tail}
+		req := map[string]any{"type": "agent.timeline.get.request", "limit": *tail}
 		needle := strings.ToLower(strings.TrimSpace(*filter))
 		for {
 			readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			resp, err := c.request(readCtx, ws, req, "fetch_agent_timeline_response")
+			resp, err := c.request(readCtx, ws, req, "agent.timeline.get.response")
 			cancel()
 			if err != nil {
 				return err
@@ -1631,9 +1631,18 @@ func waitSessionResp(ctx context.Context, ws cliWS, wantType, wantStatus string)
 		if err := json.Unmarshal(env.Message, &msg); err != nil {
 			continue
 		}
-		if msg.Type == "status" {
-			status, _ := msg.Payload["status"].(string)
+		status, _ := msg.Payload["status"].(string)
+		switch msg.Type {
+		case "status":
 			if status == "agent_create_failed" || status == "error" {
+				errMsg, _ := msg.Payload["error"].(string)
+				if strings.TrimSpace(errMsg) == "" {
+					errMsg = "the daemon reported an error"
+				}
+				return nil, errors.New(errMsg)
+			}
+		case "agent.create.response", "agent.import.response", "agent.resume.response":
+			if status == "agent_create_failed" {
 				errMsg, _ := msg.Payload["error"].(string)
 				if strings.TrimSpace(errMsg) == "" {
 					errMsg = "the daemon reported an error"

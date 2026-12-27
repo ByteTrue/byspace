@@ -42,8 +42,8 @@ func TestControlRequestIsAckedAndReachesTheProcessOwner(t *testing.T) {
 		status  string
 		restart bool
 	}{
-		{"restart_server_request", "restart_requested", true},
-		{"shutdown_server_request", "shutdown_requested", false},
+		{"daemon.restart.request", "restart_requested", true},
+		{"daemon.shutdown.request", "shutdown_requested", false},
 	} {
 		frame, _ := json.Marshal(map[string]any{
 			"type": "session",
@@ -56,7 +56,7 @@ func TestControlRequestIsAckedAndReachesTheProcessOwner(t *testing.T) {
 		if err := ws.Write(ctx, websocket.MessageText, frame); err != nil {
 			t.Fatal(err)
 		}
-		ack := readUntilSessionType(t, ctx, ws, "status", tc.status)
+		ack := readUntilSessionType(t, ctx, ws, strings.TrimSuffix(tc.msgType, ".request")+".response", tc.status)
 		if ack["requestId"] != "req_"+tc.msgType {
 			t.Fatalf("%s ack carried requestId %v", tc.msgType, ack["requestId"])
 		}
@@ -83,11 +83,11 @@ func TestEveryControlAskReachesTheProcessOwner(t *testing.T) {
 	for i, reason := range reasons {
 		requestID := fmt.Sprintf("req_restart_%d", i)
 		sendSessionFrame(t, ctx, ws, map[string]any{
-			"type":      "restart_server_request",
+			"type":      "daemon.restart.request",
 			"requestId": requestID,
 			"reason":    reason,
 		})
-		if ack := readUntilSessionType(t, ctx, ws, "status", "restart_requested"); ack["requestId"] != requestID {
+		if ack := readUntilSessionType(t, ctx, ws, "daemon.restart.response", "restart_requested"); ack["requestId"] != requestID {
 			t.Fatalf("ask %d was acked with requestId %v", i, ack["requestId"])
 		}
 	}
@@ -123,11 +123,11 @@ func TestExplicitRestartIsNotHeldByWorkInProgress(t *testing.T) {
 	requireNoRestartHandoff(t, srv)
 
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "restart_server_request",
+		"type":      "daemon.restart.request",
 		"requestId": "req_restart_now",
 		"reason":    "apply the installed update now",
 	})
-	if ack := readUntilSessionType(t, ctx, ws, "status", "restart_requested"); ack["requestId"] != "req_restart_now" {
+	if ack := readUntilSessionType(t, ctx, ws, "daemon.restart.response", "restart_requested"); ack["requestId"] != "req_restart_now" {
 		t.Fatalf("the explicit restart was acked with requestId %v", ack["requestId"])
 	}
 	select {

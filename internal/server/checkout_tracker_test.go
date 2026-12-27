@@ -54,7 +54,7 @@ func TestCloseCancelsDiffReplayBeforeWaitingForRegistration(t *testing.T) {
 	sink := &blockedReplaySink{started: make(chan struct{}), unblock: make(chan struct{})}
 	defer close(sink.unblock)
 	frame := request(t, map[string]any{"type": "session", "message": map[string]any{
-		"type": "subscribe_checkout_diff_request", "requestId": "replay",
+		"type": "checkout.diff.subscribe.request", "requestId": "replay",
 		"subscriptionId": "second", "cwd": repo, "compare": map[string]any{"mode": "uncommitted"},
 	}})
 	// Keep the peer connected until Close completes. Returning EOF immediately

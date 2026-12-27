@@ -97,13 +97,13 @@ func TestProtectedPasswordlessRelayAndDirectAdmissionAcrossEndpoints(t *testing.
 	relayB := startTestRelayInstance(t)
 
 	sendSessionFrame(t, ctx, ownerWS, map[string]any{
-		"type": "set_daemon_config_request", "requestId": "relay_protected",
+		"type": "daemon.config.set.request", "requestId": "relay_protected",
 		"config": map[string]any{"relayEndpoints": []any{
 			map[string]any{"id": "relay_a", "label": "A", "address": relayA.address, "useTls": false, "enabled": true},
 			map[string]any{"id": "relay_b", "label": "B", "address": relayB.address, "useTls": false, "enabled": true},
 		}},
 	})
-	if response := readUntilSessionType(t, ctx, ownerWS, "set_daemon_config_response", ""); response["error"] != nil {
+	if response := readUntilSessionType(t, ctx, ownerWS, "daemon.config.set.response", ""); response["error"] != nil {
 		t.Fatalf("passwordless relay config rejected: %+v", response["error"])
 	}
 	waitForRelayCondition(t, "both protected passwordless relays to connect", 10*time.Second, func() bool {
@@ -255,12 +255,12 @@ func TestClearingPasswordWithRelayEnabledKeepsRelayAttached(t *testing.T) {
 	}
 	relayInstance := startTestRelayInstance(t)
 	sendSessionFrame(t, ctx, ownerWS, map[string]any{
-		"type": "set_daemon_config_request", "requestId": "relay_with_password",
+		"type": "daemon.config.set.request", "requestId": "relay_with_password",
 		"config": map[string]any{"relayEndpoints": []any{
 			map[string]any{"id": "relay_a", "label": "A", "address": relayInstance.address, "useTls": false, "enabled": true},
 		}},
 	})
-	if response := readUntilSessionType(t, ctx, ownerWS, "set_daemon_config_response", ""); response["error"] != nil {
+	if response := readUntilSessionType(t, ctx, ownerWS, "daemon.config.set.response", ""); response["error"] != nil {
 		t.Fatalf("relay config rejected: %+v", response["error"])
 	}
 	waitForRelayCondition(t, "relay endpoint to connect", 10*time.Second, func() bool {
@@ -289,13 +289,13 @@ func TestPasswordlessRelayEndpointsAttachAndRefuseAnonymousHello(t *testing.T) {
 	relayB := startTestRelayInstance(t)
 
 	sendSessionFrame(t, ctx, ownerWS, map[string]any{
-		"type": "set_daemon_config_request", "requestId": "relay_passwordless",
+		"type": "daemon.config.set.request", "requestId": "relay_passwordless",
 		"config": map[string]any{"relayEndpoints": []any{
 			map[string]any{"id": "relay_a", "label": "A", "address": relayA.address, "useTls": false, "enabled": true},
 			map[string]any{"id": "relay_b", "label": "B", "address": relayB.address, "useTls": false, "enabled": true},
 		}},
 	})
-	response := readUntilSessionType(t, ctx, ownerWS, "set_daemon_config_response", "")
+	response := readUntilSessionType(t, ctx, ownerWS, "daemon.config.set.response", "")
 	if errText, _ := response["error"].(string); errText != "" {
 		t.Fatalf("passwordless relay config rejected: %s", errText)
 	}

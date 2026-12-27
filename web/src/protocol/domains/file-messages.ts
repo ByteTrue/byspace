@@ -63,7 +63,7 @@ const FileExplorerDirectorySchema = z.object({
 });
 
 export const FileExplorerRequestSchema = z.object({
-  type: z.literal("file_explorer_request"),
+  type: z.literal("file.explorer.request"),
   cwd: z.string(),
   path: z.string().optional(),
   mode: z.enum(["list", "file"]),
@@ -160,7 +160,7 @@ export const ProjectIconGetRequestSchema = z.object({
 });
 
 export const FileDownloadTokenRequestSchema = z.object({
-  type: z.literal("file_download_token_request"),
+  type: z.literal("file.download_token.request"),
   cwd: z.string(),
   path: z.string(),
   requestId: z.string(),
@@ -176,7 +176,7 @@ export const FileUploadRequestSchema = z.object({
 });
 
 export const FileExplorerResponseSchema = z.object({
-  type: z.literal("file_explorer_response"),
+  type: z.literal("file.explorer.response"),
   payload: z.object({
     cwd: z.string(),
     path: z.string(),
@@ -295,7 +295,7 @@ export const ProjectIconGetResponseSchema = z.object({
 });
 
 export const FileDownloadTokenResponseSchema = z.object({
-  type: z.literal("file_download_token_response"),
+  type: z.literal("file.download_token.response"),
   payload: z.object({
     cwd: z.string(),
     path: z.string(),

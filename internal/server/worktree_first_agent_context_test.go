@@ -131,7 +131,7 @@ func TestDirectoryCreateDoesNotEchoTheInitialPrompt(t *testing.T) {
 }
 
 func TestWorktreeRejectsMalformedFirstAgentAttachmentsBeforeCreatingResources(t *testing.T) {
-	for _, operation := range []string{"create_byspace_worktree_request", "workspace.create.request"} {
+	for _, operation := range []string{"workspace.worktree.create.request", "workspace.create.request"} {
 		t.Run(operation, func(t *testing.T) {
 			srv := newFactoryTestServer(t, t.TempDir())
 			repo := t.TempDir()
@@ -142,7 +142,7 @@ func TestWorktreeRejectsMalformedFirstAgentAttachmentsBeforeCreatingResources(t 
 				"type": operation, "requestId": "bad_attachments",
 				"firstAgentContext": map[string]any{"attachments": "not-an-array"},
 			}
-			responseType := "create_byspace_worktree_response"
+			responseType := "workspace.worktree.create.response"
 			if operation == "workspace.create.request" {
 				request["source"] = map[string]any{"kind": "worktree", "cwd": repo, "worktreeSlug": "bad-context"}
 				responseType = "workspace.create.response"

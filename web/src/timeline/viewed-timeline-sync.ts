@@ -169,7 +169,7 @@ export interface TimelinePageResult {
 
 export type TimelineResponsePayload = Extract<
   SessionOutboundMessage,
-  { type: "fetch_agent_timeline_response" }
+  { type: "agent.timeline.get.response" }
 >["payload"] & {
   /** Client-only marker: a rewind replacement must not retain same-epoch live rows. */
   forceReplacement?: boolean;

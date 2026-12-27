@@ -20,7 +20,7 @@ export type WorkspaceSetupProgressPayload = Extract<
 
 export type WorkspaceSetupStatusResult = Extract<
   SessionOutboundMessage,
-  { type: "workspace_setup_status_response" }
+  { type: "workspace.setup.get_status.response" }
 >["payload"];
 
 export type WorkspaceSetupStatusConnection = Pick<WorkspaceGitClient, "fetchWorkspaceSetupStatus">;

@@ -49,7 +49,7 @@ func main() {
 	if err := json.Unmarshal(raw, &input); err != nil {
 		panic(err)
 	}
-	order := []string{"server_info", "create_byspace_worktree_request", "providers_snapshot_update"}
+	order := []string{"server_info", "workspace.worktree.create.request", "providers_snapshot_update"}
 	var report []messageResult
 	for _, message := range order {
 		cfg, ok := input.Messages[message]
@@ -63,7 +63,7 @@ func main() {
 			case "server_info":
 				var dto protocoldto.ServerInfoPayload
 				decoded = &dto
-			case "create_byspace_worktree_request":
+			case "workspace.worktree.create.request":
 				var dto protocoldto.CreateBySpaceWorktreeRequest
 				decoded = &dto
 			case "providers_snapshot_update":

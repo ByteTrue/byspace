@@ -131,7 +131,7 @@ func TestReloadRejectsMalformedChiefProviderInsteadOfSwitchingToPi(t *testing.T)
 func TestReloadRejectsMalformedChiefSettingsAndRetriesAfterRepair(t *testing.T) {
 	srv := newTestServer(t, t.TempDir())
 	chief := map[string]any{"provider": "opencode", "workspace": 42}
-	response := availabilityRPC(t, srv, t.Context(), "set_daemon_config_request", map[string]any{"config": map[string]any{"chief": chief}})
+	response := availabilityRPC(t, srv, t.Context(), "daemon.config.set.request", map[string]any{"config": map[string]any{"chief": chief}})
 	failure, _ := response["providerError"].(map[string]any)
 	if failure["code"] != "invalid_chief_config" || failure["mainAgentRetained"] != nil {
 		t.Errorf("expected structured refusal at save: %v (error: %v)", failure, response["error"])
@@ -225,13 +225,13 @@ func TestReloadDoesNotClaimMainAgentRetentionWhenNoneExists(t *testing.T) {
 
 func TestDaemonConfigRejectsUnsupportedChiefProviderAndAcceptsAliases(t *testing.T) {
 	srv := newTestServer(t, t.TempDir())
-	response := availabilityRPC(t, srv, t.Context(), "set_daemon_config_request", map[string]any{
+	response := availabilityRPC(t, srv, t.Context(), "daemon.config.set.request", map[string]any{
 		"config": chiefProviderTestConfig(),
 	})
 	if response["error"] != nil {
 		t.Fatalf("provider config rejected: %v", response["error"])
 	}
-	response = availabilityRPC(t, srv, t.Context(), "set_daemon_config_request", map[string]any{
+	response = availabilityRPC(t, srv, t.Context(), "daemon.config.set.request", map[string]any{
 		"config": map[string]any{"chief": map[string]any{"provider": "chief-acp"}},
 	})
 	if errText, _ := response["error"].(string); !strings.Contains(errText, "chief") || !strings.Contains(errText, "chief-acp") {
@@ -245,7 +245,7 @@ func TestDaemonConfigRejectsUnsupportedChiefProviderAndAcceptsAliases(t *testing
 	if saved["provider"] == "chief-acp" {
 		t.Fatal("unsupported Chief provider was persisted")
 	}
-	response = availabilityRPC(t, srv, t.Context(), "set_daemon_config_request", map[string]any{
+	response = availabilityRPC(t, srv, t.Context(), "daemon.config.set.request", map[string]any{
 		"config": map[string]any{"chief": map[string]any{"provider": "team-opencode", "modeId": "yolo"}},
 	})
 	if response["error"] != nil {
@@ -273,7 +273,7 @@ func TestChiefWorkspaceCreateAcceptsDerivedProviderProtocol(t *testing.T) {
 		Status  string `json:"status"`
 		AgentID string `json:"agentId"`
 		Error   string `json:"error"`
-	}](t, sink, "status")
+	}](t, sink, "agent.create.response")
 	if created.Status != "agent_created" || created.AgentID == "" {
 		t.Fatalf("derived Chief provider create failed: %+v", created)
 	}

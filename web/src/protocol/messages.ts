@@ -135,20 +135,26 @@ import {
   AcpOnboardingPromptRequestMessageSchema,
   AcpOnboardingPromptResponseMessageSchema,
   AgentArchivedMessageSchema,
+  AgentArchiveResponseSchema,
   AgentAttentionRequiredMessageSchema,
   AgentConfigApplyRequestMessageSchema,
   AgentConfigApplyResponseMessageSchema,
+  AgentCreateResponseSchema,
   AgentDeletedMessageSchema,
+  AgentDeleteResponseSchema,
   AgentDetachRequestMessageSchema,
   AgentDetachResponseMessageSchema,
   AgentForkContextRequestMessageSchema,
   AgentForkContextResponseMessageSchema,
   AgentHandoffResolveRequestMessageSchema,
   AgentHandoffResolveResponseMessageSchema,
+  AgentImportResponseSchema,
   AgentPermissionRequestMessageSchema,
   AgentPermissionResolvedMessageSchema,
   AgentPermissionRespondResultSchema,
   AgentPermissionResponseMessageSchema,
+  AgentRefreshResponseSchema,
+  AgentResumeResponseSchema,
   AgentRewindRequestMessageSchema,
   AgentRewindResponseMessageSchema,
   AgentSkillsGetStatusRequestSchema,
@@ -301,6 +307,7 @@ import {
   SubscribeCheckoutDiffRequestSchema,
   SubscribeCheckoutDiffResponseSchema,
   UnsubscribeCheckoutDiffRequestSchema,
+  UnsubscribeCheckoutDiffResponseSchema,
   ValidateBranchRequestSchema,
   ValidateBranchResponseSchema,
 } from "./domains/checkout-messages.js";
@@ -338,6 +345,8 @@ import {
   DaemonGetPairingOfferResponseSchema,
   DaemonGetStatusRequestSchema,
   DaemonGetStatusResponseSchema,
+  DaemonRestartResponseSchema,
+  DaemonShutdownResponseSchema,
   DaemonTailscaleSetRequestSchema,
   DaemonTailscaleSetResponseSchema,
   DaemonUpdateCheckAndInstallResponseSchema,
@@ -458,7 +467,6 @@ import {
   ListTerminalsResponseSchema,
   RenameTerminalRequestSchema,
   RenameTerminalResponseSchema,
-  StartWorkspaceScriptRequestSchema,
   SubscribeTerminalRequestSchema,
   SubscribeTerminalResponseSchema,
   SubscribeTerminalsRequestSchema,
@@ -466,11 +474,15 @@ import {
   TerminalCellSchema,
   TerminalCursorSchema,
   TerminalCursorStyleSchema,
+  TerminalInputResponseSchema,
   TerminalInputSchema,
+  TerminalListSubscribeResponseSchema,
+  TerminalListUnsubscribeResponseSchema,
   TerminalShellDetectRequestSchema,
   TerminalShellDetectResponseSchema,
   TerminalStateSchema,
   TerminalStreamExitSchema,
+  TerminalUnsubscribeResponseSchema,
   TerminalsChangedSchema,
   UnsubscribeTerminalRequestSchema,
   UnsubscribeTerminalsRequestSchema,
@@ -521,7 +533,6 @@ import {
   ProjectRenameResponseSchema,
   ProjectUpdateMessageSchema,
   ScriptStatusUpdateMessageSchema,
-  StartWorkspaceScriptResponseMessageSchema,
   WorkspaceArchiveUndoRequestSchema,
   WorkspaceArchiveUndoResponseMessageSchema,
   WorkspaceClearAttentionRequestSchema,
@@ -622,22 +633,28 @@ export {
   AcpOnboardingPromptResponseMessageSchema,
   ActiveTurnBehaviorSchema,
   AgentArchivedMessageSchema,
+  AgentArchiveResponseSchema,
   AgentAttentionRequiredMessageSchema,
   AgentConfigApplyRequestMessageSchema,
   AgentConfigApplyResponseMessageSchema,
   AgentConfigApplySchema,
+  AgentCreateResponseSchema,
   AgentDeletedMessageSchema,
+  AgentDeleteResponseSchema,
   AgentDetachRequestMessageSchema,
   AgentDetachResponseMessageSchema,
   AgentForkContextRequestMessageSchema,
   AgentForkContextResponseMessageSchema,
   AgentHandoffResolveRequestMessageSchema,
   AgentHandoffResolveResponseMessageSchema,
+  AgentImportResponseSchema,
   AgentListMessageSchema,
   AgentPermissionRequestMessageSchema,
   AgentPermissionResolvedMessageSchema,
   AgentPermissionRespondResultSchema,
   AgentPermissionResponseMessageSchema,
+  AgentRefreshResponseSchema,
+  AgentResumeResponseSchema,
   AgentRewindModeSchema,
   AgentRewindRequestMessageSchema,
   AgentRewindResponseMessageSchema,
@@ -838,6 +855,7 @@ export {
   SubscribeCheckoutDiffRequestSchema,
   SubscribeCheckoutDiffResponseSchema,
   UnsubscribeCheckoutDiffRequestSchema,
+  UnsubscribeCheckoutDiffResponseSchema,
   ValidateBranchRequestSchema,
   ValidateBranchResponseSchema,
 } from "./domains/checkout-messages.js";
@@ -946,7 +964,9 @@ export {
   DaemonGetPairingOfferResponseSchema,
   DaemonGetStatusRequestSchema,
   DaemonGetStatusResponseSchema,
+  DaemonRestartResponseSchema,
   DaemonSessionSummarySchema,
+  DaemonShutdownResponseSchema,
   DaemonTailscaleSetRequestSchema,
   DaemonTailscaleSetResponseSchema,
   DaemonUpdateCheckAndInstallResponseSchema,
@@ -1115,7 +1135,6 @@ export {
   ListTerminalsResponseSchema,
   RenameTerminalRequestSchema,
   RenameTerminalResponseSchema,
-  StartWorkspaceScriptRequestSchema,
   SubscribeTerminalRequestSchema,
   SubscribeTerminalResponseSchema,
   SubscribeTerminalsRequestSchema,
@@ -1123,11 +1142,15 @@ export {
   TerminalCellSchema,
   TerminalCursorSchema,
   TerminalCursorStyleSchema,
+  TerminalInputResponseSchema,
   TerminalInputSchema,
+  TerminalListSubscribeResponseSchema,
+  TerminalListUnsubscribeResponseSchema,
   TerminalShellDetectRequestSchema,
   TerminalShellDetectResponseSchema,
   TerminalStateSchema,
   TerminalStreamExitSchema,
+  TerminalUnsubscribeResponseSchema,
   TerminalsChangedSchema,
   UnsubscribeTerminalRequestSchema,
   UnsubscribeTerminalsRequestSchema,
@@ -1179,7 +1202,6 @@ export {
   ProjectRenameResponseSchema,
   ProjectUpdateMessageSchema,
   ScriptStatusUpdateMessageSchema,
-  StartWorkspaceScriptResponseMessageSchema,
   WorkspaceArchiveUndoRequestSchema,
   WorkspaceArchiveUndoResponseMessageSchema,
   WorkspaceClearAttentionRequestSchema,
@@ -1461,7 +1483,6 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   CreateTerminalRequestSchema,
   RenameTerminalRequestSchema,
   TerminalShellDetectRequestSchema,
-  StartWorkspaceScriptRequestSchema,
   WorkspaceScriptListRequestSchema,
   WorkspaceScriptStartRequestSchema,
   WorkspaceScriptStopRequestSchema,
@@ -1527,7 +1548,6 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   OpenProjectResponseMessageSchema,
   WorkspaceGithubSearchRepositoriesResponseSchema,
   ProjectGithubCloneResponseSchema,
-  StartWorkspaceScriptResponseMessageSchema,
   WorkspaceScriptListResponseMessageSchema,
   WorkspaceScriptStartResponseMessageSchema,
   WorkspaceScriptStopResponseMessageSchema,
@@ -1549,6 +1569,12 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   SetAgentTimelineSubscriptionResponseMessageSchema,
   AgentAttentionRequiredMessageSchema,
   AgentForkContextResponseMessageSchema,
+  AgentCreateResponseSchema,
+  AgentImportResponseSchema,
+  AgentResumeResponseSchema,
+  AgentRefreshResponseSchema,
+  AgentArchiveResponseSchema,
+  AgentDeleteResponseSchema,
   CancelAgentResponseMessageSchema,
   ClearAgentAttentionResponseMessageSchema,
   WorkspaceCreateResponseSchema,
@@ -1558,6 +1584,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   SendAgentMessageResponseMessageSchema,
   DaemonGetStatusResponseSchema,
   DaemonGetPairingOfferResponseSchema,
+  DaemonRestartResponseSchema,
+  DaemonShutdownResponseSchema,
   AccessStatusGetResponseSchema,
   AccessPolicySetResponseSchema,
   AccessAccountsListResponseSchema,
@@ -1633,6 +1661,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   CheckoutStatusResponseSchema,
   CheckoutStatusUpdateSchema,
   SubscribeCheckoutDiffResponseSchema,
+  UnsubscribeCheckoutDiffResponseSchema,
   CheckoutDiffUpdateSchema,
   CheckoutCommitResponseSchema,
   CheckoutMergeResponseSchema,
@@ -1690,11 +1719,15 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ProviderInstallationCancelUpdateResponseSchema,
   ListCommandsResponseSchema,
   ListTerminalsResponseSchema,
+  TerminalListSubscribeResponseSchema,
+  TerminalListUnsubscribeResponseSchema,
   TerminalsChangedSchema,
   CreateTerminalResponseSchema,
   RenameTerminalResponseSchema,
   TerminalShellDetectResponseSchema,
   SubscribeTerminalResponseSchema,
+  TerminalUnsubscribeResponseSchema,
+  TerminalInputResponseSchema,
   KillTerminalResponseSchema,
   CaptureTerminalResponseSchema,
   TerminalStreamExitSchema,
@@ -1762,6 +1795,24 @@ type NormalizedClearAgentAttentionResponsePayload = Omit<
   z.infer<typeof ClearAgentAttentionResponseMessageSchema>["payload"],
   "agents"
 > & { agents: NormalizedAgentSnapshotPayload[] };
+type RawAgentCreateResponsePayload = z.infer<typeof AgentCreateResponseSchema>["payload"];
+type NormalizedAgentCreateResponsePayload = RawAgentCreateResponsePayload extends infer P
+  ? P extends { status: "agent_created"; agent: unknown }
+    ? Omit<P, "agent"> & { agent: NormalizedAgentSnapshotPayload }
+    : P
+  : never;
+type RawAgentImportResponsePayload = z.infer<typeof AgentImportResponseSchema>["payload"];
+type NormalizedAgentImportResponsePayload = RawAgentImportResponsePayload extends infer P
+  ? P extends { status: "agent_resumed"; agent: unknown }
+    ? Omit<P, "agent"> & { agent: NormalizedAgentSnapshotPayload }
+    : P
+  : never;
+type RawAgentResumeResponsePayload = z.infer<typeof AgentResumeResponseSchema>["payload"];
+type NormalizedAgentResumeResponsePayload = RawAgentResumeResponsePayload extends infer P
+  ? P extends { status: "agent_resumed"; agent: unknown }
+    ? Omit<P, "agent"> & { agent: NormalizedAgentSnapshotPayload }
+    : P
+  : never;
 type NormalizedWaitForFinishResponsePayload = Omit<
   z.infer<typeof WaitForFinishResponseMessageSchema>["payload"],
   "final"
@@ -1839,142 +1890,162 @@ type NormalizedWriteProjectConfigPayload =
 export type SessionOutboundMessage = RawSessionOutboundMessage extends infer M
   ? M extends { type: "agent_update"; payload: unknown }
     ? Omit<M, "payload"> & { payload: NormalizedAgentUpdatePayload }
-    : M extends { type: "fetch_agents_response"; payload: unknown }
+    : M extends { type: "agent.list.response"; payload: unknown }
       ? Omit<M, "payload"> & { payload: NormalizedFetchAgentsResponsePayload }
-      : M extends { type: "fetch_agent_history_response"; payload: unknown }
+      : M extends { type: "agent.history.list.response"; payload: unknown }
         ? Omit<M, "payload"> & { payload: NormalizedFetchAgentHistoryResponsePayload }
-        : M extends { type: "fetch_agent_response"; payload: unknown }
+        : M extends { type: "agent.get.response"; payload: unknown }
           ? Omit<M, "payload"> & { payload: NormalizedFetchAgentResponsePayload }
-          : M extends { type: "fetch_agent_timeline_response"; payload: unknown }
+          : M extends { type: "agent.timeline.get.response"; payload: unknown }
             ? Omit<M, "payload"> & { payload: NormalizedFetchAgentTimelineResponsePayload }
-            : M extends { type: "cancel_agent_response"; payload: unknown }
+            : M extends { type: "agent.cancel.response"; payload: unknown }
               ? Omit<M, "payload"> & { payload: NormalizedCancelAgentResponsePayload }
-              : M extends { type: "clear_agent_attention_response"; payload: unknown }
+              : M extends { type: "agent.clear_attention.response"; payload: unknown }
                 ? Omit<M, "payload"> & { payload: NormalizedClearAgentAttentionResponsePayload }
-                : M extends { type: "wait_for_finish_response"; payload: unknown }
-                  ? Omit<M, "payload"> & { payload: NormalizedWaitForFinishResponsePayload }
-                  : M extends { type: "workspace_update"; payload: unknown }
-                    ? Omit<M, "payload"> & { payload: NormalizedWorkspaceUpdatePayload }
-                    : M extends { type: "fetch_workspaces_response"; payload: unknown }
-                      ? Omit<M, "payload"> & { payload: NormalizedFetchWorkspacesResponsePayload }
-                      : M extends { type: "project.remove.response"; payload: unknown }
-                        ? Omit<M, "payload"> & { payload: NormalizedProjectRemoveResponsePayload }
-                        : M extends { type: "open_project_response"; payload: unknown }
-                          ? Omit<M, "payload"> & { payload: NormalizedOpenProjectPayload }
-                          : M extends { type: "project.add.response"; payload: unknown }
-                            ? Omit<M, "payload"> & { payload: NormalizedProjectAddPayload }
-                            : M extends { type: "workspace.create.response"; payload: unknown }
-                              ? Omit<M, "payload"> & { payload: NormalizedWorkspaceCreatePayload }
-                              : M extends {
-                                    type: "create_byspace_worktree_response";
-                                    payload: unknown;
-                                  }
-                                ? Omit<M, "payload"> & {
-                                    payload: NormalizedCreateBySpaceWorktreePayload;
-                                  }
-                                : M extends {
-                                      type: "directory_suggestions_response";
-                                      payload: unknown;
-                                    }
-                                  ? Omit<M, "payload"> & {
-                                      payload: NormalizedDirectorySuggestionsResponsePayload;
-                                    }
+                : M extends { type: "agent.create.response"; payload: unknown }
+                  ? Omit<M, "payload"> & { payload: NormalizedAgentCreateResponsePayload }
+                  : M extends { type: "agent.import.response"; payload: unknown }
+                    ? Omit<M, "payload"> & { payload: NormalizedAgentImportResponsePayload }
+                    : M extends { type: "agent.resume.response"; payload: unknown }
+                      ? Omit<M, "payload"> & { payload: NormalizedAgentResumeResponsePayload }
+                      : M extends { type: "agent.wait_for_finish.response"; payload: unknown }
+                        ? Omit<M, "payload"> & { payload: NormalizedWaitForFinishResponsePayload }
+                        : M extends { type: "workspace_update"; payload: unknown }
+                          ? Omit<M, "payload"> & { payload: NormalizedWorkspaceUpdatePayload }
+                          : M extends { type: "workspace.list.response"; payload: unknown }
+                            ? Omit<M, "payload"> & {
+                                payload: NormalizedFetchWorkspacesResponsePayload;
+                              }
+                            : M extends { type: "project.remove.response"; payload: unknown }
+                              ? Omit<M, "payload"> & {
+                                  payload: NormalizedProjectRemoveResponsePayload;
+                                }
+                              : M extends { type: "project.open.response"; payload: unknown }
+                                ? Omit<M, "payload"> & { payload: NormalizedOpenProjectPayload }
+                                : M extends { type: "project.add.response"; payload: unknown }
+                                  ? Omit<M, "payload"> & { payload: NormalizedProjectAddPayload }
                                   : M extends {
-                                        type: "checkout_pr_status_response";
+                                        type: "workspace.create.response";
                                         payload: unknown;
                                       }
                                     ? Omit<M, "payload"> & {
-                                        payload: NormalizedCheckoutPrStatusPayload;
+                                        payload: NormalizedWorkspaceCreatePayload;
                                       }
-                                    : M extends { type: "checkout_status_update"; payload: unknown }
-                                      ? NormalizedCheckoutStatusUpdate
+                                    : M extends {
+                                          type: "workspace.worktree.create.response";
+                                          payload: unknown;
+                                        }
+                                      ? Omit<M, "payload"> & {
+                                          payload: NormalizedCreateBySpaceWorktreePayload;
+                                        }
                                       : M extends {
-                                            type: "checkout.forge.get_check_details.response";
+                                            type: "project.directory.suggest.response";
                                             payload: unknown;
                                           }
                                         ? Omit<M, "payload"> & {
-                                            payload: NormalizedCheckoutForgeGetCheckDetailsResponsePayload;
+                                            payload: NormalizedDirectorySuggestionsResponsePayload;
                                           }
                                         : M extends {
-                                              type: "pull_request_timeline_response";
+                                              type: "checkout.pr.get_status.response";
+                                              payload: unknown;
                                             }
-                                          ? NormalizedPullRequestTimelineResponse
+                                          ? Omit<M, "payload"> & {
+                                              payload: NormalizedCheckoutPrStatusPayload;
+                                            }
                                           : M extends {
-                                                type: "list_commands_response";
+                                                type: "checkout_status_update";
                                                 payload: unknown;
                                               }
-                                            ? Omit<M, "payload"> & {
-                                                payload: NormalizedListCommandsPayload;
-                                              }
+                                            ? NormalizedCheckoutStatusUpdate
                                             : M extends {
-                                                  type: "list_terminals_response";
+                                                  type: "checkout.forge.get_check_details.response";
                                                   payload: unknown;
                                                 }
                                               ? Omit<M, "payload"> & {
-                                                  payload: Omit<
-                                                    z.infer<
-                                                      typeof ListTerminalsResponseSchema
-                                                    >["payload"],
-                                                    "terminals"
-                                                  > & { terminals: NormalizedTerminalInfo[] };
+                                                  payload: NormalizedCheckoutForgeGetCheckDetailsResponsePayload;
                                                 }
                                               : M extends {
-                                                    type: "terminals_changed";
-                                                    payload: unknown;
+                                                    type: "checkout.pr.timeline.get.response";
                                                   }
-                                                ? Omit<M, "payload"> & {
-                                                    payload: Omit<
-                                                      z.infer<
-                                                        typeof TerminalsChangedSchema
-                                                      >["payload"],
-                                                      "terminals"
-                                                    > & {
-                                                      terminals: NormalizedChangedTerminalInfo[];
-                                                    };
-                                                  }
+                                                ? NormalizedPullRequestTimelineResponse
                                                 : M extends {
-                                                      type: "create_terminal_response";
+                                                      type: "agent.commands.list.response";
                                                       payload: unknown;
                                                     }
                                                   ? Omit<M, "payload"> & {
-                                                      payload: Omit<
-                                                        z.infer<
-                                                          typeof CreateTerminalResponseSchema
-                                                        >["payload"],
-                                                        "terminal"
-                                                      > & {
-                                                        terminal: NormalizedCreatedTerminal | null;
-                                                      };
+                                                      payload: NormalizedListCommandsPayload;
                                                     }
                                                   : M extends {
-                                                        type: "get_daemon_config_response";
+                                                        type:
+                                                          | "terminal.list.response"
+                                                          | "terminal.list.subscribe.response";
                                                         payload: unknown;
                                                       }
                                                     ? Omit<M, "payload"> & {
-                                                        payload: NormalizedGetDaemonConfigPayload;
+                                                        payload: Omit<
+                                                          z.infer<
+                                                            typeof ListTerminalsResponseSchema
+                                                          >["payload"],
+                                                          "terminals"
+                                                        > & { terminals: NormalizedTerminalInfo[] };
                                                       }
                                                     : M extends {
-                                                          type: "set_daemon_config_response";
+                                                          type: "terminals_changed";
                                                           payload: unknown;
                                                         }
                                                       ? Omit<M, "payload"> & {
-                                                          payload: NormalizedSetDaemonConfigPayload;
+                                                          payload: Omit<
+                                                            z.infer<
+                                                              typeof TerminalsChangedSchema
+                                                            >["payload"],
+                                                            "terminals"
+                                                          > & {
+                                                            terminals: NormalizedChangedTerminalInfo[];
+                                                          };
                                                         }
                                                       : M extends {
-                                                            type: "read_project_config_response";
+                                                            type: "terminal.create.response";
                                                             payload: unknown;
                                                           }
                                                         ? Omit<M, "payload"> & {
-                                                            payload: NormalizedReadProjectConfigPayload;
+                                                            payload: Omit<
+                                                              z.infer<
+                                                                typeof CreateTerminalResponseSchema
+                                                              >["payload"],
+                                                              "terminal"
+                                                            > & {
+                                                              terminal: NormalizedCreatedTerminal | null;
+                                                            };
                                                           }
                                                         : M extends {
-                                                              type: "write_project_config_response";
+                                                              type: "daemon.config.get.response";
                                                               payload: unknown;
                                                             }
                                                           ? Omit<M, "payload"> & {
-                                                              payload: NormalizedWriteProjectConfigPayload;
+                                                              payload: NormalizedGetDaemonConfigPayload;
                                                             }
-                                                          : M
+                                                          : M extends {
+                                                                type: "daemon.config.set.response";
+                                                                payload: unknown;
+                                                              }
+                                                            ? Omit<M, "payload"> & {
+                                                                payload: NormalizedSetDaemonConfigPayload;
+                                                              }
+                                                            : M extends {
+                                                                  type: "project.config.read.response";
+                                                                  payload: unknown;
+                                                                }
+                                                              ? Omit<M, "payload"> & {
+                                                                  payload: NormalizedReadProjectConfigPayload;
+                                                                }
+                                                              : M extends {
+                                                                    type: "project.config.write.response";
+                                                                    payload: unknown;
+                                                                  }
+                                                                ? Omit<M, "payload"> & {
+                                                                    payload: NormalizedWriteProjectConfigPayload;
+                                                                  }
+                                                                : M
   : never;
 
 export type SessionOutboundMessageRaw = RawSessionOutboundMessage;
@@ -2026,12 +2097,12 @@ export type WorkspaceScriptPayload = z.infer<typeof WorkspaceScriptPayloadSchema
 
 export type FetchAgentsResponseMessage = Extract<
   SessionOutboundMessage,
-  { type: "fetch_agents_response" }
+  { type: "agent.list.response" }
 >;
 
 export type FetchAgentHistoryResponseMessage = Extract<
   SessionOutboundMessage,
-  { type: "fetch_agent_history_response" }
+  { type: "agent.history.list.response" }
 >;
 
 export type FetchRecentProviderSessionsResponseMessage = z.infer<
@@ -2040,7 +2111,7 @@ export type FetchRecentProviderSessionsResponseMessage = z.infer<
 
 export type FetchWorkspacesResponseMessage = Extract<
   SessionOutboundMessage,
-  { type: "fetch_workspaces_response" }
+  { type: "workspace.list.response" }
 >;
 
 export type ProjectAddResponse = z.infer<typeof ProjectAddResponseSchema>;
@@ -2051,7 +2122,7 @@ export type ScriptStatusUpdateMessage = z.infer<typeof ScriptStatusUpdateMessage
 
 export type OpenProjectResponseMessage = Extract<
   SessionOutboundMessage,
-  { type: "open_project_response" }
+  { type: "project.open.response" }
 >;
 
 export type WorkspaceGithubSearchRepositoriesResponse = z.infer<
@@ -2061,10 +2132,6 @@ export type WorkspaceGithubSearchRepositoriesResponse = z.infer<
 export type GithubRepository = z.infer<typeof GithubRepositorySchema>;
 
 export type ProjectGithubCloneResponse = z.infer<typeof ProjectGithubCloneResponseSchema>;
-
-export type StartWorkspaceScriptResponseMessage = z.infer<
-  typeof StartWorkspaceScriptResponseMessageSchema
->;
 
 export type WorkspaceScriptListRequest = z.infer<typeof WorkspaceScriptListRequestSchema>;
 
@@ -2096,12 +2163,12 @@ export type ArchiveWorkspaceResponseMessage = z.infer<typeof ArchiveWorkspaceRes
 
 export type FetchAgentResponseMessage = Extract<
   SessionOutboundMessage,
-  { type: "fetch_agent_response" }
+  { type: "agent.get.response" }
 >;
 
 export type FetchAgentTimelineResponseMessage = Extract<
   SessionOutboundMessage,
-  { type: "fetch_agent_timeline_response" }
+  { type: "agent.timeline.get.response" }
 >;
 
 export type AgentTimelineListPromptsResponseMessage = z.infer<
@@ -2112,7 +2179,7 @@ export type AgentForkContextResponseMessage = z.infer<typeof AgentForkContextRes
 
 export type CancelAgentResponseMessage = Extract<
   SessionOutboundMessage,
-  { type: "cancel_agent_response" }
+  { type: "agent.cancel.response" }
 >;
 
 export type SendAgentMessageResponseMessage = z.infer<typeof SendAgentMessageResponseMessageSchema>;
@@ -2170,7 +2237,7 @@ export type ProjectRemoveResponsePayload = NormalizedProjectRemoveResponsePayloa
 
 export type WaitForFinishResponseMessage = Extract<
   SessionOutboundMessage,
-  { type: "wait_for_finish_response" }
+  { type: "agent.wait_for_finish.response" }
 >;
 
 export type AgentPermissionRequestMessage = z.infer<typeof AgentPermissionRequestMessageSchema>;
@@ -2455,7 +2522,7 @@ export type CheckoutPrStatusRequest = z.infer<typeof CheckoutPrStatusRequestSche
 
 export type CheckoutPrStatusResponse = Extract<
   SessionOutboundMessage,
-  { type: "checkout_pr_status_response" }
+  { type: "checkout.pr.get_status.response" }
 >;
 
 export type PullRequestTimelineRequest = z.infer<typeof PullRequestTimelineRequestSchema>;
@@ -2510,7 +2577,7 @@ export type DirectorySuggestionsRequest = z.infer<typeof DirectorySuggestionsReq
 
 export type DirectorySuggestionsResponse = Extract<
   SessionOutboundMessage,
-  { type: "directory_suggestions_response" }
+  { type: "project.directory.suggest.response" }
 >;
 
 export type BySpaceWorktreeListRequest = z.infer<typeof BySpaceWorktreeListRequestSchema>;
@@ -2607,7 +2674,7 @@ export type ClearAgentAttentionMessage = z.infer<typeof ClearAgentAttentionMessa
 
 export type ClearAgentAttentionResponseMessage = Extract<
   SessionOutboundMessage,
-  { type: "clear_agent_attention_response" }
+  { type: "agent.clear_attention.response" }
 >;
 
 export type ConnectionHeartbeatMessage = z.infer<typeof ConnectionHeartbeatMessageSchema>;
@@ -2657,7 +2724,7 @@ export type ListTerminalsRequest = z.infer<typeof ListTerminalsRequestSchema>;
 
 export type ListTerminalsResponse = Extract<
   SessionOutboundMessage,
-  { type: "list_terminals_response" }
+  { type: "terminal.list.response" }
 >;
 
 export type SubscribeTerminalsRequest = z.infer<typeof SubscribeTerminalsRequestSchema>;
@@ -2670,7 +2737,7 @@ export type CreateTerminalRequest = z.infer<typeof CreateTerminalRequestSchema>;
 
 export type CreateTerminalResponse = Extract<
   SessionOutboundMessage,
-  { type: "create_terminal_response" }
+  { type: "terminal.create.response" }
 >;
 
 export type RenameTerminalRequest = z.infer<typeof RenameTerminalRequestSchema>;
@@ -2680,12 +2747,6 @@ export type RenameTerminalResponse = z.infer<typeof RenameTerminalResponseSchema
 export type TerminalShellDetectRequest = z.infer<typeof TerminalShellDetectRequestSchema>;
 
 export type TerminalShellDetectResponse = z.infer<typeof TerminalShellDetectResponseSchema>;
-
-export type StartWorkspaceScriptRequest = z.infer<typeof StartWorkspaceScriptRequestSchema>;
-
-export type StartWorkspaceScriptResponse = z.infer<
-  typeof StartWorkspaceScriptResponseMessageSchema
->;
 
 export type SubscribeTerminalRequest = z.infer<typeof SubscribeTerminalRequestSchema>;
 
@@ -2943,24 +3004,30 @@ type AgentOutboundRaw = Extract<
   {
     type:
       | "agent_update"
-      | "fetch_agents_response"
-      | "fetch_agent_history_response"
-      | "fetch_agent_response"
-      | "fetch_agent_timeline_response"
-      | "cancel_agent_response"
-      | "clear_agent_attention_response"
-      | "wait_for_finish_response";
+      | "agent.list.response"
+      | "agent.history.list.response"
+      | "agent.get.response"
+      | "agent.timeline.get.response"
+      | "agent.cancel.response"
+      | "agent.clear_attention.response"
+      | "agent.create.response"
+      | "agent.import.response"
+      | "agent.resume.response"
+      | "agent.wait_for_finish.response";
   }
 >;
 const AGENT_OUTBOUND_TYPES = new Set<RawSessionOutboundMessage["type"]>([
   "agent_update",
-  "fetch_agents_response",
-  "fetch_agent_history_response",
-  "fetch_agent_response",
-  "fetch_agent_timeline_response",
-  "cancel_agent_response",
-  "clear_agent_attention_response",
-  "wait_for_finish_response",
+  "agent.list.response",
+  "agent.history.list.response",
+  "agent.get.response",
+  "agent.timeline.get.response",
+  "agent.cancel.response",
+  "agent.clear_attention.response",
+  "agent.create.response",
+  "agent.import.response",
+  "agent.resume.response",
+  "agent.wait_for_finish.response",
 ]);
 function normalizeAgentOutboundMessage(raw: AgentOutboundRaw): SessionOutboundMessage {
   switch (raw.type) {
@@ -2973,8 +3040,8 @@ function normalizeAgentOutboundMessage(raw: AgentOutboundRaw): SessionOutboundMe
           agent: normalizeAgentSnapshotPayload(raw.payload.agent),
         },
       };
-    case "fetch_agents_response":
-    case "fetch_agent_history_response":
+    case "agent.list.response":
+    case "agent.history.list.response":
       return {
         ...raw,
         payload: {
@@ -2985,7 +3052,7 @@ function normalizeAgentOutboundMessage(raw: AgentOutboundRaw): SessionOutboundMe
           })),
         },
       };
-    case "fetch_agent_response":
+    case "agent.get.response":
       return {
         ...raw,
         payload: {
@@ -2993,7 +3060,7 @@ function normalizeAgentOutboundMessage(raw: AgentOutboundRaw): SessionOutboundMe
           agent: normalizeAgentSnapshotPayloadOrNull(raw.payload.agent),
         },
       };
-    case "fetch_agent_timeline_response":
+    case "agent.timeline.get.response":
       return {
         ...raw,
         payload: {
@@ -3001,7 +3068,7 @@ function normalizeAgentOutboundMessage(raw: AgentOutboundRaw): SessionOutboundMe
           agent: normalizeAgentSnapshotPayloadOrNull(raw.payload.agent),
         },
       };
-    case "cancel_agent_response":
+    case "agent.cancel.response":
       return {
         ...raw,
         payload: {
@@ -3009,7 +3076,7 @@ function normalizeAgentOutboundMessage(raw: AgentOutboundRaw): SessionOutboundMe
           agent: normalizeAgentSnapshotPayloadOrNull(raw.payload.agent),
         },
       };
-    case "clear_agent_attention_response":
+    case "agent.clear_attention.response":
       return {
         ...raw,
         payload: {
@@ -3017,7 +3084,26 @@ function normalizeAgentOutboundMessage(raw: AgentOutboundRaw): SessionOutboundMe
           agents: raw.payload.agents.map(normalizeAgentSnapshotPayload),
         },
       };
-    case "wait_for_finish_response":
+    case "agent.create.response":
+      if (raw.payload.status !== "agent_created") return raw as SessionOutboundMessage;
+      return {
+        ...raw,
+        payload: {
+          ...raw.payload,
+          agent: normalizeAgentSnapshotPayload(raw.payload.agent),
+        },
+      };
+    case "agent.import.response":
+    case "agent.resume.response":
+      if (raw.payload.status !== "agent_resumed") return raw as SessionOutboundMessage;
+      return {
+        ...raw,
+        payload: {
+          ...raw.payload,
+          agent: normalizeAgentSnapshotPayload(raw.payload.agent),
+        },
+      };
+    case "agent.wait_for_finish.response":
       return {
         ...raw,
         payload: {
@@ -3034,23 +3120,23 @@ type WorkspaceOutboundRaw = Extract<
     type:
       | "workspace_update"
       | "workspace.create.response"
-      | "create_byspace_worktree_response"
-      | "fetch_workspaces_response"
-      | "open_project_response"
+      | "workspace.worktree.create.response"
+      | "workspace.list.response"
+      | "project.open.response"
       | "project.add.response"
       | "project.remove.response"
-      | "directory_suggestions_response";
+      | "project.directory.suggest.response";
   }
 >;
 const WORKSPACE_OUTBOUND_TYPES = new Set<RawSessionOutboundMessage["type"]>([
   "workspace_update",
   "workspace.create.response",
-  "create_byspace_worktree_response",
-  "fetch_workspaces_response",
-  "open_project_response",
+  "workspace.worktree.create.response",
+  "workspace.list.response",
+  "project.open.response",
   "project.add.response",
   "project.remove.response",
-  "directory_suggestions_response",
+  "project.directory.suggest.response",
 ]);
 function normalizeWorkspaceOutboundMessage(raw: WorkspaceOutboundRaw): SessionOutboundMessage {
   switch (raw.type) {
@@ -3064,7 +3150,7 @@ function normalizeWorkspaceOutboundMessage(raw: WorkspaceOutboundRaw): SessionOu
         },
       };
     case "workspace.create.response":
-    case "create_byspace_worktree_response":
+    case "workspace.worktree.create.response":
       return {
         ...raw,
         payload: {
@@ -3074,12 +3160,12 @@ function normalizeWorkspaceOutboundMessage(raw: WorkspaceOutboundRaw): SessionOu
             : null,
         },
       };
-    case "fetch_workspaces_response":
+    case "workspace.list.response":
       return {
         ...raw,
         payload: normalizeFetchWorkspacesResponsePayload(raw.payload),
       };
-    case "open_project_response": {
+    case "project.open.response": {
       const { workspace, errorCode, ...payload } = raw.payload;
       return {
         ...raw,
@@ -3109,7 +3195,7 @@ function normalizeWorkspaceOutboundMessage(raw: WorkspaceOutboundRaw): SessionOu
         ...raw,
         payload: normalizeProjectRemoveResponsePayload(raw.payload),
       };
-    case "directory_suggestions_response":
+    case "project.directory.suggest.response":
       return {
         ...raw,
         payload: normalizeDirectorySuggestionsResponsePayload(raw.payload),
@@ -3121,21 +3207,21 @@ type CheckoutOutboundRaw = Extract<
   RawSessionOutboundMessage,
   {
     type:
-      | "checkout_pr_status_response"
+      | "checkout.pr.get_status.response"
       | "checkout_status_update"
       | "checkout.forge.get_check_details.response"
-      | "pull_request_timeline_response";
+      | "checkout.pr.timeline.get.response";
   }
 >;
 const CHECKOUT_OUTBOUND_TYPES = new Set<RawSessionOutboundMessage["type"]>([
-  "checkout_pr_status_response",
+  "checkout.pr.get_status.response",
   "checkout_status_update",
   "checkout.forge.get_check_details.response",
-  "pull_request_timeline_response",
+  "checkout.pr.timeline.get.response",
 ]);
 function normalizeCheckoutOutboundMessage(raw: CheckoutOutboundRaw): SessionOutboundMessage {
   switch (raw.type) {
-    case "checkout_pr_status_response":
+    case "checkout.pr.get_status.response":
       return {
         ...raw,
         payload: normalizeCheckoutPrStatusPayload(raw.payload),
@@ -3147,7 +3233,7 @@ function normalizeCheckoutOutboundMessage(raw: CheckoutOutboundRaw): SessionOutb
         ...raw,
         payload: normalizeCheckoutForgeGetCheckDetailsResponsePayload(raw.payload),
       };
-    case "pull_request_timeline_response":
+    case "checkout.pr.timeline.get.response":
       return normalizePullRequestTimelineResponse(
         raw as Parameters<typeof normalizePullRequestTimelineResponse>[0],
       );
@@ -3158,21 +3244,23 @@ type TerminalOutboundRaw = Extract<
   RawSessionOutboundMessage,
   {
     type:
-      | "list_commands_response"
-      | "list_terminals_response"
+      | "agent.commands.list.response"
+      | "terminal.list.response"
+      | "terminal.list.subscribe.response"
       | "terminals_changed"
-      | "create_terminal_response";
+      | "terminal.create.response";
   }
 >;
 const TERMINAL_OUTBOUND_TYPES = new Set<RawSessionOutboundMessage["type"]>([
-  "list_commands_response",
-  "list_terminals_response",
+  "agent.commands.list.response",
+  "terminal.list.response",
+  "terminal.list.subscribe.response",
   "terminals_changed",
-  "create_terminal_response",
+  "terminal.create.response",
 ]);
 function normalizeTerminalOutboundMessage(raw: TerminalOutboundRaw): SessionOutboundMessage {
   switch (raw.type) {
-    case "list_commands_response":
+    case "agent.commands.list.response":
       return {
         ...raw,
         payload: {
@@ -3180,7 +3268,8 @@ function normalizeTerminalOutboundMessage(raw: TerminalOutboundRaw): SessionOutb
           commands: raw.payload.commands.map(normalizeAgentSlashCommand),
         },
       };
-    case "list_terminals_response":
+    case "terminal.list.response":
+    case "terminal.list.subscribe.response":
       return {
         ...raw,
         payload: {
@@ -3196,7 +3285,7 @@ function normalizeTerminalOutboundMessage(raw: TerminalOutboundRaw): SessionOutb
           terminals: raw.payload.terminals.map(normalizeTerminalInfoFields),
         },
       };
-    case "create_terminal_response":
+    case "terminal.create.response":
       return {
         ...raw,
         payload: {
@@ -3214,25 +3303,25 @@ type ConfigOutboundRaw = Extract<
   {
     type:
       | "status"
-      | "get_daemon_config_response"
-      | "set_daemon_config_response"
-      | "read_project_config_response"
-      | "write_project_config_response";
+      | "daemon.config.get.response"
+      | "daemon.config.set.response"
+      | "project.config.read.response"
+      | "project.config.write.response";
   }
 >;
 const CONFIG_OUTBOUND_TYPES = new Set<RawSessionOutboundMessage["type"]>([
   "status",
-  "get_daemon_config_response",
-  "set_daemon_config_response",
-  "read_project_config_response",
-  "write_project_config_response",
+  "daemon.config.get.response",
+  "daemon.config.set.response",
+  "project.config.read.response",
+  "project.config.write.response",
 ]);
 function normalizeConfigOutboundMessage(raw: ConfigOutboundRaw): SessionOutboundMessage {
   switch (raw.type) {
     case "status":
       return { ...raw, payload: normalizeStatusPayload(raw.payload) };
-    case "get_daemon_config_response":
-    case "set_daemon_config_response":
+    case "daemon.config.get.response":
+    case "daemon.config.set.response":
       return {
         ...raw,
         payload: {
@@ -3240,7 +3329,7 @@ function normalizeConfigOutboundMessage(raw: ConfigOutboundRaw): SessionOutbound
           config: normalizeMutableDaemonConfig(raw.payload.config),
         },
       };
-    case "read_project_config_response": {
+    case "project.config.read.response": {
       if (raw.payload.ok === false) return raw as SessionOutboundMessage;
       const { config, ...payload } = raw.payload;
       return {
@@ -3251,7 +3340,7 @@ function normalizeConfigOutboundMessage(raw: ConfigOutboundRaw): SessionOutbound
         },
       };
     }
-    case "write_project_config_response": {
+    case "project.config.write.response": {
       if (raw.payload.ok === false) return raw as SessionOutboundMessage;
       const { config, ...payload } = raw.payload;
       return {

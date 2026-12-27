@@ -1058,7 +1058,7 @@ func (s *Server) backgroundContext() context.Context {
 	return context.Background()
 }
 
-// payload renders the catalog as the body of get_providers_snapshot_response.
+// payload renders the catalog as the body of provider.snapshot.get.response.
 func (c *providerCatalog) payload(requestID, cwd string, notModified bool) map[string]any {
 	if notModified {
 		// The envelope still identifies the catalog: the client reuses the cached body and needs

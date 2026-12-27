@@ -61,7 +61,7 @@ export interface ServerInfoFeatures {
 }
 
 export interface CreateBySpaceWorktreeRequest {
-  type: "create_byspace_worktree_request";
+  type: "workspace.worktree.create.request";
   cwd: string;
   projectId?: string;
   worktreeSlug?: string;
@@ -747,8 +747,8 @@ function __read_CreateBySpaceWorktreeRequest(input: unknown, path: __Path, issue
     } else {
       const __issueCount = issues.length;
       let __parsed: unknown;
-      if (__value !== "create_byspace_worktree_request") {
-      issues.push({ path: path.concat("type"), code: "invalid_value", message: "Expected \"create_byspace_worktree_request\"" });
+      if (__value !== "workspace.worktree.create.request") {
+      issues.push({ path: path.concat("type"), code: "invalid_value", message: "Expected \"workspace.worktree.create.request\"" });
       } else {
         __parsed = __value;
       }
@@ -3365,7 +3365,7 @@ export const prototypeSchemas = {
       return result.data;
     },
   },
-  "create_byspace_worktree_request": {
+  "workspace.worktree.create.request": {
     safeParse(input: unknown): ValidationResult<CreateBySpaceWorktreeRequest> {
       const issues: __Issue[] = [];
       const data = __read_CreateBySpaceWorktreeRequest(input, [], issues);

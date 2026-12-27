@@ -25,7 +25,7 @@ const MODELESS_MODEL = "pi-profile-model";
 type WebSocketMessage = string | Buffer;
 
 interface CreateAgentRequestMessage {
-  type: "create_agent_request";
+  type: "agent.create.request";
   config?: {
     provider?: unknown;
     modeId?: unknown;
@@ -57,7 +57,7 @@ async function recordAndBlockCreateAgentRequest(page: Page): Promise<{
     const server = ws.connectToServer();
     ws.onMessage((message) => {
       const sessionMessage = getSessionMessage(message);
-      if (sessionMessage?.type === "create_agent_request") {
+      if (sessionMessage?.type === "agent.create.request") {
         resolveRequest?.(sessionMessage as unknown as CreateAgentRequestMessage);
         return;
       }

@@ -511,7 +511,7 @@ test("stays in its loading state until both the config and the Chief status arri
     });
     server.onMessage(async (message) => {
       const response = readSessionMessage(message);
-      if (!held.config && response?.type === "get_daemon_config_response") {
+      if (!held.config && response?.type === "daemon.config.get.response") {
         held.config = true;
         await new Promise<void>((resolve) => {
           releases.config = resolve;

@@ -62,8 +62,8 @@ func TestBranchSuggestionsOccupiedBranchesAndSwitchStderr(t *testing.T) {
 	// Even with 0 workspaces, main checkout's on-disk branch is reported as occupied.
 	suggestSink0 := &recordingSink{}
 	suggestRaw0, _ := json.Marshal(map[string]any{"requestId": "s0", "cwd": repo, "limit": 50})
-	srv.handleGitParityOps(context.Background(), suggestSink0, "branch_suggestions_request", suggestRaw0)
-	payload0 := decodeLastSessionPayload(t, suggestSink0, "branch_suggestions_response")
+	srv.handleGitParityOps(context.Background(), suggestSink0, "checkout.suggest_branches.request", suggestRaw0)
+	payload0 := decodeLastSessionPayload(t, suggestSink0, "checkout.suggest_branches.response")
 	occ0, _ := payload0["occupiedBranches"].([]any)
 	var occList0 []string
 	for _, item := range occ0 {
@@ -101,8 +101,8 @@ func TestBranchSuggestionsOccupiedBranchesAndSwitchStderr(t *testing.T) {
 
 	suggestSink := &recordingSink{}
 	suggestRaw, _ := json.Marshal(map[string]any{"requestId": "s1", "cwd": wtDir, "limit": 50})
-	srv.handleGitParityOps(context.Background(), suggestSink, "branch_suggestions_request", suggestRaw)
-	payload := decodeLastSessionPayload(t, suggestSink, "branch_suggestions_response")
+	srv.handleGitParityOps(context.Background(), suggestSink, "checkout.suggest_branches.request", suggestRaw)
+	payload := decodeLastSessionPayload(t, suggestSink, "checkout.suggest_branches.response")
 	occRaw, _ := payload["occupiedBranches"].([]any)
 	var occList []string
 	for _, item := range occRaw {
@@ -125,8 +125,8 @@ func TestBranchSuggestionsOccupiedBranchesAndSwitchStderr(t *testing.T) {
 		"branch":    "main",
 		"create":    false,
 	})
-	srv.handleGitParityOps(context.Background(), switchSink, "checkout_switch_branch_request", switchRaw)
-	switchPayload := decodeLastSessionPayload(t, switchSink, "checkout_switch_branch_response")
+	srv.handleGitParityOps(context.Background(), switchSink, "checkout.switch_branch.request", switchRaw)
+	switchPayload := decodeLastSessionPayload(t, switchSink, "checkout.switch_branch.response")
 	if okVal, _ := switchPayload["success"].(bool); okVal {
 		t.Fatalf("expected switch onto occupied main to fail, got %+v", switchPayload)
 	}

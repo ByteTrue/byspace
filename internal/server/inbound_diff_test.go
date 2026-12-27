@@ -15,13 +15,13 @@ import (
 
 func diffSubscribeMessage(id, requestID, cwd string) map[string]any {
 	return map[string]any{
-		"type": "subscribe_checkout_diff_request", "requestId": requestID,
+		"type": "checkout.diff.subscribe.request", "requestId": requestID,
 		"subscriptionId": id, "cwd": cwd, "compare": map[string]any{"mode": "uncommitted"},
 	}
 }
 
 func diffUnsubscribeMessage(id string) map[string]any {
-	return map[string]any{"type": "unsubscribe_checkout_diff_request", "subscriptionId": id}
+	return map[string]any{"type": "checkout.diff.unsubscribe.request", "requestId": "unsubscribe_" + id, "subscriptionId": id}
 }
 
 func dialDiffSession(t *testing.T, ctx context.Context, srv *Server) *websocket.Conn {
@@ -106,7 +106,7 @@ func TestDiffChangesAreOrderedPerPaneWithoutBlockingAnotherPane(t *testing.T) {
 	sendSessionFrame(t, ctx, ws, diffSubscribeMessage("pane", "replacement", next))
 	sendSessionFrame(t, ctx, ws, diffSubscribeMessage("independent", "other", other))
 	for _, want := range []string{"other", "first", "replacement"} {
-		got := readSessionPayloadUntil(t, ctx, ws, "subscribe_checkout_diff_response", nil)
+		got := readSessionPayloadUntil(t, ctx, ws, "checkout.diff.subscribe.response", nil)
 		if got["requestId"] != want {
 			t.Fatalf("next subscription response = %v, want %s", got, want)
 		}
@@ -172,8 +172,9 @@ func TestPendingDiffSharesSkillsBudgetAndRejectsLostUnsubscribe(t *testing.T) {
 	if got := readSessionPayloadUntil(t, ctx, ws, "rpc_error", nil); got["requestId"] != "overflow" || got["code"] != "resource_limit" {
 		t.Fatalf("wrong request rejected: %v", got)
 	}
-	// Unsubscribe has no request ID. A full queue must cause a reconnect,
-	// not silently retain a subscription the client believes it released.
+	// A full queue cannot acknowledge this unsubscribe. Disconnect so reconnect
+	// restores only the subscriptions the client still owns, rather than
+	// silently retaining one the client believes it released.
 	sendSessionFrame(t, ctx, ws, diffUnsubscribeMessage("pane"))
 	_, _, err := ws.Read(ctx)
 	if websocket.CloseStatus(err) != websocket.StatusTryAgainLater {

@@ -243,19 +243,19 @@ func (r *mcpServerRuntime) mcpScheduleOperation(ctx context.Context, permissions
 		return nil, err
 	}
 	switch operation {
-	case "schedule/inspect":
+	case "schedule.inspect.request":
 		sched, err := r.s.queries().inspectSchedule(id)
 		if err != nil {
 			return nil, err
 		}
 		return mcpScheduleFullOutput(sched)
-	case "schedule/run-once":
+	case "schedule.run_once.request":
 		sched, err := r.s.commands().runScheduleOnce(ctx, id)
 		if err != nil {
 			return nil, err
 		}
 		return mcpScheduleFullOutput(sched)
-	case "schedule/logs":
+	case "schedule.logs.request":
 		runs, err := r.s.queries().scheduleLogs(id)
 		if err != nil {
 			return nil, err
@@ -265,17 +265,17 @@ func (r *mcpServerRuntime) mcpScheduleOperation(ctx context.Context, permissions
 			out = append(out, mcpScheduleMap(run))
 		}
 		return map[string]any{"runs": out}, nil
-	case "schedule/pause":
+	case "schedule.pause.request":
 		if _, err := r.s.commands().pauseSchedule(id); err != nil {
 			return nil, err
 		}
 		return map[string]any{"success": true}, nil
-	case "schedule/resume":
+	case "schedule.resume.request":
 		if _, err := r.s.commands().resumeSchedule(id); err != nil {
 			return nil, err
 		}
 		return map[string]any{"success": true}, nil
-	case "schedule/delete":
+	case "schedule.delete.request":
 		if err := r.s.commands().deleteSchedule(id); err != nil {
 			return nil, err
 		}

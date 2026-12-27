@@ -63,7 +63,7 @@ func TestCreateChildUsesSelectedWorkspaceDirectory(t *testing.T) {
 			WorkspaceID string
 			Labels      map[string]string
 		}
-	}](t, sink, "status")
+	}](t, sink, "agent.create.response")
 	if result.Status != "agent_created" || result.Agent.WorkspaceID != "target" || result.Agent.Labels[ParentAgentIDLabel] != "parent" {
 		t.Fatalf("unexpected child placement: %+v", result)
 	}

@@ -54,7 +54,7 @@ func TestCreateAgentValidatesLaunchSelectionBeforeWorktree(t *testing.T) {
 	}
 	sink := &recordingSink{}
 	srv.handleCreateAgent(t.Context(), sink, raw)
-	status := lastSessionPayload[struct{ Status, RequestID, Error string }](t, sink, "status")
+	status := lastSessionPayload[struct{ Status, RequestID, Error string }](t, sink, "agent.create.response")
 	if status.Status != "agent_create_failed" || status.RequestID != "direct" || status.Error != `unsupported model "missing" for provider "mock"` {
 		t.Fatalf("create: %+v", status)
 	}
@@ -71,7 +71,7 @@ func TestCreateAgentRejectsMixedLaunchSources(t *testing.T) {
 	} {
 		sink := &recordingSink{}
 		srv.handleCreateAgent(t.Context(), sink, []byte(tc.request))
-		status := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+		status := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
 		if status.Status != "agent_create_failed" || status.Error != tc.want {
 			t.Fatalf("%s: %+v", tc.request, status)
 		}
@@ -104,7 +104,7 @@ func TestCreateAgentRejectsUnsupportedDirectComposerSelections(t *testing.T) {
 			}
 			sink := &recordingSink{}
 			srv.handleCreateAgent(t.Context(), sink, raw)
-			status := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+			status := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
 			if status.Status != "agent_create_failed" || !strings.Contains(status.Error, tc.want) {
 				t.Fatalf("direct selection = %+v, want error containing %q", status, tc.want)
 			}
@@ -148,8 +148,8 @@ func TestAgentProfileMatchesComposerLaunch(t *testing.T) {
 	}
 	cwd := t.TempDir()
 	for _, req := range []map[string]any{
-		{"type": "create_agent_request", "requestId": "profile", "agentProfile": "Design", "config": map[string]any{"cwd": cwd}},
-		{"type": "create_agent_request", "requestId": "composer", "config": bundle},
+		{"type": "agent.create.request", "requestId": "profile", "agentProfile": "Design", "config": map[string]any{"cwd": cwd}},
+		{"type": "agent.create.request", "requestId": "composer", "config": bundle},
 	} {
 		bundle["cwd"] = cwd
 		raw, err := json.Marshal(req)
@@ -158,7 +158,7 @@ func TestAgentProfileMatchesComposerLaunch(t *testing.T) {
 		}
 		sink := &recordingSink{}
 		srv.handleCreateAgent(t.Context(), sink, raw)
-		status := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+		status := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
 		if status.Status != "agent_created" {
 			t.Fatalf("%s: %+v", req["requestId"], status)
 		}

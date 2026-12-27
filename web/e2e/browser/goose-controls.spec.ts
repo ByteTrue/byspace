@@ -36,7 +36,7 @@ async function addGoose(page: Page, scenario = ""): Promise<void> {
       const envelope = JSON.parse(raw.toString());
       if (
         envelope.type === "session" &&
-        envelope.message?.type === "set_daemon_config_request" &&
+        envelope.message?.type === "daemon.config.set.request" &&
         envelope.message.config?.providers?.goose
       ) {
         expect(envelope.message.config.providers.goose.command).toEqual(["goose", "acp"]);

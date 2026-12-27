@@ -113,7 +113,7 @@ test("edit timing validates and saves only the current Heartbeat", async ({
 interface WriteObserver {
   page: Page;
   host: IsolatedHostDaemon;
-  type: "schedule/update" | "schedule/delete";
+  type: "schedule.update.request" | "schedule.delete.request";
   releaseUpdate?: Promise<void>;
 }
 
@@ -143,7 +143,11 @@ test("remove a Heartbeat only after confirmation and retry a rejected deletion",
 }) => {
   const { connection } = conversation.workspace;
   const current = await heartbeat(conversation, "Watch release notes");
-  const attempts = await observeWrites({ page, host: conversation.host, type: "schedule/delete" });
+  const attempts = await observeWrites({
+    page,
+    host: conversation.host,
+    type: "schedule.delete.request",
+  });
   await openConversation(page, conversation);
   const pill = page.getByRole("button", { name: "1 Heartbeat", exact: true });
   const remove = page.getByRole("button", { name: "Remove", exact: true });
@@ -195,7 +199,7 @@ test("rejected timing keeps the draft and a double click sends one update", asyn
   const writes = await observeWrites({
     page,
     host: conversation.host,
-    type: "schedule/update",
+    type: "schedule.update.request",
     releaseUpdate: release.promise,
   });
   await openConversation(page, conversation);
@@ -233,14 +237,14 @@ async function holdFirstSave(page: Page, host: IsolatedHostDaemon) {
   await page.routeWebSocket(wsRoutePatternForPort(String(host.port)), (browser) => {
     const server = browser.connectToServer();
     server.onMessage((frame) => {
-      if (typeof frame === "string" && !release && frame.includes('"schedule/update/response"')) {
+      if (typeof frame === "string" && !release && frame.includes('"schedule.update.response"')) {
         release = () => {
           released = true;
           browser.send(frame);
         };
         return;
       }
-      if (released && typeof frame === "string" && frame.includes('"schedule/list/response"')) {
+      if (released && typeof frame === "string" && frame.includes('"schedule.list.response"')) {
         refreshed = true;
       }
       browser.send(frame);
@@ -311,7 +315,7 @@ async function simulateHostOnlyZone(page: Page, host: IsolatedHostDaemon) {
   await page.routeWebSocket(wsRoutePatternForPort(String(host.port)), (browser) => {
     const server = browser.connectToServer();
     server.onMessage((frame) => {
-      if (typeof frame === "string" && frame.includes('"schedule/list/response"')) {
+      if (typeof frame === "string" && frame.includes('"schedule.list.response"')) {
         browser.send(frame.replace('"Factory"', '"Host/Unknown"'));
         return;
       }
@@ -525,9 +529,9 @@ test("failed reads are visible and retry restores the conversation's Heartbeats"
   await page.routeWebSocket(wsRoutePatternForPort(String(conversation.host.port)), (browser) => {
     const server = browser.connectToServer();
     server.onMessage((frame) => {
-      if (failing && typeof frame === "string" && frame.includes('"schedule/list/response"')) {
+      if (failing && typeof frame === "string" && frame.includes('"schedule.list.response"')) {
         const { message } = JSON.parse(frame);
-        if (message?.type === "schedule/list/response") {
+        if (message?.type === "schedule.list.response") {
           browser.send(
             JSON.stringify({
               type: "session",
@@ -535,7 +539,7 @@ test("failed reads are visible and retry restores the conversation's Heartbeats"
                 type: "rpc_error",
                 payload: {
                   requestId: message.payload.requestId,
-                  requestType: "schedule/list",
+                  requestType: "schedule.list.request",
                   code: "schedule_request_failed",
                   error: "Read failed",
                 },
@@ -616,13 +620,13 @@ async function seedRollingHeartbeat(page: Page, { host, agentId }: Conversation)
       browser.send(frame);
     });
     browser.onMessage(async (frame) => {
-      if (!seeded && typeof frame === "string" && frame.includes('"schedule/list"')) {
+      if (!seeded && typeof frame === "string" && frame.includes('"schedule.list.request"')) {
         seeded = true;
         server.send(
           JSON.stringify({
             type: "session",
             message: {
-              type: "schedule/create",
+              type: "schedule.create.request",
               requestId: "seed-rolling-heartbeat",
               target: { type: "agent", agentId },
               prompt: "Check progress",

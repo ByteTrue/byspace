@@ -160,9 +160,9 @@ func runChiefAdopt(args []string, stdout io.Writer) error {
 			return errors.New("run adopt from the main Chief session")
 		}
 		resp, err := c.request(ctx, ws, map[string]any{
-			"type":   "update_agent_request",
+			"type":   "agent.update.request",
 			"labels": map[string]string{agentlabels.ChiefFollowAgentIDLabel: chiefID},
-		}, "update_agent_response")
+		}, "agent.update.response")
 		if err != nil {
 			return err
 		}

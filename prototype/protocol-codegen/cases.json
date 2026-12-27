@@ -876,7 +876,7 @@
         }
       ]
     },
-    "create_byspace_worktree_request": {
+    "workspace.worktree.create.request": {
       "zodSchema": "CreateBySpaceWorktreeRequestSchema",
       "goType": "CreateBySpaceWorktreeRequest",
       "cases": [
@@ -886,7 +886,7 @@
           "structural": "accept",
           "tags": ["structural"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "req-min"
           }
@@ -897,7 +897,7 @@
           "structural": "accept",
           "tags": ["structural", "nested", "unknown-keys"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "projectId": "prj_1",
             "worktreeSlug": "fix-tests",
@@ -920,7 +920,7 @@
           "structural": "accept",
           "tags": ["structural"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "action": "branch-off",
             "refName": "main",
@@ -933,7 +933,7 @@
           "structural": "accept",
           "tags": ["structural", "nested", "nullable", "default", "discriminated-union"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "req-attach",
             "firstAgentContext": {
@@ -1031,7 +1031,7 @@
           "structural": "accept",
           "tags": ["structural", "optional"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "req-prompt-only",
             "firstAgentContext": {
@@ -1045,7 +1045,7 @@
           "structural": "accept",
           "tags": ["structural", "unknown-keys"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "req-unknown",
             "firstAgentContext": {
@@ -1061,7 +1061,7 @@
           "tags": [],
           "note": "Current TextAttachment transform drops contextKind unless it is chat_history; pure structure preserves it.",
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "req-context",
             "firstAgentContext": {
@@ -1084,7 +1084,7 @@
           "errorSchema": "AgentAttachmentSchema",
           "note": "Current AgentAttachmentsSchema accepts any value, filters to valid items, and drops malformed ones. Pure array rejects.",
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "req-mixed",
             "firstAgentContext": {
@@ -1126,7 +1126,7 @@
           "tags": ["acceptance", "error-path"],
           "note": "Current transform turns a non-array into []; pure array rejects.",
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "req-nonarray",
             "firstAgentContext": {
@@ -1144,7 +1144,7 @@
           "structural": "reject",
           "tags": ["acceptance", "error-path"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "req-context-bad",
             "firstAgentContext": {
@@ -1160,7 +1160,7 @@
           "tags": ["acceptance", "error-path", "discriminated-union"],
           "errorSchema": "AgentAttachmentSchema",
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "req-missing-mime",
             "firstAgentContext": {
@@ -1182,7 +1182,7 @@
           "tags": ["acceptance", "error-path", "discriminated-union"],
           "errorSchema": "AgentAttachmentSchema",
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "req-bad-number",
             "firstAgentContext": {
@@ -1205,7 +1205,7 @@
           "tags": ["acceptance", "error-path", "discriminated-union", "nested"],
           "errorSchema": "AgentAttachmentSchema",
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "req-bad-review",
             "firstAgentContext": {
@@ -1255,7 +1255,7 @@
           "structural": "reject",
           "tags": ["structural", "error-path"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "requestId": "r"
           }
         },
@@ -1265,7 +1265,7 @@
           "structural": "reject",
           "tags": ["structural", "error-path"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo"
           }
         },
@@ -1275,7 +1275,7 @@
           "structural": "reject",
           "tags": ["structural", "error-path"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": 12,
             "requestId": "r"
           }
@@ -1286,7 +1286,7 @@
           "structural": "reject",
           "tags": ["structural", "error-path"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "r",
             "action": "rebase"
@@ -1298,7 +1298,7 @@
           "structural": "reject",
           "tags": ["structural", "error-path"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "r",
             "refName": ""
@@ -1310,7 +1310,7 @@
           "structural": "reject",
           "tags": ["structural", "error-path"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "r",
             "nameContext": 42
@@ -1322,7 +1322,7 @@
           "structural": "reject",
           "tags": ["structural", "error-path"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "r",
             "firstAgentContext": "x"
@@ -1334,7 +1334,7 @@
           "structural": "reject",
           "tags": ["structural", "error-path", "nested"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "r",
             "firstAgentContext": {
@@ -1348,7 +1348,7 @@
           "structural": "reject",
           "tags": ["structural", "error-path", "nested"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "r",
             "checkoutSource": {
@@ -1363,7 +1363,7 @@
           "structural": "reject",
           "tags": ["structural", "error-path", "nested"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "r",
             "checkoutSource": {
@@ -1378,7 +1378,7 @@
           "structural": "reject",
           "tags": ["structural", "error-path", "nested"],
           "input": {
-            "type": "create_byspace_worktree_request",
+            "type": "workspace.worktree.create.request",
             "cwd": "/tmp/repo",
             "requestId": "r",
             "checkoutSource": {

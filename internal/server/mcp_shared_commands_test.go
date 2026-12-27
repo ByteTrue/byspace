@@ -25,10 +25,10 @@ func TestMCPManagedWorkspaceCreateBroadcasts(t *testing.T) {
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
 	observer := dialOpenSession(t, ctx, wsURL, "workspace-observer")
 	sendSessionFrame(t, ctx, observer, map[string]any{
-		"type": "fetch_workspaces_request", "requestId": "subscribe-workspaces",
+		"type": "workspace.list.request", "requestId": "subscribe-workspaces",
 		"subscribe": map[string]any{"subscriptionId": "workspace-observer-sub"},
 	})
-	readUntilSessionType(t, ctx, observer, "fetch_workspaces_response", "")
+	readUntilSessionType(t, ctx, observer, "workspace.list.response", "")
 	session, closeSession := connectMCPToolClient(t, ts.URL+"/mcp", token)
 	defer closeSession()
 

@@ -28,7 +28,7 @@ func TestProviderSwitchRetainsChatAndStartsTargetOnlyOnSubmit(t *testing.T) {
 		p := lastSessionPayload[struct {
 			Accepted bool   `json:"accepted"`
 			Error    string `json:"error"`
-		}](t, sink, "send_agent_message_response")
+		}](t, sink, "agent.message.send.response")
 		if !p.Accepted {
 			t.Fatalf("send rejected: %s", p.Error)
 		}

@@ -5,11 +5,11 @@ import {
 } from "./messages";
 import { describe, expect, it } from "vitest";
 
-describe("send_agent_message_request active-turn behavior", () => {
+describe("agent.message.send.request active-turn behavior", () => {
   it("accepts an optional steer intent while retaining interrupt compatibility", () => {
     expect(
       SendAgentMessageRequestSchema.parse({
-        type: "send_agent_message_request",
+        type: "agent.message.send.request",
         requestId: "request-1",
         agentId: "agent-1",
         text: "Follow this instruction",
@@ -19,7 +19,7 @@ describe("send_agent_message_request active-turn behavior", () => {
 
     expect(
       SendAgentMessageRequestSchema.parse({
-        type: "send_agent_message_request",
+        type: "agent.message.send.request",
         requestId: "request-2",
         agentId: "agent-1",
         text: "Use the default behavior",

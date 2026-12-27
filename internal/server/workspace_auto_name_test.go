@@ -130,7 +130,7 @@ func createTestAgent(t *testing.T, srv *Server, payload map[string]any) store.Ag
 		Status  string `json:"status"`
 		AgentID string `json:"agentId"`
 		Error   string `json:"error"`
-	}](t, sink, "status")
+	}](t, sink, "agent.create.response")
 	if created.Status != "agent_created" || created.AgentID == "" {
 		t.Fatalf("handleCreateAgent failed: %+v", created)
 	}

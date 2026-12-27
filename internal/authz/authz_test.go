@@ -21,10 +21,10 @@ func TestSemanticPermissions(t *testing.T) {
 	if reader.AllowsInbound("chief.inbox.ack.request") || reader.AllowsOutbound("chief.inbox.ack.response") || !workspaceWriter.AllowsInbound("chief.inbox.ack.request") || !workspaceWriter.AllowsOutbound("chief.inbox.ack.response") {
 		t.Fatal("only workspace.write can acknowledge Chief inbox reviews")
 	}
-	if !workspaceWriter.AllowsInbound("create_agent_request") {
+	if !workspaceWriter.AllowsInbound("agent.create.request") {
 		t.Fatal("workspace.write should allow creating an agent")
 	}
-	if workspaceWriter.AllowsInbound("get_daemon_config_request") {
+	if workspaceWriter.AllowsInbound("daemon.config.get.request") {
 		t.Fatal("workspace.write must not allow reading daemon configuration")
 	}
 }
@@ -33,29 +33,29 @@ func TestProviderCatalogReadableWithWorkspaceRead(t *testing.T) {
 	workspace := New([]string{"workspace.read"})
 	daemon := New([]string{"daemon.read"})
 	for _, messageType := range []string{
-		"list_available_providers_request",
-		"list_provider_models_request",
+		"provider.availability.list.request",
+		"provider.models.list.request",
 	} {
 		if !workspace.AllowsInbound(messageType) || !daemon.AllowsInbound(messageType) {
 			t.Errorf("workspace.read and daemon.read should allow %s", messageType)
 		}
 	}
 	for _, messageType := range []string{
-		"list_available_providers_response",
-		"list_provider_models_response",
+		"provider.availability.list.response",
+		"provider.models.list.response",
 	} {
 		if !workspace.AllowsOutbound(messageType) || !daemon.AllowsOutbound(messageType) {
 			t.Errorf("workspace.read and daemon.read should allow %s", messageType)
 		}
 	}
 	for _, messageType := range []string{
-		"get_daemon_config_request",
+		"daemon.config.get.request",
 		"daemon.update.get_state.request",
 		"daemon.get_status.request",
 		"diagnostics.request",
-		"get_providers_snapshot_request",
-		"list_provider_modes_request",
-		"list_provider_features_request",
+		"provider.snapshot.get.request",
+		"provider.modes.list.request",
+		"provider.features.list.request",
 	} {
 		if workspace.AllowsInbound(messageType) {
 			t.Errorf("workspace.read must not allow %s", messageType)
@@ -65,13 +65,13 @@ func TestProviderCatalogReadableWithWorkspaceRead(t *testing.T) {
 		}
 	}
 	for _, messageType := range []string{
-		"get_daemon_config_response",
+		"daemon.config.get.response",
 		"daemon.update.get_state.response",
 		"daemon.get_status.response",
 		"diagnostics.response",
-		"get_providers_snapshot_response",
-		"list_provider_modes_response",
-		"list_provider_features_response",
+		"provider.snapshot.get.response",
+		"provider.modes.list.response",
+		"provider.features.list.response",
 	} {
 		if workspace.AllowsOutbound(messageType) {
 			t.Errorf("workspace.read must not allow %s", messageType)
@@ -137,7 +137,7 @@ func TestEmptyPermissionsStillAllowsUnrestricted(t *testing.T) {
 			t.Fatalf("%q must be unrestricted", messageType)
 		}
 	}
-	if empty.AllowsInbound("create_agent_request") {
+	if empty.AllowsInbound("agent.create.request") {
 		t.Fatal("creating an agent requires workspace.write")
 	}
 }
@@ -177,10 +177,10 @@ func TestPermissionAdmissionUsesWorkspaceWriteForBothDirections(t *testing.T) {
 			if got := a.AllowsOutbound("agent.permission.respond.response"); got != tc.canRespond {
 				t.Errorf("permission admission ACK allowed=%v, want %v", got, tc.canRespond)
 			}
-			if got := a.AllowsInbound("fetch_agents_request"); got != tc.canList {
+			if got := a.AllowsInbound("agent.list.request"); got != tc.canList {
 				t.Errorf("permit ls request allowed=%v, want %v", got, tc.canList)
 			}
-			if got := a.AllowsOutbound("fetch_agents_response"); got != tc.canList {
+			if got := a.AllowsOutbound("agent.list.response"); got != tc.canList {
 				t.Errorf("permit ls response allowed=%v, want %v", got, tc.canList)
 			}
 		})
@@ -229,23 +229,10 @@ func TestPermissionClassificationTablesAreConsistent(t *testing.T) {
 	// Requests meant to answer with a response type must keep the same authority in both
 	// directions. One-way requests and status-ack requests are listed explicitly.
 	noPairedResponse := map[string]bool{
-		"archive_agent_request":             true,
-		"connection_heartbeat":              true,
-		"create_agent_request":              true,
-		"delete_agent_request":              true,
-		"hosts.link.ack.request":            true,
-		"hosts.route.close.request":         true,
-		"hosts.route.frame.request":         true,
-		"import_agent_request":              true,
-		"refresh_agent_request":             true,
-		"restart_server_request":            true,
-		"resume_agent_request":              true,
-		"shutdown_server_request":           true,
-		"subscribe_terminals_request":       true,
-		"unsubscribe_checkout_diff_request": true,
-		"unsubscribe_terminal_request":      true,
-		"unsubscribe_terminals_request":     true,
-		"terminal_input":                    true,
+		"connection_heartbeat":      true,
+		"hosts.link.ack.request":    true,
+		"hosts.route.close.request": true,
+		"hosts.route.frame.request": true,
 	}
 	responseExtras := map[string][]string{
 		// An explicit quota refresh is authorized by daemon.manage before dispatch; the
@@ -290,21 +277,15 @@ func pairedResponseType(requestType string) (string, bool) {
 	switch requestType {
 	case "ping":
 		return "pong", true
-	case "register_push_token":
+	case "push.register.request":
 		return "push.register.response", true
-	case "clear_agent_attention":
-		return "clear_agent_attention_response", true
+	case "agent.clear_attention.request":
+		return "agent.clear_attention.response", true
 	case "push.unregister.request":
 		return "push.unregister.response", true
 	}
 	if strings.HasSuffix(requestType, ".request") {
 		return strings.TrimSuffix(requestType, ".request") + ".response", true
-	}
-	if strings.HasSuffix(requestType, "_request") {
-		return strings.TrimSuffix(requestType, "_request") + "_response", true
-	}
-	if strings.Contains(requestType, "/") {
-		return requestType + "/response", true
 	}
 	return "", false
 }
@@ -318,7 +299,7 @@ func mapKeys[T any](values map[string]T) map[string]bool {
 }
 
 func TestResolvedPermissionEventStaysReadableByWorkspaceReaders(t *testing.T) {
-	for _, messageType := range []string{"agent_permission_request", "agent_permission_resolved"} {
+	for _, messageType := range []string{"agent.permission.requested", "agent_permission_resolved"} {
 		reader := New([]string{"workspace.read"})
 		if !reader.AllowsOutbound(messageType) {
 			t.Errorf("workspace.read must receive %s", messageType)
@@ -329,7 +310,7 @@ func TestResolvedPermissionEventStaysReadableByWorkspaceReaders(t *testing.T) {
 func TestStashResponsesUseWriteAuthority(t *testing.T) {
 	writer := New([]string{"workspace.write"})
 	reader := New([]string{"workspace.read"})
-	for _, messageType := range []string{"stash_save_response", "stash_pop_response"} {
+	for _, messageType := range []string{"checkout.stash.save.response", "checkout.stash.pop.response"} {
 		if !writer.AllowsOutbound(messageType) {
 			t.Errorf("workspace.write must receive %s", messageType)
 		}

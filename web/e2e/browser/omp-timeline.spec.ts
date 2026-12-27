@@ -43,7 +43,7 @@ async function addOMP(page: Page): Promise<void> {
     socket.onMessage((raw) => {
       const envelope = JSON.parse(raw.toString());
       const preset = envelope.message?.config?.providers?.omp;
-      if (envelope.message?.type === "set_daemon_config_request" && preset) {
+      if (envelope.message?.type === "daemon.config.set.request" && preset) {
         expect(preset.command).toEqual(["omp", "--mode", "rpc-ui"]);
         // Replace only the executable; preserve and exercise the real catalog argv.
         preset.command = [

@@ -82,7 +82,7 @@ func TestMCPToolPermissionGuardRejectsCounterexamples(t *testing.T) {
 	}
 
 	orphan := cloneMCPPermissionRules(mcpToolPermissionRules)
-	orphan["orphan_tool"] = mcpToolPermissionRule{permission: "workspace.read", operations: []string{"fetch_workspaces_request"}}
+	orphan["orphan_tool"] = mcpToolPermissionRule{permission: "workspace.read", operations: []string{"workspace.list.request"}}
 	if problems := validateMCPToolPermissions(registered, defs, orphan, authz.InboundPermission, authz.DaemonPermissions); !containsProblem(problems, "orphan permission mapping") {
 		t.Fatalf("orphan mapping entry was not rejected: %v", problems)
 	}

@@ -122,7 +122,7 @@ export const WorkspaceStateBucketSchema = z.enum([
 ]);
 
 export const FetchWorkspacesRequestMessageSchema = z.object({
-  type: z.literal("fetch_workspaces_request"),
+  type: z.literal("workspace.list.request"),
   requestId: z.string(),
   filter: z
     .object({
@@ -246,7 +246,7 @@ export const WorkspaceRecoveryRestoreResponseSchema = z.object({
 });
 
 export const DirectorySuggestionsRequestSchema = z.object({
-  type: z.literal("directory_suggestions_request"),
+  type: z.literal("project.directory.suggest.request"),
   query: z.string(),
   cwd: z.string().optional(),
   includeFiles: z.boolean().optional(),
@@ -257,14 +257,14 @@ export const DirectorySuggestionsRequestSchema = z.object({
 });
 
 export const BySpaceWorktreeListRequestSchema = z.object({
-  type: z.literal("byspace_worktree_list_request"),
+  type: z.literal("workspace.worktree.list.request"),
   cwd: z.string().optional(),
   repoRoot: z.string().optional(),
   requestId: z.string(),
 });
 
 export const BySpaceWorktreeArchiveRequestSchema = z.object({
-  type: z.literal("byspace_worktree_archive_request"),
+  type: z.literal("workspace.worktree.archive.request"),
   force: z.boolean().optional(),
   worktreePath: z.string().optional(),
   repoRoot: z.string().optional(),
@@ -287,7 +287,7 @@ export const FirstAgentContextSchema = z.object({
 });
 
 export const CreateBySpaceWorktreeRequestSchema = z.object({
-  type: z.literal("create_byspace_worktree_request"),
+  type: z.literal("workspace.worktree.create.request"),
   cwd: z.string(),
   projectId: z.string().optional(),
   worktreeSlug: z.string().optional(),
@@ -300,7 +300,7 @@ export const CreateBySpaceWorktreeRequestSchema = z.object({
 });
 
 export const WorkspaceSetupStatusRequestSchema = z.object({
-  type: z.literal("workspace_setup_status_request"),
+  type: z.literal("workspace.setup.get_status.request"),
   workspaceId: z.string(),
   requestId: z.string(),
 });
@@ -312,7 +312,7 @@ export const WorkspaceSetupRunRequestSchema = z.object({
 });
 
 export const OpenProjectRequestSchema = z.object({
-  type: z.literal("open_project_request"),
+  type: z.literal("project.open.request"),
   // Path used only for workspace lookup/creation. Use the returned workspace.id for all subsequent references.
   cwd: z.string(),
   requestId: z.string(),
@@ -375,7 +375,7 @@ export const WorkspaceArchiveUndoRequestSchema = z.object({
 });
 
 export const ArchiveWorkspaceRequestSchema = z.object({
-  type: z.literal("archive_workspace_request"),
+  type: z.literal("workspace.archive.request"),
   force: z.boolean().optional(),
   workspaceId: z.string(),
   requestId: z.string(),
@@ -571,7 +571,7 @@ export const WorkspaceProjectDescriptorPayloadSchema = z.object({
 });
 
 export const FetchWorkspacesResponseMessageSchema = z.object({
-  type: z.literal("fetch_workspaces_response"),
+  type: z.literal("workspace.list.response"),
   payload: z.object({
     requestId: z.string(),
     subscriptionId: z.string().nullable().optional(),
@@ -758,7 +758,7 @@ export const WorkspaceSetupRunResponseMessageSchema = z.object({
 });
 
 export const WorkspaceSetupStatusResponseMessageSchema = z.object({
-  type: z.literal("workspace_setup_status_response"),
+  type: z.literal("workspace.setup.get_status.response"),
   payload: z.object({
     requestId: z.string(),
     workspaceId: z.string(),
@@ -767,7 +767,7 @@ export const WorkspaceSetupStatusResponseMessageSchema = z.object({
 });
 
 export const OpenProjectResponseMessageSchema = z.object({
-  type: z.literal("open_project_response"),
+  type: z.literal("project.open.response"),
   payload: z.object({
     requestId: z.string(),
     workspace: WorkspaceDescriptorPayloadSchema.nullable(),
@@ -865,17 +865,6 @@ export const ProjectGithubCloneResponseSchema = z.object({
   }),
 });
 
-export const StartWorkspaceScriptResponseMessageSchema = z.object({
-  type: z.literal("start_workspace_script_response"),
-  payload: z.object({
-    requestId: z.string(),
-    workspaceId: z.string(),
-    scriptName: z.string(),
-    terminalId: z.string().nullable(),
-    error: z.string().nullable(),
-  }),
-});
-
 const WorkspaceScriptOperationPayloadSchema = z.object({
   requestId: z.string(),
   workspaceId: z.string(),
@@ -892,7 +881,9 @@ export const WorkspaceScriptListResponseMessageSchema = z.object({
 
 export const WorkspaceScriptStartResponseMessageSchema = z.object({
   type: z.literal("workspace.script.start.response"),
-  payload: WorkspaceScriptOperationPayloadSchema,
+  payload: WorkspaceScriptOperationPayloadSchema.extend({
+    terminalId: z.string().nullable(),
+  }),
 });
 
 export const WorkspaceScriptStopResponseMessageSchema = z.object({
@@ -923,7 +914,7 @@ export const WorkspaceArchiveUndoResponseMessageSchema = z.object({
 });
 
 export const ArchiveWorkspaceResponseMessageSchema = z.object({
-  type: z.literal("archive_workspace_response"),
+  type: z.literal("workspace.archive.response"),
   payload: z.object({
     requestId: z.string(),
     workspaceId: z.string(),
@@ -979,7 +970,7 @@ export const WorkspaceMarkUnreadResponseSchema = z.object({
 });
 
 export const DirectorySuggestionsResponseSchema = z.object({
-  type: z.literal("directory_suggestions_response"),
+  type: z.literal("project.directory.suggest.response"),
   payload: z.object({
     directories: z.array(z.string()),
     entries: z
@@ -1003,7 +994,7 @@ const BySpaceWorktreeSchema = z.object({
 });
 
 export const BySpaceWorktreeListResponseSchema = z.object({
-  type: z.literal("byspace_worktree_list_response"),
+  type: z.literal("workspace.worktree.list.response"),
   payload: z.object({
     worktrees: z.array(BySpaceWorktreeSchema),
     error: CheckoutErrorSchema.nullable(),
@@ -1012,7 +1003,7 @@ export const BySpaceWorktreeListResponseSchema = z.object({
 });
 
 export const BySpaceWorktreeArchiveResponseSchema = z.object({
-  type: z.literal("byspace_worktree_archive_response"),
+  type: z.literal("workspace.worktree.archive.response"),
   payload: z.object({
     success: z.boolean(),
     removedAgents: z.array(z.string()).optional(),
@@ -1023,7 +1014,7 @@ export const BySpaceWorktreeArchiveResponseSchema = z.object({
 });
 
 export const CreateBySpaceWorktreeResponseSchema = z.object({
-  type: z.literal("create_byspace_worktree_response"),
+  type: z.literal("workspace.worktree.create.response"),
   payload: z.object({
     workspace: WorkspaceDescriptorPayloadSchema.nullable(),
     error: z.string().nullable(),

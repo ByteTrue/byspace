@@ -431,13 +431,13 @@ async function expectInterruptedTurnOrderAfterReconnect(
     await page.getByRole("button", { name: "Send queued message now" }).click();
     const promptRow = page.getByTestId("user-message").filter({ hasText: prompt });
     await expect(promptRow).toBeVisible();
-    await gate.waitForServerMessage("send_agent_message_response");
+    await gate.waitForServerMessage("agent.message.send.response");
     await gate.drop();
     await agent.connection.agent.waitForFinish(agent.agentId, 30_000);
     gate.setAgentStreamSuppressed(false);
     gate.forceNextTimelineEpochReset();
     gate.restoreFresh();
-    await gate.waitForServerMessage("fetch_agent_timeline_response", 2);
+    await gate.waitForServerMessage("agent.timeline.get.response", 2);
     const response = page.getByText("(end of synthetic stream)", { exact: true }).last();
     await expect(promptRow).toBeVisible();
     await expect(response).toBeVisible();
@@ -526,18 +526,18 @@ async function expectCompletedSubmissionClearsAfterMissedRunningTransition(
     await openAgentRoute(page, { workspaceId: agent.workspaceId, agentId: agent.agentId });
     await expectComposerVisible(page);
     await expectAgentIdle(page);
-    gate.holdNextConnectionRequest("send_agent_message_request");
+    gate.holdNextConnectionRequest("agent.message.send.request");
     const userMessage = await submitImageOnlyMessage(page);
     await gate.waitForHeldConnectionRequest();
     gate.setServerMessageSuppressed("agent_update", true);
     gate.releaseHeldConnectionRequest();
-    await gate.waitForServerMessage("send_agent_message_response");
+    await gate.waitForServerMessage("agent.message.send.response");
     await expect(userMessage).toHaveAttribute("aria-busy", "false");
     await gate.drop();
     await agent.connection.agent.waitForFinish(agent.agentId, 30_000);
     gate.setServerMessageSuppressed("agent_update", false);
     gate.restoreFresh();
-    await gate.waitForServerMessage("fetch_agent_timeline_response", 2);
+    await gate.waitForServerMessage("agent.timeline.get.response", 2);
     await expect(page.getByText("(end of synthetic stream)", { exact: true }).last()).toBeVisible();
     await expect(page.getByTestId("turn-working-indicator")).toHaveCount(0);
     await expect(userMessage).toHaveAttribute("aria-busy", "false");
@@ -563,7 +563,7 @@ async function expectProviderAcknowledgementBeforeRpcAcceptanceSettlesSubmission
     await expectComposerVisible(page);
     await expectAgentIdle(page);
     gate.setServerMessageSuppressed("agent_update", true);
-    gate.holdNextServerMessage("send_agent_message_response");
+    gate.holdNextServerMessage("agent.message.send.response");
     const userMessage = await submitMessageWithImage(page, prompt);
     await gate.waitForHeldServerMessage();
     await gate.waitForAgentStreamItem("user_message");
@@ -641,7 +641,7 @@ async function expectStaleCanonicalPagePreservesNewerLiveOutput(
       .click();
     await expectAgentIdle(page);
 
-    gate.holdNextServerMessage("fetch_agent_timeline_response");
+    gate.holdNextServerMessage("agent.timeline.get.response");
     gate.requestTimelineTail(agent.agentId);
     await gate.waitForHeldServerMessage();
     gate.truncateHeldTimelineAfterLast("tool_call");
@@ -678,7 +678,7 @@ async function expectCanonicalOrderWinsAcrossOverlappingConnections(
     await openAgentRoute(page, { workspaceId: agent.workspaceId, agentId: agent.agentId });
     await expectComposerVisible(page);
     await expectAgentIdle(page);
-    gate.holdNextConnectionRequest("send_agent_message_request");
+    gate.holdNextConnectionRequest("agent.message.send.request");
     const localRow = await submitMessageWithImage(page, localPrompt);
     await gate.waitForHeldConnectionRequest();
 
@@ -812,7 +812,7 @@ test.describe("Agent message submission", () => {
     page,
   }, testInfo) => {
     const gate = await installDaemonWebSocketGate(page);
-    const catalogs = gate.deferServerReplies("get_providers_snapshot_response");
+    const catalogs = gate.deferServerReplies("provider.snapshot.get.response");
     gate.setServerMessageSuppressed("providers_snapshot_update", true);
     const workspace = await seedWorkspace({
       repoPrefix: `draft-provider-loading-${testInfo.workerIndex}-`,
@@ -965,7 +965,7 @@ test.describe("Agent message submission", () => {
       await submitMessage(page, "Keep running while the next prompt is submitted.");
       await expectAgentReadyToInterrupt(page);
 
-      gate.holdNextConnectionRequest("send_agent_message_request");
+      gate.holdNextConnectionRequest("agent.message.send.request");
       await fillComposerDraft(page, "Replace the running turn without duplicating its action.");
       await expect(page.getByRole("button", { name: "Send and steer", exact: true })).toHaveCount(
         1,
@@ -999,15 +999,15 @@ test.describe("Agent message submission", () => {
     try {
       await openAgentRoute(page, agent);
       await expectAgentIdle(page);
-      gate.holdNextServerMessage("send_agent_message_response");
+      gate.holdNextServerMessage("agent.message.send.response");
       await submitMessage(page, prompt);
-      await gate.waitForHeldServerMessage("send_agent_message_response");
+      await gate.waitForHeldServerMessage("agent.message.send.response");
       await page.reload();
       await expectComposerVisible(page);
       await gate.waitForServerMessage("agent.message.get_delivery.response");
       await expect(page.getByRole("alert").filter({ hasText: prompt })).toHaveCount(0);
       await expect(page.getByText(prompt, { exact: true })).toHaveCount(1);
-      expect(gate.getConnectionRequests("send_agent_message_request")).toHaveLength(1);
+      expect(gate.getConnectionRequests("agent.message.send.request")).toHaveLength(1);
     } finally {
       gate.restore();
       await agent.cleanup();
@@ -1028,23 +1028,23 @@ test.describe("Agent message submission", () => {
     try {
       await openAgentRoute(page, agent);
       await expectAgentIdle(page);
-      first.holdNextConnectionRequest("send_agent_message_request");
+      first.holdNextConnectionRequest("agent.message.send.request");
       await submitMessage(page, prompt);
       await first.waitForHeldConnectionRequest();
-      const [sent] = first.getConnectionRequests("send_agent_message_request");
+      const [sent] = first.getConnectionRequests("agent.message.send.request");
       await page.close();
       await openAgentRoute(replacement, agent);
       await expectAgentIdle(replacement);
       const alert = replacement.getByRole("alert").filter({ hasText: prompt });
       await expect(alert).toContainText("Delivery unconfirmed");
       await next.waitForServerMessage("agent.message.get_delivery.response");
-      expect(next.getConnectionRequests("send_agent_message_request")).toHaveLength(0);
+      expect(next.getConnectionRequests("agent.message.send.request")).toHaveLength(0);
       await alert.getByRole("button", { name: "Retry", exact: true }).click();
-      await next.waitForServerMessage("send_agent_message_response");
+      await next.waitForServerMessage("agent.message.send.response");
       await expect(alert).toHaveCount(0);
       expect(sent.messageId).toBeTruthy();
       expect(
-        next.getConnectionRequests("send_agent_message_request").map((item) => item.messageId),
+        next.getConnectionRequests("agent.message.send.request").map((item) => item.messageId),
       ).toEqual([sent.messageId]);
     } finally {
       first.restore();
@@ -1065,7 +1065,7 @@ test.describe("Agent message submission", () => {
     try {
       await openAgentRoute(page, agent);
       await expectAgentIdle(page);
-      gate.holdNextConnectionRequest("send_agent_message_request");
+      gate.holdNextConnectionRequest("agent.message.send.request");
       await submitMessage(page, "Check this only once");
       await gate.waitForHeldConnectionRequest();
       await page.reload();
@@ -1076,7 +1076,7 @@ test.describe("Agent message submission", () => {
       await page.reload();
       await expectComposerVisible(page);
       await expect(alert).toHaveCount(0);
-      expect(gate.getConnectionRequests("send_agent_message_request")).toHaveLength(1);
+      expect(gate.getConnectionRequests("agent.message.send.request")).toHaveLength(1);
     } finally {
       gate.restore();
       await agent.cleanup();
@@ -1102,7 +1102,7 @@ test.describe("Agent message submission", () => {
       await fillComposerDraft(page, "Keep my draft");
       await page.reload();
       await expectComposerDraft(page, "Keep my draft");
-      expect(gate.getConnectionRequests("send_agent_message_request")).toHaveLength(1);
+      expect(gate.getConnectionRequests("agent.message.send.request")).toHaveLength(1);
       await expect(
         page.getByRole("button", { name: "Send queued message now", exact: true }),
       ).toBeVisible();
@@ -1113,7 +1113,7 @@ test.describe("Agent message submission", () => {
       await page.reload();
       await expectComposerDraft(page, "Keep my draft");
       await expect(page.getByRole("button", { name: "Send queued message now" })).toHaveCount(0);
-      expect(gate.getConnectionRequests("send_agent_message_request")).toHaveLength(1);
+      expect(gate.getConnectionRequests("agent.message.send.request")).toHaveLength(1);
     } finally {
       gate.restore();
       await agent.cleanup();
@@ -1133,17 +1133,17 @@ test.describe("Agent message submission", () => {
       await openAgentRoute(page, agent);
       await expectComposerVisible(page);
       // Agent activity can reach the browser before the send acknowledgement.
-      gate.holdNextServerMessage("send_agent_message_response");
+      gate.holdNextServerMessage("agent.message.send.response");
       await submitMessage(page, "Keep running until the queued turn is ready.");
-      await gate.waitForHeldServerMessage("send_agent_message_response");
+      await gate.waitForHeldServerMessage("agent.message.send.response");
       await expectRunningAgentChrome(page, title);
       await queueMessage(page, secondPrompt);
       await expect(page.getByRole("button", { name: "Send queued message now" })).toBeVisible();
 
       await expectComposerDraft(page, "");
-      expect(gate.getConnectionRequests("send_agent_message_request")).toHaveLength(1);
-      gate.releaseHeldServerMessage("send_agent_message_response");
-      gate.holdNextServerMessage("cancel_agent_response");
+      expect(gate.getConnectionRequests("agent.message.send.request")).toHaveLength(1);
+      gate.releaseHeldServerMessage("agent.message.send.response");
+      gate.holdNextServerMessage("agent.cancel.response");
       await page.getByRole("button", { name: "Stop agent", exact: true }).click();
       await gate.waitForHeldServerMessage();
 
@@ -1153,7 +1153,7 @@ test.describe("Agent message submission", () => {
       await expectRunningAgentChrome(page, title);
       await expectAgentReadyToInterrupt(page);
 
-      gate.holdNextConnectionRequest("cancel_agent_request");
+      gate.holdNextConnectionRequest("agent.cancel.request");
       await page.getByRole("button", { name: "Stop agent", exact: true }).click();
       await gate.waitForHeldConnectionRequest();
       await expect(
@@ -1166,8 +1166,8 @@ test.describe("Agent message submission", () => {
       ).toBeVisible();
       gate.releaseHeldConnectionRequest();
       await expectVisibleAgentSurfacesIdle(page);
-      expect(gate.getConnectionRequests("send_agent_message_request")).toHaveLength(2);
-      expect(gate.getConnectionRequests("cancel_agent_request")).toHaveLength(2);
+      expect(gate.getConnectionRequests("agent.message.send.request")).toHaveLength(2);
+      expect(gate.getConnectionRequests("agent.cancel.request")).toHaveLength(2);
     } finally {
       await agent.cleanup();
     }
@@ -1273,7 +1273,7 @@ test.describe("Agent message submission", () => {
         try {
           await openAgentRoute(page, agent);
           await expectAgentIdle(page);
-          gate.holdNextConnectionRequest("send_agent_message_request");
+          gate.holdNextConnectionRequest("agent.message.send.request");
           if (change === "typed") {
             await attachImageFromMenu(page, IMAGE);
             await expectAttachmentPill(page, "composer-image-attachment-pill");
@@ -1294,7 +1294,7 @@ test.describe("Agent message submission", () => {
           };
           await expectFollowUp();
           gate.releaseHeldConnectionRequest();
-          await gate.waitForServerMessage("send_agent_message_response");
+          await gate.waitForServerMessage("agent.message.send.response");
           if (rejected)
             await expect(
               page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),
@@ -1307,11 +1307,11 @@ test.describe("Agent message submission", () => {
             await expect(
               page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),
             ).toHaveCount(0);
-            await gate.waitForServerMessage("send_agent_message_response", 2);
+            await gate.waitForServerMessage("agent.message.send.response", 2);
             await expect(retry).toHaveCount(0);
             await expectFollowUp();
           }
-          const sends = gate.getConnectionRequests("send_agent_message_request");
+          const sends = gate.getConnectionRequests("agent.message.send.request");
           expect(sends).toHaveLength(rejected ? 2 : 1);
           for (const send of sends) {
             expect(send).toMatchObject({ agentId: agent.agentId, text: "First prompt" });
@@ -1346,7 +1346,7 @@ test.describe("Agent message submission", () => {
     try {
       await openAgentRoute(page, agent);
       await expectAgentIdle(page);
-      gate.holdNextConnectionRequest("send_agent_message_request");
+      gate.holdNextConnectionRequest("agent.message.send.request");
       await attachImageFromMenu(page, IMAGE);
       await expectAttachmentPill(page, "composer-image-attachment-pill");
       await submitMessage(page, "First prompt");
@@ -1356,7 +1356,7 @@ test.describe("Agent message submission", () => {
       const retry = page.getByRole("button", { name: "Retry", exact: true });
       await expect(retry).toBeVisible();
       await submitMessage(page, "Follow up B");
-      await gate.waitForServerMessage("send_agent_message_response", 2);
+      await gate.waitForServerMessage("agent.message.send.response", 2);
       await expectAgentIdle(page);
       await page.screenshot({ path: testInfo.outputPath("after-b.png") });
 
@@ -1365,9 +1365,9 @@ test.describe("Agent message submission", () => {
       await expectComposerVisible(page);
       await expect(retry).toBeEnabled();
       await retry.click();
-      await gate.waitForServerMessage("send_agent_message_response", 3);
+      await gate.waitForServerMessage("agent.message.send.response", 3);
       await expect(retry).toHaveCount(0);
-      const sends = gate.getConnectionRequests("send_agent_message_request");
+      const sends = gate.getConnectionRequests("agent.message.send.request");
       expect(sends).toHaveLength(3);
       expect(sends[0]).toMatchObject({ text: "First prompt", images: [{ mimeType: "image/png" }] });
       expect(sends[1]).toMatchObject({ text: "Follow up B" });
@@ -1408,8 +1408,8 @@ test.describe("Agent message submission", () => {
       await page.goBack();
       await expectComposerVisible(page);
       await expectAgentReadyToInterrupt(page);
-      const sendsBefore = gate.getConnectionRequestCount("send_agent_message_request");
-      const cancelsBefore = gate.getConnectionRequestCount("cancel_agent_request");
+      const sendsBefore = gate.getConnectionRequestCount("agent.message.send.request");
+      const cancelsBefore = gate.getConnectionRequestCount("agent.cancel.request");
 
       await submitMessageThatWillBeRejected(page, prompt);
       await expectRejectedSubmissionRestored(page, {
@@ -1418,9 +1418,9 @@ test.describe("Agent message submission", () => {
         preservesActiveTurn: true,
       });
 
-      expect(gate.getConnectionRequestCount("send_agent_message_request")).toBe(sendsBefore + 1);
-      expect(gate.getConnectionRequestCount("cancel_agent_request")).toBe(cancelsBefore);
-      expect(gate.getConnectionRequests("send_agent_message_request").at(-1)).toMatchObject({
+      expect(gate.getConnectionRequestCount("agent.message.send.request")).toBe(sendsBefore + 1);
+      expect(gate.getConnectionRequestCount("agent.cancel.request")).toBe(cancelsBefore);
+      expect(gate.getConnectionRequests("agent.message.send.request").at(-1)).toMatchObject({
         text: prompt,
         activeTurnBehavior: "steer",
       });
@@ -1445,12 +1445,12 @@ test.describe("Agent message submission", () => {
       await page.goBack();
       await expectComposerVisible(page);
       await expectAgentReadyToInterrupt(page);
-      gate.holdNextServerMessage("send_agent_message_response");
+      gate.holdNextServerMessage("agent.message.send.response");
       await submitMessage(page, "hello");
-      await gate.waitForHeldServerMessage("send_agent_message_response");
+      await gate.waitForHeldServerMessage("agent.message.send.response");
       await expect(page.getByText("hello", { exact: true })).toHaveCount(1);
       await expect(page.getByText(/^Worked for/)).toHaveCount(0);
-      gate.releaseHeldServerMessage("send_agent_message_response");
+      gate.releaseHeldServerMessage("agent.message.send.response");
       await expect(page.getByText("hello", { exact: true })).toHaveCount(1);
     } finally {
       gate.restore();

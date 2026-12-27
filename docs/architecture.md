@@ -82,8 +82,8 @@ live behind the module that owns their state (`agent_runtime.go`, `provider_cata
 `checkout_tracker.go`, `access_control.go`, `connection_registry.go`), not in one handler file per
 domain (see [ADR-0014](adr/0014-server-deep-modules-and-concurrency-invariants.md)).
 
-**Restart and stop belong to the process owner.** `restart_server_request` and
-`shutdown_server_request` are acknowledged with a status frame, then queued to the process that
+**Restart and stop belong to the process owner.** `daemon.restart.request` and
+`daemon.shutdown.request` are acknowledged with a status frame, then queued to the process that
 owns the daemon: a server cannot restart itself. The owner stops serving, drops the pid lock and,
 for a restart, spawns its replacement with the flags it was given — or exits for the service manager
 to restart when one owns it. Every ask is kept and handed over in order, so a restart pressed while
@@ -167,7 +167,7 @@ rules, shared-bucket ownership, cross-layer directory cycles, and the alias.
 - `SessionContext` wraps the daemon client for the active session
 - Composer UI and submit/draft behavior live in `web/src/composer/`; screens and panels should integrate it from there instead of dropping composer internals into `components/`, `hooks/`, or `screens/workspace/`
 - Timeline reducers in `timeline/session-stream-reducers.ts` handle compaction, gap detection, sequence-based deduplication
-- Timeline sync correctness is documented in [docs/timeline-sync.md](timeline-sync.md): live streams are for immediacy, `fetch_agent_timeline_request` is authoritative, and catch-up is paged but complete.
+- Timeline sync correctness is documented in [docs/timeline-sync.md](timeline-sync.md): live streams are for immediacy, `agent.timeline.get.request` is authoritative, and catch-up is paged but complete.
 
 Consumers request directory or timeline data without choosing memory, cache, or network. The owner
 publishes an accepted cache hit and then reconciles it over the existing network path. A miss or an
@@ -282,7 +282,7 @@ There is no dedicated welcome message; after an accepted `hello` the daemon emit
 
 **Top-level WS envelopes** are `hello`, `hello.rejected`, `ping`/`pong`, and `session` (which wraps the rich union of session messages).
 
-Session messages are dispatched concurrently, the way Node's `void dispatchSessionMessage(...)` does: the read loop must not await a handler, or one slow RPC delays every frame behind it. A `send_agent_message` used to sit ~950ms behind a `checkout_pr_status` plus two provider snapshots. The exceptions are the messages that register socket-scoped state (`file.upload.request` before its binary chunks, and the terminal/file/diff/timeline subscriptions); those run inline because the next frame depends on the registration.
+Session messages are dispatched concurrently, the way Node's `void dispatchSessionMessage(...)` does: the read loop must not await a handler, or one slow RPC delays every frame behind it. A `agent.message.send.request` used to sit ~950ms behind a `checkout.pr.get_status.request` plus two provider snapshots. The exceptions are the messages that register socket-scoped state (`file.upload.request` before its binary chunks, and the terminal/file/diff/timeline subscriptions); those run inline because the next frame depends on the registration.
 
 Connection liveness checks use the top-level JSON `ping`/`pong` envelope, not a session RPC or RFC6455 control ping. Connections ping every 10 seconds, beginning one interval after connecting. The first ping claims an application-ownership lease for that physical socket, all later inbound activity renews it, and the daemon forcibly terminates the socket if the lease expires. A raw socket that never sends an application ping never enters this lease and is not closed for omitting one. Session RPC timeouts are operation failures and must not be treated as proof that the socket is dead.
 
@@ -297,9 +297,9 @@ New session RPCs use dotted names with `.request` and `.response` suffixes, such
 - `agent_update` — Agent state changed (status, title, labels)
 - `agent_stream` — New timeline event from a running agent
 - `workspace_update`, `script_status_update`, `workspace_setup_progress` — Workspace state
-- `agent_permission_request` / `agent_permission_resolved` — Tool-call permission flow
+- `agent.permission.requested` / `agent_permission_resolved` — Tool-call permission flow
 - `agent_deleted`, `agent_archived`, `agent_list`
-- `checkout_status_update`, `checkout_diff_update`, and the full `checkout_*` request/response set for git operations
+- `checkout_status_update`, `checkout_diff_update`, and the full `checkout.*` request/response set for git operations
 
 Agent snapshots carry the daemon-owned active turn identity, and turn lifecycle
 stream events carry the same `turnId`. The client normalizes status once at the
@@ -308,7 +308,7 @@ directory boundary rather than maintaining a second activity model.
 - Terminal subscribe/input/capture commands
 - Request/response pairs for fetch, list, create, etc., correlated by `requestId`; failures use `rpc_error`
 
-`directory_suggestions_request` is one daemon-owned filesystem search capability. The daemon
+`project.directory.suggest.request` is one daemon-owned filesystem search capability. The daemon
 configures the same `searchDirectoryEntries` engine with a root, output format, path-query policy,
 entry-kind filters, match mode, blank-query behavior, and hidden-directory traversal policy. A
 request without `cwd` searches the host home for absolute project paths; a request with `cwd`

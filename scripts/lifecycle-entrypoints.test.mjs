@@ -105,7 +105,7 @@ test("a lifecycle ask in scripts, workers or build fails", () => {
   const stray = [
     {
       file: "scripts/stray-lifecycle.mjs",
-      source: 'const type = "restart_server_request";',
+      source: 'const type = "daemon.restart.request";',
     },
     {
       file: "workers/relay/stray_lifecycle.go",
@@ -132,7 +132,7 @@ test("a lifecycle ask in scripts, workers or build fails", () => {
       {
         file: "internal/server/server.go",
         source:
-          'func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw json.RawMessage) { _ = "restart_server_request" }',
+          'func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw json.RawMessage) { _ = "daemon.restart.request" }',
       },
     ]),
     [],
@@ -242,7 +242,7 @@ test("the web reaches the daemon's lifecycle only through its connection layer",
     assert.ok(methods.has(expected), `${WEB_CONNECTION_FILE} no longer has ${expected}`);
   }
 
-  const wire = matches(new RegExp(LIFECYCLE_ASKS.map(escape).join("|")), {
+  const wire = matches(lifecycleAskPattern(), {
     files: (file) => file.startsWith("web/src/"),
   });
   const outside = wire.filter(
