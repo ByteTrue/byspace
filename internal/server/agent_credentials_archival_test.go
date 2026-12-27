@@ -323,3 +323,114 @@ func TestAgentCredentialRevocationDeletionFailureFailsClosed(t *testing.T) {
 		t.Fatalf("surviving credential authenticated as %q after failed deletion", agentID)
 	}
 }
+
+func TestAgentCredentialAdmissionRevalidatesAgentStateBeforeRegistration(t *testing.T) {
+	t.Setenv("BYSPACE_NODE_ENV", "development")
+	cases := []struct {
+		name       string
+		invalidate func(*testing.T, *Server, string)
+	}{
+		{
+			name: "archive",
+			invalidate: func(t *testing.T, srv *Server, agentID string) {
+				t.Helper()
+				if err := srv.archiveAgentByID(context.Background(), agentID, "archive_admission_race"); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "delete",
+			invalidate: func(t *testing.T, srv *Server, agentID string) {
+				t.Helper()
+				if err := srv.commands().deleteAgent(context.Background(), agentID); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "revoke",
+			invalidate: func(t *testing.T, srv *Server, agentID string) {
+				t.Helper()
+				if err := srv.revokeAgentCredential(agentID); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newIsolatedTestServer(t, t.TempDir())
+			rec := store.AgentRecord{ID: "agt_admission_race_" + tc.name, Cwd: t.TempDir(), Provider: "mock"}
+			if err := srv.store.UpsertAgent(rec); err != nil {
+				t.Fatal(err)
+			}
+			token, err := srv.ensureAgentCredential(rec.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			httpServer := httptest.NewServer(srv)
+			defer httpServer.Close()
+
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			var enterOnce sync.Once
+			var releaseOnce sync.Once
+			releaseAdmission := func() { releaseOnce.Do(func() { close(release) }) }
+			t.Cleanup(releaseAdmission)
+			srv.accessControl.beforeAdmission = func() {
+				enterOnce.Do(func() {
+					close(entered)
+					<-release
+				})
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(httpServer.URL, "http")+"/ws", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ws.CloseNow()
+			hello, _ := json.Marshal(map[string]any{
+				"type": "hello", "clientId": "agent-admission-race-" + tc.name, "clientType": "cli",
+				"protocolVersion": WSProtocolVersion,
+				"auth":            map[string]any{"kind": "agentCredential", "token": token},
+			})
+			if err := ws.Write(ctx, websocket.MessageText, hello); err != nil {
+				t.Fatal(err)
+			}
+			awaitSignal(t, entered, "agent credential hello reaches the finalization gate")
+			tc.invalidate(t, srv, rec.ID)
+			releaseAdmission()
+
+			_, raw, err := ws.Read(ctx)
+			if err != nil {
+				t.Fatalf("read hello refusal: %v", err)
+			}
+			var refusal helloRejectedWire
+			if err := json.Unmarshal(raw, &refusal); err != nil {
+				t.Fatalf("refusal frame = %s err=%v", raw, err)
+			}
+			if refusal.Type != "hello.rejected" || refusal.Reason != "invalid_credential" {
+				t.Fatalf("refusal = %+v, want hello.rejected invalid_credential", refusal)
+			}
+			if _, _, err := ws.Read(ctx); websocket.CloseStatus(err) != wsCloseAuthFailed {
+				t.Fatalf("rejected admission close = %d (err=%v), want %d", websocket.CloseStatus(err), err, wsCloseAuthFailed)
+			}
+			waitForCondition(t, 3*time.Second, func() bool {
+				srv.mu.Lock()
+				defer srv.mu.Unlock()
+				if len(srv.connections) != 0 || len(srv.sinkAgentIDs) != 0 {
+					return false
+				}
+				for _, session := range srv.clientSessions {
+					if session.AuthMethod == "agent_credential" {
+						return false
+					}
+				}
+				return true
+			}, "refused agent credential leaves no registered session or binding")
+		})
+	}
+}

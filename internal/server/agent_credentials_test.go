@@ -69,6 +69,95 @@ func TestAgentCredentialPersistsOnlyDigestAndRotatesOnRestart(t *testing.T) {
 	}
 }
 
+func TestAgentCredentialRevocationDeletionFailureSurvivesRestartAndCleans(t *testing.T) {
+	home := t.TempDir()
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home, Version: "test"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Close() }()
+	rec := store.AgentRecord{ID: "agt_revoke_restart", Cwd: t.TempDir(), Provider: "mock"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	token, err := srv.ensureAgentCredential(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentials := srv.credentialStore()
+	recordPath := credentials.path(rec.ID)
+	raw, err := os.ReadFile(recordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(recordPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(recordPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	blocker := filepath.Join(recordPath, "blocker")
+	if err := os.WriteFile(blocker, []byte("prevent deletion"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.revokeAgentCredential(rec.ID); err == nil {
+		t.Fatal("revoke() error = nil, want deletion failure")
+	}
+	tombstonePath := credentials.tombstonePath(rec.ID)
+	tombstone, err := os.ReadFile(tombstonePath)
+	if err != nil {
+		t.Fatalf("failed deletion left no persistent revocation tombstone: %v", err)
+	}
+	if strings.Contains(string(tombstone), token) {
+		t.Fatal("revocation tombstone persisted the plaintext token")
+	}
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Put the old record back as it would survive a crash before the failed deletion was retried.
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(recordPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(recordPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(tombstonePath); err != nil {
+		t.Fatalf("tombstone disappeared before a restart could clean it: %v", err)
+	}
+
+	restarted, err := New(isolatedServerOptions(t, Options{HomeDir: home, Version: "test"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = restarted.Close() }()
+	if id, ok := restarted.agentIDForCredential(token); ok || id != "" {
+		t.Fatalf("revoked credential authenticated after restart as %q", id)
+	}
+	entries, err := os.ReadDir(filepath.Join(home, "agent-credentials"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("startup cleanup left revoked credential artifacts behind: %v", entries)
+	}
+	fresh, err := restarted.ensureAgentCredential(rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh == token {
+		t.Fatal("fresh credential reused revoked token")
+	}
+	if _, ok := restarted.agentIDForCredential(token); ok {
+		t.Fatal("revoked credential authenticated after cleanup")
+	}
+	if id, ok := restarted.agentIDForCredential(fresh); !ok || id != rec.ID {
+		t.Fatalf("fresh credential did not authenticate: id=%q ok=%v", id, ok)
+	}
+}
+
 func TestAgentCredentialProviderModelsIgnoresDraftConfig(t *testing.T) {
 	home := t.TempDir()
 	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home}))

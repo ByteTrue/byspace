@@ -135,16 +135,18 @@ func (s *Server) rejectHello(
 }
 
 type helloAdmission struct {
-	method             string
-	principal          string
-	accountID          string
-	accountLabel       string
-	credentialID       string
-	provenPublicKeyB64 string
-	provenLabel        string
-	provenClientType   string
-	permissions        []string
-	passwordVersion    uint64
+	method              string
+	principal           string
+	accountID           string
+	accountLabel        string
+	credentialID        string
+	agentID             string
+	agentCredentialHash string
+	provenPublicKeyB64  string
+	provenLabel         string
+	provenClientType    string
+	permissions         []string
+	passwordVersion     uint64
 }
 
 type helloRefusal struct {
@@ -189,12 +191,13 @@ func (s *Server) admitHelloCredential(
 		token := auth.Token
 		if token != "" {
 			if agentID, ok := s.agentIDForCredential(token); ok {
-				s.bindSinkAgentIdentity(sink, agentID)
 				return helloAdmission{
-					method:          "agent_credential",
-					principal:       "agent:" + agentID,
-					permissions:     append([]string(nil), agentCredentialPermissions...),
-					passwordVersion: passwordVersion,
+					method:              "agent_credential",
+					principal:           "agent:" + agentID,
+					agentID:             agentID,
+					agentCredentialHash: agentCredentialHash(token),
+					permissions:         append([]string(nil), agentCredentialPermissions...),
+					passwordVersion:     passwordVersion,
 				}, nil
 			}
 		}
@@ -528,9 +531,18 @@ func (s *Server) currentAccountLabel(accountID string) string {
 	return label
 }
 
-func (s *Server) revalidateHelloAdmission(relay bool, admission helloAdmission) (helloAdmission, uint64, *helloRefusal) {
+func (s *Server) revalidateHelloAdmission(relay bool, admission helloAdmission) (helloAdmission, admissionVersion, *helloRefusal) {
+	credentialVersion := func() uint64 {
+		if admission.method != "agent_credential" {
+			return 0
+		}
+		return s.agentCredentialRevision()
+	}
 	for {
-		before := s.access.currentRevision()
+		before := admissionVersion{
+			access:           s.access.currentRevision(),
+			agentCredentials: credentialVersion(),
+		}
 		hash := s.daemonPasswordHash()
 		if relay {
 			if admission.method == "unprotected" ||
@@ -549,6 +561,21 @@ func (s *Server) revalidateHelloAdmission(relay bool, admission helloAdmission) 
 				admission.accountLabel = label
 			}
 		case "agent_credential":
+			if admission.agentID == "" || admission.agentCredentialHash == "" {
+				return helloAdmission{}, before, &helloRefusal{
+					reason: "invalid_credential", message: "Invalid agent credential",
+				}
+			}
+			agentID, ok := s.agentIDForCredentialHash(admission.agentCredentialHash)
+			if !ok || agentID != admission.agentID {
+				return helloAdmission{}, before, &helloRefusal{
+					reason: "invalid_credential", message: "Invalid agent credential",
+				}
+			}
+			admission.principal = "agent:" + admission.agentID
+			admission.accountID = ""
+			admission.permissions = append([]string(nil), agentCredentialPermissions...)
+			admission.passwordVersion = passwordVersionOf(s)
 		case "unprotected":
 			policy := s.access.effectivePolicy()
 			if refusal := unprotectedHelloRefusal(relay, hash, policy.Mode == "protected"); refusal != nil {
@@ -605,7 +632,10 @@ func (s *Server) revalidateHelloAdmission(relay bool, admission helloAdmission) 
 				reason: "invalid_credential", message: "Unsupported authentication method",
 			}
 		}
-		after := s.access.currentRevision()
+		after := admissionVersion{
+			access:           s.access.currentRevision(),
+			agentCredentials: credentialVersion(),
+		}
 		if before == after {
 			return admission, before, nil
 		}
@@ -618,7 +648,7 @@ func (s *Server) finalizeHello(ctx context.Context, sink frameSink, hello helloE
 	}
 	_, refusal, admitted := s.accessControl.finalizeAdmission(
 		sink,
-		func() (helloAdmission, uint64, *helloRefusal) {
+		func() (helloAdmission, admissionVersion, *helloRefusal) {
 			return s.revalidateHelloAdmission(relay, admission)
 		},
 		func(validated helloAdmission) admissionRegistration {
@@ -695,6 +725,14 @@ func (s *Server) registerHelloAdmission(
 	)
 	existingSession := s.clientSessionsByKey[sessionKey]
 	s.connections[sink] = true
+	if s.sinkAgentIDs == nil {
+		s.sinkAgentIDs = make(map[frameSink]string)
+	}
+	if admission.method == "agent_credential" && admission.agentID != "" {
+		s.sinkAgentIDs[sink] = admission.agentID
+	} else {
+		delete(s.sinkAgentIDs, sink)
+	}
 	if s.sinkAuthMethods == nil {
 		s.sinkAuthMethods = make(map[frameSink]string)
 	}

@@ -10,7 +10,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/ByteTrue/byspace/internal/authz"
 	"github.com/coder/websocket"
 )
 
@@ -788,5 +790,163 @@ func TestAccessControlStalePolicyCannotEvictNewerAdmissions(t *testing.T) {
 	finalStatus := readSessionPayloadForRequest(t, ctx, owner, "access.status.get.response", "policy_final")
 	if finalStatus["policy"].(map[string]any)["mode"] != "open" {
 		t.Fatalf("final policy = %+v, want open", finalStatus["policy"])
+	}
+}
+
+type accountNotificationGateSink struct {
+	mu           sync.Mutex
+	sends        int
+	active       int
+	maxActive    int
+	firstEntered chan struct{}
+	firstOnce    sync.Once
+	canceled     chan struct{}
+	cancelOnce   sync.Once
+	release      chan struct{}
+	releaseOnce  sync.Once
+}
+
+func newAccountNotificationGateSink() *accountNotificationGateSink {
+	return &accountNotificationGateSink{
+		firstEntered: make(chan struct{}),
+		canceled:     make(chan struct{}),
+		release:      make(chan struct{}),
+	}
+}
+
+func (s *accountNotificationGateSink) releaseFirst() {
+	s.releaseOnce.Do(func() { close(s.release) })
+}
+
+func (s *accountNotificationGateSink) SendText(ctx context.Context, _ string) error {
+	s.mu.Lock()
+	s.sends++
+	call := s.sends
+	s.active++
+	if s.active > s.maxActive {
+		s.maxActive = s.active
+	}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.active--
+		s.mu.Unlock()
+	}()
+	if call == 1 {
+		s.firstOnce.Do(func() { close(s.firstEntered) })
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			s.cancelOnce.Do(func() { close(s.canceled) })
+			<-s.release
+			return ctx.Err()
+		}
+	}
+	return ctx.Err()
+}
+
+func (s *accountNotificationGateSink) SendBinary(context.Context, []byte) error { return nil }
+func (s *accountNotificationGateSink) Close(websocket.StatusCode, string) error { return nil }
+
+func (s *accountNotificationGateSink) snapshot() (sends, maxActive int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sends, s.maxActive
+}
+
+func attachAccountNotificationSink(t *testing.T, srv *Server, sink frameSink, subscriptionID string) {
+	t.Helper()
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if srv.sinkPermissions == nil {
+		srv.sinkPermissions = make(map[frameSink][]string)
+	}
+	srv.connections[sink] = true
+	srv.accessSubscriptions[sink] = subscriptionID
+	srv.sinkAccountIDs[sink] = "owner"
+	srv.sinkPermissions[sink] = authz.OwnerPermissions()
+}
+
+func TestAccessControlNotificationCloseCancelsAndWaitsForInFlightSend(t *testing.T) {
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	t.Setenv("BYSPACE_DISABLE_FILE_OBSERVATION", "1")
+	srv, err := New(isolatedServerOptions(t, Options{
+		HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	sink := newAccountNotificationGateSink()
+	t.Cleanup(sink.releaseFirst)
+	attachAccountNotificationSink(t, srv, sink, "sub_close")
+
+	srv.notifyAccessAccountsChanged()
+	awaitSignal(t, sink.firstEntered, "account notification send starts")
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- srv.Close() }()
+	awaitSignal(t, sink.canceled, "server close cancels the in-flight account notification")
+	select {
+	case err := <-closeDone:
+		t.Fatalf("Close returned while the account notification was still in flight: %v", err)
+	default:
+	}
+	sink.releaseFirst()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("Close error: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not return after the account notification finished")
+	}
+	srv.accessControl.notifyMu.Lock()
+	running := len(srv.accessControl.notifyRunning)
+	pending := len(srv.accessControl.pendingAccounts)
+	srv.accessControl.notifyMu.Unlock()
+	if running != 0 || pending != 0 {
+		t.Fatalf("notification state after Close = running %d, pending %d; want empty", running, pending)
+	}
+	beforeCloseSends, _ := sink.snapshot()
+	srv.notifyAccessAccountsChanged()
+	if afterCloseSends, _ := sink.snapshot(); afterCloseSends != beforeCloseSends {
+		t.Fatalf("notification started after Close: sends %d -> %d", beforeCloseSends, afterCloseSends)
+	}
+}
+
+func TestAccessControlNotificationCoalescesPerSinkSerially(t *testing.T) {
+	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+	t.Setenv("BYSPACE_DISABLE_FILE_OBSERVATION", "1")
+	srv, err := New(isolatedServerOptions(t, Options{
+		HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	sink := newAccountNotificationGateSink()
+	t.Cleanup(sink.releaseFirst)
+	attachAccountNotificationSink(t, srv, sink, "sub_coalesce")
+
+	srv.notifyAccessAccountsChanged()
+	awaitSignal(t, sink.firstEntered, "first account notification starts")
+	srv.notifyAccessAccountsChanged()
+	srv.notifyAccessAccountsChanged()
+	if sends, _ := sink.snapshot(); sends != 1 {
+		t.Fatalf("in-flight notification count = %d, want 1 while the sink is blocked", sends)
+	}
+	sink.releaseFirst()
+	waitForCondition(t, 5*time.Second, func() bool {
+		sends, _ := sink.snapshot()
+		return sends == 2
+	}, "coalesced follow-up account notification")
+	waitForCondition(t, 3*time.Second, func() bool {
+		srv.accessControl.notifyMu.Lock()
+		defer srv.accessControl.notifyMu.Unlock()
+		return len(srv.accessControl.notifyRunning) == 0 && len(srv.accessControl.pendingAccounts) == 0
+	}, "account notification drain finishes")
+	sends, maxActive := sink.snapshot()
+	if sends != 2 || maxActive != 1 {
+		t.Fatalf("notification sends=%d maxActive=%d, want 2 sends serialized one at a time", sends, maxActive)
 	}
 }
