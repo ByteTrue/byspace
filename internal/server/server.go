@@ -37,6 +37,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/e2ee"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/naming"
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 	"github.com/ByteTrue/byspace/internal/providerinstallation"
 	"github.com/ByteTrue/byspace/internal/schedule"
 	"github.com/ByteTrue/byspace/internal/server/idlecleanup"
@@ -1508,15 +1509,15 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	switch base.Type {
 	case "ping":
-		var ping struct {
-			RequestID        string `json:"requestId"`
-			ConnectionSentAt int64  `json:"connectionSentAt"`
-		}
+		var ping protocoldto.PingMessage
 		_ = json.Unmarshal(raw, &ping)
+		if !generatedRequestTypeMatches(ping.Type, "ping") {
+			return
+		}
 		now := time.Now().UnixMilli()
 		_ = s.sendSessionMsg(ctx, sink, "pong", map[string]any{
-			"requestId":        ping.RequestID,
-			"connectionSentAt": ping.ConnectionSentAt,
+			"requestId":        ping.RequestId,
+			"connectionSentAt": derefInt(ping.ConnectionSentAt),
 			"serverReceivedAt": now,
 			"serverSentAt":     now,
 		})
@@ -1525,18 +1526,16 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		// The heartbeat carries which terminal the user is looking at. Node clears that
 		// terminal's attention here, and that is what makes the tab's badge disappear once it is
 		// on screen; ignoring the message left a focused terminal flagged forever.
-		var beat struct {
-			AppVisible        bool    `json:"appVisible"`
-			FocusedAgentID    *string `json:"focusedAgentId"`
-			FocusedTerminalID *string `json:"focusedTerminalId"`
-			LastActivityAt    string  `json:"lastActivityAt"`
-		}
+		var beat protocoldto.ConnectionHeartbeatMessage
 		if err := json.Unmarshal(raw, &beat); err != nil {
 			return
 		}
-		s.recordConnectionPresence(sink, beat.AppVisible, beat.FocusedAgentID, beat.FocusedTerminalID, beat.LastActivityAt)
-		if beat.AppVisible && beat.FocusedTerminalID != nil {
-			if id := strings.TrimSpace(*beat.FocusedTerminalID); id != "" {
+		if !generatedRequestTypeMatches(beat.Type, "connection_heartbeat") {
+			return
+		}
+		s.recordConnectionPresence(sink, beat.AppVisible, beat.FocusedAgentId.Value, beat.FocusedTerminalId.Value, beat.LastActivityAt)
+		if beat.AppVisible && beat.FocusedTerminalId.Value != nil {
+			if id := strings.TrimSpace(*beat.FocusedTerminalId.Value); id != "" {
 				s.clearTerminalAttention(id)
 			}
 		}

@@ -2571,7 +2571,8 @@ export type ForgeSearchResponse = z.infer<typeof ForgeSearchResponseSchema>;
 
 export type ChangeRequestCheckoutSource = z.infer<typeof ChangeRequestCheckoutSourceSchema>;
 
-export type CreateBySpaceWorktreeRequest = z.infer<typeof CreateBySpaceWorktreeRequestSchema>;
+export type CreateBySpaceWorktreeRequest =
+  import("./generated/domains/workspace-messages.gen.js").CreateBySpaceWorktreeRequest;
 
 export type DirectorySuggestionsRequest = z.infer<typeof DirectorySuggestionsRequestSchema>;
 

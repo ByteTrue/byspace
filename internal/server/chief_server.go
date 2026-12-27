@@ -19,6 +19,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/chief"
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 )
 
 // Hold the user's prompt admission until the review owner has consumed its
@@ -45,10 +46,11 @@ func (s *Server) yieldChiefReview(ctx context.Context, mp *managedAgent) error {
 }
 
 func (s *Server) handleChiefGetStatus(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-	}
+	var req protocoldto.ChiefGetStatusRequest
 	_ = json.Unmarshal(raw, &req)
+	if !generatedRequestTypeMatches(req.Type, "chief.get_status.request") {
+		return
+	}
 	var status any
 	var errStr any
 	if s.chief == nil {
@@ -57,7 +59,7 @@ func (s *Server) handleChiefGetStatus(ctx context.Context, sink frameSink, raw j
 		status = s.chief.StatusPayload(false)
 	}
 	_ = s.sendSessionMsg(ctx, sink, "chief.get_status.response", map[string]any{
-		"requestId": req.RequestID,
+		"requestId": req.RequestId,
 		"status":    status,
 		"error":     errStr,
 	})
@@ -69,15 +71,16 @@ func (s *Server) reloadChiefSessions(ctx context.Context) ([]string, error) {
 }
 
 func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		Action    string `json:"action"`
-		Wait      bool   `json:"wait"`
-	}
+	var req protocoldto.ChiefTriggerRequest
 	_ = json.Unmarshal(raw, &req)
+	if !generatedRequestTypeMatches(req.Type, "chief.trigger.request") {
+		return
+	}
+	action := string(req.Action)
+	wait := derefBool(req.Wait)
 	if s.chief == nil {
 		_ = s.sendSessionMsg(ctx, sink, "chief.trigger.response", map[string]any{
-			"requestId": req.RequestID,
+			"requestId": req.RequestId,
 			"accepted":  false,
 			"status":    nil,
 			"message":   nil,
@@ -87,7 +90,7 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 	}
 	var msg any
 	var runErr error
-	switch req.Action {
+	switch action {
 	case "heartbeat", "heartbeat_run":
 		if s.chief.triggerHeartbeat() {
 			msg = "Heartbeat check triggered."
@@ -101,8 +104,8 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 			msg = "Heartbeat resumed."
 		}
 	case "dream", "dream_run":
-		if summary, ran, dreamErr := s.chief.runDream(req.Wait); ran {
-			if req.Wait {
+		if summary, ran, dreamErr := s.chief.runDream(wait); ran {
+			if wait {
 				if dreamErr == nil {
 					msg = summary
 				}
@@ -136,7 +139,7 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 			msg = "Generated new pairing token: " + token
 		}
 	default:
-		runErr = fmt.Errorf("unsupported action %q", req.Action)
+		runErr = fmt.Errorf("unsupported action %q", action)
 	}
 	status := s.chief.StatusPayload(true)
 	s.chief.broadcastStatusUpdate()
@@ -145,7 +148,7 @@ func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw jso
 		errVal = runErr.Error()
 	}
 	_ = s.sendSessionMsg(ctx, sink, "chief.trigger.response", map[string]any{
-		"requestId": req.RequestID,
+		"requestId": req.RequestId,
 		"accepted":  runErr == nil,
 		"status":    status,
 		"message":   msg,
@@ -306,15 +309,15 @@ func (s *Server) inboxTurnID(mp *managedAgent, id string) string {
 }
 
 func (s *Server) handleChiefInboxAck(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		BatchID   string `json:"batchId"`
-	}
+	var req protocoldto.ChiefInboxAckRequest
 	err := json.Unmarshal(raw, &req)
-	if err == nil {
-		err = s.chief.ackInbox(req.BatchID)
+	if err == nil && !generatedRequestTypeMatches(req.Type, "chief.inbox.ack.request") {
+		return
 	}
-	payload := map[string]any{"requestId": req.RequestID, "batchId": req.BatchID, "error": nil}
+	if err == nil {
+		err = s.chief.ackInbox(req.BatchId)
+	}
+	payload := map[string]any{"requestId": req.RequestId, "batchId": req.BatchId, "error": nil}
 	if err != nil {
 		payload["error"] = err.Error()
 	}
@@ -322,12 +325,13 @@ func (s *Server) handleChiefInboxAck(ctx context.Context, sink frameSink, raw js
 }
 
 func (s *Server) handleChiefInboxList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-	}
+	var req protocoldto.ChiefInboxListRequest
 	_ = json.Unmarshal(raw, &req)
+	if !generatedRequestTypeMatches(req.Type, "chief.inbox.list.request") {
+		return
+	}
 	items, err := s.chief.listInbox()
-	payload := map[string]any{"requestId": req.RequestID, "items": []inboxEvent{}, "error": nil}
+	payload := map[string]any{"requestId": req.RequestId, "items": []inboxEvent{}, "error": nil}
 	if err != nil {
 		payload["error"] = err.Error()
 	} else if len(items) > 0 {
@@ -355,13 +359,13 @@ func (s *Server) releaseAgentSettlement(mp *managedAgent) {
 }
 
 func (s *Server) handleChiefInventoryList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID  string `json:"requestId"`
-		SessionKey string `json:"sessionKey"`
-	}
+	var req protocoldto.ChiefInventoryListRequest
 	_ = json.Unmarshal(raw, &req)
-	commands, err := s.chief.nativeCommandsForTelegram(s.chief.rpcSessionKey(req.SessionKey))
-	payload := map[string]any{"requestId": req.RequestID, "commands": []any{}, "error": nil}
+	if !generatedRequestTypeMatches(req.Type, "chief.inventory.list.request") {
+		return
+	}
+	commands, err := s.chief.nativeCommandsForTelegram(s.chief.rpcSessionKey(derefString(req.SessionKey)))
+	payload := map[string]any{"requestId": req.RequestId, "commands": []any{}, "error": nil}
 	if err != nil {
 		payload["error"] = err.Error()
 	} else {

@@ -1,4 +1,15 @@
 import { z } from "zod";
+import type {
+  AgentAttachment,
+  ExternalResourceAttachmentMetadata,
+  ForgeChangeRequestAttachment,
+  ForgeIssueAttachment,
+  ReviewAttachment,
+  ReviewAttachmentComment,
+  ReviewAttachmentContextLine,
+  TextAttachment,
+  UploadedFileAttachment,
+} from "./generated/domains/workspace-messages.gen.js";
 
 export const ForgeChangeRequestAttachmentSchema = z.object({
   type: z.literal("forge_change_request"),
@@ -90,17 +101,17 @@ export const AgentAttachmentSchema = z.discriminatedUnion("type", [
 
 export const AgentAttachmentsSchema = z.array(AgentAttachmentSchema);
 
-export type AgentAttachment = z.infer<typeof AgentAttachmentSchema>;
-export type ForgeChangeRequestAttachment = z.infer<typeof ForgeChangeRequestAttachmentSchema>;
-export type ForgeIssueAttachment = z.infer<typeof ForgeIssueAttachmentSchema>;
-export type ExternalResourceAttachmentMetadata = z.infer<
-  typeof ExternalResourceAttachmentMetadataSchema
->;
-export type TextAttachment = z.infer<typeof TextAttachmentSchema>;
-export type ReviewAttachmentContextLine = z.infer<typeof ReviewAttachmentContextLineSchema>;
-export type ReviewAttachmentComment = z.infer<typeof ReviewAttachmentCommentSchema>;
-export type ReviewAttachment = z.infer<typeof ReviewAttachmentSchema>;
-export type UploadedFileAttachment = z.infer<typeof UploadedFileAttachmentSchema>;
+export type {
+  AgentAttachment,
+  ForgeChangeRequestAttachment,
+  ForgeIssueAttachment,
+  ExternalResourceAttachmentMetadata,
+  TextAttachment,
+  ReviewAttachmentContextLine,
+  ReviewAttachmentComment,
+  ReviewAttachment,
+  UploadedFileAttachment,
+};
 
 // Wire schemas preserve raw context kinds; display and storage consumers normalize explicitly.
 export function normalizeTextAttachment(attachment: TextAttachment): TextAttachment {

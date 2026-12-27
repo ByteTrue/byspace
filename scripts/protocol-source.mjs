@@ -416,11 +416,32 @@ export function createProtocolProgram(fileSources) {
         ? { kind: "functionRef", decl, mod: node.mod }
         : evalDeclaration(node.mod, node.name, new Map(), nextSeen);
     const resolved = resolveNode(evaluated, nextSeen);
+    const forwarded = {};
+    for (const modifier of [
+      "trimmed",
+      "pattern",
+      "patternFlags",
+      "minLength",
+      "maxLength",
+      "minimum",
+      "maximum",
+      "exclusiveMinimum",
+      "exclusiveMaximum",
+      "integer",
+      "minItems",
+      "maxItems",
+      "unknownKeys",
+      "catchall",
+    ]) {
+      if (node[modifier] !== undefined) forwarded[modifier] = node[modifier];
+    }
     return cloneNode(resolved, {
+      ...forwarded,
       optional: Boolean(node.optional || resolved.optional),
       nullable: Boolean(node.nullable || resolved.nullable),
       hasDefault: Boolean(node.hasDefault || resolved.hasDefault),
       defaultValue: node.hasDefault ? node.defaultValue : resolved.defaultValue,
+      unsupported: [...(resolved.unsupported ?? []), ...(node.unsupported ?? [])],
     });
   }
 
@@ -563,7 +584,13 @@ export function createProtocolProgram(fileSources) {
         union.variantRefs = variantRefs;
         if (rawArgs[0]) {
           const discriminator = literalValue(resolveNode(evalArg(0), seen), mod, env, seen);
-          if (typeof discriminator === "string") union.discriminator = discriminator;
+          if (
+            typeof discriminator === "string" ||
+            typeof discriminator === "number" ||
+            typeof discriminator === "boolean"
+          ) {
+            union.discriminator = discriminator;
+          }
         }
       }
       return union;
@@ -573,8 +600,13 @@ export function createProtocolProgram(fileSources) {
     }
     if (property === "array") return { kind: "array", item: evalArg(0) };
     if (property === "record") {
-      const values = rawArgs[1] ? resolveNode(evalArg(1), seen) : { kind: "unknown" };
-      return { kind: "record", values };
+      const hasKeySchema = rawArgs.length > 1;
+      const key = hasKeySchema ? resolveNode(evalArg(0), seen) : { kind: "string" };
+      const values = resolveNode(
+        (hasKeySchema ? rawArgs[1] : rawArgs[0]) ? evalArg(hasKeySchema ? 1 : 0) : null,
+        seen,
+      );
+      return { kind: "record", key, values: values ?? { kind: "unknown" } };
     }
     if (property === "enum") {
       const resolved = rawArgs[0] ? resolveNode(evalArg(0), seen) : null;
@@ -610,18 +642,47 @@ export function createProtocolProgram(fileSources) {
     return arg.fields.map((field) => field.name);
   }
 
-  function regexPatternFromNode(node) {
-    if (!node) return null;
-    const raw = unwrapExpression(node);
+  function regexPatternFromNode(rawNode, mod) {
+    if (!rawNode) return null;
+    let raw = unwrapExpression(rawNode);
+    if (raw && ts.isIdentifier(raw)) {
+      const binding = resolveBinding(mod, raw.text);
+      if (binding) {
+        const decl = getDeclaration(binding.mod, binding.name);
+        if (decl?.kind === "const") {
+          raw = unwrapExpression(decl.init);
+        } else if (decl?.kind === "function") {
+          return null;
+        }
+      }
+    }
     if (!raw || raw.kind !== ts.SyntaxKind.RegularExpressionLiteral) return null;
     const text = raw.text;
     const end = text.lastIndexOf("/");
     if (end <= 0) return null;
-    return text.slice(1, end);
+    return { pattern: text.slice(1, end), flags: text.slice(end + 1) };
   }
 
   function applyMethod(rawReceiver, method, rawArgs, mod, env, seen) {
-    const resolveForShape = ["extend", "merge", "and", "omit", "pick", "partial"];
+    const resolveForShape = [
+      "extend",
+      "merge",
+      "and",
+      "omit",
+      "pick",
+      "partial",
+      "min",
+      "max",
+      "length",
+      "regex",
+      "int",
+      "positive",
+      "nonnegative",
+      "negative",
+      "strict",
+      "passthrough",
+      "catchall",
+    ];
     const resolved = resolveForShape.includes(method)
       ? resolveNode(rawReceiver, seen)
       : rawReceiver;
@@ -653,6 +714,15 @@ export function createProtocolProgram(fileSources) {
         return cloneNode(other, { extraFields: resolved.fields });
       }
       return resolved;
+    }
+    if (method === "or") {
+      const other = argNode ? evalExpression(mod, argNode, env, seen) : { kind: "unknown" };
+      return { kind: "union", variants: [rawReceiver, other] };
+    }
+    if (method === "catchall") {
+      if (resolved.kind !== "object" || !argNode) return resolved;
+      const catchall = resolveNode(evalExpression(mod, argNode, env, seen), seen);
+      return cloneNode(resolved, { unknownKeys: "catchall", catchall });
     }
     if (method === "omit" || method === "pick") {
       if (resolved.kind !== "object") return resolved;
@@ -715,26 +785,46 @@ export function createProtocolProgram(fileSources) {
       if (resolved.kind === "string") {
         return cloneNode(resolved, method === "min" ? { minLength: bound } : { maxLength: bound });
       }
+      if (resolved.kind === "array") {
+        return cloneNode(resolved, method === "min" ? { minItems: bound } : { maxItems: bound });
+      }
+      return resolved;
+    }
+    if (method === "length") {
+      const bound = argNode
+        ? literalValue(evalExpression(mod, argNode, env, seen), mod, env, seen)
+        : undefined;
+      if (typeof bound !== "number") return markUnsupported();
+      if (resolved.kind === "array") {
+        return cloneNode(resolved, { minItems: bound, maxItems: bound });
+      }
+      if (resolved.kind === "string") {
+        return cloneNode(resolved, { minLength: bound, maxLength: bound });
+      }
       return resolved;
     }
     if (method === "regex") {
-      const pattern = regexPatternFromNode(argNode);
-      return pattern ? cloneNode(resolved, { pattern }) : resolved;
+      const parsed = regexPatternFromNode(argNode, mod);
+      if (!parsed) return markUnsupported();
+      return cloneNode(resolved, {
+        pattern: parsed.pattern,
+        ...(parsed.flags ? { patternFlags: parsed.flags } : {}),
+      });
     }
-    if (method === "transform" || method === "catch" || method === "trim" || method === "pipe") {
+    if (method === "trim") return cloneNode(resolved, { trimmed: true });
+    if (method === "transform" || method === "catch" || method === "pipe") {
+      return markUnsupported();
+    }
+    if (["refine", "superRefine", "check"].includes(method)) {
       return markUnsupported();
     }
     if (
       [
         "readonly",
-        "refine",
-        "superRefine",
         "describe",
         "meta",
         "brand",
-        "check",
         "datetime",
-        "length",
         "nonempty",
         "email",
         "url",
@@ -841,7 +931,9 @@ export function createProtocolProgram(fileSources) {
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
       return { kind: "literal", value: node.text };
     }
-    if (ts.isNumericLiteral(node)) return { kind: "literal", value: Number(node.text) };
+    if (ts.isNumericLiteral(node)) {
+      return { kind: "literal", value: Number(node.text.replaceAll("_", "")) };
+    }
     if (ts.isPrefixUnaryExpression(node)) {
       const value = literalValue(evalExpression(mod, node.operand, env, seen), mod, env, seen);
       if (typeof value !== "number") return { kind: "unknown" };

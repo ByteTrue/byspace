@@ -15,6 +15,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
 	"github.com/ByteTrue/byspace/internal/workspace"
@@ -814,16 +815,13 @@ func terminalInfoPayload(sess *terminal.Session, nowMs int64) map[string]any {
 }
 
 func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		Type        string `json:"type"`
-		RequestID   string `json:"requestId"`
-		Cwd         string `json:"cwd"`
-		WorkspaceID string `json:"workspaceId"`
-	}
+	var req protocoldto.ListTerminalsRequest
 	_ = json.Unmarshal(raw, &req)
 
 	nowMs := time.Now().UnixMilli()
-	rows := s.queries().listTerminals(req.Cwd, req.WorkspaceID, nowMs)
+	cwd := derefString(req.Cwd)
+	workspaceID := derefString(req.WorkspaceId)
+	rows := s.queries().listTerminals(cwd, workspaceID, nowMs)
 
 	checker := s.scopeCheckerForRequest(ctx, sink)
 	list := make([]map[string]any, 0, len(rows))
@@ -837,10 +835,10 @@ func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw js
 
 	payload := map[string]any{
 		"terminals": list,
-		"requestId": req.RequestID,
+		"requestId": req.RequestId,
 	}
-	if req.Cwd != "" {
-		payload["cwd"] = req.Cwd
+	if cwd != "" {
+		payload["cwd"] = cwd
 	}
 	responseType := "terminal.list.response"
 	if req.Type == "terminal.list.subscribe.request" {

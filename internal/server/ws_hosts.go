@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 	"github.com/coder/websocket"
 )
 
@@ -140,22 +141,22 @@ func (s *Server) notifyHostsChanged() {
 }
 
 func (s *Server) handleHostsList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		Observe   bool   `json:"observe"`
-	}
+	var req protocoldto.HostsListRequest
 	_ = json.Unmarshal(raw, &req)
+	if !generatedRequestTypeMatches(req.Type, "hosts.list.request") {
+		return
+	}
 	directory, err := s.queries().hostsDirectory()
 	if err != nil {
 		hostErr, _ := err.(*hostError)
 		if hostErr == nil {
 			hostErr = newHostError("host_error", err.Error())
 		}
-		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.list.request", hostErr)
+		s.sendHostRPCError(ctx, sink, req.RequestId, "hosts.list.request", hostErr)
 		return
 	}
-	payload := map[string]any{"requestId": req.RequestID, "directory": directory}
-	if req.Observe {
+	payload := map[string]any{"requestId": req.RequestId, "directory": directory}
+	if derefBool(req.Observe) {
 		subID := newClientSubscriptionID()
 		s.mu.Lock()
 		if s.connections[sink] {
@@ -377,20 +378,20 @@ func (s *Server) handleHostsUpdate(ctx context.Context, sink frameSink, raw json
 }
 
 func (s *Server) handleHostsRemove(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID      string `json:"requestId"`
-		RegistrationID string `json:"registrationId"`
-	}
+	var req protocoldto.HostsRemoveRequest
 	_ = json.Unmarshal(raw, &req)
+	if !generatedRequestTypeMatches(req.Type, "hosts.remove.request") {
+		return
+	}
 	if s.connectedHosts == nil {
-		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.remove.request", newHostError("host_error", "Connected hosts are unavailable"))
+		s.sendHostRPCError(ctx, sink, req.RequestId, "hosts.remove.request", newHostError("host_error", "Connected hosts are unavailable"))
 		return
 	}
-	if hostErr := s.connectedHosts.remove(req.RegistrationID, s.hostActorForRequest(ctx, sink)); hostErr != nil {
-		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.remove.request", hostErr)
+	if hostErr := s.connectedHosts.remove(req.RegistrationId, s.hostActorForRequest(ctx, sink)); hostErr != nil {
+		s.sendHostRPCError(ctx, sink, req.RequestId, "hosts.remove.request", hostErr)
 		return
 	}
-	_ = s.sendSessionMsg(ctx, sink, "hosts.remove.response", map[string]any{"requestId": req.RequestID})
+	_ = s.sendSessionMsg(ctx, sink, "hosts.remove.response", map[string]any{"requestId": req.RequestId})
 }
 
 func (s *Server) sinkIsRouted(sink frameSink) bool {
@@ -400,39 +401,38 @@ func (s *Server) sinkIsRouted(sink frameSink) bool {
 }
 
 func (s *Server) handleHostsRouteOpen(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		ServerID  string `json:"serverId"`
-		ScopeID   string `json:"scopeId"`
-	}
+	var req protocoldto.HostsRouteOpenRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		s.sendHostRPCError(ctx, sink, "", "hosts.route.open.request", newHostError("host_invalid", "Host route requires serverId and scopeId"))
 		return
 	}
+	if !generatedRequestTypeMatches(req.Type, "hosts.route.open.request") {
+		return
+	}
 	if s.sinkIsRouted(sink) {
-		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.route.open.request", newHostError("unsupported_capability", "Connected hosts support one hop. Connect to the managing daemon to select a host."))
+		s.sendHostRPCError(ctx, sink, req.RequestId, "hosts.route.open.request", newHostError("unsupported_capability", "Connected hosts support one hop. Connect to the managing daemon to select a host."))
 		return
 	}
 	if s.sinkScopeForRequest(ctx, sink) != nil {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": req.RequestID, "requestType": "hosts.route.open.request",
+			"requestId": req.RequestId, "requestType": "hosts.route.open.request",
 			"code": "access_denied", "error": "Operation is not allowed under a scoped session",
 		})
 		return
 	}
-	if strings.TrimSpace(req.ServerID) == "" || strings.TrimSpace(req.ScopeID) == "" || utf8.RuneCountInString(req.ScopeID) > 256 {
-		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.route.open.request", newHostError("host_invalid", "Host route requires serverId and scopeId"))
+	if strings.TrimSpace(req.ServerId) == "" || strings.TrimSpace(req.ScopeId) == "" || utf8.RuneCountInString(req.ScopeId) > 256 {
+		s.sendHostRPCError(ctx, sink, req.RequestId, "hosts.route.open.request", newHostError("host_invalid", "Host route requires serverId and scopeId"))
 		return
 	}
 	if s.connectedHosts == nil {
-		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.route.open.request", newHostError("host_error", "Connected hosts are unavailable"))
+		s.sendHostRPCError(ctx, sink, req.RequestId, "hosts.route.open.request", newHostError("host_error", "Connected hosts are unavailable"))
 		return
 	}
 	permissions := s.authorizationForRequest(ctx, sink).List()
 	actor := s.hostActorForRequest(ctx, sink)
 	originSessionID := s.clientSessionID(sink)
 	routeID := newClientSubscriptionID()
-	route := &serverHostRoute{sink: sink, routeID: routeID, scopeID: req.ScopeID, signal: make(chan struct{})}
+	route := &serverHostRoute{sink: sink, routeID: routeID, scopeID: req.ScopeId, signal: make(chan struct{})}
 	s.mu.Lock()
 	if s.hostRoutes == nil {
 		s.hostRoutes = make(map[string]*serverHostRoute)
@@ -445,14 +445,14 @@ func (s *Server) handleHostsRouteOpen(ctx context.Context, sink frameSink, raw j
 	}
 	if callerRoutes >= 32 {
 		s.mu.Unlock()
-		s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.route.open.request", newHostError("resource_limit", "Too many routed sessions for this caller"))
+		s.sendHostRPCError(ctx, sink, req.RequestId, "hosts.route.open.request", newHostError("resource_limit", "Too many routed sessions for this caller"))
 		return
 	}
 	s.hostRoutes[routeID] = route
 	s.mu.Unlock()
 
 	handle, hostErr := s.connectedHosts.openRoute(
-		req.ServerID, req.ScopeID, actor.SourceID, originSessionID, permissions, route.signal,
+		req.ServerId, req.ScopeId, actor.SourceID, originSessionID, permissions, route.signal,
 		func(data string) error {
 			sendCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
@@ -492,7 +492,7 @@ func (s *Server) handleHostsRouteOpen(ctx context.Context, sink frameSink, raw j
 				"subscriptionId": routeID, "code": code, "message": message,
 			})
 		default:
-			s.sendHostRPCError(ctx, sink, req.RequestID, "hosts.route.open.request", hostErr)
+			s.sendHostRPCError(ctx, sink, req.RequestId, "hosts.route.open.request", hostErr)
 		}
 		return
 	}
@@ -502,7 +502,7 @@ func (s *Server) handleHostsRouteOpen(ctx context.Context, sink frameSink, raw j
 		return
 	}
 	_ = s.sendSessionMsg(ctx, sink, "hosts.route.open.response", map[string]any{
-		"requestId": req.RequestID, "routeId": routeID,
+		"requestId": req.RequestId, "routeId": routeID,
 	})
 }
 

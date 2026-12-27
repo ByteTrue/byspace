@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 )
 
 type mcpWSSubscription struct {
@@ -26,20 +28,20 @@ func (s *Server) sendMCPServerError(ctx context.Context, sink frameSink, request
 }
 
 func (s *Server) handleMCPServerGetStatus(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		Observe   bool   `json:"observe"`
-	}
+	var req protocoldto.McpServerGetStatusRequest
 	_ = json.Unmarshal(raw, &req)
+	if !generatedRequestTypeMatches(req.Type, "mcp_server.get_status.request") {
+		return
+	}
 	if s.mcpServer == nil {
-		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.get_status.request", newMCPServerError("unavailable", "MCP Server is unavailable."))
+		s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.get_status.request", newMCPServerError("unavailable", "MCP Server is unavailable."))
 		return
 	}
 	status := s.mcpServer.getStatus()
-	if !req.Observe {
+	if !derefBool(req.Observe) {
 		s.cleanupMCPStatusSubscription(sink)
 		_ = s.sendSessionMsg(ctx, sink, "mcp_server.get_status.response", map[string]any{
-			"requestId": req.RequestID, "status": status,
+			"requestId": req.RequestId, "status": status,
 		})
 		return
 	}
@@ -53,7 +55,7 @@ func (s *Server) handleMCPServerGetStatus(ctx context.Context, sink frameSink, r
 	})
 	s.storeMCPStatusSubscription(sink, mcpWSSubscription{ID: subscriptionID, Stop: stop})
 	_ = s.sendSessionMsg(ctx, sink, "mcp_server.get_status.response", map[string]any{
-		"requestId": req.RequestID, "subscriptionId": subscriptionID, "status": status,
+		"requestId": req.RequestId, "subscriptionId": subscriptionID, "status": status,
 	})
 }
 
@@ -91,19 +93,19 @@ func (s *Server) handleMCPServerConfigure(ctx context.Context, sink frameSink, r
 }
 
 func (s *Server) handleMCPServerAccessList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		Observe   bool   `json:"observe"`
-	}
+	var req protocoldto.McpServerAccessListRequest
 	_ = json.Unmarshal(raw, &req)
+	if !generatedRequestTypeMatches(req.Type, "mcp_server.access.list.request") {
+		return
+	}
 	if s.mcpServer == nil {
-		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.access.list.request", newMCPServerError("unavailable", "MCP Server is unavailable."))
+		s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.access.list.request", newMCPServerError("unavailable", "MCP Server is unavailable."))
 		return
 	}
 	access := s.mcpServer.getAccess()
-	if !req.Observe {
+	if !derefBool(req.Observe) {
 		s.cleanupMCPAccessSubscription(sink)
-		payload := map[string]any{"requestId": req.RequestID}
+		payload := map[string]any{"requestId": req.RequestId}
 		for k, v := range access {
 			payload[k] = v
 		}
@@ -121,7 +123,7 @@ func (s *Server) handleMCPServerAccessList(ctx context.Context, sink frameSink, 
 		_ = s.sendSessionMsg(sendCtx, sink, "mcp_server.access.changed", payload)
 	})
 	s.storeMCPAccessSubscription(sink, mcpWSSubscription{ID: subscriptionID, Stop: stop})
-	payload := map[string]any{"requestId": req.RequestID, "subscriptionId": subscriptionID}
+	payload := map[string]any{"requestId": req.RequestId, "subscriptionId": subscriptionID}
 	for k, v := range access {
 		payload[k] = v
 	}
@@ -161,18 +163,18 @@ func (s *Server) handleMCPServerTokensCreate(ctx context.Context, sink frameSink
 }
 
 func (s *Server) handleMCPServerCredentialsRevoke(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID    string `json:"requestId"`
-		CredentialID string `json:"credentialId"`
-	}
+	var req protocoldto.McpServerCredentialsRevokeRequest
 	_ = json.Unmarshal(raw, &req)
-	if s.mcpServer == nil {
-		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.credentials.revoke.request", newMCPServerError("unavailable", "MCP Server is unavailable."))
+	if !generatedRequestTypeMatches(req.Type, "mcp_server.credentials.revoke.request") {
 		return
 	}
-	revoked := s.mcpServer.credentials.revoke(req.CredentialID)
+	if s.mcpServer == nil {
+		s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.credentials.revoke.request", newMCPServerError("unavailable", "MCP Server is unavailable."))
+		return
+	}
+	revoked := s.mcpServer.credentials.revoke(req.CredentialId)
 	_ = s.sendSessionMsg(ctx, sink, "mcp_server.credentials.revoke.response", map[string]any{
-		"requestId": req.RequestID, "credentialId": req.CredentialID, "revoked": revoked,
+		"requestId": req.RequestId, "credentialId": req.CredentialId, "revoked": revoked,
 	})
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/pathutil"
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 )
 
 func (a *accessService) currentAccount(accountID string) map[string]any {
@@ -74,44 +75,44 @@ func (s *Server) sendAccessRPCError(ctx context.Context, sink frameSink, request
 }
 
 func (s *Server) handleAccessStatusGet(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-	}
+	var req protocoldto.AccessStatusGetRequest
 	_ = json.Unmarshal(raw, &req)
+	if !generatedRequestTypeMatches(req.Type, "access.status.get.request") {
+		return
+	}
 	caller := s.callerForRequest(ctx, sink)
 	if caller.AccountID == "" {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.status.get.request", newAccessError("permission_denied", "Authenticated daemon account is required"))
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.status.get.request", newAccessError("permission_denied", "Authenticated daemon account is required"))
 		return
 	}
 	status, err := s.access.getStatus(caller.AccountID)
 	if err != nil {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.status.get.request", err)
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.status.get.request", err)
 		return
 	}
 	payload := map[string]any{
-		"requestId": req.RequestID, "policy": status["policy"],
+		"requestId": req.RequestId, "policy": status["policy"],
 		"currentAccount": status["currentAccount"],
 	}
 	_ = s.sendSessionMsg(ctx, sink, "access.status.get.response", payload)
 }
 
 func (s *Server) handleAccessPolicySet(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID         string  `json:"requestId"`
-		Mode              *string `json:"mode"`
-		RelayRequiresAuth *bool   `json:"relayRequiresAuth"`
-	}
+	var req protocoldto.AccessPolicySetRequest
 	_ = json.Unmarshal(raw, &req)
+	if !generatedRequestTypeMatches(req.Type, "access.policy.set.request") {
+		return
+	}
 	caller := s.callerForRequest(ctx, sink)
 	if caller.AccountID == "" {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.policy.set.request", newAccessError("permission_denied", "Authenticated daemon account is required"))
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.policy.set.request", newAccessError("permission_denied", "Authenticated daemon account is required"))
 		return
 	}
 	_, after, enrolledCredentialID, change, err := s.access.setPolicyChange(
 		caller, req.Mode, req.RelayRequiresAuth, sink, caller.SessionID,
 	)
 	if err != nil {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.policy.set.request", err)
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.policy.set.request", err)
 		return
 	}
 	s.accessControl.apply(change)
@@ -124,7 +125,7 @@ func (s *Server) handleAccessPolicySet(ctx context.Context, sink frameSink, raw 
 		enrolledCredentialValue = enrolledCredentialID
 	}
 	_ = s.sendSessionMsg(ctx, sink, "access.policy.set.response", map[string]any{
-		"requestId": req.RequestID, "policy": after,
+		"requestId": req.RequestId, "policy": after,
 		"enrolledCredentialId":     enrolledCredentialValue,
 		"disconnectedSessionCount": evicted,
 	})
@@ -137,22 +138,22 @@ func (s *Server) notifyAccessAccountsChanged() {
 }
 
 func (s *Server) handleAccessAccountsList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		Observe   bool   `json:"observe"`
-	}
+	var req protocoldto.AccessAccountsListRequest
 	_ = json.Unmarshal(raw, &req)
+	if !generatedRequestTypeMatches(req.Type, "access.accounts.list.request") {
+		return
+	}
 	caller := s.callerForRequest(ctx, sink)
 	snapshot, err := s.access.listAccounts(caller)
 	if err != nil {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.accounts.list.request", err)
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.accounts.list.request", err)
 		return
 	}
-	payload := map[string]any{"requestId": req.RequestID, "accounts": snapshot["accounts"]}
+	payload := map[string]any{"requestId": req.RequestId, "accounts": snapshot["accounts"]}
 	if invitations, ok := snapshot["invitations"]; ok {
 		payload["invitations"] = invitations
 	}
-	if req.Observe {
+	if derefBool(req.Observe) {
 		subID := newClientSubscriptionID()
 		s.mu.Lock()
 		if s.connections[sink] {
@@ -357,18 +358,18 @@ func (s *Server) handleAccessAccountAvatarSet(ctx context.Context, sink frameSin
 }
 
 func (s *Server) handleAccessAccountAvatarGet(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		AccountID string `json:"accountId"`
-	}
+	var req protocoldto.AccessAccountAvatarGetRequest
 	_ = json.Unmarshal(raw, &req)
-	result, err := s.access.getAccountAvatar(req.AccountID)
+	if !generatedRequestTypeMatches(req.Type, "access.account.avatar.get.request") {
+		return
+	}
+	result, err := s.access.getAccountAvatar(req.AccountId)
 	if err != nil {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.account.avatar.get.request", err)
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.account.avatar.get.request", err)
 		return
 	}
 	payload := map[string]any{
-		"requestId": req.RequestID, "accountId": result["accountId"],
+		"requestId": req.RequestId, "accountId": result["accountId"],
 		"avatarRevision": result["avatarRevision"], "avatar": result["avatar"],
 	}
 	_ = s.sendSessionMsg(ctx, sink, "access.account.avatar.get.response", payload)
@@ -808,37 +809,38 @@ func (s *Server) handleAccessInvitationCreate(ctx context.Context, sink frameSin
 }
 
 func (s *Server) handleAccessInvitationList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-	}
+	var req protocoldto.AccessInvitationListRequest
 	_ = json.Unmarshal(raw, &req)
+	if !generatedRequestTypeMatches(req.Type, "access.invitation.list.request") {
+		return
+	}
 	invitations, accessErr := s.access.listInvitations(s.callerForRequest(ctx, sink))
 	if accessErr != nil {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.list.request", accessErr)
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.invitation.list.request", accessErr)
 		return
 	}
 	_ = s.sendSessionMsg(ctx, sink, "access.invitation.list.response", map[string]any{
-		"requestId": req.RequestID, "invitations": invitations,
+		"requestId": req.RequestId, "invitations": invitations,
 	})
 }
 
 func (s *Server) handleAccessInvitationRevoke(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID    string `json:"requestId"`
-		InvitationID string `json:"invitationId"`
-	}
+	var req protocoldto.AccessInvitationRevokeRequest
 	_ = json.Unmarshal(raw, &req)
-	if strings.TrimSpace(req.InvitationID) == "" {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.revoke.request", newAccessError("invalid_input", "invitationId is required"))
+	if !generatedRequestTypeMatches(req.Type, "access.invitation.revoke.request") {
 		return
 	}
-	revoked, accessErr := s.access.revokeInvitation(s.callerForRequest(ctx, sink), req.InvitationID)
+	if strings.TrimSpace(req.InvitationId) == "" {
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.invitation.revoke.request", newAccessError("invalid_input", "invitationId is required"))
+		return
+	}
+	revoked, accessErr := s.access.revokeInvitation(s.callerForRequest(ctx, sink), req.InvitationId)
 	if accessErr != nil {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.revoke.request", accessErr)
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.invitation.revoke.request", accessErr)
 		return
 	}
 	_ = s.sendSessionMsg(ctx, sink, "access.invitation.revoke.response", map[string]any{
-		"requestId": req.RequestID, "invitationId": req.InvitationID, "revoked": revoked,
+		"requestId": req.RequestId, "invitationId": req.InvitationId, "revoked": revoked,
 	})
 	s.notifyAccessAccountsChanged()
 }

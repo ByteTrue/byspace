@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/ByteTrue/byspace/internal/authz"
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 )
 
 // connectedClientDisconnectGrace keeps a disconnected client session listable as reconnecting
@@ -973,17 +974,18 @@ func (s *Server) evictClientSessionsMatching(
 }
 
 func (s *Server) handleDaemonClientsList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID       string `json:"requestId"`
-		Observe         bool   `json:"observe"`
-		IncludeInternal bool   `json:"includeInternal"`
-	}
+	var req protocoldto.DaemonClientsListRequest
 	_ = json.Unmarshal(raw, &req)
-	payload := map[string]any{
-		"requestId": req.RequestID,
-		"sessions":  s.connectedClientSummaries(sink, req.IncludeInternal),
+	if !generatedRequestTypeMatches(req.Type, "daemon.clients.list.request") {
+		return
 	}
-	if req.Observe {
+	observe := derefBool(req.Observe)
+	includeInternal := derefBool(req.IncludeInternal)
+	payload := map[string]any{
+		"requestId": req.RequestId,
+		"sessions":  s.connectedClientSummaries(sink, includeInternal),
+	}
+	if observe {
 		subscriptionID := newClientSubscriptionID()
 		s.mu.Lock()
 		if s.connections[sink] {
@@ -992,7 +994,7 @@ func (s *Server) handleDaemonClientsList(ctx context.Context, sink frameSink, ra
 			}
 			s.clientSubscriptions[sink] = daemonClientsSubscription{
 				subscriptionID:  subscriptionID,
-				includeInternal: req.IncludeInternal,
+				includeInternal: includeInternal,
 			}
 		} else {
 			subscriptionID = ""

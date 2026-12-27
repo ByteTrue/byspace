@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CreateBySpaceWorktreeRequestSchema, type CreateBySpaceWorktreeRequest } from "./messages";
-import {
-  protocolSchemas,
-  ValidationError,
-} from "./generated/domains/workspace-worktree-create.gen";
+import { protocolSchemas, ValidationError } from "./generated/domains/workspace-messages.gen";
 
 const generated = protocolSchemas["workspace.worktree.create.request"];
 

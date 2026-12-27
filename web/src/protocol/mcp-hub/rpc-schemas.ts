@@ -1,4 +1,14 @@
 import { z } from "zod";
+import type {
+  McpHubConfigPayload,
+  McpHubConfigSetRequest,
+  McpHubImageSettings,
+  McpHubSecretIntent,
+  McpHubSettings,
+  McpHubVideoSettings,
+  McpHubVisionSettings,
+  McpHubVisionUpdate,
+} from "../generated/domains/mcp-hub-rpc.gen.js";
 
 // The MCP Hub's settings as the daemon sends them: every secret is reduced to whether it is set,
 // so the settings page can replace or clear a key but never read it back.
@@ -205,17 +215,18 @@ export const McpHubConfigSetResponseSchema = z.object({
   payload: McpHubConfigPayloadSchema,
 });
 
-export type McpHubSettings = z.infer<typeof McpHubSettingsSchema>;
-export type McpHubSecretIntent = z.infer<typeof McpHubSecretIntentSchema>;
-export type McpHubVisionSettings = z.infer<typeof McpHubVisionSettingsSchema>;
-export type McpHubVisionUpdate = z.infer<typeof McpHubVisionUpdateSchema>;
-export type McpHubImageSettings = z.infer<typeof McpHubImageSettingsSchema>;
-export type McpHubVideoSettings = z.infer<typeof McpHubVideoSettingsSchema>;
+export type {
+  McpHubSettings,
+  McpHubSecretIntent,
+  McpHubVisionSettings,
+  McpHubVisionUpdate,
+  McpHubImageSettings,
+  McpHubVideoSettings,
+};
+export type { McpHubConfigSetRequest, McpHubConfigPayload };
 export type McpHubImageApi = (typeof MCP_HUB_IMAGE_APIS)[number];
 export type McpHubImageResolution = (typeof MCP_HUB_IMAGE_RESOLUTIONS)[number];
 export type McpHubVideoApi = (typeof MCP_HUB_VIDEO_APIS)[number];
-export type McpHubConfigSetRequest = z.infer<typeof McpHubConfigSetRequestSchema>;
-export type McpHubConfigPayload = z.infer<typeof McpHubConfigPayloadSchema>;
 export type McpHubConfigResult = Extract<McpHubConfigPayload, { status: "ok" }>;
 export type McpHubErrorCode = (typeof MCP_HUB_ERROR_CODES)[number];
 export type McpHubWebVendor = (typeof MCP_HUB_WEB_VENDORS)[number];

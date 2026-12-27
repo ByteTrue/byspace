@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AgentMode, AgentPermissionResponse } from "./generated/domains/agent-messages.gen.js";
 
 // Leaf schema module shared by `agent-types.ts` and `messages.ts`. Keeping these declarations
 // here breaks the agent-types <-> messages type cycle and lets protocol modules depend on the
@@ -33,8 +34,7 @@ export const AgentPermissionResponseSchema = z.discriminatedUnion("behavior", [
   }),
 ]);
 
-export type AgentMode = z.infer<typeof AgentModeSchema>;
-export type AgentPermissionResponse = z.infer<typeof AgentPermissionResponseSchema>;
+export type { AgentMode, AgentPermissionResponse };
 
 export {
   AgentAttachmentSchema,

@@ -18,6 +18,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/proc"
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
 	"github.com/ByteTrue/byspace/internal/workspace"
@@ -177,16 +178,16 @@ func (s *Server) handleProjectCreateDirectory(ctx context.Context, sink frameSin
 }
 
 func (s *Server) handleProjectRename(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID  string  `json:"requestId"`
-		ProjectID  string  `json:"projectId"`
-		CustomName *string `json:"customName"`
-	}
+	var req protocoldto.ProjectRenameRequest
 	_ = json.Unmarshal(raw, &req)
-	updated, err := s.store.UpdateProject(req.ProjectID, func(p *store.ProjectRecord) error {
+	if !generatedRequestTypeMatches(req.Type, "project.rename.request") {
+		return
+	}
+	customName := req.CustomName.Value
+	updated, err := s.store.UpdateProject(req.ProjectId, func(p *store.ProjectRecord) error {
 		var next *string
-		if req.CustomName != nil && strings.TrimSpace(*req.CustomName) != "" {
-			trimmed := strings.TrimSpace(*req.CustomName)
+		if customName != nil && strings.TrimSpace(*customName) != "" {
+			trimmed := strings.TrimSpace(*customName)
 			next = &trimmed
 		}
 		p.CustomName = next
@@ -195,8 +196,8 @@ func (s *Server) handleProjectRename(ctx context.Context, sink frameSink, raw js
 	})
 	if err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "project.rename.response", map[string]any{
-			"requestId":  req.RequestID,
-			"projectId":  req.ProjectID,
+			"requestId":  req.RequestId,
+			"projectId":  req.ProjectId,
 			"accepted":   false,
 			"customName": nil,
 			"error":      err.Error(),
@@ -205,8 +206,8 @@ func (s *Server) handleProjectRename(ctx context.Context, sink frameSink, raw js
 	}
 	if updated == nil {
 		_ = s.sendSessionMsg(ctx, sink, "project.rename.response", map[string]any{
-			"requestId":  req.RequestID,
-			"projectId":  req.ProjectID,
+			"requestId":  req.RequestId,
+			"projectId":  req.ProjectId,
 			"accepted":   false,
 			"customName": nil,
 			"error":      "Project not found",
@@ -217,8 +218,8 @@ func (s *Server) handleProjectRename(ctx context.Context, sink frameSink, raw js
 	// full refetch, so renaming a project looked like it did nothing.
 	s.broadcastProjectUpsert(s.projectDescriptor(*updated))
 	_ = s.sendSessionMsg(ctx, sink, "project.rename.response", map[string]any{
-		"requestId":  req.RequestID,
-		"projectId":  req.ProjectID,
+		"requestId":  req.RequestId,
+		"projectId":  req.ProjectId,
 		"accepted":   true,
 		"customName": updated.CustomName,
 		"error":      nil,
@@ -226,11 +227,15 @@ func (s *Server) handleProjectRename(ctx context.Context, sink frameSink, raw js
 }
 
 func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		ProjectID string `json:"projectId"`
+	var dto protocoldto.ProjectRemoveRequest
+	_ = json.Unmarshal(raw, &dto)
+	if !generatedRequestTypeMatches(dto.Type, "project.remove.request") {
+		return
 	}
-	_ = json.Unmarshal(raw, &req)
+	req := struct {
+		RequestID string
+		ProjectID string
+	}{RequestID: dto.RequestId, ProjectID: dto.ProjectId}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 
 	// Read both registries before touching native or local state so a corrupt store is
@@ -647,26 +652,25 @@ func (s *Server) findWorkspaceRecord(workspaceID string) *store.WorkspaceRecord 
 }
 
 func (s *Server) handleWorkspacePinSet(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID   string `json:"requestId"`
-		WorkspaceID string `json:"workspaceId"`
-		Pinned      bool   `json:"pinned"`
-	}
+	var req protocoldto.WorkspacePinSetRequest
 	_ = json.Unmarshal(raw, &req)
+	if !generatedRequestTypeMatches(req.Type, "workspace.pin.set.request") {
+		return
+	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	var pinnedAt *string
 	if req.Pinned {
 		pinnedAt = &now
 	}
-	updated, err := s.store.UpdateWorkspace(req.WorkspaceID, func(w *store.WorkspaceRecord) error {
+	updated, err := s.store.UpdateWorkspace(req.WorkspaceId, func(w *store.WorkspaceRecord) error {
 		w.PinnedAt = pinnedAt
 		w.UpdatedAt = now
 		return nil
 	})
 	if err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "workspace.pin.set.response", map[string]any{
-			"requestId":   req.RequestID,
-			"workspaceId": req.WorkspaceID,
+			"requestId":   req.RequestId,
+			"workspaceId": req.WorkspaceId,
 			"accepted":    false,
 			"pinnedAt":    nil,
 			"error":       err.Error(),
@@ -675,8 +679,8 @@ func (s *Server) handleWorkspacePinSet(ctx context.Context, sink frameSink, raw 
 	}
 	if updated == nil {
 		_ = s.sendSessionMsg(ctx, sink, "workspace.pin.set.response", map[string]any{
-			"requestId":   req.RequestID,
-			"workspaceId": req.WorkspaceID,
+			"requestId":   req.RequestId,
+			"workspaceId": req.WorkspaceId,
 			"accepted":    false,
 			"pinnedAt":    nil,
 			"error":       "Workspace not found",
@@ -687,8 +691,8 @@ func (s *Server) handleWorkspacePinSet(ctx context.Context, sink frameSink, raw 
 		s.broadcastWorkspaceUpsert(*updated, prj)
 	}
 	_ = s.sendSessionMsg(ctx, sink, "workspace.pin.set.response", map[string]any{
-		"requestId":   req.RequestID,
-		"workspaceId": req.WorkspaceID,
+		"requestId":   req.RequestId,
+		"workspaceId": req.WorkspaceId,
 		"accepted":    true,
 		"pinnedAt":    updated.PinnedAt,
 		"error":       nil,
@@ -697,29 +701,29 @@ func (s *Server) handleWorkspacePinSet(ctx context.Context, sink frameSink, raw 
 
 func (s *Server) handleWorkspaceAttention(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
 	if msgType == "workspace.mark_unread.request" {
-		var req struct {
-			RequestID   string `json:"requestId"`
-			WorkspaceID string `json:"workspaceId"`
-		}
+		var req protocoldto.WorkspaceMarkUnreadRequest
 		_ = json.Unmarshal(raw, &req)
+		if !generatedRequestTypeMatches(req.Type, "workspace.mark_unread.request") {
+			return
+		}
 
 		// Flag the most recently active finished agent in this workspace. The precondition is
 		// what stops a running agent (or one already flagged) from being marked: marking either
 		// would move the timestamp forward and re-notify the user about nothing new.
 		var markedID any
 		var errText any
-		if rec, ok := s.firstMarkableAgent(req.WorkspaceID); ok {
+		if rec, ok := s.firstMarkableAgent(req.WorkspaceId); ok {
 			if s.markAgentUnread(rec.ID) {
 				markedID = rec.ID
 			} else {
 				errText = "Agent is no longer finished and read: " + rec.ID
 			}
 		} else {
-			errText = "Workspace has no finished agent to mark unread: " + req.WorkspaceID
+			errText = "Workspace has no finished agent to mark unread: " + req.WorkspaceId
 		}
 		_ = s.sendSessionMsg(ctx, sink, "workspace.mark_unread.response", map[string]any{
-			"requestId":     req.RequestID,
-			"workspaceId":   req.WorkspaceID,
+			"requestId":     req.RequestId,
+			"workspaceId":   req.WorkspaceId,
 			"markedAgentId": markedID,
 			"success":       markedID != nil,
 			"error":         errText,

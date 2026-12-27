@@ -1,4 +1,16 @@
 import { z } from "zod";
+import type {
+  DaemonSessionSummary,
+  DaemonTailscaleSetResponse,
+  DaemonUpdateCheckAndInstallResponse,
+  DaemonUpdateInstallResponse,
+  DaemonUpdateProgressMessage,
+  DaemonUpdateProgressPhase,
+  DaemonUpdateRefusal,
+  DaemonUpdateState,
+  ExtraListenerStatus,
+  TailscaleStatus,
+} from "../generated/domains/daemon-messages.gen.js";
 import {
   BySpaceConfigRawSchema,
   BySpaceConfigRevisionSchema,
@@ -274,14 +286,14 @@ export const TailscaleStatusSchema = z.object({
   disconnectsCurrentConnection: z.boolean().optional(),
 });
 
-export type TailscaleStatus = z.infer<typeof TailscaleStatusSchema>;
+export type { TailscaleStatus };
 
 export const ExtraListenerStatusSchema = z.object({
   address: z.string(),
   state: z.enum(["waiting", "listening"]),
 });
 
-export type ExtraListenerStatus = z.infer<typeof ExtraListenerStatusSchema>;
+export type { ExtraListenerStatus };
 
 export const DaemonTailscaleSetResponseSchema = z.object({
   type: z.literal("daemon.tailscale.set.response"),
@@ -293,7 +305,7 @@ export const DaemonTailscaleSetResponseSchema = z.object({
   }),
 });
 
-export type DaemonTailscaleSetResponse = z.infer<typeof DaemonTailscaleSetResponseSchema>;
+export type { DaemonTailscaleSetResponse };
 
 export const DaemonGetStatusResponseSchema = z.object({
   type: z.literal("daemon.get_status.response"),
@@ -348,7 +360,7 @@ export const DaemonSessionSummarySchema = z.object({
   socketCount: z.number().int().nonnegative(),
 });
 
-export type DaemonSessionSummary = z.infer<typeof DaemonSessionSummarySchema>;
+export type { DaemonSessionSummary };
 
 export const DaemonClientsListResponseSchema = z.object({
   type: z.literal("daemon.clients.list.response"),
@@ -522,11 +534,7 @@ export const DaemonUpdateStateSchema = z.object({
   error: z.string().nullable(),
 });
 
-export type DaemonUpdateState = z.infer<typeof DaemonUpdateStateSchema>;
-
-export type DaemonUpdateRefusal = z.infer<typeof DaemonUpdateRefusalSchema>;
-
-export type DaemonUpdateProgressPhase = z.infer<typeof DaemonUpdateProgressPhaseSchema>;
+export type { DaemonUpdateState, DaemonUpdateRefusal, DaemonUpdateProgressPhase };
 
 export const DaemonUpdateGetStateResponseSchema = z.object({
   type: z.literal("daemon.update.get_state.response"),
@@ -554,7 +562,7 @@ export const DaemonUpdateInstallResponseSchema = z.object({
   }),
 });
 
-export type DaemonUpdateInstallResponse = z.infer<typeof DaemonUpdateInstallResponseSchema>;
+export type { DaemonUpdateInstallResponse };
 
 // The answer to the app doors' check: what was installed (nothing, when the daemon's auto-download
 // preference is off), why an install was refused, and the snapshot every door renders.
@@ -568,9 +576,7 @@ export const DaemonUpdateCheckAndInstallResponseSchema = z.object({
   }),
 });
 
-export type DaemonUpdateCheckAndInstallResponse = z.infer<
-  typeof DaemonUpdateCheckAndInstallResponseSchema
->;
+export type { DaemonUpdateCheckAndInstallResponse };
 
 export const DaemonUpdateProgressMessageSchema = z.object({
   type: z.literal("daemon.update.progress"),
@@ -582,4 +588,4 @@ export const DaemonUpdateProgressMessageSchema = z.object({
   }),
 });
 
-export type DaemonUpdateProgressMessage = z.infer<typeof DaemonUpdateProgressMessageSchema>;
+export type { DaemonUpdateProgressMessage };
