@@ -297,32 +297,43 @@ export function normalizeTerminalInfoFields<T extends { activity?: TerminalActiv
   return { ...raw, activity: normalizeTerminalActivity(raw.activity) } as TerminalInfoBase<T>;
 }
 
-type RawBySpaceMetadataGeneration = Record<string, unknown>;
+function objectRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return Object.fromEntries(Object.entries(value));
+}
 
 function normalizeBySpaceMetadataGenerationEntry(value: unknown): BySpaceMetadataGenerationEntry {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  const record = value as Record<string, unknown>;
+  const record = objectRecord(value);
+  if (!record) return {};
   const { instructions, ...rest } = record;
-  if (instructions === undefined) return { ...rest } as BySpaceMetadataGenerationEntry;
+  if (instructions === undefined) return rest;
   if (typeof instructions !== "string") return {};
-  return { ...rest, instructions } as BySpaceMetadataGenerationEntry;
+  return { ...rest, instructions };
 }
 
 export function normalizeBySpaceMetadataGeneration(value: unknown): BySpaceMetadataGeneration {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-  const record = value as RawBySpaceMetadataGeneration;
-  const out: RawBySpaceMetadataGeneration = { ...record };
-  for (const key of ["title", "branchName", "commitMessage", "pullRequest"] as const) {
-    if (key in record) out[key] = normalizeBySpaceMetadataGenerationEntry(record[key]);
+  const record = objectRecord(value);
+  if (!record) return {};
+  const { title, branchName, commitMessage, pullRequest, ...rest } = record;
+  const out: BySpaceMetadataGeneration = { ...rest };
+  if ("title" in record) out.title = normalizeBySpaceMetadataGenerationEntry(title);
+  if ("branchName" in record) out.branchName = normalizeBySpaceMetadataGenerationEntry(branchName);
+  if ("commitMessage" in record) {
+    out.commitMessage = normalizeBySpaceMetadataGenerationEntry(commitMessage);
   }
-  return out as BySpaceMetadataGeneration;
+  if ("pullRequest" in record) {
+    out.pullRequest = normalizeBySpaceMetadataGenerationEntry(pullRequest);
+  }
+  return out;
 }
 
 export function normalizeBySpaceConfigRaw(raw: unknown): BySpaceConfigRaw {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const record = { ...(raw as Record<string, unknown>) };
-  if (record.metadataGeneration !== undefined) {
-    record.metadataGeneration = normalizeBySpaceMetadataGeneration(record.metadataGeneration);
+  const record = objectRecord(raw);
+  if (!record) return {};
+  const { metadataGeneration, ...rest } = record;
+  const out: BySpaceConfigRaw = { ...rest };
+  if (metadataGeneration !== undefined) {
+    out.metadataGeneration = normalizeBySpaceMetadataGeneration(metadataGeneration);
   }
-  return record as BySpaceConfigRaw;
+  return out;
 }

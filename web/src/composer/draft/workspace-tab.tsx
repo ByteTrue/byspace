@@ -414,11 +414,17 @@ export function WorkspaceDraftAgentTab({
 
   const draftProvider = composerState.selectedProvider;
   const draftProviderDefinitions = useMemo(
-    () => filterChiefProviders(composerState.providerDefinitions, isChiefHomeWorkspace),
+    () =>
+      filterChiefProviders(composerState.providerDefinitions, {
+        chiefHomeWorkspace: isChiefHomeWorkspace,
+      }),
     [composerState.providerDefinitions, isChiefHomeWorkspace],
   );
   const draftModelSelectorProviders = useMemo(
-    () => filterChiefProviders(composerState.modelSelectorProviders, isChiefHomeWorkspace),
+    () =>
+      filterChiefProviders(composerState.modelSelectorProviders, {
+        chiefHomeWorkspace: isChiefHomeWorkspace,
+      }),
     [composerState.modelSelectorProviders, isChiefHomeWorkspace],
   );
   const draftThinkingOptions = composerState.availableThinkingOptions;

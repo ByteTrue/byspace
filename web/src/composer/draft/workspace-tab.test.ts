@@ -145,7 +145,7 @@ describe("filterChiefProviders", () => {
       { id: "claude", supportsChief: false },
       { id: "pi", supportsChief: true },
     ];
-    expect(filterChiefProviders(items, false)).toEqual(items);
+    expect(filterChiefProviders(items, { chiefHomeWorkspace: false })).toEqual(items);
   });
 
   test("keeps only declared chief-capable providers in the Chief workspace", () => {
@@ -156,7 +156,7 @@ describe("filterChiefProviders", () => {
       { id: "opencode" },
       { id: "unknown" },
     ];
-    expect(filterChiefProviders(items, true)).toEqual([
+    expect(filterChiefProviders(items, { chiefHomeWorkspace: true })).toEqual([
       { id: "pi", supportsChief: true },
       { id: "chief-opencode", supportsChief: true },
     ]);

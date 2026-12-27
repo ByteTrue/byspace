@@ -91,10 +91,10 @@ export function validateDraftSubmission(input: {
 
 export function filterChiefProviders<T extends { id: string; supportsChief?: boolean }>(
   items: readonly T[],
-  isChiefHomeWorkspace: boolean,
+  { chiefHomeWorkspace }: { chiefHomeWorkspace: boolean },
 ): T[] {
-  if (!isChiefHomeWorkspace) {
-    return items as T[];
+  if (!chiefHomeWorkspace) {
+    return [...items];
   }
   return items.filter((item) => item.supportsChief === true);
 }

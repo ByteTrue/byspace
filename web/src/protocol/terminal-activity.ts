@@ -23,17 +23,36 @@ export interface TerminalActivity {
   changedAt: number;
 }
 
+function isTerminalActivityState(value: unknown): value is TerminalActivityState {
+  switch (value) {
+    case "idle":
+    case "working":
+    case "attention":
+      return true;
+    default:
+      return false;
+  }
+}
+
+function isTerminalActivityAttentionReason(
+  value: unknown,
+): value is TerminalActivityAttentionReason {
+  switch (value) {
+    case "finished":
+    case "needs_input":
+      return true;
+    default:
+      return false;
+  }
+}
+
 export function normalizeTerminalActivity(raw: TerminalActivityWire): TerminalActivity {
-  const state = TERMINAL_ACTIVITY_STATES.includes(raw.state as TerminalActivityState)
-    ? (raw.state as TerminalActivityState)
-    : "idle";
+  const state = isTerminalActivityState(raw.state) ? raw.state : "idle";
   if (raw.attentionReason === undefined) {
     return { state, changedAt: raw.changedAt };
   }
-  const attentionReason = TERMINAL_ACTIVITY_ATTENTION_REASONS.includes(
-    raw.attentionReason as TerminalActivityAttentionReason,
-  )
-    ? (raw.attentionReason as TerminalActivityAttentionReason)
+  const attentionReason = isTerminalActivityAttentionReason(raw.attentionReason)
+    ? raw.attentionReason
     : null;
   return { state, attentionReason, changedAt: raw.changedAt };
 }

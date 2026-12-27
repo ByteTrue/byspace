@@ -12,14 +12,13 @@ This is an npm workspace monorepo with a unified Go single binary:
 - `internal/` — The Go daemon, CLI, tray (`internal/tray`), release lookup, install primitives and the Windows install prompt (`internal/selfupdate`), agent providers (`internal/agent`), workspace/git (`internal/workspace`), terminal, network tunnels and built-in tunnel providers (Cloudflare Tunnel/Tailscale Funnel), owner IPC (Unix socket / Windows owner-only named pipe), and embedded web UI (`internal/webui`)
 - `build/` — Native packaging templates (`build/darwin` for `BySpace.app` / `.dmg`, `build/windows` for PE icon/manifest resources)
 - `workers/relay` — The Go relay compiled to WebAssembly and run as a Cloudflare Durable Object with WebSocket hibernation
-- `prototype/` — Isolated experiments for protocol DTO and validator generation; not part of the runtime build
 - `web` — The web app (React, Vite, shadcn/ui): browser, installed PWA, and the Local Web UI the daemon serves and the tray opens. One tree under `web/src` with a single `@/` alias: `ui/` is vendored shadcn, `platform/` is the web stand-ins for platform APIs, `protocol/` holds wire schemas and shared protocol types, `daemon/` holds the app's connection to a daemon and the E2EE relay transport, `highlight/` holds syntax highlighting, and everything else is a feature directory. `scripts/web-layout.test.mjs` enforces the roles.
 - `third_party/go-pty` — Pinned PTY library with the Windows ConPTY payload loader; read its README before upgrading
 - `scripts/` — Build, release, dev-server and parity-guard scripts (`*.mjs`), with their `*.test.mjs` contract checks beside them. Two of those checks run in CI and keep the lifecycle converged: `scripts/lifecycle-ownership.test.mjs` fails when update, restart or start logic appears outside the daemon side, and `scripts/lifecycle-entrypoints.test.mjs` fails when a door of a lifecycle verb does anything but trigger the daemon
 - `docker/` — Self-hosted web+relay container image; see [docs/docker.md](docs/docker.md)
 - `assets/` — Logo and README mockups
 - `public-docs/` — User-facing docs, rendered into the app's `/docs` routes by `scripts/build-public-docs.mjs`. Internal knowledge lives in `docs/` instead
-- `prototype/` — Isolated design and protocol experiments; each prototype documents its evidence and production boundaries
+- `prototype/` — Isolated design and protocol experiments; each prototype documents its evidence and production boundaries. Not part of the runtime build
 - `.agents/skills/` — Release skills for the coding agent working in this repo. Not the skills the daemon ships to agents; those are `internal/skills/`
 
 ## Docs
