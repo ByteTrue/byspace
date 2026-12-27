@@ -1,17 +1,17 @@
 package server
 
 import (
-	"embed"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/ByteTrue/byspace/internal/skills"
 )
 
-//go:embed all:skills/byspace*
-var bundledSkillsFS embed.FS
+var bundledSkillsFS fs.FS = skills.BundledFS()
 
 // defaultBundledSkills is the process-wide store New uses unless Options supplies one, so
 // servers in one process share an extraction until the last server lease closes.
@@ -95,11 +95,11 @@ func (l *bundledSkillsLease) close() error {
 }
 
 func extractBundledSkillsInto(fsys fs.FS, dir string) error {
-	return fs.WalkDir(fsys, "skills", func(path string, d fs.DirEntry, walkErr error) error {
+	return fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		rel, relErr := filepath.Rel("skills", path)
+		rel, relErr := filepath.Rel(".", path)
 		if relErr != nil || rel == "." {
 			return relErr
 		}

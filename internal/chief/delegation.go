@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/ByteTrue/byspace/internal/server/skills"
+	"github.com/ByteTrue/byspace/internal/skills"
 )
 
 const (

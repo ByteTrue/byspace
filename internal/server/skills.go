@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ByteTrue/byspace/internal/server/skills"
+	"github.com/ByteTrue/byspace/internal/skills"
 )
 
 // Ported from packages/server/src/server/orchestration-skills/internal/operations.ts

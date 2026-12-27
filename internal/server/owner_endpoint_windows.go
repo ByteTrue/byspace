@@ -3,7 +3,6 @@
 package server
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ByteTrue/byspace/internal/daemonapi"
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
 )
@@ -83,16 +83,9 @@ func finalOwnerHomePath(path string) (string, bool) {
 	}
 }
 
-const ownerPipePrefix = `\\.\pipe\`
-
-// normalizeOwnerPipeEndpoint folds the case of a named pipe path and its standard prefix.
-// Windows pipe names are case-insensitive; publishing and dialing use one spelling.
+// normalizeOwnerPipeEndpoint exposes the shared pipe spelling for Windows listeners and tests.
 func normalizeOwnerPipeEndpoint(endpoint string) string {
-	trimmed := strings.TrimSpace(endpoint)
-	if len(trimmed) >= len(ownerPipePrefix) && strings.EqualFold(trimmed[:len(ownerPipePrefix)], ownerPipePrefix) {
-		return ownerPipePrefix + strings.ToLower(trimmed[len(ownerPipePrefix):])
-	}
-	return trimmed
+	return daemonapi.NormalizeOwnerPipeEndpoint(endpoint)
 }
 
 // listenOwnerEndpoint creates a named pipe whose security descriptor is protected and grants
@@ -108,10 +101,6 @@ func listenOwnerEndpoint(endpoint string) (net.Listener, error) {
 		InputBufferSize:    64 * 1024,
 		OutputBufferSize:   64 * 1024,
 	})
-}
-
-func dialOwnerEndpoint(ctx context.Context, endpoint string) (net.Conn, error) {
-	return winio.DialPipeContext(ctx, normalizeOwnerPipeEndpoint(endpoint))
 }
 
 func ownerPipeSecurityDescriptor() (string, error) {

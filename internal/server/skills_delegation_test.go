@@ -253,7 +253,7 @@ func TestSkillSelectionRollsBackUpgradeIfAnotherSkillFails(t *testing.T) {
 	// The second bundled skill is incomplete, after the first upgrade succeeds.
 	bundle := t.TempDir()
 	t.Setenv("BYSPACE_SKILLS_DIR", bundle)
-	if err := os.CopyFS(filepath.Join(bundle, "byspace"), os.DirFS("skills/byspace")); err != nil {
+	if err := os.CopyFS(filepath.Join(bundle, "byspace"), os.DirFS("../skills/byspace")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(filepath.Join(bundle, "byspace-chief"), 0o755); err != nil {
@@ -363,7 +363,7 @@ func TestSkillUpgradeFrom861bf53d(t *testing.T) {
 	srv.AutoUpdateInstalledSkills()
 	srv.AutoUpdateInstalledSkills()
 	for _, rel := range []string{"byspace/SKILL.md", "byspace/references/delegation.md", "byspace-chief/SKILL.md"} {
-		want, err := os.ReadFile(filepath.Join("skills", rel))
+		want, err := os.ReadFile(filepath.Join("..", "skills", rel))
 		if err != nil {
 			t.Fatal(err)
 		}

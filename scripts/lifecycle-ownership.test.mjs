@@ -23,7 +23,20 @@ import {
 // matched". The companion guard, scripts/lifecycle-entrypoints.test.mjs, checks the other half:
 // every door of every lifecycle verb only triggers the daemon.
 
-const describe = (hits) => hits.map((hit) => `${hit.where}:${hit.line} — ${hit.text}`);
+const describe = (hits) => hits.map((hit) => `${hit.where}:${hit.line} - ${hit.text}`);
+
+test("the tray, Chief, schedules and shared contracts stay independent of Server", () => {
+  const consumers = productSources().filter(({ file }) =>
+    /^internal\/(tray|chief|schedule|skills|daemon)\//.test(file),
+  );
+  const importsServer = /["`]github\.com\/ByteTrue\/byspace\/internal\/server(?:[/"`])/;
+  assert.deepEqual(
+    consumers
+      .filter(({ source }) => importsServer.test(stripComments(source)))
+      .map(({ file }) => file),
+    [],
+  );
+});
 
 function assertNoImplementation(ids, because) {
   const offenders = implementationOffenders(ids);

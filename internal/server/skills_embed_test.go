@@ -91,10 +91,10 @@ func TestBundledSkillsExtractionFailureRemovesPartialDirectory(t *testing.T) {
 	root := t.TempDir()
 	fsys := failingSkillsFS{
 		FS: fstest.MapFS{
-			"skills/a/SKILL.md": {Data: []byte("first")},
-			"skills/b/SKILL.md": {Data: []byte("second")},
+			"a/SKILL.md": {Data: []byte("first")},
+			"b/SKILL.md": {Data: []byte("second")},
 		},
-		failPath: "skills/b/SKILL.md",
+		failPath: "b/SKILL.md",
 	}
 	store := newBundledSkillsStore(fsys, root)
 	lease := store.acquire()
@@ -163,7 +163,7 @@ func TestServerCloseDrainsAcceptedSkillsCommandsBeforeReleasingEmbeddedSkills(t 
 	defer releaseExtraction()
 	store := newBundledSkillsStore(&barrierSkillsFS{
 		FS:        bundledSkillsFS,
-		blockPath: "skills/byspace/SKILL.md",
+		blockPath: "byspace/SKILL.md",
 		started:   started,
 		release:   release,
 	}, t.TempDir())
@@ -253,10 +253,10 @@ func TestSkillsServersIsolateBundledExtractionFailureRecoveryAndRelease(t *testi
 	sandboxUserHome(t)
 	isolateBundledSkillsSource(t)
 
-	failingStore, failingFS, failingTemp := newSwitchableBundledSkillsStore(t, "skills/byspace/SKILL.md")
+	failingStore, failingFS, failingTemp := newSwitchableBundledSkillsStore(t, "byspace/SKILL.md")
 	failingSrv, failingCtx, failingWS := newSkillsRPCServer(t, failingStore)
 
-	healthyFS := &switchableSkillsFS{FS: bundledSkillsFS, failPath: "skills/byspace/SKILL.md"}
+	healthyFS := &switchableSkillsFS{FS: bundledSkillsFS, failPath: "byspace/SKILL.md"}
 	healthyTemp := t.TempDir()
 	healthyStore := newBundledSkillsStore(healthyFS, healthyTemp)
 	healthySrv, healthyCtx, healthyWS := newSkillsRPCServer(t, healthyStore)

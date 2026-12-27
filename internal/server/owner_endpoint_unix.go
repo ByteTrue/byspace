@@ -3,7 +3,6 @@
 package server
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -20,11 +19,6 @@ const maxUnixSocketPathBytes = 103
 
 func listenOwnerEndpoint(endpoint string) (net.Listener, error) {
 	return net.Listen("unix", endpoint)
-}
-
-func dialOwnerEndpoint(ctx context.Context, endpoint string) (net.Conn, error) {
-	var dialer net.Dialer
-	return dialer.DialContext(ctx, "unix", endpoint)
 }
 
 func resolveOwnerEndpoint(homeDir string) (ownerEndpointSpec, error) {

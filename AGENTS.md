@@ -20,7 +20,7 @@ This is an npm workspace monorepo with a unified Go single binary:
 - `assets/` — Logo and README mockups
 - `public-docs/` — User-facing docs, rendered into the app's `/docs` routes by `scripts/build-public-docs.mjs`. Internal knowledge lives in `docs/` instead
 - `prototype/` — Isolated design and protocol experiments; each prototype documents its evidence and production boundaries
-- `.agents/skills/` — Release skills for the coding agent working in this repo. Not the skills the daemon ships to agents; those are `internal/server/skills/`
+- `.agents/skills/` — Release skills for the coding agent working in this repo. Not the skills the daemon ships to agents; those are `internal/skills/`
 
 ## Docs
 

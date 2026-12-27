@@ -102,7 +102,8 @@ not retain non-Git directories.
 | `internal/workspace/directorysync/`                        | Latest-state sequences for projects, workspaces, and agents |
 | `internal/store/`                                          | File-backed JSON persistence under `$BYSPACE_HOME`          |
 | `internal/server/agentenv.go`                              | The environment that gives an agent its CLI identity        |
-| `internal/server/skills/`                                  | Bundled BySpace skills                                      |
+| `internal/skills/`                                         | Bundled skill assets and shared install/upgrade code        |
+| `internal/server/skills_embed.go`                          | Temporary extraction leases for bundled skills              |
 | `internal/server/relay_runtime.go`                         | Relay endpoint list and per-endpoint outbound attachments   |
 | `internal/relay/`                                          | Relay rooms and frame routing                               |
 | `internal/schedule/`, `internal/server/schedule_runner.go` | Cron schedules and their daemon runner                      |

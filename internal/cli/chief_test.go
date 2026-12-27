@@ -198,7 +198,7 @@ func TestChiefStatusCLI(t *testing.T) {
 
 func TestChiefOfflineDelegation(t *testing.T) {
 	const ref = "references/delegation.md"
-	want, err := os.ReadFile(filepath.Join("..", "server", "skills", "byspace", ref))
+	want, err := os.ReadFile(filepath.Join("..", "skills", "byspace", ref))
 	if err != nil {
 		t.Fatal(err)
 	}

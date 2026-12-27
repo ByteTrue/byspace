@@ -15,7 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
-	"github.com/ByteTrue/byspace/internal/server"
+	"github.com/ByteTrue/byspace/internal/daemonapi"
 )
 
 // The tray is a door: each menu action asks the daemon, over the same RPCs the CLI and the web
@@ -47,10 +47,10 @@ type daemonConnection struct {
 
 // UpdateState reads the snapshot the daemon holds. It reaches nothing but the daemon's own
 // memory, so the tray can render it as often as it likes: the periodic check belongs to the daemon.
-func (c *daemonConnection) UpdateState(ctx context.Context) (server.UpdateState, error) {
+func (c *daemonConnection) UpdateState(ctx context.Context) (daemonapi.UpdateState, error) {
 	payload, err := c.ask(ctx, trayStateTimeout, trayRequest("daemon.update.get_state.request", "tray_update_state"), "daemon.update.get_state.response", "", nil)
 	if err != nil {
-		return server.UpdateState{}, err
+		return daemonapi.UpdateState{}, err
 	}
 	return updateStateOf(payload)
 }
@@ -59,14 +59,14 @@ func (c *daemonConnection) UpdateState(ctx context.Context) (server.UpdateState,
 // the daemon's own auto-download preference allows it. It is one operation, the same one the web
 // card's "Check for updates" sends: the tray reads no preference and chooses nothing. progress
 // receives the phases the daemon reports while it works.
-func (c *daemonConnection) CheckForUpdates(ctx context.Context, progress func(server.UpdateProgress)) (server.UpdateState, string, error) {
+func (c *daemonConnection) CheckForUpdates(ctx context.Context, progress func(daemonapi.UpdateProgress)) (daemonapi.UpdateState, string, error) {
 	payload, err := c.ask(ctx, trayUpdateTimeout, trayRequest("daemon.update.check_and_install.request", "tray_update_check"), "daemon.update.check_and_install.response", "", progress)
 	if err != nil {
-		return server.UpdateState{}, "", err
+		return daemonapi.UpdateState{}, "", err
 	}
 	state, err := updateStateOf(payload)
 	if err != nil {
-		return server.UpdateState{}, "", err
+		return daemonapi.UpdateState{}, "", err
 	}
 	refusal, _ := payload["refusal"].(string)
 	return state, refusal, nil
@@ -92,7 +92,7 @@ func (c *daemonConnection) Stop(ctx context.Context) error {
 // ask sends one session request to the daemon and reads frames until the daemon answers with
 // wantType (and wantStatus, when the answer is a status frame). progress, when set, receives the
 // update phases the daemon reports on the way.
-func (c *daemonConnection) ask(ctx context.Context, timeout time.Duration, message map[string]any, wantType, wantStatus string, progress func(server.UpdateProgress)) (map[string]any, error) {
+func (c *daemonConnection) ask(ctx context.Context, timeout time.Duration, message map[string]any, wantType, wantStatus string, progress func(daemonapi.UpdateProgress)) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	ws, err := c.dial(ctx)
@@ -135,7 +135,7 @@ func (c *daemonConnection) ask(ctx context.Context, timeout time.Duration, messa
 				TotalBytes      int64  `json:"totalBytes"`
 			}
 			if json.Unmarshal(received.Payload, &reported) == nil {
-				progress(server.UpdateProgress{
+				progress(daemonapi.UpdateProgress{
 					Phase:           reported.Phase,
 					DownloadedBytes: reported.DownloadedBytes,
 					TotalBytes:      reported.TotalBytes,
@@ -165,7 +165,7 @@ func (c *daemonConnection) dial(ctx context.Context) (*websocket.Conn, error) {
 		// always accepts loopback as the Host.
 		wsURL = "ws://localhost/ws"
 		transport.DialContext = func(dialCtx context.Context, _, _ string) (net.Conn, error) {
-			return server.DialOwnerEndpoint(dialCtx, socketPath)
+			return daemonapi.DialOwnerEndpoint(dialCtx, socketPath)
 		}
 	}
 	options := &websocket.DialOptions{HTTPClient: &http.Client{Transport: transport}}
@@ -317,18 +317,18 @@ func trayRequest(messageType, requestID string) map[string]any {
 }
 
 // updateStateOf reads the snapshot an update answer carries.
-func updateStateOf(payload map[string]any) (server.UpdateState, error) {
+func updateStateOf(payload map[string]any) (daemonapi.UpdateState, error) {
 	stored, ok := payload["state"]
 	if !ok {
-		return server.UpdateState{}, errors.New("the daemon's answer carries no update state")
+		return daemonapi.UpdateState{}, errors.New("the daemon's answer carries no update state")
 	}
 	raw, err := json.Marshal(stored)
 	if err != nil {
-		return server.UpdateState{}, err
+		return daemonapi.UpdateState{}, err
 	}
-	var state server.UpdateState
+	var state daemonapi.UpdateState
 	if err := json.Unmarshal(raw, &state); err != nil {
-		return server.UpdateState{}, err
+		return daemonapi.UpdateState{}, err
 	}
 	return state, nil
 }

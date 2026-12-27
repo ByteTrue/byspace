@@ -582,7 +582,7 @@ id is whatever the shared process carries - it cannot name its caller. That is a
 security one: an agent's CLI authority comes from its own `BYSPACE_AGENT_CREDENTIAL`, scoped to that agent
 rather than promoted to the host owner.
 
-The skill comes from `internal/server/skills/byspace/SKILL.md` and installs into `~/.agents/skills` and
+The skill comes from `internal/skills/byspace/SKILL.md` and installs into `~/.agents/skills` and
 `~/.claude/skills` when the user selects it; nothing is installed by default. A client that reads neither
 has no BySpace tools.
 
