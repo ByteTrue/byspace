@@ -177,12 +177,21 @@ func TestScopedWaitEndsWhenProviderExits(t *testing.T) {
 		inspect := &recordingSink{}
 		srv.handleSessionMessage(t.Context(), inspect, []byte(`{"type":"agent.get.request","requestId":"inspect","agentId":"waiting"}`))
 		turnID, _ = decodeLastSessionPayload(t, inspect, "agent.get.response")["turnId"].(string)
-		go srv.handleSessionMessage(t.Context(), sink, []byte(request))
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			srv.handleSessionMessage(t.Context(), sink, []byte(request))
+		}()
 		synctest.Wait()
+		if turnID == "" || sink.count() != 0 {
+			t.Fatal("wait did not bind to a running turn")
+		}
 		session.SimulateProcessExit(reason)
+		// Keep the test context alive until the response has reached the sink.
+		<-done
 	})
 	got := decodeLastSessionPayload(t, sink, "agent.wait_for_finish.response")
-	if turnID == "" || got["state"] != "failed" || got["turnId"] != turnID || got["error"] != reason || got["lastMessage"] != nil {
+	if got["state"] != "failed" || got["turnId"] != turnID || got["error"] != reason || got["lastMessage"] != nil {
 		t.Fatalf("wait on provider exit: %v", got)
 	}
 	later := &recordingSink{}
