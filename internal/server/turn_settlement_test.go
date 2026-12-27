@@ -26,7 +26,7 @@ func (s *terminalEventSession) StreamSeq() int {
 
 func newTerminalEventSession(t *testing.T, readSequence func()) (*Server, *terminalEventSession, store.AgentRecord) {
 	t.Helper()
-	srv := newIsolatedTestServer(t, t.TempDir())
+	srv, _ := newShutdownTestServer(t)
 	rec := store.AgentRecord{
 		ID: "terminal-owner", Provider: "mock", Cwd: t.TempDir(), LastStatus: "running",
 		Persistence: &store.AgentPersistenceHandle{Provider: "mock", SessionID: "current-session", NativeHandle: "current-session"},
@@ -216,7 +216,7 @@ func TestTerminalEventCannotSettleReplacement(t *testing.T) {
 func TestDeletedAgentDoesNotPublishAfterTerminalAttention(t *testing.T) {
 	for _, kind := range []string{"byspace_turn_completed", "byspace_turn_failed"} {
 		t.Run(kind, func(t *testing.T) {
-			srv := newIsolatedTestServer(t, t.TempDir())
+			srv, _ := newShutdownTestServer(t)
 			rec := storedAgent(t, srv, "remove-after-commit", "mock", "owned-session")
 			peer := &idleStubSession{}
 			if _, err := srv.registerAgentSession(rec, peer); err != nil {

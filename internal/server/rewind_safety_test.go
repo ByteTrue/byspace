@@ -285,7 +285,7 @@ func TestNativeRewindNeverDiscardsUnrelatedWorkspaceChanges(t *testing.T) {
 			}
 		}))
 		defer server.Close()
-		session, err := providers.StartOpenCodeSession(providers.LaunchConfig{Cwd: cwd}, server.URL)
+		session, err := providers.StartOpenCodeSession(providers.LaunchConfig{Provider: "opencode", Cwd: cwd}, server.URL)
 		if err != nil {
 			t.Fatal(err)
 		}

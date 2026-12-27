@@ -1163,7 +1163,7 @@ func (s *Server) handlePiManageBackgroundTerminal(ctx context.Context, sink fram
 	var responseError any
 	if err := json.Unmarshal(raw, &req); err != nil {
 		responseError = err.Error()
-	} else if req.TaskID != "" && !s.authorizationForRequest(ctx, sink).Has("workspace.write") {
+	} else if req.TaskID != "" && !s.authorizationForSink(sink).Has("workspace.write") {
 		responseError = "Permission denied: stopping background work requires workspace.write"
 	} else {
 		// Use the replacement lane without loading a cold runtime. A background control
@@ -1198,7 +1198,7 @@ func (s *Server) handlePiManageBackgroundTerminal(ctx context.Context, sink fram
 						break
 					}
 				}
-				if !s.authorizationForRequest(ctx, sink).Has("workspace.write") {
+				if !s.authorizationForSink(sink).Has("workspace.write") {
 					err = fmt.Errorf("Permission denied: stopping background work requires workspace.write")
 				} else if err = s.checkAgentControl(mp); err == nil {
 					if !allowed {
@@ -1208,7 +1208,7 @@ func (s *Server) handlePiManageBackgroundTerminal(ctx context.Context, sink fram
 					}
 				}
 			}
-			if err == nil && req.TaskID != "" && !s.authorizationForRequest(ctx, sink).Has("workspace.write") {
+			if err == nil && req.TaskID != "" && !s.authorizationForSink(sink).Has("workspace.write") {
 				err = fmt.Errorf("Permission denied: stopping background work requires workspace.write")
 			}
 			if err == nil {

@@ -72,6 +72,7 @@ esac
 	srv.mu.Lock()
 	srv.connections[sink] = true
 	srv.mu.Unlock()
+	srv.markDirectorySubscribed(sink, false, true)
 	srv.notePRStatusConnectionsChanged()
 
 	waitFor := func(what string, done func() bool) {

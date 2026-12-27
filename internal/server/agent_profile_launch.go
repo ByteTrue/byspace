@@ -84,6 +84,10 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 	if err != nil {
 		return err
 	}
+	// Reject host-owned or invalid provider options before catalog probing can launch a provider.
+	if _, err := providers.EffectiveProviderOptions(provider, resolved.Config(), cfg.ProviderOptions); err != nil {
+		return err
+	}
 	spec := resolved.Spec()
 	resolveMode := s.resolveAgentMode
 	if target != "" {
