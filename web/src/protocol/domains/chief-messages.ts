@@ -1,4 +1,10 @@
 import { z } from "zod";
+import type {
+  ChiefCronJobSnapshot,
+  ChiefRuntimeStatus,
+  ChiefTelegramRuntimeStatus,
+  ChiefTriggerAction,
+} from "../generated/domains/chief-messages.gen.js";
 import { ChiefProviderSchema } from "./daemon-config.js";
 
 export const ChiefCronJobSnapshotSchema = z.object({
@@ -15,7 +21,7 @@ export const ChiefCronJobSnapshotSchema = z.object({
   lastError: z.string().nullable().optional(),
 });
 
-export type ChiefCronJobSnapshot = z.infer<typeof ChiefCronJobSnapshotSchema>;
+export type { ChiefCronJobSnapshot };
 
 export const ChiefTelegramRuntimeStatusSchema = z.object({
   configured: z.boolean(),
@@ -27,7 +33,7 @@ export const ChiefTelegramRuntimeStatusSchema = z.object({
   lastError: z.string().nullable().optional(),
 });
 
-export type ChiefTelegramRuntimeStatus = z.infer<typeof ChiefTelegramRuntimeStatusSchema>;
+export type { ChiefTelegramRuntimeStatus };
 
 export const ChiefRuntimeStatusSchema = z.object({
   workspaceDir: z.string(),
@@ -49,7 +55,7 @@ export const ChiefRuntimeStatusSchema = z.object({
   cronJobs: z.array(ChiefCronJobSnapshotSchema),
 });
 
-export type ChiefRuntimeStatus = z.infer<typeof ChiefRuntimeStatusSchema>;
+export type { ChiefRuntimeStatus };
 
 export const ChiefGetStatusRequestSchema = z.object({
   type: z.literal("chief.get_status.request"),
@@ -66,7 +72,7 @@ export const ChiefTriggerActionSchema = z.enum([
   "reload",
 ]);
 
-export type ChiefTriggerAction = z.infer<typeof ChiefTriggerActionSchema>;
+export type { ChiefTriggerAction };
 
 export const ChiefTriggerRequestSchema = z.object({
   type: z.literal("chief.trigger.request"),

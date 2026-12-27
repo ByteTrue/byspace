@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 )
 
 type tunnelExposureHandle interface {
@@ -842,16 +844,17 @@ func (s *Server) tunnelExposureRPCPayload() []map[string]any {
 }
 
 func (s *Server) handleTunnelProvidersList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-	}
+	var req protocoldto.TunnelProvidersListRequest
 	_ = json.Unmarshal(raw, &req)
+	if !generatedRequestTypeMatches(req.Type, "tunnel.providers.list.request") {
+		return
+	}
 	providers := []map[string]any{}
 	if s.tunnelManager != nil {
 		providers = s.tunnelManager.listProviders(ctx)
 	}
 	_ = s.sendSessionMsg(ctx, sink, "tunnel.providers.list.response", map[string]any{
-		"requestId": req.RequestID, "providers": providers,
+		"requestId": req.RequestId, "providers": providers,
 	})
 }
 
@@ -882,14 +885,14 @@ func (s *Server) handleTunnelExposureEvent(event tunnelManagerEvent) {
 }
 
 func (s *Server) handleTunnelExposuresList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		Observe   bool   `json:"observe"`
-	}
+	var req protocoldto.TunnelExposuresListRequest
 	_ = json.Unmarshal(raw, &req)
+	if !generatedRequestTypeMatches(req.Type, "tunnel.exposures.list.request") {
+		return
+	}
 	exposures := s.tunnelExposureRPCPayload()
-	payload := map[string]any{"requestId": req.RequestID, "exposures": exposures}
-	if req.Observe {
+	payload := map[string]any{"requestId": req.RequestId, "exposures": exposures}
+	if derefBool(req.Observe) {
 		subID := newClientSubscriptionID()
 		s.mu.Lock()
 		if s.connections[sink] {
@@ -909,25 +912,20 @@ func (s *Server) handleTunnelExposuresList(ctx context.Context, sink frameSink, 
 }
 
 func (s *Server) handleTunnelExposureOpen(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID  string `json:"requestId"`
-		ProviderID string `json:"providerId"`
-		Host       string `json:"host"`
-		Port       int    `json:"port"`
-		ID         string `json:"id"`
-		Label      string `json:"label"`
-		Slug       string `json:"slug"`
-	}
+	var req protocoldto.TunnelExposureOpenRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": req.RequestID, "requestType": "tunnel.exposure.open.request",
+			"requestId": req.RequestId, "requestType": "tunnel.exposure.open.request",
 			"code": "invalid_target", "error": "Invalid tunnel exposure request",
 		})
 		return
 	}
+	if !generatedRequestTypeMatches(req.Type, "tunnel.exposure.open.request") {
+		return
+	}
 	if s.tunnelManager == nil {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": req.RequestID, "requestType": "tunnel.exposure.open.request",
+			"requestId": req.RequestId, "requestType": "tunnel.exposure.open.request",
 			"code": "handler_error", "error": "Tunnel exposure manager is unavailable",
 		})
 		return
@@ -939,33 +937,33 @@ func (s *Server) handleTunnelExposureOpen(ctx context.Context, sink frameSink, r
 		id         string
 		label      string
 		slug       string
-	}{providerID: req.ProviderID, host: req.Host, port: req.Port, id: req.ID, label: req.Label, slug: req.Slug})
+	}{providerID: req.ProviderId, host: req.Host, port: req.Port, id: derefString(req.Id), label: derefString(req.Label), slug: derefString(req.Slug)})
 	if err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": req.RequestID, "requestType": "tunnel.exposure.open.request",
+			"requestId": req.RequestId, "requestType": "tunnel.exposure.open.request",
 			"code": err.code, "error": err.message,
 		})
 		return
 	}
 	_ = s.sendSessionMsg(ctx, sink, "tunnel.exposure.open.response", map[string]any{
-		"requestId": req.RequestID, "exposure": exposure,
+		"requestId": req.RequestId, "exposure": exposure,
 	})
 }
 
 func (s *Server) handleTunnelExposureClose(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID  string `json:"requestId"`
-		ExposureID string `json:"exposureId"`
-	}
+	var req protocoldto.TunnelExposureCloseRequest
 	_ = json.Unmarshal(raw, &req)
+	if !generatedRequestTypeMatches(req.Type, "tunnel.exposure.close.request") {
+		return
+	}
 	closed := false
 	var closeErr error
 	if s.tunnelManager != nil {
-		closed, closeErr = s.tunnelManager.closeExposure(ctx, req.ExposureID)
+		closed, closeErr = s.tunnelManager.closeExposure(ctx, req.ExposureId)
 	}
 	if closeErr != nil {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId":   req.RequestID,
+			"requestId":   req.RequestId,
 			"requestType": "tunnel.exposure.close.request",
 			"code":        "handler_error",
 			"error":       closeErr.Error(),
@@ -973,6 +971,6 @@ func (s *Server) handleTunnelExposureClose(ctx context.Context, sink frameSink, 
 		return
 	}
 	_ = s.sendSessionMsg(ctx, sink, "tunnel.exposure.close.response", map[string]any{
-		"requestId": req.RequestID, "exposureId": req.ExposureID, "closed": closed,
+		"requestId": req.RequestId, "exposureId": req.ExposureId, "closed": closed,
 	})
 }

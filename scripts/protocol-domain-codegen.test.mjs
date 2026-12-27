@@ -1,3 +1,4 @@
+/* eslint-disable complexity, max-depth -- exhaustive structural sample generator for Zod parity */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -5,14 +6,18 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { createJiti } from "jiti";
 import { analyzeProtocol } from "./protocol-source.mjs";
-import { extractDomainContract } from "./protocol-codegen/contract.mjs";
+import { extractProtocolContracts, extractDomainContract } from "./protocol-codegen/contract.mjs";
+import { validateContract } from "./protocol-codegen/emit.mjs";
 import {
   checkProtocolDomainArtifacts,
+  collectProtocolDomainMessages,
   PROTOCOL_DOMAINS,
   renderProtocolDomainArtifacts,
+  UNSUPPORTED_PROTOCOL_MESSAGES,
 } from "./generate-protocol-domain.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const GENERATED_INDEX = resolve(ROOT, "web/src/protocol/generated/domains/index.gen.ts");
 
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
@@ -24,6 +29,27 @@ function canonical(value) {
     );
   }
   return value;
+}
+
+function messageMap() {
+  const program = analyzeProtocol(ROOT);
+  const { messages } = collectProtocolDomainMessages(program);
+  return {
+    program,
+    messages,
+    byKey: new Map(messages.map((message) => [message.message, message])),
+  };
+}
+
+function contractFor(program, keys) {
+  const { byKey } = messageMap();
+  return extractProtocolContracts(program, {
+    messages: keys.map((key) => {
+      const message = byKey.get(key);
+      assert.ok(message, `unknown message ${key}`);
+      return { message: key, schemaName: message.schemaName };
+    }),
+  });
 }
 
 test("protocol domain generation is deterministic and committed artifacts are current", () => {
@@ -39,11 +65,58 @@ test("protocol domain generation is deterministic and committed artifacts are cu
     );
   }
   assert.deepEqual(checkProtocolDomainArtifacts(ROOT), []);
+  const generatedTs = [...first.keys()].filter((file) =>
+    file.startsWith("web/src/protocol/generated/domains/"),
+  );
+  const generatedGo = [...first.keys()].filter((file) =>
+    file.startsWith("internal/protocol/protocoldto/"),
+  );
+  assert.equal(generatedTs.length, PROTOCOL_DOMAINS.length + 1);
+  assert.equal(generatedGo.length, PROTOCOL_DOMAINS.length + 1);
+  assert.ok(!first.has("web/src/protocol/generated/domains/workspace-worktree-create.gen.ts"));
+  assert.ok(!first.has("internal/protocol/protocoldto/workspace_worktree_create.gen.go"));
 });
 
-test("protocol domain contract keeps canonical constraints, defaults and unions", () => {
-  const program = analyzeProtocol(ROOT);
-  const contract = extractDomainContract(program, PROTOCOL_DOMAINS[0]);
+test("every production message is generated or explicitly listed as unsupported", () => {
+  const { program, messages, byKey } = messageMap();
+  assert.equal(messages.length, 451);
+  assert.equal(UNSUPPORTED_PROTOCOL_MESSAGES.size, 3);
+  for (const [key, reason] of UNSUPPORTED_PROTOCOL_MESSAGES.entries()) {
+    assert.ok(byKey.has(key), `stale unsupported entry ${key}`);
+    try {
+      extractProtocolContracts(program, {
+        messages: [{ message: key, schemaName: byKey.get(key).schemaName }],
+      });
+    } catch (error) {
+      assert.match(String(error.message), new RegExp(reason.replace(/[()]/g, "\\$&")));
+      continue;
+    }
+    assert.fail(`unsupported entry ${key} now generates successfully`);
+  }
+  const results = [];
+  for (const domain of PROTOCOL_DOMAINS) {
+    const domainMessages = messages.filter(
+      (message) =>
+        message.domainId === domain.id && !UNSUPPORTED_PROTOCOL_MESSAGES.has(message.message),
+    );
+    if (domainMessages.length === 0) continue;
+    const contract = extractDomainContract(program, {
+      messages: domainMessages.map(({ message, schemaName }) => ({ message, schemaName })),
+    });
+    validateContract(contract);
+    results.push({ domain, contract });
+  }
+  const generatedKeys = results.flatMap(({ contract }) => Object.keys(contract.messages));
+  const supportedKeys = messages
+    .map((message) => message.message)
+    .filter((key) => !UNSUPPORTED_PROTOCOL_MESSAGES.has(key));
+  assert.deepEqual(generatedKeys.sort(), supportedKeys.sort());
+  assert.equal(generatedKeys.length, 448);
+});
+
+test("protocol domain contract keeps canonical constraints, defaults, unions and extended shapes", () => {
+  const { program } = messageMap();
+  const contract = contractFor(program, ["workspace.worktree.create.request"]);
   const request = contract.types.CreateBySpaceWorktreeRequest;
   assert.equal(request.kind, "object");
   const fields = Object.fromEntries(request.fields.map((field) => [field.name, field]));
@@ -75,209 +148,690 @@ test("protocol domain contract keeps canonical constraints, defaults and unions"
     ],
   );
 
-  const review = contract.types.ReviewAttachment;
-  const comments = review.fields.find((field) => field.name === "comments");
-  const reviewTypes = [
-    contract.types.ReviewAttachmentComment,
-    contract.types.ReviewAttachmentCommentContext,
-    contract.types.ReviewAttachmentContextLine,
-  ];
-  assert.equal(comments.type.kind, "array");
-  assert.equal(reviewTypes[0].kind, "object");
-  assert.equal(reviewTypes[1].kind, "object");
-  assert.equal(reviewTypes[2].kind, "object");
+  const extended = contractFor(program, [
+    "access.invitation.create.request",
+    "hosts.route.frame.request",
+    "provider.installation.inspect.request",
+    "mcp_hub.config.set.request",
+    "agent.create.request",
+    "schedule.logs.response",
+    "workspace.list.response",
+    "checkout_status_update",
+  ]);
+  const invitation = extended.types.AccessInvitationCreateRequest;
+  const targetLabel = invitation.fields.find((field) => field.name === "targetLabel");
+  assert.equal(targetLabel.type.trimmed, true);
+  assert.equal(targetLabel.type.minLength, 1);
+  assert.equal(targetLabel.type.maxLength, 128);
+  const hostFrame = extended.types.HostsRouteFrameRequest;
+  assert.deepEqual(hostFrame.fields.find((field) => field.name === "binary").type, {
+    kind: "literal",
+    value: false,
+  });
+  assert.equal(extended.types.ProviderInstallationInspectRequest.unknownKeys, "strict");
+  const hub = extended.types.McpHubConfigSetRequest;
+  assert.equal(hub.kind, "object");
+  const agentCreate = extended.types.CreateAgentRequestMessage;
+  assert.ok(agentCreate.fields.some((field) => field.name === "worktree"));
+  const scheduleLogs = extended.types.ScheduleLogsResponse;
+  assert.equal(scheduleLogs.kind, "object");
+  const scheduleRun = extended.types.ScheduleRun;
+  assert.equal(scheduleRun.fields.find((field) => field.name === "agentId").type.format, "guid");
+  const workspaceList = extended.types.FetchWorkspacesResponseMessage;
+  assert.equal(workspaceList.kind, "object");
+  const agentCapabilities = contractFor(program, ["agent.list.response"]).types
+    .AgentCapabilityFlags;
+  assert.equal(agentCapabilities.unknownKeys, "catchall");
+  assert.equal(agentCapabilities.catchall.kind, "boolean");
+  const statusUpdate = extended.types.CheckoutStatusUpdate;
+  const payload = statusUpdate.fields.find((field) => field.name === "payload");
+  assert.equal(payload.type.kind, "union");
+  assert.equal(payload.type.extraFields.length, 1);
+  assert.equal(payload.type.extraFields[0].name, "prStatus");
+
+  const jsonContract = contractFor(program, ["agent.message.send.request"]);
+  const send = jsonContract.types.SendAgentMessageRequest;
+  assert.ok(send.fields.some((field) => field.name === "providerSwitch"));
+  assert.ok(
+    jsonContract.types.ProviderSwitch.fields.some(
+      (field) => field.name === "featureValues" && field.type.kind === "record",
+    ),
+  );
+
+  assert.throws(
+    () => contractFor(program, ["project.config.write.request"]),
+    /unsupported schema modifier\(s\): refine/,
+  );
 });
 
-test("generated TypeScript validator matches the canonical Zod schema on boundary inputs", async () => {
+test("generated TypeScript validators match the canonical Zod schema across all migrated messages", async () => {
   const jiti = createJiti(import.meta.url, { moduleCache: false });
-  const domain = await jiti.import(resolve(ROOT, "web/src/protocol/domains/workspace-messages.ts"));
-  const generated = await jiti.import(
-    resolve(ROOT, "web/src/protocol/generated/domains/workspace-worktree-create.gen.ts"),
-  );
-  const zodSchema = domain.CreateBySpaceWorktreeRequestSchema;
-  const generatedSchema = generated.protocolSchemas["workspace.worktree.create.request"];
-  const base = {
-    type: "workspace.worktree.create.request",
-    requestId: "req_boundary",
-    cwd: "/tmp/repo",
-  };
-  const cases = [
-    { name: "minimal", input: base },
-    {
-      name: "complete",
-      input: {
-        ...base,
-        worktreeSlug: "fix-login",
-        nameContext: "Fix login",
-        action: "checkout",
-        refName: "feature/login",
-        futureField: "ignored",
-        checkoutSource: { kind: "change_request", forge: "github", number: 9, projectPath: "." },
-        firstAgentContext: {
-          prompt: "Inspect",
-          attachments: [
-            {
-              type: "forge_change_request",
-              mimeType: "application/byspace-forge-change-request",
-              number: 1.0,
-              title: "PR",
-              url: "https://example.test/pr/1",
-              body: null,
-            },
-            {
-              type: "text",
-              mimeType: "text/plain",
-              contextKind: "future_context",
-              title: null,
-              text: "hello",
-            },
-            {
-              type: "review",
-              mimeType: "application/byspace-review",
-              cwd: "/repo",
-              mode: "base",
-              baseRef: null,
-              comments: [
-                {
-                  filePath: "a.ts",
-                  side: "new",
-                  lineNumber: 1,
-                  body: "note",
-                  context: {
-                    hunkHeader: "@@",
-                    targetLine: {
-                      oldLineNumber: null,
-                      newLineNumber: 1,
-                      type: "add",
-                      content: "x",
-                    },
-                    lines: [],
-                  },
-                },
-              ],
-            },
-            {
-              type: "uploaded_file",
-              id: "upload_1",
-              fileName: "shot.png",
-              mimeType: "image/png",
-              size: 0,
-              path: "/tmp/shot.png",
-            },
-          ],
-        },
-      },
-    },
-    { name: "non-object", input: null },
-    { name: "missing-cwd", input: { type: base.type, requestId: base.requestId } },
-    { name: "missing-request-id", input: { type: base.type, cwd: base.cwd } },
-    { name: "bad-type", input: { ...base, type: "workspace.worktree.create.response" } },
-    { name: "empty-ref", input: { ...base, refName: "" } },
-    { name: "bad-action", input: { ...base, action: "delete" } },
-    {
-      name: "bad-checkout-source-number",
-      input: { ...base, checkoutSource: { kind: "change_request", number: 0 } },
-    },
-    { name: "null-name-context", input: { ...base, nameContext: null } },
-    { name: "bad-first-agent-context", input: { ...base, firstAgentContext: "nope" } },
-    {
-      name: "bad-attachment-number",
-      input: {
-        ...base,
-        firstAgentContext: {
-          attachments: [
-            {
-              type: "forge_issue",
-              mimeType: "application/byspace-forge-issue",
-              number: 1.5,
-              title: "Issue",
-              url: "https://example.test/issue/1",
-            },
-          ],
-        },
-      },
-    },
-    {
-      name: "bad-attachment-variant",
-      input: {
-        ...base,
-        firstAgentContext: { attachments: [{ type: "future_attachment" }] },
-      },
-    },
-    {
-      name: "bad-uploaded-size",
-      input: {
-        ...base,
-        firstAgentContext: {
-          attachments: [
-            {
-              type: "uploaded_file",
-              id: "id",
-              fileName: "file",
-              mimeType: "text/plain",
-              size: -1,
-              path: "/tmp/file",
-            },
-          ],
-        },
-      },
-    },
-    {
-      name: "bad-review-line-type",
-      input: {
-        ...base,
-        firstAgentContext: {
-          attachments: [
-            {
-              type: "review",
-              mimeType: "application/byspace-review",
-              cwd: "/repo",
-              mode: "uncommitted",
-              comments: [
-                {
-                  filePath: "a.ts",
-                  side: "new",
-                  lineNumber: 1,
-                  body: "note",
-                  context: {
-                    hunkHeader: "@@",
-                    targetLine: {
-                      oldLineNumber: null,
-                      newLineNumber: 1,
-                      type: "changed",
-                      content: "x",
-                    },
-                    lines: [],
-                  },
-                },
-              ],
-            },
-          ],
-        },
-      },
-    },
+  const { program, messages } = messageMap();
+  const canonicalModules = new Map();
+  const canonicalByKey = new Map();
+  for (const unionName of ["SessionInboundMessageSchema", "SessionOutboundMessageSchema"]) {
+    const infos = program.unionSchemaMap(unionName);
+    for (const entry of program.unionMemberEntries(unionName)) {
+      if (!entry.target) continue;
+      const key = infos.get(entry.schemaName).key;
+      if (canonicalByKey.has(key)) continue;
+      const file = entry.target.mod.file;
+      if (!canonicalModules.has(file)) {
+        canonicalModules.set(file, await jiti.import(resolve(ROOT, file)));
+      }
+      const schema = canonicalModules.get(file)[entry.target.name];
+      assert.ok(schema, `canonical schema ${entry.target.name} must be exported`);
+      canonicalByKey.set(key, schema);
+    }
+  }
+  const generated = await jiti.import(GENERATED_INDEX);
+  const generatedByKey = generated.generatedProtocolSchemas;
+
+  const contracts = [];
+  for (const domain of PROTOCOL_DOMAINS) {
+    const domainMessages = messages.filter(
+      (message) =>
+        message.domainId === domain.id && !UNSUPPORTED_PROTOCOL_MESSAGES.has(message.message),
+    );
+    if (domainMessages.length === 0) continue;
+    contracts.push(
+      extractProtocolContracts(program, {
+        messages: domainMessages.map(({ message, schemaName }) => ({ message, schemaName })),
+      }),
+    );
+  }
+
+  const candidateStrings = [
+    "a",
+    "abc",
+    "ABC",
+    "123",
+    "1",
+    "a-b",
+    "x_y",
+    "1-2",
+    "a.ts",
+    "repo/name",
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "123e4567-e89b-12d3-a456-426614174000",
+    "zh-CN",
+    "en",
+    "https://example.test/x",
+    "main",
+    "origin/main",
   ];
 
-  for (const testCase of cases) {
-    const zodResult = zodSchema.safeParse(testCase.input);
-    const generatedResult = generatedSchema.safeParse(testCase.input);
-    assert.equal(
-      generatedResult.success,
-      zodResult.success,
-      `${testCase.name}: acceptance matches Zod`,
-    );
-    if (zodResult.success && generatedResult.success) {
-      assert.deepEqual(
-        canonical(generatedResult.data),
-        canonical(zodResult.data),
-        `${testCase.name}: accepted output matches Zod`,
-      );
-    } else if (!zodResult.success && !generatedResult.success) {
-      const zodPaths = zodResult.error.issues.map((issue) => issue.path.join(".")).sort();
-      const generatedPaths = generatedResult.error.issues
-        .map((issue) => issue.path.join("."))
-        .sort();
-      assert.deepEqual(generatedPaths, zodPaths, `${testCase.name}: error paths match Zod`);
+  function sampleString(schema) {
+    if (schema.format === "guid") return "123e4567-e89b-12d3-a456-426614174000";
+    let candidate = null;
+    if (schema.pattern !== undefined) {
+      const regex = new RegExp(schema.pattern, schema.patternFlags || "");
+      for (const value of candidateStrings) {
+        if (
+          regex.test(value) &&
+          (schema.minLength === undefined || value.length >= schema.minLength) &&
+          (schema.maxLength === undefined || value.length <= schema.maxLength)
+        ) {
+          candidate = value;
+          break;
+        }
+      }
+      if (candidate === null) {
+        for (const base of candidateStrings) {
+          if (!regex.test(base)) continue;
+          for (let count = 1; count <= 3; count++) {
+            const value = base.repeat(count);
+            if (
+              regex.test(value) &&
+              (schema.minLength === undefined || value.length >= schema.minLength) &&
+              (schema.maxLength === undefined || value.length <= schema.maxLength)
+            ) {
+              candidate = value;
+              break;
+            }
+          }
+          if (candidate !== null) break;
+        }
+      }
+      if (candidate === null) return undefined;
+    } else {
+      let length = schema.minLength ?? 1;
+      if (schema.maxLength !== undefined) length = Math.min(Math.max(length, 1), schema.maxLength);
+      candidate = "a".repeat(length);
+      if (schema.minLength === 0 && schema.maxLength === 0) candidate = "";
     }
+    return schema.trimmed ? ` ${candidate} ` : candidate;
+  }
+
+  function sampleNumber(schema) {
+    let low =
+      schema.minimum ?? (schema.exclusiveMinimum !== undefined ? schema.exclusiveMinimum + 1 : 1);
+    let high =
+      schema.maximum ??
+      (schema.exclusiveMaximum !== undefined ? schema.exclusiveMaximum - 1 : undefined);
+    if (schema.integer) {
+      low = Math.ceil(low);
+      if (high !== undefined) high = Math.floor(high);
+    }
+    let value = low;
+    if (high !== undefined && value > high) value = high;
+    if (schema.exclusiveMinimum !== undefined && value <= schema.exclusiveMinimum) {
+      value = schema.exclusiveMinimum + 1;
+    }
+    if (schema.exclusiveMaximum !== undefined && value >= schema.exclusiveMaximum) {
+      value = schema.exclusiveMaximum - 1;
+    }
+    return value;
+  }
+
+  function sampleType(contract, type, depth, seen, mode) {
+    if (depth > 12) return undefined;
+    switch (type.kind) {
+      case "string":
+        return sampleString(type);
+      case "number":
+        return sampleNumber(type);
+      case "boolean":
+        return true;
+      case "literal":
+        return type.value;
+      case "enum":
+        return type.values[0];
+      case "unknown":
+        return { x: 1 };
+      case "json":
+        return { a: [1, "x", null, true] };
+      case "array": {
+        const count = type.minItems ?? 0;
+        const length = mode === "full" && count === 0 ? 1 : count;
+        const values = [];
+        for (let index = 0; index < length; index++) {
+          const item = sampleType(contract, type.items, depth + 1, seen, mode);
+          if (item === undefined) return undefined;
+          values.push(item);
+        }
+        return values;
+      }
+      case "record": {
+        if (mode !== "full") return {};
+        const keySchema = type.keys ?? { kind: "string" };
+        const rawKey = keySchema.kind === "string" ? sampleString(keySchema) : "k";
+        if (rawKey === undefined) return {};
+        const key = rawKey.trim();
+        if (key === "") return {};
+        const value = sampleType(contract, type.values, depth + 1, seen, mode);
+        if (value === undefined) return {};
+        return { [key.slice(0, 8)]: value };
+      }
+      case "ref": {
+        const count = seen.get(type.name) ?? 0;
+        if (count > 2) return undefined;
+        seen.set(type.name, count + 1);
+        const target = contract.types[type.name];
+        let out;
+        if (target.kind === "object") out = sampleObject(contract, target, depth, seen, mode);
+        else if (target.kind === "discriminatedUnion" || target.kind === "union") {
+          out = sampleUnion(contract, target, depth, seen, mode);
+        } else if (target.kind === "enum") out = target.values[0];
+        else if (target.kind === "literal") out = target.value;
+        seen.set(type.name, count);
+        return out;
+      }
+      case "discriminatedUnion":
+        return sampleDiscriminated(contract, type, depth, seen, mode);
+      case "union":
+        return sampleUnion(contract, type, depth, seen, mode);
+      default:
+        throw new Error(`unknown sample type ${type.kind}`);
+    }
+  }
+
+  function sampleField(contract, field, depth, seen, mode) {
+    const hasDefault = Object.prototype.hasOwnProperty.call(field, "default");
+    if (mode === "minimal" && (field.optional || hasDefault)) return undefined;
+    if (mode === "minimal" && field.nullable) return null;
+    const value = sampleType(contract, field.type, depth, seen, mode);
+    if (value === undefined) {
+      if (field.nullable) return null;
+      if (field.optional || hasDefault) return undefined;
+    }
+    return value;
+  }
+
+  function sampleObject(contract, schema, depth, seen, mode) {
+    const out = {};
+    for (const field of schema.fields) {
+      const value = sampleField(contract, field, depth + 1, seen, mode);
+      if (value === undefined) {
+        const hasDefault = Object.prototype.hasOwnProperty.call(field, "default");
+        if (!field.optional && !hasDefault && !field.nullable) return undefined;
+        continue;
+      }
+      out[field.name] = value;
+    }
+    if (schema.unknownKeys === "passthrough" && mode === "full") out.futureField = "kept";
+    if (schema.unknownKeys === "catchall" && mode === "full") out.extraFlag = true;
+    return out;
+  }
+
+  function variantTags(contract, type, variantName, visited = new Set()) {
+    if (visited.has(variantName)) return [];
+    visited.add(variantName);
+    const target = contract.types[variantName];
+    if (!target) return [];
+    if (target.kind === "object") {
+      const field = target.fields.find((entry) => entry.name === type.discriminator);
+      if (field?.type.kind === "literal") return [field.type.value];
+      if (field?.type.kind === "enum") return field.type.values;
+      return [];
+    }
+    if (target.kind === "discriminatedUnion" || target.kind === "union") {
+      return target.variants.flatMap((variant) =>
+        variant.kind === "ref" ? variantTags(contract, type, variant.name, new Set(visited)) : [],
+      );
+    }
+    return [];
+  }
+
+  function sampleDiscriminated(contract, schema, depth, seen, mode) {
+    for (const variant of schema.variants) {
+      const tags = variantTags(contract, schema, variant.name);
+      if (tags.length === 0) continue;
+      const value = sampleType(contract, variant, depth, seen, mode);
+      if (value && typeof value === "object") {
+        value[schema.discriminator] = tags[0];
+        return value;
+      }
+    }
+    return undefined;
+  }
+
+  function sampleUnion(contract, schema, depth, seen, mode) {
+    for (const variant of schema.variants) {
+      const value = sampleType(contract, variant, depth, seen, mode);
+      if (value !== undefined) {
+        if (schema.extraFields?.length) {
+          for (const field of schema.extraFields) {
+            const extra = sampleField(contract, field, depth + 1, seen, mode);
+            if (extra !== undefined) value[field.name] = extra;
+          }
+        }
+        return value;
+      }
+    }
+    return undefined;
+  }
+
+  let checkedMessages = 0;
+  for (const contract of contracts) {
+    for (const [messageKey, ref] of Object.entries(contract.messages)) {
+      const zodSchema = canonicalByKey.get(messageKey);
+      const generatedSchema = generatedByKey[messageKey];
+      assert.ok(zodSchema, `missing canonical schema for ${messageKey}`);
+      assert.ok(generatedSchema, `missing generated schema for ${messageKey}`);
+      assert.equal(zodSchema.shape.type.value, messageKey);
+      const invalidCases = [
+        null,
+        undefined,
+        1,
+        "x",
+        [],
+        {},
+        { type: messageKey },
+        { type: `${messageKey}_bad` },
+        { type: 1 },
+      ];
+      for (const input of invalidCases) {
+        const zodResult = zodSchema.safeParse(input);
+        const generatedResult = generatedSchema.safeParse(input);
+        assert.equal(
+          generatedResult.success,
+          zodResult.success,
+          `${messageKey}: acceptance matches Zod for ${JSON.stringify(input)}`,
+        );
+        if (!zodResult.success && !generatedResult.success) {
+          const zodPaths = zodResult.error.issues.map((issue) => issue.path.join(".")).sort();
+          const generatedPaths = generatedResult.error.issues
+            .map((issue) => issue.path.join("."))
+            .sort();
+          assert.deepEqual(generatedPaths, zodPaths, `${messageKey}: error paths match Zod`);
+        }
+      }
+      const rootType = contract.types[ref.$ref];
+      for (const mode of ["minimal", "full"]) {
+        const sample = sampleObject(contract, rootType, 0, new Map(), mode);
+        assert.ok(sample !== undefined, `${messageKey}: sample generator produced ${mode} input`);
+        const zodResult = zodSchema.safeParse(sample);
+        const generatedResult = generatedSchema.safeParse(sample);
+        assert.equal(
+          generatedResult.success,
+          zodResult.success,
+          `${messageKey}: ${mode} sample accepted by both canonical and generated validators: ${JSON.stringify(
+            sample,
+          ).slice(0, 300)}`,
+        );
+        if (zodResult.success && generatedResult.success) {
+          assert.deepEqual(
+            canonical(generatedResult.data),
+            canonical(zodResult.data),
+            `${messageKey}: ${mode} output matches Zod`,
+          );
+        }
+      }
+      checkedMessages++;
+    }
+  }
+  assert.equal(checkedMessages, 448);
+});
+
+test("generated validators cover trim, strict, catchall, records, unions and numeric constraints at the boundary", async () => {
+  const jiti = createJiti(import.meta.url, { moduleCache: false });
+  const generated = await jiti.import(GENERATED_INDEX);
+  const schemas = generated.generatedProtocolSchemas;
+  const { program } = messageMap();
+  const boundaryContract = contractFor(program, [
+    "access.invitation.create.request",
+    "hosts.route.frame.request",
+    "provider.installation.inspect.request",
+    "agent.list.response",
+    "checkout_status_update",
+    "terminal.subscribe.response",
+    "workspace.github.search_repositories.response",
+  ]);
+
+  const invite = {
+    type: "access.invitation.create.request",
+    requestId: "req_invite",
+    targetKind: "new_account",
+    targetLabel: "  team  ",
+  };
+  const inviteCanonical = contractFor(program, ["access.invitation.create.request"]);
+  assert.equal(inviteCanonical.types.AccessInvitationCreateRequest.kind, "object");
+  assert.deepEqual(schemas["access.invitation.create.request"].parse(invite), {
+    ...invite,
+    targetLabel: "team",
+  });
+  assert.equal(
+    schemas["access.invitation.create.request"].safeParse({ ...invite, targetLabel: "   " })
+      .success,
+    false,
+  );
+  assert.equal(
+    schemas["access.invitation.create.request"].safeParse({
+      ...invite,
+      targetLabel: "a".repeat(129),
+    }).success,
+    false,
+  );
+
+  const frame = {
+    type: "hosts.route.frame.request",
+    routeId: "route-1",
+    data: "payload",
+    binary: false,
+  };
+  assert.equal(schemas["hosts.route.frame.request"].safeParse(frame).success, true);
+  assert.equal(
+    schemas["hosts.route.frame.request"].safeParse({ ...frame, binary: true }).success,
+    false,
+  );
+  assert.equal(
+    schemas["hosts.route.frame.request"].safeParse({ ...frame, binary: "false" }).success,
+    false,
+  );
+
+  assert.equal(
+    schemas["provider.installation.inspect.request"].safeParse({
+      type: "provider.installation.inspect.request",
+      provider: "claude",
+      requestId: "r",
+      refresh: false,
+    }).success,
+    true,
+  );
+  assert.equal(
+    schemas["provider.installation.inspect.request"].safeParse({
+      type: "provider.installation.inspect.request",
+      provider: "claude",
+      requestId: "r",
+      refresh: false,
+      extra: true,
+    }).success,
+    false,
+  );
+
+  const agentCapabilities = schemas["agent.list.response"].safeParse({
+    type: "agent.list.response",
+    payload: {
+      requestId: "r",
+      entries: [],
+      pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
+    },
+  });
+  assert.equal(agentCapabilities.success, true);
+  const agentSnapshot = {
+    type: "agent.list.response",
+    payload: {
+      requestId: "r",
+      entries: [
+        {
+          agent: {
+            id: "a",
+            provider: "claude",
+            cwd: "/repo",
+            model: null,
+            createdAt: "now",
+            updatedAt: "now",
+            lastUserMessageAt: null,
+            status: "idle",
+            capabilities: {
+              supportsStreaming: true,
+              supportsSessionPersistence: true,
+              supportsDynamicModes: true,
+              supportsMcpServers: true,
+              supportsReasoningStream: true,
+              supportsToolInvocations: true,
+              supportsRewindConversation: true,
+              supportsRewindFiles: true,
+              supportsRewindBoth: true,
+              futureCapability: false,
+            },
+            currentModeId: null,
+            availableModes: [],
+            pendingPermissions: [],
+            persistence: null,
+            title: null,
+          },
+          project: {
+            projectKey: "p",
+            projectName: "P",
+            checkout: {
+              cwd: "/repo",
+              isGit: false,
+              currentBranch: null,
+              remoteUrl: null,
+              worktreeRoot: null,
+              isBySpaceOwnedWorktree: false,
+              mainRepoRoot: null,
+            },
+          },
+        },
+      ],
+      pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
+    },
+  };
+  assert.equal(schemas["agent.list.response"].safeParse(agentSnapshot).success, true);
+  assert.equal(
+    schemas["agent.list.response"].safeParse({
+      ...agentSnapshot,
+      payload: {
+        ...agentSnapshot.payload,
+        entries: [
+          {
+            ...agentSnapshot.payload.entries[0],
+            agent: {
+              ...agentSnapshot.payload.entries[0].agent,
+              capabilities: {
+                ...agentSnapshot.payload.entries[0].agent.capabilities,
+                futureCapability: "yes",
+              },
+            },
+          },
+        ],
+      },
+    }).success,
+    false,
+  );
+
+  const statusMissingPayload = schemas["checkout_status_update"].safeParse({
+    type: "checkout_status_update",
+  });
+  assert.equal(statusMissingPayload.success, false);
+  assert.deepEqual(
+    statusMissingPayload.error.issues.map((issue) => [issue.code, issue.path.join(".")]),
+    [
+      ["invalid_union", "payload"],
+      ["invalid_type", "payload"],
+    ],
+  );
+  const statusValid = {
+    type: "checkout_status_update",
+    payload: {
+      cwd: "/repo",
+      error: null,
+      requestId: "r",
+      isGit: false,
+      isBySpaceOwnedWorktree: false,
+      repoRoot: null,
+      currentBranch: null,
+      isDirty: null,
+      baseRef: null,
+      aheadBehind: null,
+      aheadOfOrigin: null,
+      behindOfOrigin: null,
+      hasRemote: true,
+      remoteUrl: null,
+      prStatus: {
+        cwd: "/repo",
+        status: null,
+        authState: "authenticated",
+        forge: "github",
+        error: null,
+        requestId: "r",
+      },
+    },
+  };
+  assert.equal(schemas["checkout_status_update"].safeParse(statusValid).success, true);
+  assert.equal(
+    schemas["checkout_status_update"].safeParse({
+      ...statusValid,
+      payload: {
+        ...statusValid.payload,
+        prStatus: { ...statusValid.payload.prStatus, requestId: 1 },
+      },
+    }).success,
+    false,
+  );
+
+  const terminalSubscribe = schemas["terminal.subscribe.response"];
+  assert.equal(
+    terminalSubscribe.safeParse({
+      type: "terminal.subscribe.response",
+      payload: { terminalId: "t", slot: 1, error: null, requestId: "r" },
+    }).success,
+    true,
+  );
+  assert.equal(
+    terminalSubscribe.safeParse({
+      type: "terminal.subscribe.response",
+      payload: { terminalId: "t", slot: 256, error: null, requestId: "r" },
+    }).success,
+    false,
+  );
+  assert.equal(
+    terminalSubscribe.safeParse({
+      type: "terminal.subscribe.response",
+      payload: { terminalId: "t", error: "missing", requestId: "r" },
+    }).success,
+    true,
+  );
+
+  const searchSuccess = {
+    type: "workspace.github.search_repositories.response",
+    payload: {
+      status: "success",
+      requestId: "r",
+      repositories: [],
+      available: true,
+      error: null,
+    },
+  };
+  assert.equal(
+    schemas["workspace.github.search_repositories.response"].safeParse(searchSuccess).success,
+    true,
+  );
+
+  assert.equal(boundaryContract.types.CheckoutStatusUpdate.kind, "object");
+});
+
+test("production wiring imports generated request validators, types and Go DTOs", () => {
+  const daemonConnection = readFileSync(
+    resolve(ROOT, "web/src/daemon/daemon-connection.ts"),
+    "utf8",
+  );
+  assert.match(daemonConnection, /generatedProtocolSchemas/);
+  assert.match(daemonConnection, /validateGeneratedRequest\(/);
+  assert.ok(
+    daemonConnection.includes(
+      "validateGeneratedRequest(SessionInboundMessageSchema.parse(message))",
+    ),
+    "sendSessionMessage must validate generated requests",
+  );
+  assert.match(
+    daemonConnection,
+    /validateGeneratedRequest\(\s*SessionInboundMessageSchema\.parse\(pending\.message\),?\s*\)/,
+    "pending send queue must validate generated requests",
+  );
+  const typeWiring = [
+    ["web/src/protocol/messages.ts", "workspace-messages.gen.js"],
+    ["web/src/protocol/agent-attachments.ts", "workspace-messages.gen.js"],
+    ["web/src/protocol/agent-schemas.ts", "agent-messages.gen.js"],
+    ["web/src/protocol/domains/hosts-messages.ts", "hosts-messages.gen.js"],
+    ["web/src/protocol/domains/access.ts", "access.gen"],
+    ["web/src/protocol/domains/chief-messages.ts", "chief-messages.gen"],
+    ["web/src/protocol/tunnels.ts", "tunnels.gen"],
+    ["web/src/protocol/domains/mcp-server.ts", "mcp-server.gen"],
+    ["web/src/protocol/schedule/types.ts", "schedule-rpc.gen"],
+    ["web/src/protocol/mcp-hub/rpc-schemas.ts", "mcp-hub-rpc.gen"],
+    ["web/src/protocol/domains/agent-messages.ts", "agent-messages.gen"],
+    ["web/src/protocol/domains/daemon-messages.ts", "daemon-messages.gen"],
+    ["web/src/protocol/domains/terminal-messages.ts", "terminal-messages.gen"],
+  ];
+  for (const [file, generated] of typeWiring) {
+    const source = readFileSync(resolve(ROOT, file), "utf8");
+    assert.ok(source.includes(`generated/domains/${generated}`), `${file} must wire ${generated}`);
+  }
+  const goWiring = [
+    ["internal/server/ws_hosts.go", "HostsListRequest"],
+    ["internal/server/ws_project.go", "ProjectRenameRequest"],
+    ["internal/server/ws_agent.go", "BySpaceWorktreeListRequest"],
+    ["internal/server/ws_access.go", "AccessPolicySetRequest"],
+    ["internal/server/chief_server.go", "ChiefTriggerRequest"],
+    ["internal/server/tunnel_exposures.go", "TunnelExposureOpenRequest"],
+    ["internal/server/ws_workspace.go", "ListTerminalsRequest"],
+    ["internal/server/ws_git_system.go", "CaptureTerminalRequest"],
+    ["internal/server/ws_mcp_server.go", "McpServerGetStatusRequest"],
+    ["internal/server/server.go", "PingMessage"],
+    ["internal/server/daemon_clients.go", "DaemonClientsListRequest"],
+    ["internal/server/tailscale.go", "DaemonTailscaleSetRequest"],
+  ];
+  for (const [file, dtoType] of goWiring) {
+    const source = readFileSync(resolve(ROOT, file), "utf8");
+    assert.ok(source.includes("protocoldto."), `${file} must import generated Go DTOs`);
+    assert.ok(
+      source.includes(`protocoldto.${dtoType}`),
+      `${file} must decode through generated ${dtoType}`,
+    );
   }
 });

@@ -1,4 +1,10 @@
 import { z } from "zod";
+import type {
+  HostAdd,
+  HostDirectory,
+  HostSummary,
+  HostUpdate,
+} from "../generated/domains/hosts-messages.gen.js";
 import { DaemonPermissionSchema } from "../daemon-permissions.js";
 
 export const HostMetadataSchema = z.record(z.string().max(256), z.string().max(4096));
@@ -40,13 +46,7 @@ export const HostDirectorySchema = z.object({
   hosts: z.array(HostSummarySchema),
 });
 
-export type HostAdd = z.infer<typeof HostAddSchema>;
-
-export type HostUpdate = z.infer<typeof HostUpdateSchema>;
-
-export type HostSummary = z.infer<typeof HostSummarySchema>;
-
-export type HostDirectory = z.infer<typeof HostDirectorySchema>;
+export type { HostAdd, HostUpdate, HostSummary, HostDirectory };
 
 export const HostsListRequestSchema = z.object({
   type: z.literal("hosts.list.request"),

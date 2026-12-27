@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { DetectedShell } from "../generated/domains/terminal-messages.gen.js";
 import { TerminalActivitySchema } from "../terminal-activity.js";
 
 // ============================================================================
@@ -63,7 +64,7 @@ export const DetectedShellSchema = z.object({
   name: z.string(),
 });
 
-export type DetectedShell = z.infer<typeof DetectedShellSchema>;
+export type { DetectedShell };
 
 export const TerminalShellDetectResponseSchema = z.object({
   type: z.literal("terminal.shell.detect.response"),

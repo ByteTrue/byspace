@@ -676,26 +676,37 @@ func derefString(value *string) string {
 	return *value
 }
 
-func (s *Server) handleBySpaceWorktreeList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		Cwd       string `json:"cwd"`
-		// RepoRoot names the repository when the client is not sitting in it — the sidebar asks
-		// for a project's worktrees by repo root, and ignoring the field listed the daemon's own
-		// directory instead.
-		RepoRoot string `json:"repoRoot"`
+func derefBool(value *bool) bool {
+	return value != nil && *value
+}
+
+func derefInt(value *int) int {
+	if value == nil {
+		return 0
 	}
+	return *value
+}
+
+func generatedRequestTypeMatches(actual, expected string) bool {
+	return actual == "" || actual == expected
+}
+
+func (s *Server) handleBySpaceWorktreeList(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var req protocoldto.BySpaceWorktreeListRequest
 	_ = json.Unmarshal(raw, &req)
-	root := strings.TrimSpace(req.RepoRoot)
+	if !generatedRequestTypeMatches(req.Type, "workspace.worktree.list.request") {
+		return
+	}
+	root := strings.TrimSpace(derefString(req.RepoRoot))
 	if root == "" {
-		root = req.Cwd
+		root = derefString(req.Cwd)
 	}
 	wts, err := workspace.ListWorktrees(ctx, root)
 	if err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "workspace.worktree.list.response", map[string]any{
 			"worktrees": []any{},
 			"error":     map[string]any{"code": "git_error", "message": err.Error()},
-			"requestId": req.RequestID,
+			"requestId": req.RequestId,
 		})
 		return
 	}
@@ -711,7 +722,7 @@ func (s *Server) handleBySpaceWorktreeList(ctx context.Context, sink frameSink, 
 	_ = s.sendSessionMsg(ctx, sink, "workspace.worktree.list.response", map[string]any{
 		"worktrees": wts,
 		"error":     nil,
-		"requestId": req.RequestID,
+		"requestId": req.RequestId,
 	})
 }
 

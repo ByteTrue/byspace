@@ -1,4 +1,14 @@
 import { z } from "zod";
+import type {
+  ActiveTurnBehavior,
+  AgentConfigApply,
+  AgentSearchMatch,
+  AgentSkillOperation,
+  AgentSkillsConfirmation,
+  CreateAgentWorktreeTarget,
+  ProviderSubagentDescriptorPayload,
+  ProviderSwitch,
+} from "../generated/domains/agent-messages.gen.js";
 import { AgentAttachmentsSchema, TextAttachmentSchema } from "../agent-attachments.js";
 import { AgentPermissionResponseSchema } from "../agent-schemas.js";
 import { ProjectPlacementPayloadSchema } from "../project-placement.js";
@@ -69,7 +79,7 @@ const ImageAttachmentSchema = z.object({
 
 export const ActiveTurnBehaviorSchema = z.enum(["interrupt", "steer"]);
 
-export type ActiveTurnBehavior = z.infer<typeof ActiveTurnBehaviorSchema>;
+export type { ActiveTurnBehavior };
 
 export const SendAgentMessageSchema = z.object({
   type: z.literal("send_agent_message"),
@@ -191,7 +201,7 @@ export const ProviderSwitchSchema = z.object({
   providerOptions: ProviderOptionsSchema.optional(),
 });
 
-export type ProviderSwitch = z.infer<typeof ProviderSwitchSchema>;
+export type { ProviderSwitch };
 
 export const SendAgentMessageRequestSchema = z.object({
   type: z.literal("agent.message.send.request"),
@@ -221,7 +231,7 @@ export const AgentSkillOperationSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("delete"), name: z.string() }).strict(),
 ]);
 
-export type AgentSkillOperation = z.infer<typeof AgentSkillOperationSchema>;
+export type { AgentSkillOperation };
 
 export const AgentSkillsStatusSchema = z.object({
   error: z.string().nullable().optional(),
@@ -244,7 +254,7 @@ export type AgentSkillsStatus = z.infer<typeof AgentSkillsStatusSchema>;
 
 export const AgentSkillsConfirmationSchema = z.object({ removals: z.array(z.string()) }).strict();
 
-export type AgentSkillsConfirmation = z.infer<typeof AgentSkillsConfirmationSchema>;
+export type { AgentSkillsConfirmation };
 
 export const AgentSkillsSaveResultSchema = AgentSkillsStatusSchema.extend({
   confirmationRequired: AgentSkillsConfirmationSchema.nullable(),
@@ -294,7 +304,7 @@ export const CreateAgentWorktreeTargetSchema = z.discriminatedUnion("mode", [
   }),
 ]);
 
-export type CreateAgentWorktreeTarget = z.infer<typeof CreateAgentWorktreeTargetSchema>;
+export type { CreateAgentWorktreeTarget };
 
 export const CreateAgentRequestMessageSchema = z.object({
   type: z.literal("agent.create.request"),
@@ -624,7 +634,7 @@ export const AgentConfigApplySchema = z.object({
   featureValues: z.record(z.string(), z.unknown()).optional(),
 });
 
-export type AgentConfigApply = z.infer<typeof AgentConfigApplySchema>;
+export type { AgentConfigApply };
 
 /**
  * Applies a whole config bundle to one agent. The four single-field RPCs above
@@ -759,7 +769,7 @@ export const AgentSearchMatchSchema = z.object({
   ),
 });
 
-export type AgentSearchMatch = z.infer<typeof AgentSearchMatchSchema>;
+export type { AgentSearchMatch };
 
 const AgentDirectoryResponseEntrySchema = z.object({
   agent: AgentSnapshotPayloadSchema,
@@ -954,9 +964,7 @@ export const ProviderSubagentDescriptorPayloadSchema = z.object({
   subtitle: z.string().nullable().optional(),
 });
 
-export type ProviderSubagentDescriptorPayload = z.infer<
-  typeof ProviderSubagentDescriptorPayloadSchema
->;
+export type { ProviderSubagentDescriptorPayload };
 
 export const AcpOnboardingPromptResponseMessageSchema = z.object({
   type: z.literal("provider.acp.get_onboarding_prompt.response"),

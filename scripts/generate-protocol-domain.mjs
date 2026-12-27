@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeProtocol } from "./protocol-source.mjs";
-import { extractDomainContract } from "./protocol-codegen/contract.mjs";
+import { extractProtocolContracts } from "./protocol-codegen/contract.mjs";
 import {
   generateGo,
   generateGoSupport,
@@ -13,51 +13,229 @@ import {
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-export const PROTOCOL_DOMAINS = [
-  {
-    id: "workspace-worktree-create",
-    message: "workspace.worktree.create.request",
-    schemaName: "CreateBySpaceWorktreeRequestSchema",
-    source: "web/src/protocol/domains/workspace-messages.ts",
+function makeDomain(id, source) {
+  return {
+    id,
+    source,
     goPackage: "protocoldto",
     outputs: {
-      typescript: "web/src/protocol/generated/domains/workspace-worktree-create.gen.ts",
-      go: "internal/protocol/protocoldto/workspace_worktree_create.gen.go",
+      typescript: `web/src/protocol/generated/domains/${id}.gen.ts`,
+      go: `internal/protocol/protocoldto/${id.replaceAll("-", "_")}.gen.go`,
     },
-  },
-];
+  };
+}
+
+export const PROTOCOL_DOMAINS = [
+  ["access", "web/src/protocol/domains/access.ts"],
+  ["agent-messages", "web/src/protocol/domains/agent-messages.ts"],
+  ["agent-payloads", "web/src/protocol/domains/agent-payloads.ts"],
+  ["checkout-messages", "web/src/protocol/domains/checkout-messages.ts"],
+  ["chief-messages", "web/src/protocol/domains/chief-messages.ts"],
+  ["daemon-config", "web/src/protocol/domains/daemon-config.ts"],
+  ["daemon-messages", "web/src/protocol/domains/daemon-messages.ts"],
+  ["file-messages", "web/src/protocol/domains/file-messages.ts"],
+  ["hosts-messages", "web/src/protocol/domains/hosts-messages.ts"],
+  ["mcp-server", "web/src/protocol/domains/mcp-server.ts"],
+  ["provider-messages", "web/src/protocol/domains/provider-messages.ts"],
+  ["terminal-messages", "web/src/protocol/domains/terminal-messages.ts"],
+  ["workspace-messages", "web/src/protocol/domains/workspace-messages.ts"],
+  ["tunnels", "web/src/protocol/tunnels.ts"],
+  ["schedule-rpc", "web/src/protocol/schedule/rpc-schemas.ts"],
+  ["mcp-hub-rpc", "web/src/protocol/mcp-hub/rpc-schemas.ts"],
+].map(([id, source]) => makeDomain(id, source));
+
+// Messages whose canonical Zod schema uses non-structural behavior (for example custom
+// `.refine()` predicates) cannot be represented by the structural contract generator without
+// writing a second handwritten contract. They are listed explicitly so generation fails loudly
+// on every other unsupported shape and so stale entries are caught when the schema changes.
+export const UNSUPPORTED_PROTOCOL_MESSAGES = new Map([
+  // project.config.{read,write}.{request,response} carry BySpaceConfigRaw, whose
+  // BySpaceServicePortAllocationSchema uses custom `.refine()` predicates (range exists and is an
+  // inclusive 1-65535 port range). Those predicates are not structural and would need a second
+  // handwritten contract; these three messages stay on the canonical Zod/zod-aot path.
+  ["project.config.write.request", "unsupported schema modifier(s): refine"],
+  ["project.config.read.response", "unsupported schema modifier(s): refine"],
+  ["project.config.write.response", "unsupported schema modifier(s): refine"],
+]);
 
 const GO_SUPPORT_PATH = "internal/protocol/protocoldto/nullable.gen.go";
+const INDEX_TS_PATH = "web/src/protocol/generated/domains/index.gen.ts";
 
-function domainArtifacts(root, domain, program) {
-  const contract = extractDomainContract(program, domain);
-  validateContract(contract);
-  const metadata = { source: domain.source };
-  return [
-    {
-      path: domain.outputs.typescript,
-      content: generateTypeScript(contract, metadata),
-    },
-    {
-      path: domain.outputs.go,
-      content: generateGo(contract, domain.goPackage, metadata),
-    },
-  ];
+export function collectProtocolDomainMessages(program) {
+  const domainBySource = new Map(PROTOCOL_DOMAINS.map((domain) => [domain.source, domain]));
+  const messages = [];
+  const byMessage = new Map();
+  const bySource = new Map();
+  for (const unionName of ["SessionOutboundMessageSchema", "SessionInboundMessageSchema"]) {
+    const infos = program.unionSchemaMap(unionName);
+    const entries = program.unionMemberEntries(unionName);
+    for (const entry of entries) {
+      if (!entry.target) {
+        throw new Error(`${entry.schemaName}: union member did not resolve to a declaration`);
+      }
+      const info = infos.get(entry.schemaName);
+      if (!info) throw new Error(`${entry.schemaName}: union member metadata is missing`);
+      const key = info.key;
+      if (!key) throw new Error(`${entry.schemaName}: message has no literal type discriminator`);
+      const schemaName = entry.target.name;
+      const source = info.file;
+      const domain = domainBySource.get(source);
+      if (!domain) {
+        throw new Error(
+          `message ${key} (${schemaName}) is declared in ${source}; add that source file to PROTOCOL_DOMAINS`,
+        );
+      }
+      const existing = byMessage.get(key);
+      if (existing) {
+        if (existing.schemaName !== schemaName || existing.source !== source) {
+          throw new Error(
+            `message ${key} maps to both ${existing.source}#${existing.schemaName} and ${source}#${schemaName}`,
+          );
+        }
+        continue;
+      }
+      const message = { message: key, schemaName, source, domainId: domain.id };
+      byMessage.set(key, message);
+      messages.push(message);
+      if (!bySource.has(source)) bySource.set(source, []);
+      bySource.get(source).push(message);
+    }
+  }
+  return { messages, bySource };
+}
+
+function stable(value) {
+  if (Array.isArray(value)) return value.map(stable);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, stable(value[key])]),
+    );
+  }
+  return value;
+}
+
+function buildDomainContracts(program) {
+  const { messages, bySource } = collectProtocolDomainMessages(program);
+  const byKey = new Map(messages.map((message) => [message.message, message]));
+  for (const key of UNSUPPORTED_PROTOCOL_MESSAGES.keys()) {
+    if (!byKey.has(key)) {
+      throw new Error(
+        `UNSUPPORTED_PROTOCOL_MESSAGES entry ${key} is stale: message no longer exists`,
+      );
+    }
+  }
+  const results = [];
+  for (const domain of PROTOCOL_DOMAINS) {
+    const domainMessages = bySource.get(domain.source) ?? [];
+    const supported = [];
+    for (const message of domainMessages) {
+      if (UNSUPPORTED_PROTOCOL_MESSAGES.has(message.message)) continue;
+      supported.push(message);
+    }
+    if (supported.length === 0) continue;
+    let contract;
+    try {
+      contract = extractProtocolContracts(program, {
+        messages: supported.map(({ message, schemaName }) => ({ message, schemaName })),
+      });
+    } catch (error) {
+      throw new Error(
+        `failed to extract protocol domain ${domain.id} (${domain.source}): ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+        { cause: error },
+      );
+    }
+    validateContract(contract);
+    results.push({
+      domain,
+      contract,
+      messages: domainMessages,
+      supported,
+      skipped: domainMessages.filter((message) =>
+        UNSUPPORTED_PROTOCOL_MESSAGES.has(message.message),
+      ),
+    });
+  }
+  for (const [key, reason] of UNSUPPORTED_PROTOCOL_MESSAGES.entries()) {
+    const message = byKey.get(key);
+    try {
+      extractProtocolContracts(program, {
+        messages: [{ message: key, schemaName: message.schemaName }],
+      });
+    } catch (error) {
+      if (!String(error instanceof Error ? error.message : error).includes(reason)) {
+        throw new Error(
+          `UNSUPPORTED_PROTOCOL_MESSAGES entry ${key} reason is stale; expected failure containing ${JSON.stringify(reason)}, got: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+          { cause: error },
+        );
+      }
+      continue;
+    }
+    throw new Error(
+      `UNSUPPORTED_PROTOCOL_MESSAGES entry ${key} is stale: schema now generates successfully`,
+    );
+  }
+  return { results, messages };
+}
+
+function generateIndexTypeScript(domains) {
+  const lines = [];
+  lines.push("// AUTO-GENERATED by scripts/generate-protocol-domain.mjs. DO NOT EDIT.");
+  lines.push(
+    "// The canonical Zod schemas remain the authoring source; this file is derived output.",
+  );
+  lines.push("");
+  for (const domain of domains) {
+    lines.push(
+      `import { protocolSchemas as ${domain.id.replaceAll("-", "_")}Schemas } from "./${domain.id}.gen";`,
+    );
+  }
+  lines.push("");
+  lines.push("export const generatedProtocolSchemas = {");
+  for (const domain of domains) {
+    lines.push(`  ...${domain.id.replaceAll("-", "_")}Schemas,`);
+  }
+  lines.push("} as const;");
+  lines.push("");
+  lines.push("export type GeneratedProtocolMessageType = keyof typeof generatedProtocolSchemas;");
+  lines.push("");
+  return lines.join("\n");
 }
 
 export function renderProtocolDomainArtifacts(root = ROOT) {
   const program = analyzeProtocol(root);
+  const { results } = buildDomainContracts(program);
   const files = new Map();
-  for (const domain of PROTOCOL_DOMAINS) {
-    for (const artifact of domainArtifacts(root, domain, program)) {
-      files.set(artifact.path, artifact.content);
+  const emittedGoTypes = new Map();
+  for (const { domain, contract } of results) {
+    files.set(domain.outputs.typescript, generateTypeScript(contract, { source: domain.source }));
+    const ownedTypes = new Set();
+    for (const [name, type] of Object.entries(contract.types)) {
+      if (emittedGoTypes.has(name)) {
+        const previous = emittedGoTypes.get(name);
+        if (JSON.stringify(stable(previous)) !== JSON.stringify(stable(type))) {
+          throw new Error(
+            `Go protocol type collision: ${name} differs between generated domains (${domain.id})`,
+          );
+        }
+        continue;
+      }
+      emittedGoTypes.set(name, type);
+      ownedTypes.add(name);
     }
+    files.set(
+      domain.outputs.go,
+      generateGo(contract, domain.goPackage, { source: domain.source }, { onlyTypes: ownedTypes }),
+    );
   }
   const packageName = PROTOCOL_DOMAINS[0].goPackage;
-  files.set(
-    GO_SUPPORT_PATH,
-    generateGoSupport(packageName, { source: PROTOCOL_DOMAINS[0].source }),
-  );
+  files.set(GO_SUPPORT_PATH, generateGoSupport(packageName, { source: "web/src/protocol" }));
+  files.set(INDEX_TS_PATH, generateIndexTypeScript(results.map((result) => result.domain)));
   return files;
 }
 
@@ -80,6 +258,22 @@ export function checkProtocolDomainArtifacts(root = ROOT) {
     const absolutePath = resolve(root, relativePath);
     if (!existsSync(absolutePath) || readFileSync(absolutePath, "utf8") !== content) {
       mismatches.push(relativePath);
+    }
+  }
+  const generatedDomainsDir = resolve(root, "web/src/protocol/generated/domains");
+  if (existsSync(generatedDomainsDir)) {
+    for (const entry of readdirSync(generatedDomainsDir)) {
+      if (!entry.endsWith(".gen.ts")) continue;
+      const relativePath = `web/src/protocol/generated/domains/${entry}`;
+      if (!files.has(relativePath)) mismatches.push(`${relativePath} (stale)`);
+    }
+  }
+  const goDtoDir = resolve(root, "internal/protocol/protocoldto");
+  if (existsSync(goDtoDir)) {
+    for (const entry of readdirSync(goDtoDir)) {
+      if (!entry.endsWith(".gen.go")) continue;
+      const relativePath = `internal/protocol/protocoldto/${entry}`;
+      if (!files.has(relativePath)) mismatches.push(`${relativePath} (stale)`);
     }
   }
   return mismatches.sort();

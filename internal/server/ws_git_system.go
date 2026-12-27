@@ -20,6 +20,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/daemon"
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
@@ -997,53 +998,55 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 		})
 
 	case "terminal.kill.request":
-		success := s.commands().killTerminal(base.TerminalID)
+		var req protocoldto.KillTerminalRequest
+		_ = json.Unmarshal(raw, &req)
+		if !generatedRequestTypeMatches(req.Type, "terminal.kill.request") {
+			return
+		}
+		success := s.commands().killTerminal(req.TerminalId)
 		_ = s.sendSessionMsg(ctx, sink, "terminal.kill.response", map[string]any{
-			"terminalId": base.TerminalID,
+			"terminalId": req.TerminalId,
 			"success":    success,
-			"requestId":  base.RequestID,
+			"requestId":  req.RequestId,
 		})
 
 	case "terminal.capture.request":
-		var capReq struct {
-			RequestID  string `json:"requestId"`
-			TerminalID string `json:"terminalId"`
-			Start      *int   `json:"start"`
-			End        *int   `json:"end"`
-			StripAnsi  *bool  `json:"stripAnsi"`
-		}
+		var capReq protocoldto.CaptureTerminalRequest
 		_ = json.Unmarshal(raw, &capReq)
+		if !generatedRequestTypeMatches(capReq.Type, "terminal.capture.request") {
+			return
+		}
 		stripAnsi := true
 		if capReq.StripAnsi != nil {
 			stripAnsi = *capReq.StripAnsi
 		}
-		captured, _ := s.queries().captureTerminal(capReq.TerminalID, terminalCaptureQuery{
+		captured, _ := s.queries().captureTerminal(capReq.TerminalId, terminalCaptureQuery{
 			Start:     capReq.Start,
 			End:       capReq.End,
 			StripANSI: stripAnsi,
 		})
 		_ = s.sendSessionMsg(ctx, sink, "terminal.capture.response", map[string]any{
-			"terminalId": capReq.TerminalID,
+			"terminalId": capReq.TerminalId,
 			"lines":      captured.Lines,
 			"totalLines": captured.TotalLines,
-			"requestId":  capReq.RequestID,
+			"requestId":  capReq.RequestId,
 		})
 
 	case "terminal.rename.request":
 		// Without reading the name there is nothing to rename to; the response claimed success
 		// while the title stayed as it was.
-		var renameReq struct {
-			TerminalID string `json:"terminalId"`
-			Title      string `json:"title"`
-		}
+		var renameReq protocoldto.RenameTerminalRequest
 		_ = json.Unmarshal(raw, &renameReq)
+		if !generatedRequestTypeMatches(renameReq.Type, "terminal.rename.request") {
+			return
+		}
 		name := strings.TrimSpace(renameReq.Title)
 		found := false
 		cwd, workspaceID := "", ""
 		if name != "" {
 			var session *terminal.Session
 			s.mu.Lock()
-			if slot, ok := s.terminalSlotsByID[renameReq.TerminalID]; ok {
+			if slot, ok := s.terminalSlotsByID[renameReq.TerminalId]; ok {
 				session = s.terminals[slot]
 				if session != nil {
 					cwd, workspaceID = session.Cwd, session.WorkspaceID
@@ -1058,7 +1061,7 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 			}
 		}
 		status := map[string]any{
-			"requestId": base.RequestID,
+			"requestId": renameReq.RequestId,
 			"success":   found,
 			"error":     nil,
 		}

@@ -1,4 +1,13 @@
 import { z } from "zod";
+import type {
+  McpServerApproval,
+  McpServerAuthKind,
+  McpServerAuthSettings,
+  McpServerConfigureAuthPatch,
+  McpServerCredential,
+  McpServerStatus,
+  McpServerTunnelStatus,
+} from "../generated/domains/mcp-server.gen.js";
 import { DaemonPermissionSchema } from "../daemon-permissions.js";
 import type { DaemonPermission } from "../daemon-permissions.js";
 import { TunnelExposureStateSchema, TunnelStabilitySchema } from "../tunnels.js";
@@ -172,21 +181,16 @@ export const McpServerApprovalCodesCreateResponseSchema = z.object({
   payload: z.object({ requestId: z.string(), code: z.string(), expiresAt: z.string() }),
 });
 
-export type McpServerTunnelStatus = z.infer<typeof McpServerTunnelStatusSchema>;
-
-export type McpServerAuthSettings = z.infer<typeof McpServerAuthSettingsSchema>;
-
-export type McpServerConfigureAuthPatch = z.infer<typeof McpServerConfigureAuthPatchSchema>;
-
-export type McpServerStatus = z.infer<typeof McpServerStatusSchema>;
-
-export type McpServerCredential = z.infer<typeof McpServerCredentialSchema>;
-
+export type {
+  McpServerTunnelStatus,
+  McpServerAuthSettings,
+  McpServerConfigureAuthPatch,
+  McpServerStatus,
+  McpServerCredential,
+  McpServerAuthKind,
+  McpServerApproval,
+};
 export type McpServerAccess = z.infer<typeof McpServerAccessSchema>;
-
-export type McpServerAuthKind = z.infer<typeof McpServerAuthKindSchema>;
-
-export type McpServerApproval = z.infer<typeof McpServerApprovalSchema>;
 
 export const MCP_SERVER_PERMISSION_PRESETS = {
   read: ["daemon.read", "workspace.read"],

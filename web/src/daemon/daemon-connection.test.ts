@@ -3073,6 +3073,45 @@ test("keeps workspace worktree create request pairing and rejects it on connecti
   await expect(interrupted).rejects.toThrow(/network lost|disconnected|closed/i);
 });
 
+test("sends generated hosts observation request and pairs its response", async () => {
+  const mock = createMockTransport();
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "clsk_hosts_pairing",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  connections.push(connection);
+  const connected = connection.connect();
+  mock.triggerOpen();
+  await connected;
+
+  const pending = connection.host.observeHosts();
+  const request = parseSentFrame(mock.sent[0]);
+  expect(request).toMatchObject({
+    type: "hosts.list.request",
+    observe: true,
+  });
+  const directory = {
+    self: { serverId: "srv_test", label: "Test host" },
+    hosts: [],
+  };
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "hosts.list.response",
+      payload: { requestId: "stale", directory },
+    }),
+  );
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "hosts.list.response",
+      payload: { requestId: request.requestId, directory, subscriptionId: "sub_hosts" },
+    }),
+  );
+  await expect(pending).resolves.toEqual({ directory, subscriptionId: "sub_hosts" });
+});
+
 test("normalizes agent.message.send.request text attachments before wire validation", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();

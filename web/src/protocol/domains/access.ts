@@ -1,4 +1,9 @@
 import { z } from "zod";
+import type {
+  AccessInvitationCreateRequest,
+  AccessInvitationSummary,
+  SessionScope,
+} from "../generated/domains/access.gen.js";
 import { DAEMON_PERMISSIONS, DaemonPermissionSchema } from "../daemon-permissions.js";
 import type { DaemonPermission } from "../daemon-permissions.js";
 
@@ -20,7 +25,7 @@ export const SessionScopeSchema = z.object({
   pathPrefixes: z.array(z.string().min(1)).optional(),
 });
 
-export type SessionScope = z.infer<typeof SessionScopeSchema>;
+export type { SessionScope };
 
 export const AccessPolicySchema = z.object({
   mode: z.enum(["open", "protected"]),
@@ -67,7 +72,7 @@ export const AccessInvitationSummarySchema = z.object({
   createdAt: z.string(),
 });
 
-export type AccessInvitationSummary = z.infer<typeof AccessInvitationSummarySchema>;
+export type { AccessInvitationSummary };
 
 export const AccessAvatarSourceSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("default") }),
@@ -278,7 +283,7 @@ export const AccessInvitationCreateRequestSchema = z.object({
   expiresInMs: z.number().int().positive().optional(),
 });
 
-export type AccessInvitationCreateRequest = z.infer<typeof AccessInvitationCreateRequestSchema>;
+export type { AccessInvitationCreateRequest };
 
 export const AccessInvitationCreateResponseSchema = z.object({
   type: z.literal("access.invitation.create.response"),

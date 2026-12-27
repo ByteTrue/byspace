@@ -43,10 +43,8 @@ import {
 import { parseHelloRejectedAction } from "@/protocol/hello-rejected-action";
 import type { TunnelExposure, TunnelProviderInfo } from "@/protocol/tunnels";
 import { validateWSOutboundMessage } from "@/protocol/validation/ws-outbound";
-import {
-  protocolSchemas as workspaceWorktreeCreateSchemas,
-  type CreateBySpaceWorktreeRequest as GeneratedCreateBySpaceWorktreeRequest,
-} from "@/protocol/generated/domains/workspace-worktree-create.gen";
+import { generatedProtocolSchemas } from "@/protocol/generated/domains/index.gen";
+import type { CreateBySpaceWorktreeRequest as GeneratedCreateBySpaceWorktreeRequest } from "@/protocol/generated/domains/workspace-messages.gen";
 import { signDeviceAuthChallenge, type DeviceKeypair, type DeviceKeyStore } from "./device-auth";
 import { detectBrowserClientInfo } from "./client-info";
 import type { ProjectPlacementPayload } from "@/protocol/project-placement";
@@ -705,11 +703,11 @@ function normalizeFirstAgentContext(
   return { ...rest, attachments: normalizeAgentAttachments(attachments) };
 }
 
-function validateCreateBySpaceWorktreeRequest(
-  message: SessionInboundMessage,
-): SessionInboundMessage {
-  if (message.type !== "workspace.worktree.create.request") return message;
-  return workspaceWorktreeCreateSchemas["workspace.worktree.create.request"].parse(message);
+function validateGeneratedRequest(message: SessionInboundMessage): SessionInboundMessage {
+  const schema = generatedProtocolSchemas[message.type as keyof typeof generatedProtocolSchemas] as
+    | { parse(input: unknown): unknown }
+    | undefined;
+  return schema ? (schema.parse(message) as SessionInboundMessage) : message;
 }
 
 type AgentRefreshedStatusPayload = z.infer<typeof AgentRefreshedStatusPayloadSchema>;
@@ -3078,7 +3076,7 @@ class DaemonConnectionImpl
       }
       throw new Error(`Transport not connected (status: ${this.connectionState.status})`);
     }
-    const payload = SessionInboundMessageSchema.parse(message);
+    const payload = validateGeneratedRequest(SessionInboundMessageSchema.parse(message));
     try {
       this.sendJsonMessage("session", payload.type, { type: "session", message: payload });
     } catch (error) {
@@ -3121,7 +3119,7 @@ class DaemonConnectionImpl
 
     // If connected, send immediately
     if (this.transport && status === "connected") {
-      const payload = SessionInboundMessageSchema.parse(message);
+      const payload = validateGeneratedRequest(SessionInboundMessageSchema.parse(message));
       this.sendJsonMessage("session", payload.type, { type: "session", message: payload });
       return Promise.resolve();
     }
@@ -3157,7 +3155,9 @@ class DaemonConnectionImpl
       clearTimeout(pending.timeoutHandle);
       try {
         if (this.transport && this.connectionState.status === "connected") {
-          const payload = SessionInboundMessageSchema.parse(pending.message);
+          const payload = validateGeneratedRequest(
+            SessionInboundMessageSchema.parse(pending.message),
+          );
           this.sendJsonMessage("session", payload.type, { type: "session", message: payload });
           pending.resolve();
         } else {
@@ -3267,14 +3267,14 @@ class DaemonConnectionImpl
     responseType: TResponseType;
     timeout?: number;
     selectPayload?: (payload: CorrelatedResponsePayload<TResponseType>) => TResult | null;
-    validateMessage?: (message: SessionInboundMessage) => SessionInboundMessage;
   }): Promise<TResult> {
     const resolvedRequestId = this.createRequestId(params.requestId);
-    const parsedMessage = SessionInboundMessageSchema.parse({
-      ...params.message,
-      requestId: resolvedRequestId,
-    });
-    const message = params.validateMessage ? params.validateMessage(parsedMessage) : parsedMessage;
+    const message = validateGeneratedRequest(
+      SessionInboundMessageSchema.parse({
+        ...params.message,
+        requestId: resolvedRequestId,
+      }),
+    );
     return this.sendCorrelatedRequest({
       requestId: resolvedRequestId,
       message,
@@ -5728,7 +5728,6 @@ class DaemonConnectionImpl
         ...(input.checkoutSource !== undefined ? { checkoutSource: input.checkoutSource } : {}),
       },
       responseType: "workspace.worktree.create.response",
-      validateMessage: validateCreateBySpaceWorktreeRequest,
     });
   }
 

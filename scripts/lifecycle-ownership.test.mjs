@@ -164,6 +164,7 @@ test("one login registration per home", () => {
 const PREFERENCE_HOLDERS = (file) =>
   file.startsWith("internal/server/") ||
   file.startsWith("internal/store/") ||
+  file.startsWith("internal/protocol/") ||
   file.startsWith("web/src/protocol/") ||
   file.startsWith("web/src/i18n/") ||
   file === "internal/cli/login_registration.go" ||
