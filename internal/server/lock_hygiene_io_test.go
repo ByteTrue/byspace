@@ -172,7 +172,7 @@ func lockIOIsTargetLock(path, recvType, pkg string, aliases map[string]bool) boo
 	if aliases[path] {
 		return true
 	}
-	if recvType == "Server" && (path == "s.mu" || path == "server.mu") {
+	if (recvType == "Server" || recvType == "agentCredentialStore") && (path == "s.mu" || path == "server.mu") {
 		return true
 	}
 	if strings.HasPrefix(path, "s.") {
@@ -726,6 +726,13 @@ func readGoSourcesForLockGuard(t *testing.T, dir string) map[string]string {
 func TestLockedIOGuardDetectsCounterexamples(t *testing.T) {
 	sources := map[string]string{
 		"server.go": `package server
+type agentCredentialStore struct { mu sync.Mutex }
+func (s *agentCredentialStore) badCredential() {
+ s.mu.Lock()
+ defer s.mu.Unlock()
+ _, _ = os.ReadFile("x")
+ _ = home.WriteAtomic("x", nil, 0600)
+}
 type session interface { Status() string }
 type store interface { UpsertAgent() error }
 type managedAgent struct { session session }
@@ -824,6 +831,8 @@ func (m *tunnelExposureManager) bad(sink frameSink) {
 		got[violation.Function+":"+violation.Call] = violation
 	}
 	want := map[string][]string{
+		"badCredential:os.ReadFile":                   {"disk"},
+		"badCredential:home.WriteAtomic":              {"disk"},
 		"badServerMu:s.storeCall":                     {"store"},
 		"badServerMu:os.Remove":                       {"disk"},
 		"badServerMu:sink.SendText":                   {"network send"},

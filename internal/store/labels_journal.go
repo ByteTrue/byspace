@@ -247,9 +247,7 @@ func (s *Store) recoverLabelCommitLocked() error {
 }
 
 // RecoverLabelCommit completes an interrupted label catalog + workspace assignment commit. The
-// daemon calls it before serving workspaces or labels; Store.New also runs it so direct store
-// users cannot publish a half-committed pair. On failure the journal and both files are left for
-// inspection and the error is reported again by label and workspace reads.
+// daemon calls it before publishing state. Configuration-only readers must never replay a live commit.
 func (s *Store) RecoverLabelCommit() error {
 	s.core.mu.Lock()
 	defer s.core.mu.Unlock()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,20 +98,18 @@ func (c *commandPort) createTerminal(ctx context.Context, input terminalCreateIn
 	return terminalInfoPayload(sess, time.Now().UnixMilli()), nil
 }
 
-func (c *commandPort) killTerminal(terminalID string) bool {
+func (c *commandPort) killTerminal(terminalID string) error {
 	s := c.s
 	s.mu.Lock()
-	slot, ok := s.terminalSlotsByID[terminalID]
-	var sess = s.terminals[slot]
-	if ok {
-		delete(s.terminalSlotsByID, terminalID)
-		delete(s.terminals, slot)
+	pending := s.pendingTerminalCloses[terminalID]
+	if slot, sess := s.terminalSessionLocked(terminalID); sess != nil {
+		pending = s.detachTerminalLocked(slot, sess)
 	}
 	s.mu.Unlock()
-	if sess != nil {
-		_ = sess.Close()
+	if pending == nil {
+		return fmt.Errorf("Terminal %s not found", terminalID)
 	}
-	return ok
+	return s.waitTerminalClose(pending)
 }
 
 type terminalInput struct {
@@ -125,35 +124,28 @@ type terminalInput struct {
 	Intent string
 }
 
-// sendTerminalInput applies one terminal input message to the addressed session. The WebSocket
-// adapter ignores a missing session (the wire operation is fire-and-forget); MCP checks
-// found/sent before reporting success.
-func (c *commandPort) sendTerminalInput(terminalID string, message *terminalInput, owner string) bool {
+func (c *commandPort) sendTerminalInput(terminalID string, message *terminalInput, owner string) error {
 	if message == nil {
-		return false
+		return fmt.Errorf("missing terminal input")
 	}
-	s := c.s
-	s.mu.Lock()
-	slot, ok := s.terminalSlotsByID[terminalID]
-	var sess = s.terminals[slot]
-	s.mu.Unlock()
-	if !ok || sess == nil {
-		return false
+	sess := c.s.queries().terminalSession(terminalID)
+	if sess == nil {
+		return fmt.Errorf("Terminal %s not found", terminalID)
 	}
 	switch message.Type {
 	case "input":
-		_ = sess.WriteInput([]byte(message.Data))
+		return sess.WriteInput([]byte(message.Data))
 	case "resize":
 		intent := terminal.SizeIntent(message.Intent)
 		terminal.ApplySize(sess, owner, message.Rows, message.Cols, intent)
 	case "mouse":
 		seq := "\x1b[<" + intToString(message.Button) + ";" + intToString(message.Col+1) + ";" + intToString(message.Row+1) +
 			map[string]string{"down": "M", "up": "m", "move": "M"}[message.Action]
-		_ = sess.WriteInput([]byte(seq))
+		return sess.WriteInput([]byte(seq))
 	default:
-		return false
+		return fmt.Errorf("unknown terminal input %q", message.Type)
 	}
-	return true
+	return nil
 }
 
 // startWorkspaceScript runs the shared script-start transition and publishes the resulting

@@ -710,6 +710,18 @@ func (s *ProjectStore) RestoreWorkspace(record WorkspaceRecord) (ProjectRecord, 
 	if projectIndex < 0 {
 		return ProjectRecord{}, WorkspaceRecord{}, fmt.Errorf("unknown project: %s", record.ProjectID)
 	}
+	current := workspaces[workspaceIndex]
+	if current.ProjectID != record.ProjectID || current.Cwd != record.Cwd || current.ArchivedAt == nil || record.ArchivedAt == nil || *current.ArchivedAt != *record.ArchivedAt || current.ArchiveRequestID != record.ArchiveRequestID {
+		return ProjectRecord{}, WorkspaceRecord{}, fmt.Errorf("workspace changed during recovery: %s", record.WorkspaceID)
+	}
+	// Placement was re-probed outside the transaction. Keep metadata committed while Git ran.
+	current.Kind, current.DisplayName, current.Branch = record.Kind, record.DisplayName, record.Branch
+	current.BranchAutoNameEligible = record.BranchAutoNameEligible
+	current.WorktreeRoot, current.MainRepoRoot = record.WorktreeRoot, record.MainRepoRoot
+	current.IsBySpaceOwnedWorktree = record.IsBySpaceOwnedWorktree
+	current.UpdatedAt = record.UpdatedAt
+	current.AutoArchivedChangeRequestURL = nil
+	record = current
 	project := projects[projectIndex]
 	record.ArchivedAt = nil
 	record.ArchiveRequestID = ""

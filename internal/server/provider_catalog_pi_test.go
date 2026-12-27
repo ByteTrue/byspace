@@ -329,7 +329,7 @@ func TestProviderCatalogPiSnapshotsFollowCwdAcrossScopes(t *testing.T) {
 		if full["snapshotHash"] != catalog.hash || notModified["snapshotHash"] != catalog.hash {
 			t.Fatalf("payload versions for %q disagree with snapshot hash %q", cwd, catalog.hash)
 		}
-		models := srv.probePiModelsInCwd(t.Context(), cwd)
+		models := srv.discoveredModels(t.Context(), "pi", cwd)
 		if len(models) != 1 || models[0].ID != want[cwd] {
 			t.Fatalf("live Pi models after switching to %q = %#v, want %s", cwd, models, want[cwd])
 		}
@@ -358,7 +358,7 @@ func TestProviderCatalogRefreshIsNotOverwrittenByPreviousPiProbe(t *testing.T) {
 	}
 	oldDone := make(chan []sdk.CatalogModel, 1)
 	go func() {
-		oldDone <- srv.probePiModelsInCwd(context.Background(), "")
+		oldDone <- srv.discoveredModels(context.Background(), "pi", "")
 	}()
 	waitForCondition(t, 5*time.Second, func() bool {
 		_, err := os.Stat(startedFile)
@@ -389,7 +389,7 @@ func TestProviderCatalogRefreshIsNotOverwrittenByPreviousPiProbe(t *testing.T) {
 		t.Fatal("old Pi probe did not finish")
 	}
 
-	if models := srv.probePiModelsInCwd(t.Context(), ""); len(models) != 1 || models[0].ID != "fixture/new" {
+	if models := srv.discoveredModels(t.Context(), "pi", ""); len(models) != 1 || models[0].ID != "fixture/new" {
 		t.Fatalf("Pi models after old probe finished = %#v, want fixture/new", models)
 	}
 	still := srv.providerCatalogOrBuild("")

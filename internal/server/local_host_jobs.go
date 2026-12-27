@@ -12,11 +12,10 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/daemon/awake"
 	"github.com/ByteTrue/byspace/internal/home/backup"
-	"github.com/ByteTrue/byspace/internal/store"
 )
 
 type keepAwakeFunc func(context.Context, func() awake.Level, func() awake.State)
-type periodicBackupFunc func(context.Context, string)
+type periodicBackupFunc func(context.Context)
 
 // StartLocalHostJobs runs the background jobs a local host owns and returns the function that
 // stops them: holding sleep off while agents work, at the level the daemon's configuration names,
@@ -25,16 +24,20 @@ type periodicBackupFunc func(context.Context, string)
 // The executor reads the daemon's configuration, the one channel the web settings and the CLI
 // write; nothing here keeps a setting of its own. The returned stop function cancels both owned
 // workers and waits for them to exit, so the daemon does not leave sleep or backup work behind.
-func StartLocalHostJobs(homeDir string, hasActiveWork func() bool) func() {
-	startBackup := periodicBackupFunc(backup.StartPeriodic)
+func (s *Server) StartLocalHostJobs() func() {
+	startBackup := func(ctx context.Context) {
+		backup.StartPeriodic(ctx, s.homeDir, s.store.ReadBackup)
+	}
 	if os.Getenv("BYSPACE_E2E") == "1" {
 		startBackup = nil
 	}
-	return startLocalHostJobs(homeDir, hasActiveWork, awake.Keep, startBackup)
+	return startLocalHostJobs(func() awake.Level {
+		return awake.NormalizeLevel(ResolveKeepAwake(s.store.LoadDaemonConfig()["keepAwake"]))
+	}, s.HasActiveAgentWork, awake.Keep, startBackup)
 }
 
 func startLocalHostJobs(
-	homeDir string,
+	level func() awake.Level,
 	hasActiveWork func() bool,
 	keepAwake keepAwakeFunc,
 	startBackup periodicBackupFunc,
@@ -47,9 +50,7 @@ func startLocalHostJobs(
 	jobs.Add(1)
 	go func() {
 		defer jobs.Done()
-		keepAwake(bgCtx, func() awake.Level {
-			return awake.NormalizeLevel(ResolveKeepAwake(store.New(homeDir).LoadDaemonConfig()["keepAwake"]))
-		}, func() awake.State {
+		keepAwake(bgCtx, level, func() awake.State {
 			if hasActiveWork != nil && hasActiveWork() {
 				now := time.Now()
 				busyMu.Lock()
@@ -68,7 +69,7 @@ func startLocalHostJobs(
 		jobs.Add(1)
 		go func() {
 			defer jobs.Done()
-			startBackup(bgCtx, homeDir)
+			startBackup(bgCtx)
 		}()
 	}
 

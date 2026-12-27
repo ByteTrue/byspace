@@ -512,6 +512,10 @@ func TestMCPTerminalToolsEndToEnd(t *testing.T) {
 	if len(allList["terminals"].([]any)) != 1 {
 		t.Fatalf("list_terminals all = %+v", allList)
 	}
+	missingKill, _ := callMCPTool(t, session, "kill_terminal", map[string]any{"terminalId": "missing"})
+	if !missingKill.IsError || !strings.Contains(strings.ToLower(mcpErrorText(missingKill)), "not found") {
+		t.Fatalf("missing kill = %+v %s", missingKill, mcpErrorText(missingKill))
+	}
 	// send_terminal_keys literal text and capture output.
 	keysRes, keysOut := callMCPTool(t, session, "send_terminal_keys", map[string]any{
 		"terminalId": terminalID, "keys": "echo mcp_hello\r", "literal": true,
@@ -560,10 +564,6 @@ func TestMCPTerminalToolsEndToEnd(t *testing.T) {
 	missingKeys, _ := callMCPTool(t, session, "send_terminal_keys", map[string]any{"terminalId": "missing", "keys": "Enter"})
 	if !missingKeys.IsError || !strings.Contains(strings.ToLower(mcpErrorText(missingKeys)), "not found") {
 		t.Fatalf("missing send keys = %+v %s", missingKeys, mcpErrorText(missingKeys))
-	}
-	missingKill, _ := callMCPTool(t, session, "kill_terminal", map[string]any{"terminalId": "missing"})
-	if !missingKill.IsError || !strings.Contains(strings.ToLower(mcpErrorText(missingKill)), "not found") {
-		t.Fatalf("missing kill = %+v %s", missingKill, mcpErrorText(missingKill))
 	}
 	killRes, killed := callMCPTool(t, session, "kill_terminal", map[string]any{"terminalId": terminalID})
 	if killRes.IsError || killed["success"] != true {

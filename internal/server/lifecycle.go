@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"sync"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -143,6 +144,10 @@ func (s *Server) closeRuntimeServices() error {
 	s.cancelInboundHandlers()
 	s.checkoutTracker.stop()
 	s.skillsQueue.stop()
+	// A manual run stays alive across client disconnect and belongs to the scheduler.
+	if s.schedules != nil {
+		s.schedules.Stop()
+	}
 	s.inboundHandlers.Wait()
 	s.workspaceLabels.close()
 	s.closeProviderAvailability()
@@ -191,9 +196,6 @@ func (s *Server) closeRuntimeServices() error {
 	if s.chief != nil {
 		s.chief.Close()
 	}
-	if s.schedules != nil {
-		s.schedules.Stop()
-	}
 
 	// Tunnels hold local listeners and a reconnect loop per peer. Closing the server has to stop
 	// both, or the daemon leaves ports bound and keeps dialling the relay after shutdown - and every
@@ -234,6 +236,7 @@ func (s *Server) closeRuntimeServices() error {
 		agents = append(agents, a)
 	}
 	archived := maps.Clone(s.pendingArchiveCloses)
+	pendingTerminals := maps.Clone(s.pendingTerminalCloses)
 	terms := make([]*terminal.Session, 0, len(s.terminals))
 	for _, t := range s.terminals {
 		terms = append(terms, t)
@@ -246,10 +249,16 @@ func (s *Server) closeRuntimeServices() error {
 
 	// Tell connected clients why the socket is going away before the process exits, so the
 	// app shows "host shut down" instead of a silent disconnect it retries forever.
-	// Fire and forget: Close writes a frame and blocks if the peer is not reading.
+	// Close handshakes have their own transport deadlines. Run them in parallel
+	// with provider teardown and join them before the daemon exits.
+	var closingSinks sync.WaitGroup
 	for _, sink := range sinks {
 		s.discardSinkUploads(sink)
-		go func(sk frameSink) { _ = sk.Close(wsCloseServerShutdown, "Server shutting down") }(sink)
+		closingSinks.Go(func() {
+			if err := sink.Close(wsCloseServerShutdown, "Server shutting down"); err != nil {
+				slog.Debug("close connection during shutdown", "error", err)
+			}
+		})
 	}
 
 	// A timed-out archive still owns the provider close. Join that attempt
@@ -286,11 +295,19 @@ func (s *Server) closeRuntimeServices() error {
 	// than in an agent's Close. Without this the daemon exits and leaves an orphaned server holding a
 	// port until the machine restarts.
 	providers.ShutdownOpenCodePool()
+	for _, p := range pendingTerminals {
+		if err := s.waitTerminalClose(p); err != nil {
+			closeErrors = append(closeErrors, err)
+		}
+	}
 	for _, t := range terms {
-		_ = t.Close()
+		if err := t.Close(); err != nil {
+			closeErrors = append(closeErrors, err)
+		}
 	}
 	if err := s.closeEmbeddedSkills(); err != nil {
 		closeErrors = append(closeErrors, fmt.Errorf("release embedded skills: %w", err))
 	}
+	closingSinks.Wait()
 	return errors.Join(closeErrors...)
 }

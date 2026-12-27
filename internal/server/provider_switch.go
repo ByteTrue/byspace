@@ -111,24 +111,22 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	if err != nil {
 		return fail(fmt.Errorf("start %s: %w", provider, err))
 	}
-	keep := false
-	defer func() {
-		if !keep {
-			_ = sess.Close()
-		}
-	}()
+	// Drain the unregistered process before releasing the lifecycle reservation.
+	failPrepared := func(cause error) (*managedAgent, func(), error) {
+		return fail(errors.Join(cause, closeProviderAndWait(sess)))
+	}
 	state, err := sess.GetState(ctx)
 	if err != nil {
-		return fail(err)
+		return failPrepared(err)
 	}
 	if state == nil || (state.SessionID == "" && state.SessionFile == "") {
-		return fail(fmt.Errorf("target provider did not expose a resumable session"))
+		return failPrepared(fmt.Errorf("target provider did not expose a resumable session"))
 	}
 	target = recordWithProviderState(target, state)
 	// Finish the source snapshot before it loses ownership. No old native session
 	// is deleted or reused as the target's resume handle.
 	if err = s.syncPiPersistenceChecked(old); err != nil {
-		return fail(err)
+		return failPrepared(err)
 	}
 	rec = old.recordSnapshot()
 	history.Previous[len(history.Previous)-1].Persistence = rec.Persistence
@@ -137,44 +135,76 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	s.mu.Lock()
 	if s.agents[id] != old || old.settlingTurns != 0 || old.closing.Load() || sourceBusy {
 		s.mu.Unlock()
-		return fail(errors.New("agent changed during provider preparation; retry the switch"))
+		return failPrepared(errors.New("agent changed during provider preparation; retry the switch"))
 	}
 	// Retire callback admission before the durable commit. The lifecycle gate
-	// holds every other writer out while the write runs outside Server.mu.
+	// excludes other lifecycle operations while the write runs outside Server.mu.
 	old.closing.Store(true)
 	s.mu.Unlock()
-	err = s.store.UpsertAgent(target)
+	saved, changed, err := s.store.UpdateAgent(id, func(current *store.AgentRecord) bool {
+		if !sameSessionOwner(current, rec) {
+			return false
+		}
+		// Save the latest source for compensation, and replace only the fields owned by the provider.
+		rec = current.Clone()
+		applyProviderSegment(current, target)
+		return true
+	})
+	if err == nil && !changed {
+		err = errSessionChanged
+	}
 	if err != nil {
 		s.mu.Lock()
 		old.closing.Store(false)
 		s.mu.Unlock()
-		return fail(fmt.Errorf("save provider switch: %w", err))
+		return failPrepared(fmt.Errorf("save provider switch: %w", err))
 	}
-	if err = old.closeSession(); err != nil {
-		// Close can report a cleanup error after destroying the native runtime.
-		// Never revive that object: keep the original handle for an explicit resume.
-		s.mu.Lock()
-		s.agentRuntime.remove(id, old)
-		s.mu.Unlock()
+	target = *saved
+	rollback := func() error {
 		rec.LastStatus = "closed"
-		rollbackErr := s.store.UpsertAgent(rec)
-		return fail(errors.Join(fmt.Errorf("close previous provider: %w", err), rollbackErr))
+		_, restored, err := s.store.UpdateAgent(id, func(current *store.AgentRecord) bool {
+			if !sameSessionOwner(current, target) {
+				return false
+			}
+			applyProviderSegment(current, rec)
+			return true
+		})
+		if err == nil && !restored {
+			return errSessionChanged
+		}
+		return err
 	}
+	// A close failure can follow destruction of the runtime. Retire that
+	// object even on failure and keep its original handle for explicit resume.
+	closeErr := old.closeSession()
 	s.mu.Lock()
 	s.agentRuntime.remove(id, old)
 	s.mu.Unlock()
+	if closeErr != nil {
+		return failPrepared(errors.Join(fmt.Errorf("close previous provider: %w", closeErr), rollback()))
+	}
+	// Registration takes ownership, including closing a rejected session.
 	next, err := s.registerAgentSession(target, sess)
 	if err != nil {
-		rec.LastStatus = "closed"
-		return fail(errors.Join(err, s.store.UpsertAgent(rec)))
+		return fail(errors.Join(err, rollback()))
 	}
-	keep = true
 	s.mu.Lock()
 	next.admittedPrompts++
 	s.mu.Unlock()
 	s.broadcastAgentUpdate(target)
 	s.broadcastSessionMsg("agent.timeline.replacement", map[string]any{"agentId": id, "epoch": s.epoch})
 	return next, release, nil
+}
+
+// Both commit and compensation replace only provider-owned fields. Other
+// writers can commit metadata while launch or close is waiting for a process.
+func applyProviderSegment(current *store.AgentRecord, target store.AgentRecord) {
+	current.Provider, current.Config, current.Persistence = target.Provider, target.Config, target.Persistence
+	current.ProviderHistory, current.CapabilitySnapshot = target.ProviderHistory, target.CapabilitySnapshot
+	current.LastStatus, current.LastModeID, current.LastError = target.LastStatus, target.LastModeID, target.LastError
+	current.RuntimeInfo, current.Usage = target.RuntimeInfo, target.Usage
+	current.UpdatedAt = laterRFC3339(current.UpdatedAt, target.UpdatedAt)
+	current.LastActivityAt = laterRFC3339(current.LastActivityAt, target.LastActivityAt)
 }
 
 func recordWithProviderState(rec store.AgentRecord, state *sdk.SessionState) store.AgentRecord {

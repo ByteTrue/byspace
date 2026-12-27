@@ -507,9 +507,18 @@ func (s *Server) notifyConnectedClientsChanged() {
 		return
 	}
 	for sink, subscription := range observers {
-		sink, subscription := sink, subscription
+		if !s.registerBackgroundGoroutine() {
+			return
+		}
 		go func() {
-			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer s.bgWg.Done()
+			s.mu.Lock()
+			current := s.connections[sink] && s.clientSubscriptions[sink] == subscription
+			s.mu.Unlock()
+			if !current {
+				return
+			}
+			sendCtx, cancel := context.WithTimeout(s.backgroundContext(), 2*time.Second)
 			defer cancel()
 			_ = s.sendSessionMsg(sendCtx, sink, "daemon.clients.changed", map[string]any{
 				"subscriptionId": subscription.subscriptionID,
@@ -901,7 +910,6 @@ func (s *Server) cleanupConnection(sink frameSink) {
 		}
 	}
 	s.mu.Unlock()
-	s.cancelInboundSessionsForSink(sink)
 	s.discardSinkUploads(sink)
 	s.workspaceLabels.detachSink(sink)
 	if s.checkoutTracker != nil {
@@ -967,8 +975,14 @@ func (s *Server) evictClientSessionsMatching(
 		}
 	}
 	for _, sink := range targets {
-		sink := sink
-		go func(sk frameSink) { _ = sk.Close(wsCloseAuthFailed, closeReason) }(sink)
+		closeSink := func() {
+			if err := sink.Close(wsCloseAuthFailed, closeReason); err != nil {
+				slog.Debug("close revoked connection", "error", err)
+			}
+		}
+		if !s.startBackgroundTask(closeSink) {
+			closeSink()
+		}
 	}
 	return len(revokedSessionIDs)
 }
@@ -1160,11 +1174,16 @@ func (s *Server) broadcastServerInfoToAdmitted() {
 	}
 	s.mu.Unlock()
 	for _, sink := range sinks {
-		sink := sink
-		go func() {
-			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		s.startBackgroundTask(func() {
+			s.mu.Lock()
+			admitted := s.connections[sink]
+			s.mu.Unlock()
+			if !admitted {
+				return
+			}
+			sendCtx, cancel := context.WithTimeout(s.backgroundContext(), 2*time.Second)
 			defer cancel()
 			_ = s.sendSessionMsg(sendCtx, sink, "status", s.buildServerInfoPayloadForSink(sink))
-		}()
+		})
 	}
 }

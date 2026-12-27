@@ -379,10 +379,11 @@ type Server struct {
 	mu sync.Mutex
 	// agentRuntime owns the live Agent registry, cold-start flights and lifecycle gates.
 	agentRuntime
-	terminals         map[uint8]*terminal.Session
-	terminalSlotsByID map[string]uint8
-	downloadTokens    map[string]downloadTokenEntry
-	fileSubs          map[string]fileSubscription
+	terminals             map[uint8]*terminal.Session
+	terminalSlotsByID     map[string]uint8
+	pendingTerminalCloses map[string]*terminalClose
+	downloadTokens        map[string]downloadTokenEntry
+	fileSubs              map[string]fileSubscription
 	// submittedPromptSeqs remembers which timeline row this daemon wrote for each submitted prompt,
 	// keyed by agent then the optimistic message identity. The provider echoes the prompt as a second
 	// row carrying the same identity, and some providers reuse it as their own message id, so the seq
@@ -1273,13 +1274,13 @@ func (s *Server) serveSessionOnSinkGreeted(
 ) {
 	// Register before admission so a pre-hello relay or direct socket has an explicit empty
 	// principal. This prevents the owner fallback from granting authority during the handshake.
+	s.mu.Lock()
 	if s.connectionRegistry == nil {
 		s.connectionRegistry = newConnectionRegistry()
 	}
 	s.connectionRegistry.register(sink, NewSessionContext(Principal{}))
 	// Publish the sink under the same lock Close uses to snapshot live sockets.
 	// A rejected upgrade already owns transport metadata, but no subscriptions.
-	s.mu.Lock()
 	inbound := s.openInboundSession(ctx, sink)
 	if inbound == nil {
 		s.mu.Unlock()
@@ -3332,7 +3333,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 		s.revokeAgentCredentialQuietly(rec.ID)
 		return nil, errors.Join(errors.New("server is closing"), closeProviderAndWait(sess))
 	}
-	persistInitially := rec.Persistence == nil && s.registerAgentPersistence()
+	persistInitially := rec.Persistence == nil && !isEphemeralChiefSession(rec) && s.registerAgentPersistence()
 	s.agentRuntime.install(rec.ID, mp)
 	s.mu.Unlock()
 	if sessionPath != "" && s.recordIsPiBacked(rec) {
@@ -3957,18 +3958,30 @@ func (s *Server) launchInitialAgentPersistenceSync(mp *managedAgent) {
 	// and the agent never produced a turn.
 	go func() {
 		defer s.agentPersistence.Done()
-		for i := 0; i < 100; i++ {
-			if ready, ok := sess.(interface{ Ready() bool }); !ok || ready.Ready() {
-				break
+		if ready, ok := sess.(interface{ Ready() bool }); ok {
+			for i := 0; i < 100 && !ready.Ready(); i++ {
+				if mp.closing.Load() {
+					return
+				}
+				time.Sleep(50 * time.Millisecond)
 			}
-			time.Sleep(50 * time.Millisecond)
 		}
-		s.syncPiPersistence(mp)
+		// A foreground sync may have saved the handle, or the runtime may
+		// have retired while we waited for the provider to start.
+		rec := mp.recordSnapshot()
+		s.mu.Lock()
+		current := s.agents[rec.ID] == mp
+		s.mu.Unlock()
+		if current && nativeSessionHandle(rec) == "" {
+			s.syncPiPersistence(mp)
+		}
 	}()
 }
 
 func (s *Server) startAgentPersistenceSync(mp *managedAgent) {
-	if !s.registerAgentPersistence() {
+	// A throwaway Chief turn launches without a native session and can close
+	// immediately after delivery. There is no handle to collect on settlement.
+	if isEphemeralChiefSession(mp.recordSnapshot()) || !s.registerAgentPersistence() {
 		return
 	}
 	go func() {

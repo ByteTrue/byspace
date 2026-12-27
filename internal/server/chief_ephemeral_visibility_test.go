@@ -139,10 +139,12 @@ func TestWorkspaceAttentionIgnoresThrowawayChiefTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := srv.workspaceAttentionCandidates(hidden.WorkspaceID); len(got) != 0 {
+	if got, err := srv.workspaceAttentionCandidates(hidden.WorkspaceID); err != nil || len(got) != 0 {
 		t.Fatalf("attention candidates = %+v, want none", got)
 	}
-	if rec, ok := srv.firstMarkableAgent(hidden.WorkspaceID); ok {
+	if rec, ok, err := srv.firstMarkableAgent(hidden.WorkspaceID); err != nil {
+		t.Fatal(err)
+	} else if ok {
 		t.Fatalf("mark-unread picked %s, want no throwaway turn", rec.ID)
 	}
 }

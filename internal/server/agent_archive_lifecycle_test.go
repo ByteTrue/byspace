@@ -1509,3 +1509,37 @@ func TestArchiveRetryCompletesDescendantsOfArchivedChild(t *testing.T) {
 			sessions[parent.ID].closes(), sessions[child.ID].closes(), sessions[grandchild.ID].closes())
 	}
 }
+
+func TestUnarchiveCompensatesFailedLocalWrite(t *testing.T) {
+	home := t.TempDir()
+	logPath := configureControlledCodexNativeProvider(t, home)
+	srv := newAgentCreateTestServerAt(t, home)
+	rec := store.AgentRecord{ID: "native-rollback", Cwd: t.TempDir(), Provider: "native", ArchivedAt: new("2026-01-01T00:00:00Z"), Persistence: &store.AgentPersistenceHandle{Provider: "native", SessionID: "thread-undo", NativeHandle: "thread-undo"}}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	restore := relocateAgentRecordForFailedWrite(t, home, rec.ID, rec.Cwd)
+	defer restore()
+	if _, err := srv.unarchiveAgent(t.Context(), rec.ID); err == nil {
+		t.Fatal("unarchive succeeded after failed local write")
+	}
+	assertStrings(t, controlledCodexNativeCalls(t, logPath), []string{"thread/unarchive thread-undo", "thread/archive thread-undo"}, "native rollback")
+}
+
+func TestUnarchiveRejectsDisabledProviderWithoutNativeHandle(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": map[string]any{"pi": map[string]any{"enabled": false}}}); err != nil {
+		t.Fatal(err)
+	}
+	rec := store.AgentRecord{ID: "disabled-agent", Provider: "pi", Cwd: t.TempDir(), ArchivedAt: new("2026-01-01T00:00:00Z")}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.unarchiveAgent(t.Context(), rec.ID); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("expected disabled provider error, got %v", err)
+	}
+	stored, err := srv.store.GetAgent(rec.ID)
+	if err != nil || stored == nil || stored.ArchivedAt == nil {
+		t.Fatalf("disabled agent should remain archived: %+v, %v", stored, err)
+	}
+}

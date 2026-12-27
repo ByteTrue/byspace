@@ -255,7 +255,6 @@ func TestRestoreWorkspaceRollsBackProjectWhenWorkspaceWriteFails(t *testing.T) {
 	if err := st.UpsertProject(project); err != nil {
 		t.Fatal(err)
 	}
-	workspace.ArchivedAt = nil
 	workspace.UpdatedAt = "2026-02-01T00:00:00Z"
 
 	failFileOnce(st, "workspaces.json")
@@ -305,7 +304,6 @@ func TestRestoreWorkspaceRejectsConflictWithoutChangingFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldWorkspace.ArchivedAt = nil
 	if _, _, err := st.RestoreWorkspace(oldWorkspace); err == nil {
 		t.Fatal("RestoreWorkspace accepted a conflicting active workspace")
 	} else {
@@ -369,5 +367,30 @@ func TestProjectIconUpdateRollsBackStoredBytesWhenProjectWriteFails(t *testing.T
 	}
 	if string(restoredBytes) != string(beforeBytes) {
 		t.Fatalf("failed automatic update changed stored bytes")
+	}
+}
+
+func TestRestoreWorkspacePreservesConcurrentLabelDelete(t *testing.T) {
+	st := New(t.TempDir())
+	_, ws, err := st.CreateWorkspaceForDirectory(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assign(t, st, ws.WorkspaceID, "Urgent", "red", true)
+	ws.Labels = []string{"Urgent"}
+	stamp := "2026-01-01T00:00:00Z"
+	ws.ArchivedAt = &stamp
+	if err := st.UpsertWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DeleteLabel("Urgent"); err != nil {
+		t.Fatal(err)
+	}
+	_, restored, err := st.RestoreWorkspace(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(restored.Labels) != 0 || len(labelsOf(t, st, ws.WorkspaceID)) != 0 {
+		t.Fatalf("restore revived deleted labels: %v", restored.Labels)
 	}
 }

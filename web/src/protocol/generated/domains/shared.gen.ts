@@ -401,7 +401,7 @@ function __validateNumber(value: unknown, schema: __NumberSchema, path: __Path, 
     return undefined;
   }
   let valid = true;
-  if (schema.integer === true && !Number.isInteger(value)) {
+  if (schema.integer === true && !Number.isSafeInteger(value)) {
     __pushIssue(issues, path, "invalid_type", "Expected integer");
     valid = false;
   }

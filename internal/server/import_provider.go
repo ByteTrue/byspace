@@ -132,7 +132,10 @@ func (s *Server) reopenArchivedImport(ctx context.Context, original store.AgentR
 			rec.WorkspaceID = ws.WorkspaceID
 		}
 	}
-	cfg := s.nativeArchiveLaunchConfig(rec)
+	cfg, err := s.nativeArchiveLaunchConfig(rec)
+	if err != nil {
+		return nil, err
+	}
 	native, err := providers.UnarchiveNativeSession(ctx, cfg)
 	if err != nil {
 		return nil, err

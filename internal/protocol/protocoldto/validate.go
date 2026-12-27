@@ -414,7 +414,12 @@ func sameScalar(left, right any) bool {
 	if leftIsNumber || rightIsNumber {
 		return leftIsNumber && rightIsNumber && leftFloat == rightFloat
 	}
-	return fmt.Sprint(left) == fmt.Sprint(right)
+	switch left.(type) {
+	case bool, string:
+		return left == right
+	default:
+		return false
+	}
 }
 
 func validateLiteralValue(expected, value any, path []any) (any, error) {

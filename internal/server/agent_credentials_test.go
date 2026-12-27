@@ -240,7 +240,7 @@ func TestAgentCredentialPersistsAcrossRestartWithoutLeaking(t *testing.T) {
 	if token == "" || token == "attacker-controlled" {
 		t.Fatal("generated credential is empty or inherited from agent configuration")
 	}
-	env, err := srv.agentEnvForLaunch(rec)
+	env, err := srv.agentEnvForLaunch(rec, srv.providerConfigFor(rec.Provider))
 	if err != nil {
 		t.Fatal(err)
 	}

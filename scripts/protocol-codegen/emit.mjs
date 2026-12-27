@@ -687,7 +687,7 @@ function emitValidationRuntime(lines) {
   lines.push("    return undefined;");
   lines.push("  }");
   lines.push("  let valid = true;");
-  lines.push("  if (schema.integer === true && !Number.isInteger(value)) {");
+  lines.push("  if (schema.integer === true && !Number.isSafeInteger(value)) {");
   lines.push('    __pushIssue(issues, path, "invalid_type", "Expected integer");');
   lines.push("    valid = false;");
   lines.push("  }");

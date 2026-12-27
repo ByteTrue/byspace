@@ -13,6 +13,10 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
+func isEphemeralChiefSession(rec store.AgentRecord) bool {
+	return rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true"
+}
+
 func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSession, store.AgentRecord, error) {
 	if h := rec.ProviderHistory; h != nil && h.ContextPending && h.ContextAttemptID != "" {
 		return nil, rec, errHandoffUncertain
@@ -56,14 +60,14 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	// each string value into `key=value` in the child environment gave the provider nothing it
 	// understood and polluted every process it started. What does belong in the environment is how
 	// the agent finds this daemon; see agentEnv.
-	providerEnv, err := s.agentEnvForLaunch(rec)
+	providerEnv, err := s.agentEnvForLaunch(rec, providerConfig)
 	if err != nil {
 		return nil, rec, fmt.Errorf("issue agent credential: %w", err)
 	}
 	if s.startProviderSession == nil {
 		return nil, rec, errors.New("server was built without a provider launch seam")
 	}
-	noSession := rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true"
+	noSession := isEphemeralChiefSession(rec)
 	disableTools := rec.Labels[agentlabels.ChiefNoToolsLabel] == "true"
 	s.setAgentMCPLaunching(rec.ID, true)
 	defer s.setAgentMCPLaunching(rec.ID, false)

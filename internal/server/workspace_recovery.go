@@ -289,9 +289,6 @@ func (s *Server) recreateArchivedWorktree(ctx context.Context, rec store.Workspa
 // unarchiveWorkspaceRecord clears the archive flag and re-reads the placement from disk.
 func (s *Server) unarchiveWorkspaceRecord(ctx context.Context, rec store.WorkspaceRecord) error {
 	next, _ := reconcileWorkspacePlacement(ctx, rec)
-	next.ArchivedAt = nil
-	next.ArchiveRequestID = ""
-	next.AutoArchivedChangeRequestURL = nil
 	next.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	// The recreated worktree is BySpace's again: an archive that removed it also cleared the
 	// facts pointing at it, and the reconciliation above cannot recover them from a fresh clone.

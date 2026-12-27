@@ -196,7 +196,7 @@ func TestAgentAttentionWriteFailureDoesNotAdvanceStateOrBroadcast(t *testing.T) 
 			sink := attachRecordingSink(srv)
 			restore := relocateAgentRecordForFailedWrite(t, home, id, cwd)
 
-			if srv.clearAgentAttention(id) {
+			if changed, err := srv.clearAttentionIf(id, ""); err == nil || changed {
 				t.Fatal("attention clear failure reported success")
 			}
 			if mp != nil {
@@ -213,8 +213,18 @@ func TestAgentAttentionWriteFailureDoesNotAdvanceStateOrBroadcast(t *testing.T) 
 				t.Fatalf("failed attention clear broadcast %d frames: %+v", len(frames), frames)
 			}
 
+			srv.handleWorkspaceAttention(t.Context(), sink, "workspace.clear_attention.request", []byte(`{"requestId":"partial","workspaceId":["w1","w2"]}`))
+			frames := decodeRecordedMessages(t, sink)
+			if len(frames) != 1 {
+				t.Fatalf("expected one workspace response, got %v", frames)
+			}
+			payload := frames[0]["message"].(map[string]any)["payload"].(map[string]any)
+			results := payload["results"].([]any)
+			if payload["success"] != false || payload["error"] == nil || len(results) != 2 || results[0].(map[string]any)["success"] != false || results[1].(map[string]any)["success"] != true {
+				t.Fatalf("wrong partial failure: %v", payload)
+			}
 			restore()
-			if !srv.clearAgentAttention(id) {
+			if changed, err := srv.clearAttentionIf(id, ""); err != nil || !changed {
 				t.Fatal("attention clear did not succeed after storage repair")
 			}
 			stored, err = srv.store.GetAgent(id)

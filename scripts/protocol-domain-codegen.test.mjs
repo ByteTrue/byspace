@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { createJiti } from "jiti";
 import ts from "typescript";
+import { generatedRequestDecoders } from "./go-inbound-analysis.mjs";
 import { analyzeProtocol } from "./protocol-source.mjs";
 import { extractProtocolContracts } from "./protocol-codegen/contract.mjs";
 import { validateContract, generateTypeScript } from "./protocol-codegen/emit.mjs";
@@ -568,6 +569,17 @@ test("generated validators cover trim, strict, catchall, records, unions and num
     targetKind: "new_account",
     targetLabel: "  team  ",
   };
+  for (const [value, valid] of [
+    [Number.MAX_SAFE_INTEGER, true],
+    [2 ** 53, false],
+  ]) {
+    const terminal = {
+      type: "terminal.capture.response",
+      payload: { requestId: "r", terminalId: "t", lines: [], totalLines: value },
+    };
+    assert.equal(schemas[terminal.type].safeParse(terminal).success, valid);
+    assert.equal(schemas[invite.type].safeParse({ ...invite, expiresInMs: value }).success, valid);
+  }
   const inviteCanonical = contractFor(program, ["access.invitation.create.request"]);
   assert.equal(inviteCanonical.types.AccessInvitationCreateRequest.kind, "object");
   assert.deepEqual(schemas["access.invitation.create.request"].parse(invite), {
@@ -1102,6 +1114,27 @@ test("production protocol modules reuse generated types instead of redeclaring t
   assert.deepEqual(staleRetained, [], "remove stale retained-type exceptions");
 });
 
+test("a generated request must be read by its own handler", () => {
+  const fixture = `package server
+import dto "example/internal/protocol/protocoldto"
+func ignored() {
+  req, err := dto.DecodeProtocolRequest[dto.First]("first.request", raw)
+  _ = req.ID
+  // print(req.ID)
+  print("req.ID")
+  { req := other(); print(req.ID) }
+}
+func consumed() {
+  req, err := dto.DecodeProtocolRequest[dto.Second]("second.request", raw)
+  if err == nil { print(req.ID) }
+}
+`;
+  assert.deepEqual(generatedRequestDecoders(fixture), [
+    { messageKey: "first.request", dtoType: "First", consumed: false },
+    { messageKey: "second.request", dtoType: "Second", consumed: true },
+  ]);
+});
+
 test("production wiring uses generated validators, types and Go request decoders", () => {
   const outboundValidator = readFileSync(
     resolve(ROOT, "web/src/protocol/validation/ws-outbound.ts"),
@@ -1173,16 +1206,10 @@ test("production wiring uses generated validators, types and Go request decoders
       source: readFileSync(resolve(ROOT, "internal/server", file), "utf8"),
     }));
   const decodedRequests = new Map();
-  const decodePattern =
-    /(\w+), \w+ := protocoldto\.DecodeProtocol(?:Message|Request)\[protocoldto\.(\w+)\]\(\s*"([^"]+)"/g;
   for (const { file, source } of decodeSourceFiles) {
-    for (const match of source.matchAll(decodePattern)) {
-      const [, variable, dtoType, messageKey] = match;
-      assert.ok(
-        new RegExp(`\\b${variable}\\.`).test(source),
-        `${file}: decoded ${messageKey} DTO must be consumed by the handler`,
-      );
-      decodedRequests.set(messageKey, { file, dtoType, variable });
+    for (const { messageKey, dtoType, consumed } of generatedRequestDecoders(source)) {
+      assert.ok(consumed, `${file}: decoded ${messageKey} DTO must be consumed by the handler`);
+      decodedRequests.set(messageKey, { file, dtoType });
     }
   }
 

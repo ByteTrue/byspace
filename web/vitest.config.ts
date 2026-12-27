@@ -41,6 +41,16 @@ export default defineConfig((env) =>
         },
         {
           extends: true,
+          // A linked worktree can resolve the bundled font outside its workspace root.
+          server: {
+            fs: {
+              allow: [
+                fileURLToPath(
+                  new URL("./files/", import.meta.resolve("@fontsource-variable/geist")),
+                ),
+              ],
+            },
+          },
           test: {
             name: "browser",
             include: [BROWSER_TESTS],

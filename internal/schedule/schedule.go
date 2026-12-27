@@ -95,7 +95,7 @@ type Hooks struct {
 	// Execute performs one run of a schedule.
 	Execute func(ctx context.Context, sched StoredSchedule, run RunHandle) (ExecutionResult, error)
 	// AgentLive reports whether an agent exists and is not archived.
-	AgentLive func(agentID string) bool
+	AgentLive func(agentID string) (bool, error)
 	// ArchiveWorkspace archives the workspace of a run the daemon restart interrupted.
 	ArchiveWorkspace func(workspaceID string) error
 	// Now is the clock. Nil means time.Now.
@@ -127,16 +127,19 @@ type Service struct {
 	runningMu sync.Mutex
 	running   map[string]bool
 
-	stopOnce sync.Once
-	stop     chan struct{}
+	ctx     context.Context
+	cancel  context.CancelFunc
+	workers sync.WaitGroup
+	started bool
 }
 
 func NewService(homeDir string, hooks Hooks) *Service {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{
 		files:   store.NewScheduleStore(homeDir),
 		hooks:   hooks,
 		running: map[string]bool{},
-		stop:    make(chan struct{}),
+		ctx:     ctx, cancel: cancel,
 	}
 }
 
@@ -721,21 +724,27 @@ func (s *Service) RunOnce(ctx context.Context, id string) (*StoredSchedule, erro
 		return nil, fmt.Errorf("Schedule %s is already completed", id)
 	}
 	if !s.markRunning(id) {
+		if err := s.ctx.Err(); err != nil {
+			return nil, err
+		}
 		return nil, fmt.Errorf("Schedule %s is already running", id)
 	}
-	func() {
-		defer s.unmarkRunning(id)
-		s.runSchedule(ctx, *sched, s.now(), true)
-	}()
+	defer s.unmarkRunning(id)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(s.ctx, cancel)
+	defer stop()
+	s.runSchedule(runCtx, *sched, s.now(), true)
 	return s.Inspect(id)
 }
 
 func (s *Service) markRunning(id string) bool {
 	s.runningMu.Lock()
 	defer s.runningMu.Unlock()
-	if s.running[id] {
+	if s.ctx.Err() != nil || s.running[id] {
 		return false
 	}
+	s.workers.Add(1)
 	s.running[id] = true
 	return true
 }
@@ -744,6 +753,7 @@ func (s *Service) unmarkRunning(id string) {
 	s.runningMu.Lock()
 	delete(s.running, id)
 	s.runningMu.Unlock()
+	s.workers.Done()
 }
 
 func (s *Service) isRunning(id string) bool {
@@ -756,14 +766,23 @@ func (s *Service) isRunning(id string) bool {
 
 // Start settles what the last daemon left behind, then fires due schedules every second.
 func (s *Service) Start() {
+	s.runningMu.Lock()
+	if s.started || s.ctx.Err() != nil {
+		s.runningMu.Unlock()
+		return
+	}
+	s.started = true
+	s.workers.Add(1)
+	s.runningMu.Unlock()
 	s.recoverInterruptedRuns()
 	s.sweepOrphanedSchedules()
 	go func() {
+		defer s.workers.Done()
 		ticker := time.NewTicker(tickInterval)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-s.stop:
+			case <-s.ctx.Done():
 				return
 			case <-ticker.C:
 				s.Tick()
@@ -772,9 +791,12 @@ func (s *Service) Start() {
 	}()
 }
 
-// Stop ends the clock. Runs in flight finish on their own.
+// Stop closes admission before waiting for the clock and both kinds of run to persist their outcome.
 func (s *Service) Stop() {
-	s.stopOnce.Do(func() { close(s.stop) })
+	s.runningMu.Lock()
+	s.cancel()
+	s.runningMu.Unlock()
+	s.workers.Wait()
 }
 
 // Tick completes the schedules that have run out and starts the ones that are due.
@@ -802,7 +824,7 @@ func (s *Service) Tick() {
 		}
 		go func(sched StoredSchedule) {
 			defer s.unmarkRunning(sched.ID)
-			s.runSchedule(context.Background(), sched, now, false)
+			s.runSchedule(s.ctx, sched, now, false)
 		}(sched)
 	}
 }
@@ -894,7 +916,15 @@ func (s *Service) sweepOrphanedSchedules() {
 	}
 	now := s.now()
 	for _, sched := range all {
-		if sched.Target.Type != "agent" || sched.Status == "completed" || s.hooks.AgentLive(sched.Target.AgentID) {
+		if sched.Target.Type != "agent" || sched.Status == "completed" {
+			continue
+		}
+		live, err := s.hooks.AgentLive(sched.Target.AgentID)
+		if err != nil {
+			s.logf("schedule %s: read heartbeat target: %v", sched.ID, err)
+			continue
+		}
+		if live {
 			continue
 		}
 		if _, err := s.update(sched.ID, func(current StoredSchedule) (StoredSchedule, bool, error) {

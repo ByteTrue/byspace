@@ -82,7 +82,7 @@ func TestPiCatalogCacheTracksWorkspaceHostWorkspace(t *testing.T) {
 
 func requirePiModel(t *testing.T, srv *Server, cwd, want string) {
 	t.Helper()
-	models := srv.probePiModelsInCwd(t.Context(), cwd)
+	models := srv.discoveredModels(t.Context(), "pi", cwd)
 	hasExpectedModel := len(models) == 1 && models[0].ID == want
 	if !hasExpectedModel {
 		t.Fatalf("Pi models for %q = %#v, want only %q", cwd, models, want)

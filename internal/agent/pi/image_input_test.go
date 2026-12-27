@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
 // This peer implements the pinned Pi JSONL commands, without loading a provider or a model.
@@ -281,5 +283,36 @@ func TestPiImageOnlyInputPreservesHintsAndReportsOmissions(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
+	}
+}
+
+func TestPiFirstImageWithCheckpoint(t *testing.T) {
+	for _, model := range []string{"vision", "unknown"} {
+		t.Run(model, func(t *testing.T) {
+			t.Setenv("BYSPACE_IMAGE_INITIAL_MODEL", model)
+			session, captures := startImageInputSession(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			suffix := "\n\n" + sdk.FormatSystemNotificationPrompt("[BySpace archived Chief checkpoint context. Background only.]\nBYSPACE_CHECKPOINT_REQUEST_TOKEN:current\n\nCheckpoint 1: approved")
+			if err := session.Prompt(sdk.WithRequestToken(ctx, "current"), "inspect"+suffix, []ImageContent{{Data: "aGVsbG8=", MimeType: "image/png"}}); err != nil {
+				t.Fatal(err)
+			}
+			request := readPiImageCapture(t, ctx, captures)
+			message, _ := request["message"].(string)
+			visible, ok := strings.CutSuffix(message, suffix)
+			if !ok {
+				t.Fatal("image hint displaced checkpoint suffix")
+			}
+			if model == "vision" {
+				if request["images"] == nil || visible != "inspect" {
+					t.Fatal("first prompt lost native image")
+				}
+			} else if request["images"] != nil || !strings.HasPrefix(visible, "inspect\n\n[Image available at: ") {
+				t.Fatal("missing file hint for unknown model")
+			}
+			if entries := session.Timeline(); len(entries) == 0 || entries[0].Item.Text != visible {
+				t.Fatal("visible timeline should contain only user text and any image hint")
+			}
+		})
 	}
 }

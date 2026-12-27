@@ -991,7 +991,10 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 				Intent: req.Message.Intent,
 			}
 		}
-		s.commands().sendTerminalInput(req.TerminalID, message, sinkOwnerToken(sink))
+		if err := s.commands().sendTerminalInput(req.TerminalID, message, sinkOwnerToken(sink)); err != nil {
+			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{"requestId": req.RequestID, "requestType": "terminal.input.request", "error": err.Error(), "code": "handler_error"})
+			return
+		}
 		_ = s.sendSessionMsg(ctx, sink, "terminal.input.response", map[string]any{
 			"requestId":  req.RequestID,
 			"terminalId": req.TerminalID,
@@ -1003,7 +1006,7 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 		if req.Type != "" && req.Type != "terminal.kill.request" {
 			return
 		}
-		success := s.commands().killTerminal(req.TerminalId)
+		success := s.commands().killTerminal(req.TerminalId) == nil
 		_ = s.sendSessionMsg(ctx, sink, "terminal.kill.response", map[string]any{
 			"terminalId": req.TerminalId,
 			"success":    success,
@@ -1112,8 +1115,16 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 
 		agentsPayload := make([]any, 0, len(agentIDs))
 		for _, id := range agentIDs {
-			s.clearAgentAttention(id)
-			if rec, err := s.store.GetAgent(id); err == nil && rec != nil {
+			_, err := s.clearAttentionIf(id, "")
+			var rec *store.AgentRecord
+			if err == nil {
+				rec, err = s.store.GetAgent(id)
+			}
+			if err != nil {
+				_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{"requestId": req.RequestID, "requestType": "agent.clear_attention.request", "error": err.Error(), "code": "handler_error"})
+				return
+			}
+			if rec != nil {
 				agentsPayload = append(agentsPayload, s.buildAgentSnapshotPayload(*rec))
 			}
 		}

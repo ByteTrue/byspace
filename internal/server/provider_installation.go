@@ -9,7 +9,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/execres"
 	"github.com/ByteTrue/byspace/internal/providerinstallation"
-	"github.com/ByteTrue/byspace/internal/store"
 )
 
 func (s *Server) installationLaunch(id string) (providerinstallation.Launch, error) {
@@ -33,7 +32,7 @@ func (s *Server) installationLaunch(id string) (providerinstallation.Launch, err
 	if kind == "opencode" {
 		command = strings.TrimSuffix(command, " acp")
 	}
-	env := execres.AppendStandardDirs(s.agentEnv(store.AgentRecord{Provider: id}))
+	env := execres.AppendStandardDirs(s.providerLaunchConfig(id, entry, s.homeDir).Env)
 	return providerinstallation.Launch{Kind: kind, Command: command, Args: args, Env: env, Cwd: s.homeDir, ChecksDisabled: config["providerUpdateChecks"] == false}, nil
 }
 

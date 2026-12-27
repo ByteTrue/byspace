@@ -50,7 +50,16 @@ func New(homeDir string) *Store {
 	store.LabelStore = &LabelStore{storeCore: core, store: store, writeLabelFile: home.WriteAtomic}
 	store.AgentStore = &AgentStore{storeCore: core, store: store}
 	store.ScheduleStore = newScheduleStore(core, store)
-	// Complete any interrupted cross-file label commit before this store can publish either file.
-	_ = store.recoverLabelCommitLocked()
 	return store
+}
+
+// ReadBackup holds the same read transaction as workspace and label queries.
+// The reader copies file contents only. Compression and publication run after it returns.
+func (s *Store) ReadBackup(read func() error) error {
+	s.core.mu.RLock()
+	defer s.core.mu.RUnlock()
+	if s.core.labelRecoveryErr != nil {
+		return s.core.labelRecoveryErr
+	}
+	return read()
 }

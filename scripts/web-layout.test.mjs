@@ -56,7 +56,7 @@ const RETIRED_DAEMON_LAYER = "client";
 
 // The working tree, not `git ls-files`: a violation in a file that is not committed yet must fail
 // here too, otherwise the guard only catches it after the commit that introduced it.
-function readSources() {
+function readSources(root = srcRoot) {
   const sources = new Map();
   const walk = (dir) => {
     for (const entry of readdirSync(join(repoRoot, dir))) {
@@ -67,7 +67,7 @@ function readSources() {
       }
     }
   };
-  walk(srcRoot);
+  walk(root);
   return sources;
 }
 
@@ -493,6 +493,12 @@ test("new web tests do not mock module exports with vi.mock or vi.hoisted (docs/
     WEB_HYGIENE_BASELINE.viMock,
     "write tests through ports/adapters or real E2E instead of vi.mock/vi.hoisted",
   );
+});
+
+test("E2E specs use the typed daemon connection and domain clients", () => {
+  for (const [file, source] of readSources("web/e2e")) {
+    assert.doesNotMatch(source, /\bconnection(?:\.\w+)?\s+as\s+(?:unknown\s+as|never)\b/i, file);
+  }
 });
 
 test("new unsafe type assertions are not added (docs/coding-standards.md Types)", () => {

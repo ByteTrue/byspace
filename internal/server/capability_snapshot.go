@@ -78,7 +78,7 @@ func (s *Server) agentCapabilities(rec store.AgentRecord, session providers.Mana
 		key = rec.CapabilitySnapshot.AdapterKey
 	} else {
 		var err error
-		key, err = s.capabilityAdapterKey(rec, config, s.agentEnvWithCredential(rec, ""))
+		key, err = s.capabilityAdapterKey(rec, config, s.agentEnvForConfig(rec, "", os.Environ(), config))
 		if err != nil {
 			return unavailableCapabilities(rec)
 		}

@@ -496,3 +496,18 @@ func keysOf(m map[string]string) []string {
 	}
 	return out
 }
+
+func TestSnapshotRefusesUnfinishedLabelCommit(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "projects"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"workspaces.json", "labels-commit.json"} {
+		if err := os.WriteFile(filepath.Join(dir, "projects", name), []byte("[]"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, created, err := Snapshot(dir); err == nil || created {
+		t.Fatalf("backup accepted partial commit: created=%v err=%v", created, err)
+	}
+}

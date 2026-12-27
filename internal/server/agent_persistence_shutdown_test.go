@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -230,5 +231,38 @@ func awaitShutdownSignal(t *testing.T, ch <-chan struct{}, name string) {
 	case <-ch:
 	case <-time.After(10 * time.Second):
 		t.Fatalf("deadlock: timed out waiting for %s", name)
+	}
+}
+
+func TestEphemeralChiefHasNoPersistenceRPC(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	session := newShutdownBlockingSession()
+	session.unblock()
+	rec := store.AgentRecord{ID: "ephemeral", Provider: "pi", Labels: map[string]string{agentlabels.ChiefEphemeralSessionLabel: "true"}}
+	mp := &managedAgent{record: rec, session: session}
+	srv.startAgentPersistenceSync(mp)
+	srv.agentPersistence.Wait()
+	select {
+	case <-session.started:
+		t.Fatal("queried native state for a disposable session")
+	default:
+	}
+}
+
+func TestInitialPersistenceSkipsAlreadySavedHandle(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	session := newShutdownBlockingSession()
+	session.unblock()
+	rec := store.AgentRecord{ID: "agt_saved", Provider: "pi", Persistence: &store.AgentPersistenceHandle{Provider: "pi", SessionID: "saved", NativeHandle: "saved.jsonl"}}
+	mp := &managedAgent{record: rec, session: session}
+	srv.mu.Lock()
+	srv.agents[rec.ID] = mp
+	srv.mu.Unlock()
+	srv.startInitialAgentPersistenceSync(mp)
+	srv.agentPersistence.Wait()
+	select {
+	case <-session.started:
+		t.Fatal("queried state after a foreground sync already saved the handle")
+	default:
 	}
 }

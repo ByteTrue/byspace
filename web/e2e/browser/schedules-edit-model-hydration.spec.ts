@@ -12,30 +12,8 @@ import { expectSettled, expectStableHeight } from "../support/helpers/settled";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 import { buildSchedulesRoute } from "../../src/utils/host-routes";
 
-interface ScheduleSeedConnection {
-  schedules: {
-    scheduleCreate(input: {
-      prompt: string;
-      name?: string;
-      cadence: { type: "cron"; expression: string };
-      target: {
-        type: "new-agent";
-        config: {
-          provider: "mock";
-          cwd: string;
-          model: string;
-          modeId: string;
-          title: string;
-        };
-      };
-      runOnCreate: boolean;
-    }): Promise<{ schedule: { id: string } | null; error: string | null }>;
-    scheduleDelete(input: { id: string }): Promise<{ error: string | null }>;
-  };
-}
-
 async function seedMockSchedule(workspace: SeededWorkspace, name: string): Promise<string> {
-  const connection = workspace.connection as unknown as ScheduleSeedConnection;
+  const connection = workspace.connection;
   const result = await connection.schedules.scheduleCreate({
     prompt: "Say hello from the scheduled agent.",
     name,
@@ -60,12 +38,9 @@ async function seedMockSchedule(workspace: SeededWorkspace, name: string): Promi
   return result.schedule.id;
 }
 
-function ignoreScheduleDeleteError(): void {}
-
 async function deleteSeededSchedule(workspace: SeededWorkspace, id: string): Promise<void> {
-  await (workspace.connection as unknown as ScheduleSeedConnection).schedules
-    .scheduleDelete({ id })
-    .catch(ignoreScheduleDeleteError);
+  const result = await workspace.connection.schedules.scheduleDelete({ id });
+  if (result.error) throw new Error(result.error);
 }
 
 type FakeScheduleHostSchedule = NonNullable<

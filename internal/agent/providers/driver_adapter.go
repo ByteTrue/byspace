@@ -101,12 +101,16 @@ func (a DriverAdapter) ProbeCatalog(ctx context.Context, req DriverProbe) (Provi
 	return a.probeCatalog(ctx, req)
 }
 
+func (a DriverAdapter) SupportsSessionListing() bool { return a.listHistory != nil }
+
 func (a DriverAdapter) ListHistory(ctx context.Context, req DriverHistory) ([]sdk.ImportableSession, error) {
 	if a.listHistory == nil {
 		return nil, fmt.Errorf("protocol %q does not support session listing", a.protocol)
 	}
 	return a.listHistory(ctx, req)
 }
+
+func (a DriverAdapter) SupportsNativeArchive() bool { return a.archiveNative != nil }
 
 func (a DriverAdapter) ArchiveNative(ctx context.Context, req DriverArchive) (bool, error) {
 	if a.archiveNative == nil {
@@ -307,7 +311,7 @@ func probePiCatalog(ctx context.Context, req DriverProbe) (ProviderCatalog, erro
 }
 
 func listPiHistory(req DriverHistory, limit int) ([]sdk.ImportableSession, error) {
-	options, err := piHistoryOptionsFor(req.Launch, req.Spec, limit)
+	options, err := PiHistoryOptionsFor(req.Launch, req.Spec, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -350,7 +354,8 @@ func valueOrEmpty(value *string) string {
 	return *value
 }
 
-func piHistoryOptionsFor(launch LaunchConfig, spec ProviderSpec, limit int) (pi.HistoryOptions, error) {
+// PiHistoryOptionsFor resolves the same history path for listing and Chief.
+func PiHistoryOptionsFor(launch LaunchConfig, spec ProviderSpec, limit int) (pi.HistoryOptions, error) {
 	options, err := EffectiveProviderOptions(spec.ID, launch.ProviderConfig, launch.ProviderOptions)
 	if err != nil {
 		return pi.HistoryOptions{}, err
@@ -462,7 +467,8 @@ func stampHistoryIdentity(entries []sdk.ImportableSession, spec ProviderSpec) {
 	}
 }
 
-func claudeHistoryRoot(cfg LaunchConfig) string {
+// ClaudeHistoryRoot resolves the same history path for listing and import.
+func ClaudeHistoryRoot(cfg LaunchConfig) string {
 	env := launchEnvironment(cfg)
 	if root := strings.TrimSpace(providerEnvironmentValue(env, "CLAUDE_CONFIG_DIR")); root != "" {
 		return root
@@ -475,7 +481,7 @@ func claudeHistoryRoot(cfg LaunchConfig) string {
 }
 
 func listClaudeHistory(req DriverHistory) ([]sdk.ImportableSession, error) {
-	root := claudeHistoryRoot(req.Launch)
+	root := ClaudeHistoryRoot(req.Launch)
 	if root == "" {
 		return nil, fmt.Errorf("provider %q has no configured history directory or home", req.Spec.ID)
 	}
@@ -557,6 +563,9 @@ func listMuseHistory(ctx context.Context, req DriverHistory) ([]sdk.ImportableSe
 }
 
 func listACPHistory(ctx context.Context, req DriverHistory) ([]sdk.ImportableSession, error) {
+	if len(req.Args) > 0 {
+		req.Spec.DefaultArgs = req.Args
+	}
 	return ListACPSessions(ctx, req.Launch, req.Spec, req.Command, req.Launch.Cwd, req.Limit)
 }
 

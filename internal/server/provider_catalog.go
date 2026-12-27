@@ -195,119 +195,48 @@ func (s *Server) buildProviderCatalog(ctx context.Context, cfg map[string]any, c
 
 // buildProviderCatalogFor discovers only the requested providers. nil/empty means a full build.
 func (s *Server) buildProviderCatalogFor(ctx context.Context, cfg map[string]any, cwd string, only []string) *providerCatalog {
-	piConfig, _ := providersFromConfig(cfg)["pi"].(map[string]any)
-	piSpec, _, piErr := providers.ProviderSpecForLaunch("pi", piConfig)
-	discover := func(providerID string) providers.ProviderCatalog {
+	configs := providersFromConfig(cfg)
+	discover := func(id string) providers.ProviderCatalog {
 		if ctx.Err() != nil {
 			return providers.ProviderCatalog{}
 		}
-		// The registry calls discovery only after enablement and availability are established.
-		// An explicit ACP Pi entry must also keep its configured transport.
-		if providerID == "pi" && piErr == nil && piSpec.Protocol == "pi-rpc" {
-			return providers.ProviderCatalog{Models: s.probePiModelsInCwd(ctx, cwd)}
-		}
-		return s.discoveredProviderCatalog(ctx, providerID, cwd)
+		config, _ := configs[id].(map[string]any)
+		return s.probeCatalog(ctx, id, config, cwd)
 	}
-	return catalogFromEntries(providers.BuildSnapshotEntriesFor(discover, s.piCommand, providersFromConfig(cfg), only))
+	return catalogFromEntries(providers.BuildSnapshotEntriesFor(discover, s.piCommand, configs, only))
 }
 
-func (s *Server) discoveredProviderCatalog(ctx context.Context, providerID, cwd string) providers.ProviderCatalog {
-	config := s.providerConfigFor(providerID)
-	spec, _, err := providers.ProviderSpecForLaunch(providerID, config)
+func (s *Server) discoveredProviderCatalog(ctx context.Context, id, cwd string) providers.ProviderCatalog {
+	return s.probeCatalog(ctx, id, s.providerConfigFor(id), cwd)
+}
+
+func (s *Server) providerLaunchConfig(id string, config map[string]any, cwd string) providers.LaunchConfig {
+	return providers.LaunchConfig{
+		Provider: id, ProviderConfig: config, HomeDir: s.homeDir, Cwd: cwd,
+		PiCommand: s.piCommand, PiSessionDir: s.piSessionDir,
+		Env: s.agentEnvForConfig(store.AgentRecord{Provider: id}, "", os.Environ(), config),
+	}
+}
+
+func (s *Server) probeCatalog(ctx context.Context, id string, config map[string]any, cwd string) providers.ProviderCatalog {
+	spec, _, err := providers.ProviderSpecForLaunch(id, config)
 	if err != nil {
 		return providers.ProviderCatalog{Error: err.Error()}
 	}
-	switch spec.Protocol {
-	case "omp-rpc":
-		return providers.ProbeOMPCatalog(ctx, providers.LaunchConfig{Provider: providerID, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID}), ProviderConfig: config})
-	case "msp":
-		return providers.ProbeMuseCatalog(ctx, providers.LaunchConfig{Provider: providerID, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID}), ProviderConfig: config})
-	case "pi-rpc":
-		models := s.probePiLaunch(ctx, providers.LaunchConfig{Provider: providerID, ProviderConfig: config, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID})})
-		return providers.ProviderCatalog{Models: models}
-	case "codex-rpc":
-		return providers.ProviderCatalog{Models: s.discoveredModels(ctx, providerID, cwd)}
-	case "claude-stream":
-		return s.discoveredClaudeModels(ctx, providerID)
-	case "opencode-http":
-		return s.probeOpenCodeCatalogFor(ctx, providerID, config, cwd)
+	if spec.Protocol == "opencode-http" {
+		cwd = s.openCodeModelScope(cwd)
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	catalog, err := providers.FetchACPProviderCatalog(probeCtx, providerID, config, cwd)
-	if err != nil {
-		return providers.ProviderCatalog{Error: err.Error()}
-	}
-	return catalog
-}
-
-func (s *Server) discoveredClaudeModels(ctx context.Context, providerID string) providers.ProviderCatalog {
-	config := s.providerConfigFor(providerID)
-	_, command, argv, err := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: config})
-	if err != nil {
-		return providers.ProviderCatalog{Error: err.Error()}
-	}
-	launchConfig := make(map[string]any, len(config)+1)
-	for key, value := range config {
-		launchConfig[key] = value
-	}
-	launchConfig["command"] = append([]string{command}, argv[min(1, len(argv)):]...)
-	version := providers.ProbeClaudeCodeVersion(ctx, launchConfig)
-	discovered, err := providers.ProbeClaudeModels(ctx, launchConfig)
-	catalog := providers.ProviderCatalog{
-		Models:         providers.ClaudeModelsWithSettingsVersion(config, version, discovered),
-		ModelsProvided: true,
-	}
+	catalog, err := providers.ProbeProviderCatalog(probeCtx, s.providerLaunchConfig(id, config, cwd))
 	if err != nil {
 		catalog.Error = err.Error()
-		catalog.Models = providers.ClaudeModelsWithSettingsVersion(config, version, map[string]struct{}{})
 	}
 	return catalog
 }
 
-func (s *Server) probeOpenCodeCatalog(ctx context.Context, cwd string) providers.ProviderCatalog {
-	return s.probeOpenCodeCatalogFor(ctx, "opencode", s.providerConfigFor("opencode"), cwd)
-}
-
-func (s *Server) probeOpenCodeCatalogFor(ctx context.Context, providerID string, config map[string]any, cwd string) providers.ProviderCatalog {
-	_, command, argv, err := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: config, Env: s.agentEnv(store.AgentRecord{Provider: providerID})})
-	if err != nil {
-		return providers.ProviderCatalog{Error: err.Error()}
-	}
-	return providers.ProbeOpenCodeCatalog(ctx, s.homeDir, command, argv[min(1, len(argv)):], s.openCodeModelScope(cwd), s.agentEnv(store.AgentRecord{Provider: providerID}))
-}
-
-// Only providers whose catalog depends on the user's own config live here. The result is empty when
-// the probe fails or the provider has no runtime discovery, and the caller keeps the spec catalog.
-func (s *Server) discoveredModels(ctx context.Context, providerID, cwd string) []sdk.CatalogModel {
-	config := s.providerConfigFor(providerID)
-	launch := providers.LaunchConfig{Provider: providerID, ProviderConfig: config, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID})}
-	spec, _, err := providers.ProviderSpecForLaunch(providerID, config)
-	if err != nil {
-		return nil
-	}
-	switch spec.Protocol {
-	case "pi-rpc":
-		launch.PiCommand = s.piCommand
-		return s.probePiLaunch(ctx, launch)
-	case "codex-rpc":
-		_, command, argv, err := providers.ResolveProviderLaunch(launch)
-		if err != nil {
-			return nil
-		}
-		models, err := providers.ProbeCodexModels(ctx, command, cwd, launch.Env, argv[min(1, len(argv)):]...)
-		if err != nil {
-			return nil
-		}
-		return models
-	case "omp-rpc":
-		return providers.ProbeOMPCatalog(ctx, launch).Models
-	case "msp":
-		return providers.ProbeMuseCatalog(ctx, launch).Models
-	case "opencode-http":
-		return s.probeOpenCodeCatalogFor(ctx, providerID, config, cwd).Models
-	}
-	return nil
+func (s *Server) discoveredModels(ctx context.Context, id, cwd string) []sdk.CatalogModel {
+	return s.discoveredProviderCatalog(ctx, id, cwd).Models
 }
 
 // Even a read-only 'opencode models' can attach an external service and

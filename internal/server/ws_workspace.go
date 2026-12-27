@@ -339,9 +339,10 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 	_ = json.Unmarshal(raw, &req)
 
 	providerErrors := make([]map[string]any, 0)
+	config := s.store.LoadDaemonConfig()
 	selected := req.Providers
 	if len(selected) == 0 {
-		selected = s.sessionProviderIDs()
+		selected = sessionProviderIDs(config)
 	}
 	// A session that is already imported must not appear again: the picker would offer a row that
 	// fails (or silently duplicates) when clicked. The count of what was hidden is reported so the
@@ -399,12 +400,13 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 			continue
 		}
 		seenProviders[provider] = true
-		spec, err := s.sessionProvider(provider)
+		resolved, err := selectProvider(provider, config)
 		if err != nil {
 			providerErrors = append(providerErrors, map[string]any{"provider": provider, "message": err.Error()})
 			continue
 		}
-		listed, err := s.listNativeProviderSessions(ctx, provider, req.Cwd, listLimit)
+		spec := resolved.Spec()
+		listed, err := providers.ListProviderSessions(ctx, s.providerLaunchConfig(provider, resolved.Config(), req.Cwd), listLimit)
 		if err != nil {
 			providerErrors = append(providerErrors, map[string]any{"provider": provider, "message": err.Error()})
 			continue
@@ -439,55 +441,11 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 }
 
 func (s *Server) listNativeProviderSessions(ctx context.Context, provider, cwd string, limit int) ([]sdk.ImportableSession, error) {
-	spec, err := s.sessionProvider(provider)
+	resolved, err := selectProvider(provider, s.store.LoadDaemonConfig())
 	if err != nil {
 		return nil, err
 	}
-	providerConfig := s.providerConfigFor(provider)
-	cfg := providers.LaunchConfig{Provider: provider, ProviderConfig: providerConfig, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: provider}), HomeDir: s.homeDir}
-	_, command, argv, err := providers.ResolveProviderLaunch(cfg)
-	if err != nil {
-		return nil, err
-	}
-	args := argv[min(1, len(argv)):]
-	switch spec.Protocol {
-	case "pi-rpc":
-		historyOptions, err := s.piHistoryOptions(provider, cwd, limit)
-		if err != nil {
-			return nil, err
-		}
-		sessions, err := pi.ListImportableSessions(historyOptions)
-		out := make([]sdk.ImportableSession, 0, len(sessions))
-		for _, session := range sessions {
-			title := ""
-			if session.Title != nil {
-				title = *session.Title
-			}
-			out = append(out, sdk.ImportableSession{Provider: provider, ProviderLabel: spec.Label, ProviderHandleID: session.ProviderHandleID, Cwd: session.Cwd, Title: title, FirstPromptPreview: session.FirstPromptPreview, LastPromptPreview: session.LastPromptPreview, LastActivityAt: session.LastActivityAt})
-		}
-		return out, err
-	case "claude-stream":
-		root := s.claudeHistoryDirectory(provider)
-		if root == "" {
-			return nil, fmt.Errorf("provider %q has no configured history directory or home", provider)
-		}
-		return providers.ListClaudeSessions(root, cwd, limit)
-	case "codex-rpc":
-		return providers.ListCodexSessions(ctx, cfg, limit)
-	case "opencode-http":
-		return providers.ListOpenCodeSessions(ctx, cfg, command, cwd, limit, args...)
-	case "msp":
-		return providers.ListMuseSessions(ctx, cfg, command, args, limit)
-	case "omp-rpc":
-		return providers.ListOMPProviderSessions(cfg, cwd, limit)
-	case "acp":
-		if len(argv) > 1 {
-			spec.DefaultArgs = argv[1:]
-		}
-		return providers.ListACPSessions(ctx, cfg, spec, command, cwd, limit)
-	default:
-		return nil, fmt.Errorf("%s sessions cannot be listed by this host", provider)
-	}
+	return providers.ListProviderSessions(ctx, s.providerLaunchConfig(provider, resolved.Config(), cwd), limit)
 }
 
 func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -550,7 +508,8 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		return
 	}
 	provider := strings.TrimSpace(req.Provider)
-	spec, err := s.sessionProvider(provider)
+	resolved, err := selectProvider(provider, s.store.LoadDaemonConfig())
+	spec := resolved.Spec()
 	if err != nil {
 		failImport(err.Error())
 		return
@@ -628,7 +587,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 			history = entries
 		}
 	} else if spec.Protocol == "omp-rpc" {
-		importCfg := providers.LaunchConfig{Provider: provider, ProviderConfig: s.providerConfigFor(provider), Cwd: strings.TrimSpace(req.Cwd), Env: s.agentEnv(store.AgentRecord{Provider: provider}), HomeDir: s.homeDir}
+		importCfg := s.providerLaunchConfig(provider, resolved.Config(), strings.TrimSpace(req.Cwd))
 		desc, resolveErr := providers.ResolveOMPImportSession(importCfg, strings.TrimSpace(req.ProviderHandleID))
 		if resolveErr == nil {
 			cwd := strings.TrimSpace(req.Cwd)

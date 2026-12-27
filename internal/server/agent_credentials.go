@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -38,9 +39,20 @@ type agentCredentialTombstone struct {
 	TokenHash string `json:"tokenHash,omitempty"`
 }
 
+// Authentication sees an immutable deny list. A clear denies every record until
+// the directory scan finishes, including records inherited from an earlier process.
+type credentialRevocations struct {
+	revoked  map[string]struct{}
+	clearing bool
+}
+
 type agentCredentialStore struct {
-	dir              string
-	mu               sync.Mutex
+	dir  string
+	view atomic.Pointer[credentialRevocations]
+
+	// Serialize file transactions and their private working set. Once initialized,
+	// readers never take this lock or share the writer's mutable maps.
+	writeMu          sync.Mutex
 	plaintext        map[string]string
 	revoked          map[string]struct{}
 	tombstones       map[string]agentCredentialTombstone
@@ -103,6 +115,24 @@ func readAgentCredentialTombstone(path string) (agentCredentialTombstone, bool, 
 	return tomb, true, nil
 }
 
+func (s *agentCredentialStore) publishRevocations(clearing bool) {
+	if s.revocationLoaded {
+		s.view.Store(&credentialRevocations{revoked: maps.Clone(s.revoked), clearing: clearing})
+	}
+}
+
+func (s *agentCredentialStore) revocations() *credentialRevocations {
+	if view := s.view.Load(); view != nil {
+		return view
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.loadRevocationStateLocked(); err != nil {
+		return nil
+	}
+	return s.view.Load()
+}
+
 // loadRevocationStateLocked reads durable tombstones once and removes tombstones whose revoked
 // credential is already gone. A tombstone with a newer record digest is obsolete too: the old
 // token was replaced and must not keep blocking the new one.
@@ -119,6 +149,7 @@ func (s *agentCredentialStore) loadRevocationStateLocked() error {
 	entries, err := os.ReadDir(s.dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		s.revocationLoaded = true
+		s.publishRevocations(false)
 		return nil
 	}
 	if err != nil {
@@ -146,6 +177,7 @@ func (s *agentCredentialStore) loadRevocationStateLocked() error {
 	if cleanupErr := s.cleanupTombstonesLocked(); cleanupErr != nil {
 		slog.Warn("could not clean agent credential revocation tombstones", "error", cleanupErr)
 	}
+	s.publishRevocations(false)
 	return nil
 }
 
@@ -223,8 +255,8 @@ func (s *agentCredentialStore) ensure(agentID string) (string, error) {
 	if agentID == "" {
 		return "", errors.New("agent credential requires an agent ID")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	if err := s.loadRevocationStateLocked(); err != nil {
 		return "", fmt.Errorf("load agent credential revocations: %w", err)
 	}
@@ -272,6 +304,7 @@ func (s *agentCredentialStore) ensure(agentID string) (string, error) {
 	}
 	s.plaintext[agentID] = token
 	delete(s.revoked, agentID)
+	s.publishRevocations(false)
 	s.revision.Add(1)
 	return token, nil
 }
@@ -287,9 +320,8 @@ func (s *agentCredentialStore) authenticateHash(hash string) (string, bool) {
 	if !agentCredentialHashPattern.MatchString(hash) {
 		return "", false
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.loadRevocationStateLocked(); err != nil {
+	view := s.revocations()
+	if view == nil || view.clearing {
 		return "", false
 	}
 	entries, err := os.ReadDir(s.dir)
@@ -307,10 +339,24 @@ func (s *agentCredentialStore) authenticateHash(hash string) (string, bool) {
 		if filepath.Base(s.path(rec.AgentID)) != entry.Name() {
 			continue
 		}
-		if _, revoked := s.revoked[rec.AgentID]; revoked {
+		if _, revoked := view.revoked[rec.AgentID]; revoked {
 			continue
 		}
 		if subtle.ConstantTimeCompare([]byte(rec.TokenHash), []byte(hash)) == 1 {
+			// Rotation, clear or revocation may have invalidated the file we read.
+			// Re-read a match if the writer published during the scan.
+			if current := s.view.Load(); current != view {
+				if current.clearing {
+					return "", false
+				}
+				if _, denied := current.revoked[rec.AgentID]; denied {
+					return "", false
+				}
+				latest, exists, err := readAgentCredentialRecord(s.path(rec.AgentID))
+				if err != nil || !exists || latest != rec || s.view.Load() != current {
+					return "", false
+				}
+			}
 			return rec.AgentID, true
 		}
 	}
@@ -322,14 +368,15 @@ func (s *agentCredentialStore) revoke(agentID string) error {
 	if agentID == "" {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	loadErr := s.loadRevocationStateLocked()
 	if s.revoked == nil {
 		s.revoked = make(map[string]struct{})
 	}
 	s.revoked[agentID] = struct{}{}
 	delete(s.plaintext, agentID)
+	s.publishRevocations(false)
 	s.revision.Add(1)
 	path := s.path(agentID)
 	rec, exists, readErr := readAgentCredentialRecord(path)
@@ -349,8 +396,8 @@ func (s *agentCredentialStore) revoke(agentID string) error {
 }
 
 func (s *agentCredentialStore) clear() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	var errs []error
 	if err := s.loadRevocationStateLocked(); err != nil {
 		errs = append(errs, err)
@@ -361,6 +408,8 @@ func (s *agentCredentialStore) clear() error {
 	if s.tombstones == nil {
 		s.tombstones = make(map[string]agentCredentialTombstone)
 	}
+	s.publishRevocations(true)
+	defer s.publishRevocations(false)
 	for agentID := range s.plaintext {
 		s.revoked[agentID] = struct{}{}
 	}

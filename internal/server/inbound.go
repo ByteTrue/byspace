@@ -106,6 +106,9 @@ func (s *Server) openInboundSession(parent context.Context, sink frameSink) *inb
 		s.inboundSessions = make(map[*inboundSession]struct{})
 	}
 	s.inboundSessions[session] = struct{}{}
+	// Both physical sockets and virtual channels register before opening.
+	// Disconnect must still cancel Skills after shutdown has drained the RPC index.
+	s.connectionRegistry.track(sink, session.cancelSession)
 	return session
 }
 
@@ -147,23 +150,6 @@ func (session *inboundSession) cancelSession() {
 	session.server.inboundMu.Lock()
 	delete(session.server.inboundSessions, session)
 	session.server.inboundMu.Unlock()
-}
-
-func (s *Server) cancelInboundSessionsForSink(sink frameSink) {
-	if s == nil || sink == nil {
-		return
-	}
-	s.inboundMu.Lock()
-	var sessions []*inboundSession
-	for session := range s.inboundSessions {
-		if session.sink == sink {
-			sessions = append(sessions, session)
-		}
-	}
-	s.inboundMu.Unlock()
-	for _, session := range sessions {
-		session.cancelSession()
-	}
 }
 
 // Called once after cancellation. A virtual handler can close its own sink,

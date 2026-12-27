@@ -287,6 +287,21 @@ func (s *cancelBlockingSink) SendText(ctx context.Context, _ string) error {
 func (s *cancelBlockingSink) SendBinary(context.Context, []byte) error { return nil }
 func (s *cancelBlockingSink) Close(websocket.StatusCode, string) error { return nil }
 
+func TestDisconnectDuringShutdownCancelsConnectionAfterRPCDrain(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	sink := newCancelBlockingSink()
+	srv.connectionRegistry.register(sink, NewSessionContext(Principal{}))
+	inbound := srv.openInboundSession(t.Context(), sink)
+	srv.cancelInboundHandlers()
+	if inbound.rpcCtx.Err() == nil || inbound.connectionCtx.Err() != nil {
+		t.Fatal("shutdown must cancel RPCs and allow connected Skills to drain")
+	}
+	srv.cleanupConnection(sink)
+	if inbound.connectionCtx.Err() == nil {
+		t.Fatal("disconnected Skills lost their cancellation owner")
+	}
+}
+
 func TestCleanupCancelsActiveRequestOnSingleExitPath(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	sink := newCancelBlockingSink()

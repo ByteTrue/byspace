@@ -1784,6 +1784,40 @@ function parseGeneratedDecodeAt(context, index, rangeEnd) {
   return { ...call, varName, tokenIndex: index };
 }
 
+// Reuse the parity lexer so comments, string contents and reads of a different
+// handler's same-named variable cannot satisfy the production wiring check.
+export function generatedRequestDecoders(source) {
+  if (!source.includes("DecodeProtocol")) return [];
+  const file = createGoProjectFromSource(source).files.get("<memory>");
+  const { tokens, pairs } = file;
+  const results = [];
+  for (const fn of file.funcs) {
+    const ranges = [{ start: fn.bodyStart + 1, end: fn.bodyEnd }];
+    const declarations = collectDeclarations(file, fn, ranges);
+    for (let i = fn.bodyStart + 1; i < fn.bodyEnd; i++) {
+      const call = parseGeneratedDecodeAt({ file }, i, fn.bodyEnd);
+      if (!call || call.varName === "_") continue;
+      const open = pairs.get(i + 3) + 1;
+      const message = tokens[open + 1];
+      if (message?.kind !== "string" || !pairs.has(open)) continue;
+      const { scopeEnd } = declarationScope(file, fn, tokens, pairs, i);
+      let consumed = false;
+      for (let pos = pairs.get(open) + 1; pos < scopeEnd; pos++) {
+        if (tokens[pos].kind !== "ident" || tokens[pos].value !== call.varName) continue;
+        if (tokens[pos - 1]?.value === "." || tokens[pos + 1]?.value !== ".") continue;
+        const local = chooseDeclaration(declarations, call.varName, pos);
+        if (local && local.declToken > i) continue;
+        if (selectorUsageState(file, pos + 1, pos + 2) === "read") {
+          consumed = true;
+          break;
+        }
+      }
+      results.push({ messageKey: message.value, dtoType: call.typeName, consumed });
+    }
+  }
+  return results;
+}
+
 function recordGeneratedDecodeTarget(project, state, context, decoded) {
   if (!decoded.packageKey) return;
   const pkg = project.packages.get(decoded.packageKey);

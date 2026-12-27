@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -41,28 +42,34 @@ func (s *Server) unarchiveAgent(ctx context.Context, agentID string) (*store.Age
 	if rec.ArchivedAt == nil {
 		return rec, nil
 	}
-	if _, err := s.sessionProvider(rec.Provider); err != nil {
+	// Restoring publishes a runnable agent, even without a native handle.
+	selection, err := selectProvider(rec.Provider, s.store.LoadDaemonConfig())
+	if err != nil {
 		return nil, err
 	}
-	_, err = providers.UnarchiveNativeSession(ctx, providers.LaunchConfig{
-		Provider:        rec.Provider,
-		ProviderConfig:  s.providerConfigFor(rec.Provider),
-		Cwd:             rec.Cwd,
-		SessionHandle:   nativeSessionHandle(*rec),
-		Env:             s.agentEnv(*rec),
-		ProviderOptions: providerOptionsOf(*rec),
-		HomeDir:         s.homeDir,
-	})
+	launch, err := s.nativeArchiveLaunch(*rec, nativeSessionHandle(*rec), selection)
+	if err != nil {
+		return nil, err
+	}
+	applied, err := providers.UnarchiveNativeSession(ctx, launch)
 	if err != nil {
 		s.revokeAgentCredentialQuietly(agentID)
 		return nil, err
 	}
 	unarchived, err := s.store.UnarchiveAgent(agentID)
-	if err != nil {
-		return nil, err
+	if err != nil || unarchived == nil {
+		if err == nil {
+			err = errSessionChanged
+		}
+		if applied {
+			rollback, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeArchiveTimeout)
+			defer cancel()
+			if _, revertErr := providers.ArchiveNativeSession(rollback, launch); revertErr != nil {
+				err = errors.Join(err, fmt.Errorf("restore native archive: %w", revertErr))
+			}
+		}
+		return nil, errors.Join(err, s.revokeAgentCredential(agentID))
 	}
-	if unarchived != nil {
-		s.broadcastAgentUpdate(*unarchived)
-	}
+	s.broadcastAgentUpdate(*unarchived)
 	return unarchived, nil
 }

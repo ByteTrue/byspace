@@ -456,8 +456,11 @@ func TestIdleNativeFreshSessionPersistsAndResumes(t *testing.T) {
 			if err := loaded.session.WaitForFinish(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			srv.agentPersistence.Wait()
+			// WaitForFinish can precede Chief consuming the last event. A sweep
+			// during settlement correctly resets the idle clock.
 			waitNativeIdleProof(t, loaded.session)
+			waitForProviderSettlement(t, srv, loaded)
+			srv.agentPersistence.Wait()
 			clock.Advance(2 * time.Hour)
 			srv.idleCleanup.Sweep()
 			idleTestAssertRegistered(t, srv, rec.ID, false)
@@ -732,4 +735,13 @@ func TestIdleDoesNotInferTransportPluginProbe(t *testing.T) {
 			t.Fatalf("inferred a probe for %s", id)
 		}
 	}
+}
+
+func waitForProviderSettlement(t *testing.T, srv *Server, mp *managedAgent) {
+	t.Helper()
+	waitForCondition(t, 5*time.Second, func() bool {
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		return mp.settlingTurns == 0 && mp.recordSnapshot().LastStatus == "idle"
+	}, "provider completion callbacks settled")
 }

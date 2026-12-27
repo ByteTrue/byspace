@@ -15,7 +15,7 @@ import (
 func TestAgentEnvNamesThisDaemonAndCaller(t *testing.T) {
 	homeDir := filepath.Join(t.TempDir(), "home")
 	s := &Server{homeDir: homeDir, listenAddr: "0.0.0.0:6778"}
-	env := s.agentEnv(store.AgentRecord{ID: "agt_1"})
+	env := testAgentEnv(t, s, store.AgentRecord{ID: "agt_1"})
 
 	if got := envValue(env, "BYSPACE_HOME"); got != homeDir {
 		t.Errorf("BYSPACE_HOME = %q", got)
@@ -44,7 +44,7 @@ func TestAgentEnvWithCredentialPreservesChiefCLIIdentity(t *testing.T) {
 		"BYSPACE_AGENT_ID":         "agt_spoofed",
 		"BYSPACE_AGENT_CREDENTIAL": "attacker-controlled",
 	}}}
-	env := s.agentEnvWithCredential(rec, "generated-agent-credential")
+	env := s.agentEnvForConfig(rec, "generated-agent-credential", os.Environ(), nil)
 	if got := envValue(env, "BYSPACE_AGENT_ID"); got != "agt_chief" {
 		t.Fatalf("BYSPACE_AGENT_ID = %q, want agt_chief", got)
 	}
@@ -106,7 +106,7 @@ func TestAgentEnvAppliesUserVariablesWithoutLosingIdentity(t *testing.T) {
 		"ANTHROPIC_BASE_URL": "https://proxy.example",
 		"BYSPACE_AGENT_ID":   "agt_someone_else",
 	}}
-	env := s.agentEnv(rec)
+	env := testAgentEnv(t, s, rec)
 
 	if got := envValue(env, "ANTHROPIC_BASE_URL"); got != "https://proxy.example" {
 		t.Errorf("ANTHROPIC_BASE_URL = %q, want the per-agent value", got)
@@ -141,7 +141,7 @@ func TestAgentEnvAppliesProviderEnvBeneathPerAgentEnv(t *testing.T) {
 		"ANTHROPIC_BASE_URL": "https://per-agent.example",
 		"BYSPACE_AGENT_ID":   "agt_someone_else",
 	}}
-	env := s.agentEnv(rec)
+	env := testAgentEnv(t, s, rec)
 
 	if got := envValue(env, "MY_API_KEY"); got != "provider-key" {
 		t.Errorf("MY_API_KEY = %q, want the provider-config value", got)
@@ -175,4 +175,17 @@ func TestEnvHelpersMatchNamesRegardlessOfCase(t *testing.T) {
 	if got := envValue(out, "PATH"); got != "/opt/byspace:/usr/bin" {
 		t.Errorf("PATH = %q, want the replacement", got)
 	}
+}
+
+func testAgentEnv(t *testing.T, srv *Server, rec store.AgentRecord) []string {
+	t.Helper()
+	var config map[string]any
+	if srv.store != nil {
+		config = srv.providerConfigFor(rec.Provider)
+	}
+	env, err := srv.agentEnvForLaunch(rec, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return env
 }

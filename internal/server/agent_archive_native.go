@@ -12,12 +12,37 @@ import (
 
 const nativeArchiveTimeout = 20 * time.Second
 
-func (s *Server) nativeArchiveLaunchConfig(rec store.AgentRecord) providers.LaunchConfig {
-	return providers.LaunchConfig{
-		Provider: rec.Provider, ProviderConfig: s.providerConfigFor(rec.Provider),
-		Cwd: rec.Cwd, SessionHandle: nativeSessionHandle(rec), Env: s.agentEnv(rec),
-		ProviderOptions: providerOptionsOf(rec), HomeDir: s.homeDir,
+func (s *Server) nativeArchiveLaunchConfig(rec store.AgentRecord) (providers.LaunchConfig, error) {
+	handle := nativeSessionHandle(rec)
+	if handle == "" {
+		return providers.LaunchConfig{}, nil
 	}
+	// A local-only archive needs no runnable provider or credential.
+	selection, err := resolveCatalogProvider(rec.Provider, s.store.LoadDaemonConfig())
+	if err != nil {
+		return providers.LaunchConfig{}, err
+	}
+	return s.nativeArchiveLaunch(rec, handle, selection)
+}
+
+func (s *Server) nativeArchiveLaunch(rec store.AgentRecord, handle string, selection providers.ResolvedProvider) (providers.LaunchConfig, error) {
+	driver, ok := providers.DriverForProtocol(selection.Spec().Protocol)
+	if handle == "" || !ok || !driver.SupportsNativeArchive() {
+		return providers.LaunchConfig{}, nil
+	}
+	if err := selection.CheckSelection(); err != nil {
+		return providers.LaunchConfig{}, err
+	}
+	config := selection.Config()
+	env, err := s.agentEnvForLaunch(rec, config)
+	if err != nil {
+		return providers.LaunchConfig{}, err
+	}
+	return providers.LaunchConfig{
+		Provider: rec.Provider, ProviderConfig: config, Cwd: rec.Cwd,
+		SessionHandle: handle, Env: env,
+		ProviderOptions: providerOptionsOf(rec), HomeDir: s.homeDir,
+	}, nil
 }
 
 // nativeArchiveEntry records which runtime/native session received the archive.
@@ -25,6 +50,7 @@ func (s *Server) nativeArchiveLaunchConfig(rec store.AgentRecord) providers.Laun
 // been reused by a newer runtime or native session by the time it runs.
 type nativeArchiveEntry struct {
 	snapshot store.AgentRecord
+	launch   *providers.LaunchConfig
 	runtime  *managedAgent
 	session  providers.ManagedSession
 }
@@ -43,14 +69,18 @@ func (s *Server) archiveNativeRecord(ctx context.Context, rec store.AgentRecord,
 			return &nativeArchiveEntry{snapshot: rec, runtime: mp, session: mpSession}, nil
 		}
 	}
-	applied, err := providers.ArchiveNativeSession(ctx, s.nativeArchiveLaunchConfig(rec))
+	launch, err := s.nativeArchiveLaunchConfig(rec)
+	if err != nil {
+		return nil, err
+	}
+	applied, err := providers.ArchiveNativeSession(ctx, launch)
 	if err != nil {
 		return nil, err
 	}
 	if !applied {
 		return nil, nil
 	}
-	return &nativeArchiveEntry{snapshot: rec}, nil
+	return &nativeArchiveEntry{snapshot: rec, launch: &launch}, nil
 }
 
 func sameNativeSession(left, right providers.ManagedSession) bool {
@@ -84,7 +114,15 @@ func (s *Server) restoreNativeRecord(ctx context.Context, entry nativeArchiveEnt
 	// The original runtime is gone or replaced. Restore only the persisted handle
 	// captured at archive time; never dispatch an unarchive to a new runtime merely
 	// because it now owns the same agent ID.
-	_, err := providers.UnarchiveNativeSession(ctx, s.nativeArchiveLaunchConfig(entry.snapshot))
+	launch := entry.launch
+	if launch == nil {
+		cfg, err := s.nativeArchiveLaunchConfig(entry.snapshot)
+		if err != nil {
+			return err
+		}
+		launch = &cfg
+	}
+	_, err := providers.UnarchiveNativeSession(ctx, *launch)
 	return err
 }
 

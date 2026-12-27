@@ -158,6 +158,9 @@ func (s *Session) handleEntryCaptureNotification(message string) {
 		return
 	}
 
+	// The integration emits a capture at session_start even for an empty tree.
+	s.ready = true
+
 	record := func(id, text string) {
 		if id == "" || text == "" {
 			return

@@ -280,6 +280,10 @@ func TestChiefPiArchiveContinuity(t *testing.T) {
 			t.Fatal(err)
 		}
 		b.sweepIdleSessions(time.Now().Add(2 * time.Minute))
+		region, err := chief.ContextRegion(b.workspaceDir())
+		if err != nil || !strings.Contains(region, marker) {
+			t.Fatalf("workspace context did not include %q after sweep: %v", marker, err)
+		}
 	}
 	m.replies <- archiveReply{"", "tool_calls"}
 	m.replies <- archiveReply{"Noted.", "stop"}
@@ -297,7 +301,7 @@ func TestChiefPiArchiveContinuity(t *testing.T) {
 		}
 		raw, err := os.ReadFile(nativeSessionHandle(*rec))
 		if err != nil || !strings.Contains(string(raw), second) || strings.Contains(string(raw), "BySpace archived Chief checkpoint context.") || strings.Contains(string(raw), "BYSPACE_CHECKPOINT_REQUEST_TOKEN") {
-			t.Fatalf("expected clean user messages in native session file: %v", err)
+			t.Fatalf("native session after resume: first=%t second=%t checkpoint=%t token=%t read=%v", strings.Contains(string(raw), first), strings.Contains(string(raw), second), strings.Contains(string(raw), "BySpace archived Chief checkpoint context."), strings.Contains(string(raw), "BYSPACE_CHECKPOINT_REQUEST_TOKEN"), err)
 		}
 		pending, _, err := chief.UndeliveredCheckpoints(b.workspaceDir(), rec.ID)
 		if err != nil || len(pending) != 0 {
@@ -346,7 +350,7 @@ func TestChiefPiArchiveContinuity(t *testing.T) {
 		t.Error("first resumed request lost the original image")
 	}
 	if !strings.Contains(next, "wake-one") || !strings.Contains(next, first) || !strings.Contains(next, second) {
-		t.Fatal("first resume lost the workspace update, goal or correction")
+		t.Fatalf("first resume: workspace update=%t, original goal=%t, correction=%t", strings.Contains(next, "wake-one"), strings.Contains(next, first), strings.Contains(next, second))
 	}
 	if archive := <-m.requests; !strings.Contains(archive, second) || strings.Contains(archive, "Region A") || strings.Contains(archive, "NOISE") {
 		t.Errorf("wrong second checkpoint input: ...%s", archive[max(0, len(archive)-200):])

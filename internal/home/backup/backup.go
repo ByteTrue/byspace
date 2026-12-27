@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -37,14 +38,20 @@ type coreEntry struct {
 // core file exists and the combined SHA-256 of the core data changed since the
 // last snapshot. Keeps the newest MaxBackups archives.
 func Snapshot(homeDir string) (archivePath string, created bool, err error) {
-	if homeDir == "" {
-		return "", false, nil
+	return snapshot(homeDir, func(read func() error) error { return read() })
+}
+
+func readEntries(homeDir string) ([]coreEntry, error) {
+	if _, err := os.Lstat(filepath.Join(homeDir, home.LabelCommitFile)); err == nil {
+		return nil, fmt.Errorf("backup: unfinished label commit")
+	} else if !os.IsNotExist(err) {
+		return nil, err
 	}
 	var entries []coreEntry
 	for _, name := range home.CoreFiles() {
 		data, ok, readErr := readCoreFile(homeDir, name)
 		if readErr != nil {
-			return "", false, readErr
+			return nil, readErr
 		}
 		if !ok {
 			continue
@@ -53,9 +60,24 @@ func Snapshot(homeDir string) (archivePath string, created bool, err error) {
 	}
 	scheduleEntries, err := collectScheduleEntries(homeDir)
 	if err != nil {
+		return nil, err
+	}
+	return append(entries, scheduleEntries...), nil
+}
+
+func snapshot(homeDir string, transaction func(func() error) error) (archivePath string, created bool, err error) {
+	if homeDir == "" {
+		return "", false, nil
+	}
+	var entries []coreEntry
+	err = transaction(func() error {
+		var readErr error
+		entries, readErr = readEntries(homeDir)
+		return readErr
+	})
+	if err != nil {
 		return "", false, err
 	}
-	entries = append(entries, scheduleEntries...)
 	if len(entries) == 0 {
 		return "", false, nil
 	}
@@ -182,11 +204,16 @@ func Restore(homeDir, archivePath string) error {
 }
 
 // StartPeriodic runs an immediate Snapshot and then snapshots every BackupInterval until ctx ends.
-func StartPeriodic(ctx context.Context, homeDir string) {
+func StartPeriodic(ctx context.Context, homeDir string, transaction func(func() error) error) {
 	if homeDir == "" {
 		return
 	}
-	_, _, _ = Snapshot(homeDir)
+	run := func() {
+		if _, _, err := snapshot(homeDir, transaction); err != nil {
+			slog.Warn("snapshot failed", "error", err)
+		}
+	}
+	run()
 	ticker := time.NewTicker(BackupInterval)
 	defer ticker.Stop()
 	for {
@@ -194,7 +221,7 @@ func StartPeriodic(ctx context.Context, homeDir string) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			_, _, _ = Snapshot(homeDir)
+			run()
 		}
 	}
 }

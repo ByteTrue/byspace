@@ -205,3 +205,9 @@ func TestProtocolContractCoversGeneratedDTOs(t *testing.T) {
 		}
 	}
 }
+
+func TestProtocolRejectsStringForBooleanLiteral(t *testing.T) {
+	if _, err := ValidateProtocolMessage("hosts.route.frame.request", json.RawMessage(`{"type":"hosts.route.frame.request","routeId":"r","data":"payload","binary":"false"}`)); err == nil {
+		t.Fatal("accepted a string for a boolean literal")
+	}
+}

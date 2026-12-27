@@ -26,39 +26,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
-// probePiModelsInCwd probes with an explicit working directory.
-//
-// A checkout can carry local provider config, and changing the configured launcher
-// can change the available models even in the same checkout.
-func (s *Server) probePiModelsInCwd(ctx context.Context, cwd string) []pi.CatalogModel {
-	return s.probePiLaunch(ctx, providers.LaunchConfig{
-		Provider: "pi", ProviderConfig: s.providerConfigFor("pi"), PiCommand: s.piCommand, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: "pi"}),
-	})
-}
-
-func (s *Server) probePiLaunch(ctx context.Context, cfg providers.LaunchConfig) []pi.CatalogModel {
-	if cfg.ProviderConfig["enabled"] == false {
-		return nil
-	}
-	opts, err := providers.PiCatalogLaunch(cfg)
-	if err != nil {
-		return nil
-	}
-
-	// Probing spawns pi, which loads extensions; a cold or busy machine can exceed a short
-	// timeout. Ten seconds is still well under any user-visible wait, and a failure is NOT
-	// cached: caching the fallback pinned a placeholder model forever, so the real catalog
-	// never appeared for the rest of the daemon's life. Cached snapshots belong to
-	// providerCatalog, keyed by the requested scope and provider.
-	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	models, _, err := pi.ProbeCatalog(pctx, opts)
-	if err != nil || len(models) == 0 {
-		return pi.DefaultFallbackModels()
-	}
-	return models
-}
-
 func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		ExpectedProvider string  `json:"expectedProvider"`
@@ -417,7 +384,7 @@ func (s *Server) listDraftCommands(ctx context.Context, draft map[string]any) ([
 		ThinkingOptionID: draftString(draft, "thinkingOptionId"),
 		// The provider entry's env carries its API keys and base URLs, so a draft can list commands
 		// for a provider the user configured but has no agent on yet.
-		Env:           s.agentEnv(store.AgentRecord{Provider: provider}),
+		Env:           s.agentEnvForConfig(store.AgentRecord{Provider: provider}, "", os.Environ(), providerConfig),
 		FeatureValues: featureValuesOfDraft(draft),
 		HomeDir:       s.homeDir,
 	}

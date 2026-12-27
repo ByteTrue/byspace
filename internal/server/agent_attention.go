@@ -34,20 +34,24 @@ const (
 //
 // The caller holds no lock: this takes s.mu itself.
 func (s *Server) markAgentAttention(agentID, reason, timestamp string) bool {
-	return s.setAgentAttention(agentID, reason, timestamp, true)
+	changed, err := s.setAgentAttention(agentID, reason, timestamp, true)
+	if err != nil {
+		slog.Warn("could not save agent attention", "agentId", agentID, "error", err)
+	}
+	return changed
 }
 
 // markAgentUnread is the user's "Mark as unread": the finished flag without a notification.
 // Node's markAgentUnread never broadcasts attention; only a real turn ending does.
-func (s *Server) markAgentUnread(agentID string) bool {
+func (s *Server) markAgentUnread(agentID string) (bool, error) {
 	return s.setAgentAttention(agentID, AttentionReasonFinished, "", false)
 }
 
-func (s *Server) setAgentAttention(agentID, reason, timestamp string, notify bool) bool {
+func (s *Server) setAgentAttention(agentID, reason, timestamp string, notify bool) (bool, error) {
 	if timestamp == "" {
 		timestamp = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	saved, live := s.commitAgentAttention(agentID, func(rec *store.AgentRecord, live bool) bool {
+	saved, live, err := s.commitAgentAttention(agentID, func(rec *store.AgentRecord, live bool) bool {
 		if !live && reason == AttentionReasonFinished && rec.LastStatus != "idle" && rec.LastStatus != "closed" {
 			return false
 		}
@@ -66,26 +70,23 @@ func (s *Server) setAgentAttention(agentID, reason, timestamp string, notify boo
 		return true
 	})
 	if saved == nil {
-		return false
+		return false, err
 	}
 	s.broadcastAgentUpdate(*saved)
 	if notify && live {
 		s.broadcastAgentAttention(*saved, reason, timestamp)
 	}
-	return true
+	return true, nil
 }
 
 func (s *Server) clearAgentPermissionAttention(agentID string) {
-	s.clearAttentionIf(agentID, AttentionReasonPermission)
+	if _, err := s.clearAttentionIf(agentID, AttentionReasonPermission); err != nil {
+		slog.Warn("clear permission attention", "agentId", agentID, "error", err)
+	}
 }
 
-// clearAgentAttention removes the flag and reports whether anything changed.
-func (s *Server) clearAgentAttention(agentID string) bool {
-	return s.clearAttentionIf(agentID, "")
-}
-
-func (s *Server) clearAttentionIf(agentID, reason string) bool {
-	saved, _ := s.commitAgentAttention(agentID, func(rec *store.AgentRecord, _ bool) bool {
+func (s *Server) clearAttentionIf(agentID, reason string) (bool, error) {
+	saved, _, err := s.commitAgentAttention(agentID, func(rec *store.AgentRecord, _ bool) bool {
 		if !rec.RequiresAttention || (reason != "" && (rec.AttentionReason == nil || *rec.AttentionReason != reason)) {
 			return false
 		}
@@ -95,17 +96,17 @@ func (s *Server) clearAttentionIf(agentID, reason string) bool {
 		return true
 	})
 	if saved == nil {
-		return false
+		return false, err
 	}
 	s.broadcastAgentUpdate(*saved)
-	return true
+	return true, nil
 }
 
 // Provider callbacks can run synchronously inside a lifecycle mutation. Never
 // wait for that mutation here. The store orders durable changes; for a live
 // session only, also order the projection of those commits into its record.
 // No state lock spans the write, and publication happens after the writer exits.
-func (s *Server) commitAgentAttention(agentID string, change func(*store.AgentRecord, bool) bool) (*store.AgentRecord, bool) {
+func (s *Server) commitAgentAttention(agentID string, change func(*store.AgentRecord, bool) bool) (*store.AgentRecord, bool, error) {
 	s.mu.Lock()
 	mp := s.agents[agentID]
 	s.mu.Unlock()
@@ -117,7 +118,7 @@ func (s *Server) commitAgentAttention(agentID string, change func(*store.AgentRe
 		current := s.agents[agentID] == mp && !mp.closing.Load()
 		s.mu.Unlock()
 		if !current {
-			return nil, false
+			return nil, false, nil
 		}
 		owner = mp.recordSnapshot()
 	}
@@ -128,26 +129,25 @@ func (s *Server) commitAgentAttention(agentID string, change func(*store.AgentRe
 		return change(rec, mp != nil)
 	})
 	if err != nil {
-		slog.Warn("could not save agent attention", "agentId", agentID, "error", err)
-		return nil, false
+		return nil, false, err
 	}
 	if !updated {
-		return nil, false
+		return nil, false, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.agents[agentID] != mp || (mp != nil && mp.closing.Load()) {
-		return nil, false
+		return nil, false, nil
 	}
 	if mp == nil {
-		return saved, false
+		return saved, false, nil
 	}
 	live := mp.mutateRecord(func(rec *store.AgentRecord) {
 		rec.RequiresAttention = saved.RequiresAttention
 		rec.AttentionReason = saved.AttentionReason
 		rec.AttentionTimestamp = saved.AttentionTimestamp
 	})
-	return &live, true
+	return &live, true, nil
 }
 
 // canMarkUnread mirrors the node precondition list for a workspace-level mark.
@@ -169,10 +169,10 @@ func (s *Server) canMarkUnread(rec store.AgentRecord) bool {
 }
 
 // workspaceAttentionCandidates lists the agents a workspace-level operation applies to.
-func (s *Server) workspaceAttentionCandidates(workspaceID string) []store.AgentRecord {
+func (s *Server) workspaceAttentionCandidates(workspaceID string) ([]store.AgentRecord, error) {
 	agents, err := s.store.ListAgents()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	out := make([]store.AgentRecord, 0, 4)
 	for _, rec := range agents {
@@ -181,7 +181,7 @@ func (s *Server) workspaceAttentionCandidates(workspaceID string) []store.AgentR
 		}
 		out = append(out, rec)
 	}
-	return out
+	return out, nil
 }
 
 // firstMarkableAgent picks the agent a "mark unread" request should flag.
@@ -189,10 +189,10 @@ func (s *Server) workspaceAttentionCandidates(workspaceID string) []store.AgentR
 // A workspace can hold several agents; Node (handleWorkspaceMarkUnreadRequest) marks one: the
 // most recently updated finished conversation root, ties broken by id. A subagent is never the
 // one marked — its finished turn is not the workspace's.
-func (s *Server) firstMarkableAgent(workspaceID string) (store.AgentRecord, bool) {
+func (s *Server) firstMarkableAgent(workspaceID string) (store.AgentRecord, bool, error) {
 	agents, err := s.store.ListAgents()
 	if err != nil {
-		return store.AgentRecord{}, false
+		return store.AgentRecord{}, false, err
 	}
 	byID := make(map[string]store.AgentRecord, len(agents))
 	for _, rec := range agents {
@@ -215,7 +215,7 @@ func (s *Server) firstMarkableAgent(workspaceID string) (store.AgentRecord, bool
 			found = true
 		}
 	}
-	return best, found
+	return best, found, nil
 }
 
 // isDuplicateAttentionTimestamp guards against re-marking on a replayed event.

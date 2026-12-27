@@ -33,9 +33,9 @@ import (
 func (s *Server) scheduleHooks() schedule.Hooks {
 	return schedule.Hooks{
 		Execute: s.executeScheduledRun,
-		AgentLive: func(agentID string) bool {
+		AgentLive: func(agentID string) (bool, error) {
 			record, err := s.store.GetAgent(agentID)
-			return err == nil && record != nil && record.ArchivedAt == nil
+			return record != nil && record.ArchivedAt == nil, err
 		},
 		ArchiveWorkspace: func(workspaceID string) error {
 			// Interrupted runs on startup: only archive isolated worktree run workspaces automatically;
@@ -43,8 +43,8 @@ func (s *Server) scheduleHooks() schedule.Hooks {
 			if ws, ok := s.workspaceRecord(workspaceID); !ok || ws.Kind != "worktree" {
 				return nil
 			}
-			_, _ = s.archiveWorkspaces(context.Background(), []string{workspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
-			return nil
+			_, err := s.archiveWorkspaces(context.Background(), []string{workspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
+			return err
 		},
 		Logf: func(format string, args ...any) {
 			fmt.Fprintf(os.Stderr, format+"\n", args...)
@@ -135,7 +135,10 @@ func (s *Server) executeScheduledRun(ctx context.Context, sched schedule.StoredS
 func (s *Server) executeHeartbeatRun(ctx context.Context, sched schedule.StoredSchedule, run schedule.RunHandle) (schedule.ExecutionResult, error) {
 	agentID := sched.Target.AgentID
 	record, err := s.store.GetAgent(agentID)
-	if err != nil || record == nil {
+	if err != nil {
+		return schedule.ExecutionResult{}, fmt.Errorf("read heartbeat target: %w", err)
+	}
+	if record == nil {
 		return schedule.ExecutionResult{}, schedule.TargetGoneError{Reason: fmt.Sprintf("Agent %s no longer exists", agentID)}
 	}
 	if record.ArchivedAt != nil {

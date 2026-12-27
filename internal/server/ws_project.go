@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/home"
@@ -708,8 +709,12 @@ func (s *Server) handleWorkspaceAttention(ctx context.Context, sink frameSink, m
 		// would move the timestamp forward and re-notify the user about nothing new.
 		var markedID any
 		var errText any
-		if rec, ok := s.firstMarkableAgent(req.WorkspaceId); ok {
-			if s.markAgentUnread(rec.ID) {
+		if rec, ok, err := s.firstMarkableAgent(req.WorkspaceId); err != nil {
+			errText = err.Error()
+		} else if ok {
+			if changed, err := s.markAgentUnread(rec.ID); err != nil {
+				errText = err.Error()
+			} else if changed {
 				markedID = rec.ID
 			} else {
 				errText = "Agent is no longer finished and read: " + rec.ID
@@ -748,21 +753,28 @@ func (s *Server) handleWorkspaceAttention(ctx context.Context, sink frameSink, m
 		}
 	}
 
+	var failure error
 	cleared := make([]string, 0, 4)
 	results := make([]any, 0, len(workspaceIDs))
 	for _, wsID := range workspaceIDs {
 		clearedHere := make([]string, 0, 4)
-		for _, rec := range s.workspaceAttentionCandidates(wsID) {
-			if s.clearAgentAttention(rec.ID) {
+		candidates, wsErr := s.workspaceAttentionCandidates(wsID)
+		for _, rec := range candidates {
+			changed, err := s.clearAttentionIf(rec.ID, "")
+			if err != nil {
+				wsErr = errors.Join(wsErr, err)
+			}
+			if changed {
 				clearedHere = append(clearedHere, rec.ID)
 			}
 		}
+		failure = errors.Join(failure, wsErr)
 		cleared = append(cleared, clearedHere...)
 		results = append(results, map[string]any{
 			"workspaceId":     wsID,
 			"clearedAgentIds": clearedHere,
-			"success":         true,
-			"error":           nil,
+			"success":         wsErr == nil,
+			"error":           errorText(wsErr),
 		})
 	}
 	_ = s.sendSessionMsg(ctx, sink, "workspace.clear_attention.response", map[string]any{
@@ -770,8 +782,8 @@ func (s *Server) handleWorkspaceAttention(ctx context.Context, sink frameSink, m
 		"workspaceId":     req.WorkspaceID,
 		"clearedAgentIds": cleared,
 		"results":         results,
-		"success":         true,
-		"error":           nil,
+		"success":         failure == nil,
+		"error":           errorText(failure),
 	})
 }
 
@@ -1313,58 +1325,102 @@ func worktreeMatches(record store.WorkspaceRecord, worktreePath, resolvedID, rep
 // On timeout the directory is retained. A later attempt joins the same close
 // instead of dispatching a second one while the first is still running.
 type workspaceShutdown struct {
-	done chan error
+	attempt *shutdownAttempt
 }
 
-func (shutdown *workspaceShutdown) wait(closeRuntime func() error) error {
-	if shutdown.done == nil {
-		done := make(chan error, 1)
-		shutdown.done = done
-		go func() {
-			defer func() {
-				if failure := recover(); failure != nil {
-					done <- fmt.Errorf("workspace process shutdown failed: %v", failure)
-				}
-			}()
-			done <- closeRuntime()
+type shutdownAttempt struct {
+	done chan struct{}
+	err  error
+}
+
+func startShutdownAttempt(closeRuntime func() error) *shutdownAttempt {
+	attempt := &shutdownAttempt{done: make(chan struct{})}
+	go func() {
+		defer close(attempt.done)
+		defer func() {
+			if failure := recover(); failure != nil {
+				attempt.err = fmt.Errorf("workspace process shutdown failed: %v", failure)
+			}
 		}()
-	}
+		attempt.err = closeRuntime()
+	}()
+	return attempt
+}
+
+func (a *shutdownAttempt) wait() (bool, error) {
 	timer := time.NewTimer(20 * time.Second)
 	defer timer.Stop()
 	select {
-	case err := <-shutdown.done:
-		shutdown.done = nil
-		return err
+	case <-a.done:
+		return true, a.err
 	case <-timer.C:
-		return errors.New("timed out waiting for workspace process shutdown")
+		return false, errors.New("timed out waiting for workspace process shutdown")
 	}
 }
 
-// stopWorkspaceTerminals closes every terminal attached to a workspace.
+func (shutdown *workspaceShutdown) wait(closeRuntime func() error) error {
+	if shutdown.attempt == nil {
+		shutdown.attempt = startShutdownAttempt(closeRuntime)
+	}
+	done, err := shutdown.attempt.wait()
+	if done {
+		shutdown.attempt = nil
+	}
+	return err
+}
+
+// Terminal.Close is a one-shot operation. Retries and server shutdown share
+// its completion signal without holding a lock while the PTY drains.
+type terminalClose struct {
+	session *terminal.Session
+	start   sync.Once
+	attempt *shutdownAttempt
+}
+
+func (s *Server) detachTerminalLocked(slot uint8, sess *terminal.Session) *terminalClose {
+	delete(s.terminals, slot)
+	delete(s.terminalSlotsByID, sess.ID)
+	if s.pendingTerminalCloses == nil {
+		s.pendingTerminalCloses = make(map[string]*terminalClose)
+	}
+	p := &terminalClose{session: sess}
+	s.pendingTerminalCloses[sess.ID] = p
+	return p
+}
+
+func (s *Server) waitTerminalClose(p *terminalClose) error {
+	p.start.Do(func() { p.attempt = startShutdownAttempt(p.session.Close) })
+	_, err := p.attempt.wait()
+	if err == nil {
+		s.mu.Lock()
+		if s.pendingTerminalCloses[p.session.ID] == p {
+			delete(s.pendingTerminalCloses, p.session.ID)
+		}
+		s.mu.Unlock()
+	}
+	return err
+}
+
 func (s *Server) stopWorkspaceTerminals(workspaceID string) error {
 	s.mu.Lock()
-	terminals := make([]*terminal.Session, 0, 2)
-	var termCwd string
 	for slot, session := range s.terminals {
-		if session.WorkspaceID != workspaceID {
-			continue
+		if session.WorkspaceID == workspaceID {
+			s.detachTerminalLocked(slot, session)
 		}
-		if termCwd == "" {
-			termCwd = session.Cwd
+	}
+	var pending []*terminalClose
+	for _, p := range s.pendingTerminalCloses {
+		if p.session.WorkspaceID == workspaceID {
+			pending = append(pending, p)
 		}
-		terminals = append(terminals, session)
-		delete(s.terminals, slot)
-		delete(s.terminalSlotsByID, session.ID)
 	}
 	s.mu.Unlock()
-
 	var shutdownErr error
-	for _, session := range terminals {
-		var shutdown workspaceShutdown
-		shutdownErr = errors.Join(shutdownErr, shutdown.wait(session.Close))
+	for _, p := range pending {
+		shutdownErr = errors.Join(shutdownErr, s.waitTerminalClose(p))
 	}
-	if len(terminals) > 0 {
-		s.broadcastTerminalsChanged(termCwd, workspaceID)
+	if len(pending) > 0 {
+		s.broadcastTerminalsChanged(pending[0].session.Cwd, workspaceID)
 	}
 	return shutdownErr
 }

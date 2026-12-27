@@ -94,14 +94,14 @@ func TestClearAgentAttention(t *testing.T) {
 	srv := attentionServer(t)
 	putAgent(t, srv, "a1", "w1", "idle", nil)
 	srv.markAgentAttention("a1", AttentionReasonFinished, "")
-	if !srv.clearAgentAttention("a1") {
+	if changed, err := srv.clearAttentionIf("a1", ""); err != nil || !changed {
 		t.Fatal("clear should report a change")
 	}
 	rec, _ := srv.store.GetAgent("a1")
 	if rec.RequiresAttention || rec.AttentionReason != nil || rec.AttentionTimestamp != nil {
 		t.Fatalf("attention not cleared: %+v", rec)
 	}
-	if srv.clearAgentAttention("a1") {
+	if changed, err := srv.clearAttentionIf("a1", ""); err != nil || changed {
 		t.Fatal("clearing a clean agent must report no change")
 	}
 }
@@ -124,7 +124,10 @@ func TestFirstMarkableAgentPicksMostRecentRoot(t *testing.T) {
 		r.UpdatedAt = "2026-01-09T00:00:00Z"
 	})
 
-	rec, ok := srv.firstMarkableAgent("w1")
+	rec, ok, err := srv.firstMarkableAgent("w1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !ok || rec.ID != "z-newer" {
 		t.Fatalf("expected z-newer, got %+v ok=%v", rec.ID, ok)
 	}

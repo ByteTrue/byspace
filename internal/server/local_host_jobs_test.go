@@ -19,9 +19,9 @@ func TestStartLocalHostJobsStopWaitsForWorkers(t *testing.T) {
 			canceled <- struct{}{}
 			<-release
 		}
-		stop := startLocalHostJobs(t.TempDir(), nil,
+		stop := startLocalHostJobs(nil, nil,
 			func(ctx context.Context, _ func() awake.Level, _ func() awake.State) { worker(ctx) },
-			func(ctx context.Context, _ string) { worker(ctx) },
+			worker,
 		)
 		stopped := make(chan struct{})
 		go func() {

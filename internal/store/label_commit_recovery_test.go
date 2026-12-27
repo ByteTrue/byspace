@@ -272,17 +272,7 @@ func TestLabelCommitRecoveryWriteFailureRestoresOriginalFiles(t *testing.T) {
 	workspacesBefore := rawFileBytes(t, workspacesPath)
 	journalBefore := rawFileBytes(t, journalPath)
 
-	// Start with the journal hidden so New does not recover it yet; then restore the crash state.
-	hidden := filepath.Join(t.TempDir(), "journal")
-	if err := os.Rename(journalPath, hidden); err != nil {
-		t.Fatal(err)
-	}
 	reopened := New(homeDir)
-	if journalBytes, err := os.ReadFile(hidden); err != nil {
-		t.Fatal(err)
-	} else if err := os.WriteFile(journalPath, journalBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
 
 	// Fail recovery at the catalog write before any file is replaced.
 	reopened.writeLabelFile = func(path string, data []byte, mode os.FileMode) error {
@@ -543,5 +533,16 @@ func TestLabelCommitWithoutCrashLeavesNoJournal(t *testing.T) {
 	}
 	if _, err := os.Stat(journalPath); !os.IsNotExist(err) {
 		t.Fatalf("catalog-only commit left journal behind: %v", err)
+	}
+}
+
+func TestReadConfigLeavesPendingLabelCommitToOwner(t *testing.T) {
+	dir, id, _ := preparedLabelRecoveryHome(t)
+	journal := crashJournalBytes(t, dir, id)
+	path := filepath.Join(dir, home.LabelCatalogFile)
+	before := rawFileBytes(t, path)
+	New(dir).LoadDaemonConfig()
+	if !slices.Equal(before, rawFileBytes(t, path)) || !slices.Equal(journal, rawFileBytes(t, filepath.Join(dir, home.LabelCommitFile))) {
+		t.Fatal("configuration reader completed a pending label transaction")
 	}
 }

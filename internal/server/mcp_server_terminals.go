@@ -69,8 +69,8 @@ func (r *mcpServerRuntime) mcpKillTerminal(ctx context.Context, permissions []st
 	if terminalID == "" {
 		return nil, errors.New("terminalId is required")
 	}
-	if !r.s.commands().killTerminal(terminalID) {
-		return nil, fmt.Errorf("Terminal %s not found", terminalID)
+	if err := r.s.commands().killTerminal(terminalID); err != nil {
+		return nil, err
 	}
 	return map[string]any{"success": true}, nil
 }
@@ -125,8 +125,8 @@ func (r *mcpServerRuntime) mcpSendTerminalKeys(ctx context.Context, permissions 
 		preamble = sess.VT().ReplayPreamble()
 	}
 	data := terminal.ResolveTerminalKeyToken(keys, literal, preamble)
-	if !r.s.commands().sendTerminalInput(terminalID, &terminalInput{Type: "input", Data: data}, "") {
-		return nil, fmt.Errorf("Terminal %s not found", terminalID)
+	if err := sess.WriteInput([]byte(data)); err != nil {
+		return nil, err
 	}
 	return map[string]any{"success": true}, nil
 }

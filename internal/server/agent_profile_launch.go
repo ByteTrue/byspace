@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
@@ -186,20 +185,15 @@ func (s *Server) launchCatalog(ctx context.Context, cwd string, resolved provide
 	switch spec.Protocol {
 	case "acp":
 		if resolved.HasCommand() && providerCfg["enabled"] != false {
-			probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			catalog, _ = providers.FetchACPProviderCatalog(probeCtx, prov, providerCfg, cwd)
-			cancel()
+			catalog = s.probeCatalog(ctx, prov, providerCfg, cwd)
 		}
 	case "claude-stream":
 		// Only saved provider settings may select a directory on the host.
 		catalog.Models = providers.ClaudeModelsWithSettings(providerCfg)
 	default:
-		catalog.Models = s.discoveredModels(ctx, prov, cwd)
+		catalog = s.probeCatalog(ctx, prov, providerCfg, cwd)
 	}
 	models := catalog.Models
-	if len(models) == 0 && spec.Protocol == "pi-rpc" {
-		models = s.probePiLaunch(ctx, providers.LaunchConfig{Provider: prov, ProviderConfig: providerCfg, Cwd: cwd, PiCommand: s.piCommand})
-	}
 	if len(models) == 0 {
 		models = spec.Models
 	}

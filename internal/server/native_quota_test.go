@@ -166,7 +166,7 @@ func TestHostMuseQuotaRejectsReplacedInFlightRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	record := store.AgentRecord{ID: "muse", Provider: "muse", Cwd: srv.homeDir}
-	launch := providers.LaunchConfig{Provider: "muse", ProviderConfig: entry, Cwd: record.Cwd, Env: srv.agentEnv(record)}
+	launch := providers.LaunchConfig{Provider: "muse", ProviderConfig: entry, Cwd: record.Cwd, Env: testAgentEnv(t, srv, record)}
 	old, err := providers.StartProviderSession(launch)
 	if err != nil {
 		t.Fatal(err)
@@ -280,7 +280,7 @@ func TestHostObservedQuotaKeepsConfiguredSourcesAndReplacementsSeparate(t *testi
 	attach := func(id, provider string, cfg map[string]any) providers.ManagedSession {
 		t.Helper()
 		rec := store.AgentRecord{ID: id, Provider: provider, Cwd: srv.homeDir}
-		session, err := providers.StartProviderSession(providers.LaunchConfig{Provider: provider, ProviderConfig: cfg, Cwd: rec.Cwd, Env: srv.agentEnv(rec)})
+		session, err := providers.StartProviderSession(providers.LaunchConfig{Provider: provider, ProviderConfig: cfg, Cwd: rec.Cwd, Env: testAgentEnv(t, srv, rec)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -356,7 +356,7 @@ func TestHostMuseQuotaRequiresAttachedOwner(t *testing.T) {
 		t.Fatalf("unattached refresh launched Muse: %s", calls)
 	}
 	rec := store.AgentRecord{ID: "muse-a", Provider: "muse", Cwd: srv.homeDir}
-	session, err := providers.StartProviderSession(providers.LaunchConfig{Provider: "muse", ProviderConfig: entry, Cwd: rec.Cwd, Env: srv.agentEnv(rec)})
+	session, err := providers.StartProviderSession(providers.LaunchConfig{Provider: "muse", ProviderConfig: entry, Cwd: rec.Cwd, Env: testAgentEnv(t, srv, rec)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +365,7 @@ func TestHostMuseQuotaRequiresAttachedOwner(t *testing.T) {
 	srv.agents[rec.ID] = &managedAgent{record: rec, session: session}
 	srv.mu.Unlock()
 	secondRecord := store.AgentRecord{ID: "muse-b", Provider: "muse", Cwd: srv.homeDir}
-	secondSession, err := providers.StartProviderSession(providers.LaunchConfig{Provider: "muse", ProviderConfig: entry, Cwd: secondRecord.Cwd, Env: srv.agentEnv(secondRecord)})
+	secondSession, err := providers.StartProviderSession(providers.LaunchConfig{Provider: "muse", ProviderConfig: entry, Cwd: secondRecord.Cwd, Env: testAgentEnv(t, srv, secondRecord)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +396,7 @@ func TestHostMuseQuotaRequiresAttachedOwner(t *testing.T) {
 	if err := secondSession.Close(); err != nil {
 		t.Fatal(err)
 	}
-	replacement, err := providers.StartProviderSession(providers.LaunchConfig{Provider: "muse", ProviderConfig: entry, Cwd: secondRecord.Cwd, Env: srv.agentEnv(secondRecord)})
+	replacement, err := providers.StartProviderSession(providers.LaunchConfig{Provider: "muse", ProviderConfig: entry, Cwd: secondRecord.Cwd, Env: testAgentEnv(t, srv, secondRecord)})
 	if err != nil {
 		t.Fatal(err)
 	}

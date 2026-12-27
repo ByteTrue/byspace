@@ -262,6 +262,7 @@ type agentUpdateInput struct {
 
 func (c *commandPort) updateAgent(input agentUpdateInput) error {
 	s := c.s
+	defer s.beginLifecycleMutation(input.AgentID)()
 	patch := agentlabels.StripReserved(input.Labels)
 	adopting := input.Adopt != nil
 	followID := ""

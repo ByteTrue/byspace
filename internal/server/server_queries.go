@@ -26,11 +26,20 @@ func (q *queryPort) terminalSession(terminalID string) *terminal.Session {
 	s := q.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	slot, ok := s.terminalSlotsByID[terminalID]
+	_, sess := s.terminalSessionLocked(terminalID)
+	return sess
+}
+
+func (s *Server) terminalSessionLocked(id string) (uint8, *terminal.Session) {
+	slot, ok := s.terminalSlotsByID[id]
 	if !ok {
-		return nil
+		return 0, nil
 	}
-	return s.terminals[slot]
+	sess := s.terminals[slot]
+	if sess == nil || sess.ID != id {
+		return 0, nil
+	}
+	return slot, sess
 }
 
 type terminalListRow struct {
@@ -98,13 +107,9 @@ type terminalCaptureQuery struct {
 // exists; callers choose their transport contract for a missing terminal (WS returns empty lines,
 // MCP returns a tool error).
 func (q *queryPort) captureTerminal(terminalID string, query terminalCaptureQuery) (terminal.CaptureResult, bool) {
-	s := q.s
-	s.mu.Lock()
-	slot, ok := s.terminalSlotsByID[terminalID]
-	var sess = s.terminals[slot]
-	s.mu.Unlock()
+	sess := q.terminalSession(terminalID)
 	allLines := []string{}
-	found := ok && sess != nil
+	found := sess != nil
 	if found {
 		if res := sess.ResumeSince(0); res != nil && res.Data != "" {
 			allLines = strings.Split(strings.TrimRight(res.Data, "\r\n"), "\n")
