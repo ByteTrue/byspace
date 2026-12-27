@@ -322,34 +322,16 @@ func TestAgentCLIAndAgentMCPCapabilityTokensStaySeparate(t *testing.T) {
 }
 
 func TestRetiredPasswordSubmitMessageIsDeniedByAuthorization(t *testing.T) {
-	_, ctx, wsURL := openAuthorizationTestServer(t)
+	srv, ctx, wsURL := openAuthorizationTestServer(t)
 	ws := dialOpenSession(t, ctx, wsURL, "retired-auth-message")
+	// Catalog warmup can push a snapshot before the authorization response.
+	srv.broadcastSessionMsg("providers_snapshot_update", map[string]any{"snapshotHash": "psh_before_denial"})
 	sendSessionFrame(t, ctx, ws, map[string]any{
 		"type": "auth.password.submit.request", "requestId": "retired_auth", "password": "ignored",
 	})
-	readCtx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	for {
-		_, data, err := ws.Read(readCtx)
-		if err != nil {
-			t.Fatalf("retired auth message received no authorization denial: %v", err)
-		}
-		var envelope struct {
-			Type    string `json:"type"`
-			Message struct {
-				Type    string         `json:"type"`
-				Payload map[string]any `json:"payload"`
-			} `json:"message"`
-		}
-		if json.Unmarshal(data, &envelope) != nil || envelope.Type != "session" {
-			continue
-		}
-		if envelope.Message.Type != "status" || envelope.Message.Payload["status"] != "error" ||
-			envelope.Message.Payload["requestId"] != "retired_auth" ||
-			envelope.Message.Payload["error"] != "Permission denied for auth.password.submit.request" {
-			t.Fatalf("retired auth message response = %s", string(data))
-		}
-		return
+	messageType, payload := readSessionResponseForTestRequest(t, ctx, ws, "retired_auth")
+	if messageType != "status" || payload["status"] != "error" || payload["error"] != "Permission denied for auth.password.submit.request" {
+		t.Fatalf("retired auth message response = %s %+v", messageType, payload)
 	}
 }
 
