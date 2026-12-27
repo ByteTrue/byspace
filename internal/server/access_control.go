@@ -222,9 +222,14 @@ type admissionRegistration struct {
 	sessionID      string
 }
 
+type admissionVersion struct {
+	access           uint64
+	agentCredentials uint64
+}
+
 func (c *accessControl) finalizeAdmission(
 	sink frameSink,
-	validate func() (helloAdmission, uint64, *helloRefusal),
+	validate func() (helloAdmission, admissionVersion, *helloRefusal),
 	register func(helloAdmission) admissionRegistration,
 ) (helloAdmission, *helloRefusal, bool) {
 	if c == nil {
@@ -268,7 +273,17 @@ func (c *accessControl) finalizeAdmission(
 			passwordChanged = c.srv.daemonPasswordHash() != "" &&
 				passwordVersionOf(c.srv) != admission.passwordVersion
 		}
-		if !passwordChanged && c.srv.access.currentRevision() == version && c.applied == version {
+		credentialsChanged := admission.method == "agent_credential" &&
+			c.srv.agentCredentialRevision() != version.agentCredentials
+		agentStateChanged := false
+		if admission.method == "agent_credential" && !credentialsChanged {
+			agentID, ok := c.srv.agentIDForCredentialHash(admission.agentCredentialHash)
+			agentStateChanged = !ok || agentID != admission.agentID
+		}
+		if !passwordChanged && !credentialsChanged && !agentStateChanged &&
+			(admission.method != "agent_credential" ||
+				c.srv.agentCredentialRevision() == version.agentCredentials) &&
+			c.srv.access.currentRevision() == version.access && c.applied == version.access {
 			return admission, nil, true
 		}
 	}
@@ -314,7 +329,12 @@ func (c *accessControl) notifyAccountsChanged() {
 			continue
 		}
 		c.notifyRunning[sink] = true
-		go c.drainAccountsNotification(sink)
+		if !s.startBackgroundTask(func() {
+			c.drainAccountsNotification(sink)
+		}) {
+			delete(c.notifyRunning, sink)
+			delete(c.pendingAccounts, sink)
+		}
 	}
 	c.notifyMu.Unlock()
 }
@@ -343,7 +363,7 @@ func (c *accessControl) drainAccountsNotification(sink frameSink) {
 		if err != nil {
 			continue
 		}
-		sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		sendCtx, cancel := context.WithTimeout(s.backgroundContext(), 2*time.Second)
 		payload := map[string]any{
 			"subscriptionId": subID, "accounts": snapshot["accounts"],
 		}

@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ByteTrue/byspace/internal/home"
 )
@@ -29,18 +30,30 @@ type agentCredentialRecord struct {
 	TokenHash string `json:"tokenHash"`
 }
 
+// agentCredentialTombstone keeps a revoked agent credential's digest invalid across restarts
+// when the credential file could not be removed. Its presence, rather than a writable record,
+// is authoritative; TokenHash is best-effort metadata for cleanup and never contains the token.
+type agentCredentialTombstone struct {
+	AgentID   string `json:"agentId"`
+	TokenHash string `json:"tokenHash,omitempty"`
+}
+
 type agentCredentialStore struct {
-	dir       string
-	mu        sync.Mutex
-	plaintext map[string]string
-	revoked   map[string]struct{}
+	dir              string
+	mu               sync.Mutex
+	plaintext        map[string]string
+	revoked          map[string]struct{}
+	tombstones       map[string]agentCredentialTombstone
+	revocationLoaded bool
+	revision         atomic.Uint64
 }
 
 func newAgentCredentialStore(homeDir string) *agentCredentialStore {
 	return &agentCredentialStore{
-		dir:       filepath.Join(homeDir, "agent-credentials"),
-		plaintext: make(map[string]string),
-		revoked:   make(map[string]struct{}),
+		dir:        filepath.Join(homeDir, "agent-credentials"),
+		plaintext:  make(map[string]string),
+		revoked:    make(map[string]struct{}),
+		tombstones: make(map[string]agentCredentialTombstone),
 	}
 }
 
@@ -69,6 +82,142 @@ func readAgentCredentialRecord(path string) (agentCredentialRecord, bool, error)
 	return rec, true, nil
 }
 
+func (s *agentCredentialStore) tombstonePath(agentID string) string {
+	digest := sha256.Sum256([]byte(agentID))
+	return filepath.Join(s.dir, hex.EncodeToString(digest[:])+".revoked")
+}
+
+func readAgentCredentialTombstone(path string) (agentCredentialTombstone, bool, error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return agentCredentialTombstone{}, false, nil
+	}
+	if err != nil {
+		return agentCredentialTombstone{}, false, err
+	}
+	var tomb agentCredentialTombstone
+	if err := json.Unmarshal(raw, &tomb); err != nil || tomb.AgentID == "" ||
+		(tomb.TokenHash != "" && !agentCredentialHashPattern.MatchString(tomb.TokenHash)) {
+		return agentCredentialTombstone{}, true, errors.New("invalid credential tombstone")
+	}
+	return tomb, true, nil
+}
+
+// loadRevocationStateLocked reads durable tombstones once and removes tombstones whose revoked
+// credential is already gone. A tombstone with a newer record digest is obsolete too: the old
+// token was replaced and must not keep blocking the new one.
+func (s *agentCredentialStore) loadRevocationStateLocked() error {
+	if s.revoked == nil {
+		s.revoked = make(map[string]struct{})
+	}
+	if s.tombstones == nil {
+		s.tombstones = make(map[string]agentCredentialTombstone)
+	}
+	if s.revocationLoaded {
+		return nil
+	}
+	entries, err := os.ReadDir(s.dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		s.revocationLoaded = true
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read agent credential revocations: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".revoked" {
+			continue
+		}
+		path := filepath.Join(s.dir, entry.Name())
+		tomb, exists, readErr := readAgentCredentialTombstone(path)
+		if readErr != nil || !exists {
+			if readErr == nil {
+				readErr = errors.New("invalid credential tombstone")
+			}
+			return fmt.Errorf("read agent credential revocations: %w", readErr)
+		}
+		if filepath.Base(s.tombstonePath(tomb.AgentID)) != entry.Name() {
+			return errors.New("read agent credential revocations: invalid credential tombstone")
+		}
+		s.tombstones[tomb.AgentID] = tomb
+		s.revoked[tomb.AgentID] = struct{}{}
+	}
+	s.revocationLoaded = true
+	if cleanupErr := s.cleanupTombstonesLocked(); cleanupErr != nil {
+		slog.Warn("could not clean agent credential revocation tombstones", "error", cleanupErr)
+	}
+	return nil
+}
+
+func (s *agentCredentialStore) cleanupTombstonesLocked() error {
+	if len(s.tombstones) == 0 {
+		return nil
+	}
+	var errs []error
+	for agentID, tomb := range s.tombstones {
+		recordPath := s.path(agentID)
+		rec, exists, readErr := readAgentCredentialRecord(recordPath)
+		if readErr != nil {
+			// An unreadable record may still contain the revoked digest; keep the tombstone.
+			continue
+		}
+		if exists && tomb.TokenHash != "" && rec.TokenHash != tomb.TokenHash {
+			if removeErr := os.Remove(s.tombstonePath(agentID)); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+				errs = append(errs, removeErr)
+				continue
+			}
+			delete(s.tombstones, agentID)
+			delete(s.revoked, agentID)
+			continue
+		}
+		if exists {
+			if removeErr := os.Remove(recordPath); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+				continue
+			}
+		}
+		if removeErr := os.Remove(s.tombstonePath(agentID)); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+			errs = append(errs, removeErr)
+			continue
+		}
+		delete(s.tombstones, agentID)
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("clean agent credential revocations: %w", errors.Join(errs...))
+	}
+	return nil
+}
+
+func (s *agentCredentialStore) writeTombstoneLocked(agentID, tokenHash string) error {
+	if s.tombstones == nil {
+		s.tombstones = make(map[string]agentCredentialTombstone)
+	}
+	tomb := agentCredentialTombstone{AgentID: agentID, TokenHash: tokenHash}
+	raw, err := json.Marshal(tomb)
+	if err != nil {
+		return fmt.Errorf("persist agent credential revocation for %s: %w", agentID, err)
+	}
+	if err := home.WriteAtomic(s.tombstonePath(agentID), raw, 0o600); err != nil {
+		return fmt.Errorf("persist agent credential revocation for %s: %w", agentID, err)
+	}
+	s.tombstones[agentID] = tomb
+	return nil
+}
+
+func (s *agentCredentialStore) removeTombstoneLocked(agentID string) error {
+	if err := os.Remove(s.tombstonePath(agentID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("clear agent credential revocation for %s: %w", agentID, err)
+	}
+	delete(s.tombstones, agentID)
+	return nil
+}
+
+func (s *agentCredentialStore) currentRevision() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.revision.Load()
+}
+
 func (s *agentCredentialStore) ensure(agentID string) (string, error) {
 	agentID = strings.TrimSpace(agentID)
 	if agentID == "" {
@@ -76,6 +225,9 @@ func (s *agentCredentialStore) ensure(agentID string) (string, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.loadRevocationStateLocked(); err != nil {
+		return "", fmt.Errorf("load agent credential revocations: %w", err)
+	}
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return "", fmt.Errorf("create agent credential directory: %w", err)
 	}
@@ -91,9 +243,12 @@ func (s *agentCredentialStore) ensure(agentID string) (string, error) {
 		return "", fmt.Errorf("read agent credential for %s: invalid credential file", agentID)
 	}
 	if exists {
-		if token, ok := s.plaintext[agentID]; ok && token != "" && agentCredentialHash(token) == stored.TokenHash {
-			delete(s.revoked, agentID)
-			return token, nil
+		_, revoked := s.revoked[agentID]
+		_, hasTombstone := s.tombstones[agentID]
+		if !revoked && !hasTombstone {
+			if token, ok := s.plaintext[agentID]; ok && token != "" && agentCredentialHash(token) == stored.TokenHash {
+				return token, nil
+			}
 		}
 	}
 	buf := make([]byte, 32)
@@ -109,8 +264,15 @@ func (s *agentCredentialStore) ensure(agentID string) (string, error) {
 	if err := home.WriteAtomic(path, raw, 0o600); err != nil {
 		return "", fmt.Errorf("persist agent credential for %s: %w", agentID, err)
 	}
+	if _, hasTombstone := s.tombstones[agentID]; hasTombstone {
+		if err := s.removeTombstoneLocked(agentID); err != nil {
+			s.revision.Add(1)
+			return "", err
+		}
+	}
 	s.plaintext[agentID] = token
 	delete(s.revoked, agentID)
+	s.revision.Add(1)
 	return token, nil
 }
 
@@ -118,9 +280,18 @@ func (s *agentCredentialStore) authenticate(credential string) (string, bool) {
 	if credential == "" {
 		return "", false
 	}
-	hash := agentCredentialHash(credential)
+	return s.authenticateHash(agentCredentialHash(credential))
+}
+
+func (s *agentCredentialStore) authenticateHash(hash string) (string, bool) {
+	if !agentCredentialHashPattern.MatchString(hash) {
+		return "", false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.loadRevocationStateLocked(); err != nil {
+		return "", false
+	}
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return "", false
@@ -153,46 +324,82 @@ func (s *agentCredentialStore) revoke(agentID string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	loadErr := s.loadRevocationStateLocked()
 	if s.revoked == nil {
 		s.revoked = make(map[string]struct{})
 	}
 	s.revoked[agentID] = struct{}{}
 	delete(s.plaintext, agentID)
-	if err := os.Remove(s.path(agentID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("revoke agent credential for %s: %w", agentID, err)
+	s.revision.Add(1)
+	path := s.path(agentID)
+	rec, exists, readErr := readAgentCredentialRecord(path)
+	tokenHash := ""
+	if readErr == nil && exists && rec.AgentID == agentID {
+		tokenHash = rec.TokenHash
 	}
-	return nil
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		revokeErr := fmt.Errorf("revoke agent credential for %s: %w", agentID, err)
+		tombErr := s.writeTombstoneLocked(agentID, tokenHash)
+		return errors.Join(revokeErr, tombErr, loadErr)
+	}
+	if err := s.removeTombstoneLocked(agentID); err != nil {
+		return errors.Join(err, loadErr)
+	}
+	return loadErr
 }
 
 func (s *agentCredentialStore) clear() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var errs []error
+	if err := s.loadRevocationStateLocked(); err != nil {
+		errs = append(errs, err)
+	}
 	if s.revoked == nil {
 		s.revoked = make(map[string]struct{})
+	}
+	if s.tombstones == nil {
+		s.tombstones = make(map[string]agentCredentialTombstone)
 	}
 	for agentID := range s.plaintext {
 		s.revoked[agentID] = struct{}{}
 	}
 	s.plaintext = make(map[string]string)
+	s.revision.Add(1)
 	entries, err := os.ReadDir(s.dir)
 	if errors.Is(err, fs.ErrNotExist) {
+		if len(errs) > 0 {
+			return fmt.Errorf("clear agent credentials: %w", errors.Join(errs...))
+		}
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("clear agent credentials: %w", err)
+		errs = append(errs, err)
+		return fmt.Errorf("clear agent credentials: %w", errors.Join(errs...))
 	}
-	var errs []error
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() || filepath.Ext(entry.Name()) == ".revoked" {
 			continue
 		}
 		path := filepath.Join(s.dir, entry.Name())
+		agentID := ""
+		tokenHash := ""
 		if rec, exists, readErr := readAgentCredentialRecord(path); readErr == nil && exists && rec.AgentID != "" {
-			s.revoked[rec.AgentID] = struct{}{}
+			agentID = rec.AgentID
+			tokenHash = rec.TokenHash
+			s.revoked[agentID] = struct{}{}
 		}
-		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+			if agentID != "" {
+				if tombErr := s.writeTombstoneLocked(agentID, tokenHash); tombErr != nil {
+					errs = append(errs, tombErr)
+				}
+			}
 			errs = append(errs, removeErr)
 		}
+	}
+	if cleanupErr := s.cleanupTombstonesLocked(); cleanupErr != nil {
+		errs = append(errs, cleanupErr)
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("clear agent credentials: %w", errors.Join(errs...))
@@ -211,6 +418,16 @@ func (s *Server) credentialStore() *agentCredentialStore {
 
 func (s *Server) ensureAgentCredential(agentID string) (string, error) {
 	return s.credentialStore().ensure(agentID)
+}
+
+func (s *Server) agentCredentialRevision() uint64 {
+	if s == nil {
+		return 0
+	}
+	s.agentCredentialMu.Lock()
+	store := s.agentCredentials
+	s.agentCredentialMu.Unlock()
+	return store.currentRevision()
 }
 
 func (s *Server) revokeAgentCredential(agentID string) error {
@@ -262,7 +479,14 @@ func (s *Server) agentIDForCredential(credential string) (string, bool) {
 	if credential == "" {
 		return "", false
 	}
-	agentID, ok := s.credentialStore().authenticate(credential)
+	return s.agentIDForCredentialHash(agentCredentialHash(credential))
+}
+
+func (s *Server) agentIDForCredentialHash(hash string) (string, bool) {
+	if hash == "" {
+		return "", false
+	}
+	agentID, ok := s.credentialStore().authenticateHash(hash)
 	if !ok {
 		return "", false
 	}
