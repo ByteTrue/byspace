@@ -125,7 +125,7 @@ func (s *Server) setSinkUserAgent(sink frameSink, userAgent string) {
 
 func normalizeClientType(value string) string {
 	switch strings.TrimSpace(value) {
-	case "mobile", "browser", "cli", "mcp", "hub":
+	case "mobile", "browser", "cli", "mcp":
 		return strings.TrimSpace(value)
 	default:
 		return "browser"
@@ -316,13 +316,8 @@ func resolveClientMetadata(session *connectedClientSession, userAgent string) re
 		}
 	}
 
-	if meta.Name == "" && session.ClientType == "hub" {
-		meta.Name = "BySpace Hub"
-	}
 	if meta.AppKind == "" {
 		switch {
-		case session.ClientType == "hub":
-			meta.AppKind = "hub"
 		case session.ServesHostLink:
 			meta.AppKind = "daemon"
 		case session.ClientType == "cli":
@@ -363,7 +358,7 @@ func (s *Server) resolveClientTransport(viaSessionID string, identity connectedC
 		return "via"
 	}
 	switch identity.transport {
-	case "local_ipc", "local", "tailscale", "relay", "hub", "via":
+	case "local_ipc", "local", "tailscale", "relay", "via":
 		if identity.transport == "via" {
 			return "via"
 		}
@@ -525,7 +520,7 @@ func (s *Server) notifyConnectedClientsChanged() {
 
 func clientSessionKeyFor(principalID, clientID, authMethod, credentialID, provenPublicKeyB64 string) clientSessionKey {
 	trustScope := "remote"
-	if authMethod == "local_credential" || authMethod == "hub" {
+	if authMethod == "local_credential" {
 		trustScope = authMethod
 	}
 	return clientSessionKey{

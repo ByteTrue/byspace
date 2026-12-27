@@ -430,7 +430,7 @@ describe("server settings", () => {
     );
 
     expect(byTestId("mcp-server-status").textContent).toContain("Listening");
-    expect(byTestId("mcp-server-url").textContent).toContain("http://127.0.0.1:6767/mcp");
+    expect(byTestId("mcp-server-url").textContent).toContain("http://127.0.0.1:6777/mcp");
     expect(byTestId("mcp-server-url").textContent).toContain("This computer");
     expect(tunnelRowText()).toContain("A public HTTPS URL for clients in the cloud");
     expect(byTestId("mcp-server-tunnel-add").textContent).toContain("Add tunnel");
@@ -478,7 +478,7 @@ describe("server settings", () => {
 
   it("never shows a saved tunnel as stopped while the server is on", async () => {
     const { model } = recordingModel();
-    const local = "http://127.0.0.1:6767/mcp";
+    const local = "http://127.0.0.1:6777/mcp";
     const tunnelUrl = "https://abc.tunnel.example";
 
     mount(<UrlsSection serverId="srv-1" model={model} status={tunnelStatus({})} />);
@@ -567,7 +567,7 @@ describe("server settings", () => {
         model={model}
         status={tunnelStatus(
           { state: "ready", url: shared, stability: "stable" },
-          { publicUrl: shared, mcpUrls: [`${shared}/mcp`, "http://127.0.0.1:6767/mcp"] },
+          { publicUrl: shared, mcpUrls: [`${shared}/mcp`, "http://127.0.0.1:6777/mcp"] },
         )}
       />,
     );
@@ -602,7 +602,7 @@ describe("server settings", () => {
         model={model}
         status={fakeStatus({
           publicUrl: custom,
-          mcpUrls: [`${custom}/mcp`, "http://127.0.0.1:6767/mcp"],
+          mcpUrls: [`${custom}/mcp`, "http://127.0.0.1:6777/mcp"],
         })}
       />,
     );
@@ -628,7 +628,7 @@ describe("setup guides", () => {
 
     await press("mcp-server-token-create");
     expect(byTestId("mcp-server-connect-snippet").textContent).toBe(
-      "claude mcp add --transport http byspace http://127.0.0.1:6767/mcp --header 'Authorization: Bearer pmcp_0123456789abcdef_secret'",
+      "claude mcp add --transport http byspace http://127.0.0.1:6777/mcp --header 'Authorization: Bearer pmcp_0123456789abcdef_secret'",
     );
   });
 
@@ -638,7 +638,7 @@ describe("setup guides", () => {
     expect(byTestId("mcp-server-connect-no-auth")).toBeTruthy();
     expect(document.querySelector('[data-testid="mcp-server-token-create"]')).toBeNull();
     expect(byTestId("mcp-server-connect-snippet").textContent).toBe(
-      "codex mcp add byspace --url http://127.0.0.1:6767/mcp",
+      "codex mcp add byspace --url http://127.0.0.1:6777/mcp",
     );
   });
 
@@ -648,7 +648,7 @@ describe("setup guides", () => {
     expect(document.querySelector('[data-testid="mcp-server-token-create"]')).toBeNull();
     expect(document.querySelector('[data-testid="mcp-server-connect-no-auth"]')).toBeNull();
     expect(byTestId("mcp-server-connect-snippet").textContent).toBe(
-      "codex mcp add byspace --url http://127.0.0.1:6767/mcp\ncodex mcp login byspace",
+      "codex mcp add byspace --url http://127.0.0.1:6777/mcp\ncodex mcp login byspace",
     );
   });
 
@@ -671,7 +671,7 @@ describe("setup guides", () => {
       [
         "mcp_servers:",
         "  byspace:",
-        '    url: "http://127.0.0.1:6767/mcp"',
+        '    url: "http://127.0.0.1:6777/mcp"',
         "    headers:",
         '      Authorization: "Bearer pmcp_0123456789abcdef_secret"',
       ].join("\n"),

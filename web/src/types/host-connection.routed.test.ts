@@ -20,6 +20,12 @@ test("normalizes and compares remote SSH and routed connections", () => {
     daemonPort: 7000,
   });
   expect(hostConnectionUri(ssh, "srv_1")).toBe("ssh://me@build-box:2222?daemonPort=7000");
+  expect(
+    hostConnectionUri(createRemoteSshHostConnection({ host: "box", daemonPort: 6777 }), "srv_1"),
+  ).toBe("ssh://box");
+  expect(
+    hostConnectionUri(createRemoteSshHostConnection({ host: "box", daemonPort: 6767 }), "srv_1"),
+  ).toBe("ssh://box?daemonPort=6767");
   expect(() => createRemoteSshHostConnection({ host: "-bad" })).toThrow("SSH host is invalid");
   expect(() => createRemoteSshHostConnection({ host: "box", sshPort: 70000 })).toThrow();
 

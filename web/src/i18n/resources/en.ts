@@ -1921,7 +1921,6 @@ export const en = {
       local: "Local",
       tailscale: "Tailscale",
       relay: "Relay",
-      hub: "Hub",
       via: "Via {{host}}",
       viaHost: "Via host",
       direct: "Direct",
@@ -1930,8 +1929,6 @@ export const en = {
       desktop: "Desktop",
       web: "Web",
       mobile: "Mobile",
-      hub: "Hub",
-      plugin: "Plugin",
       client: "Client",
       host: "Host",
     },
@@ -1941,7 +1938,6 @@ export const en = {
       openAccess: "Open access",
       deviceKey: "Device key",
       agent: "Agent",
-      hub: "Hub",
     },
     time: {
       justNow: "Just now",
@@ -2030,19 +2026,10 @@ export const en = {
       title: "Access revoked",
       description: "An owner removed your access to this host. Ask them for a new invite.",
     },
-    deviceRevoked: {
-      title: "Device access revoked",
-      description:
-        "This device no longer has access to {{hostName}}. Ask an owner for a new invite.",
-    },
     deviceNotVerified: {
       title: "Device verification failed",
       description:
         "This device could not be verified by {{hostName}}. Ask an owner for a new invite.",
-    },
-    inviteUsed: {
-      title: "Invite already used",
-      description: "This invite was already used or cancelled. Ask an owner for a new one.",
     },
     inviteExpired: {
       title: "Invite expired",

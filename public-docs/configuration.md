@@ -146,7 +146,7 @@ Daemon logging uses separate console and file sinks by default:
 
 ## Password authentication
 
-You can require a password to connect to the daemon. When set, all HTTP and WebSocket clients must authenticate. Only the `/api/health` liveness endpoint is exempt, so that process supervisors and load balancers can probe without credentials.
+You can require a password to connect to the daemon. When set, daemon API requests need an `Authorization: Bearer <password>` header and WebSocket clients prove a credential in `hello` after the socket opens; rejected admissions return a structured `hello.rejected` frame. Health checks, CORS preflight, OAuth/MCP routes (which have their own auth), and static UI files are exempt, so the app shell can load while agent data and commands stay protected. See [Security](/docs/security#password-authentication) for the full rules.
 
 The easiest way to set a password is with the CLI:
 

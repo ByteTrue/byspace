@@ -1,8 +1,10 @@
 package store
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -23,12 +25,16 @@ func TestLoadDaemonConfigReadsTheNodePasswordField(t *testing.T) {
 	if got := s.DaemonPasswordHash(); got != hash {
 		t.Fatalf("DaemonPasswordHash() = %q, want the stored hash", got)
 	}
-	auth, _ := s.LoadDaemonConfig()["auth"].(map[string]any)
-	if auth["passwordSet"] != true {
-		t.Fatalf("auth.passwordSet = %v, want true", auth["passwordSet"])
+	view := s.LoadDaemonConfig()
+	if _, present := view["auth"]; present {
+		t.Fatalf("config wire view must not expose an auth block: %+v", view["auth"])
 	}
-	if _, leaked := auth[daemonPasswordHashKey]; leaked {
-		t.Fatal("the hash must never appear in the config the wire sees")
+	encoded, err := json.Marshal(view)
+	if err != nil {
+		t.Fatalf("marshal config view: %v", err)
+	}
+	if strings.Contains(string(encoded), hash) || strings.Contains(string(encoded), "passwordSet") {
+		t.Fatalf("config wire view leaked auth material: %s", encoded)
 	}
 }
 
@@ -53,9 +59,8 @@ func TestSetDaemonPasswordHashRoundTripsAndClears(t *testing.T) {
 	if got := s.DaemonPasswordHash(); got != "" {
 		t.Fatalf("DaemonPasswordHash() after clear = %q, want empty", got)
 	}
-	auth, _ := s.LoadDaemonConfig()["auth"].(map[string]any)
-	if auth["passwordSet"] != false {
-		t.Fatalf("auth.passwordSet after clear = %v, want false", auth["passwordSet"])
+	if _, present := s.LoadDaemonConfig()["auth"]; present {
+		t.Fatal("config wire view must not expose an auth block")
 	}
 }
 
@@ -71,5 +76,9 @@ func TestSetDaemonPasswordHashKeepsOtherSettings(t *testing.T) {
 
 	if got := s.LoadDaemonConfig()["appendSystemPrompt"]; got != "be brief" {
 		t.Fatalf("appendSystemPrompt = %v, want it preserved", got)
+	}
+	// Saving other settings must not disturb the password block on disk.
+	if got := s.DaemonPasswordHash(); got == "" {
+		t.Fatal("SaveDaemonConfig dropped the stored password hash")
 	}
 }

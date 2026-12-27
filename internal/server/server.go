@@ -57,9 +57,6 @@ const (
 	wsCloseInvalidHello      = 4002
 	wsCloseIncompatibleProto = 4003
 	wsCloseServerShutdown    = 1001
-	// A relay connection that never proves a password, or proves the wrong one. Distinct from the
-	// hello timeout so a client can tell "set or enter the password" from "the socket stalled".
-	wsCloseRelayAuthRequired = 4004
 	wsHelloTimeout           = 15 * time.Second
 )
 
@@ -536,10 +533,10 @@ type Server struct {
 	agentMCPMu                  sync.Mutex
 	agentMCPTokens              *agentMCPTokenStore
 	agentMCPLaunching           map[string]bool
-	// relayAuthPending_ marks relay connections that have not yet proven a password inside the
-	// encrypted channel. They hold nothing until they do (see authz.go).
+	// relayAuthPending_ marks relay connections that have not completed hello admission inside
+	// the encrypted channel. They hold no authority until they do.
 	relayAuthPending_ map[frameSink]bool
-	// relayPasswordAuthed marks operator relay sockets that proved the daemon password.
+	// relayPasswordAuthed marks owner relay sockets admitted with the daemon password.
 	relayPasswordAuthed map[frameSink]bool
 	// pushHTTPClient overrides the push transport; a test harness needs to reach a local
 	// TLS push service without a trusted certificate.
@@ -1214,8 +1211,8 @@ func (s *Server) serveRelayDataConn(ctx context.Context, relayWSURL, cid string)
 	adapter := &e2eeSinkAdapter{ctx: ctx, raw: rawSink, sess: e2eeSess}
 
 	// A relay connection is reachable by anyone who saw the pairing offer, which carries the
-	// serverId and public key but not the password. It starts with no permissions and proves its
-	// credential in the encrypted hello. A host with no password does not serve relay sessions.
+	// serverId and public key but not a credential. It starts with no authority and proves its
+	// credential in the encrypted hello (password, device key, invitation, or agent credential).
 	s.setSinkTransport(adapter, "relay", "", "")
 	s.relayAuthPending(adapter)
 
@@ -1451,11 +1448,7 @@ func (inbound *inboundSession) handleTextFrame(raw []byte) {
 		s.handleTunnelHello(ctx, sink, raw)
 	case "session":
 		if !s.sinkAdmitted(sink) {
-			if s.relayAuthIsPending(sink) {
-				_ = sink.Close(wsCloseRelayAuthRequired, "Password required")
-			} else {
-				_ = sink.Close(wsCloseInvalidHello, "Invalid hello")
-			}
+			_ = sink.Close(wsCloseInvalidHello, "Invalid hello")
 			return
 		}
 		inbound.dispatch(envelope.Message)
@@ -1479,10 +1472,8 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	// permission each operation needs; a connection that authenticated with a password but was
 	// granted no permissions must not be able to drive agents or edit files just because it
 	// reached the handler. Local connections hold everything, which is what keeps the app
-	// working unchanged.
-	// The auth proof is the one request that must work before permissions exist: it is what
-	// creates them. Payload-dependent authorization runs before dispatch.
-	if base.Type != "auth.password.submit.request" && !s.authorizationForRequest(ctx, sink).AllowsRequest(base.Type, raw) {
+	// working unchanged. Payload-dependent authorization runs before dispatch.
+	if !s.authorizationForRequest(ctx, sink).AllowsRequest(base.Type, raw) {
 		if base.Type == "network.tunnel.create_ticket.request" {
 			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 				"requestId": base.RequestID, "requestType": base.Type,

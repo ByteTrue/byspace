@@ -5,7 +5,7 @@ export function fakeStatus(overrides: Partial<McpServerStatus> = {}): McpServerS
     enabled: true,
     tunnel: null,
     publicUrl: null,
-    mcpUrls: ["http://127.0.0.1:6767/mcp"],
+    mcpUrls: ["http://127.0.0.1:6777/mcp"],
     auth: { bearerTokens: true, oauth: false, defaultPermissions: [] },
     ...overrides,
   };
@@ -24,7 +24,7 @@ export function fakeTunnelStatus(
       detail: null,
       error: null,
     },
-    mcpUrls: [`${url}/mcp`, "http://127.0.0.1:6767/mcp"],
+    mcpUrls: [`${url}/mcp`, "http://127.0.0.1:6777/mcp"],
   });
 }
 

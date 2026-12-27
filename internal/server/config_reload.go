@@ -271,9 +271,8 @@ func (s *Server) daemonConfigSnapshotFor(cfg map[string]any) map[string]any {
 			daemon[key] = value
 		}
 	}
-	// Auth is reported under its persisted path, matching the node daemon. The mutable view only
-	// carries `passwordSet`, which cannot tell "set" from "rotated" — and the settings page shows
-	// these path strings to the user, so they have to name the same setting the file does.
+	// Auth is reported under its persisted path using a digest of the stored hash; the mutable
+	// config view omits it entirely, and the settings page expects the persisted path name.
 	daemon["auth"] = map[string]any{daemonAuthPatchKey: s.store.DaemonAuthFingerprint()}
 	return snapshot
 }

@@ -35,9 +35,9 @@ func TestParseHostTargetDescriptionsAndCredentials(t *testing.T) {
 		{"unix", "unix:///tmp/byspace.sock", "unix:///tmp/byspace.sock", "unix"},
 		{"pipe", `pipe://\\.\pipe\byspace`, `pipe://\\.\pipe\byspace`, "pipe"},
 		{"raw pipe", `\\.\pipe\byspace`, `pipe://\\.\pipe\byspace`, "pipe"},
-		{"ssh defaults", "ssh://deploy@build-box", "ssh://build-box (daemon port 6767)", "ssh"},
+		{"ssh defaults", "ssh://deploy@build-box", "ssh://build-box (daemon port 6777)", "ssh"},
 		{"ssh ports", "ssh://deploy@build-box:2222?daemonPort=7777&password=" + secret, "ssh://build-box:2222 (daemon port 7777)", "ssh"},
-		{"ssh ipv6", "ssh://deploy@[2001:db8::1]:2222", "ssh://[2001:db8::1]:2222 (daemon port 6767)", "ssh"},
+		{"ssh ipv6", "ssh://deploy@[2001:db8::1]:2222", "ssh://[2001:db8::1]:2222 (daemon port 6777)", "ssh"},
 		{"relay v2", "relay://relay.example.com:443/srv_host?key=pk_test&ssl=true&security=protected&label=Home+VPS&invite=inv_secret", "relay://relay.example.com:443/srv_host", "relay"},
 		{"relay v3", "relay://relay.example.com:443/srv_host?key=pk_test&route=" + routeID + "&ssl=true&security=protected", "relay://relay.example.com:443/srv_host", "relay"},
 		{"offer v2", offerURLForTest(t, map[string]any{
@@ -87,14 +87,14 @@ func TestParseHostTargetSSHPreservesUsernameAndPorts(t *testing.T) {
 	if encoded.sshHost != "alice:example-secret@my-alias" {
 		t.Fatalf("encoded username host = %q", encoded.sshHost)
 	}
-	if strings.Contains(encoded.description, "example-secret") || encoded.description != "ssh://my-alias (daemon port 6767)" {
+	if strings.Contains(encoded.description, "example-secret") || encoded.description != "ssh://my-alias (daemon port 6777)" {
 		t.Fatalf("encoded username description = %q", encoded.description)
 	}
 	ipv6, err := parseHostTarget("ssh://deploy@[2001:db8::1]:2222")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ipv6.sshHost != "deploy@2001:db8::1" || ipv6.sshPort != "2222" || ipv6.daemonPort != "6767" {
+	if ipv6.sshHost != "deploy@2001:db8::1" || ipv6.sshPort != "2222" || ipv6.daemonPort != "6777" {
 		t.Fatalf("ipv6 ssh target = %+v", ipv6)
 	}
 }

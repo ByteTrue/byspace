@@ -32,14 +32,10 @@ const daemonPasswordHashKey = "password"
 // does not model yet.
 func (s *ConfigStore) LoadDaemonConfig() map[string]any {
 	cfg := s.loadDaemonConfigRaw()
-	// `passwordSet` is derived, not stored: the hash is the truth, and a stored boolean could
-	// drift from it (a hand-edited config, a failed write) leaving the settings page claiming a
-	// password exists when it does not - or worse, the reverse.
-	//
-	// The hash itself never leaves this function: the wire carries a derived view ("authorised or
-	// not"), and a bcrypt hash on the socket is as good as the password to anyone who can read
-	// it. Keep auth.password on disk and auth.passwordSet on the wire.
-	cfg["auth"] = daemonAuthView(cfg["auth"])
+	// Auth is never part of the config view: passwords live in their own RPC and server_info
+	// publishes only passwordConfigured/passwordManagedByEnv. Keeping the persisted hash out of
+	// this map also guarantees a config response can never leak it.
+	delete(cfg, "auth")
 	return cfg
 }
 
@@ -132,13 +128,6 @@ func normalizeMetadataGenerationEntry(raw any) any {
 	return next
 }
 
-// daemonAuthView turns the persisted auth block into the only shape that may cross the wire.
-func daemonAuthView(raw any) map[string]any {
-	auth, _ := raw.(map[string]any)
-	hash, _ := auth[daemonPasswordHashKey].(string)
-	return map[string]any{"passwordSet": strings.TrimSpace(hash) != ""}
-}
-
 // nestedAgentSettingKey maps a flat setting onto its path inside the persisted `agents` block.
 //
 // These are the keys the persisted config schema declares under `agents`
@@ -209,9 +198,6 @@ func daemonConfigDefaults() map[string]any {
 		"appendSystemPrompt":    "",
 		"agentProfiles":         []any{},
 		"cors":                  map[string]any{"allowedOrigins": []any{}},
-		"auth": map[string]any{
-			"passwordSet": false,
-		},
 	}
 }
 
@@ -236,10 +222,10 @@ func (s *ConfigStore) SaveDaemonConfigChecked(patch map[string]any) (map[string]
 	}
 	cur := daemonConfigFromDisk(disk)
 	// The removed single-relay config and flat appBaseUrl are never read back; drop them here so
-	// a save leaves no stale legacy shape behind on disk.
+	// a save leaves no stale legacy shape behind on disk. Auth is never part of the returned view.
 	delete(cur, "relay")
 	delete(cur, "appBaseUrl")
-	cur["auth"] = daemonAuthView(cur["auth"])
+	delete(cur, "auth")
 	// Deep, not shallow. Config patches deep-merge, and the providers map needs it: the settings
 	// switch sends `{providers: {codex: {enabled: false}}}`, and replacing the whole map dropped
 	// every other provider entry - a custom provider vanished from the picker after an unrelated
@@ -284,8 +270,8 @@ func (s *ConfigStore) SaveDaemonConfigChecked(patch map[string]any) (map[string]
 	agentsTouched := false
 	for k, v := range patch {
 		// The password has one writer. A patch carrying an auth block here would either store a
-		// plaintext or replace the hash with the derived boolean, so it is ignored rather than
-		// merged — SetDaemonPasswordHash owns that field.
+		// plaintext or overwrite the hash, so it is ignored rather than merged -
+		// SetDaemonPasswordHash owns that field.
 		if k == "auth" {
 			continue
 		}

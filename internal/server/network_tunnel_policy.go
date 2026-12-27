@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -202,5 +201,3 @@ func resolveAndValidateTunnelDestination(ctx context.Context, rawHost string, po
 	}
 	return tunnelDestinationResolution{OK: true, Addresses: addresses, Port: port}
 }
-
-var _ = errors.Is

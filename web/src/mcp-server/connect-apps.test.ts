@@ -22,16 +22,16 @@ describe("connectGuide", () => {
   it("gives a local app the local daemon URL unless the owner set a public URL", () => {
     expect(connectGuide(fakeStatus(), app("claude-code"))).toEqual({
       kind: "ready",
-      url: "http://127.0.0.1:6767/mcp",
+      url: "http://127.0.0.1:6777/mcp",
       mode: "token",
     });
     // An ephemeral tunnel URL changes on restart, so saved apps would break.
     expect(
       connectGuide(fakeTunnelStatus("https://abc.tunnel.example", "ephemeral"), app("cursor")),
-    ).toMatchObject({ url: "http://127.0.0.1:6767/mcp" });
+    ).toMatchObject({ url: "http://127.0.0.1:6777/mcp" });
     const withPublic = fakeStatus({
       publicUrl: "https://mcp.example.com",
-      mcpUrls: ["https://mcp.example.com/mcp", "http://127.0.0.1:6767/mcp"],
+      mcpUrls: ["https://mcp.example.com/mcp", "http://127.0.0.1:6777/mcp"],
     });
     expect(connectGuide(withPublic, app("codex"))).toMatchObject({
       url: "https://mcp.example.com/mcp",
@@ -68,13 +68,13 @@ describe("connectGuide", () => {
     const loopback = fakeStatus({
       auth: SIGN_IN_ON,
       publicUrl: "http://localhost:8080",
-      mcpUrls: ["http://localhost:8080/mcp", "http://127.0.0.1:6767/mcp"],
+      mcpUrls: ["http://localhost:8080/mcp", "http://127.0.0.1:6777/mcp"],
     });
     expect(connectGuide(loopback, app("grok"))).toEqual({ kind: "needs-public" });
     const httpsLoopback = fakeStatus({
       auth: SIGN_IN_ON,
       publicUrl: "https://localhost:8443",
-      mcpUrls: ["https://localhost:8443/mcp", "http://127.0.0.1:6767/mcp"],
+      mcpUrls: ["https://localhost:8443/mcp", "http://127.0.0.1:6777/mcp"],
     });
     expect(connectGuide(httpsLoopback, app("claude"))).toEqual({ kind: "needs-public" });
     const httpsLoopbackWithTunnel = {
@@ -99,7 +99,7 @@ describe("connectGuide", () => {
 });
 
 describe("setup snippets", () => {
-  const url = "http://127.0.0.1:6767/mcp";
+  const url = "http://127.0.0.1:6777/mcp";
   const tokensOn: ConnectGuideMode = "token";
   const tokensOff: ConnectGuideMode = "none";
   const signIn: ConnectGuideMode = "signIn";
@@ -107,13 +107,13 @@ describe("setup snippets", () => {
   it("sends a token only while tokens are on, with a placeholder until one is created", () => {
     const claudeCode = app("claude-code");
     expect(snippetText(claudeCode, { url, mode: tokensOn, token: null })).toBe(
-      "claude mcp add --transport http byspace http://127.0.0.1:6767/mcp --header 'Authorization: Bearer <token>'",
+      "claude mcp add --transport http byspace http://127.0.0.1:6777/mcp --header 'Authorization: Bearer <token>'",
     );
     expect(snippetText(claudeCode, { url, mode: tokensOn, token: "pmcp_x" })).toBe(
-      "claude mcp add --transport http byspace http://127.0.0.1:6767/mcp --header 'Authorization: Bearer pmcp_x'",
+      "claude mcp add --transport http byspace http://127.0.0.1:6777/mcp --header 'Authorization: Bearer pmcp_x'",
     );
     expect(snippetText(claudeCode, { url, mode: tokensOff, token: "pmcp_x" })).toBe(
-      "claude mcp add --transport http byspace http://127.0.0.1:6767/mcp",
+      "claude mcp add --transport http byspace http://127.0.0.1:6777/mcp",
     );
   });
 
@@ -125,14 +125,14 @@ describe("setup snippets", () => {
     expect(snippetText(app("codex"), { url, mode: tokensOn, token: "pmcp_x" })).toBe(
       [
         "export BYSPACE_MCP_TOKEN=pmcp_x",
-        "codex mcp add byspace --url http://127.0.0.1:6767/mcp --bearer-token-env-var BYSPACE_MCP_TOKEN",
+        "codex mcp add byspace --url http://127.0.0.1:6777/mcp --bearer-token-env-var BYSPACE_MCP_TOKEN",
       ].join("\n"),
     );
     expect(snippetText(app("codex"), { url, mode: tokensOff, token: null })).toBe(
-      "codex mcp add byspace --url http://127.0.0.1:6767/mcp",
+      "codex mcp add byspace --url http://127.0.0.1:6777/mcp",
     );
     expect(snippetText(app("codex"), { url, mode: signIn, token: null })).toBe(
-      ["codex mcp add byspace --url http://127.0.0.1:6767/mcp", "codex mcp login byspace"].join(
+      ["codex mcp add byspace --url http://127.0.0.1:6777/mcp", "codex mcp login byspace"].join(
         "\n",
       ),
     );
@@ -231,11 +231,11 @@ describe("settings presentation", () => {
       mcpUrls: [
         "https://mcp.example.com/mcp",
         "https://abc.tunnel.example/mcp",
-        "http://192.168.1.20:6767/mcp",
-        "http://127.0.0.1:6767/mcp",
+        "http://192.168.1.20:6777/mcp",
+        "http://127.0.0.1:6777/mcp",
       ],
     });
-    expect(localMcpUrl(status)).toBe("http://127.0.0.1:6767/mcp");
+    expect(localMcpUrl(status)).toBe("http://127.0.0.1:6777/mcp");
     expect(status.mcpUrls.map((url) => mcpUrlKind(status, url))).toEqual([
       "public",
       "tunnel",

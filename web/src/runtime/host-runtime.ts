@@ -33,13 +33,16 @@ import {
 import {
   buildDaemonWebSocketUrl,
   buildRelayWebSocketUrl,
-  decodeOfferFragmentPayload,
   normalizeHostPort,
   parseRelayConnectionUri,
-} from "@/utils/daemon-endpoints";
+} from "@/protocol/daemon-endpoints";
 import { normalizeRelayEndpointAddress } from "@/hosts/relay-endpoints";
 import { resolveAppVersion } from "@/utils/app-version";
-import { ConnectionOfferSchema, type ConnectionOffer } from "@/protocol/connection-offer";
+import {
+  ConnectionOfferSchema,
+  decodeOfferFragmentPayload,
+  type ConnectionOffer,
+} from "@/protocol/connection-offer";
 import {
   assertDirectTcpConnectionAllowed,
   connectToDaemon,
@@ -828,6 +831,7 @@ function createDefaultDeps(
           endpoint: connection.relayEndpoint,
           useTls: connection.useTls ?? false,
           serverId: host.serverId,
+          role: "client",
           ...(connection.routeId ? { routeId: connection.routeId } : {}),
         }),
         ...(host.password ? { password: host.password } : {}),

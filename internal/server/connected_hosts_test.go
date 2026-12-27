@@ -653,6 +653,15 @@ func TestHostRouteBinaryFrameCodecAndPermissionIntersection(t *testing.T) {
 	if _, _, ok := decodeHostRouteFrame(bad); ok {
 		t.Fatal("wrong opcode must not decode as a host route")
 	}
+	for _, routeID := range []string{"sub\x00route", "sub\xffroute"} {
+		raw, err := encodeHostRouteFrame(routeID, payload)
+		if err != nil {
+			t.Fatalf("encode %q: %v", routeID, err)
+		}
+		if _, _, ok := decodeHostRouteFrame(raw); ok {
+			t.Fatalf("invalid route id %q must not decode", routeID)
+		}
+	}
 	ceiling := intersectHostPermissions(
 		[]string{"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write"},
 		[]string{"daemon.read", "workspace.read", "workspace.write", "access.manage", "not.a.permission"},
