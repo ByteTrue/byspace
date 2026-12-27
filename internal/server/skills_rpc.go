@@ -15,6 +15,17 @@ type skillsOperationContext struct {
 	selectionSaved bool
 }
 
+// wireSkillOps strips the daemon-internal install targets from the convergence plan.
+// The client protocol's AgentSkillOperation carries only kind and name; targets stays
+// here for apply/removal and for the separate `targets` status summary.
+func wireSkillOps(ops []skillOp) []map[string]any {
+	out := make([]map[string]any, 0, len(ops))
+	for _, op := range ops {
+		out = append(out, map[string]any{"kind": op.Kind, "name": op.Name})
+	}
+	return out
+}
+
 func (s *Server) loadSkillsOperationContext(ctx context.Context, sink frameSink, requestID, requestType string) (*skillsOperationContext, bool) {
 	cfg := s.store.LoadDaemonConfig()
 	selection, selectionSaved := cfg["skillsSelection"].(map[string]any)
@@ -63,7 +74,7 @@ func (s *Server) handleSkillsGetStatus(ctx context.Context, sink frameSink, raw 
 	response := map[string]any{
 		"requestId":      base.RequestID,
 		"state":          status.State,
-		"ops":            status.Ops,
+		"ops":            wireSkillOps(status.Ops),
 		"available":      status.Available,
 		"installed":      status.Installed,
 		"selection":      operation.selection,
@@ -93,7 +104,7 @@ func (s *Server) handleSkillsReconcile(ctx context.Context, sink frameSink, raw 
 	response := map[string]any{
 		"requestId":      base.RequestID,
 		"state":          status.State,
-		"ops":            status.Ops,
+		"ops":            wireSkillOps(status.Ops),
 		"available":      status.Available,
 		"installed":      status.Installed,
 		"selection":      operation.selection,
@@ -133,7 +144,7 @@ func (s *Server) handleSkillsUninstall(ctx context.Context, sink frameSink, raw 
 	response := map[string]any{
 		"requestId":      base.RequestID,
 		"state":          status.State,
-		"ops":            status.Ops,
+		"ops":            wireSkillOps(status.Ops),
 		"available":      status.Available,
 		"installed":      status.Installed,
 		"selection":      operation.selection,
@@ -180,7 +191,7 @@ func (s *Server) handleSkillsSaveSelection(ctx context.Context, sink frameSink, 
 		_ = s.sendSessionMsg(ctx, sink, "agent.skills.save_selection.response", map[string]any{
 			"requestId":            req.RequestID,
 			"state":                pending.State,
-			"ops":                  pending.Ops,
+			"ops":                  wireSkillOps(pending.Ops),
 			"available":            pending.Available,
 			"installed":            pending.Installed,
 			"selection":            sel,
@@ -213,7 +224,7 @@ func (s *Server) handleSkillsSaveSelection(ctx context.Context, sink frameSink, 
 	_ = s.sendSessionMsg(ctx, sink, "agent.skills.save_selection.response", map[string]any{
 		"requestId":            req.RequestID,
 		"state":                status.State,
-		"ops":                  status.Ops,
+		"ops":                  wireSkillOps(status.Ops),
 		"available":            status.Available,
 		"installed":            status.Installed,
 		"selection":            sel,

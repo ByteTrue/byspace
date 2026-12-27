@@ -28,14 +28,13 @@ test("opens a Mermaid diagram fullscreen and closes it again", async ({ page }) 
     repoPrefix: "mermaid-fullscreen-",
     title: "Fullscreen Mermaid",
     featureValues: {
-      mockStreamingAssistantResponse: MERMAID_DIAGRAM,
-      mockStreamingAssistantIntervalMs: 10,
+      mockAssistantResponse: MERMAID_DIAGRAM,
     },
   });
   try {
     await test.step("Open the conversation and wait for the rendered diagram", async () => {
       await openAgentRoute(page, agent);
-      await requestDiagram(agent);
+      await requestDiagram(agent, { streamIntervalMs: 10 });
       await waitForDiagramTurnToComplete(agent);
       await expectCompletedDiagram(page, ["Start", "Ship"]);
     });

@@ -172,6 +172,45 @@ func TestMockPromptRejectionIsOneShot(t *testing.T) {
 
 // A delayed echo leaves the turn started but the user message not yet landed; that window is what the
 // "interrupt before the first turn" specs exercise.
+func TestMockPromptDirectivesConfigureScriptedState(t *testing.T) {
+	ctx := context.Background()
+
+	streaming := StartMockSession(MockLaunchOptions{
+		Cwd: t.TempDir(), Model: "ten-second-stream",
+		FeatureValues: map[string]any{"mockAssistantResponse": "hello world"},
+	})
+	if err := streaming.Prompt(ctx, "Stream the configured assistant response every 1ms.", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	if err := streaming.WaitForFinish(waitCtx); err != nil {
+		cancel()
+		t.Fatalf("streamed response did not finish: %v", err)
+	}
+	cancel()
+	var assistantItems int
+	for _, entry := range streaming.Timeline() {
+		if entry.Item.Type == "assistant_message" {
+			assistantItems++
+		}
+	}
+	if assistantItems < 2 {
+		t.Fatalf("streamed response emitted %d assistant items, want token-by-token items", assistantItems)
+	}
+
+	scripted := StartMockSession(MockLaunchOptions{Cwd: t.TempDir(), Model: "one-minute-stream"})
+	if err := scripted.Prompt(ctx, "Fail the next steer request. Mock rewind error: rewind failed.", nil); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = scripted.Abort(ctx) }()
+	if err := scripted.Steer(ctx, "steer", nil); err == nil || err.Error() != "Requested mock steer transport failure" {
+		t.Fatalf("steer error = %v", err)
+	}
+	if err := scripted.RewindConversation(ctx, "message-1"); err == nil || err.Error() != "rewind failed." {
+		t.Fatalf("rewind error = %v", err)
+	}
+}
+
 func TestMockDelayedUserMessage(t *testing.T) {
 	session, _ := newTestMockSession(t, "e2e-fast-stream")
 	ctx := context.Background()

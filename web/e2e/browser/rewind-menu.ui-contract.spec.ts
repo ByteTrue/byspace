@@ -227,15 +227,12 @@ test.describe("Rewind sheet", () => {
   });
 
   test("surfaces rewind failures without crashing the page", async ({ page }) => {
-    const firstPrompt = "emit 1 coalesced agent stream updates for failed rewind turn.";
     const rewindError = "No file checkpoint found for message rewind-failure-e2e.";
+    const firstPrompt = `emit 1 coalesced agent stream updates for failed rewind turn. Mock rewind error: ${rewindError}`;
     const session = await seedMockAgentWorkspace({
       repoPrefix: "rewind-failure-e2e-",
       title: "Rewind failure e2e",
       initialPrompt: firstPrompt,
-      featureValues: {
-        mockRewindError: rewindError,
-      },
     });
 
     try {

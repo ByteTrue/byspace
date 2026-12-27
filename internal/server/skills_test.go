@@ -45,6 +45,16 @@ func sandboxUserHome(t *testing.T) string {
 // the user home installed the reference skill into ~/.agents/skills and ~/.claude/skills, so a
 // skill the developer had uninstalled kept coming back after test runs. The real entry points call
 // AutoUpdateInstalledSkills explicitly; this pins both halves and the empty default.
+func TestWireSkillOpsStripsDaemonInternalTargets(t *testing.T) {
+	ops := wireSkillOps([]skillOp{{Kind: "add", Name: "byspace", Targets: []string{"agents", "claude"}}})
+	if len(ops) != 1 || ops[0]["kind"] != "add" || ops[0]["name"] != "byspace" {
+		t.Fatalf("ops = %+v", ops)
+	}
+	if _, present := ops[0]["targets"]; present {
+		t.Fatalf("wire op leaked daemon-internal targets: %+v", ops[0])
+	}
+}
+
 func TestSkillInstallRequiresAnExplicitSelection(t *testing.T) {
 	userHome := sandboxUserHome(t)
 	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(t.TempDir(), "home"), Version: "test"}))

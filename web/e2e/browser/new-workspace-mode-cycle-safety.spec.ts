@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "../support/fixtures";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { FormPreferences } from "@/create-agent-preferences/preferences";
+import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { openAgentRoute } from "../support/helpers/mock-agent";
 import {
@@ -64,25 +66,59 @@ async function recordSetAgentModeRequests(page: Page): Promise<{
   };
 }
 
-async function seedCodexDefaultPreferences(page: Page): Promise<void> {
+async function discoverCodexModel(): Promise<{ id: string; thinkingOptionId: string }> {
+  const connection = await connectToDaemon<DaemonConnection>({
+    connectionIdPrefix: "mode-cycle-safety",
+  });
+  try {
+    await expect
+      .poll(
+        async () =>
+          (await connection.getProvidersSnapshot()).entries.find(
+            (entry) => entry.provider === "codex",
+          )?.status,
+      )
+      .toBe("ready");
+    const snapshot = await connection.getProvidersSnapshot();
+    const model = snapshot.entries
+      .find((entry) => entry.provider === "codex")
+      ?.models?.find((candidate) => candidate.thinkingOptions?.length);
+    const thinkingOptionId = model?.thinkingOptions?.[0]?.id;
+    if (!model || !thinkingOptionId) {
+      throw new Error("Codex catalogue must expose a selectable model with thinking options");
+    }
+    return { id: model.id, thinkingOptionId };
+  } finally {
+    await connection.close();
+  }
+}
+
+async function seedCodexDefaultPreferences(
+  page: Page,
+  model: { id: string; thinkingOptionId: string },
+): Promise<void> {
   await page.addInitScript(
-    ({ preferencesKey }) => {
+    ({ preferencesKey, modelId, thinkingOptionId }) => {
       localStorage.setItem(
         preferencesKey,
         JSON.stringify({
           provider: "codex",
           providerPreferences: {
             codex: {
-              model: "gpt-5.4-mini",
+              model: modelId,
               mode: "auto",
-              thinkingByModel: { "gpt-5.4-mini": "low" },
+              thinkingByModel: { [modelId]: thinkingOptionId },
             },
             mock: { model: "ten-second-stream" },
           },
         } satisfies FormPreferences),
       );
     },
-    { preferencesKey: CREATE_AGENT_PREFERENCES_KEY },
+    {
+      preferencesKey: CREATE_AGENT_PREFERENCES_KEY,
+      modelId: model.id,
+      thinkingOptionId: model.thinkingOptionId,
+    },
   );
 }
 
@@ -106,7 +142,8 @@ test.describe("New Workspace mode cycle safety", () => {
   // permissive/bypass mode. See use-keyboard-action-handler.ts.
   test("Shift+Tab in New Workspace never changes a backgrounded agent's mode", async ({ page }) => {
     const seeded = await seedWorkspace({ repoPrefix: "mode-cycle-safety-" });
-    await seedCodexDefaultPreferences(page);
+    const model = await discoverCodexModel();
+    await seedCodexDefaultPreferences(page, model);
     const modeRequests = await recordSetAgentModeRequests(page);
 
     try {
@@ -116,7 +153,7 @@ test.describe("New Workspace mode cycle safety", () => {
         workspaceId: seeded.workspaceId,
         title: "mode cycle safety e2e",
         modeId: "auto",
-        model: "gpt-5.4-mini",
+        model: model.id,
       });
 
       // Mount the live agent tab: its mode control registers a mode-cycle keyboard handler.

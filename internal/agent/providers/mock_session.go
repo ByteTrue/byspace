@@ -718,6 +718,16 @@ func (s *MockSession) startTurn(message string) error {
 	// duplicate-bubble bugs live. Both go through the same emit path so the client cannot tell them apart
 	// except by sequence.
 	directives := ParseMockDirectives(message)
+	if directives.RewindError != "" || directives.SteerAmbiguousFailures > 0 {
+		s.mu.Lock()
+		if directives.RewindError != "" {
+			s.rewindError = directives.RewindError
+		}
+		if directives.SteerAmbiguousFailures > 0 {
+			s.remainingSteerFailures = directives.SteerAmbiguousFailures
+		}
+		s.mu.Unlock()
+	}
 
 	// "Emit N assistant messages before synthetic user message" is its own turn shape in node, not a
 	// prefix on the default one: it streams N pre-echo messages, then the user message, then finishes
@@ -861,6 +871,16 @@ func (s *MockSession) runScriptedTurn(
 		s.runStreamingAssistantTurn(ctx, turnID, assistantMsgID, s.streamingResponse)
 		return
 	}
+	if directives.StreamAssistantResponse && s.assistantResponse != "" {
+		intervalMs := s.streamingIntervalMs
+		if directives.StreamAssistantResponseIntervalMs > 0 {
+			intervalMs = directives.StreamAssistantResponseIntervalMs
+		}
+		s.runStreamingAssistantTurnWithInterval(
+			ctx, turnID, assistantMsgID, s.assistantResponse, time.Duration(intervalMs)*time.Millisecond,
+		)
+		return
+	}
 	if s.assistantResponse != "" {
 		s.emitSettledAssistantTurn(turnID, assistantMsgID, s.assistantResponse)
 		return
@@ -950,7 +970,13 @@ func (s *MockSession) runScriptedTurn(
 		return
 	}
 
-	s.runCycleStream(ctx, turnID, assistantMsgID, profile, interval)
+	reasoningRepeat := directives.ReasoningRepeat
+	if reasoningRepeat <= 0 {
+		s.mu.Lock()
+		reasoningRepeat = s.reasoningRepeat
+		s.mu.Unlock()
+	}
+	s.runCycleStream(ctx, turnID, assistantMsgID, profile, interval, reasoningRepeat)
 }
 
 // failTurn ends the turn with a failure. Node's scripted failure resolves the run normally; the
@@ -979,6 +1005,7 @@ func (s *MockSession) runCycleStream(
 	assistantMsgID string,
 	profile MockModel,
 	interval time.Duration,
+	reasoningRepeat int,
 ) {
 	started := time.Now()
 	duration := time.Duration(profile.DurationMs) * time.Millisecond
@@ -1003,12 +1030,11 @@ func (s *MockSession) runCycleStream(
 				cycle++
 				s.mu.Lock()
 				s.usageCycle = cycle
-				repeat := s.reasoningRepeat
 				s.mu.Unlock()
 				if profile.Burst != nil {
 					queue = buildMockBurstyQueue(cycle)
 				} else {
-					queue = buildMockCycleQueue(turnID, cycle, repeat)
+					queue = buildMockCycleQueue(turnID, cycle, reasoningRepeat)
 				}
 			}
 			event := queue[0]
@@ -1064,7 +1090,18 @@ func (s *MockSession) runStreamingAssistantTurn(
 	assistantMsgID string,
 	finalText string,
 ) {
-	interval := time.Duration(s.streamingIntervalMs) * time.Millisecond
+	s.runStreamingAssistantTurnWithInterval(
+		ctx, turnID, assistantMsgID, finalText, time.Duration(s.streamingIntervalMs)*time.Millisecond,
+	)
+}
+
+func (s *MockSession) runStreamingAssistantTurnWithInterval(
+	ctx context.Context,
+	turnID string,
+	assistantMsgID string,
+	finalText string,
+	interval time.Duration,
+) {
 	for _, token := range mockTokenize(finalText) {
 		s.appendItem(sdk.TimelineItem{
 			Type:      "assistant_message",

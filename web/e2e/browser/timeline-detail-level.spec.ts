@@ -156,8 +156,7 @@ test.describe("Timeline detail level", () => {
     const agent = await startRunningMockAgent(page, {
       prefix: "timeline-detail-live-",
       model: "ten-second-stream",
-      prompt: "Stream reasoning and tool calls for the live level.",
-      featureValues: { mockReasoningRepeat: 12 },
+      prompt: "Stream reasoning and tool calls for the live level. Repeat reasoning 12 times.",
     });
     try {
       // Only sampled while a thinking row is the timeline tail: that is the window where live mode
@@ -222,8 +221,7 @@ test.describe("Timeline detail level", () => {
     const agent = await startRunningMockAgent(page, {
       prefix: "timeline-detail-pin-",
       model: "ten-second-stream",
-      prompt: "Stream reasoning for the tail pin.",
-      featureValues: { mockReasoningRepeat: 12 },
+      prompt: "Stream reasoning for the tail pin. Repeat reasoning 12 times.",
     });
     try {
       const scroll = page.getByTestId("thinking-detail-scroll").last();

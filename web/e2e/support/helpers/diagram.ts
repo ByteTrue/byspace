@@ -9,10 +9,17 @@ function renderedDiagram(page: Page) {
   return { diagram, svg };
 }
 
-export async function requestDiagram(agent: MockAgentWorkspace): Promise<void> {
+export async function requestDiagram(
+  agent: MockAgentWorkspace,
+  options: { streamIntervalMs?: number } = {},
+): Promise<void> {
+  const streamDirective =
+    options.streamIntervalMs === undefined
+      ? ""
+      : ` Stream the configured assistant response every ${options.streamIntervalMs}ms.`;
   await agent.connection.agent.sendAgentMessage(
     agent.agentId,
-    "Render the requested Mermaid diagram.",
+    `Render the requested Mermaid diagram.${streamDirective}`,
   );
 }
 

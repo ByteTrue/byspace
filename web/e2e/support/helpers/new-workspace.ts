@@ -673,7 +673,8 @@ export async function delayBrowserAgentCreatedStatus(
     server.onMessage((message) => {
       const sessionMessage = getSessionMessage(message);
       const payload =
-        sessionMessage?.type === "status" && typeof sessionMessage.payload === "object"
+        sessionMessage?.type === "agent.create.response" &&
+        typeof sessionMessage.payload === "object"
           ? (sessionMessage.payload as Record<string, unknown>)
           : null;
       const requestId = payload ? getStringField(payload, "requestId") : null;

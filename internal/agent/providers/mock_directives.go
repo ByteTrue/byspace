@@ -35,6 +35,16 @@ var (
 	mockSteeringReplayPattern = regexp.MustCompile(`(?i)replay a (claude|codex)-shaped foreground shell tool call`)
 	// mockLargePayloadPattern asks for a single large timeline item of a given byte size and kind.
 	mockLargePayloadPattern = regexp.MustCompile(`(?i)emit\s+(\d+)\s+(?:byte\s+)?(?:large\s+)?(diff|file|image)\s+agent stream (?:update|payload)`)
+	// mockReasoningRepeatPattern lengthens a cycle's reasoning block so the timeline settings specs can
+	// exercise overflow and tail pinning.
+	mockReasoningRepeatPattern = regexp.MustCompile(`(?i)\brepeat\s+reasoning\s+(\d+)\s+times?\b`)
+	// mockStreamAssistantResponsePattern asks the mock to stream the configured assistant response
+	// (mockAssistantResponse) token by token instead of settling it in one message.
+	mockStreamAssistantResponsePattern = regexp.MustCompile(`(?i)\bstream\s+the\s+configured\s+assistant\s+response(?:\s+every\s+(\d+)\s*ms)?\b`)
+	// mockRewindErrorPattern configures the error a conversation rewind returns for this session.
+	mockRewindErrorPattern = regexp.MustCompile(`(?i)\bmock\s+rewind\s+error\s*:\s*([^\r\n]+)`)
+	// mockSteerFailuresPattern makes the next Steer call fail with the mock's ambiguous transport error.
+	mockSteerFailuresPattern = regexp.MustCompile(`(?i)\bfail\s+the\s+next\s+steer\s+request(?:\s+(\d+)\s+times?)?\b`)
 )
 
 // MockDirectives is what a prompt asks the scripted provider to do.
@@ -66,6 +76,17 @@ type MockDirectives struct {
 	// LargePayloadBytes/LargePayloadKind describe a single oversized timeline item; kind is "" when absent.
 	LargePayloadBytes int
 	LargePayloadKind  string
+	// ReasoningRepeat repeats each cycle's reasoning text; 0 keeps the configured session default.
+	ReasoningRepeat int
+	// StreamAssistantResponse streams the configured settled assistant response token by token instead
+	// of emitting it in one message.
+	StreamAssistantResponse bool
+	// StreamAssistantResponseIntervalMs overrides the streaming cadence for this turn; 0 keeps default.
+	StreamAssistantResponseIntervalMs int
+	// RewindError makes conversation rewinds fail with this exact message.
+	RewindError string
+	// SteerAmbiguousFailures makes the next N Steer calls fail; 0 leaves steering untouched.
+	SteerAmbiguousFailures int
 	// StructuredBranch asks for a JSON {title, branch} response, the workspace auto-name path.
 	StructuredBranch bool
 }
@@ -128,6 +149,40 @@ func ParseMockDirectives(prompt string) MockDirectives {
 			directives.LargePayloadKind = strings.ToLower(match[2])
 		}
 	}
+	if match := mockReasoningRepeatPattern.FindStringSubmatch(text); match != nil {
+		if count, err := strconv.Atoi(match[1]); err == nil && count > 0 {
+			if count > 100 {
+				count = 100
+			}
+			directives.ReasoningRepeat = count
+		}
+	}
+	if match := mockStreamAssistantResponsePattern.FindStringSubmatch(text); match != nil {
+		directives.StreamAssistantResponse = true
+		if match[1] != "" {
+			if interval, err := strconv.Atoi(match[1]); err == nil && interval >= 1 {
+				if interval > 1000 {
+					interval = 1000
+				}
+				directives.StreamAssistantResponseIntervalMs = interval
+			}
+		}
+	}
+	if match := mockRewindErrorPattern.FindStringSubmatch(text); match != nil {
+		directives.RewindError = strings.TrimSpace(match[1])
+	}
+	if match := mockSteerFailuresPattern.FindStringSubmatch(text); match != nil {
+		count := 1
+		if match[1] != "" {
+			if parsed, err := strconv.Atoi(match[1]); err == nil && parsed > 0 {
+				count = parsed
+			}
+		}
+		if count > 100 {
+			count = 100
+		}
+		directives.SteerAmbiguousFailures = count
+	}
 	return directives
 }
 
@@ -152,5 +207,7 @@ func (d MockDirectives) hasAny() bool {
 	return d.PlanApproval || d.TurnFailure || d.CustomMessage || d.Notification || d.ToolCallTodo || d.ParallelTools ||
 		d.Questions || d.UserMessageFirst || d.WithholdUserMessage || d.AssistantBeforeUser > 0 ||
 		d.StreamUpdates > 0 || d.ImageMarkdown != "" || d.UserMessageDelayMs > 0 ||
-		d.SteeringReplay != "" || d.LargePayloadKind != "" || d.StructuredBranch
+		d.SteeringReplay != "" || d.LargePayloadKind != "" || d.StructuredBranch ||
+		d.ReasoningRepeat > 0 || d.StreamAssistantResponse || d.RewindError != "" ||
+		d.SteerAmbiguousFailures > 0
 }

@@ -300,6 +300,10 @@ func (s *Server) discoveredModels(ctx context.Context, providerID, cwd string) [
 			return nil
 		}
 		return models
+	case "omp-rpc":
+		return providers.ProbeOMPCatalog(ctx, launch).Models
+	case "msp":
+		return providers.ProbeMuseCatalog(ctx, launch).Models
 	case "opencode-http":
 		return s.probeOpenCodeCatalogFor(ctx, providerID, config, cwd).Models
 	}
