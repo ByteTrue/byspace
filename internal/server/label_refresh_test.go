@@ -182,7 +182,7 @@ func seedUnassignedLabel(t *testing.T, srv *Server, workspaceID, name, color str
 func newSynctestLabelServer(t *testing.T, home string) (*Server, func()) {
 	t.Helper()
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home, Version: "test"}))
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home, Version: "test", SkipProviderCatalogWarmup: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
