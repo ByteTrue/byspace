@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -828,6 +827,3 @@ func (m *DaemonListeners) StartListeners(persisted string) error {
 	_, _, err := m.Apply(persisted)
 	return err
 }
-
-// Ensure os import is used on platforms where build tags might strip code paths.
-var _ = os.Getenv

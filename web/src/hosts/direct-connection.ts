@@ -2,7 +2,7 @@ import {
   parseHostPort,
   parseRelayConnectionUri,
   parseConnectionUri,
-} from "@/utils/daemon-endpoints";
+} from "@/protocol/daemon-endpoints";
 import { parsePairingOfferUrl } from "@/utils/pair-offer";
 import type { DaemonAuthFailureReason } from "@/utils/test-daemon-connection";
 

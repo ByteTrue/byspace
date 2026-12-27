@@ -83,7 +83,7 @@ Use a fresh `connectionId` per run (the script does, from a timestamp). A reused
 
 ## In-process test server (Go)
 
-`newTestServer(t, homeDir)` builds a `Server` against a temp home and registers `Close` on the test's cleanup, so nothing survives the run and no port is bound until you ask for one. It lives in `internal/server/cli_credential_test.go:113`; nine test files use it.
+`newTestServer(t, homeDir)` builds a `Server` against a temp home and registers `Close` on the test's cleanup, so nothing survives the run and no port is bound until you ask for one. It lives in `internal/server/cli_credential_test.go:15`; many server test files share it.
 
 ```go
 func TestSomething(t *testing.T) {

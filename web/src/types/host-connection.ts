@@ -707,7 +707,7 @@ export function hostConnectionUri(connection: HostConnection, serverId: string):
       const hostname = (at >= 0 ? host.slice(at + 1) : host).replace(/^\[(.*)\]$/u, "$1");
       const sshPort = connection.sshPort === undefined ? "" : `:${connection.sshPort}`;
       const daemonPort =
-        connection.daemonPort === undefined || connection.daemonPort === 6767
+        connection.daemonPort === undefined || connection.daemonPort === 6777
           ? ""
           : `?daemonPort=${connection.daemonPort}`;
       return `ssh://${user ? `${encodeURIComponent(user)}@` : ""}${

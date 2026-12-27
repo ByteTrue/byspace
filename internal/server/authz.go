@@ -154,8 +154,8 @@ func (s *Server) SetSinkPermissions(sink frameSink, permissions []string) {
 	s.mu.Unlock()
 }
 
-// relayAuthPending marks a connection that arrived through the relay and has not yet proven a
-// password inside the encrypted channel. Until it does, the connection holds no permissions at all.
+// relayAuthPending marks a connection that arrived through the relay and has not completed hello
+// admission inside the encrypted channel. Until it does, the connection holds no permissions at all.
 func (s *Server) relayAuthPending(sink frameSink) {
 	s.mu.Lock()
 	if s.relayAuthPending_ == nil {
@@ -165,7 +165,7 @@ func (s *Server) relayAuthPending(sink frameSink) {
 	s.mu.Unlock()
 }
 
-// relayAuthResolved reports whether a relay connection still owes a password, and clears the mark.
+// relayAuthResolved reports whether a relay connection still owes hello admission, and clears the mark.
 func (s *Server) relayAuthResolved(sink frameSink) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -176,7 +176,7 @@ func (s *Server) relayAuthResolved(sink frameSink) bool {
 	return true
 }
 
-// relayAuthIsPending reports whether this socket still has to prove a password.
+// relayAuthIsPending reports whether this socket still has to complete hello admission.
 //
 // Relay sockets always do; their hello resolves it.
 func (s *Server) relayAuthIsPending(sink frameSink) bool {

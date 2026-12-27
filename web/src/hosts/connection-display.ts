@@ -26,7 +26,7 @@ export function resolveHostDisplayConnection(
   return host.connections[0] ?? null;
 }
 
-const DEFAULT_DISPLAY_PORTS: ReadonlySet<number> = new Set([80, 443, 6767, 6777]);
+const DEFAULT_DISPLAY_PORTS: ReadonlySet<number> = new Set([80, 443, 6777]);
 
 interface DisplayEndpoint {
   host: string;

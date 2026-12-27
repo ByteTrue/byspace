@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"regexp"
@@ -759,5 +758,3 @@ func (p *tailscaleFunnelProvider) Open(ctx context.Context, exposureID string, t
 	}
 	return handle, nil
 }
-
-var _ = net.JoinHostPort

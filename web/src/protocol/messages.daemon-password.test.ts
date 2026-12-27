@@ -6,6 +6,7 @@ import {
   DaemonClientsChangedSchema,
   DaemonClientsListRequestSchema,
   DaemonClientsListResponseSchema,
+  MutableDaemonConfigSchema,
   SessionInboundMessageSchema,
   SessionOutboundMessageSchema,
   WSHelloMessageSchema,
@@ -140,5 +141,20 @@ describe("daemon password and connected-clients protocol", () => {
     });
     expect(parsed.clientInfo?.name).toBe("Phone");
     expect(parsed.clientInfo?.platform).toBe("ios");
+  });
+
+  test("retires hub connection kinds and the config auth view", () => {
+    for (const override of [{ clientType: "hub" }, { transport: "hub" }]) {
+      expect(
+        DaemonClientsListResponseSchema.safeParse({
+          type: "daemon.clients.list.response",
+          payload: {
+            requestId: "c1",
+            sessions: [{ ...sessionSummary, ...override }],
+          },
+        }).success,
+      ).toBe(false);
+    }
+    expect(Object.keys(MutableDaemonConfigSchema.shape)).not.toContain("auth");
   });
 });

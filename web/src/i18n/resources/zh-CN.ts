@@ -1885,7 +1885,6 @@ export const zhCN: TranslationResources = {
       local: "本地",
       tailscale: "Tailscale",
       relay: "中继",
-      hub: "Hub",
       via: "经 {{host}}",
       viaHost: "经主机",
       direct: "直连",
@@ -1894,8 +1893,6 @@ export const zhCN: TranslationResources = {
       desktop: "桌面端",
       web: "网页端",
       mobile: "移动端",
-      hub: "Hub",
-      plugin: "插件",
       client: "客户端",
       host: "主机",
     },
@@ -1905,7 +1902,6 @@ export const zhCN: TranslationResources = {
       openAccess: "开放访问",
       deviceKey: "设备密钥",
       agent: "Agent",
-      hub: "Hub",
     },
     time: {
       justNow: "刚刚",
@@ -1993,17 +1989,9 @@ export const zhCN: TranslationResources = {
       title: "访问已撤销",
       description: "所有者已移除你对此主机的访问权限。请向其索取新的邀请。",
     },
-    deviceRevoked: {
-      title: "设备访问权限已撤销",
-      description: "{{hostName}} 不再接受此设备。请向所有者索取新的邀请。",
-    },
     deviceNotVerified: {
       title: "设备验证失败",
       description: "{{hostName}} 无法验证此设备。请向所有者索取新的邀请。",
-    },
-    inviteUsed: {
-      title: "邀请已被使用",
-      description: "此邀请已被使用或取消。请向所有者索取新的邀请。",
     },
     inviteExpired: {
       title: "邀请已过期",

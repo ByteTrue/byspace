@@ -3,7 +3,6 @@ package server
 import (
 	"net"
 	"net/url"
-	"os"
 	"strings"
 )
 
@@ -209,5 +208,3 @@ func reachableMCPHost(host string) string {
 	}
 	return trimmed
 }
-
-var _ = os.Getenv

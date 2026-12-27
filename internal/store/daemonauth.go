@@ -100,8 +100,8 @@ func (s *Store) SetDaemonPasswordHash(hash string) error {
 //
 // The reload report compares persisted values to decide whether a setting changed, and for auth the
 // persisted value is the hash. A digest keeps that comparison meaningful — rotating a password must
-// show up as a change even though `passwordSet` stays true — without putting the hash itself into a
-// snapshot that is held in memory and may end up in a log line.
+// show up as a change even though the writable config view contains no auth data — without putting
+// the hash itself into a snapshot that is held in memory and may end up in a log line.
 func (s *Store) DaemonAuthFingerprint() string {
 	hash := s.DaemonPasswordHash()
 	if hash == "" {

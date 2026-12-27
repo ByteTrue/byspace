@@ -165,17 +165,6 @@ func parseQueryForTarget(uri *url.URL) (url.Values, error) {
 	return values, nil
 }
 
-func singleQueryValue(values url.Values, key string) (string, bool, error) {
-	list, ok := values[key]
-	if !ok {
-		return "", false, nil
-	}
-	if len(list) > 1 {
-		return "", false, invalidHostConnection()
-	}
-	return list[0], true, nil
-}
-
 func rejectUnknownQueryKeys(values url.Values, allowed ...string) error {
 	for key := range values {
 		known := false
@@ -534,13 +523,11 @@ func parseSSHHostTarget(input string) (*hostTarget, error) {
 	if err := rejectDuplicateQueryValues(query, "password", "daemonPort"); err != nil {
 		return nil, err
 	}
-	for key := range query {
-		if key != "daemonPort" && key != "password" {
-			return nil, invalidHostConnection()
-		}
+	if err := rejectUnknownQueryKeys(query, "daemonPort", "password"); err != nil {
+		return nil, err
 	}
 	password := query.Get("password")
-	daemonPort := "6767"
+	daemonPort := "6777"
 	if raw, present := query["daemonPort"]; present {
 		if len(raw) != 1 || validateHostPort(raw[0]) != nil {
 			return nil, invalidHostConnection()
