@@ -277,16 +277,24 @@ describe("resolveHostRefusal", () => {
       });
     });
 
+    // The retired `credential_revoked` and `invite_used` reasons are not part of the daemon's
+    // `hello.rejected` vocabulary; they fall back to the unknown-reason treatment, including
+    // showing the host's message.
+    test.each(["credential_revoked", "invite_used"])(
+      "treats retired refusal reason %s as unknown",
+      (reason) => {
+        const presentation = resolve(reason, ["device_auth", "invite"]);
+        expect(presentation.hostMessage).toBe(`Message from devbox: “${hostMessage}”`);
+        expect(presentation.title).toBe("Pairing required");
+        expect(presentation.shortStatus).toBe("Pairing required");
+      },
+    );
+
     test.each([
       [
         "invalid_credential",
         "Device verification failed",
         "This device could not be verified by devbox. Ask an owner for a new invite.",
-      ],
-      [
-        "invite_used",
-        "Invite already used",
-        "This invite was already used or cancelled. Ask an owner for a new one.",
       ],
       [
         "invite_expired",
@@ -309,25 +317,12 @@ describe("resolveHostRefusal", () => {
       });
     });
 
-    test("says a revoked device had its access removed", () => {
-      expect(resolve("credential_revoked", ["device_auth", "invite"])).toEqual({
-        title: "Device access revoked",
-        description: "This device no longer has access to devbox. Ask an owner for a new invite.",
-        hostMessage: null,
-        shortStatus: "Access revoked",
-        primaryAction: { kind: "pair_link" },
-        secondaryActions: [],
-      });
-    });
-
     test.each([
       "account_revoked",
       "auth_required",
       "invalid_credential",
       "invite_expired",
       "invalid_invite",
-      "invite_used",
-      "credential_revoked",
     ])("never asks to update BySpace for %s", (reason) => {
       const presentation = resolve(reason, ["device_auth", "invite", "password"]);
       expect(presentation.title).not.toBe("Update BySpace to connect");
@@ -340,8 +335,6 @@ describe("resolveHostRefusal", () => {
         "invalid_credential",
         "invite_expired",
         "invalid_invite",
-        "invite_used",
-        "credential_revoked",
       ]) {
         expect(isPasswordRefusal({ reason, accepts: ["invite", "password"] })).toBe(false);
         expect(isPasswordRefusal({ reason, accepts: ["password"] })).toBe(false);
@@ -468,8 +461,6 @@ describe("resolveHostRefusal", () => {
       "invalid_credential",
       "invite_expired",
       "invalid_invite",
-      "invite_used",
-      "credential_revoked",
       "password_required",
       "incorrect_password",
       "incompatible_protocol",

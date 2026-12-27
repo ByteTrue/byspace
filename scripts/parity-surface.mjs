@@ -115,7 +115,7 @@ const NODE_E2E_ONLY_ENV = new Set([
 export function envVarGaps(root) {
   const go = goEnvVars(root);
   return [...nodeEnvVars(root)]
-    .filter((name) => !go.has(name) && !NODE_E2E_ONLY_ENV.has(name))
+    .filter((name) => !go.has(name) && !NODE_E2E_ONLY_ENV.has(name) && !RETIRED_ENV_VARS.has(name))
     .sort();
 }
 
@@ -126,6 +126,8 @@ export function envVarGaps(root) {
 // so the list doubles as the record of what an older client will find missing.
 const RETIRED_MCP_TOOLS_DECISION = "BySpace tools moved to the bundled skill + CLI";
 const RETIRED_HTTP_ROUTES_DECISION = "The pi subagent report endpoint was a stub";
+const RETIRED_ENV_VARS_DECISION =
+  "Connection-offer LAN endpoint enumeration was unused; Pairing links carry Relay endpoints";
 
 const RETIRED_MCP_TOOLS = new Set([
   "archive_agent",
@@ -172,8 +174,14 @@ const RETIRED_MCP_TOOLS = new Set([
 
 const RETIRED_HTTP_ROUTES = new Set(["/api/subagent-report"]);
 
+const RETIRED_ENV_VARS = new Set(["BYSPACE_PRIMARY_LAN_IP"]);
+
 export function retiredSurfaces() {
-  return { mcpTools: RETIRED_MCP_TOOLS_DECISION, httpRoutes: RETIRED_HTTP_ROUTES_DECISION };
+  return {
+    mcpTools: RETIRED_MCP_TOOLS_DECISION,
+    httpRoutes: RETIRED_HTTP_ROUTES_DECISION,
+    envVars: RETIRED_ENV_VARS_DECISION,
+  };
 }
 
 export function mcpToolGaps(root) {

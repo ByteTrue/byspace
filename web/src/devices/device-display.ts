@@ -15,8 +15,6 @@ export function formatTransportLabel(
       return t("devices.transport.tailscale");
     case "relay":
       return t("devices.transport.relay");
-    case "hub":
-      return t("devices.transport.hub");
     case "via":
       return viaHostName
         ? t("devices.transport.via", { host: viaHostName })
@@ -37,14 +35,10 @@ export function formatAppKindLabel(
       return t("devices.kind.mobile");
     case "web":
       return t("devices.kind.web");
-    case "hub":
-      return t("devices.kind.hub");
     case "cli":
       return "CLI";
     case "mcp":
       return "MCP";
-    case "plugin":
-      return t("devices.kind.plugin");
     case "daemon":
       return t("devices.kind.host");
     default:
@@ -64,7 +58,6 @@ export function formatAppKindLabel(
     return t("devices.kind.web");
   }
   if (session.clientType === "mobile") return t("devices.kind.mobile");
-  if (session.clientType === "hub") return t("devices.kind.hub");
   if (session.clientType === "cli") return "CLI";
   return "MCP";
 }
@@ -146,13 +139,7 @@ export function formatSessionHint(
   const shortOs = formatOsLabel(session, { compact: true });
   if (shortOs && !title.toLowerCase().includes(shortOs.toLowerCase())) {
     parts.push(shortOs);
-  } else if (
-    !shortOs &&
-    !session.name?.trim() &&
-    session.appVersion &&
-    session.transport !== "hub" &&
-    session.clientType !== "hub"
-  ) {
+  } else if (!shortOs && !session.name?.trim() && session.appVersion) {
     const kind = formatAppKindLabel(session, t);
     const fallbackDetail = `${kind} ${session.appVersion}`;
     if (fallbackDetail !== title) {
@@ -208,7 +195,6 @@ export function formatAuthMethodLabel(
     case "local_credential":
       return t("devices.auth.localMachine");
     case "password":
-    case "header_bearer":
       return t("devices.auth.password");
     case "unprotected":
       return t("devices.auth.openAccess");
@@ -216,10 +202,6 @@ export function formatAuthMethodLabel(
       return t("devices.auth.deviceKey");
     case "agent_credential":
       return t("devices.auth.agent");
-    case "hub":
-      return t("devices.auth.hub");
-    case "plugin":
-      return t("devices.kind.plugin");
     default:
       return null;
   }

@@ -42,7 +42,7 @@ func decodeHostRouteFrame(raw []byte) (string, []byte, bool) {
 		return "", nil, false
 	}
 	idBytes := raw[3 : 3+length]
-	if !utf8.Valid(idBytes) || bytes.ContainsRune(idBytes, 0) && false {
+	if !utf8.Valid(idBytes) || bytes.ContainsRune(idBytes, 0) {
 		return "", nil, false
 	}
 	return string(idBytes), raw[3+length:], true

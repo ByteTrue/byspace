@@ -1456,8 +1456,8 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		}
 		_ = json.Unmarshal(raw, &req)
 		// Password changes have their own RPC with current-password verification and session
-		// eviction. A config patch that still carries an auth block must never write a password or
-		// overwrite the hash with the derived passwordSet boolean.
+		// eviction. A config patch that still carries an auth block must never write a password
+		// or restore an auth view.
 		delete(req.Config, "auth")
 		// LAN access is stored as `daemon.listen`, not as the derived `network` view. Translating
 		// here is what makes the toggle take effect: the next start binds the saved address.
@@ -1524,7 +1524,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			return
 		}
 		// Re-read instead of trusting the merge: the view has to carry the port this daemon
-		// actually bound, and the saved password shows up as `passwordSet` only on a fresh load.
+		// actually bound, and the password and lifecycle fields are always a fresh view.
 		updated, updatedErr := s.loadDaemonConfigView()
 		if updatedErr != nil {
 			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{

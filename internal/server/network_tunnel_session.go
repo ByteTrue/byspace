@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -815,5 +814,3 @@ func (s *networkTunnelSession) status() map[string]any {
 		"closed":        s.closed,
 	}
 }
-
-var _ = strings.TrimSpace

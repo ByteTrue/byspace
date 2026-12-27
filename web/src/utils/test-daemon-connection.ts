@@ -13,8 +13,12 @@ import type { RelayHealthResult } from "@/hosts/connection-failure";
 import { getOrCreateConnectionId } from "./connection-id";
 import { getAppDeviceKeyStore } from "@/devices/device-key-store";
 import { resolveAppVersion } from "./app-version";
-import { buildDaemonWebSocketUrl, buildRelayWebSocketUrl, parseHostPort } from "./daemon-endpoints";
-import { isRelayClientWebSocketUrl } from "@/protocol/daemon-endpoints";
+import {
+  buildDaemonWebSocketUrl,
+  buildRelayWebSocketUrl,
+  isRelayClientWebSocketUrl,
+  parseHostPort,
+} from "@/protocol/daemon-endpoints";
 
 export interface DaemonProbeConnection {
   readonly lastError: string | null;
@@ -312,6 +316,7 @@ export async function buildConnectionConfig(
       endpoint: connection.relayEndpoint,
       useTls: connection.useTls ?? false,
       serverId,
+      role: "client",
       ...(connection.routeId ? { routeId: connection.routeId } : {}),
     }),
     ...(options?.password ? { password: options.password } : {}),

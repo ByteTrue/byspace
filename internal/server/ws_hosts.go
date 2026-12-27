@@ -8,7 +8,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/ByteTrue/byspace/internal/authz"
 	"github.com/coder/websocket"
 )
 
@@ -577,8 +576,6 @@ func (s *Server) handleHostsRouteClose(ctx context.Context, sink frameSink, raw 
 		s.closeHostChannel(channel, websocket.StatusNormalClosure, "Host channel closed")
 	}
 }
-
-var _ = authz.OwnerPermissions
 
 func (s *Server) handleHostRouteBinaryFrame(ctx context.Context, sink frameSink, routeID string, payload []byte) {
 	s.mu.Lock()

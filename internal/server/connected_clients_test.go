@@ -312,7 +312,7 @@ func TestConnectedClientsMetadataSanitizationAndFallbacks(t *testing.T) {
 		clientID: "legacy-electron", clientType: "mobile", appVersion: "0.18.2",
 	}, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) BySpace/0.18.2 Chrome/130.0.0.0 Electron/33.2.0 Safari/537.36")
 	_ = dialConnectedClient(t, ctx, wsURL, connectedClientsDialHello{
-		clientID: "hub-client", clientType: "hub",
+		clientID: "retired-hub-client", clientType: "hub",
 	}, "")
 	_ = dialConnectedClient(t, ctx, wsURL, connectedClientsDialHello{
 		clientID: "raw-host-link", clientType: "cli", hostLink: true,
@@ -357,12 +357,12 @@ func TestConnectedClientsMetadataSanitizationAndFallbacks(t *testing.T) {
 		t.Fatalf("electron UA fallback = %+v", electron)
 	}
 
-	hub := byDevice("client:owner:hub-client")
-	if hub == nil {
-		t.Fatalf("hub session missing: %+v", sessions)
+	retiredHub := byDevice("client:owner:retired-hub-client")
+	if retiredHub == nil {
+		t.Fatalf("retired hub client session missing: %+v", sessions)
 	}
-	if hub["name"] != "BySpace Hub" || hub["appKind"] != "hub" {
-		t.Fatalf("hub fallback = %+v", hub)
+	if retiredHub["clientType"] != "browser" || retiredHub["appKind"] != "web" {
+		t.Fatalf("retired hub client must fall back to a browser session: %+v", retiredHub)
 	}
 
 	hostLink := byDevice("client:owner:raw-host-link")
@@ -402,7 +402,6 @@ func TestNormalizeObservedRemoteIPAndTransportClassification(t *testing.T) {
 		{"relay", "198.51.100.1", "", ""},
 		{"via", "198.51.100.1", "", ""},
 		{"local_ipc", "127.0.0.1", "", ""},
-		{"hub", "198.51.100.1", "", ""},
 	}
 	for _, tc := range ipSourceCases {
 		ip, source := resolveObservedRemoteIP(tc.transport, tc.raw)

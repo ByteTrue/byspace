@@ -931,5 +931,3 @@ func (route *hostLinkOutboundRoute) finish(code, message string) {
 func (route *hostLinkOutboundRoute) closeLocal() {
 	route.closeWith("host_offline", route.disconnectedMessage())
 }
-
-var _ = strings.TrimSpace

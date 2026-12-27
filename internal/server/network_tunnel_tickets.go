@@ -1,16 +1,10 @@
 package server
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"sort"
 	"sync"
 	"time"
-
-	"github.com/coder/websocket"
-
-	"github.com/ByteTrue/byspace/internal/authz"
 )
 
 const (
@@ -385,8 +379,3 @@ func (s *networkTunnelService) activeSessionCount() int {
 	defer s.mu.Unlock()
 	return len(s.activeSessions)
 }
-
-var _ = sort.Strings
-var _ = authz.DaemonPermissions
-var _ = context.Background
-var _ = websocket.StatusNormalClosure

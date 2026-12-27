@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"time"
 
 	"github.com/coder/websocket"
 )
@@ -479,5 +478,3 @@ func (s *Server) handleNetworkTunnelCreateTicket(ctx context.Context, sink frame
 		"requestId": req.RequestID, "ticket": issued.Ticket, "expiresAtMs": issued.ExpiresAtMs,
 	})
 }
-
-var _ = time.Now

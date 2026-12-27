@@ -14,11 +14,9 @@ import (
 // gets a daemon that accepts every request anyway — the setting existed in the config but
 // nothing enforced it.
 
-// passwordBcryptCost matches the node daemon so an existing hash verifies unchanged.
-const passwordBcryptCost = 12
-
 // bearerFreeRoutes never require a password: health is what a client probes before it has one,
-// and the file download route carries its own token.
+// the file download route carries its own token, and the agent MCP route has its own credential
+// checks.
 var bearerFreeRoutes = map[string]bool{
 	"/health":             true,
 	"/api/health":         true,

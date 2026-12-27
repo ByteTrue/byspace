@@ -54,10 +54,8 @@ const KNOWN_REASONS: ReadonlyMap<string, KnownReasonKind> = new Map([
   ["incompatible_protocol", "update"],
   ["account_revoked", "identity"],
   ["invalid_credential", "identity"],
-  ["credential_revoked", "identity"],
   ["invite_expired", "identity"],
   ["invalid_invite", "identity"],
-  ["invite_used", "identity"],
   ["auth_required", "auth_required"],
 ]);
 
@@ -173,22 +171,10 @@ function inviteCopy(rejection: DaemonHelloRejection, hostName: string, t: TFunct
         description: t("hostRefusal.accessRevoked.description"),
         shortStatus: t("hostRefusal.shortStatus.accessRevoked"),
       };
-    case "credential_revoked":
-      return {
-        title: t("hostRefusal.deviceRevoked.title"),
-        description: t("hostRefusal.deviceRevoked.description", { hostName }),
-        shortStatus: t("hostRefusal.shortStatus.accessRevoked"),
-      };
     case "invalid_credential":
       return {
         title: t("hostRefusal.deviceNotVerified.title"),
         description: t("hostRefusal.deviceNotVerified.description", { hostName }),
-        shortStatus: inviteRequired,
-      };
-    case "invite_used":
-      return {
-        title: t("hostRefusal.inviteUsed.title"),
-        description: t("hostRefusal.inviteUsed.description"),
         shortStatus: inviteRequired,
       };
     case "invite_expired":
