@@ -83,6 +83,9 @@ func (s *ProjectStore) workspacesPath() string {
 }
 
 func (s *ProjectStore) listWorkspacesLocked() ([]WorkspaceRecord, error) {
+	if s.labelRecoveryErr != nil {
+		return nil, s.labelRecoveryErr
+	}
 	return readJSONArray[WorkspaceRecord](s.workspacesPath())
 }
 
@@ -751,7 +754,7 @@ func (s *ProjectStore) ClearWorkspaceBranchAutoNameEligibility(workspaceID strin
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	list, err := readJSONArray[WorkspaceRecord](s.workspacesPath())
+	list, err := s.listWorkspacesLocked()
 	if err != nil {
 		return err
 	}
@@ -778,7 +781,7 @@ func (s *ProjectStore) ClearWorkspaceBranchAutoNameEligibilityAtCwd(cwd string) 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	list, err := readJSONArray[WorkspaceRecord](s.workspacesPath())
+	list, err := s.listWorkspacesLocked()
 	if err != nil {
 		return err
 	}
@@ -806,7 +809,7 @@ func (s *ProjectStore) ArchiveWorkspace(workspaceID, archivedAt string) (*Worksp
 func (s *ProjectStore) ArchiveWorkspaceForRequest(workspaceID, archivedAt, requestID, worktreeRoot, mainRepoRoot string) (*WorkspaceRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	list, err := readJSONArray[WorkspaceRecord](s.workspacesPath())
+	list, err := s.listWorkspacesLocked()
 	if err != nil {
 		return nil, err
 	}

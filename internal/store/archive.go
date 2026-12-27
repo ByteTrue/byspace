@@ -196,7 +196,7 @@ func (s *AgentStore) CommitArchive(plan ArchivePlan, stamp string) (ArchivePlan,
 // original registry if the final write fails. Other workspaces and unrelated
 // fields come from the commit-time snapshot, never from the provider phase.
 func (s *AgentStore) saveArchiveRegistriesLocked(plan *ArchivePlan, stamp string) error {
-	before, err := readJSONArray[WorkspaceRecord](s.store.ProjectStore.workspacesPath())
+	before, err := s.store.ProjectStore.listWorkspacesLocked()
 	if err != nil {
 		return err
 	}

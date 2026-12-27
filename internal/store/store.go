@@ -26,6 +26,10 @@ type storeCore struct {
 	inboxRevision uint64
 	// writeFile is an optional test adapter; production uses atomic home writes.
 	writeFile func(path string, data []byte, perm os.FileMode) error
+	// labelRecoveryErr blocks workspace and label publication after an interrupted label commit
+	// could not be recovered. Retrying a label operation or RecoverLabelCommit clears it once the
+	// journal can be completed or repaired.
+	labelRecoveryErr error
 	// A delayed provider write can carry the parent it read before Detach.
 	// Only snapshots held by this daemon can predate that durable update.
 	detached map[string]chiefAdoption
@@ -46,5 +50,7 @@ func New(homeDir string) *Store {
 	store.LabelStore = &LabelStore{storeCore: core, store: store, writeLabelFile: home.WriteAtomic}
 	store.AgentStore = &AgentStore{storeCore: core, store: store}
 	store.ScheduleStore = newScheduleStore(core, store)
+	// Complete any interrupted cross-file label commit before this store can publish either file.
+	_ = store.recoverLabelCommitLocked()
 	return store
 }
