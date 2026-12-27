@@ -23,6 +23,10 @@ type autoNameFlight struct {
 	branchWorkClaimed bool
 }
 
+// autoNameFlightRetention keeps a completed naming flight joinable briefly so a workspace create
+// and its first agent share one generation.
+const autoNameFlightRetention = 15 * time.Second
+
 // errBackgroundSpawnRefused marks a naming flight that never started because the server began
 // closing. Waiters treat it like any other failure: nothing is named.
 var errBackgroundSpawnRefused = errors.New("server is closing")
@@ -194,7 +198,7 @@ func (s *Server) getOrStartWorkspaceNamingFlight(workspaceID, cwd string, first 
 
 		flight.result, flight.err = s.namingGeneratorForCwd(cwd).Generate(ctx, seed)
 		close(flight.done)
-		time.AfterFunc(15*time.Second, func() {
+		s.afterBackground(autoNameFlightRetention, func() {
 			s.autoNameMu.Lock()
 			if s.autoNameFlights[workspaceID] == flight {
 				delete(s.autoNameFlights, workspaceID)

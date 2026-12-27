@@ -291,20 +291,9 @@ func (s *Server) startChiefIdleSweep() {
 	if interval <= 0 {
 		return
 	}
-	s.bgWg.Add(1)
-	go func() {
-		defer s.bgWg.Done()
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-s.pollStop:
-				return
-			case <-ticker.C:
-				s.chief.sweepIdleSessions(time.Now())
-			}
-		}
-	}()
+	s.startBackgroundLoop(interval, func(time.Time) {
+		s.chief.sweepIdleSessions(time.Now())
+	})
 }
 
 func (s *Server) inboxTurnID(mp *managedPi, id string) string {

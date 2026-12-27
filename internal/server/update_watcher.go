@@ -84,22 +84,9 @@ func (s *Server) StartUpdateWatcher() {
 		return
 	}
 	s.updateWatchOnce.Do(func() {
-		if !s.registerBackgroundGoroutine() {
-			return
-		}
-		go func() {
-			defer s.bgWg.Done()
-			ticker := time.NewTicker(s.updateWatchTick())
-			defer ticker.Stop()
-			for {
-				select {
-				case <-s.pollStop:
-					return
-				case <-ticker.C:
-					s.updateWatchPass(s.updateClockNow())
-				}
-			}
-		}()
+		s.startBackgroundLoop(s.updateWatchTick(), func(time.Time) {
+			s.updateWatchPass(s.updateClockNow())
+		})
 	})
 }
 

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -341,6 +340,10 @@ type Server struct {
 	// not run concurrently with a Wait. bgSpawnClosing is set once, right before that Wait.
 	bgSpawnMu      sync.Mutex
 	bgSpawnClosing bool
+	// closeOnce runs the single shutdown and lets concurrent or repeated Close callers wait for
+	// its result instead of running every close step again.
+	closeOnce sync.Once
+	closeErr  error
 	// inboundMu owns the per-connection inbound sessions and the handler WaitGroup. Close sets
 	// inboundClosing before waiting so a handler Add can never race the shutdown Wait.
 	inboundMu       sync.Mutex
@@ -629,7 +632,6 @@ type Server struct {
 	providerCatalogWaitStarted func()
 	providerCatalogSchedule    *providerRefreshSchedule
 	providerCatalogBuildWg     sync.WaitGroup
-	skipProviderCatalogWarmup  bool
 
 	namingGenerator naming.Generator
 	autoNameMu      sync.Mutex
@@ -788,14 +790,13 @@ func New(opts Options) (*Server, error) {
 		terminalDirectorySubscribers: make(
 			map[frameSink]map[string]terminalDirectorySubscription,
 		),
-		pollStop:                  make(chan struct{}),
-		skillsQueue:               newSerialQueue(),
-		bundledSkills:             bundledSkills,
-		startProviderSession:      providers.StartProviderSession,
-		skipProviderCatalogWarmup: opts.SkipProviderCatalogWarmup,
-		externalUsageReports:      make(map[string]*accountUsageState),
-		externalUsageReader:       providers.NewExternalUsageReader(opts.UsageTransport),
-		accountUsageReports:       make(map[string]*accountUsageState),
+		pollStop:             make(chan struct{}),
+		skillsQueue:          newSerialQueue(),
+		bundledSkills:        bundledSkills,
+		startProviderSession: providers.StartProviderSession,
+		externalUsageReports: make(map[string]*accountUsageState),
+		externalUsageReader:  providers.NewExternalUsageReader(opts.UsageTransport),
+		accountUsageReports:  make(map[string]*accountUsageState),
 	}
 	srv.checkoutTracker = newCheckoutTracker(srv)
 	srv.fetchAccountUsageReports = srv.fetchNativeAccountUsageReports
@@ -809,55 +810,12 @@ func New(opts Options) (*Server, error) {
 	srv.tunnelManager.subscribe(srv.handleTunnelExposureEvent)
 	srv.connectedHosts = newConnectedHosts(homeDir, srv)
 	srv.connectedHosts.onChanged = srv.notifyHostsChanged
-	srv.connectedHosts.startAll()
 	// BYSPACE_HOSTNAMES / BYSPACE_ALLOWED_HOSTS accept a comma-separated allow-list, and
 	// config.daemon.hostnames takes precedence when present.
 	srv.allowedHostnames = resolveAllowedHostnames(st)
-	srv.skillsQueue.start()
 	srv.lastConfigSnapshot = srv.daemonConfigSnapshot()
 	srv.schedules = schedule.NewService(homeDir, srv.scheduleHooks())
-	srv.bgCtx, srv.bgCancel = context.WithCancel(context.Background())
-	// Build the catalog before anyone asks for it. Proving which providers are installed and
-	// discovering their models runs each CLI, and a client that asks first must not wait for that
-	// probe — it reads the spec-only catalog until this lands.
-	if !srv.skipProviderCatalogWarmup {
-		srv.startProviderCatalogBuild("")
-		srv.startProviderCatalogRefreshScheduler()
-	}
-
-	// Nothing else drives file and git-diff subscriptions. Without this loop they are
-	// registered and then never fire, so an open editor never sees a file change made by an
-	// agent, and the diff panel never refreshes.
-
-	srv.startFilePoller()
-	// A relay configured in settings must connect at boot, not only when a CLI flag is passed.
-	srv.ApplyRelayConfig(context.Background())
-	// Terminal tabs are recreated at startup from the persisted metadata. The processes and their
-	// scrollback are gone — nothing can bring a shell back — but the tabs are not: reopening the
-	// app should show the terminal the user was using, with its original id so the client's saved
-	// layout still resolves.
-	srv.restorePersistedTerminals()
-	// Skill auto-update deliberately does not run here. Constructing a server is also how tests and
-	// the offline pairing command build one, and this maintenance writes under the real user home
-	// (~/.agents/skills, ~/.claude/skills) — running the suite installed the reference skill into the
-	// developer's machine. The daemon entry points call AutoUpdateInstalledSkills after New instead.
-
-	srv.startRuntimeMetrics()
-	srv.startIdleRuntimeCleanup()
-	srv.startBackgroundGitFetch()
-	srv.startObservation()
-	srv.startCheckoutObservation()
-	srv.chief = newChiefBridge(srv)
-	if opts.ChiefIdleSweepInterval > 0 {
-		srv.chief.idleSweepInterval = opts.ChiefIdleSweepInterval
-	}
-	srv.chief.Start()
-	srv.startChiefIdleSweep()
-	// Last: recovering an interrupted run archives its workspace, which needs the rest of the
-	// server. Then the clock fires due schedules every second.
-	srv.mcpServer = newMCPServerRuntime(srv)
-	srv.mcpServer.start()
-	srv.schedules.Start()
+	srv.startRuntimeServices(opts)
 	return srv, nil
 }
 
@@ -865,166 +823,6 @@ func (s *Server) ServerID() string     { return s.serverID }
 func (s *Server) PublicKeyB64() string { return s.pubKeyB64 }
 func (s *Server) HomeDir() string      { return s.homeDir }
 func (s *Server) Store() *store.Store  { return s.store }
-
-// Close shuts down any live Pi agent subprocesses and PTY sessions.
-func (s *Server) Close() error {
-	var closeErrors []error
-	// A diff registration may be waiting for a replay from the tracker.
-	// Cancel both owners before waiting for either to drain.
-	s.cancelInboundHandlers()
-	s.checkoutTracker.stop()
-	s.skillsQueue.stop()
-	s.inboundHandlers.Wait()
-	s.workspaceLabels.close()
-	s.closeProviderAvailability()
-	if s.installations != nil {
-		s.installations.Close()
-	}
-	if s.mcpServer != nil {
-		s.mcpServer.stop()
-	}
-	s.agentMCPMu.Lock()
-	mcpTokens := s.agentMCPTokens
-	s.agentMCPLaunching = nil
-	s.agentMCPMu.Unlock()
-	if mcpTokens != nil {
-		if err := mcpTokens.clear(); err != nil {
-			slog.Warn("could not clear agent MCP capability tokens", "error", err)
-		}
-	}
-	s.clearAgentCredentials()
-	if s.networkTunnel != nil {
-		s.networkTunnel.close()
-	}
-	if s.tunnelManager != nil {
-		if err := s.tunnelManager.close(); err != nil {
-			closeErrors = append(closeErrors, fmt.Errorf("close tunnel exposures: %w", err))
-		}
-	}
-	if s.connectedHosts != nil {
-		s.connectedHosts.close()
-	}
-	s.closeProviderCatalogCache()
-	if s.relay != nil {
-		s.relay.Stop()
-	}
-	if s.bgCancel != nil {
-		s.bgCancel()
-	}
-	if s.providerCatalogSchedule != nil {
-		s.providerCatalogSchedule.wait()
-	}
-	s.checkoutTracker.Close()
-	// Provider catalog discovery can start an OpenCode server after shutdown begins. Closing the
-	// cache and cancelling background work prevents new discovery commits and stops scheduled probes.
-	// Wait for started builds after agent persistence drains, before shutting down shared OpenCode pools.
-	providers.ShutdownClaudeModelDiscoveries()
-	if s.chief != nil {
-		s.chief.Close()
-	}
-	if s.schedules != nil {
-		s.schedules.Stop()
-	}
-
-	// Tunnels hold local listeners and a reconnect loop per peer. Closing the server has to stop
-	// both, or the daemon leaves ports bound and keeps dialling the relay after shutdown — and every
-	// test that enables tunnels inherits a goroutine that outlives the test.
-	s.mu.Lock()
-	listeners := s.listeners
-	s.mu.Unlock()
-	if listeners != nil {
-		listeners.Stop()
-	}
-
-	// Stop the subscription poller before tearing down state it reads.
-	select {
-	case <-s.pollStop:
-	default:
-		close(s.pollStop)
-	}
-	s.mu.Lock()
-	idleCleanup := s.idleCleanup
-	s.mu.Unlock()
-	if idleCleanup != nil {
-		idleCleanup.Close()
-	}
-	// A handler that is not tracked by bgWg can still be finishing and spawn background work.
-	// Closing the gate first keeps its Add from racing the Wait below.
-	s.bgSpawnMu.Lock()
-	s.bgSpawnClosing = true
-	s.bgSpawnMu.Unlock()
-	s.bgWg.Wait()
-	s.mu.Lock()
-	s.closing = true
-	for id, timer := range s.clientDisconnectTimers {
-		timer.Stop()
-		delete(s.clientDisconnectTimers, id)
-	}
-	agents := make([]*managedPi, 0, len(s.agents))
-	for _, a := range s.agents {
-		agents = append(agents, a)
-	}
-	archived := maps.Clone(s.pendingArchiveCloses)
-	terms := make([]*terminal.Session, 0, len(s.terminals))
-	for _, t := range s.terminals {
-		terms = append(terms, t)
-	}
-	sinks := make([]frameSink, 0, len(s.connections))
-	for sink := range s.connections {
-		sinks = append(sinks, sink)
-	}
-	s.mu.Unlock()
-
-	// Tell connected clients why the socket is going away before the process exits, so the
-	// app shows "host shut down" instead of a silent disconnect it retries forever.
-	// Fire and forget: Close writes a frame and blocks if the peer is not reading.
-	for _, sink := range sinks {
-		s.discardSinkUploads(sink)
-		go func(sk frameSink) { _ = sk.Close(wsCloseServerShutdown, "Server shutting down") }(sink)
-	}
-
-	// A timed-out archive still owns the provider close. Join that attempt
-	// with the same deadline; report a timeout instead of starting a second
-	// close or telling the restart path that it is safe to replace us.
-	for id, a := range archived {
-		if err := a.closeForArchive(); err != nil {
-			closeErrors = append(closeErrors, fmt.Errorf("close archived agent %s: %w", id, err))
-			continue
-		}
-		s.finishArchiveClose(id, a)
-	}
-	for _, a := range agents {
-		if a.session == nil {
-			continue
-		}
-		// Shutting down is a deliberate close: the provider's process_exit must not mark every
-		// loaded agent failed and raise an attention badge on the way out.
-		a.closing.Store(true)
-		// ACP and Codex Close is deliberately nonblocking inside an event callback. Drain that
-		// callback before closing the launch gate so its valid completion persistence is counted.
-		if err := closeProviderAndWait(a.session); err != nil {
-			closeErrors = append(closeErrors, err)
-		}
-	}
-	s.agentPersistenceMu.Lock()
-	s.agentPersistenceClosing = true
-	s.agentPersistenceMu.Unlock()
-	// No Add can race this Wait now. No server mutex is held: persistence needs it for its
-	// liveness check, and already-registered writes are still allowed to finish.
-	s.agentPersistence.Wait()
-	s.providerCatalogBuildWg.Wait()
-	// The shared `opencode serve` process outlives individual agents, so it is stopped here rather
-	// than in an agent's Close. Without this the daemon exits and leaves an orphaned server holding a
-	// port until the machine restarts.
-	providers.ShutdownOpenCodePool()
-	for _, t := range terms {
-		_ = t.Close()
-	}
-	if err := s.closeEmbeddedSkills(); err != nil {
-		closeErrors = append(closeErrors, fmt.Errorf("release embedded skills: %w", err))
-	}
-	return errors.Join(closeErrors...)
-}
 
 // ServeHTTP handles /health, /ws, and embedded/external Web UI routes.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -5557,7 +5355,7 @@ func (s *Server) requestControlAfterAck(req ControlRequest, acknowledge func()) 
 	s.controlDraining = true
 	s.controlMu.Unlock()
 	if start {
-		go s.deliverControlRequests()
+		s.startBackgroundTask(s.deliverControlRequests)
 	}
 	if acknowledge != nil {
 		acknowledge()

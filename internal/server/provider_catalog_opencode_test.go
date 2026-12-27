@@ -138,7 +138,6 @@ func TestCatalogDiscoversOpenCodeEnvironmentLauncher(t *testing.T) {
 			env["OPENCODE_SERVER_URL"] = ""
 			env["OPENCODE_SERVER_PASSWORD"] = ""
 			srv := newProviderCatalogCacheServer(home)
-			srv.skipProviderCatalogWarmup = true
 			srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"fixture-opencode": config}})
 			t.Cleanup(providers.ShutdownOpenCodePool)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

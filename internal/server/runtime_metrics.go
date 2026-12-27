@@ -349,22 +349,11 @@ func runtimeMillis(d time.Duration) float64 {
 
 // startRuntimeMetrics logs one window every 30s until the server closes.
 func (s *Server) startRuntimeMetrics() {
-	s.bgWg.Add(1)
-	go func() {
-		defer s.bgWg.Done()
-		ticker := time.NewTicker(runtimeMetricsInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-s.pollStop:
-				return
-			case at := <-ticker.C:
-				s.metrics.noteTick(at)
-				sessions, sockets := s.runtimeCounts()
-				s.metrics.flush(sessions, sockets, s.observation.health(), time.Since(s.startedAt).Seconds())
-			}
-		}
-	}()
+	s.startBackgroundLoop(runtimeMetricsInterval, func(at time.Time) {
+		s.metrics.noteTick(at)
+		sessions, sockets := s.runtimeCounts()
+		s.metrics.flush(sessions, sockets, s.observation.health(), time.Since(s.startedAt).Seconds())
+	})
 }
 
 func (s *Server) isRelaySinkLocked(sink frameSink) bool {
