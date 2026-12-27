@@ -462,14 +462,7 @@ func (h *serverChiefHost) launchBackground(fn func()) bool {
 	if h == nil || h.srv == nil {
 		return false
 	}
-	if !h.srv.registerBackgroundGoroutine() {
-		return false
-	}
-	go func() {
-		defer h.srv.bgWg.Done()
-		fn()
-	}()
-	return true
+	return h.srv.startBackgroundTask(fn)
 }
 
 func (h *serverChiefHost) backgroundContext() context.Context {

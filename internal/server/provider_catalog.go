@@ -1103,7 +1103,6 @@ func (s *Server) startProviderCatalogRefreshScheduler() {
 	ctx := s.backgroundContext()
 	s.providerCatalogSchedule = newProviderRefreshSchedule(ctx, providerCatalogRefreshInterval, systemProviderRefreshTimers{}, s.refreshBackgroundProviderCatalog)
 	s.notifyProviderCatalogRefresh()
-	context.AfterFunc(ctx, s.providerCatalogSchedule.stop)
 }
 
 func (s *Server) backgroundProviderCatalogIDs(catalog *providerCatalog, cfg map[string]any) []string {

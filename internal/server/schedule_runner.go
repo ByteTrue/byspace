@@ -58,11 +58,11 @@ func (s *Server) noteAgentArchived(agentID string) {
 	if s.schedules == nil || strings.TrimSpace(agentID) == "" {
 		return
 	}
-	go func() {
+	s.startBackgroundTask(func() {
 		if _, err := s.schedules.CompleteForAgent(agentID); err != nil {
 			fmt.Fprintf(os.Stderr, "failed to complete schedules for archived agent %s: %v\n", agentID, err)
 		}
-	}()
+	})
 }
 
 func (s *Server) executeScheduledRun(ctx context.Context, sched schedule.StoredSchedule, run schedule.RunHandle) (schedule.ExecutionResult, error) {

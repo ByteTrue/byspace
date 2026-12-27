@@ -1537,7 +1537,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 		switch args[0] {
 		case "run":
 			_ = p.Reply(ctx, msg.ReplyCtx, "💓 Triggering heartbeat check now...")
-			go hb.TriggerAndLog()
+			b.launchBackground(func() { hb.TriggerAndLog() })
 		case "pause":
 			hb.Pause()
 			_ = p.Reply(ctx, msg.ReplyCtx, "⏸️ Heartbeat paused.")
@@ -1557,14 +1557,14 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 		}
 		if len(args) > 0 && args[0] == "run" {
 			_ = p.Reply(ctx, msg.ReplyCtx, "🌙 Starting Dream memory consolidation...")
-			go func() {
+			b.launchBackground(func() {
 				out, err := ds.Run(true)
 				if err != nil {
 					_ = p.Reply(ctx, msg.ReplyCtx, "❌ Dream error: "+err.Error())
 				} else {
 					_ = p.Reply(ctx, msg.ReplyCtx, "🌙 **Dream Result:**\n"+out)
 				}
-			}()
+			})
 			return true
 		}
 		_ = p.Reply(ctx, msg.ReplyCtx, "🌙 "+ds.StatusText())
@@ -1905,7 +1905,7 @@ func (b *chiefBridge) archiveSessionInBackground(sessionKey string) {
 
 // archiveAgentInBackground archives one known Chief session without the caller waiting for it.
 func (b *chiefBridge) archiveAgentInBackground(rec store.AgentRecord) {
-	go func() {
+	launched := b.launchBackground(func() {
 		mp, collected, err := b.host.readRuntime(rec.ID)
 		if err != nil {
 			slog.Warn("chief: background archive failed", "agent", rec.ID, "err", err)
@@ -1927,7 +1927,19 @@ func (b *chiefBridge) archiveAgentInBackground(rec store.AgentRecord) {
 		if err := b.archiveTranscript(b.host.backgroundContext(), &rec, func() []chief.TranscriptMessage { return chiefTranscript(rows) }); err != nil {
 			slog.Warn("chief: background archive failed", "agent", rec.ID, "err", err)
 		}
-	}()
+	})
+	if !launched {
+		slog.Warn("chief: background archive skipped", "agent", rec.ID, "err", "server is closing")
+	}
+}
+
+// launchBackground hands delayed Chief work to the host's background-task owner so Close cancels
+// it and waits for an accepted task to return.
+func (b *chiefBridge) launchBackground(fn func()) bool {
+	if b == nil || b.host == nil {
+		return false
+	}
+	return b.host.launchBackground(fn)
 }
 
 // chiefTranscript keeps what was said: user and assistant text. Tool calls, reasoning and
@@ -2311,8 +2323,7 @@ func (b *chiefBridge) triggerHeartbeat() bool {
 	if hb == nil {
 		return false
 	}
-	go hb.TriggerAndLog()
-	return true
+	return b.launchBackground(func() { hb.TriggerAndLog() })
 }
 
 func (b *chiefBridge) pauseHeartbeat() bool {
@@ -2349,10 +2360,12 @@ func (b *chiefBridge) runDream(wait bool) (string, bool, error) {
 		b.broadcastStatusUpdate()
 		return summary, true, err
 	}
-	go func() {
+	if !b.launchBackground(func() {
 		_, _ = ds.Run(true)
 		b.broadcastStatusUpdate()
-	}()
+	}) {
+		return "", false, nil
+	}
 	return "", true, nil
 }
 

@@ -146,7 +146,13 @@ func (s *Server) beginUpload(sink frameSink, requestID, fileName, mimeType strin
 		key: key, id: uploadID, fileName: safeName,
 		mimeType: mimeType, declared: size, modifiedAt: parsedModifiedAt, path: path, file: file,
 	}
-	expire := func() { s.expireUpload(upload) }
+	expire := func() {
+		if !s.registerBackgroundGoroutine() {
+			return
+		}
+		defer s.bgWg.Done()
+		s.expireUpload(upload)
+	}
 	s.mu.Lock()
 	if s.closing || !s.connections[sink] {
 		s.mu.Unlock()

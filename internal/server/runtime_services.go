@@ -990,25 +990,13 @@ const filePollInterval = time.Second
 
 // startFilePoller runs PollSubscriptionsOnce until the server closes.
 func (s *Server) startFilePoller() {
-	s.bgWg.Add(1)
-	go func() {
-		defer s.bgWg.Done()
-		ticker := time.NewTicker(filePollInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-s.pollStop:
-				return
-			case <-ticker.C:
-				// A panic in one poll must not end the loop: the goroutine would die silently, the daemon
-				// would keep serving, and every subscription would stop updating with nothing to show for
-				// it. Node guards this with a liveness canary; Go polls on a timer, so the equivalent guard
-				// is to survive the tick.
-				s.runPollTick()
-			}
-		}
-	}()
-	s.startWorkspacePlacementPoller()
+	s.startBackgroundLoop(filePollInterval, func(time.Time) {
+		// A panic in one poll must not end the loop: the goroutine would die silently, the daemon
+		// would keep serving, and every subscription would stop updating with nothing to show for
+		// it. Node guards this with a liveness canary; Go polls on a timer, so the equivalent guard
+		// is to survive the tick.
+		s.runPollTick()
+	})
 }
 
 // workspacePlacementInterval is how often git facts are re-read for every live workspace.
@@ -1022,22 +1010,11 @@ const workspacePlacementInterval = 5 * time.Minute
 // the app leaves the sidebar showing the old branch until a full page reload, and a directory
 // that became a repository stays classified as a plain directory forever.
 func (s *Server) startWorkspacePlacementPoller() {
-	s.bgWg.Add(1)
-	go func() {
-		defer s.bgWg.Done()
-		ticker := time.NewTicker(workspacePlacementInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-s.pollStop:
-				return
-			case <-ticker.C:
-				// Guarded for the same reason as the fast poll: a panic here would end the goroutine and
-				// workspace git facts would stop updating, silently.
-				s.runPlacementTick()
-			}
-		}
-	}()
+	s.startBackgroundLoop(workspacePlacementInterval, func(time.Time) {
+		// Guarded for the same reason as the fast poll: a panic here would end the goroutine and
+		// workspace git facts would stop updating, silently.
+		s.runPlacementTick()
+	})
 }
 
 // persistTerminalSessions writes the tab list so a restart can recreate it.
