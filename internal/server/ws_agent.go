@@ -586,9 +586,8 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 	var req protocoldto.CreateBySpaceWorktreeRequest
 	decodeErr := json.Unmarshal(raw, &req)
 	if decodeErr != nil {
-		// The hand-written first-agent policy accepts variant-specific extra fields and
-		// equivalent JSON numbers; normalize from that validated source before the flattened
-		// generated union DTO decodes it.
+		// The generated first-agent contract validates the semantic rules. Its flattened union DTO
+		// needs this adapter for variant-specific extra fields and equivalent JSON numbers.
 		if retryReq, retryErr := decodeWorktreeCreateRequest(fields, firstAgent); retryErr == nil {
 			req = retryReq
 			decodeErr = nil

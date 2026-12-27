@@ -34,6 +34,18 @@ The backup round trip uses real files in an isolated home. The selection covers 
 
 Wave 0A was checked separately in the maintainer's controlled local delivery environment. The focused Server selection and protocol audits passed on its delivery tree; details stay in the restricted local record. This result-only receipt does not place the change in the public integration history, and the local delivery gate remains a maintainer-held record.
 
+### Final integration checkpoint
+
+The integration code checkpoint `12679621e` completes [#376](https://github.com/ByteTrue/byspace/issues/376) and the implementation tickets [#378](https://github.com/ByteTrue/byspace/issues/378)–[#434](https://github.com/ByteTrue/byspace/issues/434), with [#435](https://github.com/ByteTrue/byspace/issues/435) as the acceptance record. Closed tickets carry their focused behavioural tests, guard results and any platform limits. The final Standards and Spec reviews were resolved by follow-up fixes for credential admission and revocation, label lock and query errors, atomic directory projection, generated validation wiring, type casts and documentation consistency.
+
+On Windows at `12679621e`, `npm run verify:parity -- --keep-going` passed all 16 steps: Go/Web builds, daemon binary, typecheck, lint, format, protocol parity and emit audits, repository guards, platform fixtures, targeted Go server/packages/CLI suites, web unit tests (6,219 passed, 1 skipped), browser tests (308 passed) and the five pairing E2E specs. Protocol generation checks cover 16 domains and 448 generated messages with no drift. The three `project.config` messages with custom `.refine()` port predicates remain on canonical Zod/zod-aot fallback and are guarded as explicit exceptions. Linux, macOS, Docker and race-detector evidence remain CI evidence on PR #436; the local Windows run does not replace them.
+
+Retained implementation boundaries:
+
+- Generated validation covers every migrated TypeScript session message in both directions. Go generated DTOs and the generated contract cover all domains, and all 42 requests in `access`, `chief-messages`, `daemon-config`, `hosts-messages`, `mcp-server` and `tunnels` decode through their generated DTOs. The other ten Go request domains still use local handler structs, and most Go response/event payloads still use `map[string]any` with outbound emit parity. This is the remaining Go generated-code scope, not completed coverage.
+- The Web transport keeps a stable domain-client facade over one shared connection implementation. The forwarding layer remains the public boundary; removing that layer is a future cleanup.
+- Wave 0A remains a result-only local receipt. No public security details or recovery bundle are included in the repository or CI.
+
 ## Decision map
 
 | Area                  | Decision or contract                                                   | Evidence to collect                                                                                             |
