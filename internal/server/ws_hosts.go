@@ -143,7 +143,7 @@ func (s *Server) notifyHostsChanged() {
 func (s *Server) handleHostsList(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.HostsListRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "hosts.list.request") {
+	if req.Type != "" && req.Type != "hosts.list.request" {
 		return
 	}
 	directory, err := s.queries().hostsDirectory()
@@ -380,7 +380,7 @@ func (s *Server) handleHostsUpdate(ctx context.Context, sink frameSink, raw json
 func (s *Server) handleHostsRemove(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.HostsRemoveRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "hosts.remove.request") {
+	if req.Type != "" && req.Type != "hosts.remove.request" {
 		return
 	}
 	if s.connectedHosts == nil {
@@ -406,7 +406,7 @@ func (s *Server) handleHostsRouteOpen(ctx context.Context, sink frameSink, raw j
 		s.sendHostRPCError(ctx, sink, "", "hosts.route.open.request", newHostError("host_invalid", "Host route requires serverId and scopeId"))
 		return
 	}
-	if !generatedRequestTypeMatches(req.Type, "hosts.route.open.request") {
+	if req.Type != "" && req.Type != "hosts.route.open.request" {
 		return
 	}
 	if s.sinkIsRouted(sink) {

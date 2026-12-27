@@ -6,7 +6,7 @@ import type {
   ProviderInstallation,
   ProviderInstallationCheck,
   ProviderInstallationOperation,
-} from "@/protocol/provider-installation";
+} from "@/protocol/generated/domains/agent-payloads.gen";
 import { Alert, AlertDescription } from "@/ui/alert";
 import { Button } from "@/ui/button";
 import { FieldError } from "@/ui/field";

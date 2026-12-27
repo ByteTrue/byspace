@@ -131,7 +131,7 @@ func (s *Server) handleDaemonTailscaleSet(ctx context.Context, sink frameSink, r
 		})
 		return
 	}
-	if !generatedRequestTypeMatches(req.Type, "daemon.tailscale.set.request") {
+	if req.Type != "" && req.Type != "daemon.tailscale.set.request" {
 		return
 	}
 	confirmed := derefBool(req.Confirmed)

@@ -3112,6 +3112,26 @@ test("sends generated hosts observation request and pairs its response", async (
   await expect(pending).resolves.toEqual({ directory, subscriptionId: "sub_hosts" });
 });
 
+test("rejects a generated request before sending when the wire contract fails", async () => {
+  const mock = createMockTransport();
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "clsk_generated_request_rejection",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  connections.push(connection);
+  const connected = connection.connect();
+  mock.triggerOpen();
+  await connected;
+
+  await expect(
+    connection.workspaceGit.createBySpaceWorktree({ cwd: "/tmp/project", refName: "" }),
+  ).rejects.toThrow();
+  expect(mock.sent).toHaveLength(0);
+});
+
 test("normalizes agent.message.send.request text attachments before wire validation", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();

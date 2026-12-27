@@ -1000,7 +1000,7 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 	case "terminal.kill.request":
 		var req protocoldto.KillTerminalRequest
 		_ = json.Unmarshal(raw, &req)
-		if !generatedRequestTypeMatches(req.Type, "terminal.kill.request") {
+		if req.Type != "" && req.Type != "terminal.kill.request" {
 			return
 		}
 		success := s.commands().killTerminal(req.TerminalId)
@@ -1013,7 +1013,7 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 	case "terminal.capture.request":
 		var capReq protocoldto.CaptureTerminalRequest
 		_ = json.Unmarshal(raw, &capReq)
-		if !generatedRequestTypeMatches(capReq.Type, "terminal.capture.request") {
+		if capReq.Type != "" && capReq.Type != "terminal.capture.request" {
 			return
 		}
 		stripAnsi := true
@@ -1037,7 +1037,7 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 		// while the title stayed as it was.
 		var renameReq protocoldto.RenameTerminalRequest
 		_ = json.Unmarshal(raw, &renameReq)
-		if !generatedRequestTypeMatches(renameReq.Type, "terminal.rename.request") {
+		if renameReq.Type != "" && renameReq.Type != "terminal.rename.request" {
 			return
 		}
 		name := strings.TrimSpace(renameReq.Title)

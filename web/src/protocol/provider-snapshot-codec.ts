@@ -1,29 +1,17 @@
+import type { AgentModelDefinition, ProviderSnapshotEntry } from "./agent-types.js";
 import type {
-  AgentModelDefinition,
-  AgentSelectOption,
-  ProviderSnapshotEntry,
-} from "./agent-types.js";
+  CompactProviderSnapshot,
+  CompactProviderSnapshotEntry,
+  CompactProviderSnapshotModel,
+  ProviderSnapshotThinkingSet,
+} from "./generated/domains/provider-messages.gen.js";
 
-export interface CompactProviderSnapshotModel extends Omit<
-  AgentModelDefinition,
-  "provider" | "thinkingOptions"
-> {
-  thinkingSet?: number;
-}
-
-export interface CompactProviderSnapshotEntry extends Omit<ProviderSnapshotEntry, "models"> {
-  models?: CompactProviderSnapshotModel[];
-}
-
-export interface ProviderSnapshotThinkingSet {
-  options: AgentSelectOption[];
-  defaultOptionId?: string;
-}
-
-export interface CompactProviderSnapshot {
-  entries: CompactProviderSnapshotEntry[];
-  thinkingSets: ProviderSnapshotThinkingSet[];
-}
+export type {
+  CompactProviderSnapshot,
+  CompactProviderSnapshotEntry,
+  CompactProviderSnapshotModel,
+  ProviderSnapshotThinkingSet,
+};
 
 function thinkingSetKey(set: ProviderSnapshotThinkingSet): string {
   return JSON.stringify(set);

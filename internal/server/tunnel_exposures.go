@@ -846,7 +846,7 @@ func (s *Server) tunnelExposureRPCPayload() []map[string]any {
 func (s *Server) handleTunnelProvidersList(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.TunnelProvidersListRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "tunnel.providers.list.request") {
+	if req.Type != "" && req.Type != "tunnel.providers.list.request" {
 		return
 	}
 	providers := []map[string]any{}
@@ -887,7 +887,7 @@ func (s *Server) handleTunnelExposureEvent(event tunnelManagerEvent) {
 func (s *Server) handleTunnelExposuresList(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.TunnelExposuresListRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "tunnel.exposures.list.request") {
+	if req.Type != "" && req.Type != "tunnel.exposures.list.request" {
 		return
 	}
 	exposures := s.tunnelExposureRPCPayload()
@@ -920,7 +920,7 @@ func (s *Server) handleTunnelExposureOpen(ctx context.Context, sink frameSink, r
 		})
 		return
 	}
-	if !generatedRequestTypeMatches(req.Type, "tunnel.exposure.open.request") {
+	if req.Type != "" && req.Type != "tunnel.exposure.open.request" {
 		return
 	}
 	if s.tunnelManager == nil {
@@ -953,7 +953,7 @@ func (s *Server) handleTunnelExposureOpen(ctx context.Context, sink frameSink, r
 func (s *Server) handleTunnelExposureClose(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.TunnelExposureCloseRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "tunnel.exposure.close.request") {
+	if req.Type != "" && req.Type != "tunnel.exposure.close.request" {
 		return
 	}
 	closed := false

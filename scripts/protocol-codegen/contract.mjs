@@ -524,14 +524,3 @@ export function extractProtocolContracts(program, { messages }) {
     types,
   };
 }
-
-export function extractProtocolContract(program, { message, schemaName }) {
-  return extractProtocolContracts(program, { messages: [{ message, schemaName }] });
-}
-
-export function extractDomainContract(program, domain) {
-  const messages = domain.messages?.length
-    ? domain.messages
-    : [{ message: domain.message, schemaName: domain.schemaName }];
-  return extractProtocolContracts(program, { messages });
-}

@@ -180,7 +180,7 @@ func (s *Server) handleProjectCreateDirectory(ctx context.Context, sink frameSin
 func (s *Server) handleProjectRename(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.ProjectRenameRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "project.rename.request") {
+	if req.Type != "" && req.Type != "project.rename.request" {
 		return
 	}
 	customName := req.CustomName.Value
@@ -229,43 +229,39 @@ func (s *Server) handleProjectRename(ctx context.Context, sink frameSink, raw js
 func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var dto protocoldto.ProjectRemoveRequest
 	_ = json.Unmarshal(raw, &dto)
-	if !generatedRequestTypeMatches(dto.Type, "project.remove.request") {
+	if dto.Type != "" && dto.Type != "project.remove.request" {
 		return
 	}
-	req := struct {
-		RequestID string
-		ProjectID string
-	}{RequestID: dto.RequestId, ProjectID: dto.ProjectId}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 
 	// Read both registries before touching native or local state so a corrupt store is
 	// reported without partially tearing down the project.
 	projects, err := s.store.ListProjects()
 	if err != nil {
-		s.rejectProjectRemove(ctx, sink, req.RequestID, req.ProjectID, fmt.Errorf("list projects: %w", err))
+		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, fmt.Errorf("list projects: %w", err))
 		return
 	}
 	var project store.ProjectRecord
 	found := false
 	for _, p := range projects {
-		if p.ProjectID == req.ProjectID {
+		if p.ProjectID == dto.ProjectId {
 			project = p
 			found = true
 			break
 		}
 	}
 	if !found {
-		s.rejectProjectRemove(ctx, sink, req.RequestID, req.ProjectID, store.ErrProjectNotFound)
+		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, store.ErrProjectNotFound)
 		return
 	}
 	workspaces, err := s.store.ListWorkspaces()
 	if err != nil {
-		s.rejectProjectRemove(ctx, sink, req.RequestID, req.ProjectID, fmt.Errorf("list workspaces: %w", err))
+		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, fmt.Errorf("list workspaces: %w", err))
 		return
 	}
 	removed := make([]store.WorkspaceRecord, 0)
 	for _, w := range workspaces {
-		if w.ProjectID == req.ProjectID && w.ArchivedAt == nil {
+		if w.ProjectID == dto.ProjectId && w.ArchivedAt == nil {
 			w.ArchiveRequestID = ""
 			removed = append(removed, w)
 		}
@@ -273,12 +269,12 @@ func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw js
 
 	plan, err := s.store.PlanWorkspaceArchive(removed, &project)
 	if err != nil {
-		s.rejectProjectRemove(ctx, sink, req.RequestID, req.ProjectID, err)
+		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, err)
 		return
 	}
 	saved, err := s.commitArchive(ctx, plan, now)
 	if err != nil {
-		s.rejectProjectRemove(ctx, sink, req.RequestID, req.ProjectID, err)
+		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, err)
 		return
 	}
 	archivedWS := make([]string, 0, len(saved.Workspaces))
@@ -286,10 +282,10 @@ func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw js
 		archivedWS = append(archivedWS, ws.WorkspaceID)
 	}
 	// Node deletes the removed project's custom icon with it.
-	if err := s.store.RemoveProjectCustomIcon(req.ProjectID); err != nil {
-		log.Printf("project remove: remove custom icon failed for project %s: %v", req.ProjectID, err)
+	if err := s.store.RemoveProjectCustomIcon(dto.ProjectId); err != nil {
+		log.Printf("project remove: remove custom icon failed for project %s: %v", dto.ProjectId, err)
 	}
-	s.projectIcons.Delete(req.ProjectID)
+	s.projectIcons.Delete(dto.ProjectId)
 
 	// The response alone is not enough: a removal the client is not told about leaves the sidebar showing a project the
 	// daemon has archived, which reads as the click doing nothing.
@@ -303,17 +299,17 @@ func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw js
 			return s.directory.SequenceWorkspaceUpdate(map[string]any{
 				"kind":             "remove",
 				"id":               wsID,
-				"removedProjectId": req.ProjectID,
+				"removedProjectId": dto.ProjectId,
 			}, nil, wsID, includeSequence)
 		})
 	}
 	if len(archivedWS) == 0 {
-		s.broadcastProjectRemoved(req.ProjectID, nil)
+		s.broadcastProjectRemoved(dto.ProjectId, nil)
 	}
 
 	_ = s.sendSessionMsg(ctx, sink, "project.remove.response", map[string]any{
-		"requestId":           req.RequestID,
-		"projectId":           req.ProjectID,
+		"requestId":           dto.RequestId,
+		"projectId":           dto.ProjectId,
 		"accepted":            true,
 		"removedWorkspaceIds": archivedWS,
 		"error":               nil,
@@ -654,7 +650,7 @@ func (s *Server) findWorkspaceRecord(workspaceID string) *store.WorkspaceRecord 
 func (s *Server) handleWorkspacePinSet(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.WorkspacePinSetRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "workspace.pin.set.request") {
+	if req.Type != "" && req.Type != "workspace.pin.set.request" {
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -703,7 +699,7 @@ func (s *Server) handleWorkspaceAttention(ctx context.Context, sink frameSink, m
 	if msgType == "workspace.mark_unread.request" {
 		var req protocoldto.WorkspaceMarkUnreadRequest
 		_ = json.Unmarshal(raw, &req)
-		if !generatedRequestTypeMatches(req.Type, "workspace.mark_unread.request") {
+		if req.Type != "" && req.Type != "workspace.mark_unread.request" {
 			return
 		}
 

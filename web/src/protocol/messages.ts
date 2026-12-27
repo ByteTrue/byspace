@@ -249,10 +249,8 @@ import {
   CheckoutCheckDetailsSchema,
   CheckoutCommitFileDiffRequestSchema,
   CheckoutCommitFileDiffResponseSchema,
-  CheckoutCommitFileSchema,
   CheckoutCommitRequestSchema,
   CheckoutCommitResponseSchema,
-  CheckoutCommitSchema,
   CheckoutCommitsListRequestSchema,
   CheckoutCommitsListResponseSchema,
   CheckoutDiffUpdateSchema,
@@ -267,7 +265,6 @@ import {
   CheckoutMergeFromBaseResponseSchema,
   CheckoutMergeRequestSchema,
   CheckoutMergeResponseSchema,
-  CheckoutPipelineJobSchema,
   CheckoutPrCreateRequestSchema,
   CheckoutPrCreateResponseSchema,
   CheckoutPrMergeRequestSchema,
@@ -297,7 +294,6 @@ import {
   PullRequestTimelineItemSchema,
   PullRequestTimelineRequestSchema,
   PullRequestTimelineResponseSchema,
-  StashEntrySchema,
   StashListRequestSchema,
   StashListResponseSchema,
   StashPopRequestSchema,
@@ -399,10 +395,8 @@ import {
   FileWriteRequestSchema,
   FileWriteResponseSchema,
   FileWriteResultSchema,
-  ParsedDiffFileSchema,
   ProjectIconGetRequestSchema,
   ProjectIconGetResponseSchema,
-  ProjectIconSchema,
 } from "./domains/file-messages.js";
 import {
   HostsAddRequestSchema,
@@ -578,7 +572,6 @@ import {
   WorkspaceSetupSnapshotSchema,
   WorkspaceSetupStatusRequestSchema,
   WorkspaceSetupStatusResponseMessageSchema,
-  WorkspaceStateBucketSchema,
   WorkspaceUpdateMessageSchema,
 } from "./domains/workspace-messages.js";
 export {
@@ -2059,41 +2052,297 @@ export type WSOutboundMessage = RawSessionWebSocketMessage extends infer M
 export type WSOutboundMessageRaw = RawSessionWebSocketMessage;
 
 // Type exports for individual message types
-export type StatusMessage = z.infer<typeof StatusMessageSchema>;
+export type AgentStreamMessage = z.infer<typeof AgentStreamMessageSchema>;
 
-export type RpcErrorMessage = z.infer<typeof RpcErrorMessageSchema>;
+export type {
+  AgentConfigApplyRequestMessage,
+  AgentConfigApplyResponseMessage,
+  AgentDeletedMessage,
+  AgentDetachRequestMessage,
+  AgentDetachResponseMessage,
+  AgentForkContextRequestMessage,
+  AgentForkContextResponseMessage,
+  AgentHandoffResolveRequestMessage,
+  AgentHandoffResolveResponseMessage,
+  AgentPermissionRequestMessage,
+  AgentPermissionResolvedMessage,
+  AgentPermissionResponseMessage,
+  AgentRewindResponseMessage,
+  AgentTimelineListPromptsResponseMessage,
+  ClearAgentAttentionMessage,
+  CloseItemsResponse,
+  CreateAgentRequestMessage,
+  DeleteAgentRequestMessage,
+  FetchAgentHistoryRequestMessage,
+  FetchAgentRequestMessage,
+  FetchAgentsRequestMessage,
+  FetchRecentProviderSessionsRequestMessage,
+  FetchRecentProviderSessionsResponseMessage,
+  GetProvidersSnapshotRequestMessage,
+  ListAvailableProvidersRequestMessage,
+  ListProviderModelsRequestMessage,
+  ListProviderModesRequestMessage,
+  ProviderDiagnosticRequestMessage,
+  ProviderUsageListRequestMessage,
+  RefreshProvidersSnapshotRequestMessage,
+  RestartServerRequestMessage,
+  ResumeAgentRequestMessage,
+  SendAgentMessageRequest,
+  SendAgentMessageResponseMessage,
+  SetAgentFeatureRequestMessage,
+  SetAgentFeatureResponseMessage,
+  SetAgentModeRequestMessage,
+  SetAgentModeResponseMessage,
+  SetAgentModelRequestMessage,
+  SetAgentModelResponseMessage,
+  SetAgentThinkingRequestMessage,
+  SetAgentThinkingResponseMessage,
+  ShutdownServerRequestMessage,
+  UpdateAgentRequestMessage,
+  UpdateAgentResponseMessage,
+  WaitForFinishRequest,
+} from "./generated/domains/agent-messages.gen.js";
+export type {
+  BranchSuggestionsRequest,
+  BranchSuggestionsResponse,
+  CheckoutCommit,
+  CheckoutCommitFile,
+  CheckoutCommitFileDiffRequest,
+  CheckoutCommitFileDiffResponse,
+  CheckoutCommitRequest,
+  CheckoutCommitResponse,
+  CheckoutCommitsListRequest,
+  CheckoutCommitsListResponse,
+  CheckoutDiffUpdate,
+  CheckoutDiscardChangesRequest,
+  CheckoutDiscardChangesResponse,
+  CheckoutForgeGetCheckDetailsRequest,
+  CheckoutForgeSetAutoMergeRequest,
+  CheckoutForgeSetAutoMergeResponse,
+  CheckoutMergeFromBaseRequest,
+  CheckoutMergeFromBaseResponse,
+  CheckoutMergeRequest,
+  CheckoutMergeResponse,
+  CheckoutPipelineJob,
+  CheckoutPrCreateRequest,
+  CheckoutPrCreateResponse,
+  CheckoutPrMergeRequest,
+  CheckoutPrMergeResponse,
+  CheckoutPrStatusRequest,
+  CheckoutPullRequest,
+  CheckoutPullResponse,
+  CheckoutPushRequest,
+  CheckoutPushResponse,
+  CheckoutRefreshRequest,
+  CheckoutRefreshResponse,
+  CheckoutRenameBranchRequest,
+  CheckoutRenameBranchResponse,
+  CheckoutStatusRequest,
+  CheckoutStatusResponse,
+  CheckoutSwitchBranchRequest,
+  CheckoutSwitchBranchResponse,
+  CheckoutWorktree,
+  CheckoutWorktreesListRequest,
+  CheckoutWorktreesListResponse,
+  ForgeSearchRequest,
+  ForgeSearchResponse,
+  ParsedDiffFile,
+  PullRequestTimelineRequest,
+  StashEntry,
+  StashListRequest,
+  StashListResponse,
+  StashPopRequest,
+  StashPopResponse,
+  StashSaveRequest,
+  StashSaveResponse,
+  SubscribeCheckoutDiffRequest,
+  SubscribeCheckoutDiffResponse,
+  UnsubscribeCheckoutDiffRequest,
+  ValidateBranchRequest,
+  ValidateBranchResponse,
+} from "./generated/domains/checkout-messages.gen.js";
+export type {
+  ChiefGetStatusRequest,
+  ChiefGetStatusResponse,
+  ChiefInboxAckRequest,
+  ChiefInboxAckResponse,
+  ChiefInboxListRequest,
+  ChiefInboxListResponse,
+  ChiefInventoryListRequest,
+  ChiefInventoryListResponse,
+  ChiefSessionListRequest,
+  ChiefSessionListResponse,
+  ChiefSessionManageRequest,
+  ChiefSessionManageResponse,
+  ChiefStatusUpdateMessage,
+  ChiefTriggerRequest,
+  ChiefTriggerResponse,
+} from "./generated/domains/chief-messages.gen.js";
+export type {
+  ConnectionHeartbeatMessage,
+  DaemonAuthPasswordSetResponse,
+  DaemonClientsChanged,
+  DaemonClientsListResponse,
+  DaemonConfigReloadResponse,
+  DaemonGetPairingOfferResponse,
+  DaemonGetStatusResponse,
+  DaemonTailscaleSetRequest,
+  DiagnosticsResponse,
+  PushUnregisterRequest,
+  PushUnregisterResponse,
+  RegisterPushTokenMessage,
+  RpcErrorMessage,
+  StatusMessage,
+} from "./generated/domains/daemon-messages.gen.js";
+export type {
+  FileDownloadTokenRequest,
+  FileDownloadTokenResponse,
+  FileEntryCreateRequest,
+  FileEntryCreateResponse,
+  FileEntryDeleteRequest,
+  FileEntryDeleteResponse,
+  FileEntryDuplicateRequest,
+  FileEntryDuplicateResponse,
+  FileEntryRenameRequest,
+  FileEntryRenameResponse,
+  FileExplorerRequest,
+  FileExplorerResponse,
+  FileSubscribeRequest,
+  FileSubscribeResponse,
+  FileUnsubscribeRequest,
+  FileUnsubscribeResponse,
+  FileUpdate,
+  FileUploadRequest,
+  FileUploadResponse,
+  FileVersion,
+  FileWriteRequest,
+  FileWriteResponse,
+  FileWriteResult,
+  ProjectIcon,
+  ProjectIconGetRequest,
+  ProjectIconGetResponse,
+} from "./generated/domains/file-messages.gen.js";
+export type {
+  GetProvidersSnapshotResponseMessage,
+  ListAvailableProvidersResponse,
+  ListCommandsRequest,
+  ListCommandsResponse,
+  ListProviderFeaturesRequestMessage,
+  ListProviderFeaturesResponseMessage,
+  ListProviderModelsResponseMessage,
+  ListProviderModesResponseMessage,
+  ProviderDiagnosticResponseMessage,
+  ProvidersSnapshotUpdateMessage,
+  RefreshProvidersSnapshotResponseMessage,
+} from "./generated/domains/provider-messages.gen.js";
+export type {
+  ScheduleCreateRequest,
+  ScheduleCreateResponse,
+  ScheduleDeleteRequest,
+  ScheduleDeleteResponse,
+  ScheduleInspectRequest,
+  ScheduleInspectResponse,
+  ScheduleListRequest,
+  ScheduleListResponse,
+  ScheduleLogsRequest,
+  ScheduleLogsResponse,
+  SchedulePauseRequest,
+  SchedulePauseResponse,
+  ScheduleResumeRequest,
+  ScheduleResumeResponse,
+  ScheduleRunOnceRequest,
+  ScheduleRunOnceResponse,
+  ScheduleUpdateRequest,
+  ScheduleUpdateResponse,
+} from "./generated/domains/schedule-rpc.gen.js";
+export type {
+  CaptureTerminalRequest,
+  CaptureTerminalResponse,
+  CreateTerminalRequest,
+  KillTerminalRequest,
+  KillTerminalResponse,
+  ListTerminalsRequest,
+  RenameTerminalRequest,
+  RenameTerminalResponse,
+  SubscribeTerminalRequest,
+  SubscribeTerminalResponse,
+  SubscribeTerminalsRequest,
+  TerminalInput,
+  TerminalShellDetectRequest,
+  TerminalShellDetectResponse,
+  TerminalStreamExit,
+  UnsubscribeTerminalRequest,
+  UnsubscribeTerminalsRequest,
+  WorkspaceScriptListRequest,
+  WorkspaceScriptStartRequest,
+  WorkspaceScriptStopRequest,
+  WorkspaceScriptTunnelCloseRequest,
+  WorkspaceScriptTunnelOpenRequest,
+} from "./generated/domains/terminal-messages.gen.js";
+export type {
+  ArchiveWorkspaceRequest,
+  ArchiveWorkspaceResponseMessage,
+  BySpaceWorktreeArchiveRequest,
+  BySpaceWorktreeArchiveResponse,
+  BySpaceWorktreeListRequest,
+  BySpaceWorktreeListResponse,
+  ChangeRequestCheckoutSource,
+  CreateBySpaceWorktreeRequest,
+  DirectorySuggestionsRequest,
+  FetchWorkspacesRequestMessage,
+  FirstAgentContext,
+  GithubRepository,
+  OpenProjectRequest,
+  ProjectAddRequest,
+  ProjectAddResponse,
+  ProjectCreateDirectoryRequest,
+  ProjectCreateDirectoryResponse,
+  ProjectGithubCloneProtocol,
+  ProjectGithubCloneRequest,
+  ProjectGithubCloneResponse,
+  ProjectIconSetRequest,
+  ProjectIconSetResponse,
+  ProjectIconSource,
+  ProjectListRequestMessage,
+  ProjectListResponseMessage,
+  ProjectRemoveRequest,
+  ProjectRenameRequest,
+  ProjectRenameResponse,
+  ProjectRenameResponsePayload,
+  ScriptStatusUpdateMessage,
+  WorkspaceClearAttentionRequest,
+  WorkspaceCreateRequest,
+  WorkspaceCreateResponse,
+  WorkspaceGithubSearchRepositoriesRequest,
+  WorkspaceGithubSearchRepositoriesResponse,
+  WorkspaceMarkUnreadRequest,
+  WorkspacePinSetRequest,
+  WorkspacePinSetResponse,
+  WorkspacePinSetResponsePayload,
+  WorkspaceProjectDescriptorPayload,
+  WorkspaceRecoveryInspectRequest,
+  WorkspaceRecoveryInspectResponse,
+  WorkspaceRecoveryRestoreRequest,
+  WorkspaceRecoveryRestoreResponse,
+  WorkspaceRecoveryState,
+  WorkspaceScriptHealth,
+  WorkspaceScriptLifecycle,
+  WorkspaceScriptListResponseMessage,
+  WorkspaceScriptPayload,
+  WorkspaceScriptStartResponseMessage,
+  WorkspaceScriptStopResponseMessage,
+  WorkspaceSetupProgressMessage,
+  WorkspaceSetupRunRequest,
+  WorkspaceSetupRunResponseMessage,
+  WorkspaceSetupSnapshot,
+  WorkspaceSetupStatusRequest,
+  WorkspaceSetupStatusResponseMessage,
+  WorkspaceStateBucket,
+} from "./generated/domains/workspace-messages.gen.js";
 
 export type AgentUpdateMessage = Extract<SessionOutboundMessage, { type: "agent_update" }>;
 
-export type WorkspaceSetupProgressMessage = z.infer<typeof WorkspaceSetupProgressMessageSchema>;
-
-export type WorkspaceSetupSnapshot = z.infer<typeof WorkspaceSetupSnapshotSchema>;
-
-export type WorkspaceSetupStatusResponseMessage = z.infer<
-  typeof WorkspaceSetupStatusResponseMessageSchema
->;
-
-export type WorkspaceSetupRunResponseMessage = z.infer<
-  typeof WorkspaceSetupRunResponseMessageSchema
->;
-
-export type AgentStreamMessage = z.infer<typeof AgentStreamMessageSchema>;
-
-export type WorkspaceStateBucket = z.infer<typeof WorkspaceStateBucketSchema>;
-
 export type WorkspaceDescriptorPayload = NormalizedWorkspaceDescriptorPayload;
-
-export type WorkspaceProjectDescriptorPayload = z.infer<
-  typeof WorkspaceProjectDescriptorPayloadSchema
->;
-
-export type ProjectListResponseMessage = z.infer<typeof ProjectListResponseMessageSchema>;
-
-export type WorkspaceScriptLifecycle = z.infer<typeof WorkspaceScriptLifecycleSchema>;
-
-export type WorkspaceScriptHealth = z.infer<typeof WorkspaceScriptHealthSchema>;
-
-export type WorkspaceScriptPayload = z.infer<typeof WorkspaceScriptPayloadSchema>;
 
 export type FetchAgentsResponseMessage = Extract<
   SessionOutboundMessage,
@@ -2105,61 +2354,15 @@ export type FetchAgentHistoryResponseMessage = Extract<
   { type: "agent.history.list.response" }
 >;
 
-export type FetchRecentProviderSessionsResponseMessage = z.infer<
-  typeof FetchRecentProviderSessionsResponseMessageSchema
->;
-
 export type FetchWorkspacesResponseMessage = Extract<
   SessionOutboundMessage,
   { type: "workspace.list.response" }
 >;
 
-export type ProjectAddResponse = z.infer<typeof ProjectAddResponseSchema>;
-
-export type ProjectCreateDirectoryResponse = z.infer<typeof ProjectCreateDirectoryResponseSchema>;
-
-export type ScriptStatusUpdateMessage = z.infer<typeof ScriptStatusUpdateMessageSchema>;
-
 export type OpenProjectResponseMessage = Extract<
   SessionOutboundMessage,
   { type: "project.open.response" }
 >;
-
-export type WorkspaceGithubSearchRepositoriesResponse = z.infer<
-  typeof WorkspaceGithubSearchRepositoriesResponseSchema
->;
-
-export type GithubRepository = z.infer<typeof GithubRepositorySchema>;
-
-export type ProjectGithubCloneResponse = z.infer<typeof ProjectGithubCloneResponseSchema>;
-
-export type WorkspaceScriptListRequest = z.infer<typeof WorkspaceScriptListRequestSchema>;
-
-export type WorkspaceScriptStartRequest = z.infer<typeof WorkspaceScriptStartRequestSchema>;
-
-export type WorkspaceScriptStopRequest = z.infer<typeof WorkspaceScriptStopRequestSchema>;
-
-export type WorkspaceScriptTunnelOpenRequest = z.infer<
-  typeof WorkspaceScriptTunnelOpenRequestSchema
->;
-
-export type WorkspaceScriptTunnelCloseRequest = z.infer<
-  typeof WorkspaceScriptTunnelCloseRequestSchema
->;
-
-export type WorkspaceScriptListResponseMessage = z.infer<
-  typeof WorkspaceScriptListResponseMessageSchema
->;
-
-export type WorkspaceScriptStartResponseMessage = z.infer<
-  typeof WorkspaceScriptStartResponseMessageSchema
->;
-
-export type WorkspaceScriptStopResponseMessage = z.infer<
-  typeof WorkspaceScriptStopResponseMessageSchema
->;
-
-export type ArchiveWorkspaceResponseMessage = z.infer<typeof ArchiveWorkspaceResponseMessageSchema>;
 
 export type FetchAgentResponseMessage = Extract<
   SessionOutboundMessage,
@@ -2171,67 +2374,15 @@ export type FetchAgentTimelineResponseMessage = Extract<
   { type: "agent.timeline.get.response" }
 >;
 
-export type AgentTimelineListPromptsResponseMessage = z.infer<
-  typeof AgentTimelineListPromptsResponseMessageSchema
->;
-
-export type AgentForkContextResponseMessage = z.infer<typeof AgentForkContextResponseMessageSchema>;
-
 export type CancelAgentResponseMessage = Extract<
   SessionOutboundMessage,
   { type: "agent.cancel.response" }
 >;
 
-export type SendAgentMessageResponseMessage = z.infer<typeof SendAgentMessageResponseMessageSchema>;
-
-export type SetAgentModeResponseMessage = z.infer<typeof SetAgentModeResponseMessageSchema>;
-
-export type SetAgentModelResponseMessage = z.infer<typeof SetAgentModelResponseMessageSchema>;
-
-export type SetAgentThinkingResponseMessage = z.infer<typeof SetAgentThinkingResponseMessageSchema>;
-
-export type SetAgentFeatureResponseMessage = z.infer<typeof SetAgentFeatureResponseMessageSchema>;
-
-export type AgentConfigApplyResponseMessage = z.infer<typeof AgentConfigApplyResponseMessageSchema>;
-
-export type AgentHandoffResolveResponseMessage = z.infer<
-  typeof AgentHandoffResolveResponseMessageSchema
->;
-
-export type AgentDetachResponseMessage = z.infer<typeof AgentDetachResponseMessageSchema>;
-
-export type AgentRewindResponseMessage = z.infer<typeof AgentRewindResponseMessageSchema>;
-
-export type UpdateAgentResponseMessage = z.infer<typeof UpdateAgentResponseMessageSchema>;
-
-export type ProjectRenameResponse = z.infer<typeof ProjectRenameResponseSchema>;
-
-export type ProjectIconSetResponse = z.infer<typeof ProjectIconSetResponseSchema>;
-
 export type ProjectRemoveResponse = Extract<
   SessionOutboundMessage,
   { type: "project.remove.response" }
 >;
-
-export type WorkspacePinSetResponse = z.infer<typeof WorkspacePinSetResponseSchema>;
-
-export type WorkspacePinSetResponsePayload = z.infer<typeof WorkspacePinSetResponsePayloadSchema>;
-
-export type WorkspaceRecoveryState = z.infer<typeof WorkspaceRecoveryStateSchema>;
-
-export type WorkspaceRecoveryInspectResponse = z.infer<
-  typeof WorkspaceRecoveryInspectResponseSchema
->;
-
-export type WorkspaceRecoveryRestoreResponse = z.infer<
-  typeof WorkspaceRecoveryRestoreResponseSchema
->;
-
-export type WorkspaceCreateRequest = z.infer<typeof WorkspaceCreateRequestSchema>;
-
-export type WorkspaceCreateResponse = z.infer<typeof WorkspaceCreateResponseSchema>;
-
-export type ProjectRenameResponsePayload = z.infer<typeof ProjectRenameResponsePayloadSchema>;
 
 export type ProjectRemoveResponsePayload = NormalizedProjectRemoveResponsePayload;
 
@@ -2240,266 +2391,11 @@ export type WaitForFinishResponseMessage = Extract<
   { type: "agent.wait_for_finish.response" }
 >;
 
-export type AgentPermissionRequestMessage = z.infer<typeof AgentPermissionRequestMessageSchema>;
-
-export type AgentPermissionResolvedMessage = z.infer<typeof AgentPermissionResolvedMessageSchema>;
-
-export type AgentDeletedMessage = z.infer<typeof AgentDeletedMessageSchema>;
-
-export type ListProviderModelsResponseMessage = z.infer<
-  typeof ListProviderModelsResponseMessageSchema
->;
-
-export type ListProviderModesResponseMessage = z.infer<
-  typeof ListProviderModesResponseMessageSchema
->;
-
-export type ListProviderFeaturesResponseMessage = z.infer<
-  typeof ListProviderFeaturesResponseMessageSchema
->;
-
-export type ListAvailableProvidersResponse = z.infer<typeof ListAvailableProvidersResponseSchema>;
-
-export type DaemonGetStatusResponse = z.infer<typeof DaemonGetStatusResponseSchema>;
-
-export type DaemonGetPairingOfferResponse = z.infer<typeof DaemonGetPairingOfferResponseSchema>;
-
-export type DaemonAuthPasswordSetResponse = z.infer<typeof DaemonAuthPasswordSetResponseSchema>;
-
-export type DaemonTailscaleSetRequest = z.infer<typeof DaemonTailscaleSetRequestSchema>;
-
-export type DaemonClientsListResponse = z.infer<typeof DaemonClientsListResponseSchema>;
-
-export type DaemonClientsChanged = z.infer<typeof DaemonClientsChangedSchema>;
-
-export type DaemonConfigReloadResponse = z.infer<typeof DaemonConfigReloadResponseSchema>;
-
-export type DiagnosticsResponse = z.infer<typeof DiagnosticsResponseSchema>;
-
-export type GetProvidersSnapshotResponseMessage = z.infer<
-  typeof GetProvidersSnapshotResponseMessageSchema
->;
-
-export type ProvidersSnapshotUpdateMessage = z.infer<typeof ProvidersSnapshotUpdateMessageSchema>;
-
-export type RefreshProvidersSnapshotResponseMessage = z.infer<
-  typeof RefreshProvidersSnapshotResponseMessageSchema
->;
-
-export type ProviderDiagnosticResponseMessage = z.infer<
-  typeof ProviderDiagnosticResponseMessageSchema
->;
-
-export type ScheduleCreateResponse = z.infer<typeof ScheduleCreateResponseSchema>;
-
-export type ScheduleListResponse = z.infer<typeof ScheduleListResponseSchema>;
-
-export type ScheduleInspectResponse = z.infer<typeof ScheduleInspectResponseSchema>;
-
-export type ScheduleLogsResponse = z.infer<typeof ScheduleLogsResponseSchema>;
-
-export type SchedulePauseResponse = z.infer<typeof SchedulePauseResponseSchema>;
-
-export type ScheduleResumeResponse = z.infer<typeof ScheduleResumeResponseSchema>;
-
-export type ScheduleDeleteResponse = z.infer<typeof ScheduleDeleteResponseSchema>;
-
-export type ScheduleRunOnceResponse = z.infer<typeof ScheduleRunOnceResponseSchema>;
-
-export type ScheduleUpdateResponse = z.infer<typeof ScheduleUpdateResponseSchema>;
-
 // Type exports for inbound message types
-export type FetchAgentsRequestMessage = z.infer<typeof FetchAgentsRequestMessageSchema>;
-
-export type FetchAgentHistoryRequestMessage = z.infer<typeof FetchAgentHistoryRequestMessageSchema>;
-
-export type FetchRecentProviderSessionsRequestMessage = z.infer<
-  typeof FetchRecentProviderSessionsRequestMessageSchema
->;
-
-export type FetchWorkspacesRequestMessage = z.infer<typeof FetchWorkspacesRequestMessageSchema>;
-
-export type ProjectListRequestMessage = z.infer<typeof ProjectListRequestMessageSchema>;
-
-export type FetchAgentRequestMessage = z.infer<typeof FetchAgentRequestMessageSchema>;
-
-export type AgentForkContextRequestMessage = z.infer<typeof AgentForkContextRequestMessageSchema>;
-
-export type SendAgentMessageRequest = z.infer<typeof SendAgentMessageRequestSchema>;
-
-export type WaitForFinishRequest = z.infer<typeof WaitForFinishRequestSchema>;
-
-export type CreateAgentRequestMessage = z.infer<typeof CreateAgentRequestMessageSchema>;
-
-export type FirstAgentContext = z.infer<typeof FirstAgentContextSchema>;
-
-export type ListProviderModelsRequestMessage = z.infer<
-  typeof ListProviderModelsRequestMessageSchema
->;
-
-export type ListProviderModesRequestMessage = z.infer<typeof ListProviderModesRequestMessageSchema>;
-
-export type ListProviderFeaturesRequestMessage = z.infer<
-  typeof ListProviderFeaturesRequestMessageSchema
->;
-
-export type ListAvailableProvidersRequestMessage = z.infer<
-  typeof ListAvailableProvidersRequestMessageSchema
->;
-
-export type GetProvidersSnapshotRequestMessage = z.infer<
-  typeof GetProvidersSnapshotRequestMessageSchema
->;
-
-export type RefreshProvidersSnapshotRequestMessage = z.infer<
-  typeof RefreshProvidersSnapshotRequestMessageSchema
->;
-
-export type ProviderUsageListRequestMessage = z.infer<typeof ProviderUsageListRequestMessageSchema>;
-
-export type ProviderDiagnosticRequestMessage = z.infer<
-  typeof ProviderDiagnosticRequestMessageSchema
->;
-
-export type ScheduleCreateRequest = z.infer<typeof ScheduleCreateRequestSchema>;
-
-export type ScheduleListRequest = z.infer<typeof ScheduleListRequestSchema>;
-
-export type ScheduleInspectRequest = z.infer<typeof ScheduleInspectRequestSchema>;
-
-export type ScheduleLogsRequest = z.infer<typeof ScheduleLogsRequestSchema>;
-
-export type SchedulePauseRequest = z.infer<typeof SchedulePauseRequestSchema>;
-
-export type ScheduleResumeRequest = z.infer<typeof ScheduleResumeRequestSchema>;
-
-export type ScheduleDeleteRequest = z.infer<typeof ScheduleDeleteRequestSchema>;
-
-export type ScheduleRunOnceRequest = z.infer<typeof ScheduleRunOnceRequestSchema>;
-
-export type ScheduleUpdateRequest = z.infer<typeof ScheduleUpdateRequestSchema>;
-
-export type ResumeAgentRequestMessage = z.infer<typeof ResumeAgentRequestMessageSchema>;
-
-export type DeleteAgentRequestMessage = z.infer<typeof DeleteAgentRequestMessageSchema>;
-
-export type UpdateAgentRequestMessage = z.infer<typeof UpdateAgentRequestMessageSchema>;
-
-export type ProjectIconSource = z.infer<typeof ProjectIconSourceSchema>;
-
-export type ProjectRenameRequest = z.infer<typeof ProjectRenameRequestSchema>;
-
-export type ProjectIconSetRequest = z.infer<typeof ProjectIconSetRequestSchema>;
-
-export type ProjectRemoveRequest = z.infer<typeof ProjectRemoveRequestSchema>;
-
-export type WorkspacePinSetRequest = z.infer<typeof WorkspacePinSetRequestSchema>;
-
-export type WorkspaceRecoveryInspectRequest = z.infer<typeof WorkspaceRecoveryInspectRequestSchema>;
-
-export type WorkspaceRecoveryRestoreRequest = z.infer<typeof WorkspaceRecoveryRestoreRequestSchema>;
-
-export type SetAgentModeRequestMessage = z.infer<typeof SetAgentModeRequestMessageSchema>;
-
-export type SetAgentModelRequestMessage = z.infer<typeof SetAgentModelRequestMessageSchema>;
-
-export type SetAgentThinkingRequestMessage = z.infer<typeof SetAgentThinkingRequestMessageSchema>;
-
-export type SetAgentFeatureRequestMessage = z.infer<typeof SetAgentFeatureRequestMessageSchema>;
-
-export type AgentConfigApplyRequestMessage = z.infer<typeof AgentConfigApplyRequestMessageSchema>;
-
-export type AgentHandoffResolveRequestMessage = z.infer<
-  typeof AgentHandoffResolveRequestMessageSchema
->;
-
-export type AgentDetachRequestMessage = z.infer<typeof AgentDetachRequestMessageSchema>;
-
-export type AgentPermissionResponseMessage = z.infer<typeof AgentPermissionResponseMessageSchema>;
-
-export type CheckoutStatusRequest = z.infer<typeof CheckoutStatusRequestSchema>;
-
-export type CheckoutStatusResponse = z.infer<typeof CheckoutStatusResponseSchema>;
 
 export type CheckoutStatusUpdate = NormalizedCheckoutStatusUpdate;
 
-export type SubscribeCheckoutDiffRequest = z.infer<typeof SubscribeCheckoutDiffRequestSchema>;
-
-export type UnsubscribeCheckoutDiffRequest = z.infer<typeof UnsubscribeCheckoutDiffRequestSchema>;
-
-export type SubscribeCheckoutDiffResponse = z.infer<typeof SubscribeCheckoutDiffResponseSchema>;
-
-export type CheckoutDiffUpdate = z.infer<typeof CheckoutDiffUpdateSchema>;
-
-export type CheckoutCommitRequest = z.infer<typeof CheckoutCommitRequestSchema>;
-
-export type CheckoutCommitResponse = z.infer<typeof CheckoutCommitResponseSchema>;
-
-export type CheckoutMergeRequest = z.infer<typeof CheckoutMergeRequestSchema>;
-
-export type CheckoutMergeResponse = z.infer<typeof CheckoutMergeResponseSchema>;
-
-export type CheckoutMergeFromBaseRequest = z.infer<typeof CheckoutMergeFromBaseRequestSchema>;
-
-export type CheckoutMergeFromBaseResponse = z.infer<typeof CheckoutMergeFromBaseResponseSchema>;
-
-export type CheckoutPullRequest = z.infer<typeof CheckoutPullRequestSchema>;
-
-export type CheckoutPullResponse = z.infer<typeof CheckoutPullResponseSchema>;
-
-export type CheckoutPushRequest = z.infer<typeof CheckoutPushRequestSchema>;
-
-export type CheckoutPushResponse = z.infer<typeof CheckoutPushResponseSchema>;
-
-export type CheckoutRefreshRequest = z.infer<typeof CheckoutRefreshRequestSchema>;
-
-export type CheckoutRefreshResponse = z.infer<typeof CheckoutRefreshResponseSchema>;
-
-export type CheckoutDiscardChangesRequest = z.infer<typeof CheckoutDiscardChangesRequestSchema>;
-
-export type CheckoutDiscardChangesResponse = z.infer<typeof CheckoutDiscardChangesResponseSchema>;
-
-export type CheckoutCommitFile = z.infer<typeof CheckoutCommitFileSchema>;
-
-export type CheckoutCommit = z.infer<typeof CheckoutCommitSchema>;
-
-export type CheckoutCommitsListRequest = z.infer<typeof CheckoutCommitsListRequestSchema>;
-
-export type CheckoutCommitsListResponse = z.infer<typeof CheckoutCommitsListResponseSchema>;
-
-export type CheckoutWorktree = z.infer<typeof CheckoutWorktreeSchema>;
-
-export type CheckoutWorktreesListRequest = z.infer<typeof CheckoutWorktreesListRequestSchema>;
-
-export type CheckoutWorktreesListResponse = z.infer<typeof CheckoutWorktreesListResponseSchema>;
-
-export type CheckoutCommitFileDiffRequest = z.infer<typeof CheckoutCommitFileDiffRequestSchema>;
-
-export type CheckoutCommitFileDiffResponse = z.infer<typeof CheckoutCommitFileDiffResponseSchema>;
-
-export type ParsedDiffFile = z.infer<typeof ParsedDiffFileSchema>;
-
-export type CheckoutPrCreateRequest = z.infer<typeof CheckoutPrCreateRequestSchema>;
-
-export type CheckoutPrCreateResponse = z.infer<typeof CheckoutPrCreateResponseSchema>;
-
-export type CheckoutPrMergeRequest = z.infer<typeof CheckoutPrMergeRequestSchema>;
-
-export type CheckoutPrMergeResponse = z.infer<typeof CheckoutPrMergeResponseSchema>;
-
 export type CheckoutPrMergeMethod = z.infer<typeof CheckoutPrMergeRequestSchema>["mergeMethod"];
-
-export type CheckoutForgeSetAutoMergeRequest = z.infer<
-  typeof CheckoutForgeSetAutoMergeRequestSchema
->;
-
-export type CheckoutForgeSetAutoMergeResponse = z.infer<
-  typeof CheckoutForgeSetAutoMergeResponseSchema
->;
-
-export type CheckoutForgeGetCheckDetailsRequest = z.infer<
-  typeof CheckoutForgeGetCheckDetailsRequestSchema
->;
 
 export type CheckoutCheckDetails = NormalizedCheckoutCheckDetails;
 
@@ -2509,8 +2405,6 @@ export type CheckoutPipeline = NormalizedCheckoutPipeline;
 
 export type CheckoutPipelineStage = NormalizedCheckoutPipelineStage;
 
-export type CheckoutPipelineJob = z.infer<typeof CheckoutPipelineJobSchema>;
-
 export type CheckoutForgeGetCheckDetailsResponse = Extract<
   SessionOutboundMessage,
   { type: "checkout.forge.get_check_details.response" }
@@ -2518,244 +2412,44 @@ export type CheckoutForgeGetCheckDetailsResponse = Extract<
 
 export type PullRequestMergeable = NormalizedCheckoutPrStatus["mergeable"];
 
-export type CheckoutPrStatusRequest = z.infer<typeof CheckoutPrStatusRequestSchema>;
-
 export type CheckoutPrStatusResponse = Extract<
   SessionOutboundMessage,
   { type: "checkout.pr.get_status.response" }
 >;
 
-export type PullRequestTimelineRequest = z.infer<typeof PullRequestTimelineRequestSchema>;
-
 export type PullRequestTimelineItem = NormalizedPullRequestTimelineItem;
 
 export type PullRequestTimelineResponse = NormalizedPullRequestTimelineResponse;
 
-export type CheckoutSwitchBranchRequest = z.infer<typeof CheckoutSwitchBranchRequestSchema>;
-
-export type CheckoutSwitchBranchResponse = z.infer<typeof CheckoutSwitchBranchResponseSchema>;
-
-export type CheckoutRenameBranchRequest = z.infer<typeof CheckoutRenameBranchRequestSchema>;
-
-export type CheckoutRenameBranchResponse = z.infer<typeof CheckoutRenameBranchResponseSchema>;
-
-export type StashSaveRequest = z.infer<typeof StashSaveRequestSchema>;
-
-export type StashSaveResponse = z.infer<typeof StashSaveResponseSchema>;
-
-export type StashPopRequest = z.infer<typeof StashPopRequestSchema>;
-
-export type StashPopResponse = z.infer<typeof StashPopResponseSchema>;
-
-export type StashListRequest = z.infer<typeof StashListRequestSchema>;
-
-export type StashListResponse = z.infer<typeof StashListResponseSchema>;
-
-export type StashEntry = z.infer<typeof StashEntrySchema>;
-
-export type ValidateBranchRequest = z.infer<typeof ValidateBranchRequestSchema>;
-
-export type ValidateBranchResponse = z.infer<typeof ValidateBranchResponseSchema>;
-
-export type BranchSuggestionsRequest = z.infer<typeof BranchSuggestionsRequestSchema>;
-
-export type BranchSuggestionsResponse = z.infer<typeof BranchSuggestionsResponseSchema>;
-
 export type ForgeSearchItem = z.infer<typeof ForgeSearchItemSchema>;
 
-export type ForgeSearchKind = "issue" | "change_request";
-
-export type ForgeSearchRequest = z.infer<typeof ForgeSearchRequestSchema>;
-
-export type ForgeSearchResponse = z.infer<typeof ForgeSearchResponseSchema>;
-
-export type ChangeRequestCheckoutSource = z.infer<typeof ChangeRequestCheckoutSourceSchema>;
-
-export type CreateBySpaceWorktreeRequest =
-  import("./generated/domains/workspace-messages.gen.js").CreateBySpaceWorktreeRequest;
-
-export type DirectorySuggestionsRequest = z.infer<typeof DirectorySuggestionsRequestSchema>;
+export type { ForgeSearchKind } from "./generated/domains/checkout-messages.gen.js";
 
 export type DirectorySuggestionsResponse = Extract<
   SessionOutboundMessage,
   { type: "project.directory.suggest.response" }
 >;
 
-export type BySpaceWorktreeListRequest = z.infer<typeof BySpaceWorktreeListRequestSchema>;
-
-export type BySpaceWorktreeListResponse = z.infer<typeof BySpaceWorktreeListResponseSchema>;
-
-export type BySpaceWorktreeArchiveRequest = z.infer<typeof BySpaceWorktreeArchiveRequestSchema>;
-
-export type BySpaceWorktreeArchiveResponse = z.infer<typeof BySpaceWorktreeArchiveResponseSchema>;
-
-export type WorkspaceSetupStatusRequest = z.infer<typeof WorkspaceSetupStatusRequestSchema>;
-
-export type WorkspaceSetupRunRequest = z.infer<typeof WorkspaceSetupRunRequestSchema>;
-
-export type OpenProjectRequest = z.infer<typeof OpenProjectRequestSchema>;
-
-export type ProjectAddRequest = z.infer<typeof ProjectAddRequestSchema>;
-
-export type ProjectCreateDirectoryRequest = z.infer<typeof ProjectCreateDirectoryRequestSchema>;
-
 export type ProjectCreateDirectoryErrorCode = z.infer<typeof ProjectCreateDirectoryErrorCodeSchema>;
-
-export type WorkspaceGithubSearchRepositoriesRequest = z.infer<
-  typeof WorkspaceGithubSearchRepositoriesRequestSchema
->;
-
-export type ProjectGithubCloneRequest = z.infer<typeof ProjectGithubCloneRequestSchema>;
-
-export type ProjectGithubCloneProtocol = z.infer<typeof ProjectGithubCloneProtocolSchema>;
-
-export type ArchiveWorkspaceRequest = z.infer<typeof ArchiveWorkspaceRequestSchema>;
-
-export type WorkspaceClearAttentionRequest = z.infer<typeof WorkspaceClearAttentionRequestSchema>;
-
-export type WorkspaceMarkUnreadRequest = z.infer<typeof WorkspaceMarkUnreadRequestSchema>;
-
-export type FileExplorerRequest = z.infer<typeof FileExplorerRequestSchema>;
-
-export type FileExplorerResponse = z.infer<typeof FileExplorerResponseSchema>;
-
-export type FileVersion = z.infer<typeof FileVersionSchema>;
-
-export type FileSubscribeRequest = z.infer<typeof FileSubscribeRequestSchema>;
-
-export type FileSubscribeResponse = z.infer<typeof FileSubscribeResponseSchema>;
-
-export type FileUnsubscribeRequest = z.infer<typeof FileUnsubscribeRequestSchema>;
-
-export type FileUnsubscribeResponse = z.infer<typeof FileUnsubscribeResponseSchema>;
-
-export type FileWriteRequest = z.infer<typeof FileWriteRequestSchema>;
-
-export type FileWriteResponse = z.infer<typeof FileWriteResponseSchema>;
-
-export type FileEntryCreateRequest = z.infer<typeof FileEntryCreateRequestSchema>;
-
-export type FileEntryCreateResponse = z.infer<typeof FileEntryCreateResponseSchema>;
-
-export type FileEntryRenameRequest = z.infer<typeof FileEntryRenameRequestSchema>;
-
-export type FileEntryRenameResponse = z.infer<typeof FileEntryRenameResponseSchema>;
-
-export type FileEntryDuplicateRequest = z.infer<typeof FileEntryDuplicateRequestSchema>;
-
-export type FileEntryDuplicateResponse = z.infer<typeof FileEntryDuplicateResponseSchema>;
-
-export type FileEntryDeleteRequest = z.infer<typeof FileEntryDeleteRequestSchema>;
-
-export type FileEntryDeleteResponse = z.infer<typeof FileEntryDeleteResponseSchema>;
-
-export type FileWriteResult = z.infer<typeof FileWriteResultSchema>;
-
-export type FileUpdate = z.infer<typeof FileUpdateSchema>;
-
-export type ProjectIconGetRequest = z.infer<typeof ProjectIconGetRequestSchema>;
-
-export type ProjectIconGetResponse = z.infer<typeof ProjectIconGetResponseSchema>;
-
-export type ProjectIcon = z.infer<typeof ProjectIconSchema>;
-
-export type FileDownloadTokenRequest = z.infer<typeof FileDownloadTokenRequestSchema>;
-
-export type FileDownloadTokenResponse = z.infer<typeof FileDownloadTokenResponseSchema>;
-
-export type FileUploadRequest = z.infer<typeof FileUploadRequestSchema>;
-
-export type FileUploadResponse = z.infer<typeof FileUploadResponseSchema>;
-
-export type RestartServerRequestMessage = z.infer<typeof RestartServerRequestMessageSchema>;
-
-export type ShutdownServerRequestMessage = z.infer<typeof ShutdownServerRequestMessageSchema>;
-
-export type ClearAgentAttentionMessage = z.infer<typeof ClearAgentAttentionMessageSchema>;
 
 export type ClearAgentAttentionResponseMessage = Extract<
   SessionOutboundMessage,
   { type: "agent.clear_attention.response" }
 >;
 
-export type ConnectionHeartbeatMessage = z.infer<typeof ConnectionHeartbeatMessageSchema>;
-
-export type ListCommandsRequest = z.infer<typeof ListCommandsRequestSchema>;
-
-export type ListCommandsResponse = z.infer<typeof ListCommandsResponseSchema>;
-
-export type RegisterPushTokenMessage = z.infer<typeof RegisterPushTokenMessageSchema>;
-
-export type PushUnregisterRequest = z.infer<typeof PushUnregisterRequestSchema>;
-
-export type PushUnregisterResponse = z.infer<typeof PushUnregisterResponseSchema>;
-
-export type ChiefGetStatusRequest = z.infer<typeof ChiefGetStatusRequestSchema>;
-
-export type ChiefGetStatusResponse = z.infer<typeof ChiefGetStatusResponseSchema>;
-
-export type ChiefTriggerRequest = z.infer<typeof ChiefTriggerRequestSchema>;
-
-export type ChiefTriggerResponse = z.infer<typeof ChiefTriggerResponseSchema>;
-
-export type ChiefInventoryListRequest = z.infer<typeof ChiefInventoryListRequestSchema>;
-
-export type ChiefInventoryListResponse = z.infer<typeof ChiefInventoryListResponseSchema>;
-
-export type ChiefInboxAckRequest = z.infer<typeof ChiefInboxAckRequestSchema>;
-
-export type ChiefInboxAckResponse = z.infer<typeof ChiefInboxAckResponseSchema>;
-
-export type ChiefInboxListRequest = z.infer<typeof ChiefInboxListRequestSchema>;
-
-export type ChiefSessionListRequest = z.infer<typeof ChiefSessionListRequestSchema>;
-
-export type ChiefInboxListResponse = z.infer<typeof ChiefInboxListResponseSchema>;
-
-export type ChiefSessionListResponse = z.infer<typeof ChiefSessionListResponseSchema>;
-
-export type ChiefSessionManageRequest = z.infer<typeof ChiefSessionManageRequestSchema>;
-
-export type ChiefSessionManageResponse = z.infer<typeof ChiefSessionManageResponseSchema>;
-
-export type ChiefStatusUpdateMessage = z.infer<typeof ChiefStatusUpdateMessageSchema>;
-
 // Terminal message types
-export type ListTerminalsRequest = z.infer<typeof ListTerminalsRequestSchema>;
 
 export type ListTerminalsResponse = Extract<
   SessionOutboundMessage,
   { type: "terminal.list.response" }
 >;
 
-export type SubscribeTerminalsRequest = z.infer<typeof SubscribeTerminalsRequestSchema>;
-
-export type UnsubscribeTerminalsRequest = z.infer<typeof UnsubscribeTerminalsRequestSchema>;
-
 export type TerminalsChanged = Extract<SessionOutboundMessage, { type: "terminals_changed" }>;
-
-export type CreateTerminalRequest = z.infer<typeof CreateTerminalRequestSchema>;
 
 export type CreateTerminalResponse = Extract<
   SessionOutboundMessage,
   { type: "terminal.create.response" }
 >;
-
-export type RenameTerminalRequest = z.infer<typeof RenameTerminalRequestSchema>;
-
-export type RenameTerminalResponse = z.infer<typeof RenameTerminalResponseSchema>;
-
-export type TerminalShellDetectRequest = z.infer<typeof TerminalShellDetectRequestSchema>;
-
-export type TerminalShellDetectResponse = z.infer<typeof TerminalShellDetectResponseSchema>;
-
-export type SubscribeTerminalRequest = z.infer<typeof SubscribeTerminalRequestSchema>;
-
-export type SubscribeTerminalResponse = z.infer<typeof SubscribeTerminalResponseSchema>;
-
-export type UnsubscribeTerminalRequest = z.infer<typeof UnsubscribeTerminalRequestSchema>;
-
-export type TerminalInput = z.infer<typeof TerminalInputSchema>;
 
 export type TerminalCell = z.infer<typeof TerminalCellSchema>;
 
@@ -2766,18 +2460,6 @@ export type TerminalCursor = z.infer<typeof TerminalCursorSchema>;
 export type TerminalState = z.infer<typeof TerminalStateSchema>;
 
 export type CloseItemsRequest = z.infer<typeof CloseItemsRequestMessageSchema>;
-
-export type CloseItemsResponse = z.infer<typeof CloseItemsResponseSchema>;
-
-export type KillTerminalRequest = z.infer<typeof KillTerminalRequestSchema>;
-
-export type KillTerminalResponse = z.infer<typeof KillTerminalResponseSchema>;
-
-export type CaptureTerminalRequest = z.infer<typeof CaptureTerminalRequestSchema>;
-
-export type CaptureTerminalResponse = z.infer<typeof CaptureTerminalResponseSchema>;
-
-export type TerminalStreamExit = z.infer<typeof TerminalStreamExitSchema>;
 
 // ============================================================================
 // WebSocket Level Messages (wraps session messages)
@@ -2913,11 +2595,6 @@ export const WSTunnelErrorMessageSchema = z.object({
   code: z.string().min(1),
   message: z.string(),
 });
-
-export const WSTunnelHandshakeResponseSchema = z.discriminatedUnion("type", [
-  WSTunnelReadyMessageSchema,
-  WSTunnelErrorMessageSchema,
-]);
 
 export const WSHelloChallengeMessageSchema = z.object({
   type: z.literal("hello.challenge"),
@@ -3382,18 +3059,6 @@ export function normalizeWSOutboundMessage(raw: RawSessionWebSocketMessage): WSO
     };
   }
   return raw;
-}
-
-/**
- * Extract session message from WebSocket message
- * Returns null if message should be handled at WS level only
- */
-export function extractSessionMessage(wsMsg: WSInboundMessage): SessionInboundMessage | null {
-  if (wsMsg.type === "session") {
-    return wsMsg.message;
-  }
-  // Ping is WS-level only.
-  return null;
 }
 
 /**

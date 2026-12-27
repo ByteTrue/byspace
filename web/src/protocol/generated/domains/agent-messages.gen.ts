@@ -469,6 +469,7 @@ export interface ToolCallDetailPayloadUnknown {
 export type UnknownValue = null | boolean | number | string | Array<unknown> | UnknownValueVariant6;
 
 export interface UnknownValueVariant6 {
+  [key: string]: unknown;
 }
 
 export interface AgentPermissionAction {
@@ -675,6 +676,7 @@ export interface ToolCallFailedPayload {
 export type NonNullUnknown = boolean | number | string | Array<unknown> | NonNullUnknownVariant5;
 
 export interface NonNullUnknownVariant5 {
+  [key: string]: unknown;
 }
 
 export interface ToolCallCanceledPayload {

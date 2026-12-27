@@ -46,7 +46,44 @@ export const AGENT_PROFILE_TIERS = ["fast", "standard", "strong"] as const;
 
 export const AgentProfileTierSchema = z.enum(AGENT_PROFILE_TIERS);
 
-export type AgentProfileTier = z.infer<typeof AgentProfileTierSchema>;
+export type {
+  AgentSkillSelection,
+  AgentSkillTargetId,
+} from "../generated/domains/agent-messages.gen.js";
+import type {
+  AgentSkillSelection,
+  AgentSkillTargetId,
+} from "../generated/domains/agent-messages.gen.js";
+import type { AgentProfileTier } from "../generated/domains/daemon-config.gen.js";
+export type { AgentProfileTier };
+import type {
+  AgentProfile,
+  ChiefConfig,
+  ChiefConfigPatch,
+  ChiefDreamConfig,
+  ChiefHeartbeatConfig,
+  ChiefTelegramConfig,
+  DaemonPairingOffer,
+  KeepAwakeLevel,
+  MutableDaemonConfigPatch,
+  RelayEndpoint,
+  RelayEndpointState,
+  RelayEndpointStatus,
+} from "../generated/domains/daemon-messages.gen.js";
+export type {
+  AgentProfile,
+  ChiefConfig,
+  ChiefConfigPatch,
+  ChiefDreamConfig,
+  ChiefHeartbeatConfig,
+  ChiefTelegramConfig,
+  DaemonPairingOffer,
+  KeepAwakeLevel,
+  MutableDaemonConfigPatch,
+  RelayEndpoint,
+  RelayEndpointState,
+  RelayEndpointStatus,
+};
 
 export const DEFAULT_AGENT_PROFILE_TIER: AgentProfileTier = "standard";
 
@@ -80,8 +117,6 @@ export const ChiefTelegramConfigSchema = z
   })
   .passthrough();
 
-export type ChiefTelegramConfig = z.infer<typeof ChiefTelegramConfigSchema>;
-
 export const ChiefTelegramPatchConfigSchema = z
   .object({
     enabled: z.boolean().optional(),
@@ -102,8 +137,6 @@ export const ChiefHeartbeatConfigSchema = z
   })
   .passthrough();
 
-export type ChiefHeartbeatConfig = z.infer<typeof ChiefHeartbeatConfigSchema>;
-
 export const ChiefHeartbeatPatchConfigSchema = z
   .object({
     enabled: z.boolean().optional(),
@@ -121,8 +154,6 @@ export const ChiefDreamConfigSchema = z
     modelOverride: z.string().optional(),
   })
   .passthrough();
-
-export type ChiefDreamConfig = z.infer<typeof ChiefDreamConfigSchema>;
 
 export const ChiefDreamPatchConfigSchema = z
   .object({
@@ -158,8 +189,6 @@ export const ChiefConfigSchema = z
   })
   .passthrough();
 
-export type ChiefConfig = z.infer<typeof ChiefConfigSchema>;
-
 export const ChiefConfigPatchSchema = z
   .object({
     workspace: z.string().nullable().optional(),
@@ -178,8 +207,6 @@ export const ChiefConfigPatchSchema = z
     dream: ChiefDreamPatchConfigSchema.nullable().optional(),
   })
   .passthrough();
-
-export type ChiefConfigPatch = z.infer<typeof ChiefConfigPatchSchema>;
 
 /**
  * A named launch bundle: a provider plus the agent-config values a client would
@@ -212,8 +239,6 @@ export const AgentProfileSchema = z
   })
   .passthrough();
 
-export type AgentProfile = z.infer<typeof AgentProfileSchema>;
-
 // Workspace callers can choose a launch bundle without reading host configuration.
 export const AgentProfileListRequestMessageSchema = z.object({
   type: z.literal("agent.profile.list.request"),
@@ -238,8 +263,6 @@ export const RELAY_ENDPOINT_STATUSES = ["disabled", "reconnecting", "connected",
 
 export const RelayEndpointStatusSchema = z.enum(RELAY_ENDPOINT_STATUSES);
 
-export type RelayEndpointStatus = z.infer<typeof RelayEndpointStatusSchema>;
-
 /**
  * One daemon-wide Relay server the daemon attaches to. Address is the client-facing address
  * pairing links use; internalAddress is the optional address the daemon itself dials.
@@ -254,16 +277,12 @@ export const RelayEndpointSchema = z.object({
   enabled: z.boolean(),
 });
 
-export type RelayEndpoint = z.infer<typeof RelayEndpointSchema>;
-
 /** One endpoint's configuration plus its live outbound state. */
 export const RelayEndpointStateSchema = RelayEndpointSchema.extend({
   status: RelayEndpointStatusSchema,
   lastError: z.string().nullable(),
   connectedSince: z.string().nullable(),
 });
-
-export type RelayEndpointState = z.infer<typeof RelayEndpointStateSchema>;
 
 export const DaemonPairingOfferSchema = z.object({
   endpointId: z.string().min(1),
@@ -273,14 +292,10 @@ export const DaemonPairingOfferSchema = z.object({
   url: z.string().min(1),
 });
 
-export type DaemonPairingOffer = z.infer<typeof DaemonPairingOfferSchema>;
-
 export const AgentSkillSelectionSchema = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("all") }).strict(),
   z.object({ mode: z.literal("custom"), skills: z.array(z.string()) }).strict(),
 ]);
-
-export type AgentSkillSelection = z.infer<typeof AgentSkillSelectionSchema>;
 
 /**
  * Agent homes a selection may target. `agents` is `~/.agents/skills`, which Codex
@@ -290,8 +305,6 @@ export type AgentSkillSelection = z.infer<typeof AgentSkillSelectionSchema>;
 export const AGENT_SKILL_TARGET_IDS = ["agents", "claude"] as const;
 
 export const AgentSkillTargetIdSchema = z.enum(AGENT_SKILL_TARGET_IDS);
-
-export type AgentSkillTargetId = z.infer<typeof AgentSkillTargetIdSchema>;
 
 export const AgentSkillTargetsSchema = z.array(AgentSkillTargetIdSchema);
 
@@ -316,8 +329,6 @@ export const KeepAwakeLevelSchema = z.enum([
   "always-system",
   "always-display",
 ]);
-
-export type KeepAwakeLevel = z.infer<typeof KeepAwakeLevelSchema>;
 
 /**
  * The daemon's own update preferences, as its configuration reports them: every preference
@@ -435,5 +446,3 @@ export type MutableDaemonConfig = MutableDaemonConfigWire & {
   providers: NonNullable<MutableDaemonConfigWire["providers"]>;
   metadataGeneration: MutableMetadataGenerationConfig;
 };
-
-export type MutableDaemonConfigPatch = z.infer<typeof MutableDaemonConfigPatchSchema>;

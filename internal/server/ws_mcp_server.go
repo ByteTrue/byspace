@@ -30,7 +30,7 @@ func (s *Server) sendMCPServerError(ctx context.Context, sink frameSink, request
 func (s *Server) handleMCPServerGetStatus(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.McpServerGetStatusRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "mcp_server.get_status.request") {
+	if req.Type != "" && req.Type != "mcp_server.get_status.request" {
 		return
 	}
 	if s.mcpServer == nil {
@@ -95,7 +95,7 @@ func (s *Server) handleMCPServerConfigure(ctx context.Context, sink frameSink, r
 func (s *Server) handleMCPServerAccessList(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.McpServerAccessListRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "mcp_server.access.list.request") {
+	if req.Type != "" && req.Type != "mcp_server.access.list.request" {
 		return
 	}
 	if s.mcpServer == nil {
@@ -165,7 +165,7 @@ func (s *Server) handleMCPServerTokensCreate(ctx context.Context, sink frameSink
 func (s *Server) handleMCPServerCredentialsRevoke(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req protocoldto.McpServerCredentialsRevokeRequest
 	_ = json.Unmarshal(raw, &req)
-	if !generatedRequestTypeMatches(req.Type, "mcp_server.credentials.revoke.request") {
+	if req.Type != "" && req.Type != "mcp_server.credentials.revoke.request" {
 		return
 	}
 	if s.mcpServer == nil {

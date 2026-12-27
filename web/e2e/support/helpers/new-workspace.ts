@@ -1,5 +1,6 @@
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import type { CreateAgentRequestMessage } from "@/protocol/messages";
+import { CreateAgentRequestMessageSchema } from "@/protocol/domains/agent-messages";
 import type {
   AgentClient,
   DaemonConnection as InternalDaemonConnection,
@@ -731,8 +732,11 @@ export async function delayBrowserWorkspaceCreatedResponse(
 
     ws.onMessage((message) => {
       const sessionMessage = getSessionMessage(message);
-      if (sessionMessage?.type === "agent.create.request")
-        agentRequests.push(sessionMessage as CreateAgentRequestMessage);
+      if (sessionMessage?.type === "agent.create.request") {
+        const parsed = CreateAgentRequestMessageSchema.safeParse(sessionMessage);
+        if (!parsed.success) throw new Error("The agent create request did not match the protocol");
+        agentRequests.push(parsed.data);
+      }
       if (sessionMessage?.type === "workspace.create.request") {
         const requestId = getStringField(sessionMessage, "requestId");
         if (requestId) {
