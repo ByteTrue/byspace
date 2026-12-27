@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/ByteTrue/byspace/internal/authz"
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 )
 
 type hostLinkChannel struct {
@@ -398,21 +399,21 @@ func intersectHostPermissions(parent, ceiling []string) []string {
 }
 
 func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID   string `json:"requestId"`
-		ChannelID   string `json:"channelId"`
-		FlowControl bool   `json:"flowControl"`
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.HostsLinkOpenRequest]("hosts.link.open.request", raw)
+	requestID := ""
+	if decodeErr == nil {
+		requestID = req.RequestId
 	}
-	if err := json.Unmarshal(raw, &req); err != nil || strings.TrimSpace(req.ChannelID) == "" || utf8.RuneCountInString(req.ChannelID) > 256 {
+	if decodeErr != nil || strings.TrimSpace(req.ChannelId) == "" || utf8.RuneCountInString(req.ChannelId) > 256 {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": req.RequestID, "requestType": "hosts.link.open.request",
+			"requestId": requestID, "requestType": "hosts.link.open.request",
 			"code": "invalid_message", "error": "Host channel requires channelId",
 		})
 		return
 	}
 	if s.sinkIsRouted(sink) {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": req.RequestID, "requestType": "hosts.link.open.request",
+			"requestId": req.RequestId, "requestType": "hosts.link.open.request",
 			"code": "unsupported_capability", "error": "Connected hosts support one hop",
 		})
 		return
@@ -433,7 +434,7 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 	if channelCount >= 128 {
 		s.mu.Unlock()
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": req.RequestID, "requestType": "hosts.link.open.request",
+			"requestId": req.RequestId, "requestType": "hosts.link.open.request",
 			"code": "resource_limit", "error": "Too many host channels",
 		})
 		return
@@ -475,17 +476,17 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 	}
 	routeID := newClientSubscriptionID()
 	channel := &hostLinkChannel{
-		routeID: routeID, scopeID: req.ChannelID, parentSink: sink,
+		routeID: routeID, scopeID: req.ChannelId, parentSink: sink,
 		parentPermissions: permissions, parentPrincipalID: principalID, parentAccountID: accountID,
 		parentAccountLabel: accountLabel, parentCredentialID: credentialID,
 		parentAuthMethod: authMethod, parentScope: parentScope,
 		parentProvenDevice: cloneProvenDevice(provenDevice),
 		parentClientType:   clientType, parentServesHostLink: servesHostLink,
-		flowControl: req.FlowControl,
+		flowControl: derefBool(req.FlowControl),
 		done:        make(chan struct{}),
 	}
 	channel.virtualSink = &hostChannelSink{server: s, channel: channel}
-	if req.FlowControl {
+	if derefBool(req.FlowControl) {
 		channel.flow = newHostLinkChannelFlow(func(bytes int64) (func(), bool) {
 			return s.reserveHostLinkShared(sink, bytes)
 		})
@@ -495,8 +496,8 @@ func (s *Server) handleHostsLinkOpen(ctx context.Context, sink frameSink, raw js
 	}
 	s.hostLinkChannels[routeID] = channel
 	s.mu.Unlock()
-	payload := map[string]any{"requestId": req.RequestID, "routeId": routeID}
-	if req.FlowControl {
+	payload := map[string]any{"requestId": req.RequestId, "routeId": routeID}
+	if derefBool(req.FlowControl) {
 		payload["flowControl"] = true
 	}
 	_ = s.sendSessionMsg(ctx, sink, "hosts.link.open.response", payload)
@@ -601,18 +602,15 @@ func (s *Server) closeHostLinkChannelsForSink(parent frameSink) {
 }
 
 func (s *Server) handleHostsLinkAck(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RouteID  string `json:"routeId"`
-		Sequence uint64 `json:"sequence"`
-	}
-	if err := json.Unmarshal(raw, &req); err != nil || req.RouteID == "" || req.Sequence == 0 {
+	req, err := protocoldto.DecodeProtocolRequest[protocoldto.HostsLinkAck]("hosts.link.ack.request", raw)
+	if err != nil || req.RouteId == "" || req.Sequence == 0 {
 		return
 	}
 	s.mu.Lock()
-	channel := s.hostLinkChannels[req.RouteID]
+	channel := s.hostLinkChannels[req.RouteId]
 	s.mu.Unlock()
 	if channel == nil || channel.parentSink != sink || channel.flow == nil {
 		return
 	}
-	channel.flow.acknowledge(req.Sequence)
+	channel.flow.acknowledge(uint64(req.Sequence))
 }

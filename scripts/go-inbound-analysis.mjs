@@ -1736,6 +1736,87 @@ function buildCalleeFlow(project, context, call, callee, tainted, declarations) 
   return flow;
 }
 
+function generatedDecodeCallAt(context, index, rangeEnd) {
+  const tokens = context.file.tokens;
+  if (tokens[index]?.kind !== "ident") return null;
+  const qualifier = tokens[index].value;
+  const imported = context.file.importAliases.get(qualifier);
+  if (!imported || !imported.path.endsWith("/protocoldto")) return null;
+  if (tokens[index + 1]?.value !== ".") return null;
+  const decodeName = tokens[index + 2]?.value;
+  if (decodeName !== "DecodeProtocolRequest" && decodeName !== "DecodeProtocolMessage") return null;
+  if (tokens[index + 3]?.value !== "[" || !context.file.pairs.has(index + 3)) return null;
+  const closeBracket = context.file.pairs.get(index + 3);
+  if (closeBracket >= rangeEnd) return null;
+  let typeName = null;
+  for (let pos = index + 4; pos < closeBracket; pos++) {
+    if (tokens[pos].kind === "ident") typeName = tokens[pos].value;
+  }
+  if (!typeName) return null;
+  return { packageKey: imported.packageKey, typeName };
+}
+
+function assignmentBeforeOnLine(tokens, index) {
+  for (let pos = index - 1; pos >= 0 && tokens[pos].line === tokens[index].line; pos--) {
+    if (tokens[pos].value === ":=" || tokens[pos].value === "=") return pos;
+    if (tokens[pos].value === ";" || tokens[pos].value === "{") return -1;
+  }
+  return -1;
+}
+
+function decodedVariableName(tokens, opIndex) {
+  const lhs = tokens[opIndex - 1];
+  if (lhs?.kind !== "ident" || lhs.value === "_") return null;
+  if (tokens[opIndex - 2]?.value === "," && tokens[opIndex - 3]?.kind === "ident") {
+    return tokens[opIndex - 3].value;
+  }
+  return lhs.value;
+}
+
+function parseGeneratedDecodeAt(context, index, rangeEnd) {
+  const call = generatedDecodeCallAt(context, index, rangeEnd);
+  if (!call) return null;
+  const tokens = context.file.tokens;
+  const opIndex = assignmentBeforeOnLine(tokens, index);
+  if (opIndex < 0) return null;
+  const varName = decodedVariableName(tokens, opIndex);
+  if (!varName) return null;
+  return { ...call, varName, tokenIndex: index };
+}
+
+function recordGeneratedDecodeTarget(project, state, context, decoded) {
+  if (!decoded.packageKey) return;
+  const pkg = project.packages.get(decoded.packageKey);
+  const def = pkg?.types.get(decoded.typeName);
+  if (!def) return;
+  const resolved = structFieldsForType(project, def.type);
+  if (!resolved || resolved.kind !== "struct") return;
+  const existing = state.targets.find(
+    (target) =>
+      target.generated &&
+      target.func === context.func &&
+      target.varName === decoded.varName &&
+      target.typeName === decoded.typeName,
+  );
+  if (existing) {
+    existing.contexts.push({ context, varName: decoded.varName });
+    return;
+  }
+  const target = addTarget(state, {
+    kind: "struct",
+    varName: decoded.varName,
+    func: context.func,
+    file: context.file,
+    fields: resolved.fields,
+    typeName: decoded.typeName,
+    typePackageKey: resolved.typePackageKey ?? decoded.packageKey,
+    contexts: [{ context, varName: decoded.varName }],
+    generated: true,
+    parseToken: decoded.tokenIndex,
+  });
+  target.usedJsonFields = new Set(["type", "requestId"]);
+}
+
 function analyzeInboundContext(project, state, options) {
   const {
     fn,
@@ -1768,6 +1849,12 @@ function analyzeInboundContext(project, state, options) {
   state.contexts.push(context);
   const declarations = collectDeclarations(fn.file, fn, ranges);
   context.declarations = declarations;
+  for (const range of ranges) {
+    for (let index = range.start; index < range.end; index++) {
+      const decoded = parseGeneratedDecodeAt(context, index, range.end);
+      if (decoded) recordGeneratedDecodeTarget(project, state, context, decoded);
+    }
+  }
   const calls = findCallsInRanges(fn.file, ranges);
   const assignments = collectTaintAssignments(fn.file, ranges);
   for (const call of calls) {

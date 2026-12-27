@@ -304,6 +304,43 @@ describe("generated workspace.worktree.create.request validator", () => {
     );
   });
 
+  it("applies the forge default only when omitted and preserves an explicit empty forge", () => {
+    const base = {
+      type: "workspace.worktree.create.request",
+      requestId: "req-forge-default",
+      cwd: "/tmp/project",
+    };
+    const attachment = {
+      type: "forge_issue",
+      mimeType: "application/byspace-forge-issue",
+      number: 1,
+      title: "Issue",
+      url: "https://example.test/issue/1",
+    };
+    const omitted = generated.parse({
+      ...base,
+      firstAgentContext: { attachments: [attachment] },
+    });
+    expect(omitted.firstAgentContext?.attachments?.[0]).toMatchObject({ forge: "github" });
+    expect(
+      CreateBySpaceWorktreeRequestSchema.parse({
+        ...base,
+        firstAgentContext: { attachments: [attachment] },
+      }).firstAgentContext?.attachments?.[0],
+    ).toMatchObject({ forge: "github" });
+    const explicitEmpty = generated.parse({
+      ...base,
+      firstAgentContext: { attachments: [{ ...attachment, forge: "" }] },
+    });
+    expect(explicitEmpty.firstAgentContext?.attachments?.[0]).toMatchObject({ forge: "" });
+    expect(
+      CreateBySpaceWorktreeRequestSchema.parse({
+        ...base,
+        firstAgentContext: { attachments: [{ ...attachment, forge: "" }] },
+      }).firstAgentContext?.attachments?.[0],
+    ).toMatchObject({ forge: "" });
+  });
+
   it("parse throws ValidationError with the generated issue path", () => {
     expect(() =>
       generated.parse({ type: "workspace.worktree.create.request", requestId: "r" }),

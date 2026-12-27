@@ -9,6 +9,21 @@ import (
 	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 )
 
+func mcpPermissionStrings(values []protocoldto.DaemonPermission) []string {
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		out = append(out, string(value))
+	}
+	return out
+}
+
+func mcpPermissionList(values *[]protocoldto.DaemonPermission) []string {
+	if values == nil {
+		return nil
+	}
+	return mcpPermissionStrings(*values)
+}
+
 type mcpWSSubscription struct {
 	ID   string
 	Stop func()
@@ -28,9 +43,8 @@ func (s *Server) sendMCPServerError(ctx context.Context, sink frameSink, request
 }
 
 func (s *Server) handleMCPServerGetStatus(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req protocoldto.McpServerGetStatusRequest
-	_ = json.Unmarshal(raw, &req)
-	if req.Type != "" && req.Type != "mcp_server.get_status.request" {
+	req, err := protocoldto.DecodeProtocolRequest[protocoldto.McpServerGetStatusRequest]("mcp_server.get_status.request", raw)
+	if err != nil {
 		return
 	}
 	if s.mcpServer == nil {
@@ -60,42 +74,53 @@ func (s *Server) handleMCPServerGetStatus(ctx context.Context, sink frameSink, r
 }
 
 func (s *Server) handleMCPServerConfigure(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID        string          `json:"requestId"`
-		Enabled          *bool           `json:"enabled"`
-		TunnelProviderID json.RawMessage `json:"tunnelProviderId"`
-		PublicURL        json.RawMessage `json:"publicUrl"`
-		Auth             json.RawMessage `json:"auth"`
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.McpServerConfigureRequest]("mcp_server.configure.request", raw)
+	if decodeErr != nil {
+		s.sendMCPServerError(ctx, sink, "", "mcp_server.configure.request", newMCPServerError("invalid_config", "Invalid MCP Server configuration."))
+		return
 	}
-	_ = json.Unmarshal(raw, &req)
-	_ = req.Enabled
-	_ = req.TunnelProviderID
-	_ = req.PublicURL
-	_ = req.Auth
 	if s.mcpServer == nil {
-		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.configure.request", newMCPServerError("unavailable", "MCP Server is unavailable."))
+		s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.configure.request", newMCPServerError("unavailable", "MCP Server is unavailable."))
 		return
 	}
-	patch, err := parseMCPServerConfigurePatch(raw)
-	if err != nil {
-		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.configure.request", err)
-		return
+	patch := mcpServerConfigPatch{Enabled: req.Enabled}
+	if req.TunnelProviderId.Present {
+		patch.TunnelProviderIDSet = true
+		if req.TunnelProviderId.Value != nil {
+			patch.TunnelProviderID = req.TunnelProviderId.Value
+		}
+	}
+	if req.PublicUrl.Present {
+		patch.PublicURLSet = true
+		if req.PublicUrl.Value != nil {
+			patch.PublicURL = req.PublicUrl.Value
+		}
+	}
+	if req.Auth != nil {
+		authPatch := &mcpServerAuthPatch{
+			BearerTokens: req.Auth.BearerTokens,
+			OAuth:        req.Auth.Oauth,
+		}
+		if req.Auth.DefaultPermissions != nil {
+			authPatch.DefaultPermissions = mcpPermissionStrings(*req.Auth.DefaultPermissions)
+			authPatch.DefaultPermissionsSet = true
+		}
+		patch.Auth = authPatch
 	}
 	grantor := s.authorizationForRequest(ctx, sink).List()
 	status, err := s.configureMCPServer(patch, grantor)
 	if err != nil {
-		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.configure.request", err)
+		s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.configure.request", err)
 		return
 	}
 	_ = s.sendSessionMsg(ctx, sink, "mcp_server.configure.response", map[string]any{
-		"requestId": req.RequestID, "status": status,
+		"requestId": req.RequestId, "status": status,
 	})
 }
 
 func (s *Server) handleMCPServerAccessList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req protocoldto.McpServerAccessListRequest
-	_ = json.Unmarshal(raw, &req)
-	if req.Type != "" && req.Type != "mcp_server.access.list.request" {
+	req, err := protocoldto.DecodeProtocolRequest[protocoldto.McpServerAccessListRequest]("mcp_server.access.list.request", raw)
+	if err != nil {
 		return
 	}
 	if s.mcpServer == nil {
@@ -131,41 +156,39 @@ func (s *Server) handleMCPServerAccessList(ctx context.Context, sink frameSink, 
 }
 
 func (s *Server) handleMCPServerTokensCreate(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID   string   `json:"requestId"`
-		Label       string   `json:"label"`
-		Permissions []string `json:"permissions"`
-		ExpiresAt   *string  `json:"expiresAt"`
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.McpServerTokensCreateRequest]("mcp_server.tokens.create.request", raw)
+	if decodeErr != nil {
+		s.sendMCPServerError(ctx, sink, "", "mcp_server.tokens.create.request", newMCPServerError("invalid_config", "Invalid token request."))
+		return
 	}
-	_ = json.Unmarshal(raw, &req)
+	permissions := mcpPermissionStrings(req.Permissions)
 	if s.mcpServer == nil {
-		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.tokens.create.request", newMCPServerError("unavailable", "MCP Server is unavailable."))
+		s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.tokens.create.request", newMCPServerError("unavailable", "MCP Server is unavailable."))
 		return
 	}
-	if len(req.Permissions) < 1 || len(req.Permissions) > mcpServerMaxPermissions {
-		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.tokens.create.request", newMCPServerError("invalid_config", "Choose between 1 and 32 permissions."))
+	if len(permissions) < 1 || len(permissions) > mcpServerMaxPermissions {
+		s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.tokens.create.request", newMCPServerError("invalid_config", "Choose between 1 and 32 permissions."))
 		return
 	}
-	for _, permission := range req.Permissions {
+	for _, permission := range permissions {
 		if !isValidMCPPermission(permission) {
-			s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.tokens.create.request", newMCPServerError("invalid_config", "Unknown permission: "+permission))
+			s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.tokens.create.request", newMCPServerError("invalid_config", "Unknown permission: "+permission))
 			return
 		}
 	}
-	credential, token, err := s.mcpServer.createToken(req.Label, req.Permissions, req.ExpiresAt, s.authorizationForRequest(ctx, sink).List())
+	credential, token, err := s.mcpServer.createToken(req.Label, permissions, req.ExpiresAt, s.authorizationForRequest(ctx, sink).List())
 	if err != nil {
-		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.tokens.create.request", err)
+		s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.tokens.create.request", err)
 		return
 	}
 	_ = s.sendSessionMsg(ctx, sink, "mcp_server.tokens.create.response", map[string]any{
-		"requestId": req.RequestID, "credential": credential, "token": token,
+		"requestId": req.RequestId, "credential": credential, "token": token,
 	})
 }
 
 func (s *Server) handleMCPServerCredentialsRevoke(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req protocoldto.McpServerCredentialsRevokeRequest
-	_ = json.Unmarshal(raw, &req)
-	if req.Type != "" && req.Type != "mcp_server.credentials.revoke.request" {
+	req, err := protocoldto.DecodeProtocolRequest[protocoldto.McpServerCredentialsRevokeRequest]("mcp_server.credentials.revoke.request", raw)
+	if err != nil {
 		return
 	}
 	if s.mcpServer == nil {
@@ -179,74 +202,70 @@ func (s *Server) handleMCPServerCredentialsRevoke(ctx context.Context, sink fram
 }
 
 func (s *Server) handleMCPServerApprovalsDecide(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID   string   `json:"requestId"`
-		ApprovalID  string   `json:"approvalId"`
-		Decision    string   `json:"decision"`
-		Permissions []string `json:"permissions"`
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.McpServerApprovalsDecideRequest]("mcp_server.approvals.decide.request", raw)
+	if decodeErr != nil {
+		s.sendMCPServerError(ctx, sink, "", "mcp_server.approvals.decide.request", newMCPServerError("invalid_config", "Invalid approval decision."))
+		return
 	}
-	_ = json.Unmarshal(raw, &req)
+	permissions := mcpPermissionList(req.Permissions)
 	if s.mcpServer == nil {
-		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.approvals.decide.request", newMCPServerError("unavailable", "MCP Server is unavailable."))
+		s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.approvals.decide.request", newMCPServerError("unavailable", "MCP Server is unavailable."))
 		return
 	}
 	approve := req.Decision == "approve"
-	if req.Decision != "approve" && req.Decision != "deny" {
-		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.approvals.decide.request", newMCPServerError("invalid_config", "Decision must be approve or deny."))
-		return
-	}
-	if approve && len(req.Permissions) == 0 {
-		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.approvals.decide.request", newMCPServerError("invalid_config", "Choose what the app may do."))
+	if approve && len(permissions) == 0 {
+		s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.approvals.decide.request", newMCPServerError("invalid_config", "Choose what the app may do."))
 		return
 	}
 	if approve {
-		if len(req.Permissions) > mcpServerMaxPermissions {
-			s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.approvals.decide.request", newMCPServerError("invalid_config", "Set at most 32 permissions."))
+		if len(permissions) > mcpServerMaxPermissions {
+			s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.approvals.decide.request", newMCPServerError("invalid_config", "Set at most 32 permissions."))
 			return
 		}
-		for _, permission := range req.Permissions {
+		for _, permission := range permissions {
 			if !isValidMCPPermission(permission) {
-				s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.approvals.decide.request", newMCPServerError("invalid_config", "Unknown permission: "+permission))
+				s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.approvals.decide.request", newMCPServerError("invalid_config", "Unknown permission: "+permission))
 				return
 			}
 		}
 	}
-	if err := s.mcpServer.decideApproval(req.ApprovalID, approve, req.Permissions, s.authorizationForRequest(ctx, sink).List()); err != nil {
-		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.approvals.decide.request", err)
+	if err := s.mcpServer.decideApproval(req.ApprovalId, approve, permissions, s.authorizationForRequest(ctx, sink).List()); err != nil {
+		s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.approvals.decide.request", err)
 		return
 	}
 	_ = s.sendSessionMsg(ctx, sink, "mcp_server.approvals.decide.response", map[string]any{
-		"requestId": req.RequestID, "approvalId": req.ApprovalID,
+		"requestId": req.RequestId, "approvalId": req.ApprovalId,
 	})
 }
 
 func (s *Server) handleMCPServerApprovalCodesCreate(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID   string   `json:"requestId"`
-		Permissions []string `json:"permissions"`
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.McpServerApprovalCodesCreateRequest]("mcp_server.approval_codes.create.request", raw)
+	if decodeErr != nil {
+		s.sendMCPServerError(ctx, sink, "", "mcp_server.approval_codes.create.request", newMCPServerError("invalid_config", "Invalid approval code request."))
+		return
 	}
-	_ = json.Unmarshal(raw, &req)
+	permissions := mcpPermissionStrings(req.Permissions)
 	if s.mcpServer == nil {
-		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.approval_codes.create.request", newMCPServerError("unavailable", "MCP Server is unavailable."))
+		s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.approval_codes.create.request", newMCPServerError("unavailable", "MCP Server is unavailable."))
 		return
 	}
-	if len(req.Permissions) < 1 || len(req.Permissions) > mcpServerMaxPermissions {
-		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.approval_codes.create.request", newMCPServerError("invalid_config", "Choose between 1 and 32 permissions."))
+	if len(permissions) < 1 || len(permissions) > mcpServerMaxPermissions {
+		s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.approval_codes.create.request", newMCPServerError("invalid_config", "Choose between 1 and 32 permissions."))
 		return
 	}
-	for _, permission := range req.Permissions {
+	for _, permission := range permissions {
 		if !isValidMCPPermission(permission) {
-			s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.approval_codes.create.request", newMCPServerError("invalid_config", "Unknown permission: "+permission))
+			s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.approval_codes.create.request", newMCPServerError("invalid_config", "Unknown permission: "+permission))
 			return
 		}
 	}
-	code, expiresAt, err := s.mcpServer.createApprovalCode(req.Permissions, s.authorizationForRequest(ctx, sink).List())
+	code, expiresAt, err := s.mcpServer.createApprovalCode(permissions, s.authorizationForRequest(ctx, sink).List())
 	if err != nil {
-		s.sendMCPServerError(ctx, sink, req.RequestID, "mcp_server.approval_codes.create.request", err)
+		s.sendMCPServerError(ctx, sink, req.RequestId, "mcp_server.approval_codes.create.request", err)
 		return
 	}
 	_ = s.sendSessionMsg(ctx, sink, "mcp_server.approval_codes.create.response", map[string]any{
-		"requestId": req.RequestID, "code": code, "expiresAt": expiresAt,
+		"requestId": req.RequestId, "code": code, "expiresAt": expiresAt,
 	})
 }
 

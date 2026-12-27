@@ -46,9 +46,8 @@ func (s *Server) yieldChiefReview(ctx context.Context, mp *managedAgent) error {
 }
 
 func (s *Server) handleChiefGetStatus(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req protocoldto.ChiefGetStatusRequest
-	_ = json.Unmarshal(raw, &req)
-	if req.Type != "" && req.Type != "chief.get_status.request" {
+	req, err := protocoldto.DecodeProtocolRequest[protocoldto.ChiefGetStatusRequest]("chief.get_status.request", raw)
+	if err != nil {
 		return
 	}
 	var status any
@@ -71,9 +70,8 @@ func (s *Server) reloadChiefSessions(ctx context.Context) ([]string, error) {
 }
 
 func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req protocoldto.ChiefTriggerRequest
-	_ = json.Unmarshal(raw, &req)
-	if req.Type != "" && req.Type != "chief.trigger.request" {
+	req, err := protocoldto.DecodeProtocolRequest[protocoldto.ChiefTriggerRequest]("chief.trigger.request", raw)
+	if err != nil {
 		return
 	}
 	action := string(req.Action)
@@ -309,25 +307,32 @@ func (s *Server) inboxTurnID(mp *managedAgent, id string) string {
 }
 
 func (s *Server) handleChiefInboxAck(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req protocoldto.ChiefInboxAckRequest
-	err := json.Unmarshal(raw, &req)
-	if err == nil && req.Type != "" && req.Type != "chief.inbox.ack.request" {
+	req, err := protocoldto.DecodeProtocolRequest[protocoldto.ChiefInboxAckRequest]("chief.inbox.ack.request", raw)
+	if err != nil {
+		var fallback struct {
+			RequestID string `json:"requestId"`
+			BatchID   string `json:"batchId"`
+		}
+		_ = json.Unmarshal(raw, &fallback)
+		_ = s.sendSessionMsg(ctx, sink, "chief.inbox.ack.response", map[string]any{
+			"requestId": fallback.RequestID, "batchId": fallback.BatchID, "error": err.Error(),
+		})
 		return
 	}
-	if err == nil {
-		err = s.chief.ackInbox(req.BatchId)
+	if err := s.chief.ackInbox(req.BatchId); err != nil {
+		_ = s.sendSessionMsg(ctx, sink, "chief.inbox.ack.response", map[string]any{
+			"requestId": req.RequestId, "batchId": req.BatchId, "error": err.Error(),
+		})
+		return
 	}
-	payload := map[string]any{"requestId": req.RequestId, "batchId": req.BatchId, "error": nil}
-	if err != nil {
-		payload["error"] = err.Error()
-	}
-	_ = s.sendSessionMsg(ctx, sink, "chief.inbox.ack.response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "chief.inbox.ack.response", map[string]any{
+		"requestId": req.RequestId, "batchId": req.BatchId, "error": nil,
+	})
 }
 
 func (s *Server) handleChiefInboxList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req protocoldto.ChiefInboxListRequest
-	_ = json.Unmarshal(raw, &req)
-	if req.Type != "" && req.Type != "chief.inbox.list.request" {
+	req, err := protocoldto.DecodeProtocolRequest[protocoldto.ChiefInboxListRequest]("chief.inbox.list.request", raw)
+	if err != nil {
 		return
 	}
 	items, err := s.chief.listInbox()
@@ -359,9 +364,8 @@ func (s *Server) releaseAgentSettlement(mp *managedAgent) {
 }
 
 func (s *Server) handleChiefInventoryList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req protocoldto.ChiefInventoryListRequest
-	_ = json.Unmarshal(raw, &req)
-	if req.Type != "" && req.Type != "chief.inventory.list.request" {
+	req, err := protocoldto.DecodeProtocolRequest[protocoldto.ChiefInventoryListRequest]("chief.inventory.list.request", raw)
+	if err != nil {
 		return
 	}
 	commands, err := s.chief.nativeCommandsForTelegram(s.chief.rpcSessionKey(derefString(req.SessionKey)))
@@ -389,16 +393,14 @@ func (s *Server) handleChiefInventoryList(ctx context.Context, sink frameSink, r
 }
 
 func (s *Server) handleChiefSessionList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID  string `json:"requestId"`
-		SessionKey string `json:"sessionKey"`
-		All        bool   `json:"all"`
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.ChiefSessionListRequest]("chief.session.list.request", raw)
+	if decodeErr != nil {
+		return
 	}
-	_ = json.Unmarshal(raw, &req)
-	sessionKey := s.chief.rpcSessionKey(req.SessionKey)
+	sessionKey := s.chief.rpcSessionKey(derefString(req.SessionKey))
 	sessions, err := s.chief.listChiefNativeSessions(ctx, sessionKey)
 	payload := map[string]any{
-		"requestId": req.RequestID, "provider": s.chief.loadConfig().Provider,
+		"requestId": req.RequestId, "provider": s.chief.loadConfig().Provider,
 		"sessions": []any{}, "archivedCount": 0, "error": nil,
 	}
 	if err != nil {
@@ -410,7 +412,7 @@ func (s *Server) handleChiefSessionList(ctx context.Context, sink frameSink, raw
 			active, main, archived := chiefNativeTags(session, sessionKey)
 			if archived && !active && !main {
 				archivedCount++
-				if !req.All {
+				if !derefBool(req.All) {
 					continue
 				}
 			}
@@ -435,18 +437,15 @@ func (s *Server) handleChiefSessionList(ctx context.Context, sink frameSink, raw
 }
 
 func (s *Server) handleChiefSessionManage(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID  string `json:"requestId"`
-		SessionKey string `json:"sessionKey"`
-		Action     string `json:"action"`
-		Target     string `json:"target"`
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.ChiefSessionManageRequest]("chief.session.manage.request", raw)
+	if decodeErr != nil {
+		return
 	}
-	_ = json.Unmarshal(raw, &req)
-	sessionKey := s.chief.rpcSessionKey(req.SessionKey)
-	action := strings.ToLower(strings.TrimSpace(req.Action))
-	target := strings.TrimSpace(req.Target)
+	sessionKey := s.chief.rpcSessionKey(derefString(req.SessionKey))
+	action := strings.ToLower(strings.TrimSpace(string(req.Action)))
+	target := strings.TrimSpace(derefString(req.Target))
 	response := map[string]any{
-		"requestId": req.RequestID, "action": action, "sessionKey": sessionKey,
+		"requestId": req.RequestId, "action": action, "sessionKey": sessionKey,
 		"sessionId": nil, "count": 0, "error": nil,
 	}
 	var actionErr error
@@ -570,7 +569,7 @@ func (s *Server) handleChiefSessionManage(ctx context.Context, sink frameSink, r
 		}
 		response["count"] = count
 	default:
-		actionErr = fmt.Errorf("unsupported Chief session action %q", req.Action)
+		actionErr = fmt.Errorf("unsupported Chief session action %q", string(req.Action))
 	}
 	if actionErr != nil {
 		response["error"] = actionErr.Error()

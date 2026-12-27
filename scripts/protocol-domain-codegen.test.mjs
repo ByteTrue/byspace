@@ -1,4 +1,3 @@
-/* eslint-disable complexity, max-depth -- exhaustive structural sample generator for Zod parity */
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -72,8 +71,8 @@ test("protocol domain generation is deterministic and committed artifacts are cu
   const generatedGo = [...first.keys()].filter((file) =>
     file.startsWith("internal/protocol/protocoldto/"),
   );
-  assert.equal(generatedTs.length, PROTOCOL_DOMAINS.length + 1);
-  assert.equal(generatedGo.length, PROTOCOL_DOMAINS.length + 1);
+  assert.equal(generatedTs.length, PROTOCOL_DOMAINS.length + 2);
+  assert.equal(generatedGo.length, PROTOCOL_DOMAINS.length + 2);
   assert.ok(!first.has("web/src/protocol/generated/domains/workspace-worktree-create.gen.ts"));
   assert.ok(!first.has("internal/protocol/protocoldto/workspace_worktree_create.gen.go"));
 });
@@ -268,45 +267,47 @@ test("generated TypeScript validators match the canonical Zod schema across all 
     "origin/main",
   ];
 
+  function stringLengthFits(schema, value) {
+    const minOk = schema.minLength === undefined || value.length >= schema.minLength;
+    const maxOk = schema.maxLength === undefined || value.length <= schema.maxLength;
+    return minOk && maxOk;
+  }
+
+  function repeatPatternCandidate(base, regex, schema) {
+    for (let count = 1; count <= 3; count++) {
+      const value = base.repeat(count);
+      if (regex.test(value) && stringLengthFits(schema, value)) return value;
+    }
+    return null;
+  }
+
+  function samplePatternString(schema) {
+    const regex = new RegExp(schema.pattern, schema.patternFlags || "");
+    const direct = candidateStrings.find(
+      (value) => regex.test(value) && stringLengthFits(schema, value),
+    );
+    if (direct !== undefined) return direct;
+    for (const base of candidateStrings) {
+      if (!regex.test(base)) continue;
+      const repeated = repeatPatternCandidate(base, regex, schema);
+      if (repeated !== null) return repeated;
+    }
+    return null;
+  }
+
+  function sampleBoundedString(schema) {
+    const minimum = schema.minLength ?? 1;
+    const maximum = schema.maxLength ?? minimum;
+    const length = Math.min(Math.max(minimum, 1), maximum);
+    if (schema.minLength === 0 && schema.maxLength === 0) return "";
+    return "a".repeat(length);
+  }
+
   function sampleString(schema) {
     if (schema.format === "guid") return "123e4567-e89b-12d3-a456-426614174000";
-    let candidate = null;
-    if (schema.pattern !== undefined) {
-      const regex = new RegExp(schema.pattern, schema.patternFlags || "");
-      for (const value of candidateStrings) {
-        if (
-          regex.test(value) &&
-          (schema.minLength === undefined || value.length >= schema.minLength) &&
-          (schema.maxLength === undefined || value.length <= schema.maxLength)
-        ) {
-          candidate = value;
-          break;
-        }
-      }
-      if (candidate === null) {
-        for (const base of candidateStrings) {
-          if (!regex.test(base)) continue;
-          for (let count = 1; count <= 3; count++) {
-            const value = base.repeat(count);
-            if (
-              regex.test(value) &&
-              (schema.minLength === undefined || value.length >= schema.minLength) &&
-              (schema.maxLength === undefined || value.length <= schema.maxLength)
-            ) {
-              candidate = value;
-              break;
-            }
-          }
-          if (candidate !== null) break;
-        }
-      }
-      if (candidate === null) return undefined;
-    } else {
-      let length = schema.minLength ?? 1;
-      if (schema.maxLength !== undefined) length = Math.min(Math.max(length, 1), schema.maxLength);
-      candidate = "a".repeat(length);
-      if (schema.minLength === 0 && schema.maxLength === 0) candidate = "";
-    }
+    const candidate =
+      schema.pattern === undefined ? sampleBoundedString(schema) : samplePatternString(schema);
+    if (candidate === null) return undefined;
     return schema.trimmed ? ` ${candidate} ` : candidate;
   }
 
@@ -331,6 +332,49 @@ test("generated TypeScript validators match the canonical Zod schema across all 
     return value;
   }
 
+  function sampleArrayType(contract, type, depth, seen, mode) {
+    const count = type.minItems ?? 0;
+    const length = mode === "full" && count === 0 ? 1 : count;
+    const values = [];
+    for (let index = 0; index < length; index++) {
+      const item = sampleType(contract, type.items, depth + 1, seen, mode);
+      if (item === undefined) return undefined;
+      values.push(item);
+    }
+    return values;
+  }
+
+  function sampleRecordType(contract, type, depth, seen, mode) {
+    if (mode !== "full") return {};
+    const keySchema = type.keys ?? { kind: "string" };
+    const rawKey = keySchema.kind === "string" ? sampleString(keySchema) : "k";
+    if (rawKey === undefined) return {};
+    const key = rawKey.trim();
+    if (key === "") return {};
+    const value = sampleType(contract, type.values, depth + 1, seen, mode);
+    if (value === undefined) return {};
+    return { [key.slice(0, 8)]: value };
+  }
+
+  function sampleRefTarget(contract, target, depth, seen, mode) {
+    if (target.kind === "object") return sampleObject(contract, target, depth, seen, mode);
+    if (target.kind === "discriminatedUnion" || target.kind === "union") {
+      return sampleUnion(contract, target, depth, seen, mode);
+    }
+    if (target.kind === "enum") return target.values[0];
+    if (target.kind === "literal") return target.value;
+    return undefined;
+  }
+
+  function sampleRefType(contract, type, depth, seen, mode) {
+    const count = seen.get(type.name) ?? 0;
+    if (count > 2) return undefined;
+    seen.set(type.name, count + 1);
+    const out = sampleRefTarget(contract, contract.types[type.name], depth, seen, mode);
+    seen.set(type.name, count);
+    return out;
+  }
+
   function sampleType(contract, type, depth, seen, mode) {
     if (depth > 12) return undefined;
     switch (type.kind) {
@@ -348,42 +392,12 @@ test("generated TypeScript validators match the canonical Zod schema across all 
         return { x: 1 };
       case "json":
         return { a: [1, "x", null, true] };
-      case "array": {
-        const count = type.minItems ?? 0;
-        const length = mode === "full" && count === 0 ? 1 : count;
-        const values = [];
-        for (let index = 0; index < length; index++) {
-          const item = sampleType(contract, type.items, depth + 1, seen, mode);
-          if (item === undefined) return undefined;
-          values.push(item);
-        }
-        return values;
-      }
-      case "record": {
-        if (mode !== "full") return {};
-        const keySchema = type.keys ?? { kind: "string" };
-        const rawKey = keySchema.kind === "string" ? sampleString(keySchema) : "k";
-        if (rawKey === undefined) return {};
-        const key = rawKey.trim();
-        if (key === "") return {};
-        const value = sampleType(contract, type.values, depth + 1, seen, mode);
-        if (value === undefined) return {};
-        return { [key.slice(0, 8)]: value };
-      }
-      case "ref": {
-        const count = seen.get(type.name) ?? 0;
-        if (count > 2) return undefined;
-        seen.set(type.name, count + 1);
-        const target = contract.types[type.name];
-        let out;
-        if (target.kind === "object") out = sampleObject(contract, target, depth, seen, mode);
-        else if (target.kind === "discriminatedUnion" || target.kind === "union") {
-          out = sampleUnion(contract, target, depth, seen, mode);
-        } else if (target.kind === "enum") out = target.values[0];
-        else if (target.kind === "literal") out = target.value;
-        seen.set(type.name, count);
-        return out;
-      }
+      case "array":
+        return sampleArrayType(contract, type, depth, seen, mode);
+      case "record":
+        return sampleRecordType(contract, type, depth, seen, mode);
+      case "ref":
+        return sampleRefType(contract, type, depth, seen, mode);
       case "discriminatedUnion":
         return sampleDiscriminated(contract, type, depth, seen, mode);
       case "union":
@@ -453,16 +467,18 @@ test("generated TypeScript validators match the canonical Zod schema across all 
     return undefined;
   }
 
+  function addUnionExtraFields(contract, schema, value, depth, seen, mode) {
+    for (const field of schema.extraFields ?? []) {
+      const extra = sampleField(contract, field, depth + 1, seen, mode);
+      if (extra !== undefined) value[field.name] = extra;
+    }
+  }
+
   function sampleUnion(contract, schema, depth, seen, mode) {
     for (const variant of schema.variants) {
       const value = sampleType(contract, variant, depth, seen, mode);
       if (value !== undefined) {
-        if (schema.extraFields?.length) {
-          for (const field of schema.extraFields) {
-            const extra = sampleField(contract, field, depth + 1, seen, mode);
-            if (extra !== undefined) value[field.name] = extra;
-          }
-        }
+        addUnionExtraFields(contract, schema, value, depth, seen, mode);
         return value;
       }
     }
@@ -1001,6 +1017,36 @@ test("generated TypeScript preserves open passthrough object index signatures", 
   assert.ok(output.includes("[key: string]: unknown;"));
 });
 
+test("generated domain files do not redeclare types across domains", () => {
+  const generatedDir = resolve(ROOT, "web/src/protocol/generated/domains");
+  const declarations = new Map();
+  for (const file of readdirSync(generatedDir).sort()) {
+    if (!file.endsWith(".gen.ts")) continue;
+    const source = readFileSync(resolve(generatedDir, file), "utf8");
+    for (const match of source.matchAll(/^export (?:type|interface|class) (\w+)/gm)) {
+      const name = match[1];
+      if (!declarations.has(name)) declarations.set(name, []);
+      declarations.get(name).push(file);
+    }
+  }
+  const duplicates = [...declarations.entries()].filter(([, files]) => files.length > 1);
+  assert.deepEqual(
+    duplicates,
+    [],
+    `declare shared generated types once in shared.gen.ts and re-export them from domains:\n${duplicates
+      .map(([name, files]) => `${name}: ${files.join(", ")}`)
+      .join("\n")}`,
+  );
+  const shared = readFileSync(resolve(generatedDir, "shared.gen.ts"), "utf8");
+  for (const name of ["AgentSkillSelection", "DaemonPermission", "TunnelExposureState"]) {
+    assert.match(
+      shared,
+      new RegExp(`^export (?:type|interface) ${name}\\b`, "m"),
+      `${name} belongs in shared.gen.ts`,
+    );
+  }
+});
+
 test("production protocol modules reuse generated types instead of redeclaring them", () => {
   const generatedTypes = new Set();
   const generatedDir = resolve(ROOT, "web/src/protocol/generated/domains");
@@ -1056,12 +1102,22 @@ test("production protocol modules reuse generated types instead of redeclaring t
   assert.deepEqual(staleRetained, [], "remove stale retained-type exceptions");
 });
 
-test("production wiring imports generated request validators, types and Go DTOs", () => {
+test("production wiring uses generated validators, types and Go request decoders", () => {
+  const outboundValidator = readFileSync(
+    resolve(ROOT, "web/src/protocol/validation/ws-outbound.ts"),
+    "utf8",
+  );
+  assert.match(outboundValidator, /generatedOutboundProtocolSchemas/);
+  assert.match(outboundValidator, /generatedSchemaFor\(/);
+  assert.ok(
+    !outboundValidator.includes("as unknown as"),
+    "outbound validation must not bypass generated schema typing with double assertions",
+  );
   const daemonConnection = readFileSync(
     resolve(ROOT, "web/src/daemon/daemon-connection.ts"),
     "utf8",
   );
-  assert.match(daemonConnection, /generatedProtocolSchemas/);
+  assert.match(daemonConnection, /generatedInboundProtocolSchemas/);
   assert.match(daemonConnection, /validateGeneratedRequest\(/);
   assert.ok(
     daemonConnection.includes(
@@ -1093,26 +1149,149 @@ test("production wiring imports generated request validators, types and Go DTOs"
     const source = readFileSync(resolve(ROOT, file), "utf8");
     assert.ok(source.includes(`generated/domains/${generated}`), `${file} must wire ${generated}`);
   }
-  const goWiring = [
-    ["internal/server/ws_hosts.go", "HostsListRequest"],
-    ["internal/server/ws_project.go", "ProjectRenameRequest"],
-    ["internal/server/ws_agent.go", "BySpaceWorktreeListRequest"],
-    ["internal/server/ws_access.go", "AccessPolicySetRequest"],
-    ["internal/server/chief_server.go", "ChiefTriggerRequest"],
-    ["internal/server/tunnel_exposures.go", "TunnelExposureOpenRequest"],
-    ["internal/server/ws_workspace.go", "ListTerminalsRequest"],
-    ["internal/server/ws_git_system.go", "CaptureTerminalRequest"],
-    ["internal/server/ws_mcp_server.go", "McpServerGetStatusRequest"],
-    ["internal/server/server.go", "PingMessage"],
-    ["internal/server/daemon_clients.go", "DaemonClientsListRequest"],
-    ["internal/server/tailscale.go", "DaemonTailscaleSetRequest"],
-  ];
-  for (const [file, dtoType] of goWiring) {
-    const source = readFileSync(resolve(ROOT, file), "utf8");
-    assert.ok(source.includes("protocoldto."), `${file} must import generated Go DTOs`);
+
+  const firstAgentSource = readFileSync(
+    resolve(ROOT, "internal/server/workspace_first_agent.go"),
+    "utf8",
+  );
+  assert.match(firstAgentSource, /protocoldto\.ValidateProtocolType\("FirstAgentContext"/);
+  for (const removed of [
+    "validatePromptAttachmentFields",
+    "parseFirstAgentAttachment",
+    "firstAgentRequiredObject",
+    "promptAttachmentPolicies",
+  ]) {
     assert.ok(
-      source.includes(`protocoldto.${dtoType}`),
-      `${file} must decode through generated ${dtoType}`,
+      !firstAgentSource.includes(removed),
+      `first-agent validation must not keep a second structural policy (${removed})`,
     );
   }
+  const decodeSourceFiles = readdirSync(resolve(ROOT, "internal/server"))
+    .filter((file) => file.endsWith(".go") && !file.endsWith("_test.go"))
+    .map((file) => ({
+      file,
+      source: readFileSync(resolve(ROOT, "internal/server", file), "utf8"),
+    }));
+  const decodedRequests = new Map();
+  const decodePattern =
+    /(\w+), \w+ := protocoldto\.DecodeProtocol(?:Message|Request)\[protocoldto\.(\w+)\]\(\s*"([^"]+)"/g;
+  for (const { file, source } of decodeSourceFiles) {
+    for (const match of source.matchAll(decodePattern)) {
+      const [, variable, dtoType, messageKey] = match;
+      assert.ok(
+        new RegExp(`\\b${variable}\\.`).test(source),
+        `${file}: decoded ${messageKey} DTO must be consumed by the handler`,
+      );
+      decodedRequests.set(messageKey, { file, dtoType, variable });
+    }
+  }
+
+  const { program, messages } = messageMap();
+  const requestsByDomain = new Map();
+  for (const domain of PROTOCOL_DOMAINS) {
+    const domainRequests = messages.filter(
+      (message) =>
+        message.domainId === domain.id &&
+        !UNSUPPORTED_PROTOCOL_MESSAGES.has(message.message) &&
+        message.message.endsWith(".request"),
+    );
+    if (domainRequests.length === 0) continue;
+    const contract = extractProtocolContracts(program, {
+      messages: domainRequests.map(({ message, schemaName }) => ({ message, schemaName })),
+    });
+    requestsByDomain.set(
+      domain.id,
+      domainRequests.map((message) => ({
+        message: message.message,
+        dtoType: contract.messages[message.message].$ref ?? contract.messages[message.message].name,
+      })),
+    );
+  }
+  const completedDomains = new Set([
+    "access",
+    "chief-messages",
+    "daemon-config",
+    "hosts-messages",
+    "mcp-server",
+    "tunnels",
+  ]);
+  const remainingDomains = new Set([
+    "agent-messages",
+    "agent-payloads",
+    "checkout-messages",
+    "daemon-messages",
+    "file-messages",
+    "mcp-hub-rpc",
+    "provider-messages",
+    "schedule-rpc",
+    "terminal-messages",
+    "workspace-messages",
+  ]);
+  assert.deepEqual(
+    [...requestsByDomain.keys()].filter((domain) => !completedDomains.has(domain)).sort(),
+    [...remainingDomains].sort(),
+    "keep completed and remaining Go request-decoder domains explicit",
+  );
+  let wiredCount = 0;
+  for (const [domain, requests] of requestsByDomain) {
+    if (!completedDomains.has(domain)) continue;
+    for (const request of requests) {
+      const decoded = decodedRequests.get(request.message);
+      assert.ok(decoded, `${domain}: ${request.message} must decode through its generated DTO`);
+      assert.equal(
+        decoded.dtoType,
+        request.dtoType,
+        `${domain}: ${request.message} must decode through generated ${request.dtoType}`,
+      );
+      wiredCount++;
+    }
+  }
+  assert.equal(wiredCount, 42);
+  for (const [messageKey, decoded] of decodedRequests) {
+    assert.ok(
+      messages.some((message) => message.message === messageKey),
+      `${decoded.file}: decoder references unknown message ${messageKey}`,
+    );
+  }
+});
+
+test("script lint suppressions are registered with a reason", () => {
+  const allowed = new Map([
+    [
+      "scripts/go-emit-parity.mjs",
+      "Go emit parity source lexer/evaluator has nested expression branches",
+    ],
+    [
+      "scripts/protocol-source.mjs",
+      "TypeScript AST schema evaluator mirrors schema constructors and chain methods",
+    ],
+  ]);
+  const suppressionPattern = /(?:^|\n)[ \t]*\/[*]?[ \t]*eslint-?disable[^\n]*/g;
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === "node_modules") continue;
+      const full = resolve(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".mjs")) files.push(full);
+    }
+  };
+  walk(resolve(ROOT, "scripts"));
+  const actual = new Map();
+  for (const file of files) {
+    const source = readFileSync(file, "utf8");
+    const matches = [...source.matchAll(suppressionPattern)];
+    if (matches.length === 0) continue;
+    const relativeFile = relative(ROOT, file).replaceAll("\\", "/");
+    actual.set(relativeFile, matches.length);
+    for (const match of matches) {
+      const reason = match[0].split("--").slice(1).join("--").trim();
+      assert.ok(reason.length >= 12, `${relativeFile}: lint suppression needs an explicit reason`);
+    }
+  }
+  assert.deepEqual(
+    [...actual.keys()].sort(),
+    [...allowed.keys()].sort(),
+    "register or remove script lint suppressions explicitly",
+  );
 });

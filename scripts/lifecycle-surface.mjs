@@ -53,7 +53,8 @@ export function productSources() {
         dir.startsWith("web/src/") ||
         dir === "web/src"
       ) {
-        if (/\.(go|ts|tsx)$/.test(entry)) files.push(relative);
+        // Generated Go DTO/contract files embed wire message names as data, not lifecycle calls.
+        if (/\.(go|ts|tsx)$/.test(entry) && !entry.endsWith(".gen.go")) files.push(relative);
         continue;
       }
       // scripts/, workers/ and build/ are scanned by content, not by one extension: a build

@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -75,9 +74,8 @@ func (s *Server) sendAccessRPCError(ctx context.Context, sink frameSink, request
 }
 
 func (s *Server) handleAccessStatusGet(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req protocoldto.AccessStatusGetRequest
-	_ = json.Unmarshal(raw, &req)
-	if req.Type != "" && req.Type != "access.status.get.request" {
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.AccessStatusGetRequest]("access.status.get.request", raw)
+	if decodeErr != nil {
 		return
 	}
 	caller := s.callerForRequest(ctx, sink)
@@ -98,9 +96,8 @@ func (s *Server) handleAccessStatusGet(ctx context.Context, sink frameSink, raw 
 }
 
 func (s *Server) handleAccessPolicySet(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req protocoldto.AccessPolicySetRequest
-	_ = json.Unmarshal(raw, &req)
-	if req.Type != "" && req.Type != "access.policy.set.request" {
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.AccessPolicySetRequest]("access.policy.set.request", raw)
+	if decodeErr != nil {
 		return
 	}
 	caller := s.callerForRequest(ctx, sink)
@@ -138,9 +135,8 @@ func (s *Server) notifyAccessAccountsChanged() {
 }
 
 func (s *Server) handleAccessAccountsList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req protocoldto.AccessAccountsListRequest
-	_ = json.Unmarshal(raw, &req)
-	if req.Type != "" && req.Type != "access.accounts.list.request" {
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.AccessAccountsListRequest]("access.accounts.list.request", raw)
+	if decodeErr != nil {
 		return
 	}
 	caller := s.callerForRequest(ctx, sink)
@@ -177,32 +173,29 @@ func (s *Server) handleAccessAccountsList(ctx context.Context, sink frameSink, r
 }
 
 func (s *Server) handleAccessAccountUpdate(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID   string          `json:"requestId"`
-		AccountID   string          `json:"accountId"`
-		Label       *string         `json:"label"`
-		Permissions *[]string       `json:"permissions"`
-		Metadata    json.RawMessage `json:"metadata"`
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.AccessAccountUpdateRequest]("access.account.update.request", raw)
+	if decodeErr != nil {
+		s.sendAccessRPCError(ctx, sink, "", "access.account.update.request", newAccessError("invalid_input", "Invalid account update request"))
+		return
 	}
-	_ = json.Unmarshal(raw, &req)
-	input := accountUpdateInput{AccountID: req.AccountID, Label: req.Label}
+	input := accountUpdateInput{AccountID: derefString(req.AccountId), Label: req.Label}
 	if req.Permissions != nil {
 		input.HasPerms = true
-		input.Permissions = *req.Permissions
+		input.Permissions = daemonPermissionStrings(*req.Permissions)
 	}
-	if len(req.Metadata) > 0 && string(req.Metadata) != "null" {
+	if req.Metadata != nil {
 		input.HasMetadata = true
-		_ = json.Unmarshal(req.Metadata, &input.Metadata)
+		input.Metadata = *req.Metadata
 	}
 	caller := s.callerForRequest(ctx, sink)
 	result, change, err := s.access.updateAccountChange(caller, input)
 	if err != nil {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.account.update.request", err)
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.account.update.request", err)
 		return
 	}
 	s.accessControl.apply(change)
 	_ = s.sendSessionMsg(ctx, sink, "access.account.update.response", map[string]any{
-		"requestId": req.RequestID, "account": result["account"],
+		"requestId": req.RequestId, "account": result["account"],
 	})
 }
 
@@ -337,30 +330,29 @@ func (s *Server) revokeHostAuthorityForAccount(accountID string) {
 }
 
 func (s *Server) handleAccessAccountAvatarSet(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		AccountID string `json:"accountId"`
-		Source    struct {
-			Type string `json:"type"`
-			Data string `json:"data"`
-		} `json:"source"`
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.AccessAccountAvatarSetRequest]("access.account.avatar.set.request", raw)
+	if decodeErr != nil {
+		s.sendAccessRPCError(ctx, sink, "", "access.account.avatar.set.request", newAccessError("invalid_input", "Invalid avatar request"))
+		return
 	}
-	_ = json.Unmarshal(raw, &req)
-	result, err := s.access.setAccountAvatar(s.callerForRequest(ctx, sink), req.AccountID, req.Source.Type, req.Source.Data)
+	data := ""
+	if req.Source.Data.Value != nil {
+		data = *req.Source.Data.Value
+	}
+	result, err := s.access.setAccountAvatar(s.callerForRequest(ctx, sink), derefString(req.AccountId), req.Source.Type, data)
 	if err != nil {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.account.avatar.set.request", err)
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.account.avatar.set.request", err)
 		return
 	}
 	_ = s.sendSessionMsg(ctx, sink, "access.account.avatar.set.response", map[string]any{
-		"requestId": req.RequestID, "accountId": result["accountId"], "avatarRevision": result["avatarRevision"],
+		"requestId": req.RequestId, "accountId": result["accountId"], "avatarRevision": result["avatarRevision"],
 	})
 	s.notifyAccessAccountsChanged()
 }
 
 func (s *Server) handleAccessAccountAvatarGet(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req protocoldto.AccessAccountAvatarGetRequest
-	_ = json.Unmarshal(raw, &req)
-	if req.Type != "" && req.Type != "access.account.avatar.get.request" {
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.AccessAccountAvatarGetRequest]("access.account.avatar.get.request", raw)
+	if decodeErr != nil {
 		return
 	}
 	result, err := s.access.getAccountAvatar(req.AccountId)
@@ -376,97 +368,90 @@ func (s *Server) handleAccessAccountAvatarGet(ctx context.Context, sink frameSin
 }
 
 func (s *Server) handleAccessAccountRevoke(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		AccountID string `json:"accountId"`
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.AccessAccountRevokeRequest]("access.account.revoke.request", raw)
+	if decodeErr != nil {
+		s.sendAccessRPCError(ctx, sink, "", "access.account.revoke.request", newAccessError("invalid_input", "Invalid account revoke request"))
+		return
 	}
-	_ = json.Unmarshal(raw, &req)
-	revoked, change, err := s.access.revokeAccountChange(s.callerForRequest(ctx, sink), req.AccountID)
+	revoked, change, err := s.access.revokeAccountChange(s.callerForRequest(ctx, sink), req.AccountId)
 	if err != nil {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.account.revoke.request", err)
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.account.revoke.request", err)
 		return
 	}
 	if revoked && change != nil {
 		s.accessControl.apply(change)
 	}
 	_ = s.sendSessionMsg(ctx, sink, "access.account.revoke.response", map[string]any{
-		"requestId": req.RequestID, "accountId": req.AccountID, "revoked": revoked,
+		"requestId": req.RequestId, "accountId": req.AccountId, "revoked": revoked,
 	})
 }
 
 func (s *Server) handleAccessUpsertExternal(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID       string          `json:"requestId"`
-		Provider        string          `json:"provider"`
-		Subject         string          `json:"subject"`
-		Label           string          `json:"label"`
-		Service         bool            `json:"service"`
-		Permissions     []string        `json:"permissions"`
-		Metadata        json.RawMessage `json:"metadata"`
-		AllowReactivate bool            `json:"allowReactivate"`
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.AccessAccountUpsertExternalRequest]("access.account.upsert_external.request", raw)
+	if decodeErr != nil {
+		s.sendAccessRPCError(ctx, sink, "", "access.account.upsert_external.request", newAccessError("invalid_input", "Invalid external account request"))
+		return
 	}
-	_ = json.Unmarshal(raw, &req)
 	input := externalAccountInput{
-		Provider: req.Provider, Subject: req.Subject, Label: req.Label, Service: req.Service,
-		Permissions: req.Permissions, AllowReactivate: req.AllowReactivate,
+		Provider: req.Provider, Subject: req.Subject, Label: req.Label, Service: derefBool(req.Service),
+		Permissions: daemonPermissionStrings(req.Permissions), AllowReactivate: derefBool(req.AllowReactivate),
 	}
-	if len(req.Metadata) > 0 && string(req.Metadata) != "null" {
+	if req.Metadata != nil {
 		input.HasMetadata = true
-		_ = json.Unmarshal(req.Metadata, &input.Metadata)
+		input.Metadata = *req.Metadata
 	}
 	result, _, change, err := s.access.upsertExternalAccountChange(s.callerForRequest(ctx, sink), input)
 	if err != nil {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.account.upsert_external.request", err)
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.account.upsert_external.request", err)
 		return
 	}
 	if change != nil {
 		s.accessControl.apply(change)
 	}
 	_ = s.sendSessionMsg(ctx, sink, "access.account.upsert_external.response", map[string]any{
-		"requestId": req.RequestID, "account": result["account"],
+		"requestId": req.RequestId, "account": result["account"],
 	})
 }
 
 func (s *Server) handleAccessCredentialRevoke(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID    string `json:"requestId"`
-		CredentialID string `json:"credentialId"`
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.AccessCredentialRevokeRequest]("access.credential.revoke.request", raw)
+	if decodeErr != nil {
+		s.sendAccessRPCError(ctx, sink, "", "access.credential.revoke.request", newAccessError("invalid_input", "Invalid credential revoke request"))
+		return
 	}
-	_ = json.Unmarshal(raw, &req)
-	revoked, change, err := s.access.revokeCredentialChange(s.callerForRequest(ctx, sink), req.CredentialID)
+	revoked, change, err := s.access.revokeCredentialChange(s.callerForRequest(ctx, sink), req.CredentialId)
 	if err != nil {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.credential.revoke.request", err)
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.credential.revoke.request", err)
 		return
 	}
 	if revoked && change != nil {
 		s.accessControl.apply(change)
 	}
 	_ = s.sendSessionMsg(ctx, sink, "access.credential.revoke.response", map[string]any{
-		"requestId": req.RequestID, "credentialId": req.CredentialID, "revoked": revoked,
+		"requestId": req.RequestId, "credentialId": req.CredentialId, "revoked": revoked,
 	})
 }
 
 func (s *Server) handleAccessSessionEvict(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		SessionID string `json:"sessionId"`
-		AccountID string `json:"accountId"`
-	}
-	_ = json.Unmarshal(raw, &req)
-	caller := s.callerForRequest(ctx, sink)
-	if err := s.access.requireManage(caller); err != nil {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.session.evict.request", err)
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.AccessSessionEvictRequest]("access.session.evict.request", raw)
+	if decodeErr != nil {
+		s.sendAccessRPCError(ctx, sink, "", "access.session.evict.request", newAccessError("invalid_input", "Invalid session evict request"))
 		return
 	}
-	sessionID := strings.TrimSpace(req.SessionID)
-	accountID := strings.TrimSpace(req.AccountID)
+	caller := s.callerForRequest(ctx, sink)
+	if err := s.access.requireManage(caller); err != nil {
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.session.evict.request", err)
+		return
+	}
+	sessionID := strings.TrimSpace(derefString(req.SessionId))
+	accountID := strings.TrimSpace(derefString(req.AccountId))
 	if (sessionID == "") == (accountID == "") {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.session.evict.request", newAccessError("invalid_input", "Specify exactly one of sessionId or accountId"))
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.session.evict.request", newAccessError("invalid_input", "Specify exactly one of sessionId or accountId"))
 		return
 	}
 	if accountID != "" {
 		if accountID == "owner" && caller.AccountID != "owner" {
-			s.sendAccessRPCError(ctx, sink, req.RequestID, "access.session.evict.request", newAccessError("permission_denied", "Only the owner can modify the owner account"))
+			s.sendAccessRPCError(ctx, sink, req.RequestId, "access.session.evict.request", newAccessError("permission_denied", "Only the owner can modify the owner account"))
 			return
 		}
 	}
@@ -484,77 +469,31 @@ func (s *Server) handleAccessSessionEvict(ctx context.Context, sink frameSink, r
 		s.notifyConnectedClientsChanged()
 	}
 	_ = s.sendSessionMsg(ctx, sink, "access.session.evict.response", map[string]any{
-		"requestId": req.RequestID, "evicted": evicted,
+		"requestId": req.RequestId, "evicted": evicted,
 	})
 }
 
 func (s *Server) handleAccessSessionSetScope(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.AccessSessionSetScopeRequest]("access.session.set_scope.request", raw)
+	if decodeErr != nil {
 		s.sendAccessRPCError(ctx, sink, "", "access.session.set_scope.request", newAccessError("invalid_input", "Invalid session scope request"))
-		return
-	}
-	var req struct {
-		RequestID string          `json:"requestId"`
-		SessionID string          `json:"sessionId"`
-		Scope     json.RawMessage `json:"scope"`
-	}
-	if err := json.Unmarshal(raw, &req); err != nil {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.session.set_scope.request", newAccessError("invalid_input", "Invalid session scope request"))
 		return
 	}
 	caller := s.callerForRequest(ctx, sink)
 	if err := s.access.requireManage(caller); err != nil {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.session.set_scope.request", err)
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.session.set_scope.request", err)
 		return
 	}
-	if strings.TrimSpace(req.SessionID) == "" {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.session.set_scope.request", newAccessError("invalid_input", "sessionId is required"))
+	if strings.TrimSpace(req.SessionId) == "" {
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.session.set_scope.request", newAccessError("invalid_input", "sessionId is required"))
 		return
 	}
-	if _, present := fields["scope"]; !present {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.session.set_scope.request", newAccessError("invalid_input", "scope is required"))
-		return
-	}
-	var scope *sessionAccessScope
-	if len(req.Scope) > 0 && string(req.Scope) != "null" {
-		var rawScope map[string]json.RawMessage
-		if err := json.Unmarshal(req.Scope, &rawScope); err != nil {
-			s.sendAccessRPCError(ctx, sink, req.RequestID, "access.session.set_scope.request", newAccessError("invalid_input", "Invalid session scope"))
-			return
-		}
-		parsed := sessionAccessScope{}
-		if value, ok := rawScope["projectIds"]; ok {
-			ids, err := decodeScopeIDList(value)
-			if err != nil {
-				s.sendAccessRPCError(ctx, sink, req.RequestID, "access.session.set_scope.request", newAccessError("invalid_input", "Invalid projectIds in session scope"))
-				return
-			}
-			parsed.ProjectIDs = ids
-		}
-		if value, ok := rawScope["workspaceIds"]; ok {
-			ids, err := decodeScopeIDList(value)
-			if err != nil {
-				s.sendAccessRPCError(ctx, sink, req.RequestID, "access.session.set_scope.request", newAccessError("invalid_input", "Invalid workspaceIds in session scope"))
-				return
-			}
-			parsed.WorkspaceIDs = ids
-		}
-		if value, ok := rawScope["pathPrefixes"]; ok {
-			prefixes, err := decodeScopeIDList(value)
-			if err != nil {
-				s.sendAccessRPCError(ctx, sink, req.RequestID, "access.session.set_scope.request", newAccessError("invalid_input", "Invalid pathPrefixes in session scope"))
-				return
-			}
-			parsed.PathPrefixes = prefixes
-		}
-		scope = normalizeAccessSessionScope(&parsed)
-	}
+	scope := generatedScope(req.Scope.Value)
 	s.mu.Lock()
 	var targets []frameSink
 	var matchedAccounts []string
 	var matchedSession *connectedClientSession
-	if session := s.clientSessions[req.SessionID]; session != nil {
+	if session := s.clientSessions[req.SessionId]; session != nil {
 		matchedSession = session
 		matchedAccounts = append(matchedAccounts, session.AccountID)
 		for target := range session.Sinks {
@@ -563,7 +502,7 @@ func (s *Server) handleAccessSessionSetScope(ctx context.Context, sink frameSink
 	}
 	if matchedSession == nil {
 		for target, meta := range s.sinkClients {
-			if meta != nil && s.connections[target] && meta.SessionID == req.SessionID {
+			if meta != nil && s.connections[target] && meta.SessionID == req.SessionId {
 				targets = append(targets, target)
 				matchedAccounts = append(matchedAccounts, s.sinkAccountIDs[target])
 			}
@@ -572,14 +511,14 @@ func (s *Server) handleAccessSessionSetScope(ctx context.Context, sink frameSink
 	s.mu.Unlock()
 	for _, accountID := range matchedAccounts {
 		if accountID == "owner" && caller.AccountID != "owner" {
-			s.sendAccessRPCError(ctx, sink, req.RequestID, "access.session.set_scope.request", newAccessError("permission_denied", "Only the owner can modify the owner account"))
+			s.sendAccessRPCError(ctx, sink, req.RequestId, "access.session.set_scope.request", newAccessError("permission_denied", "Only the owner can modify the owner account"))
 			return
 		}
 	}
 	updated := matchedSession != nil || len(targets) > 0
 	if updated {
 		s.mu.Lock()
-		if matchedSession != nil && s.clientSessions[req.SessionID] == matchedSession {
+		if matchedSession != nil && s.clientSessions[req.SessionId] == matchedSession {
 			matchedSession.Scope = cloneSessionAccessScope(scope)
 		}
 		if s.sinkScopes == nil {
@@ -670,24 +609,8 @@ func (s *Server) handleAccessSessionSetScope(ctx context.Context, sink frameSink
 		wireScope = scope
 	}
 	_ = s.sendSessionMsg(ctx, sink, "access.session.set_scope.response", map[string]any{
-		"requestId": req.RequestID, "sessionId": req.SessionID, "updated": updated, "scope": wireScope,
+		"requestId": req.RequestId, "sessionId": req.SessionId, "updated": updated, "scope": wireScope,
 	})
-}
-
-func decodeScopeIDList(raw json.RawMessage) ([]string, error) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil, fmt.Errorf("expected array")
-	}
-	var values []string
-	if err := json.Unmarshal(raw, &values); err != nil {
-		return nil, err
-	}
-	for _, value := range values {
-		if len(value) == 0 {
-			return nil, fmt.Errorf("empty string")
-		}
-	}
-	return values, nil
 }
 
 func normalizeAccessScopePath(raw string) string {
@@ -779,29 +702,31 @@ func normalizeAccessSessionScope(scope *sessionAccessScope) *sessionAccessScope 
 }
 
 func (s *Server) handleAccessInvitationCreate(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID         string   `json:"requestId"`
-		TargetKind        string   `json:"targetKind"`
-		TargetAccountID   string   `json:"targetAccountId"`
-		TargetLabel       string   `json:"targetLabel"`
-		TargetPermissions []string `json:"targetPermissions"`
-		ExpiresInMs       *int64   `json:"expiresInMs"`
-	}
-	if err := json.Unmarshal(raw, &req); err != nil {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.create.request", newAccessError("invalid_input", "Invalid invitation request"))
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.AccessInvitationCreateRequest]("access.invitation.create.request", raw)
+	if decodeErr != nil {
+		s.sendAccessRPCError(ctx, sink, "", "access.invitation.create.request", newAccessError("invalid_input", "Invalid invitation request"))
 		return
 	}
+	var permissions []string
+	if req.TargetPermissions != nil {
+		permissions = daemonPermissionStrings(*req.TargetPermissions)
+	}
+	var expiresInMs *int64
+	if req.ExpiresInMs != nil {
+		value := int64(*req.ExpiresInMs)
+		expiresInMs = &value
+	}
 	result, accessErr := s.access.createInvitation(s.callerForRequest(ctx, sink), invitationCreateInput{
-		TargetKind: req.TargetKind, TargetAccountID: req.TargetAccountID,
-		TargetLabel: req.TargetLabel, TargetPermissions: req.TargetPermissions,
-		ExpiresInMs: req.ExpiresInMs,
+		TargetKind: string(req.TargetKind), TargetAccountID: derefString(req.TargetAccountId),
+		TargetLabel: derefString(req.TargetLabel), TargetPermissions: permissions,
+		ExpiresInMs: expiresInMs,
 	})
 	if accessErr != nil {
-		s.sendAccessRPCError(ctx, sink, req.RequestID, "access.invitation.create.request", accessErr)
+		s.sendAccessRPCError(ctx, sink, req.RequestId, "access.invitation.create.request", accessErr)
 		return
 	}
 	_ = s.sendSessionMsg(ctx, sink, "access.invitation.create.response", map[string]any{
-		"requestId":  req.RequestID,
+		"requestId":  req.RequestId,
 		"invitation": result["invitation"],
 		"token":      result["token"],
 	})
@@ -809,9 +734,8 @@ func (s *Server) handleAccessInvitationCreate(ctx context.Context, sink frameSin
 }
 
 func (s *Server) handleAccessInvitationList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req protocoldto.AccessInvitationListRequest
-	_ = json.Unmarshal(raw, &req)
-	if req.Type != "" && req.Type != "access.invitation.list.request" {
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.AccessInvitationListRequest]("access.invitation.list.request", raw)
+	if decodeErr != nil {
 		return
 	}
 	invitations, accessErr := s.access.listInvitations(s.callerForRequest(ctx, sink))
@@ -825,9 +749,8 @@ func (s *Server) handleAccessInvitationList(ctx context.Context, sink frameSink,
 }
 
 func (s *Server) handleAccessInvitationRevoke(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req protocoldto.AccessInvitationRevokeRequest
-	_ = json.Unmarshal(raw, &req)
-	if req.Type != "" && req.Type != "access.invitation.revoke.request" {
+	req, decodeErr := protocoldto.DecodeProtocolRequest[protocoldto.AccessInvitationRevokeRequest]("access.invitation.revoke.request", raw)
+	if decodeErr != nil {
 		return
 	}
 	if strings.TrimSpace(req.InvitationId) == "" {
