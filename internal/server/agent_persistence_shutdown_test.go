@@ -77,7 +77,7 @@ func (s *shutdownBlockingSession) unblock() {
 func TestServerCloseWaitsForAgentPersistenceSync(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		launch func(*Server, *managedPi)
+		launch func(*Server, *managedAgent)
 	}{
 		{name: "initial readiness", launch: (*Server).startInitialAgentPersistenceSync},
 		{name: "turn completion", launch: (*Server).startAgentPersistenceSync},
@@ -92,7 +92,7 @@ func TestServerCloseWaitsForAgentPersistenceSync(t *testing.T) {
 			if err := srv.store.UpsertAgent(rec); err != nil {
 				t.Fatal(err)
 			}
-			mp := &managedPi{record: rec, session: session}
+			mp := &managedAgent{record: rec, session: session}
 			srv.mu.Lock()
 			srv.agents[rec.ID] = mp
 			srv.mu.Unlock()
@@ -158,7 +158,7 @@ func TestServerCloseDrainsBlockedCompletionBeforePersistenceWait(t *testing.T) {
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp := &managedPi{record: rec, session: session}
+	mp := &managedAgent{record: rec, session: session}
 	srv.mu.Lock()
 	srv.agents[rec.ID] = mp
 	srv.mu.Unlock()

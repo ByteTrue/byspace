@@ -32,7 +32,7 @@ func TestDeliberateSessionCloseDoesNotFailTheAgent(t *testing.T) {
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestDeliberateCloseOfARegisteredSessionDoesNotFailTheAgent(t *testing.T) {
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestScopedWaitEndsWhenProviderExits(t *testing.T) {
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestUnexpectedSessionExitFailsTheAgent(t *testing.T) {
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}

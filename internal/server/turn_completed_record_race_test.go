@@ -68,7 +68,7 @@ func checkCompletionRecordUpdate(t *testing.T, updatedID string) {
 		release: make(chan struct{}),
 	}
 	session.AppendTimelineItem(sdk.TimelineItem{Type: "custom_message", CustomType: "gate", Content: "gated completion", Display: true, Details: gate})
-	mp := &managedPi{record: rec, session: session}
+	mp := &managedAgent{record: rec, session: session}
 	sink := &recordingSink{}
 	srv.mu.Lock()
 	srv.agents[rec.ID] = mp

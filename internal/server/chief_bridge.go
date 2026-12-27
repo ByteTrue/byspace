@@ -523,7 +523,7 @@ func (b *chiefBridge) buildChiefAgentRecordWithModel(ws *store.WorkspaceRecord, 
 	}
 }
 
-func (b *chiefBridge) loadSessionForKey(sessionKey string) (*managedPi, error) {
+func (b *chiefBridge) loadSessionForKey(sessionKey string) (*managedAgent, error) {
 	if sessionKey == "" || sessionKey == chief.MainSessionKey {
 		return b.loadMainSession()
 	}
@@ -540,7 +540,7 @@ func (b *chiefBridge) loadSessionForKey(sessionKey string) (*managedPi, error) {
 	return nil, fmt.Errorf("Chief session key not found: %s", sessionKey)
 }
 
-func (b *chiefBridge) loadMainSession() (*managedPi, error) {
+func (b *chiefBridge) loadMainSession() (*managedAgent, error) {
 	rec, err := b.EnsureMainAgent()
 	if err != nil || rec == nil {
 		return nil, fmt.Errorf("chief main agent unavailable: %w", err)
@@ -1808,7 +1808,7 @@ func (b *chiefBridge) runToollessPromptContext(parent context.Context, prompt st
 	if err := b.host.upsertAgent(rec); err != nil {
 		return "", err
 	}
-	mp, err := b.host.startOrGetPiAgent(rec)
+	mp, err := b.host.startOrGetAgent(rec)
 	if err != nil {
 		b.host.discardCreatedAgent(nil, rec.ID)
 		return "", err
@@ -1851,11 +1851,11 @@ func (b *chiefBridge) newArchiverAgent() (store.AgentRecord, func(), error) {
 
 // archiveSession writes one checkpoint for everything said since the last archive of this
 // session's timeline, bounded by the server background context.
-func (b *chiefBridge) archiveSession(mp *managedPi, rec *store.AgentRecord) error {
+func (b *chiefBridge) archiveSession(mp *managedAgent, rec *store.AgentRecord) error {
 	return b.archiveSessionContext(b.host.backgroundContext(), mp, rec)
 }
 
-func (b *chiefBridge) archiveSessionContext(ctx context.Context, mp *managedPi, rec *store.AgentRecord) error {
+func (b *chiefBridge) archiveSessionContext(ctx context.Context, mp *managedAgent, rec *store.AgentRecord) error {
 	if mp == nil || mp.session == nil || rec == nil {
 		return fmt.Errorf("Chief session unavailable")
 	}
@@ -1999,7 +1999,7 @@ func (b *chiefBridge) runChiefTurnWithRecord(ctx context.Context, prompt string,
 	if err := b.host.upsertAgent(rec); err != nil {
 		return "", err
 	}
-	mp, err := b.host.startOrGetPiAgent(rec)
+	mp, err := b.host.startOrGetAgent(rec)
 	if err != nil {
 		b.host.discardCreatedAgent(nil, rec.ID)
 		return "", err
@@ -2008,7 +2008,7 @@ func (b *chiefBridge) runChiefTurnWithRecord(ctx context.Context, prompt string,
 	return b.runChiefTurn(ctx, mp, prompt, muteTelegram)
 }
 
-func (b *chiefBridge) promptMainSession(mp *managedPi, prompt string, muteTelegram bool) error {
+func (b *chiefBridge) promptMainSession(mp *managedAgent, prompt string, muteTelegram bool) error {
 	_, err := b.runChiefTurn(context.Background(), mp, prompt, muteTelegram)
 	return err
 }
@@ -2026,7 +2026,7 @@ func (b *chiefBridge) hasActiveStream(agentID string) bool {
 	return running
 }
 
-func (b *chiefBridge) runChiefTurn(ctx context.Context, mp *managedPi, prompt string, muteTelegram bool) (string, error) {
+func (b *chiefBridge) runChiefTurn(ctx context.Context, mp *managedAgent, prompt string, muteTelegram bool) (string, error) {
 	return b.runAutomaticTurn(ctx, mp, prompt, muteTelegram, "")
 }
 
@@ -2037,7 +2037,7 @@ type chiefReview struct {
 	settled chan struct{}
 }
 
-func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, prompt string, muteTelegram bool, batch string) (string, error) {
+func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedAgent, prompt string, muteTelegram bool, batch string) (string, error) {
 	rec := mp.recordSnapshot()
 	b.noteActivity(rec.ID)
 	// Admitted for the whole turn: the stream registration below is what the sweep reads as a

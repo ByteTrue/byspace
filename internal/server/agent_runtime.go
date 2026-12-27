@@ -20,30 +20,30 @@ import (
 // admits work on a runtime goes through the helpers in this file. Server.mu protects these maps
 // together with the server-wide closing and admission gates they are checked against.
 type agentRuntime struct {
-	agents               map[string]*managedPi
+	agents               map[string]*managedAgent
 	agentLoads           map[string]*agentLoad
-	pendingArchiveCloses map[string]*managedPi
+	pendingArchiveCloses map[string]*managedAgent
 	lifecycleMutations   map[string]int
 	idleGates            map[string]chan struct{}
 	lifecycleGates       map[string]chan struct{}
 }
 
 // The caller holds Server.mu for every state mutation below.
-func (r *agentRuntime) lookup(agentID string) *managedPi {
+func (r *agentRuntime) lookup(agentID string) *managedAgent {
 	if r.agents == nil {
 		return nil
 	}
 	return r.agents[agentID]
 }
 
-func (r *agentRuntime) install(agentID string, mp *managedPi) {
+func (r *agentRuntime) install(agentID string, mp *managedAgent) {
 	if r.agents == nil {
-		r.agents = make(map[string]*managedPi)
+		r.agents = make(map[string]*managedAgent)
 	}
 	r.agents[agentID] = mp
 }
 
-func (r *agentRuntime) remove(agentID string, expected *managedPi) bool {
+func (r *agentRuntime) remove(agentID string, expected *managedAgent) bool {
 	current := r.lookup(agentID)
 	if current == nil || (expected != nil && current != expected) {
 		return false
@@ -52,7 +52,7 @@ func (r *agentRuntime) remove(agentID string, expected *managedPi) bool {
 	return true
 }
 
-func (r *agentRuntime) take(agentID string) *managedPi {
+func (r *agentRuntime) take(agentID string) *managedAgent {
 	current := r.lookup(agentID)
 	if current != nil {
 		delete(r.agents, agentID)
@@ -60,7 +60,7 @@ func (r *agentRuntime) take(agentID string) *managedPi {
 	return current
 }
 
-func (r *agentRuntime) restore(agentID string, mp *managedPi) bool {
+func (r *agentRuntime) restore(agentID string, mp *managedAgent) bool {
 	if mp == nil || r.lookup(agentID) != nil {
 		return false
 	}
@@ -68,21 +68,21 @@ func (r *agentRuntime) restore(agentID string, mp *managedPi) bool {
 	return true
 }
 
-func (r *agentRuntime) pendingArchive(id string) *managedPi {
+func (r *agentRuntime) pendingArchive(id string) *managedAgent {
 	if r.pendingArchiveCloses == nil {
 		return nil
 	}
 	return r.pendingArchiveCloses[id]
 }
 
-func (r *agentRuntime) retainArchiveClose(id string, mp *managedPi) {
+func (r *agentRuntime) retainArchiveClose(id string, mp *managedAgent) {
 	if r.pendingArchiveCloses == nil {
-		r.pendingArchiveCloses = make(map[string]*managedPi)
+		r.pendingArchiveCloses = make(map[string]*managedAgent)
 	}
 	r.pendingArchiveCloses[id] = mp
 }
 
-func (r *agentRuntime) clearArchiveClose(id string, mp *managedPi) {
+func (r *agentRuntime) clearArchiveClose(id string, mp *managedAgent) {
 	if r.pendingArchiveCloses[id] == mp {
 		delete(r.pendingArchiveCloses, id)
 	}
@@ -113,7 +113,7 @@ func (s *Server) finishAgentLoad(agentID string, load *agentLoad, err error) {
 	s.mu.Unlock()
 }
 
-func (s *Server) ensureAgentLoaded(agentID string) (*managedPi, error) {
+func (s *Server) ensureAgentLoaded(agentID string) (*managedAgent, error) {
 	s.mu.Lock()
 	// A collection that is closing this agent's runtime holds a gate. Loading now would resurrect a
 	// runtime that is on its way out, so wait for the release first.
@@ -163,11 +163,11 @@ func (s *Server) ensureAgentLoaded(agentID string) (*managedPi, error) {
 
 // loadAgent performs the actual read-and-spawn. A direct caller reserves its own shared flight;
 // ensureAgentLoaded passes the flight it already registered.
-func (s *Server) loadAgent(agentID string) (*managedPi, error) {
+func (s *Server) loadAgent(agentID string) (*managedAgent, error) {
 	return s.loadAgentWith(agentID, nil)
 }
 
-func (s *Server) loadAgentWith(agentID string, own *agentLoad) (*managedPi, error) {
+func (s *Server) loadAgentWith(agentID string, own *agentLoad) (*managedAgent, error) {
 	rec, err := s.store.GetAgent(agentID)
 	if err != nil {
 		return nil, err
@@ -187,21 +187,21 @@ func (s *Server) loadAgentWith(agentID string, own *agentLoad) (*managedPi, erro
 	if !providers.IsKnownProvider(rec.Provider) && !providers.IsConfiguredProvider(s.store.LoadDaemonConfig(), rec.Provider) {
 		return nil, fmt.Errorf("agent %s references unavailable provider %q", agentID, rec.Provider)
 	}
-	mp, _, err := s.startOrGetPiAgentWith(*rec, own)
+	mp, _, err := s.startOrGetAgentWith(*rec, own)
 	return mp, err
 }
 
-func (s *Server) startOrGetPiAgent(rec store.AgentRecord) (*managedPi, error) {
-	mp, _, err := s.startOrGetPiAgentWith(rec, nil)
+func (s *Server) startOrGetAgent(rec store.AgentRecord) (*managedAgent, error) {
+	mp, _, err := s.startOrGetAgentWith(rec, nil)
 	return mp, err
 }
 
-// startOrGetPiAgentWith shares one launch flight for every caller that starts an Agent's runtime.
+// startOrGetAgentWith shares one launch flight for every caller that starts an Agent's runtime.
 // Replacement paths (restart and external reload) call this directly and therefore join a cold
 // start that was already admitted instead of launching a second provider writer. The second result
 // reports whether this call launched the runtime, so a joiner does not overwrite a newer timeline
 // the winner loaded.
-func (s *Server) startOrGetPiAgentWith(rec store.AgentRecord, own *agentLoad) (result *managedPi, launched bool, launchErr error) {
+func (s *Server) startOrGetAgentWith(rec store.AgentRecord, own *agentLoad) (result *managedAgent, launched bool, launchErr error) {
 	if _, err := s.sessionProvider(rec.Provider); err != nil {
 		return nil, false, err
 	}
@@ -256,7 +256,7 @@ func (s *Server) startOrGetPiAgentWith(rec store.AgentRecord, own *agentLoad) (r
 	return result, launchErr == nil, launchErr
 }
 
-func (s *Server) startPreparedAgentSession(rec store.AgentRecord) (*managedPi, error) {
+func (s *Server) startPreparedAgentSession(rec store.AgentRecord) (*managedAgent, error) {
 	before := rec.Clone()
 	sess, rec, err := s.prepareAgentSession(rec)
 	if err != nil {
@@ -324,7 +324,7 @@ var errIdleRestartCommitted = errors.New("the daemon is restarting; reconnect an
 
 // holdPromptAdmission records a prompt the daemon has admitted for this runtime but has not handed
 // to the provider yet. While the count is non-zero the runtime is not idle and must not be collected.
-func (s *Server) holdPromptAdmission(mp *managedPi) bool {
+func (s *Server) holdPromptAdmission(mp *managedAgent) bool {
 	if mp == nil {
 		return false
 	}
@@ -341,7 +341,7 @@ func (s *Server) holdPromptAdmission(mp *managedPi) bool {
 
 // releasePromptAdmission hands the prompt over to the provider: from here on the runtime's own
 // busy signals (an active turn, a queued message, a background terminal) keep it alive.
-func (s *Server) releasePromptAdmission(mp *managedPi) {
+func (s *Server) releasePromptAdmission(mp *managedAgent) {
 	if mp == nil {
 		return
 	}
@@ -416,7 +416,7 @@ func (s *Server) releaseIdleGate(agentID string, gate chan struct{}) {
 // admitPrompt returns the runtime a prompt must go to and marks the prompt as admitted, so a
 // collection that starts before the provider takes the work leaves the runtime alone. A prompt that
 // arrives while a runtime is being collected waits for the release and then resumes the agent.
-func (s *Server) admitPrompt(agentID string) (*managedPi, error) {
+func (s *Server) admitPrompt(agentID string) (*managedAgent, error) {
 	for attempt := 0; attempt < idleAdmissionAttempts; attempt++ {
 		mp, err := s.ensureAgentLoaded(agentID)
 		if err != nil {
@@ -453,7 +453,7 @@ func (s *Server) admitPrompt(agentID string) (*managedPi, error) {
 // Prompt can block for the whole run. Once it exposes a turn, Stop can take ownership immediately.
 type turnTransition struct{ prompting atomic.Bool }
 
-func (s *Server) beginTurnTransition(ctx context.Context, mp *managedPi, steer bool) (*turnTransition, error) {
+func (s *Server) beginTurnTransition(ctx context.Context, mp *managedAgent, steer bool) (*turnTransition, error) {
 	previous := mp.transition.Load()
 	if previous != nil {
 		if !previous.prompting.Load() {
@@ -487,7 +487,7 @@ func (s *Server) beginTurnTransition(ctx context.Context, mp *managedPi, steer b
 
 // A provider may acknowledge Abort before the terminal event, or reject it after a natural
 // finish. Only wait while the captured turn still owns the session.
-func (mp *managedPi) interruptTurn(ctx context.Context) error {
+func (mp *managedAgent) interruptTurn(ctx context.Context) error {
 	sess := mp.session
 	turn, _ := sess.ActiveTurn()
 	if turn == "" && sess.Status() != "running" {
@@ -517,7 +517,7 @@ func (mp *managedPi) interruptTurn(ctx context.Context) error {
 // references are copied under Server.mu; session state is read only from the snapshot, outside
 // that lock, because provider sessions own their own locks.
 type agentRuntimeSnapshot struct {
-	runtime              *managedPi
+	runtime              *managedAgent
 	agentRecord          store.AgentRecord
 	session              providers.ManagedSession
 	admittedPrompts      int
@@ -556,7 +556,7 @@ func (s *Server) snapshotAgentRuntimeLocked(agentID string) (agentRuntimeSnapsho
 	}, true
 }
 
-func (s *Server) snapshotAgentRuntimeForLocked(mp *managedPi) (agentRuntimeSnapshot, bool) {
+func (s *Server) snapshotAgentRuntimeForLocked(mp *managedAgent) (agentRuntimeSnapshot, bool) {
 	if mp == nil {
 		return agentRuntimeSnapshot{}, false
 	}
@@ -577,7 +577,7 @@ func (s *Server) snapshotAgentRuntime(agentID string) (agentRuntimeSnapshot, boo
 	return s.snapshotAgentRuntimeLocked(agentID)
 }
 
-func (s *Server) snapshotAgentRuntimeFor(mp *managedPi) (agentRuntimeSnapshot, bool) {
+func (s *Server) snapshotAgentRuntimeFor(mp *managedAgent) (agentRuntimeSnapshot, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.snapshotAgentRuntimeForLocked(mp)
@@ -735,7 +735,7 @@ func (s *Server) idleRuntimeLocalEligible(snapshot agentRuntimeSnapshot) bool {
 // idleRuntimeEligible answers whether the captured runtime may be collected. Provider state and
 // durable-record proof are read outside Server.mu, then the full local snapshot is compared again
 // so a concurrent turn start, prompt admission or replacement vetoes collection.
-func (s *Server) idleRuntimeEligible(mp *managedPi) bool {
+func (s *Server) idleRuntimeEligible(mp *managedAgent) bool {
 	if mp == nil {
 		return false
 	}
@@ -768,7 +768,7 @@ func (s *Server) idleRuntimeEligible(mp *managedPi) bool {
 // idleRuntimePersistenceMatches proves the runtime still owns the durable native session it would
 // resume. The store read and provider identity checks happen outside Server.mu; the runtime
 // snapshot is then compared again so a replacement cannot inherit the proof.
-func (s *Server) idleRuntimePersistenceMatches(mp *managedPi) bool {
+func (s *Server) idleRuntimePersistenceMatches(mp *managedAgent) bool {
 	if mp == nil {
 		return false
 	}

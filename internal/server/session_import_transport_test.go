@@ -215,7 +215,7 @@ func TestSameIDACPHistoryNeverReadsNativeFiles(t *testing.T) {
 			if status := decodeSinkStatus(t, sink.texts[len(sink.texts)-1]); status["status"] != "agent_create_failed" {
 				t.Fatalf("disabled import = %#v", status)
 			}
-			if _, err := srv.startOrGetPiAgent(records[0]); err == nil {
+			if _, err := srv.startOrGetAgent(records[0]); err == nil {
 				t.Fatal("disabled explicit ACP resumed")
 			}
 			afterDisabled, err := os.ReadFile(log)

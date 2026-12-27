@@ -373,7 +373,7 @@ func TestChiefSessionLaunchProtectsTheJournalFiles(t *testing.T) {
 	if err != nil || side == nil {
 		t.Fatalf("side session: %v", err)
 	}
-	mp, err := bridge.hostServer(t).startOrGetPiAgent(*side)
+	mp, err := bridge.hostServer(t).startOrGetAgent(*side)
 	if err != nil {
 		t.Fatal(err)
 	}

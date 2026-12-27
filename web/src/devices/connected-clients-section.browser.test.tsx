@@ -60,7 +60,7 @@ it("renders connected clients with current-session marking, transport, and auth"
           session({
             sessionId: "sess_current",
             isCurrentSession: true,
-            authMethod: "local_credential",
+            authMethod: "owner_ipc",
           }),
           session({
             sessionId: "sess_phone",

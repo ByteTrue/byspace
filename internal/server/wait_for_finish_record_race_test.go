@@ -54,7 +54,7 @@ func TestWaitForFinishRecordRaceWithTurnCompleted(t *testing.T) {
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp := &managedPi{record: rec, session: session}
+	mp := &managedAgent{record: rec, session: session}
 	sink := &recordingSink{}
 	srv.mu.Lock()
 	srv.agents[rec.ID] = mp

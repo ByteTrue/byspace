@@ -13,17 +13,17 @@ import (
 var errArchivedProviderShutdown = errors.New("archived provider shutdown incomplete")
 
 type archiveOwner struct {
-	runtime *managedPi
+	runtime *managedAgent
 	session providers.ManagedSession
 }
 
-func (owner archiveOwner) matches(mp *managedPi) bool {
+func (owner archiveOwner) matches(mp *managedAgent) bool {
 	return mp == owner.runtime && (mp == nil || sameNativeSession(mp.session, owner.session))
 }
 
 // Workspace deletion and reactivation both require the provider to finish
 // delivering callbacks, not just acknowledge a close request.
-func (mp *managedPi) closeForArchive() error {
+func (mp *managedAgent) closeForArchive() error {
 	mp.closing.Store(true)
 	return mp.archiveShutdown.wait(func() error {
 		mp.stopAndDrainUsage()
@@ -52,7 +52,7 @@ func (s *Server) retryArchiveClose(id string) error {
 	return nil
 }
 
-func (s *Server) finishArchiveClose(id string, mp *managedPi) {
+func (s *Server) finishArchiveClose(id string, mp *managedAgent) {
 	s.mu.Lock()
 	s.agentRuntime.clearArchiveClose(id, mp)
 	s.mu.Unlock()
@@ -189,8 +189,8 @@ func (s *Server) ownsArchive(records []store.AgentRecord, owners map[string]arch
 // deliver a process_exit for another member. An exit during the Store commit
 // can already have unregistered the captured session; it still needs draining.
 // A missing key in the result means a different runtime owns that ID now.
-func (s *Server) claimArchiveRuntimes(records []store.AgentRecord, owners map[string]archiveOwner) map[string]*managedPi {
-	retired := make(map[string]*managedPi, len(records))
+func (s *Server) claimArchiveRuntimes(records []store.AgentRecord, owners map[string]archiveOwner) map[string]*managedAgent {
+	retired := make(map[string]*managedAgent, len(records))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, rec := range records {

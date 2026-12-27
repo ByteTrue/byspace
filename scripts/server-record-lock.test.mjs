@@ -8,12 +8,12 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const serverDir = join(root, "internal/server");
 const owner = "agent_record.go";
 
-// managedPi.record is guarded by recordMu, so every read and write goes through recordSnapshot,
+// managedAgent.record is guarded by recordMu, so every read and write goes through recordSnapshot,
 // mutateRecord or replaceRecord in agent_record.go. A direct field access takes the record without
 // the lock, which is the data race the daemon had.
 const directAccess = [/\bmp\.record\b/, /\.record\s*=[^=]/, /\]\.record\b/];
 
-test("only the record accessors touch managedPi.record", () => {
+test("only the record accessors touch managedAgent.record", () => {
   const offenders = [];
   for (const name of readdirSync(serverDir).filter((entry) => entry.endsWith(".go"))) {
     if (name === owner) {

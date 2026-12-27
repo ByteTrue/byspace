@@ -52,7 +52,7 @@ func uncertainHandoffFixture(t *testing.T) (switchPeerFixture, store.AgentRecord
 // loadedUncertainHandoffFixture leaves the target runtime alive with an
 // unresolved attempt and its pending admission event, the state produced when
 // the process survives a failed outcome write or receives a late event.
-func loadedUncertainHandoffFixture(t *testing.T) (switchPeerFixture, *managedPi, *chiefTurnConfirmation, store.AgentRecord) {
+func loadedUncertainHandoffFixture(t *testing.T) (switchPeerFixture, *managedAgent, *chiefTurnConfirmation, store.AgentRecord) {
 	t.Helper()
 	f, _, gate := newNativeSwitchFixture(t)
 	if ok, err := f.send(t, "source", "source history", nil, ""); !ok {

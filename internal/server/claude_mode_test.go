@@ -16,7 +16,7 @@ import (
 
 // The daemon and Claude adapter are real; only the external CLI is deterministic.
 // The fixture owns its command, and unrelated providers stay isolated on lazy reads too.
-func claudeModeServer(t *testing.T, binary, provider string, extraEnv ...string) (*Server, *managedPi, *providers.ClaudeSession) {
+func claudeModeServer(t *testing.T, binary, provider string, extraEnv ...string) (*Server, *managedAgent, *providers.ClaudeSession) {
 	t.Helper()
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	home := t.TempDir()
@@ -52,7 +52,7 @@ func claudeModeServer(t *testing.T, binary, provider string, extraEnv ...string)
 		session, err = providers.StartClaudeSession(cfg, binary)
 		return session, err
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func buildClaudeModeCLI(t *testing.T) string {
 	return binary
 }
 
-func assertClaudeMode(t *testing.T, srv *Server, mp *managedPi, want string) {
+func assertClaudeMode(t *testing.T, srv *Server, mp *managedAgent, want string) {
 	t.Helper()
 	rec, err := srv.store.GetAgent(mp.recordSnapshot().ID)
 	if err != nil {
@@ -136,7 +136,7 @@ func TestClaudeRejectedModeLeavesDaemonStateUnchanged(t *testing.T) {
 }
 
 // This fixture exercises the server's event subscription without launching a provider process.
-func claudeModeOwnershipServer(t *testing.T) (*Server, *managedPi, *idleStubSession) {
+func claudeModeOwnershipServer(t *testing.T) (*Server, *managedAgent, *idleStubSession) {
 	t.Helper()
 	srv := newStubFactoryTestServer(t, "claude", "")
 	rec := coldAgent(t, srv, "agt_claude_stale_mode", "claude")
@@ -150,7 +150,7 @@ func claudeModeOwnershipServer(t *testing.T) (*Server, *managedPi, *idleStubSess
 	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
 		return oldSession, nil
 	}
-	old, err := srv.startOrGetPiAgent(rec)
+	old, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}

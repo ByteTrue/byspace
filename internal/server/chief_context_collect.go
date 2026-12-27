@@ -96,7 +96,7 @@ func (b *chiefBridge) collectChangedContextRuntime(rec store.AgentRecord) {
 // would leave the conversation out of the journal until the session is resumed and goes quiet
 // again. A region that could not be rebuilt is only logged: the file on disk stays what it is, and
 // the resumed runtime reads it as it is.
-func (b *chiefBridge) prepareChiefCollection(mp *managedPi, rec *store.AgentRecord) error {
+func (b *chiefBridge) prepareChiefCollection(mp *managedAgent, rec *store.AgentRecord) error {
 	if err := b.archiveSession(mp, rec); err != nil {
 		return err
 	}

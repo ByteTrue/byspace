@@ -24,7 +24,7 @@ type providerSwitchSelection struct {
 // switchProviderForTurn holds the lifecycle gate through the first dispatch. A
 // prepared target has no event subscription and cannot publish or own this chat
 // before the durable commit. An error before commit leaves the original record.
-func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice providerSwitchSelection, interrupt bool, caller string) (*managedPi, func(), error) {
+func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice providerSwitchSelection, interrupt bool, caller string) (*managedAgent, func(), error) {
 	provider := strings.TrimSpace(derefOr(choice.Provider, ""))
 	if provider == "" {
 		return nil, nil, errors.New("provider is required")
@@ -34,7 +34,7 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 		return nil, nil, err
 	}
 	release := s.beginLifecycleMutation(id)
-	fail := func(err error) (*managedPi, func(), error) { release(); return nil, nil, err }
+	fail := func(err error) (*managedAgent, func(), error) { release(); return nil, nil, err }
 	if err := old.drainFinalUsage(ctx); err != nil {
 		return fail(err)
 	}
@@ -188,7 +188,7 @@ func recordWithProviderState(rec store.AgentRecord, state *sdk.SessionState) sto
 	return rec
 }
 
-func (s *Server) persistProviderSwitchTimeline(mp *managedPi) {
+func (s *Server) persistProviderSwitchTimeline(mp *managedAgent) {
 	rec := mp.recordSnapshot()
 	if rec.ProviderHistory == nil {
 		return

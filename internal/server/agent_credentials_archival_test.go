@@ -160,7 +160,7 @@ func TestAgentCredentialRuntimeExitAndCloseRevokeAndResumeRotates(t *testing.T) 
 	if err != nil || resumeRecord == nil {
 		t.Fatalf("resume record: %+v %v", resumeRecord, err)
 	}
-	if _, err := srv.startOrGetPiAgent(*resumeRecord); err != nil {
+	if _, err := srv.startOrGetAgent(*resumeRecord); err != nil {
 		t.Fatal(err)
 	}
 	launchesMu.Lock()

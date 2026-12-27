@@ -40,7 +40,7 @@ func TestChiefTelegramDreamRestoreNamesTheSessionsThatDidNotReload(t *testing.T)
 	}
 	b.hostServer(t).mu.Lock()
 	for _, rec := range []*store.AgentRecord{mainRec, sideRec} {
-		b.hostServer(t).agents[rec.ID] = &managedPi{
+		b.hostServer(t).agents[rec.ID] = &managedAgent{
 			record:  *rec,
 			session: &streamingChiefSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: rec.Cwd})},
 		}

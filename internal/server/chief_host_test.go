@@ -31,13 +31,13 @@ type fakeChiefHost struct {
 	updates     []store.AgentRecord
 	broadcasts  []store.AgentRecord
 	ensuredHome int
-	loaded      map[string]*managedPi
+	loaded      map[string]*managedAgent
 	loadErr     map[string]error
 	loadCalls   []string
 
 	holdResult        bool
-	admitted          []*managedPi
-	released          []*managedPi
+	admitted          []*managedAgent
+	released          []*managedAgent
 	yieldErr          error
 	yieldCalls        int
 	stampRecord       *store.AgentRecord
@@ -129,7 +129,7 @@ func (f *fakeChiefHost) resolveProvider(provider string) (providers.ProviderSpec
 	return providers.ProviderSpec{ID: provider, Protocol: "pi-rpc"}, nil
 }
 
-func (f *fakeChiefHost) ensureAgentLoaded(agentID string) (*managedPi, error) {
+func (f *fakeChiefHost) ensureAgentLoaded(agentID string) (*managedAgent, error) {
 	f.loadCalls = append(f.loadCalls, agentID)
 	if err := f.loadErr[agentID]; err != nil {
 		return nil, err
@@ -137,7 +137,7 @@ func (f *fakeChiefHost) ensureAgentLoaded(agentID string) (*managedPi, error) {
 	return f.loaded[agentID], nil
 }
 
-func (f *fakeChiefHost) holdPromptAdmission(mp *managedPi) bool {
+func (f *fakeChiefHost) holdPromptAdmission(mp *managedAgent) bool {
 	if !f.holdResult {
 		return false
 	}
@@ -145,16 +145,16 @@ func (f *fakeChiefHost) holdPromptAdmission(mp *managedPi) bool {
 	return true
 }
 
-func (f *fakeChiefHost) releasePromptAdmission(mp *managedPi) {
+func (f *fakeChiefHost) releasePromptAdmission(mp *managedAgent) {
 	f.released = append(f.released, mp)
 }
 
-func (f *fakeChiefHost) yieldChiefReview(context.Context, *managedPi) error {
+func (f *fakeChiefHost) yieldChiefReview(context.Context, *managedAgent) error {
 	f.yieldCalls++
 	return f.yieldErr
 }
 
-func (f *fakeChiefHost) stampAgentPrompt(mp *managedPi) (store.AgentRecord, error) {
+func (f *fakeChiefHost) stampAgentPrompt(mp *managedAgent) (store.AgentRecord, error) {
 	if f.stampErr != nil {
 		return store.AgentRecord{}, f.stampErr
 	}
@@ -164,7 +164,7 @@ func (f *fakeChiefHost) stampAgentPrompt(mp *managedPi) (store.AgentRecord, erro
 	return mp.recordSnapshot(), nil
 }
 
-func (f *fakeChiefHost) promptSession(_ context.Context, _ *managedPi, prompt string, _ []sdk.ImageContent, _ string) error {
+func (f *fakeChiefHost) promptSession(_ context.Context, _ *managedAgent, prompt string, _ []sdk.ImageContent, _ string) error {
 	if f.promptStarted != nil {
 		f.promptStartOnce.Do(func() { close(f.promptStarted) })
 	}
@@ -179,7 +179,7 @@ func (f *fakeChiefHost) appendSubmittedPromptRow(_ store.AgentRecord, _ provider
 	f.appendedPrompts = append(f.appendedPrompts, text)
 }
 
-func (f *fakeChiefHost) reviewActive(*managedPi) bool { return f.reviewActiveValue }
+func (f *fakeChiefHost) reviewActive(*managedAgent) bool { return f.reviewActiveValue }
 
 func (f *fakeChiefHost) backgroundContext() context.Context {
 	if f.ctx != nil {
@@ -315,7 +315,7 @@ func TestChiefBridgeLoadsSessionsThroughHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	mainSession := &fakeChiefCommandSession{}
-	host.loaded = map[string]*managedPi{main.ID: {record: *main, session: mainSession}}
+	host.loaded = map[string]*managedAgent{main.ID: {record: *main, session: mainSession}}
 
 	loaded, err := bridge.loadMainSession()
 	if err != nil || loaded == nil || loaded.session != mainSession {
@@ -328,7 +328,7 @@ func TestChiefBridgeLoadsSessionsThroughHost(t *testing.T) {
 	}
 	host.agents = append(host.agents, side)
 	sideSession := &fakeChiefCommandSession{}
-	host.loaded[side.ID] = &managedPi{record: side, session: sideSession}
+	host.loaded[side.ID] = &managedAgent{record: side, session: sideSession}
 	loaded, err = bridge.loadSessionForKey("telegram:1")
 	if err != nil || loaded == nil || loaded.session != sideSession {
 		t.Fatalf("loadSessionForKey = (%#v, %v), want side session", loaded, err)
@@ -356,7 +356,7 @@ func TestChiefBridgeTelegramPromptUsesHostLifecycle(t *testing.T) {
 	session := &fakeChiefCommandSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: home})}
 	host := &fakeChiefHost{
 		home: home, workspace: workspace, agents: []store.AgentRecord{side},
-		loaded: map[string]*managedPi{side.ID: {record: side, session: session}},
+		loaded: map[string]*managedAgent{side.ID: {record: side, session: session}},
 	}
 	bridge := newChiefBridgeWithHost(host)
 	platform := &fakeChiefCommandPlatform{}
@@ -405,7 +405,7 @@ func TestChiefBridgeAutomaticTurnCancellationReleasesHost(t *testing.T) {
 		ID: "main", Provider: "pi", Cwd: home, WorkspaceID: "home-ws",
 		Labels: map[string]string{agentlabels.ChiefSessionKeyLabel: chief.MainSessionKey},
 	}
-	mp := &managedPi{
+	mp := &managedAgent{
 		record:  rec,
 		session: providers.StartMockSession(providers.MockLaunchOptions{Cwd: home}),
 	}
@@ -442,7 +442,7 @@ func TestChiefBridgeAutomaticTurnAdmissionFailureDoesNotPrompt(t *testing.T) {
 	host := &fakeChiefHost{home: home}
 	bridge := newChiefBridgeWithHost(host)
 	rec := store.AgentRecord{ID: "main", Provider: "pi", Cwd: home}
-	mp := &managedPi{record: rec, session: providers.StartMockSession(providers.MockLaunchOptions{Cwd: home})}
+	mp := &managedAgent{record: rec, session: providers.StartMockSession(providers.MockLaunchOptions{Cwd: home})}
 	if _, err := bridge.runAutomaticTurn(context.Background(), mp, "background task", true, ""); !errors.Is(err, errIdleRestartCommitted) {
 		t.Fatalf("automatic turn error = %v, want idle restart refusal", err)
 	}

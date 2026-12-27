@@ -363,7 +363,7 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 	}
 
 	s.reloadExternallyModifiedPiRuntime(ctx, req.AgentID)
-	var mp *managedPi
+	var mp *managedAgent
 	var err error
 	if req.ProviderSwitch != nil {
 		var release func()

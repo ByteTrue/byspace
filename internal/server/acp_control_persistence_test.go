@@ -177,7 +177,7 @@ func newACPControlPersistenceServer(t *testing.T, extraEnv map[string]string) *S
 	return srv
 }
 
-func registeredACPControlAgent(t *testing.T, srv *Server, mutate func(*store.AgentRecord)) (*managedPi, store.AgentRecord) {
+func registeredACPControlAgent(t *testing.T, srv *Server, mutate func(*store.AgentRecord)) (*managedAgent, store.AgentRecord) {
 	t.Helper()
 	title := "Stale product title"
 	model, thinking, mode := "alpha", "high", "default"

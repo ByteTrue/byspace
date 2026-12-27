@@ -229,7 +229,7 @@ func (s *Server) closeRuntimeServices() error {
 		timer.Stop()
 		delete(s.clientDisconnectTimers, id)
 	}
-	agents := make([]*managedPi, 0, len(s.agents))
+	agents := make([]*managedAgent, 0, len(s.agents))
 	for _, a := range s.agents {
 		agents = append(agents, a)
 	}

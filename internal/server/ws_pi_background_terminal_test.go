@@ -26,7 +26,7 @@ func TestNativeJobsRPCPreservesCapabilityAndAccess(t *testing.T) {
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	srv.agents[rec.ID] = &managedPi{record: rec, session: sess}
+	srv.agents[rec.ID] = &managedAgent{record: rec, session: sess}
 	idlenative.Write(t, control, idlenative.Control{State: idlenative.Settled(), Events: []map[string]any{{"type": "extension_ui_request", "method": "setStatus", "statusKey": "byspace:background-work", "statusText": `{"v":1,"jobs":[{"id":"job","type":"future-kind","label":"Native job"}]}`}}})
 	if _, err := sess.GetState(t.Context()); err != nil {
 		t.Fatal(err)

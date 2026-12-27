@@ -198,7 +198,7 @@ func TestServerCloseBoundsPendingArchiveShutdown(t *testing.T) {
 func TestWorkspaceArchiveRetryJoinsTimedOutClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		peer := &delayedArchiveClose{started: make(chan struct{}, 2), release: make(chan struct{})}
-		mp := &managedPi{session: peer}
+		mp := &managedAgent{session: peer}
 		// The virtual clock advances to the shutdown deadline while the peer is blocked.
 		if err := mp.closeForArchive(); err == nil || !strings.Contains(err.Error(), "timed out") {
 			t.Fatalf("did not report the shutdown deadline: %v", err)
@@ -239,7 +239,7 @@ func TestWorkspaceArchiveBoundsNativeCommits(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.mu.Lock()
-	srv.agents[rec.ID] = &managedPi{record: rec, session: deadlineArchiveSession{providers.StartMockSession(providers.MockLaunchOptions{Cwd: dir})}}
+	srv.agents[rec.ID] = &managedAgent{record: rec, session: deadlineArchiveSession{providers.StartMockSession(providers.MockLaunchOptions{Cwd: dir})}}
 	srv.mu.Unlock()
 	if result := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID)); result["error"] != nil {
 		t.Fatal(result)
@@ -357,7 +357,7 @@ func TestArchivePreservesDirectoryWhenProviderShutdownFails(t *testing.T) {
 	}
 	session := blockedArchiveSession{successfulNativeArchiveSession{providers.StartMockSession(providers.MockLaunchOptions{Cwd: dir})}}
 	srv.mu.Lock()
-	srv.agents[rec.ID] = &managedPi{record: rec, session: session}
+	srv.agents[rec.ID] = &managedAgent{record: rec, session: session}
 	srv.mu.Unlock()
 	result := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID))
 	left, _ := result["directoryLeftBehind"].(map[string]any)
@@ -374,14 +374,14 @@ func TestArchivePreservesDirectoryWhenProviderShutdownFails(t *testing.T) {
 }
 
 func TestWorkspaceArchiveDoesNotMutateLocalRecordsAfterNativeFailure(t *testing.T) {
-	srv := &Server{store: store.New(t.TempDir()), agentRuntime: agentRuntime{agents: make(map[string]*managedPi)}}
+	srv := &Server{store: store.New(t.TempDir()), agentRuntime: agentRuntime{agents: make(map[string]*managedAgent)}}
 	dir := t.TempDir()
 	if err := srv.store.UpsertAgent(store.AgentRecord{
 		ID: "agt_native", Provider: "mock", Cwd: dir, WorkspaceID: "ws_1", LastStatus: "idle",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	srv.agents["agt_native"] = &managedPi{
+	srv.agents["agt_native"] = &managedAgent{
 		record:  store.AgentRecord{ID: "agt_native", Provider: "mock", Cwd: dir, WorkspaceID: "ws_1"},
 		session: failingNativeArchiveSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: dir})},
 	}
@@ -410,7 +410,7 @@ func TestWorkspaceArchiveDoesNotMutateLocalRecordsAfterNativeFailure(t *testing.
 
 func TestNativeArchiveFailureArchiveTeardown(t *testing.T) {
 	setup := func(t *testing.T) *Server {
-		srv := &Server{store: store.New(t.TempDir()), agentRuntime: agentRuntime{agents: make(map[string]*managedPi)}}
+		srv := &Server{store: store.New(t.TempDir()), agentRuntime: agentRuntime{agents: make(map[string]*managedAgent)}}
 		if err := srv.store.UpsertProject(store.ProjectRecord{ProjectID: "project-1", RootPath: t.TempDir()}); err != nil {
 			t.Fatal(err)
 		}
@@ -431,7 +431,7 @@ func TestNativeArchiveFailureArchiveTeardown(t *testing.T) {
 			if tc.fail {
 				session = failingNativeArchiveSession{ManagedSession: base}
 			}
-			srv.agents[agentID] = &managedPi{record: rec, session: session}
+			srv.agents[agentID] = &managedAgent{record: rec, session: session}
 		}
 		return srv
 	}
