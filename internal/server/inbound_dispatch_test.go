@@ -363,15 +363,22 @@ func TestCanceledSessionRPCDoesNotWriteToTheSharedTransport(t *testing.T) {
 	transport := newBlockingUsageTransport(nil)
 	srv, _ := newInboundTestServer(t, transport)
 	sink := &recordingSink{}
+	hello := helloFrame(t)
 	frame := request(t, map[string]any{"type": "session", "message": slowUsageRequest("canceled")})
-	first := true
+	stage := 0
 	srv.serveSessionOnSinkGreeted(t.Context(), sink, func(context.Context) (e2ee.Frame, error) {
-		if first {
-			first = false
+		switch stage {
+		case 0:
+			stage++
+			return e2ee.Frame{Data: hello}, nil
+		case 1:
+			stage++
+			sink.reset()
 			return e2ee.Frame{Data: frame}, nil
+		default:
+			awaitTransportSignal(t, transport.started, 1, "request started")
+			return e2ee.Frame{}, context.Canceled
 		}
-		awaitTransportSignal(t, transport.started, 1, "request started")
-		return e2ee.Frame{}, context.Canceled
 	}, true)
 	if got := sessionTypes(sink); len(got) != 0 {
 		t.Fatalf("canceled RPC wrote to the transport: %v", got)

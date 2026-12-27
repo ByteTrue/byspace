@@ -34,6 +34,7 @@ func newTimelineTestServer() *Server {
 	return &Server{
 		connections:   make(map[frameSink]bool),
 		timelineViews: make(map[frameSink]map[string]bool),
+		access:        &accessService{},
 	}
 }
 

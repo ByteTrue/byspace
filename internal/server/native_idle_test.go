@@ -268,10 +268,12 @@ func assertNativeConversation(t *testing.T, sess providers.ManagedSession, want 
 }
 
 func TestIdleNativeControlPublicationRetainsConversation(t *testing.T) {
+	const providerID = "idle-native-acp"
 	srv, clock := newIdleCleanupTestServer(t)
 	exe, args, env, control := idlenative.Launch(t, "acp")
 	config := srv.store.LoadDaemonConfig()
-	config["providers"].(map[string]any)["acp"] = map[string]any{"extends": "acp", "command": append([]string{exe}, args...)}
+	providerConfig := map[string]any{"extends": "acp", "command": append([]string{exe}, args...)}
+	config["providers"].(map[string]any)[providerID] = providerConfig
 	if _, err := srv.store.SaveDaemonConfigChecked(config); err != nil {
 		t.Fatal(err)
 	}
@@ -286,14 +288,14 @@ func TestIdleNativeControlPublicationRetainsConversation(t *testing.T) {
 		"sessionId": handle, "update": map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "fixture"},
 	}}
 	idlenative.Write(t, control, idlenative.Control{State: state, Events: []map[string]any{modeEvent}})
-	session, err := providers.StartACPSession(providers.LaunchConfig{Provider: "acp", Cwd: cwd, Env: env, SessionHandle: handle}, providers.ProviderSpec{ID: "acp", Binary: exe, DefaultArgs: args}, "")
+	session, err := providers.StartACPSession(providers.LaunchConfig{Provider: providerID, ProviderConfig: providerConfig, Cwd: cwd, Env: env, SessionHandle: handle}, providers.ProviderSpec{ID: providerID, Binary: exe, DefaultArgs: args}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = session.Close() })
 	ws := idleTestWorkspace(t, srv, cwd)
-	rec := idleTestAgentRecord(ws, "publication-native", "acp", clock.Now().Add(-2*time.Hour))
-	rec.Persistence = &store.AgentPersistenceHandle{Provider: "acp", SessionID: handle, NativeHandle: handle}
+	rec := idleTestAgentRecord(ws, "publication-native", providerID, clock.Now().Add(-2*time.Hour))
+	rec.Persistence = &store.AgentPersistenceHandle{Provider: providerID, SessionID: handle, NativeHandle: handle}
 	mp := idleTestRegister(t, srv, rec, session)
 	entered, release := make(chan struct{}), make(chan struct{})
 	releaseOnce := sync.OnceFunc(func() { close(release) })
@@ -317,7 +319,7 @@ func TestIdleNativeControlPublicationRetainsConversation(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
 		finished := make(chan error, 1)
-		go func() { _, err := session.SetModel(ctx, "acp", "fixture"); finished <- err }()
+		go func() { _, err := session.SetModel(ctx, providerID, "fixture"); finished <- err }()
 		select {
 		case <-entered:
 		case err := <-finished:
@@ -377,7 +379,7 @@ func TestIdleNativeControlPublicationRetainsConversation(t *testing.T) {
 			t.Fatalf("restore handle = %q", cfg.SessionHandle)
 		}
 		cfg.Env, cfg.Cwd = env, cwd
-		return providers.StartACPSession(cfg, providers.ProviderSpec{ID: "acp", Binary: exe, DefaultArgs: args}, "")
+		return providers.StartACPSession(cfg, providers.ProviderSpec{ID: providerID, Binary: exe, DefaultArgs: args}, "")
 	}
 	restored, err := srv.loadAgent(rec.ID)
 	if err != nil {

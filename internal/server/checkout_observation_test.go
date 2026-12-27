@@ -139,19 +139,18 @@ func TestCheckoutObservationFollowsLiveClients(t *testing.T) {
 func TestCheckoutObservationReleaseArchivedWorkspace(t *testing.T) {
 	repo := t.TempDir()
 	gitInit(t, repo)
-	srv := newTestServer(t, repo)
+	srv := newIsolatedTestServer(t, t.TempDir())
 	_, first, err := srv.store.EnsureWorkspaceForCwd(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second := first
-	second.WorkspaceID = "ws_second"
-	if err := srv.store.UpsertWorkspace(second); err != nil {
-		t.Fatal(err)
-	}
+	// ADR-0001 allows only one active workspace per directory, so the remaining active
+	// reference is a nested workspace on the same worktree. It does not consume the parent's
+	// checkout observation.
 	nested := first
 	nested.WorkspaceID = "ws_nested"
 	nested.Cwd = filepath.Join(repo, "nested")
+	nested.Branch = nil
 	nested.WorktreeRoot = &repo
 	if err := srv.store.UpsertWorkspace(nested); err != nil {
 		t.Fatal(err)
@@ -170,16 +169,8 @@ func TestCheckoutObservationReleaseArchivedWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	observer.releaseWorkspace(first.WorkspaceID)
-	if _, watched := observer.watches[cwd]; !watched {
-		t.Fatal("archiving one sibling released the shared checkout watch")
-	}
-
-	if _, err := srv.store.ArchiveWorkspace(second.WorkspaceID, "2026-02-01T00:00:00Z"); err != nil {
-		t.Fatal(err)
-	}
-	observer.releaseWorkspace(second.WorkspaceID)
 	if _, watched := observer.watches[cwd]; watched {
-		t.Fatal("archiving the last sibling left its checkout watch subscribed")
+		t.Fatal("archiving the workspace left its checkout watch subscribed; a nested workspace does not own the parent's observation")
 	}
 }
 

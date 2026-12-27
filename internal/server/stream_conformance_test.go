@@ -66,6 +66,17 @@ while read line; do
 done
 `
 
+const archiveFakePiScript = `#!/bin/sh
+while read line; do
+  case "$line" in
+    *'"type":"get_state"'*)
+      id=$(printf '%s\n' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+      printf '{"type":"response","id":"%s","command":"get_state","success":true,"data":{}}\n' "$id"
+      ;;
+  esac
+done
+`
+
 func writeFaithfulFakePi(t *testing.T) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -74,6 +85,18 @@ func writeFaithfulFakePi(t *testing.T) string {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "faithful-pi.sh")
 	if err := os.WriteFile(path, []byte(faithfulFakePiScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func writeArchiveFakePi(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("spawns /bin/sh")
+	}
+	path := filepath.Join(t.TempDir(), "archive-pi.sh")
+	if err := os.WriteFile(path, []byte(archiveFakePiScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -1115,7 +1138,7 @@ func TestWorkspaceCreateReportsSkippedSetup(t *testing.T) {
 // just removed from the sidebar, and its PTYs stay open.
 func TestArchiveWorkspaceStopsItsAgents(t *testing.T) {
 	tmp := t.TempDir()
-	fakePi := writeFaithfulFakePi(t)
+	fakePi := writeArchiveFakePi(t)
 	workDir := filepath.Join(tmp, "project")
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
 		t.Fatal(err)

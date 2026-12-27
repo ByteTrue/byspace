@@ -18,7 +18,7 @@ import (
 func newLabelSyncTestServer(t *testing.T, home string) *Server {
 	t.Helper()
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home, Version: "test"}))
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home, Version: "test", SkipProviderCatalogWarmup: true}))
 	if err != nil {
 		t.Fatal(err)
 	}
