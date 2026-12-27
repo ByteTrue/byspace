@@ -48,7 +48,7 @@ All server-side stores live under `$BYSPACE_HOME` (defaults to `~/.byspace`).
 
 Store APIs own persistence atomicity and should not make services coordinate raw reads and writes. A good store method maps cleanly to one SQL statement or one SQL transaction, even when the current implementation is JSON files. If a caller needs a queue, lock, read-merge-write loop, or uniqueness race workaround, that behavior belongs behind the store surface.
 
-All five domains share one mutex. Create, reactivate, restore and label commits serialize, and create/restore paths recheck active workspace constraints inside that lock rather than trusting a caller's earlier check. Mutation paths repair an orphaned workspace `projectId` when they touch its directory instead of leaving the directory blocked by a dangling foreign key. Cross-file writes snapshot the files they change and restore earlier files when a later synchronous write fails, returning the original error joined with any rollback failure. This is in-process failure rollback, not a crash journal; a process exit between files still needs the separate crash-commit handling.
+All five domains share one mutex. Create, reactivate, restore and label commits serialize, and create/restore paths recheck active workspace constraints inside that lock rather than trusting a caller's earlier check. Mutation paths repair an orphaned workspace `projectId` when they touch its directory instead of leaving the directory blocked by a dangling foreign key. Cross-file writes snapshot the files they change and restore earlier files when a later synchronous write fails, returning the original error joined with any rollback failure. Label catalog and workspace assignment commits also write a durable journal so a process exit between files completes on startup; see [Workspace label catalog](#workspace-label-catalog).
 
 Agent IDs are validated single path segments. A move to another cwd writes the new record and removes stale copies of that ID; if the write or cleanup fails the previous files are restored and the error is returned. Listings skip corrupt or filename-mismatched agent records and deduplicate by ID (newest `updatedAt` wins), while targeted reads and writes surface a corrupt target instead of treating it as missing. Targeted lookups scan filenames rather than parsing unrelated agent records; full-record scans remain for listings and blast-radius-sensitive cascades.
 
@@ -94,6 +94,7 @@ $BYSPACE_HOME/
 │   ├── projects.json                    # Project registry
 │   ├── workspaces.json                  # Workspace registry
 │   ├── labels.json                      # Shared host-local label catalog
+│   ├── labels-commit.json               # Transient recovery journal for a cross-file label commit
 │   └── icons/
 │       └── {sha256(projectId)}.bin      # Host-local custom project icon image
 ├── workspaces/                          # Managed workspace directories
@@ -496,12 +497,19 @@ workspace assignments through one serialized compound commit while a recolour is
 rename onto a name the host already has is refused rather than merged.
 
 Only a missing catalog starts a new sequence. Repair an unreadable or malformed catalog before
-retrying. Each catalog revision and its definitions share one atomic write. Clients receive updates
-only after both the assignments and the catalog have been saved. If the catalog write fails, the
-store restores the previous assignments. If that restore also fails, the next label operation retries
-it after storage is repaired. It refuses to overwrite intervening workspace edits. In that case,
-check both files against a known-good backup before restarting. There is no crash journal: a process
-exit between the two writes can leave the two files out of sync.
+retrying. Each catalog revision and its definitions share one atomic write. A cross-file assignment
+commit first writes `labels-commit.json` with the target catalog, target workspace records, and
+before/after digests, then updates workspaces and catalog and removes the journal. Clients receive
+label updates only after both files hold the target revision; workspace broadcasts follow the same
+commit. Store startup completes a valid journal before any workspace or catalog is published,
+including when the process exits between the two file writes or after both writes but before
+journal removal. Recovery rejects a malformed journal or a live file whose digest matches neither
+the before nor the after image, preserving the journal and both files as evidence and reporting the
+uncertain-storage error on label and workspace reads until repaired. The recovered catalog keeps the
+target generation and sequence, so a restarted daemon starts its label update journal at the
+recovered head and older client cursors fall back to a snapshot. If a synchronous catalog write
+fails, the store restores the previous assignments. If that restore also fails, the next label
+operation retries it after storage is repaired and refuses to overwrite intervening workspace edits.
 
 `projectId` is still a real FK: workspace records should have a matching project record. Read-only
 history surfaces tolerate transient orphaned workspaces by omitting those rows so one bad FK cannot

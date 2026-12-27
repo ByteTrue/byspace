@@ -25,6 +25,7 @@ const (
 	ProjectsFile     = "projects/projects.json"
 	WorkspacesFile   = "projects/workspaces.json"
 	LabelCatalogFile = "projects/labels.json"
+	LabelCommitFile  = "projects/labels-commit.json"
 	SchedulesDir     = "schedules"
 )
 

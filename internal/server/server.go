@@ -666,6 +666,9 @@ func New(opts Options) (*Server, error) {
 	}
 
 	st := store.New(homeDir)
+	if err := st.RecoverLabelCommit(); err != nil {
+		return nil, err
+	}
 	st.SetServerID(serverID)
 	initialPasswordHash, passwordManagedByEnv, passwordErr := initialDaemonPassword(st)
 	if passwordErr != nil {
