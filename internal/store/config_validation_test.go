@@ -25,7 +25,6 @@ func TestValidateDaemonConfigAcceptsValid(t *testing.T) {
 			// provider edit that set a command.
 			"argv": map[string]any{"command": []any{"node", "./agent.mjs"}},
 		}},
-		{"network": map[string]any{"tcpPort": float64(6778), "allowLanAccess": false}},
 		{"keepAwake": "display"},
 		{"startAtLogin": false},
 		{"update": map[string]any{"autoCheck": true, "autoDownload": false, "idleAutoRestart": true, "checkIntervalMinutes": float64(360)}},
@@ -56,9 +55,6 @@ func TestValidateDaemonConfigRejectsBadShapes(t *testing.T) {
 		{"providers": "nope"},
 		{"providers": map[string]any{"x": "nope"}},
 		{"providers": map[string]any{"x": map[string]any{}}}, // no way to launch
-		{"network": map[string]any{"tcpPort": float64(0)}},
-		{"network": map[string]any{"tcpPort": float64(70000)}},
-		{"network": map[string]any{"allowLanAccess": "yes"}},
 		{"relayEndpoints": "nope"},
 		{"relayEndpoints": []any{map[string]any{"id": "relay_a", "label": "A", "address": "relay.example.com:0"}}},
 		{"relayEndpoints": []any{map[string]any{"id": "relay_a", "label": "A", "address": "relay.example.com:443", "enabled": "yes"}}},

@@ -31,6 +31,7 @@ func (c *testClock) Set(t time.Time) {
 
 type harness struct {
 	svc      *Service
+	homeDir  string
 	clock    *testClock
 	mu       sync.Mutex
 	runs     []string
@@ -41,11 +42,13 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	homeDir := t.TempDir()
 	h := &harness{
-		clock: &testClock{now: time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)},
-		live:  map[string]bool{},
+		homeDir: homeDir,
+		clock:   &testClock{now: time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)},
+		live:    map[string]bool{},
 	}
-	h.svc = NewService(t.TempDir(), Hooks{
+	h.svc = NewService(homeDir, Hooks{
 		Execute: func(ctx context.Context, sched StoredSchedule, run RunHandle) (ExecutionResult, error) {
 			h.mu.Lock()
 			h.runs = append(h.runs, sched.ID)
@@ -475,7 +478,7 @@ func TestListAndLogsOrder(t *testing.T) {
 	first := mustCreate(t, h, CreateInput{Cadence: every(60_000)})
 	h.clock.Set(h.clock.Now().Add(time.Second))
 	second := mustCreate(t, h, CreateInput{Cadence: every(60_000)})
-	if err := os.WriteFile(filepath.Join(h.svc.baseDir, "broken.json"), []byte("{"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(h.homeDir, "schedules", "broken.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	all, err := h.svc.List()

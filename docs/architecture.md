@@ -104,26 +104,26 @@ not retain non-Git directories.
 
 **Key modules:**
 
-| Module                                                     | Responsibility                                              |
-| ---------------------------------------------------------- | ----------------------------------------------------------- |
-| `internal/cli/main.go`                                     | Unified command dispatch and process entry points           |
-| `internal/server/server.go`                                | HTTP/WebSocket entry, client sessions, and RPC dispatch     |
-| `internal/server/lifecycle.go`                             | Server startup/shutdown order and owned background work     |
-| `internal/server/agent_runtime.go`                         | Agent lifecycle owner, cold loads, and lifecycle gates      |
-| `internal/server/provider_catalog.go`                      | Provider catalog snapshots, probes, and refresh schedule    |
-| `internal/server/checkout_tracker.go`                      | Checkout observation, Git invalidation, diff and PR state   |
-| `internal/server/access_control.go`                        | Versioned access changes and eviction ordering              |
-| `internal/server/connection_registry.go`                   | Connection lifetime context and idempotent cleanup          |
-| `internal/agent/providers/`                                | Provider adapters (see "Agent providers" below)             |
-| `internal/workspace/directorysync/`                        | Latest-state sequences for projects, workspaces, and agents |
-| `internal/store/`                                          | File-backed JSON persistence under `$BYSPACE_HOME`          |
-| `internal/server/agentenv.go`                              | The environment that gives an agent its CLI identity        |
-| `internal/skills/`                                         | Bundled skill assets and shared install/upgrade code        |
-| `internal/server/skills_embed.go`                          | Temporary extraction leases for bundled skills              |
-| `internal/server/relay_runtime.go`                         | Relay endpoint list and per-endpoint outbound attachments   |
-| `internal/relay/`                                          | Relay rooms and frame routing                               |
-| `internal/schedule/`, `internal/server/schedule_runner.go` | Cron schedules and their daemon runner                      |
-| `internal/mcphub/`                                         | The MCP Hub, served over stdio by `byspace mcp-hub serve`   |
+| Module                                                     | Responsibility                                                                              |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `internal/cli/main.go`                                     | Unified command dispatch and process entry points                                           |
+| `internal/server/server.go`                                | HTTP/WebSocket entry, client sessions, and RPC dispatch                                     |
+| `internal/server/lifecycle.go`                             | Server startup/shutdown order and owned background work                                     |
+| `internal/server/agent_runtime.go`                         | Agent lifecycle owner, cold loads, and lifecycle gates                                      |
+| `internal/server/provider_catalog.go`                      | Provider catalog snapshots, probes, and refresh schedule                                    |
+| `internal/server/checkout_tracker.go`                      | Checkout observation, Git invalidation, diff and PR state                                   |
+| `internal/server/access_control.go`                        | Versioned access changes and eviction ordering                                              |
+| `internal/server/connection_registry.go`                   | Connection lifetime context and idempotent cleanup                                          |
+| `internal/agent/providers/`                                | Provider adapters (see "Agent providers" below)                                             |
+| `internal/workspace/directorysync/`                        | Latest-state sequences for projects, workspaces, and agents                                 |
+| `internal/store/`                                          | File-backed JSON persistence: configuration, projects/workspaces, labels, Agents, schedules |
+| `internal/server/agentenv.go`                              | The environment that gives an agent its CLI identity                                        |
+| `internal/skills/`                                         | Bundled skill assets and shared install/upgrade code                                        |
+| `internal/server/skills_embed.go`                          | Temporary extraction leases for bundled skills                                              |
+| `internal/server/relay_runtime.go`                         | Relay endpoint list and per-endpoint outbound attachments                                   |
+| `internal/relay/`                                          | Relay rooms and frame routing                                                               |
+| `internal/schedule/`, `internal/server/schedule_runner.go` | Cron schedules and their daemon runner                                                      |
+| `internal/mcphub/`                                         | The MCP Hub, served over stdio by `byspace mcp-hub serve`                                   |
 
 ### Checkout observation and diff delivery
 
