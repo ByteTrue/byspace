@@ -124,13 +124,13 @@ func setStartAtLoginThroughDaemon(addr string, enabled bool) (map[string]any, er
 	}
 	defer ws.CloseNow()
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "set_daemon_config_request",
+		"type":      "daemon.config.set.request",
 		"requestId": "cli_login_registration_1",
 		"config":    map[string]any{"startAtLogin": enabled},
 	}); err != nil {
 		return nil, err
 	}
-	payload, err := waitSessionResp(ctx, ws, "set_daemon_config_response", "")
+	payload, err := waitSessionResp(ctx, ws, "daemon.config.set.response", "")
 	if err != nil {
 		return nil, err
 	}

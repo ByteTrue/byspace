@@ -320,7 +320,7 @@ func TestProviderSettingsRefreshUpdatesWorkspaceCatalogs(t *testing.T) {
 	srv.storeProviderCatalog("", &providerCatalog{hash: "psh_old_host", gooseFingerprint: fingerprint})
 	srv.storeProviderCatalog(project, &providerCatalog{hash: "psh_old_project", gooseFingerprint: fingerprint})
 	raw, _ := json.Marshal(map[string]any{
-		"type":      "refresh_providers_snapshot_request",
+		"type":      "provider.snapshot.refresh.request",
 		"requestId": "refresh-settings",
 		"providers": []string{"pi"},
 	})

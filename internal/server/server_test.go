@@ -251,7 +251,7 @@ func TestServerDirectWebSocketAndPiAgentLifecycle(t *testing.T) {
 	createReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":          "create_agent_request",
+			"type":          "agent.create.request",
 			"requestId":     "req_create_1",
 			"initialPrompt": "Hello Pi",
 			"config": map[string]any{
@@ -263,7 +263,7 @@ func TestServerDirectWebSocketAndPiAgentLifecycle(t *testing.T) {
 	if err := ws.Write(ctx, websocket.MessageText, createReq); err != nil {
 		t.Fatal(err)
 	}
-	created := readUntilSessionType(t, ctx, ws, "status", "agent_created")
+	created := readUntilSessionType(t, ctx, ws, "agent.create.response", "agent_created")
 	agentID, _ := created["agentId"].(string)
 	if !guidPattern.MatchString(agentID) {
 		t.Fatalf("expected a UUID agent id, got %q", agentID)
@@ -273,7 +273,7 @@ func TestServerDirectWebSocketAndPiAgentLifecycle(t *testing.T) {
 	waitReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":      "wait_for_finish_request",
+			"type":      "agent.wait_for_finish.request",
 			"requestId": "req_wait_1",
 			"agentId":   agentID,
 			"timeoutMs": 3000,
@@ -282,9 +282,9 @@ func TestServerDirectWebSocketAndPiAgentLifecycle(t *testing.T) {
 	if err := ws.Write(ctx, websocket.MessageText, waitReq); err != nil {
 		t.Fatal(err)
 	}
-	waitResp := readUntilSessionType(t, ctx, ws, "wait_for_finish_response", "")
+	waitResp := readUntilSessionType(t, ctx, ws, "agent.wait_for_finish.response", "")
 	if waitResp["status"] != "idle" {
-		t.Fatalf("expected completed wait_for_finish_response, got %+v", waitResp)
+		t.Fatalf("expected completed agent.wait_for_finish.response, got %+v", waitResp)
 	}
 	// WaitForFinishResponseSchema: `final` is the agent snapshot, `lastMessage` the text.
 	finalMap, _ := waitResp["final"].(map[string]any)
@@ -299,7 +299,7 @@ func TestServerDirectWebSocketAndPiAgentLifecycle(t *testing.T) {
 	tlReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":      "fetch_agent_timeline_request",
+			"type":      "agent.timeline.get.request",
 			"requestId": "req_tl_1",
 			"agentId":   agentID,
 		},
@@ -307,7 +307,7 @@ func TestServerDirectWebSocketAndPiAgentLifecycle(t *testing.T) {
 	if err := ws.Write(ctx, websocket.MessageText, tlReq); err != nil {
 		t.Fatal(err)
 	}
-	tlResp := readUntilSessionType(t, ctx, ws, "fetch_agent_timeline_response", "")
+	tlResp := readUntilSessionType(t, ctx, ws, "agent.timeline.get.response", "")
 	entries, _ := tlResp["entries"].([]any)
 	if len(entries) != 3 {
 		t.Fatalf("expected 3 timeline entries (user, reasoning, assistant), got %d: %+v", len(entries), entries)
@@ -458,7 +458,7 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 	feReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":      "file_explorer_request",
+			"type":      "file.explorer.request",
 			"requestId": "req_fe_1",
 			"cwd":       workDir,
 			"path":      "hello.go",
@@ -466,7 +466,7 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 		},
 	})
 	_ = ws.Write(ctx, websocket.MessageText, feReq)
-	feResp := readUntilSessionType(t, ctx, ws, "file_explorer_response", "")
+	feResp := readUntilSessionType(t, ctx, ws, "file.explorer.response", "")
 	fileMap, _ := feResp["file"].(map[string]any)
 	if fileMap["content"] != "package main\n" {
 		t.Fatalf("unexpected file explorer content: %+v", feResp)
@@ -476,13 +476,13 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 	recReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":      "fetch_recent_provider_sessions_request",
+			"type":      "provider.session.list_recent.request",
 			"requestId": "req_rec_1",
 			"cwd":       workDir,
 		},
 	})
 	_ = ws.Write(ctx, websocket.MessageText, recReq)
-	recResp := readUntilSessionType(t, ctx, ws, "fetch_recent_provider_sessions_response", "")
+	recResp := readUntilSessionType(t, ctx, ws, "provider.session.list_recent.response", "")
 	recEntries, _ := recResp["entries"].([]any)
 	if len(recEntries) != 1 {
 		t.Fatalf("expected 1 recent Pi session, got %+v", recResp)
@@ -492,7 +492,7 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 	impReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":             "import_agent_request",
+			"type":             "agent.import.request",
 			"requestId":        "req_imp_1",
 			"provider":         "pi",
 			"providerHandleId": sessFile,
@@ -500,35 +500,35 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 		},
 	})
 	_ = ws.Write(ctx, websocket.MessageText, impReq)
-	impCreated := readUntilSessionType(t, ctx, ws, "status", "agent_resumed")
+	impCreated := readUntilSessionType(t, ctx, ws, "agent.import.response", "agent_resumed")
 	impAgentID, _ := impCreated["agentId"].(string)
 
 	tlReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":      "fetch_agent_timeline_request",
+			"type":      "agent.timeline.get.request",
 			"requestId": "req_tl_imp",
 			"agentId":   impAgentID,
 		},
 	})
 	_ = ws.Write(ctx, websocket.MessageText, tlReq)
-	tlResp := readUntilSessionType(t, ctx, ws, "fetch_agent_timeline_response", "")
+	tlResp := readUntilSessionType(t, ctx, ws, "agent.timeline.get.response", "")
 	tlEntries, _ := tlResp["entries"].([]any)
 	if len(tlEntries) != 2 {
 		t.Fatalf("expected 2 restored timeline entries, got %d: %+v", len(tlEntries), tlEntries)
 	}
 
-	// 4. Probe Pi models via list_provider_models_request
+	// 4. Probe Pi models via provider.models.list.request
 	modReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":      "list_provider_models_request",
+			"type":      "provider.models.list.request",
 			"requestId": "req_mod_1",
 			"provider":  "pi",
 		},
 	})
 	_ = ws.Write(ctx, websocket.MessageText, modReq)
-	modResp := readUntilSessionType(t, ctx, ws, "list_provider_models_response", "")
+	modResp := readUntilSessionType(t, ctx, ws, "provider.models.list.response", "")
 	modelsList, _ := modResp["models"].([]any)
 	if len(modelsList) != 1 {
 		t.Fatalf("expected 1 probed Pi model, got %+v", modResp)
@@ -539,7 +539,7 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 	schedReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":        "schedule/create",
+			"type":        "schedule.create.request",
 			"requestId":   "req_sched_1",
 			"name":        "Heartbeat",
 			"prompt":      "Check status",
@@ -558,7 +558,7 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 		},
 	})
 	_ = ws.Write(ctx, websocket.MessageText, schedReq)
-	schedResp := readUntilSessionType(t, ctx, ws, "schedule/create/response", "")
+	schedResp := readUntilSessionType(t, ctx, ws, "schedule.create.response", "")
 	schedObj, _ := schedResp["schedule"].(map[string]any)
 	schedID, _ := schedObj["id"].(string)
 	if schedID == "" {
@@ -570,13 +570,13 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 		logsReq, _ := json.Marshal(map[string]any{
 			"type": "session",
 			"message": map[string]any{
-				"type":       "schedule/logs",
+				"type":       "schedule.logs.request",
 				"requestId":  fmt.Sprintf("req_sched_logs_%d", attempt),
 				"scheduleId": schedID,
 			},
 		})
 		_ = ws.Write(ctx, websocket.MessageText, logsReq)
-		logsResp = readUntilSessionType(t, ctx, ws, "schedule/logs/response", "")
+		logsResp = readUntilSessionType(t, ctx, ws, "schedule.logs.response", "")
 		if runs, _ := logsResp["runs"].([]any); len(runs) == 1 {
 			if run, _ := runs[0].(map[string]any); run["status"] != "running" {
 				break
@@ -664,14 +664,14 @@ func TestServerFileExplorerPiSessionImportAndTerminalRPC(t *testing.T) {
 	dlReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":      "file_download_token_request",
+			"type":      "file.download_token.request",
 			"requestId": "req_dl_1",
 			"cwd":       workDir,
 			"path":      "hello.go",
 		},
 	})
 	_ = ws.Write(ctx, websocket.MessageText, dlReq)
-	dlResp := readUntilSessionType(t, ctx, ws, "file_download_token_response", "")
+	dlResp := readUntilSessionType(t, ctx, ws, "file.download_token.response", "")
 	dlTok, _ := dlResp["token"].(string)
 	if !strings.HasPrefix(dlTok, "dl_") {
 		t.Fatalf("expected dl_ token, got %+v", dlResp)

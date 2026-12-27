@@ -1387,3 +1387,61 @@ test("dotted requests without responses stay limited to the one-way control fram
     .sort();
   assert.deepEqual(oneWay, ["hosts.link.ack", "hosts.route.close", "hosts.route.frame"]);
 });
+
+test("session RPCs use dotted request/response names and keep request correlation", () => {
+  const program = analyzeProtocol(root);
+  const inbound = [...program.unionSchemaMap("SessionInboundMessageSchema").values()];
+  const outbound = [...program.unionSchemaMap("SessionOutboundMessageSchema").values()];
+  const flatRpc = [...inbound, ...outbound]
+    .map((schema) => schema.key)
+    .filter((key) => key && (key.includes("/") || /_(?:request|response)$/.test(key)))
+    .sort();
+  assert.deepEqual(flatRpc, [], `legacy slash or flat RPC names remain: ${flatRpc.join(", ")}`);
+  const flatInbound = inbound
+    .map((schema) => schema.key)
+    .filter((key) => key && !key.includes("."))
+    .sort();
+  assert.deepEqual(
+    flatInbound,
+    ["connection_heartbeat", "ping"],
+    "inbound session RPCs must be dotted; flat liveness frames stay listed here",
+  );
+
+  const oneWay = new Set([
+    "hosts.link.ack.request",
+    "hosts.route.close.request",
+    "hosts.route.frame.request",
+  ]);
+  const inboundKeys = new Set(inbound.map((schema) => schema.key));
+  const outboundByKey = new Map(outbound.map((schema) => [schema.key, schema]));
+  const missingRequestId = inbound
+    .filter((schema) => schema.key?.endsWith(".request") && !oneWay.has(schema.key))
+    .filter((schema) => !schema.fields.includes("requestId"))
+    .map((schema) => schema.key)
+    .sort();
+  assert.deepEqual(
+    missingRequestId,
+    [],
+    `dotted requests missing requestId: ${missingRequestId.join(", ")}`,
+  );
+  const unpairedResponse = outbound
+    .map((schema) => schema.key)
+    .filter((key) => key?.endsWith(".response"))
+    .filter((key) => !inboundKeys.has(`${key.slice(0, -".response".length)}.request`))
+    .sort();
+  assert.deepEqual(
+    unpairedResponse,
+    [],
+    `dotted responses without requests: ${unpairedResponse.join(", ")}`,
+  );
+  const missingResponse = inbound
+    .filter((schema) => schema.key?.endsWith(".request") && !oneWay.has(schema.key))
+    .filter((schema) => !outboundByKey.has(`${schema.key.slice(0, -".request".length)}.response`))
+    .map((schema) => schema.key)
+    .sort();
+  assert.deepEqual(
+    missingResponse,
+    [],
+    `dotted requests missing responses: ${missingResponse.join(", ")}`,
+  );
+});

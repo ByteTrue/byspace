@@ -189,11 +189,11 @@ func TestControlAcknowledgementNamesTheConnection(t *testing.T) {
 	ctx, ws := dialNamedConnection(t, srv, "conn_control")
 
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "restart_server_request",
+		"type":      "daemon.restart.request",
 		"requestId": "req_restart_naming",
 		"reason":    "naming",
 	})
-	ack := readUntilSessionType(t, ctx, ws, "status", "restart_requested")
+	ack := readUntilSessionType(t, ctx, ws, "daemon.restart.response", "restart_requested")
 	if _, named := ack["connectionId"]; !named {
 		t.Fatalf("the acknowledgement named no connection: %+v", ack)
 	}
@@ -215,10 +215,10 @@ func readAgentCreated(t *testing.T, ctx context.Context, ws *websocket.Conn) map
 		if err != nil {
 			t.Fatalf("read waiting for status(agent_created): %v", err)
 		}
-		if payload, ok := matchSessionFrame(data, "status", "agent_created"); ok {
+		if payload, ok := matchSessionFrame(data, "agent.create.response", "agent_created"); ok {
 			return payload
 		}
-		if payload, ok := matchSessionFrame(data, "status", "agent_create_failed"); ok {
+		if payload, ok := matchSessionFrame(data, "agent.create.response", "agent_create_failed"); ok {
 			t.Fatalf("the daemon refused the creation: %+v", payload)
 		}
 	}
@@ -228,11 +228,11 @@ func readAgentCreated(t *testing.T, ctx context.Context, ws *websocket.Conn) map
 func userRowsOf(t *testing.T, ctx context.Context, ws *websocket.Conn, agentID, requestID string) []map[string]any {
 	t.Helper()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "fetch_agent_timeline_request",
+		"type":      "agent.timeline.get.request",
 		"requestId": requestID,
 		"agentId":   agentID,
 	})
-	resp := readUntilSessionType(t, ctx, ws, "fetch_agent_timeline_response", "")
+	resp := readUntilSessionType(t, ctx, ws, "agent.timeline.get.response", "")
 	if errText, _ := resp["error"].(string); errText != "" {
 		t.Fatalf("timeline fetch failed: %s", errText)
 	}
@@ -279,7 +279,7 @@ func TestSubmittedPromptRowEchoesTheOptimisticMessageIdentity(t *testing.T) {
 	ctx, ws := dialNamedConnection(t, srv, "conn_prompt")
 
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":          "create_agent_request",
+		"type":          "agent.create.request",
 		"requestId":     "req_create_opt",
 		"messageId":     "opt-1",
 		"initialPrompt": "start work",
@@ -304,7 +304,7 @@ func TestRetiredOptimisticIdentityFieldIsNotRead(t *testing.T) {
 	ctx, ws := dialNamedConnection(t, srv, "conn_retired_identity")
 
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":            "create_agent_request",
+		"type":            "agent.create.request",
 		"requestId":       "req_create_retired",
 		"clientMessageId": "legacy-1",
 		"initialPrompt":   "start work",
@@ -329,7 +329,7 @@ func TestSendAgentMessageReadsMessageIdAsTheOptimisticIdentity(t *testing.T) {
 	ctx, ws := dialNamedConnection(t, srv, "conn_send")
 
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "create_agent_request",
+		"type":      "agent.create.request",
 		"requestId": "req_create_send",
 		"config":    map[string]any{"provider": "mock", "cwd": t.TempDir()},
 	})
@@ -340,13 +340,13 @@ func TestSendAgentMessageReadsMessageIdAsTheOptimisticIdentity(t *testing.T) {
 	}
 
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "send_agent_message_request",
+		"type":      "agent.message.send.request",
 		"requestId": "req_send_opt",
 		"agentId":   agentID,
 		"text":      "keep going",
 		"messageId": "opt-2",
 	})
-	readUntilSessionType(t, ctx, ws, "send_agent_message_response", "")
+	readUntilSessionType(t, ctx, ws, "agent.message.send.response", "")
 
 	rows := userRowsOf(t, ctx, ws, agentID, "req_timeline_send")
 	assertNoRetiredRowField(t, rows)
@@ -355,13 +355,13 @@ func TestSendAgentMessageReadsMessageIdAsTheOptimisticIdentity(t *testing.T) {
 	}
 
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":            "send_agent_message_request",
+		"type":            "agent.message.send.request",
 		"requestId":       "req_send_retired",
 		"agentId":         agentID,
 		"text":            "and again",
 		"clientMessageId": "legacy-2",
 	})
-	readUntilSessionType(t, ctx, ws, "send_agent_message_response", "")
+	readUntilSessionType(t, ctx, ws, "agent.message.send.response", "")
 
 	rows = userRowsOf(t, ctx, ws, agentID, "req_timeline_send_retired")
 	assertNoRetiredRowField(t, rows)

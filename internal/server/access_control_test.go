@@ -93,18 +93,18 @@ func readErrorPayloadForRequest(
 func expectClearAttention(t *testing.T, ctx context.Context, ws *websocket.Conn, requestID string, allowed bool) {
 	t.Helper()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "clear_agent_attention", "requestId": requestID, "agentId": "missing-agent",
+		"type": "agent.clear_attention.request", "requestId": requestID, "agentId": "missing-agent",
 	})
 	if allowed {
-		response := readSessionPayloadForRequest(t, ctx, ws, "clear_agent_attention_response", requestID)
+		response := readSessionPayloadForRequest(t, ctx, ws, "agent.clear_attention.response", requestID)
 		if response["requestId"] != requestID {
-			t.Fatalf("clear_agent_attention response = %+v", response)
+			t.Fatalf("agent.clear_attention.request response = %+v", response)
 		}
 		return
 	}
 	denied := readErrorPayloadForRequest(t, ctx, ws, requestID)
-	if denied["status"] != "error" || !strings.Contains(denied["error"].(string), "Permission denied for clear_agent_attention") {
-		t.Fatalf("denied clear_agent_attention = %+v", denied)
+	if denied["status"] != "error" || !strings.Contains(denied["error"].(string), "Permission denied for agent.clear_attention.request") {
+		t.Fatalf("denied agent.clear_attention.request = %+v", denied)
 	}
 }
 

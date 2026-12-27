@@ -57,7 +57,7 @@ describe("shared messages attachments", () => {
 
   it("keeps valid review attachments", () => {
     const parsed = SendAgentMessageRequestSchema.parse({
-      type: "send_agent_message_request",
+      type: "agent.message.send.request",
       requestId: "req-review",
       agentId: "agent-1",
       text: "Please address these comments",
@@ -181,7 +181,7 @@ describe("shared messages attachments", () => {
     ];
     expect(
       SendAgentMessageRequestSchema.safeParse({
-        type: "send_agent_message_request",
+        type: "agent.message.send.request",
         requestId: "req-bad-review",
         agentId: "agent-1",
         text: "Review",
@@ -221,7 +221,7 @@ describe("shared messages attachments", () => {
     ];
     expect(
       CreateAgentRequestMessageSchema.safeParse({
-        type: "create_agent_request",
+        type: "agent.create.request",
         requestId: "req-1",
         config: {
           provider: "codex",
@@ -265,7 +265,7 @@ describe("shared messages attachments", () => {
     ];
     expect(
       SendAgentMessageRequestSchema.safeParse({
-        type: "send_agent_message_request",
+        type: "agent.message.send.request",
         requestId: "req-2",
         agentId: "agent-1",
         text: "Review",
@@ -355,7 +355,7 @@ describe("shared messages attachments", () => {
 
   it("preserves raw text attachment context kinds on the wire", () => {
     const parsed = SendAgentMessageRequestSchema.parse({
-      type: "send_agent_message_request",
+      type: "agent.message.send.request",
       requestId: "req-raw-context",
       agentId: "agent-1",
       text: "Continue",
@@ -398,7 +398,7 @@ describe("shared messages attachments", () => {
   it("rejects malformed or unknown attachments at the wire boundary", () => {
     expect(
       SendAgentMessageRequestSchema.safeParse({
-        type: "send_agent_message_request",
+        type: "agent.message.send.request",
         requestId: "req-unknown-attachment",
         agentId: "agent-1",
         text: "Review",
@@ -420,7 +420,7 @@ describe("shared messages attachments", () => {
     ).toBe(false);
     expect(
       SendAgentMessageRequestSchema.safeParse({
-        type: "send_agent_message_request",
+        type: "agent.message.send.request",
         requestId: "req-malformed-review",
         agentId: "agent-1",
         text: "Review",
@@ -454,7 +454,7 @@ describe("shared messages attachments", () => {
     ).toBe(false);
     expect(
       CreateBySpaceWorktreeRequestSchema.safeParse({
-        type: "create_byspace_worktree_request",
+        type: "workspace.worktree.create.request",
         requestId: "req-invalid-context-attachments",
         cwd: "/tmp/repo",
         firstAgentContext: { prompt: "x", attachments: "nope" },
@@ -464,7 +464,7 @@ describe("shared messages attachments", () => {
 
   it("preserves neutral external-resource presentation on text attachments", () => {
     const parsed = SendAgentMessageRequestSchema.parse({
-      type: "send_agent_message_request",
+      type: "agent.message.send.request",
       requestId: "req-external-resource",
       agentId: "agent-1",
       text: "Implement this",
@@ -521,7 +521,7 @@ describe("shared messages attachments", () => {
     };
     expect(
       CreateBySpaceWorktreeRequestSchema.safeParse({
-        type: "create_byspace_worktree_request",
+        type: "workspace.worktree.create.request",
         requestId: "req-3",
         cwd: "/tmp/repo",
         firstAgentContext: {
@@ -532,7 +532,7 @@ describe("shared messages attachments", () => {
     ).toBe(false);
 
     const parsed = CreateBySpaceWorktreeRequestSchema.parse({
-      type: "create_byspace_worktree_request",
+      type: "workspace.worktree.create.request",
       requestId: "req-3",
       cwd: "/tmp/repo",
       firstAgentContext: {
@@ -565,7 +565,7 @@ describe("shared messages attachments", () => {
 
   it("keeps worktree attachments only in the structured first-agent context", () => {
     const base = {
-      type: "create_byspace_worktree_request",
+      type: "workspace.worktree.create.request",
       requestId: "req-worktree-context",
       cwd: "/tmp/repo",
       nameContext: "Investigate flaky test",
@@ -588,13 +588,13 @@ describe("shared messages attachments", () => {
 
   it("parses worktree-create payloads without a firstAgentContext", () => {
     const parsed = CreateBySpaceWorktreeRequestSchema.parse({
-      type: "create_byspace_worktree_request",
+      type: "workspace.worktree.create.request",
       requestId: "req-4",
       cwd: "/tmp/repo",
     });
 
     expect(parsed).toEqual({
-      type: "create_byspace_worktree_request",
+      type: "workspace.worktree.create.request",
       requestId: "req-4",
       cwd: "/tmp/repo",
     });
@@ -602,7 +602,7 @@ describe("shared messages attachments", () => {
 
   it("accepts and strips create-worktree intent fields compatibly", () => {
     const parsed = CreateBySpaceWorktreeRequestSchema.parse({
-      type: "create_byspace_worktree_request",
+      type: "workspace.worktree.create.request",
       requestId: "req-5",
       cwd: "/tmp/repo",
       action: "checkout",
@@ -612,7 +612,7 @@ describe("shared messages attachments", () => {
     });
 
     expect(parsed).toEqual({
-      type: "create_byspace_worktree_request",
+      type: "workspace.worktree.create.request",
       requestId: "req-5",
       cwd: "/tmp/repo",
       action: "checkout",

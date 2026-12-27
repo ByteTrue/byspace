@@ -48,7 +48,7 @@ function parseSessionMessage(message: WebSocketMessage): Record<string, unknown>
 
 export async function holdSearchReplies(
   page: Page,
-  type: "directory_suggestions_response" | "fetch_agent_history_response",
+  type: "project.directory.suggest.response" | "agent.history.list.response",
 ) {
   const replies: Array<() => void> = [];
   await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
@@ -72,7 +72,7 @@ export async function delayDirectorySuggestionResponses(page: Page, delayMs = 40
     ws.onMessage((message) => server.send(message));
     server.onMessage((message) => {
       const sessionMessage = parseSessionMessage(message);
-      if (sessionMessage?.type === "directory_suggestions_response") {
+      if (sessionMessage?.type === "project.directory.suggest.response") {
         setTimeout(() => ws.send(message), delayMs);
         return;
       }
@@ -83,7 +83,7 @@ export async function delayDirectorySuggestionResponses(page: Page, delayMs = 40
 
 export async function failSearchRequests(
   page: Page,
-  type: "directory_suggestions_request" | "fetch_agent_history_request",
+  type: "project.directory.suggest.request" | "agent.history.list.request",
   query?: string,
 ): Promise<void> {
   await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {

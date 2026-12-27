@@ -450,7 +450,7 @@ func TestUndoDuringWorkspaceRemovalPreservesCheckout(t *testing.T) {
 	onWorkspaceRemoval(t, srv, ws.WorkspaceID, func() {
 		undo <- sendArchiveOperation(t, srv, undoOperation, ws.WorkspaceID)
 	})
-	result := archiveResponse(t, sendArchiveOperation(t, srv, "archive_workspace_request", ws.WorkspaceID))
+	result := archiveResponse(t, sendArchiveOperation(t, srv, "workspace.archive.request", ws.WorkspaceID))
 	if result["canceled"] != true || result["error"] != nil {
 		t.Fatalf("archive not canceled: %+v", result)
 	}
@@ -480,7 +480,7 @@ func TestUndoSupersedesRestoreQueuedBehindArchive(t *testing.T) {
 		responses <- sendArchiveOperation(t, srv, restoreOperation, ws.WorkspaceID)
 		responses <- sendArchiveOperation(t, srv, undoOperation, ws.WorkspaceID)
 	})
-	result := archiveResponse(t, sendArchiveOperation(t, srv, "archive_workspace_request", ws.WorkspaceID))
+	result := archiveResponse(t, sendArchiveOperation(t, srv, "workspace.archive.request", ws.WorkspaceID))
 	if result["canceled"] != true {
 		t.Fatalf("not canceled: %+v", result)
 	}

@@ -44,7 +44,7 @@ func TestProviderSwitchArchivedHistoricalImportCannotResumeCurrentSegment(t *tes
 	status := lastSessionPayload[struct {
 		Status string `json:"status"`
 		Error  string `json:"error"`
-	}](t, sink, "status")
+	}](t, sink, "agent.import.response")
 	if status.Status != "agent_create_failed" || !strings.Contains(status.Error, "already imported") {
 		t.Fatalf("historical import resumed wrong session: %+v", status)
 	}
@@ -61,7 +61,7 @@ func TestProviderSwitchArchivedImportFailureRestoresOriginalRecord(t *testing.T)
 	f.server.handleImportAgent(t.Context(), sink, raw)
 	status := lastSessionPayload[struct {
 		Status string `json:"status"`
-	}](t, sink, "status")
+	}](t, sink, "agent.import.response")
 	if status.Status != "agent_create_failed" {
 		t.Fatalf("expected refused override: %+v", status)
 	}

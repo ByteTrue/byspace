@@ -93,7 +93,7 @@ func TestStreamFramesAreCoalesced(t *testing.T) {
 	createReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":      "create_agent_request",
+			"type":      "agent.create.request",
 			"requestId": "fr_create",
 			"messageId": "client-msg-frame-rate",
 			"config":    map[string]any{"provider": "pi", "cwd": workDir},
@@ -105,7 +105,7 @@ func TestStreamFramesAreCoalesced(t *testing.T) {
 
 	// The agent exists but no turn has started yet; subscribe while it is idle so the
 	// viewed-agent set is in place before the first delta's leading flush goes out.
-	agentID := readUntilSessionType(t, ctx, ws, "status", "agent_created")["agentId"].(string)
+	agentID := readUntilSessionType(t, ctx, ws, "agent.create.response", "agent_created")["agentId"].(string)
 	sub, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
@@ -122,7 +122,7 @@ func TestStreamFramesAreCoalesced(t *testing.T) {
 	promptReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type": "send_agent_message_request", "requestId": "fr_prompt", "agentId": agentID,
+			"type": "agent.message.send.request", "requestId": "fr_prompt", "agentId": agentID,
 			"text": "stream tokens", "messageId": "client-msg-frame-rate",
 		},
 	})

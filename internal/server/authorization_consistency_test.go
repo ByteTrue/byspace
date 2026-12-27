@@ -64,10 +64,10 @@ func TestSessionPermissionFiltersOutboundResponsesAndEvents(t *testing.T) {
 
 	// Denied requests still receive their own error outcome status without daemon.read.
 	sendSessionFrame(t, ctx, reader, map[string]any{
-		"type": "get_daemon_config_request", "requestId": "reader_config",
+		"type": "daemon.config.get.request", "requestId": "reader_config",
 	})
 	denied := readUntilSessionType(t, ctx, reader, "status", "error")
-	if denied["requestId"] != "reader_config" || denied["error"] != "Permission denied for get_daemon_config_request" {
+	if denied["requestId"] != "reader_config" || denied["error"] != "Permission denied for daemon.config.get.request" {
 		t.Fatalf("restricted denied request = %+v", denied)
 	}
 
@@ -130,16 +130,16 @@ func TestMultiSocketPermissionCeilingsStayIndependentAndIntersectSummary(t *test
 
 	// Each physical socket keeps its own hello ceiling for authority checks.
 	sendSessionFrame(t, ctx, narrow, map[string]any{
-		"type": "clear_agent_attention", "requestId": "narrow_write", "agentId": "missing-agent",
+		"type": "agent.clear_attention.request", "requestId": "narrow_write", "agentId": "missing-agent",
 	})
 	narrowDenied := readUntilSessionType(t, ctx, narrow, "status", "error")
-	if narrowDenied["requestId"] != "narrow_write" || !strings.Contains(narrowDenied["error"].(string), "Permission denied for clear_agent_attention") {
+	if narrowDenied["requestId"] != "narrow_write" || !strings.Contains(narrowDenied["error"].(string), "Permission denied for agent.clear_attention.request") {
 		t.Fatalf("narrow socket write = %+v, want permission denied", narrowDenied)
 	}
 	sendSessionFrame(t, ctx, wide, map[string]any{
-		"type": "clear_agent_attention", "requestId": "wide_write", "agentId": "missing-agent",
+		"type": "agent.clear_attention.request", "requestId": "wide_write", "agentId": "missing-agent",
 	})
-	wideResponse := readUntilSessionType(t, ctx, wide, "clear_agent_attention_response", "")
+	wideResponse := readUntilSessionType(t, ctx, wide, "agent.clear_attention.response", "")
 	if wideResponse["requestId"] != "wide_write" {
 		t.Fatalf("wide socket write response = %+v", wideResponse)
 	}
@@ -160,9 +160,9 @@ func TestMultiSocketPermissionCeilingsStayIndependentAndIntersectSummary(t *test
 		t.Fatalf("session permissions after narrow socket closed = %v, want %v", gotPermissions, want)
 	}
 	sendSessionFrame(t, ctx, wide, map[string]any{
-		"type": "clear_agent_attention", "requestId": "wide_after_close", "agentId": "missing-agent",
+		"type": "agent.clear_attention.request", "requestId": "wide_after_close", "agentId": "missing-agent",
 	})
-	if response := readUntilSessionType(t, ctx, wide, "clear_agent_attention_response", ""); response["requestId"] != "wide_after_close" {
+	if response := readUntilSessionType(t, ctx, wide, "agent.clear_attention.response", ""); response["requestId"] != "wide_after_close" {
 		t.Fatalf("wide socket after close = %+v", response)
 	}
 }
@@ -212,17 +212,17 @@ func TestMultiSocketAccountUpdateReappliesEachCeiling(t *testing.T) {
 	expectWrite := func(socket *websocket.Conn, requestID string, allowed bool) {
 		t.Helper()
 		sendSessionFrame(t, ctx, socket, map[string]any{
-			"type": "clear_agent_attention", "requestId": requestID, "agentId": "missing-agent",
+			"type": "agent.clear_attention.request", "requestId": requestID, "agentId": "missing-agent",
 		})
 		if allowed {
-			response := readUntilSessionType(t, ctx, socket, "clear_agent_attention_response", "")
+			response := readUntilSessionType(t, ctx, socket, "agent.clear_attention.response", "")
 			if response["requestId"] != requestID {
 				t.Fatalf("allowed write %s = %+v", requestID, response)
 			}
 			return
 		}
 		denied := readUntilSessionType(t, ctx, socket, "status", "error")
-		if denied["requestId"] != requestID || !strings.Contains(denied["error"].(string), "Permission denied for clear_agent_attention") {
+		if denied["requestId"] != requestID || !strings.Contains(denied["error"].(string), "Permission denied for agent.clear_attention.request") {
 			t.Fatalf("denied write %s = %+v", requestID, denied)
 		}
 	}

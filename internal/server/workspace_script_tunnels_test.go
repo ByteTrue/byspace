@@ -107,7 +107,7 @@ func TestWorkspaceScriptTunnelOldExitDoesNotCloseRestartedGeneration(t *testing.
 	t.Cleanup(cancel)
 	ws := dialOpenSession(t, ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", "script-tunnel-generation-owner")
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":       "kill_terminal_request",
+		"type":       "terminal.kill.request",
 		"requestId":  "kill_old_generation",
 		"terminalId": oldTerminalID,
 	})

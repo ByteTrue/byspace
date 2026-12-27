@@ -211,7 +211,7 @@ describe("workspace bulk close helpers", () => {
     },
   );
 
-  it("keeps archive tabs omitted from close_items_response open and reports them", async () => {
+  it("keeps archive tabs omitted from agent.close_items.response open and reports them", async () => {
     const groups = classifyBulkClosableTabs([
       makeAgentTab("a1"),
       makeAgentTab("a2"),

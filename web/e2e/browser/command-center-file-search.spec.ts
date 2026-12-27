@@ -98,7 +98,7 @@ test("Files recovers the same query after disconnecting during and after search"
 
     await input.fill("nebula-a");
     await expect(selected).toHaveText("nebula-a.ts");
-    gate.holdNextServerMessage("directory_suggestions_response");
+    gate.holdNextServerMessage("project.directory.suggest.response");
     await input.fill("nebula");
     await gate.waitForHeldServerMessage();
     await expect(rows).toBeDisabled();
@@ -110,7 +110,7 @@ test("Files recovers the same query after disconnecting during and after search"
 
     await disconnect();
     await rename(join(seeded.repoPath, "nebula-a.ts"), join(seeded.repoPath, "nebula-c.ts"));
-    gate.holdNextConnectionRequest("directory_suggestions_request");
+    gate.holdNextConnectionRequest("project.directory.suggest.request");
     gate.restore();
     await gate.waitForHeldConnectionRequest();
     await expect(input).toHaveValue("nebula");
@@ -142,7 +142,7 @@ test("Files refreshes an in-flight query on an immediate reconnect", async ({ pa
     const selected = commandCenterRows(panel, { selected: true });
     await input.fill("meteor-old");
     await expect(selected).toHaveText("meteor-old.ts");
-    gate.holdNextServerMessage("directory_suggestions_response");
+    gate.holdNextServerMessage("project.directory.suggest.response");
     await input.fill("meteor");
     await gate.waitForHeldServerMessage();
     await rename(
@@ -150,7 +150,7 @@ test("Files refreshes an in-flight query on an immediate reconnect", async ({ pa
       join(workspace.repoPath, "meteor-new.ts"),
     );
     await gate.drop();
-    gate.holdNextConnectionRequest("directory_suggestions_request");
+    gate.holdNextConnectionRequest("project.directory.suggest.request");
     gate.restore();
     await gate.waitForHeldConnectionRequest();
     await expect(panel.getByTestId("command-center-file-search-loading")).toBeVisible();
@@ -178,7 +178,7 @@ test("obsolete files are not offered while newer results load or after reversed 
     },
   });
   try {
-    const takeReply = await holdSearchReplies(page, "directory_suggestions_response");
+    const takeReply = await holdSearchReplies(page, "project.directory.suggest.response");
     await gotoWorkspace(page, seeded.workspaceId);
     const panel = await openCommandCenter(page);
     const input = panel.getByTestId("command-center-input");
@@ -283,7 +283,7 @@ test.describe("localized file search", () => {
       repo: { files: [{ path: "nebula.ts", content: "// result" }] },
     });
     try {
-      await failSearchRequests(page, "directory_suggestions_request", "首页");
+      await failSearchRequests(page, "project.directory.suggest.request", "首页");
       await gotoWorkspace(page, seeded.workspaceId);
       await page.getByRole("button", { name: "打开菜单", exact: true }).click();
       const panel = await openCommandCenter(page);
@@ -309,7 +309,7 @@ test("unscoped command search keeps commands visible and reports file-search fai
   const seeded = await seedMatchingWorkspaces(9);
 
   try {
-    await failSearchRequests(page, "directory_suggestions_request");
+    await failSearchRequests(page, "project.directory.suggest.request");
     await gotoWorkspace(page, seeded[0].workspaceId);
     const panel = await openCommandCenter(page);
     await panel.getByTestId("command-center-input").fill("home");

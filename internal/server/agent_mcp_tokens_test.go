@@ -364,7 +364,7 @@ func TestAgentMCPEndpointLaunchInjectionAndAgentAuthz(t *testing.T) {
 	if status, body := postAgentMCPRaw(t, http.DefaultClient, endpoint, deleteToken); status != http.StatusOK {
 		t.Fatalf("deletable agent token = %d %s, want 200", status, body)
 	}
-	rawDelete, _ := json.Marshal(map[string]any{"type": "delete_agent_request", "requestId": "delete_mcp", "agentId": deletable.ID})
+	rawDelete, _ := json.Marshal(map[string]any{"type": "agent.delete.request", "requestId": "delete_mcp", "agentId": deletable.ID})
 	srv.handleDeleteAgent(context.Background(), &recordingSink{}, rawDelete)
 	if status, body := postAgentMCPRaw(t, http.DefaultClient, endpoint, deleteToken); status != http.StatusUnauthorized {
 		t.Fatalf("deleted agent token = %d %s, want 401", status, body)

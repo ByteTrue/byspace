@@ -64,7 +64,7 @@ describe("WS outbound zod-aot validation", () => {
     const response = (isUnattended: unknown) => ({
       type: "session",
       message: {
-        type: "list_provider_modes_response",
+        type: "provider.modes.list.response",
         payload: {
           requestId: "scoped-modes",
           provider: "derived-claude",
@@ -85,7 +85,7 @@ describe("WS outbound zod-aot validation", () => {
   it("preserves conditional image reads and validates byte-free hits in both validators", () => {
     const imageDigest = "a".repeat(64);
     const read = { cwd: "C:/work", path: "shot.png", mode: "file", requestId: "image" };
-    const request = { type: "file_explorer_request", ...read, ifImageDigest: imageDigest };
+    const request = { type: "file.explorer.request", ...read, ifImageDigest: imageDigest };
     expect(FileExplorerRequestSchema.parse(request)).toEqual(request);
     expect(FileExplorerRequestSchema.safeParse({ ...request, ifImageDigest: 12 }).success).toBe(
       false,
@@ -93,7 +93,7 @@ describe("WS outbound zod-aot validation", () => {
     const response = (digest: unknown) => ({
       type: "session",
       message: {
-        type: "file_explorer_response",
+        type: "file.explorer.response",
         payload: {
           ...read,
           directory: null,
@@ -270,7 +270,7 @@ const SourceSchema = z.object({
     const envelope = (decision: object) => ({
       type: "session",
       message: {
-        type: "fetch_agent_response",
+        type: "agent.get.response",
         payload: {
           requestId: "inspect",
           agent: null,
@@ -313,7 +313,7 @@ const SourceSchema = z.object({
     ) => ({
       type: "session",
       message: {
-        type: "read_project_config_response",
+        type: "project.config.read.response",
         payload: responsePayload,
       },
     });
@@ -330,7 +330,7 @@ const SourceSchema = z.object({
     const envelope = {
       type: "session",
       message: {
-        type: "get_providers_snapshot_response",
+        type: "provider.snapshot.get.response",
         payload: {
           entries: [],
           compactSnapshot: {
@@ -413,7 +413,7 @@ const SourceSchema = z.object({
       {
         type: "session",
         message: {
-          type: "fetch_workspaces_response",
+          type: "workspace.list.response",
           payload: {
             requestId: "req",
             entries: [workspace],
@@ -424,7 +424,7 @@ const SourceSchema = z.object({
       {
         type: "session",
         message: {
-          type: "checkout_pr_status_response",
+          type: "checkout.pr.get_status.response",
           payload: {
             cwd: "/repo",
             status: {
@@ -444,12 +444,12 @@ const SourceSchema = z.object({
       },
       {
         type: "session",
-        message: { type: "pull_request_timeline_response" },
+        message: { type: "checkout.pr.timeline.get.response" },
       },
       {
         type: "session",
         message: {
-          type: "list_commands_response",
+          type: "agent.commands.list.response",
           payload: {
             agentId: "agent-1",
             requestId: "req-commands",
@@ -461,7 +461,7 @@ const SourceSchema = z.object({
       {
         type: "session",
         message: {
-          type: "list_terminals_response",
+          type: "terminal.list.response",
           payload: {
             requestId: "req-terminals",
             terminals: [
@@ -487,7 +487,7 @@ const SourceSchema = z.object({
       {
         type: "session",
         message: {
-          type: "fetch_workspaces_response",
+          type: "workspace.list.response",
           payload: {
             requestId: "req",
             entries: "not-an-array",
@@ -498,7 +498,7 @@ const SourceSchema = z.object({
       {
         type: "session",
         message: {
-          type: "checkout_pr_status_response",
+          type: "checkout.pr.get_status.response",
           payload: {
             cwd: "/repo",
             status: {
@@ -518,7 +518,7 @@ const SourceSchema = z.object({
       {
         type: "session",
         message: {
-          type: "pull_request_timeline_response",
+          type: "checkout.pr.timeline.get.response",
           payload: { items: [42] },
         },
       },
@@ -534,7 +534,7 @@ const SourceSchema = z.object({
     const result = validateWSOutboundMessage({
       type: "session",
       message: {
-        type: "fetch_workspaces_response",
+        type: "workspace.list.response",
         payload: {
           requestId: "req",
           entries: [
@@ -571,20 +571,20 @@ const SourceSchema = z.object({
     expect(result.success).toBe(true);
     if (!result.success || result.data.type !== "session") return;
     const message = result.data.message;
-    expect(message.type).toBe("fetch_workspaces_response");
-    if (message.type !== "fetch_workspaces_response") return;
+    expect(message.type).toBe("workspace.list.response");
+    if (message.type !== "workspace.list.response") return;
     expect(message.payload.emptyProjects).toEqual([]);
     expect(message.payload.entries[0]?.scripts).toEqual([]);
     expect(message.payload.entries[0]?.githubRuntime?.pullRequest?.mergeable).toBe("UNKNOWN");
 
     const timeline = validateWSOutboundMessage({
       type: "session",
-      message: { type: "pull_request_timeline_response" },
+      message: { type: "checkout.pr.timeline.get.response" },
     });
     expect(timeline.success).toBe(true);
     if (!timeline.success || timeline.data.type !== "session") return;
     expect(timeline.data.message).toEqual({
-      type: "pull_request_timeline_response",
+      type: "checkout.pr.timeline.get.response",
       payload: {
         cwd: "",
         prNumber: null,

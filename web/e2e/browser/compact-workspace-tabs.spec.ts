@@ -96,7 +96,7 @@ for (const width of [320, 390]) {
       await expect(explorer).toHaveAttribute("aria-expanded", "false");
       await expect(page).toHaveTitle(title);
       sheet = await openTabs(page);
-      gate.holdNextConnectionRequest("create_terminal_request");
+      gate.holdNextConnectionRequest("terminal.create.request");
       await newTerminal.click();
       await expect(sheet).toHaveCount(0);
       await gate.waitForHeldConnectionRequest();

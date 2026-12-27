@@ -258,7 +258,7 @@ describe("DirectorySync session readiness", () => {
     const cached = createAgent(serverId, "agent");
     store.setAgents(serverId, new Map([[cached.id, cached]]));
     const observed: string[] = [];
-    connection.on("fetch_agent_timeline_response", () => {
+    connection.on("agent.timeline.get.response", () => {
       const current = store.getSession(serverId)?.agents.get(cached.id);
       if (current) observed.push(current.turn.phase);
     });
@@ -285,7 +285,7 @@ describe("DirectorySync session readiness", () => {
         entries: [],
         error: null,
       };
-      connection.emit({ type: "fetch_agent_timeline_response", payload });
+      connection.emit({ type: "agent.timeline.get.response", payload });
       return payload;
     };
 

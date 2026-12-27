@@ -54,7 +54,7 @@ func TestCreateAgentSubmitsImageOnlyInitialPrompt(t *testing.T) {
 	failure := lastSessionPayload[struct {
 		Status string `json:"status"`
 		Error  string `json:"error"`
-	}](t, sink, "status")
+	}](t, sink, "agent.create.response")
 	if failure.Status != "agent_create_failed" || failure.Error != "Requested mock prompt rejection" {
 		t.Fatalf("image-only prompt did not reach the provider: %+v", failure)
 	}
@@ -79,7 +79,7 @@ func TestCreateAgentFailsWhenInitialPromptIsRejected(t *testing.T) {
 		Status    string `json:"status"`
 		RequestID string `json:"requestId"`
 		Error     string `json:"error"`
-	}](t, sink, "status")
+	}](t, sink, "agent.create.response")
 	if failure.Status != "agent_create_failed" || failure.RequestID != "reject-initial-prompt" {
 		t.Fatalf("unexpected creation response: %+v", failure)
 	}
@@ -195,7 +195,7 @@ func TestCreateAgentRejectedWorktreeRetry(t *testing.T) {
 					"config":{"provider":"mock","cwd":%q,"featureValues":{"mockPromptRejections":%d}}
 				}`, tc.worktree, repo, rejections)
 				srv.handleCreateAgent(t.Context(), sink, []byte(raw))
-				return lastSessionPayload[response](t, sink, "status")
+				return lastSessionPayload[response](t, sink, "agent.create.response")
 			}
 			if failed := create(1); failed.Status != "agent_create_failed" || failed.Error != "Requested mock prompt rejection" {
 				t.Fatalf("expected provider rejection, got %+v", failed)
@@ -231,7 +231,7 @@ func TestCreateAgentFailedLaunchPreservesBranchInUse(t *testing.T) {
 	}
 	sink := &recordingSink{}
 	srv.handleCreateAgent(t.Context(), sink, []byte(`{"worktreeName":"shared","config":{"provider":"mock","cwd":`+strconv.Quote(repo)+`}}`))
-	result := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+	result := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
 	if result.Status != "agent_create_failed" || !strings.Contains(result.Error, "provider unavailable") {
 		t.Fatalf("expected provider failure, got %+v", result)
 	}
@@ -256,7 +256,7 @@ func TestCreateAgentFailedLaunchKeepsChangedCheckout(t *testing.T) {
 	}
 	sink := &recordingSink{}
 	srv.handleCreateAgent(t.Context(), sink, []byte(`{"worktree":{"mode":"checkout-branch","branch":"original"},"config":{"provider":"mock","cwd":`+strconv.Quote(repo)+`}}`))
-	result := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+	result := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
 	if result.Status != "agent_create_failed" || !strings.Contains(result.Error, "provider unavailable") || !strings.Contains(result.Error, path) {
 		t.Fatalf("expected provider failure and recovery path, got %+v", result)
 	}
@@ -282,7 +282,7 @@ func TestCreateAgentFailedLaunchKeepsIgnoredFile(t *testing.T) {
 	}
 	sink := &recordingSink{}
 	srv.handleCreateAgent(t.Context(), sink, []byte(`{"worktreeName":"changed","config":{"provider":"mock","cwd":`+strconv.Quote(repo)+`}}`))
-	result := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+	result := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
 	if result.Status != "agent_create_failed" || !strings.Contains(result.Error, "provider unavailable") || !strings.Contains(result.Error, path) {
 		t.Fatalf("expected provider failure and recovery path, got %+v", result)
 	}
@@ -300,7 +300,7 @@ func TestCreateAgentBranchOffRequiresName(t *testing.T) {
 	gitInit(t, repo)
 	sink := &recordingSink{}
 	srv.handleCreateAgent(t.Context(), sink, []byte(`{"initialPrompt":"start work","worktree":{"mode":"branch-off"},"config":{"provider":"mock","cwd":`+strconv.Quote(repo)+`}}`))
-	result := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+	result := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
 	if result.Status != "agent_create_failed" || result.Error != "branch-off needs a new branch name" {
 		t.Fatalf("unexpected unnamed branch-off response: %+v", result)
 	}

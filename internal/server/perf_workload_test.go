@@ -138,7 +138,7 @@ func (f *perfFixture) round(t *testing.T) map[string]int64 {
 		start = time.Now()
 		switch kind {
 		case "agents":
-			f.server.handleFetchAgents(ctx, sink, "fetch_agents_request", raw)
+			f.server.handleFetchAgents(ctx, sink, "agent.list.request", raw)
 		case "workspaces":
 			want = perfWorkspaces
 			f.server.handleFetchWorkspaces(ctx, sink, raw)
@@ -176,7 +176,7 @@ func (f *perfFixture) round(t *testing.T) map[string]int64 {
 		client.hello(t, ctx, "perf-client")
 		m["relayConnectUs"] = time.Since(start).Microseconds()
 		start = time.Now()
-		reply := client.request(t, ctx, "fetch_agent_timeline_request", map[string]any{"requestId": "tail", "agentId": "agent_000", "limit": 1})
+		reply := client.request(t, ctx, "agent.timeline.get.request", map[string]any{"requestId": "tail", "agentId": "agent_000", "limit": 1})
 		m["relayTailUs"] = time.Since(start).Microseconds()
 		if len(reply["entries"].([]any)) != 1 || reply["endCursor"].(map[string]any)["seq"] != float64(perfTimeline) {
 			t.Fatal("relay tail mismatch")

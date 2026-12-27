@@ -12,7 +12,7 @@ import {
 
 test("terminal listings retain optional per-terminal directories", () => {
   const response = {
-    type: "list_terminals_response",
+    type: "terminal.list.response",
     payload: {
       requestId: "terminal-list",
       cwd: "/workspace",

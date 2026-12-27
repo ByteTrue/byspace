@@ -20,10 +20,10 @@ func TestRepeatedAgentArchivePreservesWorkspaceUndoStamp(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	ws := dialOpenSession(t, ctx, directHelloGateURL(t, srv), "repeat-archive")
-	sendSessionFrame(t, ctx, ws, map[string]any{"type": "archive_agent_request", "agentId": rec.ID, "requestId": "repeat"})
-	kind, response := readSessionResponseForTestRequest(t, ctx, ws, "repeat")
-	if kind != "agent_archived" || response["agentId"] != rec.ID || response["archivedAt"] != stamp {
-		t.Errorf("repeat changed archive identity: %s %+v", kind, response)
+	sendSessionFrame(t, ctx, ws, map[string]any{"type": "agent.archive.request", "agentId": rec.ID, "requestId": "repeat"})
+	response := readUntilSessionType(t, ctx, ws, "agent.archive.response", "")
+	if response["requestId"] != "repeat" || response["agentId"] != rec.ID || response["archivedAt"] != stamp || response["error"] != nil {
+		t.Errorf("repeat archive response mismatch: %+v", response)
 	}
 	saved, err := srv.store.GetAgent(rec.ID)
 	if err != nil || saved == nil || saved.ArchivedAt == nil || *saved.ArchivedAt != stamp {
@@ -40,12 +40,12 @@ func TestAgentRemovalReportsCorrelatedRPCFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name, requestType, code, wantError string
 	}{
-		{"chief-archive", "archive_agent_request", "chief_main_session", "Chief main session cannot be archived"},
-		{"chief-delete", "delete_agent_request", "chief_main_session", "Chief main session cannot be deleted"},
-		{"archive-write", "archive_agent_request", "agent_archive_storage", "Could not save archived agent"},
-		{"delete-write", "delete_agent_request", "agent_delete_storage", "Could not delete agent"},
-		{"archive-missing", "archive_agent_request", "agent_not_found", "Agent not found"},
-		{"archive-provider", "archive_agent_request", "agent_archive_failed", "Could not archive agent"},
+		{"chief-archive", "agent.archive.request", "chief_main_session", "Chief main session cannot be archived"},
+		{"chief-delete", "agent.delete.request", "chief_main_session", "Chief main session cannot be deleted"},
+		{"archive-write", "agent.archive.request", "agent_archive_storage", "Could not save archived agent"},
+		{"delete-write", "agent.delete.request", "agent_delete_storage", "Could not delete agent"},
+		{"archive-missing", "agent.archive.request", "agent_not_found", "Agent not found"},
+		{"archive-provider", "agent.archive.request", "agent_archive_failed", "Could not archive agent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := store.AgentRecord{ID: tc.name, Provider: "mock", Cwd: t.TempDir(), LastStatus: "idle"}

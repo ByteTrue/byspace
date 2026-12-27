@@ -80,11 +80,11 @@ test("compact review jumps past a long file and attaches both comments only to t
     await expect(pill).toHaveCount(0);
     await switchTo("Reviewer");
     await expect(pill).toBeVisible();
-    gate.holdNextConnectionRequest("send_agent_message_request");
+    gate.holdNextConnectionRequest("agent.message.send.request");
     await fillComposerDraft(page, "Review both changes");
     await page.getByRole("button", { name: "Send message", exact: true }).tap();
     await gate.waitForHeldConnectionRequest();
-    expect(gate.getConnectionRequests("send_agent_message_request")[0]).toMatchObject({
+    expect(gate.getConnectionRequests("agent.message.send.request")[0]).toMatchObject({
       agentId: reviewer.id,
       attachments: [
         {
@@ -97,7 +97,7 @@ test("compact review jumps past a long file and attaches both comments only to t
       ],
     });
     gate.releaseHeldConnectionRequest();
-    await gate.waitForServerMessage("send_agent_message_response");
+    await gate.waitForServerMessage("agent.message.send.response");
     await expect(pill).toHaveCount(0);
   } finally {
     gate.restore();

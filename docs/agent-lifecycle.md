@@ -172,7 +172,7 @@ failed commit leaves runtimes and service tunnels running. After commit, report 
 sessions even if their records become unreadable during cleanup. Keep the checkout if cleanup
 fails, and finish closing the previous session before opening another writer.
 
-`create_agent_request` can opt an agent into `autoArchive`. The daemon archives it after the first
+`agent.create.request` can opt an agent into `autoArchive`. The daemon archives it after the first
 terminal turn event (`turn_completed`, `turn_failed`, or `turn_canceled`). If the agent owns an
 isolated workspace, auto-archive includes that workspace.
 

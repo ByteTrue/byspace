@@ -52,7 +52,7 @@ func trayHostConfig(t *testing.T, addr string) map[string]any {
 	}
 	request, err := json.Marshal(map[string]any{
 		"type":    "session",
-		"message": map[string]any{"type": "get_daemon_config_request", "requestId": "req_tray_host_config"},
+		"message": map[string]any{"type": "daemon.config.get.request", "requestId": "req_tray_host_config"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +65,7 @@ func trayHostConfig(t *testing.T, addr string) map[string]any {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if frame.Type != "get_daemon_config_response" {
+		if frame.Type != "daemon.config.get.response" {
 			continue
 		}
 		var payload struct {

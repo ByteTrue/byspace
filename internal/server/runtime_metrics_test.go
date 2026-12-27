@@ -88,7 +88,7 @@ func TestRuntimeMetricsWindowReportsTraffic(t *testing.T) {
 	var lines []string
 	metrics.collect = func(line string) { lines = append(lines, line) }
 
-	metrics.recordInbound("send_agent_message_request")
+	metrics.recordInbound("agent.message.send.request")
 	metrics.recordInbound("ping")
 	for i := 0; i < 30; i++ {
 		metrics.recordOutbound("agent_stream", map[string]any{
@@ -113,7 +113,7 @@ func TestRuntimeMetricsWindowReportsTraffic(t *testing.T) {
 		t.Fatalf("inbound top = %v", out["inboundMessageTypesTop"])
 	}
 	seen := map[any]bool{inbound[0][0]: true, inbound[1][0]: true}
-	if !seen["send_agent_message_request"] || !seen["ping"] {
+	if !seen["agent.message.send.request"] || !seen["ping"] {
 		t.Fatalf("inbound top = %v", out["inboundMessageTypesTop"])
 	}
 	if outbound := out["outboundMessageTypesTop"].([][2]any); len(outbound) != 2 || outbound[0][0] != "agent_stream" {

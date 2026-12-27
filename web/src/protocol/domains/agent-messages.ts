@@ -16,6 +16,12 @@ import {
   RecentProviderSessionDescriptorPayloadSchema,
 } from "./agent-payloads.js";
 import { AgentSkillSelectionSchema, AgentSkillTargetsSchema } from "./daemon-config.js";
+import {
+  AgentCreateFailedStatusPayloadSchema,
+  AgentCreatedStatusPayloadSchema,
+  AgentRefreshedStatusPayloadSchema,
+  AgentResumedStatusPayloadSchema,
+} from "./daemon-messages.js";
 
 // ============================================================================
 // Session Inbound Messages (Session receives these)
@@ -30,26 +36,26 @@ const AgentDirectoryFilterSchema = z.object({
 });
 
 export const DeleteAgentRequestMessageSchema = z.object({
-  type: z.literal("delete_agent_request"),
+  type: z.literal("agent.delete.request"),
   agentId: z.string(),
   requestId: z.string(),
 });
 
 export const ArchiveAgentRequestMessageSchema = z.object({
-  type: z.literal("archive_agent_request"),
+  type: z.literal("agent.archive.request"),
   agentId: z.string(),
   requestId: z.string(),
 });
 
 export const CloseItemsRequestMessageSchema = z.object({
-  type: z.literal("close_items_request"),
+  type: z.literal("agent.close_items.request"),
   agentIds: z.array(z.string()).optional(),
   terminalIds: z.array(z.string()).optional(),
   requestId: z.string(),
 });
 
 export const UpdateAgentRequestMessageSchema = z.object({
-  type: z.literal("update_agent_request"),
+  type: z.literal("agent.update.request"),
   agentId: z.string(),
   name: z.string().optional(),
   labels: z.record(z.string(), z.string()).optional(),
@@ -100,7 +106,7 @@ export const DirectorySyncMetadataSchema = z.object({
 });
 
 export const FetchAgentsRequestMessageSchema = z.object({
-  type: z.literal("fetch_agents_request"),
+  type: z.literal("agent.list.request"),
   requestId: z.string(),
   scope: z.enum(["active"]).optional(),
   filter: AgentDirectoryFilterSchema.optional(),
@@ -128,7 +134,7 @@ export const FetchAgentsRequestMessageSchema = z.object({
 });
 
 export const FetchAgentHistoryRequestMessageSchema = z.object({
-  type: z.literal("fetch_agent_history_request"),
+  type: z.literal("agent.history.list.request"),
   requestId: z.string(),
   filter: AgentDirectoryFilterSchema.optional(),
   // A ranked free-text query over agent title, workspace name, branch, and
@@ -152,7 +158,7 @@ export const FetchAgentHistoryRequestMessageSchema = z.object({
 });
 
 export const FetchRecentProviderSessionsRequestMessageSchema = z.object({
-  type: z.literal("fetch_recent_provider_sessions_request"),
+  type: z.literal("provider.session.list_recent.request"),
   requestId: z.string(),
   cwd: z.string().optional(),
   providers: z.array(z.string()).optional(),
@@ -162,7 +168,7 @@ export const FetchRecentProviderSessionsRequestMessageSchema = z.object({
 });
 
 export const FetchAgentRequestMessageSchema = z.object({
-  type: z.literal("fetch_agent_request"),
+  type: z.literal("agent.get.request"),
   includeInputs: z.boolean().optional(),
   requestId: z.string(),
   /** Accepts full ID, unique prefix, or exact full title (server resolves). */
@@ -188,7 +194,7 @@ export const ProviderSwitchSchema = z.object({
 export type ProviderSwitch = z.infer<typeof ProviderSwitchSchema>;
 
 export const SendAgentMessageRequestSchema = z.object({
-  type: z.literal("send_agent_message_request"),
+  type: z.literal("agent.message.send.request"),
   requestId: z.string(),
   /** Accepts full ID, unique prefix, or exact full title (server resolves). */
   agentId: z.string(),
@@ -202,7 +208,7 @@ export const SendAgentMessageRequestSchema = z.object({
 
 export const WaitForFinishRequestSchema = z.object({
   turn: z.object({ messageId: z.string().optional(), turnId: z.string().optional() }).optional(),
-  type: z.literal("wait_for_finish_request"),
+  type: z.literal("agent.wait_for_finish.request"),
   requestId: z.string(),
   /** Accepts full ID, unique prefix, or exact full title (server resolves). */
   agentId: z.string(),
@@ -291,7 +297,7 @@ export const CreateAgentWorktreeTargetSchema = z.discriminatedUnion("mode", [
 export type CreateAgentWorktreeTarget = z.infer<typeof CreateAgentWorktreeTargetSchema>;
 
 export const CreateAgentRequestMessageSchema = z.object({
-  type: z.literal("create_agent_request"),
+  type: z.literal("agent.create.request"),
   // A creation key requires initialPrompt to be sent separately with a stable messageId.
   idempotencyKey: z.string().min(1).max(512).optional(),
   agentProfile: z.string().min(1).optional(),
@@ -324,26 +330,26 @@ export const CreateAgentRequestMessageSchema = z.object({
 });
 
 export const ListProviderModelsRequestMessageSchema = z.object({
-  type: z.literal("list_provider_models_request"),
+  type: z.literal("provider.models.list.request"),
   provider: AgentProviderSchema,
   cwd: z.string().optional(),
   requestId: z.string(),
 });
 
 export const ListProviderModesRequestMessageSchema = z.object({
-  type: z.literal("list_provider_modes_request"),
+  type: z.literal("provider.modes.list.request"),
   provider: AgentProviderSchema,
   cwd: z.string().optional(),
   requestId: z.string(),
 });
 
 export const ListAvailableProvidersRequestMessageSchema = z.object({
-  type: z.literal("list_available_providers_request"),
+  type: z.literal("provider.availability.list.request"),
   requestId: z.string(),
 });
 
 export const GetProvidersSnapshotRequestMessageSchema = z.object({
-  type: z.literal("get_providers_snapshot_request"),
+  type: z.literal("provider.snapshot.get.request"),
   cwd: z.string().optional(),
   // Snapshot ETag; a matching daemon replies 304-style instead of a full snapshot.
   ifNoneMatch: z.string().optional(),
@@ -351,7 +357,7 @@ export const GetProvidersSnapshotRequestMessageSchema = z.object({
 });
 
 export const RefreshProvidersSnapshotRequestMessageSchema = z.object({
-  type: z.literal("refresh_providers_snapshot_request"),
+  type: z.literal("provider.snapshot.refresh.request"),
   cwd: z.string().optional(),
   providers: z.array(AgentProviderSchema).optional(),
   requestId: z.string(),
@@ -409,20 +415,20 @@ export const ProviderUsageListRequestMessageSchema = z.object({
 });
 
 export const ProviderDiagnosticRequestMessageSchema = z.object({
-  type: z.literal("provider_diagnostic_request"),
+  type: z.literal("provider.diagnostic.get.request"),
   provider: AgentProviderSchema,
   requestId: z.string(),
 });
 
 export const ResumeAgentRequestMessageSchema = z.object({
-  type: z.literal("resume_agent_request"),
+  type: z.literal("agent.resume.request"),
   handle: AgentPersistenceHandleSchema,
   overrides: AgentSessionConfigSchema.partial().optional(),
   requestId: z.string(),
 });
 
 export const ImportAgentRequestMessageSchema = z.object({
-  type: z.literal("import_agent_request"),
+  type: z.literal("agent.import.request"),
   provider: AgentProviderSchema.optional(),
   providerId: z.string().optional(),
   sessionId: z.string().optional(),
@@ -434,25 +440,25 @@ export const ImportAgentRequestMessageSchema = z.object({
 });
 
 export const RefreshAgentRequestMessageSchema = z.object({
-  type: z.literal("refresh_agent_request"),
+  type: z.literal("agent.refresh.request"),
   agentId: z.string(),
   requestId: z.string(),
 });
 
 export const CancelAgentRequestMessageSchema = z.object({
-  type: z.literal("cancel_agent_request"),
+  type: z.literal("agent.cancel.request"),
   agentId: z.string(),
-  requestId: z.string().optional(),
+  requestId: z.string(),
 });
 
 export const RestartServerRequestMessageSchema = z.object({
-  type: z.literal("restart_server_request"),
+  type: z.literal("daemon.restart.request"),
   reason: z.string().optional(),
   requestId: z.string(),
 });
 
 export const ShutdownServerRequestMessageSchema = z.object({
-  type: z.literal("shutdown_server_request"),
+  type: z.literal("daemon.shutdown.request"),
   requestId: z.string(),
 });
 
@@ -484,7 +490,7 @@ export const AgentTimelineCursorSchema = z.object({
 });
 
 export const FetchAgentTimelineRequestMessageSchema = z.object({
-  type: z.literal("fetch_agent_timeline_request"),
+  type: z.literal("agent.timeline.get.request"),
   agentId: z.string(),
   requestId: z.string(),
   direction: z.enum(["tail", "before", "after"]).optional(),
@@ -546,7 +552,7 @@ export const AgentForkContextRequestMessageSchema = z.object({
 });
 
 export const SetAgentModeRequestMessageSchema = z.object({
-  type: z.literal("set_agent_mode_request"),
+  type: z.literal("agent.mode.set.request"),
   expectedProvider: z.string().optional(),
   agentId: z.string(),
   modeId: z.string(),
@@ -562,12 +568,12 @@ const AgentActionResponsePayloadSchema = z.object({
 });
 
 export const SetAgentModeResponseMessageSchema = z.object({
-  type: z.literal("set_agent_mode_response"),
+  type: z.literal("agent.mode.set.response"),
   payload: AgentActionResponsePayloadSchema,
 });
 
 export const SetAgentModelRequestMessageSchema = z.object({
-  type: z.literal("set_agent_model_request"),
+  type: z.literal("agent.model.set.request"),
   expectedProvider: z.string().optional(),
   agentId: z.string(),
   modelId: z.string().nullable(),
@@ -575,12 +581,12 @@ export const SetAgentModelRequestMessageSchema = z.object({
 });
 
 export const SetAgentModelResponseMessageSchema = z.object({
-  type: z.literal("set_agent_model_response"),
+  type: z.literal("agent.model.set.response"),
   payload: AgentActionResponsePayloadSchema,
 });
 
 export const SetAgentThinkingRequestMessageSchema = z.object({
-  type: z.literal("set_agent_thinking_request"),
+  type: z.literal("agent.thinking.set.request"),
   expectedProvider: z.string().optional(),
   agentId: z.string(),
   thinkingOptionId: z.string().nullable(),
@@ -588,12 +594,12 @@ export const SetAgentThinkingRequestMessageSchema = z.object({
 });
 
 export const SetAgentThinkingResponseMessageSchema = z.object({
-  type: z.literal("set_agent_thinking_response"),
+  type: z.literal("agent.thinking.set.response"),
   payload: AgentActionResponsePayloadSchema,
 });
 
 export const SetAgentFeatureRequestMessageSchema = z.object({
-  type: z.literal("set_agent_feature_request"),
+  type: z.literal("agent.feature.set.request"),
   expectedProvider: z.string().optional(),
   agentId: z.string(),
   featureId: z.string(),
@@ -602,7 +608,7 @@ export const SetAgentFeatureRequestMessageSchema = z.object({
 });
 
 export const SetAgentFeatureResponseMessageSchema = z.object({
-  type: z.literal("set_agent_feature_response"),
+  type: z.literal("agent.feature.set.response"),
   payload: AgentActionResponsePayloadSchema,
 });
 
@@ -686,7 +692,7 @@ export const AgentRewindResponseMessageSchema = z.object({
 });
 
 export const UpdateAgentResponseMessageSchema = z.object({
-  type: z.literal("update_agent_response"),
+  type: z.literal("agent.update.response"),
   payload: AgentActionResponsePayloadSchema,
 });
 
@@ -698,9 +704,9 @@ export const AgentPermissionResponseMessageSchema = z.object({
 });
 
 export const ClearAgentAttentionMessageSchema = z.object({
-  type: z.literal("clear_agent_attention"),
+  type: z.literal("agent.clear_attention.request"),
   agentId: z.union([z.string(), z.array(z.string())]),
-  requestId: z.string().optional(),
+  requestId: z.string(),
 });
 
 export const AgentUpdateMessageSchema = z.object({
@@ -777,7 +783,7 @@ const AgentDirectoryPageInfoSchema = z.object({
 });
 
 export const FetchAgentsResponseMessageSchema = z.object({
-  type: z.literal("fetch_agents_response"),
+  type: z.literal("agent.list.response"),
   payload: z.object({
     requestId: z.string(),
     subscriptionId: z.string().nullable().optional(),
@@ -788,7 +794,7 @@ export const FetchAgentsResponseMessageSchema = z.object({
 });
 
 export const FetchAgentHistoryResponseMessageSchema = z.object({
-  type: z.literal("fetch_agent_history_response"),
+  type: z.literal("agent.history.list.response"),
   payload: z.object({
     requestId: z.string(),
     entries: z.array(AgentDirectoryResponseEntrySchema),
@@ -801,7 +807,7 @@ export const FetchAgentHistoryResponseMessageSchema = z.object({
 });
 
 export const FetchRecentProviderSessionsResponseMessageSchema = z.object({
-  type: z.literal("fetch_recent_provider_sessions_response"),
+  type: z.literal("provider.session.list_recent.response"),
   payload: z.object({
     requestId: z.string(),
     entries: z.array(RecentProviderSessionDescriptorPayloadSchema),
@@ -829,7 +835,7 @@ const ForegroundTurnStateSchema = z.enum([
 ]);
 
 export const FetchAgentResponseMessageSchema = z.object({
-  type: z.literal("fetch_agent_response"),
+  type: z.literal("agent.get.response"),
   payload: z.object({
     recentInputs: z
       .array(
@@ -879,7 +885,7 @@ export const AgentTimelineEntryPayloadSchema = z.object({
 });
 
 export const FetchAgentTimelineResponseMessageSchema = z.object({
-  type: z.literal("fetch_agent_timeline_response"),
+  type: z.literal("agent.timeline.get.response"),
   payload: z.object({
     requestId: z.string(),
     agentId: z.string(),
@@ -1100,7 +1106,7 @@ export const AgentForkContextResponseMessageSchema = z.object({
 });
 
 export const CancelAgentResponseMessageSchema = z.object({
-  type: z.literal("cancel_agent_response"),
+  type: z.literal("agent.cancel.response"),
   payload: z.object({
     requestId: z.string(),
     agentId: z.string(),
@@ -1110,7 +1116,7 @@ export const CancelAgentResponseMessageSchema = z.object({
 });
 
 export const ClearAgentAttentionResponseMessageSchema = z.object({
-  type: z.literal("clear_agent_attention_response"),
+  type: z.literal("agent.clear_attention.response"),
   payload: z.object({
     requestId: z.string(),
     agentId: z.string().or(z.array(z.string())),
@@ -1130,7 +1136,7 @@ export const GetMessageDeliveryResponseSchema = z.object({
 });
 
 export const SendAgentMessageResponseMessageSchema = z.object({
-  type: z.literal("send_agent_message_response"),
+  type: z.literal("agent.message.send.response"),
   payload: z.object({
     requestId: z.string(),
     agentId: z.string(),
@@ -1140,7 +1146,7 @@ export const SendAgentMessageResponseMessageSchema = z.object({
 });
 
 export const WaitForFinishResponseMessageSchema = z.object({
-  type: z.literal("wait_for_finish_response"),
+  type: z.literal("agent.wait_for_finish.response"),
   payload: z.object({
     requestId: z.string(),
     status: z.enum(["idle", "error", "permission", "timeout"]),
@@ -1153,7 +1159,7 @@ export const WaitForFinishResponseMessageSchema = z.object({
 });
 
 export const AgentPermissionRequestMessageSchema = z.object({
-  type: z.literal("agent_permission_request"),
+  type: z.literal("agent.permission.requested"),
   payload: z.object({
     agentId: z.string(),
     request: AgentPermissionRequestPayloadSchema,
@@ -1195,6 +1201,54 @@ export const AgentArchivedMessageSchema = z.object({
   }),
 });
 
+export const AgentCreateResponseSchema = z.object({
+  type: z.literal("agent.create.response"),
+  payload: z.discriminatedUnion("status", [
+    AgentCreatedStatusPayloadSchema,
+    AgentCreateFailedStatusPayloadSchema,
+  ]),
+});
+
+export const AgentImportResponseSchema = z.object({
+  type: z.literal("agent.import.response"),
+  payload: z.discriminatedUnion("status", [
+    AgentResumedStatusPayloadSchema,
+    AgentCreateFailedStatusPayloadSchema,
+  ]),
+});
+
+export const AgentResumeResponseSchema = z.object({
+  type: z.literal("agent.resume.response"),
+  payload: z.discriminatedUnion("status", [
+    AgentResumedStatusPayloadSchema,
+    AgentCreateFailedStatusPayloadSchema,
+  ]),
+});
+
+export const AgentRefreshResponseSchema = z.object({
+  type: z.literal("agent.refresh.response"),
+  payload: AgentRefreshedStatusPayloadSchema,
+});
+
+export const AgentArchiveResponseSchema = z.object({
+  type: z.literal("agent.archive.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    archivedAt: z.string(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentDeleteResponseSchema = z.object({
+  type: z.literal("agent.delete.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    error: z.string().nullable(),
+  }),
+});
+
 const CloseItemsAgentResultSchema = z.object({
   agentId: z.string(),
   archivedAt: z.string(),
@@ -1206,7 +1260,7 @@ const CloseItemsTerminalResultSchema = z.object({
 });
 
 export const CloseItemsResponseSchema = z.object({
-  type: z.literal("close_items_response"),
+  type: z.literal("agent.close_items.response"),
   payload: z.object({
     agents: z.array(CloseItemsAgentResultSchema),
     terminals: z.array(CloseItemsTerminalResultSchema),

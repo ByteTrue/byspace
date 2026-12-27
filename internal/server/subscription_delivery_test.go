@@ -58,7 +58,7 @@ func sessionSyncCursor(t *testing.T, response map[string]any) map[string]any {
 func fetchAgentsWithSubscription(t *testing.T, ctx context.Context, ws *websocket.Conn, requestID string, subscribe any, sync ...map[string]any) map[string]any {
 	t.Helper()
 	message := map[string]any{
-		"type":      "fetch_agents_request",
+		"type":      "agent.list.request",
 		"requestId": requestID,
 		"scope":     "active",
 	}
@@ -70,8 +70,8 @@ func fetchAgentsWithSubscription(t *testing.T, ctx context.Context, ws *websocke
 	}
 	sendSessionFrame(t, ctx, ws, message)
 	kind, payload := readSessionResponseForTestRequest(t, ctx, ws, requestID)
-	if kind != "fetch_agents_response" {
-		t.Fatalf("fetch_agents response type = %s, want fetch_agents_response: %+v", kind, payload)
+	if kind != "agent.list.response" {
+		t.Fatalf("fetch_agents response type = %s, want agent.list.response: %+v", kind, payload)
 	}
 	return payload
 }
@@ -79,7 +79,7 @@ func fetchAgentsWithSubscription(t *testing.T, ctx context.Context, ws *websocke
 func fetchWorkspacesWithSubscription(t *testing.T, ctx context.Context, ws *websocket.Conn, requestID string, subscribe any, sync map[string]any, wantType string) map[string]any {
 	t.Helper()
 	message := map[string]any{
-		"type":      "fetch_workspaces_request",
+		"type":      "workspace.list.request",
 		"requestId": requestID,
 	}
 	if subscribe != nil {
@@ -153,7 +153,7 @@ func TestDirectoryUpdatesReachOnlySubscribedSessionsAndRestoreOnReconnect(t *tes
 	if id, _ := plainAgents["subscriptionId"].(string); id != "" {
 		t.Fatalf("plain agents response echoed a subscription: %+v", plainAgents)
 	}
-	plainWorkspaces := fetchWorkspacesWithSubscription(t, ctx, unsubscribed, "workspaces-plain", nil, nil, "fetch_workspaces_response")
+	plainWorkspaces := fetchWorkspacesWithSubscription(t, ctx, unsubscribed, "workspaces-plain", nil, nil, "workspace.list.response")
 	if id, _ := plainWorkspaces["subscriptionId"].(string); id != "" {
 		t.Fatalf("plain workspaces response echoed a subscription: %+v", plainWorkspaces)
 	}
@@ -166,7 +166,7 @@ func TestDirectoryUpdatesReachOnlySubscribedSessionsAndRestoreOnReconnect(t *tes
 		t.Fatalf("agent snapshot did not include %s: %+v", agent.ID, agentSnapshot)
 	}
 
-	workspaceSnapshot := fetchWorkspacesWithSubscription(t, ctx, workspaceSubscriber, "workspaces-subscribe", map[string]any{}, nil, "fetch_workspaces_response")
+	workspaceSnapshot := fetchWorkspacesWithSubscription(t, ctx, workspaceSubscriber, "workspaces-subscribe", map[string]any{}, nil, "workspace.list.response")
 	if _, ok := workspaceSnapshot["subscriptionId"]; ok {
 		t.Fatalf("empty subscribe object should not invent a subscriptionId: %+v", workspaceSnapshot)
 	}
@@ -177,10 +177,10 @@ func TestDirectoryUpdatesReachOnlySubscribedSessionsAndRestoreOnReconnect(t *tes
 
 	// Agent updates go only to the agent-directory subscriber.
 	sendSessionFrame(t, ctx, owner, map[string]any{
-		"type": "update_agent_request", "requestId": "rename-agent",
+		"type": "agent.update.request", "requestId": "rename-agent",
 		"agentId": agent.ID, "name": "Renamed agent",
 	})
-	renameAgentResp := readUntilSessionType(t, ctx, owner, "update_agent_response", "")
+	renameAgentResp := readUntilSessionType(t, ctx, owner, "agent.update.response", "")
 	if renameAgentResp["requestId"] != "rename-agent" || renameAgentResp["accepted"] != true {
 		t.Fatalf("rename agent response = %+v", renameAgentResp)
 	}
@@ -271,7 +271,7 @@ func TestDirectoryUpdatesReachOnlySubscribedSessionsAndRestoreOnReconnect(t *tes
 	seen := readSessionTypesUntilPong(t, ctx, reconnected, "reconnected-workspace-idle")
 	assertAbsentSessionTypes(t, seen, "workspace_update", "project.update")
 
-	restored := fetchWorkspacesWithSubscription(t, ctx, reconnected, "workspaces-restore", map[string]any{"subscriptionId": "ws-sub-restored"}, workspaceCursor, "fetch_workspaces_response")
+	restored := fetchWorkspacesWithSubscription(t, ctx, reconnected, "workspaces-restore", map[string]any{"subscriptionId": "ws-sub-restored"}, workspaceCursor, "workspace.list.response")
 	if restored["subscriptionId"] != "ws-sub-restored" {
 		t.Fatalf("restored subscribe response = %+v, want echoed subscriptionId", restored)
 	}
@@ -301,10 +301,10 @@ func TestDirectoryUpdatesReachOnlySubscribedSessionsAndRestoreOnReconnect(t *tes
 	}
 	waitForSinkReleased(t, srv, agentSubscriberSink)
 	sendSessionFrame(t, ctx, owner, map[string]any{
-		"type": "update_agent_request", "requestId": "rename-agent-offline",
+		"type": "agent.update.request", "requestId": "rename-agent-offline",
 		"agentId": agent.ID, "name": "Renamed offline",
 	})
-	_ = readUntilSessionType(t, ctx, owner, "update_agent_response", "")
+	_ = readUntilSessionType(t, ctx, owner, "agent.update.response", "")
 	reconnectedAgent := dialOpenSession(t, ctx, wsURL, "directory-agent-subscriber")
 	seen = readSessionTypesUntilPong(t, ctx, reconnectedAgent, "reconnected-agent-idle")
 	assertAbsentSessionTypes(t, seen, "agent_update")
@@ -318,10 +318,10 @@ func TestDirectoryUpdatesReachOnlySubscribedSessionsAndRestoreOnReconnect(t *tes
 		t.Fatalf("restored agent sync = %+v, want changes from the saved cursor", restoredAgentSync)
 	}
 	sendSessionFrame(t, ctx, owner, map[string]any{
-		"type": "update_agent_request", "requestId": "rename-agent-live",
+		"type": "agent.update.request", "requestId": "rename-agent-live",
 		"agentId": agent.ID, "name": "Renamed live",
 	})
-	_ = readUntilSessionType(t, ctx, owner, "update_agent_response", "")
+	_ = readUntilSessionType(t, ctx, owner, "agent.update.response", "")
 	liveAgentUpdate := readUntilSessionType(t, ctx, reconnectedAgent, "agent_update", "")
 	if liveAgent, _ := liveAgentUpdate["agent"].(map[string]any); liveAgent["title"] != "Renamed live" {
 		t.Fatalf("live agent update after restore = %+v", liveAgentUpdate)
@@ -483,30 +483,33 @@ func TestTerminalDirectoryUpdatesReachOnlySubscribedScopesAndRestore(t *testing.
 
 func subscribeTerminalsScope(t *testing.T, ctx context.Context, ws *websocket.Conn, cwd, workspaceID string) {
 	t.Helper()
-	message := map[string]any{"type": "subscribe_terminals_request", "cwd": cwd}
+	requestID := "sub_dirs_" + cwd
+	message := map[string]any{"type": "terminal.list.subscribe.request", "cwd": cwd, "requestId": requestID}
 	if workspaceID != "" {
 		message["workspaceId"] = workspaceID
 	}
 	sendSessionFrame(t, ctx, ws, message)
-	_ = readUntilSessionType(t, ctx, ws, "list_terminals_response", "")
+	_ = readUntilSessionType(t, ctx, ws, "terminal.list.subscribe.response", "")
 }
 
 func unsubscribeTerminalsScope(t *testing.T, ctx context.Context, ws *websocket.Conn, cwd, workspaceID string) {
 	t.Helper()
-	message := map[string]any{"type": "unsubscribe_terminals_request", "cwd": cwd}
+	requestID := "unsub_dirs_" + cwd
+	message := map[string]any{"type": "terminal.list.unsubscribe.request", "cwd": cwd, "requestId": requestID}
 	if workspaceID != "" {
 		message["workspaceId"] = workspaceID
 	}
 	sendSessionFrame(t, ctx, ws, message)
+	_ = readUntilSessionType(t, ctx, ws, "terminal.list.unsubscribe.response", "")
 }
 
 func createTerminalInScope(t *testing.T, ctx context.Context, ws *websocket.Conn, requestID, cwd, workspaceID, command string, args []string) string {
 	t.Helper()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "create_terminal_request", "requestId": requestID,
+		"type": "terminal.create.request", "requestId": requestID,
 		"cwd": cwd, "workspaceId": workspaceID, "command": command, "args": args,
 	})
-	payload := readUntilSessionType(t, ctx, ws, "create_terminal_response", "")
+	payload := readUntilSessionType(t, ctx, ws, "terminal.create.response", "")
 	if errText, _ := payload["error"].(string); errText != "" {
 		t.Fatalf("create terminal %s failed: %s", requestID, errText)
 	}
@@ -583,8 +586,9 @@ rl.on("line", (line) => process.stdout.write("echo:" + line + "\r\n"));
 
 	// Unsubscribing stops live output while the terminal keeps producing and backlog keeps the line.
 	sendSessionFrame(t, ctx, subscriber, map[string]any{
-		"type": "unsubscribe_terminal_request", "terminalId": terminalID,
+		"type": "terminal.unsubscribe.request", "requestId": "unsub_stream", "terminalId": terminalID,
 	})
+	_ = readUntilSessionType(t, ctx, subscriber, "terminal.unsubscribe.response", "")
 	_, binaries := readPongTrackingBinary(t, ctx, subscriber, "terminal-stream-unsubscribed")
 	if len(binaries) != 0 {
 		t.Fatalf("unsubscribed session still received %d terminal frames", len(binaries))
@@ -616,18 +620,20 @@ rl.on("line", (line) => process.stdout.write("echo:" + line + "\r\n"));
 func subscribeTerminalStream(t *testing.T, ctx context.Context, ws *websocket.Conn, terminalID string) {
 	t.Helper()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "subscribe_terminal_request", "requestId": "sub_stream_" + terminalID,
+		"type": "terminal.subscribe.request", "requestId": "sub_stream_" + terminalID,
 		"terminalId": terminalID, "restore": map[string]any{"mode": "live"},
 	})
-	_ = readUntilSessionType(t, ctx, ws, "subscribe_terminal_response", "")
+	_ = readUntilSessionType(t, ctx, ws, "terminal.subscribe.response", "")
 }
 
 func sendTerminalInput(t *testing.T, ctx context.Context, ws *websocket.Conn, terminalID, data string) {
 	t.Helper()
+	requestID := "input_" + terminalID
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "terminal_input", "terminalId": terminalID,
+		"type": "terminal.input.request", "requestId": requestID, "terminalId": terminalID,
 		"message": map[string]any{"type": "input", "data": data},
 	})
+	_ = readUntilSessionType(t, ctx, ws, "terminal.input.response", "")
 }
 
 func readTerminalOutputUntil(t *testing.T, ctx context.Context, ws *websocket.Conn, want string) string {
@@ -697,7 +703,7 @@ func TestLabelEventsTargetLabelAndDirectorySubscribersConsistently(t *testing.T)
 		"subscribe": map[string]any{"subscriptionId": "labels-event-sub"},
 	})
 	_ = readUntilSessionType(t, ctx, labelSubscriber, "workspace.label.list.response", "")
-	fetchWorkspacesWithSubscription(t, ctx, workspaceSubscriber, "label-workspace-sub", map[string]any{}, nil, "fetch_workspaces_response")
+	fetchWorkspacesWithSubscription(t, ctx, workspaceSubscriber, "label-workspace-sub", map[string]any{}, nil, "workspace.list.response")
 	// A boolean here is not a subscription and must leave this socket snapshot-only.
 	sendSessionFrame(t, ctx, boolSubscriber, map[string]any{
 		"type": "workspace.label.list.request", "requestId": "label-bool",
@@ -823,16 +829,16 @@ func TestDirectorySubscribeObjectRejectsInvalidSubscriptions(t *testing.T) {
 
 	// Directory IDs may be omitted, but an explicit null is not a string.
 	fetchAgentsWithSubscription(t, ctx, client, "agents-bool", true)
-	fetchWorkspacesWithSubscription(t, ctx, client, "workspaces-bool", true, nil, "fetch_workspaces_response")
+	fetchWorkspacesWithSubscription(t, ctx, client, "workspaces-bool", true, nil, "workspace.list.response")
 	nullID := map[string]any{"subscriptionId": nil}
 	fetchAgentsWithSubscription(t, ctx, client, "agents-null-id", nullID)
-	fetchWorkspacesWithSubscription(t, ctx, client, "workspaces-null-id", nullID, nil, "fetch_workspaces_response")
+	fetchWorkspacesWithSubscription(t, ctx, client, "workspaces-null-id", nullID, nil, "workspace.list.response")
 
 	sendSessionFrame(t, ctx, owner, map[string]any{
-		"type": "update_agent_request", "requestId": "rename-bool-agent",
+		"type": "agent.update.request", "requestId": "rename-bool-agent",
 		"agentId": agent.ID, "name": "After bool",
 	})
-	_ = readUntilSessionType(t, ctx, owner, "update_agent_response", "")
+	_ = readUntilSessionType(t, ctx, owner, "agent.update.response", "")
 	sendSessionFrame(t, ctx, owner, map[string]any{
 		"type": "workspace.pin.set.request", "requestId": "pin-after-bool",
 		"workspaceId": workspace.WorkspaceID, "pinned": true,
@@ -843,12 +849,12 @@ func TestDirectorySubscribeObjectRejectsInvalidSubscriptions(t *testing.T) {
 
 	// The canonical object form subscribes even without a subscriptionId.
 	fetchAgentsWithSubscription(t, ctx, client, "agents-object", map[string]any{})
-	fetchWorkspacesWithSubscription(t, ctx, client, "workspaces-object", map[string]any{}, nil, "fetch_workspaces_response")
+	fetchWorkspacesWithSubscription(t, ctx, client, "workspaces-object", map[string]any{}, nil, "workspace.list.response")
 	sendSessionFrame(t, ctx, owner, map[string]any{
-		"type": "update_agent_request", "requestId": "rename-object-agent",
+		"type": "agent.update.request", "requestId": "rename-object-agent",
 		"agentId": agent.ID, "name": "After object",
 	})
-	_ = readUntilSessionType(t, ctx, owner, "update_agent_response", "")
+	_ = readUntilSessionType(t, ctx, owner, "agent.update.response", "")
 	sendSessionFrame(t, ctx, owner, map[string]any{
 		"type": "workspace.pin.set.request", "requestId": "pin-after-object",
 		"workspaceId": workspace.WorkspaceID, "pinned": false,

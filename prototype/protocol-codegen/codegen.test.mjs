@@ -112,7 +112,7 @@ test("generated TypeScript validator matches current Zod schemas on structural c
     pureTotal: 18,
     pureEquivalent: 18,
   });
-  assert.deepEqual(summaries.create_byspace_worktree_request, {
+  assert.deepEqual(summaries["workspace.worktree.create.request"], {
     total: 25,
     equivalent: 25,
     pureTotal: 25,
@@ -152,7 +152,7 @@ test("generated Go DTO compiles and exposes the real shape", () => {
     undefined,
     "DTO alone drops passthrough unknown keys",
   );
-  assert.equal(byMessage.create_byspace_worktree_request["worktree-minimal"].decoded, true);
+  assert.equal(byMessage["workspace.worktree.create.request"]["worktree-minimal"].decoded, true);
   assert.equal(
     byMessage.providers_snapshot_update["snapshot-full-nested-and-defaults"].decoded,
     true,

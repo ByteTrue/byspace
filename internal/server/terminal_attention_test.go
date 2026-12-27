@@ -46,7 +46,7 @@ func TestTerminalActivityDeliversLiveNotificationsOncePerTransition(t *testing.T
 	args[len(args)-1] = "echo notification-preview" + separator + args[len(args)-1]
 	request, _ := json.Marshal(map[string]any{"cwd": cwd, "workspaceId": "workspace", "command": command, "args": args, "requestId": "create"})
 	srv.handleCreateTerminal(context.Background(), sink, request)
-	frames := notificationFrames(t, sink, "create_terminal_response")
+	frames := notificationFrames(t, sink, "terminal.create.response")
 	if len(frames) != 1 {
 		t.Fatalf("create response: %v", frames)
 	}
@@ -55,8 +55,8 @@ func TestTerminalActivityDeliversLiveNotificationsOncePerTransition(t *testing.T
 	token := waitForActivityToken(t, cwd)
 	capture, _ := json.Marshal(map[string]any{"terminalId": terminalID, "requestId": "capture"})
 	waitForCondition(t, 5*time.Second, func() bool {
-		srv.handleTerminalParityOps(context.Background(), sink, "capture_terminal_request", capture)
-		captured := notificationFrames(t, sink, "capture_terminal_response")
+		srv.handleTerminalParityOps(context.Background(), sink, "terminal.capture.request", capture)
+		captured := notificationFrames(t, sink, "terminal.capture.response")
 		lines := captured[len(captured)-1]["lines"].([]any)
 		return slices.ContainsFunc(lines, func(line any) bool { return line == "notification-preview" })
 	}, "terminal output to be captured")

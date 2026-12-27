@@ -235,14 +235,14 @@ func TestPiRuntimeReloadsExternallyBeforeWebPrompt(t *testing.T) {
 	}
 	for _, text := range sink.texts {
 		_ = json.Unmarshal([]byte(text), &envelope)
-		if envelope.Message.Type == "send_agent_message_response" {
+		if envelope.Message.Type == "agent.message.send.response" {
 			if !envelope.Message.Payload.Accepted {
 				t.Fatalf("send rejected after external edit: %+v", envelope.Message.Payload)
 			}
 			goto responded
 		}
 	}
-	t.Fatal("missing send_agent_message_response")
+	t.Fatal("missing agent.message.send.response")
 responded:
 	if len(*sessions) < 2 || srv.agents["agt-ext"] == oldMP {
 		t.Fatal("prompt did not reload the externally modified runtime")
@@ -263,7 +263,7 @@ func TestRefreshAgentRequestReloadsExternalPiSession(t *testing.T) {
 
 	sink := &recordingSink{}
 	raw, _ := json.Marshal(map[string]any{"requestId": "refresh-ext", "agentId": "agt-ext"})
-	srv.handleAgentParityOps(context.Background(), sink, "refresh_agent_request", raw)
+	srv.handleAgentParityOps(context.Background(), sink, "agent.refresh.request", raw)
 	if len(sink.texts) == 0 {
 		t.Fatal("refresh produced no response")
 	}
@@ -358,7 +358,7 @@ func TestRefreshPiSessionPersistsNewlyReportedFileBeforeRelaunch(t *testing.T) {
 		return &idleStubSession{}, nil
 	}
 	sink := &recordingSink{}
-	srv.handleAgentParityOps(t.Context(), sink, "refresh_agent_request", request(t, map[string]any{"agentId": rec.ID, "requestId": "refresh-file"}))
+	srv.handleAgentParityOps(t.Context(), sink, "agent.refresh.request", request(t, map[string]any{"agentId": rec.ID, "requestId": "refresh-file"}))
 	if p := responsePayload(t, sink); p["status"] != "agent_refreshed" || resumed != file {
 		t.Fatalf("refresh lost the first session file: handle=%q response=%v", resumed, p)
 	}

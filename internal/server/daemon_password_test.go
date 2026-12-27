@@ -572,10 +572,10 @@ func TestDaemonPasswordEnvManagedAndOldConfigPatchIgnored(t *testing.T) {
 
 	// The old config-patch password path is ignored; it cannot bypass RPC verification.
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "set_daemon_config_request", "requestId": "old_patch",
+		"type": "daemon.config.set.request", "requestId": "old_patch",
 		"config": map[string]any{"auth": map[string]any{"password": nil}},
 	})
-	_ = readUntilSessionType(t, ctx, ws, "set_daemon_config_response", "")
+	_ = readUntilSessionType(t, ctx, ws, "daemon.config.set.response", "")
 	sendSessionFrame(t, ctx, ws, map[string]any{
 		"type": "daemon.auth.password.set.request", "requestId": "env_set_2", "password": "new-password-123",
 	})

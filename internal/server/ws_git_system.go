@@ -188,12 +188,17 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 	_ = json.Unmarshal(raw, &base)
 
 	switch msgType {
-	case "unsubscribe_checkout_diff_request":
+	case "checkout.diff.unsubscribe.request":
 		var req struct {
 			SubscriptionID string `json:"subscriptionId"`
+			RequestID      string `json:"requestId"`
 		}
 		_ = json.Unmarshal(raw, &req)
 		s.UnregisterDiffSubscriptionForSink(sink, req.SubscriptionID)
+		_ = s.sendSessionMsg(ctx, sink, "checkout.diff.unsubscribe.response", map[string]any{
+			"requestId":      base.RequestID,
+			"subscriptionId": req.SubscriptionID,
+		})
 		return
 
 	case "checkout.refresh.request":
@@ -237,7 +242,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			"requestId": req.RequestID,
 		})
 
-	case "validate_branch_request":
+	case "checkout.validate_branch.request":
 		var req struct {
 			RequestID  string `json:"requestId"`
 			Cwd        string `json:"cwd"`
@@ -249,7 +254,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		if exists {
 			resRef = resolved
 		}
-		_ = s.sendSessionMsg(ctx, sink, "validate_branch_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "checkout.validate_branch.response", map[string]any{
 			"exists":      exists,
 			"resolvedRef": resRef,
 			"isRemote":    isRemote,
@@ -257,7 +262,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			"requestId":   req.RequestID,
 		})
 
-	case "branch_suggestions_request":
+	case "checkout.suggest_branches.request":
 		// The picker filters server-side: a repository with thousands of branches cannot ship the
 		// whole list on every keystroke, and the client sends what the user typed.
 		var suggestReq struct {
@@ -277,7 +282,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			branches = append(branches, suggestion.Name)
 		}
 		occupiedBranches := s.occupiedBranchesForCwd(ctx, suggestCwd)
-		_ = s.sendSessionMsg(ctx, sink, "branch_suggestions_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "checkout.suggest_branches.response", map[string]any{
 			"branches": branches,
 			// The picker labels each row "Local", "Remote" or "Local • Remote" from these two flags, and shows how
 			// far the two sides have diverged. Sending an empty list dropped every annotation and, worse, hid any
@@ -288,7 +293,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			"requestId":        base.RequestID,
 		})
 
-	case "checkout_switch_branch_request":
+	case "checkout.switch_branch.request":
 		var req struct {
 			RequestID string `json:"requestId"`
 			Cwd       string `json:"cwd"`
@@ -297,7 +302,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		}
 		_ = json.Unmarshal(raw, &req)
 		if err := workspace.SwitchBranch(ctx, req.Cwd, req.Branch, req.Create); err != nil {
-			_ = s.sendSessionMsg(ctx, sink, "checkout_switch_branch_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "checkout.switch_branch.response", map[string]any{
 				"cwd":       req.Cwd,
 				"success":   false,
 				"branch":    req.Branch,
@@ -306,7 +311,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			})
 			return
 		}
-		_ = s.sendSessionMsg(ctx, sink, "checkout_switch_branch_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "checkout.switch_branch.response", map[string]any{
 			"cwd":       req.Cwd,
 			"success":   true,
 			"branch":    req.Branch,
@@ -350,13 +355,13 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		s.refreshWorkspacePlacementAtCwd(ctx, req.Cwd)
 		s.broadcastCheckoutStatusUpdate(ctx, req.Cwd)
 
-	case "checkout_push_request":
+	case "checkout.push.request":
 		err := workspace.Push(ctx, base.Cwd)
 		var errObj any
 		if err != nil {
 			errObj = checkoutErr(err.Error())
 		}
-		_ = s.sendSessionMsg(ctx, sink, "checkout_push_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "checkout.push.response", map[string]any{
 			"cwd":       base.Cwd,
 			"success":   err == nil,
 			"error":     errObj,
@@ -366,13 +371,13 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			s.broadcastCheckoutStatusUpdate(ctx, base.Cwd)
 		}
 
-	case "checkout_pull_request":
+	case "checkout.pull.request":
 		err := workspace.Pull(ctx, base.Cwd)
 		// A pull can move remote-tracking branches. Push the new set so an open branch picker
-		// does not keep offering a branch that was pruned. `checkout_pull_response` has no
+		// does not keep offering a branch that was pruned. `checkout.pull.response` has no
 		// field for it, so it travels as a separate update the client already understands.
 		if refs, nonRemote, fetchErr := workspace.FetchRemote(ctx, base.Cwd); fetchErr == nil && (len(refs) > 0 || nonRemote) {
-			_ = s.sendSessionMsg(ctx, sink, "branch_suggestions_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "checkout.suggest_branches.response", map[string]any{
 				"requestId":        base.RequestID,
 				"branches":         listLocalBranches(ctx, base.Cwd),
 				"branchDetails":    []any{},
@@ -385,14 +390,14 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		if err != nil {
 			errObj = checkoutErr(err.Error())
 		}
-		_ = s.sendSessionMsg(ctx, sink, "checkout_pull_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "checkout.pull.response", map[string]any{
 			"cwd":       base.Cwd,
 			"success":   err == nil,
 			"error":     errObj,
 			"requestId": base.RequestID,
 		})
 
-	case "checkout_merge_request", "checkout_merge_from_base_request":
+	case "checkout.merge.request", "checkout.merge_from_base.request":
 		var req struct {
 			RequestID        string `json:"requestId"`
 			Cwd              string `json:"cwd"`
@@ -408,7 +413,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		}
 		if req.RequireCleanTree {
 			if st := workspace.GetCheckoutStatus(ctx, req.Cwd, req.RequestID); st.IsGit && st.IsDirty != nil && *st.IsDirty {
-				_ = s.sendSessionMsg(ctx, sink, "checkout_merge_response", map[string]any{
+				_ = s.sendSessionMsg(ctx, sink, "checkout.merge.response", map[string]any{
 					"cwd":       req.Cwd,
 					"success":   false,
 					"error":     checkoutErr("target has uncommitted changes"),
@@ -422,9 +427,9 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		if err != nil {
 			errObj = checkoutErr(err.Error())
 		}
-		respType := "checkout_merge_response"
-		if msgType == "checkout_merge_from_base_request" {
-			respType = "checkout_merge_from_base_response"
+		respType := "checkout.merge.response"
+		if msgType == "checkout.merge_from_base.request" {
+			respType = "checkout.merge_from_base.response"
 		}
 		_ = s.sendSessionMsg(ctx, sink, respType, map[string]any{
 			"cwd":       req.Cwd,
@@ -433,7 +438,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			"requestId": req.RequestID,
 		})
 
-	case "stash_list_request":
+	case "checkout.stash.list.request":
 		var stashListReq struct {
 			RequestID   string `json:"requestId"`
 			Cwd         string `json:"cwd"`
@@ -450,14 +455,14 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			}
 			entries = filtered
 		}
-		_ = s.sendSessionMsg(ctx, sink, "stash_list_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "checkout.stash.list.response", map[string]any{
 			"cwd":       base.Cwd,
 			"entries":   entries,
 			"error":     nil,
 			"requestId": base.RequestID,
 		})
 
-	case "stash_save_request":
+	case "checkout.stash.save.request":
 		var req struct {
 			RequestID string `json:"requestId"`
 			Cwd       string `json:"cwd"`
@@ -476,14 +481,14 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		if err != nil {
 			errObj = checkoutErr(err.Error())
 		}
-		_ = s.sendSessionMsg(ctx, sink, "stash_save_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "checkout.stash.save.response", map[string]any{
 			"cwd":       req.Cwd,
 			"success":   err == nil,
 			"error":     errObj,
 			"requestId": req.RequestID,
 		})
 
-	case "stash_pop_request":
+	case "checkout.stash.pop.request":
 		var stashPopReq struct {
 			RequestID  string `json:"requestId"`
 			Cwd        string `json:"cwd"`
@@ -495,7 +500,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		if err != nil {
 			errObj = checkoutErr(err.Error())
 		}
-		_ = s.sendSessionMsg(ctx, sink, "stash_pop_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "checkout.stash.pop.response", map[string]any{
 			"cwd":       base.Cwd,
 			"success":   err == nil,
 			"error":     errObj,
@@ -516,11 +521,11 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 	_ = json.Unmarshal(raw, &base)
 
 	switch msgType {
-	case "checkout_pr_status_request":
+	case "checkout.pr.get_status.request":
 		prStatus, _ := workspace.GetPRStatus(ctx, base.Cwd)
 		forge := workspace.DetectForge(ctx, base.Cwd)
 		prAuthState := workspace.ProbeForgeAuth(base.Cwd, forge)
-		_ = s.sendSessionMsg(ctx, sink, "checkout_pr_status_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "checkout.pr.get_status.response", map[string]any{
 			"cwd":       base.Cwd,
 			"status":    prStatus,
 			"authState": string(prAuthState),
@@ -529,7 +534,7 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 			"requestId": base.RequestID,
 		})
 
-	case "checkout_pr_create_request":
+	case "checkout.pr.create.request":
 		var req struct {
 			RequestID string `json:"requestId"`
 			Cwd       string `json:"cwd"`
@@ -568,7 +573,7 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 			}
 		}
 		if prTitle == "" {
-			_ = s.sendSessionMsg(ctx, sink, "checkout_pr_create_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "checkout.pr.create.response", map[string]any{
 				"cwd":       req.Cwd,
 				"url":       nil,
 				"number":    nil,
@@ -586,7 +591,7 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 		} else if prURL != "" {
 			urlVal = prURL
 		}
-		_ = s.sendSessionMsg(ctx, sink, "checkout_pr_create_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "checkout.pr.create.response", map[string]any{
 			"cwd":       req.Cwd,
 			"url":       urlVal,
 			"number":    prNum,
@@ -594,7 +599,7 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 			"requestId": req.RequestID,
 		})
 
-	case "checkout_pr_merge_request":
+	case "checkout.pr.merge.request":
 		var req struct {
 			RequestID   string `json:"requestId"`
 			Cwd         string `json:"cwd"`
@@ -610,14 +615,14 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 		if err != nil {
 			errObj = checkoutErr(err.Error())
 		}
-		_ = s.sendSessionMsg(ctx, sink, "checkout_pr_merge_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "checkout.pr.merge.response", map[string]any{
 			"cwd":       req.Cwd,
 			"success":   err == nil,
 			"error":     errObj,
 			"requestId": req.RequestID,
 		})
 
-	case "pull_request_timeline_request":
+	case "checkout.pr.timeline.get.request":
 		var prTimelineReq struct {
 			RequestID string `json:"requestId"`
 			Cwd       string `json:"cwd"`
@@ -668,7 +673,7 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 			prNumberPayload = prNumber
 		}
 		prAuthState := workspace.ProbeForgeAuth(cwd, workspace.DetectForge(ctx, cwd))
-		_ = s.sendSessionMsg(ctx, sink, "pull_request_timeline_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "checkout.pr.timeline.get.response", map[string]any{
 			"cwd":       cwd,
 			"prNumber":  prNumberPayload,
 			"items":     items,
@@ -907,7 +912,7 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 	_ = json.Unmarshal(raw, &base)
 
 	switch msgType {
-	case "subscribe_terminals_request":
+	case "terminal.list.subscribe.request":
 		var req struct {
 			Cwd         string `json:"cwd"`
 			WorkspaceID string `json:"workspaceId"`
@@ -916,9 +921,9 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 		s.subscribeTerminalDirectory(sink, req.Cwd, req.WorkspaceID)
 		s.handleListTerminals(ctx, sink, raw)
 
-	case "unsubscribe_terminals_request", "unsubscribe_terminal_request":
-		// `unsubscribe_terminals_request` (plural) drops every subscription for this socket;
-		// `unsubscribe_terminal_request` names one terminal.
+	case "terminal.list.unsubscribe.request", "terminal.unsubscribe.request":
+		// `terminal.list.unsubscribe.request` (plural) drops every subscription for this socket;
+		// `terminal.unsubscribe.request` names one terminal.
 		var unsubReq struct {
 			TerminalID string `json:"terminalId"`
 			// The plural form drops every subscription for a workspace or directory, which is what
@@ -927,7 +932,7 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 			WorkspaceID string `json:"workspaceId"`
 		}
 		_ = json.Unmarshal(raw, &unsubReq)
-		if msgType == "unsubscribe_terminals_request" {
+		if msgType == "terminal.list.unsubscribe.request" {
 			// Scoped when the client names a workspace or directory: a panel closing should not
 			// unsubscribe terminals in a panel that is still open.
 			if unsubReq.WorkspaceID != "" || unsubReq.Cwd != "" {
@@ -937,14 +942,27 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 				s.releaseTerminalSubscriptions(sink, "")
 				s.releaseTerminalDirectorySubscriptions(sink, "", "")
 			}
+			payload := map[string]any{
+				"requestId": base.RequestID,
+				"cwd":       unsubReq.Cwd,
+			}
+			if unsubReq.WorkspaceID != "" {
+				payload["workspaceId"] = unsubReq.WorkspaceID
+			}
+			_ = s.sendSessionMsg(ctx, sink, "terminal.list.unsubscribe.response", payload)
 		} else {
 			s.releaseTerminalSubscriptions(sink, unsubReq.TerminalID)
+			_ = s.sendSessionMsg(ctx, sink, "terminal.unsubscribe.response", map[string]any{
+				"requestId":  base.RequestID,
+				"terminalId": unsubReq.TerminalID,
+			})
 		}
 		return
 
-	case "terminal_input":
+	case "terminal.input.request":
 		var req struct {
 			TerminalID string `json:"terminalId"`
+			RequestID  string `json:"requestId"`
 			Message    *struct {
 				Type   string `json:"type"`
 				Data   string `json:"data"`
@@ -973,16 +991,20 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 			}
 		}
 		s.commands().sendTerminalInput(req.TerminalID, message, sinkOwnerToken(sink))
+		_ = s.sendSessionMsg(ctx, sink, "terminal.input.response", map[string]any{
+			"requestId":  req.RequestID,
+			"terminalId": req.TerminalID,
+		})
 
-	case "kill_terminal_request":
+	case "terminal.kill.request":
 		success := s.commands().killTerminal(base.TerminalID)
-		_ = s.sendSessionMsg(ctx, sink, "kill_terminal_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "terminal.kill.response", map[string]any{
 			"terminalId": base.TerminalID,
 			"success":    success,
 			"requestId":  base.RequestID,
 		})
 
-	case "capture_terminal_request":
+	case "terminal.capture.request":
 		var capReq struct {
 			RequestID  string `json:"requestId"`
 			TerminalID string `json:"terminalId"`
@@ -1000,7 +1022,7 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 			End:       capReq.End,
 			StripANSI: stripAnsi,
 		})
-		_ = s.sendSessionMsg(ctx, sink, "capture_terminal_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "terminal.capture.response", map[string]any{
 			"terminalId": capReq.TerminalID,
 			"lines":      captured.Lines,
 			"totalLines": captured.TotalLines,
@@ -1062,7 +1084,7 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 	_ = json.Unmarshal(raw, &base)
 
 	switch msgType {
-	case "clear_agent_attention":
+	case "agent.clear_attention.request":
 		var req struct {
 			RequestID string `json:"requestId"`
 			AgentID   any    `json:"agentId"`
@@ -1092,13 +1114,13 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 				agentsPayload = append(agentsPayload, s.buildAgentSnapshotPayload(*rec))
 			}
 		}
-		_ = s.sendSessionMsg(ctx, sink, "clear_agent_attention_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "agent.clear_attention.response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
 			"agents":    agentsPayload,
 		})
 
-	case "refresh_agent_request":
+	case "agent.refresh.request":
 		// Refreshing is the client's "reload this agent from disk" call. Three things the Node daemon
 		// did here and this port dropped, both of which the restore flow depends on:
 		//
@@ -1111,7 +1133,7 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 		if _, archiveErr := s.unarchiveAgent(ctx, base.AgentID); archiveErr != nil {
 			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 				"requestId":   base.RequestID,
-				"requestType": "refresh_agent_request",
+				"requestType": "agent.refresh.request",
 				"error":       archiveErr.Error(),
 				"code":        "agent_refresh_failed",
 			})
@@ -1132,20 +1154,20 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 		if err != nil {
 			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 				"requestId":   base.RequestID,
-				"requestType": "refresh_agent_request",
+				"requestType": "agent.refresh.request",
 				"error":       err.Error(),
 				"code":        "agent_refresh_failed",
 			})
 			return
 		}
-		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "agent.refresh.response", map[string]any{
 			"status":       "agent_refreshed",
 			"agentId":      base.AgentID,
 			"requestId":    base.RequestID,
 			"timelineSize": len(mp.session.Timeline()),
 		})
 
-	case "close_items_request":
+	case "agent.close_items.request":
 		var req struct {
 			RequestID   string   `json:"requestId"`
 			AgentIDs    []string `json:"agentIds"`
@@ -1171,7 +1193,7 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 				"success":    true,
 			})
 		}
-		_ = s.sendSessionMsg(ctx, sink, "close_items_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "agent.close_items.response", map[string]any{
 			"requestId": req.RequestID,
 			"agents":    agentResults,
 			"terminals": termResults,
@@ -1295,7 +1317,7 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 			})
 			return
 		}
-		// The boundary the client sends came from fetch_agent_timeline_response, which stamps cursors
+		// The boundary the client sends came from agent.timeline.get.response, which stamps cursors
 		// with s.epoch — not currentTimelineEpoch(), a separate field with a different value. Validating
 		// against the wrong one would reject every boundary as stale.
 		agentTitle := ""
@@ -1360,7 +1382,7 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 			"error":     nil,
 		})
 
-	case "set_agent_feature_request":
+	case "agent.feature.set.request":
 		var featReq struct {
 			ExpectedProvider string `json:"expectedProvider"`
 			RequestID        string `json:"requestId"`
@@ -1408,7 +1430,7 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 		if featureErr != nil {
 			featureErrValue = featureErr.Error()
 		}
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_feature_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "agent.feature.set.response", map[string]any{
 			"requestId": featReq.RequestID,
 			"agentId":   featReq.AgentID,
 			"accepted":  accepted,
@@ -1436,20 +1458,20 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 	case "agent.skills.save_selection.request":
 		s.handleSkillsSaveSelection(ctx, sink, raw)
 
-	case "provider_diagnostic_request":
+	case "provider.diagnostic.get.request":
 		prov := strings.TrimSpace(base.Provider)
 		// Bound the probe: resolving a command runs `--version` for each PATH candidate, and the
 		// response must still arrive when a CLI hangs. The answer is the daemon's own view — a
 		// hardcoded "healthy" is what hid an install the daemon could not see.
 		diagCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		_ = s.sendSessionMsg(ctx, sink, "provider_diagnostic_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "provider.diagnostic.get.response", map[string]any{
 			"requestId":  base.RequestID,
 			"provider":   prov,
 			"diagnostic": providers.BuildProviderDiagnostic(diagCtx, prov, s.piCommand, s.providerConfigFor(prov)),
 		})
 
-	case "set_daemon_config_request":
+	case "daemon.config.set.request":
 		var req struct {
 			RequestID string         `json:"requestId"`
 			Config    map[string]any `json:"config"`
@@ -1528,7 +1550,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		updated, updatedErr := s.loadDaemonConfigView()
 		if updatedErr != nil {
 			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-				"requestId": req.RequestID, "requestType": "set_daemon_config_request",
+				"requestId": req.RequestID, "requestType": "daemon.config.set.request",
 				"error": updatedErr.Error(), "code": "daemon_config_invalid",
 			})
 			return
@@ -1540,7 +1562,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				log.Printf("chief config apply failed: %v", err)
 			}
 		}
-		_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "daemon.config.set.response", map[string]any{
 			"requestId": req.RequestID,
 			"config":    updated,
 		})
@@ -1635,7 +1657,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 	case "daemon.update.install.request":
 		s.handleDaemonUpdateInstall(ctx, sink, raw)
 
-	case "restart_server_request", "shutdown_server_request":
+	case "daemon.restart.request", "daemon.shutdown.request":
 		// The reason is what the daemon logs before exiting. It used to be dropped along with the
 		// whole request: the client showed no reaction at all, so restarting from the app looked
 		// broken.
@@ -1648,13 +1670,15 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		if reason == "" {
 			reason = "requested by a client"
 		}
-		restart := msgType == "restart_server_request"
+		restart := msgType == "daemon.restart.request"
 		status := "shutdown_requested"
+		responseType := "daemon.shutdown.response"
 		if restart {
 			status = "restart_requested"
+			responseType = "daemon.restart.response"
 		}
 		s.requestControlAfterAck(ControlRequest{Restart: restart, Reason: reason}, func() {
-			_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, responseType, map[string]any{
 				"status":       status,
 				"connectionId": "",
 				"requestId":    controlReq.RequestID,
@@ -2003,7 +2027,7 @@ func (s *Server) sendSetDaemonConfigFailure(ctx context.Context, sink frameSink,
 	view, err := s.loadDaemonConfigView()
 	if err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": requestID, "requestType": "set_daemon_config_request",
+			"requestId": requestID, "requestType": "daemon.config.set.request",
 			"error": fmt.Sprintf("%s (settings could not be loaded: %v)", failure, err),
 			"code":  "daemon_config_invalid",
 		})
@@ -2017,7 +2041,7 @@ func (s *Server) sendSetDaemonConfigFailure(ctx context.Context, sink frameSink,
 	if details := providerValidationDetails(failure); details != nil {
 		payload["providerError"] = details
 	}
-	_ = s.sendSessionMsg(ctx, sink, "set_daemon_config_response", payload)
+	_ = s.sendSessionMsg(ctx, sink, "daemon.config.set.response", payload)
 }
 
 func withDaemonRelayConfigView(cfg map[string]any) (map[string]any, error) {

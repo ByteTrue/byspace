@@ -97,7 +97,7 @@ func TestChiefConfigGetRejectsAnUnknownKey(t *testing.T) {
 func TestChiefConfigSetSendsTheChiefPatchToTheDaemon(t *testing.T) {
 	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
 		return mockChiefResponse{
-			MessageType: "set_daemon_config_response",
+			MessageType: "daemon.config.set.response",
 			Payload: map[string]any{
 				"requestId": req["requestId"],
 				"config":    map[string]any{"chief": map[string]any{"telegram": map[string]any{"token": "tg-secret-token"}}},
@@ -113,8 +113,8 @@ func TestChiefConfigSetSendsTheChiefPatchToTheDaemon(t *testing.T) {
 		t.Fatalf("config set should confirm what changed, got: %s", stdout)
 	}
 	req := mock.lastRequest(t).Request
-	if req["type"] != "set_daemon_config_request" {
-		t.Fatalf("request type = %v, want set_daemon_config_request", req["type"])
+	if req["type"] != "daemon.config.set.request" {
+		t.Fatalf("request type = %v, want daemon.config.set.request", req["type"])
 	}
 	patch, _ := req["config"].(map[string]any)
 	chiefBlock, _ := patch["chief"].(map[string]any)
@@ -168,7 +168,7 @@ func TestChiefConfigSetSendsTheChiefPatchToTheDaemon(t *testing.T) {
 func TestChiefConfigSetSurfacesTheDaemonRejection(t *testing.T) {
 	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
 		return mockChiefResponse{
-			MessageType: "set_daemon_config_response",
+			MessageType: "daemon.config.set.response",
 			Payload: map[string]any{
 				"requestId": req["requestId"],
 				"error":     "dream.intervalHours must be a positive number",
@@ -191,7 +191,7 @@ func TestChiefConfigSetSurfacesTheDaemonRejection(t *testing.T) {
 func TestChiefConfigSetRefusesWhatTheDaemonWouldIgnore(t *testing.T) {
 	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
 		return mockChiefResponse{
-			MessageType: "set_daemon_config_response",
+			MessageType: "daemon.config.set.response",
 			Payload:     map[string]any{"requestId": req["requestId"], "config": map[string]any{}},
 		}
 	})

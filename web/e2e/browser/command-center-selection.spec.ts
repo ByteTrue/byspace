@@ -28,7 +28,7 @@ test("clearing Files restores input focus and the best match in All", async ({ p
     await expect(selected).toHaveText("home-a.ts");
 
     // Both files still match, but the retained rows cannot be acted on yet.
-    gate.holdNextServerMessage("directory_suggestions_response");
+    gate.holdNextServerMessage("project.directory.suggest.response");
     await input.fill("home");
     await gate.waitForHeldServerMessage();
     await expect(rows.first()).toBeDisabled();
@@ -75,7 +75,7 @@ test("Enter waits for the new query's files instead of opening a retained row", 
     const selected = commandCenterRows(panel, { selected: true });
     await expect(selected).toHaveText("before.ts");
     await expect(panel.getByTestId("command-center-file-search-loading")).toBeHidden();
-    gate.holdNextServerMessage("directory_suggestions_response");
+    gate.holdNextServerMessage("project.directory.suggest.response");
     await input.fill("after.ts");
     await gate.waitForHeldServerMessage();
     await page.keyboard.press("Enter");

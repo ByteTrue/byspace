@@ -97,11 +97,11 @@ func TestHTTPStatusAndWebSocketServerInfoShareRuntimeFeatures(t *testing.T) {
 		t.Fatalf("restricted permissions = %#v, want [workspace.read]", restrictedInfo["permissions"])
 	}
 	sendSessionFrame(t, ctx, restricted, map[string]any{
-		"type": "get_daemon_config_request", "requestId": "restricted_config",
+		"type": "daemon.config.get.request", "requestId": "restricted_config",
 	})
 	denied := readUntilSessionType(t, ctx, restricted, "status", "error")
 	if denied["requestId"] != "restricted_config" ||
-		denied["error"] != "Permission denied for get_daemon_config_request" {
+		denied["error"] != "Permission denied for daemon.config.get.request" {
 		t.Fatalf("restricted request = %#v", denied)
 	}
 

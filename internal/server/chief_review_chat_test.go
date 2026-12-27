@@ -306,7 +306,7 @@ func TestChiefReviewWebChatDuringDelivery(t *testing.T) {
 		t.Fatalf("next turn: %s", p)
 	}
 	<-sent
-	if out := decodeLastSessionPayload(t, sink, "send_agent_message_response"); out["accepted"] != true {
+	if out := decodeLastSessionPayload(t, sink, "agent.message.send.response"); out["accepted"] != true {
 		t.Fatalf("web response: %v", out)
 	}
 	b.mu.Lock()
@@ -323,14 +323,14 @@ func TestChiefReviewWebChat(t *testing.T) {
 		t.Run(terminal, func(t *testing.T) {
 			srv, target, id, deliveries := startChatReview(t, terminal)
 			sink := &recordingSink{}
-			req := fmt.Sprintf(`{"type":"send_agent_message_request","requestId":"web","messageId":"scope","agentId":%q,"activeTurnBehavior":"steer","text":"only macOS","images":[{"data":"cGlj","mimeType":"image/png"}]}`, id)
+			req := fmt.Sprintf(`{"type":"agent.message.send.request","requestId":"web","messageId":"scope","agentId":%q,"activeTurnBehavior":"steer","text":"only macOS","images":[{"data":"cGlj","mimeType":"image/png"}]}`, id)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			srv.handleSessionMessage(ctx, sink, []byte(req))
 			resp := lastSessionPayload[struct {
 				Accepted bool
 				Error    *string
-			}](t, sink, "send_agent_message_response")
+			}](t, sink, "agent.message.send.response")
 			if !resp.Accepted || resp.Error != nil || target.steered.Load() {
 				t.Fatalf("web response %+v, steered into review: %v", resp, target.steered.Load())
 			}
@@ -338,7 +338,7 @@ func TestChiefReviewWebChat(t *testing.T) {
 				t.Fatalf("next turn: %s, images: %+v", p, target.images)
 			}
 			// A replay after a lost response must refer to the chat, never to the review.
-			if out := deliveryRequest(t, srv, req, "send_agent_message_response"); out["accepted"] != true || len(target.prompts) > 0 {
+			if out := deliveryRequest(t, srv, req, "agent.message.send.response"); out["accepted"] != true || len(target.prompts) > 0 {
 				t.Fatalf("replayed web message: %v", out)
 			}
 			target.event("started", "chat")

@@ -84,8 +84,8 @@ function readConnectionRequest(message: string | Buffer): ConnectionRequest | nu
 
 function directoryForRequest(request: ConnectionRequest): keyof DirectoryBootstrapCounts | null {
   if (request.page?.cursor) return null;
-  if (request.type === "fetch_agents_request") return "agents";
-  if (request.type === "fetch_workspaces_request") return "workspaces";
+  if (request.type === "agent.list.request") return "agents";
+  if (request.type === "workspace.list.request") return "workspaces";
   return null;
 }
 
@@ -268,7 +268,7 @@ function recordConnectionRequest(
 ): void {
   if (typeof request?.type !== "string") return;
   connectionRequestCounts.set(request.type, (connectionRequestCounts.get(request.type) ?? 0) + 1);
-  if (request.type === "fetch_agent_timeline_request" && typeof request.direction === "string") {
+  if (request.type === "agent.timeline.get.request" && typeof request.direction === "string") {
     timelineRequestCounts.set(
       request.direction,
       (timelineRequestCounts.get(request.direction) ?? 0) + 1,
@@ -482,7 +482,7 @@ export async function installDaemonWebSocketGate(page: Page, pattern = daemonWsR
         return;
       }
       if (
-        request?.type === "file_explorer_request" &&
+        request?.type === "file.explorer.request" &&
         request.mode === "file" &&
         request.path === fileReadPathToHold
       ) {
@@ -508,12 +508,12 @@ export async function installDaemonWebSocketGate(page: Page, pattern = daemonWsR
         serverMessage?.type,
       );
       outboundMessage = rewriteShellToolCommand(outboundMessage, shellToolCommandOverride);
-      const isTimelineResponse = serverMessage?.type === "fetch_agent_timeline_response";
+      const isTimelineResponse = serverMessage?.type === "agent.timeline.get.response";
       if (isTimelineResponse) {
         outboundMessage = failTimelineResponse(outboundMessage, failingTimelineAgentId);
       }
       const shouldForceTimelineReset =
-        forceTimelineEpochReset && serverMessage?.type === "fetch_agent_timeline_response";
+        forceTimelineEpochReset && serverMessage?.type === "agent.timeline.get.response";
       outboundMessage = forceTimelineReset(outboundMessage, shouldForceTimelineReset);
       if (shouldForceTimelineReset) forceTimelineEpochReset = false;
       recordServerMessage(serverMessage);
@@ -752,7 +752,7 @@ export async function installDaemonWebSocketGate(page: Page, pattern = daemonWsR
         JSON.stringify({
           type: "session",
           message: {
-            type: "fetch_agent_timeline_request",
+            type: "agent.timeline.get.request",
             agentId,
             requestId: `playwright-timeline-${Date.now()}`,
             direction: "tail",

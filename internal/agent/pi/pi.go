@@ -1520,7 +1520,7 @@ type piRPCCommand struct {
 
 func mapPiCommands(entries []piRPCCommand) []SlashCommand {
 	// The protocol requires description and argumentHint on every command. An empty description fails
-	// the whole list_commands_response, which empties the palette for every provider rather than for
+	// the whole agent.commands.list.response, which empties the palette for every provider rather than for
 	// one — so the defaults are filled here rather than left to the client.
 	commands := make([]SlashCommand, 0, len(entries)+len(piBuiltinSlashCommands))
 	seen := make(map[string]bool, len(entries)+len(piBuiltinSlashCommands))

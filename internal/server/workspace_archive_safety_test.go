@@ -41,8 +41,8 @@ func TestArchiveRechecksUncommittedWorkBeforeTeardown(t *testing.T) {
 	archive := func(force bool) map[string]any {
 		sink := &recordingSink{}
 		raw, _ := json.Marshal(map[string]any{"requestId": "r", "workspaceId": "changed", "force": force})
-		srv.handleWorkspaceMutation(t.Context(), sink, "archive_workspace_request", raw)()
-		return decodeLastSessionPayload(t, sink, "archive_workspace_response")
+		srv.handleWorkspaceMutation(t.Context(), sink, "workspace.archive.request", raw)()
+		return decodeLastSessionPayload(t, sink, "workspace.archive.response")
 	}
 	if blocked := archive(false); blocked["error"] == nil || blocked["archivedAt"] != nil || blocked["requiresConfirmation"] != true {
 		t.Fatalf("expected confirmation before deleting new work: %+v", blocked)
@@ -74,8 +74,8 @@ func TestArchiveReportsFinalDirectoryOutcome(t *testing.T) {
 		return errors.New("directory locked")
 	}
 	sink := &recordingSink{}
-	srv.handleWorkspaceMutation(t.Context(), sink, "archive_workspace_request", []byte(`{"requestId":"a","workspaceId":"locked"}`))()
-	payload := decodeLastSessionPayload(t, sink, "archive_workspace_response")
+	srv.handleWorkspaceMutation(t.Context(), sink, "workspace.archive.request", []byte(`{"requestId":"a","workspaceId":"locked"}`))()
+	payload := decodeLastSessionPayload(t, sink, "workspace.archive.response")
 	left, _ := payload["directoryLeftBehind"].(map[string]any)
 	if payload["error"] != nil || payload["archivedAt"] == nil || left["path"] != path || left["reason"] != "directory locked" {
 		t.Fatalf("expected successful archive and final diagnostic: %+v", payload)
@@ -101,8 +101,8 @@ func TestArchiveSkipsTeardownForUntrustedCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink := &recordingSink{}
-	srv.handleWorkspaceMutation(t.Context(), sink, "archive_workspace_request", []byte(`{"requestId":"pr","workspaceId":"pr","force":true}`))()
-	payload := decodeLastSessionPayload(t, sink, "archive_workspace_response")
+	srv.handleWorkspaceMutation(t.Context(), sink, "workspace.archive.request", []byte(`{"requestId":"pr","workspaceId":"pr","force":true}`))()
+	payload := decodeLastSessionPayload(t, sink, "workspace.archive.response")
 	if payload["error"] != nil || payload["directoryLeftBehind"] != nil || payload["archivedAt"] == nil {
 		t.Fatalf("untrusted automation must stay disabled: %+v", payload)
 	}

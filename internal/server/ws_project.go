@@ -406,7 +406,7 @@ func (s *Server) handleOpenProject(ctx context.Context, sink frameSink, raw json
 	cwd := expandUserPath(req.Cwd)
 	info, err := os.Stat(cwd)
 	if err != nil || !info.IsDir() {
-		_ = s.sendSessionMsg(ctx, sink, "open_project_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "project.open.response", map[string]any{
 			"requestId": req.RequestID,
 			"workspace": nil,
 			"error":     "Directory not found",
@@ -416,14 +416,14 @@ func (s *Server) handleOpenProject(ctx context.Context, sink frameSink, raw json
 	}
 	prj, ws, err := s.ensureWorkspaceForCwd(cwd)
 	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "open_project_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "project.open.response", map[string]any{
 			"requestId": req.RequestID,
 			"workspace": nil,
 			"error":     err.Error(),
 		})
 		return
 	}
-	_ = s.sendSessionMsg(ctx, sink, "open_project_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "project.open.response", map[string]any{
 		"requestId": req.RequestID,
 		"workspace": s.workspaceDescriptor(ws, prj),
 		"error":     nil,
@@ -510,7 +510,7 @@ func (s *Server) handleDirectorySuggestions(ctx context.Context, sink frameSink,
 	} else {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			_ = s.sendSessionMsg(ctx, sink, "directory_suggestions_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "project.directory.suggest.response", map[string]any{
 				"requestId":   req.RequestID,
 				"directories": []string{},
 				"entries":     []any{},
@@ -546,7 +546,7 @@ func (s *Server) handleDirectorySuggestions(ctx context.Context, sink frameSink,
 		rows = append(rows, map[string]any{"path": entry.Path, "kind": string(entry.Kind)})
 	}
 
-	_ = s.sendSessionMsg(ctx, sink, "directory_suggestions_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "project.directory.suggest.response", map[string]any{
 		"requestId":   req.RequestID,
 		"directories": dirs,
 		"entries":     rows,
@@ -570,7 +570,7 @@ func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, ms
 	_ = json.Unmarshal(raw, &req)
 	ids := make([]string, 1)
 	ids[0] = req.WorkspaceID
-	if msgType == "byspace_worktree_archive_request" {
+	if msgType == "workspace.worktree.archive.request" {
 		ids = s.worktreeArchiveTargets(req.WorktreePath, req.RepoRoot, req.BranchName, req.WorkspaceID, req.Scope)
 	}
 	archiveID := req.ArchiveRequestID
@@ -595,16 +595,16 @@ func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, ms
 			failure = &message
 		}
 		switch msgType {
-		case "byspace_worktree_archive_request":
+		case "workspace.worktree.archive.request":
 			var checkoutErr any
 			if failure != nil {
 				checkoutErr = map[string]any{"code": "UNKNOWN", "message": *failure}
 			}
-			_ = s.sendSessionMsg(ctx, sink, "byspace_worktree_archive_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "workspace.worktree.archive.response", map[string]any{
 				"requestId": req.RequestID, "success": result.err == nil, "removedAgents": make([]string, 0), "error": checkoutErr, "directoryLeftBehind": result.left,
 			})
 		case archiveOperation:
-			_ = s.sendSessionMsg(ctx, sink, "archive_workspace_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "workspace.archive.response", map[string]any{
 				"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "archivedAt": result.archivedAt, "canceled": result.canceled,
 				"requiresConfirmation": errors.Is(result.err, errArchiveNeedsConfirmation), "directoryLeftBehind": result.left, "error": failure,
 			})
@@ -797,7 +797,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 	_ = json.Unmarshal(raw, &req)
 	cfgPath := filepath.Join(req.RepoRoot, "byspace.json")
 
-	if msgType == "read_project_config_request" {
+	if msgType == "project.config.read.request" {
 		b, err := os.ReadFile(cfgPath)
 		if err != nil {
 			missing := map[string]any{
@@ -808,7 +808,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 				"revision":  nil,
 			}
 			addUncommittedSetupFlag(missing, ctx, req.RepoRoot)
-			_ = s.sendSessionMsg(ctx, sink, "read_project_config_response", missing)
+			_ = s.sendSessionMsg(ctx, sink, "project.config.read.response", missing)
 			return
 		}
 		var parsed map[string]any
@@ -817,7 +817,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 			// a null config told the client the project simply had no config, so the form opened empty and the user's
 			// next save overwrote the file they were trying to fix. The error union is keyed on `code`, and
 			// `invalid_project_config` is what renders the read-error callout.
-			_ = s.sendSessionMsg(ctx, sink, "read_project_config_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "project.config.read.response", map[string]any{
 				"requestId": req.RequestID,
 				"repoRoot":  req.RepoRoot,
 				"ok":        false,
@@ -844,7 +844,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 			},
 		}
 		addUncommittedSetupFlag(present, ctx, req.RepoRoot)
-		_ = s.sendSessionMsg(ctx, sink, "read_project_config_response", present)
+		_ = s.sendSessionMsg(ctx, sink, "project.config.read.response", present)
 		return
 	}
 
@@ -854,7 +854,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 			if info.ModTime().UnixMilli() != req.ExpectedRevision.MtimeMs || int(info.Size()) != req.ExpectedRevision.Size {
 				// The error shape is a discriminated union keyed on `code`, and the client uses
 				// `currentRevision` to offer "reload and retry" without a second fetch.
-				_ = s.sendSessionMsg(ctx, sink, "write_project_config_response", map[string]any{
+				_ = s.sendSessionMsg(ctx, sink, "project.config.write.response", map[string]any{
 					"requestId": req.RequestID,
 					"repoRoot":  req.RepoRoot,
 					"ok":        false,
@@ -870,7 +870,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 			}
 		} else if !os.IsNotExist(statErr) {
 			// A stat failure other than "no file yet" means we cannot verify the lock.
-			_ = s.sendSessionMsg(ctx, sink, "write_project_config_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "project.config.write.response", map[string]any{
 				"requestId": req.RequestID,
 				"repoRoot":  req.RepoRoot,
 				"ok":        false,
@@ -884,7 +884,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 	// shape silently disables them long after the edit that caused it.
 	if validationErr := workspace.ValidateProjectConfig(req.Config); validationErr != nil {
 		fmt.Fprintf(os.Stderr, "project config rejected for %s: %v\n", req.RepoRoot, validationErr)
-		_ = s.sendSessionMsg(ctx, sink, "write_project_config_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "project.config.write.response", map[string]any{
 			"requestId": req.RequestID,
 			"repoRoot":  req.RepoRoot,
 			"ok":        false,
@@ -897,7 +897,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 
 	b, _ := json.MarshalIndent(req.Config, "", "  ")
 	if err := home.WriteAtomic(cfgPath, append(b, '\n'), 0o644); err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "write_project_config_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "project.config.write.response", map[string]any{
 			"requestId": req.RequestID,
 			"repoRoot":  req.RepoRoot,
 			"ok":        false,
@@ -928,7 +928,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 	}
 	// Reported after the write, so the warning clears the moment the user commits rather than needing a reload.
 	addUncommittedSetupFlag(written, ctx, req.RepoRoot)
-	_ = s.sendSessionMsg(ctx, sink, "write_project_config_response", written)
+	_ = s.sendSessionMsg(ctx, sink, "project.config.write.response", written)
 }
 
 func (s *Server) handleWorkspaceScripts(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
@@ -941,29 +941,6 @@ func (s *Server) handleWorkspaceScripts(ctx context.Context, sink frameSink, msg
 	_ = json.Unmarshal(raw, &req)
 
 	switch msgType {
-	// The flat name is what the client's startWorkspaceScript method sends; the response type is
-	// chosen by the request's own type so each caller gets the shape it asked for.
-	case "start_workspace_script_request":
-		script, err := s.commands().startWorkspaceScript(ctx, req.WorkspaceID, req.ScriptName)
-		var errText any
-		if err != nil {
-			errText = err.Error()
-		}
-		// terminalId is what the flat response has always carried, and the protocol still requires it: a script
-		// started through the old path was shown in a terminal, and the caller attaches to that terminal by id.
-		var terminalID any
-		if script != nil {
-			terminalID = script["terminalId"]
-		}
-		_ = s.sendSessionMsg(ctx, sink, "start_workspace_script_response", map[string]any{
-			"requestId":   req.RequestID,
-			"workspaceId": req.WorkspaceID,
-			"scriptName":  req.ScriptName,
-			"terminalId":  terminalID,
-			"script":      script,
-			"error":       errText,
-		})
-
 	case "workspace.script.list.request":
 		result := s.queries().workspaceScripts(req.WorkspaceID)
 		_ = s.sendSessionMsg(ctx, sink, "workspace.script.list.response", map[string]any{
@@ -978,10 +955,15 @@ func (s *Server) handleWorkspaceScripts(ctx context.Context, sink frameSink, msg
 		if err != nil {
 			errText = err.Error()
 		}
+		var terminalID any
+		if script != nil {
+			terminalID = script["terminalId"]
+		}
 		_ = s.sendSessionMsg(ctx, sink, "workspace.script.start.response", map[string]any{
 			"requestId":   req.RequestID,
 			"workspaceId": req.WorkspaceID,
 			"scriptName":  req.ScriptName,
+			"terminalId":  terminalID,
 			"script":      script,
 			"error":       errText,
 		})
@@ -1051,7 +1033,7 @@ func (s *Server) handleFileExtraOps(ctx context.Context, sink frameSink, msgType
 			"requestId":      req.RequestID,
 		})
 
-	case "file_download_token_request":
+	case "file.download_token.request":
 		var req struct {
 			RequestID string `json:"requestId"`
 			Cwd       string `json:"cwd"`
@@ -1060,7 +1042,7 @@ func (s *Server) handleFileExtraOps(ctx context.Context, sink frameSink, msgType
 		_ = json.Unmarshal(raw, &req)
 		fc, err := workspace.ReadFile(req.Cwd, req.Path)
 		if err != nil {
-			_ = s.sendSessionMsg(ctx, sink, "file_download_token_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "file.download_token.response", map[string]any{
 				"cwd":       req.Cwd,
 				"path":      req.Path,
 				"token":     nil,
@@ -1089,7 +1071,7 @@ func (s *Server) handleFileExtraOps(ctx context.Context, sink frameSink, msgType
 			expiresAt: time.Now().Add(5 * time.Minute),
 		}
 		s.mu.Unlock()
-		_ = s.sendSessionMsg(ctx, sink, "file_download_token_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "file.download_token.response", map[string]any{
 			"cwd":       req.Cwd,
 			"path":      req.Path,
 			"token":     tok,
@@ -1229,7 +1211,7 @@ func (s *Server) pruneDownloadTokensLocked() {
 // Three ways to name one, tried in order of specificity: an exact path, a path this workspace
 // encloses, or a (repo root, branch) pair. The last one exists because the sidebar addresses a
 // worktree by branch, and matching only on path left the request archiving nothing.
-// worktreeArchiveTargets resolves which workspace records a byspace_worktree_archive_request
+// worktreeArchiveTargets resolves which workspace records a workspace.worktree.archive.request
 // names.
 //
 // scope "worktree" takes every active workspace checked out at the target directory, because the

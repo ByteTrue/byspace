@@ -4,7 +4,7 @@ import { SessionOutboundMessageSchema } from "./messages.js";
 describe("entity message schemas", () => {
   test("checkout and terminal responses parse alongside rename messages", () => {
     const checkoutResponse = SessionOutboundMessageSchema.parse({
-      type: "checkout_switch_branch_response",
+      type: "checkout.switch_branch.response",
       payload: {
         cwd: "/tmp/repo",
         success: true,
@@ -15,7 +15,7 @@ describe("entity message schemas", () => {
       },
     });
     const terminalResponse = SessionOutboundMessageSchema.parse({
-      type: "kill_terminal_response",
+      type: "terminal.kill.response",
       payload: {
         terminalId: "terminal-1",
         success: true,
@@ -24,7 +24,7 @@ describe("entity message schemas", () => {
     });
 
     expect(checkoutResponse).toEqual({
-      type: "checkout_switch_branch_response",
+      type: "checkout.switch_branch.response",
       payload: {
         cwd: "/tmp/repo",
         success: true,
@@ -35,7 +35,7 @@ describe("entity message schemas", () => {
       },
     });
     expect(terminalResponse).toEqual({
-      type: "kill_terminal_response",
+      type: "terminal.kill.response",
       payload: {
         terminalId: "terminal-1",
         success: true,

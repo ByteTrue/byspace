@@ -164,16 +164,16 @@ func TestFetchRecentProviderSessionsExcludesSubagentsAndMetadataHelpers(t *testi
 
 	faReq, _ := json.Marshal(map[string]any{
 		"type":    "session",
-		"message": map[string]any{"type": "fetch_agents_request", "requestId": "req_fa"},
+		"message": map[string]any{"type": "agent.list.request", "requestId": "req_fa"},
 	})
 	_ = ws.Write(ctx, websocket.MessageText, faReq)
-	_ = readUntilSessionType(t, ctx, ws, "fetch_agents_response", "")
+	_ = readUntilSessionType(t, ctx, ws, "agent.list.response", "")
 
 	// Claude request with limit=1 must skip the already-imported session, sidecar, and metadata helper and return rootClaudeID.
 	claudeReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":      "fetch_recent_provider_sessions_request",
+			"type":      "provider.session.list_recent.request",
 			"requestId": "req_claude",
 			"cwd":       workDir,
 			"providers": []string{"claude"},
@@ -181,7 +181,7 @@ func TestFetchRecentProviderSessionsExcludesSubagentsAndMetadataHelpers(t *testi
 		},
 	})
 	_ = ws.Write(ctx, websocket.MessageText, claudeReq)
-	claudeResp := readUntilSessionType(t, ctx, ws, "fetch_recent_provider_sessions_response", "")
+	claudeResp := readUntilSessionType(t, ctx, ws, "provider.session.list_recent.response", "")
 	claudeEntries, _ := claudeResp["entries"].([]any)
 	if len(claudeEntries) != 1 {
 		t.Fatalf("claude entries = %d, want 1: %+v", len(claudeEntries), claudeEntries)
@@ -194,7 +194,7 @@ func TestFetchRecentProviderSessionsExcludesSubagentsAndMetadataHelpers(t *testi
 	piReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":      "fetch_recent_provider_sessions_request",
+			"type":      "provider.session.list_recent.request",
 			"requestId": "req_pi",
 			"cwd":       workDir,
 			"providers": []string{"pi"},
@@ -202,7 +202,7 @@ func TestFetchRecentProviderSessionsExcludesSubagentsAndMetadataHelpers(t *testi
 		},
 	})
 	_ = ws.Write(ctx, websocket.MessageText, piReq)
-	piResp := readUntilSessionType(t, ctx, ws, "fetch_recent_provider_sessions_response", "")
+	piResp := readUntilSessionType(t, ctx, ws, "provider.session.list_recent.response", "")
 	piEntries, _ := piResp["entries"].([]any)
 	if len(piEntries) != 2 {
 		t.Fatalf("pi entries = %d, want 2 (root + fork): %+v", len(piEntries), piEntries)

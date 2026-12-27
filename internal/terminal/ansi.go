@@ -10,7 +10,7 @@ var ansiEscapeRe = regexp.MustCompile(
 )
 
 // StripAnsi removes ANSI escape sequences from a terminal line or buffer,
-// leaving the printable text that `capture_terminal_request` should return.
+// leaving the printable text that `terminal.capture.request` should return.
 func StripAnsi(s string) string {
 	if s == "" {
 		return s

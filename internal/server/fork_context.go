@@ -41,7 +41,7 @@ type forkContextResult struct {
 
 // buildForkContextAttachment selects the rows up to the boundary, curates them to text, and wraps
 // them in the shape the client recognises. timelineEpoch is the daemon's current epoch, the same
-// value fetch_agent_timeline_response stamps on the cursors the client hands back here.
+// value agent.timeline.get.response stamps on the cursors the client hands back here.
 func buildForkContextAttachment(
 	rows []pi.TimelineEntry,
 	cursor *forkCursorBoundary,

@@ -2,9 +2,9 @@ import { expect, test } from "vitest";
 
 import { SessionInboundMessageSchema } from "./messages.js";
 
-test("create_agent_request preserves direct launch settings separately from placement", () => {
+test("agent.create.request preserves direct launch settings separately from placement", () => {
   const request = {
-    type: "create_agent_request",
+    type: "agent.create.request",
     requestId: "direct",
     config: { cwd: "/repo" },
     launchSelection: {

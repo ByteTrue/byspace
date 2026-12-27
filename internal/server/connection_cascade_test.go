@@ -476,15 +476,15 @@ func TestSessionScopeChangePropagatesToChildrenAndRevokesCrossHostResources(t *t
 		t.Fatalf("child scope after update = %+v, want %s", scope, workspaceA.WorkspaceID)
 	}
 	sendRouteSessionFrame(t, ctx, alice, linkRouteID, map[string]any{
-		"type": "fetch_workspaces_request", "requestId": "child_after_scope",
+		"type": "workspace.list.request", "requestId": "child_after_scope",
 	})
-	workspaces := readRouteSessionResponse(t, ctx, alice, linkRouteID, "fetch_workspaces_response", "child_after_scope")
+	workspaces := readRouteSessionResponse(t, ctx, alice, linkRouteID, "workspace.list.response", "child_after_scope")
 	entries, _ := workspaces["entries"].([]any)
 	if len(entries) != 1 {
 		t.Fatalf("child workspaces after scope update = %+v, want only in-scope workspace", workspaces)
 	}
 	sendRouteSessionFrame(t, ctx, alice, linkRouteID, map[string]any{
-		"type": "create_agent_request", "requestId": "child_escape",
+		"type": "agent.create.request", "requestId": "child_escape",
 		"config": map[string]any{"provider": "pi", "cwd": dirB},
 	})
 	denied := readRouteSessionResponse(t, ctx, alice, linkRouteID, "rpc_error", "child_escape")
@@ -502,9 +502,9 @@ func TestSessionScopeChangePropagatesToChildrenAndRevokesCrossHostResources(t *t
 		t.Fatalf("scope clear response = %+v", cleared)
 	}
 	sendRouteSessionFrame(t, ctx, alice, linkRouteID, map[string]any{
-		"type": "fetch_workspaces_request", "requestId": "child_after_clear",
+		"type": "workspace.list.request", "requestId": "child_after_clear",
 	})
-	workspaces = readRouteSessionResponse(t, ctx, alice, linkRouteID, "fetch_workspaces_response", "child_after_clear")
+	workspaces = readRouteSessionResponse(t, ctx, alice, linkRouteID, "workspace.list.response", "child_after_clear")
 	entries, _ = workspaces["entries"].([]any)
 	if len(entries) != 2 {
 		t.Fatalf("child workspaces after scope clear = %+v, want both workspaces", workspaces)
@@ -1077,15 +1077,15 @@ func TestHostLinkChildInheritsParentIdentityAndScope(t *testing.T) {
 
 	// The inherited scope still filters child resource access.
 	sendRouteSessionFrame(t, ctx, alice, routeID, map[string]any{
-		"type": "fetch_workspaces_request", "requestId": "child_workspaces",
+		"type": "workspace.list.request", "requestId": "child_workspaces",
 	})
-	workspaces := readRouteSessionResponse(t, ctx, alice, routeID, "fetch_workspaces_response", "child_workspaces")
+	workspaces := readRouteSessionResponse(t, ctx, alice, routeID, "workspace.list.response", "child_workspaces")
 	entries, _ := workspaces["entries"].([]any)
 	if len(entries) != 1 {
 		t.Fatalf("child workspaces = %+v, want only the in-scope workspace", workspaces)
 	}
 	sendRouteSessionFrame(t, ctx, alice, routeID, map[string]any{
-		"type": "fetch_agent_request", "requestId": "child_out_of_scope", "agentId": agentB.ID,
+		"type": "agent.get.request", "requestId": "child_out_of_scope", "agentId": agentB.ID,
 	})
 	deniedAgent := readRouteSessionResponse(t, ctx, alice, routeID, "rpc_error", "child_out_of_scope")
 	if deniedAgent["code"] != "access_denied" {

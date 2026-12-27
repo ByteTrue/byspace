@@ -77,7 +77,7 @@ async function addProvider(page: Page, provider: OptionalProvider): Promise<void
       const config = envelope.message?.config?.providers?.[provider.id];
       if (
         envelope.type === "session" &&
-        envelope.message?.type === "set_daemon_config_request" &&
+        envelope.message?.type === "daemon.config.set.request" &&
         config
       ) {
         expect(config.command).toEqual(provider.command);

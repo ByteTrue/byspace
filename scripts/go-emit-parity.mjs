@@ -54,16 +54,16 @@ const DEFERRED_FIELDS = new Map([]);
  */
 const CONDITIONALLY_OMITTED = new Map([
   ["workspace.create.response", new Set(["errorCode", "setupSkippedReason"])], // 仅失败/skip 时
-  ["create_byspace_worktree_response", new Set(["errorCode", "setupSkippedReason"])],
+  ["workspace.worktree.create.response", new Set(["errorCode", "setupSkippedReason"])],
   ["providers_snapshot_update", new Set(["cwd", "compactSnapshot", "entries.iconSvg"])], // cwd：仅请求带 cwd 时；更新公告只带 hash，客户端按需拉取 compact 内容
   // 目录同步的 `sync` 块按读取方式变化：`reason` 只在快照时说明为什么退回全量（no_cursor /
   // generation_changed / cursor_expired），增量响应没有「原因」可言；发一个空字符串等于发了
   // 一个不存在的 reason。`emptyProjects` 是「没有活跃 workspace 的 project」，定序读只回答
   // workspace 表（project 表有自己的游标），所以定序时不发这个列表——也就不带 syncSeq。
   // 两者都是按设计缺席，不是漏发。
-  ["fetch_workspaces_response", new Set(["sync.reason", "emptyProjects.syncSeq"])],
+  ["workspace.list.response", new Set(["sync.reason", "emptyProjects.syncSeq"])],
   ["project.list.response", new Set(["sync.reason"])],
-  ["fetch_agents_response", new Set(["sync.reason"])],
+  ["agent.list.response", new Set(["sync.reason"])],
   // The script operation payload is shared by five responses. A list response carries the
   // `scripts` array, while a single-script response carries `script`/`scriptName`; the other
   // shape is not applicable and deliberately absent.
@@ -76,19 +76,19 @@ const CONDITIONALLY_OMITTED = new Map([
   ["daemon.get_status.response", new Set(["startedAt"])],
   // AgentActionResponsePayloadSchema shares `notice` across action responses, but only the
   // mode/thinking paths have a mid-turn notice to report.
-  ["set_agent_model_response", new Set(["notice"])],
-  ["set_agent_feature_response", new Set(["notice"])],
+  ["agent.model.set.response", new Set(["notice"])],
+  ["agent.feature.set.response", new Set(["notice"])],
   ["agent.config.apply.response", new Set(["notice"])],
   ["agent.handoff.resolve.response", new Set(["notice"])],
   ["agent.detach.response", new Set(["notice"])],
-  ["update_agent_response", new Set(["notice"])],
+  ["agent.update.response", new Set(["notice"])],
   // Only present when the initial diff response was truncated.
-  ["subscribe_checkout_diff_response", new Set(["diffTooLarge"])],
+  ["checkout.diff.subscribe.response", new Set(["diffTooLarge"])],
   // Go 的 ProviderSpec 没有图标字段：内置与脚本 provider 的图标由客户端
   // `web/src/widgets/acp-provider-icons.ts` 自带，插件式 provider 注册（唯一会
   // 提供 SVG 的来源）在 Go 分支不存在。因此快照条目不携带 iconSvg，客户端回退到注册图标。
   // 响应与推送用的是同一份 entries，所以两处都要登记。
-  ["get_providers_snapshot_response", new Set(["entries.iconSvg"])],
+  ["provider.snapshot.get.response", new Set(["entries.iconSvg"])],
 ]);
 
 /** 这些消息只走二进制帧；客户端组装后再按同名 JSON 消息投递。 */

@@ -151,7 +151,7 @@ func TestSendAgentMessageRejectsReplacedSessionBeforeStamp(t *testing.T) {
 	reply := lastSessionPayload[struct {
 		Accepted bool
 		Error    string
-	}](t, sink, "send_agent_message_response")
+	}](t, sink, "agent.message.send.response")
 	if reply.Accepted || reply.Error == "" || len(peer.promptedTexts()) != 0 {
 		t.Fatalf("stale send: %+v, prompts=%v", reply, peer.promptedTexts())
 	}
@@ -176,7 +176,7 @@ func TestSendAgentMessageCannotProjectAcceptedPromptIntoReplacedSession(t *testi
 	}
 	sink := &recordingSink{}
 	srv.handleSendAgentMessage(t.Context(), sink, request(t, map[string]any{"agentId": rec.ID, "text": "accepted", "requestId": "accepted"}))
-	reply := lastSessionPayload[struct{ Accepted bool }](t, sink, "send_agent_message_response")
+	reply := lastSessionPayload[struct{ Accepted bool }](t, sink, "agent.message.send.response")
 	if !reply.Accepted || len(peer.promptedTexts()) != 1 {
 		t.Fatalf("lost the accepted prompt: %+v, prompts=%v", reply, peer.promptedTexts())
 	}

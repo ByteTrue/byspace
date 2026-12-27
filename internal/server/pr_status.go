@@ -16,7 +16,7 @@ import (
 // The PR status on every workspace a client can see, ported from the archived Node daemon's
 // workspace-git-service (the forge snapshot and its PR status poll) and session.ts (githubRuntime on
 // the workspace descriptor). The sidebar's PR badge reads it; the PR panel asks for its own copy
-// through checkout_pr_status_request, resolved the same way.
+// through checkout.pr.get_status.request, resolved the same way.
 //
 // Node polls the workspaces a client observes. Here that is every live checkout while at least one
 // client is connected: the client lists all of them.

@@ -238,8 +238,8 @@ func TestDeletedAgentDoesNotPublishAfterTerminalAttention(t *testing.T) {
 			sink.mu.Unlock()
 			peer.emit(map[string]any{"type": kind, "turnId": "current", "error": "failed"})
 			frames := sessionTypes(sink)
-			if len(frames) != 2 || frames[0] != "agent_attention_required" || frames[1] != "agent_deleted" {
-				t.Fatalf("expected attention then deletion with no further agent frames, got %v", frames)
+			if len(frames) != 3 || frames[0] != "agent_attention_required" || frames[1] != "agent_deleted" || frames[2] != "agent.delete.response" {
+				t.Fatalf("expected attention then deletion and its paired response, got %v", frames)
 			}
 			if saved, err := srv.store.GetAgent(rec.ID); err != nil || saved != nil {
 				t.Fatalf("deleted record reappeared: %+v err=%v", saved, err)

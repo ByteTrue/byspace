@@ -152,7 +152,7 @@ func runHeartbeatCmd(cmd string, args []string, stdout io.Writer) error {
 		defer ws.CloseNow()
 
 		reqMsg := map[string]any{
-			"type":      "schedule/create",
+			"type":      "schedule.create.request",
 			"requestId": "req_hb_create",
 			"prompt":    prompt,
 			"cadence":   cadence,
@@ -179,7 +179,7 @@ func runHeartbeatCmd(cmd string, args []string, stdout io.Writer) error {
 		if err := sendSessionReq(ctx, ws, reqMsg); err != nil {
 			return err
 		}
-		payload, err := waitSessionResp(ctx, ws, "schedule/create/response", "")
+		payload, err := waitSessionResp(ctx, ws, "schedule.create.response", "")
 		if err != nil {
 			return err
 		}
@@ -209,12 +209,12 @@ func runHeartbeatCmd(cmd string, args []string, stdout io.Writer) error {
 		defer ws.CloseNow()
 
 		if err := sendSessionReq(ctx, ws, map[string]any{
-			"type":      "schedule/list",
+			"type":      "schedule.list.request",
 			"requestId": "req_hb_list",
 		}); err != nil {
 			return err
 		}
-		payload, err := waitSessionResp(ctx, ws, "schedule/list/response", "")
+		payload, err := waitSessionResp(ctx, ws, "schedule.list.response", "")
 		if err != nil {
 			return err
 		}
@@ -250,13 +250,13 @@ func runHeartbeatCmd(cmd string, args []string, stdout io.Writer) error {
 		defer ws.CloseNow()
 
 		if err := sendSessionReq(ctx, ws, map[string]any{
-			"type":       "schedule/delete",
+			"type":       "schedule.delete.request",
 			"requestId":  "req_hb_del",
 			"scheduleId": schedID,
 		}); err != nil {
 			return err
 		}
-		_, err = waitSessionResp(ctx, ws, "schedule/delete/response", "")
+		_, err = waitSessionResp(ctx, ws, "schedule.delete.response", "")
 		if err != nil {
 			return err
 		}
@@ -330,12 +330,12 @@ func runHeartbeatCmd(cmd string, args []string, stdout io.Writer) error {
 		}
 		defer ws.CloseNow()
 		if err := sendSessionReq(ctx, ws, map[string]any{
-			"type": "schedule/update", "requestId": "cli_schedule_update",
+			"type": "schedule.update.request", "requestId": "cli_schedule_update",
 			"scheduleId": scheduleID, "patch": payload,
 		}); err != nil {
 			return err
 		}
-		resp, err := waitSessionResp(ctx, ws, "schedule/update/response", "")
+		resp, err := waitSessionResp(ctx, ws, "schedule.update.response", "")
 		if err != nil {
 			return err
 		}
@@ -364,8 +364,18 @@ func runHeartbeatCmd(cmd string, args []string, stdout io.Writer) error {
 		}
 		defer ws.CloseNow()
 
-		reqType := "schedule/" + sub
-		respType := reqType + "/response"
+		reqTypes := map[string]string{
+			"inspect":  "schedule.inspect.request",
+			"logs":     "schedule.logs.request",
+			"pause":    "schedule.pause.request",
+			"resume":   "schedule.resume.request",
+			"run-once": "schedule.run_once.request",
+		}
+		reqType, ok := reqTypes[sub]
+		if !ok {
+			return fmt.Errorf("unknown schedule subcommand %q", sub)
+		}
+		respType := strings.TrimSuffix(reqType, ".request") + ".response"
 		if err := sendSessionReq(ctx, ws, map[string]any{
 			"type":       reqType,
 			"requestId":  "req_hb_" + sub,
@@ -435,12 +445,12 @@ func runWorktreeCmd(args []string, stdout io.Writer) error {
 		}
 		defer ws.CloseNow()
 
-		request["type"] = "create_byspace_worktree_request"
+		request["type"] = "workspace.worktree.create.request"
 		request["requestId"] = "req_wt_create"
 		if err := sendSessionReq(ctx, ws, request); err != nil {
 			return err
 		}
-		payload, err := waitSessionResp(ctx, ws, "create_byspace_worktree_response", "")
+		payload, err := waitSessionResp(ctx, ws, "workspace.worktree.create.response", "")
 		if err != nil {
 			return err
 		}
@@ -472,13 +482,13 @@ func runWorktreeCmd(args []string, stdout io.Writer) error {
 		defer ws.CloseNow()
 
 		if err := sendSessionReq(ctx, ws, map[string]any{
-			"type":      "byspace_worktree_list_request",
+			"type":      "workspace.worktree.list.request",
 			"requestId": "req_wt_list",
 			"cwd":       workCwd,
 		}); err != nil {
 			return err
 		}
-		payload, err := waitSessionResp(ctx, ws, "byspace_worktree_list_response", "")
+		payload, err := waitSessionResp(ctx, ws, "workspace.worktree.list.response", "")
 		if err != nil {
 			return err
 		}
@@ -532,13 +542,13 @@ func runWorktreeArchive(args []string, stdout io.Writer) error {
 	defer ws.CloseNow()
 
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "byspace_worktree_list_request",
+		"type":      "workspace.worktree.list.request",
 		"requestId": "req_wt_archive_list",
 		"cwd":       workCwd,
 	}); err != nil {
 		return err
 	}
-	list, err := waitSessionResp(ctx, ws, "byspace_worktree_list_response", "")
+	list, err := waitSessionResp(ctx, ws, "workspace.worktree.list.response", "")
 	if err != nil {
 		return err
 	}
@@ -559,7 +569,7 @@ func runWorktreeArchive(args []string, stdout io.Writer) error {
 	}
 	if matchPath != "" {
 		if err := sendSessionReq(ctx, ws, map[string]any{
-			"type":         "byspace_worktree_archive_request",
+			"type":         "workspace.worktree.archive.request",
 			"requestId":    "req_wt_archive",
 			"force":        *force,
 			"worktreePath": matchPath,
@@ -569,7 +579,7 @@ func runWorktreeArchive(args []string, stdout io.Writer) error {
 		}); err != nil {
 			return err
 		}
-		payload, err := waitSessionResp(ctx, ws, "byspace_worktree_archive_response", "")
+		payload, err := waitSessionResp(ctx, ws, "workspace.worktree.archive.response", "")
 		if err != nil {
 			return err
 		}
@@ -584,12 +594,12 @@ func runWorktreeArchive(args []string, stdout io.Writer) error {
 	// Resolve the same branch/slug against BySpace workspace records so the stale record
 	// can still be archived instead of failing with "no worktree named".
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "fetch_workspaces_request",
+		"type":      "workspace.list.request",
 		"requestId": "req_wt_archive_ws",
 	}); err != nil {
 		return err
 	}
-	workspaceList, err := waitSessionResp(ctx, ws, "fetch_workspaces_response", "")
+	workspaceList, err := waitSessionResp(ctx, ws, "workspace.list.response", "")
 	if err != nil {
 		return err
 	}
@@ -690,14 +700,14 @@ func worktreeNameMatches(want string, candidates []string) bool {
 
 func sendWorkspaceArchive(ctx context.Context, ws cliWS, workspaceID, requestID string, force bool) (map[string]any, error) {
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":        "archive_workspace_request",
+		"type":        "workspace.archive.request",
 		"force":       force,
 		"requestId":   requestID,
 		"workspaceId": workspaceID,
 	}); err != nil {
 		return nil, err
 	}
-	payload, err := waitSessionResp(ctx, ws, "archive_workspace_response", "")
+	payload, err := waitSessionResp(ctx, ws, "workspace.archive.response", "")
 	if err != nil {
 		return nil, err
 	}

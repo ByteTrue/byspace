@@ -698,7 +698,7 @@ async function main() {
     },
     verdict: {
       question:
-        "Can one pure structural contract generate a compilable Go DTO and a TypeScript validator equivalent to the current real contracts for server_info, create_byspace_worktree_request, and providers_snapshot_update?",
+        "Can one pure structural contract generate a compilable Go DTO and a TypeScript validator equivalent to the current real contracts for server_info, workspace.worktree.create.request, and providers_snapshot_update?",
       fullEquivalence: allMessagesEquivalent,
       pureStructural: pureTotals,
       allCases: allTotals,

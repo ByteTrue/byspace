@@ -115,17 +115,17 @@ var createdAgentSnapshot map[string]any
 
 func subscribeTimeline(t *testing.T, ctx context.Context, ws *websocket.Conn, fetch bool) (string, []map[string]any, []streamFrame) {
 	t.Helper()
-	created := readUntilSessionType(t, ctx, ws, "status", "agent_created")
+	created := readUntilSessionType(t, ctx, ws, "agent.create.response", "agent_created")
 	agentID, _ := created["agentId"].(string)
 	if agentID == "" {
 		t.Fatal("agent_created carried no agentId")
 	}
 	createdAgentSnapshot, _ = created["agent"].(map[string]any)
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "fetch_agents_request", "requestId": "dir_sub_" + agentID,
+		"type": "agent.list.request", "requestId": "dir_sub_" + agentID,
 		"scope": "active", "subscribe": map[string]any{},
 	})
-	if kind, payload := readSessionResponseForTestRequest(t, ctx, ws, "dir_sub_"+agentID); kind != "fetch_agents_response" {
+	if kind, payload := readSessionResponseForTestRequest(t, ctx, ws, "dir_sub_"+agentID); kind != "agent.list.response" {
 		t.Fatalf("agent directory subscribe response = %s %+v", kind, payload)
 	}
 	sub, _ := json.Marshal(map[string]any{
@@ -193,7 +193,7 @@ func subscribeTimeline(t *testing.T, ctx context.Context, ws *websocket.Conn, fe
 	fetchReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":      "fetch_agent_timeline_request",
+			"type":      "agent.timeline.get.request",
 			"requestId": "fetch_" + agentID,
 			"agentId":   agentID,
 		},
@@ -206,7 +206,7 @@ func subscribeTimeline(t *testing.T, ctx context.Context, ws *websocket.Conn, fe
 	for {
 		_, data, err := ws.Read(ctx)
 		if err != nil {
-			t.Fatalf("read waiting for fetch_agent_timeline_response: %v", err)
+			t.Fatalf("read waiting for agent.timeline.get.response: %v", err)
 		}
 		var env struct {
 			Type    string `json:"type"`
@@ -218,7 +218,7 @@ func subscribeTimeline(t *testing.T, ctx context.Context, ws *websocket.Conn, fe
 		if json.Unmarshal(data, &env) != nil || env.Type != "session" {
 			continue
 		}
-		if env.Message.Type == "fetch_agent_timeline_response" {
+		if env.Message.Type == "agent.timeline.get.response" {
 			resp = env.Message.Payload
 			break
 		}
@@ -277,7 +277,7 @@ func TestStreamConformanceMultiStepTurn(t *testing.T) {
 	createReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type":          "create_agent_request",
+			"type":          "agent.create.request",
 			"requestId":     "cc_create",
 			"messageId":     "client-msg-1",
 			"initialPrompt": "what is today's date?",
@@ -552,7 +552,7 @@ esac
 	createReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type": "create_agent_request", "requestId": "ex1",
+			"type": "agent.create.request", "requestId": "ex1",
 			"config": map[string]any{"provider": "pi", "cwd": workDir},
 		},
 	})
@@ -566,7 +566,7 @@ esac
 	promptReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type": "send_agent_message_request", "requestId": "ex2", "agentId": agentID,
+			"type": "agent.message.send.request", "requestId": "ex2", "agentId": agentID,
 			"text": "will kill the provider",
 		},
 	})
@@ -601,7 +601,7 @@ esac
 			continue
 		}
 		p := env.Message.Payload
-		if env.Message.Type == "status" && p["status"] == "agent_created" {
+		if env.Message.Type == "agent.create.response" && p["status"] == "agent_created" {
 			agentID, _ = p["agentId"].(string)
 		}
 		if env.Message.Type == "agent_stream" {
@@ -682,7 +682,7 @@ esac
 	createReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type": "create_agent_request", "requestId": "chief-exit-create",
+			"type": "agent.create.request", "requestId": "chief-exit-create",
 			"config": map[string]any{"provider": "pi", "cwd": tmp},
 		},
 	})
@@ -771,7 +771,7 @@ done
 	createReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type": "create_agent_request", "requestId": "s1", "messageId": "m1",
+			"type": "agent.create.request", "requestId": "s1", "messageId": "m1",
 			"config": map[string]any{"provider": "pi", "cwd": workDir},
 		},
 	})
@@ -782,7 +782,7 @@ done
 	firstReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type": "send_agent_message_request", "requestId": "s1_prompt", "agentId": agentID,
+			"type": "agent.message.send.request", "requestId": "s1_prompt", "agentId": agentID,
 			"text": "first", "messageId": "first-message",
 		},
 	})
@@ -832,7 +832,7 @@ done
 	secondReq, _ := json.Marshal(map[string]any{
 		"type": "session",
 		"message": map[string]any{
-			"type": "send_agent_message_request", "requestId": "s2", "agentId": agentID,
+			"type": "agent.message.send.request", "requestId": "s2", "agentId": agentID,
 			"text": "second", "messageId": "m2", "activeTurnBehavior": "steer",
 		},
 	})
@@ -1180,7 +1180,7 @@ func TestArchiveWorkspaceStopsItsAgents(t *testing.T) {
 	}
 
 	send(map[string]any{
-		"type": "create_agent_request", "requestId": "ac",
+		"type": "agent.create.request", "requestId": "ac",
 		"config": map[string]any{"provider": "pi", "cwd": workDir, "workspaceId": workspaceID},
 	})
 	var agentID string
@@ -1201,7 +1201,7 @@ func TestArchiveWorkspaceStopsItsAgents(t *testing.T) {
 		if json.Unmarshal(data, &env) != nil {
 			continue
 		}
-		if env.Message.Type == "status" && env.Message.Payload["status"] == "agent_created" {
+		if env.Message.Type == "agent.create.response" && env.Message.Payload["status"] == "agent_created" {
 			agentID, _ = env.Message.Payload["agentId"].(string)
 		}
 	}
@@ -1210,7 +1210,7 @@ func TestArchiveWorkspaceStopsItsAgents(t *testing.T) {
 	}
 
 	send(map[string]any{
-		"type": "archive_workspace_request", "requestId": "ar", "workspaceId": workspaceID,
+		"type": "workspace.archive.request", "requestId": "ar", "workspaceId": workspaceID,
 	})
 
 	// The agent must be archived and its runtime released.

@@ -88,13 +88,13 @@ func askTheDaemonToStop(t *testing.T, addr string) {
 	}
 	defer ws.CloseNow()
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "shutdown_server_request",
+		"type":      "daemon.shutdown.request",
 		"requestId": "test_stop",
 		"reason":    "the test is done",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := waitSessionResp(ctx, ws, "status", "shutdown_requested"); err != nil {
+	if _, err := waitSessionResp(ctx, ws, "daemon.shutdown.response", "shutdown_requested"); err != nil {
 		t.Fatal(err)
 	}
 }

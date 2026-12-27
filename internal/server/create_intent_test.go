@@ -88,7 +88,7 @@ func TestCreateAgentDoesNotStampChiefRole(t *testing.T) {
 	}
 }
 
-// The per-agent environment is a top-level field of create_agent_request. Reading it from inside
+// The per-agent environment is a top-level field of agent.create.request. Reading it from inside
 // `config` (where the CLI used to write it) silently dropped it, and the provider never saw the
 // variables.
 func TestCreateAgentStoresPerAgentEnv(t *testing.T) {

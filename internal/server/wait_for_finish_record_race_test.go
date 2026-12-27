@@ -89,14 +89,14 @@ func TestWaitForFinishRecordRaceWithTurnCompleted(t *testing.T) {
 	var response map[string]any
 	for _, message := range decodeRecordedMessages(t, sink) {
 		inner, _ := message["message"].(map[string]any)
-		if inner["type"] != "wait_for_finish_response" {
+		if inner["type"] != "agent.wait_for_finish.response" {
 			continue
 		}
 		payload, _ := inner["payload"].(map[string]any)
 		response = payload
 	}
 	if response == nil {
-		t.Fatal("no wait_for_finish_response was sent")
+		t.Fatal("no agent.wait_for_finish.response was sent")
 	}
 	if response["status"] != "idle" {
 		t.Fatalf("wait status = %v, want idle", response["status"])

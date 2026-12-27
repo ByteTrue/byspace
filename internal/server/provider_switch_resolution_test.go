@@ -128,9 +128,9 @@ func TestHandoffResolutionExplicitlyContinuesWithoutResendingContext(t *testing.
 		req  map[string]any
 		resp string
 	}{
-		{"detail read", map[string]any{"type": "fetch_agent_request", "agentId": f.id, "requestId": "read"}, "fetch_agent_response"},
-		{"list", map[string]any{"type": "fetch_agents_request", "requestId": "list"}, "fetch_agents_response"},
-		{"timeline read", map[string]any{"type": "fetch_agent_timeline_request", "agentId": f.id, "requestId": "timeline"}, "fetch_agent_timeline_response"},
+		{"detail read", map[string]any{"type": "agent.get.request", "agentId": f.id, "requestId": "read"}, "agent.get.response"},
+		{"list", map[string]any{"type": "agent.list.request", "requestId": "list"}, "agent.list.response"},
+		{"timeline read", map[string]any{"type": "agent.timeline.get.request", "agentId": f.id, "requestId": "timeline"}, "agent.timeline.get.response"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sink := &recordingSink{}
@@ -143,10 +143,10 @@ func TestHandoffResolutionExplicitlyContinuesWithoutResendingContext(t *testing.
 	}
 
 	sink := &recordingSink{}
-	f.server.handleSessionMessage(t.Context(), sink, request(t, map[string]any{"type": "fetch_agent_request", "agentId": f.id, "requestId": "read"}))
+	f.server.handleSessionMessage(t.Context(), sink, request(t, map[string]any{"type": "agent.get.request", "agentId": f.id, "requestId": "read"}))
 	read := lastSessionPayload[struct {
 		Agent map[string]any `json:"agent"`
-	}](t, sink, "fetch_agent_response")
+	}](t, sink, "agent.get.response")
 	recovery, ok := read.Agent["handoffRecovery"].(map[string]any)
 	if !ok || recovery["attemptId"] != "uncertain-attempt" || recovery["provider"] != before.Provider || recovery["sessionId"] != handoffPersistenceID(before) {
 		t.Fatalf("read did not expose actionable uncertainty: %v", read.Agent)
