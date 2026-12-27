@@ -39,7 +39,9 @@ func TestAdoptWorktreePlacementClassifiesExternalLinkedWorktree(t *testing.T) {
 		WorkspaceID: "ws_external", ProjectID: "p", Cwd: wt, Kind: "local_checkout",
 		DisplayName: "feature", CreatedAt: "2026-01-01T00:00:00Z",
 	}
-	srv.adoptWorktreePlacement(context.Background(), rec)
+	if err := srv.adoptWorktreePlacement(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
 	if rec.Kind != "worktree" {
 		t.Fatalf("kind = %q, want worktree", rec.Kind)
 	}

@@ -2,7 +2,9 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/ByteTrue/byspace/internal/home"
 )
@@ -16,7 +18,7 @@ func readJSONArray[T any](filePath string) ([]T, error) {
 		return nil, err
 	}
 	if list == nil {
-		list = []T{}
+		return nil, fmt.Errorf("parse %s: expected a JSON array", filepath.Base(filePath))
 	}
 	return list, nil
 }

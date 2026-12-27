@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/home"
+	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/proc"
 	"github.com/ByteTrue/byspace/internal/workspace/projectkey"
 )
@@ -47,83 +48,87 @@ func (s *ProjectStore) projectsPath() string {
 	return filepath.Join(s.homeDir, home.ProjectsFile)
 }
 
+func (s *ProjectStore) listProjectsLocked() ([]ProjectRecord, error) {
+	return readJSONArray[ProjectRecord](s.projectsPath())
+}
+
+func findProjectIndex(projects []ProjectRecord, projectID string) int {
+	for i := range projects {
+		if projects[i].ProjectID == projectID {
+			return i
+		}
+	}
+	return -1
+}
+
 // ListProjects reads all persisted projects from $BYSPACE_HOME/projects/projects.json.
 func (s *ProjectStore) ListProjects() ([]ProjectRecord, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return readJSONArray[ProjectRecord](s.projectsPath())
+	return s.listProjectsLocked()
 }
 
 // UpsertProject inserts or replaces a project record and persists atomically.
 func (s *ProjectStore) UpsertProject(record ProjectRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	list, err := readJSONArray[ProjectRecord](s.projectsPath())
+	return s.upsertProjectLocked(record)
+}
+
+func (s *ProjectStore) upsertProjectLocked(record ProjectRecord) error {
+	list, err := s.listProjectsLocked()
 	if err != nil {
 		return err
 	}
-	found := false
-	for i := range list {
-		if list[i].ProjectID == record.ProjectID {
-			list[i] = record
-			found = true
-			break
-		}
-	}
-	if !found {
+	if index := findProjectIndex(list, record.ProjectID); index >= 0 {
+		list[index] = record
+	} else {
 		list = append(list, record)
 	}
-	return writeJSONArray(s.projectsPath(), list)
+	return s.writeJSONValue(s.projectsPath(), list, 0o600)
 }
 
-// resolveProjectForDirectory resolves the project a caller named, or derives one for the directory,
-// without touching persisted state. archived reports that the named project is currently archived, so
-// the caller can reopen it only once it has decided to go ahead.
-//
-// A named archived project is not an error: project.list hides archived projects, but a projectId
-// still reaches workspace.create from routes and workspace descriptors the client cached earlier, and
-// a bare "archived project" refusal leaves the user with a directory they can see and no way to open
-// a workspace in it. EnsureWorkspaceForCwd already reopens the owning project when an archived
-// workspace is reopened, for the same reason.
-func (s *ProjectStore) resolveProjectForDirectory(absCwd, projectID string) (ProjectRecord, bool, error) {
-	if projectID != "" {
-		projects, listErr := s.ListProjects()
-		if listErr != nil {
-			return ProjectRecord{}, false, listErr
-		}
-		for _, candidate := range projects {
-			if candidate.ProjectID == projectID {
-				return candidate, candidate.ArchivedAt != nil, nil
-			}
-		}
-		return ProjectRecord{}, false, fmt.Errorf("unknown project: %s", projectID)
-	}
-	project, err := s.FindOrCreateProjectForDirectory(absCwd)
+// UpdateProject mutates one project record atomically under the store lock.
+// It returns nil when no record has that id.
+func (s *ProjectStore) UpdateProject(projectID string, mutate func(*ProjectRecord) error) (*ProjectRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list, err := s.listProjectsLocked()
 	if err != nil {
-		return ProjectRecord{}, false, err
+		return nil, err
 	}
-	return project, false, nil
+	index := findProjectIndex(list, projectID)
+	if index < 0 {
+		return nil, nil
+	}
+	if err := mutate(&list[index]); err != nil {
+		return nil, err
+	}
+	if err := s.writeJSONValue(s.projectsPath(), list, 0o600); err != nil {
+		return nil, err
+	}
+	record := list[index]
+	return &record, nil
 }
 
-// reopenProject clears a project's archive stamp and persists it.
-func (s *ProjectStore) reopenProject(project ProjectRecord) (ProjectRecord, error) {
-	project.ArchivedAt = nil
-	project.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	if err := s.UpsertProject(project); err != nil {
-		return ProjectRecord{}, err
+func (s *ProjectStore) makeProjectRecordLocked(absCwd, displayName, now string) ProjectRecord {
+	repoRoot := gitRepoRoot(absCwd)
+	kind := "non_git"
+	remoteURL := ""
+	if repoRoot != "" {
+		kind = "git"
+		remoteURL = gitRemoteURL(absCwd)
 	}
-	return project, nil
-}
-
-func (s *ProjectStore) resolveActiveProjectForDirectory(absCwd, projectID string) (ProjectRecord, error) {
-	project, archived, err := s.resolveProjectForDirectory(absCwd, projectID)
-	if err != nil {
-		return ProjectRecord{}, err
+	prjKey := projectkey.Derive(absCwd, remoteURL, repoRoot, "", s.serverID)
+	return ProjectRecord{
+		ProjectID:   NewProjectID(),
+		RootPath:    absCwd,
+		Kind:        kind,
+		DisplayName: displayName,
+		ProjectKey:  &prjKey,
+		CreatedAt:   now,
+		UpdatedAt:   now,
 	}
-	if archived {
-		return s.reopenProject(project)
-	}
-	return project, nil
 }
 
 // EnsureProjectForWorktree resolves the active project for projectRoot (or projectID) without
@@ -133,7 +138,45 @@ func (s *ProjectStore) EnsureProjectForWorktree(projectRoot, projectID string) (
 	if err != nil {
 		absRoot = projectRoot
 	}
-	return s.resolveActiveProjectForDirectory(absRoot, strings.TrimSpace(projectID))
+	trimmedProjectID := strings.TrimSpace(projectID)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	projects, err := s.listProjectsLocked()
+	if err != nil {
+		return ProjectRecord{}, err
+	}
+	if trimmedProjectID != "" {
+		index := findProjectIndex(projects, trimmedProjectID)
+		if index < 0 {
+			return ProjectRecord{}, fmt.Errorf("unknown project: %s", trimmedProjectID)
+		}
+		if projects[index].ArchivedAt == nil {
+			return projects[index], nil
+		}
+		projects[index].ArchivedAt = nil
+		projects[index].UpdatedAt = now
+		if err := s.writeJSONValue(s.projectsPath(), projects, 0o600); err != nil {
+			return ProjectRecord{}, err
+		}
+		return projects[index], nil
+	}
+	for i := range projects {
+		if projects[i].ArchivedAt == nil && pathutil.AreEquivalent(projects[i].RootPath, absRoot) {
+			return projects[i], nil
+		}
+	}
+	baseName := filepath.Base(absRoot)
+	if baseName == "" || baseName == "/" || baseName == "." {
+		baseName = "project"
+	}
+	record := s.makeProjectRecordLocked(absRoot, baseName, now)
+	projects = append(projects, record)
+	if err := s.writeJSONValue(s.projectsPath(), projects, 0o600); err != nil {
+		return ProjectRecord{}, err
+	}
+	return record, nil
 }
 
 // FindOrCreateProjectForDirectory returns the project that owns cwd, creating only the project.
@@ -153,37 +196,20 @@ func (s *ProjectStore) FindOrCreateProjectForDirectory(cwd string) (ProjectRecor
 		baseName = "project"
 	}
 
-	projects, err := s.ListProjects()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	projects, err := s.listProjectsLocked()
 	if err != nil {
 		return ProjectRecord{}, err
 	}
 	for i := range projects {
-		if projects[i].ArchivedAt == nil && projects[i].RootPath == absCwd {
+		if projects[i].ArchivedAt == nil && pathutil.AreEquivalent(projects[i].RootPath, absCwd) {
 			return projects[i], nil
 		}
 	}
-
-	// A project's directory is not necessarily a repository root: `packages/app` inside a repo
-	// is a project too. Asking git for the containing root is what makes "root vs subdirectory"
-	// distinguishable in the derived key.
-	repoRoot := gitRepoRoot(absCwd)
-	kind := "non_git"
-	remoteURL := ""
-	if repoRoot != "" {
-		kind = "git"
-		remoteURL = gitRemoteURL(absCwd)
-	}
-	prjKey := projectkey.Derive(absCwd, remoteURL, repoRoot, "", s.serverID)
-	record := ProjectRecord{
-		ProjectID:   NewProjectID(),
-		RootPath:    absCwd,
-		Kind:        kind,
-		DisplayName: baseName,
-		ProjectKey:  &prjKey,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	}
-	if err := s.UpsertProject(record); err != nil {
+	record := s.makeProjectRecordLocked(absCwd, baseName, now)
+	projects = append(projects, record)
+	if err := s.writeJSONValue(s.projectsPath(), projects, 0o600); err != nil {
 		return ProjectRecord{}, err
 	}
 	return record, nil
@@ -209,6 +235,14 @@ func (s *ProjectStore) SetServerID(serverID string) {
 // repository. The value feeds project-key derivation: a repo root and one of its subdirectories
 // are different projects (`#subdir:` suffix), while being the root itself is not.
 func gitRepoRoot(repoPath string) string {
+	// Most stores operate on ordinary directories. Walk ancestors for .git first so a non-repository
+	// does not spawn a git process on every conflict check; still honour explicit git environment.
+	if root, ok := enclosingGitRoot(repoPath); ok {
+		return root
+	}
+	if strings.TrimSpace(os.Getenv("GIT_DIR")) == "" && strings.TrimSpace(os.Getenv("GIT_WORK_TREE")) == "" {
+		return ""
+	}
 	out, err := proc.Command("git", "-C", repoPath, "rev-parse", "--show-toplevel").Output()
 	if err == nil {
 		if root := strings.TrimSpace(string(out)); root != "" {
@@ -221,6 +255,24 @@ func gitRepoRoot(repoPath string) string {
 		return repoPath
 	}
 	return ""
+}
+
+func enclosingGitRoot(repoPath string) (string, bool) {
+	abs, err := filepath.Abs(repoPath)
+	if err != nil {
+		abs = filepath.Clean(repoPath)
+	}
+	current := abs
+	for {
+		if _, err := os.Stat(filepath.Join(current, ".git")); err == nil {
+			return current, true
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "", false
+		}
+		current = parent
+	}
 }
 
 // RebuildWorkspaceRegistryFromAgents recreates the workspace registry from agent records.
@@ -331,18 +383,19 @@ func (s *ProjectStore) EnsureHomeWorkspaceAt(serverID, homeCwd string) error {
 		return err
 	}
 
-	projects, err := readJSONArray[ProjectRecord](s.projectsPath())
+	projects, err := s.listProjectsLocked()
 	if err != nil {
 		return err
 	}
-	workspaces, err := readJSONArray[WorkspaceRecord](s.workspacesPath())
+	workspaces, err := s.listWorkspacesLocked()
 	if err != nil {
 		return err
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	customName := HomeProjectName
-	prjKey := "host:" + serverID + ":" + homeCwd
+	projectsDirty := false
+	workspacesDirty := false
 	homeIndex := -1
+	labelled := false
 
 	// Presentation is re-asserted on every boot, not only at creation: the names and the label
 	// are the daemon's, and a release may change them. A record whose label was lost (hand
@@ -352,66 +405,76 @@ func (s *ProjectStore) EnsureHomeWorkspaceAt(serverID, homeCwd string) error {
 		if !hasWorkspaceLabel(workspaces[i], HomeWorkspaceLabel) {
 			continue
 		}
-		changed := false
+		labelled = true
+		homeIndex = i
 		if workspaces[i].DisplayName != HomeWorkspaceTitle {
 			workspaces[i].DisplayName = HomeWorkspaceTitle
-			changed = true
+			workspacesDirty = true
 		}
-		if filepath.Clean(workspaces[i].Cwd) != homeCwd {
+		if !pathutil.AreEquivalent(workspaces[i].Cwd, homeCwd) {
 			workspaces[i].Cwd = homeCwd
 			workspaces[i].ProjectID = ""
 			workspaces[i].UpdatedAt = now
-			changed = true
+			workspacesDirty = true
 		}
-		if changed {
-			if err := writeJSONArray(s.workspacesPath(), workspaces); err != nil {
+		break
+	}
+
+	if labelled && workspaces[homeIndex].ProjectID != "" {
+		txn := newFileTxn(s.storeCore)
+		if workspacesDirty {
+			if err := txn.writeJSONArray(s.workspacesPath(), workspaces); err != nil {
 				return err
 			}
 		}
-		if workspaces[i].ProjectID == "" {
-			homeIndex = i
-			break
+		if err := s.moveHomeAgentsLocked(txn, workspaces[homeIndex].WorkspaceID, homeCwd, now); err != nil {
+			return txn.rollback(err)
 		}
-		return s.moveHomeAgentsLocked(workspaces[i].WorkspaceID, homeCwd, now)
+		return nil
 	}
 
-	// No record carries the label. If one lives at the Home directory, re-badge it instead of
-	// creating a duplicate.
-	for i := range workspaces {
-		if homeIndex >= 0 {
-			break
-		}
-		if filepath.Clean(workspaces[i].Cwd) != filepath.Clean(homeCwd) || workspaces[i].ArchivedAt != nil {
-			continue
-		}
-		workspaces[i].Labels = append(workspaces[i].Labels, HomeWorkspaceLabel)
-		for j := range projects {
-			if projects[j].ProjectID == workspaces[i].ProjectID && projects[j].CustomName == nil {
+	if !labelled {
+		// No record carries the label. If one lives at the Home directory, re-badge it instead of
+		// creating a duplicate.
+		for i := range workspaces {
+			if !pathutil.AreEquivalent(workspaces[i].Cwd, homeCwd) || workspaces[i].ArchivedAt != nil {
+				continue
+			}
+			workspaces[i].Labels = append(workspaces[i].Labels, HomeWorkspaceLabel)
+			workspacesDirty = true
+			if pIdx := findProjectIndex(projects, workspaces[i].ProjectID); pIdx >= 0 && projects[pIdx].CustomName == nil {
 				customName := HomeProjectName
-				projects[j].CustomName = &customName
-				if err := writeJSONArray(s.projectsPath(), projects); err != nil {
+				projects[pIdx].CustomName = &customName
+				projectsDirty = true
+			}
+			txn := newFileTxn(s.storeCore)
+			if projectsDirty {
+				if err := txn.writeJSONArray(s.projectsPath(), projects); err != nil {
 					return err
 				}
-				break
 			}
+			if err := txn.writeJSONArray(s.workspacesPath(), workspaces); err != nil {
+				return txn.rollback(err)
+			}
+			return nil
 		}
-		return writeJSONArray(s.workspacesPath(), workspaces)
 	}
 
-	var prjID string
+	prjID := ""
 	for i := range projects {
-		if projects[i].RootPath == homeCwd && projects[i].ArchivedAt == nil {
+		if projects[i].ArchivedAt == nil && pathutil.AreEquivalent(projects[i].RootPath, homeCwd) {
 			prjID = projects[i].ProjectID
 			if projects[i].CustomName == nil {
+				customName := HomeProjectName
 				projects[i].CustomName = &customName
-				if err := writeJSONArray(s.projectsPath(), projects); err != nil {
-					return err
-				}
+				projectsDirty = true
 			}
 			break
 		}
 	}
 	if prjID == "" {
+		customName := HomeProjectName
+		prjKey := "host:" + serverID + ":" + homeCwd
 		prj := ProjectRecord{
 			ProjectID:   NewProjectID(),
 			RootPath:    homeCwd,
@@ -423,17 +486,27 @@ func (s *ProjectStore) EnsureHomeWorkspaceAt(serverID, homeCwd string) error {
 			UpdatedAt:   now,
 		}
 		projects = append(projects, prj)
-		if err := writeJSONArray(s.projectsPath(), projects); err != nil {
-			return err
-		}
+		projectsDirty = true
 		prjID = prj.ProjectID
 	}
 	if homeIndex >= 0 {
 		workspaces[homeIndex].ProjectID = prjID
-		if err := writeJSONArray(s.workspacesPath(), workspaces); err != nil {
-			return err
+		workspacesDirty = true
+		txn := newFileTxn(s.storeCore)
+		if projectsDirty {
+			if err := txn.writeJSONArray(s.projectsPath(), projects); err != nil {
+				return err
+			}
 		}
-		return s.moveHomeAgentsLocked(workspaces[homeIndex].WorkspaceID, homeCwd, now)
+		if workspacesDirty {
+			if err := txn.writeJSONArray(s.workspacesPath(), workspaces); err != nil {
+				return txn.rollback(err)
+			}
+		}
+		if err := s.moveHomeAgentsLocked(txn, workspaces[homeIndex].WorkspaceID, homeCwd, now); err != nil {
+			return txn.rollback(err)
+		}
+		return nil
 	}
 
 	ws := WorkspaceRecord{
@@ -447,27 +520,43 @@ func (s *ProjectStore) EnsureHomeWorkspaceAt(serverID, homeCwd string) error {
 		UpdatedAt:   now,
 	}
 	workspaces = append([]WorkspaceRecord{ws}, workspaces...)
-	return writeJSONArray(s.workspacesPath(), workspaces)
+	txn := newFileTxn(s.storeCore)
+	if projectsDirty {
+		if err := txn.writeJSONArray(s.projectsPath(), projects); err != nil {
+			return err
+		}
+	}
+	if err := txn.writeJSONArray(s.workspacesPath(), workspaces); err != nil {
+		return txn.rollback(err)
+	}
+	return nil
 }
 
-func (s *ProjectStore) moveHomeAgentsLocked(workspaceID, homeCwd, now string) error {
+func (s *ProjectStore) moveHomeAgentsLocked(txn *fileTxn, workspaceID, homeCwd, now string) error {
 	agents, err := s.store.AgentStore.listAgentsLocked()
 	if err != nil {
 		return err
 	}
+	base := s.store.AgentStore.agentsBaseDir()
 	for _, record := range agents {
-		if record.WorkspaceID != workspaceID || filepath.Clean(record.Cwd) == filepath.Clean(homeCwd) {
+		if record.WorkspaceID != workspaceID || pathutil.AreEquivalent(record.Cwd, homeCwd) {
 			continue
 		}
-		oldPath := filepath.Join(s.store.AgentStore.agentsBaseDir(), ProjectDirNameFromCwd(record.Cwd), record.ID+".json")
-		record.Cwd = homeCwd
-		record.UpdatedAt = now
-		if err := s.store.AgentStore.upsertAgentLocked(record); err != nil {
+		paths, err := s.store.AgentStore.agentRecordPathsLocked(record.ID)
+		if err != nil {
 			return err
 		}
-		newPath := filepath.Join(s.store.AgentStore.agentsBaseDir(), ProjectDirNameFromCwd(record.Cwd), record.ID+".json")
-		if oldPath != newPath {
-			if err := os.Remove(oldPath); err != nil && !os.IsNotExist(err) {
+		record.Cwd = homeCwd
+		record.UpdatedAt = now
+		target := filepath.Join(base, ProjectDirNameFromCwd(record.Cwd), record.ID+".json")
+		if err := txn.writeJSON(target, record, 0o600); err != nil {
+			return err
+		}
+		for _, path := range paths {
+			if path == target {
+				continue
+			}
+			if err := txn.remove(path); err != nil {
 				return err
 			}
 		}

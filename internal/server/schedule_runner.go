@@ -210,7 +210,9 @@ func (s *Server) createScheduleRunWorkspace(ctx context.Context, config schedule
 		}
 		return store.WorkspaceRecord{}, false, err
 	}
-	s.adoptWorktreePlacement(ctx, &ws)
+	if err := s.adoptWorktreePlacement(ctx, &ws); err != nil {
+		return store.WorkspaceRecord{}, false, err
+	}
 	s.announceProject(prj)
 	s.broadcastWorkspaceUpsertStatus(ws, prj, createdWorkspaceStatusOverride(firstAgentContext))
 	return ws, true, nil

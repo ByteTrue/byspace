@@ -201,7 +201,9 @@ func (c *commandPort) createWorkspace(ctx context.Context, input workspaceCreate
 		if err != nil {
 			return workspaceCreateResult{}, err
 		}
-		s.adoptWorktreePlacement(ctx, &ws)
+		if err := s.adoptWorktreePlacement(ctx, &ws); err != nil {
+			return workspaceCreateResult{}, err
+		}
 		changed := false
 		if title != nil {
 			ws.Title = title

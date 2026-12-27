@@ -82,13 +82,13 @@ func perfSeed(t *testing.T, s *Server) []*providers.MockSession {
 	root := t.TempDir()
 	stamp := time.Now().UTC()
 	iso := stamp.Format(time.RFC3339Nano)
-	project := store.ProjectRecord{ProjectID: "prj_perf", Kind: "non_git", RootPath: root, DisplayName: "fixture", CreatedAt: iso, UpdatedAt: iso}
-	perfCheck(t, s.store.UpsertProject(project))
 	var sessions []*providers.MockSession
 	for i := range perfWorkspaces {
 		id := fmt.Sprintf("ws_%03d", i)
 		dir := filepath.Join(root, id)
 		perfCheck(t, os.Mkdir(dir, 0700))
+		project := store.ProjectRecord{ProjectID: "prj_" + id, Kind: "non_git", RootPath: dir, DisplayName: id, CreatedAt: iso, UpdatedAt: iso}
+		perfCheck(t, s.store.UpsertProject(project))
 		ws := store.WorkspaceRecord{WorkspaceID: id, ProjectID: project.ProjectID, Cwd: dir, Kind: "directory", DisplayName: id, CreatedAt: iso, UpdatedAt: iso}
 		perfCheck(t, s.store.UpsertWorkspace(ws))
 		if i >= perfAgents {

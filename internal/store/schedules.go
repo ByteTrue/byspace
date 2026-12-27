@@ -146,8 +146,9 @@ func (s *ScheduleStore) ListSchedules() ([]StoredSchedule, error) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
+		fileID := strings.TrimSuffix(entry.Name(), ".json")
 		var sched StoredSchedule
-		if err := home.ReadJSONFile(filepath.Join(s.homeDir, home.SchedulesDir, entry.Name()), &sched); err != nil || sched.ID == "" {
+		if err := home.ReadJSONFile(filepath.Join(s.homeDir, home.SchedulesDir, entry.Name()), &sched); err != nil || sched.ID == "" || sched.ID != fileID {
 			continue
 		}
 		if sched.Runs == nil {
@@ -175,6 +176,9 @@ func (s *ScheduleStore) GetSchedule(id string) (*StoredSchedule, error) {
 		}
 		return nil, err
 	}
+	if sched.ID != id {
+		return nil, fmt.Errorf("schedule %s: stored id %q does not match filename", id, sched.ID)
+	}
 	if sched.Runs == nil {
 		sched.Runs = []Run{}
 	}
@@ -188,10 +192,19 @@ func (s *ScheduleStore) SaveSchedule(record StoredSchedule) error {
 	if !validScheduleID(record.ID) {
 		return fmt.Errorf("invalid schedule id: %q", record.ID)
 	}
+	path := s.schedulePath(record.ID)
+	var existing StoredSchedule
+	if err := home.ReadJSONFile(path, &existing); err == nil {
+		if existing.ID != record.ID {
+			return fmt.Errorf("refusing to overwrite schedule %s: stored id %q does not match", record.ID, existing.ID)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("refusing to overwrite damaged schedule %s: %w", record.ID, err)
+	}
 	if record.Runs == nil {
 		record.Runs = []Run{}
 	}
-	return home.WriteJSONFile(s.schedulePath(record.ID), record, 0o600)
+	return s.writeJSONValue(path, record, 0o600)
 }
 
 // DeleteSchedule removes one schedule; a missing or invalid id is a no-op.

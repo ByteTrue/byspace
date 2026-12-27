@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/workspace/projecticon"
 )
 
@@ -49,24 +48,20 @@ func (s *ProjectStore) customIconPath(projectID string) string {
 func (s *ProjectStore) SetProjectCustomIcon(projectID string, automatic bool, data string) (ProjectRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	projects, err := readJSONArray[ProjectRecord](s.projectsPath())
+	projects, err := s.listProjectsLocked()
 	if err != nil {
 		return ProjectRecord{}, err
 	}
-	index := -1
-	for i := range projects {
-		if projects[i].ProjectID == projectID {
-			index = i
-			break
-		}
-	}
+	index := findProjectIndex(projects, projectID)
 	if index == -1 {
 		return ProjectRecord{}, ErrProjectNotFound
 	}
 
+	iconPath := s.customIconPath(projectID)
+	txn := newFileTxn(s.storeCore)
 	var revision *string
 	if automatic {
-		if err := os.Remove(s.customIconPath(projectID)); err != nil && !os.IsNotExist(err) {
+		if err := txn.remove(iconPath); err != nil {
 			return ProjectRecord{}, err
 		}
 	} else {
@@ -77,7 +72,7 @@ func (s *ProjectStore) SetProjectCustomIcon(projectID string, automatic bool, da
 		if _, err := validateCustomIcon(raw); err != nil {
 			return ProjectRecord{}, err
 		}
-		if err := home.WriteAtomic(s.customIconPath(projectID), raw, 0o600); err != nil {
+		if err := txn.writeBytes(iconPath, raw, 0o600); err != nil {
 			return ProjectRecord{}, err
 		}
 		next := newRevision()
@@ -86,8 +81,8 @@ func (s *ProjectStore) SetProjectCustomIcon(projectID string, automatic bool, da
 
 	projects[index].CustomIconRevision = revision
 	projects[index].UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	if err := writeJSONArray(s.projectsPath(), projects); err != nil {
-		return ProjectRecord{}, err
+	if err := txn.writeJSONArray(s.projectsPath(), projects); err != nil {
+		return ProjectRecord{}, txn.rollback(err)
 	}
 	return projects[index], nil
 }
