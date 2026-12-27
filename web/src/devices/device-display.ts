@@ -192,7 +192,7 @@ export function formatAuthMethodLabel(
   t: Translate,
 ): string | null {
   switch (authMethod) {
-    case "local_credential":
+    case "owner_ipc":
       return t("devices.auth.localMachine");
     case "password":
       return t("devices.auth.password");

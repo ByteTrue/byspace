@@ -490,8 +490,8 @@ Every entry under `agents.providers` accepts these fields:
 | `unsetEnv`         | `string[]`                | No           | Inherited keys removed before provider and per-agent env overlays                                           |
 | `options`          | `Record<string, unknown>` | No           | Native option defaults; see [provider-native session options](providers.md#provider-native-session-options) |
 | `params`           | `Record<string, unknown>` | No           | Legacy native defaults; ACP host `clientCapabilities` stays here                                            |
-| `models`           | `ProviderProfileModel[]`  | No           | Static model list (replaces runtime discovery)                                                              |
-| `additionalModels` | `ProviderProfileModel[]`  | No           | Model additions merged with discovery or `models`                                                           |
+| `models`           | `ProviderOverrideModel[]` | No           | Static model list (replaces runtime discovery)                                                              |
+| `additionalModels` | `ProviderOverrideModel[]` | No           | Model additions merged with discovery or `models`                                                           |
 | `disallowedTools`  | `string[]`                | No           | Tool deny rules for Claude Code (e.g. `["WebSearch"]`)                                                      |
 | `enabled`          | `boolean`                 | No           | `false` hides the provider (default `true`)                                                                 |
 

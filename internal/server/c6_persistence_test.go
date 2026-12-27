@@ -120,10 +120,10 @@ func TestAgentAttentionWriteFailureDoesNotAdvanceStateOrBroadcast(t *testing.T) 
 			if err := srv.store.UpsertAgent(rec); err != nil {
 				t.Fatal(err)
 			}
-			var mp *managedPi
+			var mp *managedAgent
 			if live {
 				copyRec := rec
-				mp = &managedPi{record: copyRec}
+				mp = &managedAgent{record: copyRec}
 				srv.mu.Lock()
 				srv.agents[id] = mp
 				srv.mu.Unlock()
@@ -175,10 +175,10 @@ func TestAgentAttentionWriteFailureDoesNotAdvanceStateOrBroadcast(t *testing.T) 
 			if err := srv.store.UpsertAgent(rec); err != nil {
 				t.Fatal(err)
 			}
-			var mp *managedPi
+			var mp *managedAgent
 			if live {
 				copyRec := rec
-				mp = &managedPi{record: copyRec}
+				mp = &managedAgent{record: copyRec}
 				srv.mu.Lock()
 				srv.agents[id] = mp
 				srv.mu.Unlock()
@@ -305,7 +305,7 @@ func TestSyncPiPersistenceCheckedWriteFailureDoesNotAdvanceLiveRecord(t *testing
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp := &managedPi{record: rec, session: session}
+	mp := &managedAgent{record: rec, session: session}
 	srv.mu.Lock()
 	srv.agents[id] = mp
 	srv.mu.Unlock()
@@ -351,7 +351,7 @@ func TestPersistProviderSwitchTimelineFailureDoesNotAdvanceLiveRecord(t *testing
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp := &managedPi{record: rec, session: session}
+	mp := &managedAgent{record: rec, session: session}
 	srv.mu.Lock()
 	srv.agents[id] = mp
 	srv.mu.Unlock()
@@ -394,7 +394,7 @@ func TestHandoffOutcomeWriteFailureKeepsAttemptPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	pending := &chiefTurnConfirmation{token: "attempt-1"}
-	mp := &managedPi{record: rec, session: session, handoffPending: pending}
+	mp := &managedAgent{record: rec, session: session, handoffPending: pending}
 	srv.mu.Lock()
 	srv.agents[id] = mp
 	srv.mu.Unlock()
@@ -449,7 +449,7 @@ func TestResolveHandoffPreservesNewerDurableFields(t *testing.T) {
 	}
 	live := rec.Clone()
 	live.Title = &liveTitle
-	mp := &managedPi{record: live, session: session, handoffPending: &chiefTurnConfirmation{token: "attempt-1"}}
+	mp := &managedAgent{record: live, session: session, handoffPending: &chiefTurnConfirmation{token: "attempt-1"}}
 	srv.mu.Lock()
 	srv.agents[id] = mp
 	srv.mu.Unlock()
@@ -497,10 +497,10 @@ func TestAssignChiefSessionKeyWriteFailureDoesNotAdvanceState(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := rec.Clone()
-			var mp *managedPi
+			var mp *managedAgent
 			if live {
 				copyRec := rec.Clone()
-				mp = &managedPi{record: copyRec}
+				mp = &managedAgent{record: copyRec}
 				srv.mu.Lock()
 				srv.agents[id] = mp
 				srv.mu.Unlock()
@@ -558,7 +558,7 @@ func TestArchiveWriteFailureKeepsRuntimeAndEmitsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := &syncStateSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: cwd})}
-	mp := &managedPi{record: rec, session: session}
+	mp := &managedAgent{record: rec, session: session}
 	srv.mu.Lock()
 	srv.agents[id] = mp
 	srv.mu.Unlock()
@@ -637,7 +637,7 @@ func TestSendAgentMessageTimestampWriteFailureDoesNotPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := providers.StartMockSession(providers.MockLaunchOptions{Cwd: cwd})
-	mp := &managedPi{record: rec, session: session}
+	mp := &managedAgent{record: rec, session: session}
 	srv.mu.Lock()
 	srv.agents[id] = mp
 	srv.mu.Unlock()
@@ -691,7 +691,7 @@ func TestTurnCompletionWriteFailureDoesNotAdvanceOrBroadcast(t *testing.T) {
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp := &managedPi{record: rec, session: session}
+	mp := &managedAgent{record: rec, session: session}
 	sink := &recordingSink{}
 	srv.mu.Lock()
 	srv.agents[id] = mp

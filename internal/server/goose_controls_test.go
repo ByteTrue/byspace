@@ -40,7 +40,7 @@ func TestGooseRejectedModelDoesNotPersistRequestedConfiguration(t *testing.T) {
 				cfg.Model = ""
 				return providers.StartProviderSession(cfg)
 			}
-			mp, err := srv.startOrGetPiAgent(rec)
+			mp, err := srv.startOrGetAgent(rec)
 			if err != nil {
 				t.Fatal(err)
 			}

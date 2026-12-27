@@ -21,7 +21,7 @@ func TestCodexAccountUsageSettingsContractKeepsNativeSessionsSeparate(t *testing
 	}
 	for _, id := range []string{"agent_account_a", "agent_account_b"} {
 		rec := coldAgent(t, srv, id, "codex")
-		srv.agents[id] = &managedPi{record: rec, session: &observedQuotaSession{idleStubSession: &idleStubSession{}, report: providers.AccountUsage{Provider: "codex", Status: "available", Windows: []providers.AccountUsageWindow{{ID: id, Label: id}}}}}
+		srv.agents[id] = &managedAgent{record: rec, session: &observedQuotaSession{idleStubSession: &idleStubSession{}, report: providers.AccountUsage{Provider: "codex", Status: "available", Windows: []providers.AccountUsageWindow{{ID: id, Label: id}}}}}
 	}
 	reports := srv.providerAccountUsage(t.Context(), "codex", false)
 	if len(reports) != 2 {

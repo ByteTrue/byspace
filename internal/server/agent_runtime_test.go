@@ -115,12 +115,12 @@ func (s *lockProbeNotificationSession) PendingPermissions() []map[string]any {
 }
 
 func TestIdleRestartAgentWorkProbeReadsSessionOutsideServerLock(t *testing.T) {
-	mp := &managedPi{record: store.AgentRecord{ID: "agent_watch", LastStatus: "idle"}}
+	mp := &managedAgent{record: store.AgentRecord{ID: "agent_watch", LastStatus: "idle"}}
 	sess := &lockProbeIdleSession{idleStubPiSession: newIdleStubPiSession()}
 	mp.session = sess
 	srv := &Server{
 		update:       NewUpdateCore("0.20.2", nil),
-		agentRuntime: agentRuntime{agents: map[string]*managedPi{"agent_watch": mp}},
+		agentRuntime: agentRuntime{agents: map[string]*managedAgent{"agent_watch": mp}},
 	}
 	sess.server = srv
 	srv.update.markRestartPending()
@@ -222,7 +222,7 @@ func TestRestartJoinsInFlightColdStartInsteadOfLaunchingTwice(t *testing.T) {
 	}
 
 	type loadResult struct {
-		mp  *managedPi
+		mp  *managedAgent
 		err error
 	}
 	loaded := make(chan loadResult, 1)

@@ -307,12 +307,12 @@ func idleTestAgentRecord(ws store.WorkspaceRecord, id, provider string, lastActi
 	}
 }
 
-func idleTestRegister(t *testing.T, srv *Server, rec store.AgentRecord, sess providers.ManagedSession) *managedPi {
+func idleTestRegister(t *testing.T, srv *Server, rec store.AgentRecord, sess providers.ManagedSession) *managedAgent {
 	t.Helper()
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp := &managedPi{record: rec, session: sess}
+	mp := &managedAgent{record: rec, session: sess}
 	srv.mu.Lock()
 	srv.agents[rec.ID] = mp
 	srv.mu.Unlock()
@@ -437,7 +437,7 @@ func newIdleFixture(t *testing.T) idleFixture {
 }
 
 // piRuntime registers a Pi runtime whose last activity is age before the clock.
-func (f idleFixture) piRuntime(t *testing.T, id string, age time.Duration) (*managedPi, *idleStubPiSession) {
+func (f idleFixture) piRuntime(t *testing.T, id string, age time.Duration) (*managedAgent, *idleStubPiSession) {
 	t.Helper()
 	rec := idleTestAgentRecord(f.ws, id, "pi", f.clock.Now().Add(-age))
 	rec.Persistence = idleTestPersistence(idleTestWriteSessionFile(t, f.cwd))
@@ -871,7 +871,7 @@ func TestPromptDuringCollectionWaitsForReleaseAndResumesOnce(t *testing.T) {
 	waitForCondition(t, 2*time.Second, func() bool { return sess.closeCount() == 1 }, "the collection to start closing")
 
 	type admitted struct {
-		mp  *managedPi
+		mp  *managedAgent
 		err error
 	}
 	results := make(chan admitted, 1)
@@ -1027,7 +1027,7 @@ func TestRestartAfterACollectionResumesInsteadOfClosingTwice(t *testing.T) {
 	waitForCondition(t, 2*time.Second, func() bool { return sess.closeCount() == 1 }, "the collection to start closing")
 
 	type restarted struct {
-		mp  *managedPi
+		mp  *managedAgent
 		err error
 	}
 	results := make(chan restarted, 1)

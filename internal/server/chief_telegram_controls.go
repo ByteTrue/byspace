@@ -160,7 +160,7 @@ func (b *chiefBridge) changeChiefControl(rec *store.AgentRecord, key, value stri
 	})
 }
 
-func (b *chiefBridge) applySessionControl(mp *managedPi, key, value string) (func() error, error) {
+func (b *chiefBridge) applySessionControl(mp *managedAgent, key, value string) (func() error, error) {
 	ctx := context.Background()
 	state, err := mp.session.GetState(ctx)
 	if err != nil {
@@ -185,7 +185,7 @@ func (b *chiefBridge) applySessionControl(mp *managedPi, key, value string) (fun
 	return func() error { _, err := mp.session.SetModel(ctx, before.Provider, before.ID); return err }, err
 }
 
-func (b *chiefBridge) loadedChiefSessions() ([]*managedPi, error) {
+func (b *chiefBridge) loadedChiefSessions() ([]*managedAgent, error) {
 	ws, err := b.homeWorkspace()
 	if err != nil || ws == nil {
 		return nil, err

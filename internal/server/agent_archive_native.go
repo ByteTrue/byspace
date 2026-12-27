@@ -25,7 +25,7 @@ func (s *Server) nativeArchiveLaunchConfig(rec store.AgentRecord) providers.Laun
 // been reused by a newer runtime or native session by the time it runs.
 type nativeArchiveEntry struct {
 	snapshot store.AgentRecord
-	runtime  *managedPi
+	runtime  *managedAgent
 	session  providers.ManagedSession
 }
 

@@ -1750,7 +1750,7 @@ func rewindCapabilitiesForSession(session providers.ManagedSession) providers.Re
 // The client identifies the message by text or id; pi navigates by its own tree entry id, which
 // the integration extension captured. Returns a clear error when the mapping is missing rather
 // than silently doing nothing.
-func (s *Server) rewindConversation(ctx context.Context, mp *managedPi, target, mode string) error {
+func (s *Server) rewindConversation(ctx context.Context, mp *managedAgent, target, mode string) error {
 	agentRecord := mp.recordSnapshot()
 	if mode != "conversation" && mode != "files" && mode != "both" {
 		return fmt.Errorf("unsupported rewind mode %q", mode)

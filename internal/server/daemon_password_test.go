@@ -792,7 +792,7 @@ func TestConnectedClientsListObservationAndCurrentSession(t *testing.T) {
 	}
 	firstSession := sessions[0].(map[string]any)
 	if firstSession["isCurrentSession"] != true || firstSession["clientType"] != "cli" ||
-		firstSession["authMethod"] != "local_credential" || firstSession["transport"] != "local_ipc" {
+		firstSession["authMethod"] != "owner_ipc" || firstSession["transport"] != "local_ipc" {
 		t.Fatalf("initial session = %+v", firstSession)
 	}
 

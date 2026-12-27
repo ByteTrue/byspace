@@ -281,7 +281,7 @@ jobs:
         run: node scripts/go-server-shard.mjs ${{ matrix.shard }} ${{ strategy.job-total }}
 
   # A plain run fails only when a test happens to interleave the two goroutines that share a
-  # managedPi record.
+  # managedAgent record.
   go-tests-race:
     name: go-tests (${{ matrix.shard }})
     strategy:

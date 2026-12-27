@@ -56,7 +56,7 @@ func TestScopedWaitAcrossRestart(t *testing.T) {
 		return decodeLastSessionPayload(t, sink, kind+".response")
 	}
 	// ACP numbers turns from one in every new process, even when history is retained.
-	complete := func(mp *managedPi, message string) string {
+	complete := func(mp *managedAgent, message string) string {
 		t.Helper()
 		session := mp.session.(*scopedWaitSession)
 		session.emit(map[string]any{"type": "byspace_turn_started", "turnId": "turn_1"})

@@ -264,7 +264,7 @@ func (c *accessControl) finalizeAdmission(
 			return helloAdmission{}, nil, false
 		}
 		passwordChanged := false
-		if admission.method != "agent_credential" && admission.method != "local_credential" {
+		if admission.method != "agent_credential" && admission.method != "owner_ipc" {
 			passwordChanged = c.srv.daemonPasswordHash() != "" &&
 				passwordVersionOf(c.srv) != admission.passwordVersion
 		}

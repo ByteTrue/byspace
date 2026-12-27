@@ -86,7 +86,7 @@ func negotiateACPResumeOverrides(ctx context.Context, sess providers.ManagedSess
 
 // A failed multi-step selection can still change native state. Keep that confirmed
 // state for controls and the next launch without persisting any rejected request.
-func (s *Server) syncACPSelection(ctx context.Context, mp *managedPi) {
+func (s *Server) syncACPSelection(ctx context.Context, mp *managedAgent) {
 	state, err := acpSelectionState(ctx, mp.session)
 	if err != nil || state == nil || s.checkAgentControl(mp) != nil {
 		return
@@ -102,7 +102,7 @@ func (s *Server) syncACPSelection(ctx context.Context, mp *managedPi) {
 	s.broadcastAgentUpdate(rec)
 }
 
-func (s *Server) persistACPSelection(mp *managedPi, state *sdk.SessionState) (store.AgentRecord, error) {
+func (s *Server) persistACPSelection(mp *managedAgent, state *sdk.SessionState) (store.AgentRecord, error) {
 	owner := mp.recordSnapshot()
 	projection := agentControlProjection{
 		UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),

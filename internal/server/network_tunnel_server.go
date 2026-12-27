@@ -177,7 +177,7 @@ func (s *Server) validateNetworkTunnelAdmission(identity *networkTunnelTicketIde
 	if !accessContainsString(sessionPerms, "workspace.write") {
 		return unauthorized("Principal is not authorized to open network tunnels")
 	}
-	if sessionAuth != "local_credential" && sessionAuth != "agent_credential" &&
+	if sessionAuth != "owner_ipc" && sessionAuth != "agent_credential" &&
 		s.daemonPasswordHash() != "" && passwordVersionOf(s) != identity.PasswordVersion {
 		return unauthorized("Tunnel ticket is no longer valid")
 	}

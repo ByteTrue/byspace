@@ -723,10 +723,10 @@ func TestIdleWatcherWaitsWhileAWorkspaceSetupIsRunning(t *testing.T) {
 func TestIdleRestartCommitFencesPromptAndSetupAdmission(t *testing.T) {
 	for _, work := range []string{"prompt", "setup"} {
 		t.Run(work, func(t *testing.T) {
-			mp := &managedPi{record: store.AgentRecord{ID: "agent_watch"}}
+			mp := &managedAgent{record: store.AgentRecord{ID: "agent_watch"}}
 			srv := &Server{
 				update:       NewUpdateCore("0.20.2", nil),
-				agentRuntime: agentRuntime{agents: map[string]*managedPi{"agent_watch": mp}},
+				agentRuntime: agentRuntime{agents: map[string]*managedAgent{"agent_watch": mp}},
 			}
 			srv.update.markRestartPending()
 			now := time.Now()

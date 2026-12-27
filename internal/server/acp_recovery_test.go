@@ -75,7 +75,7 @@ func TestACPRecoveryDaemonRestoresNativeStateWithoutSavedDefaults(t *testing.T) 
 			if err := srv.store.UpsertAgent(rec); err != nil {
 				t.Fatal(err)
 			}
-			runtime, err := srv.startOrGetPiAgent(rec)
+			runtime, err := srv.startOrGetAgent(rec)
 			if err != nil {
 				t.Fatal(err)
 			}

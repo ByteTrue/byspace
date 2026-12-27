@@ -99,7 +99,7 @@ func TestChiefDispatchAcknowledgesAfterProviderTurnStarts(t *testing.T) {
 				t.Fatal(err)
 			}
 			session := &checkpointPromptSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: rec.Cwd})}
-			mp := &managedPi{record: *rec, session: session}
+			mp := &managedAgent{record: *rec, session: session}
 			srv.mu.Lock()
 			srv.agents[rec.ID] = mp
 			srv.mu.Unlock()

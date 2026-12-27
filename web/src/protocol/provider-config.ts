@@ -1,18 +1,18 @@
 import { z } from "zod";
 
-const ProviderProfileThinkingOptionSchema = z.object({
+const ProviderOverrideThinkingOptionSchema = z.object({
   id: z.string(),
   label: z.string(),
   description: z.string().optional(),
   isDefault: z.boolean().optional(),
 });
 
-export const ProviderProfileModelSchema = z.object({
+export const ProviderOverrideModelSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),
   description: z.string().optional(),
   isDefault: z.boolean().optional(),
-  thinkingOptions: z.array(ProviderProfileThinkingOptionSchema).optional(),
+  thinkingOptions: z.array(ProviderOverrideThinkingOptionSchema).optional(),
 });
 
 export const ProviderOverrideSchema = z.object({
@@ -24,8 +24,8 @@ export const ProviderOverrideSchema = z.object({
   unsetEnv: z.array(z.string()).optional(),
   options: z.record(z.string(), z.unknown()).optional(),
   params: z.record(z.string(), z.unknown()).optional(),
-  models: z.array(ProviderProfileModelSchema).optional(),
-  additionalModels: z.array(ProviderProfileModelSchema).optional(),
+  models: z.array(ProviderOverrideModelSchema).optional(),
+  additionalModels: z.array(ProviderOverrideModelSchema).optional(),
   shownModels: z.array(z.string().min(1)).optional(),
   disallowedTools: z.array(z.string()).optional(),
   enabled: z.boolean().optional(),
@@ -178,6 +178,6 @@ export const ProviderOverridesSchema = z
     }
   });
 
-export type ProviderProfileModel = z.infer<typeof ProviderProfileModelSchema>;
+export type ProviderOverrideModel = z.infer<typeof ProviderOverrideModelSchema>;
 export type ProviderOverride = z.infer<typeof ProviderOverrideSchema>;
 export type ProviderOverrides = z.infer<typeof ProviderOverridesSchema>;

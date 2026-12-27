@@ -53,7 +53,7 @@ func TestAgentAttentionPermissionPriority(t *testing.T) {
 						t.Fatalf("missing agent: %v", err)
 					}
 					srv.mu.Lock()
-					srv.agents[id] = &managedPi{record: *rec}
+					srv.agents[id] = &managedAgent{record: *rec}
 					srv.mu.Unlock()
 				}
 				if !srv.markAgentAttention(id, initial, "2026-01-02T00:00:00Z") {

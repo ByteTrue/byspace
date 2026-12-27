@@ -101,7 +101,7 @@ type Options struct {
 	GetTailscaleNetwork func() daemon.TailscaleNetwork
 }
 
-type managedPi struct {
+type managedAgent struct {
 	// recordMu guards record. Read it through recordSnapshot and write it through mutateRecord or
 	// replaceRecord; nothing else touches the field.
 	recordMu         sync.Mutex
@@ -194,19 +194,19 @@ func wireKeyForSubagent(sub sdk.SubagentDescriptor) subagentWireKey {
 	}
 }
 
-func (mp *managedPi) clearPublishedSubagents() {
+func (mp *managedAgent) clearPublishedSubagents() {
 	mp.subagentsMu.Lock()
 	mp.publishedSubagents = nil
 	mp.subagentsMu.Unlock()
 }
 
-func (s *Server) publishSubagents(mp *managedPi, parentAgentID string, subs []sdk.SubagentDescriptor) {
+func (s *Server) publishSubagents(mp *managedAgent, parentAgentID string, subs []sdk.SubagentDescriptor) {
 	for _, sub := range subs {
 		s.publishSubagent(mp, parentAgentID, sub)
 	}
 }
 
-func (s *Server) publishSubagent(mp *managedPi, parentAgentID string, sub sdk.SubagentDescriptor) {
+func (s *Server) publishSubagent(mp *managedAgent, parentAgentID string, sub sdk.SubagentDescriptor) {
 	if sub.ParentAgentID == "" {
 		sub.ParentAgentID = parentAgentID
 	}
@@ -230,7 +230,7 @@ func (s *Server) publishSubagent(mp *managedPi, parentAgentID string, sub sdk.Su
 
 // closeSession closes the provider session and records that the close was deliberate, so the
 // process_exit the provider reports afterwards is not mistaken for a failed turn.
-func (mp *managedPi) closeSession() error {
+func (mp *managedAgent) closeSession() error {
 	if mp == nil || mp.session == nil {
 		return nil
 	}
@@ -735,8 +735,8 @@ func New(opts Options) (*Server, error) {
 		piCommand:           opts.PiCommand,
 		piSessionDir:        opts.PiSessionDir,
 		agentRuntime: agentRuntime{
-			agents:               make(map[string]*managedPi),
-			pendingArchiveCloses: make(map[string]*managedPi),
+			agents:               make(map[string]*managedAgent),
+			pendingArchiveCloses: make(map[string]*managedAgent),
 			agentLoads:           make(map[string]*agentLoad),
 			lifecycleMutations:   make(map[string]int),
 			idleGates:            make(map[string]chan struct{}),
@@ -3243,7 +3243,7 @@ func chiefDreamToolPolicy(rec store.AgentRecord, protocol sdk.Protocol) *pi.Tool
 
 // Record a new session before admitting its callbacks or starting the initial
 // handle sync. Existing sessions must never recreate a record on a failed update.
-func (s *Server) startNewAgent(rec store.AgentRecord) (*managedPi, error) {
+func (s *Server) startNewAgent(rec store.AgentRecord) (*managedAgent, error) {
 	if _, err := s.sessionProvider(rec.Provider); err != nil {
 		return nil, err
 	}
@@ -3262,7 +3262,7 @@ func (s *Server) startNewAgent(rec store.AgentRecord) (*managedPi, error) {
 	return s.commitNewAgent(rec, sess)
 }
 
-func (s *Server) commitNewAgent(rec store.AgentRecord, sess providers.ManagedSession) (*managedPi, error) {
+func (s *Server) commitNewAgent(rec store.AgentRecord, sess providers.ManagedSession) (*managedAgent, error) {
 	if err := s.store.UpsertAgent(rec); err != nil {
 		s.revokeAgentMCPTokenQuietly(rec.ID)
 		s.revokeAgentCredentialQuietly(rec.ID)
@@ -3282,9 +3282,9 @@ func closeProviderAndWait(sess providers.ManagedSession) error {
 	return sess.Close()
 }
 
-func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.ManagedSession) (*managedPi, error) {
+func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.ManagedSession) (*managedAgent, error) {
 	sessionPath := nativeSessionHandle(rec)
-	mp := &managedPi{
+	mp := &managedAgent{
 		record:    rec,
 		session:   sess,
 		runtimeID: newChiefUUID(),
@@ -3819,7 +3819,7 @@ func (s *Server) currentRecordSnapshot(fallback store.AgentRecord) store.AgentRe
 	return fallback
 }
 
-func (s *Server) handleTurnCompleted(mp *managedPi, rec store.AgentRecord, end turnEnd) {
+func (s *Server) handleTurnCompleted(mp *managedAgent, rec store.AgentRecord, end turnEnd) {
 	end.outcome = turnCompleted
 	turnSeq, turnID, nowStr := end.seq, end.id, end.at
 	settled, ok, _ := s.settleTurn(mp, rec.ID, end)
@@ -3908,7 +3908,7 @@ func (s *Server) startChiefEventTask(fn func()) {
 	}()
 }
 
-func (s *Server) startInitialAgentPersistenceSync(mp *managedPi) {
+func (s *Server) startInitialAgentPersistenceSync(mp *managedAgent) {
 	if !s.registerAgentPersistence() {
 		return
 	}
@@ -3916,7 +3916,7 @@ func (s *Server) startInitialAgentPersistenceSync(mp *managedPi) {
 }
 
 // launchInitialAgentPersistenceSync uses the registration made with the session-map insertion.
-func (s *Server) launchInitialAgentPersistenceSync(mp *managedPi) {
+func (s *Server) launchInitialAgentPersistenceSync(mp *managedAgent) {
 	sess := mp.session
 	// Deferred slightly: the startup sync asks pi for its state, and pi does not answer
 	// before its runtime is listening. Sending it immediately left the stdio queue stuck
@@ -3933,7 +3933,7 @@ func (s *Server) launchInitialAgentPersistenceSync(mp *managedPi) {
 	}()
 }
 
-func (s *Server) startAgentPersistenceSync(mp *managedPi) {
+func (s *Server) startAgentPersistenceSync(mp *managedAgent) {
 	if !s.registerAgentPersistence() {
 		return
 	}
@@ -3943,13 +3943,13 @@ func (s *Server) startAgentPersistenceSync(mp *managedPi) {
 	}()
 }
 
-func (s *Server) syncPiPersistence(mp *managedPi) {
+func (s *Server) syncPiPersistence(mp *managedAgent) {
 	if err := s.syncPiPersistenceChecked(mp); err != nil {
 		slog.Warn("could not save agent persistence state", "agentId", mp.recordSnapshot().ID, "error", err)
 	}
 }
 
-func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
+func (s *Server) syncPiPersistenceChecked(mp *managedAgent) error {
 	if mp == nil || mp.session == nil {
 		return nil
 	}
@@ -3962,7 +3962,7 @@ func (s *Server) syncPiPersistenceChecked(mp *managedPi) error {
 	return s.persistSessionState(mp, st)
 }
 
-func (s *Server) persistSessionState(mp *managedPi, st *sdk.SessionState) error {
+func (s *Server) persistSessionState(mp *managedAgent, st *sdk.SessionState) error {
 	if st == nil || (st.SessionID == "" && st.SessionFile == "") {
 		return nil
 	}
@@ -5438,7 +5438,7 @@ func effectiveThinkingOptionID(rec store.AgentRecord, configured any) any {
 // check closes it again before returning the error.
 //
 // Callers that start a turn use this; callers that only read a record do not need it.
-func (s *Server) ensureUnarchivedAgentLoaded(agentID string) (*managedPi, error) {
+func (s *Server) ensureUnarchivedAgentLoaded(agentID string) (*managedAgent, error) {
 	if record, err := s.store.GetAgent(agentID); err == nil && record != nil && record.ArchivedAt != nil {
 		return nil, fmt.Errorf("agent is archived: %s", agentID)
 	}
@@ -5718,7 +5718,7 @@ func requestCwd(raw json.RawMessage) string {
 // perform from the app; this does the restart instead, resuming the provider's own session and
 // seeding the daemon-side timeline so the conversation survives. A running turn is refused: the
 // user has to stop it first, because the relaunch kills it.
-func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*managedPi, error) {
+func (s *Server) restartAgentSession(ctx context.Context, mp *managedAgent) (*managedAgent, error) {
 	if mp == nil || mp.session == nil {
 		return nil, errors.New("no session to restart")
 	}
@@ -5770,7 +5770,7 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 		}
 	}
 
-	restarted, launched, err := s.startOrGetPiAgentWith(*stored, nil)
+	restarted, launched, err := s.startOrGetAgentWith(*stored, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -5806,7 +5806,7 @@ func (s *Server) restartAgentSession(ctx context.Context, mp *managedPi) (*manag
 // The record and the provider process are already live at that point, so a create that fails after
 // starting one has to take both back: otherwise the caller gets an error and `byspace ls` shows an
 // idle agent nothing will ever close.
-func (s *Server) discardCreatedAgent(mp *managedPi, agentID string) {
+func (s *Server) discardCreatedAgent(mp *managedAgent, agentID string) {
 	defer s.beginLifecycleMutation(agentID)()
 	s.mu.Lock()
 	registered := s.agentRuntime.remove(agentID, mp)

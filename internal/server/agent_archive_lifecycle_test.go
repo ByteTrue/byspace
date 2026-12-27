@@ -153,7 +153,7 @@ func seedArchiveAgent(t *testing.T, srv *Server, rec store.AgentRecord) store.Ag
 	return rec
 }
 
-func attachRecordingSession(t *testing.T, srv *Server, rec store.AgentRecord, session *recordingNativeSession) *managedPi {
+func attachRecordingSession(t *testing.T, srv *Server, rec store.AgentRecord, session *recordingNativeSession) *managedAgent {
 	t.Helper()
 	mp, err := srv.registerAgentSession(rec, session)
 	if err != nil {
@@ -548,7 +548,7 @@ func TestCascadeDetachFailureIsReportedAndRetryable(t *testing.T) {
 	}
 }
 
-func seedProjectRemoveFixture(t *testing.T, home string) (*Server, store.ProjectRecord, store.WorkspaceRecord, store.AgentRecord, *recordingNativeSession, *managedPi) {
+func seedProjectRemoveFixture(t *testing.T, home string) (*Server, store.ProjectRecord, store.WorkspaceRecord, store.AgentRecord, *recordingNativeSession, *managedAgent) {
 	t.Helper()
 	srv := newAgentCreateTestServerAt(t, home)
 	dir := t.TempDir()
@@ -992,7 +992,7 @@ func TestArchiveCompensatesNativeWhenChildWriteFails(t *testing.T) {
 		ParentAgentID: &records[1].ID, Labels: map[string]string{ParentAgentIDLabel: records[1].ID},
 	})
 	sessions := map[string]*recordingNativeSession{}
-	attached := map[string]*managedPi{}
+	attached := map[string]*managedAgent{}
 	for i := range records {
 		records[i] = seedArchiveAgent(t, srv, records[i])
 		sessions[records[i].ID] = newRecordingNativeSession()

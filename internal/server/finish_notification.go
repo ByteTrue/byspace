@@ -110,7 +110,7 @@ func (s *Server) notifyParentChildFinished(ctx context.Context, childID, turnKey
 // Admission protects the runtime from collection only during the hand-off. Provider session
 // state is read from a runtime snapshot outside Server.mu; the transition reservation keeps a
 // concurrent send or collection from racing the probe.
-func (s *Server) waitForNotificationTurn(ctx context.Context, parentID string, mp *managedPi) *turnTransition {
+func (s *Server) waitForNotificationTurn(ctx context.Context, parentID string, mp *managedAgent) *turnTransition {
 	for ctx.Err() == nil {
 		latest, changed := mp.turns.lookup("")
 		change := new(turnTransition)
@@ -173,7 +173,7 @@ func (s *Server) waitForNotificationTurn(ctx context.Context, parentID string, m
 }
 
 // Check both ends in one store snapshot after waiting for the parent.
-func (s *Server) notificationStillAttached(childID, parentID string, mp *managedPi) bool {
+func (s *Server) notificationStillAttached(childID, parentID string, mp *managedAgent) bool {
 	agents, err := s.store.ListAgents()
 	if err != nil {
 		slog.Warn("could not verify subagent relationship", "child", childID, "parent", parentID, "err", err)

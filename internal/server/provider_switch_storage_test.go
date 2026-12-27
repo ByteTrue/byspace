@@ -14,7 +14,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
-func newPendingHandoff(t *testing.T, home string) (*Server, *managedPi, *idleStubSession, store.AgentRecord) {
+func newPendingHandoff(t *testing.T, home string) (*Server, *managedAgent, *idleStubSession, store.AgentRecord) {
 	t.Helper()
 	srv := newFactoryTestServer(t, home)
 	rec := store.AgentRecord{

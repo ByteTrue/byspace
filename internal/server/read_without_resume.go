@@ -15,7 +15,7 @@ import (
 // runtimeForRead returns the agent's runtime when one is loaded, and nil when it is not. A
 // collection that is closing the runtime is waited out first: reading through a runtime that is on
 // its way out would answer from a session that is being torn down.
-func (s *Server) runtimeForRead(agentID string) *managedPi {
+func (s *Server) runtimeForRead(agentID string) *managedAgent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.waitForIdleCollectionLocked(agentID)
@@ -72,7 +72,7 @@ type historyRead struct {
 // not be resumed for a read. An agent that is merely unloaded — because the daemon has not opened
 // it since it started — is loaded the way it always was: its history may exist only in its
 // provider, and a read that answered with nothing would look like the conversation was lost.
-func (s *Server) readRuntime(agentID string) (*managedPi, *store.AgentRecord, error) {
+func (s *Server) readRuntime(agentID string) (*managedAgent, *store.AgentRecord, error) {
 	if mp := s.runtimeForRead(agentID); mp != nil {
 		return mp, nil, nil
 	}

@@ -110,7 +110,7 @@ func isIdleArchivableChiefSession(rec store.AgentRecord) bool {
 // loadedAgent returns the runtime of an agent that is already loaded, and nil otherwise. The idle
 // path only ever reads this map: waking a closed session to archive it is a different concern, and
 // a sweep must never resume one.
-func (b *chiefBridge) loadedAgent(agentID string) *managedPi {
+func (b *chiefBridge) loadedAgent(agentID string) *managedAgent {
 	return b.host.loadedAgent(agentID)
 }
 
@@ -199,7 +199,7 @@ func (b *chiefBridge) sweepIdleSessions(now time.Time) {
 
 // chiefSessionBusy reports whether a session is doing something, in which case it is not idle no
 // matter how long ago its last activity was recorded.
-func (b *chiefBridge) chiefSessionBusy(mp *managedPi, rec *store.AgentRecord) bool {
+func (b *chiefBridge) chiefSessionBusy(mp *managedAgent, rec *store.AgentRecord) bool {
 	if turnID, _ := mp.session.ActiveTurn(); turnID != "" || mp.session.Status() == "running" {
 		return true
 	}

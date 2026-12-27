@@ -65,7 +65,7 @@ describe("device-display formatting", () => {
       transport: "local",
       remoteIp: "127.0.0.1",
       ipSource: "direct",
-      authMethod: "local_credential",
+      authMethod: "owner_ipc",
     });
     expect(formatSessionTitle(desktop, t)).toBe("MacBook Pro");
     expect(formatSessionHint(desktop, null, t)).toBe("This device · Local · macOS 15.3");
@@ -139,7 +139,7 @@ describe("device-display formatting", () => {
   });
 
   it("maps live daemon auth methods and drops retired labels", () => {
-    expect(formatAuthMethodLabel("local_credential", t)).toBe("Local machine");
+    expect(formatAuthMethodLabel("owner_ipc", t)).toBe("Local machine");
     expect(formatAuthMethodLabel("password", t)).toBe("Password");
     expect(formatAuthMethodLabel("unprotected", t)).toBe("Open access");
     expect(formatAuthMethodLabel("device_key", t)).toBe("Device key");

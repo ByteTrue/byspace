@@ -376,7 +376,7 @@ func TestChiefPiCheckpointDoesNotRewriteExtensionCommand(t *testing.T) {
 	if _, err := chief.AppendCheckpoint(b.workspaceDir(), rec.ID, "keep this for the next model request", time.Unix(123, 0)); err != nil {
 		t.Fatal(err)
 	}
-	mp, err := b.hostServer(t).startOrGetPiAgent(*rec)
+	mp, err := b.hostServer(t).startOrGetAgent(*rec)
 	if err != nil {
 		t.Fatal(err)
 	}

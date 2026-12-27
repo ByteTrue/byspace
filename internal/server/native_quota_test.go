@@ -173,7 +173,7 @@ func TestHostMuseQuotaRejectsReplacedInFlightRuntime(t *testing.T) {
 	}
 	defer old.Close()
 	srv.mu.Lock()
-	srv.agents[record.ID] = &managedPi{record: record, session: old}
+	srv.agents[record.ID] = &managedAgent{record: record, session: old}
 	srv.mu.Unlock()
 	result := make(chan []providers.AccountUsage, 1)
 	go func() { result <- srv.providerAccountUsage(t.Context(), "muse", true) }()
@@ -194,7 +194,7 @@ func TestHostMuseQuotaRejectsReplacedInFlightRuntime(t *testing.T) {
 	}
 	defer replacement.Close()
 	srv.mu.Lock()
-	srv.agents[record.ID] = &managedPi{record: record, session: replacement}
+	srv.agents[record.ID] = &managedAgent{record: record, session: replacement}
 	srv.mu.Unlock()
 	if err := os.WriteFile(gate, []byte("release"), 0600); err != nil {
 		t.Fatal(err)
@@ -286,7 +286,7 @@ func TestHostObservedQuotaKeepsConfiguredSourcesAndReplacementsSeparate(t *testi
 		}
 		t.Cleanup(func() { _ = session.Close() })
 		srv.mu.Lock()
-		srv.agents[id] = &managedPi{record: rec, session: session}
+		srv.agents[id] = &managedAgent{record: rec, session: session}
 		srv.mu.Unlock()
 		return session
 	}
@@ -362,7 +362,7 @@ func TestHostMuseQuotaRequiresAttachedOwner(t *testing.T) {
 	}
 	defer session.Close()
 	srv.mu.Lock()
-	srv.agents[rec.ID] = &managedPi{record: rec, session: session}
+	srv.agents[rec.ID] = &managedAgent{record: rec, session: session}
 	srv.mu.Unlock()
 	secondRecord := store.AgentRecord{ID: "muse-b", Provider: "muse", Cwd: srv.homeDir}
 	secondSession, err := providers.StartProviderSession(providers.LaunchConfig{Provider: "muse", ProviderConfig: entry, Cwd: secondRecord.Cwd, Env: srv.agentEnv(secondRecord)})
@@ -371,8 +371,8 @@ func TestHostMuseQuotaRequiresAttachedOwner(t *testing.T) {
 	}
 	defer secondSession.Close()
 	srv.mu.Lock()
-	srv.agents[secondRecord.ID] = &managedPi{record: secondRecord, session: secondSession}
-	srv.agents["cold-muse"] = &managedPi{record: store.AgentRecord{ID: "cold-muse", Provider: "muse", Cwd: srv.homeDir}}
+	srv.agents[secondRecord.ID] = &managedAgent{record: secondRecord, session: secondSession}
+	srv.agents["cold-muse"] = &managedAgent{record: store.AgentRecord{ID: "cold-muse", Provider: "muse", Cwd: srv.homeDir}}
 	srv.mu.Unlock()
 	before := hostQuotaCalls(t, log)
 	srv.providerAccountUsage(t.Context(), "muse", false)
@@ -402,7 +402,7 @@ func TestHostMuseQuotaRequiresAttachedOwner(t *testing.T) {
 	}
 	defer replacement.Close()
 	srv.mu.Lock()
-	srv.agents[secondRecord.ID] = &managedPi{record: secondRecord, session: replacement}
+	srv.agents[secondRecord.ID] = &managedAgent{record: secondRecord, session: replacement}
 	srv.mu.Unlock()
 	restarted := srv.providerAccountUsage(t.Context(), "muse", true)
 	if len(restarted) != 2 || restarted[0].LastSuccessful == nil || restarted[1].LastSuccessful != nil || restarted[1].AccountID == reports[1].AccountID {
