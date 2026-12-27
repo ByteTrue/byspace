@@ -1,9 +1,30 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join, relative as relativePath, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { listProtocolFiles } from "./protocol-source.mjs";
+
+// Keep this dependency-free: the CI routing job validates contracts before installing packages.
+function listProtocolFiles(root) {
+  const protocolRoot = join(root, "web/src/protocol");
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (["generated", "codegen", "validation", "node_modules"].includes(entry.name)) continue;
+        walk(full);
+      } else if (
+        /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/.test(entry.name) &&
+        !/\.(?:test|spec)\./.test(entry.name)
+      ) {
+        files.push(relativePath(root, full).replaceAll("\\", "/"));
+      }
+    }
+  };
+  walk(protocolRoot);
+  return files.sort();
+}
 
 // Three lists describe the same set of providers: the Go registry that installs hooks, the
 // protocol enum clients validate against, and the web settings list that renders switches.
