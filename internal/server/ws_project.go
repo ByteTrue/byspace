@@ -183,36 +183,45 @@ func (s *Server) handleProjectRename(ctx context.Context, sink frameSink, raw js
 		CustomName *string `json:"customName"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	projects, _ := s.store.ListProjects()
-	for _, p := range projects {
-		if p.ProjectID == req.ProjectID {
-			var next *string
-			if req.CustomName != nil && strings.TrimSpace(*req.CustomName) != "" {
-				trimmed := strings.TrimSpace(*req.CustomName)
-				next = &trimmed
-			}
-			p.CustomName = next
-			p.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-			_ = s.store.UpsertProject(p)
-			// The response only answers the caller. Without the broadcast the sidebar keeps the old name until a
-			// full refetch, so renaming a project looked like it did nothing.
-			s.broadcastProjectUpsert(s.projectDescriptor(p))
-			_ = s.sendSessionMsg(ctx, sink, "project.rename.response", map[string]any{
-				"requestId":  req.RequestID,
-				"projectId":  req.ProjectID,
-				"accepted":   true,
-				"customName": next,
-				"error":      nil,
-			})
-			return
+	updated, err := s.store.UpdateProject(req.ProjectID, func(p *store.ProjectRecord) error {
+		var next *string
+		if req.CustomName != nil && strings.TrimSpace(*req.CustomName) != "" {
+			trimmed := strings.TrimSpace(*req.CustomName)
+			next = &trimmed
 		}
+		p.CustomName = next
+		p.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		return nil
+	})
+	if err != nil {
+		_ = s.sendSessionMsg(ctx, sink, "project.rename.response", map[string]any{
+			"requestId":  req.RequestID,
+			"projectId":  req.ProjectID,
+			"accepted":   false,
+			"customName": nil,
+			"error":      err.Error(),
+		})
+		return
 	}
+	if updated == nil {
+		_ = s.sendSessionMsg(ctx, sink, "project.rename.response", map[string]any{
+			"requestId":  req.RequestID,
+			"projectId":  req.ProjectID,
+			"accepted":   false,
+			"customName": nil,
+			"error":      "Project not found",
+		})
+		return
+	}
+	// The response only answers the caller. Without the broadcast the sidebar keeps the old name until a
+	// full refetch, so renaming a project looked like it did nothing.
+	s.broadcastProjectUpsert(s.projectDescriptor(*updated))
 	_ = s.sendSessionMsg(ctx, sink, "project.rename.response", map[string]any{
 		"requestId":  req.RequestID,
 		"projectId":  req.ProjectID,
-		"accepted":   false,
-		"customName": nil,
-		"error":      "Project not found",
+		"accepted":   true,
+		"customName": updated.CustomName,
+		"error":      nil,
 	})
 }
 
@@ -644,36 +653,45 @@ func (s *Server) handleWorkspacePinSet(ctx context.Context, sink frameSink, raw 
 		Pinned      bool   `json:"pinned"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	workspaces, _ := s.store.ListWorkspaces()
-	for _, w := range workspaces {
-		if w.WorkspaceID == req.WorkspaceID {
-			now := time.Now().UTC().Format(time.RFC3339Nano)
-			var pinnedAt *string
-			if req.Pinned {
-				pinnedAt = &now
-			}
-			w.PinnedAt = pinnedAt
-			w.UpdatedAt = now
-			_ = s.store.UpsertWorkspace(w)
-			if prj, ok := s.projectForWorkspace(w.ProjectID); ok {
-				s.broadcastWorkspaceUpsert(w, prj)
-			}
-			_ = s.sendSessionMsg(ctx, sink, "workspace.pin.set.response", map[string]any{
-				"requestId":   req.RequestID,
-				"workspaceId": req.WorkspaceID,
-				"accepted":    true,
-				"pinnedAt":    pinnedAt,
-				"error":       nil,
-			})
-			return
-		}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	var pinnedAt *string
+	if req.Pinned {
+		pinnedAt = &now
+	}
+	updated, err := s.store.UpdateWorkspace(req.WorkspaceID, func(w *store.WorkspaceRecord) error {
+		w.PinnedAt = pinnedAt
+		w.UpdatedAt = now
+		return nil
+	})
+	if err != nil {
+		_ = s.sendSessionMsg(ctx, sink, "workspace.pin.set.response", map[string]any{
+			"requestId":   req.RequestID,
+			"workspaceId": req.WorkspaceID,
+			"accepted":    false,
+			"pinnedAt":    nil,
+			"error":       err.Error(),
+		})
+		return
+	}
+	if updated == nil {
+		_ = s.sendSessionMsg(ctx, sink, "workspace.pin.set.response", map[string]any{
+			"requestId":   req.RequestID,
+			"workspaceId": req.WorkspaceID,
+			"accepted":    false,
+			"pinnedAt":    nil,
+			"error":       "Workspace not found",
+		})
+		return
+	}
+	if prj, ok := s.projectForWorkspace(updated.ProjectID); ok {
+		s.broadcastWorkspaceUpsert(*updated, prj)
 	}
 	_ = s.sendSessionMsg(ctx, sink, "workspace.pin.set.response", map[string]any{
 		"requestId":   req.RequestID,
 		"workspaceId": req.WorkspaceID,
-		"accepted":    false,
-		"pinnedAt":    nil,
-		"error":       "Workspace not found",
+		"accepted":    true,
+		"pinnedAt":    updated.PinnedAt,
+		"error":       nil,
 	})
 }
 

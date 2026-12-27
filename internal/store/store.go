@@ -1,6 +1,7 @@
 package store
 
 import (
+	"os"
 	"sync"
 
 	"github.com/ByteTrue/byspace/internal/home"
@@ -23,6 +24,8 @@ type storeCore struct {
 	mu            sync.RWMutex
 	homeDir       string
 	inboxRevision uint64
+	// writeFile is an optional test adapter; production uses atomic home writes.
+	writeFile func(path string, data []byte, perm os.FileMode) error
 	// A delayed provider write can carry the parent it read before Detach.
 	// Only snapshots held by this daemon can predate that durable update.
 	detached map[string]chiefAdoption

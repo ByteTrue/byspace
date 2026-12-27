@@ -114,7 +114,9 @@ func TestAutoArchivePublishesCommitDespiteFailedProviderClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.adoptWorktreePlacement(t.Context(), &ws)
+	if err := srv.adoptWorktreePlacement(t.Context(), &ws); err != nil {
+		t.Fatal(err)
+	}
 	if err := srv.store.UpsertWorkspace(ws); err != nil {
 		t.Fatal(err)
 	}

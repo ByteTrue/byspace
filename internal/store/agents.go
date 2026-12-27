@@ -105,6 +105,57 @@ func (s *AgentStore) agentsBaseDir() string {
 	return filepath.Join(s.homeDir, "agents")
 }
 
+func validAgentID(id string) bool {
+	if id == "" || id == "." || id == ".." || strings.TrimSpace(id) != id {
+		return false
+	}
+	if strings.ContainsAny(id, `/\`) || strings.ContainsRune(id, 0) {
+		return false
+	}
+	return filepath.Base(id) == id && !filepath.IsAbs(id)
+}
+
+func (s *AgentStore) agentRecordPath(cwd, agentID string) string {
+	return filepath.Join(s.agentsBaseDir(), ProjectDirNameFromCwd(cwd), agentID+".json")
+}
+
+// agentRecordPathsLocked lists every stored path whose filename names agentID, including legacy
+// top-level records and stale copies left in a previous cwd directory.
+func (s *AgentStore) agentRecordPathsLocked(agentID string) ([]string, error) {
+	if !validAgentID(agentID) {
+		return nil, fmt.Errorf("invalid agent id: %q", agentID)
+	}
+	base := s.agentsBaseDir()
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	targetName := agentID + ".json"
+	var paths []string
+	for _, entry := range entries {
+		full := filepath.Join(base, entry.Name())
+		if !entry.IsDir() {
+			if entry.Name() == targetName {
+				paths = append(paths, full)
+			}
+			continue
+		}
+		subEntries, err := os.ReadDir(full)
+		if err != nil {
+			return nil, err
+		}
+		for _, sub := range subEntries {
+			if sub.Name() == targetName {
+				paths = append(paths, filepath.Join(full, targetName))
+			}
+		}
+	}
+	return paths, nil
+}
+
 // ListAgents scans $BYSPACE_HOME/agents/**/*.json and returns all stored agent records.
 func (s *AgentStore) ListAgents() ([]AgentRecord, error) {
 	s.mu.RLock()
@@ -123,6 +174,20 @@ type agentScan struct {
 	strict     bool
 }
 
+func normalizeAgentRecord(record AgentRecord) AgentRecord {
+	if record.Labels == nil {
+		record.Labels = map[string]string{}
+	}
+	// Records written before explicit selection used Pi. Normalize only on disk read.
+	if strings.TrimSpace(record.Provider) == "" {
+		record.Provider = "pi"
+	}
+	if record.LastStatus == "" {
+		record.LastStatus = "closed"
+	}
+	return record
+}
+
 func (s *AgentStore) scanAgentsLocked(scan agentScan) ([]AgentRecord, error) {
 	base := s.agentsBaseDir()
 	entries, err := os.ReadDir(base)
@@ -136,61 +201,105 @@ func (s *AgentStore) scanAgentsLocked(scan agentScan) ([]AgentRecord, error) {
 	var files []string
 	for _, entry := range entries {
 		full := filepath.Join(base, entry.Name())
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
+		if !entry.IsDir() {
+			if !strings.HasSuffix(entry.Name(), ".json") {
+				continue
+			}
+			if scan.targetFile != "" && entry.Name() != scan.targetFile {
+				continue
+			}
 			files = append(files, full)
 			continue
 		}
-		if entry.IsDir() {
-			subEntries, err := os.ReadDir(full)
-			if err != nil {
-				if scan.strict {
-					return nil, err
+		subEntries, err := os.ReadDir(full)
+		if err != nil {
+			if scan.strict {
+				return nil, err
+			}
+			continue
+		}
+		for _, sub := range subEntries {
+			if scan.targetFile != "" {
+				if sub.Name() == scan.targetFile {
+					files = append(files, filepath.Join(full, sub.Name()))
 				}
 				continue
 			}
-			for _, sub := range subEntries {
-				if sub.Name() == scan.targetFile || (!sub.IsDir() && strings.HasSuffix(sub.Name(), ".json")) {
-					files = append(files, filepath.Join(full, sub.Name()))
-				}
+			if sub.IsDir() || !strings.HasSuffix(sub.Name(), ".json") {
+				continue
 			}
+			files = append(files, filepath.Join(full, sub.Name()))
 		}
 	}
 
-	out := make([]AgentRecord, 0, len(files))
+	type scannedAgent struct {
+		path string
+		rec  AgentRecord
+	}
+	selected := make(map[string]int)
+	var records []scannedAgent
 	for _, f := range files {
 		var rec AgentRecord
 		readErr := home.ReadJSONFile(f, &rec)
-		if readErr != nil || rec.ID == "" {
+		expectedID := strings.TrimSuffix(filepath.Base(f), ".json")
+		if readErr == nil && rec.ID == "" {
+			readErr = fmt.Errorf("missing agent ID")
+		} else if readErr == nil && rec.ID != expectedID {
+			readErr = fmt.Errorf("stored agent ID %q does not match filename", rec.ID)
+		}
+		if readErr != nil {
 			if scan.strict || filepath.Base(f) == scan.targetFile {
-				if readErr == nil {
-					return nil, fmt.Errorf("decode agent record %s: missing agent ID", f)
-				}
 				return nil, fmt.Errorf("decode agent record %s: %w", f, readErr)
 			}
 			continue
 		}
-		if rec.Labels == nil {
-			rec.Labels = map[string]string{}
+		rec = normalizeAgentRecord(rec)
+		if index, exists := selected[rec.ID]; exists {
+			if scan.strict {
+				return nil, fmt.Errorf("duplicate agent record %s: %s and %s", rec.ID, records[index].path, f)
+			}
+			old := records[index]
+			if preferScannedAgent(base, old.path, old.rec, f, rec) {
+				records[index] = scannedAgent{path: f, rec: rec}
+			}
+			continue
 		}
-		// Records written before explicit selection used Pi. Normalize only on disk read.
-		if strings.TrimSpace(rec.Provider) == "" {
-			rec.Provider = "pi"
-		}
-		if rec.LastStatus == "" {
-			rec.LastStatus = "closed"
-		}
-		out = append(out, rec)
+		selected[rec.ID] = len(records)
+		records = append(records, scannedAgent{path: f, rec: rec})
 	}
 
-	sort.Slice(out, func(i, j int) bool {
+	out := make([]AgentRecord, 0, len(records))
+	for _, item := range records {
+		out = append(out, item.rec)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
 		return out[i].UpdatedAt > out[j].UpdatedAt
 	})
 	return out, nil
 }
 
+func preferScannedAgent(base, oldPath string, oldRec AgentRecord, newPath string, newRec AgentRecord) bool {
+	if newRec.UpdatedAt != oldRec.UpdatedAt {
+		return newRec.UpdatedAt > oldRec.UpdatedAt
+	}
+	oldCanonical := filepath.Join(base, ProjectDirNameFromCwd(oldRec.Cwd), oldRec.ID+".json")
+	newCanonical := filepath.Join(base, ProjectDirNameFromCwd(newRec.Cwd), newRec.ID+".json")
+	oldIsCanonical := oldPath == oldCanonical
+	newIsCanonical := newPath == newCanonical
+	if oldIsCanonical != newIsCanonical {
+		return newIsCanonical
+	}
+	return newPath < oldPath
+}
+
 // GetAgent returns a single persisted agent record by ID, or nil if not found.
 func (s *AgentStore) GetAgent(agentID string) (*AgentRecord, error) {
-	list, err := s.ListAgents()
+	if !validAgentID(agentID) {
+		return nil, nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	list, err := s.scanAgentsLocked(agentScan{targetFile: agentID + ".json"})
 	if err != nil {
 		return nil, err
 	}
@@ -204,6 +313,9 @@ func (s *AgentStore) GetAgent(agentID string) (*AgentRecord, error) {
 
 // UpsertAgent writes an agent record to $BYSPACE_HOME/agents/{project-dir}/{agentId}.json atomically.
 func (s *AgentStore) UpsertAgent(record AgentRecord) error {
+	if !validAgentID(record.ID) {
+		return fmt.Errorf("invalid agent id: %q", record.ID)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if adoption, detached := s.detached[record.ID]; detached {
@@ -218,25 +330,49 @@ func (s *AgentStore) UpsertAgent(record AgentRecord) error {
 			record.Labels[agentlabels.ChiefFollowAgentIDLabel] = adoption.id
 		}
 	}
-	return s.upsertAgentLocked(record)
+	return s.upsertUniqueAgentLocked(record)
+}
+
+func (s *AgentStore) upsertUniqueAgentLocked(record AgentRecord) error {
+	if !validAgentID(record.ID) {
+		return fmt.Errorf("invalid agent id: %q", record.ID)
+	}
+	record = normalizeAgentRecord(record)
+	target := s.agentRecordPath(record.Cwd, record.ID)
+	paths, err := s.agentRecordPathsLocked(record.ID)
+	if err != nil {
+		return err
+	}
+	txn := newFileTxn(s.storeCore)
+	if err := txn.writeJSON(target, record, 0o600); err != nil {
+		return err
+	}
+	for _, path := range paths {
+		if path == target {
+			continue
+		}
+		if err := txn.remove(path); err != nil {
+			return txn.rollback(err)
+		}
+	}
+	return nil
 }
 
 func (s *AgentStore) upsertAgentLocked(record AgentRecord) error {
-	if record.Labels == nil {
-		record.Labels = map[string]string{}
+	if !validAgentID(record.ID) {
+		return fmt.Errorf("invalid agent id: %q", record.ID)
 	}
-	if record.LastStatus == "" {
-		record.LastStatus = "closed"
-	}
-	dirName := ProjectDirNameFromCwd(record.Cwd)
-	target := filepath.Join(s.agentsBaseDir(), dirName, record.ID+".json")
-	return home.WriteJSONFile(target, record, 0o600)
+	record = normalizeAgentRecord(record)
+	return s.writeJSONValue(s.agentRecordPath(record.Cwd, record.ID), record, 0o600)
 }
 
 // UpdateAgent atomically reads, mutates, and persists one agent record under the store mutex.
 // When mutate returns false, nothing is written and updated is false.
 // Callers must not invoke other Store methods inside mutate because s.mu is held.
 func (s *AgentStore) UpdateAgent(agentID string, mutate func(rec *AgentRecord) bool) (*AgentRecord, bool, error) {
+	if !validAgentID(agentID) {
+		return nil, false, fmt.Errorf("invalid agent id: %q", agentID)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	list, err := s.scanAgentsLocked(agentScan{targetFile: agentID + ".json"})
@@ -251,7 +387,10 @@ func (s *AgentStore) UpdateAgent(agentID string, mutate func(rec *AgentRecord) b
 			if !mutate(&rec) {
 				return &rec, false, nil
 			}
-			if err := s.upsertAgentLocked(rec); err != nil {
+			if rec.ID != agentID {
+				return nil, false, fmt.Errorf("agent id changed from %q to %q", agentID, rec.ID)
+			}
+			if err := s.upsertUniqueAgentLocked(rec); err != nil {
 				return nil, false, err
 			}
 			chiefID := rec.Labels[agentlabels.ChiefFollowAgentIDLabel]
@@ -275,43 +414,29 @@ func (s *AgentStore) UpdateAgent(agentID string, mutate func(rec *AgentRecord) b
 
 // DeleteAgent removes an agent record from $BYSPACE_HOME/agents/**/*.json.
 func (s *AgentStore) DeleteAgent(agentID string) error {
+	if !validAgentID(agentID) {
+		return fmt.Errorf("invalid agent id: %q", agentID)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := os.Remove(s.inputsPath(agentID)); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	if err := os.RemoveAll(s.deliveryDir(agentID)); err != nil {
-		return err
-	}
-	if err := os.Remove(s.deliveryPath(agentID)); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-
-	base := s.agentsBaseDir()
-	entries, err := os.ReadDir(base)
+	paths, err := s.agentRecordPathsLocked(agentID)
 	if err != nil {
-		if os.IsNotExist(err) {
-			// Windows can report a regular file at agents/ as missing when it is read as a directory.
-			if _, statErr := os.Stat(base); os.IsNotExist(statErr) {
-				return nil
-			}
-		}
 		return err
 	}
-	targetName := agentID + ".json"
-	for _, entry := range entries {
-		full := filepath.Join(base, entry.Name())
-		if !entry.IsDir() && entry.Name() == targetName {
-			if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
-				return err
-			}
-			continue
+	txn := newFileTxn(s.storeCore)
+	for _, path := range paths {
+		if err := txn.remove(path); err != nil {
+			return txn.rollback(err)
 		}
-		if entry.IsDir() {
-			if err := os.Remove(filepath.Join(full, targetName)); err != nil && !os.IsNotExist(err) {
-				return err
-			}
-		}
+	}
+	if err := txn.remove(s.inputsPath(agentID)); err != nil {
+		return txn.rollback(err)
+	}
+	if err := txn.remove(s.deliveryPath(agentID)); err != nil {
+		return txn.rollback(err)
+	}
+	if err := txn.removeTree(s.deliveryDir(agentID)); err != nil {
+		return txn.rollback(err)
 	}
 	return nil
 }
@@ -333,7 +458,11 @@ func ProjectDirNameFromCwd(cwd string) string {
 	if len(parts) == 0 {
 		return "root"
 	}
-	return strings.Join(parts, "-")
+	name := strings.Join(parts, "-")
+	if name == "." || name == ".." {
+		return "root"
+	}
+	return name
 }
 
 // UnarchiveAgent clears an agent's archive marker.
@@ -346,20 +475,30 @@ func ProjectDirNameFromCwd(cwd string) string {
 // BuildArchivedAgentRecord), and leaving a stale "closed" would make the sidebar show a dead agent
 // until the first turn completed.
 func (s *AgentStore) UnarchiveAgent(agentID string) (*AgentRecord, error) {
-	// The public accessors rather than lock-held variants: they take the lock themselves, and a
-	// *Locked variant called from here would deadlock on a non-reentrant mutex.
-	record, err := s.GetAgent(agentID)
+	if !validAgentID(agentID) {
+		return nil, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list, err := s.scanAgentsLocked(agentScan{targetFile: agentID + ".json"})
 	if err != nil {
 		return nil, err
+	}
+	var record *AgentRecord
+	for i := range list {
+		if list[i].ID == agentID {
+			record = &list[i]
+			break
+		}
 	}
 	if record == nil || record.ArchivedAt == nil {
 		return nil, nil
 	}
-	updated := *record
+	updated := record.Clone()
 	updated.ArchivedAt = nil
 	updated.LastStatus = "idle"
 	updated.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	if err := s.UpsertAgent(updated); err != nil {
+	if err := s.upsertUniqueAgentLocked(updated); err != nil {
 		return nil, err
 	}
 	return &updated, nil

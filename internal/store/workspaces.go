@@ -12,7 +12,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/proc"
-	"github.com/ByteTrue/byspace/internal/workspace/projectkey"
 )
 
 // WorkspaceRecord is the persisted workspace shape documented in docs/data-model.md.
@@ -83,33 +82,53 @@ func (s *ProjectStore) workspacesPath() string {
 	return filepath.Join(s.homeDir, home.WorkspacesFile)
 }
 
+func (s *ProjectStore) listWorkspacesLocked() ([]WorkspaceRecord, error) {
+	return readJSONArray[WorkspaceRecord](s.workspacesPath())
+}
+
+func findWorkspaceIndex(workspaces []WorkspaceRecord, workspaceID string) int {
+	for i := range workspaces {
+		if workspaces[i].WorkspaceID == workspaceID {
+			return i
+		}
+	}
+	return -1
+}
+
 // ListWorkspaces reads all persisted workspaces from $BYSPACE_HOME/projects/workspaces.json.
 func (s *ProjectStore) ListWorkspaces() ([]WorkspaceRecord, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return readJSONArray[WorkspaceRecord](s.workspacesPath())
+	return s.listWorkspacesLocked()
 }
 
 // UpsertWorkspace inserts or replaces a workspace record and persists atomically.
 func (s *ProjectStore) UpsertWorkspace(record WorkspaceRecord) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	list, err := readJSONArray[WorkspaceRecord](s.workspacesPath())
+	projects, err := s.listProjectsLocked()
 	if err != nil {
 		return err
 	}
-	found := false
-	for i := range list {
-		if list[i].WorkspaceID == record.WorkspaceID {
-			list[i] = record
-			found = true
-			break
+	list, err := s.listWorkspacesLocked()
+	if err != nil {
+		return err
+	}
+	index := findWorkspaceIndex(list, record.WorkspaceID)
+	if index < 0 {
+		if err := s.validateWorkspaceWritableLocked(projects, list, record); err != nil {
+			return err
 		}
-	}
-	if !found {
 		list = append(list, record)
+	} else {
+		if !sameWorkspaceUniquenessFields(list[index], record) {
+			if err := s.validateWorkspaceWritableLocked(projects, list, record); err != nil {
+				return err
+			}
+		}
+		list[index] = record
 	}
-	return writeJSONArray(s.workspacesPath(), list)
+	return s.writeJSONValue(s.workspacesPath(), list, 0o600)
 }
 
 // UpdateWorkspace mutates one workspace record atomically under the store lock.
@@ -117,24 +136,77 @@ func (s *ProjectStore) UpsertWorkspace(record WorkspaceRecord) error {
 func (s *ProjectStore) UpdateWorkspace(workspaceID string, mutate func(*WorkspaceRecord) error) (*WorkspaceRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	list, err := readJSONArray[WorkspaceRecord](s.workspacesPath())
+	projects, err := s.listProjectsLocked()
 	if err != nil {
 		return nil, err
 	}
-	for i := range list {
-		if list[i].WorkspaceID != workspaceID {
-			continue
-		}
-		if err := mutate(&list[i]); err != nil {
-			return nil, err
-		}
-		if err := writeJSONArray(s.workspacesPath(), list); err != nil {
-			return nil, err
-		}
-		record := list[i]
-		return &record, nil
+	list, err := s.listWorkspacesLocked()
+	if err != nil {
+		return nil, err
 	}
-	return nil, nil
+	index := findWorkspaceIndex(list, workspaceID)
+	if index < 0 {
+		return nil, nil
+	}
+	before := list[index]
+	if err := mutate(&list[index]); err != nil {
+		return nil, err
+	}
+	if !sameWorkspaceUniquenessFields(before, list[index]) {
+		if err := s.validateWorkspaceWritableLocked(projects, list, list[index]); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.writeJSONValue(s.workspacesPath(), list, 0o600); err != nil {
+		return nil, err
+	}
+	record := list[index]
+	return &record, nil
+}
+
+func sameWorkspaceUniquenessFields(left, right WorkspaceRecord) bool {
+	if (left.ArchivedAt == nil) != (right.ArchivedAt == nil) {
+		return false
+	}
+	if left.Cwd != right.Cwd || left.ProjectID != right.ProjectID {
+		return false
+	}
+	leftBranch, rightBranch := "", ""
+	if left.Branch != nil {
+		leftBranch = *left.Branch
+	}
+	if right.Branch != nil {
+		rightBranch = *right.Branch
+	}
+	return leftBranch == rightBranch
+}
+
+// validateWorkspaceWritableLocked enforces the one-active-workspace contract even for direct
+// upserts, so concurrent callers that checked conflicts outside the store cannot both succeed.
+func (s *ProjectStore) validateWorkspaceWritableLocked(projects []ProjectRecord, workspaces []WorkspaceRecord, record WorkspaceRecord) error {
+	if record.ArchivedAt != nil {
+		return nil
+	}
+	projectKind := ""
+	projectRoot := ""
+	if index := findProjectIndex(projects, record.ProjectID); index >= 0 {
+		projectKind = projects[index].Kind
+		projectRoot = projects[index].RootPath
+	}
+	branch := ""
+	if record.Branch != nil {
+		branch = strings.TrimSpace(*record.Branch)
+	}
+	conflict, err := s.findActiveWorkspaceConflictLocked(
+		workspaces, record.Cwd, record.ProjectID, projectKind, branch, projectRoot, record.WorkspaceID,
+	)
+	if err != nil {
+		return err
+	}
+	if conflict != nil {
+		return conflict
+	}
+	return nil
 }
 
 // EnsureWorkspaceForCwd finds an active workspace matching cwd, or creates a project + workspace pair.
@@ -143,28 +215,34 @@ func (s *ProjectStore) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, Workspa
 	if err != nil {
 		absCwd = cwd
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	baseName := filepath.Base(absCwd)
 	if baseName == "" || baseName == "/" || baseName == "." {
 		baseName = "workspace"
 	}
-
-	projects, err := s.ListProjects()
+	projects, err := s.listProjectsLocked()
 	if err != nil {
 		return ProjectRecord{}, WorkspaceRecord{}, err
 	}
-	workspaces, err := s.ListWorkspaces()
+	workspaces, err := s.listWorkspacesLocked()
 	if err != nil {
 		return ProjectRecord{}, WorkspaceRecord{}, err
 	}
 
-	for _, ws := range workspaces {
-		if ws.ArchivedAt == nil && pathutil.AreEquivalent(ws.Cwd, absCwd) {
-			for _, prj := range projects {
-				if prj.ProjectID == ws.ProjectID {
-					return prj, ws, nil
-				}
-			}
+	orphanActive := -1
+	for i := range workspaces {
+		ws := workspaces[i]
+		if ws.ArchivedAt != nil || !pathutil.AreEquivalent(ws.Cwd, absCwd) {
+			continue
+		}
+		if pIdx := findProjectIndex(projects, ws.ProjectID); pIdx >= 0 {
+			return projects[pIdx], ws, nil
+		}
+		if orphanActive < 0 {
+			orphanActive = i
 		}
 	}
 
@@ -177,18 +255,13 @@ func (s *ProjectStore) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, Workspa
 		if ws.ArchivedAt == nil || !pathutil.AreEquivalent(ws.Cwd, absCwd) {
 			continue
 		}
-		var owningProject *ProjectRecord
-		for j := range projects {
-			if projects[j].ProjectID == ws.ProjectID {
-				owningProject = &projects[j]
-				break
-			}
-		}
-		if owningProject == nil {
+		pIdx := findProjectIndex(projects, ws.ProjectID)
+		if pIdx < 0 {
 			// An orphaned workspace record whose project is gone: creating a fresh one is the
 			// only coherent answer.
 			continue
 		}
+		owningProject := projects[pIdx]
 		branch := ""
 		if owningProject.Kind == "git" && ws.Kind != "directory" && !hasWorkspaceLabel(ws, HomeWorkspaceLabel) {
 			if b, bErr := gitCurrentBranch(ws.Cwd); bErr == nil && b != "" && b != "HEAD" {
@@ -197,83 +270,112 @@ func (s *ProjectStore) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, Workspa
 			}
 		}
 		if !hasWorkspaceLabel(ws, HomeWorkspaceLabel) {
-			if conflict, cErr := s.FindActiveWorkspaceConflict(ws.Cwd, ws.ProjectID, owningProject.Kind, branch, owningProject.RootPath, ws.WorkspaceID); cErr != nil {
+			if conflict, cErr := s.findActiveWorkspaceConflictLocked(workspaces, ws.Cwd, ws.ProjectID, owningProject.Kind, branch, owningProject.RootPath, ws.WorkspaceID); cErr != nil {
 				return ProjectRecord{}, WorkspaceRecord{}, cErr
 			} else if conflict != nil {
 				return ProjectRecord{}, WorkspaceRecord{}, conflict
 			}
 			ws.DisplayName = DeriveWorkspaceDisplayName(ws.Cwd)
 		}
+		txn := newFileTxn(s.storeCore)
 		if owningProject.ArchivedAt != nil {
 			// The project itself is archived. Reopening a single workspace would leave it in an
 			// archived project that the sidebar does not render.
-			unarchivedProject := *owningProject
-			unarchivedProject.ArchivedAt = nil
-			unarchivedProject.UpdatedAt = now
-			if err := s.UpsertProject(unarchivedProject); err != nil {
+			owningProject.ArchivedAt = nil
+			owningProject.UpdatedAt = now
+			projects[pIdx] = owningProject
+			if err := txn.writeJSONArray(s.projectsPath(), projects); err != nil {
 				return ProjectRecord{}, WorkspaceRecord{}, err
 			}
-			*owningProject = unarchivedProject
 		}
 		ws.ArchivedAt = nil
 		ws.ArchiveRequestID = ""
 		ws.UpdatedAt = now
-		if err := s.UpsertWorkspace(ws); err != nil {
-			return ProjectRecord{}, WorkspaceRecord{}, err
+		workspaces[i] = ws
+		if err := txn.writeJSONArray(s.workspacesPath(), workspaces); err != nil {
+			return ProjectRecord{}, WorkspaceRecord{}, txn.rollback(err)
 		}
-		return *owningProject, ws, nil
+		return owningProject, ws, nil
 	}
 
-	var matchedProject *ProjectRecord
+	matchedProjectIndex := -1
 	for i := range projects {
 		if projects[i].ArchivedAt == nil && pathutil.AreEquivalent(projects[i].RootPath, absCwd) {
-			matchedProject = &projects[i]
+			matchedProjectIndex = i
 			break
 		}
 	}
-	if matchedProject == nil {
-		repoRoot := gitRepoRoot(absCwd)
-		kind := "non_git"
-		remoteURL := ""
-		if repoRoot != "" {
-			kind = "git"
-			remoteURL = gitRemoteURL(absCwd)
+	var project ProjectRecord
+	projectCreated := false
+	if matchedProjectIndex >= 0 {
+		project = projects[matchedProjectIndex]
+	} else {
+		project = s.makeProjectRecordLocked(absCwd, baseName, now)
+		projectCreated = true
+	}
+
+	if orphanActive >= 0 {
+		ws := workspaces[orphanActive]
+		ws.ProjectID = project.ProjectID
+		ws.UpdatedAt = now
+		branch := ""
+		if ws.Branch != nil {
+			branch = *ws.Branch
 		}
-		prjKey := projectkey.Derive(absCwd, remoteURL, repoRoot, "", s.serverID)
-		newPrj := ProjectRecord{
-			ProjectID:   NewProjectID(),
-			RootPath:    absCwd,
-			Kind:        kind,
-			DisplayName: baseName,
-			ProjectKey:  &prjKey,
-			CreatedAt:   now,
-			UpdatedAt:   now,
+		if conflict, cErr := s.findActiveWorkspaceConflictLocked(workspaces, ws.Cwd, project.ProjectID, project.Kind, branch, project.RootPath, ws.WorkspaceID); cErr != nil {
+			return ProjectRecord{}, WorkspaceRecord{}, cErr
+		} else if conflict != nil {
+			return ProjectRecord{}, WorkspaceRecord{}, conflict
 		}
-		if err := s.UpsertProject(newPrj); err != nil {
-			return ProjectRecord{}, WorkspaceRecord{}, err
+		txn := newFileTxn(s.storeCore)
+		if projectCreated {
+			projects = append(projects, project)
+			if err := txn.writeJSONArray(s.projectsPath(), projects); err != nil {
+				return ProjectRecord{}, WorkspaceRecord{}, err
+			}
 		}
-		matchedProject = &newPrj
+		for i := range workspaces {
+			if i == orphanActive || workspaces[i].ArchivedAt == nil || !pathutil.AreEquivalent(workspaces[i].Cwd, absCwd) {
+				continue
+			}
+			if findProjectIndex(projects, workspaces[i].ProjectID) < 0 {
+				workspaces[i].ProjectID = project.ProjectID
+			}
+		}
+		workspaces[orphanActive] = ws
+		if err := txn.writeJSONArray(s.workspacesPath(), workspaces); err != nil {
+			return ProjectRecord{}, WorkspaceRecord{}, txn.rollback(err)
+		}
+		return project, ws, nil
 	}
 
 	wsKind := "directory"
 	var branchPtr *string
 	branchStr := ""
-	if matchedProject.Kind == "git" {
+	if project.Kind == "git" {
 		wsKind = "local_checkout"
 		if b, bErr := gitCurrentBranch(absCwd); bErr == nil && b != "" && b != "HEAD" {
 			branchStr = b
 			branchPtr = &branchStr
 		}
 	}
-	if conflict, cErr := s.FindActiveWorkspaceConflict(absCwd, matchedProject.ProjectID, matchedProject.Kind, branchStr, matchedProject.RootPath, ""); cErr != nil {
+	if conflict, cErr := s.findActiveWorkspaceConflictLocked(workspaces, absCwd, project.ProjectID, project.Kind, branchStr, project.RootPath, ""); cErr != nil {
 		return ProjectRecord{}, WorkspaceRecord{}, cErr
 	} else if conflict != nil {
 		return ProjectRecord{}, WorkspaceRecord{}, conflict
 	}
+	for i := range workspaces {
+		if workspaces[i].ArchivedAt == nil || !pathutil.AreEquivalent(workspaces[i].Cwd, absCwd) {
+			continue
+		}
+		if findProjectIndex(projects, workspaces[i].ProjectID) < 0 {
+			workspaces[i].ProjectID = project.ProjectID
+		}
+	}
 	rootCopy := absCwd
 	newWS := WorkspaceRecord{
 		WorkspaceID:  NewWorkspaceID(),
-		ProjectID:    matchedProject.ProjectID,
+		ProjectID:    project.ProjectID,
 		Cwd:          absCwd,
 		Kind:         wsKind,
 		DisplayName:  DeriveWorkspaceDisplayName(absCwd),
@@ -283,10 +385,18 @@ func (s *ProjectStore) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, Workspa
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
-	if err := s.UpsertWorkspace(newWS); err != nil {
-		return ProjectRecord{}, WorkspaceRecord{}, err
+	txn := newFileTxn(s.storeCore)
+	if projectCreated {
+		projects = append(projects, project)
+		if err := txn.writeJSONArray(s.projectsPath(), projects); err != nil {
+			return ProjectRecord{}, WorkspaceRecord{}, err
+		}
 	}
-	return *matchedProject, newWS, nil
+	workspaces = append(workspaces, newWS)
+	if err := txn.writeJSONArray(s.workspacesPath(), workspaces); err != nil {
+		return ProjectRecord{}, WorkspaceRecord{}, txn.rollback(err)
+	}
+	return project, newWS, nil
 }
 
 const (
@@ -311,6 +421,16 @@ func (e *WorkspaceConflictError) Error() string {
 // FindActiveWorkspaceConflict checks whether an unarchived workspace already occupies cwd,
 // the non-Git project, or the target Git branch in the same repository.
 func (s *ProjectStore) FindActiveWorkspaceConflict(cwd, projectID, projectKind, branch, repoRootFallback, excludeWorkspaceID string) (*WorkspaceConflictError, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	workspaces, err := s.listWorkspacesLocked()
+	if err != nil {
+		return nil, err
+	}
+	return s.findActiveWorkspaceConflictLocked(workspaces, cwd, projectID, projectKind, branch, repoRootFallback, excludeWorkspaceID)
+}
+
+func (s *ProjectStore) findActiveWorkspaceConflictLocked(workspaces []WorkspaceRecord, cwd, projectID, projectKind, branch, repoRootFallback, excludeWorkspaceID string) (*WorkspaceConflictError, error) {
 	absCwd := strings.TrimSpace(cwd)
 	if absCwd != "" {
 		if abs, err := filepath.Abs(absCwd); err == nil {
@@ -341,10 +461,6 @@ func (s *ProjectStore) FindActiveWorkspaceConflict(cwd, projectID, projectKind, 
 		}
 	}
 
-	workspaces, err := s.ListWorkspaces()
-	if err != nil {
-		return nil, err
-	}
 	for _, ws := range workspaces {
 		if ws.ArchivedAt != nil || ws.WorkspaceID == excludeWorkspaceID {
 			continue
@@ -452,51 +568,76 @@ func (s *ProjectStore) CreateWorkspaceForDirectory(cwd, projectID string) (Proje
 	if err != nil {
 		absCwd = cwd
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	trimmedProjectID := strings.TrimSpace(projectID)
 
 	wsKind := "directory"
 	var branchPtr *string
+	branchName := ""
 	if gitRepoRoot(absCwd) != "" {
 		wsKind = "local_checkout"
 		if b, bErr := gitCurrentBranch(absCwd); bErr == nil && b != "" && b != "HEAD" {
-			branchPtr = &b
+			branchName = b
+			branchPtr = &branchName
 		}
 	}
-	branchName := ""
-	if branchPtr != nil {
-		branchName = *branchPtr
+
+	projects, err := s.listProjectsLocked()
+	if err != nil {
+		return ProjectRecord{}, WorkspaceRecord{}, err
+	}
+	workspaces, err := s.listWorkspacesLocked()
+	if err != nil {
+		return ProjectRecord{}, WorkspaceRecord{}, err
 	}
 
 	// Check active workspace conflicts before resolving/creating a project so a rejected call on
 	// an already-active worktree directory cannot leave an orphan standalone project behind.
 	if trimmedProjectID == "" {
-		if conflict, conflictErr := s.FindActiveWorkspaceConflict(absCwd, "", "", branchName, absCwd, ""); conflictErr != nil {
+		if conflict, conflictErr := s.findActiveWorkspaceConflictLocked(workspaces, absCwd, "", "", branchName, absCwd, ""); conflictErr != nil {
 			return ProjectRecord{}, WorkspaceRecord{}, conflictErr
 		} else if conflict != nil {
 			return ProjectRecord{}, WorkspaceRecord{}, conflict
 		}
 	}
 
-	project, archived, err := s.resolveProjectForDirectory(absCwd, trimmedProjectID)
-	if err != nil {
-		return ProjectRecord{}, WorkspaceRecord{}, err
+	var project ProjectRecord
+	projectIndex := -1
+	projectCreated := false
+	if trimmedProjectID != "" {
+		projectIndex = findProjectIndex(projects, trimmedProjectID)
+		if projectIndex < 0 {
+			return ProjectRecord{}, WorkspaceRecord{}, fmt.Errorf("unknown project: %s", trimmedProjectID)
+		}
+		project = projects[projectIndex]
+	} else {
+		for i := range projects {
+			if projects[i].ArchivedAt == nil && pathutil.AreEquivalent(projects[i].RootPath, absCwd) {
+				projectIndex = i
+				project = projects[i]
+				break
+			}
+		}
+		if projectIndex < 0 {
+			baseName := filepath.Base(absCwd)
+			if baseName == "" || baseName == "/" || baseName == "." {
+				baseName = "project"
+			}
+			project = s.makeProjectRecordLocked(absCwd, baseName, now)
+			projectCreated = true
+		}
 	}
 
-	if conflict, conflictErr := s.FindActiveWorkspaceConflict(absCwd, project.ProjectID, project.Kind, branchName, project.RootPath, ""); conflictErr != nil {
+	if conflict, conflictErr := s.findActiveWorkspaceConflictLocked(workspaces, absCwd, project.ProjectID, project.Kind, branchName, project.RootPath, ""); conflictErr != nil {
 		return ProjectRecord{}, WorkspaceRecord{}, conflictErr
 	} else if conflict != nil {
 		return ProjectRecord{}, WorkspaceRecord{}, conflict
 	}
 
-	// Reopen only now that the create is going ahead: a rejected call must not leave an
-	// unarchived project behind.
-	if archived {
-		project, err = s.reopenProject(project)
-		if err != nil {
-			return ProjectRecord{}, WorkspaceRecord{}, err
-		}
-	}
+	archived := projectIndex >= 0 && project.ArchivedAt != nil
 
 	rootCopy := absCwd
 	record := WorkspaceRecord{
@@ -511,8 +652,94 @@ func (s *ProjectStore) CreateWorkspaceForDirectory(cwd, projectID string) (Proje
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
-	if err := s.UpsertWorkspace(record); err != nil {
+	for i := range workspaces {
+		if workspaces[i].ArchivedAt == nil || !pathutil.AreEquivalent(workspaces[i].Cwd, absCwd) {
+			continue
+		}
+		if findProjectIndex(projects, workspaces[i].ProjectID) < 0 {
+			workspaces[i].ProjectID = project.ProjectID
+		}
+	}
+
+	txn := newFileTxn(s.storeCore)
+	if archived {
+		// Reopen only now that the create is going ahead: a rejected call must not leave an
+		// unarchived project behind.
+		project.ArchivedAt = nil
+		project.UpdatedAt = now
+		projects[projectIndex] = project
+		if err := txn.writeJSONArray(s.projectsPath(), projects); err != nil {
+			return ProjectRecord{}, WorkspaceRecord{}, err
+		}
+	} else if projectCreated {
+		projects = append(projects, project)
+		if err := txn.writeJSONArray(s.projectsPath(), projects); err != nil {
+			return ProjectRecord{}, WorkspaceRecord{}, err
+		}
+	}
+	workspaces = append(workspaces, record)
+	if err := txn.writeJSONArray(s.workspacesPath(), workspaces); err != nil {
+		return ProjectRecord{}, WorkspaceRecord{}, txn.rollback(err)
+	}
+	return project, record, nil
+}
+
+// RestoreWorkspace reactivates an archived workspace and reopens its owning project in one
+// serialized commit. Active conflicts are rechecked at write time, and a failed workspace write
+// restores the archived project state.
+func (s *ProjectStore) RestoreWorkspace(record WorkspaceRecord) (ProjectRecord, WorkspaceRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	projects, err := s.listProjectsLocked()
+	if err != nil {
 		return ProjectRecord{}, WorkspaceRecord{}, err
+	}
+	workspaces, err := s.listWorkspacesLocked()
+	if err != nil {
+		return ProjectRecord{}, WorkspaceRecord{}, err
+	}
+	workspaceIndex := findWorkspaceIndex(workspaces, record.WorkspaceID)
+	if workspaceIndex < 0 {
+		return ProjectRecord{}, WorkspaceRecord{}, fmt.Errorf("unknown workspace: %s", record.WorkspaceID)
+	}
+	projectIndex := findProjectIndex(projects, record.ProjectID)
+	if projectIndex < 0 {
+		return ProjectRecord{}, WorkspaceRecord{}, fmt.Errorf("unknown project: %s", record.ProjectID)
+	}
+	project := projects[projectIndex]
+	record.ArchivedAt = nil
+	record.ArchiveRequestID = ""
+	branch := ""
+	if record.Branch != nil {
+		branch = *record.Branch
+	}
+	repoRootFallback := project.RootPath
+	if record.MainRepoRoot != nil && strings.TrimSpace(*record.MainRepoRoot) != "" {
+		repoRootFallback = *record.MainRepoRoot
+	}
+	if conflict, cErr := s.findActiveWorkspaceConflictLocked(workspaces, record.Cwd, record.ProjectID, project.Kind, branch, repoRootFallback, record.WorkspaceID); cErr != nil {
+		return ProjectRecord{}, WorkspaceRecord{}, cErr
+	} else if conflict != nil {
+		return ProjectRecord{}, WorkspaceRecord{}, conflict
+	}
+
+	txn := newFileTxn(s.storeCore)
+	if project.ArchivedAt != nil {
+		project.ArchivedAt = nil
+		if record.UpdatedAt != "" {
+			project.UpdatedAt = record.UpdatedAt
+		} else {
+			project.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		}
+		projects[projectIndex] = project
+		if err := txn.writeJSONArray(s.projectsPath(), projects); err != nil {
+			return ProjectRecord{}, WorkspaceRecord{}, err
+		}
+	}
+	workspaces[workspaceIndex] = record
+	if err := txn.writeJSONArray(s.workspacesPath(), workspaces); err != nil {
+		return ProjectRecord{}, WorkspaceRecord{}, txn.rollback(err)
 	}
 	return project, record, nil
 }

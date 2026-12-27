@@ -306,18 +306,10 @@ func (s *Server) unarchiveWorkspaceRecord(ctx context.Context, rec store.Workspa
 			}
 		}
 	}
-	if err := s.store.UpsertWorkspace(next); err != nil {
+	project, restored, err := s.store.RestoreWorkspace(next)
+	if err != nil {
 		return err
 	}
-	// A project archived alongside its last workspace has to come back too: restoring the
-	// workspace alone would put it in an archived project, which the sidebar does not render.
-	if prj, ok := s.projectForWorkspace(next.ProjectID); ok {
-		if prj.ArchivedAt != nil {
-			prj.ArchivedAt = nil
-			prj.UpdatedAt = next.UpdatedAt
-			_ = s.store.UpsertProject(prj)
-		}
-		s.broadcastWorkspaceUpsert(next, prj)
-	}
+	s.broadcastWorkspaceUpsert(restored, project)
 	return nil
 }
