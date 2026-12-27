@@ -115,7 +115,7 @@ encrypted. **This is an experimental feature and is off by default.**
 
 Requirements:
 
-- Both daemons have a password set.
+- Both daemons require authentication for the connection (set a host password, or admit the peer with a device credential or invitation).
 - Tunnels are enabled on both daemons (experimental). Open **Tunnels** on each
   machine and press **Enable**, or set `daemon.tunnel.enabled: true` in
   `config.json`.

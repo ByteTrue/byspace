@@ -1,8 +1,8 @@
 // Port of archive/expo-app:packages/app/src/git/diff-folder-row.tsx: a folder in the Changes tree — press to
 // collapse or expand, its summed diff stat, and the folder menu. The view is DOM.
 import { useCallback, useMemo } from "react";
-import { DiffStat } from "@/widgets/diff-stat";
-import { FileActionsContextMenuContent } from "@/components/file-actions-menu";
+import { DiffStat } from "@/git/diff-stat";
+import { FileActionsContextMenuContent } from "@/file-explorer/file-actions-menu";
 import {
   TreeChevron,
   TreeIndentGuides,

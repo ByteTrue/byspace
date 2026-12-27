@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import { DaemonConnection, type WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { queryClient as appQueryClient } from "@/data/query-client";
 import { useSessionStore } from "@/stores/session-store";
 import {
@@ -7,13 +7,35 @@ import {
   useCheckoutGitActionsStore,
 } from "@/git/actions-store";
 
-vi.mock("@/platform/local-storage-async", () => ({
-  default: {
-    getItem: vi.fn(async () => null),
-    setItem: vi.fn(async () => undefined),
-    removeItem: vi.fn(async () => undefined),
-  },
-}));
+class FakeWorkspaceGitConnection extends DaemonConnection {
+  constructor(private readonly workspaceGitOverrides: Partial<WorkspaceGitClient>) {
+    super({ url: "ws://127.0.0.1:1", connectionId: "actions-store-test" });
+  }
+
+  override get workspaceGit(): WorkspaceGitClient {
+    return { ...super.workspaceGit, ...this.workspaceGitOverrides };
+  }
+}
+
+function checkoutResult(
+  cwd: string,
+  input: { error?: { message: string } } = {},
+): {
+  cwd: string;
+  success: boolean;
+  error: {
+    code: "MERGE_CONFLICT" | "NOT_ALLOWED" | "NOT_GIT_REPO" | "UNKNOWN";
+    message: string;
+  } | null;
+  requestId: string;
+} {
+  return {
+    cwd,
+    success: input.error === undefined,
+    error: input.error ? { code: "UNKNOWN", ...input.error } : null,
+    requestId: "checkout-action-test",
+  };
+}
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
@@ -44,18 +66,11 @@ describe("checkout-git-actions-store", () => {
   });
 
   it("shares pending state per checkout and de-dupes in-flight calls", async () => {
-    const deferred = createDeferred<unknown>();
-    const connection = {
+    const deferred = createDeferred<Awaited<ReturnType<WorkspaceGitClient["checkoutCommit"]>>>();
+    const connection = new FakeWorkspaceGitConnection({
       checkoutCommit: vi.fn(() => deferred.promise),
-    };
-
-    useSessionStore.setState((state) => ({
-      ...state,
-      sessions: {
-        ...state.sessions,
-        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
-      },
-    }));
+    });
+    useSessionStore.getState().initializeSession(serverId, connection);
 
     const store = useCheckoutGitActionsStore.getState();
 
@@ -64,7 +79,7 @@ describe("checkout-git-actions-store", () => {
 
     expect(store.getStatus({ serverId, cwd, actionId: "commit" })).toBe("pending");
 
-    deferred.resolve({});
+    deferred.resolve(checkoutResult(cwd));
     await Promise.all([first, second]);
 
     expect(store.getStatus({ serverId, cwd, actionId: "commit" })).toBe("success");
@@ -75,23 +90,17 @@ describe("checkout-git-actions-store", () => {
 
   it("runs pull then push sequentially for pull-and-push", async () => {
     const order: string[] = [];
-    const connection = {
+    const connection = new FakeWorkspaceGitConnection({
       checkoutPull: vi.fn(async () => {
         order.push("pull");
-        return {};
+        return checkoutResult(cwd);
       }),
       checkoutPush: vi.fn(async () => {
         order.push("push");
-        return {};
+        return checkoutResult(cwd);
       }),
-    };
-    useSessionStore.setState((state) => ({
-      ...state,
-      sessions: {
-        ...state.sessions,
-        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
-      },
-    }));
+    });
+    useSessionStore.getState().initializeSession(serverId, connection);
 
     await useCheckoutGitActionsStore.getState().pullAndPush({ serverId, cwd });
 
@@ -102,17 +111,11 @@ describe("checkout-git-actions-store", () => {
   });
 
   it("does not push when pull fails for pull-and-push", async () => {
-    const connection = {
-      checkoutPull: vi.fn(async () => ({ error: { message: "pull conflict" } })),
-      checkoutPush: vi.fn(async () => ({})),
-    };
-    useSessionStore.setState((state) => ({
-      ...state,
-      sessions: {
-        ...state.sessions,
-        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
-      },
-    }));
+    const connection = new FakeWorkspaceGitConnection({
+      checkoutPull: vi.fn(async () => checkoutResult(cwd, { error: { message: "pull conflict" } })),
+      checkoutPush: vi.fn(async () => checkoutResult(cwd)),
+    });
+    useSessionStore.getState().initializeSession(serverId, connection);
 
     await expect(
       useCheckoutGitActionsStore.getState().pullAndPush({ serverId, cwd }),
@@ -123,17 +126,11 @@ describe("checkout-git-actions-store", () => {
   });
 
   it("surfaces push errors from pull-and-push after a successful pull", async () => {
-    const connection = {
-      checkoutPull: vi.fn(async () => ({})),
-      checkoutPush: vi.fn(async () => ({ error: { message: "push rejected" } })),
-    };
-    useSessionStore.setState((state) => ({
-      ...state,
-      sessions: {
-        ...state.sessions,
-        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
-      },
-    }));
+    const connection = new FakeWorkspaceGitConnection({
+      checkoutPull: vi.fn(async () => checkoutResult(cwd)),
+      checkoutPush: vi.fn(async () => checkoutResult(cwd, { error: { message: "push rejected" } })),
+    });
+    useSessionStore.getState().initializeSession(serverId, connection);
 
     await expect(
       useCheckoutGitActionsStore.getState().pullAndPush({ serverId, cwd }),
@@ -144,36 +141,27 @@ describe("checkout-git-actions-store", () => {
   });
 
   it("refreshes git and GitHub state and reports success", async () => {
-    const connection = {
-      checkoutRefresh: vi.fn(async () => ({ success: true, error: null })),
-    };
-    useSessionStore.setState((state) => ({
-      ...state,
-      sessions: {
-        ...state.sessions,
-        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
-      },
-    }));
+    const checkoutRefresh = vi.fn<WorkspaceGitClient["checkoutRefresh"]>(async () =>
+      checkoutResult(cwd),
+    );
+    const connection = new FakeWorkspaceGitConnection({ checkoutRefresh });
+    useSessionStore.getState().initializeSession(serverId, connection);
 
     await useCheckoutGitActionsStore.getState().refresh({ serverId, cwd });
 
-    expect(connection.checkoutRefresh).toHaveBeenCalledWith(cwd);
+    expect(checkoutRefresh).toHaveBeenCalledWith(cwd);
     expect(
       useCheckoutGitActionsStore.getState().getStatus({ serverId, cwd, actionId: "refresh" }),
     ).toBe("success");
   });
 
   it("surfaces a refresh error and returns to idle", async () => {
-    const connection = {
-      checkoutRefresh: vi.fn(async () => ({ error: { message: "not a git repository" } })),
-    };
-    useSessionStore.setState((state) => ({
-      ...state,
-      sessions: {
-        ...state.sessions,
-        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
-      },
-    }));
+    const connection = new FakeWorkspaceGitConnection({
+      checkoutRefresh: vi.fn(async () =>
+        checkoutResult(cwd, { error: { message: "not a git repository" } }),
+      ),
+    });
+    useSessionStore.getState().initializeSession(serverId, connection);
 
     await expect(useCheckoutGitActionsStore.getState().refresh({ serverId, cwd })).rejects.toThrow(
       "not a git repository",
@@ -184,15 +172,11 @@ describe("checkout-git-actions-store", () => {
   });
 
   it("discards selected paths through the shared checkout action workflow", async () => {
-    const checkoutDiscardChanges = vi.fn(async () => ({ success: true, error: null }));
-    const connection = { checkoutDiscardChanges };
-    useSessionStore.setState((state) => ({
-      ...state,
-      sessions: {
-        ...state.sessions,
-        [serverId]: { connection } as unknown as (typeof state.sessions)[string],
-      },
-    }));
+    const checkoutDiscardChanges = vi.fn<WorkspaceGitClient["checkoutDiscardChanges"]>(async () =>
+      checkoutResult(cwd),
+    );
+    const connection = new FakeWorkspaceGitConnection({ checkoutDiscardChanges });
+    useSessionStore.getState().initializeSession(serverId, connection);
 
     await useCheckoutGitActionsStore
       .getState()
@@ -212,15 +196,19 @@ describe("checkout-git-actions-store", () => {
   // RPC and the feature-flag gate were removed with the version-drift compat layer.
   for (const method of ["squash", "merge"] as const) {
     it(`enables PR auto-merge with the ${method} method`, async () => {
-      const setAutoMerge = vi.fn(async () => ({
-        enabled: true,
-        success: true,
-        error: null,
-      }));
-      const connection = { checkoutForgeSetAutoMerge: setAutoMerge };
-      useSessionStore
-        .getState()
-        .initializeSession(serverId, connection as unknown as DaemonConnection);
+      const setAutoMerge = vi.fn<WorkspaceGitClient["checkoutForgeSetAutoMerge"]>(
+        async (directory, input) => ({
+          cwd: directory,
+          enabled: input.enabled,
+          success: true,
+          error: null,
+          requestId: "auto-merge-test",
+        }),
+      );
+      const connection = new FakeWorkspaceGitConnection({
+        checkoutForgeSetAutoMerge: setAutoMerge,
+      });
+      useSessionStore.getState().initializeSession(serverId, connection);
       useSessionStore.getState().updateSessionServerInfo(serverId, {
         serverId,
         hostname: null,
@@ -240,15 +228,19 @@ describe("checkout-git-actions-store", () => {
   }
 
   it("disables PR auto-merge through the forge RPC", async () => {
-    const setAutoMerge = vi.fn(async () => ({
-      enabled: false,
-      success: true,
-      error: null,
-    }));
-    const connection = { checkoutForgeSetAutoMerge: setAutoMerge };
-    useSessionStore
-      .getState()
-      .initializeSession(serverId, connection as unknown as DaemonConnection);
+    const setAutoMerge = vi.fn<WorkspaceGitClient["checkoutForgeSetAutoMerge"]>(
+      async (directory) => ({
+        cwd: directory,
+        enabled: false,
+        success: true,
+        error: null,
+        requestId: "auto-merge-test",
+      }),
+    );
+    const connection = new FakeWorkspaceGitConnection({
+      checkoutForgeSetAutoMerge: setAutoMerge,
+    });
+    useSessionStore.getState().initializeSession(serverId, connection);
     useSessionStore.getState().updateSessionServerInfo(serverId, {
       serverId,
       hostname: null,

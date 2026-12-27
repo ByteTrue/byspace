@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { BySpaceConfigRawSchema } from "@/protocol/byspace-config-schema";
+import { normalizeBySpaceConfigRaw } from "@/protocol/normalize";
+
+function parseRawConfig(value: unknown) {
+  return normalizeBySpaceConfigRaw(BySpaceConfigRawSchema.parse(value));
+}
 import type { BySpaceConfigRaw } from "@/protocol/messages";
 import { applyDraftToConfig, configToDraft, type ProjectConfigDraft } from "./project-config-form";
 
@@ -109,7 +114,7 @@ describe("applyDraftToConfig", () => {
   });
 
   it("preserves unknown top-level, worktree, and script entry fields on round-trip", () => {
-    const base = BySpaceConfigRawSchema.parse({
+    const base = parseRawConfig({
       worktree: {
         setup: "npm install",
         terminals: [{ name: "dev", command: "npm run dev" }],
@@ -139,7 +144,7 @@ describe("applyDraftToConfig", () => {
   });
 
   it("preserves all scripts on round-trip, including ones never edited in this session", () => {
-    const base = BySpaceConfigRawSchema.parse({
+    const base = parseRawConfig({
       scripts: {
         dev: { type: "long-running", command: "npm run dev", port: 3000, customDevField: "keep" },
         build: { command: ["npm", "run", "build"], customBuildField: { nested: 1 } },
@@ -173,7 +178,7 @@ describe("applyDraftToConfig", () => {
   });
 
   it("normalizes script command text into the original command kind", () => {
-    const base = BySpaceConfigRawSchema.parse({
+    const base = parseRawConfig({
       scripts: {
         build: { command: ["npm", "run", "build"] },
       },
@@ -187,7 +192,7 @@ describe("applyDraftToConfig", () => {
   });
 
   it("parses script port as a number when numeric and writes string for non-numeric input", () => {
-    const base = BySpaceConfigRawSchema.parse({});
+    const base = parseRawConfig({});
     const draft = configToDraft(base);
     draft.scripts = [
       {
@@ -244,7 +249,7 @@ describe("applyDraftToConfig", () => {
 
   it("does not expose legacy agentTitle as a metadata prompt", () => {
     const draft = configToDraft(
-      BySpaceConfigRawSchema.parse({
+      parseRawConfig({
         metadataGeneration: {
           agentTitle: { instructions: "Use mb/." },
           branchName: { instructions: "feat/<slug>" },
@@ -272,7 +277,7 @@ describe("applyDraftToConfig", () => {
   });
 
   it("drops the metadataGeneration field when all prompts are empty", () => {
-    const base = BySpaceConfigRawSchema.parse({
+    const base = parseRawConfig({
       metadataGeneration: {
         branchName: { instructions: "Use mb/." },
       },
@@ -284,7 +289,7 @@ describe("applyDraftToConfig", () => {
   });
 
   it("preserves legacy and unknown sibling fields inside metadataGeneration on round-trip", () => {
-    const base = BySpaceConfigRawSchema.parse({
+    const base = parseRawConfig({
       metadataGeneration: {
         agentTitle: { instructions: "Use mb/." },
         futureField: 42,
@@ -300,7 +305,7 @@ describe("applyDraftToConfig", () => {
   });
 
   it("preserves unknown fields inside a metadata prompt entry on round-trip", () => {
-    const base = BySpaceConfigRawSchema.parse({
+    const base = parseRawConfig({
       metadataGeneration: {
         branchName: { instructions: "Use mb/.", model: "haiku" },
       },
@@ -313,7 +318,7 @@ describe("applyDraftToConfig", () => {
   });
 
   it("clears instructions but preserves unknown sibling fields when text becomes empty", () => {
-    const base = BySpaceConfigRawSchema.parse({
+    const base = parseRawConfig({
       metadataGeneration: {
         branchName: { instructions: "Use mb/.", model: "haiku" },
       },
@@ -326,7 +331,7 @@ describe("applyDraftToConfig", () => {
   });
 
   it("drops scripts with an empty name and removes scripts no longer present in the draft", () => {
-    const base = BySpaceConfigRawSchema.parse({
+    const base = parseRawConfig({
       scripts: {
         dev: { command: "npm run dev" },
         build: { command: "npm run build" },

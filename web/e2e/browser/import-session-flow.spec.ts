@@ -74,13 +74,13 @@ test.beforeAll(async () => {
   });
 
   connection = await connectNewWorkspaceDaemonConnection({ ownProjects: false });
-  const project = await connection.createWorkspace({
+  const project = await connection.workspaceGit.createWorkspace({
     source: { kind: "directory", path: repo.path },
   });
   if (!project.workspace) {
     throw new Error(project.error ?? "Failed to create the import-session fixture workspace");
   }
-  const projects = await connection.listProjects();
+  const projects = await connection.workspaceGit.listProjects();
   const projectDescriptor = projects.projects.find(
     (candidate) => candidate.projectId === project.workspace?.projectId,
   );
@@ -118,8 +118,10 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await connection?.removeProject(scenario?.project.projectId).catch(() => undefined);
-  await connection?.removeProject(scenario?.reuseTarget.projectId).catch(() => undefined);
+  await connection?.workspaceGit.removeProject(scenario?.project.projectId).catch(() => undefined);
+  await connection?.workspaceGit
+    .removeProject(scenario?.reuseTarget.projectId)
+    .catch(() => undefined);
   await connection?.close().catch(() => undefined);
   await scenario?.repoCleanup().catch(() => undefined);
   await scenario?.unrelatedCleanup().catch(() => undefined);

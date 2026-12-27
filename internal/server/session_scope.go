@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -21,9 +22,13 @@ type scopeChecker struct {
 }
 
 func (s *Server) sinkScope(sink frameSink) *sessionAccessScope {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.sinkScopes[sink]
+	snapshot := s.sessionContextForSink(sink)
+	return snapshot.Principal().Scope()
+}
+
+func (s *Server) sinkScopeForRequest(ctx context.Context, sink frameSink) *sessionAccessScope {
+	snapshot := s.requestSessionContext(ctx, sink)
+	return snapshot.Principal().Scope()
 }
 
 func (s *Server) newScopeChecker(scope *sessionAccessScope) *scopeChecker {
@@ -37,6 +42,10 @@ func (s *Server) newScopeChecker(scope *sessionAccessScope) *scopeChecker {
 
 func (s *Server) scopeCheckerForSink(sink frameSink) *scopeChecker {
 	return s.newScopeChecker(s.sinkScope(sink))
+}
+
+func (s *Server) scopeCheckerForRequest(ctx context.Context, sink frameSink) *scopeChecker {
+	return s.newScopeChecker(s.sinkScopeForRequest(ctx, sink))
 }
 
 func (c *scopeChecker) allowsProject(id string) bool {
@@ -304,7 +313,14 @@ func resolveScopePath(base, candidate string) string {
 }
 
 func (s *Server) sinkScopeAllows(sink frameSink, msgType string, raw json.RawMessage) (bool, string) {
-	checker := s.scopeCheckerForSink(sink)
+	return s.scopeAllowsChecker(s.scopeCheckerForSink(sink), msgType, raw)
+}
+
+func (s *Server) sinkScopeAllowsForRequest(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) (bool, string) {
+	return s.scopeAllowsChecker(s.scopeCheckerForRequest(ctx, sink), msgType, raw)
+}
+
+func (s *Server) scopeAllowsChecker(checker *scopeChecker, msgType string, raw json.RawMessage) (bool, string) {
 	if checker == nil {
 		return true, ""
 	}
@@ -315,7 +331,8 @@ func (s *Server) sinkScopeAllows(sink frameSink, msgType string, raw json.RawMes
 }
 
 func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool, string) {
-	if msgType == "file.upload.request" {
+	switch msgType {
+	case "file.upload.request", "hosts.route.open.request", "network.tunnel.create_ticket.request":
 		return false, "Operation is not allowed under a scoped session"
 	}
 	var fields map[string]any
@@ -516,7 +533,7 @@ func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool
 		}
 	}
 
-	if msgType == "resume_agent_request" {
+	if msgType == "agent.resume.request" {
 		handle, _ := fields["handle"].(map[string]any)
 		provider, _ := handle["provider"].(string)
 		sessionID, _ := handle["sessionId"].(string)
@@ -550,7 +567,7 @@ func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool
 			}
 		}
 	}
-	if msgType == "byspace_worktree_archive_request" {
+	if msgType == "workspace.worktree.archive.request" {
 		workspaceID := scopeFieldString(fields, "workspaceId")
 		if workspaceID == "" {
 			targets := c.server.worktreeArchiveTargets(
@@ -704,14 +721,14 @@ func (c *scopeChecker) explicitRequestAllowed(msgType string, raw json.RawMessag
 		}
 		return true, "", true
 
-	case "schedule/create", "schedule/inspect", "schedule/logs", "schedule/pause", "schedule/resume", "schedule/delete", "schedule/run-once", "schedule/update":
+	case "schedule.create.request", "schedule.inspect.request", "schedule.logs.request", "schedule.pause.request", "schedule.resume.request", "schedule.delete.request", "schedule.run_once.request", "schedule.update.request":
 		return c.scheduleRequestAllowed(msgType, raw, fields)
 	}
 	return false, "", false
 }
 
 func (c *scopeChecker) scheduleRequestAllowed(msgType string, raw json.RawMessage, fields map[string]any) (bool, string, bool) {
-	if msgType == "schedule/create" {
+	if msgType == "schedule.create.request" {
 		var req struct {
 			Target *struct {
 				Type    string `json:"type"`
@@ -762,7 +779,7 @@ func (c *scopeChecker) scheduleRequestAllowed(msgType string, raw json.RawMessag
 	if !c.allowsScheduleTarget(sched.Target) {
 		return false, "Schedule " + schedID + " target is outside session scope", true
 	}
-	if msgType == "schedule/update" {
+	if msgType == "schedule.update.request" {
 		var req struct {
 			NewAgentConfig *struct {
 				Cwd string `json:"cwd"`
@@ -785,13 +802,13 @@ func scopeMessageUnrestricted(msgType string) bool {
 	}
 	switch msgType {
 	case "ping", "client_heartbeat",
-		"fetch_agent_history_request", "fetch_agents_request", "fetch_workspaces_request",
-		"project.list.request", "project.suggestions.request",
-		"list_available_providers_request",
-		"get_daemon_config_request", "diagnostics.request",
-		"workspace.label.list.request", "schedule/list",
-		"agent.skills.get_status.request", "unsubscribe_terminal_request",
-		"unsubscribe_checkout_diff_request", "diff.unsubscribe.request",
+		"agent.history.list.request", "agent.list.request", "workspace.list.request",
+		"project.list.request",
+		"provider.availability.list.request",
+		"daemon.config.get.request", "diagnostics.request",
+		"workspace.label.list.request", "schedule.list.request",
+		"agent.skills.get_status.request", "terminal.unsubscribe.request",
+		"checkout.diff.unsubscribe.request",
 		"fs.file.unsubscribe.request":
 		return true
 	default:
@@ -801,11 +818,11 @@ func scopeMessageUnrestricted(msgType string) bool {
 
 func scopeRequiresTarget(msgType string) bool {
 	switch msgType {
-	case "create_agent_request", "agent.create.request", "create_terminal_request",
-		"workspace.create.request", "import_agent_request",
-		"project.add.request", "open_project_request",
+	case "agent.create.request", "terminal.create.request",
+		"workspace.create.request", "agent.import.request",
+		"project.add.request", "project.open.request",
 		"fs.file.write.request", "fs.entry.delete.request",
-		"file_explorer_request", "fs.file.subscribe.request":
+		"file.explorer.request", "fs.file.subscribe.request":
 		return true
 	default:
 		return false
@@ -816,12 +833,19 @@ func scopeRequiresTarget(msgType string) bool {
 // original payload untouched. Events and directory updates are dropped or narrowed to resources
 // inside the session's project/workspace/path scope.
 func (s *Server) scopeOutboundMessage(sink frameSink, msgType string, payload any) (any, bool) {
-	scope := s.sinkScope(sink)
+	return s.scopeOutboundMessageForScope(s.sinkScope(sink), msgType, payload)
+}
+
+func (s *Server) scopeOutboundMessageForRequest(ctx context.Context, sink frameSink, msgType string, payload any) (any, bool) {
+	return s.scopeOutboundMessageForScope(s.sinkScopeForRequest(ctx, sink), msgType, payload)
+}
+
+func (s *Server) scopeOutboundMessageForScope(scope *sessionAccessScope, msgType string, payload any) (any, bool) {
 	if scope == nil {
 		return payload, true
 	}
 	switch msgType {
-	case "agent_stream", "agent_permission_request", "agent_permission_resolved",
+	case "agent_stream", "agent.permission.requested", "agent_permission_resolved",
 		"agent.timeline.replacement", "agent_attention_required", "agent_archived":
 		m, ok := scopePayloadMap(payload)
 		if !ok {
@@ -1073,7 +1097,7 @@ func scopeOutboundIsResponse(msgType string) bool {
 	if msgType == "rpc_error" || msgType == "status" || msgType == "pong" || msgType == "file.upload.accepted" {
 		return true
 	}
-	return strings.HasSuffix(msgType, ".response") || strings.HasSuffix(msgType, "/response") || strings.HasSuffix(msgType, "_response")
+	return strings.HasSuffix(msgType, ".response")
 }
 
 func scopeOutboundIsGlobal(msgType string) bool {
@@ -1086,7 +1110,8 @@ func scopeOutboundIsGlobal(msgType string) bool {
 		"hosts.route.closed",
 		"mcp_server.status.changed",
 		"mcp_server.access.changed",
-		"providers_snapshot_update":
+		"providers_snapshot_update",
+		"workspace.label.update":
 		return true
 	}
 	return false

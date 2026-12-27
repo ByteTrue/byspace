@@ -53,7 +53,7 @@ import type {
   ExplorerEntry,
 } from "@/stores/session-store";
 import { useSessionStore } from "@/stores/session-store";
-import { FileActionsContextMenuContent } from "@/components/file-actions-menu";
+import { FileActionsContextMenuContent } from "@/file-explorer/file-actions-menu";
 import { useFileDownload } from "@/hooks/use-file-download";
 import { useFileExplorerActions } from "@/file-explorer/use-file-explorer-actions";
 import { buildWorkspaceExplorerStateKey } from "@/file-explorer/use-file-explorer-actions";
@@ -66,7 +66,8 @@ import {
   type FileFilterMatch,
 } from "@/file-explorer/filter";
 import { useScrollToRevealedEntry } from "@/file-explorer/use-scroll-to-revealed-entry";
-import { useWorkspaceFileActions, type WorkspaceFileCommands } from "@/workspace/file-actions";
+import { useWorkspaceFileActions } from "@/workspace/file-actions/use-workspace-file-actions";
+import type { WorkspaceFileCommands } from "@/workspace/file-actions/internal/commands";
 import { usePanelStore, type ExpandedPathsUpdate, type SortOption } from "@/stores/panel-store";
 import { buildAbsoluteExplorerPath } from "@/file-explorer/explorer-paths";
 import { isHiddenExplorerPath } from "@/file-explorer/visibility";
@@ -1022,6 +1023,8 @@ export function FileExplorerPane({
     ]);
     return null;
   }, [expandedPaths, hasWorkspaceScope, refreshFilterResults, requestDirectoryListing]);
+  // Refresh is a manual workspace-owned action indicator, not directory content: keying it by
+  // the workspace state keeps same-directory workspaces from spinning each other's button.
   const { refetch: refetchExplorer, isFetching: isRefreshFetching } = useQuery({
     queryKey: ["fileExplorerRefresh", serverId, workspaceStateKey],
     queryFn: refreshExplorer,

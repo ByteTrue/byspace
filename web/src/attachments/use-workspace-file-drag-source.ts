@@ -13,7 +13,7 @@ export function useWorkspaceFileDragSource({
 }: WorkspaceFileDragSourceInput): RefCallback<HTMLElement> {
   const [element, setElement] = useState<HTMLElement | null>(null);
   const dragSourceRef = useCallback((node: HTMLElement | null) => {
-    setElement(node as unknown as HTMLElement | null);
+    setElement(node);
   }, []);
 
   useEffect(() => {

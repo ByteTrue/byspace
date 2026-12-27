@@ -55,12 +55,13 @@ type gitLabApprovalsResponse struct {
 }
 
 type gitLabPipelineJob struct {
-	ID           int64   `json:"id"`
-	Name         string  `json:"name"`
-	Stage        string  `json:"stage"`
-	Status       string  `json:"status"`
-	AllowFailure bool    `json:"allow_failure"`
-	WebURL       *string `json:"web_url"`
+	ID           int64    `json:"id"`
+	Name         string   `json:"name"`
+	Stage        string   `json:"stage"`
+	Status       string   `json:"status"`
+	AllowFailure bool     `json:"allow_failure"`
+	WebURL       *string  `json:"web_url"`
+	Duration     *float64 `json:"duration"`
 }
 
 var noMergeRequestPattern = regexp.MustCompile(`(?i)no (open )?merge requests?`)
@@ -357,4 +358,204 @@ func gitLabStatusFacts(mr gitLabMergeRequest, approvals *gitLabApprovalsResponse
 		}
 	}
 	return facts
+}
+
+type gitLabPipelineDetails struct {
+	ID     int64               `json:"id"`
+	Status string              `json:"status"`
+	Ref    *string             `json:"ref"`
+	SHA    *string             `json:"sha"`
+	WebURL *string             `json:"web_url"`
+	Jobs   []gitLabPipelineJob `json:"jobs"`
+}
+
+// gitlabCheckDetails fetches a GitLab pipeline's stages and jobs for the PR pane.
+//
+// changeRequestNumber routes to the merge request's head pipeline (`--merge-request`), which also
+// resolves fork/detached MR pipelines in their source project. Without it, checkRunId addresses
+// the pipeline directly (`--pipeline-id`). When both are present, a differing pipeline id is only
+// accepted if checkRunId names one of that pipeline's jobs; otherwise the request points at a
+// different or stale pipeline and is rejected instead of silently returning another pipeline.
+func gitlabCheckDetails(ctx context.Context, cwd string, opts CheckDetailsOptions) (map[string]any, error) {
+	if opts.WorkflowRunID > 0 {
+		return nil, fmt.Errorf("GitLab check details do not accept workflowRunId; require checkRunId or changeRequestNumber")
+	}
+	if opts.CheckRunID <= 0 && opts.ChangeRequestNumber <= 0 {
+		return nil, fmt.Errorf("GitLab check details require checkRunId or changeRequestNumber")
+	}
+	if !forgeCLIInstalled("glab") {
+		return nil, fmt.Errorf("glab is not installed")
+	}
+	args := []string{"ci", "get"}
+	selector := ""
+	if opts.ChangeRequestNumber > 0 {
+		args = append(args, "--merge-request", strconv.Itoa(opts.ChangeRequestNumber))
+		selector = fmt.Sprintf("merge request #%d", opts.ChangeRequestNumber)
+	} else {
+		args = append(args, "--pipeline-id", strconv.Itoa(opts.CheckRunID))
+		selector = fmt.Sprintf("pipeline %d", opts.CheckRunID)
+	}
+	args = append(args, "--with-job-details", "-F", "json")
+	out, stderr, err := runForgeCLIWithStderr(ctx, forgeCommandTimeout, "glab", cwd, args...)
+	if err != nil {
+		return nil, fmt.Errorf("could not load GitLab %s: %s", selector, forgeCommandFailure(stderr, err))
+	}
+	var pipeline gitLabPipelineDetails
+	if err := json.Unmarshal([]byte(out), &pipeline); err != nil {
+		return nil, fmt.Errorf("could not read GitLab %s: %w", selector, err)
+	}
+	if pipeline.ID <= 0 {
+		return nil, fmt.Errorf("GitLab %s did not include a pipeline id", selector)
+	}
+	if pipeline.Status == "" {
+		return nil, fmt.Errorf("GitLab pipeline %d did not include a status", pipeline.ID)
+	}
+	if opts.CheckRunID > 0 && pipeline.ID != int64(opts.CheckRunID) {
+		if opts.ChangeRequestNumber <= 0 || !gitLabPipelineHasJob(pipeline, int64(opts.CheckRunID)) {
+			return nil, fmt.Errorf("GitLab pipeline %d for %s does not match requested check %d", pipeline.ID, selector, opts.CheckRunID)
+		}
+	}
+	for _, job := range pipeline.Jobs {
+		if job.ID <= 0 || strings.TrimSpace(job.Name) == "" || strings.TrimSpace(job.Stage) == "" || strings.TrimSpace(job.Status) == "" {
+			return nil, fmt.Errorf("GitLab pipeline %d contained an invalid job", pipeline.ID)
+		}
+	}
+	return gitLabPipelineCheckDetails(pipeline), nil
+}
+
+func gitLabPipelineHasJob(pipeline gitLabPipelineDetails, jobID int64) bool {
+	for _, job := range pipeline.Jobs {
+		if job.ID == jobID {
+			return true
+		}
+	}
+	return false
+}
+
+func gitLabPipelineCheckDetails(pipeline gitLabPipelineDetails) map[string]any {
+	name := fmt.Sprintf("Pipeline #%d", pipeline.ID)
+	if ref := stringValue(pipeline.Ref); ref != "" {
+		name = fmt.Sprintf("Pipeline (%s)", ref)
+	}
+	webURL := nullableString(stringValue(pipeline.WebURL))
+	return map[string]any{
+		"checkRunId":    pipeline.ID,
+		"workflowRunId": nil,
+		"name":          name,
+		"status":        nil,
+		"conclusion":    nil,
+		"url":           webURL,
+		"detailsUrl":    webURL,
+		"output":        nil,
+		"annotations":   []map[string]any{},
+		"failedJobs":    []map[string]any{},
+		"truncated":     false,
+		"pipeline":      gitLabPipelinePayload(pipeline),
+	}
+}
+
+func gitLabPipelinePayload(pipeline gitLabPipelineDetails) map[string]any {
+	jobs := append([]gitLabPipelineJob(nil), pipeline.Jobs...)
+	sort.SliceStable(jobs, func(i, j int) bool { return jobs[i].ID < jobs[j].ID })
+
+	type stageAccumulator struct {
+		name   string
+		jobs   []map[string]any
+		states []gitLabPipelineJobState
+	}
+	stages := make([]*stageAccumulator, 0)
+	byStage := map[string]*stageAccumulator{}
+	for _, job := range jobs {
+		status := gitLabPipelineDetailStatus(job.Status)
+		urlValue := any(nil)
+		if job.WebURL != nil {
+			urlValue = *job.WebURL
+		}
+		var durationValue any
+		if job.Duration != nil {
+			durationValue = *job.Duration
+		}
+		jobPayload := map[string]any{
+			"id":              job.ID,
+			"name":            job.Name,
+			"stage":           job.Stage,
+			"status":          status,
+			"url":             urlValue,
+			"allowFailure":    job.AllowFailure,
+			"durationSeconds": durationValue,
+		}
+		stage := byStage[job.Stage]
+		if stage == nil {
+			stage = &stageAccumulator{name: job.Stage}
+			byStage[job.Stage] = stage
+			stages = append(stages, stage)
+		}
+		stage.jobs = append(stage.jobs, jobPayload)
+		stage.states = append(stage.states, gitLabPipelineJobState{status: status, allowFailure: job.AllowFailure})
+	}
+
+	stagePayloads := make([]map[string]any, 0, len(stages))
+	for _, stage := range stages {
+		stagePayloads = append(stagePayloads, map[string]any{
+			"name":   stage.name,
+			"status": gitLabStageStatus(stage.states),
+			"jobs":   stage.jobs,
+		})
+	}
+	return map[string]any{
+		"id":     pipeline.ID,
+		"status": gitLabPipelineDetailStatus(pipeline.Status),
+		"url":    nullableString(stringValue(pipeline.WebURL)),
+		"ref":    nullableString(stringValue(pipeline.Ref)),
+		"sha":    nullableString(stringValue(pipeline.SHA)),
+		"stages": stagePayloads,
+	}
+}
+
+type gitLabPipelineJobState struct {
+	status       string
+	allowFailure bool
+}
+
+func gitLabPipelineDetailStatus(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "success", "passed":
+		return "success"
+	case "failed":
+		return "failed"
+	case "running":
+		return "running"
+	case "created":
+		return "created"
+	case "canceled", "cancelled":
+		return "canceled"
+	case "skipped":
+		return "skipped"
+	case "manual":
+		return "manual"
+	default:
+		if gitLabActivePipelineStatuses[strings.ToLower(strings.TrimSpace(raw))] {
+			return "pending"
+		}
+		return "unknown"
+	}
+}
+
+var gitLabStageStatusPriority = []string{"running", "failed", "pending", "created", "manual", "canceled", "skipped", "success"}
+
+func gitLabStageStatus(jobs []gitLabPipelineJobState) string {
+	present := map[string]bool{}
+	for _, job := range jobs {
+		status := job.status
+		if job.allowFailure && (status == "failed" || status == "manual") {
+			status = "success"
+		}
+		present[status] = true
+	}
+	for _, status := range gitLabStageStatusPriority {
+		if present[status] {
+			return status
+		}
+	}
+	return "unknown"
 }

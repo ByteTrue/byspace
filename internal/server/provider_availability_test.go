@@ -96,7 +96,7 @@ func TestPublicProviderAvailabilityIncludesEnabledOptInRuntimes(t *testing.T) {
 	t.Setenv("OMP_COMMAND", "")
 	t.Setenv("MUSE_COMMAND", "")
 	configureAvailability(t, srv, map[string]any{"omp": omp, "muse": muse})
-	rows := availabilityRows(t, availabilityRPC(t, srv, t.Context(), "list_available_providers_request", nil))
+	rows := availabilityRows(t, availabilityRPC(t, srv, t.Context(), "provider.availability.list.request", nil))
 	if rows["omp"]["available"] != true || rows["muse"]["available"] != true {
 		t.Fatalf("configured native opt-ins unavailable: %#v", rows)
 	}
@@ -116,7 +116,7 @@ func TestPublicProviderAvailabilityUsesConfiguredLaunches(t *testing.T) {
 	if _, err := srv.store.SaveDaemonConfigChecked(map[string]any{"providers": entries}); err != nil {
 		t.Fatal(err)
 	}
-	rows := availabilityRows(t, availabilityRPC(t, srv, t.Context(), "list_available_providers_request", nil))
+	rows := availabilityRows(t, availabilityRPC(t, srv, t.Context(), "provider.availability.list.request", nil))
 	if rows["fixture"]["available"] != true {
 		t.Fatalf("configured provider missing/unavailable: %#v", rows)
 	}

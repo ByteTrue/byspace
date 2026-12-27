@@ -235,14 +235,14 @@ func TestPiRuntimeReloadsExternallyBeforeWebPrompt(t *testing.T) {
 	}
 	for _, text := range sink.texts {
 		_ = json.Unmarshal([]byte(text), &envelope)
-		if envelope.Message.Type == "send_agent_message_response" {
+		if envelope.Message.Type == "agent.message.send.response" {
 			if !envelope.Message.Payload.Accepted {
 				t.Fatalf("send rejected after external edit: %+v", envelope.Message.Payload)
 			}
 			goto responded
 		}
 	}
-	t.Fatal("missing send_agent_message_response")
+	t.Fatal("missing agent.message.send.response")
 responded:
 	if len(*sessions) < 2 || srv.agents["agt-ext"] == oldMP {
 		t.Fatal("prompt did not reload the externally modified runtime")
@@ -263,7 +263,7 @@ func TestRefreshAgentRequestReloadsExternalPiSession(t *testing.T) {
 
 	sink := &recordingSink{}
 	raw, _ := json.Marshal(map[string]any{"requestId": "refresh-ext", "agentId": "agt-ext"})
-	srv.handleAgentParityOps(context.Background(), sink, "refresh_agent_request", raw)
+	srv.handleAgentParityOps(context.Background(), sink, "agent.refresh.request", raw)
 	if len(sink.texts) == 0 {
 		t.Fatal("refresh produced no response")
 	}
@@ -337,6 +337,34 @@ func TestPiRuntimeReloadBroadcastsReplacementForDivergedTimeline(t *testing.T) {
 	}
 	if !replacementSeen {
 		t.Fatalf("diverged reload did not broadcast replacement: %v", frames)
+	}
+}
+
+func TestRefreshPiSessionPersistsNewlyReportedFileBeforeRelaunch(t *testing.T) {
+	srv := newStubFactoryTestServer(t, "pi", "")
+	rec := coldAgent(t, srv, "pi-fresh-file", "pi")
+	peer := &syncStateSession{ManagedSession: &idleStubSession{}}
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return peer, nil }
+	if _, err := srv.ensureAgentLoaded(rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	srv.agentPersistence.Wait()
+	file := filepath.Join(rec.Cwd, "session.jsonl")
+	writePiSessionRows(t, file, rec.Cwd, []string{"before refresh"})
+	peer.state = &sdk.SessionState{SessionID: "sess-ext", SessionFile: file}
+	var resumed string
+	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+		resumed = cfg.SessionHandle
+		return &idleStubSession{}, nil
+	}
+	sink := &recordingSink{}
+	srv.handleAgentParityOps(t.Context(), sink, "agent.refresh.request", request(t, map[string]any{"agentId": rec.ID, "requestId": "refresh-file"}))
+	if p := responsePayload(t, sink); p["status"] != "agent_refreshed" || resumed != file {
+		t.Fatalf("refresh lost the first session file: handle=%q response=%v", resumed, p)
+	}
+	saved, err := srv.store.GetAgent(rec.ID)
+	if err != nil || saved == nil || saved.Persistence == nil || saved.Persistence.SessionID != "sess-ext" || nativeSessionHandle(*saved) != file {
+		t.Fatalf("session file not durable after refresh: %+v err=%v", saved, err)
 	}
 }
 

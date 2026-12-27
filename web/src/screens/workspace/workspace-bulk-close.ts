@@ -1,12 +1,50 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { TerminalClient } from "@/daemon/daemon-connection";
+import type { CloseItemsResponse } from "@/protocol/messages";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { i18n } from "@/i18n/i18next";
 
+export interface BulkCloseAgentTab {
+  tabId: string;
+  agentId: string;
+}
+
+export interface BulkCloseTerminalTab {
+  tabId: string;
+  terminalId: string;
+}
+
+export interface BulkCloseOtherTab {
+  tabId: string;
+  target: WorkspaceTabDescriptor["target"];
+}
+
 export interface BulkClosableTabGroups {
-  archiveAgentTabs: Array<{ tabId: string; agentId: string }>;
-  layoutOnlyAgentTabs: Array<{ tabId: string; agentId: string }>;
-  terminalTabs: Array<{ tabId: string; terminalId: string }>;
-  otherTabs: Array<{ tabId: string; target: WorkspaceTabDescriptor["target"] }>;
+  archiveAgentTabs: BulkCloseAgentTab[];
+  layoutOnlyAgentTabs: BulkCloseAgentTab[];
+  terminalTabs: BulkCloseTerminalTab[];
+  otherTabs: BulkCloseOtherTab[];
+}
+
+export type BulkCloseArchivedAgent = CloseItemsResponse["payload"]["agents"][number];
+
+export type BulkCloseArchiveFailure =
+  | { kind: "layout" }
+  | { kind: "connection" }
+  | { kind: "omitted" }
+  | { kind: "rejected"; error: unknown };
+
+export interface BulkCloseWorkspaceTabsResult {
+  archivedAgents: BulkCloseArchivedAgent[];
+  failedAgentTabs: BulkCloseAgentTab[];
+  failure: BulkCloseArchiveFailure | null;
+}
+
+export type BulkCloseAgentTabPolicy = "archive" | "layout-only" | "non-closable" | "unavailable";
+
+interface PlanBulkCloseRetryInput {
+  failedTabs: ReadonlyArray<BulkCloseAgentTab>;
+  openTabs: ReadonlyArray<Pick<WorkspaceTabDescriptor, "tabId" | "target">>;
+  resolvePolicy: (agentId: string) => BulkCloseAgentTabPolicy;
 }
 
 export interface BulkCloseConfirmationLabels {
@@ -34,17 +72,18 @@ export const DEFAULT_BULK_CLOSE_CONFIRMATION_LABELS: BulkCloseConfirmationLabels
   agents: ({ agents }) => `This will archive ${agents} agent(s).`,
 };
 
-interface CloseWorkspaceTabWithCleanupInput {
+export interface CloseWorkspaceTabWithCleanupInput {
   tabId: string;
   target?: WorkspaceTabDescriptor["target"];
 }
 
-interface CloseBulkWorkspaceTabsInput {
-  connection: Pick<DaemonConnection, "closeItems"> | null;
+export interface CloseBulkWorkspaceTabsInput {
+  connection: Pick<TerminalClient, "closeItems"> | null;
   groups: BulkClosableTabGroups;
   closeTab: (tabId: string, action: () => Promise<void>) => Promise<void>;
   closeWorkspaceTabWithCleanup: (input: CloseWorkspaceTabWithCleanupInput) => void;
-  closeLayoutOnlyAgent: (agentId: string) => Promise<void>;
+  closeLayoutOnlyAgent: (agentId: string, isCurrent: () => boolean) => Promise<void>;
+  isCurrent: () => boolean;
   logLabel: string;
   warn?: (message: string, payload: object) => void;
 }
@@ -82,6 +121,33 @@ export function classifyBulkClosableTabs(
     groups.otherTabs.push({ tabId: tab.tabId, target: tab.target });
   }
 
+  return groups;
+}
+
+export function planBulkCloseRetry(input: PlanBulkCloseRetryInput): BulkClosableTabGroups {
+  const groups: BulkClosableTabGroups = {
+    archiveAgentTabs: [],
+    layoutOnlyAgentTabs: [],
+    terminalTabs: [],
+    otherTabs: [],
+  };
+  const openTabsById = new Map(input.openTabs.map((tab) => [tab.tabId, tab]));
+  for (const failedTab of input.failedTabs) {
+    const openTab = openTabsById.get(failedTab.tabId);
+    if (
+      !openTab ||
+      openTab.target.kind !== "agent" ||
+      openTab.target.agentId !== failedTab.agentId
+    ) {
+      continue;
+    }
+    const policy = input.resolvePolicy(failedTab.agentId);
+    if (policy === "archive") {
+      groups.archiveAgentTabs.push({ ...failedTab });
+    } else if (policy === "layout-only") {
+      groups.layoutOnlyAgentTabs.push({ ...failedTab });
+    }
+  }
   return groups;
 }
 
@@ -125,63 +191,89 @@ export function buildBulkCloseConfirmationMessage(
   return labels.agents({ agents: archiveAgentTabs.length });
 }
 
-export async function closeBulkWorkspaceTabs(input: CloseBulkWorkspaceTabsInput): Promise<void> {
-  const {
-    connection,
-    groups,
-    closeTab,
-    closeWorkspaceTabWithCleanup,
-    closeLayoutOnlyAgent,
-    logLabel,
-    warn,
-  } = input;
-  const hasDestructiveTabs = groups.archiveAgentTabs.length > 0 || groups.terminalTabs.length > 0;
-
-  for (const { tabId, agentId } of groups.layoutOnlyAgentTabs) {
-    await closeTab(tabId, async () => {
+export async function closeBulkWorkspaceTabs(
+  input: CloseBulkWorkspaceTabsInput,
+): Promise<BulkCloseWorkspaceTabsResult> {
+  const { connection, groups, closeTab, closeLayoutOnlyAgent, logLabel, isCurrent, warn } = input;
+  function closeWorkspaceTabWithCleanup(tab: CloseWorkspaceTabWithCleanupInput) {
+    if (isCurrent()) input.closeWorkspaceTabWithCleanup(tab);
+  }
+  const failedAgentTabs: BulkCloseAgentTab[] = [];
+  for (const tab of groups.layoutOnlyAgentTabs) {
+    if (!isCurrent()) break;
+    await closeTab(tab.tabId, async () => {
       try {
-        await closeLayoutOnlyAgent(agentId);
+        await closeLayoutOnlyAgent(tab.agentId, isCurrent);
       } catch (error) {
-        warn?.(`[WorkspaceScreen] Failed to close subagent tab ${logLabel}`, { error, agentId });
+        failedAgentTabs.push(tab);
+        warn?.(`[WorkspaceScreen] Failed to close subagent tab ${logLabel}`, {
+          error,
+          agentId: tab.agentId,
+        });
         return;
       }
       closeWorkspaceTabWithCleanup({
-        tabId,
-        target: { kind: "agent", agentId },
+        tabId: tab.tabId,
+        target: { kind: "agent", agentId: tab.agentId },
       });
     });
   }
 
-  if (hasDestructiveTabs && connection) {
-    void connection
-      .closeItems({
-        agentIds: groups.archiveAgentTabs.map((tab) => tab.agentId),
-        terminalIds: groups.terminalTabs.map((tab) => tab.terminalId),
-      })
-      .catch((error) => {
-        warn?.(`[WorkspaceScreen] Failed to bulk close tabs ${logLabel}`, { error });
-      });
-  } else if (hasDestructiveTabs) {
-    warn?.(`[WorkspaceScreen] Failed to bulk close tabs ${logLabel}`, {
-      error: new Error(i18n.t("common.errors.daemonConnectionUnavailable")),
-    });
-  }
+  const result: BulkCloseWorkspaceTabsResult = {
+    archivedAgents: [],
+    failedAgentTabs,
+    failure: failedAgentTabs.length ? { kind: "layout" } : null,
+  };
+  if (!isCurrent()) return result;
 
+  const agentIds = groups.archiveAgentTabs.map((tab) => tab.agentId);
+  const terminalIds = groups.terminalTabs.map((tab) => tab.terminalId);
+  const closeItems = async (): Promise<Set<string>> => {
+    if (!connection) {
+      warn?.(`[WorkspaceScreen] Failed to bulk close tabs ${logLabel}`, {
+        error: new Error(i18n.t("common.errors.daemonConnectionUnavailable")),
+      });
+      if (agentIds.length) {
+        result.failedAgentTabs.push(...groups.archiveAgentTabs);
+        result.failure = { kind: "connection" };
+      }
+      return new Set();
+    }
+    let response: CloseItemsResponse["payload"];
+    try {
+      response = await connection.closeItems({ agentIds, terminalIds });
+    } catch (error) {
+      warn?.(`[WorkspaceScreen] Failed to bulk close tabs ${logLabel}`, { error });
+      if (agentIds.length) {
+        result.failedAgentTabs.push(...groups.archiveAgentTabs);
+        result.failure = { kind: "rejected", error };
+      }
+      return new Set();
+    }
+    if (!agentIds.length) return new Set();
+    const requested = new Set(agentIds);
+    result.archivedAgents = response.agents.filter(
+      (agent) => requested.has(agent.agentId) && Number.isFinite(Date.parse(agent.archivedAt)),
+    );
+    const archived = new Set(result.archivedAgents.map((agent) => agent.agentId));
+    const omitted = groups.archiveAgentTabs.filter((tab) => !archived.has(tab.agentId));
+    if (omitted.length) {
+      result.failedAgentTabs.push(...omitted);
+      result.failure = { kind: "omitted" };
+      warn?.(`[WorkspaceScreen] Bulk close did not archive all agents ${logLabel}`, {
+        agentIds: omitted.map((tab) => tab.agentId),
+      });
+    }
+    return archived;
+  };
+
+  // Terminals and passive tabs close immediately. Only an Agent archive
+  // depends on the response; keep its tab pending until the host confirms it.
+  const outcome = agentIds.length || terminalIds.length ? closeItems() : null;
   await Promise.all([
-    ...groups.archiveAgentTabs.map(({ tabId, agentId }) =>
-      closeTab(tabId, async () => {
-        closeWorkspaceTabWithCleanup({
-          tabId,
-          target: { kind: "agent", agentId },
-        });
-      }),
-    ),
     ...groups.terminalTabs.map(({ tabId, terminalId }) =>
       closeTab(tabId, async () => {
-        closeWorkspaceTabWithCleanup({
-          tabId,
-          target: { kind: "terminal", terminalId },
-        });
+        closeWorkspaceTabWithCleanup({ tabId, target: { kind: "terminal", terminalId } });
       }),
     ),
     ...groups.otherTabs.map(({ tabId, target }) =>
@@ -189,5 +281,15 @@ export async function closeBulkWorkspaceTabs(input: CloseBulkWorkspaceTabsInput)
         closeWorkspaceTabWithCleanup({ tabId, target });
       }),
     ),
+    ...(connection ? groups.archiveAgentTabs : []).map(({ tabId, agentId }) =>
+      closeTab(tabId, async () => {
+        const archived = await outcome;
+        if (archived?.has(agentId)) {
+          closeWorkspaceTabWithCleanup({ tabId, target: { kind: "agent", agentId } });
+        }
+      }),
+    ),
   ]);
+  if (agentIds.length) await outcome;
+  return result;
 }

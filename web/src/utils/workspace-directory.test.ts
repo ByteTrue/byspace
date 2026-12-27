@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { requireWorkspaceDirectory, resolveWorkspaceDirectory } from "./workspace-directory";
+import { requireWorkspaceDirectory, resolveWorkspaceDirectory } from "./workspace-identity";
 
 describe("resolveWorkspaceDirectory", () => {
   it("canonicalizes a workspace directory and returns null when blank", () => {

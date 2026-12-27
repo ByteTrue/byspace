@@ -12,7 +12,7 @@ func agyPollingSession(t *testing.T, files agyTranscriptFiles) *ACPSession {
 	t.Helper()
 	dir := t.TempDir()
 	agyWriteSteps(t, dir, "root", false)
-	s := &ACPSession{provider: "agy"}
+	s := &ACPSession{provider: "agy", preset: "agy"}
 	root := &agyOwner{id: "root", reader: agyTranscript{base: dir, id: "root", path: agyTranscriptPath(dir, "root"), files: files}}
 	s.agy = &agySubagents{session: s, root: root, order: []*agyOwner{root}, ready: true,
 		calls: map[string]*agyInvocation{"spawn": {name: "invoke_subagent"}}}

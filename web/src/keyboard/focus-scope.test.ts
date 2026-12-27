@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resolveKeyboardFocusScope } from "./focus-scope";
 
-class FakeNode {
+class FakeNode extends EventTarget {
   parentElement: FakeElement | null = null;
 }
 
@@ -52,7 +52,7 @@ describe("resolveKeyboardFocusScope", () => {
   it("resolves terminal scope from the direct keyboard event target", () => {
     const target = new FakeElement({ selectors: [".xterm"] });
     const scope = resolveKeyboardFocusScope({
-      target: target as unknown as EventTarget,
+      target,
       commandCenterOpen: false,
     });
     expect(scope).toBe("terminal");

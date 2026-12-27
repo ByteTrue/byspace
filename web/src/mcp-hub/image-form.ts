@@ -18,6 +18,7 @@ import {
   type McpHubHeaderEdit,
   type McpHubHeaderRow,
 } from "./headers";
+import { isAbsolutePath } from "@/lib/path";
 import { mcpHubUrlError } from "./url";
 
 // The Image section of the MCP Hub settings form: image vendors with the default vendor, model and
@@ -361,10 +362,6 @@ function optionalUrlError(value: string): McpHubImageFieldError | null {
 // The daemon's host decides which paths are absolute, and a remote app can't tell which OS
 // that is, so this accepts a POSIX path as well as a Windows drive or UNC path. The daemon has the
 // last word.
-function isAbsolutePath(value: string): boolean {
-  return value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\");
-}
-
 function outputDirError(value: string): McpHubImageFieldError | null {
   const trimmed = value.trim();
   return trimmed && !isAbsolutePath(trimmed) ? "notAbsolute" : null;

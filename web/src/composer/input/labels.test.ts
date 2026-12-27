@@ -11,7 +11,7 @@ const translations: Record<string, string> = {
   "composer.input.send": "Send",
 };
 
-const t = ((key: string) => translations[key] ?? key) as never;
+const t = (key: string) => translations[key] ?? key;
 
 describe("composer input labels", () => {
   it("resolves submit accessibility labels from translations", () => {

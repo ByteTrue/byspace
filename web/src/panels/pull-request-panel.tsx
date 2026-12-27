@@ -7,6 +7,7 @@ import { usePaneContext } from "@/panels/pane-context";
 import { definePanel, type PanelPresentation } from "@/panels/panel-registry";
 import { PullRequestContent, usePullRequestData } from "@/panels/pull-request";
 import { useWorkspaceDirectory } from "@/stores/session-store-hooks";
+import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 
 function CenteredMessage({ children }: { children: string }) {
   return <div className="flex flex-1 items-center justify-center p-4 text-sm">{children}</div>;
@@ -20,9 +21,14 @@ const pullRequestPanelPresentation = {
 } satisfies PanelPresentation;
 
 function usePullRequestPanelDescriptor(
-  _target: { kind: "pull_request" },
+  target: WorkspaceTabTarget,
   context: { serverId: string; workspaceId: string },
 ) {
+  if (target.kind !== "pull_request") {
+    throw new Error(
+      `Pull request panel descriptor requires pull_request target, got ${target.kind}`,
+    );
+  }
   const { t } = useTranslation();
   const cwd = useWorkspaceDirectory(context.serverId, context.workspaceId) ?? "";
   const prPane = usePullRequestData({ serverId: context.serverId, cwd, timelineEnabled: false });

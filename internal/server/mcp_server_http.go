@@ -6,14 +6,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 )
 
 const mcpOAuthBodyLimit = 16 * 1024
 const mcpFormBodyLimit = 16 * 1024
-
-var mcpBearerTokenPattern = regexp.MustCompile(`(?i)^Bearer\s+(\S+)\s*$`)
 
 type mcpServerHTTPHandler struct {
 	r          *mcpServerRuntime
@@ -81,11 +78,7 @@ func redirectMCPPage(w http.ResponseWriter, location string) {
 }
 
 func mcpBearerToken(rq *http.Request) (string, bool) {
-	match := mcpBearerTokenPattern.FindStringSubmatch(rq.Header.Get("Authorization"))
-	if match == nil {
-		return "", false
-	}
-	return match[1], true
+	return ExtractHTTPBearerToken(rq.Header.Get("Authorization"))
 }
 
 func mcpAcceptedKinds(auth mcpServerAuth) map[string]struct{} {

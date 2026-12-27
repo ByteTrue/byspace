@@ -70,11 +70,20 @@ func (s *ACPSession) modelChoicesLocked() []ModeDefinition {
 	return choices
 }
 
-// ResolveACPModelSelection recognizes saved Antigravity stream-json selections only when
+// RestoreACPSelection reports whether native load needs the saved model controls.
+func (spec ProviderSpec) RestoreACPSelection() bool {
+	return acpPresetFor(spec.acpPreset).restoreSavedSelection
+}
+
+func (spec ProviderSpec) ResolveModelSelection(modelID string, modelIDs []string) (string, string) {
+	return resolveACPModelSelection(spec.acpPreset, modelID, modelIDs)
+}
+
+// resolveACPModelSelection recognizes saved Antigravity stream-json selections only when
 // the negotiated catalog has the base model but not the exact suffix-bearing ID.
 // The caller must select the base before checking whether the returned thinking level exists.
-func ResolveACPModelSelection(providerID, modelID string, modelIDs []string) (string, string) {
-	if providerID != "agy" && providerID != "antigravity" || slices.Contains(modelIDs, modelID) {
+func resolveACPModelSelection(providerID, modelID string, modelIDs []string) (string, string) {
+	if !acpPresetFor(providerID).suffixModelSelection || slices.Contains(modelIDs, modelID) {
 		return modelID, ""
 	}
 	index := strings.LastIndexByte(modelID, '-')

@@ -288,6 +288,9 @@ func (s *MockSession) SetNextOptimisticMessageID(id string) {
 // The phases mirror node: the user message lands first (so the client can render the optimistic bubble
 // merge), then reasoning and text stream on the model's cadence, then the turn completes.
 func (s *MockSession) Prompt(ctx context.Context, message string, images []sdk.ImageContent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	if s.activeTurnID != "" {
 		s.mu.Unlock()
@@ -332,7 +335,7 @@ func (s *MockSession) Prompt(ctx context.Context, message string, images []sdk.I
 		return nil
 	}
 
-	return s.startTurn(ctx, message)
+	return s.startTurn(message)
 }
 
 // Steer appends to the running turn.
@@ -558,12 +561,19 @@ func (s *MockSession) Close() error {
 // Close the daemon asked for, and the daemon has to tell those two apart.
 func (s *MockSession) SimulateProcessExit(reason string) {
 	s.mu.Lock()
+	cancel := s.cancel
+	if s.activeTurnID != "" {
+		s.endTurnLocked(s.activeTurnID)
+	}
 	s.status = "closed"
 	s.lastError = reason
-	s.activeTurnID = ""
-	s.activeTurnAssistantMsg = ""
 	s.turnToken = ""
 	s.mu.Unlock()
+	// Stop the turn worker without reporting an interrupt. The exit itself
+	// is the only terminal event, even when the prompt was withheld.
+	if cancel != nil {
+		cancel()
+	}
 	s.emit(map[string]any{
 		"type":  "process_exit",
 		"error": reason,
@@ -666,7 +676,7 @@ func toTimelineItem(item map[string]any) sdk.TimelineItem {
 // Order matters and mirrors node: user message, then turn_started, then reasoning and text deltas, then
 // completion. The client merges its optimistic bubble on the user message's optimisticMessageId, and treats
 // turn_started as the moment the run is legitimately in progress.
-func (s *MockSession) startTurn(ctx context.Context, message string) error {
+func (s *MockSession) startTurn(message string) error {
 	profile := ResolveMockModel(s.modelID)
 
 	s.mu.Lock()
@@ -683,7 +693,10 @@ func (s *MockSession) startTurn(ctx context.Context, message string) error {
 	s.turnStarted = false
 	finished := make(chan struct{})
 	s.finished = finished
-	turnCtx, cancel := context.WithCancel(ctx)
+	// The prompt RPC owns admission, not the accepted turn. Closing a CLI
+	// connection or reloading a tab must not bypass Abort's turn_canceled
+	// event. Abort and Close can still interrupt the session's work.
+	turnCtx, cancel := context.WithCancel(context.Background())
 	s.cancel = cancel
 	optimisticMessageID := s.nextOptimisticMessageID
 	s.nextOptimisticMessageID = ""
@@ -705,6 +718,16 @@ func (s *MockSession) startTurn(ctx context.Context, message string) error {
 	// duplicate-bubble bugs live. Both go through the same emit path so the client cannot tell them apart
 	// except by sequence.
 	directives := ParseMockDirectives(message)
+	if directives.RewindError != "" || directives.SteerAmbiguousFailures > 0 {
+		s.mu.Lock()
+		if directives.RewindError != "" {
+			s.rewindError = directives.RewindError
+		}
+		if directives.SteerAmbiguousFailures > 0 {
+			s.remainingSteerFailures = directives.SteerAmbiguousFailures
+		}
+		s.mu.Unlock()
+	}
 
 	// "Emit N assistant messages before synthetic user message" is its own turn shape in node, not a
 	// prefix on the default one: it streams N pre-echo messages, then the user message, then finishes
@@ -848,6 +871,16 @@ func (s *MockSession) runScriptedTurn(
 		s.runStreamingAssistantTurn(ctx, turnID, assistantMsgID, s.streamingResponse)
 		return
 	}
+	if directives.StreamAssistantResponse && s.assistantResponse != "" {
+		intervalMs := s.streamingIntervalMs
+		if directives.StreamAssistantResponseIntervalMs > 0 {
+			intervalMs = directives.StreamAssistantResponseIntervalMs
+		}
+		s.runStreamingAssistantTurnWithInterval(
+			ctx, turnID, assistantMsgID, s.assistantResponse, time.Duration(intervalMs)*time.Millisecond,
+		)
+		return
+	}
 	if s.assistantResponse != "" {
 		s.emitSettledAssistantTurn(turnID, assistantMsgID, s.assistantResponse)
 		return
@@ -937,7 +970,13 @@ func (s *MockSession) runScriptedTurn(
 		return
 	}
 
-	s.runCycleStream(ctx, turnID, assistantMsgID, profile, interval)
+	reasoningRepeat := directives.ReasoningRepeat
+	if reasoningRepeat <= 0 {
+		s.mu.Lock()
+		reasoningRepeat = s.reasoningRepeat
+		s.mu.Unlock()
+	}
+	s.runCycleStream(ctx, turnID, assistantMsgID, profile, interval, reasoningRepeat)
 }
 
 // failTurn ends the turn with a failure. Node's scripted failure resolves the run normally; the
@@ -966,6 +1005,7 @@ func (s *MockSession) runCycleStream(
 	assistantMsgID string,
 	profile MockModel,
 	interval time.Duration,
+	reasoningRepeat int,
 ) {
 	started := time.Now()
 	duration := time.Duration(profile.DurationMs) * time.Millisecond
@@ -990,12 +1030,11 @@ func (s *MockSession) runCycleStream(
 				cycle++
 				s.mu.Lock()
 				s.usageCycle = cycle
-				repeat := s.reasoningRepeat
 				s.mu.Unlock()
 				if profile.Burst != nil {
 					queue = buildMockBurstyQueue(cycle)
 				} else {
-					queue = buildMockCycleQueue(turnID, cycle, repeat)
+					queue = buildMockCycleQueue(turnID, cycle, reasoningRepeat)
 				}
 			}
 			event := queue[0]
@@ -1051,7 +1090,18 @@ func (s *MockSession) runStreamingAssistantTurn(
 	assistantMsgID string,
 	finalText string,
 ) {
-	interval := time.Duration(s.streamingIntervalMs) * time.Millisecond
+	s.runStreamingAssistantTurnWithInterval(
+		ctx, turnID, assistantMsgID, finalText, time.Duration(s.streamingIntervalMs)*time.Millisecond,
+	)
+}
+
+func (s *MockSession) runStreamingAssistantTurnWithInterval(
+	ctx context.Context,
+	turnID string,
+	assistantMsgID string,
+	finalText string,
+	interval time.Duration,
+) {
 	for _, token := range mockTokenize(finalText) {
 		s.appendItem(sdk.TimelineItem{
 			Type:      "assistant_message",

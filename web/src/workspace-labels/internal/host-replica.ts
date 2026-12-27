@@ -19,12 +19,20 @@ export class HostWorkspaceLabelReplica {
     };
   }
 
-  applyList(payload: WorkspaceLabelListPayload): void {
+  applyList(payload: WorkspaceLabelListPayload): boolean {
+    if (
+      this.cursor &&
+      payload.sync.generation === this.cursor.generation &&
+      payload.sync.headSeq < this.cursor.afterSeq
+    ) {
+      return false;
+    }
     if (payload.sync.mode === "snapshot") this.labels.clear();
     for (const removal of payload.sync.removals)
       this.labels.delete(workspaceLabelKey(removal.name));
     for (const label of payload.labels) this.labels.set(workspaceLabelKey(label.name), label);
     this.cursor = { generation: payload.sync.generation, afterSeq: payload.sync.headSeq };
+    return true;
   }
 
   applyUpdate(message: WorkspaceLabelUpdate): boolean {

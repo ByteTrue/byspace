@@ -1,9 +1,9 @@
 import {
   NEW_WORKSPACE_PICKER_ATTACHMENT_OWNER,
-  type AttachmentMetadata,
   type UserComposerAttachment,
 } from "@/attachments/types";
 import { z } from "zod";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 export const DRAFT_STORE_VERSION = 6;
 export const FINALIZED_DRAFT_TTL_MS = 5 * 60 * 1000;
@@ -143,21 +143,14 @@ export function isCanonicalDraftInput(value: unknown): value is CanonicalDraftIn
   return CanonicalDraftInputSchema.safeParse(value).success;
 }
 
-export function toDraftInputIfReady(
-  record: DraftRecord | null | undefined,
-): DraftInput | undefined {
-  if (!record) {
-    return undefined;
-  }
-  if (record.lifecycle !== "active") {
-    return undefined;
-  }
-  if (!isCanonicalDraftInput(record.input)) {
+export function toDraftInputIfReady(record: unknown): DraftInput | undefined {
+  const parsed = DraftRecordSchema.safeParse(record);
+  if (!parsed.success || parsed.data.lifecycle !== "active") {
     return undefined;
   }
   return {
-    text: record.input.text,
-    attachments: record.input.attachments.map(normalizeComposerAttachment),
+    text: parsed.data.input.text,
+    attachments: parsed.data.input.attachments.map(normalizeComposerAttachment),
   };
 }
 

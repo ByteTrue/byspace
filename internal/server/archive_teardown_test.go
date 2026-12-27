@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -16,7 +18,7 @@ import (
 // Archiving used to write ArchivedAt and nothing else, leaving agents spending tokens and terminals
 // holding a pty for a workspace the user just archived.
 func TestTeardownArchivedWorkspaceArchivesAgents(t *testing.T) {
-	srv := newCleanTestServer(t)
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
 	dir := t.TempDir()
 
 	ws := store.WorkspaceRecord{
@@ -26,13 +28,19 @@ func TestTeardownArchivedWorkspaceArchivesAgents(t *testing.T) {
 	if err := srv.store.UpsertWorkspace(ws); err != nil {
 		t.Fatal(err)
 	}
+	// Only this workspace's agents: another one must be untouched.
+	if err := srv.store.UpsertAgent(store.AgentRecord{
+		ID: "agt_other", Provider: "pi", Cwd: filepath.Join(dir, "x"), WorkspaceID: "ws_2", LastStatus: "idle",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := srv.store.UpsertAgent(store.AgentRecord{
 		ID: "agt_1", Provider: "pi", Cwd: dir, WorkspaceID: "ws_1", LastStatus: "idle",
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := srv.teardownArchivedWorkspace(context.Background(), "ws_1", "2026-02-01T00:00:00Z"); err != nil {
+	if _, err := srv.archiveWorkspaces(t.Context(), []string{"ws_1"}, "2026-02-01T00:00:00Z"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -42,15 +50,6 @@ func TestTeardownArchivedWorkspaceArchivesAgents(t *testing.T) {
 	}
 	if record.ArchivedAt == nil {
 		t.Fatal("the agent was left running in an archived workspace")
-	}
-	// Only this workspace's agents: another one must be untouched.
-	if err := srv.store.UpsertAgent(store.AgentRecord{
-		ID: "agt_other", Provider: "pi", Cwd: filepath.Join(dir, "x"), WorkspaceID: "ws_2", LastStatus: "idle",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := srv.teardownArchivedWorkspace(context.Background(), "ws_1", "2026-02-01T00:00:00Z"); err != nil {
-		t.Fatal(err)
 	}
 	other, err := srv.store.GetAgent("agt_other")
 	if err != nil {
@@ -75,7 +74,149 @@ type blockedArchiveSession struct{ successfulNativeArchiveSession }
 
 func (s blockedArchiveSession) Close() error {
 	_ = s.ManagedSession.Close()
-	return errors.New("provider tree still alive")
+	return errors.New("provider tree still alive: private-provider-diagnostic")
+}
+
+// While delivering an event ACP and Codex can acknowledge Close before the
+// subscriber has returned. Only CloseAndWait signals the end of delivery.
+type deliveringArchiveSession struct {
+	*recordingNativeSession
+	deliveryDone chan struct{}
+}
+
+func (s *deliveringArchiveSession) Close() error { return nil }
+
+func (s *deliveringArchiveSession) CloseAndWait() error {
+	<-s.deliveryDone
+	return s.recordingNativeSession.Close()
+}
+
+func TestAgentArchiveWaitsForProviderDeliveryBeforeReopening(t *testing.T) {
+	for _, target := range []string{"root", "child"} {
+		t.Run(target, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				srv := newAgentCreateTestServer(t)
+				root := seedArchiveAgent(t, srv, store.AgentRecord{ID: "root", Cwd: t.TempDir()})
+				child := seedArchiveAgent(t, srv, store.AgentRecord{ID: "child", Cwd: root.Cwd, Labels: map[string]string{ParentAgentIDLabel: root.ID}})
+				rec := map[string]store.AgentRecord{root.ID: root, child.ID: child}[target]
+				peer := &deliveringArchiveSession{newRecordingNativeSession(), make(chan struct{})}
+				if _, err := srv.registerAgentSession(rec, peer); err != nil {
+					t.Fatal(err)
+				}
+				archived := make(chan error, 1)
+				go func() { archived <- srv.archiveAgentByID(t.Context(), root.ID, "archive") }()
+				synctest.Wait()
+				if saved, err := srv.store.GetAgent(target); err != nil || saved == nil || saved.ArchivedAt == nil {
+					t.Errorf("expected a committed archive before provider drain: %+v %v", saved, err)
+				}
+				reopened := make(chan error, 1)
+				go func() {
+					_, err := srv.unarchiveAgent(t.Context(), target)
+					reopened <- err
+				}()
+				synctest.Wait()
+				if saved, err := srv.store.GetAgent(target); err != nil || saved == nil || saved.ArchivedAt == nil {
+					t.Errorf("reopened while the old session was still delivering: %+v %v", saved, err)
+				}
+				if err := srv.checkDirectoryWriters(root.Cwd); err == nil {
+					t.Error("checkout released while a provider callback was still running")
+				}
+				close(peer.deliveryDone)
+				if err := <-archived; err != nil {
+					t.Fatal(err)
+				}
+				if err := <-reopened; err != nil {
+					t.Fatal(err)
+				}
+				if saved, err := srv.store.GetAgent(target); err != nil || saved == nil || saved.ArchivedAt != nil || peer.closes() != 1 {
+					t.Fatalf("reopen after provider drain: %+v %v closes=%d", saved, err, peer.closes())
+				}
+				nativeCalls(t, peer.recordingNativeSession, []bool{true})
+			})
+		})
+	}
+}
+
+type delayedArchiveClose struct {
+	providers.ManagedSession
+	started chan struct{}
+	release chan struct{}
+}
+
+func (s *delayedArchiveClose) CloseAndWait() error {
+	s.started <- struct{}{}
+	<-s.release
+	return nil
+}
+
+func TestServerCloseBoundsPendingArchiveShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+		t.Setenv("BYSPACE_NODE_ENV", "development")
+		srv, err := New(isolatedServerOptions(t, Options{HomeDir: t.TempDir(), Version: "test", SkipProviderCatalogWarmup: true}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		peer := &delayedArchiveClose{
+			ManagedSession: newRecordingNativeSession(),
+			started:        make(chan struct{}, 2), release: make(chan struct{}),
+		}
+		release := sync.OnceFunc(func() { close(peer.release) })
+		shutdown := sync.OnceValue(srv.Close)
+		defer func() {
+			release()
+			_ = shutdown()
+		}()
+		rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "shutdown", Cwd: t.TempDir()})
+		if _, err := srv.registerAgentSession(rec, peer); err != nil {
+			t.Fatal(err)
+		}
+		if err := srv.archiveAgentByID(t.Context(), rec.ID, "archive"); err == nil || !strings.Contains(err.Error(), "timed out") {
+			t.Fatalf("expected committed archive with pending provider close: %v", err)
+		}
+		<-peer.started
+		done := make(chan error, 1)
+		go func() { done <- shutdown() }()
+		select {
+		case err := <-done:
+			if err == nil || !strings.Contains(err.Error(), "timed out") {
+				t.Errorf("shutdown did not report a still-running provider: %v", err)
+			}
+		case <-time.After(time.Minute):
+			t.Error("server shutdown did not bound the pending archive close")
+			release()
+			<-done
+		}
+		select {
+		case <-peer.started:
+			t.Error("server started another close while the first was still blocked")
+		default:
+		}
+	})
+}
+
+func TestWorkspaceArchiveRetryJoinsTimedOutClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		peer := &delayedArchiveClose{started: make(chan struct{}, 2), release: make(chan struct{})}
+		mp := &managedAgent{session: peer}
+		// The virtual clock advances to the shutdown deadline while the peer is blocked.
+		if err := mp.closeForArchive(); err == nil || !strings.Contains(err.Error(), "timed out") {
+			t.Fatalf("did not report the shutdown deadline: %v", err)
+		}
+		<-peer.started
+		retry := make(chan error, 1)
+		go func() { retry <- mp.closeForArchive() }()
+		synctest.Wait()
+		select {
+		case <-peer.started:
+			t.Error("started a second close while the first was still running")
+		default:
+		}
+		close(peer.release)
+		if err := <-retry; err != nil {
+			t.Fatalf("could not join the first shutdown: %v", err)
+		}
+	})
 }
 
 type deadlineArchiveSession struct{ providers.ManagedSession }
@@ -98,10 +239,104 @@ func TestWorkspaceArchiveBoundsNativeCommits(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.mu.Lock()
-	srv.agents[rec.ID] = &managedPi{record: rec, session: deadlineArchiveSession{providers.StartMockSession(providers.MockLaunchOptions{Cwd: dir})}}
+	srv.agents[rec.ID] = &managedAgent{record: rec, session: deadlineArchiveSession{providers.StartMockSession(providers.MockLaunchOptions{Cwd: dir})}}
 	srv.mu.Unlock()
 	if result := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID)); result["error"] != nil {
 		t.Fatal(result)
+	}
+}
+
+func TestWorkspaceArchiveCannotDeleteCheckoutHeldByAnEarlierFailedClose(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	dir := createTestWorktree(t, srv)
+	_, ws, err := srv.ensureWorkspaceForCwd(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "earlier-archive", WorkspaceID: ws.WorkspaceID, Cwd: dir})
+	peer := &retryArchiveCloseSession{recordingNativeSession: newRecordingNativeSession()}
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.archiveAgentByID(t.Context(), rec.ID, "single"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected the first shutdown to fail: %v", err)
+	}
+	ack := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID))
+	left, _ := ack["directoryLeftBehind"].(map[string]any)
+	if ack["error"] != nil || ack["archivedAt"] == nil || left["path"] != dir || !isDirectory(dir) {
+		t.Fatalf("lost checkout still held by an archived agent: %+v exists=%v", ack, isDirectory(dir))
+	}
+	if err := srv.archiveAgentByID(t.Context(), rec.ID, "finish-cleanup"); err != nil {
+		t.Fatal(err)
+	}
+	if peer.attempts != 2 || peer.closes() != 1 {
+		t.Fatalf("cleanup owner was lost: attempts=%d closes=%d", peer.attempts, peer.closes())
+	}
+	nativeCalls(t, peer.recordingNativeSession, []bool{true})
+	if err := srv.restoreWorkspace(t.Context(), ws.WorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+	ack = archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID))
+	if ack["error"] != nil || ack["archivedAt"] == nil || ack["directoryLeftBehind"] != nil || isDirectory(dir) {
+		t.Fatalf("checkout remained blocked after a successful cleanup: %+v exists=%v", ack, isDirectory(dir))
+	}
+}
+
+func TestWorkspaceArchiveCannotDeleteCheckoutDuringSingleAgentClose(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	dir := createTestWorktree(t, srv)
+	_, ws, err := srv.ensureWorkspaceForCwd(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "closing", WorkspaceID: ws.WorkspaceID, Cwd: dir})
+	peer := newRecordingNativeSession()
+	attachRecordingSession(t, srv, rec, peer)
+	// A provider can synchronously deliver callbacks from Close. Teardown of
+	// the checkout cannot depend on the callback returning first.
+	var result workspaceOperationResult
+	peer.onClose(func() error {
+		result = srv.reserveWorkspaceOperation(t.Context(), archiveOperation, []string{ws.WorkspaceID}, false, "", "workspace")()
+		return nil
+	})
+	if err := srv.archiveAgentByID(t.Context(), rec.ID, "single"); err != nil {
+		t.Fatal(err)
+	}
+	if result.err != nil || result.archivedAt == nil || result.left == nil || result.left.Path != dir || !isDirectory(dir) {
+		t.Fatalf("checkout removed inside an unfinished close: %+v exists=%v", result, isDirectory(dir))
+	}
+	if peer.closes() != 1 {
+		t.Fatalf("provider closed %d times", peer.closes())
+	}
+}
+
+func TestMCPWorkspaceArchiveCannotRemoveDirectoryWhileArchivedAgentIsClosing(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	_, ws, err := srv.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.IsBySpaceOwnedDirectory = true
+	if err := srv.store.UpsertWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(ws.Cwd, "child")
+	if err := os.Mkdir(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "pending-close", WorkspaceID: ws.WorkspaceID, Cwd: child})
+	peer := &retryArchiveCloseSession{recordingNativeSession: newRecordingNativeSession()}
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.archiveAgentByID(t.Context(), rec.ID, "single"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected the first shutdown to fail: %v", err)
+	}
+	runtime := &mcpServerRuntime{s: srv}
+	blocked, result, err := runtime.mcpArchiveWorkspace(t.Context(), map[string]any{"workspaceId": ws.WorkspaceID, "force": true})
+	left, _ := result["directoryLeftBehind"].(map[string]any)
+	if err != nil || blocked != nil || result["removedDirectory"] != false || left["path"] != ws.Cwd || !isDirectory(child) {
+		t.Fatalf("managed directory removed despite earlier failed close: %+v blocked=%v err=%v exists=%v", result, blocked, err, isDirectory(child))
 	}
 }
 
@@ -122,7 +357,7 @@ func TestArchivePreservesDirectoryWhenProviderShutdownFails(t *testing.T) {
 	}
 	session := blockedArchiveSession{successfulNativeArchiveSession{providers.StartMockSession(providers.MockLaunchOptions{Cwd: dir})}}
 	srv.mu.Lock()
-	srv.agents[rec.ID] = &managedPi{record: rec, session: session}
+	srv.agents[rec.ID] = &managedAgent{record: rec, session: session}
 	srv.mu.Unlock()
 	result := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, ws.WorkspaceID))
 	left, _ := result["directoryLeftBehind"].(map[string]any)
@@ -130,24 +365,30 @@ func TestArchivePreservesDirectoryWhenProviderShutdownFails(t *testing.T) {
 	if result["error"] != nil || result["archivedAt"] == nil || left["path"] != dir || !strings.Contains(reason, "provider tree still alive") {
 		t.Fatalf("expected final shutdown diagnostic: %+v", result)
 	}
+	if strings.Contains(reason, "private-provider-diagnostic") {
+		t.Fatalf("provider details reached the archive response: %q", reason)
+	}
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestWorkspaceArchiveDoesNotMutateLocalRecordsAfterNativeFailure(t *testing.T) {
-	srv := &Server{store: store.New(t.TempDir()), agents: make(map[string]*managedPi)}
+	srv := &Server{store: store.New(t.TempDir()), agentRuntime: agentRuntime{agents: make(map[string]*managedAgent)}}
 	dir := t.TempDir()
 	if err := srv.store.UpsertAgent(store.AgentRecord{
 		ID: "agt_native", Provider: "mock", Cwd: dir, WorkspaceID: "ws_1", LastStatus: "idle",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	srv.agents["agt_native"] = &managedPi{
+	srv.agents["agt_native"] = &managedAgent{
 		record:  store.AgentRecord{ID: "agt_native", Provider: "mock", Cwd: dir, WorkspaceID: "ws_1"},
 		session: failingNativeArchiveSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: dir})},
 	}
-	err := srv.teardownArchivedWorkspace(context.Background(), "ws_1", "2026-02-01T00:00:00Z")
+	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{WorkspaceID: "ws_1", Cwd: dir}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := srv.archiveWorkspaces(t.Context(), []string{"ws_1"}, "2026-02-01T00:00:00Z")
 	if err == nil {
 		t.Fatal("expected native archive failure")
 	}
@@ -157,9 +398,6 @@ func TestWorkspaceArchiveDoesNotMutateLocalRecordsAfterNativeFailure(t *testing.
 	}
 	if rec.ArchivedAt != nil {
 		t.Fatal("local record was archived despite the native failure")
-	}
-	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{WorkspaceID: "ws_1", Cwd: dir}); err != nil {
-		t.Fatal(err)
 	}
 	if _, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z"); err == nil {
 		t.Fatal("workspace archive hid the native failure")
@@ -172,7 +410,7 @@ func TestWorkspaceArchiveDoesNotMutateLocalRecordsAfterNativeFailure(t *testing.
 
 func TestNativeArchiveFailureArchiveTeardown(t *testing.T) {
 	setup := func(t *testing.T) *Server {
-		srv := &Server{store: store.New(t.TempDir()), agents: make(map[string]*managedPi)}
+		srv := &Server{store: store.New(t.TempDir()), agentRuntime: agentRuntime{agents: make(map[string]*managedAgent)}}
 		if err := srv.store.UpsertProject(store.ProjectRecord{ProjectID: "project-1", RootPath: t.TempDir()}); err != nil {
 			t.Fatal(err)
 		}
@@ -193,7 +431,7 @@ func TestNativeArchiveFailureArchiveTeardown(t *testing.T) {
 			if tc.fail {
 				session = failingNativeArchiveSession{ManagedSession: base}
 			}
-			srv.agents[agentID] = &managedPi{record: rec, session: session}
+			srv.agents[agentID] = &managedAgent{record: rec, session: session}
 		}
 		return srv
 	}
@@ -225,6 +463,8 @@ func TestNativeArchiveFailureArchiveTeardown(t *testing.T) {
 		srv.handleProjectRemove(context.Background(), sink, []byte(`{"requestId":"request-1","projectId":"project-1"}`))
 		// Removal is best-effort on the native side: a provider that cannot archive must not keep
 		// the project in the sidebar, because the agent's own thread is what failed.
+		response := decodeLastSessionPayload(t, sink, "project.remove.response")
+		requireProjectRemoveAccepted(t, response, "ws_1", "ws_2")
 		for _, id := range []string{"ws_1", "ws_2"} {
 			workspace, found := srv.workspaceRecord(id)
 			if !found || workspace.ArchivedAt == nil {

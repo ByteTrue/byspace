@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/testutil"
 )
 
 const (
@@ -25,11 +27,13 @@ func TestMain(m *testing.M) {
 	if os.Getenv("BYSPACE_TEST_FAKE_SSH") == "1" {
 		os.Exit(runFakeSSHHelper())
 	}
+	restoreEnv := testutil.IsolateProcessEnv()
 	previousGlobal, hadGlobal := os.LookupEnv("GIT_CONFIG_GLOBAL")
 	previousNoSystem, hadNoSystem := os.LookupEnv("GIT_CONFIG_NOSYSTEM")
 	_ = os.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	_ = os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	code := m.Run()
+	restoreEnv()
 	if hadGlobal {
 		_ = os.Setenv("GIT_CONFIG_GLOBAL", previousGlobal)
 	} else {

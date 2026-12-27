@@ -49,12 +49,12 @@ func runDaemonReload(args []string, stdout io.Writer) error {
 	restartHint := func() string {
 		const restartNow = "byspace restart restarts now"
 		if err := sendSessionReq(ctx, ws, map[string]any{
-			"type":      "get_daemon_config_request",
+			"type":      "daemon.config.get.request",
 			"requestId": "cli_reload_config",
 		}); err != nil {
 			return restartNow
 		}
-		configPayload, configErr := waitSessionResp(ctx, ws, "get_daemon_config_response", "")
+		configPayload, configErr := waitSessionResp(ctx, ws, "daemon.config.get.response", "")
 		if configErr != nil {
 			return restartNow
 		}
@@ -72,12 +72,38 @@ func runDaemonReload(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "  restart pending — %s\n", restartHint())
 	}
 	printPathList(stdout, "overridden by the environment", payload["overrideControlledPaths"])
+	var providerErrors []string
+	if providerErr := providerValidationMessage(payload["providerConfigError"]); providerErr != "" {
+		providerErrors = append(providerErrors, providerErr)
+	}
+	if providerErr := providerValidationMessage(payload["chiefProviderError"]); providerErr != "" {
+		providerErrors = append(providerErrors, providerErr)
+	}
+	if len(providerErrors) > 0 {
+		return errors.New(strings.Join(providerErrors, "\n"))
+	}
 	if len(asStringSlice(payload["appliedPaths"])) == 0 &&
 		len(asStringSlice(payload["restartRequiredPaths"])) == 0 &&
 		len(asStringSlice(payload["overrideControlledPaths"])) == 0 {
 		fmt.Fprintln(stdout, "no changes")
 	}
 	return nil
+}
+
+func providerValidationMessage(raw any) string {
+	failure, ok := raw.(map[string]any)
+	if !ok {
+		return ""
+	}
+	provider, _ := failure["provider"].(string)
+	code, _ := failure["code"].(string)
+	reason, _ := failure["reason"].(string)
+	failureDetails := server.ProviderValidationFailure{Provider: provider, Code: code, Reason: reason}
+	message := failureDetails.Error()
+	if retained, _ := failure["mainAgentRetained"].(bool); retained {
+		message += "; the existing Main Agent remains on its current provider"
+	}
+	return message
 }
 
 // daemonControl asks the daemon on addr to restart or stop itself and reports whether it acked.
@@ -93,9 +119,9 @@ func daemonControl(addr, reason string, restart bool) bool {
 		return false
 	}
 	defer ws.CloseNow()
-	msgType, wantStatus := "shutdown_server_request", "shutdown_requested"
+	msgType, wantStatus, wantType := "daemon.shutdown.request", "shutdown_requested", "daemon.shutdown.response"
 	if restart {
-		msgType, wantStatus = "restart_server_request", "restart_requested"
+		msgType, wantStatus, wantType = "daemon.restart.request", "restart_requested", "daemon.restart.response"
 	}
 	if err := sendSessionReq(ctx, ws, map[string]any{
 		"type":      msgType,
@@ -104,7 +130,7 @@ func daemonControl(addr, reason string, restart bool) bool {
 	}); err != nil {
 		return false
 	}
-	_, err = waitSessionResp(ctx, ws, "status", wantStatus)
+	_, err = waitSessionResp(ctx, ws, wantType, wantStatus)
 	return err == nil
 }
 
@@ -123,10 +149,8 @@ func runningDaemonAddr(explicit, homeDir string) (string, int) {
 	if err != nil || srvID == "" || st.ServerID != srvID {
 		return "", 0
 	}
-	if lock, ok := daemon.ReadPIDLock(homeDir); ok && daemon.ProcessAlive(lock.PID) {
-		return st.addr, lock.PID
-	}
-	return st.addr, 0
+	pid, _ := daemon.ReadPID(homeDir)
+	return st.addr, pid
 }
 
 // awaitDaemonStop waits until addr stops answering /health.

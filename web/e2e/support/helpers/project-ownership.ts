@@ -3,12 +3,16 @@ interface OwnedResourceResult {
   workspace?: { projectId: string } | null;
 }
 
-interface ProjectConnection {
+interface ProjectWorkspaceGitConnection {
   addProject?: (...args: unknown[]) => Promise<OwnedResourceResult>;
-  close(): Promise<void>;
   createBySpaceWorktree?: (...args: unknown[]) => Promise<OwnedResourceResult>;
   createWorkspace?: (...args: unknown[]) => Promise<OwnedResourceResult>;
   removeProject(projectId: string): Promise<unknown>;
+}
+
+interface ProjectConnection {
+  close(): Promise<void>;
+  workspaceGit: ProjectWorkspaceGitConnection;
 }
 
 /**
@@ -28,33 +32,44 @@ export function withProjectOwnership<Connection extends object>(
     return result;
   }
 
-  return new Proxy(connection, {
-    get(_target, property) {
-      if (property === "addProject" && target.addProject) {
-        const addProject = target.addProject.bind(target);
+  const workspaceGit = target.workspaceGit;
+  const wrappedWorkspaceGit = new Proxy(workspaceGit, {
+    get(_workspaceTarget, property) {
+      if (property === "addProject" && workspaceGit.addProject) {
+        const addProject = workspaceGit.addProject.bind(workspaceGit);
         return async (...args: unknown[]) => trackProject(await addProject(...args));
       }
-      if (property === "createWorkspace" && target.createWorkspace) {
-        const createWorkspace = target.createWorkspace.bind(target);
+      if (property === "createWorkspace" && workspaceGit.createWorkspace) {
+        const createWorkspace = workspaceGit.createWorkspace.bind(workspaceGit);
         return async (...args: unknown[]) => trackProject(await createWorkspace(...args));
       }
-      if (property === "createBySpaceWorktree" && target.createBySpaceWorktree) {
-        const createBySpaceWorktree = target.createBySpaceWorktree.bind(target);
+      if (property === "createBySpaceWorktree" && workspaceGit.createBySpaceWorktree) {
+        const createBySpaceWorktree = workspaceGit.createBySpaceWorktree.bind(workspaceGit);
         return async (...args: unknown[]) => trackProject(await createBySpaceWorktree(...args));
       }
       if (property === "removeProject") {
         return async (projectId: string) => {
-          const result = await target.removeProject(projectId);
+          const result = await workspaceGit.removeProject(projectId);
           projectIds.delete(projectId);
           return result;
         };
+      }
+      const value = Reflect.get(workspaceGit, property, workspaceGit);
+      return typeof value === "function" ? value.bind(workspaceGit) : value;
+    },
+  });
+
+  return new Proxy(connection, {
+    get(_target, property) {
+      if (property === "workspaceGit") {
+        return wrappedWorkspaceGit;
       }
       if (property === "close") {
         return async () => {
           if (closed) return;
           closed = true;
           for (const projectId of projectIds) {
-            await target.removeProject(projectId).catch(() => undefined);
+            await workspaceGit.removeProject(projectId).catch(() => undefined);
           }
           await target.close();
         };

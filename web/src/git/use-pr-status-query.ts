@@ -21,7 +21,7 @@ export function useCheckoutPrStatusQuery({
   enabled = true,
 }: UseCheckoutPrStatusQueryOptions) {
   const { t } = useTranslation();
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
   const isConnected = useHostRuntimeIsConnected(serverId);
 
   const query = useQuery({

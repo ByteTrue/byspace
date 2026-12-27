@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -74,7 +75,7 @@ func TestACPRecoveryDaemonRestoresNativeStateWithoutSavedDefaults(t *testing.T) 
 			if err := srv.store.UpsertAgent(rec); err != nil {
 				t.Fatal(err)
 			}
-			runtime, err := srv.startOrGetPiAgent(rec)
+			runtime, err := srv.startOrGetAgent(rec)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -89,7 +90,85 @@ func TestACPRecoveryDaemonRestoresNativeStateWithoutSavedDefaults(t *testing.T) 
 			if restored.Title == nil || *restored.Title != wantTitle || restored.LastActivityAt != "2025-02-03T04:05:06Z" {
 				t.Fatalf("restored metadata=%+v", restored)
 			}
+			// A refresh must use the durable launch inputs, not mistake the
+			// provider's negotiated observations for a conflicting user edit.
+			sink := &recordingSink{}
+			srv.handleAgentParityOps(t.Context(), sink, "agent.refresh.request", request(t, map[string]any{
+				"agentId": rec.ID, "requestId": "refresh-native",
+			}))
+			if p := responsePayload(t, sink); p["status"] != "agent_refreshed" || p["requestId"] != "refresh-native" {
+				t.Fatalf("refresh of negotiated session failed: %+v", p)
+			}
+			next, err := srv.ensureAgentLoaded(rec.ID)
+			if err != nil || next == runtime {
+				t.Fatalf("refresh did not replace the loaded session: %v", err)
+			}
+			current := next.recordSnapshot()
+			if current.Config.Model == nil || *current.Config.Model != "native-model" || current.Title == nil || *current.Title != wantTitle {
+				t.Fatalf("refresh lost native selection or title: %+v", current)
+			}
 		})
+	}
+}
+
+func TestACPResumeOverrideCannotRecreateDeletedAgent(t *testing.T) {
+	srv := acpSelectorServer(t, "fixture-acp", "ok")
+	archived := "2026-02-03T04:05:06Z"
+	owner := store.AgentRecord{ID: "deleted-agent", Provider: "fixture-acp", Cwd: t.TempDir(), LastStatus: "closed", ArchivedAt: &archived,
+		Persistence: &store.AgentPersistenceHandle{Provider: "fixture-acp", SessionID: "selector-session", NativeHandle: "selector-session"}}
+	if err := srv.store.UpsertAgent(owner); err != nil {
+		t.Fatal(err)
+	}
+	start := srv.startProviderSession
+	var starts int
+	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+		starts++
+		if err := srv.store.DeleteAgent(owner.ID); err != nil {
+			t.Fatal(err)
+		}
+		return start(cfg)
+	}
+	sink := &recordingSink{}
+	srv.handleImportAgent(t.Context(), sink, request(t, map[string]any{
+		"providerId": owner.Provider, "providerHandleId": owner.Persistence.SessionID, "cwd": owner.Cwd,
+		"overrides": map[string]any{"model": "gemini-4-carbon"},
+	}))
+	status := responsePayload(t, sink)
+	if got, err := srv.store.GetAgent(owner.ID); starts != 1 || err != nil || got != nil || status["status"] != "agent_create_failed" || status["error"] != "archived agent changed during import" {
+		t.Fatalf("late override after delete: starts=%d status=%v record=%+v err=%v", starts, status, got, err)
+	}
+}
+
+func TestArchivedACPImportPublishesOnlyNegotiatedSelection(t *testing.T) {
+	srv := acpSelectorServer(t, "fixture-acp", "ok")
+	archived := "2026-02-03T04:05:06Z"
+	owner := store.AgentRecord{ID: "archived-acp", Provider: "fixture-acp", Cwd: t.TempDir(), LastStatus: "closed", ArchivedAt: &archived,
+		Persistence: &store.AgentPersistenceHandle{Provider: "fixture-acp", SessionID: "selector-session", NativeHandle: "selector-session"}}
+	if err := srv.store.UpsertAgent(owner); err != nil {
+		t.Fatal(err)
+	}
+	observer := attachRecordingSink(srv)
+	sink := &recordingSink{}
+	srv.handleImportAgent(t.Context(), sink, request(t, map[string]any{
+		"providerId": owner.Provider, "providerHandleId": owner.Persistence.SessionID, "cwd": owner.Cwd,
+		"overrides": map[string]any{"model": "gemini-4-carbon"},
+	}))
+	status := responsePayload(t, sink)
+	if status["status"] != "agent_resumed" || status["agentId"] != owner.ID {
+		t.Fatalf("resume response: %v", status)
+	}
+	saved := requireACPStoredSelection(t, srv, owner.ID, "gemini-4-carbon", "high")
+	if saved.ArchivedAt != nil || saved.LastStatus != "idle" || saved.WorkspaceID == "" {
+		t.Fatalf("reopened agent: %+v", saved)
+	}
+	updates := 0
+	for _, frame := range sessionTypes(observer) {
+		if frame == "agent_update" {
+			updates++
+		}
+	}
+	if updates != 1 {
+		t.Fatalf("published %d agent transitions, want just the committed selection", updates)
 	}
 }
 
@@ -102,7 +181,7 @@ func TestACPRecoveryDaemonResumeUsesExplicitOverrides(t *testing.T) {
 	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"recovery": map[string]any{"extends": "acp", "command": []any{exe, "-test.run=^TestACPRecoveryDaemonPeer$"}, "env": map[string]any{"BYSPACE_ACP_DAEMON_RECOVERY_PEER": "1"}}}})
 	sink := &recordingSink{}
 	srv.handleImportAgent(t.Context(), sink, request(t, map[string]any{
-		"type": "resume_agent_request", "requestId": "resume",
+		"type": "agent.resume.request", "requestId": "resume",
 		"handle":    map[string]any{"provider": "recovery", "sessionId": "restored", "nativeHandle": "restored"},
 		"overrides": map[string]any{"cwd": t.TempDir(), "model": "requested-model", "modeId": "requested-mode", "thinkingOptionId": "high"},
 	}))

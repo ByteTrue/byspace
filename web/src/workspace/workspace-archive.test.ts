@@ -1,6 +1,6 @@
 import { seedSessionHosts } from "@/test/seed-session";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearWorkspaceArchivePending,
@@ -20,7 +20,7 @@ import type { ToastApi, ToastShowOptions } from "@/widgets/toast-host";
 const SERVER_ID = "workspace-archive-test";
 const SECOND_SERVER_ID = "workspace-archive-test-2";
 
-type ArchiveWorkspacePayload = Awaited<ReturnType<DaemonConnection["archiveWorkspace"]>>;
+type ArchiveWorkspacePayload = Awaited<ReturnType<WorkspaceGitClient["archiveWorkspace"]>>;
 
 function archivePayload(input: {
   workspaceId: string;
@@ -66,8 +66,8 @@ function target(input?: Partial<WorkspaceArchiveTarget>): WorkspaceArchiveTarget
 }
 
 function createConnection(
-  archiveWorkspace: DaemonConnection["archiveWorkspace"],
-): Pick<DaemonConnection, "archiveWorkspace"> {
+  archiveWorkspace: WorkspaceGitClient["archiveWorkspace"],
+): Pick<WorkspaceGitClient, "archiveWorkspace"> {
   return { archiveWorkspace };
 }
 
@@ -95,7 +95,7 @@ function storedWorkspace(id: string): WorkspaceDescriptor | undefined {
 
 beforeEach(() => {
   seedSessionHosts([SERVER_ID, SECOND_SERVER_ID]);
-  useSessionStore.getState().initializeSession(SERVER_ID, {} as DaemonConnection);
+  useSessionStore.getState().initializeSession(SERVER_ID, null);
 });
 
 afterEach(() => {
@@ -256,10 +256,11 @@ describe("beginOptimisticWorkspaceArchive", () => {
   it("does not force a new risk without confirmation", async () => {
     const archived = workspace();
     getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [archived]);
-    const request = vi.fn<DaemonConnection["archiveWorkspace"]>(async (workspaceId, _id, options) =>
-      options?.force
-        ? archivePayload({ workspaceId })
-        : { ...archivePayload({ workspaceId, error: "changed" }), requiresConfirmation: true },
+    const request = vi.fn<WorkspaceGitClient["archiveWorkspace"]>(
+      async (workspaceId, _id, options) =>
+        options?.force
+          ? archivePayload({ workspaceId })
+          : { ...archivePayload({ workspaceId, error: "changed" }), requiresConfirmation: true },
     );
     const connection = createConnection(request);
     await expect(archiveOne({ connection, workspace: target() })).rejects.toMatchObject({
@@ -318,7 +319,7 @@ describe("beginOptimisticWorkspaceArchive", () => {
 });
 
 async function archiveBatch(input: {
-  getDaemonConnection: (id: string) => Pick<DaemonConnection, "archiveWorkspace">;
+  getDaemonConnection: (id: string) => Pick<WorkspaceGitClient, "archiveWorkspace">;
   workspaces: WorkspaceArchiveTarget[];
 }) {
   let current: ToastShowOptions | undefined;
@@ -327,7 +328,7 @@ async function archiveBatch(input: {
       current = options;
     },
     dismiss: () => current?.onDismiss?.("dismissed"),
-    whenIdle: (fn) => fn(),
+    whenIdle: ({ callback }) => callback(),
     copied: vi.fn(),
     error: vi.fn(),
   };
@@ -379,7 +380,7 @@ describe("workspaceArchiveUndo.archive", () => {
       workspaceDirectory: "/repo/project/workspace-2",
       name: "workspace-2",
     });
-    useSessionStore.getState().initializeSession(SECOND_SERVER_ID, {} as DaemonConnection);
+    useSessionStore.getState().initializeSession(SECOND_SERVER_ID, null);
     getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, [first]);
     getHostRuntimeStore().acceptWorkspaceSnapshots(SECOND_SERVER_ID, [second]);
 

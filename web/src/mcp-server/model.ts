@@ -1,12 +1,12 @@
+import type { DaemonPermission } from "@/protocol/daemon-permissions";
 import type {
-  DaemonPermission,
   McpServerApproval,
   McpServerConfigureAuthPatch,
   McpServerCredential,
   McpServerStatus,
   SessionOutboundMessage,
-  TunnelProviderInfo,
 } from "@/protocol/messages";
+import type { TunnelProviderInfo } from "@/protocol/tunnels";
 
 /** A daemon subscription as the client hands it out: a snapshot, then change messages. */
 export interface McpServerObservation<Snapshot> {
@@ -25,7 +25,7 @@ export interface McpServerConfigPatch {
   auth?: McpServerConfigureAuthPatch;
 }
 
-/** What the daemon sends for access. `approvals` is absent from daemons without sign-in. */
+/** What the daemon sends for access. */
 interface McpServerAccessWire {
   credentials: McpServerCredential[];
   approvals: McpServerApproval[];
@@ -34,7 +34,6 @@ interface McpServerAccessWire {
 /** The part of the daemon client MCP Server settings use. */
 export interface McpServerClient {
   getLastServerInfoMessage(): {
-    features?: { mcpServer?: boolean; mcpServerOAuth?: boolean } | null;
     /** What this device may do on the host. Absent from hosts that grant everything. */
     permissions?: readonly DaemonPermission[] | null;
   } | null;
@@ -79,11 +78,8 @@ export type McpServerAccessLoad = McpServerLoad<McpServerAccess> | { kind: "forb
 
 export type McpServerState =
   | { host: "offline" }
-  | { host: "unsupported" }
   | {
       host: "online";
-      /** Whether the host lets apps sign in. Hosts from before sign-in only take tokens. */
-      signIn: boolean;
       status: McpServerLoad<McpServerStatus>;
       /** Fails on its own when this device may not manage access; status still shows. */
       access: McpServerAccessLoad;
@@ -116,7 +112,6 @@ function toAccess(wire: McpServerAccessWire): McpServerAccess {
 }
 
 const OFFLINE: McpServerState = { host: "offline" };
-const UNSUPPORTED: McpServerState = { host: "unsupported" };
 
 /**
  * One host's MCP Server: its status, auth modes, the tokens and sign-ins that can reach it, and the
@@ -156,7 +151,6 @@ export function createMcpServerModel(host: McpServerHost) {
     const access = change.access ?? state.access;
     publish({
       host: "online",
-      signIn: state.signIn,
       status: change.status ?? state.status,
       access,
       prompt: promptFor(access),
@@ -216,15 +210,9 @@ export function createMcpServerModel(host: McpServerHost) {
       publish(OFFLINE);
       return;
     }
-    const features = next.getLastServerInfoMessage()?.features;
-    if (features?.mcpServer !== true) {
-      publish(UNSUPPORTED);
-      return;
-    }
     const mayRead = mayReadAccess(next);
     publish({
       host: "online",
-      signIn: features.mcpServerOAuth === true,
       status: { kind: "loading" },
       access: mayRead ? { kind: "loading" } : { kind: "forbidden" },
       prompt: null,

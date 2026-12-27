@@ -15,7 +15,7 @@ import {
   reduceStreamUpdate,
   streamTimelineItemIdentity,
   upsertUserMessageAcrossStream,
-} from "@/types/stream";
+} from "@/timeline/stream";
 
 // Ceiling for a pending commit. A frame callback normally gets there first; this
 // is the fallback for when nothing is painting.

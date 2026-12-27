@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { AgentModeSchema } from "@/protocol/agent-schemas";
 import {
-  AgentModeSchema,
   AgentStatusSchema,
   AgentTimelineItemPayloadSchema,
   WorkspaceGitHubRuntimePayloadSchema,
 } from "@/protocol/messages";
+import { normalizeWorkspaceDescriptorPayload } from "@/protocol/normalize";
 import { AgentProviderSchema } from "@/protocol/provider-manifest";
 import {
   normalizeProjectDescriptor,
@@ -14,11 +15,8 @@ import {
   type ProjectDescriptor,
   type WorkspaceDescriptor,
 } from "@/stores/session-store";
-import {
-  isUnreconciledLocalUserMessage,
-  type AgentToolCallData,
-  type StreamItem,
-} from "@/types/stream";
+import { isUnreconciledLocalUserMessage } from "@/timeline/stream";
+import type { AgentToolCallData, StreamItem } from "@/types/stream";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import {
   REPLICA_SINGLETON_ROW_ID,
@@ -841,7 +839,10 @@ function applyDirectoryRow(
     case "workspace": {
       const stored = parseStoredPayload(StoredWorkspaceSchema, row.payload);
       if (stored.id !== row.id) throw new Error("Replica workspace row id mismatch");
-      result.workspaces.set(row.id, normalizeWorkspaceDescriptor(stored));
+      result.workspaces.set(
+        row.id,
+        normalizeWorkspaceDescriptor(normalizeWorkspaceDescriptorPayload(stored)),
+      );
       return;
     }
     case "project": {
@@ -913,7 +914,7 @@ export class ReplicaCache {
     try {
       const stored = parseStoredPayload(StoredWorkspaceSchema, workspaceRow.payload);
       if (stored.id !== workspaceRow.id) throw new Error("Replica workspace row id mismatch");
-      workspace = normalizeWorkspaceDescriptor(stored);
+      workspace = normalizeWorkspaceDescriptor(normalizeWorkspaceDescriptorPayload(stored));
     } catch {
       await this.deleteInvalidRow(workspaceRow);
       return undefined;

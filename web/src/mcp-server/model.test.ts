@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import type { DaemonPermission } from "@/protocol/daemon-permissions";
 import type {
-  DaemonPermission,
   McpServerAccess,
   McpServerApproval,
   McpServerStatus,
@@ -46,15 +46,9 @@ class FakeClient implements McpServerClient {
   configs: unknown[] = [];
   decisions: unknown[] = [];
   accessRequested = false;
-  constructor(
-    private readonly features: { mcpServer?: boolean; mcpServerOAuth?: boolean } = {
-      mcpServer: true,
-      mcpServerOAuth: true,
-    },
-    private readonly permissions?: DaemonPermission[],
-  ) {}
+  constructor(private readonly permissions?: DaemonPermission[]) {}
   getLastServerInfoMessage() {
-    return { features: this.features, permissions: this.permissions };
+    return { permissions: this.permissions };
   }
   observeMcpServerStatus() {
     return this.status;
@@ -117,19 +111,24 @@ function fakeHost(initial: FakeClient | null) {
 }
 
 describe("MCP Server model", () => {
-  it("reports an offline host and a host too old for MCP Server", () => {
+  it("reports offline until server info arrives, then opens the host online", () => {
     const host = fakeHost(null);
     const model = createMcpServerModel(host);
     const stop = model.subscribe(() => {});
     expect(model.getSnapshot()).toEqual({ host: "offline" });
 
-    host.connect(new FakeClient({}));
-    expect(model.getSnapshot()).toEqual({ host: "unsupported" });
+    host.connect(new FakeClient());
+    expect(model.getSnapshot()).toEqual({
+      host: "online",
+      status: { kind: "loading" },
+      access: { kind: "loading" },
+      prompt: null,
+    });
     stop();
   });
 
   it("never asks for access when this device cannot manage it", () => {
-    const client = new FakeClient({ mcpServer: true, mcpServerOAuth: true }, ["daemon.read"]);
+    const client = new FakeClient(["daemon.read"]);
     const model = createMcpServerModel(fakeHost(client));
     const stop = model.subscribe(() => {});
     client.status.snapshot({ status: fakeStatus() });
@@ -144,7 +143,7 @@ describe("MCP Server model", () => {
   });
 
   it("asks for access when this device may manage it", () => {
-    const client = new FakeClient({ mcpServer: true, mcpServerOAuth: true }, ["access.manage"]);
+    const client = new FakeClient(["access.manage"]);
     const model = createMcpServerModel(fakeHost(client));
     const stop = model.subscribe(() => {});
     expect(client.accessRequested).toBe(true);
@@ -248,7 +247,7 @@ describe("MCP Server model", () => {
     stop();
   });
 
-  it("drops the old host's subscriptions on reconnect and after the last listener leaves", () => {
+  it("drops the previous host's subscriptions on reconnect and after the last listener leaves", () => {
     const before = new FakeClient();
     const host = fakeHost(before);
     const model = createMcpServerModel(host);

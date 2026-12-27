@@ -21,18 +21,6 @@ export const BySpaceServicePortAllocationSchema = z
     return start >= 1 && end <= 65_535 && start <= end;
   }, "Expected an inclusive TCP port range from 1-65535");
 
-export function normalizeLifecycleCommands(commands: unknown): string[] {
-  if (typeof commands === "string") {
-    return commands.trim().length > 0 ? [commands] : [];
-  }
-  if (!Array.isArray(commands)) {
-    return [];
-  }
-  return commands.filter((command): command is string => {
-    return typeof command === "string" && command.trim().length > 0;
-  });
-}
-
 export const BySpaceLifecycleCommandRawSchema = z.union([z.string(), z.array(z.string())]);
 
 export const BySpaceScriptEntryRawSchema = z
@@ -56,20 +44,18 @@ export const BySpaceMetadataGenerationEntrySchema = z
   .object({
     instructions: z.string().optional(),
   })
-  .passthrough()
-  .catch({});
+  .passthrough();
 
+// Raw config is arbitrary JSON from byspace.json, so unknown or malformed metadata entries
+// stay readable here and are normalized by the consumer after validation.
 export const BySpaceMetadataGenerationSchema = z
   .object({
-    title: BySpaceMetadataGenerationEntrySchema.optional(),
-    branchName: BySpaceMetadataGenerationEntrySchema.optional(),
-    commitMessage: BySpaceMetadataGenerationEntrySchema.optional(),
-    pullRequest: BySpaceMetadataGenerationEntrySchema.optional(),
+    title: z.unknown().optional(),
+    branchName: z.unknown().optional(),
+    commitMessage: z.unknown().optional(),
+    pullRequest: z.unknown().optional(),
   })
-  // Unknown metadata-generation keys pass through so a byspace.json with extra prompts still
-  // parses; only the known entries above are read.
-  .passthrough()
-  .catch({});
+  .passthrough();
 
 export const BySpaceConfigRawSchema = z
   .object({
@@ -78,23 +64,6 @@ export const BySpaceConfigRawSchema = z
     metadataGeneration: BySpaceMetadataGenerationSchema.optional(),
   })
   .passthrough();
-
-export const WorktreeConfigSchema = BySpaceWorktreeConfigRawSchema.extend({
-  setup: z.unknown().optional().transform(normalizeLifecycleCommands),
-  teardown: z.unknown().optional().transform(normalizeLifecycleCommands),
-})
-  .passthrough()
-  .catch({ setup: [], teardown: [] });
-
-export const ScriptEntrySchema = BySpaceScriptEntryRawSchema.catch({});
-
-export const BySpaceConfigSchema = BySpaceConfigRawSchema.extend({
-  worktree: WorktreeConfigSchema.optional(),
-  scripts: z.record(z.string(), ScriptEntrySchema).optional().catch({}),
-  metadataGeneration: BySpaceMetadataGenerationSchema.optional(),
-})
-  .passthrough()
-  .catch({});
 
 export const BySpaceConfigRevisionSchema = z.object({
   mtimeMs: z.number(),
@@ -114,11 +83,29 @@ export const ProjectConfigRpcErrorSchema = z.discriminatedUnion("code", [
   z.object({ code: z.literal("write_failed") }),
 ]);
 
-export type BySpaceScriptEntryRaw = z.infer<typeof BySpaceScriptEntryRawSchema>;
-export type BySpaceMetadataGenerationEntry = z.infer<typeof BySpaceMetadataGenerationEntrySchema>;
-export type BySpaceMetadataGeneration = z.infer<typeof BySpaceMetadataGenerationSchema>;
+export interface BySpaceScriptEntryRaw {
+  type?: unknown;
+  command?: unknown;
+  port?: unknown;
+  [key: string]: unknown;
+}
+export interface BySpaceMetadataGenerationEntry {
+  instructions?: string;
+  [key: string]: unknown;
+}
+export interface BySpaceMetadataGeneration {
+  title?: BySpaceMetadataGenerationEntry;
+  branchName?: BySpaceMetadataGenerationEntry;
+  commitMessage?: BySpaceMetadataGenerationEntry;
+  pullRequest?: BySpaceMetadataGenerationEntry;
+  [key: string]: unknown;
+}
 export type BySpaceServicePortAllocation = z.infer<typeof BySpaceServicePortAllocationSchema>;
-export type BySpaceConfigRaw = z.infer<typeof BySpaceConfigRawSchema>;
-export type BySpaceConfig = z.infer<typeof BySpaceConfigSchema>;
+export interface BySpaceConfigRaw {
+  worktree?: z.infer<typeof BySpaceWorktreeConfigRawSchema>;
+  scripts?: Record<string, BySpaceScriptEntryRaw>;
+  metadataGeneration?: BySpaceMetadataGeneration;
+  [key: string]: unknown;
+}
 export type BySpaceConfigRevision = z.infer<typeof BySpaceConfigRevisionSchema>;
 export type ProjectConfigRpcError = z.infer<typeof ProjectConfigRpcErrorSchema>;

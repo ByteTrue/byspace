@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 )
 
 // A provider toggle must not delete the other providers' saved settings.
@@ -244,7 +246,7 @@ func TestSaveDaemonConfigDoesNotAliasThePatch(t *testing.T) {
 func TestBuiltinProviderTogglePassesValidation(t *testing.T) {
 	for _, id := range []string{"claude", "codex", "opencode", "pi"} {
 		patch := map[string]any{"providers": map[string]any{id: map[string]any{"enabled": false}}}
-		if err := ValidateDaemonConfig(patch); err != nil {
+		if err := ValidateDaemonConfigForProviders(patch, providers.ServedProviderIDs()); err != nil {
 			t.Fatalf("toggling built-in %q was rejected: %v", id, err)
 		}
 	}

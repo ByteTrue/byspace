@@ -33,11 +33,11 @@ func newChiefArchiveFixture(t *testing.T) (*chiefBridge, *orderingChiefSession, 
 	bridge, session, msg, platform := newChiefCommandFixture(t)
 	order := &[]string{}
 	ordered := &orderingChiefSession{fakeChiefCommandSession: session, order: order}
-	bridge.srv.mu.Lock()
-	for _, mp := range bridge.srv.agents {
+	bridge.hostServer(t).mu.Lock()
+	for _, mp := range bridge.hostServer(t).agents {
 		mp.session = ordered
 	}
-	bridge.srv.mu.Unlock()
+	bridge.hostServer(t).mu.Unlock()
 	ordered.SeedTimeline([]sdk.TimelineEntry{
 		{Seq: 1, SeqEnd: 1, Item: sdk.TimelineItem{Type: "user_message", Text: "we decided to use Postgres"}},
 		{Seq: 2, SeqEnd: 2, Item: sdk.TimelineItem{Type: "assistant_message", Text: "noted: Postgres it is"}},
@@ -165,7 +165,7 @@ func TestChiefPromptPathsWriteNoJournal(t *testing.T) {
 func TestChiefArchiverLaunchesToollessPiInEmptyDirectory(t *testing.T) {
 	bridge, _, _, _, _ := newChiefArchiveFixture(t)
 	var captured providers.LaunchConfig
-	bridge.srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+	bridge.hostServer(t).startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
 		captured = cfg
 		return providers.StartMockSession(providers.MockLaunchOptions{Cwd: cfg.Cwd}), nil
 	}
@@ -198,11 +198,11 @@ func TestChiefArchiverLaunchesToollessPiInEmptyDirectory(t *testing.T) {
 		t.Fatalf("archiver record carries MCP servers or a system prompt: %#v", rec.Config)
 	}
 
-	mp, err := bridge.srv.startOrGetPiAgent(rec)
+	mp, err := bridge.hostServer(t).startNewAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer bridge.srv.discardCreatedAgent(mp, rec.ID)
+	defer bridge.hostServer(t).discardCreatedAgent(mp, rec.ID)
 	if !captured.DisableTools || !captured.NoSession {
 		t.Fatalf("launch config = DisableTools %v NoSession %v", captured.DisableTools, captured.NoSession)
 	}
@@ -364,7 +364,7 @@ func TestChiefCompactionEndWithoutProviderReasonDoesNotArchive(t *testing.T) {
 func TestChiefSessionLaunchProtectsTheJournalFiles(t *testing.T) {
 	bridge, _, _, _, _ := newChiefArchiveFixture(t)
 	var captured []providers.LaunchConfig
-	bridge.srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+	bridge.hostServer(t).startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
 		captured = append(captured, cfg)
 		return providers.StartMockSession(providers.MockLaunchOptions{Cwd: cfg.Cwd}), nil
 	}
@@ -373,11 +373,11 @@ func TestChiefSessionLaunchProtectsTheJournalFiles(t *testing.T) {
 	if err != nil || side == nil {
 		t.Fatalf("side session: %v", err)
 	}
-	mp, err := bridge.srv.startOrGetPiAgent(*side)
+	mp, err := bridge.hostServer(t).startOrGetAgent(*side)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer bridge.srv.discardCreatedAgent(mp, side.ID)
+	defer bridge.hostServer(t).discardCreatedAgent(mp, side.ID)
 
 	ws := bridge.workspaceDir()
 	want := []string{
@@ -390,11 +390,11 @@ func TestChiefSessionLaunchProtectsTheJournalFiles(t *testing.T) {
 	other := *side
 	other.ID = "agent-other"
 	other.WorkspaceID = "ws-other"
-	otherMp, err := bridge.srv.startOrGetPiAgent(other)
+	otherMp, err := bridge.hostServer(t).startNewAgent(other)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer bridge.srv.discardCreatedAgent(otherMp, other.ID)
+	defer bridge.hostServer(t).discardCreatedAgent(otherMp, other.ID)
 	if got := captured[len(captured)-1].ProtectedPaths; len(got) != 0 {
 		t.Fatalf("an agent outside the Chief workspace protects %#v", got)
 	}

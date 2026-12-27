@@ -12,12 +12,14 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/proc"
+	"github.com/ByteTrue/byspace/internal/testutil"
 )
 
 // InstallSentinels puts controlled native executables ahead of host installations.
 // The returned assertion must run after the fixture closes and joins discovery.
 func InstallSentinels(t *testing.T) func() {
 	t.Helper()
+	testutil.IsolateAmbientEnv(t)
 	dir := t.TempDir()
 	_, source, _, _ := runtime.Caller(0)
 	binary := filepath.Join(dir, "sentinel")
@@ -32,7 +34,7 @@ func InstallSentinels(t *testing.T) func() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, spec := range providers.BuiltinProviders {
+	for _, spec := range providers.BuiltinProviders() {
 		name := spec.Binary
 		if runtime.GOOS == "windows" {
 			name += ".exe"

@@ -101,7 +101,9 @@ const daemonTest = browserTest.extend<
       // behind for every spec that ran later on the same worker.
       const projectIds = async (): Promise<Set<string>> =>
         new Set(
-          (await e2eWorkerConnection.listProjects()).projects.map((project) => project.projectId),
+          (await e2eWorkerConnection.workspaceGit.listProjects()).projects.map(
+            (project) => project.projectId,
+          ),
         );
 
       const before = await projectIds();
@@ -110,7 +112,7 @@ const daemonTest = browserTest.extend<
 
       const leaked = [...(await projectIds())].filter((projectId) => !before.has(projectId));
       for (const projectId of leaked) {
-        await e2eWorkerConnection.removeProject(projectId).catch(() => undefined);
+        await e2eWorkerConnection.workspaceGit.removeProject(projectId).catch(() => undefined);
       }
       if (leaked.length > 0) {
         const message = `Test leaked daemon project records: ${leaked.join(", ")}`;

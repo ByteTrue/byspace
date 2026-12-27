@@ -1,6 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
-import { SettingsInfoTip } from "@/components/settings/headings/settings-info-tip";
+import { SettingsInfoTip } from "@/widgets/settings-info-tip";
 import { ICON_SIZE } from "@/styles/theme";
 import { cn } from "cn";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/ui/collapsible";

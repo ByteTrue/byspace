@@ -7,12 +7,10 @@ import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/l
 import { usePaneContext } from "@/panels/pane-context";
 import { useSettings } from "@/hooks/use-settings";
 import { useSessionStore } from "@/stores/session-store";
-import {
-  type ArchiveFinishedStatus,
-  useArchiveSubagent,
-  useDetachSubagent,
-  type SubagentRow,
-} from "@/subagents";
+import type { ArchiveFinishedStatus } from "@/subagents/use-archive-finished";
+import { useArchiveSubagent } from "@/subagents/use-archive-subagent";
+import { useDetachSubagent } from "@/subagents/use-detach-subagent";
+import type { SubagentRow } from "@/subagents/select";
 import { SubagentsTrack } from "@/subagents/track";
 import type { TodoEntry } from "@/types/stream";
 import { navigateToAgent } from "@/utils/navigate-to-agent";

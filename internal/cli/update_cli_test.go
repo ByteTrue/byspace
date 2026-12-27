@@ -396,7 +396,8 @@ func TestDaemonStatusFromAgentCredentialDegradesWithoutUpdateState(t *testing.T)
 		t.Fatal(err)
 	}
 	credentialFile := filepath.Join(credentialDir, fmt.Sprintf("%x.json", sha256.Sum256([]byte(agentID))))
-	raw, err := json.Marshal(map[string]string{"agentId": agentID, "credential": credential})
+	credentialHash := sha256.Sum256([]byte(credential))
+	raw, err := json.Marshal(map[string]string{"agentId": agentID, "tokenHash": hex.EncodeToString(credentialHash[:])})
 	if err != nil {
 		t.Fatal(err)
 	}

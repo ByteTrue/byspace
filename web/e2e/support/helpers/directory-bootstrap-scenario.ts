@@ -16,7 +16,7 @@ async function createRunningMockAgent(
   workspace: SeededWorkspace,
   title: string,
 ): Promise<SeededDirectoryAgent> {
-  const agent = await workspace.connection.createAgent({
+  const agent = await workspace.connection.agent.createAgent({
     provider: "mock",
     cwd: workspace.repoPath,
     workspaceId: workspace.workspaceId,
@@ -25,7 +25,7 @@ async function createRunningMockAgent(
     model: "five-minute-stream",
     initialPrompt: `Keep ${title} running for directory synchronization.`,
   });
-  const running = await workspace.connection.waitForAgentUpsert(
+  const running = await workspace.connection.agent.waitForAgentUpsert(
     agent.id,
     (snapshot) => snapshot.status === "running",
     30_000,

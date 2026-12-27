@@ -1,4 +1,4 @@
-import { generateMessageId } from "@/types/stream";
+import { generateMessageId } from "@/timeline/stream";
 import { isAbsolutePath } from "@/lib/path";
 import { isRasterImageMimeType } from "./file-types";
 

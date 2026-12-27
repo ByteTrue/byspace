@@ -46,7 +46,14 @@ func TestACPOnboardingResourceIsStableAndNotAnOrdinarySkill(t *testing.T) {
 		strings.Contains(string(reference), "| `order`") {
 		t.Fatal("ACP reference does not match the negotiated capability defaults and supported fields")
 	}
-	if slices.Contains(listBundledSkills(extractBundledSkills()), "byspace-provider-adapter") {
+	bundle := newBundledSkillsStore(bundledSkillsFS, t.TempDir())
+	lease := bundle.acquire()
+	t.Cleanup(func() { _ = lease.close() })
+	sourceDir, err := lease.dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(listBundledSkills(sourceDir), "byspace-provider-adapter") {
 		t.Fatal("ACP onboarding resource must not appear in ordinary skill discovery")
 	}
 	if _, err := os.Stat(filepath.Join(home, ".agents", "skills")); !os.IsNotExist(err) {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -53,7 +54,7 @@ func TestCreateAgentValidatesLaunchSelectionBeforeWorktree(t *testing.T) {
 	}
 	sink := &recordingSink{}
 	srv.handleCreateAgent(t.Context(), sink, raw)
-	status := lastSessionPayload[struct{ Status, RequestID, Error string }](t, sink, "status")
+	status := lastSessionPayload[struct{ Status, RequestID, Error string }](t, sink, "agent.create.response")
 	if status.Status != "agent_create_failed" || status.RequestID != "direct" || status.Error != `unsupported model "missing" for provider "mock"` {
 		t.Fatalf("create: %+v", status)
 	}
@@ -62,16 +63,55 @@ func TestCreateAgentValidatesLaunchSelectionBeforeWorktree(t *testing.T) {
 func TestCreateAgentRejectsMixedLaunchSources(t *testing.T) {
 	srv := newAgentCreateTestServer(t)
 	for _, tc := range []struct{ request, want string }{
+		{`{"config":{"provider":""}}`, "provider id is required"},
+		{`{"launchSelection":{"provider":""}}`, "provider id is required"},
 		{`{"agentProfile":"Design","launchSelection":{"provider":"mock"}}`, "Agent profile conflicts with explicit launch settings"},
 		{`{"config":{"providerOptions":{"reasoningEffort":"high"}},"launchSelection":{"provider":"mock"}}`, "Launch selection conflicts with explicit launch settings"},
 		{`{"config":{"model":"other"},"launchSelection":{"provider":"mock"}}`, "Launch selection conflicts with explicit launch settings"},
 	} {
 		sink := &recordingSink{}
 		srv.handleCreateAgent(t.Context(), sink, []byte(tc.request))
-		status := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+		status := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
 		if status.Status != "agent_create_failed" || status.Error != tc.want {
 			t.Fatalf("%s: %+v", tc.request, status)
 		}
+	}
+}
+
+func TestCreateAgentRejectsUnsupportedDirectComposerSelections(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", dir)
+	t.Setenv("PI_COMMAND", filepath.Join(dir, "unused"))
+	for _, tc := range []struct {
+		name   string
+		config map[string]any
+		want   string
+	}{
+		{name: "model", config: map[string]any{"model": "missing"}, want: "unsupported model"},
+		{name: "thinking", config: map[string]any{"thinkingOptionId": "impossible"}, want: "unsupported thinking option"},
+		{name: "feature", config: map[string]any{"featureValues": map[string]any{"not-a-control": true}}, want: "unsupported feature"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			srv := newAgentCreateTestServerAt(t, home)
+			config := map[string]any{"cwd": t.TempDir(), "provider": "mock"}
+			for key, value := range tc.config {
+				config[key] = value
+			}
+			raw, err := json.Marshal(map[string]any{"requestId": "direct-" + tc.name, "config": config})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sink := &recordingSink{}
+			srv.handleCreateAgent(t.Context(), sink, raw)
+			status := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
+			if status.Status != "agent_create_failed" || !strings.Contains(status.Error, tc.want) {
+				t.Fatalf("direct selection = %+v, want error containing %q", status, tc.want)
+			}
+			if records, err := srv.store.ListAgents(); err != nil || len(records) != 0 {
+				t.Fatalf("rejected selection persisted agents: %v, %v", records, err)
+			}
+		})
 	}
 }
 
@@ -108,8 +148,8 @@ func TestAgentProfileMatchesComposerLaunch(t *testing.T) {
 	}
 	cwd := t.TempDir()
 	for _, req := range []map[string]any{
-		{"type": "create_agent_request", "requestId": "profile", "agentProfile": "Design", "config": map[string]any{"cwd": cwd}},
-		{"type": "create_agent_request", "requestId": "composer", "config": bundle},
+		{"type": "agent.create.request", "requestId": "profile", "agentProfile": "Design", "config": map[string]any{"cwd": cwd}},
+		{"type": "agent.create.request", "requestId": "composer", "config": bundle},
 	} {
 		bundle["cwd"] = cwd
 		raw, err := json.Marshal(req)
@@ -118,7 +158,7 @@ func TestAgentProfileMatchesComposerLaunch(t *testing.T) {
 		}
 		sink := &recordingSink{}
 		srv.handleCreateAgent(t.Context(), sink, raw)
-		status := lastSessionPayload[struct{ Status, Error string }](t, sink, "status")
+		status := lastSessionPayload[struct{ Status, Error string }](t, sink, "agent.create.response")
 		if status.Status != "agent_created" {
 			t.Fatalf("%s: %+v", req["requestId"], status)
 		}

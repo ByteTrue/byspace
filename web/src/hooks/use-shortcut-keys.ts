@@ -1,8 +1,8 @@
 import { useMemo } from "react";
-import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { ShortcutKey } from "@/lib/format-shortcut";
 import { resolveShortcutKeysForAction } from "@/keyboard/keyboard-shortcuts";
 import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-overrides";
-import { getShortcutOs } from "@/utils/shortcut-platform";
+import { getShortcutOs } from "@/lib/shortcut-platform";
 
 /** `null` action ids are accepted so callers can keep the hook unconditional. */
 export function useShortcutKeys(actionId: string | null): ShortcutKey[][] | null {

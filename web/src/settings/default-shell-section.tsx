@@ -23,7 +23,7 @@ interface ShellSelectValue {
 export function DefaultShellSection({ serverId }: DefaultShellSectionProps) {
   const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(serverId);
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.terminal ?? null;
   const { config, patchConfig } = useDaemonConfig(serverId);
   const [detected, setDetected] = useState<DetectedShell[]>([]);
   const [resolvedDefault, setResolvedDefault] = useState<string | null>(null);

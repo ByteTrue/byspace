@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -32,9 +33,9 @@ import (
 func (s *Server) scheduleHooks() schedule.Hooks {
 	return schedule.Hooks{
 		Execute: s.executeScheduledRun,
-		AgentLive: func(agentID string) bool {
+		AgentLive: func(agentID string) (bool, error) {
 			record, err := s.store.GetAgent(agentID)
-			return err == nil && record != nil && record.ArchivedAt == nil
+			return record != nil && record.ArchivedAt == nil, err
 		},
 		ArchiveWorkspace: func(workspaceID string) error {
 			// Interrupted runs on startup: only archive isolated worktree run workspaces automatically;
@@ -42,8 +43,8 @@ func (s *Server) scheduleHooks() schedule.Hooks {
 			if ws, ok := s.workspaceRecord(workspaceID); !ok || ws.Kind != "worktree" {
 				return nil
 			}
-			_, _ = s.archiveWorkspaces(context.Background(), []string{workspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
-			return nil
+			_, err := s.archiveWorkspaces(context.Background(), []string{workspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
+			return err
 		},
 		Logf: func(format string, args ...any) {
 			fmt.Fprintf(os.Stderr, format+"\n", args...)
@@ -57,11 +58,11 @@ func (s *Server) noteAgentArchived(agentID string) {
 	if s.schedules == nil || strings.TrimSpace(agentID) == "" {
 		return
 	}
-	go func() {
+	s.startBackgroundTask(func() {
 		if _, err := s.schedules.CompleteForAgent(agentID); err != nil {
 			fmt.Fprintf(os.Stderr, "failed to complete schedules for archived agent %s: %v\n", agentID, err)
 		}
-	}()
+	})
 }
 
 func (s *Server) executeScheduledRun(ctx context.Context, sched schedule.StoredSchedule, run schedule.RunHandle) (schedule.ExecutionResult, error) {
@@ -134,7 +135,10 @@ func (s *Server) executeScheduledRun(ctx context.Context, sched schedule.StoredS
 func (s *Server) executeHeartbeatRun(ctx context.Context, sched schedule.StoredSchedule, run schedule.RunHandle) (schedule.ExecutionResult, error) {
 	agentID := sched.Target.AgentID
 	record, err := s.store.GetAgent(agentID)
-	if err != nil || record == nil {
+	if err != nil {
+		return schedule.ExecutionResult{}, fmt.Errorf("read heartbeat target: %w", err)
+	}
+	if record == nil {
 		return schedule.ExecutionResult{}, schedule.TargetGoneError{Reason: fmt.Sprintf("Agent %s no longer exists", agentID)}
 	}
 	if record.ArchivedAt != nil {
@@ -188,7 +192,7 @@ func assertScheduleCwdDirectory(cwd string) error {
 // createScheduleRunWorkspace resolves or creates the workspace one run works in, reporting
 // whether this run created a fresh workspace (true) or reused an existing active one (false).
 func (s *Server) createScheduleRunWorkspace(ctx context.Context, config schedule.TargetConfig, prompt string) (store.WorkspaceRecord, bool, error) {
-	firstAgentContext := map[string]any{"prompt": prompt}
+	firstAgentContext := &workspaceFirstAgent{Prompt: prompt}
 	if config.Isolation == "worktree" {
 		ws, _, err := s.createWorktreeWorkspace(ctx, config.Cwd, workspace.WorktreeIntentInput{}, firstAgentContext)
 		if err != nil {
@@ -209,7 +213,9 @@ func (s *Server) createScheduleRunWorkspace(ctx context.Context, config schedule
 		}
 		return store.WorkspaceRecord{}, false, err
 	}
-	s.adoptWorktreePlacement(ctx, &ws)
+	if err := s.adoptWorktreePlacement(ctx, &ws); err != nil {
+		return store.WorkspaceRecord{}, false, err
+	}
 	s.announceProject(prj)
 	s.broadcastWorkspaceUpsertStatus(ws, prj, createdWorkspaceStatusOverride(firstAgentContext))
 	return ws, true, nil
@@ -233,7 +239,7 @@ func (s *Server) findActiveWorkspaceByDirectory(cwd string) (store.WorkspaceReco
 // Ported from the createAgent call in executeSchedule: the run is unattended (so with no mode named
 // it starts in the provider's unattended mode), titled from the schedule, and labelled with the
 // schedule and run it belongs to.
-func (s *Server) startScheduledAgent(sched schedule.StoredSchedule, runID string, config schedule.TargetConfig, ws store.WorkspaceRecord) (*managedPi, error) {
+func (s *Server) startScheduledAgent(sched schedule.StoredSchedule, runID string, config schedule.TargetConfig, ws store.WorkspaceRecord) (*managedAgent, error) {
 	provider := strings.TrimSpace(config.Provider)
 	var requestedMode *string
 	if mode := strings.TrimSpace(config.ModeID); mode != "" {
@@ -285,14 +291,11 @@ func (s *Server) startScheduledAgent(sched schedule.StoredSchedule, runID string
 			FeatureValues:    config.FeatureValues,
 		},
 	}
-	mp, err := s.startOrGetPiAgent(rec)
+	mp, err := s.startNewAgent(rec)
 	if err != nil {
 		return nil, err
 	}
 	record := mp.recordSnapshot()
-	if err := s.store.UpsertAgent(record); err != nil {
-		return nil, err
-	}
 	s.broadcastAgentUpdate(record)
 	if !record.ManualTitleSet && strings.TrimSpace(sched.Prompt) != "" {
 		s.scheduleAgentAutoName(record, sched.Prompt)
@@ -302,7 +305,7 @@ func (s *Server) startScheduledAgent(sched schedule.StoredSchedule, runID string
 
 // runScheduledTurn submits a prompt the way a user message is submitted and waits for the turn to
 // end. It reports whether the turn was canceled.
-func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text string) (bool, error) {
+func (s *Server) runScheduledTurn(ctx context.Context, mp *managedAgent, text string) (bool, error) {
 	var canceled atomic.Bool
 	unsubscribe := mp.session.OnEvent(func(ev map[string]any) {
 		if eventType, _ := ev["type"].(string); eventType == "byspace_turn_canceled" {
@@ -311,14 +314,10 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 	})
 	defer unsubscribe()
 
-	stampedAt := time.Now().UTC().Format(time.RFC3339Nano)
-	s.mu.Lock()
-	record := mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.UpdatedAt = stampedAt
-		rec.LastUserMessageAt = &stampedAt
-	})
-	s.mu.Unlock()
-	_ = s.store.UpsertAgent(record)
+	record, persistErr := s.stampAgentPrompt(mp)
+	if persistErr != nil {
+		return false, persistErr
+	}
 
 	optimisticMessageID := newMessageID()
 	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
@@ -327,7 +326,7 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 	if !s.holdPromptAdmission(mp) {
 		return false, errIdleRestartCommitted
 	}
-	if err := s.promptSession(ctx, mp, text, nil); err != nil {
+	if err := s.promptSession(ctx, mp, text, nil, ""); err != nil {
 		s.releasePromptAdmission(mp)
 		return false, err
 	}
@@ -337,12 +336,18 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 	if runStartErr != nil {
 		return false, runStartErr
 	}
-	s.mu.Lock()
-	record = mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
+	owner := mp.recordSnapshot()
+	status := resolveAgentStatus(owner.LastStatus, mp.session.Status())
+	scheduledNow := time.Now().UTC().Format(time.RFC3339Nano)
+	_, statusErr := s.projectSessionUpdate(mp, owner, func(rec *store.AgentRecord) {
+		if rec.LastStatus == owner.LastStatus {
+			rec.LastStatus = status
+			rec.UpdatedAt = laterRFC3339(rec.UpdatedAt, scheduledNow)
+		}
 	})
-	s.mu.Unlock()
-	_ = s.store.UpsertAgent(record)
+	if statusErr != nil {
+		slog.Warn("could not save scheduled agent status", "agentId", record.ID, "error", statusErr)
+	}
 
 	if err := mp.session.WaitForFinish(ctx); err != nil {
 		if errors.Is(err, providers.ErrACPTurnCanceled) {
@@ -355,10 +360,11 @@ func (s *Server) runScheduledTurn(ctx context.Context, mp *managedPi, text strin
 
 // scheduledTurnError is the failure a finished scheduled turn reports: parked on a permission, or
 // ended in error.
-func (s *Server) scheduledTurnError(mp *managedPi) error {
+func (s *Server) scheduledTurnError(mp *managedAgent) error {
+	sessionStatus := mp.session.Status()
 	s.mu.Lock()
 	record := mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.LastStatus = resolveAgentStatus(rec.LastStatus, mp.session.Status())
+		rec.LastStatus = resolveAgentStatus(rec.LastStatus, sessionStatus)
 	})
 	s.mu.Unlock()
 	status := record.LastStatus

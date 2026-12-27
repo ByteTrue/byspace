@@ -17,6 +17,7 @@ import {
   startHostRuntimeBootstrap,
 } from "@/navigation/host-runtime-bootstrap";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { hydrateLastWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { AppState } from "@/platform/app-state";
 
 export interface HostRuntimeBootstrapState {
@@ -58,7 +59,10 @@ const STARTUP_GIVE_UP_TIMEOUT_MS = 5_000;
 export function HostRuntimeBootstrapProvider({ children }: { children: ReactNode }) {
   useEffect(() => bindHostRuntimeAppState(getHostRuntimeStore(), AppState), []);
   useEffect(() => {
-    startHostRuntimeBootstrap({ store: getHostRuntimeStore() });
+    startHostRuntimeBootstrap({
+      store: getHostRuntimeStore(),
+      workspaceSelection: { hydrate: hydrateLastWorkspaceSelection },
+    });
   }, []);
 
   const anyOnlineHostServerId = useEarliestOnlineHostServerId();

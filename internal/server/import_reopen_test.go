@@ -23,7 +23,7 @@ func decodeSinkStatus(t *testing.T, text string) map[string]any {
 	if err := json.Unmarshal([]byte(text), &envelope); err != nil {
 		t.Fatalf("sink frame is not JSON: %v (%s)", err, text)
 	}
-	if envelope.Type != "session" || envelope.Message.Type != "status" {
+	if envelope.Type != "session" || !strings.HasPrefix(envelope.Message.Type, "agent.") || !strings.HasSuffix(envelope.Message.Type, ".response") {
 		t.Fatalf("sink frame = %s", text)
 	}
 	return envelope.Message.Payload
@@ -58,7 +58,7 @@ func TestImportedProviderHandlesExcludesArchived(t *testing.T) {
 
 func TestImportReopensArchivedProviderSession(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv := newCleanTestServer(t)
+	srv := newStubFactoryTestServer(t, "pi", "")
 	workDir := t.TempDir()
 	sessionFile := filepath.Join(workDir, "session.jsonl")
 	if err := os.WriteFile(sessionFile, []byte(`{"type":"session","version":3,"id":"sess-1","cwd":`+string(mustJSONServer(t, workDir))+`,"timestamp":"2026-12-19T00:00:00Z"}`+"\n"), 0o600); err != nil {
@@ -73,7 +73,7 @@ func TestImportReopensArchivedProviderSession(t *testing.T) {
 	}
 
 	req, _ := json.Marshal(map[string]any{
-		"type": "import_agent_request", "requestId": "import-reopen",
+		"type": "agent.import.request", "requestId": "import-reopen",
 		"provider": "pi", "providerHandleId": sessionFile, "cwd": workDir,
 	})
 	sink := &recordingSink{}

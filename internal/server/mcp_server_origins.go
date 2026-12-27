@@ -3,7 +3,6 @@ package server
 import (
 	"net"
 	"net/url"
-	"os"
 	"strings"
 )
 
@@ -22,11 +21,7 @@ func mcpURLHostname(parsed *url.URL) string {
 }
 
 func mcpIsLoopbackHost(host string) bool {
-	switch strings.ToLower(strings.Trim(host, "[]")) {
-	case "127.0.0.1", "localhost", "::1":
-		return true
-	}
-	return false
+	return IsLoopbackHost(host)
 }
 
 func isHTTPSOrLoopbackURL(parsed *url.URL) bool {
@@ -89,11 +84,11 @@ func mcpInterfaceAddresses() []string {
 
 func mcpListenerHostsFor(host string) []string {
 	lower := strings.ToLower(strings.TrimSpace(host))
-	if lower == "0.0.0.0" || lower == "::" || lower == "[::]" {
+	if IsWildcardListenHost(lower) {
 		out := []string{"127.0.0.1", "localhost", "[::1]"}
 		return append(out, mcpInterfaceAddresses()...)
 	}
-	if lower == "127.0.0.1" || lower == "localhost" || lower == "::1" {
+	if IsLoopbackHost(lower) {
 		return []string{lower, "127.0.0.1", "localhost", "[::1]"}
 	}
 	return []string{lower}
@@ -208,10 +203,8 @@ func mcpLANAddresses() []string {
 
 func reachableMCPHost(host string) string {
 	trimmed := strings.Trim(strings.TrimSpace(host), "[]")
-	if trimmed == "" || trimmed == "0.0.0.0" || trimmed == "::" {
+	if trimmed == "" || isUnspecifiedHost(trimmed) {
 		return "127.0.0.1"
 	}
 	return trimmed
 }
-
-var _ = os.Getenv

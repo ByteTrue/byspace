@@ -3,7 +3,7 @@
 Agent chat delivery has two paths:
 
 1. **Live stream** — `agent_stream` WebSocket messages for immediacy. These may be delta-shaped lifecycle updates.
-2. **Authoritative history** — `fetch_agent_timeline_request` for correctness. This always returns full projected timeline items, never lifecycle deltas.
+2. **Authoritative history** — `agent.timeline.get.request` for correctness. This always returns full projected timeline items, never lifecycle deltas.
 
 The daemon keeps canonical rows only for its runtime. Provider history is the durable transcript
 authority and repopulates those rows when an agent resumes.
@@ -261,7 +261,7 @@ canonical assistant prefix, it stays in the head lane. No row may be returned in
 
 ## Relevant code
 
-- Server live stream forwarding: `broadcastSessionMsg` in `internal/server/server.go:3752`
+- Server live stream forwarding: `broadcastSessionMsg` and `broadcastSessionMsgContext` in `internal/server/server.go`
 - App sync planning: `web/src/timeline/timeline-sync-plan.ts`
 - App viewed-agent synchronization: `web/src/timeline/viewed-timeline-sync.ts`
 - App stream/timeline reducer: `web/src/timeline/session-stream-reducers.ts`

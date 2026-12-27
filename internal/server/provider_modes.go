@@ -217,7 +217,10 @@ func profileCallerModeRank(modes []providers.ModeDefinition, modeID, defaultMode
 }
 
 func (s *Server) providerDefaultModeID(provider string) *string {
-	spec := providers.ResolveProviderSpecWithConfig(provider, s.providerConfigFor(provider))
+	spec, _, err := s.resolveConfiguredProvider(provider)
+	if err != nil {
+		return nil
+	}
 	id, ok := spec.DefaultModeID.(string)
 	if !ok || id == "" {
 		return nil

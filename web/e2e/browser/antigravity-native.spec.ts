@@ -44,7 +44,7 @@ async function nativeAgent(page: Page) {
         },
       },
     });
-    const agent = await workspace.connection.createAgent({
+    const agent = await workspace.connection.agent.createAgent({
       provider: "agy",
       cwd: workspace.repoPath,
       workspaceId: workspace.workspaceId,
@@ -61,7 +61,7 @@ async function nativeAgent(page: Page) {
       openParent: () =>
         openAgentRoute(page, { workspaceId: workspace.workspaceId, agentId: agent.id }),
       cleanup: async () => {
-        await connection.cancelAgent(agent.id);
+        await connection.agent.cancelAgent(agent.id);
         await workspace.cleanup();
         await connection.patchDaemonConfig({ removeProviders: ["agy"] });
         await connection.close();

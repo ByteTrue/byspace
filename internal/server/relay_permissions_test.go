@@ -82,7 +82,7 @@ func TestRelayPermissionsFollowDaemonManageAndAccessManage(t *testing.T) {
 		{"app": map[string]any{"baseUrl": "https://web.example"}},
 	} {
 		sendSessionFrame(t, ctx, accessOnly, map[string]any{
-			"type": "set_daemon_config_request", "requestId": "denied_patch", "config": patch,
+			"type": "daemon.config.set.request", "requestId": "denied_patch", "config": patch,
 		})
 		responseType, payload = readSessionResponseForTestRequest(t, ctx, accessOnly, "denied_patch")
 		if responseType != "status" || payload["status"] != "error" ||
@@ -100,7 +100,7 @@ func TestRelayPermissionsFollowDaemonManageAndAccessManage(t *testing.T) {
 
 	daemonOnly := inviteRestrictedClient(t, ctx, ownerWS, wsURL, "daemon-only", []string{"daemon.manage"})
 	sendSessionFrame(t, ctx, daemonOnly, map[string]any{
-		"type": "set_daemon_config_request", "requestId": "allowed_patch",
+		"type": "daemon.config.set.request", "requestId": "allowed_patch",
 		"config": map[string]any{
 			"relayEndpoints": []any{
 				map[string]any{"id": "relay_a", "label": "A", "address": "relay.example:443", "useTls": true, "enabled": false},
@@ -109,7 +109,7 @@ func TestRelayPermissionsFollowDaemonManageAndAccessManage(t *testing.T) {
 		},
 	})
 	responseType, payload = readSessionResponseForTestRequest(t, ctx, daemonOnly, "allowed_patch")
-	if responseType != "set_daemon_config_response" || payload["error"] != nil {
+	if responseType != "daemon.config.set.response" || payload["error"] != nil {
 		t.Fatalf("daemon.manage patch response = %s %+v", responseType, payload)
 	}
 	config := srv.Store().LoadDaemonConfig()

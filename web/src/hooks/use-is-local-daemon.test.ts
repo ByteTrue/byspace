@@ -1,12 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
-
-// The tests here target the pure resolvers, so the host runtime the hook reads
-// is stubbed out.
-vi.mock("@/runtime/host-runtime", () => ({
-  useHosts: () => [],
-  useHostRegistryLoaded: () => true,
-}));
-
+import { describe, expect, it } from "vitest";
 import { isLoopbackEndpoint, resolveLocalDaemonServerId } from "./use-is-local-daemon";
 import type { HostProfile } from "@/types/host-connection";
 

@@ -30,14 +30,14 @@ func TestSetDaemonConfigTogglesLANThroughDaemonListen(t *testing.T) {
 	patch := func(config map[string]any) map[string]any {
 		t.Helper()
 		frame, _ := json.Marshal(map[string]any{"type": "session", "message": map[string]any{
-			"type":      "set_daemon_config_request",
+			"type":      "daemon.config.set.request",
 			"requestId": "req_network",
 			"config":    config,
 		}})
 		if err := ws.Write(ctx, websocket.MessageText, frame); err != nil {
 			t.Fatal(err)
 		}
-		return readUntilSessionType(t, ctx, ws, "set_daemon_config_response", "")
+		return readUntilSessionType(t, ctx, ws, "daemon.config.set.response", "")
 	}
 	setPassword := func(password any) map[string]any {
 		t.Helper()
@@ -147,18 +147,25 @@ func TestRawListenAndRelayConfigPatchesEnforcePasswordInvariant(t *testing.T) {
 	patch := func(config map[string]any) map[string]any {
 		t.Helper()
 		sendSessionFrame(t, ctx, ws, map[string]any{
-			"type":      "set_daemon_config_request",
+			"type":      "daemon.config.set.request",
 			"requestId": "raw_invariant",
 			"config":    config,
 		})
-		return readUntilSessionType(t, ctx, ws, "set_daemon_config_response", "")
+		return readUntilSessionType(t, ctx, ws, "daemon.config.set.response", "")
 	}
 	if resp := patch(map[string]any{"listen": "0.0.0.0:6777"}); resp["error"] == nil {
 		t.Fatal("raw listen patch opened LAN without a password")
 	}
-	if resp := patch(map[string]any{"relayEndpoints": []any{map[string]any{
-		"id": "relay_a", "label": "A", "address": "relay.example:443", "useTls": true, "enabled": true,
-	}}}); resp["error"] == nil {
-		t.Fatal("raw relayEndpoints patch enabled relay without a password")
+	// Relay admission is enforced in the encrypted hello, so relay endpoints can attach without a
+	// daemon password for device credentials, invitations, and agent credentials.
+	resp := patch(map[string]any{"relayEndpoints": []any{map[string]any{
+		"id": "relay_a", "label": "A", "address": "127.0.0.1:1", "useTls": false, "enabled": true,
+	}}})
+	if resp["error"] != nil {
+		t.Fatalf("raw relayEndpoints patch without a password rejected: %+v", resp["error"])
+	}
+	config, _ := resp["config"].(map[string]any)
+	if endpoints, _ := config["relayEndpoints"].([]any); len(endpoints) != 1 {
+		t.Fatalf("relayEndpoints patch was not persisted: %+v", config["relayEndpoints"])
 	}
 }

@@ -10,7 +10,7 @@ import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-con
 const SETTLE_MS = 1_000;
 
 async function seedSettledMockAgent(workspace: SeededWorkspace, title: string) {
-  const agent = await workspace.connection.createAgent({
+  const agent = await workspace.connection.agent.createAgent({
     provider: "mock",
     model: "ten-second-stream",
     modeId: "load-test",
@@ -18,7 +18,7 @@ async function seedSettledMockAgent(workspace: SeededWorkspace, title: string) {
     workspaceId: workspace.workspaceId,
     title,
   });
-  await workspace.connection.waitForAgentUpsert(
+  await workspace.connection.agent.waitForAgentUpsert(
     agent.id,
     (snapshot) => snapshot.status === "idle",
     30_000,

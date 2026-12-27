@@ -1,4 +1,5 @@
 import type { CheckoutPrMergeMethod } from "@/protocol/messages";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { create } from "zustand";
 import { queryClient as appQueryClient } from "@/data/query-client";
 import { useSessionStore } from "@/stores/session-store";
@@ -34,9 +35,9 @@ function checkoutKey(serverId: string, cwd: string): CheckoutKey {
   return `${serverId}::${cwd}`;
 }
 
-function resolveConnection(serverId: string) {
+function resolveConnection(serverId: string): WorkspaceGitClient {
   const session = useSessionStore.getState().sessions[serverId];
-  const connection = session?.connection ?? null;
+  const connection = session?.connection?.workspaceGit ?? null;
   if (!connection) {
     throw new Error(i18n.t("common.errors.daemonConnectionUnavailable"));
   }

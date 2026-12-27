@@ -149,16 +149,21 @@ func TestChiefBridgeEnsureMainAgentReusesSessionDuringBroadcast(t *testing.T) {
 	srv := newTestServer(t, t.TempDir())
 	broadcastStarted := make(chan struct{}, 1)
 	resumeBroadcast := make(chan struct{})
-	sink := &recordingSink{onText: func(string) {
+	sink := &recordingSink{onText: func(text string) {
+		var frame struct {
+			Message struct{ Type string } `json:"message"`
+		}
+		if json.Unmarshal([]byte(text), &frame) != nil || frame.Message.Type != "agent_update" {
+			return
+		}
 		select {
 		case broadcastStarted <- struct{}{}:
 			<-resumeBroadcast
 		default:
 		}
 	}}
-	srv.mu.Lock()
-	srv.connections[sink] = true
-	srv.mu.Unlock()
+	addConnectedSink(srv, sink)
+	defer srv.cleanupConnection(sink)
 
 	created := make(chan error, 1)
 	go func() {
@@ -283,7 +288,7 @@ func TestChiefCustomWorkspaceControlsHomeAndMemoryPaths(t *testing.T) {
 	session := providers.StartMockSession(providers.MockLaunchOptions{Cwd: customWorkspace})
 	session.AppendTimelineItem(sdk.TimelineItem{Type: "user_message", Text: "remember the custom workspace"})
 	srv.mu.Lock()
-	srv.agents[main.ID] = &managedPi{record: *main, session: session}
+	srv.agents[main.ID] = &managedAgent{record: *main, session: session}
 	srv.mu.Unlock()
 	srv.chief.archiveRunner = func(string) (string, error) { return "[durable] the custom workspace decision", nil }
 	if err := srv.chief.archiveSession(srv.agents[main.ID], main); err != nil {
@@ -428,16 +433,16 @@ func TestChiefBuildsSessionsFromDerivedProviderProfiles(t *testing.T) {
 		t.Run(tt.provider+"/"+tt.mode, func(t *testing.T) {
 			srv.store.SaveDaemonConfig(map[string]any{"chief": map[string]any{"provider": tt.provider, "modeId": tt.mode}})
 			rec := srv.chief.buildChiefAgentRecord(ws, "profile test", nil)
-			wantProvider := tt.provider
-			if tt.provider == "chief-acp" {
-				wantProvider = "pi"
-			}
-			if rec.Provider != wantProvider {
-				t.Fatalf("provider = %q, want %q", rec.Provider, wantProvider)
+			if rec.Provider != tt.provider {
+				t.Fatalf("provider = %q, want %q", rec.Provider, tt.provider)
 			}
 			if rec.Config == nil || rec.Config.ModeID == nil || *rec.Config.ModeID != tt.wantMode {
 				t.Fatalf("mode = %#v, want %q", rec.Config, tt.wantMode)
 			}
 		})
+	}
+	srv.store.SaveDaemonConfig(map[string]any{"chief": map[string]any{"provider": "chief-acp"}})
+	if _, err := srv.chief.createSideAgent("telegram:1", "unsupported"); err == nil {
+		t.Fatal("unsupported ACP Chief provider was accepted")
 	}
 }

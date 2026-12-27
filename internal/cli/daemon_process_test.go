@@ -3,11 +3,13 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -86,13 +88,13 @@ func askTheDaemonToStop(t *testing.T, addr string) {
 	}
 	defer ws.CloseNow()
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "shutdown_server_request",
+		"type":      "daemon.shutdown.request",
 		"requestId": "test_stop",
 		"reason":    "the test is done",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := waitSessionResp(ctx, ws, "status", "shutdown_requested"); err != nil {
+	if _, err := waitSessionResp(ctx, ws, "daemon.shutdown.response", "shutdown_requested"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -120,6 +122,46 @@ func awaitExit(t *testing.T, exited <-chan int, errOut *bytes.Buffer) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("the daemon never stopped after the control request")
+	}
+}
+
+// When a successor reclaims the home, the former daemon must stop serving and
+// its deferred cleanup must not delete the successor's lock.
+func TestDaemonStopsWhenItsPIDLockIsReplaced(t *testing.T) {
+	homeDir := isolatedDaemonHome(t)
+	t.Setenv("PI_COMMAND", providerfixture.Configure(t, homeDir, ""))
+	addr := freeLoopbackAddr(t)
+	ticks := make(chan time.Time, 1)
+	exited := make(chan error, 1)
+	go func() {
+		exited <- runDaemonProcess("test", []string{"--home", homeDir, "--addr", addr}, io.Discard, io.Discard, ticks)
+	}()
+	waitForHealth(t, addr)
+	owner, ok := daemon.ReadPIDLock(homeDir)
+	if !ok {
+		t.Fatal("missing lock after startup")
+	}
+	daemon.RemovePID(homeDir, owner)
+	next, err := daemon.AcquirePIDLock(homeDir, daemon.PIDLockInfo{PID: os.Getpid(), StartedAt: "next"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticks <- time.Now()
+	select {
+	case err := <-exited:
+		if !errors.Is(err, daemon.ErrPIDLockHeld) {
+			t.Fatalf("unexpected exit: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		askTheDaemonToStop(t, addr)
+		<-exited
+		t.Fatal("the former owner continued serving after losing the lock")
+	}
+	if got, ok := daemon.ReadPIDLock(homeDir); !ok || got.StartedAt != next.StartedAt {
+		t.Fatalf("former owner removed the next lock: %+v", got)
+	}
+	if _, err := probeHealth(addr); err == nil {
+		t.Fatal("the former owner still answers on the listener")
 	}
 }
 
@@ -209,7 +251,11 @@ func TestASecondInstanceReportsTheRunningDaemon(t *testing.T) {
 	homeDir := isolatedDaemonHome(t)
 	running := liveOtherProcess(t)
 	recorded := "127.0.0.1:65533"
-	if err := daemon.WritePIDLock(homeDir, daemon.PIDLockInfo{PID: running, Listen: &recorded}); err != nil {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.WritePIDLock(homeDir, daemon.PIDLockInfo{PID: running, ExeName: filepath.Base(exe), Listen: &recorded}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -240,7 +286,11 @@ func TestASeparateHomeStartsItsOwnDaemon(t *testing.T) {
 	other := isolatedDaemonHome(t)
 	running := liveOtherProcess(t)
 	recorded := "127.0.0.1:65532"
-	if err := daemon.WritePIDLock(other, daemon.PIDLockInfo{PID: running, Listen: &recorded}); err != nil {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.WritePIDLock(other, daemon.PIDLockInfo{PID: running, ExeName: filepath.Base(exe), Listen: &recorded}); err != nil {
 		t.Fatal(err)
 	}
 

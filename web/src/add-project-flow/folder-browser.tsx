@@ -64,7 +64,7 @@ function toHostAbsolute(path: string, home: string | undefined): string {
 }
 
 export function useFolderTree({ hostId, enabled, tree, projectPaths }: TreeInput) {
-  const connection = useHostRuntimeConnection(hostId ?? "");
+  const connection = useHostRuntimeConnection(hostId ?? "")?.workspaceGit ?? null;
   const [showHidden, setShowHidden] = useState(false);
   const toggleHidden = useCallback(() => setShowHidden((shown) => !shown), []);
   const paths = [...new Set(["~", tree.root, ...tree.expanded])];

@@ -1,4 +1,4 @@
-import type { AgentAttachment } from "@/protocol/messages";
+import type { AgentAttachment } from "@/protocol/agent-attachments";
 import type {
   UserComposerAttachment,
   WorkspaceFileComposerAttachment,

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/schedule"
 )
 
 var mcpDurationPartPattern = regexp.MustCompile(`(\d+)([smh])`)
@@ -79,6 +81,20 @@ func mcpScheduleMap(value any) map[string]any {
 	return mcpMapStringAny(value)
 }
 
+func mcpScheduleFullOutput(stored *schedule.StoredSchedule) (map[string]any, error) {
+	if stored == nil {
+		return nil, errors.New("Schedule was not found")
+	}
+	out := mcpScheduleMap(stored)
+	if out == nil {
+		return nil, errors.New("Schedule was not found")
+	}
+	if runs, ok := out["runs"].([]any); !ok || runs == nil {
+		out["runs"] = []any{}
+	}
+	return out, nil
+}
+
 func (r *mcpServerRuntime) mcpCreateSchedule(ctx context.Context, permissions []string, input map[string]any) (map[string]any, error) {
 	prompt := strings.TrimSpace(mcpStringField(input, "prompt"))
 	if prompt == "" {
@@ -93,7 +109,7 @@ func (r *mcpServerRuntime) mcpCreateSchedule(ctx context.Context, permissions []
 	if err != nil {
 		return nil, err
 	}
-	cadence := map[string]any{"type": "cron", "expression": cron}
+	cadence := schedule.Cadence{Type: "cron", Expression: cron}
 	if raw, present := input["timezone"]; present {
 		timezone, ok := raw.(string)
 		if !ok {
@@ -103,7 +119,7 @@ func (r *mcpServerRuntime) mcpCreateSchedule(ctx context.Context, permissions []
 		if timezone == "" {
 			return nil, errors.New("timezone must not be empty")
 		}
-		cadence["timezone"] = timezone
+		cadence.Timezone = timezone
 	}
 	cwd := ""
 	if raw, present := input["cwd"]; present {
@@ -123,12 +139,10 @@ func (r *mcpServerRuntime) mcpCreateSchedule(ctx context.Context, permissions []
 	if cwd == "" {
 		return nil, errors.New("cwd is required")
 	}
-	config := map[string]any{
-		"provider": provider,
-		"cwd":      cwd,
-	}
-	if model != "" {
-		config["model"] = model
+	config := &schedule.TargetConfig{
+		Provider: provider,
+		Cwd:      cwd,
+		Model:    model,
 	}
 	if raw, present := input["isolation"]; present {
 		value, ok := raw.(string)
@@ -139,19 +153,19 @@ func (r *mcpServerRuntime) mcpCreateSchedule(ctx context.Context, permissions []
 		if value != "local" && value != "worktree" {
 			return nil, fmt.Errorf("Invalid isolation: %q", value)
 		}
-		config["isolation"] = value
+		config.Isolation = value
 	}
 	if raw, present := input["archiveOnFinish"]; present {
 		value, ok := raw.(bool)
 		if !ok {
 			return nil, errors.New("archiveOnFinish must be a boolean")
 		}
-		config["archiveOnFinish"] = value
+		config.ArchiveOnFinish = &value
 	}
-	request := map[string]any{
-		"prompt":  prompt,
-		"cadence": cadence,
-		"target":  map[string]any{"type": "new-agent", "config": config},
+	create := schedule.CreateInput{
+		Prompt:  prompt,
+		Cadence: cadence,
+		Target:  schedule.Target{Type: "new-agent", Config: config},
 	}
 	if raw, present := input["name"]; present {
 		value, ok := raw.(string)
@@ -159,14 +173,14 @@ func (r *mcpServerRuntime) mcpCreateSchedule(ctx context.Context, permissions []
 			return nil, errors.New("name must be a string")
 		}
 		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			request["name"] = trimmed
+			create.Name = &trimmed
 		}
 	}
 	if value, ok := mcpIntField(input, "maxRuns"); ok {
 		if value <= 0 {
 			return nil, errors.New("maxRuns must be a positive integer")
 		}
-		request["maxRuns"] = value
+		create.MaxRuns = &value
 	}
 	if raw, present := input["expiresIn"]; present {
 		value, ok := raw.(string)
@@ -177,43 +191,40 @@ func (r *mcpServerRuntime) mcpCreateSchedule(ctx context.Context, permissions []
 		if parseErr != nil {
 			return nil, parseErr
 		}
-		request["expiresAt"] = mcpScheduleExpiry(duration)
+		expiresAt := mcpScheduleExpiry(duration)
+		create.ExpiresAt = &expiresAt
 	}
-	payload, err := r.invokeRPC(ctx, permissions, "schedule/create", request, nil)
+	created, err := r.s.commands().createSchedule(create)
 	if err != nil {
 		return nil, err
 	}
-	schedule := mcpScheduleMap(payload["schedule"])
-	if schedule == nil {
+	if created == nil {
 		return nil, errors.New("Schedule was not created")
 	}
-	return schedule, nil
+	summary := mcpScheduleMap(created.ToSummary())
+	if summary == nil {
+		return nil, errors.New("Schedule was not created")
+	}
+	return summary, nil
 }
 
 func (r *mcpServerRuntime) mcpListSchedules(ctx context.Context, permissions []string) (map[string]any, error) {
-	payload, err := r.invokeRPC(ctx, permissions, "schedule/list", nil, nil)
+	list, err := r.s.queries().listSchedules(nil)
 	if err != nil {
 		return nil, err
 	}
-	schedules := make([]any, 0)
-	if raw, ok := payload["schedules"].([]any); ok {
-		for _, item := range raw {
-			entry, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			target, _ := entry["target"].(map[string]any)
-			if targetType, _ := target["type"].(string); targetType != "" && targetType != "new-agent" {
-				continue
-			}
-			schedules = append(schedules, entry)
+	schedules := make([]any, 0, len(list))
+	for _, item := range list {
+		if item.Target.Type != "" && item.Target.Type != "new-agent" {
+			continue
 		}
+		schedules = append(schedules, mcpScheduleMap(item))
 	}
 	return map[string]any{"schedules": schedules}, nil
 }
 
 func (r *mcpServerRuntime) mcpRequireNewAgentSchedule(id string) error {
-	sched, err := r.s.schedules.Inspect(id)
+	sched, err := r.s.queries().inspectSchedule(id)
 	if err != nil {
 		return err
 	}
@@ -231,28 +242,46 @@ func (r *mcpServerRuntime) mcpScheduleOperation(ctx context.Context, permissions
 	if err := r.mcpRequireNewAgentSchedule(id); err != nil {
 		return nil, err
 	}
-	payload, err := r.invokeRPC(ctx, permissions, operation, map[string]any{"scheduleId": id}, nil)
-	if err != nil {
-		return nil, err
-	}
 	switch operation {
-	case "schedule/inspect", "schedule/run-once":
-		schedule := mcpScheduleMap(payload["schedule"])
-		if schedule == nil {
-			return nil, errors.New("Schedule was not found")
+	case "schedule.inspect.request":
+		sched, err := r.s.queries().inspectSchedule(id)
+		if err != nil {
+			return nil, err
 		}
-		if runs, ok := schedule["runs"].([]any); !ok || runs == nil {
-			schedule["runs"] = []any{}
+		return mcpScheduleFullOutput(sched)
+	case "schedule.run_once.request":
+		sched, err := r.s.commands().runScheduleOnce(ctx, id)
+		if err != nil {
+			return nil, err
 		}
-		return schedule, nil
-	case "schedule/logs":
-		runs, ok := payload["runs"].([]any)
-		if !ok || runs == nil {
-			runs = []any{}
+		return mcpScheduleFullOutput(sched)
+	case "schedule.logs.request":
+		runs, err := r.s.queries().scheduleLogs(id)
+		if err != nil {
+			return nil, err
 		}
-		return map[string]any{"runs": runs}, nil
-	default:
+		out := make([]any, 0, len(runs))
+		for _, run := range runs {
+			out = append(out, mcpScheduleMap(run))
+		}
+		return map[string]any{"runs": out}, nil
+	case "schedule.pause.request":
+		if _, err := r.s.commands().pauseSchedule(id); err != nil {
+			return nil, err
+		}
 		return map[string]any{"success": true}, nil
+	case "schedule.resume.request":
+		if _, err := r.s.commands().resumeSchedule(id); err != nil {
+			return nil, err
+		}
+		return map[string]any{"success": true}, nil
+	case "schedule.delete.request":
+		if err := r.s.commands().deleteSchedule(id); err != nil {
+			return nil, err
+		}
+		return map[string]any{"success": true}, nil
+	default:
+		return nil, fmt.Errorf("Unsupported schedule operation %q", operation)
 	}
 }
 
@@ -294,7 +323,7 @@ func (r *mcpServerRuntime) mcpUpdateSchedule(ctx context.Context, permissions []
 			return nil, errors.New("timezone can only be used with cron")
 		}
 	}
-	request := map[string]any{"scheduleId": id}
+	update := schedule.UpdateInput{ID: id}
 	if rawEvery != "" {
 		duration, parseErr := mcpParseDurationString(rawEvery)
 		if parseErr != nil {
@@ -304,19 +333,19 @@ func (r *mcpServerRuntime) mcpUpdateSchedule(ctx context.Context, permissions []
 		if expression == "" {
 			return nil, fmt.Errorf("%s cannot be represented faithfully by five-field cron", rawEvery)
 		}
-		request["cadence"] = map[string]any{"type": "cron", "expression": expression}
+		update.Cadence = &schedule.Cadence{Type: "cron", Expression: expression}
 	} else if rawCron != "" {
-		cadence := map[string]any{"type": "cron", "expression": rawCron}
+		cadence := schedule.Cadence{Type: "cron", Expression: rawCron}
 		if timezoneValue != "" {
-			cadence["timezone"] = timezoneValue
+			cadence.Timezone = timezoneValue
 		}
-		request["cadence"] = cadence
+		update.Cadence = &cadence
 	}
 	if raw, present := input["name"]; present {
 		if raw == nil {
-			request["name"] = nil
+			update.Name = schedule.Present[string](nil)
 		} else if value, ok := raw.(string); ok {
-			request["name"] = value
+			update.Name = schedule.Present(&value)
 		} else {
 			return nil, errors.New("name must be a string or null")
 		}
@@ -330,16 +359,16 @@ func (r *mcpServerRuntime) mcpUpdateSchedule(ctx context.Context, permissions []
 		if trimmed == "" {
 			return nil, errors.New("prompt is required")
 		}
-		request["prompt"] = trimmed
+		update.Prompt = &trimmed
 	}
 	if raw, present := input["maxRuns"]; present {
 		if raw == nil {
-			request["maxRuns"] = nil
+			update.MaxRuns = schedule.Present[int](nil)
 		} else if value, ok := mcpIntField(input, "maxRuns"); ok {
 			if value <= 0 {
 				return nil, errors.New("maxRuns must be a positive integer")
 			}
-			request["maxRuns"] = value
+			update.MaxRuns = schedule.Present(&value)
 		} else {
 			return nil, errors.New("maxRuns must be a positive integer or null")
 		}
@@ -356,15 +385,13 @@ func (r *mcpServerRuntime) mcpUpdateSchedule(ctx context.Context, permissions []
 		if clear, _ := input["clearExpires"].(bool); clear {
 			return nil, errors.New("Specify at most one of expiresIn or clearExpires")
 		}
-		request["expiresAt"] = mcpScheduleExpiry(duration)
+		expiresAt := mcpScheduleExpiry(duration)
+		update.ExpiresAt = schedule.Present(&expiresAt)
 	} else if clear, _ := input["clearExpires"].(bool); clear {
-		request["expiresAt"] = nil
-	} else if _, present := input["expiresIn"]; present {
-		if clear, _ := input["clearExpires"].(bool); clear {
-			return nil, errors.New("Specify at most one of expiresIn or clearExpires")
-		}
+		update.ExpiresAt = schedule.Present[string](nil)
 	}
-	newAgentConfig := map[string]any{}
+	patch := &schedule.NewAgentConfigPatch{}
+	hasNewAgentConfig := false
 	providerRaw, hasProvider := input["provider"]
 	modelRaw, hasModel := input["model"]
 	if hasProvider {
@@ -376,6 +403,7 @@ func (r *mcpServerRuntime) mcpUpdateSchedule(ctx context.Context, permissions []
 		if providerValue == "" {
 			return nil, errors.New("provider cannot be empty")
 		}
+		hasNewAgentConfig = true
 		if strings.Contains(providerValue, "/") {
 			provider, modelFromProvider, parseErr := mcpParseProviderModel(providerValue)
 			if parseErr != nil {
@@ -396,49 +424,51 @@ func (r *mcpServerRuntime) mcpUpdateSchedule(ctx context.Context, permissions []
 				if modelText != modelFromProvider {
 					return nil, errors.New("Conflicting model values provided")
 				}
-				newAgentConfig["model"] = modelText
+				patch.Model = schedule.Present(&modelText)
 			} else {
-				newAgentConfig["model"] = modelFromProvider
+				patch.Model = schedule.Present(&modelFromProvider)
 			}
-			newAgentConfig["provider"] = provider
+			patch.Provider = &provider
 		} else {
-			newAgentConfig["provider"] = providerValue
+			patch.Provider = &providerValue
 			if hasModel {
 				if modelRaw == nil {
-					newAgentConfig["model"] = nil
+					patch.Model = schedule.Present[string](nil)
 				} else if modelText, ok := modelRaw.(string); ok {
 					modelText = strings.TrimSpace(modelText)
 					if modelText == "" {
 						return nil, errors.New("model cannot be empty")
 					}
-					newAgentConfig["model"] = modelText
+					patch.Model = schedule.Present(&modelText)
 				} else {
 					return nil, errors.New("model must be a string or null")
 				}
 			}
 		}
 	} else if hasModel {
+		hasNewAgentConfig = true
 		if modelRaw == nil {
-			newAgentConfig["model"] = nil
+			patch.Model = schedule.Present[string](nil)
 		} else if modelText, ok := modelRaw.(string); ok {
 			modelText = strings.TrimSpace(modelText)
 			if modelText == "" {
 				return nil, errors.New("model cannot be empty")
 			}
-			newAgentConfig["model"] = modelText
+			patch.Model = schedule.Present(&modelText)
 		} else {
 			return nil, errors.New("model must be a string or null")
 		}
 	}
 	if raw, present := input["mode"]; present {
+		hasNewAgentConfig = true
 		if raw == nil {
-			newAgentConfig["modeId"] = nil
+			patch.ModeID = schedule.Present[string](nil)
 		} else if modeText, ok := raw.(string); ok {
 			modeText = strings.TrimSpace(modeText)
 			if modeText == "" {
 				return nil, errors.New("mode cannot be empty")
 			}
-			newAgentConfig["modeId"] = modeText
+			patch.ModeID = schedule.Present(&modeText)
 		} else {
 			return nil, errors.New("mode must be a string or null")
 		}
@@ -452,31 +482,27 @@ func (r *mcpServerRuntime) mcpUpdateSchedule(ctx context.Context, permissions []
 		if cwdText == "" {
 			return nil, errors.New("cwd cannot be empty")
 		}
-		newAgentConfig["cwd"] = expandUserPath(cwdText)
+		cwdText = expandUserPath(cwdText)
+		patch.Cwd = &cwdText
+		hasNewAgentConfig = true
 	}
 	if raw, present := input["archiveOnFinish"]; present {
 		value, ok := raw.(bool)
 		if !ok {
 			return nil, errors.New("archiveOnFinish must be a boolean")
 		}
-		newAgentConfig["archiveOnFinish"] = value
+		patch.ArchiveOnFinish = &value
+		hasNewAgentConfig = true
 	}
-	if len(newAgentConfig) > 0 {
-		request["newAgentConfig"] = newAgentConfig
+	if hasNewAgentConfig {
+		update.NewAgentConfig = patch
 	}
 	if err := r.mcpRequireNewAgentSchedule(id); err != nil {
 		return nil, err
 	}
-	payload, err := r.invokeRPC(ctx, permissions, "schedule/update", request, nil)
+	updated, err := r.s.commands().updateSchedule(update)
 	if err != nil {
 		return nil, err
 	}
-	schedule := mcpScheduleMap(payload["schedule"])
-	if schedule == nil {
-		return nil, errors.New("Schedule was not found")
-	}
-	if runs, ok := schedule["runs"].([]any); !ok || runs == nil {
-		schedule["runs"] = []any{}
-	}
-	return schedule, nil
+	return mcpScheduleFullOutput(updated)
 }

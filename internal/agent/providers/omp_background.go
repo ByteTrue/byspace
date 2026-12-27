@@ -77,7 +77,23 @@ type ompBackgroundStopResponse struct {
 	Error      string `json:"error"`
 }
 
+func readOMPBackgroundStopResponse(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(io.LimitReader(file, 65537))
+}
+
 func (s *OMPManagedSession) stopOMPBackgroundJob(ctx context.Context, taskID string) ([]sdk.BackgroundTask, error) {
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	return s.stopOMPBackgroundJobWithPoll(ctx, taskID, ticker.C)
+}
+
+// stopOMPBackgroundJobWithPoll owns the stop transaction; callers supply the confirmation retry clock.
+func (s *OMPManagedSession) stopOMPBackgroundJobWithPoll(ctx context.Context, taskID string, poll <-chan time.Time) ([]sdk.BackgroundTask, error) {
 	done := s.idleActivity.begin()
 	defer done()
 	s.backgroundStopMu.Lock()
@@ -129,8 +145,6 @@ func (s *OMPManagedSession) stopOMPBackgroundJob(ctx context.Context, taskID str
 	defer os.Remove(requestPath)
 	responsePath := filepath.Join(directory, "control-response.json")
 	accepted := false
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
 	for {
 		s.mu.Lock()
 		c := s.backgroundWork.control
@@ -153,12 +167,10 @@ func (s *OMPManagedSession) stopOMPBackgroundJob(ctx context.Context, taskID str
 		if accepted && gone {
 			return tasks, nil
 		}
-		file, readErr := os.Open(responsePath)
+		data, readErr := readOMPBackgroundStopResponse(responsePath)
 		if readErr == nil {
-			data, err := io.ReadAll(io.LimitReader(file, 65537))
-			_ = file.Close()
 			var response ompBackgroundStopResponse
-			if err != nil || len(data) > 65536 || json.Unmarshal(data, &response) != nil {
+			if len(data) > 65536 || json.Unmarshal(data, &response) != nil {
 				return nil, fmt.Errorf("invalid OMP background-job stop response")
 			}
 			if response.RequestID == request.RequestID {
@@ -173,13 +185,13 @@ func (s *OMPManagedSession) stopOMPBackgroundJob(ctx context.Context, taskID str
 				}
 				accepted = true
 			}
-		} else if !os.IsNotExist(readErr) {
+		} else if !os.IsNotExist(readErr) && !ompTransientResponseReadError(readErr) {
 			return nil, fmt.Errorf("read OMP background-job stop: %w", readErr)
 		}
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("OMP background-job stop confirmation: %w", ctx.Err())
-		case <-ticker.C:
+		case <-poll:
 		}
 	}
 }

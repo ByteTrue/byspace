@@ -1,9 +1,6 @@
 package server
 
 import (
-	"context"
-	"encoding/json"
-	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -45,34 +42,25 @@ func (b *chiefBridge) chiefInboxOwner(worker store.AgentRecord, agents []store.A
 	return ""
 }
 
-func (s *Server) inboxTurnID(mp *managedPi, id string) string {
-	if id != "" {
-		return id
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return fmt.Sprintf("%s:seq:%d", mp.runtimeID, mp.turnSeq)
-}
-
 func (b *chiefBridge) receiveMessage(rec store.AgentRecord, id, at string) {
 	if id != "" {
 		b.receiveInbox(rec, inboxEvent{Kind: "message", MessageID: id, At: at})
 	}
 }
 
-func (b *chiefBridge) receivePermission(mp *managedPi, request map[string]any, at string) {
+func (b *chiefBridge) receivePermission(mp *managedAgent, request map[string]any, at string) {
 	id, _ := request["id"].(string)
 	if id == "" {
 		return
 	}
-	turn, _ := mp.turns.lookup("")
-	b.receiveInbox(mp.recordSnapshot(), inboxEvent{At: at, Kind: "permission", TurnID: turn.id, RequestID: id})
+	turn := b.host.permissionTurnID(mp)
+	b.receiveInbox(mp.recordSnapshot(), inboxEvent{At: at, Kind: "permission", TurnID: turn, RequestID: id})
 }
 
 // A detached or archived worker and an answered or expired request no longer
 // require a decision. Never resume a worker to rediscover a permission.
 func (b *chiefBridge) inactiveInboxEvents(items []inboxEvent) (map[string]bool, error) {
-	agents, err := b.srv.store.ListAgents()
+	agents, err := b.host.listAgents()
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +102,7 @@ func (b *chiefBridge) receiveInbox(rec store.AgentRecord, item inboxEvent) {
 	if b == nil || chiefAssociationID(rec) == "" {
 		return
 	}
-	agents, err := b.srv.store.ListAgents()
+	agents, err := b.host.listAgents()
 	if err != nil {
 		slog.Warn("chief inbox: read agents", "err", err)
 		return
@@ -131,12 +119,10 @@ func (b *chiefBridge) receiveInbox(rec store.AgentRecord, item inboxEvent) {
 	}
 	item.AgentID = rec.ID
 	runtimeID := ""
-	if mp := b.loadedAgent(rec.ID); mp != nil && item.TurnID != "" {
-		if started, _ := mp.turns.lookup(item.TurnID); started.state != "unknown" {
-			runtimeID = mp.runtimeID
-		}
+	if mp := b.loadedAgent(rec.ID); mp != nil {
+		runtimeID = b.host.inboxRuntimeID(mp, item.TurnID)
 	}
-	added, err := b.srv.store.ReceiveChiefInbox(item, runtimeID)
+	added, err := b.host.receiveChiefInbox(item, runtimeID)
 	if err != nil {
 		slog.Warn("chief inbox: save", "err", err)
 		return
@@ -147,42 +133,19 @@ func (b *chiefBridge) receiveInbox(rec store.AgentRecord, item inboxEvent) {
 }
 
 func (b *chiefBridge) recordInboxResult(batch, text string, notify bool) (bool, error) {
-	return b.srv.store.RecordChiefInboxResult(batch, text, notify, b.inactiveInboxEvents)
+	return b.host.recordChiefInboxResult(batch, text, notify, b.inactiveInboxEvents)
 }
 
 func (b *chiefBridge) finishInbox(batch string, success bool) {
-	if err := b.srv.store.FinishChiefInbox(batch, success); err != nil {
+	if err := b.host.finishChiefInbox(batch, success); err != nil {
 		slog.Warn("chief inbox: commit receipt", "err", err)
 	}
 }
 
-func (s *Server) handleChiefInboxAck(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		BatchID   string `json:"batchId"`
-	}
-	err := json.Unmarshal(raw, &req)
-	if err == nil {
-		err = s.store.AcknowledgeChiefInbox(req.BatchID, s.chief.inactiveInboxEvents)
-	}
-	payload := map[string]any{"requestId": req.RequestID, "batchId": req.BatchID, "error": nil}
-	if err != nil {
-		payload["error"] = err.Error()
-	}
-	_ = s.sendSessionMsg(ctx, sink, "chief.inbox.ack.response", payload)
+func (b *chiefBridge) ackInbox(batch string) error {
+	return b.host.ackChiefInbox(batch, b.inactiveInboxEvents)
 }
 
-func (s *Server) handleChiefInboxList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-	}
-	_ = json.Unmarshal(raw, &req)
-	items, err := s.store.ListChiefInbox(s.chief.inactiveInboxEvents)
-	payload := map[string]any{"requestId": req.RequestID, "items": []inboxEvent{}, "error": nil}
-	if err != nil {
-		payload["error"] = err.Error()
-	} else if len(items) > 0 {
-		payload["items"] = items
-	}
-	_ = s.sendSessionMsg(ctx, sink, "chief.inbox.list.response", payload)
+func (b *chiefBridge) listInbox() ([]inboxEvent, error) {
+	return b.host.listChiefInbox(b.inactiveInboxEvents)
 }

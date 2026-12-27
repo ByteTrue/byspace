@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { type QueryClient } from "@tanstack/react-query";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient, TerminalClient } from "@/daemon/daemon-connection";
 import type { ListTerminalsResponse } from "@/protocol/messages";
 import { useTranslation } from "react-i18next";
 import { AdaptiveRenameModal } from "@/components/rename-modal";
@@ -14,7 +14,10 @@ interface RenamingTabState {
 }
 
 interface UseWorkspaceTabRenameInput {
-  connection: DaemonConnection | null;
+  connection: {
+    terminal: Pick<TerminalClient, "renameTerminal">;
+    agent: Pick<AgentClient, "updateAgent">;
+  } | null;
   normalizedServerId: string;
   queryClient: QueryClient;
   terminalsData: ListTerminalsResponse["payload"] | undefined;
@@ -63,7 +66,7 @@ export function useWorkspaceTabRename(
       }
       const trimmed = nextTitle.trim();
       if (renamingTab.kind === "terminal") {
-        const result = await connection.renameTerminal({
+        const result = await connection.terminal.renameTerminal({
           terminalId: renamingTab.id,
           title: trimmed,
         });
@@ -73,7 +76,7 @@ export function useWorkspaceTabRename(
         void queryClient.invalidateQueries({ queryKey: terminalsQueryKey });
         return;
       }
-      await connection.updateAgent(renamingTab.id, { name: trimmed });
+      await connection.agent.updateAgent(renamingTab.id, { name: trimmed });
       void queryClient.invalidateQueries({
         queryKey: ["sidebarAgentsList", normalizedServerId],
       });

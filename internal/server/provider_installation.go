@@ -4,51 +4,26 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/execres"
 	"github.com/ByteTrue/byspace/internal/providerinstallation"
-	"github.com/ByteTrue/byspace/internal/store"
 )
 
 func (s *Server) installationLaunch(id string) (providerinstallation.Launch, error) {
 	config := s.store.LoadDaemonConfig()
-	configured, _ := config["providers"].(map[string]any)
-	entry, _ := configured[id].(map[string]any)
-	builtin := false
-	for _, spec := range providers.BuiltinProviders {
-		if spec.ID == id {
-			builtin = true
-			break
-		}
+	resolved, err := selectProvider(id, config)
+	if err != nil {
+		return providerinstallation.Launch{}, err
 	}
-	if !builtin && entry == nil {
-		return providerinstallation.Launch{}, fmt.Errorf("provider %s is not configured", id)
-	}
-	if entry["enabled"] == false {
-		return providerinstallation.Launch{}, fmt.Errorf("provider %s is disabled", id)
-	}
-	base, _ := entry["extends"].(string)
-	base = strings.TrimSpace(base)
-	launch := providers.LaunchConfig{Provider: id, ProviderConfig: entry}
-	if id == "pi" && base != "acp" {
-		launch.CommandOverride = s.piCommand
-	}
+	entry := resolved.Config()
+	launch := providerCatalogLaunch(id, entry, s.piCommand)
 	_, command, argv, err := providers.ProviderCommandForLaunch(launch)
 	if err != nil {
 		return providerinstallation.Launch{}, err
 	}
-	kind := id
-	if base != "" && base != "acp" {
-		kind = base
-	} else if base == "acp" && providers.GetProviderSpec(id).Protocol != "acp" {
-		// An explicit ACP override of a native provider is not evidence that its
-		// configured launcher implements the native CLI's installation contract.
-		// Named ACP presets keep their separately established updater policies.
-		kind = "acp"
-	}
+	kind := resolved.BaseID()
 	args := append([]string(nil), argv[min(1, len(argv)):]...)
 	// These suffixes select the session protocol, not the underlying CLI command.
 	if kind == "copilot" && len(args) > 0 && args[len(args)-1] == "--acp" {
@@ -57,7 +32,7 @@ func (s *Server) installationLaunch(id string) (providerinstallation.Launch, err
 	if kind == "opencode" {
 		command = strings.TrimSuffix(command, " acp")
 	}
-	env := execres.AppendStandardDirs(s.agentEnv(store.AgentRecord{Provider: id}))
+	env := execres.AppendStandardDirs(s.providerLaunchConfig(id, entry, s.homeDir).Env)
 	return providerinstallation.Launch{Kind: kind, Command: command, Args: args, Env: env, Cwd: s.homeDir, ChecksDisabled: config["providerUpdateChecks"] == false}, nil
 }
 
@@ -89,13 +64,14 @@ func providerInstallationOperationPayload(op *providerinstallation.Operation) an
 		return nil
 	}
 	return map[string]any{
-		"id":         op.ID,
-		"status":     op.Status,
-		"output":     op.Output,
-		"truncated":  op.Truncated,
-		"message":    op.Message,
-		"startedAt":  op.StartedAt,
-		"finishedAt": op.FinishedAt,
+		"id":           op.ID,
+		"restartScope": op.RestartScope,
+		"status":       op.Status,
+		"output":       op.Output,
+		"truncated":    op.Truncated,
+		"message":      op.Message,
+		"startedAt":    op.StartedAt,
+		"finishedAt":   op.FinishedAt,
 	}
 }
 

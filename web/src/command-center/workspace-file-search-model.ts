@@ -1,7 +1,35 @@
+import { scorePathMatch } from "@/protocol/search/text-match";
+
 export interface WorkspaceFileSearchEntry {
   path: string;
   name: string;
   directory: string;
+}
+
+export interface WorkspaceFileSearchResult {
+  serverId: string;
+  cwd: string;
+  entries: readonly WorkspaceFileSearchEntry[];
+}
+
+export function workspaceFileSearchQueryKey(serverId: string, cwd: string | null, query: string) {
+  return ["command-center-files", serverId, cwd, query] as const;
+}
+
+export function selectWorkspaceFileSearchEntries(input: {
+  active: boolean;
+  failed: boolean;
+  loading: boolean;
+  serverId: string;
+  cwd: string | null;
+  query: string;
+  data: WorkspaceFileSearchResult | null | undefined;
+}): readonly WorkspaceFileSearchEntry[] {
+  const { active, failed, loading, serverId, cwd, query, data } = input;
+  if (!active || failed || !cwd || !data) return [];
+  if (data.serverId !== serverId || data.cwd !== cwd) return [];
+  if (!loading) return data.entries;
+  return data.entries.filter((entry) => scorePathMatch(query.trim(), entry.path));
 }
 
 export function describeWorkspaceFilePath(path: string): WorkspaceFileSearchEntry {

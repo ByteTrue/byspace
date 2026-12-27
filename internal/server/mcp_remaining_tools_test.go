@@ -164,7 +164,7 @@ func TestMCPAgentToolsEndToEnd(t *testing.T) {
 
 	createdRes, created := callMCPTool(t, session, "create_agent", map[string]any{
 		"title":         "Agent Flow",
-		"provider":      "mock/e2e-fast-stream",
+		"provider":      "mock/one-minute-stream",
 		"initialPrompt": "Say done",
 		"workspaceId":   workspaceID,
 		"labels":        map[string]any{"team": "infra"},
@@ -254,7 +254,7 @@ func TestMCPAgentToolsEndToEnd(t *testing.T) {
 	}
 	rows, _ := listed["agents"].([]any)
 	row := rows[0].(map[string]any)
-	if row["agentId"] != agentID || row["title"] != "Agent Flow" || row["provider"] != "mock/e2e-fast-stream" || row["workspaceId"] != workspaceID {
+	if row["agentId"] != agentID || row["title"] != "Agent Flow" || row["provider"] != "mock/one-minute-stream" || row["workspaceId"] != workspaceID {
 		t.Fatalf("list row = %+v", row)
 	}
 	if _, has := row["availableModes"]; has {
@@ -382,7 +382,7 @@ func TestMCPAgentToolsEndToEnd(t *testing.T) {
 
 	// kill_agent deletes permanently.
 	secondRes, second := callMCPTool(t, session, "create_agent", map[string]any{
-		"title": "Kill Flow", "provider": "mock/e2e-fast-stream", "initialPrompt": "Hi", "workspaceId": workspaceID,
+		"title": "Kill Flow", "provider": "mock/ten-second-stream", "initialPrompt": "Hi", "workspaceId": workspaceID,
 	})
 	if secondRes.IsError {
 		t.Fatalf("second create failed: %s", mcpErrorText(secondRes))
@@ -399,7 +399,7 @@ func TestMCPAgentToolsEndToEnd(t *testing.T) {
 
 	// background agents are hidden unless includeBackground is set.
 	bgRes, bgCreated := callMCPTool(t, session, "create_agent", map[string]any{
-		"title": "Background Flow", "provider": "mock/e2e-fast-stream", "initialPrompt": "Hi",
+		"title": "Background Flow", "provider": "mock/ten-second-stream", "initialPrompt": "Hi",
 		"workspaceId": workspaceID, "background": true,
 		"settings": map[string]any{"features": map[string]any{"mockAssistantResponse": "bg"}},
 	})
@@ -423,7 +423,7 @@ func TestMCPAgentToolsEndToEnd(t *testing.T) {
 
 	// respond_to_permission resolves a real pending permission request.
 	permAgentRes, permAgent := callMCPTool(t, session, "create_agent", map[string]any{
-		"title": "Permission Flow", "provider": "mock/e2e-fast-stream", "initialPrompt": "emit synthetic plan approval", "workspaceId": workspaceID,
+		"title": "Permission Flow", "provider": "mock/ten-second-stream", "initialPrompt": "emit synthetic plan approval", "workspaceId": workspaceID,
 	})
 	if permAgentRes.IsError {
 		t.Fatalf("permission agent create failed: %s", mcpErrorText(permAgentRes))
@@ -512,6 +512,10 @@ func TestMCPTerminalToolsEndToEnd(t *testing.T) {
 	if len(allList["terminals"].([]any)) != 1 {
 		t.Fatalf("list_terminals all = %+v", allList)
 	}
+	missingKill, _ := callMCPTool(t, session, "kill_terminal", map[string]any{"terminalId": "missing"})
+	if !missingKill.IsError || !strings.Contains(strings.ToLower(mcpErrorText(missingKill)), "not found") {
+		t.Fatalf("missing kill = %+v %s", missingKill, mcpErrorText(missingKill))
+	}
 	// send_terminal_keys literal text and capture output.
 	keysRes, keysOut := callMCPTool(t, session, "send_terminal_keys", map[string]any{
 		"terminalId": terminalID, "keys": "echo mcp_hello\r", "literal": true,
@@ -560,10 +564,6 @@ func TestMCPTerminalToolsEndToEnd(t *testing.T) {
 	missingKeys, _ := callMCPTool(t, session, "send_terminal_keys", map[string]any{"terminalId": "missing", "keys": "Enter"})
 	if !missingKeys.IsError || !strings.Contains(strings.ToLower(mcpErrorText(missingKeys)), "not found") {
 		t.Fatalf("missing send keys = %+v %s", missingKeys, mcpErrorText(missingKeys))
-	}
-	missingKill, _ := callMCPTool(t, session, "kill_terminal", map[string]any{"terminalId": "missing"})
-	if !missingKill.IsError || !strings.Contains(strings.ToLower(mcpErrorText(missingKill)), "not found") {
-		t.Fatalf("missing kill = %+v %s", missingKill, mcpErrorText(missingKill))
 	}
 	killRes, killed := callMCPTool(t, session, "kill_terminal", map[string]any{"terminalId": terminalID})
 	if killRes.IsError || killed["success"] != true {
@@ -821,7 +821,7 @@ func TestMCPCreateAgentHonorsDetachedSubscribeAndOmittedWorkspace(t *testing.T) 
 	defer closeSession()
 
 	createdRes, created := callMCPTool(t, session, "create_agent", map[string]any{
-		"title": "Default Workspace Agent", "provider": "mock/e2e-fast-stream", "initialPrompt": "Hi",
+		"title": "Default Workspace Agent", "provider": "mock/ten-second-stream", "initialPrompt": "Hi",
 	})
 	if createdRes.IsError {
 		t.Fatalf("create_agent without workspaceId failed: %s", mcpErrorText(createdRes))
@@ -841,14 +841,14 @@ func TestMCPCreateAgentHonorsDetachedSubscribeAndOmittedWorkspace(t *testing.T) 
 	_, _ = callMCPTool(t, session, "kill_agent", map[string]any{"agentId": agentID})
 
 	detachedRes, _ := callMCPTool(t, session, "create_agent", map[string]any{
-		"title": "Detached Outside Scope", "provider": "mock/e2e-fast-stream", "initialPrompt": "Hi",
+		"title": "Detached Outside Scope", "provider": "mock/ten-second-stream", "initialPrompt": "Hi",
 		"workspaceId": workspaceID, "detached": true,
 	})
 	if !detachedRes.IsError || !strings.Contains(mcpErrorText(detachedRes), "agent-scoped") {
 		t.Fatalf("detached outside agent scope = %+v %s", detachedRes, mcpErrorText(detachedRes))
 	}
 	subscribeRes, _ := callMCPTool(t, session, "create_agent", map[string]any{
-		"title": "Subscribe Unsupported", "provider": "mock/e2e-fast-stream", "initialPrompt": "Hi",
+		"title": "Subscribe Unsupported", "provider": "mock/ten-second-stream", "initialPrompt": "Hi",
 		"workspaceId": workspaceID, "subscribe": true,
 	})
 	if !subscribeRes.IsError || !strings.Contains(strings.ToLower(mcpErrorText(subscribeRes)), "not supported") {
@@ -867,7 +867,7 @@ func TestMCPAgentScopeDefaultsAndRemoteServerIDHonesty(t *testing.T) {
 	})
 	workspaceID := workspace["workspaceId"].(string)
 	createdRes, created := callMCPTool(t, session, "create_agent", map[string]any{
-		"title": "Scoped Caller", "provider": "mock/e2e-fast-stream", "initialPrompt": "Hi",
+		"title": "Scoped Caller", "provider": "mock/ten-second-stream", "initialPrompt": "Hi",
 		"workspaceId": workspaceID,
 	})
 	if createdRes.IsError {
@@ -911,7 +911,7 @@ func TestMCPAgentScopeDefaultsAndRemoteServerIDHonesty(t *testing.T) {
 
 	// Detached creation in agent scope omits the parent link.
 	scopedCreated, err := runtime.mcpCreateAgent(ctx, allPerms, map[string]any{
-		"title": "Scoped Detached", "provider": "mock/e2e-fast-stream", "initialPrompt": "Hi",
+		"title": "Scoped Detached", "provider": "mock/ten-second-stream", "initialPrompt": "Hi",
 		"detached": true,
 	})
 	if err != nil || scopedCreated["detached"] != true {

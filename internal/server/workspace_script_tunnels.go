@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -58,17 +59,31 @@ func (s *Server) closeWorkspaceScriptTunnel(workspaceID, scriptName string) {
 	s.tunnelManager.closeExposure(context.Background(), scriptTunnelExposureID(workspaceID, scriptName))
 }
 
-func (s *Server) closeWorkspaceServiceTunnels(workspaceID string) {
+func (s *Server) closeWorkspaceScriptTunnelForTerminal(workspaceID, scriptName, terminalID string) {
 	if s.tunnelManager == nil {
 		return
 	}
+	s.tunnelManager.closeExposureOwned(context.Background(), scriptTunnelExposureID(workspaceID, scriptName), terminalID)
+}
+
+func (s *Server) closeWorkspaceServiceTunnels(workspaceID string) error {
+	if s.tunnelManager == nil {
+		return nil
+	}
+	// A timeout leaves the close job with the manager. Keep the checkout
+	// until every service in this workspace has actually stopped.
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var shutdownErr error
 	prefix := "service:" + workspaceID + ":"
 	for _, exposure := range s.tunnelManager.listExposures() {
 		id, _ := exposure["id"].(string)
 		if strings.HasPrefix(id, prefix) {
-			s.tunnelManager.closeExposure(context.Background(), id)
+			_, err := s.tunnelManager.closeExposure(ctx, id)
+			shutdownErr = errors.Join(shutdownErr, err)
 		}
 	}
+	return shutdownErr
 }
 
 func (s *Server) openWorkspaceScriptTunnel(ctx context.Context, workspaceID, scriptName, providerID string) (map[string]any, error) {
@@ -96,7 +111,8 @@ func (s *Server) openWorkspaceScriptTunnel(ctx context.Context, workspaceID, scr
 	if s.tunnelManager.getExposure(exposureID) != nil {
 		return nil, fmt.Errorf("script %q already has an open tunnel", scriptName)
 	}
-	_, err := s.tunnelManager.openAndWait(ctx, struct {
+	terminalID, _ := entry["terminalId"].(string)
+	_, err := s.tunnelManager.openAndWaitOwned(ctx, struct {
 		providerID string
 		host       string
 		port       int
@@ -106,7 +122,7 @@ func (s *Server) openWorkspaceScriptTunnel(ctx context.Context, workspaceID, scr
 	}{
 		providerID: providerID, host: "127.0.0.1", port: port, id: exposureID,
 		label: scriptName, slug: workspaceScriptTunnelSlug(scriptName),
-	}, 30*time.Second)
+	}, terminalID, 30*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("%s", err.message)
 	}

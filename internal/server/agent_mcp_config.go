@@ -2,10 +2,11 @@ package server
 
 import (
 	"fmt"
-	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"net/url"
+	"os"
 	"strings"
 
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
 )
@@ -157,7 +158,7 @@ func (s *Server) providerIsExternalOpenCodeServer(rec store.AgentRecord) bool {
 	config := s.providerConfigFor(rec.Provider)
 	launch := providers.LaunchConfig{
 		Provider: rec.Provider, ProviderConfig: config, Cwd: rec.Cwd, HomeDir: s.homeDir,
-		Env: s.agentEnv(rec),
+		Env: s.agentEnvForConfig(rec, "", os.Environ(), config),
 	}
 	spec, command, _, err := providers.ProviderCommandForLaunch(launch)
 	if err != nil || spec.Protocol != "opencode-http" {

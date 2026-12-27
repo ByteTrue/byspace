@@ -12,21 +12,21 @@ is not a supported peer. There is no shim for it.
 
 ## Schema rules
 
-Schemas live in `web/src/protocol/messages.ts`. New RPC names follow [rpc-namespacing.md](rpc-namespacing.md).
+Wire protocol schemas live under `web/src/protocol/` — `messages.ts` plus domain modules. The parity audits parse those modules with the TypeScript compiler AST and resolve imports, re-exports, `.shape` access and `schemaRef` payloads, so splitting a declaration into a domain module does not require changing an audit list. Client-local persistence schemas belong in their state homes (`web/src/stores/`, `web/src/panels/`, `web/src/runtime/replica-cache/`, `web/src/types/host-connection.ts`), not the wire protocol. `scripts/web-layout.test.mjs` enforces this boundary and allows domain-split wire schemas under `web/src/protocol/`; Protocol module guards in `scripts/go-parity-audit.test.mjs` reject import cycles and re-export barrels. New RPC names follow [rpc-namespacing.md](rpc-namespacing.md).
 
 - Change both sides in the same commit. Removing a field, narrowing a type, and flipping optional to required are all allowed — the daemon and app that parse the new shape ship together.
-- Wire schemas are pure structural declarations. No `.transform()`, `.catch()`, or `.preprocess()` on WebSocket message schemas — normalization happens in an explicit pass after validation. The reason is in [protocol-validation.md](protocol-validation.md): inbound validators are generated, and the generator only compiles pure schemas.
+- Wire schemas are pure structural declarations. No `.transform()`, `.catch()`, `.preprocess()`, `.prefault()`, or `.pipe()` on WebSocket message schemas, and no container/item `.default()` - normalization happens in an explicit pass after validation (`web/src/protocol/normalize.ts` and the shipped validation boundary). The reason is in [protocol-validation.md](protocol-validation.md): inbound validators are generated, and the generator only compiles pure schemas; `scripts/go-parity-audit.test.mjs` rejects new impure declarations.
 - Plain `z.union()` is forbidden when every branch shares a literal tag. Use `z.discriminatedUnion()`.
-- `.default()` belongs on primitive leaves only, never on item schemas inside large arrays or big inbound containers.
+- `.default()` belongs on primitive leaves only, never on item schemas, containers, or large inbound payloads.
 - A `.strict()` object still rejects unknown keys. That is a design choice about the message's shape, not a compatibility constraint; when the container has to change, change it on both sides.
 
 ## server_info.features
 
 `features` on `server_info` carries what the host offers, not which version it is:
 
-- Runtime-state gates stay: `webPush` (VAPID keys configured), `connectedClients`, `daemonPasswordManagement`, `daemonAccounts`, `connectedHosts`, `hostMultiplexing`, `networkTunnel`, `routedNetworkTunnel`, `tailscale`, `mcpServer`, `mcpServerOAuth`, `workspaceScriptTunnels`, `tunnelProviders`, and `daemonDiagnostics`. These vary per host at the same version, and WS `server_info` and HTTP `/api/status` publish the same map.
+- Runtime-state gates stay: `webPush` (VAPID keys configured), `daemonPasswordManagement`, and `daemonAccounts`. These vary per host at the same version, and WS `server_info` and HTTP `/api/status` publish the same map from one server-owned source. Always-on capabilities have no flag.
 - Version gates don't exist. Don't add a flag to detect an old daemon; there are no old daemons, no `COMPAT(...)` shims, and no legacy pairing/auth/connection-password/host-sync/tunnel fields.
-- Pairing, access, Tailscale, connected-host, network-tunnel, and MCP Server message schemas have one shape; fields are required when both sides always send them (for example MCP Server auth/credential/access fields). Access presets are expanded on the client and stored as explicit permissions. `hello` carries the optional `sessionPermissions` ceiling and routed/host-link `producer` identity; `hello.rejected` carries reason, accepted methods, close code and safe recovery actions.
+- Pairing, access, Tailscale, connected-host, network-tunnel, and MCP Server message schemas have one shape; fields are required when both sides always send them (for example MCP Server auth/credential/access fields). Access presets are expanded on the client and stored as explicit permissions. `hello` carries the optional `sessionPermissions` ceiling and routed/host-link `producer` identity; `hello.rejected` carries reason, accepted methods, optional message and safe recovery action, and the socket closes with the refusal close code.
 
 ## Subscription ownership
 
@@ -37,6 +37,15 @@ implement the subscription or decoding behavior where the message is consumed.
 Connecting creates no timeline or event demand. Subscriptions own their network membership,
 release it on unsubscribe, and restore it after reconnect. Raw message observers inspect traffic
 without requesting streams. Application caches and which agents are visible remain caller-owned.
+
+A directory subscription is the `subscribe` object on `agent.list.request` or
+`workspace.list.request` (`{}` or `{ subscriptionId? }`, never a boolean); it gates
+`agent_update` and `workspace_update`/`project.update` delivery for that socket. Terminal list
+events (`terminals_changed`) follow the socket's `terminal.list.subscribe.request` scopes
+(`cwd` + optional `workspaceId`, released by `terminal.list.unsubscribe.request`); individual terminal
+output streams follow `terminal.subscribe.request` and close on unsubscribe or disconnect. Label
+catalog events (`workspace.label.update`) follow the `subscribe` object on
+`workspace.label.list.request` (`{ subscriptionId }` with a non-empty id).
 
 ## Relay wire contract
 

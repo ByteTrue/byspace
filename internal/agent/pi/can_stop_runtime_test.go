@@ -27,6 +27,15 @@ func TestCanStopRuntimeHelperProcess(t *testing.T) {
 			continue
 		}
 		switch req.Type {
+		case "prompt":
+			if os.Getenv("BYSPACE_PI_REFUSE") == "prompt" {
+				fmt.Printf(`{"type":"response","id":%q,"command":"prompt","success":false,"error":"prompt refused"}`+"\n", req.ID)
+				continue
+			}
+			fmt.Println(`{"type":"agent_start"}`)
+			fmt.Println(`{"type":"agent_end","willRetry":false}`)
+			fmt.Println(`{"type":"agent_settled","aborted":false}`)
+			fmt.Printf(`{"type":"response","id":%q,"command":"prompt","success":true,"data":{"invoked":true}}`+"\n", req.ID)
 		case "get_state":
 			if state == "fail" {
 				fmt.Printf(`{"type":"response","id":%q,"command":"get_state","success":false,"error":"pi is unhappy"}`+"\n", req.ID)
@@ -141,4 +150,39 @@ func TestCanStopRuntime(t *testing.T) {
 			t.Fatalf("CanStopRuntime = %t, %v; want false and an error", stoppable, err)
 		}
 	})
+}
+
+func TestSettledPromptReleasesRuntimeStopProbe(t *testing.T) {
+	for _, outcome := range []string{"completed", "refused"} {
+		t.Run(outcome, func(t *testing.T) {
+			if outcome == "refused" {
+				t.Setenv("BYSPACE_PI_REFUSE", "prompt")
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			s := probeSession(t, `{"isStreaming":false,"isCompacting":false,"pendingMessageCount":0}`)
+			settled := make(chan string, 1)
+			unsubscribe := s.OnEvent(func(event map[string]any) {
+				switch event["type"] {
+				case "byspace_turn_completed", "byspace_turn_failed":
+					settled <- event["type"].(string)
+				}
+			})
+			defer unsubscribe()
+			if err := s.Prompt(ctx, "turn", nil); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case event := <-settled:
+				if (event == "byspace_turn_failed") != (outcome == "refused") {
+					t.Fatalf("got %s", event)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			if ok, err := s.CanStopRuntime(ctx); err != nil || !ok {
+				t.Fatalf("idle session after %s prompt: stoppable=%t error=%v", outcome, ok, err)
+			}
+		})
+	}
 }

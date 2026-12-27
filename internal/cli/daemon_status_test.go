@@ -36,7 +36,7 @@ func installCLIHealthExecutables(t *testing.T) string {
 		t.Fatal(err)
 	}
 	commands := make(map[string]bool)
-	for _, spec := range providers.BuiltinProviders {
+	for _, spec := range providers.BuiltinProviders() {
 		path := filepath.Join(dir, spec.Binary+extension)
 		if err := os.WriteFile(path, data, 0o755); err != nil {
 			t.Fatal(err)
@@ -130,7 +130,7 @@ func TestDaemonStatusReportsControlledProviderVersions(t *testing.T) {
 	if code := Main("9.9.9-test", []string{"daemon", "status", "--home", d.home, "--addr", d.addr}, &out, &errOut); code != 0 {
 		t.Fatalf("daemon status failed (%d): %s", code, errOut.String())
 	}
-	for _, spec := range providers.BuiltinProviders {
+	for _, spec := range providers.BuiltinProviders() {
 		name := spec.Binary
 		if runtime.GOOS == "windows" {
 			name += ".exe"

@@ -46,33 +46,36 @@ test("workspace hover card shows every live agent with exact state labels", asyn
   test.setTimeout(120_000);
   const workspace = await seedWorkspace({ repoPrefix: "workspace-hover-card-agents-" });
   try {
-    const idleAgent = await workspace.connection.createAgent({
+    const idleAgent = await workspace.connection.agent.createAgent({
       provider: "mock",
       cwd: workspace.repoPath,
       workspaceId: workspace.workspaceId,
       title: "Hover idle agent",
-      model: "e2e-fast-stream",
+      model: "ten-second-stream",
     });
-    await workspace.connection.waitForAgentUpsert(
+    await workspace.connection.agent.waitForAgentUpsert(
       idleAgent.id,
       (snapshot) => snapshot.status === "idle",
       30_000,
     );
 
-    const errorAgent = await workspace.connection.createAgent({
+    const errorAgent = await workspace.connection.agent.createAgent({
       provider: "mock",
       cwd: workspace.repoPath,
       workspaceId: workspace.workspaceId,
       title: "Hover error agent",
       model: "ten-second-stream",
     });
-    await workspace.connection.waitForAgentUpsert(
+    await workspace.connection.agent.waitForAgentUpsert(
       errorAgent.id,
       (snapshot) => snapshot.status === "idle",
       30_000,
     );
-    await workspace.connection.sendAgentMessage(errorAgent.id, "Emit a synthetic turn failure.");
-    const errorSnapshot = await workspace.connection.waitForFinish(errorAgent.id, 30_000);
+    await workspace.connection.agent.sendAgentMessage(
+      errorAgent.id,
+      "Emit a synthetic turn failure.",
+    );
+    const errorSnapshot = await workspace.connection.agent.waitForFinish(errorAgent.id, 30_000);
     expect(errorSnapshot.status).toBe("error");
 
     await gotoAppShell(page);
@@ -92,7 +95,7 @@ test("workspace hover card shows every live agent with exact state labels", asyn
       card.getByTestId(`hover-card-agent-status-${getServerId()}:${errorAgent.id}`),
     ).toHaveText("Error");
 
-    const liveAgent = await workspace.connection.createAgent({
+    const liveAgent = await workspace.connection.agent.createAgent({
       provider: "mock",
       cwd: workspace.repoPath,
       workspaceId: workspace.workspaceId,
@@ -100,7 +103,7 @@ test("workspace hover card shows every live agent with exact state labels", asyn
       model: "one-minute-stream",
       initialPrompt: "Keep this agent running for the hover card proof.",
     });
-    await workspace.connection.waitForAgentUpsert(
+    await workspace.connection.agent.waitForAgentUpsert(
       liveAgent.id,
       (snapshot) => snapshot.status === "running",
       30_000,
@@ -119,7 +122,7 @@ test("workspace hover card shows every live agent with exact state labels", asyn
       contentType: "image/png",
     });
 
-    await workspace.connection.waitForFinish(liveAgent.id, 75_000);
+    await workspace.connection.agent.waitForFinish(liveAgent.id, 75_000);
     await expect(card).toBeVisible();
     await expect(
       card.getByTestId(`hover-card-agent-status-${getServerId()}:${liveAgent.id}`),

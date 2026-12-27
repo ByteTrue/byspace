@@ -36,7 +36,7 @@ async function addGoose(page: Page, scenario = ""): Promise<void> {
       const envelope = JSON.parse(raw.toString());
       if (
         envelope.type === "session" &&
-        envelope.message?.type === "set_daemon_config_request" &&
+        envelope.message?.type === "daemon.config.set.request" &&
         envelope.message.config?.providers?.goose
       ) {
         expect(envelope.message.config.providers.goose.command).toEqual(["goose", "acp"]);
@@ -63,6 +63,29 @@ async function addGoose(page: Page, scenario = ""): Promise<void> {
 async function openModels(page: Page): Promise<void> {
   await page.getByTestId("combined-model-selector").filter({ visible: true }).click();
   await expect(page.getByTestId("combobox-desktop-container")).toBeVisible();
+}
+
+async function expectGooseModelSelected(
+  page: Page,
+  modelId: string,
+  selected: "true" | "false",
+): Promise<void> {
+  const row = page.getByTestId(`model-row-goose-${modelId}`);
+  await expect(async () => {
+    if (!(await row.isVisible().catch(() => false))) {
+      const provider = page.getByTestId("model-provider-goose");
+      if (await provider.isVisible().catch(() => false)) await provider.click();
+      else if (
+        !(await page
+          .getByTestId("combobox-desktop-container")
+          .isVisible()
+          .catch(() => false))
+      ) {
+        await openModels(page);
+      }
+    }
+    await expect(row).toHaveAttribute("aria-selected", selected, { timeout: 1_500 });
+  }).toPass({ timeout: 15_000 });
 }
 
 async function sendPrompt(page: Page, selection: string): Promise<void> {
@@ -206,13 +229,8 @@ for (const operation of ["model", "profile"]) {
           page.getByTestId("combined-model-selector").filter({ visible: true }),
         ).toContainText("Gateway shared");
         await openModels(page);
-        await expect(page.getByTestId("model-row-goose-gateway/shared")).toHaveAttribute(
-          "aria-selected",
-          "true",
-        );
-        await expect(
-          page.getByTestId("model-row-goose-gateway/vendor/nested/model"),
-        ).toHaveAttribute("aria-selected", "false");
+        await expectGooseModelSelected(page, "gateway/shared", "true");
+        await expectGooseModelSelected(page, "gateway/vendor/nested/model", "false");
         await page.keyboard.press("Escape");
         await page.screenshot({ path: testInfo.outputPath("partial-failure.png") });
         await sendPrompt(page, "Selected gateway/shared");

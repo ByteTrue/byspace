@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
+import type { SeedDaemonConnection } from "./seed-connection";
 import { buildCreateAgentPreferences, buildSeededHost } from "./daemon-registry";
 import { getE2EDaemonPort } from "./daemon-port";
 import { getServerId } from "./server-id";
@@ -35,20 +36,7 @@ function buildSeededStoragePayload() {
  * its idle upsert. The shared seed connection satisfies it, so a spec can seed an
  * idle agent from the same connection it uses for everything else. */
 export interface IdleAgentSeedConnection {
-  createAgent(options: {
-    provider: string;
-    model: string;
-    modeId: string;
-    featureValues?: Record<string, unknown>;
-    cwd: string;
-    workspaceId: string;
-    title: string;
-  }): Promise<{ id: string }>;
-  waitForAgentUpsert(
-    agentId: string,
-    predicate: (snapshot: { status: string }) => boolean,
-    timeout?: number,
-  ): Promise<{ status: string }>;
+  agent: Pick<SeedDaemonConnection["agent"], "createAgent" | "waitForAgentUpsert">;
 }
 
 async function seedIdleAgent(
@@ -61,13 +49,13 @@ async function seedIdleAgent(
     featureValues?: Record<string, unknown>;
   },
 ): Promise<ArchiveTabAgent> {
-  const created = await connection.createAgent({
+  const created = await connection.agent.createAgent({
     ...provider,
     cwd: input.cwd,
     workspaceId: input.workspaceId,
     title: input.title,
   });
-  const snapshot = await connection.waitForAgentUpsert(
+  const snapshot = await connection.agent.waitForAgentUpsert(
     created.id,
     (agent) => agent.status === "idle",
     30_000,
@@ -104,27 +92,23 @@ export async function createMockIdleAgent(
 ): Promise<ArchiveTabAgent> {
   return seedIdleAgent(connection, input, {
     provider: "mock",
-    model: "e2e-fast-stream",
+    model: "ten-second-stream",
     modeId: "load-test",
   });
 }
 
 export async function archiveAgentFromDaemon(
-  connection: { archiveAgent(agentId: string): Promise<{ archivedAt: string }> },
+  connection: { agent: Pick<SeedDaemonConnection["agent"], "archiveAgent"> },
   agentId: string,
 ): Promise<void> {
-  await connection.archiveAgent(agentId);
+  await connection.agent.archiveAgent(agentId);
 }
 
 export async function fetchAgentArchivedAt(
-  connection: {
-    fetchAgent(options: {
-      agentId: string;
-    }): Promise<{ agent: { archivedAt?: string | null } } | null>;
-  },
+  connection: { agent: Pick<SeedDaemonConnection["agent"], "fetchAgent"> },
   agentId: string,
 ): Promise<string | null> {
-  const result = await connection.fetchAgent({ agentId });
+  const result = await connection.agent.fetchAgent({ agentId });
   return result?.agent.archivedAt ?? null;
 }
 

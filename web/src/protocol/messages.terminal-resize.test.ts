@@ -5,8 +5,9 @@ import { TerminalInputSchema } from "./messages.js";
 describe("terminal resize messages", () => {
   it.each(["claim", "update"] as const)("accepts the %s intent", (intent) => {
     const result = TerminalInputSchema.safeParse({
-      type: "terminal_input",
+      type: "terminal.input.request",
       terminalId: "terminal-1",
+      requestId: "input-1",
       message: { type: "resize", rows: 24, cols: 80, intent },
     });
 
@@ -20,8 +21,9 @@ describe("terminal resize messages", () => {
 
   it("rejects resize messages without an intent", () => {
     const result = TerminalInputSchema.safeParse({
-      type: "terminal_input",
+      type: "terminal.input.request",
       terminalId: "terminal-1",
+      requestId: "input-2",
       message: { type: "resize", rows: 24, cols: 80 },
     });
 

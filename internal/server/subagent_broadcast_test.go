@@ -58,7 +58,7 @@ func (s *subagentStubSession) emitEvent(ev map[string]any) {
 
 type subagentBroadcastFixture struct {
 	srv  *Server
-	mp   *managedPi
+	mp   *managedAgent
 	stub *subagentStubSession
 	sink *recordingSink
 	rec  store.AgentRecord

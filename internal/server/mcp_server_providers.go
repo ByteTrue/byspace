@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
-	"github.com/ByteTrue/byspace/internal/store"
 )
 
 func mcpJSONRoundTrip(value any) any {
@@ -38,12 +36,7 @@ func mcpJSONSlice(value any) []any {
 }
 
 func (r *mcpServerRuntime) mcpProviderEntries() []map[string]any {
-	s := r.s
-	catalog := s.buildCatalog(s.store.LoadDaemonConfig(), nil)
-	if catalog == nil {
-		return nil
-	}
-	return catalog.entries
+	return r.s.queries().providerEntries()
 }
 
 func mcpFindProviderEntry(entries []map[string]any, providerID string) map[string]any {
@@ -101,28 +94,6 @@ func (r *mcpServerRuntime) mcpListProviders() (map[string]any, error) {
 	return map[string]any{"providers": providersList}, nil
 }
 
-func (r *mcpServerRuntime) mcpProviderReadyEntry(providerID string, inspect bool) (map[string]any, error) {
-	entries := r.mcpProviderEntries()
-	entry := mcpFindProviderEntry(entries, providerID)
-	if entry == nil {
-		return nil, fmt.Errorf("Provider %s is not configured", providerID)
-	}
-	if !mcpProviderEnabled(entry) {
-		return nil, fmt.Errorf("Provider '%s' is disabled", providerID)
-	}
-	status, _ := entry["status"].(string)
-	if status != "ready" {
-		if message, _ := entry["error"].(string); strings.TrimSpace(message) != "" {
-			return nil, fmt.Errorf("%s", message)
-		}
-		if inspect {
-			return nil, fmt.Errorf("Provider '%s' is unavailable", providerID)
-		}
-		return nil, fmt.Errorf("Provider '%s' is not available", providerID)
-	}
-	return entry, nil
-}
-
 func (r *mcpServerRuntime) mcpListModels(ctx context.Context, input map[string]any) (map[string]any, error) {
 	providerID := strings.TrimSpace(mcpStringField(input, "provider"))
 	if providerID == "" {
@@ -137,21 +108,15 @@ func (r *mcpServerRuntime) mcpListModels(ctx context.Context, input map[string]a
 		return nil, fmt.Errorf("Provider '%s' is disabled", providerID)
 	}
 	status, _ := entry["status"].(string)
-	rawModels := mcpJSONSlice(entry["models"])
-	if status != "ready" || len(rawModels) == 0 {
-		// An enabled provider whose CLI is not installed still advertises its static or
-		// configured catalog, mirroring list_provider_models_request.
-		spec, _, specErr := providers.ProviderSpecForLaunch(providerID, r.s.providerConfigFor(providerID))
-		if specErr != nil {
-			return nil, specErr
+	rawModels, err := r.s.queries().providerModels(ctx, providerID, "")
+	if err != nil {
+		return nil, err
+	}
+	if len(rawModels) == 0 && status != "ready" {
+		if message, _ := entry["error"].(string); strings.TrimSpace(message) != "" {
+			return nil, fmt.Errorf("%s", message)
 		}
-		rawModels = mcpJSONSlice(spec.Models)
-		if len(rawModels) == 0 && status != "ready" {
-			if message, _ := entry["error"].(string); strings.TrimSpace(message) != "" {
-				return nil, fmt.Errorf("%s", message)
-			}
-			return nil, fmt.Errorf("Provider '%s' is not available", providerID)
-		}
+		return nil, fmt.Errorf("Provider '%s' is not available", providerID)
 	}
 	models := make([]any, 0, len(rawModels))
 	for _, raw := range rawModels {
@@ -176,66 +141,26 @@ func (r *mcpServerRuntime) mcpListModels(ctx context.Context, input map[string]a
 }
 
 func (r *mcpServerRuntime) mcpListProfiles() (map[string]any, error) {
-	raw := r.s.store.LoadDaemonConfig()["agentProfiles"]
-	if raw == nil {
-		return map[string]any{"profiles": []any{}}, nil
-	}
-	data, err := json.Marshal(raw)
+	profiles, err := r.s.queries().agentProfiles("")
 	if err != nil {
+		if strings.Contains(err.Error(), "invalid Agent profiles") {
+			return nil, err
+		}
 		return nil, fmt.Errorf("invalid Agent profiles: %w", err)
 	}
-	profiles := make([]any, 0)
-	if entries, ok := raw.(map[string]any); ok {
-		keys := make([]string, 0, len(entries))
-		for key := range entries {
-			keys = append(keys, key)
+	out := make([]any, 0, len(profiles))
+	for _, profile := range profiles {
+		entry := mcpMapStringAny(profile)
+		if entry == nil {
+			entry = map[string]any{}
 		}
-		sort.Strings(keys)
-		var all map[string]map[string]any
-		if err := json.Unmarshal(data, &all); err != nil {
-			return nil, fmt.Errorf("invalid Agent profiles: %w", err)
+		delete(entry, "hasSystemPrompt")
+		if strings.TrimSpace(profile.SystemPrompt) == "" {
+			delete(entry, "systemPrompt")
 		}
-		for _, key := range keys {
-			entry := all[key]
-			if entry == nil {
-				entry = map[string]any{}
-			}
-			normalizeMCPProfile(entry, key)
-			profiles = append(profiles, entry)
-		}
-		return map[string]any{"profiles": profiles}, nil
+		out = append(out, entry)
 	}
-	var list []map[string]any
-	if err := json.Unmarshal(data, &list); err != nil {
-		return nil, fmt.Errorf("invalid Agent profiles: %w", err)
-	}
-	for _, profile := range list {
-		normalizeMCPProfile(profile, "")
-		profiles = append(profiles, profile)
-	}
-	return map[string]any{"profiles": profiles}, nil
-}
-
-func normalizeMCPProfile(profile map[string]any, key string) {
-	if profile == nil {
-		return
-	}
-	id, _ := profile["id"].(string)
-	name, _ := profile["name"].(string)
-	id = firstNonEmptyTrimmed(id, key)
-	name = firstNonEmptyTrimmed(name, key)
-	profile["id"] = id
-	profile["name"] = name
-	if _, exists := profile["provider"]; !exists {
-		profile["provider"] = ""
-	}
-	delete(profile, "hasSystemPrompt")
-	if value, ok := profile["systemPrompt"].(string); ok && strings.TrimSpace(value) == "" {
-		delete(profile, "systemPrompt")
-	}
-	if value, ok := profile["notes"].(string); ok && strings.TrimSpace(value) == "" {
-		delete(profile, "notes")
-	}
+	return map[string]any{"profiles": out}, nil
 }
 
 func mcpParseProviderModel(input string) (string, string, error) {
@@ -304,7 +229,6 @@ func mcpFeaturePayload(def providers.FeatureDefinition, overrides map[string]any
 }
 
 func (r *mcpServerRuntime) mcpInspectProvider(ctx context.Context, input map[string]any) (map[string]any, error) {
-	s := r.s
 	providerInput, _ := input["provider"].(string)
 	providerID, inputModel, err := mcpParseProviderModel(providerInput)
 	if err != nil {
@@ -339,12 +263,15 @@ func (r *mcpServerRuntime) mcpInspectProvider(ctx context.Context, input map[str
 	if settings != nil {
 		featureOverrides, _ = settings["features"].(map[string]any)
 	}
-	spec := providers.ResolveProviderSpecWithConfig(providerID, s.providerConfigFor(providerID))
+	spec, _, err := r.s.queries().configuredProvider(providerID)
+	if err != nil {
+		return nil, err
+	}
 	modelID := ""
 	if selectedModel != nil {
 		modelID, _ = selectedModel.(string)
 	}
-	defs := providers.ProviderFeaturesForSpec(spec, providerID, modelID)
+	defs := providers.ProviderFeaturesForSpec(spec, modelID)
 	features := make([]any, 0, len(defs))
 	for _, def := range defs {
 		features = append(features, mcpFeaturePayload(def, featureOverrides))
@@ -367,64 +294,6 @@ func (r *mcpServerRuntime) mcpInspectProvider(ctx context.Context, input map[str
 	}, nil
 }
 
-func sanitizeMCPPermissionRequest(request map[string]any) map[string]any {
-	out := make(map[string]any, len(request))
-	for key, value := range request {
-		if value == nil {
-			continue
-		}
-		out[key] = value
-	}
-	if id, _ := out["id"].(string); strings.TrimSpace(id) == "" {
-		if requestID, _ := request["requestId"].(string); strings.TrimSpace(requestID) != "" {
-			out["id"] = requestID
-		}
-	}
-	return out
-}
-
 func (r *mcpServerRuntime) mcpListPendingPermissions() map[string]any {
-	s := r.s
-	s.mu.Lock()
-	ids := make([]string, 0, len(s.agents))
-	for id := range s.agents {
-		ids = append(ids, id)
-	}
-	s.mu.Unlock()
-	sort.Strings(ids)
-	permissions := make([]any, 0)
-	for _, id := range ids {
-		s.mu.Lock()
-		mp := s.agents[id]
-		s.mu.Unlock()
-		if mp == nil || mp.session == nil {
-			continue
-		}
-		pending := mp.session.PendingPermissions()
-		if len(pending) == 0 {
-			continue
-		}
-		rec := mp.recordSnapshot()
-		if rec.ArchivedAt != nil {
-			continue
-		}
-		payload := s.buildAgentSnapshotPayload(rec)
-		status, _ := payload["status"].(string)
-		if strings.TrimSpace(status) == "" {
-			status = "idle"
-		}
-		for _, request := range pending {
-			if request == nil {
-				continue
-			}
-			permissions = append(permissions, map[string]any{
-				"agentId": id,
-				"status":  status,
-				"request": sanitizeMCPPermissionRequest(request),
-			})
-		}
-	}
-	return map[string]any{"permissions": permissions}
+	return r.s.queries().pendingPermissions()
 }
-
-var _ = store.WorkspaceRecord{}

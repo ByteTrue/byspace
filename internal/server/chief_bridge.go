@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,7 +18,6 @@ import (
 	"encoding/hex"
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
-	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -27,7 +25,7 @@ import (
 
 type chiefBridge struct {
 	inbox        chiefInbox
-	srv          *Server
+	host         chiefHost
 	mu           sync.Mutex
 	ensureMainMu sync.Mutex
 	cfg          chief.Config
@@ -106,34 +104,27 @@ type chiefTelegramStream struct {
 	doneCh    chan chiefTurnResult
 }
 
-func newChiefBridge(srv *Server) *chiefBridge {
-	b := &chiefBridge{
-		srv:               srv,
-		streams:           make(map[string]*chiefTelegramStream),
-		now:               time.Now,
-		lastActivity:      make(map[string]time.Time),
-		contextDirty:      make(map[string]bool),
-		archiveRetryAt:    make(map[string]time.Time),
-		archiveRetryDelay: make(map[string]time.Duration),
-		idleSweepInterval: time.Minute,
-	}
-	return b
-}
-
 func (b *chiefBridge) workspaceDir() string {
-	if b.srv == nil || b.srv.homeDir == "" {
+	if b == nil || b.host == nil || b.host.homeDir() == "" {
 		return ""
 	}
-	if configured := b.loadConfig().Workspace; configured != "" {
+	return b.workspaceDirFor(b.loadConfig())
+}
+
+func (b *chiefBridge) workspaceDirFor(cfg chief.Config) string {
+	if configured := cfg.Workspace; configured != "" {
 		return configured
 	}
-	return filepath.Join(b.srv.homeDir, store.HomeWorkspaceDirName)
+	if b == nil || b.host == nil {
+		return ""
+	}
+	return filepath.Join(b.host.homeDir(), store.HomeWorkspaceDirName)
 }
 
 func (b *chiefBridge) loadConfig() chief.Config {
 	var raw map[string]any
-	if b.srv != nil && b.srv.store != nil {
-		if cfg := b.srv.store.LoadDaemonConfig(); cfg != nil {
+	if b != nil && b.host != nil {
+		if cfg := b.host.daemonConfig(); cfg != nil {
 			raw, _ = cfg["chief"].(map[string]any)
 		}
 	}
@@ -141,7 +132,7 @@ func (b *chiefBridge) loadConfig() chief.Config {
 }
 
 func (b *chiefBridge) Start() {
-	if b == nil || b.srv == nil || b.srv.store == nil {
+	if b == nil || b.host == nil || !b.host.ready() {
 		return
 	}
 	if os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE") == "1" {
@@ -156,7 +147,9 @@ func (b *chiefBridge) Start() {
 		// against.
 		b.observeContextRegion()
 	}
-	b.ApplyConfig()
+	if err := b.ApplyConfig(); err != nil {
+		slog.Warn("chief: configuration was not applied", "err", err)
+	}
 	b.checkInbox(true)
 }
 
@@ -190,15 +183,33 @@ func (b *chiefBridge) Close() {
 	}
 }
 
-func (b *chiefBridge) ApplyConfig() {
-	if b == nil || b.srv == nil || b.srv.store == nil {
-		return
+func (b *chiefBridge) ApplyConfig() *ProviderValidationFailure {
+	if b == nil || b.host == nil || !b.host.ready() {
+		return nil
 	}
+	config := b.host.daemonConfig()
+	if failure := b.validateConfig(config); failure != nil {
+		return failure
+	}
+	b.applyConfig(config)
+	return nil
+}
+
+func (b *chiefBridge) validateConfig(daemonConfig map[string]any) *ProviderValidationFailure {
+	if failure := b.host.validateChiefConfig(daemonConfig); failure != nil {
+		retained := b.findExistingMainAgent() != nil
+		failure.MainAgentRetained = &retained
+		return failure
+	}
+	return nil
+}
+
+func (b *chiefBridge) applyConfig(daemonConfig map[string]any) {
 	if os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE") == "1" {
 		return
 	}
-	cfg := b.loadConfig()
-	wsDir := b.workspaceDir()
+	cfg := chief.ParseConfigAny(daemonConfig["chief"])
+	wsDir := b.workspaceDirFor(cfg)
 
 	b.mu.Lock()
 	if b.closed {
@@ -225,9 +236,12 @@ func (b *chiefBridge) ApplyConfig() {
 		oldTG.Stop()
 	}
 
-	// Update main agent default config if an existing main agent is present
-	if mainRec := b.findExistingMainAgent(); mainRec != nil {
-		b.syncMainAgentConfig(*mainRec, cfg)
+	if ws, err := b.ensureHomeWorkspaceAt(wsDir); err != nil {
+		slog.Warn("chief: could not synchronize Home workspace", "err", err)
+	} else if ws != nil {
+		if mainRec := b.mainAgentIn(ws.WorkspaceID); mainRec != nil {
+			b.syncMainAgentConfig(*mainRec, cfg)
+		}
 	}
 
 	cronStore, _ := chief.NewCronStore(wsDir)
@@ -265,15 +279,13 @@ func (b *chiefBridge) ApplyConfig() {
 
 func (b *chiefBridge) syncMainAgentConfig(rec store.AgentRecord, cfg chief.Config) {
 	changed := false
-	provider := b.resolveChiefProvider(cfg.Provider)
+	provider := cfg.Provider
 	if provider != "" && rec.Provider != provider {
-		release := b.srv.beginLifecycleMutation(rec.ID)
+		release := b.host.beginLifecycleMutation(rec.ID)
 		defer release()
-		b.srv.mu.Lock()
-		loaded := b.srv.agents[rec.ID]
-		b.srv.mu.Unlock()
+		loaded := b.host.loadedAgent(rec.ID)
 		if loaded == nil {
-			if err := b.srv.resetChiefArchivePosition(rec); err != nil {
+			if err := b.host.resetChiefArchivePosition(rec); err != nil {
 				slog.Warn("chief: provider switch kept the current harness because its archive position could not be reset", "agent_id", rec.ID, "err", err)
 				return
 			}
@@ -317,42 +329,44 @@ func (b *chiefBridge) syncMainAgentConfig(rec store.AgentRecord, cfg chief.Confi
 	}
 	if changed {
 		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		_ = b.srv.store.UpsertAgent(rec)
-		b.srv.broadcastAgentUpdate(rec)
+		saved, updated, err := b.host.updateAgent(rec.ID, func(current *store.AgentRecord) bool {
+			*current = rec.Clone()
+			return true
+		})
+		if err != nil {
+			slog.Warn("chief: could not save main agent config", "agent_id", rec.ID, "err", err)
+			return
+		}
+		if !updated || saved == nil {
+			slog.Warn("chief: main agent config target changed", "agent_id", rec.ID)
+			return
+		}
+		b.host.broadcastAgentUpdate(*saved)
 	}
 }
 
 func (b *chiefBridge) homeWorkspace() (*store.WorkspaceRecord, error) {
-	if b.srv == nil || b.srv.store == nil {
-		return nil, fmt.Errorf("store unavailable")
+	if b == nil || b.host == nil || !b.host.ready() {
+		return nil, errStoreUnavailable
 	}
 	if os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE") == "1" {
 		return nil, nil
 	}
-	findHome := func() (*store.WorkspaceRecord, error) {
-		workspaces, err := b.srv.store.ListWorkspaces()
-		if err != nil {
-			return nil, err
-		}
-		for i := range workspaces {
-			for _, l := range workspaces[i].Labels {
-				if l == store.HomeWorkspaceLabel {
-					return &workspaces[i], nil
-				}
-			}
-		}
-		return nil, nil
+	return b.ensureHomeWorkspaceAt(b.workspaceDir())
+}
+
+func (b *chiefBridge) ensureHomeWorkspaceAt(desiredCwd string) (*store.WorkspaceRecord, error) {
+	if b == nil || b.host == nil {
+		return nil, errStoreUnavailable
 	}
-	desiredCwd := b.workspaceDir()
-	if ws, err := findHome(); err != nil {
-		return nil, err
-	} else if ws != nil && filepath.Clean(ws.Cwd) == filepath.Clean(desiredCwd) {
-		return ws, nil
+	return b.host.ensureHomeWorkspaceAt(desiredCwd)
+}
+
+func (b *chiefBridge) findHomeWorkspace() (*store.WorkspaceRecord, error) {
+	if b == nil || b.host == nil {
+		return nil, errStoreUnavailable
 	}
-	if err := b.srv.store.EnsureHomeWorkspaceAt(b.srv.serverID, desiredCwd); err != nil {
-		return nil, err
-	}
-	return findHome()
+	return b.host.findHomeWorkspace()
 }
 
 func (b *chiefBridge) isHomeAgent(rec store.AgentRecord) bool {
@@ -363,18 +377,26 @@ func (b *chiefBridge) isHomeAgent(rec store.AgentRecord) bool {
 	return err == nil && ws != nil && rec.WorkspaceID == ws.WorkspaceID
 }
 
+// Looking up a retained agent must not apply a rejected workspace change.
 func (b *chiefBridge) findExistingMainAgent() *store.AgentRecord {
-	ws, err := b.homeWorkspace()
+	if os.Getenv("BYSPACE_DISABLE_HOME_WORKSPACE") == "1" {
+		return nil
+	}
+	ws, err := b.findHomeWorkspace()
 	if err != nil || ws == nil {
 		return nil
 	}
-	agents, err := b.srv.store.ListAgents()
+	return b.mainAgentIn(ws.WorkspaceID)
+}
+
+func (b *chiefBridge) mainAgentIn(workspaceID string) *store.AgentRecord {
+	agents, err := b.host.listAgents()
 	if err != nil {
 		return nil
 	}
 	for i := range agents {
 		a := &agents[i]
-		if a.WorkspaceID == ws.WorkspaceID && agentlabels.IsChiefMainSession(a.Labels) && a.ArchivedAt == nil {
+		if a.WorkspaceID == workspaceID && agentlabels.IsChiefMainSession(a.Labels) && a.ArchivedAt == nil {
 			return a
 		}
 	}
@@ -385,7 +407,7 @@ func (b *chiefBridge) findExistingMainAgent() *store.AgentRecord {
 func (b *chiefBridge) EnsureMainAgent() (*store.AgentRecord, error) {
 	rec, created, err := b.resolveMainAgent()
 	if created {
-		b.srv.broadcastAgentUpdate(*rec)
+		b.host.broadcastAgentUpdate(*rec)
 	}
 	return rec, err
 }
@@ -399,7 +421,7 @@ func (b *chiefBridge) resolveMainAgent() (*store.AgentRecord, bool, error) {
 	if err != nil || ws == nil {
 		return nil, false, fmt.Errorf("home workspace unavailable: %w", err)
 	}
-	agents, err := b.srv.store.ListAgents()
+	agents, err := b.host.listAgents()
 	if err != nil {
 		return nil, false, err
 	}
@@ -407,36 +429,46 @@ func (b *chiefBridge) resolveMainAgent() (*store.AgentRecord, bool, error) {
 		a := &agents[i]
 		if a.WorkspaceID == ws.WorkspaceID && agentlabels.IsChiefMainSession(a.Labels) {
 			if a.ArchivedAt != nil {
-				a.ArchivedAt = nil
-				a.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-				_ = b.srv.store.UpsertAgent(*a)
+				now := time.Now().UTC().Format(time.RFC3339Nano)
+				updated, _, err := b.host.updateAgent(a.ID, func(current *store.AgentRecord) bool {
+					if current.ArchivedAt == nil {
+						return false
+					}
+					current.ArchivedAt = nil
+					current.UpdatedAt = now
+					return true
+				})
+				if err != nil {
+					return nil, false, err
+				}
+				if updated != nil {
+					a = updated
+				}
 			}
 			return a, false, nil
 		}
+	}
+	if err := b.host.validateChiefConfig(b.host.daemonConfig()); err != nil {
+		return nil, false, err
 	}
 	rec := b.buildChiefAgentRecord(ws, "Chief", map[string]string{
 		agentlabels.ChiefMainSessionLabel: "true",
 		agentlabels.ChiefSessionKeyLabel:  chief.MainSessionKey,
 	})
-	if err := b.srv.store.UpsertAgent(rec); err != nil {
+	if err := b.host.upsertAgent(rec); err != nil {
 		return nil, false, err
 	}
 	return &rec, true, nil
 }
 
 func (b *chiefBridge) resolveChiefProvider(provider string) string {
-	provider = chief.NormalizeProvider(provider)
-	spec := providers.ResolveProviderSpecWithConfig(provider, b.srv.providerConfigFor(provider))
-	if spec.Protocol == "pi-rpc" || spec.Protocol == "opencode-http" {
-		return provider
-	}
-	return "pi"
+	return chief.NormalizeProvider(provider)
 }
 
 func (b *chiefBridge) chiefModeForProvider(provider, modeID string) string {
 	modeID = strings.TrimSpace(modeID)
-	spec := providers.ResolveProviderSpecWithConfig(provider, b.srv.providerConfigFor(provider))
-	if spec.Protocol != "opencode-http" {
+	spec, err := b.host.resolveProvider(provider)
+	if err != nil || spec.Protocol != sdk.ProtocolOpenCodeHTTP {
 		return modeID
 	}
 	switch strings.ToLower(modeID) {
@@ -491,7 +523,7 @@ func (b *chiefBridge) buildChiefAgentRecordWithModel(ws *store.WorkspaceRecord, 
 	}
 }
 
-func (b *chiefBridge) loadSessionForKey(sessionKey string) (*managedPi, error) {
+func (b *chiefBridge) loadSessionForKey(sessionKey string) (*managedAgent, error) {
 	if sessionKey == "" || sessionKey == chief.MainSessionKey {
 		return b.loadMainSession()
 	}
@@ -499,7 +531,7 @@ func (b *chiefBridge) loadSessionForKey(sessionKey string) (*managedPi, error) {
 		if rec.Labels[agentlabels.ChiefSessionKeyLabel] != sessionKey {
 			continue
 		}
-		mp, err := b.srv.ensureAgentLoaded(rec.ID)
+		mp, err := b.host.ensureAgentLoaded(rec.ID)
 		if err != nil {
 			return nil, fmt.Errorf("load Chief session %s: %w", sessionKey, err)
 		}
@@ -508,12 +540,12 @@ func (b *chiefBridge) loadSessionForKey(sessionKey string) (*managedPi, error) {
 	return nil, fmt.Errorf("Chief session key not found: %s", sessionKey)
 }
 
-func (b *chiefBridge) loadMainSession() (*managedPi, error) {
+func (b *chiefBridge) loadMainSession() (*managedAgent, error) {
 	rec, err := b.EnsureMainAgent()
 	if err != nil || rec == nil {
 		return nil, fmt.Errorf("chief main agent unavailable: %w", err)
 	}
-	mp, err := b.srv.ensureAgentLoaded(rec.ID)
+	mp, err := b.host.ensureAgentLoaded(rec.ID)
 	if err != nil || mp == nil || mp.session == nil {
 		return nil, fmt.Errorf("chief main session load failed: %w", err)
 	}
@@ -584,7 +616,7 @@ func (b *chiefBridge) listChiefAgents() []store.AgentRecord {
 	if err != nil || ws == nil {
 		return nil
 	}
-	agents, err := b.srv.store.ListAgents()
+	agents, err := b.host.listAgents()
 	if err != nil {
 		return nil
 	}
@@ -629,8 +661,6 @@ func (b *chiefBridge) activeAgentForSessionKey(sessionKey string) (*store.AgentR
 // A late provider event persists the loaded record again. Move the binding there too,
 // otherwise the old parent can reclaim the next Telegram prompt after /new or /switch.
 func (b *chiefBridge) assignChiefSessionKey(rec *store.AgentRecord, key string) error {
-	b.srv.mu.Lock()
-	defer b.srv.mu.Unlock()
 	if key == "" && agentlabels.IsChiefMainSession(rec.Labels) {
 		key = chief.MainSessionKey
 	}
@@ -644,12 +674,23 @@ func (b *chiefBridge) assignChiefSessionKey(rec *store.AgentRecord, key string) 
 		}
 		r.Labels[agentlabels.ChiefSessionKeyLabel] = key
 	}
-	if mp := b.srv.agents[rec.ID]; mp != nil {
-		*rec = mp.mutateRecord(set)
-	} else {
-		set(rec)
+	mp := b.host.loadedAgent(rec.ID)
+	saved, updated, err := b.host.updateAgent(rec.ID, func(current *store.AgentRecord) bool {
+		set(current)
+		return true
+	})
+	if err != nil {
+		return err
 	}
-	return b.srv.store.UpsertAgent(*rec)
+	if !updated || saved == nil {
+		return fmt.Errorf("agent not found: %s", rec.ID)
+	}
+	if mp != nil {
+		*rec = b.host.mutateLoadedAgentRecord(rec.ID, mp, *saved, set)
+		return nil
+	}
+	*rec = *saved
+	return nil
 }
 
 func (b *chiefBridge) detachSessionKey(agents []store.AgentRecord, sessionKey, exceptID string) error {
@@ -660,12 +701,15 @@ func (b *chiefBridge) detachSessionKey(agents []store.AgentRecord, sessionKey, e
 		if err := b.assignChiefSessionKey(&a, ""); err != nil {
 			return err
 		}
-		b.srv.broadcastAgentUpdate(a)
+		b.host.broadcastAgentUpdate(a)
 	}
 	return nil
 }
 
 func (b *chiefBridge) createSideAgent(sessionKey, title string) (*store.AgentRecord, error) {
+	if err := b.host.validateChiefConfig(b.host.daemonConfig()); err != nil {
+		return nil, err
+	}
 	ws, err := b.homeWorkspace()
 	if err != nil || ws == nil {
 		return nil, fmt.Errorf("home workspace unavailable")
@@ -680,10 +724,10 @@ func (b *chiefBridge) createSideAgent(sessionKey, title string) (*store.AgentRec
 	rec := b.buildChiefAgentRecord(ws, title, map[string]string{
 		agentlabels.ChiefSessionKeyLabel: sessionKey,
 	})
-	if err := b.srv.store.UpsertAgent(rec); err != nil {
+	if err := b.host.upsertAgent(rec); err != nil {
 		return nil, err
 	}
-	b.srv.broadcastAgentUpdate(rec)
+	b.host.broadcastAgentUpdate(rec)
 	return &rec, nil
 }
 
@@ -705,22 +749,14 @@ func (b *chiefBridge) switchSessionKeyToAgent(sessionKey, targetAgentID string) 
 	if err := b.assignChiefSessionKey(target, sessionKey); err != nil {
 		return nil, err
 	}
-	b.srv.broadcastAgentUpdate(*target)
+	b.host.broadcastAgentUpdate(*target)
 	return target, nil
 }
 
 func (b *chiefBridge) handleTelegramPaired(userID string, chatID int64, sessionKey string, userName string) error {
 	cfg := b.loadConfig()
 	newAllow := chief.MergeAllowedUser(cfg.Telegram.AllowFrom, userID)
-	if err := b.srv.store.SaveDaemonConfig(map[string]any{
-		"chief": map[string]any{
-			"telegram": map[string]any{
-				"allowFrom":         newAllow,
-				"defaultChatId":     chatID,
-				"defaultSessionKey": sessionKey,
-			},
-		},
-	}); err != nil {
+	if err := b.host.saveTelegramPairing(newAllow, chatID, sessionKey); err != nil {
 		return err
 	}
 	b.mu.Lock()
@@ -829,7 +865,7 @@ func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText stri
 	if due := b.contextChangedAtTurnEnd(rec); due && (st == nil || !st.automatic) {
 		// This hook runs on the provider's event-delivery goroutine, which the collector's probe
 		// must not block.
-		b.srv.startChiefEventTask(func() { b.collectChangedContextRuntime(rec) })
+		b.host.startChiefEventTask(func() { b.collectChangedContextRuntime(rec) })
 	}
 	if st == nil {
 		return
@@ -855,7 +891,7 @@ func (b *chiefBridge) OnAgentTurnCompleted(rec store.AgentRecord, finalText stri
 		finalText = inboxReport(finalText)
 		notify, err := b.recordInboxResult(st.inboxBatch, finalText, tg != nil && st.sessionKey != "" && finalText != "")
 		if err == nil && notify {
-			err = tg.Reply(b.srv.bgCtx, st.replyCtx, finalText)
+			err = tg.Reply(b.host.backgroundContext(), st.replyCtx, finalText)
 		}
 		b.finishInbox(st.inboxBatch, err == nil)
 		st.doneCh <- chiefTurnResult{text: finalText, err: err}
@@ -947,26 +983,26 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 		return
 	}
 
-	mp, err := b.srv.ensureAgentLoaded(rec.ID)
+	mp, err := b.host.ensureAgentLoaded(rec.ID)
 	if err != nil || mp == nil || mp.session == nil {
 		_ = p.Reply(context.Background(), msg.ReplyCtx, "❌ Failed to load Chief session: "+err.Error())
 		return
 	}
 	// Admitted until the turn has started, so a sweep that lands before the stream is registered
 	// cannot collect a session that is about to answer.
-	if !b.srv.holdPromptAdmission(mp) {
+	if !b.host.holdPromptAdmission(mp) {
 		_ = p.Reply(context.Background(), msg.ReplyCtx, errIdleRestartCommitted.Error())
 		return
 	}
 	// A rejected chat never produces a terminal event. Resume any deferred
 	// mail only after releasing the chat admission. A running stream keeps it pending.
 	defer func() {
-		b.srv.releasePromptAdmission(mp)
+		b.host.releasePromptAdmission(mp)
 		if !b.hasActiveStream(rec.ID) {
 			b.wakeInbox(rec.ID)
 		}
 	}()
-	if err := b.srv.yieldChiefReview(b.srv.bgCtx, mp); err != nil {
+	if err := b.host.yieldChiefReview(b.host.backgroundContext(), mp); err != nil {
 		_ = p.Reply(context.Background(), msg.ReplyCtx, "❌ Prompt failed: "+err.Error())
 		return
 	}
@@ -1021,14 +1057,15 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 	}
 	b.mu.Unlock()
 
-	stampedAt := time.Now().UTC().Format(time.RFC3339Nano)
-	b.srv.mu.Lock()
-	stamped := mp.mutateRecord(func(rec *store.AgentRecord) {
-		rec.UpdatedAt = stampedAt
-		rec.LastUserMessageAt = &stampedAt
-	})
-	b.srv.mu.Unlock()
-	_ = b.srv.store.UpsertAgent(stamped)
+	stamped, stampErr := b.host.stampAgentPrompt(mp)
+	if stampErr != nil {
+		b.mu.Lock()
+		delete(b.streams, rec.ID)
+		b.mu.Unlock()
+		stopTyping()
+		_ = p.Reply(ctx, msg.ReplyCtx, "❌ Prompt failed: "+stampErr.Error())
+		return
+	}
 
 	optimisticMessageID := newMessageID()
 	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
@@ -1038,7 +1075,7 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 		_ = mp.session.WaitForFinish(waitCtx)
 		waitCancel()
 	}
-	if err := b.srv.promptSession(ctx, mp, promptText, images); err != nil {
+	if err := b.host.promptSession(ctx, mp, promptText, images, ""); err != nil {
 		b.mu.Lock()
 		delete(b.streams, rec.ID)
 		b.mu.Unlock()
@@ -1046,7 +1083,7 @@ func (b *chiefBridge) handleTelegramText(p chiefCommandPlatform, msg *chief.Tele
 		_ = p.Reply(ctx, msg.ReplyCtx, "❌ Prompt failed: "+err.Error())
 		return
 	}
-	b.srv.appendSubmittedPromptRow(stamped, mp.session, optimisticMessageID, promptText)
+	b.host.appendSubmittedPromptRow(stamped, mp.session, optimisticMessageID, promptText)
 }
 
 func (b *chiefBridge) nativeCommandsForTelegram(sessionKey string) ([]sdk.SlashCommand, error) {
@@ -1054,7 +1091,7 @@ func (b *chiefBridge) nativeCommandsForTelegram(sessionKey string) ([]sdk.SlashC
 	if err != nil {
 		return nil, err
 	}
-	commands, errText := b.srv.listCommands(context.Background(), rec.ID, nil)
+	commands, errText := b.host.listCommands(context.Background(), rec.ID)
 	if errText != nil {
 		return nil, fmt.Errorf("%v", errText)
 	}
@@ -1268,9 +1305,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 	case "/stop":
 		rec, _ := b.activeAgentForSessionKey(msg.SessionKey)
 		if rec != nil {
-			b.srv.mu.Lock()
-			mp := b.srv.agents[rec.ID]
-			b.srv.mu.Unlock()
+			mp := b.host.loadedAgent(rec.ID)
 			if mp != nil && mp.session != nil {
 				_ = mp.session.Abort(ctx)
 				_ = p.Reply(ctx, msg.ReplyCtx, "🛑 Stopped active turn.")
@@ -1289,9 +1324,9 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			_ = p.SendWithButtons(ctx, msg.ReplyCtx, fmt.Sprintf("Current default harness: `%s`. Choose one:", b.loadConfig().Provider), buttons)
 			return true
 		}
-		pName := strings.ToLower(strings.TrimSpace(args[0]))
-		if pName != "pi" && pName != "opencode" {
-			_ = p.Reply(ctx, msg.ReplyCtx, "Supported harnesses: `pi`, `opencode`")
+		pName, err := b.host.validateChiefProvider(args[0])
+		if err != nil {
+			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Unsupported Chief harness: "+err.Error())
 			return true
 		}
 		if err := b.applyChiefPreference("provider", pName, func() error {
@@ -1300,7 +1335,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 				return err
 			}
 			if rec != nil && rec.Provider != pName {
-				return b.srv.switchAgentHarness(rec, pName)
+				return b.host.switchAgentHarness(rec, pName)
 			}
 			return nil
 		}); err != nil {
@@ -1373,7 +1408,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			return true
 		}
 		prompt := "/" + skillName
-		if b.srv.recordIsPiBacked(*rec) {
+		if b.host.recordIsPiBacked(*rec) {
 			prompt = "/skill:" + skillName
 		}
 		if rest != "" {
@@ -1420,26 +1455,24 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 			_ = p.Reply(ctx, msg.ReplyCtx, "❌ Failed to resolve Chief session: "+err.Error())
 			return true
 		}
-		mp, err := b.srv.ensureAgentLoaded(rec.ID)
+		mp, err := b.host.ensureAgentLoaded(rec.ID)
 		if err != nil {
 			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Compact 失败: "+err.Error())
 			return true
 		}
 		// Native compaction can look idle while refusing prompts. Keep incoming
 		// mail pending through the checkpoint and compaction, including failures.
-		if !b.srv.holdPromptAdmission(mp) {
+		if !b.host.holdPromptAdmission(mp) {
 			_ = p.Reply(ctx, msg.ReplyCtx, errIdleRestartCommitted.Error())
 			return true
 		}
 		defer func() {
-			b.srv.releasePromptAdmission(mp)
+			b.host.releasePromptAdmission(mp)
 			b.wakeInbox(rec.ID)
 		}()
 		// Admission prevents a new claim. Interrupting an existing review would
 		// leave its claimed mail awaiting manual reconciliation.
-		b.srv.mu.Lock()
-		reviewing := mp.review != nil
-		b.srv.mu.Unlock()
+		reviewing := b.host.reviewActive(mp)
 		if reviewing {
 			_ = p.Reply(ctx, msg.ReplyCtx, "正在审核 Worker 的结果，请稍后再试。")
 			return true
@@ -1467,7 +1500,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 		return true
 
 	case "/reload":
-		pending, err := b.srv.reloadChiefSessions(ctx)
+		pending, err := b.reloadChiefSessions(ctx)
 		if err != nil {
 			_ = p.Reply(ctx, msg.ReplyCtx, "⚠️ Reload 失败: "+err.Error())
 			return true
@@ -1504,7 +1537,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 		switch args[0] {
 		case "run":
 			_ = p.Reply(ctx, msg.ReplyCtx, "💓 Triggering heartbeat check now...")
-			go hb.TriggerAndLog()
+			b.launchBackground(func() { hb.TriggerAndLog() })
 		case "pause":
 			hb.Pause()
 			_ = p.Reply(ctx, msg.ReplyCtx, "⏸️ Heartbeat paused.")
@@ -1524,14 +1557,14 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 		}
 		if len(args) > 0 && args[0] == "run" {
 			_ = p.Reply(ctx, msg.ReplyCtx, "🌙 Starting Dream memory consolidation...")
-			go func() {
+			b.launchBackground(func() {
 				out, err := ds.Run(true)
 				if err != nil {
 					_ = p.Reply(ctx, msg.ReplyCtx, "❌ Dream error: "+err.Error())
 				} else {
 					_ = p.Reply(ctx, msg.ReplyCtx, "🌙 **Dream Result:**\n"+out)
 				}
-			}()
+			})
 			return true
 		}
 		_ = p.Reply(ctx, msg.ReplyCtx, "🌙 "+ds.StatusText())
@@ -1625,7 +1658,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 				return false
 			}
 			prompt := fmt.Sprintf("Use the %q skill.", skillName)
-			if b.srv.recordIsPiBacked(*rec) {
+			if b.host.recordIsPiBacked(*rec) {
 				prompt = "/skill:" + skillName
 			}
 			if rawArgs != "" {
@@ -1641,7 +1674,7 @@ func (b *chiefBridge) handleTelegramCommand(p chiefCommandPlatform, msg *chief.T
 // Persist before changing a live session. If the provider refuses the change,
 // restore the saved default and do not announce a successful update.
 func (b *chiefBridge) applyChiefPreference(key, value string, apply func() error) error {
-	undo, err := b.srv.store.SaveChiefPreference(key, value)
+	undo, err := b.host.saveChiefPreference(key, value)
 	if err != nil {
 		return err
 	}
@@ -1706,14 +1739,14 @@ func (b *chiefBridge) deliverHeartbeat(ctx context.Context, result string) error
 		return err
 	}
 	if session, ok := mp.session.(*pi.Session); ok {
-		if !b.srv.holdPromptAdmission(mp) {
+		if !b.host.holdPromptAdmission(mp) {
 			return errIdleRestartCommitted
 		}
-		defer b.srv.releasePromptAdmission(mp)
+		defer b.host.releasePromptAdmission(mp)
 		if err := session.Notify(ctx, result); err != nil {
 			return err
 		}
-		if err := b.srv.syncPiPersistenceChecked(mp); err != nil {
+		if err := b.host.syncPiPersistenceChecked(mp); err != nil {
 			return err
 		}
 		b.mu.Lock()
@@ -1772,15 +1805,15 @@ func (b *chiefBridge) runToollessPromptContext(parent context.Context, prompt st
 		return "", err
 	}
 	defer cleanup()
-	if err := b.srv.store.UpsertAgent(rec); err != nil {
+	if err := b.host.upsertAgent(rec); err != nil {
 		return "", err
 	}
-	mp, err := b.srv.startOrGetPiAgent(rec)
+	mp, err := b.host.startOrGetAgent(rec)
 	if err != nil {
-		b.srv.discardCreatedAgent(nil, rec.ID)
+		b.host.discardCreatedAgent(nil, rec.ID)
 		return "", err
 	}
-	defer b.srv.discardCreatedAgent(mp, rec.ID)
+	defer b.host.discardCreatedAgent(mp, rec.ID)
 	return b.runChiefTurn(ctx, mp, prompt, true)
 }
 
@@ -1818,11 +1851,11 @@ func (b *chiefBridge) newArchiverAgent() (store.AgentRecord, func(), error) {
 
 // archiveSession writes one checkpoint for everything said since the last archive of this
 // session's timeline, bounded by the server background context.
-func (b *chiefBridge) archiveSession(mp *managedPi, rec *store.AgentRecord) error {
-	return b.archiveSessionContext(b.srv.backgroundContext(), mp, rec)
+func (b *chiefBridge) archiveSession(mp *managedAgent, rec *store.AgentRecord) error {
+	return b.archiveSessionContext(b.host.backgroundContext(), mp, rec)
 }
 
-func (b *chiefBridge) archiveSessionContext(ctx context.Context, mp *managedPi, rec *store.AgentRecord) error {
+func (b *chiefBridge) archiveSessionContext(ctx context.Context, mp *managedAgent, rec *store.AgentRecord) error {
 	if mp == nil || mp.session == nil || rec == nil {
 		return fmt.Errorf("Chief session unavailable")
 	}
@@ -1872,8 +1905,8 @@ func (b *chiefBridge) archiveSessionInBackground(sessionKey string) {
 
 // archiveAgentInBackground archives one known Chief session without the caller waiting for it.
 func (b *chiefBridge) archiveAgentInBackground(rec store.AgentRecord) {
-	go func() {
-		mp, collected, err := b.srv.readRuntime(rec.ID)
+	launched := b.launchBackground(func() {
+		mp, collected, err := b.host.readRuntime(rec.ID)
 		if err != nil {
 			slog.Warn("chief: background archive failed", "agent", rec.ID, "err", err)
 			return
@@ -1886,15 +1919,27 @@ func (b *chiefBridge) archiveAgentInBackground(rec store.AgentRecord) {
 		}
 		// A collected session has no process to ask for its transcript, so archive what its session
 		// file still holds rather than waking the provider to read it.
-		rows, ok := b.srv.historyOnDisk(*collected)
+		rows, ok := b.host.historyOnDisk(*collected)
 		if !ok {
 			slog.Warn("chief: background archive skipped", "agent", rec.ID, "err", "no readable history on disk")
 			return
 		}
-		if err := b.archiveTranscript(b.srv.backgroundContext(), &rec, func() []chief.TranscriptMessage { return chiefTranscript(rows) }); err != nil {
+		if err := b.archiveTranscript(b.host.backgroundContext(), &rec, func() []chief.TranscriptMessage { return chiefTranscript(rows) }); err != nil {
 			slog.Warn("chief: background archive failed", "agent", rec.ID, "err", err)
 		}
-	}()
+	})
+	if !launched {
+		slog.Warn("chief: background archive skipped", "agent", rec.ID, "err", "server is closing")
+	}
+}
+
+// launchBackground hands delayed Chief work to the host's background-task owner so Close cancels
+// it and waits for an accepted task to return.
+func (b *chiefBridge) launchBackground(fn func()) bool {
+	if b == nil || b.host == nil {
+		return false
+	}
+	return b.host.launchBackground(fn)
 }
 
 // chiefTranscript keeps what was said: user and assistant text. Tool calls, reasoning and
@@ -1939,6 +1984,9 @@ func (b *chiefBridge) runEphemeralChiefTurn(ctx context.Context, prompt string, 
 // runChiefTurnWithRecord runs one throwaway Chief turn on a record the caller built, so a turn
 // that needs its own session shape (a Dream run, with its write policy) does not get the default.
 func (b *chiefBridge) runChiefTurnWithRecord(ctx context.Context, prompt string, muteTelegram bool, newRecord func(*store.WorkspaceRecord) store.AgentRecord) (string, error) {
+	if err := b.host.validateChiefConfig(b.host.daemonConfig()); err != nil {
+		return "", err
+	}
 	ws, err := b.homeWorkspace()
 	if err != nil {
 		return "", err
@@ -1948,19 +1996,19 @@ func (b *chiefBridge) runChiefTurnWithRecord(ctx context.Context, prompt string,
 	}
 	rec := newRecord(ws)
 	rec.Persistence = &store.AgentPersistenceHandle{}
-	if err := b.srv.store.UpsertAgent(rec); err != nil {
+	if err := b.host.upsertAgent(rec); err != nil {
 		return "", err
 	}
-	mp, err := b.srv.startOrGetPiAgent(rec)
+	mp, err := b.host.startOrGetAgent(rec)
 	if err != nil {
-		b.srv.discardCreatedAgent(nil, rec.ID)
+		b.host.discardCreatedAgent(nil, rec.ID)
 		return "", err
 	}
-	defer b.srv.discardCreatedAgent(mp, rec.ID)
+	defer b.host.discardCreatedAgent(mp, rec.ID)
 	return b.runChiefTurn(ctx, mp, prompt, muteTelegram)
 }
 
-func (b *chiefBridge) promptMainSession(mp *managedPi, prompt string, muteTelegram bool) error {
+func (b *chiefBridge) promptMainSession(mp *managedAgent, prompt string, muteTelegram bool) error {
 	_, err := b.runChiefTurn(context.Background(), mp, prompt, muteTelegram)
 	return err
 }
@@ -1978,7 +2026,7 @@ func (b *chiefBridge) hasActiveStream(agentID string) bool {
 	return running
 }
 
-func (b *chiefBridge) runChiefTurn(ctx context.Context, mp *managedPi, prompt string, muteTelegram bool) (string, error) {
+func (b *chiefBridge) runChiefTurn(ctx context.Context, mp *managedAgent, prompt string, muteTelegram bool) (string, error) {
 	return b.runAutomaticTurn(ctx, mp, prompt, muteTelegram, "")
 }
 
@@ -1989,66 +2037,34 @@ type chiefReview struct {
 	settled chan struct{}
 }
 
-// Hold the user's prompt admission until the review owner has consumed its
-// terminal event. Provider idle alone can still leave a reply in flight.
-func (s *Server) yieldChiefReview(ctx context.Context, mp *managedPi) error {
-	s.mu.Lock()
-	review := mp.review
-	if review == nil {
-		s.mu.Unlock()
-		return nil
-	}
-	select {
-	case <-review.preempt:
-	default:
-		close(review.preempt)
-	}
-	s.mu.Unlock()
-	select {
-	case <-review.settled:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, prompt string, muteTelegram bool, batch string) (string, error) {
+func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedAgent, prompt string, muteTelegram bool, batch string) (string, error) {
 	rec := mp.recordSnapshot()
 	b.noteActivity(rec.ID)
 	// Admitted for the whole turn: the stream registration below is what the sweep reads as a
 	// running Chief automatic turn, and this covers the gap before it is in place.
-	if !b.srv.holdPromptAdmission(mp) {
+	if !b.host.holdPromptAdmission(mp) {
 		return "", errIdleRestartCommitted
 	}
 	admitted := true
 	release := func() {
 		if admitted {
 			admitted = false
-			b.srv.releasePromptAdmission(mp)
+			b.host.releasePromptAdmission(mp)
 		}
 	}
 	defer release()
 	var change *turnTransition
 	var preempt chan struct{}
+	var review *chiefReview
 	if batch != "" {
 		change = new(turnTransition)
 		preempt = make(chan struct{})
 		settled := make(chan struct{})
-		b.srv.mu.Lock()
-		available := b.srv.agents[rec.ID] == mp && mp.admittedPrompts == 1 && mp.settlingTurns == 0 && !mp.closing.Load() && (mp.turnSeq == 0 || mp.recordSnapshot().LastStatus != "running")
-		if !available || !mp.transition.CompareAndSwap(nil, change) {
-			b.srv.mu.Unlock()
+		review = &chiefReview{preempt: preempt, settled: settled}
+		if !b.host.beginChiefReview(mp, rec.ID, change, review) {
 			return "", nil
 		}
-		mp.review = &chiefReview{preempt: preempt, settled: settled}
-		b.srv.mu.Unlock()
-		defer func() {
-			mp.transition.CompareAndSwap(change, nil)
-			b.srv.mu.Lock()
-			mp.review = nil
-			close(settled)
-			b.srv.mu.Unlock()
-		}()
+		defer b.host.endChiefReview(mp, change, review)
 		if active, _ := mp.session.ActiveTurn(); active != "" || mp.session.Status() == "running" || len(mp.session.PendingPermissions()) > 0 {
 			return "", nil
 		}
@@ -2117,21 +2133,21 @@ func (b *chiefBridge) runAutomaticTurn(ctx context.Context, mp *managedPi, promp
 		b.mu.Unlock()
 	}
 	mp.session.SetNextOptimisticMessageID(optimisticMessageID)
-	if err := b.srv.promptSession(ctx, mp, prompt, nil); err != nil {
+	if err := b.host.promptSession(ctx, mp, prompt, nil, ""); err != nil {
 		cleanup()
 		return "", err
 	}
 	if change != nil {
-		mp.transition.CompareAndSwap(change, nil)
+		b.host.clearTurnTransition(mp, change)
 	}
 	if !sdk.IsReviewPrompt(prompt) {
-		b.srv.appendSubmittedPromptRow(rec, mp.session, optimisticMessageID, prompt)
+		b.host.appendSubmittedPromptRow(rec, mp.session, optimisticMessageID, prompt)
 	}
 	for {
 		select {
 		case <-preempt:
 			preempt = nil
-			if err := mp.interruptTurn(ctx); err != nil {
+			if err := b.host.interruptAgentTurn(ctx, mp); err != nil {
 				slog.Warn("chief inbox: interrupt review", "err", err)
 			}
 		case result := <-doneCh:
@@ -2290,31 +2306,77 @@ func (b *chiefBridge) StatusPayload(ensureMain bool) map[string]any {
 }
 
 func (b *chiefBridge) broadcastStatusUpdate() {
-	if b == nil || b.srv == nil {
+	if b == nil || b.host == nil {
 		return
 	}
-	b.srv.broadcastSessionMsg("chief.status.update", map[string]any{
-		"status": b.StatusPayload(false),
-	})
+	b.host.broadcastChiefStatus(b.StatusPayload(false))
 }
 
-func (s *Server) handleChiefGetStatus(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
+func (b *chiefBridge) syncWorkspaceContext() (bool, error) {
+	return chief.SyncWorkspaceContext(b.workspaceDir())
+}
+
+func (b *chiefBridge) triggerHeartbeat() bool {
+	b.mu.Lock()
+	hb := b.heartbeat
+	b.mu.Unlock()
+	if hb == nil {
+		return false
 	}
-	_ = json.Unmarshal(raw, &req)
-	var status any
-	var errStr any
-	if s.chief == nil {
-		errStr = "chief service unavailable"
-	} else {
-		status = s.chief.StatusPayload(false)
+	return b.launchBackground(func() { hb.TriggerAndLog() })
+}
+
+func (b *chiefBridge) pauseHeartbeat() bool {
+	b.mu.Lock()
+	hb := b.heartbeat
+	b.mu.Unlock()
+	if hb == nil {
+		return false
 	}
-	_ = s.sendSessionMsg(ctx, sink, "chief.get_status.response", map[string]any{
-		"requestId": req.RequestID,
-		"status":    status,
-		"error":     errStr,
-	})
+	hb.Pause()
+	return true
+}
+
+func (b *chiefBridge) resumeHeartbeat() bool {
+	b.mu.Lock()
+	hb := b.heartbeat
+	b.mu.Unlock()
+	if hb == nil {
+		return false
+	}
+	hb.Resume()
+	return true
+}
+
+func (b *chiefBridge) runDream(wait bool) (string, bool, error) {
+	b.mu.Lock()
+	ds := b.dream
+	b.mu.Unlock()
+	if ds == nil {
+		return "", false, nil
+	}
+	if wait {
+		summary, err := ds.Run(true)
+		b.broadcastStatusUpdate()
+		return summary, true, err
+	}
+	if !b.launchBackground(func() {
+		_, _ = ds.Run(true)
+		b.broadcastStatusUpdate()
+	}) {
+		return "", false, nil
+	}
+	return "", true, nil
+}
+
+func (b *chiefBridge) regeneratePairingToken() (string, bool) {
+	b.mu.Lock()
+	tg := b.telegram
+	b.mu.Unlock()
+	if tg == nil {
+		return "", false
+	}
+	return tg.RegeneratePairingToken(), true
 }
 
 // reloadChiefSessions re-syncs the workspace context and restarts every loaded Chief session so
@@ -2322,27 +2384,16 @@ func (s *Server) handleChiefGetStatus(ctx context.Context, sink frameSink, raw j
 // (a turn is streaming, say) does not stop the others: the names of the sessions that have not
 // reloaded yet are returned, and the caller says so instead of reporting a reload that did not
 // happen. An error means the workspace context could not be re-synced at all.
-func (s *Server) reloadChiefSessions(ctx context.Context) ([]string, error) {
-	contextChanged, err := chief.SyncWorkspaceContext(s.chief.workspaceDir())
+func (b *chiefBridge) reloadChiefSessions(ctx context.Context) ([]string, error) {
+	contextChanged, err := chief.SyncWorkspaceContext(b.workspaceDir())
 	if err != nil {
 		return nil, err
 	}
 	slog.Debug("chief: workspace context synced on reload", "changed", contextChanged)
 
 	var pending []string
-	for _, rec := range s.chief.listChiefAgents() {
-		s.mu.Lock()
-		mp := s.agents[rec.ID]
-		if mp != nil && mp.session != nil {
-			// The persisted record is authoritative after a Chief workspace move or config patch.
-			// Restarting from managedPi's stale copy would reopen the old cwd and provider options.
-			mp.replaceRecord(rec)
-		}
-		s.mu.Unlock()
-		if mp == nil || mp.session == nil {
-			continue
-		}
-		if _, err := s.restartAgentSession(ctx, mp); err != nil {
+	for _, rec := range b.listChiefAgents() {
+		if err := b.host.reloadChiefSession(ctx, rec); err != nil {
 			name := rec.Labels[agentlabels.ChiefSessionKeyLabel]
 			if name == "" {
 				name = rec.ID
@@ -2354,116 +2405,6 @@ func (s *Server) reloadChiefSessions(ctx context.Context) ([]string, error) {
 	return pending, nil
 }
 
-func (s *Server) handleChiefTrigger(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		Action    string `json:"action"`
-		Force     bool   `json:"force"`
-		Wait      bool   `json:"wait"`
-	}
-	_ = json.Unmarshal(raw, &req)
-	if s.chief == nil {
-		_ = s.sendSessionMsg(ctx, sink, "chief.trigger.response", map[string]any{
-			"requestId": req.RequestID,
-			"accepted":  false,
-			"status":    nil,
-			"message":   nil,
-			"error":     "chief service unavailable",
-		})
-		return
-	}
-	var msg any
-	var runErr error
-	switch req.Action {
-	case "heartbeat", "heartbeat_run":
-		s.chief.mu.Lock()
-		hb := s.chief.heartbeat
-		s.chief.mu.Unlock()
-		if hb != nil {
-			go hb.TriggerAndLog()
-			msg = "Heartbeat check triggered."
-		}
-	case "heartbeat_pause":
-		s.chief.mu.Lock()
-		hb := s.chief.heartbeat
-		s.chief.mu.Unlock()
-		if hb != nil {
-			hb.Pause()
-			msg = "Heartbeat paused."
-		}
-	case "heartbeat_resume":
-		s.chief.mu.Lock()
-		hb := s.chief.heartbeat
-		s.chief.mu.Unlock()
-		if hb != nil {
-			hb.Resume()
-			msg = "Heartbeat resumed."
-		}
-	case "dream", "dream_run":
-		s.chief.mu.Lock()
-		ds := s.chief.dream
-		s.chief.mu.Unlock()
-		if ds != nil {
-			if req.Wait {
-				var summary string
-				summary, runErr = ds.Run(true)
-				if runErr == nil {
-					msg = summary
-				}
-				s.chief.broadcastStatusUpdate()
-			} else {
-				go func() {
-					_, _ = ds.Run(true)
-					s.chief.broadcastStatusUpdate()
-				}()
-				msg = "Dream consolidation started."
-			}
-		}
-	case "reload":
-		var pending []string
-		pending, runErr = s.reloadChiefSessions(ctx)
-		if runErr == nil {
-			msg = "Chief providers reloaded; MCP and skills will apply on the next turn."
-			if len(pending) > 0 {
-				// The reload did not finish: say which sessions still hold the old memory.
-				runErr = errors.New(chief.DreamReloadPendingText(pending))
-			}
-		}
-	case "sync_context", "reload_context":
-		var contextChanged bool
-		contextChanged, runErr = chief.SyncWorkspaceContext(s.chief.workspaceDir())
-		if runErr == nil {
-			if contextChanged {
-				msg = "Workspace context synced into AGENTS.md."
-			} else {
-				msg = "Workspace context is already up to date."
-			}
-		}
-	case "regenerate_pair_link", "telegram_regenerate_pairing":
-		s.chief.mu.Lock()
-		tg := s.chief.telegram
-		s.chief.mu.Unlock()
-		if tg != nil {
-			token := tg.RegeneratePairingToken()
-			msg = "Generated new pairing token: " + token
-		}
-	default:
-		runErr = fmt.Errorf("unsupported action %q", req.Action)
-	}
-	status := s.chief.StatusPayload(true)
-	s.chief.broadcastStatusUpdate()
-	var errVal any
-	if runErr != nil {
-		errVal = runErr.Error()
-	}
-	_ = s.sendSessionMsg(ctx, sink, "chief.trigger.response", map[string]any{
-		"requestId": req.RequestID,
-		"accepted":  runErr == nil,
-		"status":    status,
-		"message":   msg,
-		"error":     errVal,
-	})
-}
 func newChiefUUID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])

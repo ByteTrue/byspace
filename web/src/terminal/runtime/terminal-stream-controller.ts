@@ -1,30 +1,13 @@
+import type { TerminalClient } from "@/daemon/daemon-connection";
 import type { SubscribeTerminalRequest, TerminalState } from "@/protocol/messages";
 import type { TerminalOutputData } from "./terminal-emulator-runtime";
 import { i18n } from "@/i18n/i18next";
 import { nativePerformanceTrace, traceInstant } from "@/performance/native-trace";
 
-export interface TerminalStreamControllerConnection {
-  subscribeTerminal: (
-    terminalId: string,
-    options?: { restore?: SubscribeTerminalRequest["restore"] },
-  ) => Promise<{
-    terminalId: string;
-    error?: string | null;
-  }>;
-  unsubscribeTerminal: (terminalId: string) => void;
-  sendTerminalInput: (
-    terminalId: string,
-    message: { type: "resize"; rows: number; cols: number; intent: "claim" | "update" },
-  ) => void;
-  onTerminalStreamEvent: (
-    handler: (
-      event:
-        | { terminalId: string; type: "output"; data: Uint8Array }
-        | { terminalId: string; type: "snapshot"; state: TerminalState }
-        | { terminalId: string; type: "restore"; data: Uint8Array },
-    ) => void,
-  ) => () => void;
-}
+export type TerminalStreamControllerConnection = Pick<
+  TerminalClient,
+  "subscribeTerminal" | "unsubscribeTerminal" | "sendTerminalInput" | "onTerminalStreamEvent"
+>;
 
 export interface TerminalStreamControllerSize {
   rows: number;

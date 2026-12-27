@@ -99,7 +99,7 @@ func TestChiefDispatchAcknowledgesAfterProviderTurnStarts(t *testing.T) {
 				t.Fatal(err)
 			}
 			session := &checkpointPromptSession{ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: rec.Cwd})}
-			mp := &managedPi{record: *rec, session: session}
+			mp := &managedAgent{record: *rec, session: session}
 			srv.mu.Lock()
 			srv.agents[rec.ID] = mp
 			srv.mu.Unlock()
@@ -122,7 +122,7 @@ func TestChiefDispatchAcknowledgesAfterProviderTurnStarts(t *testing.T) {
 				}
 				return nil
 			}
-			err = srv.promptSession(t.Context(), mp, "continue", nil)
+			err = srv.promptSession(t.Context(), mp, "continue", nil, "")
 			if (result == "rejected" && err != context.Canceled) || (result != "rejected" && err != nil) {
 				t.Fatalf("prompt: %v", err)
 			}
@@ -149,7 +149,7 @@ func TestChiefDispatchAcknowledgesAfterProviderTurnStarts(t *testing.T) {
 				event("byspace_provider_turn_started", "1", token) // cannot undo a terminal outcome
 			}
 			// The next dispatch serializes behind any asynchronous confirmation.
-			if err := srv.promptSession(t.Context(), mp, "next", nil); err != nil {
+			if err := srv.promptSession(t.Context(), mp, "next", nil, ""); err != nil {
 				t.Fatal(err)
 			}
 			wantRetry := result != "started" && result != "delayed"

@@ -85,7 +85,7 @@ async function addAntigravity(page: Page, failure = ""): Promise<void> {
       const envelope = JSON.parse(raw.toString());
       if (
         envelope.type === "session" &&
-        envelope.message?.type === "set_daemon_config_request" &&
+        envelope.message?.type === "daemon.config.set.request" &&
         envelope.message.config?.providers?.agy
       ) {
         expect(envelope.message.config.providers.agy.command).toEqual(["agy", "acp"]);

@@ -18,13 +18,7 @@ import (
 // are printed.
 func BuildProviderDiagnostic(ctx context.Context, providerID, piCommandOverride string, cfg map[string]any) string {
 	id := strings.TrimSpace(providerID)
-	if id == "" {
-		id = "pi"
-	}
-	launch := LaunchConfig{Provider: id, ProviderConfig: cfg, Env: acpConformanceEnvironment(cfg)}
-	if id == "pi" && configStringField(cfg, "extends") != "acp" {
-		launch.CommandOverride = piCommandOverride
-	}
+	launch := LaunchConfig{Provider: id, ProviderConfig: cfg, Env: acpConformanceEnvironment(cfg), PiCommand: piCommandOverride}
 	spec, command, argv, err := ProviderCommandForLaunch(launch)
 	if err != nil {
 		return err.Error()
@@ -33,10 +27,10 @@ func BuildProviderDiagnostic(ctx context.Context, providerID, piCommandOverride 
 	if cfg["enabled"] == false {
 		return strings.Join(append(lines, "  Version: not run (provider disabled)"), "\n")
 	}
-	if isAntigravity(id) {
+	if isAntigravity(spec.acpPreset) {
 		return agyDiagnostic(ctx, id, cfg)
 	}
-	if spec.Protocol == "opencode-http" && configStringField(cfg, "extends") != "acp" {
+	if spec.Protocol == "opencode-http" {
 		command = strings.TrimSuffix(command, " acp")
 	}
 	resolved := execres.LookupEnv(command, launch.Env)
@@ -47,7 +41,7 @@ func BuildProviderDiagnostic(ctx context.Context, providerID, piCommandOverride 
 		lines = append(lines, "  Resolved path: not found", "  Version: not run")
 	} else {
 		lines = append(lines, "  Resolved path: "+resolved)
-		version, err := execres.VersionWithArgs(ctx, resolved, providerVersionPrefix(spec, argv, cfg), launch.Env)
+		version, err := execres.VersionWithArgs(ctx, resolved, providerVersionPrefix(spec, argv), launch.Env)
 		if err != nil || version == "" {
 			lines = append(lines, "  Version: (--version failed)")
 		} else {

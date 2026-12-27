@@ -1,4 +1,4 @@
-import type { ServerInfoStatusPayload } from "@/protocol/messages";
+import type { ServerInfoStatusPayload } from "@/protocol/server-info";
 import type { HostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { probeLatencyMs, type ConnectionProbeState } from "@/runtime/connection-selection";
 import type { HostConnection, HostProfile } from "@/types/host-connection";

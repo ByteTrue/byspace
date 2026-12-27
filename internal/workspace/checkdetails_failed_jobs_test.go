@@ -1,20 +1,26 @@
 package workspace
 
 import (
-	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/testutil/forgefixture"
 )
+
+func failedJobsFixture(t *testing.T, jobs, log string) {
+	t.Helper()
+	forgefixture.Install(t, "gh", []forgefixture.Rule{
+		{Args: "api repos/{owner}/{repo}/check-runs/42", Stdout: `{"id":42,"name":"build","status":"completed","conclusion":"failure","check_suite":{"workflow_run_id":77}}`},
+		{Args: "api --method GET repos/{owner}/{repo}/check-runs/42/annotations -f per_page=20", Stdout: "[]"},
+		{Args: "api --method GET repos/{owner}/{repo}/actions/runs/77/jobs -f per_page=100", Stdout: jobs},
+		{Args: "api repos/{owner}/{repo}/actions/jobs/", Prefix: true, Stdout: log},
+	})
+}
 
 // A failing check without its jobs and log tail only says "this broke". Node caps both — five
 // jobs and one log tail each — because an unbounded list is an unbounded number of `gh api` calls
 // and an unbounded log is an unbounded frame.
 func TestCheckDetailsCapsFailedJobsAndLogTail(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("stub uses a shell script")
-	}
 	dir := t.TempDir()
 
 	jobs := `{"jobs":[`
@@ -31,20 +37,9 @@ func TestCheckDetailsCapsFailedJobsAndLogTail(t *testing.T) {
 	for i := 1; i <= 300; i++ {
 		logLines = append(logLines, "line-"+itoa(i))
 	}
-	script := `#!/bin/sh
-case "$*" in
-  *actions/runs/*/jobs*) printf '%s' '` + jobs + `' ;;
-  *actions/jobs/*/logs*) printf '%s\n' '` + strings.Join(logLines, "\n") + `' ;;
-  *annotations*) echo '[]' ;;
-  *) echo '{"id":42,"name":"build","status":"completed","conclusion":"failure","html_url":"https://gh/1","details_url":"https://gh/2","check_suite":{"workflow_run_id":77}}' ;;
-esac
-`
-	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	failedJobsFixture(t, jobs, strings.Join(logLines, "\n"))
 
-	details, err := CheckDetails(t.Context(), "github", dir, 42)
+	details, err := GetCheckDetails(t.Context(), "github", dir, CheckDetailsOptions{CheckRunID: 42})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,24 +73,10 @@ esac
 // Under the caps nothing is reported as truncated, so the panel does not warn about missing data
 // that is not missing.
 func TestCheckDetailsReportsCompleteWhenUnderCaps(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("stub uses a shell script")
-	}
 	dir := t.TempDir()
-	script := `#!/bin/sh
-case "$*" in
-  *actions/runs/*/jobs*) echo '{"jobs":[{"id":101,"name":"job-1","status":"completed","conclusion":"failure","html_url":"https://gh/job/1"}]}' ;;
-  *actions/jobs/*/logs*) printf 'only one line\n' ;;
-  *annotations*) echo '[]' ;;
-  *) echo '{"id":42,"name":"build","status":"completed","conclusion":"failure","check_suite":{"workflow_run_id":77}}' ;;
-esac
-`
-	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	failedJobsFixture(t, `{"jobs":[{"id":101,"name":"job-1","status":"completed","conclusion":"failure","html_url":"https://gh/job/1"}]}`, "only one line\n")
 
-	details, err := CheckDetails(t.Context(), "github", dir, 42)
+	details, err := GetCheckDetails(t.Context(), "github", dir, CheckDetailsOptions{CheckRunID: 42})
 	if err != nil {
 		t.Fatal(err)
 	}

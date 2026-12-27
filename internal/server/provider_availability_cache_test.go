@@ -47,7 +47,7 @@ func TestPublicProviderAvailabilityRefreshIsTargeted(t *testing.T) {
 	first, firstLog, _, _ := availabilityFixture(t)
 	second, secondLog, _, _ := availabilityFixture(t)
 	configureAvailability(t, srv, map[string]any{"first": first, "second": second})
-	availabilityRPC(t, srv, t.Context(), "list_available_providers_request", nil)
+	availabilityRPC(t, srv, t.Context(), "provider.availability.list.request", nil)
 	// A disabled target lets this exercise the real refresh RPC without asking for
 	// model discovery. Restoring the identical launch tests invalidation, not key drift.
 	disabled := map[string]any{}
@@ -56,9 +56,9 @@ func TestPublicProviderAvailabilityRefreshIsTargeted(t *testing.T) {
 	}
 	disabled["enabled"] = false
 	configureAvailability(t, srv, map[string]any{"first": disabled})
-	availabilityRPC(t, srv, t.Context(), "refresh_providers_snapshot_request", map[string]any{"providers": []string{"first"}, "cwd": t.TempDir()})
+	availabilityRPC(t, srv, t.Context(), "provider.snapshot.refresh.request", map[string]any{"providers": []string{"first"}, "cwd": t.TempDir()})
 	configureAvailability(t, srv, map[string]any{"first": first})
-	availabilityRPC(t, srv, t.Context(), "list_available_providers_request", nil)
+	availabilityRPC(t, srv, t.Context(), "provider.availability.list.request", nil)
 	if availabilityInvocations(t, firstLog) != 2 || availabilityInvocations(t, secondLog) != 1 {
 		t.Fatal("targeted refresh did not preserve the unrelated availability cache")
 	}
@@ -72,21 +72,21 @@ func TestPublicProviderAvailabilityInvalidationRetiresRunningLaunch(t *testing.T
 	}
 	configureAvailability(t, srv, map[string]any{"fixture": old})
 	done := make(chan map[string]any, 1)
-	go func() { done <- availabilityRPC(t, srv, t.Context(), "list_available_providers_request", nil) }()
+	go func() { done <- availabilityRPC(t, srv, t.Context(), "provider.availability.list.request", nil) }()
 	waitAvailabilityLaunch(t, log)
-	availabilityRPC(t, srv, t.Context(), "set_daemon_config_request", map[string]any{"config": map[string]any{"providers": map[string]any{"fixture": map[string]any{"enabled": false}}}})
+	availabilityRPC(t, srv, t.Context(), "daemon.config.set.request", map[string]any{"config": map[string]any{"providers": map[string]any{"fixture": map[string]any{"enabled": false}}}})
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("configuration change did not cancel the old launch")
 	}
-	rows := availabilityRows(t, availabilityRPC(t, srv, t.Context(), "list_available_providers_request", nil))
+	rows := availabilityRows(t, availabilityRPC(t, srv, t.Context(), "provider.availability.list.request", nil))
 	if rows["fixture"]["available"] != false {
 		t.Fatalf("retired launch reported ready: %#v", rows)
 	}
 	replacement, newLog, _, _ := availabilityFixture(t)
 	configureAvailability(t, srv, map[string]any{"fixture": replacement})
-	rows = availabilityRows(t, availabilityRPC(t, srv, t.Context(), "list_available_providers_request", nil))
+	rows = availabilityRows(t, availabilityRPC(t, srv, t.Context(), "provider.availability.list.request", nil))
 	if rows["fixture"]["available"] != true || availabilityInvocations(t, newLog) != 1 {
 		t.Fatalf("retired result polluted replacement: %#v", rows)
 	}
@@ -100,7 +100,7 @@ func TestPublicProviderAvailabilityTimesOutAndCloses(t *testing.T) {
 	}
 	configureAvailability(t, srv, map[string]any{"fixture": config})
 	srv.providerAvailability.timeout = 2 * time.Second
-	rows := availabilityRows(t, availabilityRPC(t, srv, t.Context(), "list_available_providers_request", nil))
+	rows := availabilityRows(t, availabilityRPC(t, srv, t.Context(), "provider.availability.list.request", nil))
 	if rows["fixture"]["available"] != false || rows["fixture"]["error"] == nil || !strings.Contains(rows["fixture"]["error"].(string), "deadline exceeded") || availabilityInvocations(t, log) != 1 {
 		t.Fatalf("hung launcher did not settle: %#v", rows)
 	}
@@ -108,7 +108,7 @@ func TestPublicProviderAvailabilityTimesOutAndCloses(t *testing.T) {
 	srv.invalidateProviderAvailability([]string{"fixture"})
 	srv.providerAvailability.timeout = time.Minute
 	done := make(chan map[string]any, 1)
-	go func() { done <- availabilityRPC(t, srv, t.Context(), "list_available_providers_request", nil) }()
+	go func() { done <- availabilityRPC(t, srv, t.Context(), "provider.availability.list.request", nil) }()
 	deadline := time.After(5 * time.Second)
 	for availabilityInvocations(t, log) < 2 {
 		select {
@@ -133,7 +133,7 @@ func TestPublicProviderAvailabilityIsScopedToDaemonAndEffectiveCommand(t *testin
 	config, log, _, _ := availabilityFixture(t)
 	for _, srv := range []*Server{first, second} {
 		configureAvailability(t, srv, map[string]any{"fixture": config, "remote": map[string]any{"extends": "opencode", "command": []any{"https://example.invalid"}}})
-		rows := availabilityRows(t, availabilityRPC(t, srv, t.Context(), "list_available_providers_request", nil))
+		rows := availabilityRows(t, availabilityRPC(t, srv, t.Context(), "provider.availability.list.request", nil))
 		if rows["remote"]["available"] != false || rows["remote"]["error"] == nil {
 			t.Fatalf("unverified endpoint reported ready: %#v", rows)
 		}
@@ -142,7 +142,7 @@ func TestPublicProviderAvailabilityIsScopedToDaemonAndEffectiveCommand(t *testin
 		t.Fatal("availability cache leaked between daemons")
 	}
 	t.Setenv("FIXTURE_COMMAND", t.TempDir()+"/absent")
-	rows := availabilityRows(t, availabilityRPC(t, first, t.Context(), "list_available_providers_request", nil))
+	rows := availabilityRows(t, availabilityRPC(t, first, t.Context(), "provider.availability.list.request", nil))
 	if rows["fixture"]["available"] != false {
 		t.Fatalf("environment command did not override configured launch: %#v", rows)
 	}
@@ -158,7 +158,7 @@ func TestPublicProviderAvailabilityCachesSuccessAndFailure(t *testing.T) {
 	var elapsed atomic.Int64
 	srv.providerAvailability.now = func() time.Time { return time.Unix(elapsed.Load(), 0) }
 	list := func() map[string]map[string]any {
-		return availabilityRows(t, availabilityRPC(t, srv, t.Context(), "list_available_providers_request", nil))
+		return availabilityRows(t, availabilityRPC(t, srv, t.Context(), "provider.availability.list.request", nil))
 	}
 	rows := list()
 	if rows["good"]["available"] != true || rows["bad"]["available"] != false || rows["bad"]["error"] == nil {
@@ -200,11 +200,18 @@ func TestPublicProviderAvailabilityJoinsAndCancelsWaiter(t *testing.T) {
 		}
 	}
 	owner := make(chan map[string]any, 1)
-	go func() { owner <- availabilityRPC(t, srv, t.Context(), "list_available_providers_request", nil) }()
+	go func() { owner <- availabilityRPC(t, srv, t.Context(), "provider.availability.list.request", nil) }()
 	waitAvailabilityLaunch(t, log)
 	ctx, cancel := context.WithCancel(t.Context())
-	waiter := make(chan map[string]any, 1)
-	go func() { waiter <- availabilityRPC(t, srv, ctx, "list_available_providers_request", nil) }()
+	// A disconnected waiter has no transport for a reply. Check both that the
+	// handler returns and that it never attempts a write on that transport.
+	sink := &recordingSink{}
+	raw := request(t, map[string]any{"type": "provider.availability.list.request", "requestId": "waiter"})
+	waiter := make(chan struct{})
+	go func() {
+		defer close(waiter)
+		srv.handleSessionMessage(ctx, sink, raw)
+	}()
 	select {
 	case <-joined:
 	case <-time.After(5 * time.Second):
@@ -214,6 +221,9 @@ func TestPublicProviderAvailabilityJoinsAndCancelsWaiter(t *testing.T) {
 	cancel()
 	select {
 	case <-waiter:
+		if messages := decodeRecordedMessages(t, sink); len(messages) != 0 {
+			t.Fatalf("canceled waiter wrote a response: %v", messages)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("canceled waiter blocked")
 	}

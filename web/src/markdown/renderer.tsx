@@ -13,7 +13,7 @@ import {
 } from "react";
 import type MarkdownIt from "markdown-it";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { HighlightedCodeBlock } from "@/widgets/highlighted-code-block";
+import { HighlightedCodeBlock } from "@/markdown/highlighted-code-block";
 import { MarkdownFenceBlock } from "@/markdown/fence";
 import {
   splitHtmlishMarkdown,

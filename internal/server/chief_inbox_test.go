@@ -556,9 +556,9 @@ func TestChiefInboxExplicitAdoption(t *testing.T) {
 	sink := &recordingSink{}
 	srv.bindSinkAgentIdentity(sink, main)
 	srv.handleSessionMessage(context.Background(), sink, request(t, map[string]any{
-		"type": "update_agent_request", "requestId": "follow", "agentId": "existing", "labels": map[string]string{"byspace.chief-follow-agent-id": main},
+		"type": "agent.update.request", "requestId": "follow", "agentId": "existing", "labels": map[string]string{"byspace.chief-follow-agent-id": main},
 	}))
-	if !lastSessionPayload[struct{ Accepted bool }](t, sink, "update_agent_response").Accepted {
+	if !lastSessionPayload[struct{ Accepted bool }](t, sink, "agent.update.response").Accepted {
 		t.Fatal("adoption declined")
 	}
 	worker.event("started", "adopted")
@@ -588,6 +588,89 @@ func TestChiefInboxExplicitAdoption(t *testing.T) {
 	srv.handleSessionMessage(context.Background(), &recordingSink{}, json.RawMessage(`{"type":"agent.detach.request","agentId":"existing","requestId":"detach"}`))
 	if items := inboxList(t, srv); len(items) != 0 {
 		t.Fatalf("adoption survived Detach: %v", items)
+	}
+}
+
+// A concurrent usage projection can land between the completed turn's durable
+// write and its live record merge. Its terminal event still settles the inbox.
+func TestChiefInboxSettlesAfterConcurrentCompletionProjection(t *testing.T) {
+	shapes := []struct {
+		name  string
+		start func(*inboxSession, string)
+		end   func(*inboxSession, string)
+	}{
+		{
+			name:  "pi-turn-events",
+			start: func(s *inboxSession, id string) { s.event("started", id) },
+			end:   func(s *inboxSession, id string) { s.event("completed", id) },
+		},
+		{
+			name: "native-turn-events",
+			start: func(s *inboxSession, id string) {
+				s.emit(map[string]any{"type": "turn_start", "turnId": id})
+			},
+			end: func(s *inboxSession, id string) {
+				s.emit(map[string]any{"type": "agent_end", "turnId": id})
+			},
+		},
+	}
+	for _, shape := range shapes {
+		t.Run(shape.name, func(t *testing.T) {
+			srv, chief, _, mainID := inboxFixture(t)
+			rec, err := srv.Store().GetAgent(mainID)
+			if err != nil || rec == nil {
+				t.Fatalf("read main chief: %+v, %v", rec, err)
+			}
+			rec.ProviderHistory = &store.ProviderHistory{}
+			if err := srv.Store().UpsertAgent(*rec); err != nil {
+				t.Fatal(err)
+			}
+			srv.mu.Lock()
+			mp := srv.agents[mainID]
+			if mp == nil {
+				srv.mu.Unlock()
+				t.Fatal("main chief runtime missing")
+			}
+			mp.replaceRecord(*rec)
+			srv.mu.Unlock()
+
+			gate := &turnCompletedRecordGate{entered: make(chan struct{}), release: make(chan struct{})}
+			chief.AppendTimelineItem(sdk.TimelineItem{Type: "custom_message", CustomType: "gate", Content: "gated completion", Display: true, Details: gate})
+			shape.start(chief, "chat")
+			added, err := srv.Store().ReceiveChiefInbox(store.ChiefInboxEvent{ChiefID: mainID, AgentID: "worker", Kind: "completed", TurnID: "build"}, "")
+			if err != nil || !added {
+				t.Fatalf("queue worker completion: %v %v", added, err)
+			}
+
+			completed := make(chan struct{})
+			go func() {
+				shape.end(chief, "chat")
+				close(completed)
+			}()
+			select {
+			case <-gate.entered:
+			case <-time.After(5 * time.Second):
+				close(gate.release)
+				<-completed
+				t.Fatal("completion never reached its durable write")
+			}
+			// The same live projection publishAgentUsage applies, without re-entering
+			// the store lock held by the gated durable write.
+			srv.mu.Lock()
+			mp.mutateRecord(func(rec *store.AgentRecord) { rec.Usage = &sdk.AgentUsage{InputTokens: 1} })
+			srv.mu.Unlock()
+			close(gate.release)
+			select {
+			case <-completed:
+			case <-time.After(5 * time.Second):
+				t.Fatal("completion did not finish")
+			}
+
+			if prompt := nextInboxPrompt(t, chief); !strings.Contains(prompt, "worker") || !strings.Contains(prompt, "build") {
+				t.Fatalf("wrong source: %s", prompt)
+			}
+			shape.end(chief, "review")
+		})
 	}
 }
 

@@ -75,8 +75,8 @@ test("Scripts keeps its controls and restart operation across Back", async ({ pa
     await expect(sheet).toBeVisible();
     await sheet.getByTestId("workspace-scripts-start-watch").click();
     await expect(sheet.getByTestId("workspace-scripts-stop-watch")).toBeVisible({ timeout: 15000 });
-    gate.holdNextConnectionRequest("kill_terminal_request");
-    gate.holdNextServerMessage("start_workspace_script_response");
+    gate.holdNextConnectionRequest("terminal.kill.request");
+    gate.holdNextServerMessage("workspace.script.start.response");
     await sheet.getByTestId("workspace-scripts-restart-watch").click();
     await gate.waitForHeldConnectionRequest();
     await sheet.getByRole("button", { name: "Back", exact: true }).click();
@@ -86,8 +86,8 @@ test("Scripts keeps its controls and restart operation across Back", async ({ pa
     await page.getByTestId("workspace-header-scripts").click();
     await expect(sheet.getByTestId("workspace-scripts-stop-watch")).toBeDisabled();
     gate.releaseHeldConnectionRequest();
-    await gate.waitForHeldServerMessage("start_workspace_script_response");
-    gate.releaseHeldServerMessage("start_workspace_script_response");
+    await gate.waitForHeldServerMessage("workspace.script.start.response");
+    gate.releaseHeldServerMessage("workspace.script.start.response");
     await expect(sheet.getByTestId("workspace-scripts-stop-watch")).toBeEnabled();
     await sheet.getByTestId("workspace-scripts-stop-watch").click();
     await expect(sheet.getByTestId("workspace-scripts-start-watch")).toBeVisible({
@@ -106,7 +106,7 @@ test("risky archive can be cancelled and then confirmed from Workspace actions",
   const workspace = await seedWorkspace({ repoPrefix: "compact-archive-actions-" });
   let id: string | null = null;
   try {
-    const created = await workspace.connection.createWorkspace({
+    const created = await workspace.connection.workspaceGit.createWorkspace({
       source: {
         kind: "worktree",
         cwd: workspace.repoPath,
@@ -122,7 +122,7 @@ test("risky archive can be cancelled and then confirmed from Workspace actions",
       path.join(created.workspace.workspaceDirectory, "DIRTY.md"),
       "Uncommitted work",
     );
-    await workspace.connection.checkoutRefresh(created.workspace.workspaceDirectory);
+    await workspace.connection.workspaceGit.checkoutRefresh(created.workspace.workspaceDirectory);
     await gotoAppShell(page);
     await page.goto(buildHostWorkspaceRoute(getServerId(), id));
     await page.getByTestId("workspace-header-menu-trigger").click();
@@ -142,7 +142,7 @@ test("risky archive can be cancelled and then confirmed from Workspace actions",
     await expect.poll(() => existsSync(checkout), { timeout: 30_000 }).toBe(false);
     id = null;
   } finally {
-    if (id) await workspace.connection.archiveWorkspace(id).catch(() => undefined);
+    if (id) await workspace.connection.workspaceGit.archiveWorkspace(id).catch(() => undefined);
     await workspace.cleanup();
   }
 });

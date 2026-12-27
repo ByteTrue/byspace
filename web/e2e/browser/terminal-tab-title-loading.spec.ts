@@ -13,7 +13,7 @@ async function createNamedTerminal(page: Page, workspace: SeededWorkspace, title
   await gotoWorkspace(page, workspace.workspaceId);
   await clickNewTerminal(page);
   const list = () =>
-    workspace.connection.listTerminals(workspace.repoPath, undefined, {
+    workspace.connection.terminal.listTerminals(workspace.repoPath, undefined, {
       workspaceId: workspace.workspaceId,
     });
   await expect.poll(async () => (await list()).terminals.length).toBe(1);

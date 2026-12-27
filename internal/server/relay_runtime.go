@@ -134,19 +134,15 @@ type relayRuntime struct {
 	entries map[string]*relayEndpointEntry
 	order   []string
 	stopped bool
+	// wg tracks every supervisor goroutine ever started, including replaced endpoints, so Stop
+	// does not return until all of them have exited.
+	wg sync.WaitGroup
 	// Backoff policy and seams, set once at construction. Instance fields, not globals, so a test
 	// can drive one runtime's supervise loop without racing the goroutines other tests leave up.
-	stableAfter         time.Duration
-	jitter              func(time.Duration) time.Duration
-	sleep               func(context.Context, time.Duration) bool
-	now                 func() time.Time
-	passwordWarningOnce sync.Once
-}
-
-func (r *relayRuntime) warnMissingPassword() {
-	r.passwordWarningOnce.Do(func() {
-		slog.Warn("relay stays off: this host has no daemon password set")
-	})
+	stableAfter time.Duration
+	jitter      func(time.Duration) time.Duration
+	sleep       func(context.Context, time.Duration) bool
+	now         func() time.Time
 }
 
 func newRelayRuntime() *relayRuntime {
@@ -224,10 +220,14 @@ func (r *relayRuntime) Apply(parent context.Context, endpoints []store.RelayEndp
 	}
 	r.entries = nextEntries
 	r.order = nextOrder
+	r.wg.Add(len(starts))
 	r.mu.Unlock()
 
 	for _, start := range starts {
-		go r.supervise(start.ctx, start.entry, connect)
+		go func(start pendingStart) {
+			defer r.wg.Done()
+			r.supervise(start.ctx, start.entry, connect)
+		}(start)
 	}
 }
 
@@ -247,7 +247,7 @@ func (r *relayRuntime) State() []RelayEndpointState {
 }
 
 func (r *relayRuntime) isCurrentLocked(entry *relayEndpointEntry) bool {
-	return r.entries[entry.config.ID] == entry
+	return !r.stopped && r.entries[entry.config.ID] == entry
 }
 
 func (r *relayRuntime) markAttempting(entry *relayEndpointEntry) {
@@ -357,10 +357,10 @@ func (r *relayRuntime) supervise(ctx context.Context, entry *relayEndpointEntry,
 	}
 }
 
-// Stop tears every relay supervisor down.
+// Stop cancels every endpoint supervisor and waits for all of them to exit. It is safe to call
+// repeatedly or concurrently, and Apply is ignored once Stop has run.
 func (r *relayRuntime) Stop() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.stopped = true
 	for _, entry := range r.entries {
 		if entry.cancel != nil {
@@ -368,7 +368,12 @@ func (r *relayRuntime) Stop() {
 			entry.cancel = nil
 		}
 		entry.running = false
+		entry.status = RelayStatusDisabled
+		entry.connectedSince = nil
+		entry.lastError = nil
 	}
+	r.mu.Unlock()
+	r.wg.Wait()
 }
 
 // ResolveRelayEndpoints reads the endpoint list from a loaded daemon config.
@@ -444,17 +449,6 @@ func (s *Server) ApplyRelayConfig(ctx context.Context) {
 	if err != nil {
 		slog.Error("relay configuration rejected", "error", err)
 		return
-	}
-	if store.HasEnabledRelayEndpoint(endpoints) && s.daemonPasswordHash() == "" {
-		// Dialling anyway opens sockets this daemon then refuses at the first frame. Keep them off
-		// and say so once, clearly.
-		s.relay.warnMissingPassword()
-		blocked := make([]store.RelayEndpoint, len(endpoints))
-		for i, endpoint := range endpoints {
-			endpoint.Enabled = false
-			blocked[i] = endpoint
-		}
-		endpoints = blocked
 	}
 	parent := s.bgCtx
 	if parent == nil {

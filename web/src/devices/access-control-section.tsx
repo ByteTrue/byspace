@@ -26,7 +26,8 @@ import {
 } from "@/components/settings";
 import { useToast } from "@/contexts/toast-context";
 import type { AccessAccountEntry, DaemonConnection } from "@/daemon/daemon-connection";
-import type { DaemonPermission, DaemonSessionSummary } from "@/protocol/messages";
+import type { DaemonPermission } from "@/protocol/daemon-permissions";
+import type { DaemonSessionSummary } from "@/protocol/messages";
 import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import { getErrorMessage } from "@/protocol/error-utils";
 import {
@@ -158,10 +159,9 @@ function useAccessLiveClients(
   serverInfo: AccessServerInfo | null,
   isOnline: boolean,
 ): LiveClients {
-  const supports = serverInfo?.features?.connectedClients !== false;
   const canView =
     serverInfo?.permissions === undefined || serverInfo.permissions.includes("access.manage");
-  const enabled = isOnline && serverInfo !== null && supports && canView;
+  const enabled = isOnline && serverInfo !== null && canView;
   const [remote, setRemote] = useState<LiveClients>({ status: "loading" });
 
   useEffect(() => {
@@ -209,7 +209,6 @@ function useAccessLiveClients(
   }, [connection, enabled]);
 
   if (serverInfo === null) return { status: "loading" };
-  if (!supports) return { status: "unavailable", reason: "unsupported" };
   if (!canView) return { status: "unavailable", reason: "forbidden" };
   if (!isOnline) return { status: "loading" };
   return remote;

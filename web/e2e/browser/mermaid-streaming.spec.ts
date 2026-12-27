@@ -41,14 +41,13 @@ test("keeps a Mermaid diagram rendered while its message streams, completes, and
     repoPrefix: "mermaid-streaming-",
     title: "Streaming Mermaid",
     featureValues: {
-      mockStreamingAssistantResponse: STREAMED_MERMAID,
-      mockStreamingAssistantIntervalMs: 150,
+      mockAssistantResponse: STREAMED_MERMAID,
     },
   });
   try {
     await test.step("Open the conversation and request a diagram", async () => {
       await openAgentRoute(page, agent);
-      await requestDiagram(agent);
+      await requestDiagram(agent, { streamIntervalMs: 150 });
       diagramTurnCompleted = waitForDiagramTurnToComplete(agent);
     });
 

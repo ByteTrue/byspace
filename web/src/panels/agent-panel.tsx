@@ -8,7 +8,7 @@ import { isHomeWorkspace } from "@/chief/home-workspace";
 import { Alert, AlertAction, AlertDescription } from "@/ui/alert";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { Button } from "@/ui/button";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
 import type { TFunction } from "i18next";
 import { ArrowDownToLine, ListChevronsDownUp, SquarePen, WifiOff } from "lucide-react";
 import React, {
@@ -30,7 +30,7 @@ import { useStoreWithEqualityFn } from "zustand/traditional";
 import { AgentStreamView, type AgentStreamViewHandle } from "@/agent-stream/view";
 import { ArchivedAgentCallout } from "@/panels/archived-agent-callout";
 import { AgentHandoffRecoveryCallout } from "@/panels/agent-handoff-recovery-callout";
-import { FileDropZone } from "@/components/file-drop/file-drop-zone";
+import { FileDropZone } from "@/attachments/file-drop/file-drop-zone";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
 import { Composer } from "@/composer";
 import { AgentHeartbeatsTrack } from "@/schedules/agent-heartbeats-track";
@@ -41,8 +41,7 @@ import {
   resolveComposerTrackTailClearance,
 } from "@/composer/pill-styles";
 import { getActiveMessageSubmissions } from "@/composer/submission/model";
-import { RewindComposerRestoreProvider } from "@/components/rewind/composer-restore";
-import { getProviderIcon } from "@/widgets/provider-icons";
+import { RewindComposerRestoreProvider } from "@/agent-stream/rewind/composer-restore";
 import { type ToastApi, useToastApi } from "@/widgets/toast-host";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
 import type { WorkspaceComposerAttachment } from "@/attachments/types";
@@ -69,6 +68,7 @@ import {
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
 import { definePanel, type PanelDescriptor } from "@/panels/panel-registry";
 import { RenderProfile } from "@/performance/render-profiler";
+import { buildAgentPanelDescriptor } from "@/panels/agent-panel-descriptor";
 import { buildDraftPanelDescriptor } from "@/panels/draft-panel-descriptor";
 import {
   type HostRuntimeConnectionStatus,
@@ -96,17 +96,18 @@ import {
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
+import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { openWorkspaceChanges } from "@/workspace-tabs/open-supporting-view";
 import { useSettings } from "@/hooks/use-settings";
 import { Spinner } from "@/ui/spinner";
 import type { PendingPermission } from "@/types/shared";
 import type { StreamItem, TodoEntry } from "@/types/stream";
 import type { ViewedTimelineStatus, ViewedTimelineUiBridge } from "@/timeline/viewed-timeline-sync";
-import { useArchiveFinishedSubagents, useSubagentsForParent } from "@/subagents";
+import { useArchiveFinishedSubagents } from "@/subagents/use-archive-finished";
+import { useSubagentsForParent } from "@/subagents/select";
 import { getInitDeferred, getInitKey } from "@/utils/agent-initialization";
 import { derivePendingPermissionKey, normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import type { WorkspaceFileOpenRequest } from "@/workspace/file-open";
-import { deriveSidebarStateBucket } from "@/sidebar/agent-state";
 import { buildDraftAgentSetup, type AppSlashCommand } from "@/app-slash-commands";
 
 interface ChatAgentStateShape {
@@ -289,36 +290,11 @@ function renderChatAgentNonReadyView(args: {
   return null;
 }
 
-function formatProviderLabel(provider: Agent["provider"]): string {
-  if (!provider) {
-    return "Agent";
-  }
-  return provider
-    .split(/[-_\s]+/)
-    .filter((part) => part.length > 0)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
-}
-
-function resolveWorkspaceAgentTabLabel(title: string | null | undefined): string | null {
-  if (typeof title !== "string") {
-    return null;
-  }
-  const normalized = title.trim();
-  if (!normalized) {
-    return null;
-  }
-  if (normalized.toLowerCase() === "new agent") {
-    return null;
-  }
-  return normalized;
-}
-
 function shouldStoreFetchedAgentInActiveDirectory(agent: Agent): boolean {
   return !agent.archivedAt && Boolean(agent.projectPlacement);
 }
 
-type FetchAgentResult = Awaited<ReturnType<DaemonConnection["fetchAgent"]>>;
+type FetchAgentResult = Awaited<ReturnType<AgentClient["fetchAgent"]>>;
 
 function storeFetchedAgentDetail(input: {
   serverId: string;
@@ -359,16 +335,19 @@ function storeFetchedAgentDetail(input: {
 }
 
 function useAgentPanelDescriptor(
-  target: { kind: "agent"; agentId: string },
+  target: WorkspaceTabTarget,
   context: { serverId: string },
 ): PanelDescriptor {
+  if (target.kind !== "agent") {
+    throw new Error(`Agent panel descriptor requires agent target, got ${target.kind}`);
+  }
   const descriptorState = useSessionStore(
     useShallow((state) => {
       const session = state.sessions[context.serverId];
       const agent =
         session?.agents?.get(target.agentId) ?? session?.agentDetails?.get(target.agentId) ?? null;
       return {
-        provider: agent?.provider ?? "codex",
+        provider: agent?.provider ?? null,
         title: agent?.title ?? null,
         status: agent?.status ?? null,
         pendingPermissionCount: agent?.pendingPermissions.length ?? 0,
@@ -379,26 +358,7 @@ function useAgentPanelDescriptor(
       };
     }),
   );
-  const provider = descriptorState.provider;
-  const label = resolveWorkspaceAgentTabLabel(descriptorState.title);
-  const icon = getProviderIcon(provider, context.serverId);
-
-  return {
-    label: label ?? "",
-    subtitle: `${formatProviderLabel(provider)} agent`,
-    tooltip: label ?? `${formatProviderLabel(provider)} agent`,
-    titleState: label ? "ready" : "loading",
-    icon,
-    closable: descriptorState.closable,
-    statusBucket: descriptorState.status
-      ? deriveSidebarStateBucket({
-          status: descriptorState.isTurnActive ? "running" : descriptorState.status,
-          pendingPermissionCount: descriptorState.pendingPermissionCount,
-          requiresAttention: descriptorState.requiresAttention,
-          attentionReason: descriptorState.attentionReason,
-        })
-      : null,
-  };
+  return buildAgentPanelDescriptor(descriptorState, context.serverId);
 }
 
 function AgentPanel() {
@@ -471,10 +431,10 @@ export const agentPanelRegistration = definePanel("agent", {
   useDescriptor: useAgentPanelDescriptor,
 });
 
-export function useDraftPanelDescriptor(
-  target: { kind: "draft"; draftId: string },
-  context: { serverId: string },
-) {
+export function useDraftPanelDescriptor(target: WorkspaceTabTarget, context: { serverId: string }) {
+  if (target.kind !== "draft") {
+    throw new Error(`Draft panel descriptor requires draft target, got ${target.kind}`);
+  }
   const createDescriptorState = useCreateFlowStore(
     useShallow((state) => {
       const pending = state.pendingByDraftId[target.draftId];
@@ -680,7 +640,7 @@ function AgentPanelBody({
     setLookupState({ tag: "loading" });
     const attemptToken = ++lookupAttemptTokenRef.current;
 
-    connection
+    connection.agent
       .fetchAgent({ agentId })
       .then((result) => {
         if (attemptToken !== lookupAttemptTokenRef.current) {
@@ -895,7 +855,7 @@ function ChatAgentContent({
   );
   const attentionController = useAgentAttentionClear({
     agentId,
-    connection,
+    connection: connection?.agent ?? null,
     readLatestAttention,
     isConnected,
     requiresAttention: agentState.requiresAttention,
@@ -927,21 +887,32 @@ function ChatAgentContent({
     }
 
     const showReconnectToast = () => {
-      reconnectToastState.presented = true;
-      toastApi.show(t("agentPanel.states.reconnecting"), {
-        compact: true,
-        durationMs: null,
-        icon: (
-          <WifiOff
-            aria-hidden="true"
-            data-testid="agent-reconnecting-icon"
-            className="size-4 text-status-warning"
-          />
-        ),
-        testID: "agent-reconnecting-toast",
-        id: RECONNECT_TOAST_ID,
+      const pendingReconnectNotice = new AbortController();
+      const leave = retainReconnectToast(() => toastApi.dismiss(RECONNECT_TOAST_ID));
+      // A status update must not replace the user's pending Retry or Undo action.
+      toastApi.whenIdle({
+        callback: () => {
+          reconnectToastState.presented = true;
+          toastApi.show(t("agentPanel.states.reconnecting"), {
+            compact: true,
+            durationMs: null,
+            icon: (
+              <WifiOff
+                aria-hidden="true"
+                data-testid="agent-reconnecting-icon"
+                className="size-4 text-status-warning"
+              />
+            ),
+            testID: "agent-reconnecting-toast",
+            id: RECONNECT_TOAST_ID,
+          });
+        },
+        signal: pendingReconnectNotice.signal,
       });
-      return retainReconnectToast(() => toastApi.dismiss(RECONNECT_TOAST_ID));
+      return () => {
+        pendingReconnectNotice.abort();
+        leave();
+      };
     };
     if (reconnectToastState.presented) return showReconnectToast();
 
@@ -1128,7 +1099,7 @@ function ChatAgentContent({
         const currentAgent =
           currentSession?.agents.get(agentId) ?? currentSession?.agentDetails.get(agentId);
         if (!currentAgent) {
-          const result = await connection.fetchAgent({ agentId });
+          const result = await connection.agent.fetchAgent({ agentId });
           if (attemptToken !== initAttemptTokenRef.current) {
             return;
           }
@@ -1549,7 +1520,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
   const handleSuggestionSelect = useCallback(
     (prompt: string) => {
       if (!connection || !agentId) return;
-      void connection.sendMessage(agentId, prompt);
+      void connection.agent.sendMessage(agentId, prompt);
     },
     [connection, agentId],
   );

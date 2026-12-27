@@ -7,6 +7,7 @@
  */
 import { GitPullRequest } from "lucide-react";
 import { cn } from "cn";
+import type { Theme } from "@/styles/theme";
 import {
   type ForgeBrandColor,
   type ForgeIconColorMapping,
@@ -35,7 +36,10 @@ const ThemedGitPullRequest = withTheme(GitPullRequest);
 /** Theme-driven color mapping, e.g. `(theme) => ({ color: theme.colors.foregroundMuted })`. */
 export type { ForgeIconColorMapping };
 
-function brandColorMapping(colors: ForgeBrandColor): ForgeIconColorMapping {
+type ForgeBrandColorTheme = Pick<Theme, "colorScheme">;
+export type ForgeBrandColorMapping = (theme: ForgeBrandColorTheme) => { color: string };
+
+function brandColorMapping(colors: ForgeBrandColor): ForgeBrandColorMapping {
   return (theme) => ({ color: theme.colorScheme === "light" ? colors.light : colors.dark });
 }
 
@@ -51,7 +55,7 @@ const BRAND_COLOR_MAPPING_BY_KIND = new Map(
  * sites pair this with {@link ForgeBrandIcon}: use it to tint the icon, or to
  * decide whether to show a brand badge at all.
  */
-export function getForgeBrandColorMapping(iconKind: string): ForgeIconColorMapping | null {
+export function getForgeBrandColorMapping(iconKind: string): ForgeBrandColorMapping | null {
   return BRAND_COLOR_MAPPING_BY_KIND.get(iconKind) ?? null;
 }
 

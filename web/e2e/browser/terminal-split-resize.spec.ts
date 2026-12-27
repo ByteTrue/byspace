@@ -29,7 +29,9 @@ async function readLatestPtySize(
   harness: TerminalE2EHarness,
   terminalId: string,
 ): Promise<TerminalSize | null> {
-  const capture = await harness.connection.captureTerminal(terminalId, { stripAnsi: true });
+  const capture = await harness.connection.terminal.captureTerminal(terminalId, {
+    stripAnsi: true,
+  });
   const text = capture.lines.join("\n");
   const matches = [...text.matchAll(/PTYSIZE (\d+) (\d+)/g)];
   const last = matches.at(-1);

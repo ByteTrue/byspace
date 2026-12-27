@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import { decodeTerminalStreamFrame, TerminalStreamOpcode } from "./terminal.js";
 import {
-  FileTransferOpcode,
-  TerminalStreamOpcode,
   decodeFileTransferFrame,
-  decodeTerminalStreamFrame,
   encodeFileTransferFrame,
-} from "./index.js";
+  FileTransferOpcode,
+} from "./file-transfer.js";
 
 describe("file transfer binary frames", () => {
   const encoder = new TextEncoder();

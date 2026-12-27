@@ -16,8 +16,10 @@ import {
 } from "./navigation";
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
-import { stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit } from "@/app/host-route-browser";
-import { navigateToHostWorkspaceRoute } from "@/navigation/workspace-route-navigation";
+import {
+  navigateToHostWorkspaceRoute,
+  stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit,
+} from "@/navigation/workspace-route-navigation";
 
 export type { ActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store/last-workspace-selection";
 export type { NavigateToWorkspaceInput } from "./navigation";
@@ -102,5 +104,3 @@ export function useIsLastWorkspaceSelectionHydrated(): boolean {
     getIsLastWorkspaceSelectionHydrated,
   );
 }
-
-void hydrateLastWorkspaceSelection();

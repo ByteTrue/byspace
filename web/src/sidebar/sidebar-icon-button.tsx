@@ -5,7 +5,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
-import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { ShortcutKey } from "@/lib/format-shortcut";
 import { Button } from "@/ui/button";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { Shortcut } from "@/widgets/shortcut";

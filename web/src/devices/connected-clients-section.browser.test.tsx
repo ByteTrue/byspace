@@ -60,7 +60,7 @@ it("renders connected clients with current-session marking, transport, and auth"
           session({
             sessionId: "sess_current",
             isCurrentSession: true,
-            authMethod: "local_credential",
+            authMethod: "owner_ipc",
           }),
           session({
             sessionId: "sess_phone",
@@ -85,7 +85,7 @@ it("renders connected clients with current-session marking, transport, and auth"
   await expect.element(phoneRow).toHaveTextContent("Full access");
 });
 
-it("shows empty, loading, and unsupported connected-clients states", async () => {
+it("shows empty and loading connected-clients states", async () => {
   await i18n.changeLanguage("en");
   render(<ConnectedClientsCard state={{ status: "ready", sessions: [] }} />);
   await expect
@@ -104,7 +104,7 @@ it("shows password status and opens set or change mode from the row", async () =
   const onOpen = vi.fn();
   const fullPermissions = session({}).permissions;
   const serverInfo = {
-    features: { daemonPasswordManagement: true, connectedClients: true },
+    features: { daemonPasswordManagement: true },
     permissions: fullPermissions,
     passwordConfigured: false,
     passwordManagedByEnv: false,

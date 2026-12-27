@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import {
   buildDraftInitialValues,
+  filterChiefProviders,
   shouldAllowEmptyDraftText,
   validateDraftSubmission,
 } from "./workspace-tab-core";
@@ -135,5 +136,29 @@ describe("buildDraftInitialValues", () => {
       model: "custom-model",
       thinkingOptionId: "high",
     });
+  });
+});
+
+describe("filterChiefProviders", () => {
+  test("keeps every provider outside the Chief workspace", () => {
+    const items = [
+      { id: "claude", supportsChief: false },
+      { id: "pi", supportsChief: true },
+    ];
+    expect(filterChiefProviders(items, { chiefHomeWorkspace: false })).toEqual(items);
+  });
+
+  test("keeps only declared chief-capable providers in the Chief workspace", () => {
+    const items = [
+      { id: "pi", supportsChief: true },
+      { id: "chief-opencode", supportsChief: true },
+      { id: "claude", supportsChief: false },
+      { id: "opencode" },
+      { id: "unknown" },
+    ];
+    expect(filterChiefProviders(items, { chiefHomeWorkspace: true })).toEqual([
+      { id: "pi", supportsChief: true },
+      { id: "chief-opencode", supportsChief: true },
+    ]);
   });
 });

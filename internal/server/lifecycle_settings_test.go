@@ -27,10 +27,10 @@ import (
 func readDaemonConfig(t *testing.T, ctx context.Context, ws *websocket.Conn) map[string]any {
 	t.Helper()
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "get_daemon_config_request",
+		"type":      "daemon.config.get.request",
 		"requestId": "req_lifecycle_config",
 	})
-	resp := readUntilSessionType(t, ctx, ws, "get_daemon_config_response", "")
+	resp := readUntilSessionType(t, ctx, ws, "daemon.config.get.response", "")
 	config, _ := resp["config"].(map[string]any)
 	if config == nil {
 		t.Fatalf("the daemon's answer carried no configuration: %+v", resp)
@@ -56,9 +56,9 @@ func TestDaemonConfigPersistenceFailure(t *testing.T) {
 	blockConfigWrites(t, srv)
 	applied := make(chan bool, 2)
 	srv.SetStartAtLoginApplier(func(v bool) error { applied <- v; return nil })
-	sendSessionFrame(t, ctx, ws, map[string]any{"type": "set_daemon_config_request", "requestId": "settings", "config": map[string]any{"startAtLogin": false}})
+	sendSessionFrame(t, ctx, ws, map[string]any{"type": "daemon.config.set.request", "requestId": "settings", "config": map[string]any{"startAtLogin": false}})
 	kind, resp := readSessionResponseForTestRequest(t, ctx, ws, "settings")
-	if kind != "set_daemon_config_response" || resp["error"] == nil || resp["config"].(map[string]any)["startAtLogin"] != true {
+	if kind != "daemon.config.set.response" || resp["error"] == nil || resp["config"].(map[string]any)["startAtLogin"] != true {
 		t.Errorf("configuration error missing: %s %v", kind, resp["error"])
 	}
 	if len(applied) != 2 || <-applied || !<-applied {
@@ -102,7 +102,7 @@ func TestDaemonConfigWritesLifecycleSettingsAndAppliesStartAtLogin(t *testing.T)
 	ctx, ws := dialUpdateSession(t, srv)
 
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "set_daemon_config_request",
+		"type":      "daemon.config.set.request",
 		"requestId": "req_lifecycle_write",
 		"config": map[string]any{
 			"update": map[string]any{
@@ -115,7 +115,7 @@ func TestDaemonConfigWritesLifecycleSettingsAndAppliesStartAtLogin(t *testing.T)
 			"startAtLogin": false,
 		},
 	})
-	resp := readUntilSessionType(t, ctx, ws, "set_daemon_config_response", "")
+	resp := readUntilSessionType(t, ctx, ws, "daemon.config.set.response", "")
 	if errText, _ := resp["error"].(string); errText != "" {
 		t.Fatalf("the daemon rejected the lifecycle settings: %s", errText)
 	}
@@ -206,11 +206,11 @@ func TestDaemonConfigRejectsAMalformedLifecycleSetting(t *testing.T) {
 	}
 	for _, tc := range patches {
 		sendSessionFrame(t, ctx, ws, map[string]any{
-			"type":      "set_daemon_config_request",
+			"type":      "daemon.config.set.request",
 			"requestId": "req_lifecycle_bad",
 			"config":    tc.patch,
 		})
-		resp := readUntilSessionType(t, ctx, ws, "set_daemon_config_response", "")
+		resp := readUntilSessionType(t, ctx, ws, "daemon.config.set.response", "")
 		if errText, _ := resp["error"].(string); errText == "" {
 			t.Fatalf("%s was accepted", tc.name)
 		}
@@ -348,11 +348,11 @@ func TestStartAtLoginWriteThatTheMachineRefusesIsNotStored(t *testing.T) {
 	ctx, ws := dialUpdateSession(t, srv)
 
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "set_daemon_config_request",
+		"type":      "daemon.config.set.request",
 		"requestId": "req_lifecycle_refused",
 		"config":    map[string]any{"startAtLogin": false},
 	})
-	resp := readUntilSessionType(t, ctx, ws, "set_daemon_config_response", "")
+	resp := readUntilSessionType(t, ctx, ws, "daemon.config.set.response", "")
 	if errText, _ := resp["error"].(string); !strings.Contains(errText, "move BySpace.app") {
 		t.Fatalf("the daemon answered %+v, want the reason the machine refused", resp)
 	}

@@ -19,26 +19,28 @@ const mcpTunnelRequiresAuthMessage = "Keep Bearer tokens or OAuth on while a tun
 const mcpUnrequestedCloseMessage = "The tunnel provider closed the tunnel"
 
 type mcpServerRuntime struct {
-	s             *Server
-	mu            sync.Mutex
-	applyMu       sync.Mutex
-	oauthMu       sync.Mutex
-	stopped       bool
-	active        bool
-	auth          mcpServerAuth
-	credentials   *mcpCredentialStore
-	approvals     *mcpApprovals
-	oauth         *mcpOAuthServer
-	tunnel        map[string]any
-	tunnelServer  *http.Server
-	tunnelLn      net.Listener
-	tunnelPort    int
-	statusSubs    map[int]func(map[string]any)
-	accessSubs    map[int]func()
-	nextSubID     int
-	cleanups      []func()
-	streamHandler http.Handler
-	tunnelHandler http.Handler
+	s            *Server
+	mu           sync.Mutex
+	applyMu      sync.Mutex
+	oauthMu      sync.Mutex
+	stopped      bool
+	active       bool
+	auth         mcpServerAuth
+	credentials  *mcpCredentialStore
+	approvals    *mcpApprovals
+	oauth        *mcpOAuthServer
+	tunnel       map[string]any
+	tunnelServer *http.Server
+	tunnelLn     net.Listener
+	tunnelPort   int
+	// tunnelServeDone closes when the internal tunnel listener's Serve goroutine exits.
+	tunnelServeDone chan struct{}
+	statusSubs      map[int]func(map[string]any)
+	accessSubs      map[int]func()
+	nextSubID       int
+	cleanups        []func()
+	streamHandler   http.Handler
+	tunnelHandler   http.Handler
 }
 
 func newMCPServerRuntime(s *Server) *mcpServerRuntime {
@@ -250,12 +252,15 @@ func (r *mcpServerRuntime) startTunnelListener() (int, error) {
 	}
 	server := &http.Server{Handler: r.tunnelHandler}
 	tcpAddr := ln.Addr().(*net.TCPAddr)
+	done := make(chan struct{})
 	r.mu.Lock()
 	r.tunnelLn = ln
 	r.tunnelServer = server
 	r.tunnelPort = tcpAddr.Port
+	r.tunnelServeDone = done
 	r.mu.Unlock()
 	go func() {
+		defer close(done)
 		_ = server.Serve(ln)
 	}()
 	slog.Info("MCP Server internal tunnel listener started", "host", "127.0.0.1", "port", tcpAddr.Port)
@@ -266,15 +271,20 @@ func (r *mcpServerRuntime) closeTunnelListener() {
 	r.mu.Lock()
 	server := r.tunnelServer
 	ln := r.tunnelLn
+	done := r.tunnelServeDone
 	r.tunnelServer = nil
 	r.tunnelLn = nil
 	r.tunnelPort = 0
+	r.tunnelServeDone = nil
 	r.mu.Unlock()
 	if ln != nil {
 		_ = ln.Close()
 	}
 	if server != nil {
 		_ = server.Close()
+	}
+	if done != nil {
+		<-done
 	}
 }
 
@@ -459,7 +469,7 @@ func (r *mcpServerRuntime) mcpURLs(stored mcpServerStoredConfig) []string {
 		add(tunnelOrigin + "/mcp")
 	}
 	if address := r.daemonAddress(); address != nil {
-		if address.Host == "0.0.0.0" || address.Host == "::" || address.Host == "[::]" {
+		if isUnspecifiedHost(address.Host) {
 			for _, lan := range mcpLANAddresses() {
 				add("http://" + net.JoinHostPort(lan, intToString(address.Port)) + "/mcp")
 			}
@@ -537,6 +547,15 @@ func (r *mcpServerRuntime) subscribeAccess(listener func()) func() {
 		delete(r.accessSubs, id)
 		r.mu.Unlock()
 	}
+}
+
+func (r *mcpServerRuntime) listenerCounts() (status, access int) {
+	if r == nil {
+		return 0, 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.statusSubs), len(r.accessSubs)
 }
 
 func (r *mcpServerRuntime) emitStatus() {

@@ -84,9 +84,7 @@ func (b *chiefBridge) collectChangedContextRuntime(rec store.AgentRecord) {
 	if !due {
 		return
 	}
-	if cleanup := b.srv.idleCleanupRunner(); cleanup != nil {
-		cleanup.Collect(rec.ID)
-	}
+	b.host.collectIdleRuntime(rec.ID)
 }
 
 // prepareChiefCollection makes a Chief runtime ready to be closed: what it said since the last
@@ -98,7 +96,7 @@ func (b *chiefBridge) collectChangedContextRuntime(rec store.AgentRecord) {
 // would leave the conversation out of the journal until the session is resumed and goes quiet
 // again. A region that could not be rebuilt is only logged: the file on disk stays what it is, and
 // the resumed runtime reads it as it is.
-func (b *chiefBridge) prepareChiefCollection(mp *managedPi, rec *store.AgentRecord) error {
+func (b *chiefBridge) prepareChiefCollection(mp *managedAgent, rec *store.AgentRecord) error {
 	if err := b.archiveSession(mp, rec); err != nil {
 		return err
 	}
@@ -125,7 +123,5 @@ func (b *chiefBridge) noteRuntimeCollected(agentID string) {
 // session said and rebuilds the region before it closes anything; the sweep only gets here once
 // its own checkpoint is on disk, and a veto leaves the runtime for the next window.
 func (b *chiefBridge) collectIdleChiefRuntime(rec store.AgentRecord) {
-	if cleanup := b.srv.idleCleanupRunner(); cleanup != nil {
-		cleanup.Collect(rec.ID)
-	}
+	b.host.collectIdleRuntime(rec.ID)
 }

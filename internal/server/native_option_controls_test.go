@@ -34,10 +34,10 @@ func TestNativeOptionControlAppliesOnlyExplicitAutoAccept(t *testing.T) {
 					session.err = errors.New("native option refused")
 				}
 				srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return session, nil }
-				if _, err := srv.startOrGetPiAgent(rec); err != nil {
+				if err := srv.store.UpsertAgent(rec); err != nil {
 					t.Fatal(err)
 				}
-				if err := srv.store.UpsertAgent(rec); err != nil {
+				if _, err := srv.startOrGetAgent(rec); err != nil {
 					t.Fatal(err)
 				}
 				srv.agentPersistence.Wait()
@@ -45,7 +45,7 @@ func TestNativeOptionControlAppliesOnlyExplicitAutoAccept(t *testing.T) {
 				if bundle {
 					srv.handleAgentConfigApply(t.Context(), sink, request(t, map[string]any{"agentId": rec.ID, "config": map[string]any{"featureValues": map[string]any{"auto_accept": true}}}))
 				} else {
-					srv.handleAgentParityOps(t.Context(), sink, "set_agent_feature_request", request(t, map[string]any{"agentId": rec.ID, "featureId": "auto_accept", "value": true}))
+					srv.handleAgentParityOps(t.Context(), sink, "agent.feature.set.request", request(t, map[string]any{"agentId": rec.ID, "featureId": "auto_accept", "value": true}))
 				}
 				if responsePayload(t, sink)["accepted"] != !reject {
 					t.Fatal(responsePayload(t, sink))
@@ -74,7 +74,7 @@ func TestNativeOptionControlRejectsPermissionRuleChanges(t *testing.T) {
 	}
 	session := &nativeOptionSession{idleStubSession: &idleStubSession{}}
 	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) { return session, nil }
-	if _, err := srv.startOrGetPiAgent(rec); err != nil {
+	if _, err := srv.startOrGetAgent(rec); err != nil {
 		t.Fatal(err)
 	}
 	srv.agentPersistence.Wait()
@@ -122,10 +122,10 @@ func TestNativeModelResetPersistsUnsetAndClearedVariant(t *testing.T) {
 			srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
 				return &nativeSelectionSession{&idleStubSession{}}, nil
 			}
-			if _, err := srv.startOrGetPiAgent(rec); err != nil {
+			if err := srv.store.UpsertAgent(rec); err != nil {
 				t.Fatal(err)
 			}
-			if err := srv.store.UpsertAgent(rec); err != nil {
+			if _, err := srv.startOrGetAgent(rec); err != nil {
 				t.Fatal(err)
 			}
 			sink := &recordingSink{}

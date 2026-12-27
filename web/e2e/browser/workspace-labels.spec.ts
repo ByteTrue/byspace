@@ -11,7 +11,7 @@ interface SessionEnvelope {
 }
 
 async function readWorkspaceLabels(seeded: Awaited<ReturnType<typeof seedWorkspace>>) {
-  const workspaces = await seeded.connection.fetchWorkspaces();
+  const workspaces = await seeded.connection.workspaceGit.fetchWorkspaces();
   for (const workspace of workspaces.entries) {
     if (workspace.id === seeded.workspaceId) return workspace.labels?.slice().sort();
   }
@@ -148,12 +148,12 @@ test.describe("Workspace labels", () => {
   test("keeps label filters reachable when no workspaces match", async ({ page }) => {
     const seeded = await seedWorkspace({ repoPrefix: "workspace-labels-no-matches-" });
     try {
-      await seeded.connection.setWorkspaceLabel({
+      await seeded.connection.workspaceGit.setWorkspaceLabel({
         workspaceId: seeded.workspaceId,
         label: { name: "Unused", color: "red" },
         assigned: true,
       });
-      await seeded.connection.setWorkspaceLabel({
+      await seeded.connection.workspaceGit.setWorkspaceLabel({
         workspaceId: seeded.workspaceId,
         label: { name: "Unused", color: "red" },
         assigned: false,
@@ -348,7 +348,7 @@ test.describe("Workspace labels", () => {
     test("toggles in place and creates a label", async ({ page }) => {
       const seeded = await seedWorkspace({ repoPrefix: "workspace-labels-touch-" });
       try {
-        await seeded.connection.setWorkspaceLabel({
+        await seeded.connection.workspaceGit.setWorkspaceLabel({
           workspaceId: seeded.workspaceId,
           label: { name: "Touch", color: "red" },
           assigned: true,

@@ -20,9 +20,9 @@ import {
   type BySpaceToolDetailSection,
 } from "@/protocol/byspace-tool-call-detail";
 import { DiffViewer } from "@/git/diff-viewer";
-import { HighlightedLines } from "@/widgets/highlighted-content";
+import { HighlightedLines } from "@/tool-calls/highlighted-content";
 import { highlightDiffLines } from "@/git/diff-highlight";
-import { extensionFromPath, highlightToKeyedLines } from "@/utils/highlight-cache";
+import { extensionFromPath, highlightToKeyedLines } from "@/highlight/cache";
 import { hasMeaningfulToolCallDetail } from "@/tool-calls/tool-call-detail-state";
 import { buildLineDiff, parseUnifiedDiff, type DiffLine } from "@/tool-calls/tool-call-parsers";
 import { cn } from "cn";

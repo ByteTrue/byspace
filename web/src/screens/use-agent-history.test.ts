@@ -1,17 +1,11 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type {
-  DaemonConnection,
+  AgentClient,
   FetchAgentHistoryEntry,
   FetchAgentHistoryOptions,
 } from "@/daemon/daemon-connection";
 import type { AgentHistoryConnection, AgentHistoryHost } from "./use-agent-history";
 import { allAgentHistoryQueryKey } from "../hooks/agent-history-query-key";
-
-(
-  globalThis as unknown as {
-    __DEV__: boolean;
-  }
-).__DEV__ = false;
 
 type UseAgentHistoryModule = typeof import("./use-agent-history");
 
@@ -26,7 +20,7 @@ beforeAll(async () => {
   collectAgentHistoryHostErrors = module.collectAgentHistoryHostErrors;
 });
 
-type FetchAgentHistory = DaemonConnection["fetchAgentHistory"];
+type FetchAgentHistory = AgentClient["fetchAgentHistory"];
 type FetchAgentHistoryResult = Awaited<ReturnType<FetchAgentHistory>>;
 
 interface FakeAgentHistoryConnection extends AgentHistoryConnection {

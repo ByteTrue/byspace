@@ -13,7 +13,7 @@ import (
 	"unicode"
 
 	"github.com/ByteTrue/byspace/internal/authz"
-	"github.com/ByteTrue/byspace/internal/store"
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 )
 
 // connectedClientDisconnectGrace keeps a disconnected client session listable as reconnecting
@@ -126,7 +126,7 @@ func (s *Server) setSinkUserAgent(sink frameSink, userAgent string) {
 
 func normalizeClientType(value string) string {
 	switch strings.TrimSpace(value) {
-	case "mobile", "browser", "cli", "mcp", "hub":
+	case "mobile", "browser", "cli", "mcp":
 		return strings.TrimSpace(value)
 	default:
 		return "browser"
@@ -317,13 +317,8 @@ func resolveClientMetadata(session *connectedClientSession, userAgent string) re
 		}
 	}
 
-	if meta.Name == "" && session.ClientType == "hub" {
-		meta.Name = "BySpace Hub"
-	}
 	if meta.AppKind == "" {
 		switch {
-		case session.ClientType == "hub":
-			meta.AppKind = "hub"
 		case session.ServesHostLink:
 			meta.AppKind = "daemon"
 		case session.ClientType == "cli":
@@ -364,7 +359,7 @@ func (s *Server) resolveClientTransport(viaSessionID string, identity connectedC
 		return "via"
 	}
 	switch identity.transport {
-	case "local_ipc", "local", "tailscale", "relay", "hub", "via":
+	case "local_ipc", "local", "tailscale", "relay", "via":
 		if identity.transport == "via" {
 			return "via"
 		}
@@ -512,9 +507,18 @@ func (s *Server) notifyConnectedClientsChanged() {
 		return
 	}
 	for sink, subscription := range observers {
-		sink, subscription := sink, subscription
+		if !s.registerBackgroundGoroutine() {
+			return
+		}
 		go func() {
-			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer s.bgWg.Done()
+			s.mu.Lock()
+			current := s.connections[sink] && s.clientSubscriptions[sink] == subscription
+			s.mu.Unlock()
+			if !current {
+				return
+			}
+			sendCtx, cancel := context.WithTimeout(s.backgroundContext(), 2*time.Second)
 			defer cancel()
 			_ = s.sendSessionMsg(sendCtx, sink, "daemon.clients.changed", map[string]any{
 				"subscriptionId": subscription.subscriptionID,
@@ -526,7 +530,7 @@ func (s *Server) notifyConnectedClientsChanged() {
 
 func clientSessionKeyFor(principalID, clientID, authMethod, credentialID, provenPublicKeyB64 string) clientSessionKey {
 	trustScope := "remote"
-	if authMethod == "local_credential" || authMethod == "hub" {
+	if authMethod == "owner_ipc" {
 		trustScope = authMethod
 	}
 	return clientSessionKey{
@@ -627,7 +631,6 @@ func (s *Server) attachClientSessionLocked(sink frameSink, input clientSessionAt
 		}
 		existing.Routed = input.Routed
 		existing.ViaSessionID = input.ViaSessionID
-		existing.Permissions = clonePermissionList(input.Permissions)
 		existing.LastTransport = transport
 		existing.LastRemoteIP = input.RemoteIP
 		existing.LastLocalEndpoint = input.LocalEndpoint
@@ -635,11 +638,18 @@ func (s *Server) attachClientSessionLocked(sink frameSink, input clientSessionAt
 		if existing.Sinks == nil {
 			existing.Sinks = make(map[frameSink]bool)
 		}
+		if s.sinkPermissions == nil {
+			s.sinkPermissions = make(map[frameSink][]string)
+		}
+		if _, ok := s.sinkPermissions[sink]; !ok {
+			s.sinkPermissions[sink] = clonePermissionList(input.Permissions)
+		}
 		existing.Sinks[sink] = true
 		if existing.Scope != nil {
 			s.sinkScopes[sink] = existing.Scope
 		}
 		s.sinkClients[sink] = existing
+		s.syncClientSessionPermissionsLocked(existing)
 		return existing
 	}
 
@@ -670,7 +680,40 @@ func (s *Server) attachClientSessionLocked(sink frameSink, input clientSessionAt
 	s.clientSessions[session.SessionID] = session
 	s.clientSessionsByKey[key] = session
 	s.sinkClients[sink] = session
+	if s.sinkPermissions == nil {
+		s.sinkPermissions = make(map[frameSink][]string)
+	}
+	if _, ok := s.sinkPermissions[sink]; !ok {
+		s.sinkPermissions[sink] = clonePermissionList(input.Permissions)
+	}
+	s.syncClientSessionPermissionsLocked(session)
 	return session
+}
+
+// syncClientSessionPermissionsLocked derives the logical session's advertised permissions from
+// its active sockets. Each socket keeps its own ceiling for authorization; the shared summary
+// uses their intersection so it never widens above any attached socket.
+func (s *Server) syncClientSessionPermissionsLocked(session *connectedClientSession) {
+	if session == nil {
+		return
+	}
+	var next []string
+	found := false
+	for sink := range session.Sinks {
+		permissions, ok := s.sinkPermissions[sink]
+		if !ok {
+			continue
+		}
+		if !found {
+			next = clonePermissionList(permissions)
+			found = true
+			continue
+		}
+		next = intersectHostPermissions(next, permissions)
+	}
+	if found {
+		session.Permissions = clonePermissionList(next)
+	}
 }
 
 func (s *Server) deleteClientSessionLocked(session *connectedClientSession) {
@@ -698,6 +741,10 @@ func (s *Server) scheduleClientSessionCleanupLocked(session *connectedClientSess
 	}
 	sessionID := session.SessionID
 	timer := time.AfterFunc(connectedClientDisconnectGrace, func() {
+		if !s.registerBackgroundGoroutine() {
+			return
+		}
+		defer s.bgWg.Done()
 		s.mu.Lock()
 		current := s.clientSessions[sessionID]
 		remove := current == session && len(session.Sinks) == 0
@@ -719,6 +766,9 @@ func (s *Server) detachClientSinkLocked(sink frameSink) {
 		return
 	}
 	delete(session.Sinks, sink)
+	if len(session.Sinks) > 0 {
+		s.syncClientSessionPermissionsLocked(session)
+	}
 	if len(session.Sinks) == 0 {
 		if transport, ok := s.sinkTransports[sink]; ok {
 			session.LastTransport = transport
@@ -726,6 +776,9 @@ func (s *Server) detachClientSinkLocked(sink frameSink) {
 		session.LastRemoteIP = s.sinkRemoteIPs[sink]
 		session.LastLocalEndpoint = s.sinkLocalEndpoints[sink]
 		session.LastUserAgent = s.sinkUserAgents[sink]
+		if s.clientSessions[session.SessionID] != session {
+			return
+		}
 		if session.Routed {
 			s.deleteClientSessionLocked(session)
 		} else {
@@ -784,6 +837,104 @@ func (s *Server) dropSinkStateLocked(sink frameSink) {
 	delete(s.sinkRouted, sink)
 	delete(s.sinkServesHostLink, sink)
 	delete(s.ownerSinks, sink)
+	delete(s.directorySyncSinks, sink)
+	delete(s.directorySubscribers, sink)
+	delete(s.terminalDirectorySubscribers, sink)
+	delete(s.labelSubscribers, sink)
+	delete(s.terminalDelivered, sink)
+	delete(s.pendingChallenges, sink)
+	delete(s.hostsSubscriptions, sink)
+	delete(s.tunnelExposureSubscriptions, sink)
+	delete(s.relayAuthPending_, sink)
+	delete(s.relayPasswordAuthed, sink)
+}
+
+// cleanupConnection releases every resource a connection owns on every disconnect path: direct,
+// relay and tunnel sockets as well as virtual host-channel sinks. Callback-backed resources are
+// detached under s.mu and invoked after the lock is released. Safe to call more than once or
+// concurrently; callback teardown runs only once because the owning map entries are removed
+// atomically.
+func (s *Server) cleanupConnection(sink frameSink) {
+	if s == nil || sink == nil {
+		return
+	}
+	s.mu.Lock()
+	_, wasConnected := s.connections[sink]
+	sessionID := ""
+	if meta := s.sinkClients[sink]; meta != nil {
+		sessionID = meta.SessionID
+	}
+	// Detach before deleting transport state: the session records the last transport for Devices.
+	s.detachClientSinkLocked(sink)
+	sessionEnded := false
+	if sessionID != "" {
+		session, active := s.clientSessions[sessionID]
+		sessionEnded = !active || session == nil || len(session.Sinks) == 0
+	}
+	s.dropSinkStateLocked(sink)
+
+	var callbacks []func()
+	if s.connectionRegistry != nil {
+		callbacks = append(callbacks, s.connectionRegistry.detach(sink)...)
+	}
+	if byTerminal := s.terminalUnsubscribers[sink]; byTerminal != nil {
+		for _, fns := range byTerminal {
+			callbacks = append(callbacks, fns...)
+		}
+		delete(s.terminalUnsubscribers, sink)
+	}
+	if sub, ok := s.mcpStatusSubscriptions[sink]; ok {
+		delete(s.mcpStatusSubscriptions, sink)
+		if sub.Stop != nil {
+			callbacks = append(callbacks, sub.Stop)
+		}
+	}
+	if sub, ok := s.mcpAccessSubscriptions[sink]; ok {
+		delete(s.mcpAccessSubscriptions, sink)
+		if sub.Stop != nil {
+			callbacks = append(callbacks, sub.Stop)
+		}
+	}
+	for id, sub := range s.fileSubs {
+		if sub.sink == sink {
+			delete(s.fileSubs, id)
+		}
+	}
+	tunnelSession := s.tunnelSessions[sink]
+	delete(s.tunnelSessions, sink)
+	var routes []*serverHostRoute
+	for id, route := range s.hostRoutes {
+		if route.sink == sink {
+			delete(s.hostRoutes, id)
+			routes = append(routes, route)
+		}
+	}
+	s.mu.Unlock()
+	s.discardSinkUploads(sink)
+	s.workspaceLabels.detachSink(sink)
+	if s.checkoutTracker != nil {
+		callbacks = append(callbacks, s.checkoutTracker.releaseSinkSubscriptions(sink)...)
+	}
+
+	for _, callback := range callbacks {
+		callback()
+	}
+	if tunnelSession != nil {
+		tunnelSession.teardown()
+	}
+	for _, route := range routes {
+		route.close()
+	}
+	// Virtual sinks multiplexed over this socket close with their parent.
+	s.closeHostLinkChannelsForSink(sink)
+	if sessionEnded && sessionID != "" && s.networkTunnel != nil {
+		s.networkTunnel.revokeSession(sessionID)
+	}
+	s.relayAuthForget(sink)
+	if wasConnected {
+		s.notifyConnectedClientsChanged()
+		s.notePRStatusConnectionsChanged()
+	}
 }
 
 func (s *Server) evictClientSessionsMatching(
@@ -806,7 +957,6 @@ func (s *Server) evictClientSessionsMatching(
 		}
 		for sink := range session.Sinks {
 			targets = append(targets, sink)
-			s.dropSinkStateLocked(sink)
 		}
 		revokedSessionIDs = append(revokedSessionIDs, session.SessionID)
 		s.deleteClientSessionLocked(session)
@@ -816,31 +966,40 @@ func (s *Server) evictClientSessionsMatching(
 		s.revokeHostRoutesForSink(sink, "permission_denied", callerAuthorityChangedMessage)
 		s.revokeHostLinkChannelsForSink(sink, "Physical link authority or connection changed")
 	}
+	for _, sink := range targets {
+		s.cleanupConnection(sink)
+	}
 	if s.networkTunnel != nil {
 		for _, sessionID := range revokedSessionIDs {
 			s.networkTunnel.revokeSession(sessionID)
 		}
 	}
 	for _, sink := range targets {
-		sink := sink
-		s.relayAuthForget(sink)
-		go func(sk frameSink) { _ = sk.Close(wsCloseAuthFailed, closeReason) }(sink)
+		closeSink := func() {
+			if err := sink.Close(wsCloseAuthFailed, closeReason); err != nil {
+				slog.Debug("close revoked connection", "error", err)
+			}
+		}
+		if !s.startBackgroundTask(closeSink) {
+			closeSink()
+		}
 	}
 	return len(revokedSessionIDs)
 }
 
 func (s *Server) handleDaemonClientsList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID       string `json:"requestId"`
-		Observe         bool   `json:"observe"`
-		IncludeInternal bool   `json:"includeInternal"`
-	}
+	var req protocoldto.DaemonClientsListRequest
 	_ = json.Unmarshal(raw, &req)
-	payload := map[string]any{
-		"requestId": req.RequestID,
-		"sessions":  s.connectedClientSummaries(sink, req.IncludeInternal),
+	if req.Type != "" && req.Type != "daemon.clients.list.request" {
+		return
 	}
-	if req.Observe {
+	observe := derefBool(req.Observe)
+	includeInternal := derefBool(req.IncludeInternal)
+	payload := map[string]any{
+		"requestId": req.RequestId,
+		"sessions":  s.connectedClientSummaries(sink, includeInternal),
+	}
+	if observe {
 		subscriptionID := newClientSubscriptionID()
 		s.mu.Lock()
 		if s.connections[sink] {
@@ -849,7 +1008,7 @@ func (s *Server) handleDaemonClientsList(ctx context.Context, sink frameSink, ra
 			}
 			s.clientSubscriptions[sink] = daemonClientsSubscription{
 				subscriptionID:  subscriptionID,
-				includeInternal: req.IncludeInternal,
+				includeInternal: includeInternal,
 			}
 		} else {
 			subscriptionID = ""
@@ -894,7 +1053,7 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 		s.sendDaemonPasswordRPCError(ctx, sink, req.RequestID, "password is required", daemonPasswordErrInvalidPassword)
 		return
 	}
-	authorization := s.authorizationForSink(sink)
+	authorization := s.authorizationForRequest(ctx, sink)
 	if !authorization.Has("daemon.manage") || !authorization.Has("access.manage") {
 		s.sendDaemonPasswordRPCError(ctx, sink, req.RequestID, "Permission denied", "access_denied")
 		return
@@ -916,21 +1075,12 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 			s.sendDaemonPasswordRPCError(ctx, sink, req.RequestID, "turn LAN access off before clearing the password", "handler_error")
 			return
 		}
-		endpoints, endpointsErr := s.effectiveRelayEndpoints()
-		if endpointsErr != nil {
-			s.sendDaemonPasswordRPCError(ctx, sink, req.RequestID, "relay configuration is invalid: "+endpointsErr.Error(), "handler_error")
-			return
-		}
-		if store.HasEnabledRelayEndpoint(endpoints) {
-			s.sendDaemonPasswordRPCError(ctx, sink, req.RequestID, "turn the relay off before clearing the password", "handler_error")
-			return
-		}
 	}
 
 	result, err := s.passwords.setPassword(setDaemonPasswordInput{
 		Password:          req.Password,
 		CurrentPassword:   req.CurrentPassword,
-		IsLocalCredential: s.sinkAuthMethodOf(sink) == "local_credential",
+		IsLocalCredential: s.sinkAuthMethodOf(sink) == "owner_ipc",
 	})
 	if err != nil {
 		if passwordErr, ok := err.(*daemonPasswordError); ok {
@@ -948,7 +1098,7 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 		if result.PreviousConfigured {
 			closeReason = "Incorrect password"
 		}
-		disconnectedCount = s.evictPasswordSessions(sink, closeReason)
+		disconnectedCount = s.evictPasswordSessionsSerialized(sink, closeReason)
 	}
 	if result.Changed {
 		if result.PasswordConfigured && s.networkTunnel != nil {
@@ -959,22 +1109,26 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 			}{relayOnly: false, exceptSessionID: sessionID})
 		}
 		s.recordPasswordConfigSnapshot()
-		enrolled := false
-		if s.access != nil && s.access.recordPasswordLogin() {
-			s.notifyAccessAccountsChanged()
+		if s.access != nil {
+			changed, change := s.access.recordPasswordLoginChange()
+			if change != nil {
+				s.accessControl.apply(change)
+			}
+			if changed {
+				s.notifyAccessAccountsChanged()
+			}
 		}
 		if result.PasswordConfigured && s.access != nil {
 			if device, ok := s.sinkProvenDeviceOf(sink); ok {
-				if summary, err := s.access.enrollPasswordDevice("ed25519", device.PublicKeyB64, device.Label, device.ClientType); err == nil {
+				if summary, change, err := s.access.enrollPasswordDeviceChange("ed25519", device.PublicKeyB64, device.Label, device.ClientType); err == nil {
+					if change != nil {
+						s.accessControl.apply(change)
+					}
 					if credentialID, _ := summary["id"].(string); credentialID != "" {
 						s.adoptSinkCredential(sink, credentialID)
 					}
-					enrolled = true
 				}
 			}
-		}
-		if enrolled {
-			s.notifyAccessAccountsChanged()
 		}
 		s.ApplyRelayConfig(context.Background())
 		s.broadcastServerInfoToAdmitted()
@@ -992,7 +1146,7 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 func (s *Server) evictPasswordSessions(exceptSink frameSink, closeReason string) int {
 	return s.evictClientSessionsMatching(exceptSink, closeReason, func(session *connectedClientSession) bool {
 		switch session.AuthMethod {
-		case "local_credential", "agent_credential":
+		case "owner_ipc", "agent_credential":
 			return false
 		default:
 			return true
@@ -1020,11 +1174,16 @@ func (s *Server) broadcastServerInfoToAdmitted() {
 	}
 	s.mu.Unlock()
 	for _, sink := range sinks {
-		sink := sink
-		go func() {
-			sendCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		s.startBackgroundTask(func() {
+			s.mu.Lock()
+			admitted := s.connections[sink]
+			s.mu.Unlock()
+			if !admitted {
+				return
+			}
+			sendCtx, cancel := context.WithTimeout(s.backgroundContext(), 2*time.Second)
 			defer cancel()
 			_ = s.sendSessionMsg(sendCtx, sink, "status", s.buildServerInfoPayloadForSink(sink))
-		}()
+		})
 	}
 }

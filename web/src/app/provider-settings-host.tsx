@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { OverlayLayerProvider } from "@/lib/overlay-root";
-import { ProviderDetailSheet } from "@/provider-settings";
+import { ProviderDetailSheet } from "@/provider-settings/provider-detail-sheet";
 import { useProviderSettingsStore } from "@/settings/provider-settings-store";
 
 export function ProviderSettingsHost() {

@@ -9,8 +9,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useTranslation } from "react-i18next";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
-import type { AttachmentMetadata } from "@/attachments/types";
+import type { DaemonConnection, HostClient, WorkspaceGitClient } from "@/daemon/daemon-connection";
+
 import { useStableEvent } from "@/lib/use-stable-event";
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import {
@@ -43,6 +43,7 @@ import {
   resolveAssistantImageLoadDimensions,
 } from "./load-dimensions";
 import { runAssistantImageOperationWithRetry } from "./retry";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 /** An image load event: the loaded image is the native event's target. */
 interface ImageLoadEvent {
@@ -84,10 +85,15 @@ export type AssistantImageResult =
     }
   | { status: "failed"; message: string };
 
+export type AssistantImageConnection = Pick<DaemonConnection, "getConnectionState"> & {
+  host: Pick<HostClient, "subscribeConnectionStatus">;
+  workspaceGit: Pick<WorkspaceGitClient, "readImage">;
+};
+
 interface UseAssistantImageInput {
   source: string;
   occurrenceKey: string;
-  connection?: DaemonConnection | null;
+  connection?: AssistantImageConnection | null;
   workspaceRoot?: string;
   serverId?: string;
 }
@@ -419,7 +425,7 @@ export function useAssistantImage({
   const dataImage = useMemo(() => parseImageDataUrl(source), [source]);
   const fileConnection = resolution?.kind === "file_rpc" ? connection : null;
   const subscribe = useCallback(
-    (notify: () => void) => fileConnection?.subscribeConnectionStatus(notify) ?? (() => {}),
+    (notify: () => void) => fileConnection?.host.subscribeConnectionStatus(notify) ?? (() => {}),
     [fileConnection],
   );
   const session = useSyncExternalStore(subscribe, () => fileConnection?.getConnectionState());
@@ -427,7 +433,7 @@ export function useAssistantImage({
     if (session && session.status !== "connected") return null;
     const port: AssistantImageFileAcquisitionPort | null = fileConnection
       ? {
-          readFile: (input) => fileConnection.readImage(input),
+          readFile: (input) => fileConnection.workspaceGit.readImage(input),
           hasBytes: hasAttachmentBytes,
           persist: persistAttachmentFromBytes,
         }

@@ -13,8 +13,12 @@ import type { RelayHealthResult } from "@/hosts/connection-failure";
 import { getOrCreateConnectionId } from "./connection-id";
 import { getAppDeviceKeyStore } from "@/devices/device-key-store";
 import { resolveAppVersion } from "./app-version";
-import { buildDaemonWebSocketUrl, buildRelayWebSocketUrl, parseHostPort } from "./daemon-endpoints";
-import { isRelayClientWebSocketUrl } from "@/protocol/daemon-endpoints";
+import {
+  buildDaemonWebSocketUrl,
+  buildRelayWebSocketUrl,
+  isRelayClientWebSocketUrl,
+  parseHostPort,
+} from "@/protocol/daemon-endpoints";
 
 export interface DaemonProbeConnection {
   readonly lastError: string | null;
@@ -22,7 +26,9 @@ export interface DaemonProbeConnection {
   readonly lastFailure?: DaemonConnectionFailureInfo | null;
   connect(): Promise<void>;
   close(): Promise<void>;
-  getLastServerInfoMessage(): { serverId: string; hostname: string | null } | null;
+  mcp: {
+    getLastServerInfoMessage(): { serverId: string; hostname: string | null } | null;
+  };
 }
 
 export type RelayHealthProber = (input: {
@@ -310,6 +316,7 @@ export async function buildConnectionConfig(
       endpoint: connection.relayEndpoint,
       useTls: connection.useTls ?? false,
       serverId,
+      role: "client",
       ...(connection.routeId ? { routeId: connection.routeId } : {}),
     }),
     ...(options?.password ? { password: options.password } : {}),
@@ -474,7 +481,7 @@ export function connectAndProbe(
       .connect()
       .then(() => {
         clearTimeout(timer);
-        const serverInfo = connection.getLastServerInfoMessage();
+        const serverInfo = connection.mcp.getLastServerInfoMessage();
         if (!serverInfo) {
           void (async () => {
             const missingError = new DaemonConnectionTestError("Missing server info message", {

@@ -35,19 +35,30 @@ func (s turnCompletedRecordSession) GetState(context.Context) (*sdk.SessionState
 }
 
 func TestHandleTurnCompletedRecordUpdateRace(t *testing.T) {
-	srv := newTestServer(t, t.TempDir())
+	for _, tc := range []struct{ name, id string }{
+		{"concurrent rename", "agent-completion-record-race"},
+		{"record replacement", "agent-completion-record-replacement"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkCompletionRecordUpdate(t, tc.id) })
+	}
+}
+
+func checkCompletionRecordUpdate(t *testing.T, updatedID string) {
+	t.Helper()
+	srv := newIsolatedTestServer(t, t.TempDir())
 	cwd := t.TempDir()
 	session := turnCompletedRecordSession{
 		ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: cwd}),
 	}
 	rec := store.AgentRecord{
-		ID:         "agent-completion-record-race",
-		Provider:   "mock",
-		Cwd:        cwd,
-		CreatedAt:  "2026-01-01T00:00:00Z",
-		UpdatedAt:  "2026-01-01T00:00:00Z",
-		LastStatus: "running",
-		Config:     &store.AgentConfig{},
+		ID:              "agent-completion-record-race",
+		Provider:        "mock",
+		Cwd:             cwd,
+		CreatedAt:       "2026-01-01T00:00:00Z",
+		UpdatedAt:       "2026-01-01T00:00:00Z",
+		LastStatus:      "running",
+		Config:          &store.AgentConfig{},
+		ProviderHistory: &store.ProviderHistory{},
 	}
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
@@ -56,14 +67,15 @@ func TestHandleTurnCompletedRecordUpdateRace(t *testing.T) {
 		entered: make(chan struct{}),
 		release: make(chan struct{}),
 	}
-	rec.Config.FeatureValues = map[string]any{"completionGate": gate}
-	mp := &managedPi{record: rec, session: session}
+	session.AppendTimelineItem(sdk.TimelineItem{Type: "custom_message", CustomType: "gate", Content: "gated completion", Display: true, Details: gate})
+	mp := &managedAgent{record: rec, session: session}
 	sink := &recordingSink{}
 	srv.mu.Lock()
 	srv.agents[rec.ID] = mp
 	srv.connections[sink] = true
 	srv.timelineViews[sink] = map[string]bool{rec.ID: true}
 	srv.mu.Unlock()
+	srv.markDirectorySubscribed(sink, true, false)
 
 	const (
 		turnID = "turn-completion-record-race"
@@ -71,15 +83,15 @@ func TestHandleTurnCompletedRecordUpdateRace(t *testing.T) {
 	)
 	completionDone := make(chan struct{})
 	go func() {
-		srv.handleTurnCompleted(mp, session, rec, turnID, now)
+		srv.handleTurnCompleted(mp, rec, turnEnd{id: turnID, at: now})
 		close(completionDone)
 	}()
 	<-gate.entered
 
 	updatedTitle := "concurrent record update"
 	updated := rec
-	updated.ID = "agent-completion-record-replacement"
-	updated.LastStatus = "idle"
+	updated.ID = updatedID
+	// The rename does not end the turn. Completion must project idle itself.
 	updated.UpdatedAt = "2026-01-01T00:00:02Z"
 	updated.Title = &updatedTitle
 	updated.Config = &store.AgentConfig{}
@@ -97,6 +109,9 @@ func TestHandleTurnCompletedRecordUpdateRace(t *testing.T) {
 	srv.mu.Lock()
 	got := mp.recordSnapshot()
 	srv.mu.Unlock()
+	if saved, err := srv.store.GetAgent(rec.ID); err != nil || saved == nil || saved.LastStatus != "idle" {
+		t.Fatalf("completion not durable: %+v err=%v", saved, err)
+	}
 	if got.ID != updated.ID {
 		t.Fatalf("agent ID = %q, want %q", got.ID, updated.ID)
 	}

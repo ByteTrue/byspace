@@ -6,11 +6,15 @@ import (
 )
 
 func effectiveLaunchConfig(cfg LaunchConfig) (LaunchConfig, error) {
-	options, err := EffectiveProviderOptions(cfg.Provider, cfg.ProviderConfig, cfg.ProviderOptions)
+	p, err := resolveLaunchEntry(cfg.Provider, cfg.ProviderConfig)
 	if err != nil {
 		return cfg, err
 	}
-	cfg.FeatureValues = EffectiveProviderFeatureValues(ResolveProviderSpecWithConfig(cfg.Provider, cfg.ProviderConfig), options, cfg.FeatureValues, cfg.ProviderOptions)
+	options, err := effectiveOptions(p.spec, p.config, cfg.ProviderOptions)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.FeatureValues = EffectiveProviderFeatureValues(p.spec, options, cfg.FeatureValues, cfg.ProviderOptions)
 	cfg.ProviderOptions = options
 	return cfg, nil
 }
@@ -19,7 +23,14 @@ func effectiveLaunchConfig(cfg LaunchConfig) (LaunchConfig, error) {
 // never this result. Config is an entry from EffectiveProviderConfigs; own is raw Agent input.
 // ACP params remain host configuration, not session option defaults.
 func EffectiveProviderOptions(provider string, config, own map[string]any) (map[string]any, error) {
-	spec := ResolveProviderSpecWithConfig(provider, config)
+	p, err := resolveLaunchEntry(provider, config)
+	if err != nil {
+		return nil, err
+	}
+	return effectiveOptions(p.spec, p.config, own)
+}
+
+func effectiveOptions(spec ProviderSpec, config, own map[string]any) (map[string]any, error) {
 	var defaults map[string]any
 	if spec.Protocol != "acp" {
 		raw := configuredOptions(config)
@@ -27,7 +38,7 @@ func EffectiveProviderOptions(provider string, config, own map[string]any) (map[
 			var ok bool
 			defaults, ok = raw.(map[string]any)
 			if !ok {
-				return nil, fmt.Errorf("provider %q options must be an object", provider)
+				return nil, fmt.Errorf("provider %q options must be an object", spec.ID)
 			}
 		}
 	}
@@ -60,97 +71,10 @@ func validateProviderOptions(spec ProviderSpec, options map[string]any) error {
 			}
 		}
 	}
-	switch spec.Protocol {
-	case "claude-stream":
-		if err := validateClaudeExtraArgs(spec.ID, options); err != nil {
+	if adapter, ok := DriverForProtocol(spec.Protocol); ok {
+		if err := adapter.ValidateOptions(spec, options); err != nil {
 			return err
 		}
-		for _, key := range []string{"fast_mode", "ultracode", "independentUltracode"} {
-			if value := options[key]; value != nil {
-				if _, ok := value.(bool); !ok {
-					return invalidProviderOption(spec.ID, key, "a boolean")
-				}
-			}
-		}
-		for _, key := range []string{"allowedTools", "disallowedTools", "additionalDirectories"} {
-			if err := validateStringArray(spec.ID, key, options[key]); err != nil {
-				return err
-			}
-		}
-		for _, key := range []string{"settings", "sandbox"} {
-			if value := options[key]; value != nil {
-				if _, ok := value.(map[string]any); !ok {
-					return invalidProviderOption(spec.ID, key, "an object")
-				}
-			}
-		}
-		settings, _ := options["settings"].(map[string]any)
-		for _, key := range []string{"env", "hooks", "mcpServers", "model", "permissions.defaultMode", "permissionMode", "defaultMode"} {
-			if _, exists := settings[key]; exists {
-				return fmt.Errorf("provider %q option settings.%s is owned by the host", spec.ID, key)
-			}
-		}
-		permissions, _ := settings["permissions"].(map[string]any)
-		for _, key := range []string{"defaultMode", "disableBypassPermissionsMode"} {
-			if _, exists := permissions[key]; exists {
-				return fmt.Errorf("provider %q option settings.permissions.%s is owned by the host", spec.ID, key)
-			}
-		}
-	case "codex-rpc":
-		for _, key := range []string{"fast_mode", "plan_mode"} {
-			if value := options[key]; value != nil {
-				if _, ok := value.(bool); !ok {
-					return invalidProviderOption(spec.ID, key, "a boolean")
-				}
-			}
-		}
-		if value := options["service_tier"]; value != nil {
-			if _, ok := value.(string); !ok {
-				return invalidProviderOption(spec.ID, "service_tier", "a string")
-			}
-		}
-		if value := options["sandbox_mode"]; value != nil {
-			if value != "read-only" && value != "workspace-write" && value != "danger-full-access" {
-				return invalidProviderOption(spec.ID, "sandbox_mode", "a native sandbox mode")
-			}
-		}
-		for _, key := range []string{"sandbox_workspace_write", "features"} {
-			if value := options[key]; value != nil {
-				if _, ok := value.(map[string]any); !ok {
-					return invalidProviderOption(spec.ID, key, "an object")
-				}
-			}
-		}
-	case "pi-rpc":
-		if _, err := resolvePiRuntimeOptions(spec.ID, options); err != nil {
-			return err
-		}
-	case "omp-rpc":
-		if _, err := resolveOMPRuntimeOptions(spec.ID, options); err != nil {
-			return err
-		}
-		for _, key := range []string{"smolModel", "slowModel", "planModel"} {
-			if value := options[key]; value != nil {
-				text, ok := value.(string)
-				if !ok || strings.TrimSpace(text) == "" {
-					return invalidProviderOption(spec.ID, key, "a nonblank string")
-				}
-			}
-		}
-		if value := options["fast_mode"]; value != nil {
-			if _, ok := value.(bool); !ok {
-				return invalidProviderOption(spec.ID, "fast_mode", "a boolean")
-			}
-		}
-	case "opencode-http":
-		if value := options["agent"]; value != nil {
-			if _, ok := value.(string); !ok {
-				return invalidProviderOption(spec.ID, "agent", "a string")
-			}
-		}
-	case "msp":
-		_, err := museLaunchArgs(nil, options)
-		return err
 	}
 	return nil
 }
@@ -198,13 +122,8 @@ func launchFeatureValue(cfg LaunchConfig, key string) (any, bool) {
 // The last two maps must be raw Agent input: explicit providerOptions wins over legacy featureValues.
 func EffectiveProviderFeatureValues(spec ProviderSpec, options, own, ownOptions map[string]any) map[string]any {
 	var keys []string
-	switch spec.Protocol {
-	case "claude-stream":
-		keys = []string{"fast_mode", "ultracode"}
-	case "codex-rpc":
-		keys = []string{"service_tier", "plan_mode", "fast_mode"}
-	case "omp-rpc":
-		keys = []string{"fast_mode"}
+	if adapter, ok := DriverForProtocol(spec.Protocol); ok {
+		keys = adapter.FeatureKeys()
 	}
 	defaults := map[string]any{}
 	for _, key := range keys {
@@ -219,39 +138,10 @@ func EffectiveProviderFeatureValues(spec ProviderSpec, options, own, ownOptions 
 			values[key] = cloneOptionValue(value)
 		}
 	}
-	if spec.Protocol == "codex-rpc" {
-		values = resetCodexControls(values)
+	if adapter, ok := DriverForProtocol(spec.Protocol); ok {
+		values = adapter.NormalizeFeatureValues(values)
 	}
 	return values
-}
-
-// Convert each layer before merging so an explicit legacy reset beats a base's current spelling.
-func normalizeNativeOptions(protocol string, options map[string]any) map[string]any {
-	options = normalizeModelSelectors(options)
-	if protocol != "codex-rpc" {
-		return options
-	}
-	legacy, present := options["fast_mode"]
-	if !present {
-		return options
-	}
-	fast, valid := legacy.(bool)
-	if legacy != nil && !valid {
-		return options
-	}
-	normalized := mergeProviderOptions(nil, options)
-	delete(normalized, "fast_mode")
-	if _, present := normalized["service_tier"]; !present {
-		switch {
-		case legacy == nil:
-			normalized["service_tier"] = nil
-		case fast:
-			normalized["service_tier"] = "fast"
-		default:
-			normalized["service_tier"] = "default"
-		}
-	}
-	return normalized
 }
 
 // Canonicalize within each layer before inheritance; a null selector clears lower aliases too.

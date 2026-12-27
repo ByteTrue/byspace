@@ -31,15 +31,17 @@ import {
 } from "../support/helpers/workspace-setup";
 
 interface WorkspaceScriptStarter {
-  startWorkspaceScript(
-    workspaceId: string,
-    scriptName: string,
-  ): Promise<{
-    workspaceId: string;
-    scriptName: string;
-    terminalId: string | null;
-    error: string | null;
-  }>;
+  workspaceGit: {
+    startWorkspaceScript(
+      workspaceId: string,
+      scriptName: string,
+    ): Promise<{
+      workspaceId: string;
+      scriptName: string;
+      terminalId: string | null;
+      error: string | null;
+    }>;
+  };
 }
 
 test.describe("Workspace setup streaming", () => {
@@ -306,7 +308,7 @@ test.describe("Workspace setup streaming", () => {
           payload.status === "completed" && payload.detail.log.includes("setup complete"),
       );
 
-      const result = await connection.createBySpaceWorktree({
+      const result = await connection.workspaceGit.createBySpaceWorktree({
         cwd: repo.path,
         worktreeSlug: "workspace-setup-scripts",
       });
@@ -319,7 +321,10 @@ test.describe("Workspace setup streaming", () => {
       await completed;
 
       const scriptConnection = connection as typeof connection & WorkspaceScriptStarter;
-      const startResult = await scriptConnection.startWorkspaceScript(workspaceId, "editor");
+      const startResult = await scriptConnection.workspaceGit.startWorkspaceScript(
+        workspaceId,
+        "editor",
+      );
       expect(startResult).toMatchObject({
         workspaceId,
         scriptName: "editor",
@@ -330,7 +335,7 @@ test.describe("Workspace setup streaming", () => {
       const findEditorTerminal = (terminal: { name: string }) => terminal.name === "editor";
       await expect
         .poll(async () => {
-          const terminals = await connection.listTerminals(workspaceDir);
+          const terminals = await connection.terminal.listTerminals(workspaceDir);
           return terminals.terminals.find(findEditorTerminal) ?? null;
         })
         .toMatchObject({

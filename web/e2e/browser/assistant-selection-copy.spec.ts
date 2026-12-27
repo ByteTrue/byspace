@@ -320,7 +320,7 @@ test("copying an assistant selection preserves Markdown structure and links", as
 
   try {
     await allowRichClipboard(context);
-    await agent.connection.waitForAgentUpsert(
+    await agent.connection.agent.waitForAgentUpsert(
       agent.agentId,
       (snapshot) => snapshot.status === "idle",
       30_000,

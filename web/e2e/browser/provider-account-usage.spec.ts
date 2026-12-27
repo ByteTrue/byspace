@@ -59,14 +59,14 @@ const attachedMuseTest = test.extend<{ attachedMuseQuota: void }>({
     async ({ page: _page }, provide) => {
       const workspace = await seedWorkspace({ repoPrefix: "muse-quota-" });
       try {
-        const agent = await workspace.connection.createAgent({
+        const agent = await workspace.connection.agent.createAgent({
           provider: "muse",
           cwd: workspace.repoPath,
           workspaceId: workspace.workspaceId,
           title: "Attached quota peer",
         });
-        await workspace.connection.sendAgentMessage(agent.id, "attach controlled peer");
-        const result = await workspace.connection.waitForFinish(agent.id);
+        await workspace.connection.agent.sendAgentMessage(agent.id, "attach controlled peer");
+        const result = await workspace.connection.agent.waitForFinish(agent.id);
         expect(result.status).toBe("idle");
         await provide();
       } finally {
@@ -166,7 +166,7 @@ test("catalog Antigravity preset refreshes only explicitly through its ACP launc
         const preset = envelope.message?.config?.providers?.agy;
         if (
           envelope.type === "session" &&
-          envelope.message?.type === "set_daemon_config_request" &&
+          envelope.message?.type === "daemon.config.set.request" &&
           preset
         ) {
           expect(preset).toMatchObject({

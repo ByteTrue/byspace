@@ -71,6 +71,22 @@ async function chooseModel(page: Page, providerId: string, modelId: string): Pro
   await page.getByTestId(`model-row-${providerId}-${modelId}`).click();
 }
 
+async function savedProfileFeatureValues(
+  profileId: string,
+): Promise<Record<string, unknown> | undefined> {
+  const connection = await connectToDaemon<
+    Pick<DaemonConnection, "connect" | "getDaemonConfig" | "close">
+  >({
+    connectionIdPrefix: "draft-profile-features",
+  });
+  try {
+    const config = (await connection.getDaemonConfig()).config;
+    return config.agentProfiles?.find((profile) => profile.id === profileId)?.featureValues;
+  } finally {
+    await connection.close();
+  }
+}
+
 async function applyProfile(page: Page, name: string): Promise<void> {
   await openModelPicker(page);
   await applyProfileFromPicker(page, name);
@@ -101,7 +117,7 @@ test("profile editor preserves opaque options and a cross-Provider profile reach
       provider: "claude",
       modeId: "default",
       model: "claude-opus-4-6",
-      featureValues: { fast_mode: true, opaque_option: "B" },
+      featureValues: { fast_mode: true },
     },
   ]);
   const workspace = await seedWorkspace({ repoPrefix: "draft-profile-options-" });
@@ -110,7 +126,7 @@ test("profile editor preserves opaque options and a cross-Provider profile reach
     const server = ws.connectToServer();
     ws.onMessage((raw) => {
       const envelope = JSON.parse(raw.toString());
-      if (envelope.message?.type === "create_agent_request") creates.push(envelope.message.config);
+      if (envelope.message?.type === "agent.create.request") creates.push(envelope.message.config);
       server.send(raw);
     });
     server.onMessage((raw) => ws.send(raw));
@@ -120,8 +136,12 @@ test("profile editor preserves opaque options and a cross-Provider profile reach
     await agentProfileRow(page, "Draft on").click();
     await expect(editor(page).getByTestId("agent-profile-feature-switch-fast_mode")).toBeChecked();
     await page.screenshot({ path: testInfo.outputPath("profile-fast.png") });
+    await expect(editor(page).getByTestId("agent-profile-save-button")).toBeVisible();
     await editor(page).getByTestId("agent-profile-save-button").click();
     await expect(editor(page)).toHaveCount(0);
+    // The profile editor round-trips the full list, so an opaque option on another profile
+    // stays intact even though it is not a launchable provider control.
+    expect(await savedProfileFeatureValues("draft-off")).toEqual({ opaque_option: "A" });
     await gotoWorkspace(page, workspace.workspaceId);
     await clickNewChat(page);
     await waitForDraftComposer(page);
@@ -140,7 +160,7 @@ test("profile editor preserves opaque options and a cross-Provider profile reach
     expect(creates).toHaveLength(1);
     expect(creates[0]).toMatchObject({
       provider: "claude",
-      featureValues: { fast_mode: true, opaque_option: "B" },
+      featureValues: { fast_mode: true },
     });
     await page.screenshot({ path: testInfo.outputPath("profile-created.png") });
 
@@ -245,7 +265,7 @@ test("legacy Ultracode profile Off, reset and On reach the native launch separat
     const server = ws.connectToServer();
     ws.onMessage((raw) => {
       const envelope = JSON.parse(raw.toString());
-      if (envelope.message?.type === "create_agent_request") creates.push(envelope.message.config);
+      if (envelope.message?.type === "agent.create.request") creates.push(envelope.message.config);
       server.send(raw);
     });
     server.onMessage((raw) => ws.send(raw));
@@ -340,7 +360,7 @@ test("lost draft controls return without a late model response overwriting them"
       provider: "claude",
       modeId: "default",
       model: "claude-opus-4-6",
-      featureValues: { fast_mode: true, opaque_option: "B" },
+      featureValues: { fast_mode: true },
     },
   ]);
   const workspace = await seedWorkspace({ repoPrefix: "draft-lost-controls-" });
@@ -353,10 +373,10 @@ test("lost draft controls return without a late model response overwriting them"
     ws.onMessage((raw) => {
       const envelope = JSON.parse(raw.toString());
       const message = envelope.message;
-      if (message?.type === "create_agent_request") creates.push(message.config);
+      if (message?.type === "agent.create.request") creates.push(message.config);
       if (
         holdHaiku &&
-        message?.type === "list_provider_features_request" &&
+        message?.type === "provider.features.list.request" &&
         message.draftConfig?.model === "claude-haiku-4-5"
       )
         delayedRequest = message.requestId;
@@ -385,7 +405,7 @@ test("lost draft controls return without a late model response overwriting them"
     await expect(
       page.getByText("Fixture claude-haiku-4-5; fast false", { exact: true }).first(),
     ).toBeVisible();
-    expect(creates[0].featureValues).toEqual({ opaque_option: "B" });
+    expect(creates[0].featureValues).toBeUndefined();
 
     await clickNewChat(page);
     await waitForDraftComposer(page);
@@ -420,7 +440,7 @@ test("lost draft controls return without a late model response overwriting them"
     await expect(
       page.getByText("Fixture claude-opus-4-6; fast false", { exact: true }).first(),
     ).toBeVisible();
-    expect(creates[1].featureValues).toEqual({ fast_mode: false, opaque_option: "B" });
+    expect(creates[1].featureValues).toEqual({ fast_mode: false });
     await page.screenshot({ path: testInfo.outputPath("restored-controls.png") });
   } catch (error) {
     await testInfo.attach("before-cleanup", {

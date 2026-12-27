@@ -38,16 +38,16 @@ test.describe("Agent timeline pagination", () => {
   test("scrolls past overlapping tool calls on a page boundary", async ({ page }) => {
     const agent = await seedLongMockAgentTimeline({ turns: 3 });
     try {
-      await agent.connection.sendAgentMessage(agent.agentId, "replay overlapping tool calls");
-      await agent.connection.waitForFinish(agent.agentId, 15_000);
+      await agent.connection.agent.sendAgentMessage(agent.agentId, "replay overlapping tool calls");
+      await agent.connection.agent.waitForFinish(agent.agentId, 15_000);
       // 38 newer items put the second tool and the reply at the start of the 40-item tail.
       const prompts = Array.from(
         { length: 19 },
         (_, i) => `after tools ${i}: emit 1 coalesced agent stream updates`,
       );
       for (const prompt of prompts) {
-        await agent.connection.sendAgentMessage(agent.agentId, prompt);
-        await agent.connection.waitForFinish(agent.agentId, 15_000);
+        await agent.connection.agent.sendAgentMessage(agent.agentId, prompt);
+        await agent.connection.agent.waitForFinish(agent.agentId, 15_000);
       }
       await openAgentTimeline(page, agent);
       await expectTimelinePromptVisible(page, prompts[18]);
@@ -67,7 +67,7 @@ test.describe("Agent timeline pagination", () => {
       initialPrompt: prompt,
     });
     try {
-      await agent.connection.waitForFinish(agent.agentId, 15_000);
+      await agent.connection.agent.waitForFinish(agent.agentId, 15_000);
       await openAgentTimeline(page, agent);
       await expectTimelinePromptVisible(page, prompt);
       const range = await waitForPersistedCanonicalTimelineRange(page, agent.agentId);
@@ -193,11 +193,11 @@ test.describe("Agent timeline pagination", () => {
       await history.expectRequestedPages(1);
       const position = await rememberTimelinePromptPosition(page, agent.initialTailOldestPrompt);
 
-      await agent.connection.sendAgentMessage(
+      await agent.connection.agent.sendAgentMessage(
         agent.agentId,
         "timeline live during held older page: emit 20 coalesced agent stream updates",
       );
-      await agent.connection.waitForFinish(agent.agentId, 15_000);
+      await agent.connection.agent.waitForFinish(agent.agentId, 15_000);
       history.releasePage(1);
 
       await expectTimelinePromptPositionPreserved(page, position);
@@ -215,18 +215,18 @@ test.describe("Agent timeline pagination", () => {
       await userScrollsTimelineToHistoryStart(page);
       await history.expectRequestedPages(1);
 
-      await agent.connection.sendAgentMessage(
+      await agent.connection.agent.sendAgentMessage(
         agent.agentId,
         "keep streaming while history settles",
       );
-      await agent.connection.waitForAgentUpsert(
+      await agent.connection.agent.waitForAgentUpsert(
         agent.agentId,
         (snapshot) => snapshot.status === "running",
       );
       history.releasePage(1);
 
       await expect(page.getByTestId("load-older-history-spinner")).toBeHidden({ timeout: 5_000 });
-      const running = await agent.connection.fetchAgents({ scope: "active" });
+      const running = await agent.connection.agent.fetchAgents({ scope: "active" });
       expect(running.entries.find((entry) => entry.agent.id === agent.agentId)?.agent.status).toBe(
         "running",
       );

@@ -96,7 +96,7 @@ for (const width of [320, 390]) {
       await expect(explorer).toHaveAttribute("aria-expanded", "false");
       await expect(page).toHaveTitle(title);
       sheet = await openTabs(page);
-      gate.holdNextConnectionRequest("create_terminal_request");
+      gate.holdNextConnectionRequest("terminal.create.request");
       await newTerminal.click();
       await expect(sheet).toHaveCount(0);
       await gate.waitForHeldConnectionRequest();
@@ -111,11 +111,11 @@ for (const width of [320, 390]) {
         page.locator('[data-testid="terminal-surface"]').filter({ visible: true }).first(),
       ).toBeVisible({ timeout: 30_000 });
     } finally {
-      const terminals = await session.connection.listTerminals(session.cwd, undefined, {
+      const terminals = await session.connection.terminal.listTerminals(session.cwd, undefined, {
         workspaceId: session.workspaceId,
       });
       for (const terminal of terminals.terminals) {
-        await session.connection.killTerminal(terminal.id);
+        await session.connection.terminal.killTerminal(terminal.id);
       }
       await session.cleanup();
     }
@@ -132,13 +132,13 @@ for (const width of [320, 390]) {
     });
     try {
       await openAgentRoute(page, session);
-      const second = await session.connection.createAgent({
+      const second = await session.connection.agent.createAgent({
         provider: "mock",
         cwd: session.cwd,
         workspaceId: session.workspaceId,
         title: activeTitle,
         modeId: "load-test",
-        model: "e2e-fast-stream",
+        model: "ten-second-stream",
       });
       await openAgentRoute(page, { agentId: second.id, workspaceId: session.workspaceId });
       let sheet = await openTabs(page);

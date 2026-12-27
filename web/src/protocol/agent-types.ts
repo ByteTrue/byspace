@@ -1,62 +1,56 @@
-import type { z } from "zod";
+import type { AgentAttachment } from "./agent-attachments.js";
+import type { AgentMode, AgentPermissionResponse } from "./agent-schemas.js";
+
+export type { AgentMode, AgentPermissionResponse } from "./agent-schemas.js";
+
+// Generated protocol types stay derived from the canonical Zod schemas.
 import type {
-  AgentAttachment,
-  AgentModeSchema,
-  AgentPermissionResponseSchema,
-} from "./messages.js";
+  AgentFeature,
+  AgentFeatureSelect,
+  AgentFeatureToggle,
+  AgentHandoffRecovery,
+  AgentPermissionAction,
+  AgentPersistenceHandle,
+  AgentProviderNotice,
+  AgentRuntimeInfo,
+  AgentSelectOption,
+  AgentUsage,
+  McpHttpServerConfig,
+  McpSseServerConfig,
+  McpStdioServerConfig,
+  McpToolRef,
+  ToolPolicy,
+} from "./generated/domains/agent-messages.gen.js";
+import type {
+  AgentModelDefinition,
+  ProviderSnapshotEntry,
+  ProviderStatus,
+} from "./generated/domains/provider-messages.gen.js";
+export type {
+  AgentFeature,
+  AgentFeatureSelect,
+  AgentFeatureToggle,
+  AgentHandoffRecovery,
+  AgentModelDefinition,
+  AgentPermissionAction,
+  AgentPersistenceHandle,
+  AgentProviderNotice,
+  AgentRuntimeInfo,
+  AgentSelectOption,
+  AgentUsage,
+  McpHttpServerConfig,
+  McpSseServerConfig,
+  McpStdioServerConfig,
+  McpToolRef,
+  ProviderSnapshotEntry,
+  ProviderStatus,
+  ToolPolicy,
+};
 
 export type AgentProvider = string;
 
 export interface AgentMetadata {
   [key: string]: unknown;
-}
-
-export type AgentProviderNotice =
-  | { type: "info"; message: string }
-  | { type: "warning"; message: string }
-  | { type: "error"; message: string };
-
-/**
- * Stdio-based MCP server (spawns a subprocess).
- */
-export interface McpStdioServerConfig {
-  type: "stdio";
-  command: string;
-  args?: string[];
-  env?: Record<string, string>;
-  /**
-   * When true, all tools from this server are always included in the prompt
-   * and never deferred behind tool search. Honored by the Claude provider.
-   */
-  alwaysLoad?: boolean;
-}
-
-/**
- * HTTP-based MCP server.
- */
-export interface McpHttpServerConfig {
-  type: "http";
-  url: string;
-  headers?: Record<string, string>;
-  /**
-   * When true, all tools from this server are always included in the prompt
-   * and never deferred behind tool search. Honored by the Claude provider.
-   */
-  alwaysLoad?: boolean;
-}
-
-/**
- * SSE-based MCP server (Server-Sent Events over HTTP).
- */
-export interface McpSseServerConfig {
-  type: "sse";
-  url: string;
-  headers?: Record<string, string>;
-  /**
-   * When true, all tools from this server are always included in the prompt
-   * and never deferred behind tool search. Honored by the Claude provider.
-   */
-  alwaysLoad?: boolean;
 }
 
 /**
@@ -65,75 +59,7 @@ export interface McpSseServerConfig {
  * Each provider normalizes this to their expected format.
  */
 export type McpServerConfig = McpStdioServerConfig | McpHttpServerConfig | McpSseServerConfig;
-
-export type AgentMode = z.infer<typeof AgentModeSchema>;
-
-export type ProviderStatus = "ready" | "loading" | "error" | "unavailable";
 export type ProviderSnapshotStatus = ProviderStatus;
-
-export interface AgentModelDefinition {
-  provider: AgentProvider;
-  id: string;
-  aliases?: string[];
-  isSelectable?: boolean;
-  label: string;
-  description?: string;
-  isDefault?: boolean;
-  metadata?: AgentMetadata;
-  contextWindowMaxTokens?: number;
-  thinkingOptions?: AgentSelectOption[];
-  defaultThinkingOptionId?: string;
-  /** A previous-release model. Pickers fold it behind the current models; search still finds it. */
-  legacy?: boolean;
-}
-
-export interface AgentSelectOption {
-  id: string;
-  label: string;
-  description?: string;
-  isDefault?: boolean;
-  metadata?: AgentMetadata;
-}
-
-export interface ProviderSnapshotEntry {
-  provider: AgentProvider;
-  status: ProviderStatus;
-  enabled: boolean;
-  source?: "builtin" | "custom";
-  error?: string;
-  models?: AgentModelDefinition[];
-  modes?: AgentMode[];
-  fetchedAt?: string;
-  label?: string;
-  description?: string;
-  iconSvg?: string;
-  defaultModeId?: string | null;
-  /** User-picked model IDs, in display order. Pickers show these first and fold the rest. */
-  shownModels?: string[];
-}
-
-export interface AgentFeatureToggle {
-  type: "toggle";
-  id: string;
-  label: string;
-  description?: string;
-  tooltip?: string;
-  icon?: string;
-  value: boolean;
-}
-
-export interface AgentFeatureSelect {
-  type: "select";
-  id: string;
-  label: string;
-  description?: string;
-  tooltip?: string;
-  icon?: string;
-  value: string | null;
-  options: AgentSelectOption[];
-}
-
-export type AgentFeature = AgentFeatureToggle | AgentFeatureSelect;
 
 export interface AgentCapabilityFlags {
   [capability: string]: boolean | undefined;
@@ -157,20 +83,6 @@ export interface AgentCapabilityFlags {
   supportsNativeSubagents?: boolean;
 }
 
-export interface AgentPersistenceHandle {
-  provider: AgentProvider;
-  sessionId: string;
-  /** Provider specific handle (Codex thread id, Claude resume token, etc). */
-  nativeHandle?: string;
-  metadata?: AgentMetadata;
-}
-
-export interface AgentHandoffRecovery {
-  attemptId: string;
-  provider: AgentProvider;
-  sessionId: string;
-}
-
 export type AgentPromptContentBlock =
   | { type: "text"; text: string }
   | { type: "image"; data: string; mimeType: string }
@@ -182,15 +94,6 @@ export interface AgentRunOptions {
   outputSchema?: unknown;
   resumeFrom?: AgentPersistenceHandle;
   maxThinkingTokens?: number;
-}
-
-export interface AgentUsage {
-  inputTokens?: number;
-  cachedInputTokens?: number;
-  outputTokens?: number;
-  totalCostUsd?: number;
-  contextWindowMaxTokens?: number;
-  contextWindowUsedTokens?: number;
 }
 
 export const TOOL_CALL_ICON_NAMES = [
@@ -435,21 +338,9 @@ export type AgentStreamEvent =
       timestamp: string;
     };
 
-export function getAgentStreamEventTurnId(event: AgentStreamEvent): string | undefined {
-  return "turnId" in event ? event.turnId : undefined;
-}
-
 export type AgentPermissionRequestKind = "tool" | "plan" | "question" | "mode" | "other";
 
 export type AgentPermissionUpdate = AgentMetadata;
-
-export interface AgentPermissionAction {
-  id: string;
-  label: string;
-  behavior: "allow" | "deny";
-  variant?: "primary" | "secondary" | "danger";
-  intent?: "implement" | "implement_resume" | "dismiss";
-}
 
 export interface AgentPermissionRequest {
   id: string;
@@ -464,8 +355,6 @@ export interface AgentPermissionRequest {
   actions?: AgentPermissionAction[];
   metadata?: AgentMetadata;
 }
-
-export type AgentPermissionResponse = z.infer<typeof AgentPermissionResponseSchema>;
 
 export interface AgentRunResult {
   sessionId: string;
@@ -484,16 +373,6 @@ export type JsonValue =
   | { [key: string]: JsonValue };
 
 export type ProviderOptions = Record<string, JsonValue>;
-
-export interface McpToolRef {
-  kind: "mcp";
-  server: string;
-  tool: string;
-}
-
-export interface ToolPolicy {
-  preapproved: McpToolRef[];
-}
 
 export interface AgentSessionConfig {
   provider: AgentProvider;
@@ -516,13 +395,4 @@ export interface AgentSessionConfig {
    * They are used for ephemeral system tasks like commit/PR generation.
    */
   internal?: boolean;
-}
-
-export interface AgentRuntimeInfo {
-  provider: AgentProvider;
-  sessionId: string | null;
-  model?: string | null;
-  thinkingOptionId?: string | null;
-  modeId?: string | null;
-  extra?: AgentMetadata;
 }

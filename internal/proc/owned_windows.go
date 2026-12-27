@@ -33,6 +33,134 @@ func StartOwnedProcessWithOutput(command string, args []string, dir string, env 
 	return startOwnedProcess(command, args, dir, env, stdout)
 }
 
+// OwnedJobStdio names the handles the child receives. The caller creates them inheritable;
+// LaunchOwnedJob lists only these handles for inheritance.
+type OwnedJobStdio struct {
+	Stdin  windows.Handle
+	Stdout windows.Handle
+	Stderr windows.Handle
+}
+
+// OwnedJobLaunch describes a child created atomically inside a new kill-on-close job.
+// Application is the executable path, CommandLine is the quoted command line, a non-empty
+// Directory sets the working directory, and EnvironmentBlock is a UTF-16 block (nil inherits).
+type OwnedJobLaunch struct {
+	Application      string
+	CommandLine      string
+	Directory        string
+	EnvironmentBlock []uint16
+	Stdio            OwnedJobStdio
+	CreationFlags    uint32
+}
+
+// OwnedJob is the child and job created by LaunchOwnedJob. The caller owns both handles.
+type OwnedJob struct {
+	JobHandle     windows.Handle
+	ProcessHandle windows.Handle
+	ProcessID     uint32
+}
+
+// LaunchOwnedJob creates a child atomically inside a private kill-on-close job through
+// PROC_THREAD_ATTRIBUTE_JOB_LIST and an explicit handle list. Only the three stdio handles are
+// inheritable; the job handle is not inherited. On error every handle created here is closed.
+func LaunchOwnedJob(launch OwnedJobLaunch) (OwnedJob, error) {
+	application, err := windows.UTF16PtrFromString(launch.Application)
+	if err != nil {
+		return OwnedJob{}, err
+	}
+	commandLine, err := windows.UTF16PtrFromString(launch.CommandLine)
+	if err != nil {
+		return OwnedJob{}, err
+	}
+	var directory *uint16
+	if launch.Directory != "" {
+		directory, err = windows.UTF16PtrFromString(launch.Directory)
+		if err != nil {
+			return OwnedJob{}, err
+		}
+	}
+	var environment *uint16
+	if launch.EnvironmentBlock != nil {
+		if len(launch.EnvironmentBlock) == 0 {
+			return OwnedJob{}, fmt.Errorf("empty process environment")
+		}
+		environment = &launch.EnvironmentBlock[0]
+	}
+	handles, err := stdioHandleList(launch.Stdio)
+	if err != nil {
+		return OwnedJob{}, err
+	}
+
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return OwnedJob{}, fmt.Errorf("create process job: %w", err)
+	}
+	created := false
+	defer func() {
+		if !created {
+			_ = windows.CloseHandle(job)
+		}
+	}()
+	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		return OwnedJob{}, fmt.Errorf("configure process job: %w", err)
+	}
+
+	attributes, err := windows.NewProcThreadAttributeList(2)
+	if err != nil {
+		return OwnedJob{}, err
+	}
+	defer attributes.Delete()
+	const procThreadAttributeJobList = 0x0002000d
+	if err = attributes.Update(procThreadAttributeJobList, unsafe.Pointer(&job), unsafe.Sizeof(job)); err != nil {
+		return OwnedJob{}, fmt.Errorf("set atomic process job: %w", err)
+	}
+	if err = attributes.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&handles[0]), uintptr(len(handles))*unsafe.Sizeof(handles[0])); err != nil {
+		return OwnedJob{}, fmt.Errorf("set process handle list: %w", err)
+	}
+	startup := windows.StartupInfoEx{ProcThreadAttributeList: attributes.List()}
+	startup.Cb = uint32(unsafe.Sizeof(startup))
+	startup.Flags = windows.STARTF_USESTDHANDLES
+	startup.StdInput, startup.StdOutput, startup.StdErr = launch.Stdio.Stdin, launch.Stdio.Stdout, launch.Stdio.Stderr
+	flags := launch.CreationFlags | windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT
+	var processInfo windows.ProcessInformation
+	if err = windows.CreateProcess(application, commandLine, nil, nil, true, flags, environment, directory, &startup.StartupInfo, &processInfo); err != nil {
+		return OwnedJob{}, fmt.Errorf("create owned process: %w", err)
+	}
+	runtime.KeepAlive(job)
+	runtime.KeepAlive(launch.EnvironmentBlock)
+	runtime.KeepAlive(handles)
+	runtime.KeepAlive(application)
+	runtime.KeepAlive(commandLine)
+	runtime.KeepAlive(directory)
+	_ = windows.CloseHandle(processInfo.Thread)
+	created = true
+	return OwnedJob{JobHandle: job, ProcessHandle: processInfo.Process, ProcessID: processInfo.ProcessId}, nil
+}
+
+func stdioHandleList(stdio OwnedJobStdio) ([]windows.Handle, error) {
+	if stdio.Stdin == 0 || stdio.Stdin == windows.InvalidHandle ||
+		stdio.Stdout == 0 || stdio.Stdout == windows.InvalidHandle ||
+		stdio.Stderr == 0 || stdio.Stderr == windows.InvalidHandle {
+		return nil, fmt.Errorf("invalid process stdio handle")
+	}
+	handles := make([]windows.Handle, 0, 3)
+	for _, handle := range [...]windows.Handle{stdio.Stdin, stdio.Stdout, stdio.Stderr} {
+		found := false
+		for _, existing := range handles {
+			if existing == handle {
+				found = true
+				break
+			}
+		}
+		if !found {
+			handles = append(handles, handle)
+		}
+	}
+	return handles, nil
+}
+
 func startOwnedProcess(command string, args []string, dir string, env []string, stdout *os.File) (process *os.Process, closeJob func(), err error) {
 	cmd := Command(command, args...)
 	cmd.Dir, cmd.Env = dir, env
@@ -43,27 +171,12 @@ func startOwnedProcess(command string, args []string, dir string, env []string, 
 	if err != nil {
 		return nil, nil, err
 	}
-	application, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return nil, nil, err
-	}
 	line := windows.ComposeCommandLine(cmd.Args)
 	flags := uint32(windows.CREATE_NEW_PROCESS_GROUP)
 	if cmd.SysProcAttr != nil {
 		flags |= cmd.SysProcAttr.CreationFlags
 		if cmd.SysProcAttr.CmdLine != "" {
 			line = cmd.SysProcAttr.CmdLine
-		}
-	}
-	commandLine, err := windows.UTF16PtrFromString(line)
-	if err != nil {
-		return nil, nil, err
-	}
-	var directory *uint16
-	if dir != "" {
-		directory, err = windows.UTF16PtrFromString(dir)
-		if err != nil {
-			return nil, nil, err
 		}
 	}
 	// Cmd.Environ deduplicates case-insensitive Windows keys and supplies SystemRoot.
@@ -84,10 +197,32 @@ func startOwnedProcess(command string, args []string, dir string, env []string, 
 		block = []uint16{0, 0}
 	}
 
-	job, err := windows.CreateJobObject(nil, nil)
+	security := windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), InheritHandle: 1}
+	null, err := windows.CreateFile(windows.StringToUTF16Ptr("NUL"), windows.GENERIC_READ|windows.GENERIC_WRITE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, &security, windows.OPEN_EXISTING, 0, 0)
 	if err != nil {
-		return nil, nil, fmt.Errorf("create process job: %w", err)
+		return nil, nil, err
 	}
+	defer windows.CloseHandle(null)
+	output := null
+	if stdout != nil {
+		current := windows.CurrentProcess()
+		if err = windows.DuplicateHandle(current, windows.Handle(stdout.Fd()), current, &output, 0, true, windows.DUPLICATE_SAME_ACCESS); err != nil {
+			return nil, nil, err
+		}
+		defer windows.CloseHandle(output)
+	}
+	created, err := LaunchOwnedJob(OwnedJobLaunch{
+		Application:      path,
+		CommandLine:      line,
+		Directory:        dir,
+		EnvironmentBlock: block,
+		Stdio:            OwnedJobStdio{Stdin: null, Stdout: output, Stderr: null},
+		CreationFlags:    flags,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	job := created.JobHandle
 	var once sync.Once
 	closeJob = func() {
 		once.Do(func() {
@@ -106,62 +241,12 @@ func startOwnedProcess(command string, args []string, dir string, env []string, 
 			_ = windows.CloseHandle(job)
 		})
 	}
-	defer func() {
-		if err != nil {
-			closeJob()
-		}
-	}()
-	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
-	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
-		return nil, closeJob, fmt.Errorf("configure process job: %w", err)
-	}
-
-	attributes, err := windows.NewProcThreadAttributeList(2)
-	if err != nil {
-		return nil, closeJob, err
-	}
-	defer attributes.Delete()
-	const procThreadAttributeJobList = 0x0002000d
-	if err = attributes.Update(procThreadAttributeJobList, unsafe.Pointer(&job), unsafe.Sizeof(job)); err != nil {
-		return nil, closeJob, fmt.Errorf("set atomic process job: %w", err)
-	}
-	security := windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), InheritHandle: 1}
-	null, err := windows.CreateFile(windows.StringToUTF16Ptr("NUL"), windows.GENERIC_READ|windows.GENERIC_WRITE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, &security, windows.OPEN_EXISTING, 0, 0)
-	if err != nil {
-		return nil, closeJob, err
-	}
-	defer windows.CloseHandle(null)
-	handles := []windows.Handle{null}
-	output := null
-	if stdout != nil {
-		current := windows.CurrentProcess()
-		if err = windows.DuplicateHandle(current, windows.Handle(stdout.Fd()), current, &output, 0, true, windows.DUPLICATE_SAME_ACCESS); err != nil {
-			return nil, closeJob, err
-		}
-		defer windows.CloseHandle(output)
-		handles = append(handles, output)
-	}
-	if err = attributes.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&handles[0]), uintptr(len(handles))*unsafe.Sizeof(handles[0])); err != nil {
-		return nil, closeJob, err
-	}
-	startup := windows.StartupInfoEx{ProcThreadAttributeList: attributes.List()}
-	startup.Cb = uint32(unsafe.Sizeof(startup))
-	startup.Flags = windows.STARTF_USESTDHANDLES
-	startup.StdInput, startup.StdOutput, startup.StdErr = null, output, null
-	var created windows.ProcessInformation
-	flags |= windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT
-	if err = windows.CreateProcess(application, commandLine, nil, nil, true, flags, &block[0], directory, &startup.StartupInfo, &created); err != nil {
-		return nil, closeJob, fmt.Errorf("create owned process: %w", err)
-	}
-	runtime.KeepAlive(block)
-	runtime.KeepAlive(handles)
-	defer windows.CloseHandle(created.Thread)
-	defer windows.CloseHandle(created.Process)
 	// Retain CreateProcess's handle until FindProcess has opened its own: even a root that
 	// exits immediately must not have its PID recycled before Wait acquires the handle.
-	process, err = os.FindProcess(int(created.ProcessId))
+	process, err = os.FindProcess(int(created.ProcessID))
+	_ = windows.CloseHandle(created.ProcessHandle)
 	if err != nil {
+		closeJob()
 		return nil, closeJob, err
 	}
 	return process, closeJob, nil

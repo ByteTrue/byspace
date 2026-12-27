@@ -62,7 +62,7 @@ export async function createSettledMockAgent(
   workspace: SeededWorkspace,
   title: string,
 ): Promise<ArchiveTabAgent> {
-  const agent = await workspace.connection.createAgent({
+  const agent = await workspace.connection.agent.createAgent({
     provider: "mock",
     model: "ten-second-stream",
     modeId: "load-test",
@@ -70,7 +70,7 @@ export async function createSettledMockAgent(
     workspaceId: workspace.workspaceId,
     title,
   });
-  await workspace.connection.waitForAgentUpsert(
+  await workspace.connection.agent.waitForAgentUpsert(
     agent.id,
     (snapshot) => snapshot.status === "idle",
     30_000,
@@ -88,11 +88,11 @@ export async function emitSettledAssistantImage(
   agent: ArchiveTabAgent,
   image: AssistantImageFixture,
 ): Promise<void> {
-  await connection.sendAgentMessage(
+  await connection.agent.sendAgentMessage(
     agent.id,
     `Emit settled assistant image Markdown: ![${image.alt}](${image.relativePath})`,
   );
-  const result = await connection.waitForFinish(agent.id, 30_000);
+  const result = await connection.agent.waitForFinish(agent.id, 30_000);
   if (result.status !== "idle" || result.final?.lastError) {
     throw new Error(
       `Assistant image agent did not settle: ${result.final?.lastError ?? result.status}`,
@@ -106,11 +106,11 @@ export async function appendSettledTimelineTurns(
   count: number,
 ): Promise<void> {
   for (let index = 0; index < count; index += 1) {
-    await connection.sendAgentMessage(
+    await connection.agent.sendAgentMessage(
       agent.id,
       `image-history-turn-${index}: emit 1 coalesced agent stream updates`,
     );
-    const result = await connection.waitForFinish(agent.id, 30_000);
+    const result = await connection.agent.waitForFinish(agent.id, 30_000);
     if (result.status !== "idle" || result.final?.lastError) {
       throw new Error(
         `Assistant image history turn did not settle: ${result.final?.lastError ?? result.status}`,

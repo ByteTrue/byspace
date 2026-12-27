@@ -29,23 +29,28 @@ Workspace archive runs lifecycle teardown from the exact `cwd` but removes only 
 `worktreeRoot` after its last active reference disappears. Worktree recovery recreates that backing
 checkout from `mainRepoRoot`, then restores the relative path from `worktreeRoot` to `cwd`.
 
-BySpace uses **file-based JSON persistence** instead of a traditional database. The Go daemon decodes records into the types in `internal/store` and writes durable updates through atomic temp-file renames. There is no schema-versioning or migration framework.
+BySpace uses **file-based JSON persistence** instead of a traditional database. `internal/store` owns five responsibility domains — configuration, projects/workspaces, labels, Agents, and schedules — exposed as embedded services on `Store` and sharing one lock and JSON persistence path. Records decode and encode through `internal/home` (`ReadJSONFile`, `EncodeJSON`, `WriteJSONFile`): reads strip an optional UTF-8 BOM, writes produce indented newline-terminated JSON through an atomic temp-file rename, and unreadable data propagates to the caller instead of being overwritten. There is no schema-versioning or migration framework.
 
 All server-side stores live under `$BYSPACE_HOME` (defaults to `~/.byspace`).
 
 ## Pairing, access and connectivity storage
 
-- `config.json`: `daemon.listen` persists the main listener plus any extra (including Tailscale) listeners as a comma-separated list; `daemon.auth.password` stores the bcrypt hash (the wire exposes only `passwordConfigured`/`passwordManagedByEnv`); `daemon.mcpServer` stores `enabled`, `tunnelProviderId`, `publicUrl` (trailing slash/case normalized), and `auth.{bearerTokens,oauth,defaultPermissions}`.
+- `config.json`: `daemon.listen` persists the main listener plus any extra (including Tailscale) listeners as a comma-separated list; `daemon.auth.password` stores the bcrypt hash on disk (the config RPC view omits `auth`; `server_info` exposes only `passwordConfigured`/`passwordManagedByEnv`); `daemon.mcpServer` stores `enabled`, `tunnelProviderId`, `publicUrl` (trailing slash/case normalized), and `auth.{bearerTokens,oauth,defaultPermissions}`.
 - `access.json`: access policy (`mode`, `relayRequiresAuth`, `updatedAt`), accounts (built-in `owner` plus invitations/external upserts, labels, roles, explicit permissions, metadata, avatar revision, revocation), credential records with hashed public material and metadata, and invitations storing only the SHA-256 token hash and target. Account avatars are stored under `accounts/avatars/`.
 - `hosts.json`: daemon-side connected-host registry keyed by registration IDs with source keys for idempotent adds; connection targets stay daemon-side and are not echoed to clients.
 - `mcp-server-credentials.json`: MCP Server bearer/OAuth credentials. Only the SHA-256 hash of each secret is persisted (plaintext tokens are returned once at creation), with explicit permissions, timestamps, auth kind, redirect host, and expiry. Last-used updates are throttled; malformed/unreadable entries grant nothing and are omitted.
 - `agent-mcp-tokens.json`: per-agent MCP capability tokens for `/_internal/mcp/agents`, indexed by agent id with only the SHA-256 token hash and issue time persisted. Plaintext exists only in daemon memory long enough to inject the launch config; revoked on close/archive/delete and cleared when the daemon stops. Malformed entries grant nothing.
+- `agent-credentials/{sha256(agentId)}.json`: per-agent WebSocket CLI credentials (mode 0600 files in a 0700 directory), storing only the agent id and SHA-256 token digest. Plaintext exists only in daemon memory and the launched agent's environment; revoked on runtime close/exit, archive and delete, and cleared when the daemon stops. When deletion fails, a digest-only `{sha256(agentId)}.revoked` tombstone keeps the old token rejected across restarts and is removed by startup cleanup or a successful retry. Restoring or resuming the agent issues a fresh credential and rejects the old one. Malformed entries grant nothing.
 - `mcp-server-oauth-key.json`: created on first OAuth use; a damaged key makes OAuth sign-in unavailable instead of being silently replaced, because a replacement signs every registered client out.
 - Browser device keys live in browser local storage (`@byspace:device-keypair-v1`), never in the daemon home. The owner IPC endpoint lives in the OS runtime directory (0700) and is published in the daemon PID lock; Windows uses a per-run named pipe with an owner-only protected DACL. It is not stored in `$BYSPACE_HOME`.
 
 ## Store Surface Rules
 
 Store APIs own persistence atomicity and should not make services coordinate raw reads and writes. A good store method maps cleanly to one SQL statement or one SQL transaction, even when the current implementation is JSON files. If a caller needs a queue, lock, read-merge-write loop, or uniqueness race workaround, that behavior belongs behind the store surface.
+
+All five domains share one mutex. Create, reactivate, restore and label commits serialize, and create/restore paths recheck active workspace constraints inside that lock rather than trusting a caller's earlier check. Mutation paths repair an orphaned workspace `projectId` when they touch its directory instead of leaving the directory blocked by a dangling foreign key. Cross-file writes snapshot the files they change and restore earlier files when a later synchronous write fails, returning the original error joined with any rollback failure. Label catalog and workspace assignment commits also write a durable journal so a process exit between files completes on startup; see [Workspace label catalog](#workspace-label-catalog).
+
+Agent IDs are validated single path segments. A move to another cwd writes the new record and removes stale copies of that ID; if the write or cleanup fails the previous files are restored and the error is returned. Listings skip corrupt or filename-mismatched agent records and deduplicate by ID (newest `updatedAt` wins), while targeted reads and writes surface a corrupt target instead of treating it as missing. Targeted lookups scan filenames rather than parsing unrelated agent records; full-record scans remain for listings and blast-radius-sensitive cascades.
 
 ---
 
@@ -54,35 +59,54 @@ Store APIs own persistence atomicity and should not make services coordinate raw
 ```
 $BYSPACE_HOME/
 ├── config.json                          # Daemon configuration (listen, auth.password bcrypt, mcpServer, providers, ...)
+├── config.lock                          # Cross-process lock for config.json writers
 ├── server-id                            # Stable daemon identifier (plain text, "srv_<base64url>")
 ├── daemon-keypair.json                  # E2EE keypair for relay (mode 0600)
+├── web-push-keys.json                   # Web Push VAPID keypair (mode 0600)
 ├── access.json                          # Access policy, accounts, credential hashes, invitations (mode 0600)
+├── accounts/
+│   └── avatars/
+│       └── {sha256(accountId)}.bin      # Account avatar image (mode 0600)
 ├── hosts.json                           # Outbound connected-host registrations (mode 0600; never stores target secrets in responses)
 ├── mcp-server-credentials.json          # MCP Server token/OAuth credential metadata and secret hashes only (mode 0600)
 ├── agent-mcp-tokens.json                # Per-agent MCP capability token hashes only (mode 0600)
+├── agent-credentials/                   # Per-agent CLI credential records (mode 0700; files 0600)
+│   ├── {sha256(agentId)}.json           # Agent id and SHA-256 token digest only
+│   └── {sha256(agentId)}.revoked        # Digest-only tombstone after a failed deletion, removed on cleanup
 ├── mcp-server-oauth-key.json            # 32-byte OAuth client-ID signing key, base64url JSON (created lazily, mode 0600)
-├── byspace.pid                            # Daemon PID lock file
+├── mcp-hub.json                         # MCP Hub settings and credentials (owner-only)
+├── provider-catalog.json                # Cached provider catalog snapshots
+├── byspace.pid                          # Daemon PID lock file
 ├── daemon.log                           # Default log file (path configurable)
 ├── agents/
 │   └── {sanitized-cwd}/
 │       └── {agentId}.json               # One file per agent
+├── agent-inputs/
+│   └── {sha256(agentId)}.json           # Recent accepted agent message references (bounded)
+├── deliveries/
+│   └── {sha256(agentId)}/
+│       └── {sha256(messageId)}.json     # Durable message delivery receipt
+├── chief-inbox.json                     # Chief delegation receipts and pending inbox events
 ├── chief/                               # Chief workspace; see "Chief workspace"
 ├── schedules/
 │   └── {scheduleId}.json                # One file per schedule
-├── terminals/
-│   └── terminals.json                   # Terminal tab metadata for daemon-restart restore
+├── terminal-sessions.json               # Terminal tab metadata for daemon-restart restore
 ├── projects/
 │   ├── projects.json                    # Project registry
 │   ├── workspaces.json                  # Workspace registry
 │   ├── labels.json                      # Shared host-local label catalog
-│   └── icons/                           # Host-local custom project icon images
-├── runtime/
-│   └── managed-processes/
-│       └── {recordId}.json              # Helper processes owned by BySpace; reconciled on daemon bootstrap
-└── push-tokens.json                     # Web Push subscriptions
+│   ├── labels-commit.json               # Transient recovery journal for a cross-file label commit
+│   └── icons/
+│       └── {sha256(projectId)}.bin      # Host-local custom project icon image
+├── workspaces/                          # Managed workspace directories
+├── worktrees/                           # Default root for new BySpace worktrees
+├── push-tokens.json                     # Web Push subscriptions
+└── backups/
+    ├── byspace-backup-*.tar.gz          # Rolling snapshots of core home data
+    └── .last-sha256                     # Deduplication digest of the last snapshot
 ```
 
-The `agents/{sanitized-cwd}/` directory name is derived from the agent's `cwd` by stripping the filesystem root and replacing path separators with `-` (Windows drive letters become a `C-` style prefix). Persistent server stores write atomically by writing a temp file in the target directory and then renaming it into place.
+The `agents/{sanitized-cwd}/` directory name is derived from the agent's `cwd` by stripping the filesystem root and replacing path separators with `-` (Windows drive letters become a `C-` style prefix). Persistent stores write atomically by writing a temp file in the target directory and then renaming it into place.
 
 ---
 
@@ -90,7 +114,7 @@ The `agents/{sanitized-cwd}/` directory name is derived from the agent's `cwd` b
 
 **Path:** `$BYSPACE_HOME/agents/{project-dir}/{agentId}.json`
 
-Each agent is stored as a separate JSON file, grouped by project directory.
+Each agent is stored as a separate JSON file, grouped by project directory. The directory name derived from `cwd` is only a layout bucket: distinct directories that sanitize to the same name stay separate records because every operation keys by validated agent ID and stores `cwd` in the record.
 
 | Field                | Type                                     | Description                                                                                                                                                                                                                                   |
 | -------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -251,8 +275,8 @@ snapshot so a mixed edit can apply its live subset and still name the paths that
     skills?: {
       selection?: { mode: "all" } | { mode: "custom", skills: string[] }
     },
-    // ProviderOverrideSchema. Custom provider IDs must declare `extends` (one of the
-    // built-ins or `"acp"`) and `label`. See `provider-config.ts`.
+    // ProviderOverrideSchema. Custom provider IDs must declare `extends` (a built-in, an
+    // opt-in native provider, another configured provider, or `"acp"`) and `label`. See `provider-config.ts`.
     providers: Record<providerId, ProviderOverride>,
     metadataGeneration: {
       providers: [{ provider, model?, thinkingOptionId? }],
@@ -342,7 +366,7 @@ remains authoritative during reload.
 
 **Path:** `$BYSPACE_HOME/schedules/{id}.json`
 
-One file per schedule. ID is 8 hex characters.
+One file per schedule. ID is 8 hex characters. Listing skips corrupt files and files whose stored `id` does not match the filename so one bad record cannot stop the remaining schedules from ticking; a targeted read surfaces the parse error, and saving refuses to overwrite a damaged or mismatched file.
 
 | Field       | Type                                  | Description                      |
 | ----------- | ------------------------------------- | -------------------------------- |
@@ -411,7 +435,8 @@ Uploading a file and pasting a website or image URL are two ways of _acquiring_ 
 icon. The client fetches URL imports and sends their bytes through the upload RPC. The daemon never
 receives or fetches the URL; it validates the uploaded bytes, stores them, and records a new
 `customIconRevision`. Going back to automatic deletes the stored image, as does removing the
-project.
+project. The icon bytes and the project record commit together: if the registry write fails, the
+previous icon bytes (or absence) are restored.
 
 Active exact roots are idempotent using lexical platform-equivalence semantics. Existing IDs
 remain stable, including duplicate roots; reconciliation never
@@ -473,12 +498,19 @@ workspace assignments through one serialized compound commit while a recolour is
 rename onto a name the host already has is refused rather than merged.
 
 Only a missing catalog starts a new sequence. Repair an unreadable or malformed catalog before
-retrying. Each catalog revision and its definitions share one atomic write. Clients receive updates
-only after both the assignments and the catalog have been saved. If the catalog write fails, the
-store restores the previous assignments. If that restore also fails, the next label operation retries
-it after storage is repaired. It refuses to overwrite intervening workspace edits. In that case,
-check both files against a known-good backup before restarting. There is no crash journal: a process
-exit between the two writes can leave the two files out of sync.
+retrying. Each catalog revision and its definitions share one atomic write. A cross-file assignment
+commit first writes `labels-commit.json` with the target catalog, target workspace records, and
+before/after digests, then updates workspaces and catalog and removes the journal. Clients receive
+label updates only after both files hold the target revision; workspace broadcasts follow the same
+commit. Store startup completes a valid journal before any workspace or catalog is published,
+including when the process exits between the two file writes or after both writes but before
+journal removal. Recovery rejects a malformed journal or a live file whose digest matches neither
+the before nor the after image, preserving the journal and both files as evidence and reporting the
+uncertain-storage error on label and workspace reads until repaired. The recovered catalog keeps the
+target generation and sequence, so a restarted daemon starts its label update journal at the
+recovered head and older client cursors fall back to a snapshot. If a synchronous catalog write
+fails, the store restores the previous assignments. If that restore also fails, the next label
+operation retries it after storage is repaired and refuses to overwrite intervening workspace edits.
 
 `projectId` is still a real FK: workspace records should have a matching project record. Read-only
 history surfaces tolerate transient orphaned workspaces by omitting those rows so one bad FK cannot

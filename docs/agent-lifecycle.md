@@ -21,6 +21,13 @@ the agent runs through `ensureAgentLoaded()`, which resumes the durable provider
 same BySpace agent ID. Provider history is not appended again when the canonical timeline is already
 primed.
 
+Every daemon-side lifecycle transition for an agent shares one owner: concurrent cold loads and
+replacement launches share one in-flight start, prompt admission and lifecycle mutations serialize
+through lifecycle gates, and provider session state is read from a runtime snapshot outside the
+server state lock. Archive and idle collection keep the runtime while an admitted provider callback
+is settling, so the callback cannot lose its persisted transition or publish into a newer segment.
+A retired runtime's late events are ignored once its replacement owns the agent record.
+
 Reload releases the old runtime before resuming its durable session: an idle provider process can
 still own an exclusive writer. A close failure retains that runtime for cleanup and blocks the
 replacement. Once closure succeeds, a failed resume leaves the durable agent closed and retryable.
@@ -86,6 +93,11 @@ after it leaves the Agent on the target. Retry a confirmed rejection there inste
 request on the source. Earlier native sessions remain owned by the same Agent and cannot be imported
 as separate Agents.
 
+A provider can reuse a native handle across switches. Late settings, turn and attention updates
+must also match the frozen history and handoff attempt of the session that produced them. New rows
+in the current conversation do not change that identity. An accepted prompt can race its own answer,
+so a late prompt snapshot must not replace a newer timeline.
+
 Context transfer is a bounded, private conversation tail, not another user message or a permission
 grant. ACP Providers must advertise embedded-context support; otherwise the switch is rejected
 before commit rather than exposing the handoff as user text. Provider-specific modes, features,
@@ -145,35 +157,40 @@ A Pi continuation is the same subagent session even when it receives a new execu
 
 ## Archive
 
-Archive is a **soft delete**: the agent record stays on disk with `archivedAt` set, the runtime is closed, and the agent disappears from active lists. Archive is **global** — it lives on the server and propagates to every connected client.
+Archive is a global **soft delete**. Every client drops the agent from active lists, but its record
+stays on disk with `archivedAt` set. A parent archive follows the [child rules](#relationships).
+A workspace archive includes every active agent in that workspace, even one with an open tab.
 
-Archive sets `archivedAt`, invokes the provider's native archive hook, and cascades to managed
-children.
+The daemon prepares native archives before committing the affected records together. Project
+removal can proceed when a native provider is offline. If a local write fails, the Store attempts
+to restore earlier writes and the daemon undoes native archives only for sessions it can still
+identify as active. This compensates for reported failures; a crash can interrupt recovery.
 
-`create_agent_request` can opt an agent into `autoArchive`. In that mode the daemon archives the agent after the first terminal turn event (`turn_completed`, `turn_failed`, or `turn_canceled`). When the agent owns an isolated workspace, auto-archive archives that workspace too; the managed worktree is removed when its final workspace reference is gone.
+A workspace archive can stop while a previously admitted session is loading. Once native
+archival starts, a disconnect must not strand a provider change without its local record. A
+failed commit leaves runtimes and service tunnels running. After commit, report the archived
+sessions even if their records become unreadable during cleanup. Keep the checkout if cleanup
+fails, and finish closing the previous session before opening another writer.
 
-Archiving runs through `handleArchiveAgent` (`internal/server/ws_agent.go:385`):
+`agent.create.request` can opt an agent into `autoArchive`. The daemon archives it after the first
+terminal turn event (`turn_completed`, `turn_failed`, or `turn_canceled`). If the agent owns an
+isolated workspace, auto-archive includes that workspace.
 
-1. Snapshot the current session into the registry
-2. Set `archivedAt` and normalize `lastStatus` away from `running`/`initializing`
-3. Notify subscribers
-4. Close the runtime (kills the process if still running)
-5. **Resolve children** — detach cross-workspace and open-tab children; cascade-archive the rest recursively
-
-Cascade is what keeps subagent fleets from outliving their orchestrator.
-
-Workspace archive is a separate lifecycle. Archiving or removing a worktree can close a surviving
-agent record without setting the agent's `archivedAt`, while its `workspaceId` still points at the
-archived workspace. History navigation must not infer workspace lifecycle from `agent.archivedAt`
+History navigation must not infer workspace lifecycle from `agent.archivedAt`
 or mutate either lifecycle. The workspace route asks the daemon for authoritative recovery state;
 the route changes the archived workspace only on explicit Unarchive or Restore.
 
 **Undo archive** applies to the workspace and the sessions archived with it. They share an exact
 archive timestamp so the daemon can distinguish them from sessions the user archived earlier.
-An Undo names the original archive request, so an old offer cannot undo a later archive.
-It can arrive before the archive response, even from another connection. Let the archive
-reach a safe stopping point before recovery: recreating a checkout while deletion still runs
-can destroy the restored files. See [worktree archive cleanup](development.md#worktree-archive-cleanup).
+Undo names one archive request. It can arrive before the archive response, even from another
+connection. Neither a disconnect nor a rejected Undo reverses a committed archive for other
+callers. MCP assigns each archive a distinct internal ID so a stale Undo cannot target a later
+archive. The MCP tool does not expose an Undo action or return that ID.
+
+Let the archive reach a safe stopping point before recovery: recreating a checkout while deletion still runs
+can destroy the restored files. Opening a managed directory directly can also reactivate it.
+Keep that directory even if the earlier archive requested forced removal. See
+[worktree archive cleanup](development.md#worktree-archive-cleanup).
 
 History navigation preserves the selected agent as an explicit recovery target. If both that agent
 and its workspace are archived, the workspace recovery action restores the workspace and unarchives

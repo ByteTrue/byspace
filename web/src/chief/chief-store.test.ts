@@ -98,6 +98,10 @@ describe("chief-store", () => {
       | ((event: { type: "chief.status.update"; payload: { status: ChiefStatusPayload } }) => void)
       | null = null;
     const unsubscribe = vi.fn();
+    const on = vi.fn((_type: unknown, handler?: unknown) => {
+      listener = handler as typeof listener;
+      return unsubscribe;
+    });
     const connection: ChiefDaemonConnection = {
       getChiefStatus: vi.fn(async () => ({
         requestId: "r1",
@@ -105,10 +109,7 @@ describe("chief-store", () => {
         error: null,
       })),
       triggerChief: vi.fn(),
-      on: vi.fn((_type: unknown, handler?: unknown) => {
-        listener = handler as typeof listener;
-        return unsubscribe;
-      }) as ChiefDaemonConnection["on"],
+      on,
     };
 
     const release1 = retainChiefSubscription("srv-1", connection);

@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { z } from "zod";
 import type { SidebarCalloutAction, SidebarCalloutVariant } from "@/sidebar/sidebar-callout";
 
 export interface SidebarCalloutOptions {
@@ -44,8 +43,6 @@ export function normalizeDismissalKey(key: string | null | undefined): string | 
   const trimmed = key?.trim();
   return trimmed ? trimmed : null;
 }
-
-export const DismissedCalloutKeysSchema = z.array(z.string());
 
 export function serializeDismissedCalloutKeys(keys: ReadonlySet<string>): string {
   return JSON.stringify([...keys]);

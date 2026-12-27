@@ -1,11 +1,5 @@
-import { DatabaseSync } from "node:sqlite";
-import { ReplicaCache } from "@/runtime/replica-cache";
-import {
-  createSqliteReplicaRowStore,
-  type ReplicaSqliteConnection,
-  type SqliteValue,
-} from "@/runtime/replica-cache/row-store-sqlite";
 import { afterEach, describe, expect, it } from "vitest";
+import { createSqliteReplicaCacheFixture } from "@/test/sqlite-replica-row-store";
 import type { AgentStreamEventPayload } from "@/protocol/messages";
 import type { CachedTimeline } from "@/runtime/replica-cache";
 import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
@@ -648,49 +642,12 @@ describe("viewed timeline persistence", () => {
   });
 });
 
-function createSqliteCache() {
-  const database = new DatabaseSync(":memory:");
-  let beforeRead = async () => {};
-  const connection: ReplicaSqliteConnection = {
-    async exec(sql) {
-      database.exec(sql);
-    },
-    async run(sql, params = []) {
-      database.prepare(sql).run(...params);
-    },
-    async all<Row>(sql: string, params: readonly SqliteValue[] = []) {
-      const rows = database.prepare(sql).all(...params) as Row[];
-      if (sql.includes("FROM rows") && sql.includes("WHERE")) await beforeRead();
-      return rows;
-    },
-    async transaction(operation) {
-      database.exec("BEGIN IMMEDIATE");
-      try {
-        await operation(connection);
-        database.exec("COMMIT");
-      } catch (error) {
-        database.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  const storage = createSqliteReplicaRowStore({ open: async () => connection }, 1);
-  const cache = new ReplicaCache(storage);
-  return {
-    cache,
-    database,
-    holdRead: (operation: () => Promise<void>) => {
-      beforeRead = operation;
-    },
-  };
-}
-
 describe("SQLite baseline restoration", () => {
   it.each([false, true])(
     "keeps display-only cached history under a live event (synced=%s)",
     async (synced) => {
       useSessionStore.getState().initializeSession(SERVER_ID, null);
-      const { cache, database, holdRead } = createSqliteCache();
+      const { cache, database, holdRead } = createSqliteReplicaCacheFixture();
       cache.setHosts([SERVER_ID]);
       cache.commitTimeline(SERVER_ID, AGENT_ID, {
         ...cachedTimeline(),
@@ -729,7 +686,7 @@ describe("SQLite baseline restoration", () => {
 
   it("starts the timeline disk read while agent preparation is pending", async () => {
     useSessionStore.getState().initializeSession(SERVER_ID, null);
-    const { cache, database, holdRead } = createSqliteCache();
+    const { cache, database, holdRead } = createSqliteReplicaCacheFixture();
     cache.setHosts([SERVER_ID]);
     cache.commitTimeline(SERVER_ID, AGENT_ID, cachedTimeline());
     await cache.flush();

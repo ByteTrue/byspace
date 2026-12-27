@@ -47,7 +47,7 @@ func handoffRecordMatchesResolution(rec store.AgentRecord, req handoffResolution
 func (s *Server) handleResolveHandoff(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req handoffResolutionRequest
 	err := json.Unmarshal(raw, &req)
-	if err == nil && !s.authorizationForSink(sink).AllowsInbound("agent.handoff.resolve.request") {
+	if err == nil && !s.authorizationForRequest(ctx, sink).AllowsInbound("agent.handoff.resolve.request") {
 		err = errors.New("permission denied for agent.handoff.resolve.request")
 	}
 	if err == nil {
@@ -98,6 +98,22 @@ func (s *Server) resolveHandoff(req handoffResolutionRequest) error {
 	if mp != nil && (mp.session.Status() == "running" || len(mp.session.PendingPermissions()) > 0) {
 		return errors.New("wait for native work and permissions to settle before acknowledging the handoff")
 	}
+	result, appliedLive, err := s.commitHandoffResolution(mp, req)
+	if err != nil {
+		return err
+	}
+	if appliedLive {
+		defer s.releaseAgentSettlement(mp)
+	}
+	s.broadcastAgentUpdate(result)
+	return nil
+}
+
+func (s *Server) commitHandoffResolution(mp *managedAgent, req handoffResolutionRequest) (store.AgentRecord, bool, error) {
+	if mp != nil {
+		mp.projectionMu.Lock()
+		defer mp.projectionMu.Unlock()
+	}
 	s.mu.Lock()
 	var runtimeRecord store.AgentRecord
 	if mp != nil {
@@ -108,18 +124,17 @@ func (s *Server) resolveHandoff(req handoffResolutionRequest) error {
 			mp.transition.Load() != nil || mp.handoffInFlight || !handoffIdentityMatches(runtimeRecord, req) ||
 			(mp.handoffPending != nil && mp.handoffPending.token != req.ExpectedAttemptID))) {
 		s.mu.Unlock()
-		return errors.New("handoff changed; review it again before confirming")
+		return store.AgentRecord{}, false, errors.New("handoff changed; review it again before confirming")
 	}
+	s.mu.Unlock()
 	var result store.AgentRecord
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	saved, updated, err := s.store.UpdateAgent(req.AgentID, func(rec *store.AgentRecord) bool {
-		if !handoffRecordMatchesResolution(*rec, req) {
+		if rec.ArchivedAt != nil || !handoffRecordMatchesResolution(*rec, req) {
 			return false
 		}
-		if mp != nil {
-			// Persist the live record so visible runtime history is not
-			// replaced by an older disk snapshot.
-			*rec = runtimeRecord
+		if mp != nil && !sameSessionOwner(rec, runtimeRecord) {
+			return false
 		}
 		rec.ProviderHistory.ContextPending = false
 		rec.ProviderHistory.ContextAttemptID = ""
@@ -129,33 +144,27 @@ func (s *Server) resolveHandoff(req handoffResolutionRequest) error {
 	if err == nil && !updated {
 		err = errors.New("handoff changed; review it again before confirming")
 	}
-	if err == nil {
-		if mp != nil {
-			// Preserve runtime-owned visible history while clearing the durable
-			// uncertainty marker; a late event cannot re-arm it.
-			mp.mutateRecord(func(rec *store.AgentRecord) {
+	if err != nil {
+		return store.AgentRecord{}, false, err
+	}
+	appliedLive := false
+	s.mu.Lock()
+	if mp != nil && s.agents[req.AgentID] == mp && !mp.closing.Load() && !s.closing {
+		// Preserve runtime-owned visible history while clearing the durable uncertainty marker.
+		mp.mutateRecord(func(rec *store.AgentRecord) {
+			if rec.ProviderHistory != nil {
 				rec.ProviderHistory.ContextPending = false
 				rec.ProviderHistory.ContextAttemptID = ""
-				rec.UpdatedAt = saved.UpdatedAt
-			})
-			mp.handoffPending = nil
-			mp.settlingTurns++
-			result = mp.recordSnapshot()
-		} else {
-			result = *saved
-		}
+			}
+			rec.UpdatedAt = saved.UpdatedAt
+		})
+		mp.handoffPending = nil
+		mp.settlingTurns++
+		result = mp.recordSnapshot()
+		appliedLive = true
+	} else {
+		result = *saved
 	}
 	s.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	if mp != nil {
-		defer func() {
-			s.mu.Lock()
-			mp.settlingTurns--
-			s.mu.Unlock()
-		}()
-	}
-	s.broadcastAgentUpdate(result)
-	return nil
+	return result, appliedLive, nil
 }

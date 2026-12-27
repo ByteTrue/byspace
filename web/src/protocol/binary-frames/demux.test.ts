@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  decodeBinaryFrame,
-  encodeFileTransferFrame,
-  encodeTerminalStreamFrame,
-  FileTransferOpcode,
-  TerminalStreamOpcode,
-} from "./index.js";
+import { decodeBinaryFrame } from "./demux.js";
+import { encodeFileTransferFrame, FileTransferOpcode } from "./file-transfer.js";
+import { encodeTerminalStreamFrame, TerminalStreamOpcode } from "./terminal.js";
 
 describe("binary frame demux", () => {
   it("routes terminal frames by opcode", () => {

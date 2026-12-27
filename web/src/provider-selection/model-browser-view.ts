@@ -1,5 +1,5 @@
 import { compareMatchScores, scoreTextFields } from "@/protocol/search/text-match";
-import { getNextActiveIndex } from "@/widgets/combobox-keyboard";
+import { getNextActiveIndex } from "@/lib/combobox-keyboard";
 import {
   filterAndRankModelRows,
   getAllProviderModelRows,
@@ -262,21 +262,21 @@ function resolveBrowseProfileSection<TProfile extends NavigableProfileRow>(
 }
 
 function resolveProviderProfileSection<TProfile extends NavigableProfileRow>({
-  providerProfiles,
+  agentProfiles,
   canCreateProfileRow,
   normalizedQuery,
   hasModelRows,
 }: {
-  providerProfiles: readonly TProfile[] | null;
+  agentProfiles: readonly TProfile[] | null;
   canCreateProfileRow: boolean;
   normalizedQuery: string;
   hasModelRows: boolean;
 }): ModelBrowserProfileSection<TProfile> {
-  if (providerProfiles === null) return { kind: "none" };
+  if (agentProfiles === null) return { kind: "none" };
   if (normalizedQuery.length === 0) {
-    return resolveBrowseProfileSection(providerProfiles, canCreateProfileRow);
+    return resolveBrowseProfileSection(agentProfiles, canCreateProfileRow);
   }
-  const matched = filterAndRankProfileRows(providerProfiles, normalizedQuery);
+  const matched = filterAndRankProfileRows(agentProfiles, normalizedQuery);
   return matched.length > 0
     ? { kind: "searchProfiles", rows: matched, showModelsHeading: hasModelRows }
     : { kind: "none" };
@@ -327,10 +327,10 @@ function resolveProviderProjection<TProfile extends NavigableProfileRow>({
   }
 
   const modelRows = filterAndRankModelRows(getProviderModelRows(provider), normalizedQuery);
-  const providerProfiles =
+  const agentProfiles =
     profiles !== null ? profiles.filter((row) => row.provider === providerId) : null;
   const profileSection = resolveProviderProfileSection({
-    providerProfiles,
+    agentProfiles,
     canCreateProfileRow,
     normalizedQuery,
     hasModelRows: modelRows.length > 0,

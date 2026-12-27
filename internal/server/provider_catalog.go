@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,12 +22,13 @@ import (
 // whether it is available, and a cold pi probe spawns the CLI. Node keeps the same state in its
 // snapshot manager and answers reads from it.
 type providerCatalog struct {
-	entries          []map[string]any
-	hash             string
-	fetchedAt        map[string]string
-	generatedAt      string
-	compact          map[string]any
-	gooseFingerprint string
+	entries            []map[string]any
+	hash               string
+	fetchedAt          map[string]string
+	generatedAt        string
+	compact            map[string]any
+	gooseFingerprint   gooseFingerprints
+	baseConfigIdentity string
 	// metadataModeProviders marks entries whose modes are only static metadata
 	// placeholders, not an observed level-scoped runtime inventory.
 	metadataModeProviders map[string]bool
@@ -150,7 +152,7 @@ func staticMetadataModeProviders(entries []map[string]any, configs map[string]an
 			continue
 		}
 		config, _ := configs[id].(map[string]any)
-		if providers.HasDynamicModes(providers.ResolveProviderSpecWithConfig(id, config)) {
+		if spec, _, err := providers.ProviderSpecForLaunch(id, config); err == nil && providers.HasDynamicModes(spec) {
 			providersWithPlaceholder[id] = true
 		}
 	}
@@ -193,114 +195,48 @@ func (s *Server) buildProviderCatalog(ctx context.Context, cfg map[string]any, c
 
 // buildProviderCatalogFor discovers only the requested providers. nil/empty means a full build.
 func (s *Server) buildProviderCatalogFor(ctx context.Context, cfg map[string]any, cwd string, only []string) *providerCatalog {
-	piConfig, _ := providersFromConfig(cfg)["pi"].(map[string]any)
-	piSpec := providers.ResolveProviderSpecWithConfig("pi", piConfig)
-	discover := func(providerID string) providers.ProviderCatalog {
+	configs := providersFromConfig(cfg)
+	discover := func(id string) providers.ProviderCatalog {
 		if ctx.Err() != nil {
 			return providers.ProviderCatalog{}
 		}
-		// The registry calls discovery only after enablement and availability are established.
-		// An explicit ACP Pi entry must also keep its configured transport.
-		if providerID == "pi" && piSpec.Protocol == "pi-rpc" {
-			return providers.ProviderCatalog{Models: s.probePiModelsInCwd(ctx, cwd)}
-		}
-		return s.discoveredProviderCatalog(ctx, providerID, cwd)
+		config, _ := configs[id].(map[string]any)
+		return s.probeCatalog(ctx, id, config, cwd)
 	}
-	return catalogFromEntries(providers.BuildSnapshotEntriesFor(discover, s.piCommand, providersFromConfig(cfg), only))
+	return catalogFromEntries(providers.BuildSnapshotEntriesFor(discover, s.piCommand, configs, only))
 }
 
-func (s *Server) discoveredProviderCatalog(ctx context.Context, providerID, cwd string) providers.ProviderCatalog {
-	config := s.providerConfigFor(providerID)
-	spec, _, err := providers.ProviderSpecForLaunch(providerID, config)
+func (s *Server) discoveredProviderCatalog(ctx context.Context, id, cwd string) providers.ProviderCatalog {
+	return s.probeCatalog(ctx, id, s.providerConfigFor(id), cwd)
+}
+
+func (s *Server) providerLaunchConfig(id string, config map[string]any, cwd string) providers.LaunchConfig {
+	return providers.LaunchConfig{
+		Provider: id, ProviderConfig: config, HomeDir: s.homeDir, Cwd: cwd,
+		PiCommand: s.piCommand, PiSessionDir: s.piSessionDir,
+		Env: s.agentEnvForConfig(store.AgentRecord{Provider: id}, "", os.Environ(), config),
+	}
+}
+
+func (s *Server) probeCatalog(ctx context.Context, id string, config map[string]any, cwd string) providers.ProviderCatalog {
+	spec, _, err := providers.ProviderSpecForLaunch(id, config)
 	if err != nil {
 		return providers.ProviderCatalog{Error: err.Error()}
 	}
-	switch spec.Protocol {
-	case "omp-rpc":
-		return providers.ProbeOMPCatalog(ctx, providers.LaunchConfig{Provider: providerID, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID}), ProviderConfig: config})
-	case "msp":
-		return providers.ProbeMuseCatalog(ctx, providers.LaunchConfig{Provider: providerID, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID}), ProviderConfig: config})
-	case "pi-rpc":
-		models := s.probePiLaunch(ctx, providers.LaunchConfig{Provider: providerID, ProviderConfig: config, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID})})
-		return providers.ProviderCatalog{Models: models}
-	case "codex-rpc":
-		return providers.ProviderCatalog{Models: s.discoveredModels(ctx, providerID, cwd)}
-	case "claude-stream":
-		return s.discoveredClaudeModels(ctx, providerID)
-	case "opencode-http":
-		return s.probeOpenCodeCatalogFor(ctx, providerID, config, cwd)
+	if spec.Protocol == "opencode-http" {
+		cwd = s.openCodeModelScope(cwd)
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	catalog, err := providers.FetchACPProviderCatalog(probeCtx, providerID, config, cwd)
-	if err != nil {
-		return providers.ProviderCatalog{Error: err.Error()}
-	}
-	return catalog
-}
-
-func (s *Server) discoveredClaudeModels(ctx context.Context, providerID string) providers.ProviderCatalog {
-	config := s.providerConfigFor(providerID)
-	_, command, argv, err := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: config})
-	if err != nil {
-		return providers.ProviderCatalog{Error: err.Error()}
-	}
-	launchConfig := make(map[string]any, len(config)+1)
-	for key, value := range config {
-		launchConfig[key] = value
-	}
-	launchConfig["command"] = append([]string{command}, argv[min(1, len(argv)):]...)
-	version := providers.ProbeClaudeCodeVersion(ctx, launchConfig)
-	discovered, err := providers.ProbeClaudeModels(ctx, launchConfig)
-	catalog := providers.ProviderCatalog{
-		Models:         providers.ClaudeModelsWithSettingsVersion(config, version, discovered),
-		ModelsProvided: true,
-	}
+	catalog, err := providers.ProbeProviderCatalog(probeCtx, s.providerLaunchConfig(id, config, cwd))
 	if err != nil {
 		catalog.Error = err.Error()
-		catalog.Models = providers.ClaudeModelsWithSettingsVersion(config, version, map[string]struct{}{})
 	}
 	return catalog
 }
 
-func (s *Server) probeOpenCodeCatalog(ctx context.Context, cwd string) providers.ProviderCatalog {
-	return s.probeOpenCodeCatalogFor(ctx, "opencode", s.providerConfigFor("opencode"), cwd)
-}
-
-func (s *Server) probeOpenCodeCatalogFor(ctx context.Context, providerID string, config map[string]any, cwd string) providers.ProviderCatalog {
-	_, command, argv, err := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: providerID, ProviderConfig: config, Env: s.agentEnv(store.AgentRecord{Provider: providerID})})
-	if err != nil {
-		return providers.ProviderCatalog{Error: err.Error()}
-	}
-	return providers.ProbeOpenCodeCatalog(ctx, s.homeDir, command, argv[min(1, len(argv)):], s.openCodeModelScope(cwd), s.agentEnv(store.AgentRecord{Provider: providerID}))
-}
-
-// Only providers whose catalog depends on the user's own config live here. The result is empty when
-// the probe fails or the provider has no runtime discovery, and the caller keeps the spec catalog.
-func (s *Server) discoveredModels(ctx context.Context, providerID, cwd string) []sdk.CatalogModel {
-	config := s.providerConfigFor(providerID)
-	launch := providers.LaunchConfig{Provider: providerID, ProviderConfig: config, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: providerID})}
-	spec := providers.ResolveProviderSpecWithConfig(providerID, config)
-	switch spec.Protocol {
-	case "pi-rpc":
-		if providerID == "pi" {
-			launch.CommandOverride = s.piCommand
-		}
-		return s.probePiLaunch(ctx, launch)
-	case "codex-rpc":
-		_, command, argv, err := providers.ResolveProviderLaunch(launch)
-		if err != nil {
-			return nil
-		}
-		models, err := providers.ProbeCodexModels(ctx, command, cwd, launch.Env, argv[min(1, len(argv)):]...)
-		if err != nil {
-			return nil
-		}
-		return models
-	case "opencode-http":
-		return s.probeOpenCodeCatalogFor(ctx, providerID, config, cwd).Models
-	}
-	return nil
+func (s *Server) discoveredModels(ctx context.Context, id, cwd string) []sdk.CatalogModel {
+	return s.discoveredProviderCatalog(ctx, id, cwd).Models
 }
 
 // Even a read-only 'opencode models' can attach an external service and
@@ -338,8 +274,10 @@ func (s *Server) providerConfigFor(providerID string) map[string]any {
 }
 
 func (s *Server) resolveAgentModel(rec store.AgentRecord, model string) (string, string, error) {
-	config := s.providerConfigFor(rec.Provider)
-	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, config)
+	spec, config, err := s.resolveConfiguredProvider(rec.Provider)
+	if err != nil {
+		return "", "", err
+	}
 	options, err := providers.EffectiveProviderOptions(rec.Provider, config, providerOptionsOf(rec))
 	if err != nil {
 		return "", "", err
@@ -347,12 +285,21 @@ func (s *Server) resolveAgentModel(rec store.AgentRecord, model string) (string,
 	return spec.ResolveModelIdentity(model, options)
 }
 
-func (s *Server) cachedProviderCatalog(cwd string) *providerCatalog {
+func (s *Server) cachedProviderCatalogState(cwd string) (*providerCatalog, []string) {
 	s.loadProviderCatalogCache()
-	s.invalidateChangedGooseCatalogs()
+	fingerprint := s.invalidateChangedGooseCatalogs()
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
-	return s.providerCatalogs[providerCatalogKey(cwd)]
+	catalog := s.providerCatalogs[providerCatalogKey(cwd)]
+	if catalog == nil {
+		return nil, nil
+	}
+	return catalog, fingerprint.staleIDs(catalog.gooseFingerprint)
+}
+
+func (s *Server) cachedProviderCatalog(cwd string) *providerCatalog {
+	catalog, _ := s.cachedProviderCatalogState(cwd)
+	return catalog
 }
 
 // providerModelsFromCatalog returns the newest cached model metadata for a provider.
@@ -459,11 +406,19 @@ func (s *Server) providerCatalogRefreshIdentity(cfg map[string]any, id string) s
 	if cfg == nil && s.store != nil {
 		cfg = s.store.LoadDaemonConfig()
 	}
+	var entries map[string]any
 	var providerConfig map[string]any
 	if cfg != nil {
-		providerConfig, _ = providersFromConfig(cfg)[id].(map[string]any)
+		entries = providersFromConfig(cfg)
+		providerConfig, _ = entries[id].(map[string]any)
 	}
-	return providerLaunchIdentity(providerCatalogLaunch(id, providerConfig, s.piCommand))
+	identity := providerLaunchIdentity(providerCatalogLaunch(id, providerConfig, s.piCommand))
+	fingerprint := gooseEntryFingerprint(id, providerConfig)
+	if fingerprint == "" {
+		return identity
+	}
+	encoded, _ := json.Marshal([]any{identity, fingerprint})
+	return string(encoded)
 }
 
 func (s *Server) refreshProviderCatalogEntry(ctx context.Context, cfg map[string]any, cwd, id string, reason catalogRefreshReason, invalidated <-chan struct{}) bool {
@@ -536,22 +491,57 @@ func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg ma
 	if stopped {
 		return s.cachedProviderCatalog(cwd), false
 	}
-	gooseFingerprint := gooseCatalogFingerprint(providersFromConfig(cfg))
-	catalog := s.probeProviderCatalog(ctx, cfg, cwd, only[0], ticket, reason)
-	if catalog == nil || gooseFingerprint != gooseCatalogFingerprint(providersFromConfig(cfg)) {
+	updatedID := ""
+	if len(only) > 0 {
+		updatedID = only[0]
+	}
+	configs := providersFromConfig(cfg)
+	fingerprint := func() gooseFingerprints {
+		if len(only) == 0 {
+			return gooseCatalogFingerprint(configs)
+		}
+		entry, _ := configs[updatedID].(map[string]any)
+		if identity := gooseEntryFingerprint(updatedID, entry); identity != "" {
+			return gooseFingerprints{updatedID: identity}
+		}
+		return nil
+	}
+	before := fingerprint()
+	catalog := s.probeProviderCatalog(ctx, cfg, cwd, updatedID, ticket, reason)
+	if catalog == nil {
+		return s.cachedProviderCatalog(cwd), false
+	}
+	if !maps.Equal(before, fingerprint()) {
 		return s.cachedProviderCatalog(cwd), false
 	}
 	key := providerCatalogKey(cwd)
+	configHash := providerCatalogConfigHash(cfg, s.piCommand)
+	s.catalogCacheWriteMu.Lock()
+	defer s.catalogCacheWriteMu.Unlock()
 	s.providerCatalogMu.Lock()
-	defer s.providerCatalogMu.Unlock()
 	if ctx.Err() != nil || s.providerCatalogCacheClosed || ticket <= s.providerCatalogFloor {
-		return s.providerCatalogs[key], false
+		current := s.providerCatalogs[key]
+		s.providerCatalogMu.Unlock()
+		return current, false
 	}
 	prior := s.providerCatalogs[key]
-	if len(only) > 0 {
-		if prior == nil {
-			prior = s.buildCatalog(cfg, nil)
+	if len(only) > 0 && prior == nil {
+		// Building the metadata fallback reads provider metadata files; do it
+		// without holding the catalog state lock, then re-check ownership.
+		s.providerCatalogMu.Unlock()
+		metadata := s.buildCatalog(cfg, nil)
+		s.providerCatalogMu.Lock()
+		if ctx.Err() != nil || s.providerCatalogCacheClosed || ticket <= s.providerCatalogFloor {
+			current := s.providerCatalogs[key]
+			s.providerCatalogMu.Unlock()
+			return current, false
 		}
+		prior = s.providerCatalogs[key]
+		if prior == nil {
+			prior = metadata
+		}
+	}
+	if len(only) > 0 {
 		if reason == catalogRefreshBackground {
 			catalog = preserveBackgroundProviderCatalog(prior, catalog)
 		}
@@ -559,8 +549,23 @@ func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg ma
 	} else if prior != nil {
 		catalog = preserveFailedProviderCatalogEntries(prior, catalog)
 	}
-	catalog.gooseFingerprint = gooseFingerprint
-	return catalog, s.commitProviderCatalogLocked(key, ticket, catalog, len(only) > 0)
+	if len(only) == 0 {
+		catalog.gooseFingerprint = before
+	} else {
+		catalog.gooseFingerprint = maps.Clone(prior.gooseFingerprint)
+		if catalog.gooseFingerprint == nil {
+			catalog.gooseFingerprint = before
+		} else {
+			maps.Copy(catalog.gooseFingerprint, before)
+		}
+	}
+	catalog.baseConfigIdentity = configHash
+	changed, data := s.commitProviderCatalogLocked(key, ticket, catalog, len(only) > 0, configHash)
+	s.providerCatalogMu.Unlock()
+	if data != nil {
+		s.writeProviderCatalogCache(data)
+	}
+	return catalog, changed
 }
 
 func providerCatalogEntriesByProvider(entries []map[string]any) map[string]map[string]any {
@@ -711,21 +716,31 @@ func (s *Server) beginProviderCatalogBuild() uint64 {
 // commitProviderCatalog caches the catalog a build produced if the build is still the newest for
 // its scope and started after the last providers edit.
 func (s *Server) commitProviderCatalog(cwd string, ticket uint64, catalog *providerCatalog) bool {
-	fingerprint := gooseCatalogFingerprint(providersFromConfig(s.store.LoadDaemonConfig()))
-	if catalog.gooseFingerprint != "" && catalog.gooseFingerprint != fingerprint {
+	cfg := s.store.LoadDaemonConfig()
+	fingerprint := gooseCatalogFingerprint(providersFromConfig(cfg))
+	if catalog.gooseFingerprint != nil && !maps.Equal(catalog.gooseFingerprint, fingerprint) {
 		return false
 	}
 	catalog.gooseFingerprint = fingerprint
+	configHash := providerCatalogConfigHash(cfg, s.piCommand)
+	catalog.baseConfigIdentity = configHash
 	key := providerCatalogKey(cwd)
+	s.catalogCacheWriteMu.Lock()
+	defer s.catalogCacheWriteMu.Unlock()
 	s.providerCatalogMu.Lock()
-	defer s.providerCatalogMu.Unlock()
-	return s.commitProviderCatalogLocked(key, ticket, catalog, false)
+	changed, data := s.commitProviderCatalogLocked(key, ticket, catalog, false, configHash)
+	s.providerCatalogMu.Unlock()
+	if changed && data != nil {
+		s.writeProviderCatalogCache(data)
+	}
+	return changed
 }
 
 // Targeted commits merge under the same lock; a newer unrelated result is not a reason to drop one.
-func (s *Server) commitProviderCatalogLocked(key string, ticket uint64, catalog *providerCatalog, targeted bool) bool {
+// The cache bytes are encoded here but written by the caller after providerCatalogMu is released.
+func (s *Server) commitProviderCatalogLocked(key string, ticket uint64, catalog *providerCatalog, targeted bool, configHash string) (bool, []byte) {
 	if s.providerCatalogCacheClosed || ticket <= s.providerCatalogFloor || (!targeted && ticket <= s.providerCatalogPublished[key]) {
-		return false
+		return false, nil
 	}
 	if s.providerCatalogPublished == nil {
 		s.providerCatalogPublished = make(map[string]uint64)
@@ -739,8 +754,56 @@ func (s *Server) commitProviderCatalogLocked(key string, ticket uint64, catalog 
 	}
 	s.providerCatalogDiscovered[key] = true
 	s.providerCatalogCacheLoaded = true
-	s.persistProviderCatalogCacheLocked()
-	return true
+	data, ok := s.providerCatalogCacheDataLocked(configHash)
+	if !ok {
+		data = nil
+	}
+	return true, data
+}
+
+// Goose metadata files belong to the Goose provider. Drop only stale Goose entries and keep every
+// other provider's cached discovery, including shared global probe results. Any actual provider
+// configuration change still takes the full invalidation path.
+func (current gooseFingerprints) filter(entries []map[string]any, metadata map[string]bool, previous gooseFingerprints) ([]map[string]any, map[string]bool, gooseFingerprints) {
+	filtered := make([]map[string]any, 0, len(entries))
+	metadata = cloneMetadataModeProviders(metadata)
+	valid := maps.Clone(previous)
+	for id, identity := range valid {
+		if current[id] != identity {
+			delete(valid, id)
+		}
+	}
+	for _, entry := range entries {
+		id, _ := entry["provider"].(string)
+		if current[id] != previous[id] {
+			delete(metadata, id)
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return filtered, metadata, valid
+}
+
+func (s *Server) dropStaleGooseCatalogEntriesLocked(current gooseFingerprints, configIdentity string) {
+	for key, catalog := range s.providerCatalogs {
+		if catalog == nil || maps.Equal(catalog.gooseFingerprint, current) {
+			continue
+		}
+		entries, metadata, valid := current.filter(catalog.entries, catalog.metadataModeProviders, catalog.gooseFingerprint)
+		if len(entries) == len(catalog.entries) {
+			continue
+		}
+		if len(entries) == 0 {
+			delete(s.providerCatalogs, key)
+			delete(s.providerCatalogDiscovered, key)
+			delete(s.providerCatalogPublished, key)
+			continue
+		}
+		updated := providerCatalogFromEntries(entries, catalog.generatedAt, metadata)
+		updated.gooseFingerprint = valid
+		updated.baseConfigIdentity = configIdentity
+		s.providerCatalogs[key] = updated
+	}
 }
 
 // invalidateProviderCatalogs drops every scope, and makes every build already running stale.
@@ -751,11 +814,13 @@ func (s *Server) commitProviderCatalogLocked(key string, ticket uint64, catalog 
 // already read the scoped catalog kept seeing a provider the user had just disabled.
 func (s *Server) invalidateProviderCatalogs() {
 	s.invalidateProviderAvailability(nil)
+	s.catalogCacheWriteMu.Lock()
+	defer s.catalogCacheWriteMu.Unlock()
 	s.providerCatalogPublishMu.Lock()
-	defer s.providerCatalogPublishMu.Unlock()
 	s.providerCatalogMu.Lock()
-	defer s.providerCatalogMu.Unlock()
 	if s.providerCatalogCacheClosed {
+		s.providerCatalogMu.Unlock()
+		s.providerCatalogPublishMu.Unlock()
 		return
 	}
 	s.providerCatalogs = make(map[string]*providerCatalog)
@@ -769,6 +834,8 @@ func (s *Server) invalidateProviderCatalogs() {
 	s.providerCatalogProviderRefreshing = make(map[string]map[string]*providerCatalogProviderFlight)
 	s.providerCatalogProbes.shared = nil
 	s.providerCatalogCacheLoaded = true
+	s.providerCatalogMu.Unlock()
+	s.providerCatalogPublishMu.Unlock()
 	s.clearProviderCatalogCache()
 }
 
@@ -780,15 +847,23 @@ func (s *Server) invalidateProviderCatalogs() {
 // first request synchronously left the app rendering an empty provider list; the model picker then
 // opened before any provider existed and stayed on the provider step.
 func (s *Server) providerCatalogOrBuild(cwd string) *providerCatalog {
-	if catalog := s.cachedProviderCatalog(cwd); catalog != nil {
+	catalog, gooseStale := s.cachedProviderCatalogState(cwd)
+	if catalog != nil {
+		if len(gooseStale) > 0 {
+			s.startGooseCatalogRefresh(cwd, gooseStale)
+		}
 		return catalog
 	}
 	// A workspace without its own catalog reads the host one without waiting for a probe. Build its
 	// own snapshot in the background because provider discovery can differ between checkouts.
 	if cwd != "" {
-		if catalog := s.cachedProviderCatalog(""); catalog != nil {
+		host, hostGooseStale := s.cachedProviderCatalogState("")
+		if host != nil {
+			if len(hostGooseStale) > 0 {
+				s.startGooseCatalogRefresh("", hostGooseStale)
+			}
 			s.startProviderCatalogBuild(cwd)
-			return catalog
+			return host
 		}
 	}
 	catalog, stored := s.cacheStaticProviderCatalog(cwd)
@@ -798,13 +873,37 @@ func (s *Server) providerCatalogOrBuild(cwd string) *providerCatalog {
 	return catalog
 }
 
+func (s *Server) startGooseCatalogRefresh(cwd string, ids []string) {
+	ctx := s.backgroundContext()
+	if ctx.Err() != nil {
+		return
+	}
+	s.providerCatalogMu.Lock()
+	if s.providerCatalogCacheClosed {
+		s.providerCatalogMu.Unlock()
+		return
+	}
+	s.providerCatalogBuildWg.Add(1)
+	s.providerCatalogMu.Unlock()
+	go func() {
+		defer s.providerCatalogBuildWg.Done()
+		if ctx.Err() != nil {
+			return
+		}
+		cfg := s.store.LoadDaemonConfig()
+		_, _ = s.rebuildProviderCatalog(ctx, cfg, cwd, ids, catalogRefreshManual)
+	}()
+}
+
 // cacheStaticProviderCatalog stores the spec-only catalog unless a probing build got there first.
 //
 // Storing it is what keeps a burst of cold requests from each running the availability probes, and
 // what lets `providerCatalogOrBuild` tell "no catalog yet" from "cache is warm". It reports whether
 // this call stored the catalog, which is also when a background build has to start.
 func (s *Server) cacheStaticProviderCatalog(cwd string) (*providerCatalog, bool) {
-	catalog := s.buildCatalog(s.store.LoadDaemonConfig(), nil)
+	cfg := s.store.LoadDaemonConfig()
+	catalog := s.buildCatalog(cfg, nil)
+	catalog.baseConfigIdentity = providerCatalogConfigHash(cfg, s.piCommand)
 	key := providerCatalogKey(cwd)
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
@@ -892,7 +991,7 @@ func (s *Server) backgroundContext() context.Context {
 	return context.Background()
 }
 
-// payload renders the catalog as the body of get_providers_snapshot_response.
+// payload renders the catalog as the body of provider.snapshot.get.response.
 func (c *providerCatalog) payload(requestID, cwd string, notModified bool) map[string]any {
 	if notModified {
 		// The envelope still identifies the catalog: the client reuses the cached body and needs
@@ -937,7 +1036,6 @@ func (s *Server) startProviderCatalogRefreshScheduler() {
 	ctx := s.backgroundContext()
 	s.providerCatalogSchedule = newProviderRefreshSchedule(ctx, providerCatalogRefreshInterval, systemProviderRefreshTimers{}, s.refreshBackgroundProviderCatalog)
 	s.notifyProviderCatalogRefresh()
-	context.AfterFunc(ctx, s.providerCatalogSchedule.stop)
 }
 
 func (s *Server) backgroundProviderCatalogIDs(catalog *providerCatalog, cfg map[string]any) []string {
@@ -950,8 +1048,8 @@ func (s *Server) backgroundProviderCatalogIDs(catalog *providerCatalog, cfg map[
 			continue
 		}
 		providerConfig, _ := configured[id].(map[string]any)
-		spec := providers.ResolveProviderSpecWithConfig(id, providerConfig)
-		if spec.CatalogRefreshPolicy() == providers.CatalogRefreshOnDemand {
+		spec, _, err := providers.ProviderSpecForLaunch(id, providerConfig)
+		if err != nil || spec.CatalogRefreshPolicy() == providers.CatalogRefreshOnDemand {
 			continue
 		}
 		ids = append(ids, id)

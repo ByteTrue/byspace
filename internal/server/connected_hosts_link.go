@@ -24,7 +24,6 @@ type hostLinkServerInfo struct {
 	ServerID    string
 	Version     string
 	Permissions []string
-	Features    map[string]bool
 }
 
 type hostLinkResponse struct {
@@ -157,17 +156,6 @@ func (r *connectedHosts) waitRetry(ctx context.Context, delay time.Duration) boo
 	}
 }
 
-func acceptanceRetryDelayMs(failures int) time.Duration {
-	delay := 1500 * time.Millisecond
-	for i := 0; i < failures && delay < 30*time.Second; i++ {
-		delay *= 2
-	}
-	if delay > 30*time.Second {
-		delay = 30 * time.Second
-	}
-	return delay
-}
-
 func connectionRetryDelayMs(failures int) time.Duration {
 	delay := 1500 * time.Millisecond
 	for i := 0; i < failures && delay < 30*time.Second; i++ {
@@ -181,7 +169,6 @@ func connectionRetryDelayMs(failures int) time.Duration {
 
 func (r *connectedHosts) runLink(ctx context.Context, registrationID string, generation uint64, live *hostLinkLive) {
 	failures := 0
-	unsupportedFailures := 0
 	for {
 		if ctx.Err() != nil {
 			return
@@ -204,16 +191,6 @@ func (r *connectedHosts) runLink(ctx context.Context, registrationID string, gen
 			if attemptErr.terminal {
 				r.setTerminalError(registrationID, generation, attemptErr.code, attemptErr.message)
 				return
-			}
-			if attemptErr.unsupported {
-				delay := acceptanceRetryDelayMs(unsupportedFailures)
-				unsupportedFailures++
-				next := formatHostTime(time.Now().Add(delay))
-				r.setOfflineState(registrationID, generation, "unsupported_capability", attemptErr.message, &next)
-				if !r.waitRetry(ctx, delay) {
-					return
-				}
-				continue
 			}
 			delay := connectionRetryDelayMs(failures)
 			failures++
@@ -241,7 +218,6 @@ func (r *connectedHosts) runLink(ctx context.Context, registrationID string, gen
 			continue
 		}
 		failures = 0
-		unsupportedFailures = 0
 		// Accepted: consume frames until the connection drops.
 		readErr := conn.readStream(ctx)
 		conn.close()
@@ -375,14 +351,6 @@ func parseHostLinkServerInfo(payload map[string]any) hostLinkServerInfo {
 		for _, raw := range rawPermissions {
 			if permission, ok := raw.(string); ok {
 				info.Permissions = append(info.Permissions, permission)
-			}
-		}
-	}
-	info.Features = map[string]bool{}
-	if features, ok := payload["features"].(map[string]any); ok {
-		for key, value := range features {
-			if enabled, ok := value.(bool); ok {
-				info.Features[key] = enabled
 			}
 		}
 	}
@@ -914,11 +882,6 @@ func (route *hostLinkOutboundRoute) receiveFrame(data string) {
 				route.closeWith("server_id_mismatch", "Host identity changed; explicit replacement required")
 				return
 			}
-			features, _ := payload["features"].(map[string]any)
-			if features == nil || features["connectedHosts"] != true {
-				route.closeWith("unsupported_capability", "Update the destination daemon")
-				return
-			}
 			if !route.markVerified() {
 				return
 			}
@@ -968,5 +931,3 @@ func (route *hostLinkOutboundRoute) finish(code, message string) {
 func (route *hostLinkOutboundRoute) closeLocal() {
 	route.closeWith("host_offline", route.disconnectedMessage())
 }
-
-var _ = strings.TrimSpace

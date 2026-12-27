@@ -4,16 +4,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { useDraftStore } from "@/stores/draft-store";
-import type { AttachmentMetadata } from "@/attachments/types";
+
 import { createWorkspaceFileAttachment } from "@/attachments/workspace-file";
+import type { AttachmentMetadata } from "@/types/attachment";
+import type { DraftRecord } from "@/stores/draft-store/state";
 
 const { asyncStorage } = vi.hoisted(() => ({
   asyncStorage: new Map<string, string>(),
 }));
-
-vi.hoisted(() => {
-  (globalThis as unknown as { __DEV__: boolean }).__DEV__ = false;
-});
 
 vi.mock("@/platform/local-storage-async", () => ({
   default: {
@@ -127,7 +125,6 @@ afterEach(async () => {
 });
 
 let useAgentInputDraft: typeof import("./input-draft").useAgentInputDraft;
-type DraftRecordForTest = ReturnType<typeof useDraftStore.getState>["drafts"][string];
 
 beforeAll(async () => {
   Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", {
@@ -306,14 +303,15 @@ describe("useAgentInputDraft live contract", () => {
       storageKey: "attachments/existing-image",
       createdAt: 10,
     };
+    const record: DraftRecord = {
+      input: { text: "existing text", attachments: [{ kind: "image", metadata: image }] },
+      lifecycle: "active",
+      updatedAt: Date.now(),
+      version: 1,
+    };
     useDraftStore.setState({
       drafts: {
-        "draft:workspace-file": {
-          input: { text: "existing text", attachments: [{ kind: "image", metadata: image }] },
-          lifecycle: "active",
-          updatedAt: Date.now(),
-          version: 1,
-        } as unknown as DraftRecordForTest,
+        "draft:workspace-file": record,
       },
     });
 

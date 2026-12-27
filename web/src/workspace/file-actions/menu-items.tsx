@@ -10,7 +10,7 @@ import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import { ContextMenuItem, ContextMenuSeparator } from "@/ui/context-menu";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/ui/dropdown-menu";
-import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { ShortcutKey } from "@/lib/format-shortcut";
 import { Shortcut } from "@/widgets/shortcut";
 import type { WorkspaceFileAction, WorkspaceFileActionId } from "./internal/commands";
 

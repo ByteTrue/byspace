@@ -10,7 +10,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
-// agentEnv is the environment an agent's own subprocesses inherit.
+// agentEnvForLaunch builds the environment an agent's own subprocesses inherit.
 //
 // An agent reaches the daemon through `byspace`, and it has no other way to learn which daemon
 // that is: the CLI's default is the packaged 6777, which is the wrong one for a repo home on
@@ -22,31 +22,15 @@ import (
 //
 // The per-agent credential is private to the daemon and the launched agent. It authenticates
 // Chief session calls without placing the credential in public agent records or protocol snapshots.
-func (s *Server) agentEnv(rec store.AgentRecord) []string {
-	credential := ""
-	if rec.ID != "" {
-		credential, _ = s.ensureAgentCredential(rec.ID)
-	}
-	return s.agentEnvWithCredential(rec, credential)
-}
-
-func (s *Server) agentEnvForLaunch(rec store.AgentRecord) ([]string, error) {
+func (s *Server) agentEnvForLaunch(rec store.AgentRecord, config map[string]any) ([]string, error) {
 	credential, err := s.ensureAgentCredential(rec.ID)
 	if err != nil {
 		return nil, err
 	}
-	return s.agentEnvWithCredential(rec, credential), nil
+	return s.agentEnvForConfig(rec, credential, os.Environ(), config), nil
 }
 
-func (s *Server) agentEnvWithCredential(rec store.AgentRecord, credential string) []string {
-	return s.agentEnvFrom(rec, credential, os.Environ())
-}
-
-func (s *Server) agentEnvFrom(rec store.AgentRecord, credential string, base []string) []string {
-	var providerConfig map[string]any
-	if s.store != nil {
-		providerConfig = s.providerConfigFor(rec.Provider)
-	}
+func (s *Server) agentEnvForConfig(rec store.AgentRecord, credential string, base []string, providerConfig map[string]any) []string {
 	var sessionEnv map[string]string
 	if rec.Config != nil {
 		sessionEnv = rec.Config.Env
@@ -137,8 +121,7 @@ func dialableAddr(listen string) string {
 	if err != nil {
 		return ""
 	}
-	switch host {
-	case "", "0.0.0.0", "::":
+	if host == "" || isUnspecifiedHost(host) {
 		host = "127.0.0.1"
 	}
 	return net.JoinHostPort(host, port)

@@ -4,13 +4,9 @@ import type { ComposerAttachment } from "@/attachments/types";
 import { splitComposerAttachmentsForSubmit } from "@/composer/attachments/submit";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { handoffCreatedAgentMessageSubmission } from "@/composer/submission/writer";
-import {
-  createUserMessage,
-  generateMessageId,
-  type StreamItem,
-  type UserMessageImageAttachment,
-} from "@/types/stream";
-import type { AgentAttachment } from "@/protocol/messages";
+import { createUserMessage, generateMessageId } from "@/timeline/stream";
+import type { StreamItem, UserMessageImageAttachment } from "@/types/stream";
+import type { AgentAttachment } from "@/protocol/agent-attachments";
 import type { PendingMessageSubmission } from "@/composer/submission/model";
 
 const EMPTY_STREAM_ITEMS: StreamItem[] = [];

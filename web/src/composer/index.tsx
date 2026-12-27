@@ -4,9 +4,7 @@
 // Converted from the Expo file by archive/expo-app:web/scripts/port/composer.py; edit it directly.
 import type { ProviderSwitch } from "@/protocol/messages";
 import {
-  beginProviderSwitch,
   failProviderSwitch,
-  endProviderSwitch,
   settleCommittedProviderSwitch,
   captureProviderSwitch,
   settleProviderSwitch,
@@ -55,8 +53,8 @@ import { KeyboardTranslateView } from "@/keyboard/translate-view";
 import { useImageAttachmentPicker } from "@/composer/use-image-attachment-picker";
 import { selectAgentTurnPresentation, useSessionStore } from "@/stores/session-store";
 import { useFilePicker } from "@/hooks/use-file-picker";
-import { useFileDrop } from "@/components/file-drop/use-file-drop";
-import type { DroppedItem } from "@/components/file-drop/types";
+import { useFileDrop } from "@/attachments/file-drop/use-file-drop";
+import type { DroppedItem } from "@/attachments/file-drop/types";
 import {
   MessageInput,
   type AttachmentMenuItem,
@@ -106,7 +104,7 @@ import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
 import type { MessageInputKeyboardActionKind } from "@/keyboard/actions";
 import type { FailedMessage } from "@/composer/outbox";
-import { generateMessageId } from "@/types/stream";
+import { generateMessageId } from "@/timeline/stream";
 import { trackOutboxSend } from "@/composer/track-outbox-send";
 import { submitAgentInput } from "@/composer/submit";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
@@ -116,7 +114,6 @@ import { RenderProfile } from "@/performance/render-profiler";
 import { AfterPaintPublication } from "@/composer/after-paint-publication";
 import type { ForgeSearchItem } from "@/protocol/messages";
 import type {
-  AttachmentMetadata,
   ComposerAttachment,
   UserComposerAttachment,
   WorkspaceFileComposerAttachment,
@@ -161,6 +158,7 @@ import {
 } from "@/attachments/workspace-file-drag";
 import { withTheme } from "@/app/theme-object";
 import { Button } from "@/ui/button";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 const composerImageAttachmentPersister: Pick<
   AttachmentPersister,
@@ -1107,7 +1105,7 @@ function ComposerContentImpl({
     text: userInput,
     remoteUrl: resolveCheckoutRemoteUrl(checkoutStatusQuery.status),
     attachments,
-    connection,
+    connection: connection?.workspaceGit ?? null,
     isConnected,
     serverId,
     cwd,
@@ -1174,7 +1172,7 @@ function ComposerContentImpl({
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const check = async (id: string, attempt = 0) => {
       try {
-        const status = await connection.getMessageDelivery(agentId, id);
+        const status = await connection.agent.getMessageDelivery(agentId, id);
         if (cancelled) return;
         if (status === "accepted") return dismissRetry(id);
         if (status === "unknown") {
@@ -1394,7 +1392,9 @@ function ComposerContentImpl({
       if (!connection) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      if (providerSwitch) beginProviderSwitch(serverId, targetAgentId);
+      const releaseQueue = providerSwitch
+        ? getHostRuntimeStore().holdQueuedAgentMessages(serverId, targetAgentId)
+        : undefined;
       try {
         await dispatchComposerAgentMessage({
           connection,
@@ -1419,7 +1419,7 @@ function ComposerContentImpl({
             serverId,
             targetAgentId,
             providerSwitch,
-            connection,
+            connection.agent,
           );
           if (error) setSendError(error);
         }
@@ -1427,10 +1427,7 @@ function ComposerContentImpl({
         if (providerSwitch) failProviderSwitch(serverId, targetAgentId, error);
         throw error;
       } finally {
-        if (providerSwitch) {
-          endProviderSwitch(serverId, targetAgentId);
-          getHostRuntimeStore().drainQueuedAgentMessage(serverId, targetAgentId);
-        }
+        releaseQueue?.(true);
       }
       onAttentionPromptSend?.();
     };
@@ -1691,7 +1688,10 @@ function ComposerContentImpl({
 
       setIsUploadingFile(true);
       try {
-        const uploaded = await uploadFileAttachments({ connection, files });
+        const uploaded = await uploadFileAttachments({
+          connection: connection.workspaceGit,
+          files,
+        });
         addFiles(uploaded);
       } catch (error) {
         console.error("[Composer] Failed to upload file:", error);
@@ -1776,7 +1776,7 @@ function ComposerContentImpl({
   const handleCancelAgent = useCallback(() => {
     const targetAgentId = agentIdRef.current;
     const cancellation = cancelComposerAgent({
-      connection,
+      connection: connection?.agent ?? null,
       agentId: targetAgentId,
       isAgentRunning,
       isCancellingAgent,
@@ -1958,7 +1958,7 @@ function ComposerContentImpl({
 
   const githubSearchQueryTrimmed = githubSearchQuery.trim();
   const githubSearchResultsQuery = useForgeSearchQuery({
-    connection,
+    connection: connection?.workspaceGit ?? null,
     serverId,
     cwd,
     query: githubSearchQueryTrimmed,

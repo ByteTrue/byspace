@@ -87,7 +87,7 @@ func TestChiefCronUsesExactSessionKeyWithoutMutatingMain(t *testing.T) {
 		prompted:       make(chan struct{}),
 	}
 	srv.mu.Lock()
-	srv.agents[sideRec.ID] = &managedPi{record: *sideRec, session: sideSession}
+	srv.agents[sideRec.ID] = &managedAgent{record: *sideRec, session: sideSession}
 	srv.mu.Unlock()
 
 	errCh := make(chan error, 1)
@@ -113,7 +113,7 @@ func TestChiefCronUsesExactSessionKeyWithoutMutatingMain(t *testing.T) {
 		prompted:       make(chan struct{}),
 	}
 	srv.mu.Lock()
-	srv.agents[sideRec.ID] = &managedPi{record: *sideRec, session: defaultSession}
+	srv.agents[sideRec.ID] = &managedAgent{record: *sideRec, session: defaultSession}
 	srv.mu.Unlock()
 	srv.store.SaveDaemonConfig(map[string]any{
 		"chief": map[string]any{"telegram": map[string]any{"defaultSessionKey": "telegram:42:topic:7"}},
@@ -162,7 +162,7 @@ func TestChiefCronLegacyJobUsesTelegramDefaultChatID(t *testing.T) {
 		promptText:     make(chan string, 1),
 	}
 	srv.mu.Lock()
-	srv.agents[rec.ID] = &managedPi{record: *rec, session: session}
+	srv.agents[rec.ID] = &managedAgent{record: *rec, session: session}
 	srv.mu.Unlock()
 	srv.store.SaveDaemonConfig(map[string]any{
 		"chief": map[string]any{"telegram": map[string]any{"defaultChatId": 42}},
@@ -221,7 +221,7 @@ func TestChiefAutomaticPromptsWaitForTurnCompletion(t *testing.T) {
 				ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: rec.Cwd}),
 				prompted:       make(chan struct{}),
 			}
-			mp := &managedPi{record: rec, session: session}
+			mp := &managedAgent{record: rec, session: session}
 			srv.mu.Lock()
 			srv.agents[rec.ID] = mp
 			srv.mu.Unlock()
@@ -382,7 +382,7 @@ func TestChiefCronWithoutSessionPromptsMainSession(t *testing.T) {
 		prompted:       make(chan struct{}),
 		promptText:     make(chan string, 1),
 	}
-	mp := &managedPi{record: rec, session: session}
+	mp := &managedAgent{record: rec, session: session}
 	srv.mu.Lock()
 	srv.agents[rec.ID] = mp
 	srv.mu.Unlock()
@@ -443,7 +443,7 @@ func TestChiefAutomaticTurnReturnsFailure(t *testing.T) {
 		ManagedSession: providers.StartMockSession(providers.MockLaunchOptions{Cwd: rec.Cwd}),
 		prompted:       make(chan struct{}),
 	}
-	mp := &managedPi{record: rec, session: session}
+	mp := &managedAgent{record: rec, session: session}
 	srv.mu.Lock()
 	srv.agents[rec.ID] = mp
 	srv.mu.Unlock()

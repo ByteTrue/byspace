@@ -31,13 +31,13 @@ Relay is off on new installations until you enable an endpoint. Turn it on expli
 
 ### How it works
 
-1. The daemon generates a persistent ECDH keypair and stores it in `$BYSPACE_HOME/daemon-keypair.json`
+1. The daemon generates a persistent Curve25519 keypair and stores it in `$BYSPACE_HOME/daemon-keypair.json`
 2. When you scan the QR code or click a Pairing link, your phone receives the daemon's public key and the Relay endpoint that link names
 3. Your phone sends a handshake message with its own public key. The daemon will not accept any commands until this handshake completes.
 4. Each side combines its Curve25519 key with the peer public key, then uses the resulting NaCl
    `box` channel for XSalsa20-Poly1305 protected payloads.
 
-The relay sees only: IP addresses, timing, message sizes, and session IDs. It cannot read message contents, forge messages, or derive encryption keys from observing the handshake.
+The relay sees only: IP addresses, timing, message sizes, session and route IDs, and the plaintext `e2ee_hello` / `e2ee_ready` handshake frames (which contain only public keys and, in `e2ee_ready`, a per-session challenge nonce). It cannot read message contents, forge messages, or derive encryption keys from observing the handshake.
 
 ### Why the relay can't attack you
 
@@ -86,9 +86,7 @@ Configure via `daemon.hostnames` in `config.json`:
 
 By default, anyone who can reach the daemon's listening address can connect. On localhost this is fine, only local processes have access. But if you bind to a network interface (e.g. your LAN IP or `0.0.0.0`), or if you don't fully trust your local network, you can require a password.
 
-When a password is configured, all HTTP requests must include an `Authorization: Bearer <password>` header and all WebSocket connections must authenticate via subprotocol. Unauthenticated requests receive a `401 Unauthorized` response. Only the `/api/health` liveness endpoint is exempt, so that process supervisors and load balancers can probe without credentials.
-
-If you enable the [bundled web UI](/docs/web-ui), its static files are also served without the password so the login screen can render. This is by design, the API and WebSocket still require authentication before any agent data is returned or any command runs. Set a password before binding the daemon to a network so the data behind the page stays protected.
+When a password is configured, every daemon API HTTP request must include an `Authorization: Bearer <password>` header. WebSocket clients prove a credential in the `hello` frame after the socket opens: the host password, an enrolled Ed25519 device key proof, an invitation, an owner-IPC local credential, or an agent credential. Missing, incorrect, revoked, expired, or unsupported admissions receive a structured `hello.rejected` frame (reason, accepted methods, optional message and recovery action) before the socket closes. Health checks, CORS preflight, OAuth/MCP routes (which enforce their own credentials), and the bundled web UI's static files are exempt, so the login screen can render; the API and WebSocket still require authentication before any agent data is returned or any command runs. Set a password before binding the daemon to a network so the data behind the page stays protected.
 
 The password is stored as a bcrypt hash in `config.json`, the daemon never stores it in plaintext. See [Configuration](/docs/configuration#password-authentication) for setup instructions.
 

@@ -122,13 +122,13 @@ class WireMonitor {
       this.records.some(
         (record) =>
           record.direction === "received" &&
-          record.type === "fetch_agents_response" &&
+          record.type === "agent.list.response" &&
           record.hasMore === false,
       ) &&
       this.records.some(
         (record) =>
           record.direction === "received" &&
-          record.type === "fetch_workspaces_response" &&
+          record.type === "workspace.list.response" &&
           record.hasMore === false,
       )
     );
@@ -150,8 +150,7 @@ class WireMonitor {
         .filter(
           (record) =>
             record.direction === "received" &&
-            (record.type === "fetch_agents_response" ||
-              record.type === "fetch_workspaces_response"),
+            (record.type === "agent.list.response" || record.type === "workspace.list.response"),
         )
         .map((record) => ({
           phase: record.phase,
@@ -272,7 +271,7 @@ function readMessageRequestId(message: {
 
 function isProviderSnapshotMessage(messageType: string | null): boolean {
   return (
-    messageType === "get_providers_snapshot_response" || messageType === "providers_snapshot_update"
+    messageType === "provider.snapshot.get.response" || messageType === "providers_snapshot_update"
   );
 }
 

@@ -267,6 +267,17 @@ export const zhCN: TranslationResources = {
       unknownError: "未知错误",
     },
   },
+  agentArchive: {
+    failure: {
+      title: "无法归档 Agent",
+      connection: "主机连接不可用。请检查连接后重试。",
+      chiefSession: "Chief 主会话无法归档。",
+      notFound: "此 Agent 已不存在，可能已被归档或删除。",
+      permission: "当前会话没有归档此 Agent 的权限。",
+      storage: "主机无法保存归档。请确认其 BySpace 目录可写，然后重试。",
+      unknown: "主机在归档时出错。请检查主机后重试。",
+    },
+  },
   agentPanel: {
     states: {
       notFound: "未找到 Agent",
@@ -702,6 +713,9 @@ export const zhCN: TranslationResources = {
         reloadedAgent: "已重新加载 Agent",
         failedToReloadAgent: "重新加载 Agent 失败",
         failedToCloseAgent: "关闭 Agent 失败",
+        bulkArchiveFailedTitle_one: "无法关闭 {{count}} 个 Agent 标签页",
+        bulkArchiveFailedTitle_other: "无法关闭 {{count}} 个 Agent 标签页",
+        bulkArchiveFailed: "主机无法归档这些 Agent。相关标签页仍保持打开。请检查主机后重试。",
       },
       confirmations: {
         discardDraftTitle: "丢弃草稿？",
@@ -1665,8 +1679,6 @@ export const zhCN: TranslationResources = {
       alwaysOn: "始终开启，因为此主机已接受 Tailscale 连接",
       socket: "已关闭，因为此主机监听的是本地套接字",
       launch: "由启动此主机的命令控制",
-      update: "更新此主机以使用 Tailscale",
-      updateDocs: "如何更新",
       address: "在已连接 Tailscale 的手机上，用此地址添加主机",
       statusError: "无法检查 Tailscale",
       turnOnError: "无法开启 Tailscale",
@@ -1836,8 +1848,6 @@ export const zhCN: TranslationResources = {
       loading: "正在加载设备...",
       empty: "没有已连接的设备",
       unavailable: "无法加载设备",
-      updateTitle: "更新此主机以查看已连接设备",
-      updateHint: "此主机暂不上报已连接设备",
       permissionTitle: "需要访问管理权限",
       permissionHint: "当前会话没有查看已连接设备的权限",
       errorTitle: "无法加载设备",
@@ -1875,7 +1885,6 @@ export const zhCN: TranslationResources = {
       local: "本地",
       tailscale: "Tailscale",
       relay: "中继",
-      hub: "Hub",
       via: "经 {{host}}",
       viaHost: "经主机",
       direct: "直连",
@@ -1884,8 +1893,6 @@ export const zhCN: TranslationResources = {
       desktop: "桌面端",
       web: "网页端",
       mobile: "移动端",
-      hub: "Hub",
-      plugin: "插件",
       client: "客户端",
       host: "主机",
     },
@@ -1895,7 +1902,6 @@ export const zhCN: TranslationResources = {
       openAccess: "开放访问",
       deviceKey: "设备密钥",
       agent: "Agent",
-      hub: "Hub",
     },
     time: {
       justNow: "刚刚",
@@ -1983,17 +1989,9 @@ export const zhCN: TranslationResources = {
       title: "访问已撤销",
       description: "所有者已移除你对此主机的访问权限。请向其索取新的邀请。",
     },
-    deviceRevoked: {
-      title: "设备访问权限已撤销",
-      description: "{{hostName}} 不再接受此设备。请向所有者索取新的邀请。",
-    },
     deviceNotVerified: {
       title: "设备验证失败",
       description: "{{hostName}} 无法验证此设备。请向所有者索取新的邀请。",
-    },
-    inviteUsed: {
-      title: "邀请已被使用",
-      description: "此邀请已被使用或取消。请向所有者索取新的邀请。",
     },
     inviteExpired: {
       title: "邀请已过期",
@@ -3949,7 +3947,6 @@ export const zhCN: TranslationResources = {
   mcpServer: {
     title: "MCP 服务器",
     unavailable: "连接到此主机后才能更改 MCP 服务器。",
-    unsupported: "更新此主机以运行 MCP 服务器。",
     loadFailed: "无法加载 MCP 服务器：{{message}}",
     server: {
       section: "服务器",
@@ -4066,7 +4063,6 @@ export const zhCN: TranslationResources = {
       docs: "{{app}} MCP 文档",
       needsPublic: "{{app}} 从互联网连接。请先添加隧道或自定义 URL。",
       needsSignIn: "{{app}} 无法发送令牌。请先开启 OAuth。",
-      needsHostUpdate: "请更新此主机，以便 {{app}} 可以登录。",
       tokenSteps: {
         hermes:
           "在下方创建令牌。\n将下方配置添加到 ~/.hermes/config.yaml。\n在 Hermes 中运行 /reload mcp，或开始新会话。",

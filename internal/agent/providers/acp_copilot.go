@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"context"
 	"slices"
 	"sort"
 	"strings"
@@ -54,9 +55,6 @@ func copilotInitialModel(requested, current string) string {
 }
 
 func (s *ACPSession) normalizeCopilotCatalogLocked() {
-	if s.provider != "copilot" {
-		return
-	}
 	allowAll := false
 	for _, raw := range s.configOptions {
 		option, _ := raw.(map[string]any)
@@ -134,6 +132,31 @@ func (s *ACPSession) normalizeCopilotCatalogLocked() {
 			option["currentValue"] = copilotAgentModeID
 		}
 	}
+}
+
+func (s *ACPSession) setCopilotMode(ctx context.Context, modeID string) error {
+	if modeID == copilotAllowAllModeID {
+		if err := s.setSelection(ctx, "mode", copilotAgentModeID); err != nil {
+			return err
+		}
+		if err := s.setACPConfigID(ctx, copilotAllowAllConfigID, "on"); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		s.modeID = copilotAllowAllModeID
+		s.mu.Unlock()
+		return nil
+	}
+	modeID = copilotModeID(modeID)
+	s.mu.Lock()
+	leavingAllowAll := s.modeID == copilotAllowAllModeID
+	s.mu.Unlock()
+	if leavingAllowAll {
+		if err := s.setACPConfigID(ctx, copilotAllowAllConfigID, "off"); err != nil {
+			return err
+		}
+	}
+	return s.setSelection(ctx, "mode", modeID)
 }
 
 func copilotModeID(modeID string) string {

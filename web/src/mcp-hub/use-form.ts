@@ -9,7 +9,7 @@ import { mcpHubFormLoad, openMcpHubForm } from "./form-model";
 // the model's update and hands the answer back to it.
 export function useMcpHubForm(serverId: string) {
   const queryClient = useQueryClient();
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.mcp ?? null;
   const connected = useHostRuntimeIsConnected(serverId);
   const queryKey = useMemo(() => ["host", serverId, "mcp-hub-config"] as const, [serverId]);
   const query = useFetchQuery<McpHubConfigPayload, Error>({

@@ -4,6 +4,9 @@ package server
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -132,5 +135,84 @@ func TestOwnerIPCWindowsPipeHasOwnerOnlyDACL(t *testing.T) {
 	if conn, err := DialOwnerEndpoint(ctx, spec.endpoint); err == nil {
 		_ = conn.Close()
 		t.Fatal("named pipe still accepts connections after the owner listener closed")
+	}
+}
+
+func TestOwnerIPCWindowsEndpointCanonicalizesHomePath(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "BySpace Home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want, err := resolveOwnerEndpoint(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	variants := []struct {
+		name string
+		path string
+	}{
+		{"upper case", strings.ToUpper(home)},
+		{"lower case", strings.ToLower(home)},
+		{"trailing separator", home + string(filepath.Separator)},
+		{"dot segment", filepath.Join(home, ".", "child", "..")},
+	}
+	for _, tc := range variants {
+		got, err := resolveOwnerEndpoint(tc.path)
+		if err != nil {
+			t.Fatalf("%s %q: %v", tc.name, tc.path, err)
+		}
+		if got.endpoint != want.endpoint {
+			t.Fatalf("%s path %q resolves to %q, want %q", tc.name, tc.path, got.endpoint, want.endpoint)
+		}
+	}
+
+	alias := filepath.Join(t.TempDir(), "alias")
+	if output, err := exec.Command("cmd", "/c", "mklink", "/J", alias, home).CombinedOutput(); err != nil {
+		t.Fatalf("create directory junction: %v\n%s", err, output)
+	}
+	throughAlias, err := resolveOwnerEndpoint(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if throughAlias.endpoint != want.endpoint {
+		t.Fatalf("junction %q resolves to %q, want the same endpoint as %q (%q)", alias, throughAlias.endpoint, home, want.endpoint)
+	}
+}
+
+func TestOwnerIPCWindowsPipeDialNormalizesEndpointCase(t *testing.T) {
+	if got := normalizeOwnerPipeEndpoint(`\\.\PIPE\BySpace-Owner-AbC`); got != `\\.\pipe\byspace-owner-abc` {
+		t.Fatalf("normalized pipe endpoint = %q, want lowercase canonical form", got)
+	}
+	home := t.TempDir()
+	ln, err := StartOwnerListener(home)
+	if err != nil {
+		t.Fatalf("StartOwnerListener: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	accepted := make(chan error, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err == nil {
+			_ = conn.Close()
+		}
+		accepted <- err
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	upper := strings.ToUpper(ln.Endpoint())
+	conn, err := DialOwnerEndpoint(ctx, upper)
+	if err != nil {
+		t.Fatalf("DialOwnerEndpoint(%q): %v", upper, err)
+	}
+	_ = conn.Close()
+	select {
+	case err := <-accepted:
+		if err != nil {
+			t.Fatalf("accept: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("listener did not accept mixed-case pipe dial")
 	}
 }

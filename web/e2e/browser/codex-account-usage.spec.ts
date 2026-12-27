@@ -39,20 +39,20 @@ test("Codex settings keep native account observations separate and show last-goo
   const session = await seedWorkspace({ repoPrefix: "codex-quota-" });
   const connection = await connectToDaemon<DaemonConnection>({ connectionIdPrefix: "codex-quota" });
   try {
-    const first = await session.connection.createAgent({
+    const first = await session.connection.agent.createAgent({
       provider: "codex",
       cwd: session.repoPath,
       workspaceId: session.workspaceId,
       title: "Quota A",
     });
-    const second = await session.connection.createAgent({
+    const second = await session.connection.agent.createAgent({
       provider: "codex",
       cwd: session.repoPath,
       workspaceId: session.workspaceId,
       title: "Quota B",
     });
-    await session.connection.sendAgentMessage(first.id, "account-a");
-    await session.connection.sendAgentMessage(second.id, "account-b");
+    await session.connection.agent.sendAgentMessage(first.id, "account-a");
+    await session.connection.agent.sendAgentMessage(second.id, "account-b");
     await expect
       .poll(async () => {
         const result = await connection.listProviderAccountUsage();
@@ -88,7 +88,7 @@ test("Codex settings keep native account observations separate and show last-goo
       fullPage: true,
     });
 
-    await session.connection.sendAgentMessage(first.id, "unavailable");
+    await session.connection.agent.sendAgentMessage(first.id, "unavailable");
     await expect
       .poll(async () => {
         const result = await connection.listProviderAccountUsage();
@@ -100,7 +100,7 @@ test("Codex settings keep native account observations separate and show last-goo
     await expect(firstCard).toContainText("37%");
     await expect(secondCard).not.toContainText("Last successful observation:");
 
-    await session.connection.sendAgentMessage(first.id, "change-account");
+    await session.connection.agent.sendAgentMessage(first.id, "change-account");
     await expect
       .poll(async () => {
         const result = await connection.listProviderAccountUsage();

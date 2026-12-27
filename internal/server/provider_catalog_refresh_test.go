@@ -82,7 +82,7 @@ func TestPiCatalogCacheTracksWorkspaceHostWorkspace(t *testing.T) {
 
 func requirePiModel(t *testing.T, srv *Server, cwd, want string) {
 	t.Helper()
-	models := srv.probePiModelsInCwd(t.Context(), cwd)
+	models := srv.discoveredModels(t.Context(), "pi", cwd)
 	hasExpectedModel := len(models) == 1 && models[0].ID == want
 	if !hasExpectedModel {
 		t.Fatalf("Pi models for %q = %#v, want only %q", cwd, models, want)
@@ -320,7 +320,7 @@ func TestProviderSettingsRefreshUpdatesWorkspaceCatalogs(t *testing.T) {
 	srv.storeProviderCatalog("", &providerCatalog{hash: "psh_old_host", gooseFingerprint: fingerprint})
 	srv.storeProviderCatalog(project, &providerCatalog{hash: "psh_old_project", gooseFingerprint: fingerprint})
 	raw, _ := json.Marshal(map[string]any{
-		"type":      "refresh_providers_snapshot_request",
+		"type":      "provider.snapshot.refresh.request",
 		"requestId": "refresh-settings",
 		"providers": []string{"pi"},
 	})

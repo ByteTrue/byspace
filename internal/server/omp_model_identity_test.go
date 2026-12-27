@@ -65,7 +65,7 @@ func TestOMPModelIdentityPeer(t *testing.T) {
 	}
 }
 
-func ompModelIdentityServer(t *testing.T, model string) (*Server, *managedPi) {
+func ompModelIdentityServer(t *testing.T, model string) (*Server, *managedAgent) {
 	t.Helper()
 	binary, err := os.Executable()
 	if err != nil {
@@ -92,14 +92,14 @@ func ompModelIdentityServer(t *testing.T, model string) (*Server, *managedPi) {
 		cfg.MCPServers = nil
 		return providers.StartProviderSession(cfg)
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return srv, mp
 }
 
-func assertOMPModelIdentity(t *testing.T, mp *managedPi, want string) {
+func assertOMPModelIdentity(t *testing.T, mp *managedAgent, want string) {
 	t.Helper()
 	state, err := mp.session.GetState(t.Context())
 	if err != nil {

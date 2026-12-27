@@ -160,12 +160,7 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
   const handleDismiss = useCallback(() => {
     if (!questions) return;
     setRespondingAction("dismiss");
-    if (
-      !isElicitation &&
-      permission.request.provider !== "opencode" &&
-      shouldSubmitEmptyOnDismiss(questions) &&
-      formRef.current
-    ) {
+    if (shouldSubmitEmptyOnDismiss(questions) && formRef.current) {
       onRespond({
         behavior: "allow",
         updatedInput: {
@@ -176,7 +171,7 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
       return;
     }
     onRespond({ behavior: "deny", message: "Dismissed by user" });
-  }, [isElicitation, onRespond, permission.request.input, permission.request.provider, questions]);
+  }, [onRespond, permission.request.input, questions]);
 
   if (!questions) return null;
   const dismissLabel = resolveDismissLabel(questions, t("common.actions.dismiss"));

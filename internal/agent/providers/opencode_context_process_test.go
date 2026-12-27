@@ -122,7 +122,7 @@ func TestOpenCodeOwnedMCPProcessesAreScopedAndRetired(t *testing.T) {
 	t.Setenv("OPENCODE_SERVER_URL", "")
 	t.Setenv("BYSPACE_AGENT_CREDENTIAL", "parent-credential-never-transmit")
 	t.Setenv("BYSPACE_SUBAGENT_REPORT_TOKEN", "parent-report-never-transmit")
-	cfg := LaunchConfig{HomeDir: t.TempDir(), Cwd: t.TempDir(), Env: []string{"BYSPACE_TEST_SCOPED_OPENCODE=1"}, MCPServers: map[string]sdk.MCPServerConfig{"same-name": {Type: "stdio", Command: "not-executed"}}}
+	cfg := LaunchConfig{Provider: "opencode", HomeDir: t.TempDir(), Cwd: t.TempDir(), Env: []string{"BYSPACE_TEST_SCOPED_OPENCODE=1"}, MCPServers: map[string]sdk.MCPServerConfig{"same-name": {Type: "stdio", Command: "not-executed"}}}
 	first, err := startOpenCodeSessionWithArgs(cfg, executable, args)
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +181,7 @@ func TestOpenCodeOwnedMCPConfigurationFailureRetiresHelper(t *testing.T) {
 	executable, args := scopedOpenCodeFixture(t)
 	t.Setenv("OPENCODE_SERVER_URL", "")
 	endpointFile := filepath.Join(t.TempDir(), "endpoint")
-	cfg := LaunchConfig{HomeDir: t.TempDir(), Cwd: t.TempDir(), Env: []string{"BYSPACE_TEST_SCOPED_OPENCODE=1", "BYSPACE_TEST_SCOPED_ENDPOINT=" + endpointFile}, MCPServers: map[string]sdk.MCPServerConfig{"reject": {Command: "not-executed"}}}
+	cfg := LaunchConfig{Provider: "opencode", HomeDir: t.TempDir(), Cwd: t.TempDir(), Env: []string{"BYSPACE_TEST_SCOPED_OPENCODE=1", "BYSPACE_TEST_SCOPED_ENDPOINT=" + endpointFile}, MCPServers: map[string]sdk.MCPServerConfig{"reject": {Command: "not-executed"}}}
 	session, err := startOpenCodeSessionWithArgs(cfg, executable, args)
 	if session != nil {
 		defer session.Close()
@@ -211,7 +211,7 @@ func TestOpenCodeOwnedMCPConfigurationFailureRetiresHelper(t *testing.T) {
 func TestOpenCodeIdentityOnlySessionsReuseOwnedProcess(t *testing.T) {
 	executable, args := scopedOpenCodeFixture(t)
 	t.Setenv("OPENCODE_SERVER_URL", "")
-	cfg := LaunchConfig{HomeDir: t.TempDir(), Cwd: t.TempDir(), Env: []string{"BYSPACE_TEST_SCOPED_OPENCODE=1", "BYSPACE_AGENT_ID=first"}}
+	cfg := LaunchConfig{Provider: "opencode", HomeDir: t.TempDir(), Cwd: t.TempDir(), Env: []string{"BYSPACE_TEST_SCOPED_OPENCODE=1", "BYSPACE_AGENT_ID=first"}}
 	first, err := startOpenCodeSessionWithArgs(cfg, executable, args)
 	if err != nil {
 		t.Fatal(err)

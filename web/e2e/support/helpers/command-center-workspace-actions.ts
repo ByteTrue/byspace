@@ -15,7 +15,7 @@ function action(panel: Locator, title: string): Locator {
 
 export async function makeWorkspacePrimaryGitActionCommit(seeded: SeededWorkspace): Promise<void> {
   writeFileSync(path.join(seeded.repoPath, "command-center-dirty.txt"), "dirty\n");
-  const refreshed = await seeded.connection.checkoutRefresh(seeded.repoPath);
+  const refreshed = await seeded.connection.workspaceGit.checkoutRefresh(seeded.repoPath);
   if (!refreshed.success) {
     throw new Error(`Failed to refresh checkout: ${JSON.stringify(refreshed.error)}`);
   }

@@ -48,7 +48,7 @@ func TestAgentCapabilitySnapshotSurvivesUnloadAndRestore(t *testing.T) {
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestNegotiatedCapabilityWireRoundTrip(t *testing.T) {
 	if _, err := os.Stat(log); !os.IsNotExist(err) {
 		t.Fatalf("snapshot launched a peer: %v", err)
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestNegotiatedCapabilityWireRoundTrip(t *testing.T) {
 	if string(after) != string(before) {
 		t.Fatal("unloaded snapshot contacted a provider")
 	}
-	resumed, err := srv.startOrGetPiAgent(*persisted)
+	resumed, err := srv.startOrGetAgent(*persisted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestNegotiatedCapabilityWireRoundTrip(t *testing.T) {
 	if cold["canSelectModel"] != false {
 		t.Fatalf("changed adapter reused old negotiation: %#v", cold)
 	}
-	disabled, err := srv.startOrGetPiAgent(*persisted)
+	disabled, err := srv.startOrGetAgent(*persisted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -463,12 +463,16 @@ func TestMalformedPersistedCommandHasNoCapabilityPromises(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := store.AgentRecord{Provider: "claude", CapabilitySnapshot: &sdk.CapabilitySnapshot{
+		Protocol:           sdk.ProtocolACP,
 		Capabilities:       sdk.AgentCapabilities{CanSelectModel: true},
 		RewindConversation: true, Modes: []sdk.ModeDefinition{{ID: "stale", Label: "Stale"}},
 	}}
 	got := srv.agentCapabilities(rec, nil)
 	if got.Capabilities != (sdk.AgentCapabilities{}) || got.RewindConversation || got.RewindFiles || got.RewindBoth || len(got.Modes) != 0 {
 		t.Fatalf("malformed persisted command retained a capability promise: %#v", got)
+	}
+	if got.Protocol != sdk.ProtocolACP {
+		t.Errorf("lost observed protocol: %q", got.Protocol)
 	}
 	if !rec.CapabilitySnapshot.Capabilities.CanSelectModel || len(rec.CapabilitySnapshot.Modes) != 1 {
 		t.Fatal("read mutated the stored observation")
@@ -500,7 +504,7 @@ func TestCapabilitySnapshotBindsEnvironmentBeforeProviderStartup(t *testing.T) {
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -620,5 +624,14 @@ func TestCatalogExplicitUnattendedDenialSurvivesDecoration(t *testing.T) {
 	}
 	if len(modes) != 1 || modes[0].ID != "full-access" || modes[0].IsUnattended {
 		t.Fatalf("catalog metadata overrode explicit unattended denial: %#v", modes)
+	}
+}
+
+func TestColdMockCapabilitySnapshotAdvertisesConversationRewind(t *testing.T) {
+	t.Setenv("BYSPACE_NODE_ENV", "development")
+	srv := &Server{store: store.New(t.TempDir())}
+	snapshot := srv.agentCapabilities(store.AgentRecord{Provider: "mock", Cwd: t.TempDir()}, nil)
+	if !snapshot.RewindConversation || snapshot.RewindFiles || snapshot.RewindBoth {
+		t.Fatalf("mock rewind capabilities = %+v, want conversation only", snapshot)
 	}
 }

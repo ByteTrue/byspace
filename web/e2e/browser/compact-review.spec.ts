@@ -33,17 +33,17 @@ test("compact review jumps past a long file and attaches both comments only to t
   const gate = await installDaemonWebSocketGate(page);
   const session = await seedMockAgentWorkspace({ repoPrefix: "compact-review-", title: "Writer" });
   try {
-    const reviewer = await session.connection.createAgent({
+    const reviewer = await session.connection.agent.createAgent({
       provider: "mock",
       workspaceId: session.workspaceId,
       cwd: session.cwd,
       title: "Reviewer",
-      model: "e2e-fast-stream",
+      model: "ten-second-stream",
       modeId: "load-test",
     });
     await writeFile(path.join(session.cwd, "a.ts"), "export const a = 1;\n".repeat(800));
     await writeFile(path.join(session.cwd, "b.md"), "# Review notes\n");
-    await session.connection.checkoutRefresh(session.cwd);
+    await session.connection.workspaceGit.checkoutRefresh(session.cwd);
     await openAgentRoute(page, { workspaceId: session.workspaceId, agentId: reviewer.id });
     await openAgentRoute(page, session);
     await openChanges(page);
@@ -80,11 +80,11 @@ test("compact review jumps past a long file and attaches both comments only to t
     await expect(pill).toHaveCount(0);
     await switchTo("Reviewer");
     await expect(pill).toBeVisible();
-    gate.holdNextConnectionRequest("send_agent_message_request");
+    gate.holdNextConnectionRequest("agent.message.send.request");
     await fillComposerDraft(page, "Review both changes");
     await page.getByRole("button", { name: "Send message", exact: true }).tap();
     await gate.waitForHeldConnectionRequest();
-    expect(gate.getConnectionRequests("send_agent_message_request")[0]).toMatchObject({
+    expect(gate.getConnectionRequests("agent.message.send.request")[0]).toMatchObject({
       agentId: reviewer.id,
       attachments: [
         {
@@ -97,7 +97,7 @@ test("compact review jumps past a long file and attaches both comments only to t
       ],
     });
     gate.releaseHeldConnectionRequest();
-    await gate.waitForServerMessage("send_agent_message_response");
+    await gate.waitForServerMessage("agent.message.send.response");
     await expect(pill).toHaveCount(0);
   } finally {
     gate.restore();
@@ -120,7 +120,7 @@ test("compact review opens Markdown and a binary image from the current diff", a
       ),
     );
     execFileSync("git", ["add", "a.md", "b.png"], { cwd: session.cwd });
-    await session.connection.checkoutRefresh(session.cwd);
+    await session.connection.workspaceGit.checkoutRefresh(session.cwd);
     await openAgentRoute(page, session);
     await openChanges(page);
     await page.getByRole("button", { name: "Open a.md" }).tap();

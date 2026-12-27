@@ -112,7 +112,7 @@ test.describe("terminal restore window", () => {
     await page.setViewportSize({ width: 1280, height: 900 });
 
     const otherRepo = await createTempGitRepo("terminal-restore-window-other");
-    const otherWorkspace = await harness.connection.createWorkspace({
+    const otherWorkspace = await harness.connection.workspaceGit.createWorkspace({
       source: { kind: "directory", path: otherRepo.path },
     });
     const otherWorkspaceId = otherWorkspace.workspace?.id;
@@ -141,7 +141,7 @@ test.describe("terminal restore window", () => {
     try {
       await harness.openTerminal(page, { terminalId: terminal.id });
       await waitForTerminalAttached(page);
-      harness.connection.sendTerminalInput(terminal.id, {
+      harness.connection.terminal.sendTerminalInput(terminal.id, {
         type: "input",
         data: "GO\n",
       });
@@ -153,7 +153,7 @@ test.describe("terminal restore window", () => {
       const probeBefore = await readTerminalRetentionProbe(page);
       await selectWorkspaceInSidebar(page, otherWorkspaceId);
       await page.waitForTimeout(500);
-      harness.connection.sendTerminalInput(terminal.id, {
+      harness.connection.terminal.sendTerminalInput(terminal.id, {
         type: "input",
         data: "hidden-token:7:hidden-nonce\n",
       });

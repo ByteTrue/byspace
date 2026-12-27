@@ -5,8 +5,9 @@ import type {
   AgentSkillTargets,
   AgentSkillsSaveResult,
   AgentSkillsStatus,
+  SessionOutboundMessage,
 } from "@/protocol/messages";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { SchedulesClient } from "@/daemon/daemon-connection";
 import type { TerminalActivity } from "@/protocol/terminal-activity";
 import { connectToDaemon } from "./daemon-connection-loader";
 import { withProjectOwnership } from "./project-ownership";
@@ -34,173 +35,191 @@ interface SeedProjectDescriptor {
  * browser. Domain-specific helpers wrap it for their own flows; specs should
  * prefer those wrappers over reaching for this client directly.
  */
-export interface SeedDaemonConnection extends Pick<
-  DaemonConnection,
-  "scheduleCreate" | "scheduleUpdate" | "scheduleDelete" | "scheduleList"
-> {
+export interface SeedDaemonConnection {
   connect(): Promise<void>;
   close(): Promise<void>;
-  addProject(cwd: string): Promise<{
-    project: {
-      projectId: string;
-      projectKey?: string;
-      projectDisplayName: string;
-      projectRootPath: string;
-    } | null;
-    error: string | null;
-  }>;
-  removeProject(projectId: string): Promise<{ removedWorkspaceIds: string[] }>;
-  renameProject(projectId: string, customName: string | null): Promise<void>;
-  getAgentSkillsStatus(): Promise<AgentSkillsStatus>;
-  saveAgentSkillsSelection(
-    selection: AgentSkillSelection,
-    targets?: AgentSkillTargets,
-    confirmedRemovals?: readonly string[],
-  ): Promise<AgentSkillsSaveResult>;
-  fetchWorkspaces(options?: { filter?: { projectId?: string } }): Promise<{
-    entries: SeedWorkspaceDescriptor[];
-  }>;
-  setWorkspacePinned(workspaceId: string, pinned: boolean): Promise<{ pinnedAt: string | null }>;
-  clearWorkspaceAttention(workspaceId: string): Promise<void>;
-  setWorkspaceLabel(input: {
-    workspaceId: string;
-    label: { name: string; color: "red" };
-    assigned: boolean;
-  }): Promise<unknown>;
-  listProjects(): Promise<{ projects: SeedProjectDescriptor[] }>;
-  createWorkspace(input: {
-    source:
-      | { kind: "directory"; path: string; projectId?: string }
-      | {
-          kind: "worktree";
-          cwd?: string;
-          projectId?: string;
-          action?: "branch-off" | "checkout";
-          refName?: string;
-          baseBranch?: string;
-          branchName?: string;
-          githubPrNumber?: number;
-          worktreeSlug?: string;
-        };
-  }): Promise<{
-    workspace: SeedWorkspaceDescriptor | null;
-    error: string | null;
-    errorCode?: string | null;
-    existingWorkspaceId?: string | null;
-  }>;
-  archiveWorkspace(workspaceId: string): Promise<{ error: string | null }>;
-  /**
-   * Force the daemon to recompute its git snapshot and diff for a checkout,
-   * mirroring the UI's manual refresh. Tests use this to make an out-of-band
-   * working-tree write authoritative before asserting on it in the UI, instead
-   * of racing the filesystem watcher's debounce.
-   */
-  checkoutRefresh(cwd: string): Promise<{ success: boolean; error: unknown }>;
-  createTerminal(
-    cwd: string,
-    name?: string,
-    requestId?: string,
-    options?: { agentId?: string; command?: string; args?: string[]; workspaceId?: string },
-  ): Promise<{
-    terminal: { id: string; name: string; cwd: string; activity?: TerminalActivity | null } | null;
-    error: string | null;
-  }>;
-  listTerminals(
-    cwd?: string,
-    requestId?: string,
-    options?: { workspaceId?: string },
-  ): Promise<{
-    terminals: Array<{
-      id: string;
-      name: string;
-      cwd: string;
-      title?: string;
-      activity?: TerminalActivity | null;
+  subscribeRawMessages(handler: (message: SessionOutboundMessage) => void): () => void;
+  schedules: Pick<
+    SchedulesClient,
+    "scheduleCreate" | "scheduleUpdate" | "scheduleDelete" | "scheduleList"
+  >;
+  workspaceGit: {
+    addProject(cwd: string): Promise<{
+      project: {
+        projectId: string;
+        projectKey?: string;
+        projectDisplayName: string;
+        projectRootPath: string;
+      } | null;
+      error: string | null;
     }>;
-    error?: string | null;
-  }>;
-  createAgent(options: {
-    provider: string;
-    cwd: string;
-    workspaceId?: string;
-    title?: string;
-    modeId?: string;
-    model?: string;
-    thinkingOptionId?: string;
-    featureValues?: Record<string, unknown>;
-    initialPrompt?: string;
-    labels?: Record<string, string>;
-  }): Promise<{ id: string; status: string }>;
-  fetchAgents(options?: { scope?: "active" }): Promise<{
-    entries: Array<{
-      agent: {
+    removeProject(projectId: string): Promise<{ removedWorkspaceIds: string[] }>;
+    renameProject(projectId: string, customName: string | null): Promise<void>;
+    fetchWorkspaces(options?: { filter?: { projectId?: string } }): Promise<{
+      entries: SeedWorkspaceDescriptor[];
+    }>;
+    setWorkspacePinned(workspaceId: string, pinned: boolean): Promise<{ pinnedAt: string | null }>;
+    clearWorkspaceAttention(workspaceId: string): Promise<void>;
+    setWorkspaceLabel(input: {
+      workspaceId: string;
+      label: { name: string; color: "red" };
+      assigned: boolean;
+    }): Promise<unknown>;
+    listProjects(): Promise<{ projects: SeedProjectDescriptor[] }>;
+    createWorkspace(input: {
+      source:
+        | { kind: "directory"; path: string; projectId?: string }
+        | {
+            kind: "worktree";
+            cwd?: string;
+            projectId?: string;
+            action?: "branch-off" | "checkout";
+            refName?: string;
+            baseBranch?: string;
+            branchName?: string;
+            githubPrNumber?: number;
+            worktreeSlug?: string;
+          };
+    }): Promise<{
+      workspace: SeedWorkspaceDescriptor | null;
+      error: string | null;
+      errorCode?: string | null;
+      existingWorkspaceId?: string | null;
+    }>;
+    archiveWorkspace(workspaceId: string): Promise<{ error: string | null }>;
+    /**
+     * Force the daemon to recompute its git snapshot and diff for a checkout,
+     * mirroring the UI's manual refresh. Tests use this to make an out-of-band
+     * working-tree write authoritative before asserting on it in the UI, instead
+     * of racing the filesystem watcher's debounce.
+     */
+    checkoutRefresh(cwd: string): Promise<{ success: boolean; error: unknown }>;
+  };
+  terminal: {
+    createTerminal(
+      cwd: string,
+      name?: string,
+      requestId?: string,
+      options?: { agentId?: string; command?: string; args?: string[]; workspaceId?: string },
+    ): Promise<{
+      terminal: {
         id: string;
-        provider: string;
+        name: string;
         cwd: string;
-        workspaceId?: string;
-        model: string | null;
-        currentModeId: string | null;
-        status: string;
-        title?: string | null;
-      };
+        activity?: TerminalActivity | null;
+      } | null;
+      error: string | null;
     }>;
-  }>;
-  fetchRecentProviderSessions(options: {
-    cwd: string;
-    providers: string[];
-    limit: number;
-  }): Promise<{
-    entries: Array<{
-      providerId: string;
-      providerHandleId: string;
+    listTerminals(
+      cwd?: string,
+      requestId?: string,
+      options?: { workspaceId?: string },
+    ): Promise<{
+      terminals: Array<{
+        id: string;
+        name: string;
+        cwd: string;
+        title?: string;
+        activity?: TerminalActivity | null;
+      }>;
+      error?: string | null;
+    }>;
+    subscribeTerminal(
+      terminalId: string,
+    ): Promise<{ terminalId: string; slot: number; error: null } | { error: string }>;
+    sendTerminalInput(
+      terminalId: string,
+      message:
+        | { type: "input"; data: string }
+        | { type: "resize"; rows: number; cols: number; intent?: "claim" | "update" },
+    ): void;
+    captureTerminal(
+      terminalId: string,
+      options?: { start?: number; end?: number; stripAnsi?: boolean },
+    ): Promise<{ terminalId: string; lines: string[]; totalLines: number; requestId: string }>;
+    onTerminalStreamEvent(
+      handler: (event: { terminalId: string; type: string; data?: Uint8Array }) => void,
+    ): () => void;
+    killTerminal(terminalId: string): Promise<{ error: string | null }>;
+  };
+  agent: {
+    getAgentSkillsStatus(): Promise<AgentSkillsStatus>;
+    saveAgentSkillsSelection(
+      selection: AgentSkillSelection,
+      targets?: AgentSkillTargets,
+      confirmedRemovals?: readonly string[],
+    ): Promise<AgentSkillsSaveResult>;
+    createAgent(options: {
+      provider: string;
       cwd: string;
-      firstPromptPreview?: string | null;
+      workspaceId?: string;
+      title?: string;
+      modeId?: string;
+      model?: string;
+      thinkingOptionId?: string;
+      featureValues?: Record<string, unknown>;
+      initialPrompt?: string;
+      labels?: Record<string, string>;
+    }): Promise<{ id: string; status: string }>;
+    fetchAgents(options?: { scope?: "active" }): Promise<{
+      entries: Array<{
+        agent: {
+          id: string;
+          provider: string;
+          cwd: string;
+          workspaceId?: string;
+          model: string | null;
+          currentModeId: string | null;
+          status: string;
+          title?: string | null;
+        };
+      }>;
     }>;
-  }>;
-  updateAgent(agentId: string, updates: { name?: string }): Promise<void>;
-  setAgentMode(agentId: string, modeId: string): Promise<unknown>;
-  waitForAgentUpsert(
-    agentId: string,
-    predicate: (snapshot: { status: string }) => boolean,
-    timeout?: number,
-  ): Promise<{ status: string }>;
-  sendAgentMessage(agentId: string, text: string): Promise<void>;
-  waitForFinish(
-    agentId: string,
-    timeout?: number,
-  ): Promise<{ status: string; final?: { lastError?: string | null } | null }>;
-  archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
-  refreshAgent(agentId: string): Promise<unknown>;
-  fetchAgent(options: {
-    agentId: string;
-  }): Promise<{ agent: { id: string; archivedAt?: string | null } } | null>;
-  getLastServerInfoMessage(): {
-    features?: {
-      projectAdd?: boolean;
-      workspaceRecovery?: boolean;
-      workspaceMarkUnread?: boolean;
+    fetchRecentProviderSessions(options: {
+      cwd: string;
+      providers: string[];
+      limit: number;
+    }): Promise<{
+      entries: Array<{
+        providerId: string;
+        providerHandleId: string;
+        cwd: string;
+        firstPromptPreview?: string | null;
+      }>;
+    }>;
+    updateAgent(
+      agentId: string,
+      updates: { name?: string; labels?: Record<string, string> },
+    ): Promise<void>;
+    setAgentMode(agentId: string, modeId: string): Promise<unknown>;
+    waitForAgentUpsert(
+      agentId: string,
+      predicate: (snapshot: { status: string }) => boolean,
+      timeout?: number,
+    ): Promise<{ status: string }>;
+    sendAgentMessage(agentId: string, text: string): Promise<void>;
+    waitForFinish(
+      agentId: string,
+      timeout?: number,
+    ): Promise<{ status: string; final?: { lastError?: string | null } | null }>;
+    archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
+    refreshAgent(agentId: string): Promise<unknown>;
+    fetchAgent(options: {
+      agentId: string;
+    }): Promise<{ agent: { id: string; archivedAt?: string | null } } | null>;
+    fetchAgentHistory(options?: {
+      page?: { limit: number };
+    }): Promise<{ entries: Array<{ agent: { id: string } }> }>;
+  };
+  mcp: {
+    getLastServerInfoMessage(): {
+      features?: {
+        projectAdd?: boolean;
+        workspaceRecovery?: boolean;
+        workspaceMarkUnread?: boolean;
+      } | null;
     } | null;
-  } | null;
-  fetchAgentHistory(options?: {
-    page?: { limit: number };
-  }): Promise<{ entries: Array<{ agent: { id: string } }> }>;
-  subscribeTerminal(
-    terminalId: string,
-  ): Promise<{ terminalId: string; slot: number; error: null } | { error: string }>;
-  sendTerminalInput(
-    terminalId: string,
-    message:
-      | { type: "input"; data: string }
-      | { type: "resize"; rows: number; cols: number; intent?: "claim" | "update" },
-  ): void;
-  captureTerminal(
-    terminalId: string,
-    options?: { start?: number; end?: number; stripAnsi?: boolean },
-  ): Promise<{ terminalId: string; lines: string[]; totalLines: number; requestId: string }>;
-  onTerminalStreamEvent(
-    handler: (event: { terminalId: string; type: string; data?: Uint8Array }) => void,
-  ): () => void;
-  killTerminal(terminalId: string): Promise<{ error: string | null }>;
+  };
 }
 
 export async function connectSeedConnection(options?: {
@@ -258,14 +277,14 @@ export async function seedWorkspace(options: {
     password: options.password,
   });
   try {
-    const created = await connection.createWorkspace({
+    const created = await connection.workspaceGit.createWorkspace({
       source: { kind: "directory", path: project.path },
     });
     if (!created.workspace) {
       throw new Error(created.error ?? `Failed to create workspace ${project.path}`);
     }
     const workspace = created.workspace;
-    const listed = await connection.listProjects();
+    const listed = await connection.workspaceGit.listProjects();
     const descriptor = listed.projects.find((item) => item.projectId === workspace.projectId);
     if (!descriptor?.projectKey) {
       throw new Error(`Created project ${workspace.projectId} has no project key`);
@@ -280,7 +299,7 @@ export async function seedWorkspace(options: {
       projectKey: descriptor.projectKey,
       projectDisplayName: workspace.projectDisplayName,
       cleanup: async () => {
-        await connection.removeProject(workspace.projectId).catch(() => undefined);
+        await connection.workspaceGit.removeProject(workspace.projectId).catch(() => undefined);
         await connection.close().catch(() => undefined);
         await project.cleanup().catch(() => undefined);
       },
@@ -307,7 +326,7 @@ export async function resolveProjectId(
   connection: SeedDaemonConnection,
   projectPath: string,
 ): Promise<string> {
-  const lookup = await connection.addProject(projectPath);
+  const lookup = await connection.workspaceGit.addProject(projectPath);
   const projectId = lookup.project?.projectId;
   if (!projectId) {
     throw new Error(lookup.error ?? `Could not resolve project id for ${projectPath}`);

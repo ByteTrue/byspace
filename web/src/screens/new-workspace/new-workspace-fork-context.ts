@@ -1,4 +1,4 @@
-import type { AgentAttachment } from "@/protocol/messages";
+import type { AgentAttachment } from "@/protocol/agent-attachments";
 
 function isLikelyWindowsPath(path: string): boolean {
   return /^[a-zA-Z]:\//.test(path);

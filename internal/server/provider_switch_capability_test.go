@@ -10,7 +10,17 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/store"
 )
+
+type switchCloseWithUpdate struct {
+	switchDestructiveClose
+	update func() error
+}
+
+func (s switchCloseWithUpdate) Close() error {
+	return errors.Join(s.update(), s.switchDestructiveClose.Close())
+}
 
 type switchCapabilitySession struct {
 	*providers.MockSession
@@ -35,7 +45,7 @@ func capabilitySnapshotJSON(t *testing.T, snapshot *sdk.CapabilitySnapshot) stri
 	return string(encoded)
 }
 
-func sourceCapabilityFixture(t *testing.T) (switchPeerFixture, *managedPi, storeRecordCapability) {
+func sourceCapabilityFixture(t *testing.T) (switchPeerFixture, *managedAgent, storeRecordCapability) {
 	t.Helper()
 	f := newSwitchPeerFixture(t)
 	if ok, err := f.send(t, "source", "source capability history", nil, ""); !ok {
@@ -83,7 +93,7 @@ func controlledTargetLaunch(f switchPeerFixture, target *switchCapabilitySession
 	}
 }
 
-func assertSourceObservationIntact(t *testing.T, f switchPeerFixture, old *managedPi, before storeRecordCapability) {
+func assertSourceObservationIntact(t *testing.T, f switchPeerFixture, old *managedAgent, before storeRecordCapability) {
 	t.Helper()
 	stored, err := f.server.store.GetAgent(f.id)
 	if err != nil || stored == nil {
@@ -113,14 +123,14 @@ func TestProviderSwitchCapabilityObservationsAreTargetOnlyAndAtomic(t *testing.T
 		target := &switchCapabilitySession{caps: targetCaps, modes: append([]providers.ModeDefinition(nil), targetModes...)}
 		controlledTargetLaunch(f, target, nil, started, release)
 		done := make(chan struct {
-			mp      *managedPi
+			mp      *managedAgent
 			release func()
 			err     error
 		}, 1)
 		go func() {
-			mp, unlock, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: "target"}}, false, "")
+			mp, unlock, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: new("target")}}, false, "")
 			done <- struct {
-				mp      *managedPi
+				mp      *managedAgent
 				release func()
 				err     error
 			}{mp, unlock, err}
@@ -137,7 +147,16 @@ func TestProviderSwitchCapabilityObservationsAreTargetOnlyAndAtomic(t *testing.T
 		if !sourceOwner {
 			t.Fatal("held preparation replaced the source owner")
 		}
+		// A background title update can commit while the new process is starting.
+		_, _, updateErr := f.server.store.UpdateAgent(f.id, func(rec *store.AgentRecord) bool {
+			rec.Title = new("Latest title")
+			rec.ManualTitleSet = true
+			return true
+		})
 		close(release)
+		if updateErr != nil {
+			t.Fatal(updateErr)
+		}
 		result := <-done
 		if result.err != nil {
 			t.Fatal(result.err)
@@ -149,8 +168,11 @@ func TestProviderSwitchCapabilityObservationsAreTargetOnlyAndAtomic(t *testing.T
 			defer f.server.releasePromptAdmission(result.mp)
 		}
 		stored, err := f.server.store.GetAgent(f.id)
-		if err != nil {
-			t.Fatal(err)
+		if err != nil || stored == nil || result.mp == nil {
+			t.Fatalf("missing target after switch: %v", err)
+		}
+		if derefOr(stored.Title, "") != "Latest title" || derefOr(result.mp.recordSnapshot().Title, "") != "Latest title" {
+			t.Fatal("switch lost the committed title")
 		}
 		if stored.Provider != "target" || stored.CapabilitySnapshot == nil {
 			t.Fatalf("target record = %+v", stored)
@@ -182,7 +204,7 @@ func TestProviderSwitchCapabilityObservationsAreTargetOnlyAndAtomic(t *testing.T
 		f, old, before := sourceCapabilityFixture(t)
 		target := &switchCapabilitySession{caps: targetCaps, modes: targetModes}
 		controlledTargetLaunch(f, target, errors.New("controlled target launch failure"), nil, nil)
-		_, _, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: "target"}}, false, "")
+		_, _, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: new("target")}}, false, "")
 		if err == nil {
 			t.Fatal("launch failure accepted")
 		}
@@ -198,7 +220,7 @@ func TestProviderSwitchCapabilityObservationsAreTargetOnlyAndAtomic(t *testing.T
 		old.session.AppendTimelineItem(sdk.TimelineItem{Type: "custom_message", Details: make(chan struct{})})
 		target := &switchCapabilitySession{caps: targetCaps, modes: targetModes}
 		controlledTargetLaunch(f, target, nil, nil, nil)
-		_, _, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: "target"}}, false, "")
+		_, _, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: new("target")}}, false, "")
 		if err == nil {
 			t.Fatal("commit failure accepted")
 		}
@@ -210,16 +232,25 @@ func TestProviderSwitchCapabilityObservationsAreTargetOnlyAndAtomic(t *testing.T
 
 	t.Run("destructive close rollback keeps source observation", func(t *testing.T) {
 		f, old, before := sourceCapabilityFixture(t)
-		old.session = switchDestructiveClose{old.session}
+		old.session = switchCloseWithUpdate{switchDestructiveClose{old.session}, func() error {
+			_, _, err := f.server.store.UpdateAgent(f.id, func(rec *store.AgentRecord) bool {
+				rec.Title = new("Updated during close")
+				return true
+			})
+			return err
+		}}
 		target := &switchCapabilitySession{caps: targetCaps, modes: targetModes}
 		controlledTargetLaunch(f, target, nil, nil, nil)
-		_, _, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: "target"}}, false, "")
+		_, _, err := f.server.switchProviderForTurn(context.Background(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: new("target")}}, false, "")
 		if err == nil {
 			t.Fatal("destructive close failure accepted")
 		}
 		saved, err := f.server.store.GetAgent(f.id)
 		if err != nil || saved == nil {
 			t.Fatal(err)
+		}
+		if derefOr(saved.Title, "") != "Updated during close" {
+			t.Fatal("rollback lost an update committed while closing the old session")
 		}
 		if saved.Provider != "source" || saved.LastStatus != "closed" {
 			t.Fatalf("rollback record = %+v", saved)

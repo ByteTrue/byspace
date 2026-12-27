@@ -1,7 +1,7 @@
-import type { AgentModelDefinition } from "@/protocol/agent-types";
+import type { AgentModelDefinition, ProviderSnapshotEntry } from "@/protocol/agent-types";
 import { ChiefProviderOptionsSchema } from "@/protocol/messages";
 import type { ChiefConfig, ChiefConfigPatch, ChiefProvider } from "@/protocol/messages";
-import type { TFunction } from "i18next";
+import type { Translate } from "@/i18n/translate";
 import { Check, CircleAlert, Copy, QrCode, RefreshCw } from "lucide-react";
 import QRCode from "qrcode";
 import {
@@ -32,8 +32,23 @@ import { Switch } from "@/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";
 import { SelectField, type SelectFieldOption } from "@/widgets/select-field";
 
-export const CHIEF_PROVIDERS: readonly ChiefProvider[] = ["pi", "opencode"];
+const LOCALIZED_CHIEF_PROVIDERS: readonly ChiefProvider[] = ["pi", "opencode"];
 export const DEFAULT_CHIEF_PROVIDER: ChiefProvider = "pi";
+
+export function resolveChiefProviderOptions(
+  entries: readonly ProviderSnapshotEntry[] | undefined,
+): { builtin: readonly ChiefProvider[]; custom: readonly string[] } {
+  const capable = new Set(
+    entries
+      ?.filter((entry) => entry.supportsChief === true && entry.enabled !== false)
+      .map((entry) => entry.provider),
+  );
+  return {
+    builtin: LOCALIZED_CHIEF_PROVIDERS.filter((provider) => capable.has(provider)),
+    custom: [...capable].filter((provider) => !LOCALIZED_CHIEF_PROVIDERS.includes(provider)),
+  };
+}
+
 export const DEFAULT_CHIEF_MODE = "yolo";
 export const DEFAULT_HEARTBEAT_INTERVAL_MINS = 30;
 export const DEFAULT_DREAM_INTERVAL_HOURS = 6;
@@ -162,7 +177,7 @@ function parsePositiveInt(raw: string): number | null {
 
 export function validateChiefSettingsDraft(
   draft: ChiefSettingsDraft,
-  t: TFunction,
+  t: Translate,
 ): ChiefSettingsValidationResult {
   const hbInterval = parsePositiveInt(draft.heartbeatIntervalMins);
   const heartbeatError =
@@ -243,7 +258,7 @@ export function buildChiefConfigPatch(draft: ChiefSettingsDraft): ChiefConfigPat
 
 function buildModelOptions(
   models: readonly AgentModelDefinition[],
-  t: TFunction,
+  t: Translate,
 ): SelectFieldOption<string>[] {
   const opts: SelectFieldOption<string>[] = [
     {
@@ -268,7 +283,7 @@ function buildModelOptions(
 
 function buildThinkingOptions(
   rawThinking: AgentModelDefinition["thinkingOptions"],
-  t: TFunction,
+  t: Translate,
 ): SelectFieldOption<string>[] {
   const opts: SelectFieldOption<string>[] = [
     {
@@ -363,6 +378,7 @@ function usePairingQrSvg(pairingLink: string, showQr: boolean): string | null {
 
 interface ChiefAgentCardProps {
   draft: ChiefSettingsDraft;
+  chiefProviders: readonly ChiefProvider[];
   customProviders: readonly string[];
   isSaving: boolean;
   modelOptions: SelectFieldOption<string>[];
@@ -374,6 +390,7 @@ interface ChiefAgentCardProps {
 
 function ChiefAgentConfigCard({
   draft,
+  chiefProviders,
   customProviders,
   isSaving,
   modelOptions,
@@ -500,7 +517,7 @@ function ChiefAgentConfigCard({
         <ItemContent>
           <ItemTitle>{t("settings.host.chief.provider.label")}</ItemTitle>
           <ItemDescription>
-            {CHIEF_PROVIDERS.includes(draft.provider)
+            {chiefProviders.includes(draft.provider)
               ? t(`settings.host.chief.provider.descriptions.${draft.provider}`)
               : t("settings.host.chief.provider.descriptions.custom")}
           </ItemDescription>
@@ -511,14 +528,14 @@ function ChiefAgentConfigCard({
           data-testid="chief-provider-tabs"
         >
           <TabsList>
-            {[...CHIEF_PROVIDERS, ...customProviders].map((provider) => (
+            {[...chiefProviders, ...customProviders].map((provider) => (
               <TabsTrigger
                 key={provider}
                 value={provider}
                 disabled={isSaving}
                 data-testid={`chief-provider-${provider}`}
               >
-                {CHIEF_PROVIDERS.includes(provider)
+                {chiefProviders.includes(provider)
                   ? t(`settings.host.chief.provider.options.${provider}`)
                   : provider}
               </TabsTrigger>
@@ -620,7 +637,7 @@ interface ChiefTelegramCardProps {
   clearSaveError: () => void;
 }
 
-function resolveTelegramStatusText(connected: boolean, botUsername: string, t: TFunction): string {
+function resolveTelegramStatusText(connected: boolean, botUsername: string, t: Translate): string {
   if (!connected) {
     return t("settings.host.chief.telegram.disconnected");
   }
@@ -1017,7 +1034,7 @@ function useChiefCatalogOptions(
   entries: ReturnType<typeof useProvidersSnapshot>["entries"],
   provider: ChiefProvider,
   selectedModelId: string,
-  t: TFunction,
+  t: Translate,
 ): {
   modelOptions: SelectFieldOption<string>[];
   thinkingOptions: SelectFieldOption<string>[];
@@ -1066,11 +1083,8 @@ export function ChiefRoutingSection({ serverId }: { serverId: string }): ReactEl
     draft.model,
     t,
   );
-  const customProviders = useMemo(
-    () =>
-      providersSnapshot.entries
-        ?.map((entry) => String(entry.provider))
-        .filter((provider) => !CHIEF_PROVIDERS.includes(provider)) ?? [],
+  const { builtin: chiefProviders, custom: customProviders } = useMemo(
+    () => resolveChiefProviderOptions(providersSnapshot.entries),
     [providersSnapshot.entries],
   );
 
@@ -1137,6 +1151,7 @@ export function ChiefRoutingSection({ serverId }: { serverId: string }): ReactEl
     >
       <ChiefAgentConfigCard
         draft={draft}
+        chiefProviders={chiefProviders}
         customProviders={customProviders}
         isSaving={isSaving}
         modelOptions={modelOptions}

@@ -57,9 +57,9 @@ import {
 } from "@/ui/sidebar";
 import { HostIcon } from "@/hosts/host-icon";
 import { HostPicker as SharedHostPicker } from "@/hosts/host-picker";
-import { HostStatusDot } from "@/widgets/host-status-dot";
+import { HostStatusDot } from "@/hosts/host-status-dot";
 import { ScreenTitle } from "@/components/headers/screen-title";
-import { HeaderIconBadge } from "@/components/headers/header-icon-badge";
+import { HeaderIconBadge } from "@/settings/header-icon-badge";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { AppearanceSection, ChatSection } from "@/settings/appearance/appearance-section";
 import { SidebarNavSection } from "@/settings/appearance/sidebar-nav-section";
@@ -87,10 +87,10 @@ import { WebPushSection } from "@/settings/web-push-section";
 import { NotificationsSection } from "@/settings/notifications-section";
 import { KeyboardShortcutsSection } from "@/settings/keyboard-shortcuts-section";
 import { HostDetailPage, HostsSection } from "@/settings/device-hosts-page";
-import { ProviderDetailPage } from "@/provider-settings";
+import { ProviderDetailPage } from "@/provider-settings/provider-detail-page";
 import { WebAppActions } from "@/app/web-app";
 import { resolveAppVersion } from "@/utils/app-version";
-import { openChangelog } from "@/changelog";
+import { openChangelog } from "@/changelog/open-changelog";
 import { useAppDiagnosticStore } from "@/diagnostics/store";
 import {
   LANGUAGE_OPTIONS,
@@ -113,7 +113,6 @@ import {
 } from "@/settings/host-page";
 
 import { McpServerSettings } from "@/mcp-server/settings-page";
-import { useHostFeature } from "@/runtime/host-features";
 import ProjectsScreen from "@/projects/projects-screen";
 import ProjectSettingsScreen from "@/projects/project-settings-screen";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -133,6 +132,7 @@ import {
   type SettingsView,
 } from "@/navigation/settings-navigation";
 import { useThemeObject } from "@/app/theme-object";
+import { formatVersionWithPrefix } from "@/lib/format-version";
 import { ICON_SIZE } from "@/styles/theme";
 import { Input } from "@/ui/input";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
@@ -501,11 +501,6 @@ function useEnableBuiltInDaemonOption(): { visible: false; onPress: () => void }
   return { visible: false, onPress: () => undefined };
 }
 
-function formatVersionWithPrefix(version: string | null | undefined): string {
-  if (!version) return "—";
-  return version.startsWith("v") ? version : `v${version}`;
-}
-
 // ---------------------------------------------------------------------------
 // Sidebar
 // ---------------------------------------------------------------------------
@@ -684,7 +679,6 @@ function SettingsSidebar({
   const enableBuiltInDaemonOption = useEnableBuiltInDaemonOption();
   const items = SIDEBAR_SECTION_ITEMS;
   const isDesktop = layout === "desktop";
-  const supportsMcpServer = useHostFeature(activeHostServerId, "mcpServer");
   let selectedSectionId: SettingsSectionSlug | null = null;
   if (view.kind === "section") selectedSectionId = view.section;
   if (view.kind === "deviceHost") selectedSectionId = "hosts";
@@ -726,9 +720,7 @@ function SettingsSidebar({
                   onAddHost={onAddHost}
                   enableBuiltInDaemonOption={enableBuiltInDaemonOption}
                 />
-                {HOST_SECTION_ITEMS.filter(
-                  (item) => item.id !== "mcp-server" || supportsMcpServer,
-                ).map((item) => (
+                {HOST_SECTION_ITEMS.map((item) => (
                   <SidebarHostSectionButton
                     key={item.id}
                     itemId={item.id}

@@ -34,8 +34,12 @@ export interface WorkspaceRecoveryController {
 }
 
 export interface WorkspaceSelectionRecoveryConnection {
-  restoreWorkspace: (workspaceId: string) => Promise<unknown>;
-  refreshAgent: (agentId: string) => Promise<unknown>;
+  workspaceGit: {
+    restoreWorkspace: (workspaceId: string) => Promise<unknown>;
+  };
+  agent: {
+    refreshAgent: (agentId: string) => Promise<unknown>;
+  };
 }
 
 export async function recoverWorkspaceSelection(input: {
@@ -43,9 +47,9 @@ export async function recoverWorkspaceSelection(input: {
   workspaceId: string;
   agentId?: string | null;
 }): Promise<void> {
-  await input.connection.restoreWorkspace(input.workspaceId);
+  await input.connection.workspaceGit.restoreWorkspace(input.workspaceId);
   if (input.agentId) {
-    await input.connection.refreshAgent(input.agentId);
+    await input.connection.agent.refreshAgent(input.agentId);
   }
 }
 

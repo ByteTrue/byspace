@@ -64,7 +64,7 @@ describe("WS outbound zod-aot validation", () => {
     const response = (isUnattended: unknown) => ({
       type: "session",
       message: {
-        type: "list_provider_modes_response",
+        type: "provider.modes.list.response",
         payload: {
           requestId: "scoped-modes",
           provider: "derived-claude",
@@ -85,7 +85,7 @@ describe("WS outbound zod-aot validation", () => {
   it("preserves conditional image reads and validates byte-free hits in both validators", () => {
     const imageDigest = "a".repeat(64);
     const read = { cwd: "C:/work", path: "shot.png", mode: "file", requestId: "image" };
-    const request = { type: "file_explorer_request", ...read, ifImageDigest: imageDigest };
+    const request = { type: "file.explorer.request", ...read, ifImageDigest: imageDigest };
     expect(FileExplorerRequestSchema.parse(request)).toEqual(request);
     expect(FileExplorerRequestSchema.safeParse({ ...request, ifImageDigest: 12 }).success).toBe(
       false,
@@ -93,7 +93,7 @@ describe("WS outbound zod-aot validation", () => {
     const response = (digest: unknown) => ({
       type: "session",
       message: {
-        type: "file_explorer_response",
+        type: "file.explorer.response",
         payload: {
           ...read,
           directory: null,
@@ -116,6 +116,41 @@ describe("WS outbound zod-aot validation", () => {
         data: response(imageDigest),
       });
       expect(schema.safeParse(response(false)).success).toBe(false);
+    }
+  });
+
+  it("routes nested checkout variants by boolean tags without accepting string tags", async () => {
+    const schema = await compileInlineSchema(`
+const Git = z.discriminatedUnion("isBySpaceOwnedWorktree", [
+  z.object({ isGit: z.literal(true), isBySpaceOwnedWorktree: z.literal(false), worktreeRoot: z.string(), mainRepoRoot: z.string().nullable() }),
+  z.object({ isGit: z.literal(true), isBySpaceOwnedWorktree: z.literal(true), worktreeRoot: z.string(), mainRepoRoot: z.string() }),
+]);
+const SourceSchema = z.object({
+  checkout: z.discriminatedUnion("isGit", [
+    z.object({ isGit: z.literal(false), isBySpaceOwnedWorktree: z.literal(false), worktreeRoot: z.null(), mainRepoRoot: z.null() }),
+    Git,
+  ]),
+});
+`);
+    const directory = {
+      isGit: false,
+      isBySpaceOwnedWorktree: false,
+      worktreeRoot: null,
+      mainRepoRoot: null,
+    };
+    const git = { ...directory, isGit: true, worktreeRoot: "/repo" };
+    const owned = { ...git, isBySpaceOwnedWorktree: true, mainRepoRoot: "/main" };
+    for (const checkout of [directory, git, owned]) {
+      expect(schema.safeParse({ checkout })).toEqual({ success: true, data: { checkout } });
+    }
+    for (const checkout of [
+      { ...directory, isGit: "false" },
+      { ...git, isGit: "true" },
+      { ...git, isBySpaceOwnedWorktree: "false" },
+      { ...owned, mainRepoRoot: null },
+      { ...owned, worktreeRoot: null },
+    ]) {
+      expect(schema.safeParse({ checkout }).success).toBe(false);
     }
   });
 
@@ -188,6 +223,41 @@ const SourceSchema = z.object({
     });
   });
 
+  it("matches runtime Zod for raw fork-context text attachments in both validators", () => {
+    const envelope = (attachment: Record<string, unknown>) => ({
+      type: "session",
+      message: {
+        type: "agent.fork_context.response",
+        payload: {
+          requestId: "fork-context",
+          agentId: "agent-1",
+          attachment,
+          itemCount: 1,
+          boundaryMessageId: null,
+          error: null,
+        },
+      },
+    });
+    const chatHistory = {
+      type: "text",
+      mimeType: "text/plain",
+      contextKind: "chat_history",
+      title: "Chat history",
+      text: "Earlier context",
+    };
+    const futureContext = { ...chatHistory, contextKind: "future_context" };
+    for (const schema of [WSOutboundMessageSchema, GeneratedWSOutboundMessageSchema]) {
+      for (const attachment of [chatHistory, futureContext]) {
+        expect(schema.safeParse(envelope(attachment))).toEqual({
+          success: true,
+          data: envelope(attachment),
+        });
+      }
+      expect(schema.safeParse(envelope({ ...chatHistory, contextKind: 7 })).success).toBe(false);
+      expect(schema.safeParse(envelope({ ...chatHistory, text: undefined })).success).toBe(false);
+    }
+  });
+
   it("accepts a minimal valid envelope and rejects a corrupted envelope", () => {
     expect(GeneratedWSOutboundMessageSchema.safeParse({ type: "pong" }).success).toBe(true);
     expect(GeneratedWSOutboundMessageSchema.safeParse({ type: "not_a_message" }).success).toBe(
@@ -200,7 +270,7 @@ const SourceSchema = z.object({
     const envelope = (decision: object) => ({
       type: "session",
       message: {
-        type: "fetch_agent_response",
+        type: "agent.get.response",
         payload: {
           requestId: "inspect",
           agent: null,
@@ -243,7 +313,7 @@ const SourceSchema = z.object({
     ) => ({
       type: "session",
       message: {
-        type: "read_project_config_response",
+        type: "project.config.read.response",
         payload: responsePayload,
       },
     });
@@ -260,7 +330,7 @@ const SourceSchema = z.object({
     const envelope = {
       type: "session",
       message: {
-        type: "get_providers_snapshot_response",
+        type: "provider.snapshot.get.response",
         payload: {
           entries: [],
           compactSnapshot: {
@@ -321,6 +391,208 @@ const SourceSchema = z.object({
     expect(GeneratedWSOutboundMessageSchema.safeParse(envelope)).toEqual({
       success: true,
       data: envelope,
+    });
+  });
+
+  it("runtime and generated validators agree on pure structural schemas", () => {
+    const workspace = {
+      id: "ws-1",
+      projectId: "proj-1",
+      projectDisplayName: "app",
+      projectRootPath: "/repo/app",
+      workspaceDirectory: "/repo/app",
+      projectKind: "git",
+      workspaceKind: "local_checkout",
+      name: "app",
+      status: "done",
+      statusEnteredAt: null,
+      activityAt: null,
+      gitRuntime: null,
+    };
+    const valid: unknown[] = [
+      {
+        type: "session",
+        message: {
+          type: "workspace.list.response",
+          payload: {
+            requestId: "req",
+            entries: [workspace],
+            pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
+          },
+        },
+      },
+      {
+        type: "session",
+        message: {
+          type: "checkout.pr.get_status.response",
+          payload: {
+            cwd: "/repo",
+            status: {
+              number: 1,
+              url: "https://example.com/pr/1",
+              title: "Ship",
+              state: "open",
+              baseRefName: "main",
+              headRefName: "feature",
+              isMerged: false,
+            },
+            authState: "authenticated",
+            error: null,
+            requestId: "req-pr",
+          },
+        },
+      },
+      {
+        type: "session",
+        message: { type: "checkout.pr.timeline.get.response" },
+      },
+      {
+        type: "session",
+        message: {
+          type: "agent.commands.list.response",
+          payload: {
+            agentId: "agent-1",
+            requestId: "req-commands",
+            error: null,
+            commands: [{ name: "a", description: "A", argumentHint: "", kind: "future-kind" }],
+          },
+        },
+      },
+      {
+        type: "session",
+        message: {
+          type: "terminal.list.response",
+          payload: {
+            requestId: "req-terminals",
+            terminals: [
+              {
+                id: "t",
+                name: "shell",
+                cwd: "/repo",
+                activity: { state: "future", attentionReason: "future", changedAt: 1 },
+              },
+            ],
+          },
+        },
+      },
+    ];
+    for (const input of valid) {
+      const runtime = WSOutboundMessageSchema.safeParse(input);
+      const generated = GeneratedWSOutboundMessageSchema.safeParse(input);
+      expect(runtime.success).toBe(true);
+      expect(generated.success).toBe(true);
+      expect(generated.data).toEqual(runtime.data);
+    }
+    const invalid: unknown[] = [
+      {
+        type: "session",
+        message: {
+          type: "workspace.list.response",
+          payload: {
+            requestId: "req",
+            entries: "not-an-array",
+            pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
+          },
+        },
+      },
+      {
+        type: "session",
+        message: {
+          type: "checkout.pr.get_status.response",
+          payload: {
+            cwd: "/repo",
+            status: {
+              url: "https://example.com/pr/1",
+              title: "Ship",
+              state: "open",
+              baseRefName: "main",
+              headRefName: "feature",
+              isMerged: false,
+              checks: "not-an-array",
+            },
+            error: null,
+            requestId: "req-pr",
+          },
+        },
+      },
+      {
+        type: "session",
+        message: {
+          type: "checkout.pr.timeline.get.response",
+          payload: { items: [42] },
+        },
+      },
+    ];
+    for (const input of invalid) {
+      expect(WSOutboundMessageSchema.safeParse(input).success).toBe(false);
+      expect(GeneratedWSOutboundMessageSchema.safeParse(input).success).toBe(false);
+    }
+  });
+
+  it("normalizes validated outbound payloads at the shipped validation boundary", async () => {
+    const { validateWSOutboundMessage } = await import("./ws-outbound.js");
+    const result = validateWSOutboundMessage({
+      type: "session",
+      message: {
+        type: "workspace.list.response",
+        payload: {
+          requestId: "req",
+          entries: [
+            {
+              id: "ws-1",
+              projectId: "proj-1",
+              projectDisplayName: "app",
+              projectRootPath: "/repo/app",
+              workspaceDirectory: "/repo/app",
+              projectKind: "git",
+              workspaceKind: "local_checkout",
+              name: "app",
+              status: "done",
+              statusEnteredAt: null,
+              activityAt: null,
+              gitRuntime: null,
+              githubRuntime: {
+                pullRequest: {
+                  url: "https://example.com/pr/1",
+                  title: "Ship",
+                  state: "open",
+                  baseRefName: "main",
+                  headRefName: "feature",
+                  isMerged: false,
+                  mergeable: "future-kind",
+                },
+              },
+            },
+          ],
+          pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
+        },
+      },
+    });
+    expect(result.success).toBe(true);
+    if (!result.success || result.data.type !== "session") return;
+    const message = result.data.message;
+    expect(message.type).toBe("workspace.list.response");
+    if (message.type !== "workspace.list.response") return;
+    expect(message.payload.emptyProjects).toEqual([]);
+    expect(message.payload.entries[0]?.scripts).toEqual([]);
+    expect(message.payload.entries[0]?.githubRuntime?.pullRequest?.mergeable).toBe("UNKNOWN");
+
+    const timeline = validateWSOutboundMessage({
+      type: "session",
+      message: { type: "checkout.pr.timeline.get.response" },
+    });
+    expect(timeline.success).toBe(true);
+    if (!timeline.success || timeline.data.type !== "session") return;
+    expect(timeline.data.message).toEqual({
+      type: "checkout.pr.timeline.get.response",
+      payload: {
+        cwd: "",
+        prNumber: null,
+        items: [],
+        truncated: false,
+        error: null,
+        requestId: "",
+      },
     });
   });
 

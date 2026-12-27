@@ -70,7 +70,7 @@ describe("chief memory and archiving wire schema", () => {
 
   it("carries values the daemon rejects to the daemon instead of dropping the patch", () => {
     // The card shows the daemon's validation message, so a patch holding a bad value has to
-    // survive the client schema and reach set_daemon_config_request.
+    // survive the client schema and reach daemon.config.set.request.
     const patch = MutableDaemonConfigPatchSchema.parse({
       chief: {
         sessionTtlMinutes: -5,

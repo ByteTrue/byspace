@@ -1,12 +1,12 @@
 import { describe, expect, test } from "vitest";
+import { parseServerInfoStatusPayload, ServerInfoStatusPayloadSchema } from "./server-info.js";
 import {
   DaemonAuthPasswordSetRequestSchema,
   DaemonAuthPasswordSetResponseSchema,
   DaemonClientsChangedSchema,
   DaemonClientsListRequestSchema,
   DaemonClientsListResponseSchema,
-  parseServerInfoStatusPayload,
-  ServerInfoStatusPayloadSchema,
+  MutableDaemonConfigSchema,
   SessionInboundMessageSchema,
   SessionOutboundMessageSchema,
   WSHelloMessageSchema,
@@ -95,7 +95,7 @@ describe("daemon password and connected-clients protocol", () => {
     ).toBe(true);
   });
 
-  test("server info carries password status and capability flags", () => {
+  test("server info carries password status and runtime-state capability flags", () => {
     const payload = {
       status: "server_info",
       serverId: "srv_1",
@@ -107,8 +107,10 @@ describe("daemon password and connected-clients protocol", () => {
       localCredentialAuth: true,
       features: {
         webPush: false,
-        connectedClients: true,
         daemonPasswordManagement: true,
+        daemonAccounts: true,
+        connectedClients: true,
+        mcpServer: true,
       },
     };
     const parsed = parseServerInfoStatusPayload(payload);
@@ -116,7 +118,7 @@ describe("daemon password and connected-clients protocol", () => {
       passwordConfigured: true,
       passwordManagedByEnv: false,
       localCredentialAuth: true,
-      features: { connectedClients: true, daemonPasswordManagement: true },
+      features: { webPush: false, daemonPasswordManagement: true, daemonAccounts: true },
     });
     expect(ServerInfoStatusPayloadSchema.safeParse(payload).success).toBe(true);
   });
@@ -139,5 +141,20 @@ describe("daemon password and connected-clients protocol", () => {
     });
     expect(parsed.clientInfo?.name).toBe("Phone");
     expect(parsed.clientInfo?.platform).toBe("ios");
+  });
+
+  test("retires hub connection kinds and the config auth view", () => {
+    for (const override of [{ clientType: "hub" }, { transport: "hub" }]) {
+      expect(
+        DaemonClientsListResponseSchema.safeParse({
+          type: "daemon.clients.list.response",
+          payload: {
+            requestId: "c1",
+            sessions: [{ ...sessionSummary, ...override }],
+          },
+        }).success,
+      ).toBe(false);
+    }
+    expect(Object.keys(MutableDaemonConfigSchema.shape)).not.toContain("auth");
   });
 });

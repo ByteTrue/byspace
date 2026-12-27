@@ -9,8 +9,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/ByteTrue/byspace/internal/agent/activity"
-	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -32,64 +30,7 @@ func mcpParseRequiredProviderModel(raw string) (string, string, error) {
 }
 
 func (r *mcpServerRuntime) mcpResolveAgentID(requested string) (string, *store.AgentRecord, error) {
-	want := strings.TrimSpace(requested)
-	if want == "" {
-		return "", nil, errors.New("agentId is required")
-	}
-	records, err := r.s.store.ListAgents()
-	if err != nil {
-		return "", nil, err
-	}
-	lowerWant := strings.ToLower(want)
-	var exact *store.AgentRecord
-	var prefixMatches []store.AgentRecord
-	var titleMatches []store.AgentRecord
-	for i := range records {
-		rec := records[i]
-		if rec.Internal || isClientHiddenAgent(rec) {
-			continue
-		}
-		idLower := strings.ToLower(rec.ID)
-		if idLower == lowerWant {
-			copy := rec
-			exact = &copy
-			break
-		}
-		if strings.HasPrefix(idLower, lowerWant) {
-			prefixMatches = append(prefixMatches, rec)
-		}
-		if rec.Title != nil && strings.EqualFold(strings.TrimSpace(*rec.Title), want) {
-			titleMatches = append(titleMatches, rec)
-		}
-	}
-	if exact != nil {
-		return exact.ID, exact, nil
-	}
-	if len(prefixMatches) == 1 {
-		copy := prefixMatches[0]
-		return copy.ID, &copy, nil
-	}
-	if len(prefixMatches) > 1 {
-		ids := make([]string, 0, len(prefixMatches))
-		for _, rec := range prefixMatches {
-			ids = append(ids, rec.ID)
-		}
-		sort.Strings(ids)
-		return "", nil, fmt.Errorf("Agent ID prefix %q is ambiguous (%s). Pass a longer prefix or the full agent ID.", want, strings.Join(ids, ", "))
-	}
-	if len(titleMatches) == 1 {
-		copy := titleMatches[0]
-		return copy.ID, &copy, nil
-	}
-	if len(titleMatches) > 1 {
-		ids := make([]string, 0, len(titleMatches))
-		for _, rec := range titleMatches {
-			ids = append(ids, rec.ID)
-		}
-		sort.Strings(ids)
-		return "", nil, fmt.Errorf("Agent title %q is ambiguous (%s). Pass an agent ID instead.", want, strings.Join(ids, ", "))
-	}
-	return "", nil, fmt.Errorf("Agent %s not found", want)
+	return r.s.queries().resolveAgentID(requested)
 }
 
 func mcpMapStringAny(value any) map[string]any {
@@ -153,7 +94,10 @@ func mcpNormalizeAgentSnapshot(raw any) (map[string]any, error) {
 }
 
 func (r *mcpServerRuntime) mcpAgentSnapshotFromID(agentID string) (map[string]any, error) {
-	payload := r.s.getAgentPayload(agentID)
+	payload, err := r.s.queries().agentPayload(agentID)
+	if err != nil {
+		return nil, err
+	}
 	if payload == nil {
 		return nil, fmt.Errorf("Agent %s not found", agentID)
 	}
@@ -181,7 +125,7 @@ func (r *mcpServerRuntime) mcpCallerAgentRecord(ctx context.Context) *store.Agen
 	if callerID == "" {
 		return nil
 	}
-	rec, err := r.s.store.GetAgent(callerID)
+	rec, err := r.s.queries().agentRecord(callerID)
 	if err != nil || rec == nil || rec.ID == "" || rec.ArchivedAt != nil {
 		return nil
 	}
@@ -231,31 +175,33 @@ func (r *mcpServerRuntime) mcpCreateAgent(ctx context.Context, permissions []str
 	if err != nil {
 		return nil, err
 	}
-	config := map[string]any{
-		"provider": provider,
-		"model":    model,
-		"title":    title,
+	config := createAgentConfig{
+		launchSelection: launchSelection{Provider: &provider, Model: &model},
+		Title:           &title,
 	}
 	if settings := mcpMapStringAny(input["settings"]); settings != nil {
 		if value, present := settings["modeId"]; present {
 			if modeID, ok := value.(string); ok && strings.TrimSpace(modeID) != "" {
-				config["modeId"] = strings.TrimSpace(modeID)
+				trimmed := strings.TrimSpace(modeID)
+				config.ModeID = &trimmed
 			}
 		}
 		if value, present := settings["thinkingOptionId"]; present {
 			if thinking, ok := value.(string); ok && strings.TrimSpace(thinking) != "" {
-				config["thinkingOptionId"] = strings.TrimSpace(thinking)
+				trimmed := strings.TrimSpace(thinking)
+				config.ThinkingOptionID = &trimmed
 			} else if ok {
-				config["thinkingOptionId"] = thinking
+				raw := thinking
+				config.ThinkingOptionID = &raw
 			}
 		}
 		if features := mcpMapStringAny(settings["features"]); features != nil {
-			config["featureValues"] = features
+			config.FeatureValues = features
 		}
 		if raw, present := settings["systemPrompt"]; present {
 			if prompt, ok := raw.(string); ok {
 				if trimmed := strings.TrimSpace(prompt); trimmed != "" {
-					config["systemPrompt"] = trimmed
+					config.SystemPrompt = &trimmed
 				}
 			}
 		}
@@ -286,36 +232,38 @@ func (r *mcpServerRuntime) mcpCreateAgent(ctx context.Context, permissions []str
 		if caller := r.mcpCallerAgentRecord(ctx); caller != nil {
 			workspaceID = strings.TrimSpace(caller.WorkspaceID)
 		} else {
-			created, createErr := r.mcpCreateWorkspace(ctx, map[string]any{"isolation": "managed"})
+			created, createErr := r.s.commands().createWorkspace(ctx, workspaceCreateInput{Isolation: "managed"})
 			if createErr != nil {
 				return nil, createErr
 			}
-			workspaceID, _ = created["workspaceId"].(string)
+			workspaceID = created.Workspace.WorkspaceID
 		}
 	}
-	message := map[string]any{
-		"initialPrompt": initialPrompt,
-		"config":        config,
+	request := createAgentRequest{
+		InitialPrompt: &initialPrompt,
+		Config:        config,
+		WorkspaceID:   workspaceID,
 	}
 	if callerID != "" && !detached {
-		message["callerAgentId"] = callerID
-	}
-	if workspaceID != "" {
-		message["workspaceId"] = workspaceID
+		request.CallerAgentID = callerID
 	}
 	if labels := mcpMapStringAny(input["labels"]); labels != nil {
-		message["labels"] = labels
+		converted := make(map[string]string, len(labels))
+		for key, value := range labels {
+			if text, ok := value.(string); ok {
+				converted[key] = text
+			}
+		}
+		request.Labels = converted
 	}
 	if background, present := input["background"].(bool); present {
-		message["background"] = background
+		request.Background = &background
 	}
-	timeoutCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	payload, err := r.invokeRPCWithOptions(timeoutCtx, permissions, "create_agent_request", message, nil, mcpRPCOptions{detachContext: true})
+	result, err := r.s.commands().createAgent(ctx, request)
 	if err != nil {
 		return nil, err
 	}
-	snap, err := mcpNormalizeAgentSnapshot(payload["agent"])
+	snap, err := mcpNormalizeAgentSnapshot(r.s.buildAgentSnapshotPayload(result.Snapshot))
 	if err != nil {
 		return nil, err
 	}
@@ -354,17 +302,11 @@ func (r *mcpServerRuntime) mcpSendAgentPrompt(ctx context.Context, permissions [
 		modeID, _ := sessionMode.(string)
 		modeID = strings.TrimSpace(modeID)
 		if modeID != "" {
-			modePayload, modeErr := r.invokeRPC(ctx, permissions, "set_agent_mode_request", map[string]any{
-				"agentId": agentID,
-				"modeId":  modeID,
-			}, nil)
+			accepted, _, modeErr := r.s.commands().setAgentMode(ctx, "", agentID, modeID)
 			if modeErr != nil {
 				return nil, modeErr
 			}
-			if accepted, ok := modePayload["accepted"].(bool); ok && !accepted {
-				if message := mcpPayloadError(modePayload); message != "" {
-					return nil, errors.New(message)
-				}
+			if !accepted {
 				return nil, errors.New("Failed to set agent mode")
 			}
 		}
@@ -382,21 +324,16 @@ func (r *mcpServerRuntime) mcpSendAgentPrompt(ctx context.Context, permissions [
 	default:
 		return nil, fmt.Errorf("Unsupported activeTurnBehavior %q; use interrupt or steer", behavior)
 	}
-	messageID := newMessageID()
-	message := map[string]any{
-		"agentId":            agentID,
-		"text":               prompt,
-		"messageId":          messageID,
-		"activeTurnBehavior": sendBehavior,
-	}
-	payload, err := r.invokeRPCWithOptions(ctx, permissions, "send_agent_message_request", message, nil, mcpRPCOptions{detachContext: true})
+	accepted, err := r.s.commands().sendAgentMessage(ctx, sendAgentMessageRequest{
+		AgentID:            agentID,
+		Text:               prompt,
+		MessageID:          newMessageID(),
+		ActiveTurnBehavior: sendBehavior,
+	}, "")
 	if err != nil {
 		return nil, err
 	}
-	if accepted, ok := payload["accepted"].(bool); ok && !accepted {
-		if problem := mcpPayloadError(payload); problem != "" {
-			return nil, errors.New(problem)
-		}
+	if !accepted {
 		return nil, errors.New("Message was not accepted")
 	}
 	status := "idle"
@@ -428,14 +365,14 @@ func (r *mcpServerRuntime) mcpGetAgentStatus(ctx context.Context, permissions []
 	if err != nil {
 		return nil, err
 	}
-	payload, err := r.invokeRPC(ctx, permissions, "fetch_agent_request", map[string]any{"agentId": agentID}, nil)
+	result, err := r.s.queries().agentStatus(agentID)
 	if err != nil {
 		return nil, err
 	}
-	if payload["agent"] == nil {
+	if result.Agent == nil {
 		return nil, fmt.Errorf("Agent %s not found", agentID)
 	}
-	snap, err := mcpNormalizeAgentSnapshot(payload["agent"])
+	snap, err := mcpNormalizeAgentSnapshot(result.Agent)
 	if err != nil {
 		return nil, err
 	}
@@ -453,57 +390,8 @@ func (r *mcpServerRuntime) mcpGetAgentActivity(input map[string]any) (map[string
 	if err != nil {
 		return nil, err
 	}
-	var rows []sdk.TimelineEntry
-	currentRecord := *rec
-	if rec.ArchivedAt != nil {
-		if diskRows, ok := r.s.historyOnDisk(*rec); ok {
-			rows = visibleTimelineEntries(diskRows)
-		}
-	} else {
-		read, readErr := r.s.historyForRead(agentID)
-		if readErr != nil {
-			return nil, readErr
-		}
-		rows = read.rows
-		currentRecord = read.record
-	}
 	limit, hasLimit := mcpIntField(input, "limit")
-	if hasLimit && limit < 0 {
-		limit = 0
-	}
-	projected := projectTimelineRows(rows, "projected")
-	totalProjected := len(projected)
-	shown := totalProjected
-	startIndex := 0
-	if hasLimit && limit > 0 && limit < totalProjected {
-		shown = limit
-		startIndex = totalProjected - limit
-	}
-	items := make([]sdk.TimelineItem, 0, shown)
-	for _, entry := range projected[startIndex:] {
-		items = append(items, entry.Item)
-	}
-	noun := "activities"
-	if totalProjected == 1 {
-		noun = "activity"
-	}
-	countHeader := fmt.Sprintf("Showing all %d %s", totalProjected, noun)
-	if hasLimit && limit > 0 && shown < totalProjected {
-		countHeader = fmt.Sprintf("Showing %d of %d %s (limited to %d)", shown, totalProjected, noun, limit)
-	}
-	content := countHeader + "\n\n" + activity.CurateAgentActivity(items, activity.CuratorOptions{})
-	var currentMode any
-	if currentRecord.Config != nil && currentRecord.Config.ModeID != nil && strings.TrimSpace(*currentRecord.Config.ModeID) != "" {
-		currentMode = strings.TrimSpace(*currentRecord.Config.ModeID)
-	} else if currentRecord.LastModeID != nil && strings.TrimSpace(*currentRecord.LastModeID) != "" {
-		currentMode = strings.TrimSpace(*currentRecord.LastModeID)
-	}
-	return map[string]any{
-		"agentId":       agentID,
-		"updateCount":   len(rows),
-		"currentModeId": currentMode,
-		"content":       content,
-	}, nil
+	return r.s.queries().agentActivity(agentID, *rec, limit, hasLimit)
 }
 
 func mcpTimeMillis(value any) int64 {
@@ -571,7 +459,6 @@ func (r *mcpServerRuntime) mcpListAgents(input map[string]any) (map[string]any, 
 	if err := r.mcpCheckHostServerID(input); err != nil {
 		return nil, err
 	}
-	s := r.s
 	query := strings.TrimSpace(mcpStringField(input, "query"))
 	workspaceFilter := strings.TrimSpace(mcpStringField(input, "workspaceId"))
 	cwdFilter := strings.TrimSpace(mcpStringField(input, "cwd"))
@@ -600,20 +487,13 @@ func (r *mcpServerRuntime) mcpListAgents(input map[string]any) (map[string]any, 
 	if limit > 100 {
 		limit = 100
 	}
-	workspaces, _ := s.store.ListWorkspaces()
-	wsByID := make(map[string]store.WorkspaceRecord, len(workspaces))
-	for _, ws := range workspaces {
-		wsByID[ws.WorkspaceID] = ws
-	}
-	projects, _ := s.store.ListProjects()
-	prjByID := make(map[string]store.ProjectRecord, len(projects))
-	for _, prj := range projects {
-		prjByID[prj.ProjectID] = prj
-	}
-	records, err := s.store.ListAgents()
+	catalog, err := r.s.queries().agentCatalog()
 	if err != nil {
 		return nil, err
 	}
+	wsByID := catalog.WorkspaceByID
+	prjByID := catalog.ProjectByID
+	records := catalog.Agents
 	type row struct {
 		item      map[string]any
 		rank      int
@@ -652,7 +532,7 @@ func (r *mcpServerRuntime) mcpListAgents(input map[string]any) (map[string]any, 
 				continue
 			}
 		}
-		rawSnap := s.buildAgentSnapshotPayload(rec)
+		rawSnap := r.s.buildAgentSnapshotPayload(rec)
 		snap, snapErr := mcpNormalizeAgentSnapshot(rawSnap)
 		if snapErr != nil {
 			continue
@@ -791,12 +671,8 @@ func (r *mcpServerRuntime) mcpCancelAgent(ctx context.Context, permissions []str
 	if status != "running" {
 		return map[string]any{"success": false}, nil
 	}
-	payload, err := r.invokeRPC(ctx, permissions, "cancel_agent_request", map[string]any{"agentId": agentID}, nil)
-	if err != nil {
+	if _, err := r.s.commands().cancelAgent(ctx, agentID); err != nil {
 		return nil, err
-	}
-	if problem := mcpPayloadError(payload); problem != "" {
-		return nil, errors.New(problem)
 	}
 	return map[string]any{"success": true}, nil
 }
@@ -808,8 +684,9 @@ func (r *mcpServerRuntime) mcpArchiveAgent(ctx context.Context, permissions []st
 	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	if _, err := r.invokeRPC(timeoutCtx, permissions, "archive_agent_request", map[string]any{"agentId": agentID}, nil); err != nil {
-		return nil, err
+	if _, err := r.s.commands().archiveAgent(timeoutCtx, agentID, "mcp_"+randomHex(8)); err != nil {
+		_, message := archiveRPCFailure(err)
+		return nil, errors.New(message)
 	}
 	return map[string]any{"success": true}, nil
 }
@@ -819,8 +696,9 @@ func (r *mcpServerRuntime) mcpKillAgent(ctx context.Context, permissions []strin
 	if err != nil {
 		return nil, err
 	}
-	if _, err := r.invokeRPC(ctx, permissions, "delete_agent_request", map[string]any{"agentId": agentID}, nil); err != nil {
-		return nil, err
+	if err := r.s.commands().deleteAgent(ctx, agentID); err != nil {
+		_, message, _ := deleteRPCFailure(err)
+		return nil, errors.New(message)
 	}
 	return map[string]any{"success": true}, nil
 }
@@ -834,95 +712,92 @@ func (r *mcpServerRuntime) mcpUpdateAgent(ctx context.Context, permissions []str
 	_, hasLabels := input["labels"]
 	settings := mcpMapStringAny(input["settings"])
 	if settings != nil {
-		config := map[string]any{}
+		config := agentControlConfig{}
+		hasConfig := false
 		clearModel := false
 		clearThinking := false
 		if raw, present := settings["model"]; present {
 			if raw == nil {
 				clearModel = true
 			} else if model, ok := raw.(string); ok {
-				config["modelId"] = model
+				config.ModelID = &model
+				config.ModelRequested = true
+				hasConfig = true
 			}
 		}
 		if raw, present := settings["modeId"]; present {
 			if modeID, ok := raw.(string); ok {
-				config["modeId"] = modeID
+				config.ModeID = &modeID
+				hasConfig = true
 			}
 		}
 		if raw, present := settings["thinkingOptionId"]; present {
 			if raw == nil {
 				clearThinking = true
 			} else if thinking, ok := raw.(string); ok {
-				config["thinkingOptionId"] = thinking
+				config.ThinkingOptionID = &thinking
+				config.ThinkingRequested = true
+				hasConfig = true
 			}
 		}
 		if features := mcpMapStringAny(settings["features"]); features != nil {
-			config["featureValues"] = features
+			config.FeatureValues = features
+			hasConfig = true
 		}
-		if len(config) > 0 {
-			applied, applyErr := r.invokeRPC(ctx, permissions, "agent.config.apply.request", map[string]any{
-				"agentId": agentID,
-				"config":  config,
-			}, nil)
+		if hasConfig {
+			accepted, applyErr := r.s.commands().applyAgentConfig(ctx, "", agentID, config)
 			if applyErr != nil {
 				return nil, applyErr
 			}
-			if accepted, ok := applied["accepted"].(bool); ok && !accepted {
-				if problem := mcpPayloadError(applied); problem != "" {
-					return nil, errors.New(problem)
-				}
+			if !accepted {
 				return nil, errors.New("Failed to update agent settings")
 			}
 		}
 		if clearModel {
-			cleared, clearErr := r.invokeRPC(ctx, permissions, "set_agent_model_request", map[string]any{
-				"agentId": agentID,
-				"modelId": nil,
-			}, nil)
+			accepted, clearErr := r.s.commands().setAgentModel(ctx, "", agentID, nil)
 			if clearErr != nil {
 				return nil, clearErr
 			}
-			if accepted, ok := cleared["accepted"].(bool); ok && !accepted {
-				if problem := mcpPayloadError(cleared); problem != "" {
-					return nil, errors.New(problem)
-				}
+			if !accepted {
 				return nil, errors.New("Failed to clear agent model")
 			}
 		}
 		if clearThinking {
-			cleared, clearErr := r.invokeRPC(ctx, permissions, "set_agent_thinking_request", map[string]any{
-				"agentId":          agentID,
-				"thinkingOptionId": nil,
-			}, nil)
+			accepted, _, clearErr := r.s.commands().setAgentThinking(ctx, "", agentID, nil)
 			if clearErr != nil {
 				return nil, clearErr
 			}
-			if accepted, ok := cleared["accepted"].(bool); ok && !accepted {
-				if problem := mcpPayloadError(cleared); problem != "" {
-					return nil, errors.New(problem)
-				}
+			if !accepted {
 				return nil, errors.New("Failed to clear agent thinking option")
 			}
 		}
 	}
-	update := map[string]any{"agentId": agentID}
+	update := agentUpdateInput{AgentID: agentID}
 	changed := false
 	if hasName {
 		if name, ok := nameValue.(string); ok {
 			if trimmed := strings.TrimSpace(name); trimmed != "" {
-				update["name"] = trimmed
+				update.Name = &trimmed
 				changed = true
 			}
 		}
 	}
 	if hasLabels {
 		if labels := mcpMapStringAny(input["labels"]); labels != nil && len(labels) > 0 {
-			update["labels"] = labels
-			changed = true
+			converted := make(map[string]string, len(labels))
+			for key, value := range labels {
+				if text, ok := value.(string); ok {
+					converted[key] = text
+				}
+			}
+			if len(converted) > 0 {
+				update.Labels = converted
+				changed = true
+			}
 		}
 	}
 	if changed {
-		if _, err := r.invokeRPC(ctx, permissions, "update_agent_request", update, nil); err != nil {
+		if err := r.s.commands().updateAgent(update); err != nil {
 			return nil, err
 		}
 	}
@@ -935,17 +810,11 @@ func (r *mcpServerRuntime) mcpSetAgentMode(ctx context.Context, permissions []st
 		return nil, err
 	}
 	modeID, _ := input["modeId"].(string)
-	payload, err := r.invokeRPC(ctx, permissions, "set_agent_mode_request", map[string]any{
-		"agentId": agentID,
-		"modeId":  modeID,
-	}, nil)
-	if err != nil {
-		return nil, err
+	accepted, _, modeErr := r.s.commands().setAgentMode(ctx, "", agentID, modeID)
+	if modeErr != nil {
+		return nil, modeErr
 	}
-	if accepted, ok := payload["accepted"].(bool); ok && !accepted {
-		if problem := mcpPayloadError(payload); problem != "" {
-			return nil, errors.New(problem)
-		}
+	if !accepted {
 		return nil, errors.New("Failed to set agent mode")
 	}
 	return map[string]any{"success": true, "newMode": modeID}, nil
@@ -968,17 +837,9 @@ func (r *mcpServerRuntime) mcpRespondToPermission(ctx context.Context, permissio
 	if behavior != "allow" && behavior != "deny" {
 		return nil, errors.New("Invalid permission response")
 	}
-	message := map[string]any{
-		"agentId":   agentID,
-		"requestId": requestID,
-		"response":  response,
-	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if _, err := r.invokeRPCWithOptions(timeoutCtx, permissions, "agent.permission.respond.request", message, nil, mcpRPCOptions{
-		noResponse:        true,
-		preserveRequestID: true,
-	}); err != nil {
+	if err := r.s.commands().respondPermission(timeoutCtx, agentID, requestID, response, ""); err != nil {
 		return nil, err
 	}
 	return map[string]any{"success": true}, nil

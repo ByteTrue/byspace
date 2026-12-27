@@ -9,6 +9,26 @@ export interface DeferredInit {
 const initPromises = new Map<string, DeferredInit>();
 export const INIT_TIMEOUT_MS = 65_000;
 
+export type SetAgentInitializing = (agentId: string, initializing: boolean) => void;
+
+export function createHistorySyncTimeoutError(): Error {
+  return new Error(`History sync timed out after ${Math.round(INIT_TIMEOUT_MS / 1000)}s`);
+}
+
+export function refreshAgentInitializationTimeout(input: {
+  key: string;
+  agentId: string;
+  setAgentInitializing: SetAgentInitializing;
+}): void {
+  refreshInitTimeout({
+    key: input.key,
+    onTimeout: () => {
+      input.setAgentInitializing(input.agentId, false);
+      rejectInitDeferred(input.key, createHistorySyncTimeoutError());
+    },
+  });
+}
+
 export function getInitKey(serverId: string, agentId: string): string {
   return `${serverId}:${agentId}`;
 }

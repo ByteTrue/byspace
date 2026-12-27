@@ -433,7 +433,7 @@ export async function createWorkspaceWithMountedTabDiff(
       "export const nested = 2;\n",
     );
   }
-  const createdWorkspace = await connection.createWorkspace({
+  const createdWorkspace = await connection.workspaceGit.createWorkspace({
     source: { kind: "directory", path: repo.path },
   });
   if (!createdWorkspace.workspace) {
@@ -459,7 +459,7 @@ export async function createWorkspaceWithCommittedDiff(): Promise<DirtyWorkspace
   execFileSync("git", ["add", "committed-only.ts"], { cwd: repo.path });
   execFileSync("git", ["commit", "-m", "Add committed-only file"], { cwd: repo.path });
 
-  const created = await connection.createWorkspace({
+  const created = await connection.workspaceGit.createWorkspace({
     source: { kind: "directory", path: repo.path },
   });
   if (!created.workspace) throw new Error(created.error ?? "Failed to create committed workspace");
@@ -488,7 +488,7 @@ export async function createWorkspaceWithScrollableComparisons(): Promise<DirtyW
   execFileSync("git", ["commit", "-m", "Add committed comparison files"], { cwd: repo.path });
   await writeComparisonFiles(repo.path, "uncommitted", longFile);
 
-  const created = await connection.createWorkspace({
+  const created = await connection.workspaceGit.createWorkspace({
     source: { kind: "directory", path: repo.path },
   });
   if (!created.workspace) throw new Error(created.error ?? "Failed to create comparison workspace");
@@ -522,7 +522,7 @@ export async function createWorkspaceWithExactSelectionDiff(
       await repo.cleanup().catch(() => undefined);
     },
   });
-  const created = await connection.createWorkspace({
+  const created = await connection.workspaceGit.createWorkspace({
     source: { kind: "directory", path: repo.path },
   });
   if (!created.workspace) throw new Error(created.error ?? "Failed to create selection workspace");
@@ -547,7 +547,7 @@ export async function createWorkspaceWithTwoSelectionDiffs(): Promise<DirtyWorks
       await repo.cleanup().catch(() => undefined);
     },
   });
-  const created = await connection.createWorkspace({
+  const created = await connection.workspaceGit.createWorkspace({
     source: { kind: "directory", path: repo.path },
   });
   if (!created.workspace) throw new Error(created.error ?? "Failed to create selection workspace");
@@ -572,7 +572,7 @@ export async function createWorkspaceWithManyTinyDiffs(fileCount: number): Promi
       await repo.cleanup().catch(() => undefined);
     },
   });
-  const created = await connection.createWorkspace({
+  const created = await connection.workspaceGit.createWorkspace({
     source: { kind: "directory", path: repo.path },
   });
   if (!created.workspace) throw new Error(created.error ?? "Failed to create many-file workspace");
@@ -603,7 +603,7 @@ export async function createWorkspaceWithStickyTransitionDiff(): Promise<DirtyWo
       await repo.cleanup().catch(() => undefined);
     },
   });
-  const created = await connection.createWorkspace({
+  const created = await connection.workspaceGit.createWorkspace({
     source: { kind: "directory", path: repo.path },
   });
   if (!created.workspace) throw new Error(created.error ?? "Failed to create sticky workspace");

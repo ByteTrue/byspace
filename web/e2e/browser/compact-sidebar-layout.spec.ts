@@ -41,7 +41,7 @@ test("a long workspace name leaves the row and footer usable at 320px", async ({
   const branchName = "feature-" + "workspace".repeat(7);
   let worktreeId: string | undefined;
   try {
-    const result = await workspace.connection.createWorkspace({
+    const result = await workspace.connection.workspaceGit.createWorkspace({
       source: {
         kind: "worktree",
         cwd: workspace.repoPath,
@@ -68,7 +68,7 @@ test("a long workspace name leaves the row and footer usable at 320px", async ({
     const destination = buildHostWorkspaceRoute(getServerId(), worktreeId);
     await expect(page).toHaveURL((url) => url.pathname === destination);
   } finally {
-    if (worktreeId) await workspace.connection.archiveWorkspace(worktreeId);
+    if (worktreeId) await workspace.connection.workspaceGit.archiveWorkspace(worktreeId);
     await workspace.cleanup();
   }
 });
@@ -106,7 +106,7 @@ test("compact navigation restores the list and keeps its last row above the foot
   const ids: string[] = [];
   try {
     for (let index = 0; index < 22; index += 1) {
-      const result = await workspace.connection.createWorkspace({
+      const result = await workspace.connection.workspaceGit.createWorkspace({
         source: {
           kind: "worktree",
           cwd: workspace.repoPath,
@@ -140,7 +140,7 @@ test("compact navigation restores the list and keeps its last row above the foot
     await page.getByRole("button", { name: "Open menu", exact: true }).click();
     await expect(list).toHaveJSProperty("scrollTop", scrollTop);
   } finally {
-    for (const id of ids) await workspace.connection.archiveWorkspace(id);
+    for (const id of ids) await workspace.connection.workspaceGit.archiveWorkspace(id);
     await workspace.cleanup();
   }
 });

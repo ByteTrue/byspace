@@ -246,7 +246,7 @@ async function collectHostDiagnosticSections(
   }
 
   try {
-    const serverInfo = connection.getLastServerInfoMessage();
+    const serverInfo = connection.mcp.getLastServerInfoMessage();
     sections.push(formatServerInfoSection(serverInfo));
 
     const rttMs = await connection.measureLatency({ timeoutMs: 5000 });
@@ -256,16 +256,8 @@ async function collectHostDiagnosticSections(
       ]),
     );
 
-    if (serverInfo?.features?.daemonDiagnostics === true) {
-      const result = await connection.collectDiagnostics();
-      sections.push(result.diagnostic);
-    } else {
-      sections.push(
-        formatDiagnosticSection(`Daemon diagnostics: ${host.label}`, [
-          { label: "Status", value: "unsupported by this daemon" },
-        ]),
-      );
-    }
+    const result = await connection.collectDiagnostics();
+    sections.push(result.diagnostic);
 
     return { sections, status: "done" };
   } catch (error) {

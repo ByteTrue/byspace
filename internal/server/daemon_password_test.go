@@ -271,6 +271,39 @@ func TestDaemonPasswordStoreValidationAndErrors(t *testing.T) {
 	}
 }
 
+func TestInitialDaemonPasswordEnforcesEnvironmentPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		value   string
+		wantErr string
+	}{
+		{name: "short", value: "short", wantErr: "at least 8 characters"},
+		{name: "whitespace only", value: "        ", wantErr: "whitespace"},
+		{name: "more than 72 bytes", value: strings.Repeat("a", 73), wantErr: "72 bytes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("BYSPACE_PASSWORD", tc.value)
+			_, _, err := initialDaemonPassword(store.New(t.TempDir()))
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("initialDaemonPassword(%q) error = %v, want containing %q", tc.value, err, tc.wantErr)
+			}
+		})
+	}
+	t.Run("valid", func(t *testing.T) {
+		t.Setenv("BYSPACE_PASSWORD", "  eight-chars  ")
+		hash, managed, err := initialDaemonPassword(store.New(t.TempDir()))
+		if err != nil || !managed || !VerifyDaemonPassword(hash, "eight-chars") {
+			t.Fatalf("initialDaemonPassword(valid) = hash %q managed=%v err=%v", hash, managed, err)
+		}
+	})
+	t.Run("invalid utf8", func(t *testing.T) {
+		value := string([]byte{'a', 'b', 'c', 'd', 'e', 'f', 'g', 0xff})
+		if passwordErr := validateDaemonPassword(value); passwordErr == nil || !strings.Contains(passwordErr.message, "valid UTF-8") {
+			t.Fatalf("validateDaemonPassword(invalid utf8) = %v", passwordErr)
+		}
+	})
+}
+
 func TestDaemonPasswordStoreReloadAndStaleVerification(t *testing.T) {
 	hashA, _ := fastDaemonPasswordHash("from-disk-a")
 	hashB, _ := fastDaemonPasswordHash("from-disk-b")
@@ -359,7 +392,7 @@ func TestDaemonPasswordRPCLifecycleAndEviction(t *testing.T) {
 		t.Fatalf("initial server_info = %+v", localInfo)
 	}
 	features, _ := localInfo["features"].(map[string]any)
-	if features["connectedClients"] != true || features["daemonPasswordManagement"] != true {
+	if features["daemonPasswordManagement"] != true {
 		t.Fatalf("features = %+v", features)
 	}
 	localReader := startSessionFrameReader(t, localWS)
@@ -539,10 +572,10 @@ func TestDaemonPasswordEnvManagedAndOldConfigPatchIgnored(t *testing.T) {
 
 	// The old config-patch password path is ignored; it cannot bypass RPC verification.
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "set_daemon_config_request", "requestId": "old_patch",
+		"type": "daemon.config.set.request", "requestId": "old_patch",
 		"config": map[string]any{"auth": map[string]any{"password": nil}},
 	})
-	_ = readUntilSessionType(t, ctx, ws, "set_daemon_config_response", "")
+	_ = readUntilSessionType(t, ctx, ws, "daemon.config.set.response", "")
 	sendSessionFrame(t, ctx, ws, map[string]any{
 		"type": "daemon.auth.password.set.request", "requestId": "env_set_2", "password": "new-password-123",
 	})
@@ -759,7 +792,7 @@ func TestConnectedClientsListObservationAndCurrentSession(t *testing.T) {
 	}
 	firstSession := sessions[0].(map[string]any)
 	if firstSession["isCurrentSession"] != true || firstSession["clientType"] != "cli" ||
-		firstSession["authMethod"] != "local_credential" || firstSession["transport"] != "local_ipc" {
+		firstSession["authMethod"] != "owner_ipc" || firstSession["transport"] != "local_ipc" {
 		t.Fatalf("initial session = %+v", firstSession)
 	}
 

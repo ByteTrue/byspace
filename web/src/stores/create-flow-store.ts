@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { UserMessageImageAttachment } from "@/types/stream";
-import type { AgentAttachment } from "@/protocol/messages";
+import type { AgentAttachment } from "@/protocol/agent-attachments";
 
 export type CreateFlowLifecycleState = "active" | "abandoned" | "sent";
 

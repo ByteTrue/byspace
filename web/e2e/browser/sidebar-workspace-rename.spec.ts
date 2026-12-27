@@ -56,7 +56,7 @@ test.describe("Sidebar workspace branch rename", () => {
     let wtWorkspaceId: string | null = null;
 
     try {
-      const created = await project.connection.createWorkspace({
+      const created = await project.connection.workspaceGit.createWorkspace({
         source: {
           kind: "worktree",
           cwd: project.repoPath,
@@ -107,7 +107,9 @@ test.describe("Sidebar workspace branch rename", () => {
       );
     } finally {
       if (wtWorkspaceId) {
-        await project.connection.archiveWorkspace(wtWorkspaceId).catch(() => undefined);
+        await project.connection.workspaceGit
+          .archiveWorkspace(wtWorkspaceId)
+          .catch(() => undefined);
       }
       await project.cleanup();
     }
@@ -127,7 +129,7 @@ test.describe("Sidebar workspace branch rename", () => {
     try {
       // Push feat/published and track origin/feat/published before attaching worktree.
       runGit(defaultRepo.repoPath, ["push", "-u", "origin", "feat/published"]);
-      const pubRes = await defaultRepo.connection.createWorkspace({
+      const pubRes = await defaultRepo.connection.workspaceGit.createWorkspace({
         source: {
           kind: "worktree",
           cwd: defaultRepo.repoPath,
@@ -143,7 +145,7 @@ test.describe("Sidebar workspace branch rename", () => {
       publishedWorktreeId = pubRes.workspace.id;
 
       // Create a detached HEAD worktree and confirm it derives its name from short SHA.
-      const detRes = await defaultRepo.connection.createWorkspace({
+      const detRes = await defaultRepo.connection.workspaceGit.createWorkspace({
         source: {
           kind: "worktree",
           cwd: defaultRepo.repoPath,
@@ -164,7 +166,9 @@ test.describe("Sidebar workspace branch rename", () => {
         "HEAD",
       ]);
       runGit(detRes.workspace.workspaceDirectory, ["checkout", "--detach"]);
-      await defaultRepo.connection.checkoutRefresh(detRes.workspace.workspaceDirectory);
+      await defaultRepo.connection.workspaceGit.checkoutRefresh(
+        detRes.workspace.workspaceDirectory,
+      );
 
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
@@ -220,10 +224,14 @@ test.describe("Sidebar workspace branch rename", () => {
       await expect(renameMenuItem(page, nonGit.workspaceId)).toHaveCount(0);
     } finally {
       if (publishedWorktreeId) {
-        await defaultRepo.connection.archiveWorkspace(publishedWorktreeId).catch(() => undefined);
+        await defaultRepo.connection.workspaceGit
+          .archiveWorkspace(publishedWorktreeId)
+          .catch(() => undefined);
       }
       if (detachedWorktreeId) {
-        await defaultRepo.connection.archiveWorkspace(detachedWorktreeId).catch(() => undefined);
+        await defaultRepo.connection.workspaceGit
+          .archiveWorkspace(detachedWorktreeId)
+          .catch(() => undefined);
       }
       await defaultRepo.cleanup();
       await nonGit.cleanup();
@@ -237,7 +245,7 @@ test.describe("Sidebar workspace branch rename", () => {
     let wtWorkspaceId: string | null = null;
 
     try {
-      const created = await project.connection.createWorkspace({
+      const created = await project.connection.workspaceGit.createWorkspace({
         source: {
           kind: "worktree",
           cwd: project.repoPath,
@@ -274,7 +282,9 @@ test.describe("Sidebar workspace branch rename", () => {
       ).toContainText("Invalid branch name");
     } finally {
       if (wtWorkspaceId) {
-        await project.connection.archiveWorkspace(wtWorkspaceId).catch(() => undefined);
+        await project.connection.workspaceGit
+          .archiveWorkspace(wtWorkspaceId)
+          .catch(() => undefined);
       }
       await project.cleanup();
     }

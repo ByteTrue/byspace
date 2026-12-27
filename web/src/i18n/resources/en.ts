@@ -265,6 +265,18 @@ export const en = {
       unknownError: "Unknown error",
     },
   },
+  agentArchive: {
+    failure: {
+      title: "Couldn't archive agent",
+      connection: "The host connection is unavailable. Check the connection and try again.",
+      chiefSession: "The Chief main session can't be archived.",
+      notFound: "This agent no longer exists. It may have already been archived or deleted.",
+      permission: "This session doesn't have permission to archive the agent.",
+      storage:
+        "The host couldn't save the archive. Check that its BySpace home is writable, then retry.",
+      unknown: "Something went wrong while archiving on the host. Check the host and try again.",
+    },
+  },
   agentPanel: {
     states: {
       notFound: "Agent not found",
@@ -702,6 +714,10 @@ export const en = {
         reloadedAgent: "Reloaded agent",
         failedToReloadAgent: "Failed to reload agent",
         failedToCloseAgent: "Failed to close agent",
+        bulkArchiveFailedTitle_one: "Couldn't close {{count}} agent tab",
+        bulkArchiveFailedTitle_other: "Couldn't close {{count}} agent tabs",
+        bulkArchiveFailed:
+          "The host couldn't archive these agents. Their tabs are still open. Check the host and try again.",
       },
       confirmations: {
         close: "Close",
@@ -1693,8 +1709,6 @@ export const en = {
       alwaysOn: "Always on, because this host already accepts Tailscale connections",
       socket: "Off, because this host listens on a local socket",
       launch: "Controlled by the command that starts this host",
-      update: "Update this host to use Tailscale",
-      updateDocs: "How to update",
       address: "On a phone with Tailscale, add a host at this address",
       statusError: "Could not check Tailscale",
       turnOnError: "Could not turn on Tailscale",
@@ -1870,8 +1884,6 @@ export const en = {
       loading: "Loading devices...",
       empty: "No connected devices",
       unavailable: "Unable to load devices",
-      updateTitle: "Update this host to view connected devices",
-      updateHint: "This host does not report connected devices yet",
       permissionTitle: "Access management required",
       permissionHint: "Your session does not have permission to view connected devices",
       errorTitle: "Could not load devices",
@@ -1909,7 +1921,6 @@ export const en = {
       local: "Local",
       tailscale: "Tailscale",
       relay: "Relay",
-      hub: "Hub",
       via: "Via {{host}}",
       viaHost: "Via host",
       direct: "Direct",
@@ -1918,8 +1929,6 @@ export const en = {
       desktop: "Desktop",
       web: "Web",
       mobile: "Mobile",
-      hub: "Hub",
-      plugin: "Plugin",
       client: "Client",
       host: "Host",
     },
@@ -1929,7 +1938,6 @@ export const en = {
       openAccess: "Open access",
       deviceKey: "Device key",
       agent: "Agent",
-      hub: "Hub",
     },
     time: {
       justNow: "Just now",
@@ -2018,19 +2026,10 @@ export const en = {
       title: "Access revoked",
       description: "An owner removed your access to this host. Ask them for a new invite.",
     },
-    deviceRevoked: {
-      title: "Device access revoked",
-      description:
-        "This device no longer has access to {{hostName}}. Ask an owner for a new invite.",
-    },
     deviceNotVerified: {
       title: "Device verification failed",
       description:
         "This device could not be verified by {{hostName}}. Ask an owner for a new invite.",
-    },
-    inviteUsed: {
-      title: "Invite already used",
-      description: "This invite was already used or cancelled. Ask an owner for a new one.",
     },
     inviteExpired: {
       title: "Invite expired",
@@ -4035,7 +4034,6 @@ export const en = {
   mcpServer: {
     title: "MCP Server",
     unavailable: "Connect to this host to change MCP Server.",
-    unsupported: "Update this host to run the MCP Server.",
     loadFailed: "Could not load MCP Server: {{message}}",
     server: {
       section: "Server",
@@ -4154,7 +4152,6 @@ export const en = {
       docs: "{{app}} MCP docs",
       needsPublic: "{{app}} connects from the internet. Add a tunnel or a custom URL first.",
       needsSignIn: "{{app}} cannot send a token. Turn on OAuth first.",
-      needsHostUpdate: "Update this host so {{app}} can sign in.",
       tokenSteps: {
         hermes:
           "Create a token below.\nAdd the setup below to ~/.hermes/config.yaml.\nIn Hermes, run /reload mcp or start a new session.",

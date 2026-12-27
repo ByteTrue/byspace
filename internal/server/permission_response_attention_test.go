@@ -51,9 +51,10 @@ func newQuestionResponseFixture(t *testing.T, status string, ids ...string) (*Se
 	}
 	sink := &recordingSink{}
 	srv.mu.Lock()
-	srv.agents[questionResponseAgentID] = &managedPi{record: *rec, session: sess}
+	srv.agents[questionResponseAgentID] = &managedAgent{record: *rec, session: sess}
 	srv.connections[sink] = true
 	srv.mu.Unlock()
+	srv.markDirectorySubscribed(sink, true, true)
 	return srv, sess, sink
 }
 

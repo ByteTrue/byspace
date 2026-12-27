@@ -51,12 +51,12 @@ async function runCommand(page: Page, query: string, title: string): Promise<voi
 }
 
 async function activeWorkspaceIds(workspace: SeededWorkspace): Promise<string[]> {
-  const { entries } = await workspace.connection.fetchWorkspaces();
+  const { entries } = await workspace.connection.workspaceGit.fetchWorkspaces();
   return entries.map((entry) => entry.id);
 }
 
 async function readWorkspaceLabels(workspace: SeededWorkspace): Promise<string[] | undefined> {
-  const workspaces = await workspace.connection.fetchWorkspaces();
+  const workspaces = await workspace.connection.workspaceGit.fetchWorkspaces();
   for (const entry of workspaces.entries) {
     if (entry.id === workspace.workspaceId) return entry.labels?.slice().sort();
   }
@@ -117,7 +117,7 @@ test.describe("Command center workspace management", () => {
     let createdWorkspaceId: string | null = null;
 
     try {
-      const created = await project.connection.createWorkspace({
+      const created = await project.connection.workspaceGit.createWorkspace({
         source: {
           kind: "worktree",
           cwd: project.repoPath,
@@ -159,7 +159,9 @@ test.describe("Command center workspace management", () => {
       });
     } finally {
       if (createdWorkspaceId) {
-        await project.connection.archiveWorkspace(createdWorkspaceId).catch(() => undefined);
+        await project.connection.workspaceGit
+          .archiveWorkspace(createdWorkspaceId)
+          .catch(() => undefined);
       }
       await project.cleanup();
     }
@@ -172,7 +174,7 @@ test.describe("Command center workspace management", () => {
     const current = await seedWorkspace({ repoPrefix: "cc-current-" });
     try {
       const gate = await installDaemonWebSocketGate(page);
-      await first.connection.setWorkspaceLabel({
+      await first.connection.workspaceGit.setWorkspaceLabel({
         workspaceId: first.workspaceId,
         label: { name: "Visible", color: "red" },
         assigned: true,
@@ -209,7 +211,7 @@ test.describe("Command center workspace management", () => {
       await page.keyboard.press("ControlOrMeta+Shift+Y");
       await expect.poll(() => activeWorkspaceIds(first)).not.toContain(current.workspaceId);
       expect(await activeWorkspaceIds(first)).toContain(first.workspaceId);
-      expect(gate.getConnectionRequestCount("archive_workspace_request")).toBe(1);
+      expect(gate.getConnectionRequestCount("workspace.archive.request")).toBe(1);
     } finally {
       await current.cleanup();
       await first.cleanup();
@@ -291,7 +293,7 @@ test.describe("Command center workspace management", () => {
     const workspace = await seedWorkspace({ repoPrefix: "cc-label-" });
 
     try {
-      await workspace.connection.setWorkspaceLabel({
+      await workspace.connection.workspaceGit.setWorkspaceLabel({
         workspaceId: workspace.workspaceId,
         label: { name: "Urgent", color: "red" },
         assigned: true,
@@ -322,7 +324,7 @@ test.describe("Command center workspace management", () => {
 
     try {
       const attempts = await rejectNextLabelAssignment(page);
-      await workspace.connection.setWorkspaceLabel({
+      await workspace.connection.workspaceGit.setWorkspaceLabel({
         workspaceId: workspace.workspaceId,
         label: { name: "Urgent", color: "red" },
         assigned: true,

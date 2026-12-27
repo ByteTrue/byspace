@@ -1,9 +1,9 @@
-// Package schedule persists schedules and runs them on their cadence.
+// Package schedule validates schedules and runs them on their cadence.
 //
-// Ported from server/schedule/service.ts and store.ts in the archived Node daemon. The service owns
-// the schedule records (one JSON file each under $BYSPACE_HOME/schedules) and the clock: a one-second
-// tick fires every active schedule whose next run is due. What a run does — start an agent, prompt an
-// existing one — lives with the daemon and is reached through Hooks.
+// The service owns scheduling policy, cadence and execution over the records persisted by
+// internal/store's ScheduleStore (one JSON file each under $BYSPACE_HOME/schedules). A one-second
+// tick fires every active schedule whose next run is due. What a run does - start an agent, prompt
+// an existing one - lives with the daemon and is reached through Hooks.
 package schedule
 
 import (
@@ -13,110 +13,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/ByteTrue/byspace/internal/home"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
-type Cadence struct {
-	Type       string `json:"type"` // "every" | "cron"
-	EveryMs    int64  `json:"everyMs,omitempty"`
-	Expression string `json:"expression,omitempty"`
-	Timezone   string `json:"timezone,omitempty"`
-}
-
-type TargetConfig struct {
-	Provider         string `json:"provider"`
-	Cwd              string `json:"cwd"`
-	ModeID           string `json:"modeId,omitempty"`
-	Model            string `json:"model,omitempty"`
-	ThinkingOptionID string `json:"thinkingOptionId,omitempty"`
-	// ArchiveOnFinish is a pointer because the field is tri-state: absent means "archive" (the
-	// default the runner applies), false means the user turned it off. A plain bool with omitempty
-	// dropped every explicit false, so the form read the knob back as "not set".
-	ArchiveOnFinish *bool   `json:"archiveOnFinish,omitempty"`
-	Isolation       string  `json:"isolation,omitempty"`
-	Title           *string `json:"title,omitempty"`
-	// The rest of a new agent's config. A schedule created from an agent carries them over so each
-	// run starts the agent the way the caller runs; dropping them on save loses them for every run.
-	ProviderOptions map[string]any `json:"providerOptions,omitempty"`
-	FeatureValues   map[string]any `json:"featureValues,omitempty"`
-	SystemPrompt    *string        `json:"systemPrompt,omitempty"`
-}
-
-type Target struct {
-	Type    string        `json:"type"` // "agent" | "new-agent"
-	AgentID string        `json:"agentId,omitempty"`
-	Config  *TargetConfig `json:"config,omitempty"`
-}
-
-type Run struct {
-	ID           string  `json:"id"`
-	ScheduledFor string  `json:"scheduledFor"`
-	StartedAt    string  `json:"startedAt"`
-	EndedAt      *string `json:"endedAt"`
-	Status       string  `json:"status"` // "running" | "succeeded" | "failed"
-	AgentID      *string `json:"agentId"`
-	WorkspaceID  *string `json:"workspaceId,omitempty"`
-	Output       *string `json:"output"`
-	Error        *string `json:"error"`
-}
-
-type StoredSchedule struct {
-	ID        string  `json:"id"`
-	Name      *string `json:"name"`
-	Prompt    string  `json:"prompt"`
-	Cadence   Cadence `json:"cadence"`
-	Target    Target  `json:"target"`
-	Status    string  `json:"status"` // "active" | "paused" | "completed"
-	CreatedAt string  `json:"createdAt"`
-	UpdatedAt string  `json:"updatedAt"`
-	NextRunAt *string `json:"nextRunAt"`
-	LastRunAt *string `json:"lastRunAt"`
-	PausedAt  *string `json:"pausedAt"`
-	ExpiresAt *string `json:"expiresAt"`
-	MaxRuns   *int    `json:"maxRuns"`
-	Runs      []Run   `json:"runs"`
-}
-
-type Summary struct {
-	ID        string  `json:"id"`
-	Name      *string `json:"name"`
-	Prompt    string  `json:"prompt"`
-	Cadence   Cadence `json:"cadence"`
-	Target    Target  `json:"target"`
-	Status    string  `json:"status"`
-	CreatedAt string  `json:"createdAt"`
-	UpdatedAt string  `json:"updatedAt"`
-	NextRunAt *string `json:"nextRunAt"`
-	LastRunAt *string `json:"lastRunAt"`
-	PausedAt  *string `json:"pausedAt"`
-	ExpiresAt *string `json:"expiresAt"`
-	MaxRuns   *int    `json:"maxRuns"`
-}
-
-func (s StoredSchedule) ToSummary() Summary {
-	return Summary{
-		ID:        s.ID,
-		Name:      s.Name,
-		Prompt:    s.Prompt,
-		Cadence:   s.Cadence,
-		Target:    s.Target,
-		Status:    s.Status,
-		CreatedAt: s.CreatedAt,
-		UpdatedAt: s.UpdatedAt,
-		NextRunAt: s.NextRunAt,
-		LastRunAt: s.LastRunAt,
-		PausedAt:  s.PausedAt,
-		ExpiresAt: s.ExpiresAt,
-		MaxRuns:   s.MaxRuns,
-	}
-}
+type Cadence = store.Cadence
+type TargetConfig = store.TargetConfig
+type Target = store.Target
+type Run = store.Run
+type StoredSchedule = store.StoredSchedule
+type Summary = store.Summary
 
 type CreateInput struct {
 	Name      *string
@@ -185,7 +95,7 @@ type Hooks struct {
 	// Execute performs one run of a schedule.
 	Execute func(ctx context.Context, sched StoredSchedule, run RunHandle) (ExecutionResult, error)
 	// AgentLive reports whether an agent exists and is not archived.
-	AgentLive func(agentID string) bool
+	AgentLive func(agentID string) (bool, error)
 	// ArchiveWorkspace archives the workspace of a run the daemon restart interrupted.
 	ArchiveWorkspace func(workspaceID string) error
 	// Now is the clock. Nil means time.Now.
@@ -210,23 +120,26 @@ const tickInterval = time.Second
 // Service manages persisted schedules under $BYSPACE_HOME/schedules/*.json.
 type Service struct {
 	// mu serializes every read-modify-write of the schedule files.
-	mu      sync.Mutex
-	baseDir string
-	hooks   Hooks
+	mu    sync.Mutex
+	files *store.ScheduleStore
+	hooks Hooks
 
 	runningMu sync.Mutex
 	running   map[string]bool
 
-	stopOnce sync.Once
-	stop     chan struct{}
+	ctx     context.Context
+	cancel  context.CancelFunc
+	workers sync.WaitGroup
+	started bool
 }
 
 func NewService(homeDir string, hooks Hooks) *Service {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{
-		baseDir: filepath.Join(homeDir, "schedules"),
+		files:   store.NewScheduleStore(homeDir),
 		hooks:   hooks,
 		running: map[string]bool{},
-		stop:    make(chan struct{}),
+		ctx:     ctx, cancel: cancel,
 	}
 }
 
@@ -271,87 +184,12 @@ func newScheduleID() string {
 
 func notFound(id string) error { return fmt.Errorf("Schedule not found: %s", id) }
 
-// ---------------------------------------------------------------------------------------- store
-
-func (s *Service) schedulePath(id string) string {
-	return filepath.Join(s.baseDir, id+".json")
-}
-
-func (s *Service) writeLocked(sched StoredSchedule) error {
-	if sched.Runs == nil {
-		sched.Runs = []Run{}
-	}
-	b, err := json.MarshalIndent(sched, "", "  ")
-	if err != nil {
-		return err
-	}
-	return home.WriteAtomic(s.schedulePath(sched.ID), append(b, '\n'), 0o600)
-}
-
-// getLocked reads one schedule; a missing file is (nil, nil).
-func (s *Service) getLocked(id string) (*StoredSchedule, error) {
-	if strings.TrimSpace(id) == "" || strings.ContainsAny(id, `/\`) {
-		return nil, nil
-	}
-	raw, err := os.ReadFile(s.schedulePath(id))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var sched StoredSchedule
-	if err := json.Unmarshal(raw, &sched); err != nil {
-		return nil, err
-	}
-	if sched.Runs == nil {
-		sched.Runs = []Run{}
-	}
-	return &sched, nil
-}
-
-// listLocked returns every schedule, oldest first, as Node's store.list.
-//
-// A file that does not parse is skipped rather than failing the list: Node's list throws, which
-// stops every schedule from ticking because of one bad file.
-func (s *Service) listLocked() ([]StoredSchedule, error) {
-	entries, err := os.ReadDir(s.baseDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []StoredSchedule{}, nil
-		}
-		return nil, err
-	}
-	out := make([]StoredSchedule, 0, len(entries))
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(s.baseDir, e.Name()))
-		if err != nil {
-			continue
-		}
-		var sched StoredSchedule
-		if err := json.Unmarshal(raw, &sched); err != nil || sched.ID == "" {
-			continue
-		}
-		if sched.Runs == nil {
-			sched.Runs = []Run{}
-		}
-		out = append(out, sched)
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		return out[i].CreatedAt < out[j].CreatedAt
-	})
-	return out, nil
-}
-
 // update applies fn to one schedule under the lock. fn returns the next record and whether it
 // changed; an unchanged record is not rewritten. A missing schedule is (nil, nil).
 func (s *Service) update(id string, fn func(StoredSchedule) (StoredSchedule, bool, error)) (*StoredSchedule, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current, err := s.getLocked(id)
+	current, err := s.files.GetSchedule(id)
 	if err != nil || current == nil {
 		return nil, err
 	}
@@ -365,7 +203,7 @@ func (s *Service) update(id string, fn func(StoredSchedule) (StoredSchedule, boo
 	if err := validateRecord(next); err != nil {
 		return nil, err
 	}
-	if err := s.writeLocked(next); err != nil {
+	if err := s.files.SaveSchedule(next); err != nil {
 		return nil, err
 	}
 	return &next, nil
@@ -533,7 +371,7 @@ func (s *Service) createLocked(record StoredSchedule) (*StoredSchedule, error) {
 	if err := validateRecord(record); err != nil {
 		return nil, err
 	}
-	if err := s.writeLocked(record); err != nil {
+	if err := s.files.SaveSchedule(record); err != nil {
 		return nil, err
 	}
 	return &record, nil
@@ -579,7 +417,7 @@ func (s *Service) CreateOrReplace(in CreateInput) (*StoredSchedule, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	all, err := s.listLocked()
+	all, err := s.files.ListSchedules()
 	if err != nil {
 		return nil, err
 	}
@@ -619,7 +457,7 @@ func (s *Service) CreateOrReplace(in CreateInput) (*StoredSchedule, error) {
 		if err := validateRecord(updated); err != nil {
 			return nil, err
 		}
-		if err := s.writeLocked(updated); err != nil {
+		if err := s.files.SaveSchedule(updated); err != nil {
 			return nil, err
 		}
 		return &updated, nil
@@ -655,13 +493,13 @@ func targetIdentityKey(target Target) string {
 func (s *Service) List() ([]StoredSchedule, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.listLocked()
+	return s.files.ListSchedules()
 }
 
 func (s *Service) Inspect(id string) (*StoredSchedule, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sched, err := s.getLocked(id)
+	sched, err := s.files.GetSchedule(id)
 	if err != nil {
 		return nil, err
 	}
@@ -842,14 +680,7 @@ func applyNewAgentConfig(target Target, patch NewAgentConfigPatch) (Target, erro
 func (s *Service) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if strings.TrimSpace(id) == "" || strings.ContainsAny(id, `/\`) {
-		return nil
-	}
-	err := os.Remove(s.schedulePath(id))
-	if os.IsNotExist(err) {
-		return nil
-	}
-	return err
+	return s.files.DeleteSchedule(id)
 }
 
 // CompleteForAgent ends every heartbeat that targets an archived agent: it can never fire again.
@@ -893,21 +724,27 @@ func (s *Service) RunOnce(ctx context.Context, id string) (*StoredSchedule, erro
 		return nil, fmt.Errorf("Schedule %s is already completed", id)
 	}
 	if !s.markRunning(id) {
+		if err := s.ctx.Err(); err != nil {
+			return nil, err
+		}
 		return nil, fmt.Errorf("Schedule %s is already running", id)
 	}
-	func() {
-		defer s.unmarkRunning(id)
-		s.runSchedule(ctx, *sched, s.now(), true)
-	}()
+	defer s.unmarkRunning(id)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(s.ctx, cancel)
+	defer stop()
+	s.runSchedule(runCtx, *sched, s.now(), true)
 	return s.Inspect(id)
 }
 
 func (s *Service) markRunning(id string) bool {
 	s.runningMu.Lock()
 	defer s.runningMu.Unlock()
-	if s.running[id] {
+	if s.ctx.Err() != nil || s.running[id] {
 		return false
 	}
+	s.workers.Add(1)
 	s.running[id] = true
 	return true
 }
@@ -916,6 +753,7 @@ func (s *Service) unmarkRunning(id string) {
 	s.runningMu.Lock()
 	delete(s.running, id)
 	s.runningMu.Unlock()
+	s.workers.Done()
 }
 
 func (s *Service) isRunning(id string) bool {
@@ -928,14 +766,23 @@ func (s *Service) isRunning(id string) bool {
 
 // Start settles what the last daemon left behind, then fires due schedules every second.
 func (s *Service) Start() {
+	s.runningMu.Lock()
+	if s.started || s.ctx.Err() != nil {
+		s.runningMu.Unlock()
+		return
+	}
+	s.started = true
+	s.workers.Add(1)
+	s.runningMu.Unlock()
 	s.recoverInterruptedRuns()
 	s.sweepOrphanedSchedules()
 	go func() {
+		defer s.workers.Done()
 		ticker := time.NewTicker(tickInterval)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-s.stop:
+			case <-s.ctx.Done():
 				return
 			case <-ticker.C:
 				s.Tick()
@@ -944,9 +791,12 @@ func (s *Service) Start() {
 	}()
 }
 
-// Stop ends the clock. Runs in flight finish on their own.
+// Stop closes admission before waiting for the clock and both kinds of run to persist their outcome.
 func (s *Service) Stop() {
-	s.stopOnce.Do(func() { close(s.stop) })
+	s.runningMu.Lock()
+	s.cancel()
+	s.runningMu.Unlock()
+	s.workers.Wait()
 }
 
 // Tick completes the schedules that have run out and starts the ones that are due.
@@ -974,7 +824,7 @@ func (s *Service) Tick() {
 		}
 		go func(sched StoredSchedule) {
 			defer s.unmarkRunning(sched.ID)
-			s.runSchedule(context.Background(), sched, now, false)
+			s.runSchedule(s.ctx, sched, now, false)
 		}(sched)
 	}
 }
@@ -1066,7 +916,15 @@ func (s *Service) sweepOrphanedSchedules() {
 	}
 	now := s.now()
 	for _, sched := range all {
-		if sched.Target.Type != "agent" || sched.Status == "completed" || s.hooks.AgentLive(sched.Target.AgentID) {
+		if sched.Target.Type != "agent" || sched.Status == "completed" {
+			continue
+		}
+		live, err := s.hooks.AgentLive(sched.Target.AgentID)
+		if err != nil {
+			s.logf("schedule %s: read heartbeat target: %v", sched.ID, err)
+			continue
+		}
+		if live {
 			continue
 		}
 		if _, err := s.update(sched.ID, func(current StoredSchedule) (StoredSchedule, bool, error) {

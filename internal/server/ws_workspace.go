@@ -2,13 +2,9 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
-	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -19,6 +15,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
 	"github.com/ByteTrue/byspace/internal/workspace"
@@ -42,7 +39,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 	}
 	cwd := strings.TrimSpace(req.Cwd)
 	if cwd == "" {
-		_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "file.explorer.response", map[string]any{
 			"cwd":       req.Cwd,
 			"path":      relPath,
 			"mode":      req.Mode,
@@ -57,7 +54,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 	if req.Mode == "list" {
 		dir, err := workspace.ListDirectory(cwd, relPath)
 		if err != nil {
-			_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "file.explorer.response", map[string]any{
 				"cwd":       cwd,
 				"path":      relPath,
 				"mode":      req.Mode,
@@ -68,7 +65,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 			})
 			return
 		}
-		if checker := s.scopeCheckerForSink(sink); checker != nil && dir != nil {
+		if checker := s.scopeCheckerForRequest(ctx, sink); checker != nil && dir != nil {
 			filtered := make([]workspace.Entry, 0, len(dir.Entries))
 			for _, entry := range dir.Entries {
 				if checker.allowsPath(resolveScopePath(cwd, entry.Path)) {
@@ -79,7 +76,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 			copied.Entries = filtered
 			dir = &copied
 		}
-		_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "file.explorer.response", map[string]any{
 			"cwd":       cwd,
 			"path":      dir.Path,
 			"mode":      req.Mode,
@@ -93,7 +90,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 
 	fc, err := workspace.ReadFileIfImageChanged(cwd, relPath, req.MaxBytes, req.IfImageDigest)
 	if err == workspace.ErrFileTooLarge {
-		_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "file.explorer.response", map[string]any{
 			"cwd":       cwd,
 			"path":      relPath,
 			"mode":      req.Mode,
@@ -106,7 +103,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 		return
 	}
 	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "file.explorer.response", map[string]any{
 			"cwd":       cwd,
 			"path":      relPath,
 			"mode":      req.Mode,
@@ -123,7 +120,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 		fc.Content = ""
 		fc.Encoding = "none"
 	}
-	_ = s.sendSessionMsg(ctx, sink, "file_explorer_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "file.explorer.response", map[string]any{
 		"cwd":       cwd,
 		"path":      fc.Path,
 		"mode":      req.Mode,
@@ -275,7 +272,7 @@ func (s *Server) handleCheckoutStatus(ctx context.Context, sink frameSink, raw j
 	}
 	_ = json.Unmarshal(raw, &req)
 	st := workspace.GetCheckoutStatus(ctx, req.Cwd, req.RequestID)
-	_ = s.sendSessionMsg(ctx, sink, "checkout_status_response", st)
+	_ = s.sendSessionMsg(ctx, sink, "checkout.get_status.response", st)
 }
 
 func (s *Server) handleCheckoutCommitsList(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -342,9 +339,10 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 	_ = json.Unmarshal(raw, &req)
 
 	providerErrors := make([]map[string]any, 0)
+	config := s.store.LoadDaemonConfig()
 	selected := req.Providers
 	if len(selected) == 0 {
-		selected = s.sessionProviderIDs()
+		selected = sessionProviderIDs(config)
 	}
 	// A session that is already imported must not appear again: the picker would offer a row that
 	// fails (or silently duplicates) when clicked. The count of what was hidden is reported so the
@@ -368,7 +366,7 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 	}
 	query := strings.ToLower(strings.TrimSpace(req.Query))
 	entries := make([]map[string]any, 0)
-	checker := s.scopeCheckerForSink(sink)
+	checker := s.scopeCheckerForRequest(ctx, sink)
 	appendEntry := func(provider, providerLabel, handleID, cwd, title string, firstPrompt, lastPrompt *string, lastActivityAt string) {
 		if isMetadataGenerationSession(title, firstPrompt) {
 			return
@@ -402,12 +400,13 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 			continue
 		}
 		seenProviders[provider] = true
-		spec, err := s.sessionProvider(provider)
+		resolved, err := selectProvider(provider, config)
 		if err != nil {
 			providerErrors = append(providerErrors, map[string]any{"provider": provider, "message": err.Error()})
 			continue
 		}
-		listed, err := s.listNativeProviderSessions(ctx, provider, req.Cwd, listLimit)
+		spec := resolved.Spec()
+		listed, err := providers.ListProviderSessions(ctx, s.providerLaunchConfig(provider, resolved.Config(), req.Cwd), listLimit)
 		if err != nil {
 			providerErrors = append(providerErrors, map[string]any{"provider": provider, "message": err.Error()})
 			continue
@@ -430,7 +429,7 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 		entries = entries[:req.Limit]
 	}
 
-	_ = s.sendSessionMsg(ctx, sink, "fetch_recent_provider_sessions_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "provider.session.list_recent.response", map[string]any{
 		"requestId": req.RequestID,
 		"entries":   entries,
 		// The import picker shows "N already imported" beside the list; it was hardcoded to 0 and
@@ -442,59 +441,16 @@ func (s *Server) handleFetchRecentProviderSessions(ctx context.Context, sink fra
 }
 
 func (s *Server) listNativeProviderSessions(ctx context.Context, provider, cwd string, limit int) ([]sdk.ImportableSession, error) {
-	spec, err := s.sessionProvider(provider)
+	resolved, err := selectProvider(provider, s.store.LoadDaemonConfig())
 	if err != nil {
 		return nil, err
 	}
-	providerConfig := s.providerConfigFor(provider)
-	cfg := providers.LaunchConfig{Provider: provider, ProviderConfig: providerConfig, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: provider}), HomeDir: s.homeDir}
-	_, command, argv, err := providers.ResolveProviderLaunch(cfg)
-	if err != nil {
-		return nil, err
-	}
-	args := argv[min(1, len(argv)):]
-	switch spec.Protocol {
-	case "pi-rpc":
-		historyOptions, err := s.piHistoryOptions(provider, cwd, limit)
-		if err != nil {
-			return nil, err
-		}
-		sessions, err := pi.ListImportableSessions(historyOptions)
-		out := make([]sdk.ImportableSession, 0, len(sessions))
-		for _, session := range sessions {
-			title := ""
-			if session.Title != nil {
-				title = *session.Title
-			}
-			out = append(out, sdk.ImportableSession{Provider: provider, ProviderLabel: spec.Label, ProviderHandleID: session.ProviderHandleID, Cwd: session.Cwd, Title: title, FirstPromptPreview: session.FirstPromptPreview, LastPromptPreview: session.LastPromptPreview, LastActivityAt: session.LastActivityAt})
-		}
-		return out, err
-	case "claude-stream":
-		root := s.claudeHistoryDirectory(provider)
-		if root == "" {
-			return nil, fmt.Errorf("provider %q has no configured history directory or home", provider)
-		}
-		return providers.ListClaudeSessions(root, cwd, limit)
-	case "codex-rpc":
-		return providers.ListCodexSessions(ctx, cfg, limit)
-	case "opencode-http":
-		return providers.ListOpenCodeSessions(ctx, cfg, command, cwd, limit, args...)
-	case "msp":
-		return providers.ListMuseSessions(ctx, cfg, command, args, limit)
-	case "omp-rpc":
-		return providers.ListOMPProviderSessions(cfg, cwd, limit)
-	case "acp":
-		if len(argv) > 1 {
-			spec.DefaultArgs = argv[1:]
-		}
-		return providers.ListACPSessions(ctx, cfg, spec, command, cwd, limit)
-	default:
-		return nil, fmt.Errorf("%s sessions cannot be listed by this host", provider)
-	}
+	return providers.ListProviderSessions(ctx, s.providerLaunchConfig(provider, resolved.Config(), cwd), limit)
 }
 
 func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
+		Type      string `json:"type"`
 		RequestID string `json:"requestId"`
 		// `providerId` is the protocol field; `provider` was my own name, so an imported
 		// session was always attributed to whatever the daemon defaults to.
@@ -535,8 +491,12 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 	if strings.TrimSpace(req.ProviderHandleID) == "" {
 		req.ProviderHandleID = req.SessionID
 	}
+	responseType := "agent.import.response"
+	if req.Type == "agent.resume.request" {
+		responseType = "agent.resume.response"
+	}
 	failImport := func(message string) {
-		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, responseType, map[string]any{
 			"status":    "agent_create_failed",
 			"requestId": req.RequestID,
 			"error":     message,
@@ -547,8 +507,9 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		failImport("invalid resume or import request")
 		return
 	}
-	provider := providerOrDefault(req.Provider)
-	spec, err := s.sessionProvider(provider)
+	provider := strings.TrimSpace(req.Provider)
+	resolved, err := selectProvider(provider, s.store.LoadDaemonConfig())
+	spec := resolved.Spec()
 	if err != nil {
 		failImport(err.Error())
 		return
@@ -567,41 +528,13 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		return
 	}
 	if archived := s.archivedProviderSession(provider, handle); archived != nil {
-		original := archived.Clone()
-		if strings.TrimSpace(archived.Cwd) != "" {
-			if _, ws, wsErr := s.ensureWorkspaceForCwd(archived.Cwd); wsErr != nil {
-				failImport(wsErr.Error())
-				return
-			} else if ws.WorkspaceID != "" && archived.WorkspaceID != ws.WorkspaceID {
-				archived.WorkspaceID = ws.WorkspaceID
-				if err := s.store.UpsertAgent(*archived); err != nil {
-					failImport(err.Error())
-					return
-				}
-			}
-		}
-		reopened, reopenErr := s.unarchiveAgent(ctx, archived.ID)
-		if reopenErr != nil {
-			failImport(errors.Join(reopenErr, s.rollbackArchivedImport(ctx, original, nil)).Error())
+		reopened, err := s.reopenArchivedImport(ctx, *archived, req.Overrides)
+		if err != nil {
+			failImport(err.Error())
 			return
 		}
-		if reopened == nil {
-			reopened = archived
-		}
-		if len(req.Overrides) > 0 {
-			mp, err := s.startOrGetPiAgent(*reopened)
-			if err == nil {
-				err = s.applyACPResumeOverrides(ctx, mp, req.Overrides)
-			}
-			if err != nil {
-				failImport(errors.Join(err, s.rollbackArchivedImport(ctx, original, mp)).Error())
-				return
-			}
-			restored := mp.recordSnapshot()
-			reopened = &restored
-		}
 		s.broadcastAgentUpdate(*reopened)
-		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, responseType, map[string]any{
 			"status":       "agent_resumed",
 			"agentId":      reopened.ID,
 			"requestId":    req.RequestID,
@@ -654,7 +587,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 			history = entries
 		}
 	} else if spec.Protocol == "omp-rpc" {
-		importCfg := providers.LaunchConfig{Provider: provider, ProviderConfig: s.providerConfigFor(provider), Cwd: strings.TrimSpace(req.Cwd), Env: s.agentEnv(store.AgentRecord{Provider: provider}), HomeDir: s.homeDir}
+		importCfg := s.providerLaunchConfig(provider, resolved.Config(), strings.TrimSpace(req.Cwd))
 		desc, resolveErr := providers.ResolveOMPImportSession(importCfg, strings.TrimSpace(req.ProviderHandleID))
 		if resolveErr == nil {
 			cwd := strings.TrimSpace(req.Cwd)
@@ -723,34 +656,24 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 	if strings.TrimSpace(req.WorkspaceID) != "" {
 		rec.WorkspaceID = strings.TrimSpace(req.WorkspaceID)
 	}
-	mp, err := s.startOrGetPiAgent(rec)
+	sess, agentRecord, err := s.prepareImportedSession(ctx, rec, req.Overrides)
 	if err != nil {
-		// Starting the imported agent launches its provider CLI. On a host without that CLI the
-		// error is `exec: "claude": executable file not found in $PATH`, which the import sheet
-		// renders verbatim in the user's face.
-		failImport(importFailureMessage(provider, err))
-		return
-	}
-	if err := s.applyACPResumeOverrides(ctx, mp, req.Overrides); err != nil {
-		_ = s.detachAndCloseRuntime(rec.ID, mp)
 		failImport(importFailureMessage(provider, err))
 		return
 	}
 	if spec.Protocol != "pi-rpc" && spec.Protocol != "claude-stream" && spec.Protocol != "codex-rpc" && spec.Protocol != "opencode-http" && spec.Protocol != "omp-rpc" {
-		if loader, ok := mp.session.(interface{ LoadNativeHistory(context.Context) error }); ok {
+		if loader, ok := sess.(interface{ LoadNativeHistory(context.Context) error }); ok {
 			if err := loader.LoadNativeHistory(ctx); err != nil {
-				_ = s.detachAndCloseRuntime(rec.ID, mp)
-				failImport(importFailureMessage(provider, err))
+				failImport(importFailureMessage(provider, s.rejectImportedSession(rec.ID, sess, err)))
 				return
 			}
 		}
 	}
 	if len(history) > 0 {
-		mp.seedHistory(history)
+		sess.SeedTimeline(history)
 	}
-	agentRecord := mp.recordSnapshot()
-	if err := s.store.UpsertAgent(agentRecord); err != nil {
-		_ = s.detachAndCloseRuntime(rec.ID, mp)
+	mp, err := s.commitNewAgent(agentRecord, sess)
+	if err != nil {
 		failImport(err.Error())
 		return
 	}
@@ -758,9 +681,10 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 	// this one's directory store, which the agent panel reads titles and status from — needs the
 	// same upsert Node emits when it registers the imported session.
 	s.broadcastAgentUpdate(agentRecord)
-	// The client waits for `agent_resumed`: that is the status its import request selects on, and
-	// answering with `agent_created` left the import sheet open forever.
-	_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
+	// The client waits for the resume response on an import request: that is the response its
+	// import request selects on, and answering with `agent_created` left the import sheet open
+	// forever.
+	_ = s.sendSessionMsg(ctx, sink, responseType, map[string]any{
 		"status":       "agent_resumed",
 		"agentId":      agentRecord.ID,
 		"requestId":    req.RequestID,
@@ -804,169 +728,95 @@ func (s *Server) handleCreateTerminal(ctx context.Context, sink frameSink, raw j
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	cwd := strings.TrimSpace(req.Cwd)
-	if cwd == "" && strings.TrimSpace(req.AgentID) != "" {
-		if rec, err := s.store.GetAgent(req.AgentID); err == nil && rec != nil {
-			cwd = rec.Cwd
-		}
-	}
-	if cwd == "" && strings.TrimSpace(req.WorkspaceID) != "" {
-		workspaces, _ := s.store.ListWorkspaces()
-		for _, ws := range workspaces {
-			if ws.WorkspaceID == req.WorkspaceID {
-				cwd = ws.Cwd
-				break
-			}
-		}
-	}
-	if cwd == "" {
-		cwd, _ = os.Getwd()
-	}
-	if abs, err := filepath.Abs(cwd); err == nil {
-		cwd = abs
-	}
-
-	var rows, cols uint16 = 24, 80
+	var rows, cols uint16
 	if req.Size != nil {
-		if req.Size.Rows > 0 {
-			rows = req.Size.Rows
-		}
-		if req.Size.Cols > 0 {
-			cols = req.Size.Cols
-		}
+		rows, cols = req.Size.Rows, req.Size.Cols
 	}
-
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	termID := "term_" + hex.EncodeToString(b[:])
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		name = "Terminal"
-	}
-
-	sess, err := terminal.StartSession(terminal.StartOptions{
-		ID:          termID,
-		Name:        name,
-		Cwd:         cwd,
+	payload, err := s.commands().createTerminal(ctx, terminalCreateInput{
+		Cwd:         req.Cwd,
 		WorkspaceID: req.WorkspaceID,
-		Command:     s.resolveTerminalCommand(req.Command),
+		AgentID:     req.AgentID,
+		Name:        req.Name,
+		Command:     req.Command,
 		Args:        req.Args,
 		Rows:        rows,
 		Cols:        cols,
-		ActivityURL: s.terminalActivityURL(),
-		// Without this the running indicator never moves: the state was tracked but nothing
-		// broadcast it, so the sidebar showed every terminal as idle forever.
-		//
-		// Activity travels inside terminals_changed rather than as its own message, because the
-		// client already replaces its terminal list from that payload — a separate event would
-		// need a second reducer and could disagree with the list.
-		OnActivityChange: func(_state, reason string) {
-			s.terminalActivityChanged(termID, cwd, req.WorkspaceID, reason)
-		},
 	})
 	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "create_terminal_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "terminal.create.response", map[string]any{
 			"terminal":  nil,
 			"error":     err.Error(),
 			"requestId": req.RequestID,
 		})
 		return
 	}
-
-	s.registerTerminalSession(sess)
-
-	// Persist the tab list so a restart can recreate it, and let other clients see the new tab.
-	s.broadcastTerminalsChanged(sess.Cwd, sess.WorkspaceID)
-
-	nowMs := time.Now().UnixMilli()
-	_ = s.sendSessionMsg(ctx, sink, "create_terminal_response", map[string]any{
-		"terminal": map[string]any{
-			"id":          sess.ID,
-			"name":        sess.Name,
-			"cwd":         sess.Cwd,
-			"workspaceId": sess.WorkspaceID,
-			"activity":    terminalActivityPayload(sess, nowMs),
-		},
+	_ = s.sendSessionMsg(ctx, sink, "terminal.create.response", map[string]any{
+		"terminal":  payload,
 		"error":     nil,
 		"requestId": req.RequestID,
 	})
 }
 
-func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID   string `json:"requestId"`
-		Cwd         string `json:"cwd"`
-		WorkspaceID string `json:"workspaceId"`
+// Name identifies the shell. Title is a user rename, including one made by
+// another tab between the first announcement and the create response.
+func terminalInfoPayload(sess *terminal.Session, nowMs int64) map[string]any {
+	entry := map[string]any{
+		"id":          sess.ID,
+		"name":        sess.Name,
+		"cwd":         sess.Cwd,
+		"workspaceId": sess.WorkspaceID,
+		"activity":    terminalActivityPayload(sess, nowMs),
 	}
+	if title := sess.TitleValue(); title != "" {
+		entry["title"] = title
+	}
+	return entry
+}
+
+func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var req protocoldto.ListTerminalsRequest
 	_ = json.Unmarshal(raw, &req)
 
 	nowMs := time.Now().UnixMilli()
-	// Snapshot the list under the lock, then filter outside it: the scope check reads the store.
-	s.mu.Lock()
-	all := make([]*terminal.Session, 0, len(s.terminals))
-	for _, t := range s.terminals {
-		all = append(all, t)
+	cwd := derefString(req.Cwd)
+	workspaceID := derefString(req.WorkspaceId)
+	responseType := "terminal.list.response"
+	if req.Type == "terminal.list.subscribe.request" {
+		responseType = "terminal.list.subscribe.response"
 	}
-	s.mu.Unlock()
-
-	checker := s.scopeCheckerForSink(sink)
-	list := make([]map[string]any, 0, len(all))
-	for _, t := range all {
-		if !s.terminalInScope(t, req.Cwd, req.WorkspaceID) {
-			continue
+	rows, err := s.queries().listTerminals(cwd, workspaceID, nowMs)
+	if err != nil {
+		requestType := req.Type
+		if requestType == "" {
+			requestType = "terminal.list.request"
 		}
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId":   req.RequestId,
+			"requestType": requestType,
+			"error":       err.Error(),
+			"code":        "terminal_list_failed",
+		})
+		return
+	}
+
+	checker := s.scopeCheckerForRequest(ctx, sink)
+	list := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		t := row.Session
 		if checker != nil && !checker.allowsTerminalFields(t.ID, t.WorkspaceID, t.Cwd) {
 			continue
 		}
-		entry := map[string]any{
-			"id":          t.ID,
-			"name":        t.Name,
-			"cwd":         t.Cwd,
-			"workspaceId": t.WorkspaceID,
-			"activity":    terminalActivityPayload(t, nowMs),
-		}
-		// `title` is the rename the user typed; `name` stays the shell. The tab label reads the
-		// title, so omitting it left a renamed terminal looking unrenamed after a reload.
-		if title := t.TitleValue(); title != "" {
-			entry["title"] = title
-		}
-		list = append(list, entry)
+		list = append(list, row.Payload)
 	}
 
 	payload := map[string]any{
 		"terminals": list,
-		"requestId": req.RequestID,
+		"requestId": req.RequestId,
 	}
-	if req.Cwd != "" {
-		payload["cwd"] = req.Cwd
+	if cwd != "" {
+		payload["cwd"] = cwd
 	}
-	_ = s.sendSessionMsg(ctx, sink, "list_terminals_response", payload)
-}
-
-// terminalInScope reports whether a terminal belongs to the workspace the caller asked about.
-//
-// Filtering on workspaceId alone is not enough: unscoped terminals would leak into every list.
-// A workspace owns the terminals whose cwd
-// sits at or below its root, and the terminal's own workspaceId must agree when both sides know it.
-func (s *Server) terminalInScope(t *terminal.Session, cwd, workspaceID string) bool {
-	if workspaceID != "" && t.WorkspaceID != "" && t.WorkspaceID != workspaceID {
-		return false
-	}
-	root := cwd
-	if workspaceID != "" {
-		if workspaces, err := s.store.ListWorkspaces(); err == nil {
-			for _, ws := range workspaces {
-				if ws.WorkspaceID == workspaceID {
-					root = ws.Cwd
-					break
-				}
-			}
-		}
-	}
-	if root == "" {
-		return true
-	}
-	return pathWithinRoot(root, t.Cwd)
+	_ = s.sendSessionMsg(ctx, sink, responseType, payload)
 }
 
 // pathWithinRoot reports whether candidate is root or lives below it.
@@ -1012,7 +862,7 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 	s.mu.Unlock()
 
 	if sess == nil {
-		_ = s.sendSessionMsg(ctx, sink, "subscribe_terminal_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "terminal.subscribe.response", map[string]any{
 			"terminalId": req.TerminalID,
 			"error":      "Terminal not found",
 			"requestId":  req.RequestID,
@@ -1020,7 +870,7 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 		return
 	}
 
-	_ = s.sendSessionMsg(ctx, sink, "subscribe_terminal_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "terminal.subscribe.response", map[string]any{
 		"terminalId": req.TerminalID,
 		"slot":       slot,
 		"error":      nil,
@@ -1131,21 +981,28 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 			}
 		}
 	}()
-	s.registerTerminalSubscription(sink, req.TerminalID, func() {
+	cleanupSubscription := func() {
 		unsubscribe()
 		buffer.close()
-	})
+	}
+	if !s.registerTerminalSubscription(sink, req.TerminalID, cleanupSubscription) {
+		cleanupSubscription()
+	}
 }
 
 // registerTerminalSubscription records how to detach a sink from a terminal's output.
 //
 // Keyed by sink and terminal id: the same socket may subscribe to the same terminal twice (a
 // reconnect before the old one is torn down), and both callbacks must be removable.
-func (s *Server) registerTerminalSubscription(sink frameSink, terminalID string, unsubscribe func()) {
+func (s *Server) registerTerminalSubscription(sink frameSink, terminalID string, unsubscribe func()) bool {
 	if unsubscribe == nil {
-		return
+		return false
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, connected := s.connections[sink]; !connected {
+		return false
+	}
 	if s.terminalUnsubscribers == nil {
 		s.terminalUnsubscribers = make(map[frameSink]map[string][]func())
 	}
@@ -1155,7 +1012,7 @@ func (s *Server) registerTerminalSubscription(sink frameSink, terminalID string,
 		s.terminalUnsubscribers[sink] = byTerminal
 	}
 	byTerminal[terminalID] = append(byTerminal[terminalID], unsubscribe)
-	s.mu.Unlock()
+	return true
 }
 
 // releaseTerminalSubscriptions detaches a sink from one terminal, or from all when terminalID
@@ -1207,6 +1064,10 @@ func (s *Server) terminalDeliveredRevision(sink frameSink, terminalID string) (i
 // client keeps its grid across a workspace switch, and a snapshot would clear it.
 func (s *Server) markTerminalDelivered(sink frameSink, terminalID string, revision int64) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, connected := s.connections[sink]; !connected {
+		return
+	}
 	if s.terminalDelivered == nil {
 		s.terminalDelivered = make(map[frameSink]map[string]int64)
 	}
@@ -1216,7 +1077,6 @@ func (s *Server) markTerminalDelivered(sink frameSink, terminalID string, revisi
 		s.terminalDelivered[sink] = byTerminal
 	}
 	byTerminal[terminalID] = revision
-	s.mu.Unlock()
 }
 
 // Terminal output backpressure limits, ported from terminal-restore.ts.
@@ -1449,13 +1309,6 @@ func normalizedProviderHandle(handle string) string {
 // Ported from IMPORT_SESSION_SEARCH_SCAN_LIMIT.
 const importSessionSearchScanLimit = 500
 
-func providerOrDefault(provider string) string {
-	if trimmed := strings.TrimSpace(provider); trimmed != "" {
-		return trimmed
-	}
-	return "pi"
-}
-
 // clearTerminalAttention drops a terminal's attention marker and tells every client.
 //
 // The terminal keeps running and its activity state is untouched: only the "look at me" flag
@@ -1464,13 +1317,15 @@ func (s *Server) clearTerminalAttention(terminalID string) {
 	s.mu.Lock()
 	slot, ok := s.terminalSlotsByID[terminalID]
 	session := s.terminals[slot]
+	cwd, workspaceID := "", ""
+	if ok && session != nil {
+		cwd, workspaceID = session.Cwd, session.WorkspaceID
+	}
+	s.mu.Unlock()
 	if !ok || session == nil || session.AttentionReason() == "" {
-		s.mu.Unlock()
 		return
 	}
 	session.ClearAttention()
-	cwd, workspaceID := session.Cwd, session.WorkspaceID
-	s.mu.Unlock()
 	s.broadcastTerminalsChanged(cwd, workspaceID)
 }
 
@@ -1490,8 +1345,7 @@ func (s *Server) terminalActivityURL() string {
 	if err != nil || port == "" {
 		return ""
 	}
-	switch host {
-	case "", "0.0.0.0", "::", "[::]":
+	if host == "" || isUnspecifiedHost(host) {
 		host = "127.0.0.1"
 	}
 	return "http://" + net.JoinHostPort(host, port) + "/api/terminal-activity"

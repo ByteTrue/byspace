@@ -12,9 +12,7 @@ const mocks = vi.hoisted(() => ({
   state: {
     sessions: {
       srv_1: {
-        serverInfo: {
-          features: { tailscale: true },
-        },
+        serverInfo: {},
       },
     },
   },

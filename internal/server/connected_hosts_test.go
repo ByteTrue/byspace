@@ -8,10 +8,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -467,20 +469,19 @@ func TestConnectedHostsRouteFramesAndPermissionCeiling(t *testing.T) {
 	if serverInfoEnvelope.Message.Type != "status" ||
 		serverInfoEnvelope.Message.Payload.Status != "server_info" ||
 		serverInfoEnvelope.Message.Payload.ServerID != serverID ||
-		serverInfoEnvelope.Message.Payload.Features["connectedHosts"] != true ||
-		serverInfoEnvelope.Message.Payload.Features["hostMultiplexing"] != true {
+		!reflect.DeepEqual(serverInfoEnvelope.Message.Payload.Features, runtimeFeatures(true, true, true)) {
 		t.Fatalf("routed server_info = %+v", serverInfoEnvelope)
 	}
 
 	// A routed session request reaches B and its response flows back through the route.
 	sendSessionFrame(t, ctx, ws, map[string]any{
 		"type": "hosts.route.frame.request", "routeId": routeID, "binary": false,
-		"data": `{"type":"session","message":{"type":"fetch_workspaces_request","requestId":"ws_req_1"}}`,
+		"data": `{"type":"session","message":{"type":"workspace.list.request","requestId":"ws_req_1"}}`,
 	})
 	responseData := readRouted(func(raw string) bool {
-		return strings.Contains(raw, `"fetch_workspaces_response"`)
+		return strings.Contains(raw, `"workspace.list.response"`)
 	})
-	if !strings.Contains(responseData, `"fetch_workspaces_response"`) ||
+	if !strings.Contains(responseData, `"workspace.list.response"`) ||
 		!strings.Contains(responseData, `"ws_req_1"`) {
 		t.Fatalf("routed response data = %s", responseData)
 	}
@@ -527,13 +528,53 @@ func TestConnectedHostsObserveChangedAndListPermissions(t *testing.T) {
 	}
 }
 
-func TestConnectedHostsUnsupportedCapabilityRetriesUntilUpgraded(t *testing.T) {
-	// A minimal legacy daemon that advertises no connected-host capabilities until upgraded.
-	features := map[string]any(nil)
+func TestConnectedHostsHandleServerInfoAcceptsCurrentServerWithoutLegacyCapabilities(t *testing.T) {
+	const id = "destination"
+	serverID := "srv_current"
+	hosts := &connectedHosts{rows: []*storedConnectedHost{{
+		RegistrationID: id, ServerID: &serverID, Enabled: true, Status: "connecting", generation: 1,
+	}}}
+	failure := hosts.handleServerInfo(id, 1, hostLinkServerInfo{ServerID: serverID})
+	if failure != nil {
+		t.Fatalf("current server_info without legacy feature flags failed: %+v", failure)
+	}
+	host := hosts.list()["hosts"].([]map[string]any)[0]
+	if host["status"] != "online" || host["error"] != nil || host["nextRetryAt"] != nil {
+		t.Fatalf("current host state = %+v", host)
+	}
+}
+
+func TestConnectedHostsNotifyObserversWhenRetryBegins(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const id = "peer"
+		hosts := &connectedHosts{rows: []*storedConnectedHost{{
+			RegistrationID: id, Enabled: true, Status: "connecting", generation: 2,
+		}}}
+		next := formatHostTime(time.Now().Add(time.Minute))
+		hosts.setOfflineState(id, 2, "host_offline", "Connection interrupted", &next)
+		updates := make(chan map[string]any, 3)
+		hosts.onChanged = func() { updates <- hosts.list()["hosts"].([]map[string]any)[0] }
+		hosts.setStatusConnecting(id, 1)
+		synctest.Wait()
+		if len(updates) != 0 {
+			t.Fatal("a replaced link published a retry")
+		}
+		hosts.setStatusConnecting(id, 2)
+		hosts.setStatusConnecting(id, 2)
+		synctest.Wait()
+		if len(updates) != 1 {
+			t.Fatalf("retry notifications = %d, want one for the transition", len(updates))
+		}
+		if row := <-updates; row["status"] != "connecting" || row["error"] != nil || row["nextRetryAt"] != nil {
+			t.Fatalf("retry still shows stale failure: %+v", row)
+		}
+	})
+}
+
+func TestConnectedHostsCurrentServerInfoWithoutLegacyFeatureFlagsComesOnline(t *testing.T) {
 	var mu sync.Mutex
-	upgraded := false
 	var connectionCount int
-	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	downstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ws, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
@@ -542,11 +583,6 @@ func TestConnectedHostsUnsupportedCapabilityRetriesUntilUpgraded(t *testing.T) {
 		ctx := r.Context()
 		mu.Lock()
 		connectionCount++
-		currentFeatures := map[string]any(nil)
-		if upgraded {
-			currentFeatures = map[string]any{"connectedHosts": true, "hostMultiplexing": true}
-		}
-		_ = features
 		mu.Unlock()
 		_, raw, err := ws.Read(ctx)
 		if err != nil {
@@ -558,8 +594,8 @@ func TestConnectedHostsUnsupportedCapabilityRetriesUntilUpgraded(t *testing.T) {
 			return
 		}
 		payload := map[string]any{
-			"status": "server_info", "serverId": "srv_legacy", "hostname": "legacy",
-			"version": "0.1.0", "features": currentFeatures,
+			"status": "server_info", "serverId": "srv_current", "hostname": "current",
+			"version": "1.0.0", "features": map[string]any{},
 		}
 		_ = ws.Write(ctx, websocket.MessageText, mustJSONForTest(map[string]any{
 			"type": "session", "message": map[string]any{"type": "status", "payload": payload},
@@ -570,42 +606,28 @@ func TestConnectedHostsUnsupportedCapabilityRetriesUntilUpgraded(t *testing.T) {
 			}
 		}
 	}))
-	defer legacy.Close()
-	legacyAddr := legacy.Listener.Addr().String()
+	defer downstream.Close()
+	downstreamAddr := downstream.Listener.Addr().String()
 
 	_, tsA, _ := hostTestServer(t, t.TempDir())
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
-	ws := dialOpenSession(t, ctx, "ws"+strings.TrimPrefix(tsA.URL, "http")+"/ws", "legacy-admin")
+	ws := dialOpenSession(t, ctx, "ws"+strings.TrimPrefix(tsA.URL, "http")+"/ws", "current-admin")
 	hostRPCRequest(t, ctx, ws, map[string]any{
-		"type": "hosts.add.request", "requestId": "legacy_add",
-		"input": map[string]any{"connection": "tcp://" + legacyAddr},
+		"type": "hosts.add.request", "requestId": "current_add",
+		"input": map[string]any{"connection": "tcp://" + downstreamAddr},
 	}, "hosts.add.response")
-	unsupported := waitForHost(t, ctx, ws, 0, func(host map[string]any) bool {
-		errObj, _ := host["error"].(map[string]any)
-		return errObj != nil && errObj["code"] == "unsupported_capability"
-	})
-	if unsupported["serverId"] != "srv_legacy" {
-		t.Fatalf("legacy host = %+v", unsupported)
-	}
-	if unsupported["nextRetryAt"] == nil {
-		t.Fatalf("unsupported capability must schedule retry: %+v", unsupported)
-	}
-	// Upgrading the destination lets the pending retry bring it online with its guidance cleared.
-	mu.Lock()
-	upgraded = true
-	mu.Unlock()
 	online := waitForHost(t, ctx, ws, 0, func(host map[string]any) bool {
 		return host["status"] == "online"
 	})
-	if online["serverId"] != "srv_legacy" || online["error"] != nil || online["nextRetryAt"] != nil {
-		t.Fatalf("upgraded host = %+v", online)
+	if online["serverId"] != "srv_current" || online["error"] != nil || online["nextRetryAt"] != nil {
+		t.Fatalf("current host = %+v", online)
 	}
 	mu.Lock()
 	attempts := connectionCount
 	mu.Unlock()
-	if attempts < 2 {
-		t.Fatalf("expected legacy capability retry, connections = %d", attempts)
+	if attempts != 1 {
+		t.Fatalf("current server_info triggered legacy capability retries, connections = %d", attempts)
 	}
 }
 
@@ -630,6 +652,15 @@ func TestHostRouteBinaryFrameCodecAndPermissionIntersection(t *testing.T) {
 	bad := []byte{0x10, 0, 1, 'a'}
 	if _, _, ok := decodeHostRouteFrame(bad); ok {
 		t.Fatal("wrong opcode must not decode as a host route")
+	}
+	for _, routeID := range []string{"sub\x00route", "sub\xffroute"} {
+		raw, err := encodeHostRouteFrame(routeID, payload)
+		if err != nil {
+			t.Fatalf("encode %q: %v", routeID, err)
+		}
+		if _, _, ok := decodeHostRouteFrame(raw); ok {
+			t.Fatalf("invalid route id %q must not decode", routeID)
+		}
 	}
 	ceiling := intersectHostPermissions(
 		[]string{"daemon.read", "daemon.manage", "tunnel.manage", "access.manage", "workspace.read", "workspace.write"},

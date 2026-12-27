@@ -6,6 +6,37 @@ import (
 	"testing"
 )
 
+func TestEffectiveProviderConfigsHonorACPOverrideThroughNativeBase(t *testing.T) {
+	raw := map[string]any{
+		"pi":     map[string]any{"extends": "acp", "command": []any{"peer", "stdio"}, "env": map[string]any{"WORK_COMMAND": "override"}},
+		"office": map[string]any{"extends": "pi"},
+		"work":   map[string]any{"extends": "office"},
+	}
+	view := EffectiveProviderConfigs(raw)
+	work := view["work"].(map[string]any)
+	spec, command, argv, err := ProviderCommandForLaunch(LaunchConfig{Provider: "work", ProviderConfig: work})
+	if err != nil || spec.Protocol != "acp" || spec.SupportsChief() || command != "override" || !reflect.DeepEqual(argv, []string{"peer", "stdio"}) {
+		t.Fatalf("launch = %s %q %v, %v", spec.Protocol, command, argv, err)
+	}
+	work["command"].([]any)[1] = "changed"
+	if raw["pi"].(map[string]any)["command"].([]any)[1] != "stdio" {
+		t.Fatal("derived launch mutated the configured base")
+	}
+}
+
+func TestEffectiveProviderConfigsDoNotInferPresetFromAlias(t *testing.T) {
+	raw := map[string]any{"plain": map[string]any{"extends": "acp", "command": []any{"fixture"}}, "hoplite": map[string]any{"extends": "plain"}}
+	entry := EffectiveProviderConfigs(raw)["hoplite"].(map[string]any)
+	spec, _, err := ProviderSpecForLaunch("hoplite", entry)
+	if err != nil || spec.acpPreset == "hoplite" {
+		t.Fatalf("plain alias inherited Hoplite behavior: %q, %v", spec.acpPreset, err)
+	}
+	raw = map[string]any{"team": map[string]any{"extends": "hoplite", "command": []any{"fixture"}}}
+	if _, _, err := ProviderSpecForLaunch("team", EffectiveProviderConfigs(raw)["team"].(map[string]any)); err == nil {
+		t.Fatal("accepted missing preset base")
+	}
+}
+
 func TestEffectiveProviderConfigsKeepExplicitChoices(t *testing.T) {
 	raw := map[string]any{
 		"claude": map[string]any{

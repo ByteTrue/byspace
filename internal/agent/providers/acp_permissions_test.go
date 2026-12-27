@@ -161,7 +161,7 @@ func TestACPPermissionLifetime(t *testing.T) {
 }
 
 func TestACPTraeCatalogCommandWindow(t *testing.T) {
-	if got := (&ACPSession{provider: "traecli"}).commandWaitTimeout(); got != 10*time.Second {
+	if got := (&ACPSession{provider: "traecli", preset: "traecli"}).commandWaitTimeout(); got != 10*time.Second {
 		t.Fatalf("Trae wait: %v", got)
 	}
 }
@@ -253,7 +253,7 @@ func TestACPFeatureSelectionUpdatePublishesNegotiatedValue(t *testing.T) {
 	var events []map[string]any
 	s := newACPUpdateTestSession(&events)
 	defer s.frames.Stop()
-	s.provider = "copilot"
+	s.provider, s.preset = "work", "copilot"
 	s.configOptions = []any{map[string]any{
 		"id": "agent", "category": "_agent", "type": "select", "currentValue": "review",
 		"options": []any{map[string]any{"value": "review", "name": "Review"}},

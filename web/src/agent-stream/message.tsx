@@ -31,17 +31,18 @@ import {
   XCircle,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
-import type { AgentAttachment } from "@/protocol/messages";
+import type { AgentClient } from "@/daemon/daemon-connection";
+import type { AssistantImageConnection } from "@/assistant-image/use-assistant-image";
+import type { AgentAttachment } from "@/protocol/agent-attachments";
 import type { AgentCapabilityFlags, ToolCallDetail } from "@/protocol/agent-types";
 import { getAgentAttachmentPillContent } from "@/attachments/attachment-pill-content";
 import {
   AssistantInlineCodePathLink,
-  type AssistantFileLinkSource,
   AssistantMarkdownCodeLink,
   AssistantMarkdownLink,
-  useAssistantFileLinkActions,
-} from "@/assistant-file-links";
+} from "@/assistant-file-links/link";
+import type { AssistantFileLinkSource } from "@/assistant-file-links/resolver";
+import { useAssistantFileLinkActions } from "@/assistant-file-links/use-file-link";
 import {
   assistantThumbnailSize,
   GROUPED_THUMBNAIL_SIZE,
@@ -79,14 +80,14 @@ import {
   capAssistantMessageForRender,
   getUtf8ByteLength,
 } from "@/agent-stream/message-render-limit";
-import { HighlightedCodeBlock } from "@/widgets/highlighted-code-block";
+import { HighlightedCodeBlock } from "@/markdown/highlighted-code-block";
 import { MarkdownFenceBlock } from "@/markdown/fence";
 import type { MarkdownPhase } from "@/markdown/fence/types";
 import { getCompactionMarkerLabel } from "@/agent-stream/compaction-label";
 import { parseNotificationMessage } from "@/agent-stream/notification-parser";
 import { PlanCard } from "@/agent-stream/plan-card";
-import { RewindMenu, type RewindMode } from "@/components/rewind/rewind-menu";
-import { useRewindAgentMutation } from "@/components/rewind/use-rewind-agent-mutation";
+import { RewindMenu, type RewindMode } from "@/agent-stream/rewind/rewind-menu";
+import { useRewindAgentMutation } from "@/agent-stream/rewind/use-rewind-agent-mutation";
 import { TaskListRow } from "@/composer/task-list/task-list-row";
 import { ToolCallDetailsContent } from "@/tool-calls/tool-call-details";
 import { useToolCallSheet } from "@/tool-calls/tool-call-sheet";
@@ -115,7 +116,7 @@ import { Spinner } from "@/ui/spinner";
 import { markdownNodeText, type MarkdownAstNode } from "@/markdown/ast";
 import { copyTag, MarkdownBody, type MarkdownRules } from "@/markdown/render";
 
-export type { InlinePathTarget } from "@/assistant-file-links";
+export type { InlinePathTarget } from "@/assistant-file-links/parse";
 export type { AssistantForkTarget };
 export type { ToolCallProps, ToolCallSubagentBinding } from "@/tool-calls/tool-call-subagent-row";
 export { areToolCallPropsEqual } from "@/tool-calls/tool-call-subagent-row";
@@ -287,7 +288,7 @@ interface UserMessageProps {
   attachments?: AgentAttachment[];
   timestamp: number;
   capabilities?: AgentCapabilityFlags;
-  connection?: DaemonConnection | null;
+  connection?: Pick<AgentClient, "rewindAgent"> | null;
   isFirstInGroup?: boolean;
   isLastInGroup?: boolean;
   isPending?: boolean;
@@ -507,7 +508,7 @@ function AssistantMarkdownImage({
   occurrenceKey: string;
   alt?: string;
   grouped: boolean;
-  connection?: DaemonConnection | null;
+  connection?: AssistantImageConnection | null;
   workspaceRoot?: string;
   serverId?: string;
 }) {
@@ -661,7 +662,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   timestamp: number;
   workspaceRoot?: string;
   serverId?: string;
-  connection?: DaemonConnection | null;
+  connection?: AssistantImageConnection | null;
   spacing?: "default" | "compactTop" | "compactBottom" | "compactBoth";
   phase: MarkdownPhase;
 }) {

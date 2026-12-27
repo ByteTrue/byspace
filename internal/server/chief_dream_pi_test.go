@@ -54,7 +54,7 @@ func TestChiefPiJournalDecisionsSurviveDreamAndRestore(t *testing.T) {
 	if jobs := b.cronStore.List(); len(jobs) != 0 {
 		t.Fatalf("a decision became a scheduled reminder: %+v", jobs)
 	}
-	if err := b.srv.Close(); err != nil {
+	if err := b.hostServer(t).Close(); err != nil {
 		t.Fatal(err)
 	}
 	// Undo must preserve work recorded since Dream, including pending mail.
@@ -66,16 +66,16 @@ func TestChiefPiJournalDecisionsSurviveDreamAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	mail := inboxEvent{ChiefID: "main", AgentID: "worker", Kind: "message", MessageID: "venue"}
-	if added, err := b.srv.store.ReceiveChiefInbox(mail, ""); err != nil || !added {
+	if added, err := b.hostServer(t).store.ReceiveChiefInbox(mail, ""); err != nil || !added {
 		t.Fatalf("save inbox item: %v, %v", added, err)
 	}
 	if _, err := chief.RevertDreamCommit(ws, commits[0].SHA); err != nil {
 		t.Fatal(err)
 	}
-	if items, err := b.srv.store.ListChiefInbox(nil); err != nil || len(items) != 1 || items[0].MessageID != mail.MessageID || items[0].State != "pending" {
+	if items, err := b.hostServer(t).store.ListChiefInbox(nil); err != nil || len(items) != 1 || items[0].MessageID != mail.MessageID || items[0].State != "pending" {
 		t.Fatalf("inbox after restore: %+v, %v", items, err)
 	}
-	openChiefWorkspace(t, b.srv.homeDir)
+	openChiefWorkspace(t, b.hostServer(t).homeDir)
 	if got := readChiefFile(t, ws, skill); got != instructions {
 		t.Fatalf("workspace skill after restore: %q", got)
 	}
@@ -128,7 +128,7 @@ func TestChiefDreamPiResumesIdleMain(t *testing.T) {
 	m.replies <- archiveReply{"Published.", "stop"}
 	m.replies <- archiveReply{"(nothing)", "stop"} // checkpoint before safe collection
 	var reply string
-	b.srv.handleChiefTrigger(context.Background(), &recordingSink{onText: func(text string) { reply = text }}, json.RawMessage(`{"type":"chief.trigger.request","requestId":"dream","action":"dream","wait":true}`))
+	b.hostServer(t).handleChiefTrigger(context.Background(), &recordingSink{onText: func(text string) { reply = text }}, json.RawMessage(`{"type":"chief.trigger.request","requestId":"dream","action":"dream","wait":true}`))
 	if !strings.Contains(reply, `"accepted":true`) || !strings.Contains(readChiefContextRegion(t, b.workspaceDir()), memory) {
 		t.Fatalf("Dream did not publish the memory: %s", reply)
 	}

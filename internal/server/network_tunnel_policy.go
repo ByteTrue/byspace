@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -72,7 +71,10 @@ func isBlockedTunnelIPv4(ip net.IP) bool {
 	if ip4 == nil {
 		return true
 	}
-	// 169.254.0.0/16 — link-local & cloud metadata.
+	if ip4.IsUnspecified() {
+		return true
+	}
+	// 169.254.0.0/16 - link-local & cloud metadata.
 	if ip4[0] == 169 && ip4[1] == 254 {
 		return true
 	}
@@ -83,6 +85,9 @@ func isBlockedTunnelIPv4(ip net.IP) bool {
 func isBlockedTunnelIPv6(ip net.IP) bool {
 	ip16 := ip.To16()
 	if ip16 == nil || ip.To4() != nil {
+		return true
+	}
+	if ip.IsUnspecified() {
 		return true
 	}
 	// fe80::/10 link-local.
@@ -196,5 +201,3 @@ func resolveAndValidateTunnelDestination(ctx context.Context, rawHost string, po
 	}
 	return tunnelDestinationResolution{OK: true, Addresses: addresses, Port: port}
 }
-
-var _ = errors.Is

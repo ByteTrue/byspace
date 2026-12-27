@@ -243,8 +243,8 @@ func TestACPModelSelectorCatalogReportsUnsuccessfulSwitch(t *testing.T) {
 	for _, failure := range []string{"reject", "unacknowledged", "unchanged"} {
 		t.Run(failure, func(t *testing.T) {
 			catalog, err := FetchACPProviderCatalog(t.Context(), "antigravity", acpModelSelectorConfig(t, failure), t.TempDir())
-			if err == nil {
-				t.Fatalf("unsuccessful switch was reported as a valid catalog: %+v", catalog)
+			if err == nil || len(catalog.Models) == 0 || catalog.Models[0].ID != "gemini-4-neon" {
+				t.Fatalf("failed switch catalog = %+v, err=%v; want error and preserved advertised models", catalog, err)
 			}
 		})
 	}

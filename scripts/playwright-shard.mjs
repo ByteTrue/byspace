@@ -32,15 +32,36 @@ function selection() {
   return { names, ids: names.flatMap((name) => files[name]) };
 }
 
-// The build lists the browser project once. Check the actual collection against
-// that same inventory on each runner, including skipped tests and nested suites.
+// Playwright reports paths relative to the desktop testDir. Check the projects
+// in the actual --list pass, before the compact suite is split off from the shards.
+export function filesForShards(entries, { shard = false } = {}) {
+  const files = {};
+  let hasCompactFlows = false;
+  for (const { project, name, ids } of entries) {
+    if (name.endsWith(".real.spec.ts")) throw Error("Unexpected live spec: " + name);
+    if (project === "browser" && !name.startsWith("../")) {
+      files[name] = ids;
+    } else if (!shard && project === "compact" && name.startsWith("../compact/")) {
+      if (name === "../compact/core-flows.spec.ts" && ids.length) hasCompactFlows = true;
+    } else {
+      throw Error("Unexpected " + project + " spec: " + name);
+    }
+  }
+  if (!shard && !files["sidebar-workspace.spec.ts"]?.length)
+    throw Error("Missing browser sidebar-workspace.spec.ts");
+  if (!shard && !hasCompactFlows) throw Error("Missing compact core-flows.spec.ts");
+  return files;
+}
+
+// Check each runner against that inventory, including skipped tests and nested suites.
 export default class BrowserInventory {
   onBegin(config, suite) {
-    this.files = {};
+    this.entries = [];
     for (const project of suite.suites) {
       for (const file of project.suites) {
         const name = relative(config.rootDir, file.location.file).split(sep).join("/");
-        this.files[name] = file.allTests().map((test) => test.id);
+        const ids = file.allTests().map((test) => test.id);
+        this.entries.push({ project: project.title, name, ids });
       }
     }
   }
@@ -48,11 +69,12 @@ export default class BrowserInventory {
   onEnd(result) {
     if (result.status !== "passed") return;
     try {
-      const ids = Object.values(this.files).flat();
+      const files = filesForShards(this.entries, { shard: Boolean(process.env.PLAYWRIGHT_SHARD) });
+      const ids = Object.values(files).flat();
       if (!ids.length || new Set(ids).size !== ids.length)
         throw Error("Empty or duplicate browser tests");
       if (!process.env.PLAYWRIGHT_SHARD) {
-        writeFileSync(manifest, JSON.stringify(this.files));
+        writeFileSync(manifest, JSON.stringify(files));
         console.log("Collected " + ids.length + " browser tests");
         return;
       }

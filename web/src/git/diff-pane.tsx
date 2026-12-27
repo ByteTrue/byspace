@@ -16,7 +16,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { TreeRail } from "@/git/tree-rail";
 import { TreeRailToggle } from "@/git/tree-rail-toggle";
-import { DiffStat } from "@/widgets/diff-stat";
+import { DiffStat } from "@/git/diff-stat";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import {
   AlignJustify,
@@ -83,7 +83,7 @@ import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { usePublishWorkingDiffAttachment, useWorkingDiff } from "@/git/use-working-diff";
 import type { CheckoutStatusPayload } from "@/git/use-status-query";
 import { DiffTooLargeState } from "@/git/diff-too-large-state";
-import { useWorkspaceFileActions } from "@/workspace/file-actions";
+import { useWorkspaceFileActions } from "@/workspace/file-actions/use-workspace-file-actions";
 import { PullRequestStateIcon } from "@/git/pull-request-state-icon";
 import { openExternalUrl } from "@/platform/open-external-url";
 import { openWorkspacePullRequest } from "@/workspace-tabs/open-supporting-view";
@@ -569,7 +569,6 @@ function ChangesRepositoryToolbar({
         <BranchSwitcher
           currentBranchName={model.branchName}
           serverId={model.serverId}
-          workspaceId={model.workspaceId ?? model.cwd}
           workspaceDirectory={model.cwd}
           isGitCheckout
           testID="changes-branch-switcher"
@@ -1513,7 +1512,9 @@ export function ChangesSurface({
     isMobile,
     pullRequestOpenLocation: appSettings.pullRequestOpenLocation,
   });
-  const connection = useSessionStore((state) => state.sessions[serverId]?.connection);
+  const connection = useSessionStore(
+    (state) => state.sessions[serverId]?.connection?.workspaceGit ?? null,
+  );
   const runRefresh = useCheckoutGitActionsStore((s) => s.refresh);
   const isRefreshing =
     useCheckoutGitActionsStore((s) => s.getStatus({ serverId, cwd, actionId: "refresh" })) ===

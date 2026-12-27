@@ -13,11 +13,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/proc"
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
 	"github.com/ByteTrue/byspace/internal/workspace"
@@ -177,115 +179,152 @@ func (s *Server) handleProjectCreateDirectory(ctx context.Context, sink frameSin
 }
 
 func (s *Server) handleProjectRename(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID  string  `json:"requestId"`
-		ProjectID  string  `json:"projectId"`
-		CustomName *string `json:"customName"`
-	}
+	var req protocoldto.ProjectRenameRequest
 	_ = json.Unmarshal(raw, &req)
-	projects, _ := s.store.ListProjects()
-	for _, p := range projects {
-		if p.ProjectID == req.ProjectID {
-			var next *string
-			if req.CustomName != nil && strings.TrimSpace(*req.CustomName) != "" {
-				trimmed := strings.TrimSpace(*req.CustomName)
-				next = &trimmed
-			}
-			p.CustomName = next
-			p.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-			_ = s.store.UpsertProject(p)
-			// The response only answers the caller. Without the broadcast the sidebar keeps the old name until a
-			// full refetch, so renaming a project looked like it did nothing.
-			s.broadcastProjectUpsert(s.projectDescriptor(p))
-			_ = s.sendSessionMsg(ctx, sink, "project.rename.response", map[string]any{
-				"requestId":  req.RequestID,
-				"projectId":  req.ProjectID,
-				"accepted":   true,
-				"customName": next,
-				"error":      nil,
-			})
-			return
-		}
+	if req.Type != "" && req.Type != "project.rename.request" {
+		return
 	}
+	customName := req.CustomName.Value
+	updated, err := s.store.UpdateProject(req.ProjectId, func(p *store.ProjectRecord) error {
+		var next *string
+		if customName != nil && strings.TrimSpace(*customName) != "" {
+			trimmed := strings.TrimSpace(*customName)
+			next = &trimmed
+		}
+		p.CustomName = next
+		p.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		return nil
+	})
+	if err != nil {
+		_ = s.sendSessionMsg(ctx, sink, "project.rename.response", map[string]any{
+			"requestId":  req.RequestId,
+			"projectId":  req.ProjectId,
+			"accepted":   false,
+			"customName": nil,
+			"error":      err.Error(),
+		})
+		return
+	}
+	if updated == nil {
+		_ = s.sendSessionMsg(ctx, sink, "project.rename.response", map[string]any{
+			"requestId":  req.RequestId,
+			"projectId":  req.ProjectId,
+			"accepted":   false,
+			"customName": nil,
+			"error":      "Project not found",
+		})
+		return
+	}
+	// The response only answers the caller. Without the broadcast the sidebar keeps the old name until a
+	// full refetch, so renaming a project looked like it did nothing.
+	s.broadcastProjectUpsert(s.projectDescriptor(*updated))
 	_ = s.sendSessionMsg(ctx, sink, "project.rename.response", map[string]any{
-		"requestId":  req.RequestID,
-		"projectId":  req.ProjectID,
-		"accepted":   false,
-		"customName": nil,
-		"error":      "Project not found",
+		"requestId":  req.RequestId,
+		"projectId":  req.ProjectId,
+		"accepted":   true,
+		"customName": updated.CustomName,
+		"error":      nil,
 	})
 }
 
 func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		ProjectID string `json:"projectId"`
+	var dto protocoldto.ProjectRemoveRequest
+	_ = json.Unmarshal(raw, &dto)
+	if dto.Type != "" && dto.Type != "project.remove.request" {
+		return
 	}
-	_ = json.Unmarshal(raw, &req)
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	workspaces, _ := s.store.ListWorkspaces()
-	removedWS := make([]string, 0)
-	for _, w := range workspaces {
-		if w.ProjectID == req.ProjectID && w.ArchivedAt == nil {
-			removedWS = append(removedWS, w.WorkspaceID)
-		}
+
+	// Read both registries before touching native or local state so a corrupt store is
+	// reported without partially tearing down the project.
+	projects, err := s.store.ListProjects()
+	if err != nil {
+		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, fmt.Errorf("list projects: %w", err))
+		return
 	}
-	// The native archive is best-effort on removal. A provider that cannot archive natively
-	// (CLI missing, older version, offline) used to abort the whole removal, which left the
-	// project active with no way to retry: the agent's thread is what failed. Removing the
-	// project locally is what the user asked for, so the teardown always runs and the native
-	// failure is logged instead.
-	for _, workspaceID := range removedWS {
-		if err := s.prepareArchivedWorkspaceNative(ctx, workspaceID); err != nil {
-			log.Printf("project remove: native archive failed for workspace %s: %v", workspaceID, err)
-		}
-		s.teardownArchivedWorkspaceLocal(workspaceID, now)
-	}
-	projects, _ := s.store.ListProjects()
-	var found bool
+	var project store.ProjectRecord
+	found := false
 	for _, p := range projects {
-		if p.ProjectID == req.ProjectID {
-			p.ArchivedAt = &now
-			p.UpdatedAt = now
-			_ = s.store.UpsertProject(p)
+		if p.ProjectID == dto.ProjectId {
+			project = p
 			found = true
 			break
 		}
 	}
+	if !found {
+		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, store.ErrProjectNotFound)
+		return
+	}
+	workspaces, err := s.store.ListWorkspaces()
+	if err != nil {
+		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, fmt.Errorf("list workspaces: %w", err))
+		return
+	}
+	removed := make([]store.WorkspaceRecord, 0)
+	for _, w := range workspaces {
+		if w.ProjectID == dto.ProjectId && w.ArchivedAt == nil {
+			w.ArchiveRequestID = ""
+			removed = append(removed, w)
+		}
+	}
+
+	plan, err := s.store.PlanWorkspaceArchive(removed, &project)
+	if err != nil {
+		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, err)
+		return
+	}
+	saved, err := s.commitArchive(ctx, plan, now)
+	if err != nil {
+		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, err)
+		return
+	}
+	archivedWS := make([]string, 0, len(saved.Workspaces))
+	for _, ws := range saved.Workspaces {
+		archivedWS = append(archivedWS, ws.WorkspaceID)
+	}
 	// Node deletes the removed project's custom icon with it.
-	if found {
-		_ = s.store.RemoveProjectCustomIcon(req.ProjectID)
-		s.projectIcons.Delete(req.ProjectID)
+	if err := s.store.RemoveProjectCustomIcon(dto.ProjectId); err != nil {
+		log.Printf("project remove: remove custom icon failed for project %s: %v", dto.ProjectId, err)
 	}
-	for _, workspaceID := range removedWS {
-		_, _ = s.store.ArchiveWorkspace(workspaceID, now)
-	}
+	s.projectIcons.Delete(dto.ProjectId)
+
 	// The response alone is not enough: a removal the client is not told about leaves the sidebar showing a project the
 	// daemon has archived, which reads as the click doing nothing.
 	// No `projectId` here: the client dispatches a workspace update on `"projectId" in delta`, and
 	// a payload carrying it is read as a project removal, which then skips the per-workspace cleanup
 	// the remove branch does (see internal/server/ws_archive_updates.go). `removedProjectId` is the
 	// field the protocol declares for "the project went with it".
-	for _, wsID := range removedWS {
+	for _, wsID := range archivedWS {
 		wsID := wsID
 		s.broadcastDirectoryUpdate("workspace_update", func(includeSequence bool) map[string]any {
 			return s.directory.SequenceWorkspaceUpdate(map[string]any{
 				"kind":             "remove",
 				"id":               wsID,
-				"removedProjectId": req.ProjectID,
+				"removedProjectId": dto.ProjectId,
 			}, nil, wsID, includeSequence)
 		})
 	}
-	if len(removedWS) == 0 {
-		s.broadcastProjectRemoved(req.ProjectID, nil)
+	if len(archivedWS) == 0 {
+		s.broadcastProjectRemoved(dto.ProjectId, nil)
 	}
 
 	_ = s.sendSessionMsg(ctx, sink, "project.remove.response", map[string]any{
-		"requestId":           req.RequestID,
-		"projectId":           req.ProjectID,
-		"accepted":            found,
-		"removedWorkspaceIds": removedWS,
+		"requestId":           dto.RequestId,
+		"projectId":           dto.ProjectId,
+		"accepted":            true,
+		"removedWorkspaceIds": archivedWS,
 		"error":               nil,
+	})
+}
+
+func (s *Server) rejectProjectRemove(ctx context.Context, sink frameSink, requestID, projectID string, err error) {
+	log.Printf("project remove: could not remove project %s: %v", projectID, err)
+	_ = s.sendSessionMsg(ctx, sink, "project.remove.response", map[string]any{
+		"requestId":           requestID,
+		"projectId":           projectID,
+		"accepted":            false,
+		"removedWorkspaceIds": []string{},
+		"error":               "Could not remove project",
 	})
 }
 
@@ -378,7 +417,7 @@ func (s *Server) handleOpenProject(ctx context.Context, sink frameSink, raw json
 	cwd := expandUserPath(req.Cwd)
 	info, err := os.Stat(cwd)
 	if err != nil || !info.IsDir() {
-		_ = s.sendSessionMsg(ctx, sink, "open_project_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "project.open.response", map[string]any{
 			"requestId": req.RequestID,
 			"workspace": nil,
 			"error":     "Directory not found",
@@ -388,14 +427,14 @@ func (s *Server) handleOpenProject(ctx context.Context, sink frameSink, raw json
 	}
 	prj, ws, err := s.ensureWorkspaceForCwd(cwd)
 	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "open_project_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "project.open.response", map[string]any{
 			"requestId": req.RequestID,
 			"workspace": nil,
 			"error":     err.Error(),
 		})
 		return
 	}
-	_ = s.sendSessionMsg(ctx, sink, "open_project_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "project.open.response", map[string]any{
 		"requestId": req.RequestID,
 		"workspace": s.workspaceDescriptor(ws, prj),
 		"error":     nil,
@@ -417,7 +456,7 @@ func (s *Server) handleProjectDirectoryList(ctx context.Context, sink frameSink,
 		message := err.Error()
 		problem = &message
 	}
-	checker := s.scopeCheckerForSink(sink)
+	checker := s.scopeCheckerForRequest(ctx, sink)
 	for _, entry := range entries {
 		if entry.IsDir() {
 			if checker != nil && !checker.allowsPath(filepath.Join(path, entry.Name())) {
@@ -482,7 +521,7 @@ func (s *Server) handleDirectorySuggestions(ctx context.Context, sink frameSink,
 	} else {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			_ = s.sendSessionMsg(ctx, sink, "directory_suggestions_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "project.directory.suggest.response", map[string]any{
 				"requestId":   req.RequestID,
 				"directories": []string{},
 				"entries":     []any{},
@@ -499,7 +538,7 @@ func (s *Server) handleDirectorySuggestions(ctx context.Context, sink frameSink,
 	}
 
 	entries := dirstream.Search(opts)
-	checker := s.scopeCheckerForSink(sink)
+	checker := s.scopeCheckerForRequest(ctx, sink)
 	dirs := make([]string, 0, len(entries))
 	rows := make([]map[string]any, 0, len(entries))
 	for _, entry := range entries {
@@ -518,7 +557,7 @@ func (s *Server) handleDirectorySuggestions(ctx context.Context, sink frameSink,
 		rows = append(rows, map[string]any{"path": entry.Path, "kind": string(entry.Kind)})
 	}
 
-	_ = s.sendSessionMsg(ctx, sink, "directory_suggestions_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "project.directory.suggest.response", map[string]any{
 		"requestId":   req.RequestID,
 		"directories": dirs,
 		"entries":     rows,
@@ -540,19 +579,25 @@ func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, ms
 		BranchName       string `json:"branchName"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	if msgType == "archive_workspace_request" && req.WorkspaceID != "" {
-		s.closeWorkspaceServiceTunnels(req.WorkspaceID)
-	}
 	ids := make([]string, 1)
 	ids[0] = req.WorkspaceID
-	if msgType == "byspace_worktree_archive_request" {
+	if msgType == "workspace.worktree.archive.request" {
 		ids = s.worktreeArchiveTargets(req.WorktreePath, req.RepoRoot, req.BranchName, req.WorkspaceID, req.Scope)
 	}
 	archiveID := req.ArchiveRequestID
 	if msgType != undoOperation {
 		archiveID = req.RequestID
 	}
-	run := s.reserveWorkspaceOperation(ctx, workspaceOperationKind(msgType), ids, req.Force, "", archiveID)
+	var run func() workspaceOperationResult
+	if msgType == archiveOperation {
+		run = s.commands().reserveWorkspaceArchive(ctx, workspaceArchiveRequest{
+			WorkspaceID: req.WorkspaceID,
+			Force:       req.Force,
+			ArchiveID:   archiveID,
+		})
+	} else {
+		run = s.reserveWorkspaceOperation(ctx, workspaceOperationKind(msgType), ids, req.Force, "", archiveID)
+	}
 	return func() {
 		result := run()
 		var failure *string
@@ -561,16 +606,16 @@ func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, ms
 			failure = &message
 		}
 		switch msgType {
-		case "byspace_worktree_archive_request":
+		case "workspace.worktree.archive.request":
 			var checkoutErr any
 			if failure != nil {
 				checkoutErr = map[string]any{"code": "UNKNOWN", "message": *failure}
 			}
-			_ = s.sendSessionMsg(ctx, sink, "byspace_worktree_archive_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "workspace.worktree.archive.response", map[string]any{
 				"requestId": req.RequestID, "success": result.err == nil, "removedAgents": make([]string, 0), "error": checkoutErr, "directoryLeftBehind": result.left,
 			})
 		case archiveOperation:
-			_ = s.sendSessionMsg(ctx, sink, "archive_workspace_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "workspace.archive.response", map[string]any{
 				"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "archivedAt": result.archivedAt, "canceled": result.canceled,
 				"requiresConfirmation": errors.Is(result.err, errArchiveNeedsConfirmation), "directoryLeftBehind": result.left, "error": failure,
 			})
@@ -604,70 +649,82 @@ func (s *Server) findWorkspaceRecord(workspaceID string) *store.WorkspaceRecord 
 }
 
 func (s *Server) handleWorkspacePinSet(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID   string `json:"requestId"`
-		WorkspaceID string `json:"workspaceId"`
-		Pinned      bool   `json:"pinned"`
-	}
+	var req protocoldto.WorkspacePinSetRequest
 	_ = json.Unmarshal(raw, &req)
-	workspaces, _ := s.store.ListWorkspaces()
-	for _, w := range workspaces {
-		if w.WorkspaceID == req.WorkspaceID {
-			now := time.Now().UTC().Format(time.RFC3339Nano)
-			var pinnedAt *string
-			if req.Pinned {
-				pinnedAt = &now
-			}
-			w.PinnedAt = pinnedAt
-			w.UpdatedAt = now
-			_ = s.store.UpsertWorkspace(w)
-			if prj, ok := s.projectForWorkspace(w.ProjectID); ok {
-				s.broadcastWorkspaceUpsert(w, prj)
-			}
-			_ = s.sendSessionMsg(ctx, sink, "workspace.pin.set.response", map[string]any{
-				"requestId":   req.RequestID,
-				"workspaceId": req.WorkspaceID,
-				"accepted":    true,
-				"pinnedAt":    pinnedAt,
-				"error":       nil,
-			})
-			return
-		}
+	if req.Type != "" && req.Type != "workspace.pin.set.request" {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	var pinnedAt *string
+	if req.Pinned {
+		pinnedAt = &now
+	}
+	updated, err := s.store.UpdateWorkspace(req.WorkspaceId, func(w *store.WorkspaceRecord) error {
+		w.PinnedAt = pinnedAt
+		w.UpdatedAt = now
+		return nil
+	})
+	if err != nil {
+		_ = s.sendSessionMsg(ctx, sink, "workspace.pin.set.response", map[string]any{
+			"requestId":   req.RequestId,
+			"workspaceId": req.WorkspaceId,
+			"accepted":    false,
+			"pinnedAt":    nil,
+			"error":       err.Error(),
+		})
+		return
+	}
+	if updated == nil {
+		_ = s.sendSessionMsg(ctx, sink, "workspace.pin.set.response", map[string]any{
+			"requestId":   req.RequestId,
+			"workspaceId": req.WorkspaceId,
+			"accepted":    false,
+			"pinnedAt":    nil,
+			"error":       "Workspace not found",
+		})
+		return
+	}
+	if prj, ok := s.projectForWorkspace(updated.ProjectID); ok {
+		s.broadcastWorkspaceUpsert(*updated, prj)
 	}
 	_ = s.sendSessionMsg(ctx, sink, "workspace.pin.set.response", map[string]any{
-		"requestId":   req.RequestID,
-		"workspaceId": req.WorkspaceID,
-		"accepted":    false,
-		"pinnedAt":    nil,
-		"error":       "Workspace not found",
+		"requestId":   req.RequestId,
+		"workspaceId": req.WorkspaceId,
+		"accepted":    true,
+		"pinnedAt":    updated.PinnedAt,
+		"error":       nil,
 	})
 }
 
 func (s *Server) handleWorkspaceAttention(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
 	if msgType == "workspace.mark_unread.request" {
-		var req struct {
-			RequestID   string `json:"requestId"`
-			WorkspaceID string `json:"workspaceId"`
-		}
+		var req protocoldto.WorkspaceMarkUnreadRequest
 		_ = json.Unmarshal(raw, &req)
+		if req.Type != "" && req.Type != "workspace.mark_unread.request" {
+			return
+		}
 
 		// Flag the most recently active finished agent in this workspace. The precondition is
 		// what stops a running agent (or one already flagged) from being marked: marking either
 		// would move the timestamp forward and re-notify the user about nothing new.
 		var markedID any
 		var errText any
-		if rec, ok := s.firstMarkableAgent(req.WorkspaceID); ok {
-			if s.markAgentUnread(rec.ID) {
+		if rec, ok, err := s.firstMarkableAgent(req.WorkspaceId); err != nil {
+			errText = err.Error()
+		} else if ok {
+			if changed, err := s.markAgentUnread(rec.ID); err != nil {
+				errText = err.Error()
+			} else if changed {
 				markedID = rec.ID
 			} else {
 				errText = "Agent is no longer finished and read: " + rec.ID
 			}
 		} else {
-			errText = "Workspace has no finished agent to mark unread: " + req.WorkspaceID
+			errText = "Workspace has no finished agent to mark unread: " + req.WorkspaceId
 		}
 		_ = s.sendSessionMsg(ctx, sink, "workspace.mark_unread.response", map[string]any{
-			"requestId":     req.RequestID,
-			"workspaceId":   req.WorkspaceID,
+			"requestId":     req.RequestId,
+			"workspaceId":   req.WorkspaceId,
 			"markedAgentId": markedID,
 			"success":       markedID != nil,
 			"error":         errText,
@@ -696,21 +753,28 @@ func (s *Server) handleWorkspaceAttention(ctx context.Context, sink frameSink, m
 		}
 	}
 
+	var failure error
 	cleared := make([]string, 0, 4)
 	results := make([]any, 0, len(workspaceIDs))
 	for _, wsID := range workspaceIDs {
 		clearedHere := make([]string, 0, 4)
-		for _, rec := range s.workspaceAttentionCandidates(wsID) {
-			if s.clearAgentAttention(rec.ID) {
+		candidates, wsErr := s.workspaceAttentionCandidates(wsID)
+		for _, rec := range candidates {
+			changed, err := s.clearAttentionIf(rec.ID, "")
+			if err != nil {
+				wsErr = errors.Join(wsErr, err)
+			}
+			if changed {
 				clearedHere = append(clearedHere, rec.ID)
 			}
 		}
+		failure = errors.Join(failure, wsErr)
 		cleared = append(cleared, clearedHere...)
 		results = append(results, map[string]any{
 			"workspaceId":     wsID,
 			"clearedAgentIds": clearedHere,
-			"success":         true,
-			"error":           nil,
+			"success":         wsErr == nil,
+			"error":           errorText(wsErr),
 		})
 	}
 	_ = s.sendSessionMsg(ctx, sink, "workspace.clear_attention.response", map[string]any{
@@ -718,135 +782,9 @@ func (s *Server) handleWorkspaceAttention(ctx context.Context, sink frameSink, m
 		"workspaceId":     req.WorkspaceID,
 		"clearedAgentIds": cleared,
 		"results":         results,
-		"success":         true,
-		"error":           nil,
+		"success":         failure == nil,
+		"error":           errorText(failure),
 	})
-}
-
-func (s *Server) handleWorkspaceLabels(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
-	var base struct {
-		RequestID string `json:"requestId"`
-	}
-	_ = json.Unmarshal(raw, &base)
-
-	switch msgType {
-	case "workspace.label.list.request":
-		// `subscribe` asks for incremental updates after the snapshot: the client keeps a cursor
-		// and applies `workspace.label.update` frames instead of re-reading the whole catalog. It
-		// is what makes a label rename cheap on a slow link, and without it the client has to poll
-		// the full list.
-		var listReq struct {
-			Subscribe bool `json:"subscribe"`
-		}
-		_ = json.Unmarshal(raw, &listReq)
-		catalog, err := s.store.LoadLabelCatalog()
-		if err != nil {
-			s.sendLabelError(ctx, sink, base.RequestID, msgType, err)
-			return
-		}
-		if listReq.Subscribe {
-			s.addLabelSubscriber(sink)
-		}
-		_ = s.sendSessionMsg(ctx, sink, "workspace.label.list.response", map[string]any{
-			"requestId": base.RequestID,
-			"labels":    catalog.Labels,
-			"sync": map[string]any{
-				"mode":       "snapshot",
-				"generation": catalog.Generation,
-				"headSeq":    catalog.HeadSeq,
-				"removals":   []any{},
-			},
-		})
-	case "workspace.label.assignment.set.request":
-		var req struct {
-			RequestID   string                `json:"requestId"`
-			WorkspaceID string                `json:"workspaceId"`
-			Label       store.LabelDefinition `json:"label"`
-			Assigned    bool                  `json:"assigned"`
-		}
-		_ = json.Unmarshal(raw, &req)
-		result, err := s.store.SetWorkspaceLabelAssignment(req.WorkspaceID, req.Label, req.Assigned)
-		if err != nil {
-			s.sendLabelError(ctx, sink, req.RequestID, msgType, err)
-			return
-		}
-		// Assigning an unknown label creates it, which is how the picker's "create" page
-		// commits (one RPC, not two). The catalog must advance so other clients see the row.
-		if result.CatalogChanged {
-			s.pushLabelUpdate(result.Revision, "", result.Label, "upsert")
-		}
-		// The workspace now carries a different label set. Emitting the workspace is what makes the picker's
-		// checkbox and the sidebar's label chips change: the response only answers this caller, and the picker
-		// re-derives its checked state from the workspace record.
-		if result.Workspace != nil {
-			s.broadcastWorkspaceRecords([]store.WorkspaceRecord{*result.Workspace})
-		}
-		_ = s.sendSessionMsg(ctx, sink, "workspace.label.assignment.set.response", map[string]any{
-			"requestId":       req.RequestID,
-			"label":           result.Label,
-			"workspaceLabels": result.WorkspaceLabels,
-		})
-	case "workspace.label.update.request":
-		// Both fields are optional and an omitted one is left alone, so they are pointers: an empty
-		// string is a name the daemon must refuse, not "unchanged".
-		var req struct {
-			RequestID string  `json:"requestId"`
-			Name      string  `json:"name"`
-			NewName   *string `json:"newName"`
-			Color     *string `json:"color"`
-		}
-		_ = json.Unmarshal(raw, &req)
-		result, err := s.store.UpdateLabel(req.Name, req.NewName, req.Color)
-		if err != nil {
-			s.sendLabelError(ctx, sink, req.RequestID, msgType, err)
-			return
-		}
-		if result.Changed {
-			s.pushLabelUpdate(result.Revision, result.PreviousName, result.Label, "upsert")
-		}
-		// A rename rewrote the assignments; without the workspace frames every client kept showing
-		// the old chip (and then none, once the catalog frame removed the old name) until a reload.
-		s.broadcastWorkspaceRecords(result.Workspaces)
-		_ = s.sendSessionMsg(ctx, sink, "workspace.label.update.response", map[string]any{
-			"requestId":              req.RequestID,
-			"label":                  result.Label,
-			"affectedWorkspaceCount": len(result.Workspaces),
-		})
-	case "workspace.label.delete.request":
-		var req struct {
-			RequestID string `json:"requestId"`
-			Name      string `json:"name"`
-		}
-		_ = json.Unmarshal(raw, &req)
-		result, err := s.store.DeleteLabel(req.Name)
-		if err != nil {
-			s.sendLabelError(ctx, sink, req.RequestID, msgType, err)
-			return
-		}
-		if result.DeletedName != "" {
-			s.pushLabelUpdate(result.Revision, result.DeletedName, store.LabelDefinition{}, "remove")
-		}
-		s.broadcastWorkspaceRecords(result.Workspaces)
-		_ = s.sendSessionMsg(ctx, sink, "workspace.label.delete.response", map[string]any{
-			"requestId":              req.RequestID,
-			"affectedWorkspaceCount": len(result.Workspaces),
-		})
-	case "workspace.label.delete.inspect.request":
-		var req struct {
-			RequestID string `json:"requestId"`
-			Name      string `json:"name"`
-		}
-		_ = json.Unmarshal(raw, &req)
-		affected, err := s.store.InspectLabelUsage(req.Name)
-		if err != nil {
-			s.sendLabelError(ctx, sink, req.RequestID, msgType, err)
-			return
-		}
-		_ = s.sendSessionMsg(ctx, sink, "workspace.label.delete.inspect.response", map[string]any{
-			"requestId":              req.RequestID,
-			"affectedWorkspaceCount": affected,
-		})
-	}
 }
 
 func (s *Server) handleWorkspaceRecoveryInspect(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -889,7 +827,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 	_ = json.Unmarshal(raw, &req)
 	cfgPath := filepath.Join(req.RepoRoot, "byspace.json")
 
-	if msgType == "read_project_config_request" {
+	if msgType == "project.config.read.request" {
 		b, err := os.ReadFile(cfgPath)
 		if err != nil {
 			missing := map[string]any{
@@ -900,7 +838,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 				"revision":  nil,
 			}
 			addUncommittedSetupFlag(missing, ctx, req.RepoRoot)
-			_ = s.sendSessionMsg(ctx, sink, "read_project_config_response", missing)
+			_ = s.sendSessionMsg(ctx, sink, "project.config.read.response", missing)
 			return
 		}
 		var parsed map[string]any
@@ -909,7 +847,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 			// a null config told the client the project simply had no config, so the form opened empty and the user's
 			// next save overwrote the file they were trying to fix. The error union is keyed on `code`, and
 			// `invalid_project_config` is what renders the read-error callout.
-			_ = s.sendSessionMsg(ctx, sink, "read_project_config_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "project.config.read.response", map[string]any{
 				"requestId": req.RequestID,
 				"repoRoot":  req.RepoRoot,
 				"ok":        false,
@@ -936,7 +874,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 			},
 		}
 		addUncommittedSetupFlag(present, ctx, req.RepoRoot)
-		_ = s.sendSessionMsg(ctx, sink, "read_project_config_response", present)
+		_ = s.sendSessionMsg(ctx, sink, "project.config.read.response", present)
 		return
 	}
 
@@ -946,7 +884,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 			if info.ModTime().UnixMilli() != req.ExpectedRevision.MtimeMs || int(info.Size()) != req.ExpectedRevision.Size {
 				// The error shape is a discriminated union keyed on `code`, and the client uses
 				// `currentRevision` to offer "reload and retry" without a second fetch.
-				_ = s.sendSessionMsg(ctx, sink, "write_project_config_response", map[string]any{
+				_ = s.sendSessionMsg(ctx, sink, "project.config.write.response", map[string]any{
 					"requestId": req.RequestID,
 					"repoRoot":  req.RepoRoot,
 					"ok":        false,
@@ -962,7 +900,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 			}
 		} else if !os.IsNotExist(statErr) {
 			// A stat failure other than "no file yet" means we cannot verify the lock.
-			_ = s.sendSessionMsg(ctx, sink, "write_project_config_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "project.config.write.response", map[string]any{
 				"requestId": req.RequestID,
 				"repoRoot":  req.RepoRoot,
 				"ok":        false,
@@ -976,7 +914,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 	// shape silently disables them long after the edit that caused it.
 	if validationErr := workspace.ValidateProjectConfig(req.Config); validationErr != nil {
 		fmt.Fprintf(os.Stderr, "project config rejected for %s: %v\n", req.RepoRoot, validationErr)
-		_ = s.sendSessionMsg(ctx, sink, "write_project_config_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "project.config.write.response", map[string]any{
 			"requestId": req.RequestID,
 			"repoRoot":  req.RepoRoot,
 			"ok":        false,
@@ -989,7 +927,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 
 	b, _ := json.MarshalIndent(req.Config, "", "  ")
 	if err := home.WriteAtomic(cfgPath, append(b, '\n'), 0o644); err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "write_project_config_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "project.config.write.response", map[string]any{
 			"requestId": req.RequestID,
 			"repoRoot":  req.RepoRoot,
 			"ok":        false,
@@ -1020,7 +958,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 	}
 	// Reported after the write, so the warning clears the moment the user commits rather than needing a reload.
 	addUncommittedSetupFlag(written, ctx, req.RepoRoot)
-	_ = s.sendSessionMsg(ctx, sink, "write_project_config_response", written)
+	_ = s.sendSessionMsg(ctx, sink, "project.config.write.response", written)
 }
 
 func (s *Server) handleWorkspaceScripts(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
@@ -1032,35 +970,35 @@ func (s *Server) handleWorkspaceScripts(ctx context.Context, sink frameSink, msg
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	var wsCwd string
-	workspaces, _ := s.store.ListWorkspaces()
-	for _, w := range workspaces {
-		if w.WorkspaceID == req.WorkspaceID {
-			wsCwd = w.Cwd
-			break
-		}
-	}
-
-	readScripts := func() []map[string]any {
-		return s.workspaceScriptsPayload(req.WorkspaceID, wsCwd)
-	}
-
 	switch msgType {
-	// The flat name is what the client's startWorkspaceScript method sends; the response type is
-	// chosen by the request's own type so each caller gets the shape it asked for.
-	case "start_workspace_script_request":
-		script, err := s.startWorkspaceScript(ctx, req.WorkspaceID, req.ScriptName)
+	case "workspace.script.list.request":
+		result, err := s.queries().workspaceScripts(req.WorkspaceID)
+		if err != nil {
+			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+				"requestId":   req.RequestID,
+				"requestType": msgType,
+				"error":       err.Error(),
+				"code":        "workspace_script_list_failed",
+			})
+			return
+		}
+		_ = s.sendSessionMsg(ctx, sink, "workspace.script.list.response", map[string]any{
+			"requestId":   req.RequestID,
+			"workspaceId": req.WorkspaceID,
+			"scripts":     result.Scripts,
+			"error":       nil,
+		})
+	case "workspace.script.start.request":
+		script, err := s.commands().startWorkspaceScript(ctx, req.WorkspaceID, req.ScriptName)
 		var errText any
 		if err != nil {
 			errText = err.Error()
 		}
-		// terminalId is what the flat response has always carried, and the protocol still requires it: a script
-		// started through the old path was shown in a terminal, and the caller attaches to that terminal by id.
 		var terminalID any
 		if script != nil {
 			terminalID = script["terminalId"]
 		}
-		_ = s.sendSessionMsg(ctx, sink, "start_workspace_script_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "workspace.script.start.response", map[string]any{
 			"requestId":   req.RequestID,
 			"workspaceId": req.WorkspaceID,
 			"scriptName":  req.ScriptName,
@@ -1068,32 +1006,8 @@ func (s *Server) handleWorkspaceScripts(ctx context.Context, sink frameSink, msg
 			"script":      script,
 			"error":       errText,
 		})
-		s.broadcastScriptStatus(req.WorkspaceID)
-
-	case "workspace.script.list.request":
-		_ = s.sendSessionMsg(ctx, sink, "workspace.script.list.response", map[string]any{
-			"requestId":   req.RequestID,
-			"workspaceId": req.WorkspaceID,
-			"scripts":     readScripts(),
-			"error":       nil,
-		})
-	case "workspace.script.start.request":
-		script, err := s.startWorkspaceScript(ctx, req.WorkspaceID, req.ScriptName)
-		var errText any
-		if err != nil {
-			errText = err.Error()
-		}
-		_ = s.sendSessionMsg(ctx, sink, "workspace.script.start.response", map[string]any{
-			"requestId":   req.RequestID,
-			"workspaceId": req.WorkspaceID,
-			"scriptName":  req.ScriptName,
-			"script":      script,
-			"error":       errText,
-		})
-		s.broadcastScriptStatus(req.WorkspaceID)
 	case "workspace.script.stop.request":
-		s.stopWorkspaceScript(req.WorkspaceID, req.ScriptName)
-		script := s.workspaceScriptSnapshot(req.WorkspaceID, req.ScriptName)
+		script := s.commands().stopWorkspaceScript(req.WorkspaceID, req.ScriptName)
 		_ = s.sendSessionMsg(ctx, sink, "workspace.script.stop.response", map[string]any{
 			"requestId":   req.RequestID,
 			"workspaceId": req.WorkspaceID,
@@ -1101,7 +1015,6 @@ func (s *Server) handleWorkspaceScripts(ctx context.Context, sink frameSink, msg
 			"script":      script,
 			"error":       nil,
 		})
-		s.broadcastScriptStatus(req.WorkspaceID)
 	case "workspace.script.tunnel.open.request":
 		script, err := s.openWorkspaceScriptTunnel(ctx, req.WorkspaceID, req.ScriptName, req.ProviderID)
 		var errText any
@@ -1159,7 +1072,7 @@ func (s *Server) handleFileExtraOps(ctx context.Context, sink frameSink, msgType
 			"requestId":      req.RequestID,
 		})
 
-	case "file_download_token_request":
+	case "file.download_token.request":
 		var req struct {
 			RequestID string `json:"requestId"`
 			Cwd       string `json:"cwd"`
@@ -1168,7 +1081,7 @@ func (s *Server) handleFileExtraOps(ctx context.Context, sink frameSink, msgType
 		_ = json.Unmarshal(raw, &req)
 		fc, err := workspace.ReadFile(req.Cwd, req.Path)
 		if err != nil {
-			_ = s.sendSessionMsg(ctx, sink, "file_download_token_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "file.download_token.response", map[string]any{
 				"cwd":       req.Cwd,
 				"path":      req.Path,
 				"token":     nil,
@@ -1197,7 +1110,7 @@ func (s *Server) handleFileExtraOps(ctx context.Context, sink frameSink, msgType
 			expiresAt: time.Now().Add(5 * time.Minute),
 		}
 		s.mu.Unlock()
-		_ = s.sendSessionMsg(ctx, sink, "file_download_token_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "file.download_token.response", map[string]any{
 			"cwd":       req.Cwd,
 			"path":      req.Path,
 			"token":     tok,
@@ -1216,12 +1129,39 @@ func (s *Server) handleFileExtraOps(ctx context.Context, sink frameSink, msgType
 			RequestID  string  `json:"requestId"`
 			FileName   string  `json:"fileName"`
 			MimeType   string  `json:"mimeType"`
-			Size       float64 `json:"size"`
-			ModifiedAt string  `json:"modifiedAt"`
+			Size       *int64  `json:"size"`
+			ModifiedAt *string `json:"modifiedAt"`
 		}
-		_ = json.Unmarshal(raw, &req)
-
-		upload, uploadErr := s.beginUpload(req.RequestID, req.FileName, req.MimeType, int64(req.Size))
+		// Pointers distinguish omitted/null fields from valid empty timestamps
+		// and zero-byte files. Never accept a fractional size by truncation.
+		decodeErr := json.Unmarshal(raw, &req)
+		var invalid string
+		switch {
+		case req.FileName == "":
+			invalid = "fileName"
+		case req.MimeType == "":
+			invalid = "mimeType"
+		case req.Size == nil || *req.Size < 0:
+			invalid = "size"
+		case req.ModifiedAt == nil:
+			invalid = "modifiedAt"
+		case decodeErr != nil:
+			invalid = "requestId"
+		}
+		if decodeErr != nil {
+			var fieldErr *json.UnmarshalTypeError
+			if errors.As(decodeErr, &fieldErr) && fieldErr.Field != "" {
+				invalid = fieldErr.Field
+			}
+		}
+		if invalid != "" {
+			s.cancelPendingUpload(uploadKey{sink, req.RequestID})
+			_ = s.sendSessionMsg(ctx, sink, "file.upload.response", map[string]any{
+				"requestId": req.RequestID, "file": nil, "error": "invalid file upload field: " + invalid,
+			})
+			return
+		}
+		upload, uploadErr := s.beginUpload(sink, req.RequestID, req.FileName, req.MimeType, *req.Size, *req.ModifiedAt)
 		if uploadErr != nil {
 			_ = s.sendSessionMsg(ctx, sink, "file.upload.response", map[string]any{
 				"requestId": req.RequestID,
@@ -1232,10 +1172,12 @@ func (s *Server) handleFileExtraOps(ctx context.Context, sink frameSink, msgType
 		}
 		// Acknowledge so the client starts streaming chunks; the completed file is reported
 		// when the FileEnd frame arrives.
-		_ = s.sendSessionMsg(ctx, sink, "file.upload.accepted", map[string]any{
+		if err := s.sendSessionMsg(ctx, sink, "file.upload.accepted", map[string]any{
 			"requestId": req.RequestID,
 			"uploadId":  upload.id,
-		})
+		}); err != nil {
+			s.abandonUpload(upload)
+		}
 	}
 }
 
@@ -1267,46 +1209,6 @@ func (s *Server) handleHTTPFileDownload(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
-}
-
-// Publish exactly the revision committed with the label, without rewriting the catalog.
-func (s *Server) pushLabelUpdate(revision store.LabelRevision, previousName string, label store.LabelDefinition, kind string) {
-	update := map[string]any{"kind": kind, "generation": revision.Generation, "seq": revision.Seq}
-	if kind == "remove" {
-		update["name"] = previousName
-	} else {
-		update["label"] = label
-		if previousName != "" && previousName != label.Name {
-			update["previousName"] = previousName
-		}
-	}
-	s.broadcastSessionMsg("workspace.label.update", update)
-}
-
-// broadcastWorkspaceRecords emits a workspace upsert for each record a label change rewrote, as
-// Node's registry publishes every workspace a label mutation committed.
-func (s *Server) broadcastWorkspaceRecords(records []store.WorkspaceRecord) {
-	for _, workspace := range records {
-		if prj, ok := s.projectForWorkspace(workspace.ProjectID); ok {
-			s.broadcastWorkspaceUpsert(workspace, prj)
-		}
-	}
-}
-
-// sendLabelError answers a label request the store refused, as Node's emitWorkspaceLabelError:
-// an rpc_error whose code the client turns into a message ("A label with that name already exists").
-func (s *Server) sendLabelError(ctx context.Context, sink frameSink, requestID, requestType string, err error) {
-	code := "workspace_label_failed"
-	var labelErr *store.LabelError
-	if errors.As(err, &labelErr) {
-		code = labelErr.Code
-	}
-	_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-		"requestId":   requestID,
-		"requestType": requestType,
-		"code":        code,
-		"error":       err.Error(),
-	})
 }
 
 // ValidateProjectDirectoryName applies the node rules for a new directory name.
@@ -1343,43 +1245,12 @@ func (s *Server) pruneDownloadTokensLocked() {
 	}
 }
 
-// addLabelSubscriber records that a sink has the label catalog in hand.
-//
-// `workspace.label.update` is broadcast to every client, so the subscription is not a filter — it
-// records that this client's cursor is current, which is what the client asked for by sending
-// `subscribe: true`. Keeping the set means a future per-client cursor does not have to re-derive it.
-func (s *Server) addLabelSubscriber(sink frameSink) {
-	if sink == nil {
-		return
-	}
-	s.mu.Lock()
-	if s.labelSubscribers == nil {
-		s.labelSubscribers = make(map[frameSink]bool)
-	}
-	s.labelSubscribers[sink] = true
-	s.mu.Unlock()
-}
-
-// removeLabelSubscriber drops a sink when its connection ends.
-func (s *Server) removeLabelSubscriber(sink frameSink) {
-	s.mu.Lock()
-	delete(s.labelSubscribers, sink)
-	s.mu.Unlock()
-}
-
-// labelSubscriberCount reports how many clients hold a current label cursor.
-func (s *Server) labelSubscriberCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.labelSubscribers)
-}
-
 // worktreeMatches decides whether a workspace record is the worktree the caller named.
 //
 // Three ways to name one, tried in order of specificity: an exact path, a path this workspace
 // encloses, or a (repo root, branch) pair. The last one exists because the sidebar addresses a
 // worktree by branch, and matching only on path left the request archiving nothing.
-// worktreeArchiveTargets resolves which workspace records a byspace_worktree_archive_request
+// worktreeArchiveTargets resolves which workspace records a workspace.worktree.archive.request
 // names.
 //
 // scope "worktree" takes every active workspace checked out at the target directory, because the
@@ -1450,129 +1321,106 @@ func worktreeMatches(record store.WorkspaceRecord, worktreePath, resolvedID, rep
 	return false
 }
 
-// teardownArchivedWorkspace stops the work a workspace was doing before it is archived.
-//
-// Ported from workspace-archive-service.ts and workspace-setup-runtime.ts's stop(). Archiving used to
-// write ArchivedAt and nothing else, which left three things running against a directory that is
-// about to be removed or is no longer shown anywhere:
-//
-//   - the setup run, still writing node_modules into a worktree that may be deleted;
-//   - the terminals, whose shells keep the pty and its processes alive;
-//   - the agents, which keep spending tokens on a conversation the user just archived.
-//
-// Order matters: agents first (they can spawn terminals and setup), then terminals, then the setup
-// run's own commands.
-func (s *Server) prepareArchivedWorkspaceNative(ctx context.Context, workspaceID string) error {
-	agents, err := s.store.ListByWorkspace(workspaceID)
-	if err != nil {
-		return err
-	}
-	// Even once cancellation would split local and native state, a stalled
-	// provider must not indefinitely block Undo or the next checkout operation.
-	nativeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	return s.archiveAgentRecordsNative(nativeCtx, agents)
-}
-
-func (s *Server) teardownArchivedWorkspace(ctx context.Context, workspaceID, archivedAt string) error {
-	if err := s.prepareArchivedWorkspaceNative(ctx, workspaceID); err != nil {
-		return err
-	}
-	return s.teardownArchivedWorkspaceLocal(workspaceID, archivedAt)
-}
-
-func (s *Server) teardownArchivedWorkspaceLocal(workspaceID, archivedAt string) error {
-	var shutdownErr error
-	agents, err := s.store.ListByWorkspace(workspaceID)
-	if err == nil {
-		for _, agent := range agents {
-			if agent.ArchivedAt != nil {
-				continue
-			}
-			// The lifecycle gate waits for an idle collection that is already closing this runtime
-			// and keeps a new one away: a sweep that interleaved would close the session twice and
-			// write its own record over the archived one.
-			release := s.beginLifecycleMutation(agent.ID)
-			s.mu.Lock()
-			mp := s.agents[agent.ID]
-			delete(s.agents, agent.ID)
-			s.mu.Unlock()
-			if mp != nil && mp.session != nil {
-				if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
-					s.broadcastTurnCanceled(mp.recordSnapshot(), turnID, "workspace archived")
-				}
-				shutdownErr = errors.Join(shutdownErr, mp.closeForWorkspaceArchive())
-			}
-			s.revokeAgentMCPTokenQuietly(agent.ID)
-			archived := store.BuildArchivedAgentRecord(agent, archivedAt)
-			shutdownErr = errors.Join(shutdownErr, s.store.UpsertAgent(archived))
-			release()
-			s.noteAgentArchived(archived.ID)
-			s.broadcastAgentUpdate(archived)
-			shutdownErr = errors.Join(shutdownErr, s.archiveChildren(agent.ID, archivedAt, workspaceID))
-		}
-	}
-
-	return errors.Join(err, shutdownErr, s.stopWorkspaceTerminals(workspaceID), s.stopWorkspaceSetup(workspaceID))
-}
-
-// Unlike Close from inside a provider callback, workspace archive must wait
-// for in-flight event delivery before considering the process tree released.
-func (mp *managedPi) closeForWorkspaceArchive() error {
-	if session, ok := mp.session.(interface{ CloseAndWait() error }); ok {
-		mp.closing.Store(true)
-		mp.turns.endRuntime(turnUnknown, "")
-		return waitForWorkspaceShutdown(session.CloseAndWait)
-	}
-	return waitForWorkspaceShutdown(mp.closeSession)
-}
-
 // A blocked subscriber or PTY reader must not stall archive indefinitely.
-// On timeout the directory is retained, even if shutdown finishes later.
-func waitForWorkspaceShutdown(closeRuntime func() error) error {
-	done := make(chan error, 1)
+// On timeout the directory is retained. A later attempt joins the same close
+// instead of dispatching a second one while the first is still running.
+type workspaceShutdown struct {
+	attempt *shutdownAttempt
+}
+
+type shutdownAttempt struct {
+	done chan struct{}
+	err  error
+}
+
+func startShutdownAttempt(closeRuntime func() error) *shutdownAttempt {
+	attempt := &shutdownAttempt{done: make(chan struct{})}
 	go func() {
+		defer close(attempt.done)
 		defer func() {
 			if failure := recover(); failure != nil {
-				done <- fmt.Errorf("workspace process shutdown failed: %v", failure)
+				attempt.err = fmt.Errorf("workspace process shutdown failed: %v", failure)
 			}
 		}()
-		done <- closeRuntime()
+		attempt.err = closeRuntime()
 	}()
+	return attempt
+}
+
+func (a *shutdownAttempt) wait() (bool, error) {
 	timer := time.NewTimer(20 * time.Second)
 	defer timer.Stop()
 	select {
-	case err := <-done:
-		return err
+	case <-a.done:
+		return true, a.err
 	case <-timer.C:
-		return errors.New("timed out waiting for workspace process shutdown")
+		return false, errors.New("timed out waiting for workspace process shutdown")
 	}
 }
 
-// stopWorkspaceTerminals closes every terminal attached to a workspace.
+func (shutdown *workspaceShutdown) wait(closeRuntime func() error) error {
+	if shutdown.attempt == nil {
+		shutdown.attempt = startShutdownAttempt(closeRuntime)
+	}
+	done, err := shutdown.attempt.wait()
+	if done {
+		shutdown.attempt = nil
+	}
+	return err
+}
+
+// Terminal.Close is a one-shot operation. Retries and server shutdown share
+// its completion signal without holding a lock while the PTY drains.
+type terminalClose struct {
+	session *terminal.Session
+	start   sync.Once
+	attempt *shutdownAttempt
+}
+
+func (s *Server) detachTerminalLocked(slot uint8, sess *terminal.Session) *terminalClose {
+	delete(s.terminals, slot)
+	delete(s.terminalSlotsByID, sess.ID)
+	if s.pendingTerminalCloses == nil {
+		s.pendingTerminalCloses = make(map[string]*terminalClose)
+	}
+	p := &terminalClose{session: sess}
+	s.pendingTerminalCloses[sess.ID] = p
+	return p
+}
+
+func (s *Server) waitTerminalClose(p *terminalClose) error {
+	p.start.Do(func() { p.attempt = startShutdownAttempt(p.session.Close) })
+	_, err := p.attempt.wait()
+	if err == nil {
+		s.mu.Lock()
+		if s.pendingTerminalCloses[p.session.ID] == p {
+			delete(s.pendingTerminalCloses, p.session.ID)
+		}
+		s.mu.Unlock()
+	}
+	return err
+}
+
 func (s *Server) stopWorkspaceTerminals(workspaceID string) error {
 	s.mu.Lock()
-	terminals := make([]*terminal.Session, 0, 2)
-	var termCwd string
 	for slot, session := range s.terminals {
-		if session.WorkspaceID != workspaceID {
-			continue
+		if session.WorkspaceID == workspaceID {
+			s.detachTerminalLocked(slot, session)
 		}
-		if termCwd == "" {
-			termCwd = session.Cwd
+	}
+	var pending []*terminalClose
+	for _, p := range s.pendingTerminalCloses {
+		if p.session.WorkspaceID == workspaceID {
+			pending = append(pending, p)
 		}
-		terminals = append(terminals, session)
-		delete(s.terminals, slot)
-		delete(s.terminalSlotsByID, session.ID)
 	}
 	s.mu.Unlock()
-
 	var shutdownErr error
-	for _, session := range terminals {
-		shutdownErr = errors.Join(shutdownErr, waitForWorkspaceShutdown(session.Close))
+	for _, p := range pending {
+		shutdownErr = errors.Join(shutdownErr, s.waitTerminalClose(p))
 	}
-	if len(terminals) > 0 {
-		s.broadcastTerminalsChanged(termCwd, workspaceID)
+	if len(pending) > 0 {
+		s.broadcastTerminalsChanged(pending[0].session.Cwd, workspaceID)
 	}
 	return shutdownErr
 }
@@ -1720,76 +1568,6 @@ func worktreeSourceIntentInput(
 	return input
 }
 
-// handleWorkspaceCreateFromWorktree creates a workspace whose source is a worktree.
-//
-// The worktree source names a project and a branch, not a directory — the directory is what this call produces. It reuses
-// the worktree creation path so a workspace created from the command center gets a real git worktree, the same
-// untrusted-source guard for a change request checkout, and the same setup scheduling, instead of a second
-// implementation that would drift.
-//
-// The worktree handler answers on `create_byspace_worktree_response`; the caller here asked for a workspace, so the
-// result is translated into that response rather than making the client listen on two channels for one operation.
-func (s *Server) handleWorkspaceCreateFromWorktree(
-	ctx context.Context,
-	sink frameSink,
-	requestID string,
-	projectRoot string,
-	projectID string,
-	intentInput workspace.WorktreeIntentInput,
-	firstAgentContext any,
-	title *string,
-	initialMetadata map[string]any,
-	background bool,
-) {
-	wsRec, prj, err := s.createWorktreeWorkspaceWithProject(ctx, projectRoot, projectID, intentInput, firstAgentContext, true)
-	if err == nil && (title != nil || initialMetadata != nil || background) {
-		if title != nil {
-			wsRec.Title = title
-		}
-		if initialMetadata != nil {
-			wsRec.Metadata = initialMetadata
-		}
-		if background {
-			wsRec.Background = true
-		}
-		if upsertErr := s.store.UpsertWorkspace(wsRec); upsertErr != nil {
-			err = upsertErr
-		} else {
-			s.broadcastWorkspaceUpsertStatus(wsRec, prj, createdWorkspaceStatusOverride(firstAgentContext))
-		}
-	}
-	if err != nil {
-		resp := map[string]any{
-			"requestId":       requestID,
-			"workspace":       nil,
-			"setupTerminalId": nil,
-			"error":           err.Error(),
-		}
-		var conflict *store.WorkspaceConflictError
-		if errors.As(err, &conflict) {
-			resp["errorCode"] = conflict.Code
-			if conflict.ExistingWorkspaceID != "" {
-				resp["existingWorkspaceId"] = conflict.ExistingWorkspaceID
-			}
-		}
-		_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", resp)
-		return
-	}
-	var setupTerminalID any
-	payload := map[string]any{
-		"requestId":       requestID,
-		"workspace":       s.workspaceDescriptor(wsRec, prj),
-		"setupTerminalId": setupTerminalID,
-		"error":           nil,
-	}
-	// Optional-not-nullable: the client reads this to explain why the setup tab is blocked, and a
-	// null would make it reject the whole response.
-	if wsRec.UntrustedSource != nil {
-		payload["setupSkippedReason"] = workspace.AutomationBlockedError{Source: *wsRec.UntrustedSource}.Error()
-	}
-	_ = s.sendSessionMsg(ctx, sink, "workspace.create.response", payload)
-}
-
 func (s *Server) ensureProjectForWorktreeSource(projectRoot, projectID string) (store.ProjectRecord, error) {
 	if workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), projectRoot).Owned {
 		prj, _, err := s.ensureWorkspaceForCwd(projectRoot)
@@ -1824,7 +1602,7 @@ func (s *Server) createWorktreeWorkspace(
 	ctx context.Context,
 	projectRoot string,
 	intentInput workspace.WorktreeIntentInput,
-	firstAgentContext any,
+	firstAgentContext *workspaceFirstAgent,
 ) (store.WorkspaceRecord, store.ProjectRecord, error) {
 	return s.createWorktreeWorkspaceWithProject(ctx, projectRoot, "", intentInput, firstAgentContext, true)
 }
@@ -1833,7 +1611,7 @@ func (s *Server) createWorktreeWorkspaceWithSetup(
 	ctx context.Context,
 	projectRoot string,
 	intentInput workspace.WorktreeIntentInput,
-	firstAgentContext any,
+	firstAgentContext *workspaceFirstAgent,
 	startSetup bool,
 ) (store.WorkspaceRecord, store.ProjectRecord, error) {
 	return s.createWorktreeWorkspaceWithProject(ctx, projectRoot, "", intentInput, firstAgentContext, startSetup)
@@ -1844,7 +1622,7 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	projectRoot string,
 	projectID string,
 	intentInput workspace.WorktreeIntentInput,
-	firstAgentContext any,
+	firstAgentContext *workspaceFirstAgent,
 	startSetup bool,
 ) (store.WorkspaceRecord, store.ProjectRecord, error) {
 	prj, err := s.ensureProjectForWorktreeSource(projectRoot, projectID)
@@ -1975,10 +1753,8 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	s.writeCreatedWorktreeMetadata(wtPath, intent, branch)
 	s.broadcastCheckoutStatusUpdate(ctx, wsRec.Cwd)
 	s.broadcastWorkspaceUpsertStatus(wsRec, prj, statusOverride)
-	if wsRec.BranchAutoNameEligible {
-		if seed := firstAgentContextSeedAny(firstAgentContext); seed != "" {
-			s.scheduleWorktreeBranchAutoName(wsRec, seed)
-		}
+	if firstAgentContext != nil {
+		s.scheduleWorktreeBranchAutoName(wsRec, *firstAgentContext)
 	}
 
 	// Setup must not block the caller: a worktree whose setup is slow is still openable, and the

@@ -8,8 +8,12 @@ import { usePaneContext } from "@/panels/pane-context";
 import { definePanel } from "@/panels/panel-registry";
 import { useWorkspaceDirectory } from "@/stores/session-store-hooks";
 import { createMaterialFileIcon } from "@/widgets/material-file-icon";
+import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 
-function useFilePanelDescriptor(target: { kind: "file"; path: string }) {
+function useFilePanelDescriptor(target: WorkspaceTabTarget) {
+  if (target.kind !== "file") {
+    throw new Error(`File panel descriptor requires file target, got ${target.kind}`);
+  }
   const fileName = target.path.split("/").findLast(Boolean) ?? target.path;
   const icon = useMemo(() => createMaterialFileIcon(fileName), [fileName]);
   return {

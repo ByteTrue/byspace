@@ -20,7 +20,7 @@ func TestCatalogScopeFollowsResolvedProviderRuntime(t *testing.T) {
 		{"custom-acp", "acp", false}, {"hoplite", "acp", false},
 	} {
 		t.Run(test.id, func(t *testing.T) {
-			spec := ResolveProviderSpecWithConfig(test.id, map[string]any{"extends": test.extends})
+			spec := requireProviderSpec(t, test.id, map[string]any{"extends": test.extends})
 			if got := spec.CatalogIsGlobal(); got != test.global {
 				t.Fatalf("global scope = %v, want %v", got, test.global)
 			}
@@ -32,12 +32,12 @@ func TestCatalogScopeFollowsResolvedProviderRuntime(t *testing.T) {
 }
 
 func TestCatalogRefreshPolicyFollowsResolvedProviderRuntime(t *testing.T) {
-	acp := ResolveProviderSpecWithConfig("custom-acp", map[string]any{"extends": "acp"})
+	acp := requireProviderSpec(t, "custom-acp", map[string]any{"extends": "acp"})
 	if acp.CatalogRefreshPolicy() != CatalogRefreshOnDemand {
 		t.Fatalf("generic ACP refresh policy = %q, want on-demand", acp.CatalogRefresh)
 	}
 
-	derived := ResolveProviderSpecWithConfig("custom-codex", map[string]any{"extends": "codex"})
+	derived := requireProviderSpec(t, "custom-codex", map[string]any{"extends": "codex"})
 	if derived.CatalogRefreshPolicy() != CatalogRefreshBackground {
 		t.Fatalf("native derived Provider unexpectedly uses on-demand discovery: %+v", derived)
 	}
@@ -52,7 +52,7 @@ func TestBuiltinsStartEnabled(t *testing.T) {
 		byID[id] = enabled
 	}
 
-	for _, spec := range BuiltinProviders {
+	for _, spec := range BuiltinProviders() {
 		enabled, present := byID[spec.ID]
 		if !present {
 			t.Fatalf("%s is missing from the catalog", spec.ID)

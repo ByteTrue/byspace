@@ -1,5 +1,6 @@
-import { isLanguageSupported, type HighlightToken } from "@/highlight";
-import { extensionFromPath, tokenizeToLines } from "@/utils/highlight-cache";
+import { isLanguageSupported } from "@/highlight/parsers";
+import type { HighlightToken } from "@/highlight/types";
+import { extensionFromPath, tokenizeToLines } from "@/highlight/cache";
 import type { DiffLine } from "@/tool-calls/tool-call-parsers";
 
 // The leading diff marker glyph for a line. The code on the line is the content

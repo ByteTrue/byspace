@@ -100,6 +100,10 @@ function removeLoadingCheck(current: ReadonlySet<string>, checkKey: string): Rea
   return next;
 }
 
+function workspaceGitConnection(connection: ReturnType<typeof useHostRuntimeConnection>) {
+  return connection?.workspaceGit ?? null;
+}
+
 export function PullRequestPane({
   serverId,
   cwd,
@@ -116,7 +120,7 @@ export function PullRequestPane({
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const toast = useToast();
-  const daemonConnection = useHostRuntimeConnection(serverId);
+  const daemonConnection = workspaceGitConnection(useHostRuntimeConnection(serverId));
   const addWorkspaceAttachment = useWorkspaceAttachmentsStore(
     (state) => state.addWorkspaceAttachment,
   );

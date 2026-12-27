@@ -134,7 +134,7 @@ func TestProviderSwitchRetiredCallbackCannotCrossOwnershipCheck(t *testing.T) {
 	}, "callback passed ownership check")
 	// The callback is already past its initial ownership check and blocked in
 	// turn handling. The existing settlement reservation must block retirement.
-	_, release, switchErr := f.server.switchProviderForTurn(t.Context(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: "target"}}, false, "")
+	_, release, switchErr := f.server.switchProviderForTurn(t.Context(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: new("target")}}, false, "")
 	if release != nil {
 		release()
 	}
@@ -152,7 +152,7 @@ func TestProviderSwitchRetiredCallbackCannotCrossOwnershipCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	wire.deliver(map[string]any{"type": "byspace_turn_completed", "turnId": "delayed-retired"})
-	f.server.publishAgentUsage(old, &sdk.AgentUsage{})
+	f.server.publishAgentUsage(t.Context(), old, &sdk.AgentUsage{})
 	after, err := f.server.store.GetAgent(f.id)
 	if err != nil || after.Provider != before.Provider || after.UpdatedAt != before.UpdatedAt {
 		t.Fatal("retired callback overwrote target", err)

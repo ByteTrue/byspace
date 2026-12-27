@@ -21,3 +21,8 @@ export type AgentDirectoryEntry = Pick<
 > & {
   pendingPermissionCount?: number;
 };
+
+export interface AggregatedAgent extends AgentDirectoryEntry {
+  serverId: string;
+  serverLabel: string;
+}

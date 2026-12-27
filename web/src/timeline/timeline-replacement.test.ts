@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
 import {
   consumeForcedTimelineTailReplacement,
   fenceTimelineRequest,
@@ -12,18 +12,32 @@ function response(requestId: string, direction: "tail" | "after"): TimelineRespo
   return { agentId: "agent-1", requestId, direction } as TimelineResponsePayload;
 }
 
-const successfulConnection = {
-  fetchAgentTimeline: async () =>
-    ({}) as Awaited<ReturnType<DaemonConnection["fetchAgentTimeline"]>>,
+const successfulConnection: Pick<AgentClient, "fetchAgentTimeline"> = {
+  fetchAgentTimeline: async (agentId, options) => ({
+    requestId: options?.requestId ?? "timeline",
+    agentId,
+    agent: null,
+    direction: options?.direction ?? "tail",
+    projection: options?.projection ?? "projected",
+    epoch: "epoch-1",
+    reset: false,
+    staleCursor: false,
+    gap: false,
+    window: { minSeq: 0, maxSeq: 0, nextSeq: 0 },
+    startCursor: null,
+    endCursor: null,
+    hasOlder: false,
+    hasNewer: false,
+    entries: [],
+    error: null,
+  }),
 };
 
 describe("requestTimelineReplacement", () => {
   test("requests one projected tail and clears its request mark on failure", async () => {
-    const requests: Parameters<DaemonConnection["fetchAgentTimeline"]>[] = [];
+    const requests: Parameters<AgentClient["fetchAgentTimeline"]>[] = [];
     const connection = {
-      fetchAgentTimeline: async (
-        ...request: Parameters<DaemonConnection["fetchAgentTimeline"]>
-      ) => {
+      fetchAgentTimeline: async (...request: Parameters<AgentClient["fetchAgentTimeline"]>) => {
         requests.push(request);
         throw new Error("fetch complete");
       },

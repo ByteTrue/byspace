@@ -94,7 +94,7 @@ describe("draft-store normalization", () => {
           lifecycle: "active",
           updatedAt: 1,
           version: 1,
-        } as unknown as Parameters<typeof toDraftInputIfReady>[0],
+        },
       ),
     ).toBeUndefined();
   });

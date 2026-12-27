@@ -470,7 +470,7 @@ func TestChiefWorkspaceDelegation(t *testing.T) {
 	if strings.Count(region, reference) != 1 || strings.Contains(region, "delegate-development") {
 		t.Fatal("expected one direct Chief workspace delegation route")
 	}
-	source, err := os.ReadFile(filepath.Join("..", "server", "skills", "byspace", reference))
+	source, err := os.ReadFile(filepath.Join("..", "skills", "byspace", reference))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/ByteTrue/byspace/internal/server"
+	"github.com/ByteTrue/byspace/internal/daemonapi"
 )
 
 // trayMenuActions builds the four menu actions — Check for updates, Restart now, Open interface
@@ -21,7 +21,7 @@ func trayMenuActions(words trayWords, connection *daemonConnection, open func(ur
 			_ = open(BuildLocalWebURL(connection.addr(), rawURL))
 		},
 		onCheck: func() {
-			state, refusal, err := connection.CheckForUpdates(context.Background(), func(progress server.UpdateProgress) {
+			state, refusal, err := connection.CheckForUpdates(context.Background(), func(progress daemonapi.UpdateProgress) {
 				if label := words.progressLabel(progress); label != "" {
 					render(label)
 				}
@@ -30,7 +30,7 @@ func trayMenuActions(words trayWords, connection *daemonConnection, open func(ur
 			case err != nil:
 				log.Printf("byspace tray: check for updates failed: %v", err)
 				render(words.failed + err.Error())
-			case refusal != "" && refusal != server.UpdateRefusalNotNewer:
+			case refusal != "" && refusal != daemonapi.UpdateRefusalNotNewer:
 				render(words.refusalLabel(refusal))
 			default:
 				render(words.updateLabel(state))
@@ -54,8 +54,8 @@ func trayMenuActions(words trayWords, connection *daemonConnection, open func(ur
 
 // updateLabel renders the daemon's snapshot as the menu's one update line. An empty label
 // hides the line: nothing is installed, nothing is available and nothing is in flight.
-func (words trayWords) updateLabel(state server.UpdateState) string {
-	if label := words.progressLabel(server.UpdateProgress{Phase: state.Phase, DownloadedBytes: state.DownloadedBytes, TotalBytes: state.TotalBytes}); label != "" {
+func (words trayWords) updateLabel(state daemonapi.UpdateState) string {
+	if label := words.progressLabel(daemonapi.UpdateProgress{Phase: state.Phase, DownloadedBytes: state.DownloadedBytes, TotalBytes: state.TotalBytes}); label != "" {
 		return label
 	}
 	switch {
@@ -71,13 +71,13 @@ func (words trayWords) updateLabel(state server.UpdateState) string {
 }
 
 // progressLabel renders one phase the daemon reported while a run is in flight.
-func (words trayWords) progressLabel(progress server.UpdateProgress) string {
+func (words trayWords) progressLabel(progress daemonapi.UpdateProgress) string {
 	switch progress.Phase {
-	case server.UpdatePhaseChecking:
+	case daemonapi.UpdatePhaseChecking:
 		return words.checking
-	case server.UpdatePhaseDownloading:
+	case daemonapi.UpdatePhaseDownloading:
 		return words.downloading + trayDownloadPercent(progress.DownloadedBytes, progress.TotalBytes)
-	case server.UpdatePhaseInstalling:
+	case daemonapi.UpdatePhaseInstalling:
 		return words.installing
 	default:
 		return ""
@@ -88,11 +88,11 @@ func (words trayWords) progressLabel(progress server.UpdateProgress) string {
 // says nothing: the snapshot says that already.
 func (words trayWords) refusalLabel(refusal string) string {
 	switch refusal {
-	case server.UpdateRefusalNotReleaseBuild:
+	case daemonapi.UpdateRefusalNotReleaseBuild:
 		return words.notRelease
-	case server.UpdateRefusalChecksumMissing:
+	case daemonapi.UpdateRefusalChecksumMissing:
 		return words.noChecksum
-	case server.UpdateRefusalAlreadyUpdating:
+	case daemonapi.UpdateRefusalAlreadyUpdating:
 		return words.alreadyUpdating
 	default:
 		return ""

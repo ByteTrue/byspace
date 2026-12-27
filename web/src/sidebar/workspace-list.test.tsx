@@ -2,17 +2,12 @@
  * @vitest-environment jsdom
  */
 import { act } from "@testing-library/react";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { WorkspaceScriptPayload } from "@/protocol/messages";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
 import React from "react";
 import type { ReactElement } from "react";
 import { createProjectViewKey } from "@/projects/workspace-structure";
-
-vi.hoisted(() => {
-  (globalThis as unknown as { __DEV__: boolean }).__DEV__ = false;
-});
 
 const pathnameState = vi.hoisted(() => ({
   value: "/",
@@ -31,11 +26,7 @@ import {
   type SidebarProjectEntry,
 } from "@/sidebar/use-sidebar-workspaces-list";
 import { useSidebarWorkspacesList } from "@/sidebar/use-sidebar-workspaces-list";
-import {
-  getHostRuntimeStore,
-  type HostRuntimeController,
-  type HostRuntimeSnapshot,
-} from "@/runtime/host-runtime";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import type { HostProfile } from "@/types/host-connection";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
 import { seedRuntimeWorkspaces } from "@/test/seed-session";
@@ -154,17 +145,13 @@ function makeHost(): HostProfile {
 }
 
 function setHostProfiles(hosts: HostProfile[]): void {
-  (
-    getHostRuntimeStore() as unknown as {
-      setHostsAndSync: (hosts: HostProfile[]) => void;
-    }
-  ).setHostsAndSync(hosts);
+  getHostRuntimeStore().replaceHosts(hosts);
 }
 
 function initializeSidebarState(workspaces: WorkspaceDescriptor[]): void {
   act(() => {
     setHostProfiles([makeHost()]);
-    useSessionStore.getState().initializeSession(SERVER_ID, null as unknown as DaemonConnection);
+    useSessionStore.getState().initializeSession(SERVER_ID, null);
     seedRuntimeWorkspaces(SERVER_ID, new Map(workspaces.map((entry) => [entry.id, entry])));
     useSessionStore.getState().setHasHydratedWorkspaces(SERVER_ID, true);
     useSidebarOrderStore.setState({
@@ -279,31 +266,6 @@ function SidebarFrameProbe({ counts }: { counts: RenderCounts }): ReactElement {
   );
 }
 
-function getHostController(): HostRuntimeController {
-  const controllers = (
-    getHostRuntimeStore() as unknown as {
-      controllers: Map<string, HostRuntimeController>;
-    }
-  ).controllers;
-  const controller = controllers.get(SERVER_ID);
-  if (!controller) {
-    throw new Error("Host runtime controller was not initialized");
-  }
-  return controller;
-}
-
-function updateControllerSnapshot(
-  patch: Partial<Omit<HostRuntimeSnapshot, "serverId" | "connectionGeneration">>,
-): void {
-  (
-    getHostController() as unknown as {
-      updateSnapshot: (
-        patch: Partial<Omit<HostRuntimeSnapshot, "serverId" | "connectionGeneration">>,
-      ) => void;
-    }
-  ).updateSnapshot(patch);
-}
-
 async function renderProbe(counts: RenderCounts): Promise<{ root: Root; container: HTMLElement }> {
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -380,11 +342,8 @@ describe("sidebar workspace render isolation", () => {
     };
     ({ root, container } = await renderProbe(counts));
 
-    act(() => {
-      const probeByConnectionId = getHostController().getSnapshot().probeByConnectionId;
-      updateControllerSnapshot({
-        probeByConnectionId: new Map(probeByConnectionId),
-      });
+    await act(async () => {
+      await getHostRuntimeStore().runProbeCycleNow(SERVER_ID);
     });
 
     expect(counts).toEqual({

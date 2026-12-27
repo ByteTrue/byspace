@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-var waitDelay = 2 * time.Second
+const waitDelay = 2 * time.Second
 
 // Command returns an *exec.Cmd configured with Windows batch-quoting and CREATE_NO_WINDOW
 // when the parent is a GUI process with no console (ported from magpie's internal/proc/proc.go).

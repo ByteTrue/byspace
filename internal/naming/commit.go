@@ -1,13 +1,10 @@
 package naming
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/ByteTrue/byspace/internal/agent/pi"
 )
 
 // CommitMessagePrompt asks for a conventional commit subject.
@@ -67,54 +64,4 @@ func ParsePRText(reply string) (PRText, error) {
 		return PRText{}, errors.New("model returned no title")
 	}
 	return text, nil
-}
-
-// GenerateCommitMessage asks the model for a commit subject.
-//
-// Returns an error rather than an empty string so the caller can refuse the commit: git with an
-// empty -m opens an editor and hangs a daemon that has no terminal.
-func (g PiGenerator) GenerateCommitMessage(ctx context.Context, diff string) (string, error) {
-	reply, err := g.run(ctx, CommitPrompt(g.Overrides, g.HostInstructions), diff)
-	if err != nil {
-		return "", err
-	}
-	line := CleanCommitMessage(reply)
-	if line == "" {
-		return "", errors.New("model returned no commit message")
-	}
-	return line, nil
-}
-
-// GeneratePRText asks the model for a pull request title and body.
-func (g PiGenerator) GeneratePRText(ctx context.Context, diff string) (PRText, error) {
-	reply, err := g.run(ctx, PullRequestPrompt(g.Overrides, g.HostInstructions), diff)
-	if err != nil {
-		return PRText{}, err
-	}
-	return ParsePRText(reply)
-}
-
-// run sends one prompt to a short-lived pi process and returns its reply.
-func (g PiGenerator) run(ctx context.Context, prompt, seed string) (string, error) {
-	sess, err := pi.StartSession(pi.LaunchOptions{
-		Command:   g.Command,
-		Model:     g.Model,
-		NoSession: true,
-	})
-	if err != nil {
-		return "", err
-	}
-	defer sess.Close()
-
-	if err := sess.Prompt(ctx, prompt+seed, nil); err != nil {
-		return "", err
-	}
-	if err := sess.WaitForFinish(ctx); err != nil {
-		return "", err
-	}
-	reply := sess.LastAssistantText()
-	if strings.TrimSpace(reply) == "" {
-		return "", errors.New("model returned no text")
-	}
-	return reply, nil
 }

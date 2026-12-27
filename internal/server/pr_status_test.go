@@ -1,14 +1,18 @@
 package server
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/testutil/forgefixture"
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
@@ -68,6 +72,7 @@ esac
 	srv.mu.Lock()
 	srv.connections[sink] = true
 	srv.mu.Unlock()
+	srv.markDirectorySubscribed(sink, false, true)
 	srv.notePRStatusConnectionsChanged()
 
 	waitFor := func(what string, done func() bool) {
@@ -115,6 +120,120 @@ esac
 	srv.mu.Unlock()
 	srv.notePRStatusConnectionsChanged()
 	waitFor("polling to stop", func() bool { rt, _ := srv.prStatusRuntime(repo); return rt == nil })
+}
+
+// Pause the actual release of the prior poll rather than counting ctx.Err calls.
+// The new target is already selected, but it has not acquired its listener yet.
+type gatedPRPoller struct {
+	prStatusPoller
+	released chan struct{}
+	resume   chan struct{}
+}
+
+func (p *gatedPRPoller) Retain(target workspace.PRPollTarget, listener workspace.PRStatusListener) func() {
+	release := p.prStatusPoller.Retain(target, listener)
+	if target.Lookup.HeadRef != "old" {
+		return release
+	}
+	return sync.OnceFunc(func() {
+		release()
+		close(p.released)
+		<-p.resume
+	})
+}
+
+func installGitLabMRFixture(t *testing.T) {
+	t.Helper()
+	mr := func(iid int, branch string) string {
+		return `{"iid":` + fmt.Sprint(iid) + `,"title":"MR ` + fmt.Sprint(iid) + `","web_url":"https://gitlab.com/acme/app/-/merge_requests/` + fmt.Sprint(iid) + `","state":"opened","source_branch":"` + branch + `","target_branch":"main","sha":"sha-` + branch + `","references":{"full":"acme/app!` + fmt.Sprint(iid) + `"}}`
+	}
+	forgefixture.Install(t, "glab", []forgefixture.Rule{
+		{Args: "mr list --all --source-branch old", Prefix: true, Stdout: "[" + mr(1, "old") + "]"},
+		{Args: "mr view 1 -F json", Stdout: mr(1, "old")},
+		{Args: "mr list --all --source-branch new", Prefix: true, Stdout: "[" + mr(2, "new") + "]"},
+		{Args: "mr view 2 -F json", Stdout: mr(2, "new")},
+	})
+}
+
+func TestSyncPRStatusTargetCancellationAfterSwapAllowsNextSync(t *testing.T) {
+	checkPRTargetCancellation(t, false)
+}
+
+func TestSyncPRStatusTargetCancellationKeepsNewerEntry(t *testing.T) {
+	checkPRTargetCancellation(t, true)
+}
+
+func checkPRTargetCancellation(t *testing.T, replaceDuringRelease bool) {
+	t.Helper()
+	installGitLabMRFixture(t)
+	srv, closeServer := newShutdownTestServer(t)
+	defer closeServer()
+	gate := &gatedPRPoller{prStatusPoller: srv.prStatus.poller, released: make(chan struct{}), resume: make(chan struct{})}
+	srv.prStatus.poller = gate
+	resume := sync.OnceFunc(func() { close(gate.resume) })
+	defer resume()
+	repo := t.TempDir()
+	prj, ws, err := srv.store.EnsureWorkspaceForCwd(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	branch := "old"
+	srv.resolvePRTarget = func(context.Context, string) *workspace.PRPollTarget {
+		mu.Lock()
+		defer mu.Unlock()
+		return &workspace.PRPollTarget{Cwd: repo, Forge: "gitlab", Lookup: workspace.PRLookupTarget{HeadRef: branch}}
+	}
+	selectBranch := func(name string) {
+		mu.Lock()
+		branch = name
+		mu.Unlock()
+	}
+	oldPolled, newPolled := make(chan struct{}), make(chan struct{})
+	noteOld := sync.OnceFunc(func() { close(oldPolled) })
+	noteNew := sync.OnceFunc(func() { close(newPolled) })
+	addConnectedSink(srv, &recordingSink{onText: func(text string) {
+		switch {
+		case strings.Contains(text, "/merge_requests/1"):
+			noteOld()
+		case strings.Contains(text, "/merge_requests/2"):
+			noteNew()
+		}
+	}})
+	srv.syncPRStatusTarget(t.Context(), repo)
+	awaitTransportSignal(t, oldPolled, 1, "the old target's PR status")
+
+	selectBranch("new")
+	if replaceDuringRelease {
+		selectBranch("intermediate")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		srv.syncPRStatusTarget(ctx, repo)
+	}()
+	defer func() { cancel(); resume(); <-finished }()
+	awaitTransportSignal(t, gate.released, 1, "release of the old PR target")
+	cancel()
+	if !replaceDuringRelease {
+		// The next sync for exactly the same key must still acquire a listener.
+		resume()
+		awaitTransportSignal(t, finished, 1, "the canceled sync to finish")
+	}
+	selectBranch("new")
+	srv.syncPRStatusTarget(t.Context(), repo)
+	awaitTransportSignal(t, newPolled, 1, "the new target's PR status")
+	resume()
+	awaitTransportSignal(t, finished, 1, "the canceled swap to release its target")
+
+	// The canceled swap must not remove the newer target on its way out.
+	descriptor := srv.workspaceDescriptor(ws, prj)
+	githubRuntime, _ := descriptor["githubRuntime"].(map[string]any)
+	pr, _ := githubRuntime["pullRequest"].(map[string]any)
+	if pr["number"] != 2 {
+		t.Fatalf("newer entry after canceled cleanup = %v, want PR 2 from the new target", descriptor["githubRuntime"])
+	}
 }
 
 // A PR worktree records which PR it is, so its PR is found again: the PR's base branch, and the

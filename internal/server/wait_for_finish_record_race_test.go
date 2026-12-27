@@ -54,7 +54,7 @@ func TestWaitForFinishRecordRaceWithTurnCompleted(t *testing.T) {
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp := &managedPi{record: rec, session: session}
+	mp := &managedAgent{record: rec, session: session}
 	sink := &recordingSink{}
 	srv.mu.Lock()
 	srv.agents[rec.ID] = mp
@@ -80,7 +80,7 @@ func TestWaitForFinishRecordRaceWithTurnCompleted(t *testing.T) {
 	completedDone := make(chan struct{})
 	go func() {
 		defer close(completedDone)
-		srv.handleTurnCompleted(mp, session, rec, "turn-wait-record-race", "2026-01-01T00:00:01Z")
+		srv.handleTurnCompleted(mp, rec, turnEnd{id: "turn-wait-record-race", at: "2026-01-01T00:00:01Z"})
 	}()
 	close(session.release)
 	<-waitDone
@@ -89,14 +89,14 @@ func TestWaitForFinishRecordRaceWithTurnCompleted(t *testing.T) {
 	var response map[string]any
 	for _, message := range decodeRecordedMessages(t, sink) {
 		inner, _ := message["message"].(map[string]any)
-		if inner["type"] != "wait_for_finish_response" {
+		if inner["type"] != "agent.wait_for_finish.response" {
 			continue
 		}
 		payload, _ := inner["payload"].(map[string]any)
 		response = payload
 	}
 	if response == nil {
-		t.Fatal("no wait_for_finish_response was sent")
+		t.Fatal("no agent.wait_for_finish.response was sent")
 	}
 	if response["status"] != "idle" {
 		t.Fatalf("wait status = %v, want idle", response["status"])

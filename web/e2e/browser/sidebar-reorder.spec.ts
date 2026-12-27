@@ -64,8 +64,8 @@ test("projects and pinned workspaces reorder with an immediate mouse drag", asyn
     );
 
     const firstWorkspaceTestId = `sidebar-workspace-row-${getServerId()}:${firstProject.workspaceId}`;
-    await firstProject.connection.setWorkspacePinned(firstProject.workspaceId, true);
-    await secondProject.connection.setWorkspacePinned(secondProject.workspaceId, true);
+    await firstProject.connection.workspaceGit.setWorkspacePinned(firstProject.workspaceId, true);
+    await secondProject.connection.workspaceGit.setWorkspacePinned(secondProject.workspaceId, true);
     const secondProjectWorkspaceTestId = `sidebar-workspace-row-${getServerId()}:${secondProject.workspaceId}`;
     await quickDragFirstRowAfterSecond(
       page.locator(

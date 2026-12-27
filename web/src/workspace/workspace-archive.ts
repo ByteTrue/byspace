@@ -21,7 +21,7 @@ import type { SessionOutboundMessage } from "@/protocol/messages";
 
 type ArchivePayload = Extract<
   SessionOutboundMessage,
-  { type: "archive_workspace_response" }
+  { type: "workspace.archive.response" }
 >["payload"];
 type UndoPayload = Extract<
   SessionOutboundMessage,
@@ -52,7 +52,8 @@ export interface WorkspaceArchiveConnection {
   >;
 }
 
-export interface WorkspaceArchiveUndoConnection extends WorkspaceArchiveConnection {
+export interface WorkspaceArchiveUndoConnection {
+  archiveWorkspace: WorkspaceArchiveConnection["archiveWorkspace"];
   undoWorkspaceArchive: (
     workspaceId: string,
     archiveRequestId: string,

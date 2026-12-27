@@ -25,7 +25,7 @@ func (s *ACPSession) configureAntigravityReplay(initialized map[string]any) {
 	name, _ := info["name"].(string)
 	version, _ := info["version"].(string)
 	parts := antigravityReplayVersion.FindStringSubmatch(version)
-	if !isAntigravity(s.provider) || name != "Antigravity ACP Server" || parts == nil {
+	if !isAntigravity(s.preset) || name != "Antigravity ACP Server" || parts == nil {
 		return
 	}
 	major, _ := strconv.Atoi(parts[1])
@@ -37,7 +37,7 @@ func (s *ACPSession) configureAntigravityReplay(initialized map[string]any) {
 }
 
 func (s *ACPSession) beginAntigravityLoadLocked(id int64, method string, params map[string]any) *antigravityLoadReplay {
-	if !isAntigravity(s.provider) {
+	if !isAntigravity(s.preset) {
 		return nil
 	}
 	if method == "session/prompt" {

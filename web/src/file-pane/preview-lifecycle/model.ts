@@ -1,10 +1,11 @@
 import type { FileReadResult } from "@/daemon/daemon-connection";
-import type { AttachmentMetadata } from "@/attachments/types";
+
 import { persistAttachmentFromBytes } from "@/attachments/service";
 import { createPreviewAttachmentId, getFileNameFromPath } from "@/attachments/utils";
 import { explorerFileFromReadResult } from "@/file-explorer/read-result";
 import type { ExplorerFile } from "@/stores/session-store";
 import type { LiveFileSnapshot } from "../live-file/model";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 export interface FilePanePreview {
   file: ExplorerFile;

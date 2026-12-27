@@ -1,6 +1,6 @@
 import { useRouter } from "@/platform/navigation";
 import { useTranslation } from "react-i18next";
-import type { AgentForkContextOptions, DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentForkContextOptions, AgentClient } from "@/daemon/daemon-connection";
 import type { WorkspaceComposerAttachment } from "@/attachments/types";
 import type { AssistantForkTarget } from "@/agent-stream/fork-menu";
 import type { ToastApi } from "@/widgets/toast-host";
@@ -66,7 +66,7 @@ function buildChatHistoryAttachment(input: {
   draftId: string;
   serverId: string;
   agentId: string;
-  payload: Awaited<ReturnType<DaemonConnection["buildAgentForkContext"]>>;
+  payload: Awaited<ReturnType<AgentClient["buildAgentForkContext"]>>;
   missingAttachmentMessage: string;
 }): WorkspaceComposerAttachment {
   if (!input.payload.attachment) {
@@ -125,7 +125,9 @@ export function useForkAgent(
   const { serverId, toast, readOnly = false } = input;
   const { t } = useTranslation();
   const router = useRouter();
-  const connection = useSessionStore((state) => state.sessions[serverId]?.connection ?? null);
+  const connection = useSessionStore(
+    (state) => state.sessions[serverId]?.connection?.agent ?? null,
+  );
 
   return useStableEvent(async ({ agentId, agent, workspaceId, target, boundary }) => {
     try {

@@ -132,7 +132,7 @@ describe("chief protocol schemas & labels", () => {
 
   it("accepts cleared Chief settings without rejecting the daemon lifecycle configuration", () => {
     const message = {
-      type: "get_daemon_config_response",
+      type: "daemon.config.get.response",
       payload: {
         requestId: "config-after-chief-reset",
         config: {

@@ -28,6 +28,7 @@ import type { StreamItem } from "@/types/stream";
 import { deriveSidebarStateBucket } from "@/sidebar/agent-state";
 import { TIMELINE_FETCH_PAGE_SIZE } from "@/timeline/timeline-fetch-policy";
 import type { TurnPresentation } from "@/timeline/turn-liveness";
+import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 
 const EMPTY_PERMISSIONS = new Map<string, PendingPermission>();
 const EMPTY_STREAM_ITEMS: StreamItem[] = [];
@@ -73,9 +74,14 @@ function formatProviderLabel(provider: string): string {
 }
 
 function useProviderSubagentDescriptor(
-  target: { kind: "provider_subagent"; parentAgentId: string; subagentId: string },
+  target: WorkspaceTabTarget,
   context: { serverId: string },
 ): PanelDescriptor {
+  if (target.kind !== "provider_subagent") {
+    throw new Error(
+      `Provider subagent panel descriptor requires provider_subagent target, got ${target.kind}`,
+    );
+  }
   const descriptor = useProviderSubagentStore((state) =>
     state.descriptors.get(
       providerSubagentKey(context.serverId, target.parentAgentId, target.subagentId),
@@ -122,7 +128,9 @@ function ProviderSubagentPanel() {
       state.sessions[serverId]?.agentDetails.get(target.parentAgentId) ??
       null,
   );
-  const connection = useSessionStore((state) => state.sessions[serverId]?.connection ?? null);
+  const connection = useSessionStore(
+    (state) => state.sessions[serverId]?.connection?.agent ?? null,
+  );
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const isCompact = useIsCompactFormFactor();
   const childRows = useSubagentsForParent({

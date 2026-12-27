@@ -75,7 +75,7 @@ func (b *chiefBridge) replyDreamRestore(ctx context.Context, p chiefCommandPlatf
 	if result.SyncErr != nil {
 		notes = append(notes, chief.DreamContextSyncFailureText(result.SyncErr))
 	}
-	pending, reloadErr := b.srv.reloadChiefSessions(ctx)
+	pending, reloadErr := b.reloadChiefSessions(ctx)
 	if reloadErr != nil {
 		notes = append(notes, chief.DreamContextSyncFailureText(reloadErr))
 	} else if len(pending) > 0 {

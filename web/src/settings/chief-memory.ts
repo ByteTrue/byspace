@@ -1,5 +1,5 @@
 import type { ChiefConfig, ChiefConfigPatch, ChiefRuntimeStatus } from "@/protocol/messages";
-import type { TFunction } from "i18next";
+import type { Translate } from "@/i18n/translate";
 
 export const TIMEZONE_MODE_AUTO = "auto";
 export const TIMEZONE_MODE_MANUAL = "manual";
@@ -70,7 +70,7 @@ export function parseIdleWindowMinutes(raw: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-function idleWindowErrorFor(draft: ChiefMemoryDraft, t: TFunction): string | null {
+function idleWindowErrorFor(draft: ChiefMemoryDraft, t: Translate): string | null {
   if (parseIdleWindowMinutes(draft.idleWindowMinutes) !== null) {
     return null;
   }
@@ -81,7 +81,7 @@ function idleWindowErrorFor(draft: ChiefMemoryDraft, t: TFunction): string | nul
 
 export function validateChiefMemoryDraft(
   draft: ChiefMemoryDraft,
-  t: TFunction,
+  t: Translate,
 ): ChiefMemoryValidationResult {
   const idleWindowError = idleWindowErrorFor(draft, t);
   // An empty pin in manual mode would silently fall back to the host zone, so it never reaches

@@ -1,4 +1,12 @@
 import { z } from "zod";
+import type {
+  TunnelExposure,
+  TunnelExposureState,
+  TunnelExposureTarget,
+  TunnelProviderAvailability,
+  TunnelProviderInfo,
+  TunnelStability,
+} from "./generated/domains/tunnels.gen.js";
 
 export const TunnelStabilitySchema = z.enum(["ephemeral", "stable"]);
 
@@ -62,13 +70,10 @@ export const WorkspaceScriptTunnelSchema = z.object({
   error: z.string().nullable(),
 });
 
-export type TunnelStabilityWire = z.infer<typeof TunnelStabilitySchema>;
-export type TunnelExposureState = z.infer<typeof TunnelExposureStateSchema>;
-export type TunnelProviderAvailability = z.infer<typeof TunnelProviderAvailabilitySchema>;
-export type TunnelProviderInfo = z.infer<typeof TunnelProviderInfoSchema>;
-export type TunnelExposureTarget = z.infer<typeof TunnelExposureTargetSchema>;
-export type TunnelExposure = z.infer<typeof TunnelExposureSchema>;
-export type WorkspaceScriptTunnel = z.infer<typeof WorkspaceScriptTunnelSchema>;
+export type { TunnelExposureState, TunnelProviderAvailability, TunnelProviderInfo };
+export type { TunnelExposureTarget, TunnelExposure };
+export type TunnelStabilityWire = TunnelStability;
+export type { WorkspaceScriptTunnel } from "./generated/domains/workspace-messages.gen.js";
 
 export const TunnelProvidersListRequestSchema = z.object({
   type: z.literal("tunnel.providers.list.request"),

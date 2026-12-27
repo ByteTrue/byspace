@@ -42,7 +42,6 @@ func TestCLIReachesPasswordProtectedDaemonOverOwnerIPC(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { daemon.RemovePID(homeDir, 0) })
 
 	if status, err := probeRecordedDaemon("", homeDir); err != nil || status.ServerID != srv.ServerID() {
 		t.Fatalf("health over owner IPC = %+v, %v", status, err)

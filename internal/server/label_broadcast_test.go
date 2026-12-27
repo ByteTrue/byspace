@@ -28,7 +28,7 @@ func TestLabelSubscriptionRejectsDamagedCatalog(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	list := map[string]any{"type": "workspace.label.list.request", "requestId": "list", "subscribe": true}
+	list := map[string]any{"type": "workspace.label.list.request", "requestId": "list", "subscribe": map[string]any{"subscriptionId": "list_sub"}}
 	assign := map[string]any{"type": "workspace.label.assignment.set.request", "requestId": "assign", "workspaceId": ws.WorkspaceID, "assigned": true, "label": map[string]any{"name": "A", "color": "red"}}
 	for _, req := range []map[string]any{list, assign} {
 		sendSessionFrame(t, ctx, conn, req)
@@ -86,6 +86,11 @@ func TestLabelRenameAndDeleteBroadcastTheWorkspaces(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	send(map[string]any{
+		"type": "workspace.list.request", "requestId": "label_workspace_subscribe",
+		"subscribe": map[string]any{},
+	})
+	_ = readUntilSessionType(t, ctx, ws, "workspace.list.response", "")
 	labelsInUpdate := func() []string {
 		t.Helper()
 		update := readUntilSessionType(t, ctx, ws, "workspace_update", "")

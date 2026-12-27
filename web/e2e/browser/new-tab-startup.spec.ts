@@ -5,7 +5,7 @@ import { seedWorkspace } from "../support/helpers/seed-connection";
 
 test("a workspace with an existing agent never presents New during startup", async ({ page }) => {
   const workspace = await seedWorkspace({ repoPrefix: "new-tab-startup-agent-" });
-  const agent = await workspace.connection.createAgent({
+  const agent = await workspace.connection.agent.createAgent({
     provider: "mock",
     cwd: workspace.repoPath,
     workspaceId: workspace.workspaceId,

@@ -16,7 +16,7 @@ func isolatedCatalogConfig(t *testing.T, overrides map[string]any) map[string]an
 	t.Setenv("PI_ACP_PI_COMMAND", "")
 	missing := filepath.Join(t.TempDir(), "missing-provider")
 	config := make(map[string]any)
-	for _, spec := range BuiltinProviders {
+	for _, spec := range BuiltinProviders() {
 		config[spec.ID] = map[string]any{"command": []any{missing}}
 	}
 	for id, raw := range overrides {

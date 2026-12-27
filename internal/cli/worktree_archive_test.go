@@ -11,12 +11,12 @@ func TestWorktreeArchiveFallsBackToStaleWorkspaceRecord(t *testing.T) {
 	staleDir := repo + "/worktrees/reading-desk/feat-tags"
 	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
 		switch req["type"] {
-		case "byspace_worktree_list_request":
-			return mockChiefResponse{MessageType: "byspace_worktree_list_response", Payload: map[string]any{
+		case "workspace.worktree.list.request":
+			return mockChiefResponse{MessageType: "workspace.worktree.list.response", Payload: map[string]any{
 				"requestId": req["requestId"], "worktrees": []any{},
 			}}
-		case "fetch_workspaces_request":
-			return mockChiefResponse{MessageType: "fetch_workspaces_response", Payload: map[string]any{
+		case "workspace.list.request":
+			return mockChiefResponse{MessageType: "workspace.list.response", Payload: map[string]any{
 				"requestId": req["requestId"],
 				"entries": []any{map[string]any{
 					"id": "wks_stale", "name": "feat-tags", "workspaceDirectory": staleDir,
@@ -27,8 +27,8 @@ func TestWorktreeArchiveFallsBackToStaleWorkspaceRecord(t *testing.T) {
 					}},
 				}},
 			}}
-		case "archive_workspace_request":
-			return mockChiefResponse{MessageType: "archive_workspace_response", Payload: map[string]any{
+		case "workspace.archive.request":
+			return mockChiefResponse{MessageType: "workspace.archive.response", Payload: map[string]any{
 				"requestId": req["requestId"], "workspaceId": req["workspaceId"], "archivedAt": "2026-12-18T12:00:00Z",
 				"directoryLeftBehind": nil, "error": nil,
 			}}
@@ -45,7 +45,7 @@ func TestWorktreeArchiveFallsBackToStaleWorkspaceRecord(t *testing.T) {
 	if got := stdout.String(); !strings.Contains(got, "feat-tags\tarchived") {
 		t.Fatalf("stdout = %q, want archived line", got)
 	}
-	archives := mock.requestsOfType("archive_workspace_request")
+	archives := mock.requestsOfType("workspace.archive.request")
 	if len(archives) != 1 || archives[0]["workspaceId"] != "wks_stale" {
 		t.Fatalf("archive requests = %+v, want wks_stale", archives)
 	}
@@ -56,12 +56,12 @@ func TestWorktreeArchiveFindsStaleWorkspaceByBranch(t *testing.T) {
 	staleDir := repo + "/worktrees/reading-desk/happy-fox"
 	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
 		switch req["type"] {
-		case "byspace_worktree_list_request":
-			return mockChiefResponse{MessageType: "byspace_worktree_list_response", Payload: map[string]any{
+		case "workspace.worktree.list.request":
+			return mockChiefResponse{MessageType: "workspace.worktree.list.response", Payload: map[string]any{
 				"requestId": req["requestId"], "worktrees": []any{},
 			}}
-		case "fetch_workspaces_request":
-			return mockChiefResponse{MessageType: "fetch_workspaces_response", Payload: map[string]any{
+		case "workspace.list.request":
+			return mockChiefResponse{MessageType: "workspace.list.response", Payload: map[string]any{
 				"requestId": req["requestId"],
 				"entries": []any{map[string]any{
 					"id": "wks_branch", "name": "happy-fox", "workspaceDirectory": staleDir,
@@ -72,8 +72,8 @@ func TestWorktreeArchiveFindsStaleWorkspaceByBranch(t *testing.T) {
 					}},
 				}},
 			}}
-		case "archive_workspace_request":
-			return mockChiefResponse{MessageType: "archive_workspace_response", Payload: map[string]any{
+		case "workspace.archive.request":
+			return mockChiefResponse{MessageType: "workspace.archive.response", Payload: map[string]any{
 				"requestId": req["requestId"], "workspaceId": req["workspaceId"], "archivedAt": "2026-12-18T12:00:00Z",
 				"directoryLeftBehind": nil, "error": nil,
 			}}
@@ -87,7 +87,7 @@ func TestWorktreeArchiveFindsStaleWorkspaceByBranch(t *testing.T) {
 	if err := runWorktreeArchive([]string{"--addr", mock.addr, "feat/x", "--cwd", repo}, &stdout); err != nil {
 		t.Fatalf("runWorktreeArchive: %v", err)
 	}
-	archives := mock.requestsOfType("archive_workspace_request")
+	archives := mock.requestsOfType("workspace.archive.request")
 	if len(archives) != 1 || archives[0]["workspaceId"] != "wks_branch" {
 		t.Fatalf("archive requests = %+v, want wks_branch", archives)
 	}
@@ -98,12 +98,12 @@ func TestWorktreeArchiveIgnoresNonStaleWorkspaceRecords(t *testing.T) {
 	staleDir := repo + "/worktrees/reading-desk/feat-tags"
 	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
 		switch req["type"] {
-		case "byspace_worktree_list_request":
-			return mockChiefResponse{MessageType: "byspace_worktree_list_response", Payload: map[string]any{
+		case "workspace.worktree.list.request":
+			return mockChiefResponse{MessageType: "workspace.worktree.list.response", Payload: map[string]any{
 				"requestId": req["requestId"], "worktrees": []any{},
 			}}
-		case "fetch_workspaces_request":
-			return mockChiefResponse{MessageType: "fetch_workspaces_response", Payload: map[string]any{
+		case "workspace.list.request":
+			return mockChiefResponse{MessageType: "workspace.list.response", Payload: map[string]any{
 				"requestId": req["requestId"],
 				"entries": []any{
 					map[string]any{
@@ -127,7 +127,7 @@ func TestWorktreeArchiveIgnoresNonStaleWorkspaceRecords(t *testing.T) {
 	if err := runWorktreeArchive([]string{"--addr", mock.addr, "feat-tags", "--cwd", repo}, &stdout); err == nil || !strings.Contains(err.Error(), "no worktree named") {
 		t.Fatalf("error = %v, want no worktree named", err)
 	}
-	if archives := mock.requestsOfType("archive_workspace_request"); len(archives) != 0 {
+	if archives := mock.requestsOfType("workspace.archive.request"); len(archives) != 0 {
 		t.Fatalf("non-stale workspace was archived: %+v", archives)
 	}
 }
@@ -137,16 +137,16 @@ func TestWorktreeArchiveUsesLiveGitWorktree(t *testing.T) {
 	wtPath := repo + "/worktrees/reading-desk/feat-tags"
 	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
 		switch req["type"] {
-		case "byspace_worktree_list_request":
-			return mockChiefResponse{MessageType: "byspace_worktree_list_response", Payload: map[string]any{
+		case "workspace.worktree.list.request":
+			return mockChiefResponse{MessageType: "workspace.worktree.list.response", Payload: map[string]any{
 				"requestId": req["requestId"],
 				"worktrees": []any{map[string]any{"branch": "feat/tags", "worktreePath": wtPath}},
 			}}
-		case "byspace_worktree_archive_request":
+		case "workspace.worktree.archive.request":
 			if req["worktreePath"] != wtPath || req["branchName"] != "feat/tags" || req["scope"] != "worktree" {
 				t.Fatalf("unexpected worktree archive request: %+v", req)
 			}
-			return mockChiefResponse{MessageType: "byspace_worktree_archive_response", Payload: map[string]any{
+			return mockChiefResponse{MessageType: "workspace.worktree.archive.response", Payload: map[string]any{
 				"requestId": req["requestId"], "success": true, "removedAgents": []any{}, "error": nil,
 			}}
 		default:
@@ -166,10 +166,10 @@ func TestWorktreeArchiveUsesLiveGitWorktree(t *testing.T) {
 
 func TestWorkspaceArchiveReportsDaemonError(t *testing.T) {
 	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
-		if req["type"] != "archive_workspace_request" {
+		if req["type"] != "workspace.archive.request" {
 			t.Fatalf("unexpected request: %+v", req)
 		}
-		return mockChiefResponse{MessageType: "archive_workspace_response", Payload: map[string]any{
+		return mockChiefResponse{MessageType: "workspace.archive.response", Payload: map[string]any{
 			"requestId": req["requestId"], "workspaceId": "wks_x", "archivedAt": nil,
 			"directoryLeftBehind": nil,
 			"error":               "workspace archive failed",
@@ -184,10 +184,10 @@ func TestWorkspaceArchiveReportsDaemonError(t *testing.T) {
 
 func TestWorkspaceArchivePrintsFinalDirectoryOutcome(t *testing.T) {
 	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
-		if req["type"] != "archive_workspace_request" {
+		if req["type"] != "workspace.archive.request" {
 			t.Fatalf("unexpected request: %+v", req)
 		}
-		return mockChiefResponse{MessageType: "archive_workspace_response", Payload: map[string]any{
+		return mockChiefResponse{MessageType: "workspace.archive.response", Payload: map[string]any{
 			"requestId": req["requestId"], "workspaceId": "wks_x", "archivedAt": "2026-12-18T12:00:00Z",
 			"directoryLeftBehind": map[string]any{"path": "/repo/locked", "reason": "worktree is still locked"},
 			"error":               nil,

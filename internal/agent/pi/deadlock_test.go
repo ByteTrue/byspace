@@ -40,3 +40,14 @@ func TestExtensionNotificationDoesNotDeadlock(t *testing.T) {
 		t.Fatalf("entry captures = %+v", sess.treeEntryCaptures)
 	}
 }
+
+func TestPiStartupCaptureSignalsReadiness(t *testing.T) {
+	session, _ := startImageInputSession(t)
+	if session.Ready() {
+		t.Fatal("Pi was ready before startup")
+	}
+	session.handleRawEvent(map[string]any{"type": "extension_ui_request", "method": "notify", "message": EntryCaptureMarker + ` {"reason":"session_start","entries":[]}`})
+	if !session.Ready() {
+		t.Fatal("empty startup capture did not release initial persistence")
+	}
+}

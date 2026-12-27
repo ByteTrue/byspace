@@ -27,13 +27,11 @@ function useAppName(): (app: ConnectApp) => string {
 export function ConnectAppSheet({
   model,
   status,
-  signInSupported,
   visible,
   onClose,
 }: {
   model: McpServerModel;
   status: McpServerStatus;
-  signInSupported: boolean;
   visible: boolean;
   onClose(): void;
 }) {
@@ -48,13 +46,7 @@ export function ConnectAppSheet({
   }, [onClose]);
   const load =
     visible && app ? (
-      <ConnectAppSteps
-        key={app.id}
-        model={model}
-        status={status}
-        signInSupported={signInSupported}
-        app={app}
-      />
+      <ConnectAppSteps key={app.id} model={model} status={status} app={app} />
     ) : (
       <SettingsCard>
         {CONNECT_APPS.map((entry) => (
@@ -108,18 +100,16 @@ function AppRow({
 export function ConnectAppSteps({
   model,
   status,
-  signInSupported,
   app,
 }: {
   model: McpServerModel;
   status: McpServerStatus;
-  signInSupported: boolean;
   app: ConnectApp;
 }) {
   const { t } = useTranslation();
   const appName = useAppName();
   const name = appName(app);
-  const guide = connectGuide(status, app, signInSupported);
+  const guide = connectGuide(status, app);
   if (guide.kind === "ready") {
     return <ReadySteps model={model} app={app} name={name} url={guide.url} mode={guide.mode} />;
   }
@@ -133,9 +123,6 @@ export function ConnectAppSteps({
       break;
     case "needs-sign-in":
       notice = t("mcpServer.connect.needsSignIn", { app: name });
-      break;
-    case "needs-host-update":
-      notice = t("mcpServer.connect.needsHostUpdate", { app: name });
       break;
   }
   return (

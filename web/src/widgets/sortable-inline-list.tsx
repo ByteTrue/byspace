@@ -16,7 +16,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import type { DraggableRenderItemInfo } from "./draggable-list.types";
-import { useDragReorderState } from "../widgets/drag-reorder";
+import { useDragReorderState } from "@/widgets/drag-reorder/use-drag-reorder-state";
 
 const restrictToHorizontalAxis: Modifier = ({ transform }) => ({
   ...transform,
@@ -91,13 +91,7 @@ function SortableItem<T>({
     index,
     drag,
     isActive: activeId === id,
-    dragHandleProps: useDragHandle
-      ? {
-          attributes: attributes as unknown as Record<string, unknown>,
-          listeners: listeners as unknown as Record<string, unknown>,
-          setActivatorNodeRef: setActivatorNodeRef as unknown as (node: unknown) => void,
-        }
-      : undefined,
+    dragHandleProps: useDragHandle ? { attributes, listeners, setActivatorNodeRef } : undefined,
   };
 
   const wrapperProps = useDragHandle

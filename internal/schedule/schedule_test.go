@@ -31,6 +31,7 @@ func (c *testClock) Set(t time.Time) {
 
 type harness struct {
 	svc      *Service
+	homeDir  string
 	clock    *testClock
 	mu       sync.Mutex
 	runs     []string
@@ -41,11 +42,13 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	homeDir := t.TempDir()
 	h := &harness{
-		clock: &testClock{now: time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)},
-		live:  map[string]bool{},
+		homeDir: homeDir,
+		clock:   &testClock{now: time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)},
+		live:    map[string]bool{},
 	}
-	h.svc = NewService(t.TempDir(), Hooks{
+	h.svc = NewService(homeDir, Hooks{
 		Execute: func(ctx context.Context, sched StoredSchedule, run RunHandle) (ExecutionResult, error) {
 			h.mu.Lock()
 			h.runs = append(h.runs, sched.ID)
@@ -57,7 +60,7 @@ func newHarness(t *testing.T) *harness {
 			out := "done: " + sched.Prompt
 			return ExecutionResult{Output: &out}, nil
 		},
-		AgentLive: func(agentID string) bool { return h.live[agentID] },
+		AgentLive: func(agentID string) (bool, error) { return h.live[agentID], nil },
 		ArchiveWorkspace: func(workspaceID string) error {
 			h.mu.Lock()
 			h.archived = append(h.archived, workspaceID)
@@ -475,7 +478,7 @@ func TestListAndLogsOrder(t *testing.T) {
 	first := mustCreate(t, h, CreateInput{Cadence: every(60_000)})
 	h.clock.Set(h.clock.Now().Add(time.Second))
 	second := mustCreate(t, h, CreateInput{Cadence: every(60_000)})
-	if err := os.WriteFile(filepath.Join(h.svc.baseDir, "broken.json"), []byte("{"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(h.homeDir, "schedules", "broken.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	all, err := h.svc.List()
@@ -516,5 +519,41 @@ func TestStartTicksUntilStopped(t *testing.T) {
 	time.Sleep(1500 * time.Millisecond)
 	if h.runCount() != 1 {
 		t.Fatalf("the clock kept firing after Stop: %d", h.runCount())
+	}
+}
+
+func TestStopDrainsAutomaticAndManualRuns(t *testing.T) {
+	h := newHarness(t)
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	defer func() { close(release); h.waitIdle(t) }()
+	h.execute = func(ctx context.Context, _ StoredSchedule, _ RunHandle) (ExecutionResult, error) {
+		started <- struct{}{}
+		select {
+		case <-ctx.Done():
+			return ExecutionResult{}, ctx.Err()
+		case <-release:
+			return ExecutionResult{}, nil
+		}
+	}
+	automatic := mustCreate(t, h, CreateInput{Cadence: every(60000)})
+	h.svc.Tick()
+	<-started
+	manual := mustCreate(t, h, CreateInput{Cadence: every(60000)})
+	finished := make(chan error, 1)
+	go func() { _, err := h.svc.RunOnce(context.Background(), manual.ID); finished <- err }()
+	<-started
+	h.svc.Stop()
+	for _, id := range []string{manual.ID, automatic.ID} {
+		sched, err := h.svc.Inspect(id)
+		if err != nil || len(sched.Runs) != 1 || sched.Runs[0].Status != "failed" {
+			t.Fatalf("stop left a run pending: %+v, %v", sched, err)
+		}
+	}
+	if err := <-finished; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.RunOnce(context.Background(), manual.ID); err == nil {
+		t.Fatal("accepted a run after Stop")
 	}
 }

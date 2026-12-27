@@ -307,12 +307,12 @@ func idleTestAgentRecord(ws store.WorkspaceRecord, id, provider string, lastActi
 	}
 }
 
-func idleTestRegister(t *testing.T, srv *Server, rec store.AgentRecord, sess providers.ManagedSession) *managedPi {
+func idleTestRegister(t *testing.T, srv *Server, rec store.AgentRecord, sess providers.ManagedSession) *managedAgent {
 	t.Helper()
 	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	mp := &managedPi{record: rec, session: sess}
+	mp := &managedAgent{record: rec, session: sess}
 	srv.mu.Lock()
 	srv.agents[rec.ID] = mp
 	srv.mu.Unlock()
@@ -338,6 +338,7 @@ func idleTestSink(t *testing.T, srv *Server) *recordingSink {
 	srv.mu.Lock()
 	srv.connections[sink] = true
 	srv.mu.Unlock()
+	srv.markDirectorySubscribed(sink, true, true)
 	return sink
 }
 
@@ -436,7 +437,7 @@ func newIdleFixture(t *testing.T) idleFixture {
 }
 
 // piRuntime registers a Pi runtime whose last activity is age before the clock.
-func (f idleFixture) piRuntime(t *testing.T, id string, age time.Duration) (*managedPi, *idleStubPiSession) {
+func (f idleFixture) piRuntime(t *testing.T, id string, age time.Duration) (*managedAgent, *idleStubPiSession) {
 	t.Helper()
 	rec := idleTestAgentRecord(f.ws, id, "pi", f.clock.Now().Add(-age))
 	rec.Persistence = idleTestPersistence(idleTestWriteSessionFile(t, f.cwd))
@@ -870,7 +871,7 @@ func TestPromptDuringCollectionWaitsForReleaseAndResumesOnce(t *testing.T) {
 	waitForCondition(t, 2*time.Second, func() bool { return sess.closeCount() == 1 }, "the collection to start closing")
 
 	type admitted struct {
-		mp  *managedPi
+		mp  *managedAgent
 		err error
 	}
 	results := make(chan admitted, 1)
@@ -918,9 +919,8 @@ func TestPromptDuringCollectionWaitsForReleaseAndResumesOnce(t *testing.T) {
 func TestIdleSweepKeepsARuntimeWhileUsageSamplingRuns(t *testing.T) {
 	f := newIdleFixture(t)
 	mp, sess := f.piRuntime(t, "agent_sampling", 2*time.Hour)
-	f.srv.mu.Lock()
-	mp.usageStop = make(chan struct{})
-	f.srv.mu.Unlock()
+	mp.startUsagePolling(f.srv, sess)
+	defer mp.stopUsagePolling()
 
 	f.srv.idleCleanup.Sweep()
 
@@ -1027,7 +1027,7 @@ func TestRestartAfterACollectionResumesInsteadOfClosingTwice(t *testing.T) {
 	waitForCondition(t, 2*time.Second, func() bool { return sess.closeCount() == 1 }, "the collection to start closing")
 
 	type restarted struct {
-		mp  *managedPi
+		mp  *managedAgent
 		err error
 	}
 	results := make(chan restarted, 1)
@@ -1137,7 +1137,9 @@ func TestCascadeArchiveWaitsForAnInFlightIdleCollection(t *testing.T) {
 
 	cascadeDone := make(chan struct{})
 	go func() {
-		srv.cascadeArchiveChildren(parent.ID)
+		if err := srv.archiveAgentByID(t.Context(), parent.ID, "archive"); err != nil {
+			t.Errorf("archive: %v", err)
+		}
 		close(cascadeDone)
 	}()
 	select {
@@ -1246,7 +1248,9 @@ func TestWorkspaceTeardownWaitsForAnInFlightIdleCollection(t *testing.T) {
 
 	teardownDone := make(chan struct{})
 	go func() {
-		srv.teardownArchivedWorkspaceLocal(f.ws.WorkspaceID, f.clock.Now().Format(time.RFC3339Nano))
+		if _, err := srv.archiveWorkspaces(t.Context(), []string{f.ws.WorkspaceID}, f.clock.Now().Format(time.RFC3339Nano)); err != nil {
+			t.Errorf("archive: %v", err)
+		}
 		close(teardownDone)
 	}()
 	select {

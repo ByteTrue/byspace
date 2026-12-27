@@ -1,5 +1,5 @@
 import type { normalizeWorkspaceDescriptor } from "@/stores/session-store";
-import type { AgentAttachment } from "@/protocol/messages";
+import type { AgentAttachment } from "@/protocol/agent-attachments";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 
 export interface CreatedTerminal {

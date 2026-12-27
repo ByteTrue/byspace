@@ -216,7 +216,7 @@ func TestCodexProcessExitAndCloseSuppression(t *testing.T) {
 
 	t.Run("unexpected_death_emits_process_exit_after_unlock", func(t *testing.T) {
 		env := append(os.Environ(), processExitHelperEnv+"=codex")
-		sess, err := startCodexSessionWithArgs(LaunchConfig{Cwd: t.TempDir(), Env: env}, exe, helperArgs)
+		sess, err := startCodexSessionWithArgs(LaunchConfig{Provider: "codex", Cwd: t.TempDir(), Env: env}, exe, helperArgs)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -260,7 +260,7 @@ func TestCodexProcessExitAndCloseSuppression(t *testing.T) {
 			processExitHelperEnv+"=codex",
 			"BYSPACE_CODEX_CRASH_ON_TURN=1",
 		)
-		sess, err := startCodexSessionWithArgs(LaunchConfig{Cwd: t.TempDir(), Env: env}, exe, helperArgs)
+		sess, err := startCodexSessionWithArgs(LaunchConfig{Provider: "codex", Cwd: t.TempDir(), Env: env}, exe, helperArgs)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -288,7 +288,7 @@ func TestCodexProcessExitAndCloseSuppression(t *testing.T) {
 
 	t.Run("intentional_close_suppresses_process_exit", func(t *testing.T) {
 		env := append(os.Environ(), processExitHelperEnv+"=codex")
-		sess, err := startCodexSessionWithArgs(LaunchConfig{Cwd: t.TempDir(), Env: env}, exe, helperArgs)
+		sess, err := startCodexSessionWithArgs(LaunchConfig{Provider: "codex", Cwd: t.TempDir(), Env: env}, exe, helperArgs)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -327,7 +327,7 @@ func TestCodexAutoReviewInitializesThreadReviewer(t *testing.T) {
 				handle = "thread-existing"
 			}
 			sess, err := startCodexSessionWithArgs(LaunchConfig{
-				Cwd: t.TempDir(), Model: "gpt-5.4", ModeID: "auto-review", SessionHandle: handle, Env: env,
+				Provider: "codex", Cwd: t.TempDir(), Model: "gpt-5.4", ModeID: "auto-review", SessionHandle: handle, Env: env,
 			}, exe, []string{"-test.run=^TestProcessExitSubprocessHelper$", "--"})
 			if err != nil {
 				t.Fatal(err)
@@ -567,7 +567,7 @@ func TestCodexSessionHonorsReadOnlyVerifierTurnParams(t *testing.T) {
 		"BYSPACE_CODEX_CAPTURE_PATH="+capturePath,
 	)
 	sess, err := startCodexSessionWithArgs(LaunchConfig{
-		Cwd:           t.TempDir(),
+		Provider: "codex", Cwd: t.TempDir(),
 		Model:         "gpt-5.4",
 		ModeID:        "full-access",
 		Env:           env,
@@ -639,7 +639,7 @@ func TestACPProcessExitAndCloseSuppression(t *testing.T) {
 
 	t.Run("unexpected_death_emits_process_exit_after_unlock", func(t *testing.T) {
 		env := append(os.Environ(), "BYSPACE_PROVIDER_HELPER=acp-conformance")
-		sess, err := StartACPSession(LaunchConfig{Cwd: t.TempDir(), Env: env}, ProviderSpec{ID: "acp-test", Binary: exe}, exe)
+		sess, err := StartACPSession(LaunchConfig{Provider: "acp-test", Cwd: t.TempDir(), Env: env}, ProviderSpec{ID: "acp-test", Binary: exe}, exe)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -751,7 +751,7 @@ func TestACPProcessExitAndCloseSuppression(t *testing.T) {
 
 	t.Run("intentional_close_suppresses_process_exit", func(t *testing.T) {
 		env := append(os.Environ(), "BYSPACE_PROVIDER_HELPER=acp-conformance")
-		sess, err := StartACPSession(LaunchConfig{Cwd: t.TempDir(), Env: env}, ProviderSpec{ID: "acp-test", Binary: exe}, exe)
+		sess, err := StartACPSession(LaunchConfig{Provider: "acp-test", Cwd: t.TempDir(), Env: env}, ProviderSpec{ID: "acp-test", Binary: exe}, exe)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -863,7 +863,7 @@ func TestOpenCodeProcessExitAndShutdownSuppression(t *testing.T) {
 		env := append(os.Environ(), processExitHelperEnv+"=opencode")
 
 		managed1, err := startOpenCodeSessionWithArgs(LaunchConfig{
-			Cwd:     t.TempDir(),
+			Provider: "opencode", Cwd: t.TempDir(),
 			HomeDir: homeDir,
 			Env:     env,
 		}, exe, helperArgs)
@@ -873,7 +873,7 @@ func TestOpenCodeProcessExitAndShutdownSuppression(t *testing.T) {
 		sess1 := managed1.(*OpenCodeSession)
 
 		managed2, err := startOpenCodeSessionWithArgs(LaunchConfig{
-			Cwd:     t.TempDir(),
+			Provider: "opencode", Cwd: t.TempDir(),
 			HomeDir: homeDir,
 			Env:     env,
 		}, exe, helperArgs)

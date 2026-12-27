@@ -5,6 +5,8 @@ import (
 	"net"
 	"net/http"
 	"sync"
+
+	"github.com/ByteTrue/byspace/internal/daemonapi"
 )
 
 // Owner IPC listener, ported from owner-ipc.ts.
@@ -55,7 +57,7 @@ func (l *OwnerListener) Close() error {
 // DialOwnerEndpoint connects to a published owner IPC endpoint: a unix socket on Unix or a
 // Windows named pipe protected by an owner-only DACL.
 func DialOwnerEndpoint(ctx context.Context, endpoint string) (net.Conn, error) {
-	return dialOwnerEndpoint(ctx, endpoint)
+	return daemonapi.DialOwnerEndpoint(ctx, endpoint)
 }
 
 // StartOwnerListener binds the owner-only unix socket (mode 0600 in a 0700 user-owned runtime

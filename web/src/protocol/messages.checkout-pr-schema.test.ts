@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { normalizeCheckoutPrStatus } from "./normalize.js";
 
 import {
   CheckoutForgeGetCheckDetailsRequestSchema,
@@ -67,15 +68,17 @@ describe("checkout PR schemas", () => {
 
   test("parses PR status payloads without mergeability", () => {
     expect(
-      CheckoutPrStatusSchema.parse({
-        number: 42,
-        url: "https://github.com/bytetrue/byspace/pull/42",
-        title: "Ship it",
-        state: "open",
-        baseRefName: "main",
-        headRefName: "feature/ship-it",
-        isMerged: false,
-      }),
+      normalizeCheckoutPrStatus(
+        CheckoutPrStatusSchema.parse({
+          number: 42,
+          url: "https://github.com/bytetrue/byspace/pull/42",
+          title: "Ship it",
+          state: "open",
+          baseRefName: "main",
+          headRefName: "feature/ship-it",
+          isMerged: false,
+        }),
+      ),
     ).toMatchObject({
       number: 42,
       mergeable: "UNKNOWN",
@@ -380,7 +383,7 @@ describe("checkout PR schemas", () => {
     (mergeMethod) => {
       expect(
         CheckoutPrMergeRequestSchema.parse({
-          type: "checkout_pr_merge_request",
+          type: "checkout.pr.merge.request",
           cwd: "/tmp/repo",
           mergeMethod,
           requestId: "request-merge-pr",
@@ -392,7 +395,7 @@ describe("checkout PR schemas", () => {
   test("rejects unknown PR merge methods", () => {
     expect(() =>
       CheckoutPrMergeRequestSchema.parse({
-        type: "checkout_pr_merge_request",
+        type: "checkout.pr.merge.request",
         cwd: "/tmp/repo",
         mergeMethod: "auto",
         requestId: "request-merge-pr",

@@ -12,7 +12,7 @@ const { managePiBackgroundTerminal } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/runtime/host-runtime", () => ({
-  useHostRuntimeConnection: () => ({ managePiBackgroundTerminal }),
+  useHostRuntimeConnection: () => ({ agent: { managePiBackgroundTerminal } }),
   useHostRuntimeIsConnected: () => true,
 }));
 

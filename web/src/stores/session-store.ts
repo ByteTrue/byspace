@@ -8,10 +8,8 @@ import {
   appendSubmittedUserMessage,
   handoffCreatedAgentUserMessageToStream,
   removeSubmittedUserMessage,
-  type StreamItem,
-  type TodoEntry,
-  type UserMessageItem,
-} from "@/types/stream";
+} from "@/timeline/stream";
+import type { StreamItem, TodoEntry, UserMessageItem } from "@/types/stream";
 import {
   acceptMessageSubmission,
   beginMessageSubmission,
@@ -34,9 +32,9 @@ import type {
   AgentPersistenceHandle,
   AgentHandoffRecovery,
 } from "@/protocol/agent-types";
+import type { ServerInfoStatusPayload } from "@/protocol/server-info";
+import type { ProjectPlacementPayload } from "@/protocol/project-placement";
 import type {
-  ServerInfoStatusPayload,
-  ProjectPlacementPayload,
   WorkspaceDescriptorPayload,
   WorkspaceProjectDescriptorPayload,
 } from "@/protocol/messages";
@@ -45,10 +43,8 @@ import {
   normalizeWorkspacePath,
   resolveWorkspaceMapKeyByIdentity,
 } from "@/utils/workspace-identity";
-import {
-  createAgentLastActivityCoalescer,
-  type AgentLastActivityCommitter,
-} from "@/runtime/activity";
+import { createAgentLastActivityCoalescer } from "@/runtime/activity/last-activity-coalescer";
+import type { AgentLastActivityCommitter } from "@/runtime/activity/types";
 import {
   buildWorkspaceAgentActivityIndex,
   type WorkspaceAgentActivity,
@@ -199,7 +195,7 @@ export function normalizeProjectDescriptor(
   };
 }
 
-function preserveWorkspaceDescriptorIdentity(
+export function preserveWorkspaceDescriptorIdentity(
   incoming: WorkspaceDescriptor,
   existing?: WorkspaceDescriptor | null,
 ): WorkspaceDescriptor {
@@ -209,7 +205,7 @@ function preserveWorkspaceDescriptorIdentity(
   return incoming;
 }
 
-function preserveMapIdentity<Key, Value>(
+export function preserveMapIdentity<Key, Value>(
   existing: Map<Key, Value>,
   incoming: Map<Key, Value>,
 ): Map<Key, Value> {

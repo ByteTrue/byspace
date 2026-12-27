@@ -54,7 +54,7 @@ test.describe("Workspace setup runtime authority", () => {
       // Create workspace via daemon API since the new workspace screen
       // no longer has a standalone terminal button
       const worktreeSlug = `setup-terminal-${Date.now()}`;
-      const result = await connection.createBySpaceWorktree({
+      const result = await connection.workspaceGit.createBySpaceWorktree({
         cwd: repo.path,
         worktreeSlug,
       });
@@ -75,11 +75,14 @@ test.describe("Workspace setup runtime authority", () => {
 
       // Verify terminal is listed under the worktree directory, not the original repo
       await expect
-        .poll(async () => (await connection.listTerminals(workspaceDir)).terminals.length > 0, {
-          timeout: 30_000,
-        })
+        .poll(
+          async () => (await connection.terminal.listTerminals(workspaceDir)).terminals.length > 0,
+          {
+            timeout: 30_000,
+          },
+        )
         .toBe(true);
-      expect((await connection.listTerminals(repo.path)).terminals.length).toBe(0);
+      expect((await connection.terminal.listTerminals(repo.path)).terminals.length).toBe(0);
     } finally {
       await connection.close();
       await repo.cleanup();

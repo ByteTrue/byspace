@@ -1,19 +1,20 @@
-import { page } from "@vitest/browser/context";
+import { page } from "vitest/browser";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TerminalInputModeState } from "@/protocol/terminal-input-mode";
 import {
   encodeTerminalOutput,
   TerminalEmulatorRuntime,
   type TerminalEmulatorRuntimeCallbacks,
+  type TerminalEmulatorWebglAddon,
 } from "./terminal-emulator-runtime";
 
-vi.mock("@xterm/addon-webgl", () => ({
-  WebglAddon: class WebglAddon {
-    activate(): void {}
-    dispose(): void {}
-    onContextLoss(): void {}
-  },
-}));
+class FakeWebglAddon implements TerminalEmulatorWebglAddon {
+  dispose(): void {}
+  activate(): void {}
+  onContextLoss(): { dispose(): void } {
+    return { dispose() {} };
+  }
+}
 
 interface TerminalSize {
   rows: number;
@@ -112,7 +113,9 @@ function createTerminalHost(input: {
   const inputModeChanges: TerminalInputModeState[] = [];
   const selectionChanges: boolean[] = [];
   const pasteErrors: string[] = [];
-  const runtime = new TerminalEmulatorRuntime();
+  const runtime = new TerminalEmulatorRuntime({
+    adapters: { createWebglAddon: () => new FakeWebglAddon() },
+  });
   runtime.setTouchSelectionEnabled({ enabled: input.touchSelectionEnabled ?? false });
   runtime.setCallbacks({
     callbacks: {
@@ -339,6 +342,65 @@ describe("terminal emulator runtime in a real browser", () => {
 
     expect(window.__byspaceTerminal).toBe(terminal);
     expect(window.__byspaceTerminal?.options.scrollback).toBe(42_000);
+  });
+
+  it("updates theme and font on the mounted xterm without remounting", async () => {
+    await page.viewport(900, 600);
+    const mounted = createTerminalHost({ width: 720, height: 360 });
+    await waitFor({ predicate: () => window.__byspaceTerminal !== undefined });
+    const terminal = window.__byspaceTerminal;
+    if (!terminal) {
+      throw new Error("Expected xterm to be exposed for browser test inspection");
+    }
+    const refreshCalls: Array<[number, number]> = [];
+    const originalRefresh = terminal.refresh.bind(terminal);
+    terminal.refresh = (start, end) => {
+      refreshCalls.push([start, end]);
+      originalRefresh(start, end);
+    };
+
+    mounted.runtime.setTheme({ theme: { background: "#after" } });
+
+    expect(terminal.options.theme).toMatchObject({
+      background: "#after",
+      overviewRulerBorder: "#after",
+    });
+    expect(refreshCalls.at(-1)).toEqual([0, terminal.rows - 1]);
+    refreshCalls.length = 0;
+
+    mounted.runtime.setFont({ fontFamily: "  Menlo  ", fontSize: 18 });
+
+    expect(terminal.options.fontFamily).toBe("Menlo");
+    expect(terminal.options.fontSize).toBe(18);
+    expect(refreshCalls.at(-1)).toEqual([0, terminal.rows - 1]);
+    expect(window.__byspaceTerminal).toBe(terminal);
+  });
+
+  it("refits passively when the page becomes visible again and not while hidden", async () => {
+    await page.viewport(900, 600);
+    const descriptor = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    const mounted = createTerminalHost({ width: 360, height: 180 });
+    try {
+      await waitFor({ predicate: () => mounted.sizes.length > 0 });
+      await settleMountRefits();
+      const sizeCount = mounted.sizes.length;
+
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      await nextFrame();
+      expect(mounted.sizes.length).toBe(sizeCount);
+
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      await waitFor({ predicate: () => mounted.sizes.length > sizeCount });
+      expect(mounted.sizes.slice(sizeCount).every((size) => !size.shouldClaim)).toBe(true);
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(document, "visibilityState", descriptor);
+      } else {
+        Reflect.deleteProperty(document, "visibilityState");
+      }
+    }
   });
 
   it("selects the touched word after a long press", async () => {
@@ -938,10 +1000,15 @@ describe("terminal emulator runtime in a real browser", () => {
         height: 360,
         callbacks: { onPasteImage },
       });
-      const oversizedBlob = {
-        size: 50 * 1024 * 1024 + 1,
-        arrayBuffer,
-      } as unknown as Blob;
+      const oversizedBlob = new Blob([]);
+      Object.defineProperty(oversizedBlob, "size", {
+        configurable: true,
+        value: 50 * 1024 * 1024 + 1,
+      });
+      Object.defineProperty(oversizedBlob, "arrayBuffer", {
+        configurable: true,
+        value: arrayBuffer,
+      });
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
         value: {

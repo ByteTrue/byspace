@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "../support/fixtures";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { FormPreferences } from "@/create-agent-preferences/preferences";
+import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { openAgentRoute } from "../support/helpers/mock-agent";
 import {
@@ -39,7 +41,7 @@ function getSessionMessage(message: WebSocketMessage): Record<string, unknown> |
 }
 
 // The draft mode control in New Workspace only mutates local form state; it never sends
-// set_agent_mode_request. So the only source of such a request while the New Workspace
+// agent.mode.set.request. So the only source of such a request while the New Workspace
 // composer is focused is a *live* agent's mode control. Recording those, keyed by agentId,
 // gives a direct signal that Shift+Tab leaked into a backgrounded agent.
 async function recordSetAgentModeRequests(page: Page): Promise<{
@@ -50,7 +52,7 @@ async function recordSetAgentModeRequests(page: Page): Promise<{
     const server = ws.connectToServer();
     ws.onMessage((message) => {
       const sessionMessage = getSessionMessage(message);
-      if (sessionMessage?.type === "set_agent_mode_request") {
+      if (sessionMessage?.type === "agent.mode.set.request") {
         const agentId = typeof sessionMessage.agentId === "string" ? sessionMessage.agentId : "";
         const modeId = typeof sessionMessage.modeId === "string" ? sessionMessage.modeId : "";
         seen.push({ agentId, modeId });
@@ -64,25 +66,59 @@ async function recordSetAgentModeRequests(page: Page): Promise<{
   };
 }
 
-async function seedCodexDefaultPreferences(page: Page): Promise<void> {
+async function discoverCodexModel(): Promise<{ id: string; thinkingOptionId: string }> {
+  const connection = await connectToDaemon<DaemonConnection>({
+    connectionIdPrefix: "mode-cycle-safety",
+  });
+  try {
+    await expect
+      .poll(
+        async () =>
+          (await connection.getProvidersSnapshot()).entries.find(
+            (entry) => entry.provider === "codex",
+          )?.status,
+      )
+      .toBe("ready");
+    const snapshot = await connection.getProvidersSnapshot();
+    const model = snapshot.entries
+      .find((entry) => entry.provider === "codex")
+      ?.models?.find((candidate) => candidate.thinkingOptions?.length);
+    const thinkingOptionId = model?.thinkingOptions?.[0]?.id;
+    if (!model || !thinkingOptionId) {
+      throw new Error("Codex catalogue must expose a selectable model with thinking options");
+    }
+    return { id: model.id, thinkingOptionId };
+  } finally {
+    await connection.close();
+  }
+}
+
+async function seedCodexDefaultPreferences(
+  page: Page,
+  model: { id: string; thinkingOptionId: string },
+): Promise<void> {
   await page.addInitScript(
-    ({ preferencesKey }) => {
+    ({ preferencesKey, modelId, thinkingOptionId }) => {
       localStorage.setItem(
         preferencesKey,
         JSON.stringify({
           provider: "codex",
           providerPreferences: {
             codex: {
-              model: "gpt-5.4-mini",
+              model: modelId,
               mode: "auto",
-              thinkingByModel: { "gpt-5.4-mini": "low" },
+              thinkingByModel: { [modelId]: thinkingOptionId },
             },
             mock: { model: "ten-second-stream" },
           },
         } satisfies FormPreferences),
       );
     },
-    { preferencesKey: CREATE_AGENT_PREFERENCES_KEY },
+    {
+      preferencesKey: CREATE_AGENT_PREFERENCES_KEY,
+      modelId: model.id,
+      thinkingOptionId: model.thinkingOptionId,
+    },
   );
 }
 
@@ -106,17 +142,18 @@ test.describe("New Workspace mode cycle safety", () => {
   // permissive/bypass mode. See use-keyboard-action-handler.ts.
   test("Shift+Tab in New Workspace never changes a backgrounded agent's mode", async ({ page }) => {
     const seeded = await seedWorkspace({ repoPrefix: "mode-cycle-safety-" });
-    await seedCodexDefaultPreferences(page);
+    const model = await discoverCodexModel();
+    await seedCodexDefaultPreferences(page, model);
     const modeRequests = await recordSetAgentModeRequests(page);
 
     try {
-      const agent = await seeded.connection.createAgent({
+      const agent = await seeded.connection.agent.createAgent({
         provider: "codex",
         cwd: seeded.repoPath,
         workspaceId: seeded.workspaceId,
         title: "mode cycle safety e2e",
         modeId: "auto",
-        model: "gpt-5.4-mini",
+        model: model.id,
       });
 
       // Mount the live agent tab: its mode control registers a mode-cycle keyboard handler.
@@ -138,7 +175,7 @@ test.describe("New Workspace mode cycle safety", () => {
       // fetchAgents is a real daemon round-trip; once it resolves, any mode change the
       // presses would have triggered has already landed. Assert the running agent is
       // untouched — both its committed mode and on the wire — with no fixed sleep.
-      const agents = await seeded.connection.fetchAgents();
+      const agents = await seeded.connection.agent.fetchAgents();
       const backgroundAgent = agents.entries.find((entry) => entry.agent.id === agent.id)?.agent;
       expect(backgroundAgent?.currentModeId).toBe("auto");
       expect(modeRequests.requestsForAgent(agent.id)).toEqual([]);

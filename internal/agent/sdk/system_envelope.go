@@ -38,15 +38,24 @@ func StripSystemInjectedEnvelopeSuffix(text string) (string, bool) {
 	if IsSystemInjectedEnvelope(text) {
 		return "", true
 	}
-	loc := systemEnvelopeSuffixPattern.FindStringIndex(text)
-	if loc == nil {
+	visible, suffix := SplitCheckpointSuffix(text)
+	if suffix == "" {
 		return text, false
 	}
-	visible := text[:loc[0]]
 	if IsSystemInjectedEnvelope(visible) {
 		return "", true
 	}
 	return visible, true
+}
+
+// SplitCheckpointSuffix separates the archived context from the user input so
+// attachment hints can stay with the input and the envelope stays last.
+func SplitCheckpointSuffix(text string) (string, string) {
+	loc := systemEnvelopeSuffixPattern.FindStringIndex(text)
+	if loc == nil {
+		return text, ""
+	}
+	return text[:loc[0]], text[loc[0]:]
 }
 
 var systemEnvelopeSuffixPattern = regexp.MustCompile(`(?s)\n\n<byspace-system>\n\[BySpace archived Chief checkpoint context\..*\n</byspace-system>$`)

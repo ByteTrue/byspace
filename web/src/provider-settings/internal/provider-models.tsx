@@ -12,7 +12,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import type { AgentModelDefinition } from "@/protocol/agent-types";
-import type { ProviderProfileModel } from "@/protocol/provider-config";
+import type { ProviderOverrideModel } from "@/protocol/provider-config";
 import { compareMatchScores, scoreTextFields } from "@/protocol/search/text-match";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
@@ -23,10 +23,8 @@ import { Input } from "@/ui/input";
 import { Spinner } from "@/ui/spinner";
 import { SearchField } from "@/widgets/search-field";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
-import {
-  resolveProviderDiscoveredModels,
-  type ProviderDiscoveredModelsCache,
-} from "./discovered-models";
+import { resolveProviderDiscoveredModels } from "@/app/provider-diagnostic-models";
+import type { ProviderDiscoveredModelsCache } from "@/app/provider-diagnostic-models";
 import type { ProviderEntry } from "./provider-config";
 import { ProviderRefreshButton, useCheckedLabel, type ProviderRefresh } from "./provider-refresh";
 import { arrangeShownFirst, countShownModels } from "./shown-models";
@@ -351,7 +349,7 @@ function CustomModelRow({
   deleting,
   onDelete,
 }: {
-  model: ProviderProfileModel;
+  model: ProviderOverrideModel;
   first: boolean;
   deleting: boolean;
   onDelete: (modelId: string) => void;
@@ -392,7 +390,7 @@ function AddCustomModelSheet({
 }: {
   serverId: string;
   provider: string;
-  additionalModels: ProviderProfileModel[];
+  additionalModels: ProviderOverrideModel[];
   visible: boolean;
   onClose: () => void;
 }) {

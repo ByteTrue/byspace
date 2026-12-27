@@ -13,19 +13,23 @@ const runtime = vi.hoisted(() => {
     string,
     Set<(message: { type: string; payload: Record<string, unknown> }) => void>
   >();
+  const on = (
+    type: string,
+    handler: (message: { type: string; payload: Record<string, unknown> }) => void,
+  ) => {
+    const set = handlers.get(type) ?? new Set();
+    set.add(handler);
+    handlers.set(type, set);
+    return () => set.delete(handler);
+  };
+  const observeHosts = vi.fn();
+  const releaseHosts = vi.fn().mockResolvedValue(undefined);
   const connection = {
-    on(
-      type: string,
-      handler: (message: { type: string; payload: Record<string, unknown> }) => void,
-    ) {
-      const set = handlers.get(type) ?? new Set();
-      set.add(handler);
-      handlers.set(type, set);
-      return () => set.delete(handler);
-    },
-    observeHosts: vi.fn(),
-    releaseHosts: vi.fn().mockResolvedValue(undefined),
+    on,
+    observeHosts,
+    releaseHosts,
     listConnectedClients: vi.fn(),
+    host: { on, observeHosts, releaseHosts },
   };
   return { connection, handlers };
 });
@@ -43,7 +47,6 @@ vi.mock("@/stores/session-store", () => {
     sessions: {
       srv_1: {
         serverInfo: {
-          features: { connectedClients: true, connectedHosts: true },
           permissions: [
             "daemon.read",
             "daemon.manage",

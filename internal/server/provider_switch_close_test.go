@@ -37,7 +37,7 @@ func TestProviderSwitchDoesNotHoldServerLockDuringSessionProbes(t *testing.T) {
 	}
 	probe := &switchLockProbe{ManagedSession: old.session, server: f.server}
 	old.session = probe
-	next, release, err := f.server.switchProviderForTurn(t.Context(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: "target"}}, false, "")
+	next, release, err := f.server.switchProviderForTurn(t.Context(), f.id, providerSwitchSelection{launchSelection: launchSelection{Provider: new("target")}}, false, "")
 	if release != nil {
 		defer release()
 	}

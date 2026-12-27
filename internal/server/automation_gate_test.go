@@ -20,19 +20,12 @@ func TestSetupBlockedForUntrustedWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = srv.Close() }()
+	srv := newAgentCreateTestServerAt(t, filepath.Join(tmp, "home"))
 
-	wsID := store.NewWorkspaceID()
-	prj, wsr, err := srv.store.EnsureWorkspaceForCwd(work)
+	_, wsr, err := srv.store.EnsureWorkspaceForCwd(work)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = prj
-	wsr.WorkspaceID = wsID
 	wsr.UntrustedSource = &store.UntrustedSource{
 		Kind: "change_request", Forge: "github", Number: 5, HeadRepository: "attacker/fork",
 	}
@@ -40,7 +33,7 @@ func TestSetupBlockedForUntrustedWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	blocked, reason := srv.automationBlocked(wsID)
+	blocked, reason := srv.automationBlocked(wsr.WorkspaceID)
 	if !blocked {
 		t.Fatal("expected the workspace to be blocked")
 	}
@@ -49,12 +42,12 @@ func TestSetupBlockedForUntrustedWorkspace(t *testing.T) {
 	}
 
 	// runWorkspaceSetup must not execute the command, and must record "blocked".
-	srv.runWorkspaceSetup(wsID, work, "main", []string{"echo x > setup-ran"})
+	srv.runWorkspaceSetup(wsr.WorkspaceID, work, "main", []string{"echo x > setup-ran"})
 	if _, statErr := os.Stat(marker); statErr == nil {
 		t.Fatal("setup ran despite the block")
 	}
 	srv.mu.Lock()
-	snap := srv.setupSnapshots[wsID]
+	snap := srv.setupSnapshots[wsr.WorkspaceID]
 	srv.mu.Unlock()
 	if snap == nil || snap.Status != "blocked" {
 		t.Fatalf("expected a blocked snapshot, got %+v", snap)
@@ -68,11 +61,7 @@ func TestSetupAllowedForTrustedWorkspace(t *testing.T) {
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = srv.Close() }()
+	srv := newAgentCreateTestServerAt(t, filepath.Join(tmp, "home"))
 	_, wsr, err := srv.store.EnsureWorkspaceForCwd(work)
 	if err != nil {
 		t.Fatal(err)
@@ -91,11 +80,7 @@ func TestSetupProgressNamesTheBlockingChangeRequest(t *testing.T) {
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = srv.Close() }()
+	srv := newAgentCreateTestServerAt(t, filepath.Join(tmp, "home"))
 
 	_, wsr, err := srv.store.EnsureWorkspaceForCwd(work)
 	if err != nil {

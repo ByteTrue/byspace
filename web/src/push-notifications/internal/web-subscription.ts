@@ -85,7 +85,7 @@ export function isWebPushSupported(): boolean {
 }
 
 function readVapidPublicKey(connection: PushConnection | null): string | null {
-  const info = connection?.getLastServerInfoMessage();
+  const info = connection?.mcp.getLastServerInfoMessage();
   if (info?.features?.webPush !== true) return null;
   return info.webPushPublicKey?.trim() || null;
 }
@@ -151,7 +151,7 @@ export function startWebSubscription(input: StartPushNotificationsInput): () => 
       (error) => console.warn("[WebPush] Reconciliation failed", error),
     );
   };
-  const unsubscribeStatus = input.connection.subscribeConnectionStatus((state) => {
+  const unsubscribeStatus = input.connection.host.subscribeConnectionStatus((state) => {
     if (state.status === "connected") sync();
   });
   const unsubscribeSettings = input.queryClient.getQueryCache().subscribe(() => {

@@ -19,15 +19,12 @@ import (
 // Reading an Agent must never discover or launch a provider. Persist only observations made by
 // its own session, and do not apply them to a different configured adapter after a switch.
 func (s *Server) capabilityAdapterKey(rec store.AgentRecord, config map[string]any, env []string) (string, error) {
-	launch := providers.LaunchConfig{Provider: rec.Provider, ProviderConfig: config, Env: env}
-	if (rec.Provider == "pi" || rec.Provider == "") && providers.ResolveProviderSpecWithConfig(rec.Provider, config).Protocol == "pi-rpc" {
-		launch.CommandOverride = s.piCommand
-	}
+	launch := providers.LaunchConfig{Provider: rec.Provider, ProviderConfig: config, Env: env, PiCommand: s.piCommand}
 	spec, command, argv, err := providers.ProviderCommandForLaunch(launch)
 	if err != nil {
 		return "", err
 	}
-	if spec.Protocol == "opencode-http" {
+	if spec.Protocol == sdk.ProtocolOpenCodeHTTP {
 		command = strings.TrimSuffix(command, " acp")
 	}
 	env = execres.AppendStandardDirs(env)
@@ -64,6 +61,16 @@ func (s *Server) capabilityAdapterKey(rec store.AgentRecord, config map[string]a
 	return fmt.Sprintf("%x", sha256.Sum256(encoded)), nil
 }
 
+// Invalid settings cannot promise operations, but an observed protocol still
+// identifies the stored transcript even when this launcher is unusable.
+func unavailableCapabilities(rec store.AgentRecord) sdk.CapabilitySnapshot {
+	snapshot := sdk.CapabilitySnapshot{Modes: []providers.ModeDefinition{}}
+	if rec.CapabilitySnapshot != nil {
+		snapshot.Protocol = rec.CapabilitySnapshot.Protocol
+	}
+	return snapshot
+}
+
 func (s *Server) agentCapabilities(rec store.AgentRecord, session providers.ManagedSession) sdk.CapabilitySnapshot {
 	config := s.providerConfigFor(rec.Provider)
 	key := ""
@@ -71,9 +78,9 @@ func (s *Server) agentCapabilities(rec store.AgentRecord, session providers.Mana
 		key = rec.CapabilitySnapshot.AdapterKey
 	} else {
 		var err error
-		key, err = s.capabilityAdapterKey(rec, config, s.agentEnvWithCredential(rec, ""))
+		key, err = s.capabilityAdapterKey(rec, config, s.agentEnvForConfig(rec, "", os.Environ(), config))
 		if err != nil {
-			return sdk.CapabilitySnapshot{Modes: []providers.ModeDefinition{}}
+			return unavailableCapabilities(rec)
 		}
 	}
 	if session == nil && rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.AdapterKey == key {
@@ -88,14 +95,17 @@ func (s *Server) agentCapabilities(rec store.AgentRecord, session providers.Mana
 }
 
 func (s *Server) capabilitySnapshot(rec store.AgentRecord, config map[string]any, session providers.ManagedSession, key string) sdk.CapabilitySnapshot {
-	spec := providers.ResolveProviderSpecWithConfig(rec.Provider, config)
+	spec, _, err := providers.ProviderSpecForLaunch(rec.Provider, config)
+	if err != nil && session == nil {
+		return unavailableCapabilities(rec)
+	}
 	caps := providers.CapabilitiesForConfig(rec.Provider, config, session)
 	if _, reports := session.(providers.CapabilityReporter); !reports && session != nil &&
 		rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.AdapterKey == key {
 		// A wrapper session may hide negotiated reporters; keep the contract this runtime already observed.
 		caps = rec.CapabilitySnapshot.Capabilities
 	}
-	rewind := rewindCapabilitiesForSession(rec.Provider, session)
+	rewind := rewindCapabilitiesForSession(session)
 	var modes []providers.ModeDefinition
 	if session != nil && rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.Modes != nil {
 		modes = slices.Clone(rec.CapabilitySnapshot.Modes)
@@ -107,20 +117,7 @@ func (s *Server) capabilitySnapshot(rec store.AgentRecord, config map[string]any
 		modes, _ = s.providerModesForConfig(rec.Provider, rec.Cwd, session, config)
 	}
 	if session == nil {
-		rewind = providers.RewindCapabilities{}
-		switch spec.Protocol {
-		case "pi-rpc":
-			rewind = providers.RewindCapabilitiesFor("pi")
-		case "claude-stream":
-			rewind = providers.RewindCapabilitiesFor("claude")
-		case "codex-rpc":
-			rewind = providers.RewindCapabilitiesFor("codex")
-		case "omp-rpc":
-			rewind = providers.RewindCapabilitiesFor("omp")
-		case "mock":
-			rewind = providers.RewindCapabilitiesFor("mock")
-			// OpenCode's version is unknown before negotiation. No rewind mode is promised.
-		}
+		rewind = providers.CapabilitiesForProtocol(spec.Protocol).Rewind
 	}
 	if modes != nil {
 		if session != nil {
@@ -129,6 +126,12 @@ func (s *Server) capabilitySnapshot(rec store.AgentRecord, config map[string]any
 			caps.SupportsDynamicModes = len(modes) > 0
 		}
 	}
-	return sdk.CapabilitySnapshot{AdapterKey: key, Capabilities: caps, Modes: modes,
+	protocol := spec.Protocol
+	if session != nil && rec.CapabilitySnapshot != nil && rec.CapabilitySnapshot.Protocol != "" {
+		// The running session keeps the adapter it was launched with. A config edit changes the
+		// next launch, not the transcript format this runtime already owns.
+		protocol = rec.CapabilitySnapshot.Protocol
+	}
+	return sdk.CapabilitySnapshot{AdapterKey: key, Protocol: protocol, Capabilities: caps, Modes: modes,
 		RewindConversation: rewind.Conversation, RewindFiles: rewind.Files, RewindBoth: rewind.SupportsRewindBoth()}
 }

@@ -42,7 +42,7 @@ export async function seedParentWithSubagent(
   workspace: Pick<SeededWorkspace, "connection" | "repoPath" | "workspaceId">,
   input: { parentTitle: string; childTitle: string },
 ): Promise<SeededSubagentPair> {
-  const parent = await workspace.connection.createAgent({
+  const parent = await workspace.connection.agent.createAgent({
     provider: "mock",
     cwd: workspace.repoPath,
     workspaceId: workspace.workspaceId,
@@ -50,7 +50,7 @@ export async function seedParentWithSubagent(
     modeId: "load-test",
     model: "ten-second-stream",
   });
-  const child = await workspace.connection.createAgent({
+  const child = await workspace.connection.agent.createAgent({
     provider: "mock",
     cwd: workspace.repoPath,
     workspaceId: workspace.workspaceId,
@@ -79,7 +79,7 @@ export async function seedParentWithCrossWorkspaceSubagent(
   workspace: Pick<SeededWorkspace, "connection" | "repoPath" | "workspaceId" | "projectId">,
   input: { parentTitle: string; childTitle: string },
 ): Promise<SeededCrossWorkspaceSubagentPair> {
-  const parent = await workspace.connection.createAgent({
+  const parent = await workspace.connection.agent.createAgent({
     provider: "mock",
     cwd: workspace.repoPath,
     workspaceId: workspace.workspaceId,
@@ -87,7 +87,7 @@ export async function seedParentWithCrossWorkspaceSubagent(
     modeId: "load-test",
     model: "ten-second-stream",
   });
-  const createdWorkspace = await workspace.connection.createWorkspace({
+  const createdWorkspace = await workspace.connection.workspaceGit.createWorkspace({
     source: {
       kind: "worktree",
       cwd: workspace.repoPath,
@@ -101,7 +101,7 @@ export async function seedParentWithCrossWorkspaceSubagent(
     throw new Error(createdWorkspace.error ?? "Failed to create subagent workspace");
   }
 
-  const child = await workspace.connection.createAgent({
+  const child = await workspace.connection.agent.createAgent({
     provider: "mock",
     cwd: createdWorkspace.workspace.workspaceDirectory,
     workspaceId: createdWorkspace.workspace.id,
@@ -113,7 +113,7 @@ export async function seedParentWithCrossWorkspaceSubagent(
       [PARENT_AGENT_ID_LABEL]: parent.id,
     },
   });
-  await workspace.connection.waitForAgentUpsert(
+  await workspace.connection.agent.waitForAgentUpsert(
     child.id,
     (snapshot) => snapshot.status === "running",
     15_000,
@@ -160,7 +160,7 @@ export async function expectManagedSubagentUnarchived(
   workspace: Pick<SeededWorkspace, "connection">,
   childId: string,
 ): Promise<void> {
-  await expect(workspace.connection.fetchAgent({ agentId: childId })).resolves.toMatchObject({
+  await expect(workspace.connection.agent.fetchAgent({ agentId: childId })).resolves.toMatchObject({
     agent: { id: childId, archivedAt: null },
   });
 }
@@ -170,7 +170,7 @@ export async function expectManagedSubagentArchived(
   childId: string,
 ): Promise<void> {
   await expect
-    .poll(() => workspace.connection.fetchAgent({ agentId: childId }), { timeout: 30_000 })
+    .poll(() => workspace.connection.agent.fetchAgent({ agentId: childId }), { timeout: 30_000 })
     .toMatchObject({ agent: { id: childId, archivedAt: expect.any(String) } });
 }
 
@@ -254,7 +254,7 @@ export async function rejectNextManagedSubagentArchiveRequest(
               type: "rpc_error",
               payload: {
                 requestId,
-                requestType: "archive_agent_request",
+                requestType: "agent.archive.request",
                 error: "Archive rejected for test",
                 code: "archive_rejected",
               },
@@ -285,7 +285,7 @@ function archiveRequestId(message: WebSocketMessage, subagentId: string): string
     };
     if (
       envelope.type === "session" &&
-      envelope.message?.type === "archive_agent_request" &&
+      envelope.message?.type === "agent.archive.request" &&
       envelope.message.agentId === subagentId &&
       typeof envelope.message.requestId === "string"
     ) {

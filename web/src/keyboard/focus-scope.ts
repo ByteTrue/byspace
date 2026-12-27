@@ -4,6 +4,10 @@ function isElement(value: unknown): value is Element {
   return typeof Element !== "undefined" && value instanceof Element;
 }
 
+function isContentEditable(element: Element): boolean {
+  return "isContentEditable" in element && element.isContentEditable === true;
+}
+
 function getFocusCandidateElements(target: EventTarget | null): Element[] {
   const candidates: Element[] = [];
   const pushUnique = (element: Element | null) => {
@@ -64,12 +68,12 @@ export function resolveKeyboardFocusScope(input: {
     return "message-input";
   }
 
+  if (candidates.some((element) => isContentEditable(element))) {
+    return commandCenterOpen ? "command-center" : "editable";
+  }
+
   if (
     candidates.some((element) => {
-      const editable = element as HTMLElement;
-      if (editable.isContentEditable) {
-        return true;
-      }
       const tag = element.tagName.toLowerCase();
       return tag === "input" || tag === "textarea" || tag === "select";
     })

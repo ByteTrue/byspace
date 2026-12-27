@@ -1,5 +1,5 @@
 import type {
-  DaemonConnection,
+  AgentClient,
   FetchAgentHistoryOptions,
   FetchAgentHistoryPageInfo,
 } from "@/daemon/daemon-connection";
@@ -7,7 +7,7 @@ import type { AgentSearchMatch } from "@/protocol/messages";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
-import type { AggregatedAgent } from "@/hooks/use-aggregated-agents";
+import type { AggregatedAgent } from "@/types/agent-directory";
 import { getHostRuntimeStore, isHostRuntimeConnected, useHosts } from "@/runtime/host-runtime";
 import { buildAgentDirectoryState } from "@/runtime/directory-sync/agent-directory-sync";
 import { agentHistoryQueryKey, allAgentHistoryQueryKey } from "../hooks/agent-history-query-key";
@@ -60,7 +60,7 @@ export function agentHistoryRowKey(agent: { serverId: string; id: string }): str
   return `${agent.serverId}:${agent.id}`;
 }
 
-export type AgentHistoryConnection = Pick<DaemonConnection, "fetchAgentHistory">;
+export type AgentHistoryConnection = Pick<AgentClient, "fetchAgentHistory">;
 
 /**
  * A host that could not be reached while at least one other could. Its sessions
@@ -324,7 +324,7 @@ export function useAgentHistory(options: {
 
     for (const targetServerId of serverIds) {
       const snapshot = runtime.getSnapshot(targetServerId);
-      const connection = runtime.getDaemonConnection(targetServerId);
+      const connection = runtime.getDaemonConnection(targetServerId)?.agent ?? null;
       const serverName = serverLabelById.get(targetServerId) ?? targetServerId;
       epochs[targetServerId] = snapshot?.connectionEpoch ?? 0;
       const reachable = connection && isHostRuntimeConnected(snapshot);

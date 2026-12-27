@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -88,13 +89,13 @@ func runAgentArchive(args []string, stdout io.Writer) error {
 	defer ws.CloseNow()
 
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "fetch_agent_request",
+		"type":      "agent.get.request",
 		"requestId": "cli_arch_status",
 		"agentId":   agentID,
 	}); err != nil {
 		return err
 	}
-	fetched, err := waitSessionResp(ctx, ws, "fetch_agent_response", "")
+	fetched, err := waitSessionResp(ctx, ws, "agent.get.response", "")
 	if err != nil {
 		return err
 	}
@@ -107,22 +108,16 @@ func runAgentArchive(args []string, stdout io.Writer) error {
 		// A cancel that does not answer is not fatal: the archive below is what the caller asked
 		// for, and reporting a timeout while the agent got archived is the worst of both answers.
 		if err := sendSessionReq(ctx, ws, map[string]any{
-			"type":      "cancel_agent_request",
+			"type":      "agent.cancel.request",
 			"requestId": "cli_arch_cancel",
 			"agentId":   agentID,
 		}); err != nil {
 			return err
 		}
-		_, _ = waitSessionResp(ctx, ws, "cancel_agent_response", "")
+		_, _ = waitSessionResp(ctx, ws, "agent.cancel.response", "")
 	}
 
-	_ = sendSessionReq(ctx, ws, map[string]any{
-		"type":      "archive_agent_request",
-		"requestId": "cli_arch_1",
-		"agentId":   agentID,
-	})
-	_, err = waitSessionResp(ctx, ws, "agent_archived", "")
-	if err != nil {
+	if err := removeAgent(ctx, ws, agentID, "agent.archive.request", "agent_archived"); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "archived %s\n", agentID)
@@ -147,17 +142,31 @@ func runAgentDelete(args []string, stdout io.Writer) error {
 	}
 	defer ws.CloseNow()
 
-	_ = sendSessionReq(ctx, ws, map[string]any{
-		"type":      "delete_agent_request",
-		"requestId": "cli_del_1",
-		"agentId":   agentID,
-	})
-	_, err = waitSessionResp(ctx, ws, "status", "agent_deleted")
-	if err != nil {
+	if err := removeAgent(ctx, ws, agentID, "agent.delete.request", "agent_deleted"); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "deleted %s\n", agentID)
 	return nil
+}
+
+// agent_archived is broadcast to every client. Another socket's successful
+// archive must not acknowledge this request while its own result is pending.
+func removeAgent(ctx context.Context, ws cliWS, agentID, requestType, responseType string) error {
+	requestID := rand.Text()
+	if err := sendSessionReq(ctx, ws, map[string]any{
+		"type": requestType, "requestId": requestID, "agentId": agentID,
+	}); err != nil {
+		return err
+	}
+	for {
+		payload, err := waitSessionResp(ctx, ws, responseType, "")
+		if err != nil {
+			return err
+		}
+		if payload["requestId"] == requestID && payload["agentId"] == agentID {
+			return nil
+		}
+	}
 }
 
 func runAgentUpdate(args []string, stdout io.Writer) error {
@@ -183,12 +192,12 @@ func runAgentUpdate(args []string, stdout io.Writer) error {
 
 	if *name != "" {
 		_ = sendSessionReq(ctx, ws, map[string]any{
-			"type":      "update_agent_request",
+			"type":      "agent.update.request",
 			"requestId": "cli_upd_1",
 			"agentId":   agentID,
 			"name":      *name,
 		})
-		_, _ = waitSessionResp(ctx, ws, "update_agent_response", "")
+		_, _ = waitSessionResp(ctx, ws, "agent.update.response", "")
 	}
 	if *model != "" || *thinking != "" {
 		cfg := map[string]any{}
@@ -233,13 +242,13 @@ func runAgentImport(args []string, stdout io.Writer) error {
 	}
 	defer ws.CloseNow()
 	_ = sendSessionReq(ctx, ws, map[string]any{
-		"type":             "import_agent_request",
+		"type":             "agent.import.request",
 		"requestId":        "cli_imp_1",
 		"provider":         "pi",
 		"providerHandleId": handle,
 		"cwd":              workCwd,
 	})
-	resp, err := waitSessionResp(ctx, ws, "status", "agent_resumed")
+	resp, err := waitSessionResp(ctx, ws, "agent.import.response", "agent_resumed")
 	if err != nil {
 		return err
 	}
@@ -265,11 +274,11 @@ func runAgentReload(args []string, stdout io.Writer) error {
 	}
 	defer ws.CloseNow()
 	_ = sendSessionReq(ctx, ws, map[string]any{
-		"type":      "refresh_agent_request",
+		"type":      "agent.refresh.request",
 		"requestId": "cli_rel_1",
 		"agentId":   agentID,
 	})
-	_, err = waitSessionResp(ctx, ws, "status", "agent_refreshed")
+	_, err = waitSessionResp(ctx, ws, "agent.refresh.response", "agent_refreshed")
 	if err != nil {
 		return err
 	}
@@ -423,8 +432,8 @@ func runWorkspaceGroupCmd(args []string, stdout io.Writer) error {
 
 	switch sub {
 	case "ls", "list":
-		_ = sendSessionReq(ctx, ws, map[string]any{"type": "fetch_workspaces_request", "requestId": "cli_wl"})
-		resp, err := waitSessionResp(ctx, ws, "fetch_workspaces_response", "")
+		_ = sendSessionReq(ctx, ws, map[string]any{"type": "workspace.list.request", "requestId": "cli_wl"})
+		resp, err := waitSessionResp(ctx, ws, "workspace.list.response", "")
 		if err != nil {
 			return err
 		}
@@ -554,8 +563,8 @@ func runTerminalGroupCmd(args []string, stdout io.Writer) error {
 
 	switch sub {
 	case "ls", "list":
-		_ = sendSessionReq(ctx, ws, map[string]any{"type": "list_terminals_request", "requestId": "cli_tl", "cwd": *cwd})
-		resp, err := waitSessionResp(ctx, ws, "list_terminals_response", "")
+		_ = sendSessionReq(ctx, ws, map[string]any{"type": "terminal.list.request", "requestId": "cli_tl", "cwd": *cwd})
+		resp, err := waitSessionResp(ctx, ws, "terminal.list.response", "")
 		if err != nil {
 			return err
 		}
@@ -573,7 +582,7 @@ func runTerminalGroupCmd(args []string, stdout io.Writer) error {
 			workCwd, _ = os.Getwd()
 		}
 		createRequest := map[string]any{
-			"type":      "create_terminal_request",
+			"type":      "terminal.create.request",
 			"requestId": "cli_tc",
 			"cwd":       workCwd,
 			"name":      *name,
@@ -584,7 +593,7 @@ func runTerminalGroupCmd(args []string, stdout io.Writer) error {
 		if err := sendSessionReq(ctx, ws, createRequest); err != nil {
 			return err
 		}
-		resp, err := waitSessionResp(ctx, ws, "create_terminal_response", "")
+		resp, err := waitSessionResp(ctx, ws, "terminal.create.response", "")
 		if err != nil {
 			return err
 		}
@@ -598,11 +607,11 @@ func runTerminalGroupCmd(args []string, stdout io.Writer) error {
 			return errors.New("usage: byspace terminal kill <terminal-id>")
 		}
 		_ = sendSessionReq(ctx, ws, map[string]any{
-			"type":       "kill_terminal_request",
+			"type":       "terminal.kill.request",
 			"requestId":  "cli_tk",
 			"terminalId": fs.Arg(0),
 		})
-		_, err := waitSessionResp(ctx, ws, "kill_terminal_response", "")
+		_, err := waitSessionResp(ctx, ws, "terminal.kill.response", "")
 		return err
 
 	case "capture":
@@ -610,7 +619,7 @@ func runTerminalGroupCmd(args []string, stdout io.Writer) error {
 			return errors.New("usage: byspace terminal capture <terminal-id>")
 		}
 		captureRequest := map[string]any{
-			"type":       "capture_terminal_request",
+			"type":       "terminal.capture.request",
 			"requestId":  "cli_tcap",
 			"terminalId": fs.Arg(0),
 			// stripAnsi is the inverse of the flag: the default keeps escape codes out of a
@@ -630,7 +639,7 @@ func runTerminalGroupCmd(args []string, stdout io.Writer) error {
 		if err := sendSessionReq(ctx, ws, captureRequest); err != nil {
 			return err
 		}
-		resp, err := waitSessionResp(ctx, ws, "capture_terminal_response", "")
+		resp, err := waitSessionResp(ctx, ws, "terminal.capture.response", "")
 		if err != nil {
 			return err
 		}
@@ -656,9 +665,10 @@ func runTerminalGroupCmd(args []string, stdout io.Writer) error {
 			data += "\n"
 		}
 		if err := sendSessionReq(ctx, ws, map[string]any{
-			"type":       "terminal_input",
+			"type":       "terminal.input.request",
+			"requestId":  "cli_terminal_keys_1",
 			"terminalId": fs.Arg(0),
-			"data":       data,
+			"message":    map[string]any{"type": "input", "data": data},
 		}); err != nil {
 			return err
 		}
@@ -698,8 +708,8 @@ func runProviderGroupCmd(args []string, stdout io.Writer) error {
 
 	switch sub {
 	case "ls", "list":
-		_ = sendSessionReq(ctx, ws, map[string]any{"type": "list_available_providers_request", "requestId": "cli_pvl"})
-		resp, err := waitSessionResp(ctx, ws, "list_available_providers_response", "")
+		_ = sendSessionReq(ctx, ws, map[string]any{"type": "provider.availability.list.request", "requestId": "cli_pvl"})
+		resp, err := waitSessionResp(ctx, ws, "provider.availability.list.response", "")
 		if err != nil {
 			return err
 		}
@@ -712,8 +722,8 @@ func runProviderGroupCmd(args []string, stdout io.Writer) error {
 		if fs.NArg() > 0 {
 			provider = fs.Arg(0)
 		}
-		_ = sendSessionReq(ctx, ws, map[string]any{"type": "list_provider_models_request", "requestId": "cli_pvm", "provider": provider})
-		resp, err := waitSessionResp(ctx, ws, "list_provider_models_response", "")
+		_ = sendSessionReq(ctx, ws, map[string]any{"type": "provider.models.list.request", "requestId": "cli_pvm", "provider": provider})
+		resp, err := waitSessionResp(ctx, ws, "provider.models.list.response", "")
 		if err != nil {
 			return err
 		}
@@ -726,8 +736,8 @@ func runProviderGroupCmd(args []string, stdout io.Writer) error {
 		if fs.NArg() > 0 {
 			provider = fs.Arg(0)
 		}
-		_ = sendSessionReq(ctx, ws, map[string]any{"type": "provider_diagnostic_request", "requestId": "cli_pvd", "provider": provider})
-		resp, err := waitSessionResp(ctx, ws, "provider_diagnostic_response", "")
+		_ = sendSessionReq(ctx, ws, map[string]any{"type": "provider.diagnostic.get.request", "requestId": "cli_pvd", "provider": provider})
+		resp, err := waitSessionResp(ctx, ws, "provider.diagnostic.get.response", "")
 		if err != nil {
 			return err
 		}
@@ -879,8 +889,8 @@ func runPermitGroupCmd(args []string, stdout io.Writer) error {
 
 	switch sub {
 	case "ls", "list":
-		_ = sendSessionReq(ctx, ws, map[string]any{"type": "fetch_agents_request", "requestId": "cli_pmls"})
-		resp, err := waitSessionResp(ctx, ws, "fetch_agents_response", "")
+		_ = sendSessionReq(ctx, ws, map[string]any{"type": "agent.list.request", "requestId": "cli_pmls"})
+		resp, err := waitSessionResp(ctx, ws, "agent.list.response", "")
 		if err != nil {
 			return err
 		}
@@ -1005,11 +1015,11 @@ func runOpenCmd(args []string, stdout io.Writer) error {
 	}
 	defer ws.CloseNow()
 	_ = sendSessionReq(ctx, ws, map[string]any{
-		"type":      "open_project_request",
+		"type":      "project.open.request",
 		"requestId": "cli_open_1",
 		"cwd":       cwd,
 	})
-	resp, err := waitSessionResp(ctx, ws, "open_project_response", "")
+	resp, err := waitSessionResp(ctx, ws, "project.open.response", "")
 	if err != nil {
 		return err
 	}
@@ -1047,13 +1057,13 @@ func runAgentMode(args []string, stdout io.Writer) error {
 	defer ws.CloseNow()
 
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "fetch_agent_request",
+		"type":      "agent.get.request",
 		"requestId": "cli_mode_fetch",
 		"agentId":   agentID,
 	}); err != nil {
 		return err
 	}
-	fetched, err := waitSessionResp(ctx, ws, "fetch_agent_response", "")
+	fetched, err := waitSessionResp(ctx, ws, "agent.get.response", "")
 	if err != nil {
 		return err
 	}
@@ -1088,14 +1098,14 @@ func runAgentMode(args []string, stdout io.Writer) error {
 	}
 
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "set_agent_mode_request",
+		"type":      "agent.mode.set.request",
 		"requestId": "cli_mode_set",
 		"agentId":   agentID,
 		"modeId":    modeID,
 	}); err != nil {
 		return err
 	}
-	resp, err := waitSessionResp(ctx, ws, "set_agent_mode_response", "")
+	resp, err := waitSessionResp(ctx, ws, "agent.mode.set.response", "")
 	if err != nil {
 		return err
 	}

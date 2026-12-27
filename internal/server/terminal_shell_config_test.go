@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/terminal"
@@ -67,6 +68,53 @@ func TestTerminalShellDetectReportsAutoResolvedDefaultWhenConfigured(t *testing.
 	}
 }
 
+// A second tab can rename a terminal as soon as terminals_changed announces it,
+// before the original tab receives terminal.create.response.
+func TestCreateTerminalIncludesTitleSetDuringAnnouncement(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	creator := addTestClient(srv)
+	observer := addTestClient(srv)
+	cwd := t.TempDir()
+	if !srv.subscribeTerminalDirectory(observer, cwd, "") {
+		t.Fatal("could not subscribe terminal observer")
+	}
+	var renamed atomic.Bool
+	observer.mu.Lock()
+	observer.onText = func(text string) {
+		var frame struct {
+			Message struct {
+				Type    string `json:"type"`
+				Payload struct {
+					Terminals []struct{ ID string } `json:"terminals"`
+				} `json:"payload"`
+			} `json:"message"`
+		}
+		if json.Unmarshal([]byte(text), &frame) != nil || frame.Message.Type != "terminals_changed" || len(frame.Message.Payload.Terminals) != 1 {
+			return
+		}
+		if renamed.CompareAndSwap(false, true) {
+			srv.handleSessionMessage(t.Context(), observer, request(t, map[string]any{
+				"type": "terminal.rename.request", "requestId": "rename", "title": "Build tab",
+				"terminalId": frame.Message.Payload.Terminals[0].ID,
+			}))
+		}
+	}
+	observer.mu.Unlock()
+	cmd, args := tokenWritingShell(t)
+	srv.handleSessionMessage(t.Context(), creator, request(t, map[string]any{
+		"type": "terminal.create.request", "requestId": "create", "cwd": cwd,
+		"command": cmd, "args": args, "name": "Shell",
+	}))
+	if reply := lastSessionPayload[map[string]any](t, observer, "terminal.rename.response"); reply["success"] != true {
+		t.Fatalf("rename failed: %+v", reply)
+	}
+	created := lastSessionPayload[map[string]any](t, creator, "terminal.create.response")
+	info, ok := created["terminal"].(map[string]any)
+	if !ok || info["title"] != "Build tab" || info["name"] != "Shell" {
+		t.Fatalf("create did not preserve both the rename and shell name: %+v", created)
+	}
+}
+
 func TestCreateTerminalUsesConfiguredDefaultShell(t *testing.T) {
 	_, alternate := pickAlternateInstalledShell(t)
 	srv := newIsolatedTestServer(t, t.TempDir())
@@ -74,7 +122,7 @@ func TestCreateTerminalUsesConfiguredDefaultShell(t *testing.T) {
 
 	sink := &recordingSink{}
 	req, _ := json.Marshal(map[string]any{
-		"type":      "create_terminal_request",
+		"type":      "terminal.create.request",
 		"cwd":       t.TempDir(),
 		"name":      "Configured Shell",
 		"requestId": "req_create_1",
@@ -82,7 +130,7 @@ func TestCreateTerminalUsesConfiguredDefaultShell(t *testing.T) {
 	srv.handleSessionMessage(context.Background(), sink, req)
 
 	if len(sink.texts) < 1 {
-		t.Fatalf("expected create_terminal_response, got %v", sink.texts)
+		t.Fatalf("expected terminal.create.response, got %v", sink.texts)
 	}
 	var termID string
 	for _, text := range sink.texts {
@@ -96,7 +144,7 @@ func TestCreateTerminalUsesConfiguredDefaultShell(t *testing.T) {
 				} `json:"payload"`
 			} `json:"message"`
 		}
-		if err := json.Unmarshal([]byte(text), &envelope); err == nil && envelope.Message.Type == "create_terminal_response" {
+		if err := json.Unmarshal([]byte(text), &envelope); err == nil && envelope.Message.Type == "terminal.create.response" {
 			termID = envelope.Message.Payload.Terminal.ID
 		}
 	}

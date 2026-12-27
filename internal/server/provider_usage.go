@@ -153,7 +153,7 @@ func (s *Server) usageSourceReports(ctx context.Context, source providers.UsageS
 		empty.Status = "missing"
 		return []providers.AccountUsage{empty}
 	}
-	launch := providers.LaunchConfig{Provider: source.ProviderID, ProviderConfig: cfg, Cwd: s.homeDir, Env: s.agentEnv(store.AgentRecord{Provider: source.ProviderID})}
+	launch := s.providerLaunchConfig(source.ProviderID, cfg, s.homeDir)
 	scope, err := usageScope(launch)
 	if err != nil {
 		s.accountUsageMu.Lock()
@@ -209,7 +209,7 @@ func (s *Server) usageSourceReports(ctx context.Context, source providers.UsageS
 	currentConfig := s.store.LoadDaemonConfig()
 	currentProviders, _ := currentConfig["providers"].(map[string]any)
 	currentCfg, _ := currentProviders[source.ProviderID].(map[string]any)
-	currentScope, scopeErr := usageScope(providers.LaunchConfig{Provider: source.ProviderID, ProviderConfig: currentCfg, Cwd: s.homeDir, Env: s.agentEnv(store.AgentRecord{Provider: source.ProviderID})})
+	currentScope, scopeErr := usageScope(s.providerLaunchConfig(source.ProviderID, currentCfg, s.homeDir))
 	if currentCfg == nil || currentCfg["enabled"] == false || scopeErr != nil || currentScope != scope {
 		return s.providerAccountUsage(ctx, source.ID, false)
 	}

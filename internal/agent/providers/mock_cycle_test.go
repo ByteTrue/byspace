@@ -155,6 +155,35 @@ func TestMockCycleNestsItsCodemodeCalls(t *testing.T) {
 	}
 }
 
+func TestMockProcessExitReleasesWithheldTurn(t *testing.T) {
+	session, events := newTestMockSession(t, "one-minute-stream")
+	if err := session.Prompt(t.Context(), "Withhold synthetic user message until interrupted.", nil); err != nil {
+		t.Fatal(err)
+	}
+	session.SimulateProcessExit("provider stopped")
+	if err := session.Close(); err != nil {
+		t.Fatalf("withheld turn survived process exit: %v", err)
+	}
+	if session.Status() != "closed" || session.LastError() != "provider stopped" {
+		t.Fatalf("exit state = %s/%s", session.Status(), session.LastError())
+	}
+	if !hasEvent(*events, "process_exit") || hasEvent(*events, "byspace_turn_canceled") || hasEvent(*events, "byspace_turn_completed") {
+		t.Fatalf("unexpected exit events: %v", eventTypes(*events))
+	}
+}
+
+func TestMockDoesNotStartAlreadyCanceledPrompt(t *testing.T) {
+	session, _ := newTestMockSession(t, "ten-second-stream")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := session.Prompt(ctx, "Withhold synthetic user message until interrupted.", nil); err != context.Canceled {
+		t.Fatalf("prompt canceled before admission: got %v, want context.Canceled", err)
+	}
+	if session.Status() != "idle" || len(session.Timeline()) != 0 {
+		t.Fatalf("canceled prompt reached provider: %s, %v", session.Status(), timelineTypes(session))
+	}
+}
+
 // A withheld prompt lands its user message — carrying the optimistic identity, which is what retires
 // the optimistic bubble's pending state — but never runs a turn body. The turn stays open until
 // something cancels it, and the cancellation still has to reach the client as turn_canceled.

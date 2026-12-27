@@ -1,8 +1,20 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { HostClient } from "@/daemon/daemon-connection";
 import type {
   DaemonTransport,
   DaemonTransportFactory,
 } from "@/daemon/daemon-connection-transport-types";
+
+type RoutedTransportOrigin = Pick<
+  HostClient,
+  | "onHostRouteFrame"
+  | "onHostRouteClosed"
+  | "subscribeHostFrames"
+  | "subscribeConnectionStatus"
+  | "openHostRoute"
+  | "sendHostFrame"
+  | "closeHostRoute"
+  | "cancelHostRoute"
+>;
 
 /**
  * A routed host connection multiplexes a logical daemon session over the origin daemon's host
@@ -10,12 +22,12 @@ import type {
  * hosts.route.frame.request / hosts.route.frame / binary host-route opcodes.
  */
 export function createRoutedTransportFactory(
-  getOrigin: (serverId: string) => DaemonConnection,
+  getOrigin: (serverId: string) => RoutedTransportOrigin,
   serverId: string,
   scopeId: string,
 ): DaemonTransportFactory {
   return () => {
-    let origin: DaemonConnection;
+    let origin: RoutedTransportOrigin;
     try {
       origin = getOrigin(serverId);
     } catch (error) {
@@ -41,11 +53,11 @@ export function createRoutedTransportFactory(
       if (error !== undefined) onError(error);
       onClose(error);
     };
-    const unsubscribeFrame = origin.on("hosts.route.frame", (message) => {
+    const unsubscribeFrame = origin.onHostRouteFrame((message) => {
       if (closed || routeId === null || message.payload.subscriptionId !== routeId) return;
       onMessage(message.payload.data, false);
     });
-    const unsubscribeClosed = origin.on("hosts.route.closed", (message) => {
+    const unsubscribeClosed = origin.onHostRouteClosed((message) => {
       if (closed || routeId === null || message.payload.subscriptionId !== routeId) return;
       closeWith(
         Object.assign(new Error(message.payload.message), {

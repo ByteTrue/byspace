@@ -8,7 +8,7 @@ import { getServerId } from "../support/helpers/server-id";
  * Regression: a terminal created while the window is unfocused must still claim its PTY size
  * once focus returns.
  *
- * The PTY is only ever resized by an explicit client claim (`terminal_input` resize). A freshly
+ * The PTY is only ever resized by an explicit client claim (`terminal.input.request` resize). A freshly
  * mounted terminal starts its claim from terminal-pane's pane-focus reflow effect. Previously, if
  * that claim was emitted while the app was not actively visible, `handleTerminalResize` dropped
  * it without a retry, leaving the PTY at 80x24 while xterm rendered the real pane size.
@@ -68,7 +68,7 @@ async function createTerminalViaMenu(page: Page): Promise<void> {
 }
 
 async function listTerminalIds(harness: TerminalE2EHarness): Promise<string[]> {
-  const listed = await harness.connection.listTerminals(harness.tempRepo.path, undefined, {
+  const listed = await harness.connection.terminal.listTerminals(harness.tempRepo.path, undefined, {
     workspaceId: harness.workspaceId,
   });
   return listed.terminals.map((terminal) => terminal.id);
@@ -101,7 +101,9 @@ async function captureTerminalText(
   harness: TerminalE2EHarness,
   terminalId: string,
 ): Promise<string> {
-  const capture = await harness.connection.captureTerminal(terminalId, { stripAnsi: true });
+  const capture = await harness.connection.terminal.captureTerminal(terminalId, {
+    stripAnsi: true,
+  });
   return capture.lines.join("\n");
 }
 
@@ -158,10 +160,10 @@ test.describe("terminal PTY size claim under lost window focus", () => {
     // Keep the app blurred through the complete mount-time refit ladder, which runs out to 2s.
     await page.waitForTimeout(2_500);
 
-    await harness.connection.subscribeTerminal(newTerminalId);
+    await harness.connection.terminal.subscribeTerminal(newTerminalId);
 
     // Confirm the PTY is still at its spawn size before focus returns.
-    harness.connection.sendTerminalInput(newTerminalId, {
+    harness.connection.terminal.sendTerminalInput(newTerminalId, {
       type: "input",
       data: 'echo "S0=$(stty size)="\n',
     });
@@ -183,7 +185,7 @@ test.describe("terminal PTY size claim under lost window focus", () => {
     await expect
       .poll(
         async () => {
-          harness.connection.sendTerminalInput(newTerminalId, {
+          harness.connection.terminal.sendTerminalInput(newTerminalId, {
             type: "input",
             data: `echo "S${probe++}=$(stty size)="\n`,
           });
@@ -203,7 +205,7 @@ test.describe("terminal PTY size claim under lost window focus", () => {
       await setWindowFocused(page, true);
       await page.waitForTimeout(50);
 
-      harness.connection.sendTerminalInput(terminal.id, {
+      harness.connection.terminal.sendTerminalInput(terminal.id, {
         type: "input",
         data: `printf "\\n${marker}\\n"\n`,
       });

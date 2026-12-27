@@ -1,41 +1,27 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
 import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
 import {
   createInitDeferred,
   getInitDeferred,
   getInitKey,
-  INIT_TIMEOUT_MS,
+  refreshAgentInitializationTimeout,
   rejectInitDeferred,
-  refreshInitTimeout,
+  type SetAgentInitializing,
 } from "@/utils/agent-initialization";
 import type { HostRuntimeStore } from "@/runtime/host-runtime";
 import { planTimelineResumeFetch, planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import { i18n } from "@/i18n/i18next";
 
-export type SetAgentInitializing = (agentId: string, initializing: boolean) => void;
-
-export function createHistorySyncTimeoutError(): Error {
-  return new Error(`History sync timed out after ${Math.round(INIT_TIMEOUT_MS / 1000)}s`);
-}
-
-export function refreshAgentInitializationTimeout(input: {
-  key: string;
-  agentId: string;
-  setAgentInitializing: SetAgentInitializing;
-}): void {
-  refreshInitTimeout({
-    key: input.key,
-    onTimeout: () => {
-      input.setAgentInitializing(input.agentId, false);
-      rejectInitDeferred(input.key, createHistorySyncTimeoutError());
-    },
-  });
-}
+export {
+  createHistorySyncTimeoutError,
+  refreshAgentInitializationTimeout,
+  type SetAgentInitializing,
+} from "@/utils/agent-initialization";
 
 export interface EnsureAgentIsInitializedInput {
   serverId: string;
   agentId: string;
-  connection: Pick<DaemonConnection, "fetchAgentTimeline"> | null;
+  connection: Pick<AgentClient, "refreshAgent"> | null;
   runtime: Pick<HostRuntimeStore, "fetchAgentTimeline">;
   setAgentInitializing: SetAgentInitializing;
   hostDisconnectedMessage?: string;
@@ -79,7 +65,7 @@ export function ensureAgentIsInitialized(input: EnsureAgentIsInitializedInput): 
 export interface RefreshAgentInput {
   serverId: string;
   agentId: string;
-  connection: Pick<DaemonConnection, "refreshAgent"> | null;
+  connection: Pick<AgentClient, "refreshAgent"> | null;
   runtime: Pick<HostRuntimeStore, "fetchAgentTimeline">;
   setAgentInitializing: SetAgentInitializing;
   hostDisconnectedMessage?: string;

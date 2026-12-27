@@ -4,7 +4,10 @@ import type { GetProvidersSnapshotResponseMessage } from "@/protocol/messages";
 import { compactProviderSnapshot } from "@/protocol/provider-snapshot-codec";
 import { applyProvidersSnapshotUpdate } from "./push-router";
 import { createProviderSnapshotCache } from "./provider-snapshot-cache";
-import { resolveProviderIconName, replaceProviderSnapshotIcons } from "@/data/provider-icon-name";
+import {
+  resolveProviderIconName,
+  replaceProviderSnapshotIcons,
+} from "@/widgets/provider-icon-name";
 import { describe, expect, it } from "vitest";
 import {
   fetchProvidersSnapshot,

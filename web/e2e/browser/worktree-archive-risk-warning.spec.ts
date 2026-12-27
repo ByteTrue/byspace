@@ -56,7 +56,7 @@ async function seedRiskyWorktree(
   const dirtyFile = path.join(worktreeDirectory, "DIRTY.md");
   await writeFile(dirtyFile, "# dirty\n");
 
-  const refreshed = await connection.checkoutRefresh(worktreeDirectory);
+  const refreshed = await connection.workspaceGit.checkoutRefresh(worktreeDirectory);
   if (!refreshed.success) {
     throw new Error(`Failed to refresh checkout for ${worktreeDirectory}`);
   }
@@ -115,7 +115,7 @@ test.describe("Workspace archive risk warning for worktree backing", () => {
       slug: `archive-unknown-${Date.now()}`,
     });
     createdWorktreeDirectories.add(worktree.workspaceDirectory);
-    await connection.checkoutRefresh(worktree.workspaceDirectory);
+    await connection.workspaceGit.checkoutRefresh(worktree.workspaceDirectory);
 
     await gotoAppShell(page);
     await waitForSidebarHydration(page);

@@ -8,7 +8,7 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { formatTimeAgo } from "@/lib/time";
-import { type AggregatedAgent } from "@/hooks/use-aggregated-agents";
+import { type AggregatedAgent } from "@/types/agent-directory";
 import { useSessionStore } from "@/stores/session-store";
 import { Archive, ChevronRight } from "lucide-react";
 import { getProviderIcon } from "@/widgets/provider-icons";
@@ -505,7 +505,7 @@ export function AgentList({
         setActionAgent(agent);
         return;
       }
-      void archiveAgent({ serverId: agent.serverId, agentId: agent.id }).catch(() => {});
+      void archiveAgent({ serverId: agent.serverId, agentId: agent.id });
     },
     [archiveAgent],
   );
@@ -518,8 +518,7 @@ export function AgentList({
     if (!actionAgent || !actionConnection) {
       return;
     }
-    // Timeout errors are swallowed — the daemon will still process the archive
-    void archiveAgent({ serverId: actionAgent.serverId, agentId: actionAgent.id }).catch(() => {});
+    void archiveAgent({ serverId: actionAgent.serverId, agentId: actionAgent.id });
     setActionAgent(null);
   }, [actionAgent, actionConnection, archiveAgent]);
 

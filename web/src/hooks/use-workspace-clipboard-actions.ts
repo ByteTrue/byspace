@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import * as Clipboard from "@/platform/clipboard";
 import { useToast } from "@/contexts/toast-context";
-import { requireWorkspaceDirectory } from "@/utils/workspace-directory";
+import { requireWorkspaceDirectory } from "@/utils/workspace-identity";
 
 // Everything the copy actions actually need. Kept narrower than SidebarWorkspaceEntry so the
 // command center can build one from the active route selection without a sidebar row.

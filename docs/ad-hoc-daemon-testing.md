@@ -83,7 +83,7 @@ Use a fresh `connectionId` per run (the script does, from a timestamp). A reused
 
 ## In-process test server (Go)
 
-`newTestServer(t, homeDir)` builds a `Server` against a temp home and registers `Close` on the test's cleanup, so nothing survives the run and no port is bound until you ask for one. It lives in `internal/server/cli_credential_test.go:113`; nine test files use it.
+`newTestServer(t, homeDir)` builds a `Server` against a temp home and registers `Close` on the test's cleanup, so nothing survives the run and no port is bound until you ask for one. It lives in `internal/server/cli_credential_test.go:15`; many server test files share it.
 
 ```go
 func TestSomething(t *testing.T) {
@@ -100,6 +100,6 @@ Run one file: `go test ./internal/server -run TestSomething`. The temp home is t
 
 ## Gotchas
 
-- **Provider snapshots are async.** Providers are probed in the background after start, so an early `get_providers_snapshot_request` returns `status: "loading"` for most entries. Poll until the provider you care about settles.
+- **Provider snapshots are async.** Providers are probed in the background after start, so an early `provider.snapshot.get.request` returns `status: "loading"` for most entries. Poll until the provider you care about settles.
 - **ACP providers spawn real processes.** Probing an ACP provider (e.g. Gemini with `extends: "acp"`) runs its binary, which must be installed and on PATH, and takes 5–15 seconds. Default suites use the built-in mock provider instead.
-- **`fetch_agents_request` before most reads.** The session expects that handshake first; without it some requests appear to hang.
+- **`agent.list.request` before most reads.** The session expects that handshake first; without it some requests appear to hang.

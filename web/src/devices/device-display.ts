@@ -1,14 +1,11 @@
-import type { TFunction } from "i18next";
-import {
-  DAEMON_PERMISSIONS,
-  type DaemonPermission,
-  type DaemonSessionSummary,
-} from "@/protocol/messages";
+import type { Translate } from "@/i18n/translate";
+import { DAEMON_PERMISSIONS, type DaemonPermission } from "@/protocol/daemon-permissions";
+import { type DaemonSessionSummary } from "@/protocol/messages";
 
 export function formatTransportLabel(
   transport: DaemonSessionSummary["transport"],
   viaHostName: string | null,
-  t: TFunction,
+  t: Translate,
 ): string {
   switch (transport) {
     case "local_ipc":
@@ -18,8 +15,6 @@ export function formatTransportLabel(
       return t("devices.transport.tailscale");
     case "relay":
       return t("devices.transport.relay");
-    case "hub":
-      return t("devices.transport.hub");
     case "via":
       return viaHostName
         ? t("devices.transport.via", { host: viaHostName })
@@ -31,7 +26,7 @@ export function formatTransportLabel(
 
 export function formatAppKindLabel(
   session: Pick<DaemonSessionSummary, "appKind" | "clientType" | "platform">,
-  t: TFunction,
+  t: Translate,
 ): string {
   switch (session.appKind) {
     case "desktop":
@@ -40,14 +35,10 @@ export function formatAppKindLabel(
       return t("devices.kind.mobile");
     case "web":
       return t("devices.kind.web");
-    case "hub":
-      return t("devices.kind.hub");
     case "cli":
       return "CLI";
     case "mcp":
       return "MCP";
-    case "plugin":
-      return t("devices.kind.plugin");
     case "daemon":
       return t("devices.kind.host");
     default:
@@ -67,7 +58,6 @@ export function formatAppKindLabel(
     return t("devices.kind.web");
   }
   if (session.clientType === "mobile") return t("devices.kind.mobile");
-  if (session.clientType === "hub") return t("devices.kind.hub");
   if (session.clientType === "cli") return "CLI";
   return "MCP";
 }
@@ -120,7 +110,7 @@ export function formatOsLabel(
   return `${osName} ${osVersion}`;
 }
 
-export function formatSessionTitle(session: DaemonSessionSummary, t: TFunction): string {
+export function formatSessionTitle(session: DaemonSessionSummary, t: Translate): string {
   if (session.name?.trim()) return session.name.trim();
   if (session.isCurrentSession) return t("devices.connected.thisDevice");
   return formatAppKindLabel(session, t);
@@ -129,7 +119,7 @@ export function formatSessionTitle(session: DaemonSessionSummary, t: TFunction):
 export function formatSessionHint(
   session: DaemonSessionSummary,
   viaHostName: string | null,
-  t: TFunction,
+  t: Translate,
 ): string {
   const title = formatSessionTitle(session, t);
   const thisDeviceLabel = t("devices.connected.thisDevice");
@@ -149,13 +139,7 @@ export function formatSessionHint(
   const shortOs = formatOsLabel(session, { compact: true });
   if (shortOs && !title.toLowerCase().includes(shortOs.toLowerCase())) {
     parts.push(shortOs);
-  } else if (
-    !shortOs &&
-    !session.name?.trim() &&
-    session.appVersion &&
-    session.transport !== "hub" &&
-    session.clientType !== "hub"
-  ) {
+  } else if (!shortOs && !session.name?.trim() && session.appVersion) {
     const kind = formatAppKindLabel(session, t);
     const fallbackDetail = `${kind} ${session.appVersion}`;
     if (fallbackDetail !== title) {
@@ -179,7 +163,7 @@ export function formatDeviceDetail(session: DaemonSessionSummary): string | null
   return primary ?? osDetail;
 }
 
-export function formatAppDetail(session: DaemonSessionSummary, t: TFunction): string {
+export function formatAppDetail(session: DaemonSessionSummary, t: Translate): string {
   const kind = formatAppKindLabel(session, t);
   return session.appVersion ? `${kind} ${session.appVersion}` : kind;
 }
@@ -193,7 +177,7 @@ export interface SessionStatus {
 /** A session the host keeps with no sockets is a client that dropped and has not come back yet. */
 export function describeSessionStatus(
   session: Pick<DaemonSessionSummary, "socketCount">,
-  t: TFunction,
+  t: Translate,
 ): SessionStatus {
   const isReconnecting = session.socketCount === 0;
   return {
@@ -205,13 +189,12 @@ export function describeSessionStatus(
 
 export function formatAuthMethodLabel(
   authMethod: string | null | undefined,
-  t: TFunction,
+  t: Translate,
 ): string | null {
   switch (authMethod) {
-    case "local_credential":
+    case "owner_ipc":
       return t("devices.auth.localMachine");
     case "password":
-    case "header_bearer":
       return t("devices.auth.password");
     case "unprotected":
       return t("devices.auth.openAccess");
@@ -219,10 +202,6 @@ export function formatAuthMethodLabel(
       return t("devices.auth.deviceKey");
     case "agent_credential":
       return t("devices.auth.agent");
-    case "hub":
-      return t("devices.auth.hub");
-    case "plugin":
-      return t("devices.kind.plugin");
     default:
       return null;
   }
@@ -271,7 +250,7 @@ export function formatConnectedDuration(
 export function formatDurationLabel(
   isoTimestamp: string | null | undefined,
   nowMs: number,
-  t: TFunction,
+  t: Translate,
 ): string | null {
   if (!isoTimestamp) return null;
   const duration = formatConnectedDuration(isoTimestamp, nowMs);

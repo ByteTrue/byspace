@@ -7,6 +7,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";
 import { FileConflictAlert, type FileConflictAlertState } from "@/file-pane/conflict-alert";
 import type { FileEditorStatus } from "@/file-pane/editor/model";
 import { Spinner } from "@/ui/spinner";
+import { formatFileSize } from "@/lib/format-size";
 
 export function FilePanelBar({
   size,
@@ -120,10 +121,4 @@ export function FilePanelBar({
       {conflict ? <FileConflictAlert state={conflict} /> : null}
     </div>
   );
-}
-
-function formatFileSize(size: number): string {
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }

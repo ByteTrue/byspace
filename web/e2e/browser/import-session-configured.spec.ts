@@ -138,7 +138,7 @@ test("Import Session uses configured history, keeps native identity, and reports
       "Only the selected Pi history",
       "Restored from the configured profile",
     );
-    const agents = await workspace.connection.fetchAgents();
+    const agents = await workspace.connection.agent.fetchAgents();
     expect(agents.entries.map((entry) => entry.agent.provider)).toEqual([derived]);
     await page.reload();
     await flow.expectTranscript(
@@ -159,7 +159,7 @@ test("Import Session uses configured history, keeps native identity, and reports
     await page.getByTestId("import-session-manual-submit").click();
     await expect(page.getByText(/already imported/i)).toBeVisible();
     expect(
-      (await workspace.connection.fetchAgents()).entries.map((entry) => entry.agent.provider),
+      (await workspace.connection.agent.fetchAgents()).entries.map((entry) => entry.agent.provider),
     ).toEqual([derived]);
     await page.screenshot({
       path: testInfo.outputPath("configured-import-duplicate.png"),

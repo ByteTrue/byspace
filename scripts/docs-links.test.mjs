@@ -19,7 +19,6 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const SCANNED = [
   "AGENTS.md",
-  "AGENTS.md",
   "CONTRIBUTING.md",
   "SECURITY.md",
   "README.md",
@@ -28,7 +27,6 @@ const SCANNED = [
   "public-docs",
   ".github",
   ".agents/skills",
-  "skills",
 ];
 
 const EXTERNAL = /^(https?:|mailto:|tel:|#|data:)/;
@@ -97,6 +95,12 @@ function isResolvableLink(file, target) {
 
   return existsSync(resolve(dirname(file), withoutAnchor));
 }
+
+test("documentation scan roots are unique and exist", () => {
+  assert.equal(new Set(SCANNED).size, SCANNED.length, "SCANNED repeats a root");
+  const missing = SCANNED.filter((root) => !existsSync(join(repoRoot, root)));
+  assert.deepEqual(missing, [], `SCANNED names missing roots:\n${missing.join("\n")}`);
+});
 
 test("in-repo documentation links resolve", () => {
   const broken = [];

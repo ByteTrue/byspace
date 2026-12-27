@@ -8,6 +8,7 @@ import {
   SettingsSection,
 } from "@/components/settings";
 import type { HostDirectory, HostSummary, DaemonSessionSummary } from "@/protocol/messages";
+import type { DaemonPermission } from "@/protocol/daemon-permissions";
 import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { useConnectedClientsState } from "./connected-clients-section";
@@ -28,9 +29,9 @@ function hostStatusLabel(status: HostSummary["status"], t: TFunction): string | 
   return undefined;
 }
 
-function ScopeSummary({ permissions }: { permissions: readonly string[] }) {
+function ScopeSummary({ permissions }: { permissions: readonly DaemonPermission[] }) {
   const { t } = useTranslation();
-  const summary = summarizePermissions(permissions as never);
+  const summary = summarizePermissions(permissions);
   let label: string;
   if (summary.kind === "full") label = t("devices.scopes.fullAccess");
   else if (summary.kind === "read_only") label = t("devices.scopes.readOnly");
@@ -155,11 +156,10 @@ function OutboundHostRow({ host, nowMs }: { host: HostSummary; nowMs: number }) 
 
 export function ConnectedHostsSection({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.host ?? null;
   const snapshot = useHostRuntimeSnapshot(serverId);
   const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
   const isOnline = snapshot?.connectionStatus === "online";
-  const supportsHosts = serverInfo?.features?.connectedHosts === true;
   const clientsState = useConnectedClientsState(serverId, serverInfo, isOnline);
   const [directory, setDirectory] = useState<HostDirectory | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -170,7 +170,7 @@ export function ConnectedHostsSection({ serverId }: { serverId: string }) {
   }, []);
 
   useEffect(() => {
-    if (!connection || !isOnline || !supportsHosts) {
+    if (!connection || !isOnline) {
       setDirectory(null);
       return undefined;
     }
@@ -197,7 +197,7 @@ export function ConnectedHostsSection({ serverId }: { serverId: string }) {
       unsubscribe();
       void connection.releaseHosts().catch(() => undefined);
     };
-  }, [connection, isOnline, supportsHosts]);
+  }, [connection, isOnline]);
 
   const sessions = clientsState.status === "ready" ? clientsState.sessions : EMPTY_SESSIONS;
   const inboundDaemons = useMemo(

@@ -92,9 +92,9 @@ function ExplorerSidebarTab({
         <Tooltip>
           <TooltipTrigger asChild>
             <ContextMenuTrigger
-              {...(dragHandleProps?.attributes as object | undefined)}
-              {...(dragHandleProps?.listeners as object | undefined)}
-              triggerRef={dragHandleProps?.setActivatorNodeRef as never}
+              {...dragHandleProps?.attributes}
+              {...dragHandleProps?.listeners}
+              triggerRef={dragHandleProps?.setActivatorNodeRef}
               testID={`explorer-sidebar-tab-${tabId}`}
               accessibilityRole="button"
               accessibilityLabel={presentation.tooltip}

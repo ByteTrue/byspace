@@ -5,7 +5,7 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import type { UserMessageImageAttachment } from "@/types/stream";
-import type { AgentAttachment } from "@/protocol/messages";
+import type { AgentAttachment } from "@/protocol/agent-attachments";
 import { useDraftAgentCreateFlow, type DraftCreateAttempt } from "./create-flow";
 
 describe("useDraftAgentCreateFlow", () => {
@@ -21,11 +21,13 @@ describe("useDraftAgentCreateFlow", () => {
       storageKey: "image-key",
       createdAt: 123,
     };
-    const attachment = {
+    const attachment: AgentAttachment = {
       type: "review",
+      mimeType: "application/byspace-review",
       cwd: "/repo",
-      summary: "Review",
-    } as unknown as AgentAttachment;
+      mode: "uncommitted",
+      comments: [],
+    };
     const attempt: DraftCreateAttempt = {
       optimisticMessageId: "msg-prepared",
       text: "build this",

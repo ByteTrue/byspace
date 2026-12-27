@@ -1,7 +1,11 @@
-import { decodeOfferFragmentPayload, parseRelayConnectionUri } from "@/utils/daemon-endpoints";
+import { parseRelayConnectionUri } from "@/protocol/daemon-endpoints";
 import { connectToDaemon } from "@/utils/test-daemon-connection";
 import { relayConnectionFromOffer, type HostProfile } from "@/types/host-connection";
-import { ConnectionOfferSchema, type ConnectionOffer } from "@/protocol/connection-offer";
+import {
+  ConnectionOfferSchema,
+  decodeOfferFragmentPayload,
+  type ConnectionOffer,
+} from "@/protocol/connection-offer";
 
 export type PairOfferErrorKey = "required" | "missingOffer" | "emptyOffer" | "invalid";
 

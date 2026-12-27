@@ -1,8 +1,6 @@
 package server
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/store"
@@ -10,17 +8,23 @@ import (
 
 func attentionServer(t *testing.T) *Server {
 	t.Helper()
-	tmp := t.TempDir()
-	work := filepath.Join(tmp, "w")
-	if err := os.MkdirAll(work, 0o755); err != nil {
+	return newFactoryTestServer(t, t.TempDir())
+}
+
+func TestMarkAttentionRefusesReplacedSession(t *testing.T) {
+	srv, _, _, rec := newPendingHandoff(t, t.TempDir())
+	rec.Persistence = &store.AgentPersistenceHandle{Provider: rec.Provider, SessionID: "new", NativeHandle: "new"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
-	if err != nil {
-		t.Fatal(err)
+	observer := attachRecordingSink(srv)
+	if srv.markAgentAttention(rec.ID, AttentionReasonFinished, "2026-01-02T00:00:00Z") {
+		t.Error("stale owner marked the replacement finished")
 	}
-	t.Cleanup(func() { _ = srv.Close() })
-	return srv
+	saved, err := srv.store.GetAgent(rec.ID)
+	if err != nil || saved == nil || saved.RequiresAttention || saved.AttentionTimestamp != nil || observer.count() != 0 {
+		t.Fatalf("replacement received a stale badge: %+v %v, frames=%v", saved, err, sessionTypes(observer))
+	}
 }
 
 func putAgent(t *testing.T, srv *Server, id, workspaceID, status string, extra func(*store.AgentRecord)) {
@@ -90,14 +94,14 @@ func TestClearAgentAttention(t *testing.T) {
 	srv := attentionServer(t)
 	putAgent(t, srv, "a1", "w1", "idle", nil)
 	srv.markAgentAttention("a1", AttentionReasonFinished, "")
-	if !srv.clearAgentAttention("a1") {
+	if changed, err := srv.clearAttentionIf("a1", ""); err != nil || !changed {
 		t.Fatal("clear should report a change")
 	}
 	rec, _ := srv.store.GetAgent("a1")
 	if rec.RequiresAttention || rec.AttentionReason != nil || rec.AttentionTimestamp != nil {
 		t.Fatalf("attention not cleared: %+v", rec)
 	}
-	if srv.clearAgentAttention("a1") {
+	if changed, err := srv.clearAttentionIf("a1", ""); err != nil || changed {
 		t.Fatal("clearing a clean agent must report no change")
 	}
 }
@@ -120,7 +124,10 @@ func TestFirstMarkableAgentPicksMostRecentRoot(t *testing.T) {
 		r.UpdatedAt = "2026-01-09T00:00:00Z"
 	})
 
-	rec, ok := srv.firstMarkableAgent("w1")
+	rec, ok, err := srv.firstMarkableAgent("w1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !ok || rec.ID != "z-newer" {
 		t.Fatalf("expected z-newer, got %+v ok=%v", rec.ID, ok)
 	}

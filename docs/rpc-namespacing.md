@@ -25,7 +25,7 @@ checkout.forge.set_auto_merge.request;
 // -> checkout.forge.set_auto_merge.response
 ```
 
-Most new RPCs should follow this shape. If a request does not have a one-to-one response, call that out in the code near the schema.
+Most new RPCs should follow this shape. If a request does not have a one-to-one response, call that out in the code near the schema. The only dotted requests without a paired `.response` are the one-way control frames `hosts.route.frame`, `hosts.route.close`, and `hosts.link.ack`; `scripts/go-parity-audit.test.mjs` keeps that list from growing.
 
 ## Message Shape
 
@@ -69,11 +69,7 @@ Do not put GitHub-specific enums or semantics into `checkout.forge.*` RPC names.
 
 ## Migrating flat names
 
-The existing flat RPC names remain until they are migrated:
-
-```ts
-checkout_pr_merge_request;
-checkout_pr_merge_response;
-```
-
-Do not add new flat names. When migrating an old RPC, rename it on both sides in the same change — daemon handler and client caller together. No dual names, no feature gate, no shim.
+Session RPCs use the dotted request/response names above; `scripts/go-parity-audit.test.mjs`
+guards that no slash or legacy flat RPC names return. Do not add new flat names. When changing a
+wire name, rename it on both sides in the same change — daemon handler and client caller
+together. No dual names, no feature gate, no shim.

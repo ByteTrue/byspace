@@ -4,12 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
+	"time"
+
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
-	"time"
 )
+
+func isEphemeralChiefSession(rec store.AgentRecord) bool {
+	return rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true"
+}
 
 func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSession, store.AgentRecord, error) {
 	if h := rec.ProviderHistory; h != nil && h.ContextPending && h.ContextAttemptID != "" {
@@ -37,7 +43,7 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	// Saved generic ACP controls are observations, not explicit resume overrides.
 	// Native load owns them; live control requests run after the restore. Keep
 	// Antigravity's saved-selection migration behavior established by #254.
-	if sessionPath != "" && spec.Protocol == "acp" && rec.Provider != "agy" && rec.Provider != "antigravity" {
+	if sessionPath != "" && spec.Protocol == "acp" && !spec.RestoreACPSelection() {
 		model, modeID, thinking = "", "", ""
 	}
 	providerOptions, optionsErr := providers.EffectiveProviderOptions(rec.Provider, providerConfig, providerOptionsOf(rec))
@@ -49,23 +55,19 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 		return nil, rec, modelErr
 	}
 
-	var cmdOverride string
-	if spec.Protocol == "pi-rpc" && (rec.Provider == "pi" || rec.Provider == "") {
-		cmdOverride = s.piCommand
-	}
 	// providerOptions is structured provider configuration (codex's sandbox_mode, approval_policy,
 	// sandbox_workspace_write), passed through to the adapter — not environment variables. Turning
 	// each string value into `key=value` in the child environment gave the provider nothing it
 	// understood and polluted every process it started. What does belong in the environment is how
 	// the agent finds this daemon; see agentEnv.
-	providerEnv, err := s.agentEnvForLaunch(rec)
+	providerEnv, err := s.agentEnvForLaunch(rec, providerConfig)
 	if err != nil {
 		return nil, rec, fmt.Errorf("issue agent credential: %w", err)
 	}
 	if s.startProviderSession == nil {
 		return nil, rec, errors.New("server was built without a provider launch seam")
 	}
-	noSession := rec.Labels[agentlabels.ChiefEphemeralSessionLabel] == "true"
+	noSession := isEphemeralChiefSession(rec)
 	disableTools := rec.Labels[agentlabels.ChiefNoToolsLabel] == "true"
 	s.setAgentMCPLaunching(rec.ID, true)
 	defer s.setAgentMCPLaunching(rec.ID, false)
@@ -87,7 +89,7 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	sess, err := s.startProviderSession(providers.LaunchConfig{
 		Provider:         rec.Provider,
 		ProviderConfig:   providerConfig,
-		CommandOverride:  cmdOverride,
+		PiCommand:        s.piCommand,
 		Cwd:              rec.Cwd,
 		Model:            modelID,
 		ModelProvider:    modelProvider,
@@ -104,7 +106,7 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 		NoSession:        noSession,
 		DisableTools:     disableTools,
 		ProtectedPaths:   s.chiefProtectedPaths(rec),
-		ToolPolicy:       s.chiefDreamToolPolicy(rec),
+		ToolPolicy:       chiefDreamToolPolicy(rec, spec.Protocol),
 	})
 	if err != nil {
 		return nil, rec, err
@@ -136,11 +138,11 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 		return nil, rec, stateErr
 	}
 	applyACPSelection(&rec, state)
-	applyEffectiveFeatures(&rec, sess)
 	if rec.Persistence != nil && hasNativePersistenceIdentity(sess) && !nativePersistenceMatches(sess, rec) {
 		_ = sess.Close()
 		return nil, rec, errors.New("restored native session does not match persisted identity")
 	}
+	applyEffectiveFeatures(&rec, sess)
 
 	if rec.ProviderHistory != nil {
 		restored := restoreProviderSwitchTimeline(rec.ProviderHistory, sess.Timeline())
@@ -151,4 +153,57 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	observedCapabilities := s.capabilitySnapshot(rec, providerConfig, sess, launchCapabilityKey)
 	rec.CapabilitySnapshot = &observedCapabilities
 	return sess, rec, nil
+}
+
+// Every restore must still own the durable launch inputs after native loading,
+// including when the provider has no preferences to canonicalize. UpdateAgent
+// returns the current record even when the callback requests no write.
+func (s *Server) commitPreparedRestore(before, prepared store.AgentRecord) (store.AgentRecord, error) {
+	preferencesChanged := !reflect.DeepEqual(featureValuesOf(before), featureValuesOf(prepared)) ||
+		!reflect.DeepEqual(providerOptionsOf(before), providerOptionsOf(prepared))
+	var matched bool
+	saved, updated, err := s.store.UpdateAgent(before.ID, func(current *store.AgentRecord) bool {
+		if !sameSessionOwner(current, before) || !reflect.DeepEqual(current.Config, before.Config) {
+			return false
+		}
+		matched = true
+		if !preferencesChanged {
+			return false
+		}
+		if current.Config == nil {
+			current.Config = &store.AgentConfig{}
+		}
+		current.Config.FeatureValues = featureValuesOf(prepared)
+		current.Config.ProviderOptions = providerOptionsOf(prepared)
+		return true
+	})
+	if err != nil {
+		return prepared, err
+	}
+	if saved == nil {
+		return prepared, errors.New("agent no longer exists")
+	}
+	if !matched || (preferencesChanged && !updated) {
+		return prepared, errors.New("agent changed during session preparation")
+	}
+
+	// The configuration was compared above. Keep negotiated ACP controls on
+	// the runtime, but never roll back an independent rename or later activity.
+	live := saved.Clone()
+	live.Config = prepared.Config
+	live.CapabilitySnapshot = prepared.CapabilitySnapshot
+	if !reflect.DeepEqual(before.RuntimeInfo, prepared.RuntimeInfo) {
+		if live.RuntimeInfo != nil && prepared.RuntimeInfo != nil {
+			prepared.RuntimeInfo.Extra = live.RuntimeInfo.Extra
+		}
+		live.RuntimeInfo = prepared.RuntimeInfo
+	}
+	if !live.ManualTitleSet && !live.AutoTitleApplied && reflect.DeepEqual(live.Title, before.Title) {
+		live.Title = prepared.Title
+	}
+	live.LastActivityAt = laterRFC3339(live.LastActivityAt, prepared.LastActivityAt)
+	if live.ProviderHistory != nil {
+		live.ProviderHistory.Snapshot = prepared.ProviderHistory.Snapshot
+	}
+	return live, nil
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
 import {
   shouldClearAgentAttention,
   type AgentAttentionClearTrigger,
@@ -11,7 +11,7 @@ type AttentionReason = "finished" | "error" | "permission" | null | undefined;
 
 interface UseAgentAttentionClearParams {
   agentId: string | null | undefined;
-  connection: Pick<DaemonConnection, "clearAgentAttention"> | null;
+  connection: Pick<AgentClient, "clearAgentAttention"> | null;
   readLatestAttention: () => {
     requiresAttention?: boolean | null;
     attentionReason?: AttentionReason;

@@ -1,13 +1,50 @@
 package server
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
 )
+
+func TestMissingProviderNeverSelectsPi(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
+		t.Error("missing selection reached launch")
+		return nil, errors.New("unexpected launch")
+	}
+	for _, kind := range []string{"provider.models.list.request", "provider.modes.list.request", "provider.features.list.request", "provider.diagnostic.get.request"} {
+		t.Run(kind, func(t *testing.T) {
+			payload := availabilityRPC(t, srv, t.Context(), kind, map[string]any{"provider": "  "})
+			message, _ := payload["error"].(string)
+			if kind == "provider.diagnostic.get.request" {
+				message, _ = payload["diagnostic"].(string)
+			}
+			if payload["provider"] != "" || !strings.Contains(message, "provider id is required") {
+				t.Fatalf("missing selection = %#v", payload)
+			}
+		})
+	}
+	for _, kind := range []string{"agent.import.request", "agent.resume.request", "agent.create.request"} {
+		t.Run(kind, func(t *testing.T) {
+			sink := &recordingSink{}
+			srv.handleSessionMessage(t.Context(), sink, []byte(`{"type":"`+kind+`","requestId":"empty","providerHandleId":"session","config":{"provider":"  "}}`))
+			responseType := kind[:len(kind)-len(".request")] + ".response"
+			status := lastSessionPayload[struct{ Status, Error string }](t, sink, responseType)
+			if status.Status != "agent_create_failed" || !strings.Contains(status.Error, "provider id is required") {
+				t.Fatalf("missing selection = %+v", status)
+			}
+		})
+	}
+	if records, err := srv.store.ListAgents(); err != nil || len(records) != 0 {
+		t.Fatalf("rejected selection persisted agents: %v, %v", records, err)
+	}
+}
 
 func TestSessionProviderResolvesConfiguredAndKnownNativeBases(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
@@ -25,7 +62,10 @@ func TestSessionProviderResolvesConfiguredAndKnownNativeBases(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		id, protocol, label, binary string
+		id       string
+		protocol sdk.Protocol
+		label    string
+		binary   string
 	}{
 		{"work-agy", "acp", "Work Antigravity", "agy"},
 		{"team-agy", "acp", "Team Antigravity", "agy"},
@@ -114,7 +154,112 @@ func TestSessionProviderRejectsUnknownDisabledAndInvalidBases(t *testing.T) {
 			if _, err := srv.sessionProvider(tc.id); err == nil || !strings.Contains(err.Error(), tc.wantError) {
 				t.Fatalf("sessionProvider(%s) error = %v, want %q", tc.id, err, tc.wantError)
 			}
+			if _, err := srv.installationLaunch(tc.id); err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Errorf("installationLaunch(%s) error = %v, want %q", tc.id, err, tc.wantError)
+			}
+			for _, direct := range []bool{true, false} {
+				var config createAgentConfig
+				selection := &launchSelection{Provider: &tc.id}
+				if direct {
+					config.Provider = &tc.id
+					selection = nil
+				}
+				if err := srv.prepareAgentLaunch(t.Context(), &config, "", selection, t.TempDir(), "", ""); err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Errorf("prepareAgentLaunch(%s, direct=%t) error = %v, want %q", tc.id, direct, err, tc.wantError)
+				}
+			}
 		})
+	}
+}
+
+func TestSetDaemonConfigRejectsInvalidProviderResolutionBeforePersisting(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		providers map[string]any
+		wantError string
+	}{
+		{
+			name: "malformed native command",
+			providers: map[string]any{
+				"work-pi": map[string]any{"extends": "pi", "command": 42},
+			},
+			wantError: "command",
+		},
+		{
+			name: "cyclic extends",
+			providers: map[string]any{
+				"provider-a": map[string]any{"extends": "provider-b", "command": []any{"a", "acp"}},
+				"provider-b": map[string]any{"extends": "provider-a", "command": []any{"b", "acp"}},
+			},
+			wantError: "cyclic",
+		},
+		{
+			name: "unknown base",
+			providers: map[string]any{
+				"provider-a": map[string]any{"extends": "ghost", "command": []any{"a", "acp"}},
+			},
+			wantError: "unknown base",
+		},
+		{
+			name: "disabled optional base",
+			providers: map[string]any{
+				"copilot":      map[string]any{"extends": "acp", "command": []any{"copilot", "acp"}, "enabled": false},
+				"work-copilot": map[string]any{"extends": "copilot"},
+			},
+			wantError: "disabled base",
+		},
+		{
+			name:      "disabled entry with unknown base",
+			providers: map[string]any{"bad": map[string]any{"extends": "ghost", "enabled": false}},
+			wantError: "unknown base",
+		}, {
+			name: "commandless ACP",
+			providers: map[string]any{
+				"copilot": map[string]any{"extends": "acp"},
+			},
+			wantError: "configured command",
+		},
+		{
+			name: "baseUrl is not a launch command",
+			providers: map[string]any{
+				"local-agent": map[string]any{"baseUrl": "http://127.0.0.1:8080"},
+			},
+			wantError: "configured command",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newIsolatedTestServer(t, t.TempDir())
+			response := availabilityRPC(t, srv, t.Context(), "daemon.config.set.request", map[string]any{
+				"config": map[string]any{"providers": tc.providers},
+			})
+			if got, _ := response["error"].(string); !strings.Contains(got, tc.wantError) {
+				t.Fatalf("config response error = %v, want %q", response["error"], tc.wantError)
+			}
+			failure, _ := response["providerError"].(map[string]any)
+			id, _ := failure["provider"].(string)
+			reason, _ := failure["reason"].(string)
+			if failure["code"] != "invalid_provider_config" || tc.providers[id] == nil || !strings.Contains(reason, tc.wantError) {
+				t.Fatalf("providerError = %v, want the offending provider and %q", failure, tc.wantError)
+			}
+			saved, _ := srv.store.LoadDaemonConfig()["providers"].(map[string]any)
+			for id := range tc.providers {
+				if _, exists := saved[id]; exists {
+					t.Fatalf("invalid provider %q was persisted: %#v", id, saved[id])
+				}
+			}
+		})
+	}
+}
+
+func TestSetDaemonConfigAllowsOrdinaryACPProviderWithoutChiefSelection(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	response := availabilityRPC(t, srv, t.Context(), "daemon.config.set.request", map[string]any{
+		"config": map[string]any{"providers": map[string]any{
+			"workspace-acp": map[string]any{"extends": "acp", "label": "Workspace ACP", "command": []any{"agent", "acp"}},
+		}},
+	})
+	if response["error"] != nil {
+		t.Fatalf("ordinary ACP provider was rejected: %v", response["error"])
 	}
 }
 
@@ -133,7 +278,7 @@ func TestDerivedPiBackedHistoryPolicy(t *testing.T) {
 		provider string
 		want     bool
 	}{
-		{"", true}, {"pi", true}, {"work-pi", true}, {"team-pi", true},
+		{"", false}, {"pi", true}, {"work-pi", true}, {"team-pi", true},
 		{"acp-pi", false}, {"bad-pi", false}, {"claude", false}, {"missing", false},
 	} {
 		if got := srv.providerIsPiBacked(tc.provider); got != tc.want {
@@ -186,7 +331,7 @@ func TestDerivedPiExternalModificationPolicy(t *testing.T) {
 		{"acp-pi", false},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
-			mp := &managedPi{record: store.AgentRecord{ID: "agent_ext", Provider: tc.provider, Persistence: &store.AgentPersistenceHandle{Provider: tc.provider, SessionID: path, NativeHandle: path}}}
+			mp := &managedAgent{record: store.AgentRecord{ID: "agent_ext", Provider: tc.provider, Persistence: &store.AgentPersistenceHandle{Provider: tc.provider, SessionID: path, NativeHandle: path}}}
 			srv.markPiSessionBaseline(mp)
 			if err := os.WriteFile(path, []byte("{\"appended\":true}\n"), 0o600); err != nil {
 				t.Fatal(err)

@@ -21,9 +21,9 @@ import { shortenPath } from "@/lib/shorten-path";
 import { getForgePresentation } from "@/git/forge";
 import { Composer } from "@/composer";
 import { KeyboardTranslateView } from "@/keyboard/translate-view";
-import { FileDropZone } from "@/components/file-drop/file-drop-zone";
+import { FileDropZone } from "@/attachments/file-drop/file-drop-zone";
 import { splitComposerAttachmentsForSubmit } from "@/composer/attachments/submit";
-import { HostStatusDot } from "@/widgets/host-status-dot";
+import { HostStatusDot } from "@/hosts/host-status-dot";
 import { HostPicker } from "@/hosts/host-picker";
 import { ProjectIconView } from "@/projects/project-icon-view";
 import { Combobox, ComboboxItem } from "@/widgets/combobox";
@@ -32,11 +32,11 @@ import { NewWorkspaceFieldTrigger } from "@/screens/new-workspace/field-trigger"
 import { Shortcut } from "@/widgets/shortcut";
 import { Input } from "@/ui/input";
 import { Field, FieldLabel } from "@/ui/field";
-import { useImportSession } from "@/hooks/use-import-session";
+import { useImportSession } from "@/screens/use-import-session";
 import { Button } from "@/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
 import { isValidRenameBranchRef } from "@/workspace/branch-rename-guard";
-import { SidebarMenuToggle } from "@/components/headers/menu-header";
+import { SidebarMenuToggle } from "@/app/menu-header";
 import { ScreenHeader } from "@/components/headers/screen-header";
 import { HEADER_INNER_HEIGHT, MAX_CONTENT_WIDTH, useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
@@ -75,7 +75,7 @@ import type { KeyboardActionId } from "@/keyboard/keyboard-action-dispatcher";
 import { useFormPreferences } from "@/hooks/use-form-preferences";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import type { CreateAgentInitialValues } from "@/hooks/use-agent-form-state";
-import { generateMessageId } from "@/types/stream";
+import { generateMessageId } from "@/timeline/stream";
 import { toErrorMessage } from "@/lib/error-messages";
 import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-display-name";
 import {
@@ -98,8 +98,9 @@ import { requestWorkspaceDraftAgent } from "@/composer/draft/create-agent-reques
 import { buildWorkspaceDraftAgentConfig } from "@/screens/workspace/workspace-draft-agent-config";
 import type { MessagePayload } from "@/composer/types";
 import type { UserComposerAttachment } from "@/attachments/types";
-import type { AgentAttachment, CheckoutWorktree, ForgeSearchItem } from "@/protocol/messages";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentAttachment } from "@/protocol/agent-attachments";
+import type { CheckoutWorktree, ForgeSearchItem } from "@/protocol/messages";
+import type { DaemonConnection, WorkspaceGitClient } from "@/daemon/daemon-connection";
 import type { AgentProvider } from "@/protocol/agent-types";
 import type { WorkspaceDraftTabSetup, WorkspaceTabTarget } from "@/workspace-tabs/model";
 import {
@@ -1199,8 +1200,12 @@ function buildIsolationOptions(input: {
   return options;
 }
 
+function workspaceGitClient(connection: ReturnType<typeof useHostRuntimeConnection>) {
+  return connection?.workspaceGit ?? null;
+}
+
 function useNewWorkspaceRefPickerData(input: {
-  connection: ReturnType<typeof useHostRuntimeConnection>;
+  connection: Pick<WorkspaceGitClient, "searchForge"> | null;
   connectionReady: boolean;
   pickerQueryEnabled: boolean;
   selectedServerId: string;
@@ -1241,7 +1246,7 @@ function useNewWorkspaceRefPickerData(input: {
       if (!selectedSourceDirectory) {
         throw new Error("Choose a project");
       }
-      return withConnectedConnection().getBranchSuggestions({
+      return withConnectedConnection().workspaceGit.getBranchSuggestions({
         cwd: selectedSourceDirectory,
         query: debouncedPickerSearchQuery || undefined,
         limit: 20,
@@ -1261,7 +1266,7 @@ function useNewWorkspaceRefPickerData(input: {
       if (!selectedSourceDirectory || !pinnedBaseBranch) {
         throw new Error("No pinned base branch");
       }
-      return withConnectedConnection().getBranchSuggestions({
+      return withConnectedConnection().workspaceGit.getBranchSuggestions({
         cwd: selectedSourceDirectory,
         query: pinnedBaseBranch,
         limit: 20,
@@ -1382,7 +1387,7 @@ interface WorkspaceDraftSubmissionConfig {
 }
 
 async function createMultiplicityWorkspace(input: {
-  connection: NonNullable<ReturnType<typeof useHostRuntimeConnection>>;
+  connection: Pick<WorkspaceGitClient, "createWorkspace">;
   isolation: "local" | "worktree";
   project: HostProjectListItem;
   sourceDirectory: string;
@@ -2586,7 +2591,7 @@ export function NewWorkspaceScreen({
   const isPending = isNewWorkspacePending({ pendingAction, isDraftHandoffActive });
   const worktreesQueryEnabled = connectionReady && hasSelectedSourceDirectory;
   const projectWorktrees = useProjectWorktrees({
-    connection,
+    connection: workspaceGitClient(connection),
     serverId: selectedServerId,
     cwd: selectedSourceDirectory,
     enabled: worktreesQueryEnabled && worktreeSupport !== "unsupported",
@@ -2627,7 +2632,7 @@ export function NewWorkspaceScreen({
     createsBranch,
     isPickerFetching,
   } = useNewWorkspaceRefPickerData({
-    connection,
+    connection: workspaceGitClient(connection),
     connectionReady,
     pickerQueryEnabled,
     selectedServerId,
@@ -2882,7 +2887,7 @@ export function NewWorkspaceScreen({
       const checkoutStatusForCreate = createsWorktree
         ? await ensureCheckoutStatus({
             queryClient,
-            connection: connectedConnection,
+            connection: connectedConnection.workspaceGit,
             serverId: selectedServerId,
             cwd: selectedSourceDirectory,
           })
@@ -2911,7 +2916,7 @@ export function NewWorkspaceScreen({
         throw new Error(t("newWorkspace.errors.invalidBranchName"));
       }
       const normalizedWorkspace = await createMultiplicityWorkspace({
-        connection: connectedConnection,
+        connection: connectedConnection.workspaceGit,
         isolation: effectiveIsolation,
         project: selectedProject,
         sourceDirectory: workingDirectory,
@@ -3034,7 +3039,7 @@ export function NewWorkspaceScreen({
         ensureWorkspace,
         createTerminal: async (input) => {
           const connectedConnection = withConnectedConnection();
-          const createdTerminal = await connectedConnection.createTerminal(
+          const createdTerminal = await connectedConnection.terminal.createTerminal(
             input.workspaceDirectory,
             undefined,
             undefined,
@@ -3056,7 +3061,10 @@ export function NewWorkspaceScreen({
           return { terminalId: terminal.id };
         },
         sendTerminalInput: (terminalId, data) => {
-          withConnectedConnection().sendTerminalInput(terminalId, { type: "input", data });
+          withConnectedConnection().terminal.sendTerminalInput(terminalId, {
+            type: "input",
+            data,
+          });
         },
         serverId: selectedServerId,
         // The terminal is spawned and fed its command before this runs, so skipping the

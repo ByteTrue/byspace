@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"strings"
 	"sync"
 )
@@ -69,9 +70,8 @@ func (f *hostLinkChannelFlow) reserve(bytes int64) (*hostLinkFlowEntry, *hostErr
 	return entry, nil
 }
 
-func (f *hostLinkChannelFlow) wait(entry *hostLinkFlowEntry, closed <-chan struct{}) error {
-	select {
-	case <-entry.done:
+func (f *hostLinkChannelFlow) wait(entry *hostLinkFlowEntry, closed <-chan struct{}, ctx context.Context) error {
+	settled := func() error {
 		f.mu.Lock()
 		ok := entry.ok
 		f.mu.Unlock()
@@ -79,8 +79,20 @@ func (f *hostLinkChannelFlow) wait(entry *hostLinkFlowEntry, closed <-chan struc
 			return nil
 		}
 		return newHostError("host_offline", "Host channel closed")
+	}
+	select {
+	case <-entry.done:
+		return settled()
 	case <-closed:
 		return newHostError("host_offline", "Host channel closed")
+	case <-ctx.Done():
+		select {
+		case <-entry.done:
+			return settled()
+		default:
+		}
+		f.cancel(entry)
+		return ctx.Err()
 	}
 }
 

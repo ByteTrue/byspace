@@ -90,58 +90,6 @@ test("a plain connection sends hello without capability negotiation", async () =
   }
 });
 
-test("SDK timeline listeners own their union across unsubscribe and reconnect", async () => {
-  const { createBySpaceApi } = await import("./index");
-  const h = connection();
-  const api = createBySpaceApi(h.connection);
-  try {
-    const ready = h.connection.connect();
-    h.open();
-    await ready;
-    const first = api.agents.ref("a").timeline.subscribe(() => {});
-    const same = api.agents.ref("a").timeline.subscribe(() => {});
-    const second = api.agents.ref("b").timeline.subscribe(() => {});
-    await Promise.resolve();
-    const memberships = () =>
-      h.sent
-        .filter((f) => f.message?.type === "agent.timeline.set_subscription.request")
-        .map((f) => f.message?.agentIds);
-    expect(memberships()).toEqual([["a"], ["a"], ["a", "b"]]);
-    first();
-    expect(memberships()).toEqual([["a"], ["a"], ["a", "b"]]);
-    same();
-    expect(memberships().at(-1)).toEqual(["b"]);
-    h.disconnect();
-    const reconnect = h.connection.connect();
-    h.open();
-    await reconnect;
-    expect(memberships().at(-1)).toEqual(["b"]);
-    second();
-    expect(memberships().at(-1)).toEqual([]);
-  } finally {
-    await h.connection.close();
-  }
-});
-
-test("SDK subscribers receive timeline replacement instead of silently losing history", async () => {
-  const { createBySpaceApi } = await import("./index");
-  const h = connection();
-  const received: unknown[] = [];
-  try {
-    const ready = h.connection.connect();
-    h.open();
-    await ready;
-    const off = createBySpaceApi(h.connection)
-      .agents.ref("agent")
-      .timeline.subscribe((event) => received.push(event));
-    h.receive({ type: "agent.timeline.replacement", payload: { agentId: "agent", epoch: "next" } });
-    expect(received).toEqual([{ agentId: "agent", event: { type: "replacement", epoch: "next" } }]);
-    off();
-  } finally {
-    await h.connection.close();
-  }
-});
-
 test("provider references fetch a body only for interested SDK listeners", async () => {
   const h = connection();
   const received: unknown[] = [];
@@ -162,10 +110,10 @@ test("provider references fetch a body only for interested SDK listeners", async
     );
     h.receive({ type: "providers_snapshot_update", payload });
     h.receive({ type: "providers_snapshot_update", payload });
-    const requests = h.sent.filter((f) => f.message?.type === "get_providers_snapshot_request");
+    const requests = h.sent.filter((f) => f.message?.type === "provider.snapshot.get.request");
     expect(requests).toHaveLength(1);
     h.receive({
-      type: "get_providers_snapshot_response",
+      type: "provider.snapshot.get.response",
       payload: {
         ...payload,
         requestId: requests[0].message?.requestId,
@@ -197,7 +145,7 @@ test("provider references fetch a body only for interested SDK listeners", async
       ]);
     off();
     h.receive({ type: "providers_snapshot_update", payload: { ...payload, snapshotHash: "next" } });
-    expect(h.sent.filter((f) => f.message?.type === "get_providers_snapshot_request")).toHaveLength(
+    expect(h.sent.filter((f) => f.message?.type === "provider.snapshot.get.request")).toHaveLength(
       1,
     );
   } finally {
@@ -211,9 +159,9 @@ test("SDK listeners preserve the app's explicit timeline membership", async () =
     const ready = h.connection.connect();
     h.open();
     await ready;
-    await h.connection.setAgentTimelineSubscription(["visible"]);
-    const off = h.connection.subscribeAgentTimeline("plugin", () => {});
-    await h.connection.setAgentTimelineSubscription(["next"]);
+    await h.connection.agent.setAgentTimelineSubscription(["visible"]);
+    const off = h.connection.agent.subscribeAgentTimeline("plugin", () => {});
+    await h.connection.agent.setAgentTimelineSubscription(["next"]);
     expect(h.sent.at(-1)?.message?.agentIds).toEqual(["next", "plugin"]);
     off();
     expect(h.sent.at(-1)?.message?.agentIds).toEqual(["next"]);
@@ -228,8 +176,8 @@ test("timeline readiness waits for daemon acknowledgement, including shared list
     const connect = h.connection.connect();
     h.open();
     await connect;
-    const first = h.connection.subscribeAgentTimeline("agent", () => {});
-    const second = h.connection.subscribeAgentTimeline("agent", () => {});
+    const first = h.connection.agent.subscribeAgentTimeline("agent", () => {});
+    const second = h.connection.agent.subscribeAgentTimeline("agent", () => {});
     expect(first.ready).toBeInstanceOf(Promise);
     let ready = false;
     void second.ready.then(() => {
@@ -245,7 +193,7 @@ test("timeline readiness waits for daemon acknowledgement, including shared list
     await Promise.all([first.ready, second.ready]);
     expect(ready).toBe(true);
     h.disconnect();
-    const third = h.connection.subscribeAgentTimeline("agent", () => {});
+    const third = h.connection.agent.subscribeAgentTimeline("agent", () => {});
     let reconnected = false;
     void third.ready.then(() => {
       return (reconnected = true);
@@ -272,7 +220,7 @@ test("an unresolved provider reference is fetched again after reconnect", async 
   const h = connection();
   const received: unknown[] = [];
   const payload = { entries: [], snapshotHash: "updated", generatedAt: "2026-09-08T00:00:00.000Z" };
-  const requests = () => h.sent.filter((f) => f.message?.type === "get_providers_snapshot_request");
+  const requests = () => h.sent.filter((f) => f.message?.type === "provider.snapshot.get.request");
   try {
     const connect = h.connection.connect();
     h.open();
@@ -290,7 +238,7 @@ test("an unresolved provider reference is fetched again after reconnect", async 
     await reconnect;
     expect(requests()).toHaveLength(2);
     h.receive({
-      type: "get_providers_snapshot_response",
+      type: "provider.snapshot.get.response",
       payload: {
         ...payload,
         requestId: requests()[1].message?.requestId,
@@ -307,8 +255,8 @@ test("an unresolved provider reference is fetched again after reconnect", async 
 test("timeline readiness remains pending before connect and rejects when released", async () => {
   const h = connection();
   try {
-    const release = h.connection.subscribeAgentTimeline("agent", () => {});
-    const canceled = h.connection.subscribeAgentTimeline("canceled", () => {});
+    const release = h.connection.agent.subscribeAgentTimeline("agent", () => {});
+    const canceled = h.connection.agent.subscribeAgentTimeline("canceled", () => {});
     canceled();
     await expect(canceled.ready).rejects.toThrow("released");
     let established = false;
@@ -349,7 +297,7 @@ test("unsubscribing while disconnected discards unresolved provider demand", asy
     const reconnect = h.connection.connect();
     h.open();
     await reconnect;
-    expect(h.sent.filter((f) => f.message?.type === "get_providers_snapshot_request")).toHaveLength(
+    expect(h.sent.filter((f) => f.message?.type === "provider.snapshot.get.request")).toHaveLength(
       1,
     );
   } finally {

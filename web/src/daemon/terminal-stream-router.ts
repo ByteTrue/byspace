@@ -4,7 +4,7 @@ import {
   encodeTerminalStreamFrame,
   TerminalStreamOpcode,
   type TerminalStreamFrame,
-} from "@/protocol/binary-frames/index";
+} from "@/protocol/binary-frames/terminal";
 import type { TerminalInput, TerminalState } from "@/protocol/messages";
 
 export type TerminalStreamEvent =

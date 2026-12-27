@@ -18,11 +18,11 @@ func delegateReviewWorker(t *testing.T, srv *Server, main string) string {
 	sink := &recordingSink{}
 	srv.bindSinkAgentIdentity(sink, main)
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
-		"type": "create_agent_request", "requestId": "launch", "callerAgentId": main,
+		"type": "agent.create.request", "requestId": "launch", "callerAgentId": main,
 		"config":        map[string]string{"provider": "pi", "cwd": t.TempDir()},
 		"initialPrompt": "Check the build",
 	}))
-	resp := lastSessionPayload[struct{ Status, AgentID, Error string }](t, sink, "status")
+	resp := lastSessionPayload[struct{ Status, AgentID, Error string }](t, sink, "agent.create.response")
 	if resp.Status != "agent_created" || resp.AgentID == "" {
 		t.Fatalf("launch: %+v", resp)
 	}
@@ -77,10 +77,10 @@ func TestChiefReviewKeepsAdoptionTopic(t *testing.T) {
 	sink := &recordingSink{}
 	srv.bindSinkAgentIdentity(sink, main)
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
-		"type": "update_agent_request", "requestId": "follow", "agentId": "existing",
+		"type": "agent.update.request", "requestId": "follow", "agentId": "existing",
 		"labels": map[string]string{"byspace.chief-follow-agent-id": main},
 	}))
-	if !lastSessionPayload[struct{ Accepted bool }](t, sink, "update_agent_response").Accepted {
+	if !lastSessionPayload[struct{ Accepted bool }](t, sink, "agent.update.response").Accepted {
 		t.Fatal("adoption declined")
 	}
 	bindReviewTopic(t, srv, main, 8)
@@ -98,10 +98,10 @@ func TestChiefReviewReadoptionDropsPreviousMail(t *testing.T) {
 		sink := &recordingSink{}
 		srv.bindSinkAgentIdentity(sink, main)
 		srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
-			"type": "update_agent_request", "requestId": "follow", "agentId": "existing",
+			"type": "agent.update.request", "requestId": "follow", "agentId": "existing",
 			"labels": map[string]string{"byspace.chief-follow-agent-id": main},
 		}))
-		if !lastSessionPayload[struct{ Accepted bool }](t, sink, "update_agent_response").Accepted {
+		if !lastSessionPayload[struct{ Accepted bool }](t, sink, "agent.update.response").Accepted {
 			t.Fatal("adoption declined")
 		}
 	}

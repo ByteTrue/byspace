@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +71,100 @@ func isHostRouteServerInfo(parsed map[string]any) bool {
 	}
 	payload, _ := message["payload"].(map[string]any)
 	return payload != nil && payload["status"] == "server_info"
+}
+
+func TestHostLinkChildKeepsPermissionCeilingAfterAccountUpdate(t *testing.T) {
+	srv, ts, _ := hostTestServer(t, t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
+	owner := dialOpenSession(t, ctx, wsURL, "ceiling-owner")
+
+	invitation := hostRPCRequest(t, ctx, owner, map[string]any{
+		"type": "access.invitation.create.request", "requestId": "invite_alice_ceiling",
+		"targetKind": "new_account", "targetLabel": "Alice Ceiling",
+		"targetPermissions": []string{"daemon.read", "workspace.write"},
+		"expiresInMs":       600_000,
+	}, "access.invitation.create.response")
+	token, _ := invitation["token"].(string)
+	publicKey, privateKey := newTestDeviceKey(t)
+	publicKeyB64 := base64.StdEncoding.EncodeToString(publicKey)
+	alice := dialInviteHello(t, ctx, wsURL, "alice-ceiling", token, publicKeyB64, privateKey)
+	readUntilSessionType(t, ctx, alice, "status", "server_info")
+	status := hostRPCRequest(t, ctx, alice, map[string]any{
+		"type": "access.status.get.request", "requestId": "alice_ceiling_status",
+	}, "access.status.get.response")
+	aliceAccountID := status["currentAccount"].(map[string]any)["id"].(string)
+
+	opened := hostRPCRequest(t, ctx, alice, map[string]any{
+		"type": "hosts.link.open.request", "requestId": "open_ceiling", "channelId": "channel-ceiling",
+	}, "hosts.link.open.response")
+	routeID := opened["routeId"].(string)
+	childHello, _ := json.Marshal(map[string]any{
+		"type": "hello", "clientId": "ceiling-child", "clientType": "browser", "protocolVersion": 1,
+		"sessionPermissions": []string{"daemon.read"},
+	})
+	sendHostSurfaceFrame(t, ctx, alice, map[string]any{
+		"type": "hosts.route.frame.request", "routeId": routeID, "binary": false, "data": string(childHello),
+	})
+	readHostRouteDataUntil(t, ctx, alice, routeID, isHostRouteServerInfo)
+
+	srv.mu.Lock()
+	channel := srv.hostLinkChannels[routeID]
+	var virtualSink frameSink
+	if channel != nil {
+		virtualSink = channel.virtualSink
+	}
+	srv.mu.Unlock()
+	if virtualSink == nil {
+		t.Fatalf("host link channel %s was not admitted", routeID)
+	}
+	snapshot, ok := srv.connectionRegistry.snapshot(virtualSink)
+	if !ok || !snapshot.Admitted() {
+		t.Fatalf("virtual sink context = %+v, admitted=%v", snapshot, snapshot.Admitted())
+	}
+	virtualPrincipal := snapshot.Principal()
+	if got := virtualPrincipal.Permissions(); len(got) != 1 || got[0] != "daemon.read" {
+		t.Fatalf("virtual principal permissions = %#v, want daemon.read", got)
+	}
+	if got := virtualPrincipal.PermissionCeiling(); len(got) != 1 || got[0] != "daemon.read" {
+		t.Fatalf("virtual principal ceiling = %#v, want daemon.read", got)
+	}
+	if virtualPrincipal.AuthMethod() != "device_key" {
+		t.Fatalf("virtual principal auth method = %q, want device_key", virtualPrincipal.AuthMethod())
+	}
+
+	sendRouteSessionFrame(t, ctx, alice, routeID, map[string]any{
+		"type": "network.tunnel.create_ticket.request", "requestId": "child_before_grant",
+	})
+	before := readRouteSessionResponse(t, ctx, alice, routeID, "rpc_error", "child_before_grant")
+	if before["code"] != "access_denied" {
+		t.Fatalf("child before grant = %+v, want access_denied", before)
+	}
+	parentTicket := hostRPCRequest(t, ctx, alice, map[string]any{
+		"type": "network.tunnel.create_ticket.request", "requestId": "parent_initial",
+	}, "network.tunnel.create_ticket.response")
+	if parentTicket["requestId"] != "parent_initial" {
+		t.Fatalf("parent initial ticket = %+v", parentTicket)
+	}
+
+	// Re-applying the account's current permissions must re-intersect every sink with its
+	// hello ceiling instead of widening the routed child.
+	sendSessionFrame(t, ctx, owner, map[string]any{
+		"type": "access.account.update.request", "requestId": "reapply_alice_permissions",
+		"accountId": aliceAccountID, "permissions": []string{"daemon.read", "workspace.write"},
+	})
+	granted := readUntilSessionType(t, ctx, owner, "access.account.update.response", "")
+	if granted["requestId"] != "reapply_alice_permissions" {
+		t.Fatalf("reapply response = %+v", granted)
+	}
+	sendRouteSessionFrame(t, ctx, alice, routeID, map[string]any{
+		"type": "network.tunnel.create_ticket.request", "requestId": "child_after_grant",
+	})
+	after := readRouteSessionResponse(t, ctx, alice, routeID, "rpc_error", "child_after_grant")
+	if after["code"] != "access_denied" {
+		t.Fatalf("child after account update = %+v, want access_denied from its hello ceiling", after)
+	}
 }
 
 func TestHostLinkFlowControlRoutedTunnelAndPermissionCeiling(t *testing.T) {
@@ -350,6 +445,29 @@ func TestHostRPCValidationRules(t *testing.T) {
 	}, "invalid_message")
 }
 
+func TestHostLinkFlowWaitReleasesReservationsWhenContextEnds(t *testing.T) {
+	reserved := int64(0)
+	flow := newHostLinkChannelFlow(func(bytes int64) (func(), bool) {
+		reserved += bytes
+		return func() { reserved -= bytes }, true
+	})
+	entry, err := flow.reserve(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reserved != 7 {
+		t.Fatalf("reserved bytes = %d, want 7", reserved)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := flow.wait(entry, make(chan struct{}), ctx); err != context.Canceled {
+		t.Fatalf("flow wait error = %v, want context.Canceled", err)
+	}
+	if reserved != 0 {
+		t.Fatalf("canceled flow wait retained %d bytes", reserved)
+	}
+}
+
 func TestHostLinkFlowControlWindowLimits(t *testing.T) {
 	sharedLeft := int64(hostLinkSharedMaxPendingBytes)
 	releaseShared := func(bytes int64) (func(), bool) {
@@ -473,13 +591,14 @@ func TestAccountPermissionChangeRevokesHostRoutesChannelsAndTunnels(t *testing.T
 
 func TestHostRouteDownstreamVerification(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		downstream string
-		wantCode   string
+		name        string
+		downstream  string
+		wantCode    string
+		wantDeliver bool
 	}{
-		{name: "server id mismatch", downstream: `{"type":"session","message":{"type":"status","payload":{"status":"server_info","serverId":"srv_other","features":{"connectedHosts":true}}}}`, wantCode: "server_id_mismatch"},
+		{name: "server id mismatch", downstream: `{"type":"session","message":{"type":"status","payload":{"status":"server_info","serverId":"srv_other"}}}`, wantCode: "server_id_mismatch"},
 		{name: "hello rejected", downstream: `{"type":"hello.rejected","reason":"invalid_credential"}`, wantCode: "authentication_failed"},
-		{name: "unsupported capability", downstream: `{"type":"session","message":{"type":"status","payload":{"status":"server_info","serverId":"srv_fake","features":{}}}}`, wantCode: "unsupported_capability"},
+		{name: "current server_info without legacy feature flags", downstream: `{"type":"session","message":{"type":"status","payload":{"status":"server_info","serverId":"srv_fake"}}}`, wantDeliver: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			acks := make(chan string, 4)
@@ -503,7 +622,7 @@ func TestHostRouteDownstreamVerification(t *testing.T) {
 				}
 				writeSession(map[string]any{"type": "status", "payload": map[string]any{
 					"status": "server_info", "serverId": "srv_fake", "hostname": "fake",
-					"version": "1.0.0", "features": map[string]any{"connectedHosts": true, "hostMultiplexing": true},
+					"version": "1.0.0",
 				}})
 				for {
 					_, data, err := ws.Read(ctx)
@@ -555,6 +674,22 @@ func TestHostRouteDownstreamVerification(t *testing.T) {
 				"type": "hosts.route.frame.request", "routeId": routeID, "binary": false,
 				"data": `{"type":"hello","clientId":"fake-logical","clientType":"browser","protocolVersion":1}`,
 			})
+			if tc.wantDeliver {
+				frame := readUntilSessionType(t, ctx, ws, "hosts.route.frame", "")
+				if frame["subscriptionId"] != routeID {
+					t.Fatalf("routed frame = %+v, want route %s", frame, routeID)
+				}
+				if got := readHostRouteData(t, frame); !reflect.DeepEqual(got, map[string]any{
+					"type": "session", "message": map[string]any{
+						"type": "status", "payload": map[string]any{
+							"status": "server_info", "serverId": "srv_fake",
+						},
+					},
+				}) {
+					t.Fatalf("delivered server_info = %+v", got)
+				}
+				return
+			}
 			closed := readUntilSessionType(t, ctx, ws, "hosts.route.closed", "")
 			if closed["subscriptionId"] != routeID || closed["code"] != tc.wantCode {
 				t.Fatalf("route close = %+v, want %s", closed, tc.wantCode)

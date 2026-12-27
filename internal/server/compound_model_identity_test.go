@@ -117,7 +117,7 @@ func TestCompoundModelIdentityControlAndResume(t *testing.T) {
 			model := tc.launch
 			rec := coldAgent(t, srv, "agt_compound_identity", tc.provider)
 			rec.Config = &store.AgentConfig{Model: &model}
-			rec.Persistence = &store.AgentPersistenceHandle{SessionID: "identity-session", NativeHandle: "identity-session"}
+			rec.Persistence = &store.AgentPersistenceHandle{Provider: tc.provider, SessionID: "identity-session", NativeHandle: "identity-session"}
 			if err := srv.store.UpsertAgent(rec); err != nil {
 				t.Fatal(err)
 			}
@@ -128,7 +128,7 @@ func TestCompoundModelIdentityControlAndResume(t *testing.T) {
 				cfg.MCPServers = nil
 				return providers.StartProviderSession(cfg)
 			}
-			mp, err := srv.startOrGetPiAgent(rec)
+			mp, err := srv.startOrGetAgent(rec)
 			if err != nil {
 				t.Fatal(err)
 			}

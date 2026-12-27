@@ -66,7 +66,7 @@ async function interceptConfig(page: Page, fail: boolean) {
         return;
       }
       const envelope = JSON.parse(message);
-      if (envelope.message?.type !== "get_daemon_config_response") {
+      if (envelope.message?.type !== "daemon.config.get.response") {
         browser.send(message);
         return;
       }
@@ -127,7 +127,7 @@ for (const cached of [false, true]) {
     const alert = page.getByTestId("daemon-config-load-error");
     await expect(alert).toContainText("Unable to load these settings");
     await expect(alert).toContainText("Check the host connection and try again");
-    await expect(alert).not.toContainText("get_daemon_config_response");
+    await expect(alert).not.toContainText("daemon.config.get.response");
     if (cached) await expect(toggle).toBeVisible();
 
     const retry = page.getByTestId("daemon-config-retry");

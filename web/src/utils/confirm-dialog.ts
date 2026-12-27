@@ -47,6 +47,13 @@ export async function confirmDialog(input: ConfirmDialogInput): Promise<boolean>
         resolve(confirmed);
       },
     };
-    publish(entry);
+    try {
+      publish(entry);
+    } catch (error) {
+      // A host may already have rendered the dialog before another subscriber
+      // failed. Withdraw only this request, not a reentrant replacement.
+      if (pending === entry) publish(null);
+      throw error;
+    }
   });
 }

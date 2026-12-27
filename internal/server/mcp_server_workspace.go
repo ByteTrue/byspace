@@ -50,61 +50,19 @@ func mcpInputHas(input map[string]any, key string) bool {
 	return ok
 }
 
-func mcpWorkspaceMetadataPatch(raw any) (map[string]any, error) {
-	if raw == nil {
-		return map[string]any{}, nil
-	}
-	patch, ok := raw.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("Invalid metadata value: metadata must be an object")
-	}
-	encoded, err := json.Marshal(patch)
-	if err != nil {
-		return nil, fmt.Errorf("Invalid metadata value: %v", err)
-	}
-	var normalized map[string]any
-	if err := json.Unmarshal(encoded, &normalized); err != nil {
-		return nil, fmt.Errorf("Invalid metadata value: %v", err)
-	}
-	if normalized == nil {
-		normalized = map[string]any{}
-	}
-	return normalized, nil
-}
-
-func mcpApplyMetadataPatch(existing, patch map[string]any) map[string]any {
-	out := make(map[string]any, len(existing)+len(patch))
-	for key, value := range existing {
-		out[key] = value
-	}
-	for key, value := range patch {
-		if value == nil {
-			delete(out, key)
-			continue
-		}
-		out[key] = value
-	}
-	return out
-}
-
-func mcpCloneMetadata(metadata map[string]any) map[string]any {
-	out := make(map[string]any, len(metadata))
-	for key, value := range metadata {
-		out[key] = value
-	}
-	return out
-}
-
 func (r *mcpServerRuntime) mcpListHosts(ctx context.Context, permissions []string) (map[string]any, error) {
-	payload, err := r.invokeRPC(ctx, permissions, "hosts.list.request", nil, nil)
+	directory, err := r.s.queries().hostsDirectory()
 	if err != nil {
 		return nil, err
 	}
-	directory, ok := payload["directory"].(map[string]any)
-	if !ok {
+	if directory == nil {
 		return nil, errors.New("Connected hosts response is missing its directory")
 	}
 	return directory, nil
+}
+
+func (r *mcpServerRuntime) mcpCheckWorkspaceServerID(input map[string]any) error {
+	return r.mcpCheckHostServerID(input)
 }
 
 func mcpProjectDisplayName(prj store.ProjectRecord) string {
@@ -117,17 +75,6 @@ func mcpProjectDisplayName(prj store.ProjectRecord) string {
 		return trimmed
 	}
 	return prj.ProjectID
-}
-
-func (s *Server) mcpWorkspaceProject(ws store.WorkspaceRecord) (store.ProjectRecord, bool) {
-	if strings.TrimSpace(ws.ProjectID) == "" {
-		return store.ProjectRecord{}, false
-	}
-	prj, ok := s.projectForWorkspace(ws.ProjectID)
-	if !ok {
-		return store.ProjectRecord{}, false
-	}
-	return prj, true
 }
 
 func mcpWorkspaceKind(ws store.WorkspaceRecord) string {
@@ -184,26 +131,6 @@ func mcpWorkspaceLabels(ws store.WorkspaceRecord) []any {
 	return out
 }
 
-func (s *Server) mcpWorkspaceLastUserMessageAt(workspaceID string) any {
-	agents, err := s.store.ListAgents()
-	if err != nil {
-		return nil
-	}
-	latest := ""
-	for _, rec := range agents {
-		if rec.WorkspaceID != workspaceID || rec.ArchivedAt != nil {
-			continue
-		}
-		if rec.LastUserMessageAt != nil {
-			latest = laterRFC3339(latest, strings.TrimSpace(*rec.LastUserMessageAt))
-		}
-	}
-	if latest == "" {
-		return nil
-	}
-	return latest
-}
-
 func (s *Server) mcpWorkspaceSummary(ws store.WorkspaceRecord, prj store.ProjectRecord, hasPrj bool) map[string]any {
 	kind := mcpWorkspaceKind(ws)
 	isolation := mcpWorkspaceIsolation(ws, kind)
@@ -225,7 +152,7 @@ func (s *Server) mcpWorkspaceSummary(ws store.WorkspaceRecord, prj store.Project
 		"kind":        kind,
 		"title":       title,
 		"background":  ws.Background,
-		"metadata":    mcpCloneMetadata(ws.Metadata),
+		"metadata":    cloneWorkspaceMetadata(ws.Metadata),
 	}
 	if ws.ParentWorkspaceID != "" {
 		out["parentWorkspaceId"] = ws.ParentWorkspaceID
@@ -272,7 +199,7 @@ func (s *Server) mcpWorkspaceDiscoveryItem(ws store.WorkspaceRecord, prj store.P
 	return row
 }
 
-func (s *Server) mcpWorkspaceInspect(ws store.WorkspaceRecord, prj store.ProjectRecord, hasPrj bool) map[string]any {
+func (s *Server) mcpWorkspaceInspect(ws store.WorkspaceRecord, prj store.ProjectRecord, hasPrj bool, lastUserMessageAt any) map[string]any {
 	kind := mcpWorkspaceKind(ws)
 	isolation := mcpWorkspaceIsolation(ws, kind)
 	projectID := any(nil)
@@ -318,12 +245,12 @@ func (s *Server) mcpWorkspaceInspect(ws store.WorkspaceRecord, prj store.Project
 		"baseBranch":        baseBranch,
 		"background":        ws.Background,
 		"labels":            mcpWorkspaceLabels(ws),
-		"metadata":          mcpCloneMetadata(ws.Metadata),
+		"metadata":          cloneWorkspaceMetadata(ws.Metadata),
 		"status":            status,
 		"activityAt":        activityAt,
 		"createdAt":         createdAt,
 		"updatedAt":         updatedAt,
-		"lastUserMessageAt": s.mcpWorkspaceLastUserMessageAt(ws.WorkspaceID),
+		"lastUserMessageAt": lastUserMessageAt,
 	}
 	if ws.ParentWorkspaceID != "" {
 		out["parentWorkspaceId"] = ws.ParentWorkspaceID
@@ -428,7 +355,6 @@ func (r *mcpServerRuntime) mcpListWorkspaces(input map[string]any) (map[string]a
 	if err := r.mcpCheckWorkspaceServerID(input); err != nil {
 		return nil, err
 	}
-	s := r.s
 	query := strings.TrimSpace(mcpStringField(input, "query"))
 	projectID := strings.TrimSpace(mcpStringField(input, "projectId"))
 	cwdFilter := strings.TrimSpace(mcpStringField(input, "cwd"))
@@ -440,12 +366,11 @@ func (r *mcpServerRuntime) mcpListWorkspaces(input map[string]any) (map[string]a
 	if limit > 100 {
 		limit = 100
 	}
-	projects, _ := s.store.ListProjects()
-	prjByID := make(map[string]store.ProjectRecord, len(projects))
-	for _, prj := range projects {
-		prjByID[prj.ProjectID] = prj
+	catalog, err := r.s.queries().workspaceCatalog()
+	if err != nil {
+		return nil, err
 	}
-	workspaces, err := s.store.ListWorkspaces()
+	lastMessages, err := r.s.queries().workspaceLastUserMessages()
 	if err != nil {
 		return nil, err
 	}
@@ -455,8 +380,8 @@ func (r *mcpServerRuntime) mcpListWorkspaces(input map[string]any) (map[string]a
 		recency int64
 		id      string
 	}
-	matched := make([]rankedRow, 0, len(workspaces))
-	for _, ws := range workspaces {
+	matched := make([]rankedRow, 0, len(catalog.Workspaces))
+	for _, ws := range catalog.Workspaces {
 		if ws.ArchivedAt != nil {
 			continue
 		}
@@ -465,7 +390,7 @@ func (r *mcpServerRuntime) mcpListWorkspaces(input map[string]any) (map[string]a
 		}
 		prj, hasPrj := store.ProjectRecord{}, false
 		if trimmed := strings.TrimSpace(ws.ProjectID); trimmed != "" {
-			if found, ok := prjByID[trimmed]; ok && found.ArchivedAt == nil {
+			if found, ok := catalog.ProjectByID[trimmed]; ok && found.ArchivedAt == nil {
 				prj, hasPrj = found, true
 			} else if ok && found.ArchivedAt != nil {
 				continue
@@ -477,14 +402,18 @@ func (r *mcpServerRuntime) mcpListWorkspaces(input map[string]any) (map[string]a
 		if cwdFilter != "" && !mcpPathMatchesFilter(cwdFilter, ws.Cwd) {
 			continue
 		}
-		row := s.mcpWorkspaceDiscoveryItem(ws, prj, hasPrj)
+		row := r.s.mcpWorkspaceDiscoveryItem(ws, prj, hasPrj)
 		rank, ok := mcpWorkspaceMatchRank(ws, prj, hasPrj, row, query)
 		if !ok {
 			continue
 		}
+		var lastMessage any
+		if value := lastMessages[ws.WorkspaceID]; value != "" {
+			lastMessage = value
+		}
 		matched = append(matched, rankedRow{
 			row: row, rank: rank,
-			recency: mcpWorkspaceRecencyMillis(ws, s.mcpWorkspaceLastUserMessageAt(ws.WorkspaceID)),
+			recency: mcpWorkspaceRecencyMillis(ws, lastMessage),
 			id:      ws.WorkspaceID,
 		})
 	}
@@ -518,20 +447,20 @@ func (r *mcpServerRuntime) mcpInspectWorkspace(ctx context.Context, input map[st
 	if err != nil {
 		return nil, err
 	}
-	ws, ok := r.s.workspaceRecord(workspaceID)
-	if !ok || ws.ArchivedAt != nil {
+	result, err := r.s.queries().workspaceInspect(workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if !result.Found || result.Archived {
 		return nil, fmt.Errorf("Workspace %s not found", workspaceID)
 	}
-	r.s.refreshWorkspaceStatusBuckets()
-	prj, hasPrj := r.s.mcpWorkspaceProject(ws)
-	return r.s.mcpWorkspaceInspect(ws, prj, hasPrj), nil
+	return r.s.mcpWorkspaceInspect(result.Workspace, result.Project, result.HasProject, result.LastUserMessageAt), nil
 }
 
 func (r *mcpServerRuntime) mcpCreateWorkspace(ctx context.Context, input map[string]any) (map[string]any, error) {
 	if err := r.mcpCheckWorkspaceServerID(input); err != nil {
 		return nil, err
 	}
-	s := r.s
 	isolation := strings.TrimSpace(mcpStringField(input, "isolation"))
 	pathValue := strings.TrimSpace(mcpStringField(input, "path"))
 	projectID := strings.TrimSpace(mcpStringField(input, "projectId"))
@@ -556,18 +485,7 @@ func (r *mcpServerRuntime) mcpCreateWorkspace(ctx context.Context, input map[str
 		}
 		title = &trimmed
 	}
-	var metadataPatch map[string]any
-	if value, present := input["metadata"]; present {
-		parsed, err := mcpWorkspaceMetadataPatch(value)
-		if err != nil {
-			return nil, err
-		}
-		metadataPatch = parsed
-	}
-	initialMetadata := map[string]any{}
-	if metadataPatch != nil {
-		initialMetadata = mcpApplyMetadataPatch(nil, metadataPatch)
-	}
+	metadataRaw, metadataPresent := input["metadata"]
 
 	worktreeOptionsPresent := mode != "" || worktreeSlug != "" || branchName != "" || baseBranch != "" || branch != "" || hasPR || forge != ""
 
@@ -580,27 +498,22 @@ func (r *mcpServerRuntime) mcpCreateWorkspace(ctx context.Context, input map[str
 			return nil, errors.New("path is required for local isolation")
 		}
 		cwd := expandUserPath(pathValue)
-		info, err := os.Stat(cwd)
-		if err != nil || !info.IsDir() {
+		if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
 			return nil, fmt.Errorf("Directory not found: %s", cwd)
 		}
-		prj, ws, err := s.createWorkspaceForDirectory(cwd, projectID)
+		result, err := r.s.commands().createWorkspace(ctx, workspaceCreateInput{
+			Isolation:   "local",
+			Path:        cwd,
+			ProjectID:   projectID,
+			Title:       title,
+			MetadataRaw: metadataRaw,
+			MetadataSet: metadataPresent,
+			Background:  background,
+		})
 		if err != nil {
 			return nil, err
 		}
-		s.adoptWorktreePlacement(ctx, &ws)
-		ws.Title = title
-		if metadataPatch != nil {
-			ws.Metadata = mcpApplyMetadataPatch(ws.Metadata, metadataPatch)
-		}
-		ws.Background = background
-		if err := s.store.UpsertWorkspace(ws); err != nil {
-			return nil, err
-		}
-		s.announceProject(prj)
-		s.broadcastWorkspaceUpsertStatus(ws, prj, "")
-		s.broadcastCheckoutStatusUpdate(ctx, ws.Cwd)
-		return s.mcpWorkspaceSummary(ws, prj, true), nil
+		return r.s.mcpWorkspaceSummary(result.Workspace, result.Project, result.HasProject), nil
 
 	case "worktree":
 		switch modeOrDefault(mode) {
@@ -628,19 +541,6 @@ func (r *mcpServerRuntime) mcpCreateWorkspace(ctx context.Context, input map[str
 		if pathValue == "" && projectID == "" {
 			return nil, errors.New("path or projectId is required for worktree isolation")
 		}
-		sourceRoot := ""
-		if projectID != "" {
-			sourceRoot = strings.TrimSpace(s.projectRootByID(projectID))
-			if sourceRoot == "" && pathValue == "" {
-				return nil, fmt.Errorf("Project not found: %s", projectID)
-			}
-		}
-		if pathValue != "" {
-			sourceRoot = expandUserPath(pathValue)
-			if info, err := os.Stat(sourceRoot); err != nil || !info.IsDir() {
-				return nil, fmt.Errorf("Directory not found: %s", sourceRoot)
-			}
-		}
 		var action, refName, intentBranchName string
 		var checkoutSource *sourceCheckoutSource
 		switch modeOrDefault(mode) {
@@ -656,20 +556,20 @@ func (r *mcpServerRuntime) mcpCreateWorkspace(ctx context.Context, input map[str
 			checkoutSource = &sourceCheckoutSource{Number: prNumber, Forge: forge}
 		}
 		intentInput := worktreeSourceIntentInput(action, refName, baseBranch, intentBranchName, worktreeSlug, checkoutSource)
-		ws, prj, err := s.createWorktreeWorkspaceWithProject(ctx, sourceRoot, projectID, intentInput, nil, true)
+		result, err := r.s.commands().createWorkspace(ctx, workspaceCreateInput{
+			Isolation:   "worktree",
+			Path:        pathValue,
+			ProjectID:   projectID,
+			Worktree:    intentInput,
+			Title:       title,
+			MetadataRaw: metadataRaw,
+			MetadataSet: metadataPresent,
+			Background:  background,
+		})
 		if err != nil {
 			return nil, err
 		}
-		ws.Title = title
-		if metadataPatch != nil {
-			ws.Metadata = mcpApplyMetadataPatch(ws.Metadata, metadataPatch)
-		}
-		ws.Background = background
-		if err := s.store.UpsertWorkspace(ws); err != nil {
-			return nil, err
-		}
-		s.broadcastWorkspaceUpsertStatus(ws, prj, "")
-		return s.mcpWorkspaceSummary(ws, prj, true), nil
+		return r.s.mcpWorkspaceSummary(result.Workspace, result.Project, result.HasProject), nil
 
 	case "managed":
 		if pathValue != "" {
@@ -681,31 +581,17 @@ func (r *mcpServerRuntime) mcpCreateWorkspace(ctx context.Context, input map[str
 		if worktreeOptionsPresent {
 			return nil, errors.New("Worktree options require isolation worktree")
 		}
-		workspaceID := store.NewWorkspaceID()
-		cwd := filepath.Join(s.homeDir, "workspaces", workspaceID)
-		if err := os.MkdirAll(cwd, 0o755); err != nil {
+		result, err := r.s.commands().createWorkspace(ctx, workspaceCreateInput{
+			Isolation:   "managed",
+			Title:       title,
+			MetadataRaw: metadataRaw,
+			MetadataSet: metadataPresent,
+			Background:  background,
+		})
+		if err != nil {
 			return nil, err
 		}
-		now := time.Now().UTC().Format(time.RFC3339Nano)
-		displayName := "New workspace"
-		ws := store.WorkspaceRecord{
-			WorkspaceID:             workspaceID,
-			ProjectID:               "",
-			Cwd:                     cwd,
-			Kind:                    "directory",
-			DisplayName:             displayName,
-			Title:                   title,
-			Metadata:                initialMetadata,
-			Background:              background,
-			IsBySpaceOwnedDirectory: true,
-			CreatedAt:               now,
-			UpdatedAt:               now,
-		}
-		if err := s.store.UpsertWorkspace(ws); err != nil {
-			_ = os.RemoveAll(cwd)
-			return nil, err
-		}
-		return s.mcpWorkspaceSummary(ws, store.ProjectRecord{}, false), nil
+		return r.s.mcpWorkspaceSummary(result.Workspace, result.Project, result.HasProject), nil
 	}
 	return nil, fmt.Errorf("Unknown workspace isolation %q", isolation)
 }
@@ -718,7 +604,6 @@ func modeOrDefault(mode string) string {
 }
 
 func (r *mcpServerRuntime) mcpRenameWorkspace(ctx context.Context, input map[string]any) (map[string]any, error) {
-	s := r.s
 	workspaceID, err := r.mcpResolveWorkspaceID(ctx, input)
 	if err != nil {
 		return nil, err
@@ -731,28 +616,10 @@ func (r *mcpServerRuntime) mcpRenameWorkspace(ctx context.Context, input map[str
 	if title == "" {
 		return nil, errors.New("title is required")
 	}
-	ws, found := s.workspaceRecord(workspaceID)
-	if !found {
-		return nil, fmt.Errorf("Workspace %s not found", workspaceID)
-	}
-	if ws.ArchivedAt != nil {
-		return nil, fmt.Errorf("Workspace %s is archived", workspaceID)
-	}
-	updated, err := s.store.UpdateWorkspace(workspaceID, func(rec *store.WorkspaceRecord) error {
-		if rec.ArchivedAt != nil {
-			return fmt.Errorf("Workspace %s is archived", workspaceID)
-		}
-		rec.Title = &title
-		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		return nil
-	})
+	_, err = r.s.commands().renameWorkspace(workspaceID, title)
 	if err != nil {
 		return nil, err
 	}
-	if updated == nil {
-		return nil, fmt.Errorf("Workspace %s not found", workspaceID)
-	}
-	s.mcpBroadcastWorkspaceUpdate(*updated)
 	return map[string]any{
 		"success":     true,
 		"workspaceId": workspaceID,
@@ -764,7 +631,6 @@ func (r *mcpServerRuntime) mcpUpdateWorkspace(ctx context.Context, input map[str
 	if err := r.mcpCheckWorkspaceServerID(input); err != nil {
 		return nil, err
 	}
-	s := r.s
 	workspaceID, resolveErr := r.mcpResolveWorkspaceID(ctx, input)
 	if resolveErr != nil {
 		return nil, resolveErr
@@ -798,82 +664,30 @@ func (r *mcpServerRuntime) mcpUpdateWorkspace(ctx context.Context, input map[str
 		if value == nil {
 			return nil, errors.New("metadata must be an object")
 		}
-		parsed, err := mcpWorkspaceMetadataPatch(value)
+		parsed, err := workspaceMetadataPatch(value)
 		if err != nil {
 			return nil, err
 		}
 		metadataPatch = parsed
 	}
-	ws, found := s.workspaceRecord(workspaceID)
-	if !found {
-		return nil, fmt.Errorf("Workspace %s not found", workspaceID)
+	commandInput := workspaceUpdateInput{
+		WorkspaceID: workspaceID,
+		HasTitle:    hasTitle,
+		HasMetadata: hasMetadata,
+		Metadata:    metadataPatch,
 	}
-	if ws.ArchivedAt != nil {
-		return nil, fmt.Errorf("Workspace %s is archived", workspaceID)
+	if hasTitle && !clearTitle {
+		commandInput.Title = newTitle
 	}
-	updated, err := s.store.UpdateWorkspace(workspaceID, func(rec *store.WorkspaceRecord) error {
-		if rec.ArchivedAt != nil {
-			return fmt.Errorf("Workspace %s is archived", workspaceID)
-		}
-		if hasTitle {
-			if clearTitle {
-				rec.Title = nil
-			} else {
-				rec.Title = newTitle
-			}
-		}
-		if hasMetadata {
-			rec.Metadata = mcpApplyMetadataPatch(rec.Metadata, metadataPatch)
-		}
-		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		return nil
-	})
+	updated, err := r.s.commands().updateWorkspace(commandInput)
 	if err != nil {
 		return nil, err
 	}
-	if updated == nil {
-		return nil, fmt.Errorf("Workspace %s not found", workspaceID)
+	prj, hasPrj, err := r.s.queries().workspaceProject(updated)
+	if err != nil {
+		return nil, err
 	}
-	s.mcpBroadcastWorkspaceUpdate(*updated)
-	prj, hasPrj := s.mcpWorkspaceProject(*updated)
-	return s.mcpWorkspaceSummary(*updated, prj, hasPrj), nil
-}
-
-func (s *Server) mcpBroadcastWorkspaceUpdate(ws store.WorkspaceRecord) {
-	if prj, ok := s.mcpWorkspaceProject(ws); ok {
-		s.broadcastWorkspaceUpsert(ws, prj)
-	}
-}
-
-func (r *mcpServerRuntime) mcpCheckWorkspaceServerID(input map[string]any) error {
-	return r.mcpCheckHostServerID(input)
-}
-
-func (s *Server) mcpWorkspaceAgentIDs(workspaceID string) []string {
-	seen := map[string]struct{}{}
-	agents, _ := s.store.ListAgents()
-	for _, rec := range agents {
-		if rec.WorkspaceID == workspaceID && rec.ArchivedAt == nil {
-			seen[rec.ID] = struct{}{}
-		}
-	}
-	s.mu.Lock()
-	for id, mp := range s.agents {
-		if mp == nil {
-			continue
-		}
-		rec := mp.recordSnapshot()
-		if rec.WorkspaceID == workspaceID && rec.ArchivedAt == nil {
-			seen[id] = struct{}{}
-		}
-	}
-	s.mu.Unlock()
-	ids := make([]string, 0, len(seen))
-	for id := range seen {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
+	return r.s.mcpWorkspaceSummary(updated, prj, hasPrj), nil
 }
 
 func mcpDirectoryIsEmpty(path string) bool {
@@ -885,13 +699,15 @@ func mcpDirectoryIsEmpty(path string) bool {
 }
 
 func (r *mcpServerRuntime) mcpArchiveWorkspace(ctx context.Context, input map[string]any) (*mcp.CallToolResult, map[string]any, error) {
-	s := r.s
 	workspaceID := strings.TrimSpace(mcpStringField(input, "workspaceId"))
 	if workspaceID == "" {
 		return nil, nil, errors.New("workspaceId is required")
 	}
 	force := mcpBoolField(input, "force")
-	ws, ok := s.workspaceRecord(workspaceID)
+	ws, ok, err := r.s.queries().workspaceRecord(workspaceID)
+	if err != nil {
+		return nil, nil, err
+	}
 	if !ok || ws.ArchivedAt != nil {
 		return nil, nil, fmt.Errorf("Workspace not found: %s", workspaceID)
 	}
@@ -899,37 +715,29 @@ func (r *mcpServerRuntime) mcpArchiveWorkspace(ctx context.Context, input map[st
 		message := "Workspace directory is not empty."
 		return mcpBlockedArchiveResult(workspaceID, "directory.not_empty", message), nil, nil
 	}
-	archivedAgentIDs := s.mcpWorkspaceAgentIDs(workspaceID)
-	run := s.reserveWorkspaceOperation(ctx, archiveOperation, []string{workspaceID}, force, "", "mcp:"+workspaceID)
-	result := run()
+	result := r.s.commands().archiveWorkspace(ctx, workspaceArchiveRequest{
+		WorkspaceID:            workspaceID,
+		Force:                  force,
+		ArchiveID:              "mcp_" + randomHex(8),
+		DeleteManagedDirectory: ws.IsBySpaceOwnedDirectory,
+	})
+	if result.canceled {
+		return nil, nil, context.Canceled
+	}
 	if result.err != nil {
 		if errors.Is(result.err, errArchiveNeedsConfirmation) {
 			return mcpBlockedArchiveResult(workspaceID, "worktree.uncommitted_changes", result.err.Error()), nil, nil
 		}
 		return nil, nil, result.err
 	}
-	removedDirectory := false
-	if ws.IsBySpaceOwnedWorktree {
-		if _, statErr := os.Stat(ws.Cwd); os.IsNotExist(statErr) {
-			removedDirectory = true
-		}
-	}
-	if ws.IsBySpaceOwnedDirectory {
-		if err := os.RemoveAll(ws.Cwd); err == nil {
-			removedDirectory = true
-		}
-	}
-	archivedIDs := make([]any, 0, len(archivedAgentIDs))
-	for _, id := range archivedAgentIDs {
-		rec, getErr := s.store.GetAgent(id)
-		if getErr == nil && rec != nil && (rec.ArchivedAt != nil || rec.WorkspaceID == workspaceID) {
-			archivedIDs = append(archivedIDs, id)
-		}
+	archivedIDs := make([]any, len(result.archivedAgentIDs))
+	for i, id := range result.archivedAgentIDs {
+		archivedIDs[i] = id
 	}
 	out := map[string]any{
 		"workspaceId":      workspaceID,
 		"archivedAgentIds": archivedIDs,
-		"removedDirectory": removedDirectory,
+		"removedDirectory": result.removedDirectory,
 	}
 	if result.left != nil {
 		out["directoryLeftBehind"] = map[string]any{

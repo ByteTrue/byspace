@@ -152,7 +152,7 @@ func TestScopedPiCatalogCacheTracksEnvironment(t *testing.T) {
 	for _, model := range []string{"one", "two"} {
 		config["env"].(map[string]any)["SCOPED_PI_MODEL"] = model
 		s.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"pi": config}})
-		got := s.probePiModelsInCwd(t.Context(), cwd)
+		got := s.discoveredModels(t.Context(), "pi", cwd)
 		if len(got) != 1 || got[0].ID != "fixture/"+model {
 			t.Fatalf("catalog for %s = %+v", model, got)
 		}
@@ -217,7 +217,7 @@ func TestScopedDerivedUsageScopeTracksInheritedEnvironment(t *testing.T) {
 		t.Helper()
 		s.store.SaveDaemonConfig(config)
 		entry := s.providerConfigFor("derived-usage")
-		got, err := usageScope(providers.LaunchConfig{Provider: "derived-usage", ProviderConfig: entry, Env: s.agentEnv(store.AgentRecord{Provider: "derived-usage"})})
+		got, err := usageScope(s.providerLaunchConfig("derived-usage", entry, s.homeDir))
 		if err != nil {
 			t.Fatal(err)
 		}

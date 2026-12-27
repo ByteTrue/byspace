@@ -37,7 +37,9 @@ function makeRuntime(input: {
         return null;
       }
       return {
-        scheduleList: async () => ({ requestId: "test-request", schedules, error: null }),
+        schedules: {
+          scheduleList: async () => ({ requestId: "test-request", schedules, error: null }),
+        },
       };
     },
   };

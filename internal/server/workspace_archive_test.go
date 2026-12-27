@@ -32,14 +32,16 @@ func createTestWorktree(t *testing.T, srv *Server) string {
 }
 
 func TestAdoptWorktreePlacementClassifiesExternalLinkedWorktree(t *testing.T) {
-	srv := newCleanTestServer(t)
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
 	repo, wt := createExternalTestWorktree(t)
 
 	rec := &store.WorkspaceRecord{
 		WorkspaceID: "ws_external", ProjectID: "p", Cwd: wt, Kind: "local_checkout",
 		DisplayName: "feature", CreatedAt: "2026-01-01T00:00:00Z",
 	}
-	srv.adoptWorktreePlacement(context.Background(), rec)
+	if err := srv.adoptWorktreePlacement(context.Background(), rec); err != nil {
+		t.Fatal(err)
+	}
 	if rec.Kind != "worktree" {
 		t.Fatalf("kind = %q, want worktree", rec.Kind)
 	}
@@ -58,7 +60,7 @@ func TestAdoptWorktreePlacementClassifiesExternalLinkedWorktree(t *testing.T) {
 // this from the scope plus the records on disk; the Go port only deleted when the client sent
 // deleteWorktreeFromDisk, which no client ever does, so worktrees accumulated forever.
 func TestArchiveWorkspacesDeletesUnreferencedWorktree(t *testing.T) {
-	srv := newCleanTestServer(t)
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
 	wtPath := createTestWorktree(t, srv)
 	repoRoot := workspace.WorktreeMainRepoRoot(context.Background(), wtPath)
 	if repoRoot == "" {
@@ -109,22 +111,31 @@ func TestArchiveWorkspacesRemovesStaleOwnedWorktreeDirectory(t *testing.T) {
 	}
 }
 
-// A second workspace on the same checkout keeps the directory alive. This is the Model B flow the
-// sidebar offers, and deleting on the first archive destroys an open working tree.
+// A nested workspace on the same worktree keeps the directory alive. ADR-0001 allows only one
+// active workspace per directory, so the remaining reference is a workspace on a subdirectory
+// backed by the same worktree; deleting on the first archive would destroy its working tree.
 func TestArchiveWorkspacesKeepsWorktreeWithSiblingWorkspace(t *testing.T) {
-	srv := newCleanTestServer(t)
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
 	wtPath := createTestWorktree(t, srv)
 	repoRoot := workspace.WorktreeMainRepoRoot(context.Background(), wtPath)
 	if repoRoot == "" {
 		t.Fatal("worktree is not attached to a repository")
 	}
+	nestedPath := filepath.Join(wtPath, "nested")
 
-	for _, id := range []string{"ws_1", "ws_2"} {
-		if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
-			WorkspaceID: id, ProjectID: "p", Cwd: wtPath, Kind: "worktree",
+	for _, rec := range []store.WorkspaceRecord{
+		{
+			WorkspaceID: "ws_1", ProjectID: "p", Cwd: wtPath, Kind: "worktree",
 			DisplayName: "w", CreatedAt: "2026-01-01T00:00:00Z",
 			WorktreeRoot: &wtPath, MainRepoRoot: &repoRoot, IsBySpaceOwnedWorktree: true,
-		}); err != nil {
+		},
+		{
+			WorkspaceID: "ws_2", ProjectID: "p", Cwd: nestedPath, Kind: "worktree",
+			DisplayName: "w", CreatedAt: "2026-01-01T00:00:00Z",
+			WorktreeRoot: &wtPath, MainRepoRoot: &repoRoot, IsBySpaceOwnedWorktree: true,
+		},
+	} {
+		if err := srv.store.UpsertWorkspace(rec); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -135,7 +146,7 @@ func TestArchiveWorkspacesKeepsWorktreeWithSiblingWorkspace(t *testing.T) {
 		t.Fatalf("no delete was expected, got: %s", message.Reason)
 	}
 	if _, err := os.Stat(wtPath); err != nil {
-		t.Fatalf("worktree of a live sibling workspace was deleted: %v", err)
+		t.Fatalf("worktree of a live nested workspace was deleted: %v", err)
 	}
 
 	// The last reference is gone now, so the directory is garbage.
@@ -150,7 +161,7 @@ func TestArchiveWorkspacesKeepsWorktreeWithSiblingWorkspace(t *testing.T) {
 }
 
 func TestArchiveWorkspacesKeepsExternalLinkedWorktree(t *testing.T) {
-	srv := newCleanTestServer(t)
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
 	repo, wt := createExternalTestWorktree(t)
 	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
 		WorkspaceID: "ws_external", ProjectID: "p", Cwd: wt, Kind: "worktree",
@@ -172,7 +183,7 @@ func TestArchiveWorkspacesKeepsExternalLinkedWorktree(t *testing.T) {
 
 // A checkout the user made by hand is not BySpace's to delete, however it is anchored.
 func TestArchiveWorkspacesKeepsForeignCheckout(t *testing.T) {
-	srv := newCleanTestServer(t)
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
 	dir := t.TempDir()
 	gitInit(t, dir)
 
@@ -193,31 +204,38 @@ func TestArchiveWorkspacesKeepsForeignCheckout(t *testing.T) {
 	}
 }
 
-// worktreeArchiveTargets decides what a byspace_worktree_archive_request covers. scope "worktree"
-// takes every workspace on the directory; the default takes exactly one, preferring the record that
-// calls itself a worktree.
+// worktreeArchiveTargets decides what a workspace.worktree.archive.request covers. scope "worktree"
+// takes every workspace matching the checked-out worktree; the default takes exactly one,
+// preferring the record that calls itself a worktree.
 func TestWorktreeArchiveTargetsScope(t *testing.T) {
-	srv := newCleanTestServer(t)
-	dir := t.TempDir()
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
+	worktreeRoot := t.TempDir()
+	dirA, dirB := filepath.Join(worktreeRoot, "a"), filepath.Join(worktreeRoot, "b")
+	for _, dir := range []string{dirA, dirB} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	branch := "feature"
 
 	for _, rec := range []store.WorkspaceRecord{
-		{WorkspaceID: "ws_dir", Cwd: dir, Kind: "directory", DisplayName: "d", CreatedAt: "2026-01-01T00:00:00Z"},
-		{WorkspaceID: "ws_wt", Cwd: dir, Kind: "worktree", DisplayName: "w", CreatedAt: "2026-01-01T00:00:00Z"},
+		{WorkspaceID: "ws_dir", ProjectID: "p1", Cwd: dirA, Kind: "directory", DisplayName: "d", CreatedAt: "2026-01-01T00:00:00Z", WorktreeRoot: &worktreeRoot, Branch: &branch},
+		{WorkspaceID: "ws_wt", ProjectID: "p2", Cwd: dirB, Kind: "worktree", DisplayName: "w", CreatedAt: "2026-01-01T00:00:00Z", WorktreeRoot: &worktreeRoot, Branch: &branch},
 	} {
 		if err := srv.store.UpsertWorkspace(rec); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	one := srv.worktreeArchiveTargets(dir, "", "", "", "")
+	one := srv.worktreeArchiveTargets("", worktreeRoot, branch, "", "")
 	if len(one) != 1 || one[0] != "ws_wt" {
 		t.Fatalf("default scope = %v, want [ws_wt]", one)
 	}
-	all := srv.worktreeArchiveTargets(dir, "", "", "", "worktree")
+	all := srv.worktreeArchiveTargets("", worktreeRoot, branch, "", "worktree")
 	if len(all) != 2 {
 		t.Fatalf("worktree scope = %v, want both records", all)
 	}
-	named := srv.worktreeArchiveTargets(dir, "", "", "ws_dir", "worktree")
+	named := srv.worktreeArchiveTargets("", worktreeRoot, branch, "ws_dir", "worktree")
 	if len(named) != 1 || named[0] != "ws_dir" {
 		t.Fatalf("explicit workspaceId = %v, want [ws_dir]", named)
 	}

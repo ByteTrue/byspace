@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/daemonapi"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/selfupdate"
 )
@@ -17,34 +18,29 @@ import (
 // checksum, installs it, and holds the pending-restart state every door renders. Installing never
 // restarts the daemon — the running image keeps serving until a restart hands off to a successor.
 
-// Phases of a run in flight, rendered by every door.
+// Phases and update snapshots are shared with local doors through internal/daemonapi.
 const (
-	UpdatePhaseIdle        = "idle"
-	UpdatePhaseChecking    = "checking"
-	UpdatePhaseDownloading = "downloading"
-	UpdatePhaseInstalling  = "installing"
-	UpdatePhaseComplete    = "complete"
+	UpdatePhaseIdle        = daemonapi.UpdatePhaseIdle
+	UpdatePhaseChecking    = daemonapi.UpdatePhaseChecking
+	UpdatePhaseDownloading = daemonapi.UpdatePhaseDownloading
+	UpdatePhaseInstalling  = daemonapi.UpdatePhaseInstalling
+	UpdatePhaseComplete    = daemonapi.UpdatePhaseComplete
 )
 
 // Why an install was refused. A refusal never touches the executable.
 const (
-	UpdateRefusalNotReleaseBuild = "not_a_release_build"
-	UpdateRefusalNotNewer        = "not_newer"
-	UpdateRefusalChecksumMissing = "checksum_missing"
-	UpdateRefusalAlreadyUpdating = "already_updating"
+	UpdateRefusalNotReleaseBuild = daemonapi.UpdateRefusalNotReleaseBuild
+	UpdateRefusalNotNewer        = daemonapi.UpdateRefusalNotNewer
+	UpdateRefusalChecksumMissing = daemonapi.UpdateRefusalChecksumMissing
+	UpdateRefusalAlreadyUpdating = daemonapi.UpdateRefusalAlreadyUpdating
 )
 
 // updateProgressInterval keeps byte progress from flooding the socket: a download reads in 32 KB
 // chunks, which would be thousands of frames for one release.
 const updateProgressInterval = 100 * time.Millisecond
 
-// UpdateProgress is one report of a run in flight: the phase, and while downloading the bytes so
-// far. Every door renders it; the CLI streams it to the terminal.
-type UpdateProgress struct {
-	Phase           string
-	DownloadedBytes int64
-	TotalBytes      int64
-}
+// UpdateProgress is one report of a run in flight.
+type UpdateProgress = daemonapi.UpdateProgress
 
 // UpdateOutcome is what one check or install did. Why a run failed travels in the state, so
 // every door reads one snapshot rather than a per-request error.
@@ -53,19 +49,8 @@ type UpdateOutcome struct {
 	Refusal   string
 }
 
-// UpdateState is the snapshot every door renders: what this build runs, what is installed and
-// waiting for a restart, and what the last lookup found.
-type UpdateState struct {
-	CurrentVersion   string  `json:"currentVersion"`
-	InstalledVersion *string `json:"installedVersion"`
-	PendingRestart   bool    `json:"pendingRestart"`
-	LatestVersion    *string `json:"latestVersion"`
-	UpdateAvailable  bool    `json:"updateAvailable"`
-	Phase            string  `json:"phase"`
-	DownloadedBytes  int64   `json:"downloadedBytes"`
-	TotalBytes       int64   `json:"totalBytes"`
-	Error            *string `json:"error"`
-}
+// UpdateState is the snapshot every door renders.
+type UpdateState = daemonapi.UpdateState
 
 // UpdateCore is the update the daemon owns: it looks the newest release up, verifies the download
 // against the published checksum, installs it over one executable, and holds the state every door

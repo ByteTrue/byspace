@@ -4,6 +4,7 @@ import {
   FileEditorModel,
   getFileConflictCallout,
   type FileEditorClock,
+  type FileEditorTimerHandle,
   type FileEditorFile,
   type FileEditorObservation,
   type FileEditorSession,
@@ -13,9 +14,9 @@ import {
 class TestClock implements FileEditorClock {
   private callback: (() => void) | null = null;
 
-  setTimeout(callback: () => void): ReturnType<typeof setTimeout> {
+  setTimeout(callback: () => void): FileEditorTimerHandle {
     this.callback = callback;
-    return 1 as unknown as ReturnType<typeof setTimeout>;
+    return 1;
   }
 
   clearTimeout(): void {

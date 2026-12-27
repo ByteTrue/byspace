@@ -113,12 +113,12 @@ func resolveAgentID(ctx context.Context, ws cliWS, prefix string) (string, error
 		return "", errors.New("agent-id is required")
 	}
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "fetch_agents_request",
+		"type":      "agent.list.request",
 		"requestId": "cli_attach_list",
 	}); err != nil {
 		return "", err
 	}
-	resp, err := waitSessionResp(ctx, ws, "fetch_agents_response", "")
+	resp, err := waitSessionResp(ctx, ws, "agent.list.response", "")
 	if err != nil {
 		return "", err
 	}
@@ -158,13 +158,13 @@ func resolveAgentID(ctx context.Context, ws cliWS, prefix string) (string, error
 // printTimelineHistory prints the timeline the agent already has.
 func printTimelineHistory(ctx context.Context, ws cliWS, agentID string, stdout io.Writer) error {
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "fetch_agent_timeline_request",
+		"type":      "agent.timeline.get.request",
 		"requestId": "cli_attach_timeline",
 		"agentId":   agentID,
 	}); err != nil {
 		return err
 	}
-	resp, err := waitSessionResp(ctx, ws, "fetch_agent_timeline_response", "")
+	resp, err := waitSessionResp(ctx, ws, "agent.timeline.get.response", "")
 	if err != nil {
 		return err
 	}

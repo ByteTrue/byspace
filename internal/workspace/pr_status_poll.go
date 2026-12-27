@@ -53,6 +53,13 @@ type PRStatusListener struct {
 	OnError  func(err error)
 }
 
+// listenerDelivery pairs a registered listener with its id so fanout can recheck membership after
+// a callback releases a sibling or Close stops admission.
+type listenerDelivery struct {
+	id       int
+	listener PRStatusListener
+}
+
 type prPollTarget struct {
 	PRPollTarget
 	retainCount int
@@ -79,6 +86,9 @@ type batchRedirect struct {
 // PRStatusPoller polls the PR status of retained targets.
 type PRStatusPoller struct {
 	mu                sync.Mutex
+	ctx               context.Context
+	cancel            context.CancelFunc
+	work              sync.WaitGroup // scheduled flushes and cached listener replays
 	targets           map[string]*prPollTarget
 	nextListenerID    int
 	timer             *time.Timer
@@ -106,7 +116,10 @@ type resetLoad struct {
 
 // NewPRStatusPoller returns a poller that reads PR status the way the PR panel does.
 func NewPRStatusPoller() *PRStatusPoller {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &PRStatusPoller{
+		ctx:               ctx,
+		cancel:            cancel,
 		targets:           map[string]*prPollTarget{},
 		pausedUntilByHost: map[string]time.Time{},
 		redirects:         map[string]batchRedirect{},
@@ -149,9 +162,18 @@ func (p *PRStatusPoller) Retain(target PRPollTarget, listener PRStatusListener) 
 	if newlyRetained {
 		p.scheduleAfterLocked(t, 0)
 	} else if t.latestStatus != nil && listener.OnStatus != nil {
-		// A second listener on a running target starts from what is known.
+		// Register the replay under the same gate as scheduled work. Recheck
+		// membership after unlocking: Close or release may have won the race.
 		status := t.latestStatus
-		go listener.OnStatus(status)
+		p.work.Go(func() {
+			p.mu.Lock()
+			_, retained := t.listeners[id]
+			deliver := retained && !p.closed
+			p.mu.Unlock()
+			if deliver {
+				listener.OnStatus(status)
+			}
+		})
 	}
 
 	var once sync.Once
@@ -186,16 +208,19 @@ func (p *PRStatusPoller) PollNow(cwd string) {
 	}
 }
 
-// Close stops polling.
+// Close cancels queries and joins scheduled flushes and cached listener replays.
+// Listeners can release targets but must not wait for their own completion via Close.
 func (p *PRStatusPoller) Close() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.closed = true
 	if p.timer != nil {
 		p.timer.Stop()
 		p.timer = nil
 	}
 	p.targets = map[string]*prPollTarget{}
+	p.mu.Unlock()
+	p.cancel()
+	p.work.Wait()
 }
 
 // prPollInterval is Node's computeGithubNextInterval / computeGenericForgeNextInterval.
@@ -304,12 +329,44 @@ func (p *PRStatusPoller) armLocked() {
 	if wait < 0 {
 		wait = 0
 	}
-	p.timer = p.afterFunc(wait, func() { p.flush(context.Background()) })
+	p.timer = p.afterFunc(wait, p.runScheduledFlush)
+}
+
+// runScheduledFlush registers the timer's flush before Close can wait for it.
+func (p *PRStatusPoller) runScheduledFlush() {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.work.Add(1)
+	ctx := p.ctx
+	p.mu.Unlock()
+	defer p.work.Done()
+	p.flush(ctx)
+}
+
+// stopError reports why dispatch must stop: Close cancels p.ctx, and a direct flush may carry
+// another context.
+func (p *PRStatusPoller) stopError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return context.Canceled
+	}
+	return nil
 }
 
 // flush polls every due target: GitHub targets batched per host, the rest one by one.
 func (p *PRStatusPoller) flush(ctx context.Context) {
 	p.mu.Lock()
+	if p.closed || ctx.Err() != nil {
+		p.mu.Unlock()
+		return
+	}
 	now := p.now()
 	var due []*prPollTarget
 	for _, t := range p.targets {
@@ -329,11 +386,16 @@ func (p *PRStatusPoller) flush(ctx context.Context) {
 	groups := map[string][]batchEntry{}
 	var hosts []string
 	for _, t := range due {
+		if p.stopError(ctx) != nil {
+			return
+		}
 		if t.Forge != "github" {
 			direct = append(direct, t)
 			continue
 		}
-		p.ensureIdentity(ctx, t)
+		if !p.ensureIdentity(ctx, t) {
+			return
+		}
 		p.mu.Lock()
 		host, slug, identityErr := t.host, t.slug, t.identityErr
 		p.mu.Unlock()
@@ -352,6 +414,9 @@ func (p *PRStatusPoller) flush(ctx context.Context) {
 			hosts = append(hosts, host)
 		}
 		groups[host] = append(groups[host], batchEntry{target: t, host: host, originOwner: owner, originName: name, owner: owner, name: name})
+	}
+	if p.stopError(ctx) != nil {
+		return
 	}
 
 	var wg sync.WaitGroup
@@ -372,22 +437,33 @@ func (p *PRStatusPoller) flush(ctx context.Context) {
 	wg.Wait()
 }
 
-func (p *PRStatusPoller) ensureIdentity(ctx context.Context, t *prPollTarget) {
+func (p *PRStatusPoller) ensureIdentity(ctx context.Context, t *prPollTarget) bool {
 	p.mu.Lock()
 	resolved := t.identityResolved
 	p.mu.Unlock()
 	if resolved {
-		return
+		return p.stopError(ctx) == nil
+	}
+	if p.stopError(ctx) != nil {
+		return false
 	}
 	host, slug, err := p.resolveIdentity(ctx, t.Cwd)
 	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return false
+	}
 	t.host, t.slug, t.identityErr = host, slug, err
 	// A failed lookup (an Enterprise host gh is not signed in to) is retried on the next poll.
 	t.identityResolved = err == nil
 	p.mu.Unlock()
+	return p.stopError(ctx) == nil
 }
 
 func (p *PRStatusPoller) pollDirect(ctx context.Context, t *prPollTarget) {
+	if p.stopError(ctx) != nil {
+		return
+	}
 	status, err := p.fetchStatus(ctx, t.PRPollTarget)
 	if err != nil {
 		p.afterError(t, err)
@@ -396,43 +472,62 @@ func (p *PRStatusPoller) pollDirect(ctx context.Context, t *prPollTarget) {
 	p.afterSuccess(t, status)
 }
 
+// listenerActive reports whether fanout may still admit this listener's callback, without
+// holding the lock while the callback runs. Close marks closed before canceling p.ctx, so a
+// callback must respect closed even while cancellation is still pending.
+func (p *PRStatusPoller) listenerActive(t *prPollTarget, id int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || p.ctx.Err() != nil {
+		return false
+	}
+	_, retained := t.listeners[id]
+	return retained
+}
+
 func (p *PRStatusPoller) afterSuccess(t *prPollTarget, status map[string]any) {
 	p.mu.Lock()
-	if t.retainCount <= 0 {
+	if p.closed || t.retainCount <= 0 {
 		p.mu.Unlock()
 		return
 	}
 	t.latestStatus = status
 	t.consecutiveErrors = 0
-	listeners := make([]PRStatusListener, 0, len(t.listeners))
-	for _, listener := range t.listeners {
-		listeners = append(listeners, listener)
+	listeners := make([]listenerDelivery, 0, len(t.listeners))
+	for id, listener := range t.listeners {
+		listeners = append(listeners, listenerDelivery{id: id, listener: listener})
 	}
 	p.scheduleAfterLocked(t, prPollInterval(t.latestStatus, t.consecutiveErrors))
 	p.mu.Unlock()
-	for _, listener := range listeners {
-		if listener.OnStatus != nil {
-			listener.OnStatus(status)
+	for _, delivery := range listeners {
+		if !p.listenerActive(t, delivery.id) {
+			continue
+		}
+		if delivery.listener.OnStatus != nil {
+			delivery.listener.OnStatus(status)
 		}
 	}
 }
 
 func (p *PRStatusPoller) afterError(t *prPollTarget, err error) {
 	p.mu.Lock()
-	if t.retainCount <= 0 {
+	if p.closed || t.retainCount <= 0 {
 		p.mu.Unlock()
 		return
 	}
 	t.consecutiveErrors++
-	listeners := make([]PRStatusListener, 0, len(t.listeners))
-	for _, listener := range t.listeners {
-		listeners = append(listeners, listener)
+	listeners := make([]listenerDelivery, 0, len(t.listeners))
+	for id, listener := range t.listeners {
+		listeners = append(listeners, listenerDelivery{id: id, listener: listener})
 	}
 	p.scheduleAfterLocked(t, prPollInterval(t.latestStatus, t.consecutiveErrors))
 	p.mu.Unlock()
-	for _, listener := range listeners {
-		if listener.OnError != nil {
-			listener.OnError(err)
+	for _, delivery := range listeners {
+		if !p.listenerActive(t, delivery.id) {
+			continue
+		}
+		if delivery.listener.OnError != nil {
+			delivery.listener.OnError(err)
 		}
 	}
 }
@@ -628,6 +723,9 @@ func isGitHubRateLimitError(err error) bool {
 // runGraphQL runs one batched query. When gh fails but printed a response, the aliases that did
 // answer are returned with the error.
 func (p *PRStatusPoller) runGraphQL(ctx context.Context, cwd, query string) (map[string]json.RawMessage, error) {
+	if err := p.stopError(ctx); err != nil {
+		return nil, err
+	}
 	stdout, err := runGitHubCommand(ctx, cwd, "api", "graphql", "-f", "query="+query)
 	if err == nil {
 		aliases := graphQLAliases(stdout)
@@ -645,6 +743,9 @@ func (p *PRStatusPoller) runGraphQL(ctx context.Context, cwd, query string) (map
 
 func (p *PRStatusPoller) runGroup(ctx context.Context, entries []batchEntry, startedAt time.Time) {
 	for start := 0; start < len(entries); start += gitHubPollBatchMax {
+		if p.stopError(ctx) != nil {
+			return
+		}
 		end := min(start+gitHubPollBatchMax, len(entries))
 		p.mu.Lock()
 		paused := p.pausedUntilByHost[entries[start].host].After(p.now())
@@ -664,6 +765,9 @@ func (p *PRStatusPoller) runBatch(ctx context.Context, entries []batchEntry, sta
 	if len(entries) == 0 {
 		return
 	}
+	if p.stopError(ctx) != nil {
+		return
+	}
 	p.mu.Lock()
 	for i := range entries {
 		if redirect, ok := p.redirects[redirectKey(entries[i])]; ok {
@@ -675,11 +779,17 @@ func (p *PRStatusPoller) runBatch(ctx context.Context, entries []batchEntry, sta
 
 	aliases, err := p.runGraphQL(ctx, first.target.Cwd, buildBatchPRStatusQuery(entries))
 	if err != nil {
+		if p.stopError(ctx) != nil {
+			return
+		}
 		paused := p.pauseAfterRateLimit(ctx, first, err)
 		if paused || aliases == nil {
 			p.reportBatchError(entries, err)
 			return
 		}
+	}
+	if p.stopError(ctx) != nil {
+		return
 	}
 	if rateLimit := graphQLRateLimit(aliases); rateLimit != nil && p.pauseAtReserve(first.host, *rateLimit) {
 		p.reportBatchError(entries, errGitHubPollPaused{rateLimit: *rateLimit})
@@ -728,8 +838,14 @@ func (p *PRStatusPoller) runBatch(ctx context.Context, entries []batchEntry, sta
 		}
 		pending = append(pending, pendingChecks{entry: entry, node: *node, frozenKey: frozenKey, repository: repository})
 	}
+	if p.stopError(ctx) != nil {
+		return
+	}
 	if len(pending) > 0 {
 		p.loadBatchChecks(ctx, pending)
+	}
+	if p.stopError(ctx) != nil {
+		return
 	}
 	var wg sync.WaitGroup
 	for _, t := range direct {
@@ -850,15 +966,24 @@ func batchRollupNode(raw json.RawMessage) gitHubStatusCheckNode {
 }
 
 func (p *PRStatusPoller) loadBatchChecks(ctx context.Context, pending []pendingChecks) {
+	if p.stopError(ctx) != nil {
+		return
+	}
 	first := pending[0]
 	aliases, err := p.runGraphQL(ctx, first.entry.target.Cwd, buildBatchPRChecksQuery(pending))
 	if err != nil {
+		if p.stopError(ctx) != nil {
+			return
+		}
 		if p.pauseAfterRateLimit(ctx, first.entry, err) || aliases == nil {
 			for _, item := range pending {
 				p.afterError(item.entry.target, err)
 			}
 			return
 		}
+	}
+	if p.stopError(ctx) != nil {
+		return
 	}
 	if rateLimit := graphQLRateLimit(aliases); rateLimit != nil {
 		p.pauseAtReserve(first.entry.host, *rateLimit)
@@ -970,7 +1095,7 @@ func (p *PRStatusPoller) pauseHostUntil(host string, until time.Time) {
 
 // pauseAfterRateLimit pauses a host that ran out of GraphQL budget until it resets.
 func (p *PRStatusPoller) pauseAfterRateLimit(ctx context.Context, entry batchEntry, err error) bool {
-	if !isGitHubRateLimitError(err) {
+	if p.stopError(ctx) != nil || !isGitHubRateLimitError(err) {
 		return false
 	}
 	resetAt, ok := p.loadGraphQLResetAt(ctx, entry)
@@ -983,6 +1108,9 @@ func (p *PRStatusPoller) pauseAfterRateLimit(ctx context.Context, entry batchEnt
 
 // loadGraphQLResetAt asks GitHub when the GraphQL budget resets, once per host at a time.
 func (p *PRStatusPoller) loadGraphQLResetAt(ctx context.Context, entry batchEntry) (time.Time, bool) {
+	if p.stopError(ctx) != nil {
+		return time.Time{}, false
+	}
 	p.mu.Lock()
 	load := p.resetLoads[entry.host]
 	owner := load == nil

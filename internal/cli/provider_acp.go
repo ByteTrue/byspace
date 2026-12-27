@@ -31,15 +31,18 @@ func runProviderCheckCmd(args []string, stdout io.Writer) error {
 	}
 	config := store.New(resolvedHome).LoadDaemonConfig()
 	configured, _ := config["providers"].(map[string]any)
-	configured = providers.EffectiveProviderConfigs(configured)
-	entry, ok := configured[id].(map[string]any)
-	if !ok {
+	resolved, err := providers.ResolveProvider(id, configured)
+	if err != nil {
+		return err
+	}
+	entry := resolved.Config()
+	if entry == nil {
 		return fmt.Errorf("provider %q is not configured", id)
 	}
 	if enabled, exists := entry["enabled"].(bool); exists && !enabled {
 		return fmt.Errorf("provider %q is disabled", id)
 	}
-	if extends, _ := entry["extends"].(string); extends != "acp" {
+	if resolved.Spec().Protocol != "acp" {
 		return fmt.Errorf("provider %q does not extend ACP", id)
 	}
 
@@ -77,7 +80,7 @@ func runProviderAddCmd(args []string, stdout io.Writer) error {
 	if !providerIDPattern.MatchString(*id) {
 		return fmt.Errorf("invalid provider ID %q: must match %s", *id, providerIDPattern)
 	}
-	for _, builtin := range providers.BuiltinProviders {
+	for _, builtin := range providers.BuiltinProviders() {
 		if builtin.ID == *id {
 			return fmt.Errorf("provider ID %q is built in", *id)
 		}

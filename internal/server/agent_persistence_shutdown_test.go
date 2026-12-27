@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -77,7 +78,7 @@ func (s *shutdownBlockingSession) unblock() {
 func TestServerCloseWaitsForAgentPersistenceSync(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		launch func(*Server, *managedPi)
+		launch func(*Server, *managedAgent)
 	}{
 		{name: "initial readiness", launch: (*Server).startInitialAgentPersistenceSync},
 		{name: "turn completion", launch: (*Server).startAgentPersistenceSync},
@@ -88,8 +89,11 @@ func TestServerCloseWaitsForAgentPersistenceSync(t *testing.T) {
 				t.Fatal(err)
 			}
 			session := newShutdownBlockingSession()
-			rec := store.AgentRecord{ID: "agt_shutdown_sync", Provider: "mock"}
-			mp := &managedPi{record: rec, session: session}
+			rec := store.AgentRecord{ID: "agt_shutdown_sync", Provider: "mock", Cwd: t.TempDir()}
+			if err := srv.store.UpsertAgent(rec); err != nil {
+				t.Fatal(err)
+			}
+			mp := &managedAgent{record: rec, session: session}
 			srv.mu.Lock()
 			srv.agents[rec.ID] = mp
 			srv.mu.Unlock()
@@ -151,8 +155,11 @@ func TestServerCloseDrainsBlockedCompletionBeforePersistenceWait(t *testing.T) {
 	}
 	deliveryDone := make(chan struct{})
 	session := &shutdownDeliverySession{shutdownBlockingSession: newShutdownBlockingSession(), deliveryDone: deliveryDone}
-	rec := store.AgentRecord{ID: "agt_shutdown_delivery", Provider: "codex"}
-	mp := &managedPi{record: rec, session: session}
+	rec := store.AgentRecord{ID: "agt_shutdown_delivery", Provider: "codex", Cwd: t.TempDir(), LastStatus: "running"}
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	mp := &managedAgent{record: rec, session: session}
 	srv.mu.Lock()
 	srv.agents[rec.ID] = mp
 	srv.mu.Unlock()
@@ -173,7 +180,7 @@ func TestServerCloseDrainsBlockedCompletionBeforePersistenceWait(t *testing.T) {
 	go func() {
 		close(deliveryStarted)
 		<-releaseDelivery
-		srv.handleTurnCompleted(mp, session, rec, "turn-blocked-by-shutdown", time.Now().UTC().Format(time.RFC3339Nano))
+		srv.handleTurnCompleted(mp, rec, turnEnd{id: "turn-blocked-by-shutdown", at: time.Now().UTC().Format(time.RFC3339Nano)})
 		close(deliveryDone)
 	}()
 	awaitShutdownSignal(t, deliveryStarted, "blocked agent_end delivery")
@@ -224,5 +231,38 @@ func awaitShutdownSignal(t *testing.T, ch <-chan struct{}, name string) {
 	case <-ch:
 	case <-time.After(10 * time.Second):
 		t.Fatalf("deadlock: timed out waiting for %s", name)
+	}
+}
+
+func TestEphemeralChiefHasNoPersistenceRPC(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	session := newShutdownBlockingSession()
+	session.unblock()
+	rec := store.AgentRecord{ID: "ephemeral", Provider: "pi", Labels: map[string]string{agentlabels.ChiefEphemeralSessionLabel: "true"}}
+	mp := &managedAgent{record: rec, session: session}
+	srv.startAgentPersistenceSync(mp)
+	srv.agentPersistence.Wait()
+	select {
+	case <-session.started:
+		t.Fatal("queried native state for a disposable session")
+	default:
+	}
+}
+
+func TestInitialPersistenceSkipsAlreadySavedHandle(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	session := newShutdownBlockingSession()
+	session.unblock()
+	rec := store.AgentRecord{ID: "agt_saved", Provider: "pi", Persistence: &store.AgentPersistenceHandle{Provider: "pi", SessionID: "saved", NativeHandle: "saved.jsonl"}}
+	mp := &managedAgent{record: rec, session: session}
+	srv.mu.Lock()
+	srv.agents[rec.ID] = mp
+	srv.mu.Unlock()
+	srv.startInitialAgentPersistenceSync(mp)
+	srv.agentPersistence.Wait()
+	select {
+	case <-session.started:
+		t.Fatal("queried state after a foreground sync already saved the handle")
+	default:
 	}
 }

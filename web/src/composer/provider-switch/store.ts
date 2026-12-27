@@ -1,10 +1,7 @@
 import { create } from "zustand";
 import { z } from "zod";
-import {
-  ProviderSwitchSchema,
-  type ProviderSwitch,
-  type AgentConfigApply,
-} from "@/protocol/messages";
+import { ProviderSwitchSchema, type ProviderSwitch } from "@/protocol/messages";
+import type { AgentClient } from "@/daemon/daemon-connection";
 
 export type ProviderSwitchPhase = "message" | "apply-config" | "restored";
 
@@ -24,7 +21,6 @@ export class ProviderSwitchError extends Error {
 interface SwitchState {
   drafts: ReadonlyMap<string, ProviderSwitch>;
   failures: ReadonlyMap<string, ProviderSwitchError>;
-  inFlight: ReadonlySet<string>;
   stage: (host: string, agent: string, draft: ProviderSwitch | null) => void;
   stageFeatureDefaults: (
     host: string,
@@ -78,7 +74,6 @@ function loadSwitches() {
 // Drafts are local intent. Neither staging nor editing can start a provider.
 export const useProviderSwitch = create<SwitchState>((set) => ({
   ...loadSwitches(),
-  inFlight: new Set(),
   stage: (host, agent, draft) =>
     set((state) => {
       const id = key(host, agent);
@@ -145,22 +140,8 @@ export function useProviderSwitchFailure(host: string, agent: string) {
   return useProviderSwitch((state) => state.failures.get(key(host, agent))?.message);
 }
 
-export function beginProviderSwitch(host: string, agent: string) {
-  useProviderSwitch.setState((state) => ({
-    inFlight: new Set(state.inFlight).add(key(host, agent)),
-  }));
-}
-export function endProviderSwitch(host: string, agent: string) {
-  useProviderSwitch.setState((state) => {
-    const next = new Set(state.inFlight);
-    next.delete(key(host, agent));
-    return { inFlight: next };
-  });
-}
 export function providerSwitchBlocksQueue(host: string, agent: string) {
-  const state = useProviderSwitch.getState();
-  const id = key(host, agent);
-  return state.inFlight.has(id) || state.failures.has(id);
+  return useProviderSwitch.getState().failures.has(key(host, agent));
 }
 
 // Edits made during startup target only the provider just committed. Forward
@@ -170,13 +151,7 @@ export async function settleCommittedProviderSwitch(
   host: string,
   agent: string,
   sent: ProviderSwitch,
-  client: {
-    applyAgentConfig: (
-      agent: string,
-      config: AgentConfigApply,
-      options?: { expectedProvider: string },
-    ) => Promise<unknown>;
-  },
+  client: Pick<AgentClient, "applyAgentConfig">,
 ) {
   settleProviderSwitch(host, agent, sent);
   const edited = captureProviderSwitch(host, agent);

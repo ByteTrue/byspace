@@ -10,7 +10,7 @@ import (
 
 // A home that has toggled LAN access stores only `daemon.listen`; the block is a view of it.
 // Without the derived fields the client's schema rejected the whole config frame, so every
-// Settings save failed with "Response validation failed for set_daemon_config_response".
+// Settings save failed with "Response validation failed for daemon.config.set.response".
 func TestNetworkViewReportsTheListenTarget(t *testing.T) {
 	cases := []struct {
 		listen      string
@@ -124,7 +124,7 @@ func TestRejectedConfigWriteFailsExplicitlyWhenConfigViewIsUnreadable(t *testing
 	}
 	ctx, ws := dialUpdateSession(t, srv)
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":      "set_daemon_config_request",
+		"type":      "daemon.config.set.request",
 		"requestId": "req_broken_config",
 		"config":    map[string]any{"autoArchiveAfterMerge": true},
 	})

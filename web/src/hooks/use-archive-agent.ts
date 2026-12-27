@@ -7,9 +7,16 @@ import {
   type QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
+import { useToast } from "@/contexts/toast-context";
 import { useSessionStore } from "@/stores/session-store";
 import { agentHistoryQueryKey, allAgentHistoryQueryRootKey } from "./agent-history-query-key";
+import { ArchiveAgentConnectionUnavailableError } from "@/agent-archive/failure";
+import {
+  archiveAgentFailureToastId,
+  showArchiveAgentFailureToast,
+  showUnexpectedArchiveError,
+} from "@/agent-archive/archive-agent-failure-toast";
+import type { ToastApi } from "@/widgets/toast-host";
 
 export const ARCHIVE_AGENT_PENDING_QUERY_KEY = ["archive-agent-pending"] as const;
 const EMPTY_PENDING_ARCHIVE_AGENT_IDS = new Set<string>();
@@ -375,21 +382,49 @@ export function usePendingArchiveAgentIds(serverId: string): ReadonlySet<string>
   );
 }
 
+function requireArchiveConnection(serverId: string) {
+  const connection = useSessionStore.getState().sessions[serverId]?.connection?.agent;
+  if (!connection) throw new ArchiveAgentConnectionUnavailableError();
+  return connection;
+}
+
+interface ArchiveFailureFeedbackInput {
+  toast: Pick<ToastApi, "show">;
+  target: ArchiveAgentInput;
+  error: unknown;
+  onRetry: () => void;
+}
+
+function showArchiveFailureFeedback(input: ArchiveFailureFeedbackInput): void {
+  try {
+    showArchiveAgentFailureToast(input);
+  } catch (failureToastError) {
+    try {
+      showUnexpectedArchiveError(input.toast, input.target);
+    } catch (fallbackToastError) {
+      // A broken toast host must not turn an already reported archive failure into
+      // an unhandled rejection for fire-and-forget callers.
+      console.error("[useArchiveAgent] Failed to show archive failure feedback", {
+        failureToastError,
+        fallbackToastError,
+      });
+    }
+  }
+}
+
 export function useArchiveAgent() {
   const queryClient = useQueryClient();
-  const { t } = useTranslation();
+  const toast = useToast();
 
   const pendingQuery = useArchiveAgentPendingQuery();
 
   const archiveMutation = useMutation({
-    mutationFn: async (input: ArchiveAgentInput): Promise<{ archivedAt: string }> => {
-      const connection = useSessionStore.getState().sessions[input.serverId]?.connection ?? null;
-      if (!connection) {
-        throw new Error(t("common.errors.daemonConnectionUnavailable"));
-      }
-      return await connection.archiveAgent(input.agentId);
-    },
+    mutationFn: (input: ArchiveAgentInput) =>
+      requireArchiveConnection(input.serverId).archiveAgent(input.agentId),
     onMutate: (input) => {
+      // Confirmation may outlive the host. Do not touch an absent directory or
+      // optimistically remove cached rows before checking the connection.
+      requireArchiveConnection(input.serverId);
       const context: ArchiveAgentMutationContext = {
         agent: getStoredAgentSnapshot(input),
         lists: getArchivedAgentListCacheSnapshot(queryClient, input.serverId),
@@ -416,17 +451,17 @@ export function useArchiveAgent() {
         agentId: input.agentId,
         archivedAt: result.archivedAt,
       });
+      toast.dismiss(archiveAgentFailureToastId(input));
     },
     onError: (_error, input, context) => {
-      if (!context) {
-        return;
+      if (context) {
+        restoreAgentSnapshot({
+          serverId: input.serverId,
+          agentId: input.agentId,
+          agent: context.agent,
+        });
+        restoreArchivedAgentListCacheSnapshot(queryClient, input.serverId, context.lists);
       }
-      restoreAgentSnapshot({
-        serverId: input.serverId,
-        agentId: input.agentId,
-        agent: context.agent,
-      });
-      restoreArchivedAgentListCacheSnapshot(queryClient, input.serverId, context.lists);
     },
     onSettled: (_result, _error, input) => {
       clearArchiveAgentPending({
@@ -449,13 +484,32 @@ export function useArchiveAgent() {
     },
   });
 
-  const archiveMutateAsync = archiveMutation.mutateAsync;
-
-  const archiveAgent = useCallback(
+  // Bulk actions own their inline feedback. A direct action, including Retry,
+  // reports failures here even when the initiating tab has already closed.
+  const mutate = archiveMutation.mutateAsync;
+  const archiveAgentOrThrow = useCallback(
     async (input: ArchiveAgentInput): Promise<void> => {
-      await archiveMutateAsync(input);
+      await mutate(input);
     },
-    [archiveMutateAsync],
+    [mutate],
+  );
+  const archiveAgent = useCallback(
+    async function archiveWithFeedback(input: ArchiveAgentInput): Promise<void> {
+      try {
+        await archiveAgentOrThrow(input);
+      } catch (error) {
+        showArchiveFailureFeedback({
+          toast,
+          target: input,
+          error,
+          onRetry: () => {
+            toast.dismiss(archiveAgentFailureToastId(input));
+            void archiveWithFeedback(input);
+          },
+        });
+      }
+    },
+    [archiveAgentOrThrow, toast],
   );
 
   const isArchivingAgent = useCallback(
@@ -471,6 +525,7 @@ export function useArchiveAgent() {
 
   return {
     archiveAgent,
+    archiveAgentOrThrow,
     isArchivingAgent,
   };
 }

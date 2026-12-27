@@ -16,11 +16,7 @@ func TestCascadeArchiveChildrenArchivesSubtree(t *testing.T) {
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Close()
+	srv := newAgentCreateTestServerAt(t, filepath.Join(tmp, "home"))
 
 	put := func(id, parent, workspace string) {
 		labels := map[string]string{}
@@ -40,7 +36,9 @@ func TestCascadeArchiveChildrenArchivesSubtree(t *testing.T) {
 	put("child", "parent", "ws1")
 	put("grandchild", "child", "ws1")
 
-	srv.cascadeArchiveChildren("parent")
+	if err := srv.archiveAgentByID(t.Context(), "parent", "archive"); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, id := range []string{"child", "grandchild"} {
 		rec, err := srv.store.GetAgent(id)
@@ -61,11 +59,7 @@ func TestCascadeArchiveChildrenDetachesVisibleOrCrossWorkspace(t *testing.T) {
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: filepath.Join(tmp, "home"), Version: "test", PiCommand: writeFaithfulFakePi(t)}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer srv.Close()
+	srv := newAgentCreateTestServerAt(t, filepath.Join(tmp, "home"))
 
 	put := func(id, workspace string, extra map[string]string) {
 		labels := map[string]string{ParentAgentIDLabel: "parent"}
@@ -91,7 +85,9 @@ func TestCascadeArchiveChildrenDetachesVisibleOrCrossWorkspace(t *testing.T) {
 	put("cross", "ws2", nil)
 	put("opened", "ws1", map[string]string{OpenAgentTabLabelPrefix + "client1": "true"})
 
-	srv.cascadeArchiveChildren("parent")
+	if err := srv.archiveAgentByID(t.Context(), "parent", "archive"); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, id := range []string{"cross", "opened"} {
 		rec, _ := srv.store.GetAgent(id)

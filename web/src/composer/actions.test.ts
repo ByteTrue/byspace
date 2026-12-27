@@ -1,17 +1,14 @@
 import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
 import { describe, expect, it, vi } from "vitest";
-import type { AgentAttachment, ForgeSearchItem } from "@/protocol/messages";
+import type { AgentAttachment } from "@/protocol/agent-attachments";
+import type { ForgeSearchItem } from "@/protocol/messages";
 import type {
-  AttachmentMetadata,
   ComposerAttachment,
   UserComposerAttachment,
   WorkspaceComposerAttachment,
 } from "@/attachments/types";
-import {
-  appendSubmittedUserMessage,
-  removeSubmittedUserMessage,
-  type StreamItem,
-} from "@/types/stream";
+import { appendSubmittedUserMessage, removeSubmittedUserMessage } from "@/timeline/stream";
+import type { StreamItem } from "@/types/stream";
 import {
   acceptMessageSubmission,
   beginMessageSubmission,
@@ -38,6 +35,7 @@ import {
   type QueueWriter,
   type QueuedComposerMessage,
 } from "./actions";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 const imageMetadata: AttachmentMetadata = {
   id: "img-1",
@@ -193,15 +191,19 @@ function createFakeSendConnection(
   const calls: FakeSendCall[] = [];
   return {
     calls,
-    sendAgentMessage: async (agentId, text, opts) => {
-      const call = { agentId, text, options: opts };
-      calls.push(call);
-      if (options.rejection) {
-        options.beforeRejection?.(call);
-        throw options.rejection;
-      }
+    agent: {
+      sendAgentMessage: async (agentId, text, opts) => {
+        const call = { agentId, text, options: opts };
+        calls.push(call);
+        if (options.rejection) {
+          options.beforeRejection?.(call);
+          throw options.rejection;
+        }
+      },
     },
-    uploadFile: async () => ({ requestId: "test", file: null, error: null }),
+    workspaceGit: {
+      uploadFile: async () => ({ requestId: "test", file: null, error: null }),
+    },
   };
 }
 
@@ -438,23 +440,25 @@ describe("dispatchComposerAgentMessage", () => {
     expect(connection.calls).toHaveLength(0);
   });
   it("moves oversized images to the chunked upload channel before sending", async () => {
-    const uploads: Array<{ fileName: string; mimeType: string; bytes: Uint8Array }> = [];
+    const uploads: Array<Parameters<ComposerSendConnection["workspaceGit"]["uploadFile"]>[0]> = [];
     const connection: ComposerSendConnection & { calls: FakeSendCall[] } = {
       ...createFakeSendConnection(),
-      uploadFile: async (input) => {
-        uploads.push(input);
-        return {
-          requestId: "req_1",
-          file: {
-            type: "uploaded_file",
-            id: "file_1",
-            fileName: input.fileName,
-            mimeType: input.mimeType,
-            size: input.bytes.byteLength,
-            path: "/uploads/file_1/screenshot.png",
-          },
-          error: null,
-        };
+      workspaceGit: {
+        uploadFile: async (input) => {
+          uploads.push(input);
+          return {
+            requestId: "req_1",
+            file: {
+              type: "uploaded_file",
+              id: "file_1",
+              fileName: input.fileName,
+              mimeType: input.mimeType,
+              size: input.bytes.byteLength,
+              path: "/uploads/file_1/screenshot.png",
+            },
+            error: null,
+          };
+        },
       },
     };
     const stream = createFakeStream();

@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { WSOutboundMessageSchema as GeneratedOutboundSchema } from "./generated/validation/ws-outbound.aot.js";
 import { describe, expect, test } from "vitest";
 import {
   RecentProviderSessionDescriptorPayloadSchema,
   SessionInboundMessageSchema,
   SessionOutboundMessageSchema,
+  WSOutboundMessageSchema,
   WorkspaceCreateRequestSchema,
   WorkspaceDescriptorPayloadSchema,
 } from "./messages.js";
@@ -11,7 +13,7 @@ import {
 describe("workspace message schemas", () => {
   test("preserves final directory diagnostics on successful archive", () => {
     const message = {
-      type: "archive_workspace_response",
+      type: "workspace.archive.response",
       payload: {
         workspaceId: "ws",
         requestId: "r",
@@ -37,7 +39,7 @@ describe("workspace message schemas", () => {
     expect(SessionInboundMessageSchema.parse(request)).toEqual(request);
     expect(SessionOutboundMessageSchema.parse(response)).toEqual(response);
     const canceled = {
-      type: "archive_workspace_response",
+      type: "workspace.archive.response",
       payload: {
         workspaceId: "workspace-1",
         requestId: "archive-1",
@@ -133,9 +135,9 @@ describe("workspace message schemas", () => {
     ).toMatchObject({ type: "workspace.setup.run.response", payload: { started: true } });
   });
 
-  test("parses fetch_workspaces_request", () => {
+  test("parses workspace.list.request", () => {
     const parsed = SessionInboundMessageSchema.parse({
-      type: "fetch_workspaces_request",
+      type: "workspace.list.request",
       requestId: "req-1",
       filter: {
         query: "repo",
@@ -146,7 +148,7 @@ describe("workspace message schemas", () => {
       subscribe: {},
     });
 
-    expect(parsed.type).toBe("fetch_workspaces_request");
+    expect(parsed.type).toBe("workspace.list.request");
   });
 
   test("parses project.add request and response", () => {
@@ -193,24 +195,70 @@ describe("workspace message schemas", () => {
     });
   });
 
-  test("parses active-scoped fetch_agents_request as an optional extension", () => {
+  test("accepts subscription objects with valid identifiers", () => {
+    for (const request of [
+      { type: "agent.list.request", requestId: "req-agents-bool" },
+      { type: "workspace.list.request", requestId: "req-workspaces-bool" },
+      { type: "workspace.label.list.request", requestId: "req-labels-bool" },
+    ]) {
+      expect(SessionInboundMessageSchema.safeParse({ ...request, subscribe: true }).success).toBe(
+        false,
+      );
+      expect(
+        SessionInboundMessageSchema.safeParse({ ...request, subscribe: { subscriptionId: null } })
+          .success,
+      ).toBe(false);
+    }
+    expect(
+      SessionInboundMessageSchema.parse({
+        type: "agent.list.request",
+        requestId: "req-agents-object",
+        subscribe: {},
+      }),
+    ).toMatchObject({ subscribe: {} });
+    expect(
+      SessionInboundMessageSchema.parse({
+        type: "workspace.list.request",
+        requestId: "req-workspaces-object",
+        subscribe: { subscriptionId: "workspaces-1" },
+      }),
+    ).toMatchObject({ subscribe: { subscriptionId: "workspaces-1" } });
+    expect(
+      SessionInboundMessageSchema.parse({
+        type: "workspace.label.list.request",
+        requestId: "req-labels-object",
+        subscribe: { subscriptionId: "labels-1" },
+      }),
+    ).toMatchObject({ subscribe: { subscriptionId: "labels-1" } });
+    for (const subscriptionId of ["", "  "]) {
+      expect(
+        SessionInboundMessageSchema.safeParse({
+          type: "workspace.label.list.request",
+          requestId: "req-labels-empty",
+          subscribe: { subscriptionId },
+        }).success,
+      ).toBe(false);
+    }
+  });
+
+  test("parses active-scoped agent.list.request as an optional extension", () => {
     const legacy = SessionInboundMessageSchema.parse({
-      type: "fetch_agents_request",
+      type: "agent.list.request",
       requestId: "req-agents-legacy",
       page: { limit: 50 },
     });
     const activeScoped = SessionInboundMessageSchema.parse({
-      type: "fetch_agents_request",
+      type: "agent.list.request",
       requestId: "req-agents-active",
       scope: "active",
       page: { limit: 50 },
       subscribe: {},
     });
 
-    expect(legacy.type).toBe("fetch_agents_request");
-    expect(activeScoped.type).toBe("fetch_agents_request");
-    if (activeScoped.type !== "fetch_agents_request") {
-      throw new Error("Expected fetch_agents_request");
+    expect(legacy.type).toBe("agent.list.request");
+    expect(activeScoped.type).toBe("agent.list.request");
+    if (activeScoped.type !== "agent.list.request") {
+      throw new Error("Expected agent.list.request");
     }
     expect(activeScoped.scope).toBe("active");
   });
@@ -225,14 +273,14 @@ describe("workspace message schemas", () => {
     ).toMatchObject({ sync: { generation: "daemon-generation", afterSeq: 7 } });
     expect(
       SessionInboundMessageSchema.parse({
-        type: "fetch_workspaces_request",
+        type: "workspace.list.request",
         requestId: "workspaces-sync",
         sync: { generation: "daemon-generation", afterSeq: 11 },
       }),
     ).toMatchObject({ sync: { generation: "daemon-generation", afterSeq: 11 } });
     expect(
       SessionInboundMessageSchema.parse({
-        type: "fetch_agents_request",
+        type: "agent.list.request",
         requestId: "agents-sync",
         scope: "active",
         sync: { generation: "daemon-generation", afterSeq: 13 },
@@ -311,15 +359,15 @@ describe("workspace message schemas", () => {
     expect(result.success).toBe(true);
   });
 
-  test("parses paginated fetch_agent_history_request and response", () => {
+  test("parses paginated agent.history.list.request and response", () => {
     const request = SessionInboundMessageSchema.parse({
-      type: "fetch_agent_history_request",
+      type: "agent.history.list.request",
       requestId: "req-history",
       page: { limit: 25, cursor: "cursor-1" },
       sort: [{ key: "updated_at", direction: "desc" }],
     });
     const response = SessionOutboundMessageSchema.parse({
-      type: "fetch_agent_history_response",
+      type: "agent.history.list.response",
       payload: {
         requestId: "req-history",
         entries: [],
@@ -331,8 +379,8 @@ describe("workspace message schemas", () => {
       },
     });
 
-    expect(request.type).toBe("fetch_agent_history_request");
-    expect(response.type).toBe("fetch_agent_history_response");
+    expect(request.type).toBe("agent.history.list.request");
+    expect(response.type).toBe("agent.history.list.response");
   });
 
   test("parses recent provider session descriptors without legacy handle fields", () => {
@@ -361,7 +409,7 @@ describe("workspace message schemas", () => {
 
   test("parses fetch_recent_provider_sessions request and response", () => {
     const request = SessionInboundMessageSchema.parse({
-      type: "fetch_recent_provider_sessions_request",
+      type: "provider.session.list_recent.request",
       requestId: "req-recent-provider-sessions",
       cwd: "/tmp/repo",
       providers: ["my-claude"],
@@ -369,7 +417,7 @@ describe("workspace message schemas", () => {
       limit: 25,
     });
     const response = SessionOutboundMessageSchema.parse({
-      type: "fetch_recent_provider_sessions_response",
+      type: "provider.session.list_recent.response",
       payload: {
         requestId: "req-recent-provider-sessions",
         entries: [
@@ -387,8 +435,8 @@ describe("workspace message schemas", () => {
       },
     });
 
-    if (request.type !== "fetch_recent_provider_sessions_request") {
-      throw new Error("expected fetch_recent_provider_sessions_request");
+    if (request.type !== "provider.session.list_recent.request") {
+      throw new Error("expected provider.session.list_recent.request");
     }
     expect(request.providers).toEqual(["my-claude"]);
     expect(request.query).toBeUndefined();
@@ -411,12 +459,12 @@ describe("workspace message schemas", () => {
 
   test("parses session import search requests and per-provider errors", () => {
     const request = SessionInboundMessageSchema.parse({
-      type: "fetch_recent_provider_sessions_request",
+      type: "provider.session.list_recent.request",
       requestId: "req-search-provider-sessions",
       query: "invoice",
     });
     const response = SessionOutboundMessageSchema.parse({
-      type: "fetch_recent_provider_sessions_response",
+      type: "provider.session.list_recent.response",
       payload: {
         requestId: "req-search-provider-sessions",
         entries: [],
@@ -424,12 +472,12 @@ describe("workspace message schemas", () => {
       },
     });
 
-    if (request.type !== "fetch_recent_provider_sessions_request") {
-      throw new Error("expected fetch_recent_provider_sessions_request");
+    if (request.type !== "provider.session.list_recent.request") {
+      throw new Error("expected provider.session.list_recent.request");
     }
     expect(request.query).toBe("invoice");
-    if (response.type !== "fetch_recent_provider_sessions_response") {
-      throw new Error("expected fetch_recent_provider_sessions_response");
+    if (response.type !== "provider.session.list_recent.response") {
+      throw new Error("expected provider.session.list_recent.response");
     }
     expect(response.payload.providerErrors).toEqual([
       { provider: "codex", message: "Codex listing timed out" },
@@ -438,7 +486,7 @@ describe("workspace message schemas", () => {
 
   test("parses fetch_recent_provider_sessions response with filteredAlreadyImportedCount", () => {
     const response = SessionOutboundMessageSchema.parse({
-      type: "fetch_recent_provider_sessions_response",
+      type: "provider.session.list_recent.response",
       payload: {
         requestId: "req-recent-provider-sessions",
         entries: [],
@@ -446,22 +494,22 @@ describe("workspace message schemas", () => {
       },
     });
 
-    if (response.type !== "fetch_recent_provider_sessions_response") {
-      throw new Error("expected fetch_recent_provider_sessions_response");
+    if (response.type !== "provider.session.list_recent.response") {
+      throw new Error("expected provider.session.list_recent.response");
     }
     expect(response.payload.filteredAlreadyImportedCount).toBe(3);
   });
 
   test("parses new and legacy import agent requests", () => {
     const newRequest = SessionInboundMessageSchema.parse({
-      type: "import_agent_request",
+      type: "agent.import.request",
       requestId: "req-import-new",
       providerId: "custom-codex",
       providerHandleId: "thread-1",
       cwd: "/tmp/repo",
     });
     const legacyRequest = SessionInboundMessageSchema.parse({
-      type: "import_agent_request",
+      type: "agent.import.request",
       requestId: "req-import-legacy",
       provider: "custom-codex",
       sessionId: "thread-1",
@@ -469,14 +517,14 @@ describe("workspace message schemas", () => {
     });
 
     expect(newRequest).toEqual({
-      type: "import_agent_request",
+      type: "agent.import.request",
       requestId: "req-import-new",
       providerId: "custom-codex",
       providerHandleId: "thread-1",
       cwd: "/tmp/repo",
     });
     expect(legacyRequest).toEqual({
-      type: "import_agent_request",
+      type: "agent.import.request",
       requestId: "req-import-legacy",
       provider: "custom-codex",
       sessionId: "thread-1",
@@ -484,14 +532,14 @@ describe("workspace message schemas", () => {
     });
   });
 
-  test("parses open_project_request", () => {
+  test("parses project.open.request", () => {
     const parsed = SessionInboundMessageSchema.parse({
-      type: "open_project_request",
+      type: "project.open.request",
       cwd: "/tmp/repo",
       requestId: "req-open",
     });
 
-    expect(parsed.type).toBe("open_project_request");
+    expect(parsed.type).toBe("project.open.request");
   });
 
   test("parses a GitHub clone response that registers a project without a workspace", () => {
@@ -812,6 +860,7 @@ describe("workspace message schemas", () => {
           requestId: "req-script-start",
           workspaceId: "ws-repo",
           scriptName: "web",
+          terminalId: "terminal-1",
           script: {
             scriptName: "web",
             type: "service",
@@ -885,19 +934,19 @@ describe("workspace message schemas", () => {
     expect(parsed.type).toBe("workspace_setup_progress");
   });
 
-  test("parses workspace_setup_status_request", () => {
+  test("parses workspace.setup.get_status.request", () => {
     const parsed = SessionInboundMessageSchema.parse({
-      type: "workspace_setup_status_request",
+      type: "workspace.setup.get_status.request",
       workspaceId: "ws-feature-a",
       requestId: "req-status",
     });
 
-    expect(parsed.type).toBe("workspace_setup_status_request");
+    expect(parsed.type).toBe("workspace.setup.get_status.request");
   });
 
-  test("parses workspace_setup_status_response payload", () => {
+  test("parses workspace.setup.get_status.response payload", () => {
     const parsed = SessionOutboundMessageSchema.parse({
-      type: "workspace_setup_status_response",
+      type: "workspace.setup.get_status.response",
       payload: {
         requestId: "req-status",
         workspaceId: "ws-feature-a",
@@ -915,10 +964,10 @@ describe("workspace message schemas", () => {
       },
     });
 
-    expect(parsed.type).toBe("workspace_setup_status_response");
+    expect(parsed.type).toBe("workspace.setup.get_status.response");
   });
 
-  test("parses fetch_workspaces_response with optional runtime fields", () => {
+  test("parses workspace.list.response with optional runtime fields", () => {
     const checks = [
       { name: "legacy", status: "success", url: null },
       {
@@ -929,7 +978,7 @@ describe("workspace message schemas", () => {
       },
     ];
     const parsed = SessionOutboundMessageSchema.parse({
-      type: "fetch_workspaces_response",
+      type: "workspace.list.response",
       payload: {
         requestId: "req-workspaces",
         entries: [
@@ -985,8 +1034,8 @@ describe("workspace message schemas", () => {
       },
     });
 
-    if (parsed.type !== "fetch_workspaces_response") {
-      throw new Error("expected fetch_workspaces_response");
+    if (parsed.type !== "workspace.list.response") {
+      throw new Error("expected workspace.list.response");
     }
     expect(parsed.payload.entries[0]?.gitRuntime).toMatchObject({
       currentBranch: "main",
@@ -999,7 +1048,7 @@ describe("workspace message schemas", () => {
 
   test("older workspace parsers ignore additive runtime fields", () => {
     const message = {
-      type: "fetch_workspaces_response",
+      type: "workspace.list.response",
       payload: {
         requestId: "req-workspaces",
         entries: [
@@ -1061,7 +1110,7 @@ describe("workspace message schemas", () => {
         .optional(),
     });
     const legacyMessageSchema = z.object({
-      type: z.literal("fetch_workspaces_response"),
+      type: z.literal("workspace.list.response"),
       payload: z.object({
         requestId: z.string(),
         entries: z.array(legacyWorkspaceSchema),
@@ -1089,9 +1138,9 @@ describe("workspace message schemas", () => {
     });
   });
 
-  test("parses legacy fetch_agents_response checkout payloads without worktreeRoot", () => {
-    const result = SessionOutboundMessageSchema.safeParse({
-      type: "fetch_agents_response",
+  test("directory validators require the recorded checkout root instead of inferring it from cwd", () => {
+    const response = (checkoutFields: Record<string, unknown>) => ({
+      type: "agent.list.response",
       payload: {
         requestId: "req-1",
         entries: [
@@ -1132,12 +1181,13 @@ describe("workspace message schemas", () => {
               projectKey: "remote:github.com/acme/repo",
               projectName: "acme/repo",
               checkout: {
-                cwd: "C:\\repo",
+                cwd: "C:\\repo\\pkg",
                 isGit: true,
                 currentBranch: "main",
                 remoteUrl: "https://github.com/acme/repo.git",
                 isBySpaceOwnedWorktree: false,
                 mainRepoRoot: null,
+                ...checkoutFields,
               },
             },
           },
@@ -1150,16 +1200,30 @@ describe("workspace message schemas", () => {
       },
     });
 
-    expect(result.success).toBe(true);
-    if (!result.success) {
-      return;
+    for (const validator of [WSOutboundMessageSchema, GeneratedOutboundSchema]) {
+      const validate = (fields: Record<string, unknown>) =>
+        validator.safeParse({ type: "session", message: response(fields) });
+      const directory = { isGit: false, worktreeRoot: null, currentBranch: null, remoteUrl: null };
+      const owned = { isBySpaceOwnedWorktree: true, worktreeRoot: "C:\\repo" };
+      expect(validate(directory).success).toBe(true);
+      expect(validate({ ...directory, currentBranch: "main" }).success).toBe(false);
+      expect(validate(owned).success).toBe(false);
+      expect(validate({ ...owned, mainRepoRoot: "C:\\main" }).success).toBe(true);
+      expect(validate({}).success).toBe(false);
+      expect(validate({ worktreeRoot: null }).success).toBe(false);
+      expect(validate({ worktreeRoot: "C:\\repo" })).toMatchObject({
+        success: true,
+        data: {
+          message: {
+            payload: {
+              entries: [
+                { project: { checkout: { worktreeRoot: "C:\\repo", cwd: "C:\\repo\\pkg" } } },
+              ],
+            },
+          },
+        },
+      });
     }
-
-    if (result.data.type !== "fetch_agents_response") {
-      throw new Error("expected fetch_agents_response");
-    }
-    const checkout = result.data.payload.entries[0]?.project.checkout;
-    expect(checkout?.worktreeRoot).toBe("C:\\repo");
   });
 
   test("workspace summary allows omitted forge and round-trips a present forge", () => {

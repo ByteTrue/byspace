@@ -19,7 +19,7 @@ import { useTranslation } from "react-i18next";
 import invariant from "tiny-invariant";
 import { usePaneContext } from "@/panels/pane-context";
 import { definePanel, type PanelDescriptor } from "@/panels/panel-registry";
-import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
+import { buildWorkspaceTabPersistenceKey, type WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { cn } from "cn";
 import {
   useWorkspaceSetupStore,
@@ -29,9 +29,12 @@ import { useHostRuntimeConnection } from "@/runtime/host-runtime";
 import { processCarriageReturns } from "@/panels/setup-log";
 
 function useSetupPanelDescriptor(
-  target: { kind: "setup"; workspaceId: string },
+  target: WorkspaceTabTarget,
   context: { serverId: string; workspaceId: string },
 ): PanelDescriptor {
+  if (target.kind !== "setup") {
+    throw new Error(`Setup panel descriptor requires setup target, got ${target.kind}`);
+  }
   const { t } = useTranslation();
   const key = buildWorkspaceTabPersistenceKey({
     serverId: context.serverId,
@@ -117,7 +120,7 @@ function BlockedSetupNotice({
   source: NonNullable<WorkspaceSetupSnapshot["blockedSource"]>;
 }) {
   const { t } = useTranslation();
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
   const [runError, setRunError] = useState<string | null>(null);
   const [isRunningSetup, setIsRunningSetup] = useState(false);
   const runSetup = useCallback(async () => {
@@ -214,7 +217,7 @@ function buildCommandRowState(args: BuildCommandRowPropsArgs) {
 }
 
 function useWorkspaceSetupSnapshot(serverId: string, workspaceId: string) {
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
   const key = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
   const snapshot = useWorkspaceSetupStore((state) => (key ? (state.snapshots[key] ?? null) : null));
   const upsertProgress = useWorkspaceSetupStore((state) => state.upsertProgress);

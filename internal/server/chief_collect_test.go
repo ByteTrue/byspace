@@ -50,7 +50,7 @@ func (s *collectableChiefSession) closeCount() int {
 // durable provider session on disk.
 type collectableChiefRuntime struct {
 	rec     store.AgentRecord
-	mp      *managedPi
+	mp      *managedAgent
 	session *collectableChiefSession
 	path    string
 }
@@ -77,7 +77,7 @@ func (f *collectableChiefFixture) loadCollectable(rec store.AgentRecord, session
 		f.t.Fatal(err)
 	}
 	collectable := &collectableChiefSession{idleChiefSession: session}
-	mp := &managedPi{record: rec, session: collectable}
+	mp := &managedAgent{record: rec, session: collectable}
 	f.srv.mu.Lock()
 	f.srv.agents[rec.ID] = mp
 	f.srv.mu.Unlock()

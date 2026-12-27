@@ -14,12 +14,12 @@ func TestChiefPiImportDoesNotAdopt(t *testing.T) {
 	file := writeChiefNativeSession(t, t.TempDir(), cwd, "imported", "Existing work", time.Now())
 	sink := &recordingSink{}
 	srv.handleSessionMessage(context.Background(), sink, request(t, map[string]any{
-		"type": "import_agent_request", "requestId": "import", "providerId": "pi", "providerHandleId": file, "cwd": cwd,
+		"type": "agent.import.request", "requestId": "import", "providerId": "pi", "providerHandleId": file, "cwd": cwd,
 		"labels": map[string]string{"byspace.chief-follow-agent-id": "chief", "role": "builder"},
 	}))
 	resp := lastSessionPayload[struct {
 		Agent struct{ Labels map[string]string }
-	}](t, sink, "status")
+	}](t, sink, "agent.import.response")
 	if resp.Agent.Labels["role"] != "builder" || resp.Agent.Labels["byspace.chief-follow-agent-id"] != "" {
 		t.Fatalf("imported labels = %v", resp.Agent.Labels)
 	}
@@ -34,10 +34,10 @@ func TestChiefAdoptedQuestion(t *testing.T) {
 	sink := &recordingSink{}
 	srv.bindSinkAgentIdentity(sink, main.ID)
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
-		"type": "update_agent_request", "requestId": "follow", "agentId": questionResponseAgentID,
+		"type": "agent.update.request", "requestId": "follow", "agentId": questionResponseAgentID,
 		"labels": map[string]string{"byspace.chief-follow-agent-id": main.ID},
 	}))
-	if got := decodeLastSessionPayload(t, sink, "update_agent_response"); got["accepted"] != true {
+	if got := decodeLastSessionPayload(t, sink, "agent.update.response"); got["accepted"] != true {
 		t.Fatal(got)
 	}
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
@@ -45,9 +45,9 @@ func TestChiefAdoptedQuestion(t *testing.T) {
 		"response": map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]string{"Answer": "arm64 per build file"}}},
 	}))
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
-		"type": "fetch_agent_request", "requestId": "inspect", "agentId": questionResponseAgentID, "includeInputs": true,
+		"type": "agent.get.request", "requestId": "inspect", "agentId": questionResponseAgentID, "includeInputs": true,
 	}))
-	info := decodeLastSessionPayload(t, sink, "fetch_agent_response")
+	info := decodeLastSessionPayload(t, sink, "agent.get.response")
 	inputs := info["recentInputs"].([]any)
 	if len(inputs) != 1 || inputs[0].(map[string]any)["actorAgentId"] != main.ID {
 		t.Fatalf("adopted question answer = %v", inputs)
@@ -71,12 +71,12 @@ func TestChiefExplicitAdoption(t *testing.T) {
 		sink := &recordingSink{}
 		srv.bindSinkAgentIdentity(sink, actor)
 		srv.handleSessionMessage(context.Background(), sink, request(t, map[string]any{
-			"type": "update_agent_request", "requestId": "follow", "agentId": id, "labels": map[string]string{follow: claimed},
+			"type": "agent.update.request", "requestId": "follow", "agentId": id, "labels": map[string]string{follow: claimed},
 		}))
 		resp := lastSessionPayload[struct {
 			Accepted bool
 			Error    *string
-		}](t, sink, "update_agent_response")
+		}](t, sink, "agent.update.response")
 		if resp.Accepted != want || (resp.Error == nil) != want {
 			t.Fatalf("adopting %s as %s: %+v", id, actor, resp)
 		}
@@ -100,7 +100,7 @@ func TestChiefExplicitAdoption(t *testing.T) {
 		if got := decodeLastSessionPayload(t, sink, "agent.detach.response"); got["accepted"] != true {
 			t.Fatal(got)
 		}
-		info := deliveryRequest(t, srv, `{"type":"fetch_agent_request","agentId":"`+id+`","requestId":"inspect"}`, "fetch_agent_response")
+		info := deliveryRequest(t, srv, `{"type":"agent.get.request","agentId":"`+id+`","requestId":"inspect"}`, "agent.get.response")
 		labels := info["agent"].(map[string]any)["labels"].(map[string]any)
 		if labels[follow] != nil || labels[ParentAgentIDLabel] != nil {
 			t.Fatalf("%s still followed: %v", id, labels)

@@ -12,7 +12,7 @@ func TestCopilotInitialModelAlwaysUsesNegotiatedDefault(t *testing.T) {
 }
 
 func TestCopilotToolUpdateMapsConfiguredMCPNames(t *testing.T) {
-	session := &ACPSession{provider: "copilot", mcpServerNames: []string{"workspace"}}
+	session := &ACPSession{provider: "copilot", preset: "copilot", mcpServerNames: []string{"workspace"}}
 	update := map[string]any{"kind": "other", "title": "workspace-find_symbol", "toolCallId": "call-1"}
 	transformed := session.transformCopilotToolUpdate(update)
 	if transformed["title"] != "find_symbol" {
@@ -26,8 +26,8 @@ func TestCopilotToolUpdateMapsConfiguredMCPNames(t *testing.T) {
 
 func TestCopilotCatalogNormalizesAutoPilotAndAllowAll(t *testing.T) {
 	session := &ACPSession{
-		provider: "copilot",
-		modeID:   copilotAutopilotModeID,
+		provider: "copilot", preset: "copilot",
+		modeID: copilotAutopilotModeID,
 		nativeModes: []ModeDefinition{
 			{ID: copilotAgentModeID, Label: "Agent"},
 			{ID: copilotAutopilotModeID, Label: "Autopilot"},

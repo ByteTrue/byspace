@@ -31,7 +31,7 @@ test.describe("Archive finished subagents", () => {
       parentTitle: "Archive parent",
       childTitle: "Finished child",
     });
-    await workspace.connection.waitForAgentUpsert(
+    await workspace.connection.agent.waitForAgentUpsert(
       agents.child.id,
       (snapshot) => snapshot.status === "idle",
     );
@@ -56,7 +56,7 @@ test.describe("Archive finished subagents", () => {
       parentTitle: "Retry parent",
       childTitle: "Retry child",
     });
-    await workspace.connection.waitForAgentUpsert(
+    await workspace.connection.agent.waitForAgentUpsert(
       agents.child.id,
       (snapshot) => snapshot.status === "idle",
     );

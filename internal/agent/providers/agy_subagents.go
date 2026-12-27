@@ -69,7 +69,7 @@ func nonEmptyPtr(value string) *string {
 }
 
 func (s *ACPSession) initAGYSubagents(cfg LaunchConfig, args, env []string) {
-	if s.provider != "agy" && s.provider != "antigravity" {
+	if !s.presetAdapter().antigravity {
 		return
 	}
 	// A shell, remote transport or container owns its own filesystem namespace.

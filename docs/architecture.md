@@ -9,6 +9,8 @@ Public runtime defaults are `$BYSPACE_HOME=~/.byspace`, daemon ports `127.0.0.1:
 Internal package, protocol, RPC, schema,
 type, storage, and git metadata names retain their upstream `BySpace` spelling.
 
+For proposed changes and their verification criteria, see the [architecture audit](architecture-audit.md).
+
 ## System overview
 
 ```
@@ -47,10 +49,10 @@ type, storage, and git metadata names retain their upstream `BySpace` spelling.
 
 The pairing and authorization subsystem is aligned with the upstream reference ([ADR-0009](adr/0009-pairing-and-authorization-match-upstream.md)) and completed by the parity suite ([ADR-0010](adr/0010-parity-completion-boundaries.md)); BySpace-specific features and the two permanent exclusions (MCP Hub integration and plugin authentication/runtime) are listed in [pairing-parity.md](pairing-parity.md) and [permissions.md](permissions.md).
 
-- **Admission and identity.** A host has an optional bcrypt password (or `BYSPACE_PASSWORD`). WebSocket clients send `hello` with an auth method (password, device key, device-auth proof, invitation, agent credential, or owner IPC); rejected admissions return structured `hello.rejected` refusals. Successful password admission can enroll an Ed25519 device key, after which reconnects use signed device auth without resending the password. A `hello.sessionPermissions` ceiling intersects with the credential's permissions, routed/host-link sessions carry producer and source identity, and turning on protection from a remote connection without a proven device is refused. The daemon owns accounts, explicit permissions, session scopes (enforced inbound on resource-bearing requests and outbound on events/directory entries), access policy (`open`/`protected`, `relayRequiresAuth`), credentials, and hashed single-use invitations in `access.json`; policy, permission or credential changes evict sessions and pending handshakes and revoke related host channels, routes, links and network tunnels. The local CLI and tray use the OS-authenticated owner IPC socket/pipe rather than a credential file.
-- **Hosts and routing.** The web app's host registry stores one host password per host profile and supports direct TCP/socket/pipe, relay, and routed connections. Each Host's `connections` array is its device-local priority order and `pinnedConnectionId` pins one route; there is no preferred-connection field, local-IPC tier, or legacy host registry parser. The daemon's `relayEndpoints` list produces one self-contained Pairing link per enabled Relay endpoint with that endpoint's label and the canonical Web base URL; pasting a link adds or merges a Relay route into the Host by identity and key, preserving the host label, appearance, and shared credential. Web/PWA hides the Remote SSH entry and rejects `ssh://` direct input; stored Remote SSH profiles remain visible as unsupported with a remove action. The daemon's connected-host registry (`hosts.json`) dials TCP/WebSocket, Unix socket, named pipe, SSH (`ssh://` preserving username and SSH/daemon ports), and relay offers with the offer key pinned for E2EE and v3 `routeId`/`minimumSecurityMode`; host-target parsing rejects duplicate or unknown query keys and malformed values. `hosts.list` observes the outbound registry (`hosts.*` RPCs); two daemons establish a multiplexed host link with flow-controlled channels (32 MiB channel, 4096 frames, 256 MiB shared, acknowledgment sequence, 64 MiB parent backpressure), per-caller/global/link route caps, verified downstream `server_info`/rejections, source identity, and routed `tunnel_hello` admission requiring `workspace.write`; routed sessions forward with intersected permissions and binary host-route frames (opcode `0x40`). Authority changes close owned routes and channels. The CLI exposes the same registry through `byspace host ...`, and its global `--host`/`BYSPACE_HOST` target accepts the same connection grammar (including SSH, named pipes, and encrypted relay offers).
-- **Network tunnels and Tailscale.** Network tunnel tickets are short-lived, single-use, and admitted through `tunnel_hello` (also as the first frame of a routed host channel); the v1 tunnel codec multiplexes TCP streams (open/data/credit/close/ping) with flow control, connection-level credit return on early close, bounded queues/backpressure, half-close and policy checks that reject metadata/link-local/IPv4-mapped destinations. Tunnel providers expose services through `tunnel.*` RPCs and serialized ordered lifecycle events with `connecting`/`ready`/`reconnecting`/`error`/`closed` states; workspace-script opens wait for readiness (30 s timeout/abort) while generic exposure opens return the connecting snapshot and MCP tunnel setup stays non-blocking, final closed/error snapshots reach observers, and unregistering a provider closes its exposures. Native built-in Cloudflare Tunnel (`cloudflared`) and Tailscale Funnel (`tailscale-funnel`) providers are registered at startup with availability/fix hints, `BYSPACE_CLOUDFLARED_PATH`/`BYSPACE_TAILSCALE_PATH` overrides, process lifecycle and Tailscale port allocation; workspace scripts open tunnels under `service:<workspaceId>:<scriptName>` and close them on stop/exit/archive. Tailscale discovery inspects interfaces, adds/removes extra TCP listeners on the daemon's port, reads current status without retrying by default, retries waiting listeners and waits for their outcomes when `forceRefresh` is requested (the Devices refresh action), reports status and extra listeners in daemon status, and classifies connections arriving over Tailscale.
-- **MCP Server.** The daemon serves MCP over `/mcp` on its main port with permission-scoped static bearer tokens or OAuth 2.1 sign-in (PKCE, signed stateless client IDs, discovery/registration/authorize/token routes, owner approvals, one-time approval codes with expiry timers). The 40-tool catalog exposes precise input schemas and reference-shaped structured outputs, normalizes async/direct/broadcast/payload-error responses, and runs every request through the same semantic authorization model as WebSocket RPCs, filtered by the credential's permissions; public URLs normalize trailing slashes/case. A configured tunnel provider opens an isolated loopback-only MCP listener; tunnel exposure requires bearer tokens or OAuth. The separate `/_internal/mcp/agents` endpoint authenticates per-agent capability tokens, local owner IPC, or the daemon password; launching agents receive an injected `byspace` HTTP MCP entry with their capability token, while the WebSocket `agentCredential` remains the CLI door and both share agent authority. MCP Server settings and approval prompts live in the web app. BySpace's separate MCP Hub stays untouched.
+- **Admission and identity.** A host has an optional bcrypt password (or `BYSPACE_PASSWORD`). WebSocket clients send `hello` to present a host password, an enrolled Ed25519 device key proof, an invitation redeemed with a device key, or an agent credential; owner-IPC sessions are admitted as the local owner, and rejected admissions return structured `hello.rejected` refusals. Successful password admission can enroll an Ed25519 device key, after which reconnects use signed device auth without resending the password. A `hello.sessionPermissions` ceiling intersects with the credential's permissions, routed/host-link sessions carry producer and source identity, and turning on protection from a remote connection without a proven device is refused. The daemon owns accounts, explicit permissions, session scopes (enforced inbound on resource-bearing requests and outbound on events/directory entries), access policy (`open`/`protected`, `relayRequiresAuth`), credentials, and hashed single-use invitations in `access.json`; policy, permission or credential changes evict sessions and pending handshakes and revoke related host channels, routes, links and network tunnels. The local CLI and tray use the OS-authenticated owner IPC socket/pipe rather than a credential file.
+- **Hosts and routing.** The web app's host registry stores one host password per host profile and supports direct TCP/socket/pipe, relay, and routed connections. Each Host's `connections` array is its device-local priority order and `pinnedConnectionId` pins one route; there is no preferred-connection field, local-IPC tier, or legacy host registry parser. The daemon's `relayEndpoints` list produces one self-contained Pairing link per enabled Relay endpoint with that endpoint's label and the canonical Web base URL; pasting a link adds or merges a Relay route into the Host by identity and key, preserving the host label, appearance, and shared credential. Web/PWA hides the Remote SSH entry and rejects `ssh://` direct input; stored Remote SSH profiles remain visible as unsupported with a remove action. The daemon's connected-host registry (`hosts.json`) dials TCP/WebSocket, Unix socket, named pipe, SSH (`ssh://` preserving username and SSH/daemon ports), and relay offers with the offer key pinned for E2EE and v3 `routeId`/`minimumSecurityMode`; host-target parsing rejects duplicate or unknown query keys and malformed values. `hosts.list` observes the outbound registry (`hosts.*` RPCs); two daemons establish a multiplexed host link with flow-controlled channels (32 MiB channel, 4096 frames, 256 MiB shared, acknowledgment sequence, 64 MiB parent backpressure), per-caller/global/link route caps, verified downstream `server_info`/rejections, source identity, and routed `tunnel_hello` admission requiring `workspace.write`; routed sessions forward with intersected permissions and binary host-route frames (opcode `0x40`). Child host-link connections inherit their parent's account, credential, proved device and session scope; scoped sessions cannot open cross-host routes or tunnel tickets. Authority changes close owned routes and channels, and disconnect, policy changes and revocation close their owned tunnel sessions and tickets. The CLI exposes the same registry through `byspace host ...`, and its global `--host`/`BYSPACE_HOST` target accepts the same connection grammar (including SSH, named pipes, and encrypted relay offers).
+- **Network tunnels and Tailscale.** Network tunnel tickets are short-lived, single-use, and admitted through `tunnel_hello` (also as the first frame of a routed host channel), revalidating the live session, account, credential, policy and password version; the v1 tunnel codec multiplexes TCP streams (open/data/credit/close/ping) with flow control, connection-level credit return on early close, bounded queues/backpressure, half-close and policy checks that reject unspecified, metadata/link-local/IPv4-mapped destinations. Tunnel providers expose services through `tunnel.*` RPCs and serialized ordered lifecycle events with `connecting`/`ready`/`reconnecting`/`error`/`closed` states; workspace-script opens wait for readiness (30 s timeout/abort) while generic exposure opens return the connecting snapshot and MCP tunnel setup stays non-blocking, final closed/error snapshots reach observers, and unregistering a provider closes its exposures. Native built-in Cloudflare Tunnel (`cloudflared`) and Tailscale Funnel (`tailscale-funnel`) providers are registered at startup with availability/fix hints, `BYSPACE_CLOUDFLARED_PATH`/`BYSPACE_TAILSCALE_PATH` overrides, process lifecycle and Tailscale port allocation; workspace scripts open tunnels under `service:<workspaceId>:<scriptName>` and close them on stop/exit/archive. Tailscale discovery inspects interfaces, adds/removes extra TCP listeners on the daemon's port, reads current status without retrying by default, retries waiting listeners and waits for their outcomes when `forceRefresh` is requested (the Devices refresh action), reports status and extra listeners in daemon status, and classifies connections arriving over Tailscale.
+- **MCP Server.** The daemon serves MCP over `/mcp` on its main port with permission-scoped static bearer tokens or OAuth 2.1 sign-in (PKCE, signed stateless client IDs, discovery/registration/authorize/token routes, owner approvals, one-time approval codes with expiry timers). The 40-tool catalog exposes precise input schemas and reference-shaped structured outputs; each tool calls the same Go command/query port as the corresponding WebSocket handler, receives its result directly rather than from a captured broadcast or simulated session request, and runs through the same semantic authorization model as WebSocket RPCs, filtered by the credential's permissions. Public URLs normalize trailing slashes/case. A configured tunnel provider opens an isolated loopback-only MCP listener; tunnel exposure requires bearer tokens or OAuth. The separate `/_internal/mcp/agents` endpoint authenticates per-agent capability tokens, local owner IPC, or the daemon password; launching agents receive an injected `byspace` HTTP MCP entry with their capability token, while the WebSocket `agentCredential` remains the CLI door and both share agent authority. MCP Server settings and approval prompts live in the web app. BySpace's separate MCP Hub stays untouched.
 
 ## Packages
 
@@ -70,8 +72,18 @@ Starting never opens that interface: `byspace web [link]` and the tray's "Open i
 
 Layout: `internal/server/` owns the WebSocket API and session loop, `internal/agent/` the provider drivers, `internal/workspace/` git and files, `internal/terminal/`, `internal/schedule/`, `internal/relay/`, `internal/tray/` the tray and its menu, `internal/webui/` (embedded web interface assets).
 
-**Restart and stop belong to the process owner.** `restart_server_request` and
-`shutdown_server_request` are acknowledged with a status frame, then queued to the process that
+**Startup and shutdown have one owner.** `New` constructs the `Server` and starts its runtime
+services in dependency order from `internal/server/lifecycle.go`; `Close` stops them in the
+matching fixed order, cancels accepted background work, and waits for it to return before
+finishing. `Close` is idempotent and concurrent callers join the same shutdown. Every long-lived
+goroutine and delayed task belongs to a service or the server's background owner; reconnect grace
+timers and automatic naming cleanup cannot outlive shutdown. The Go package stays flat: transitions
+live behind the module that owns their state (`agent_runtime.go`, `provider_catalog.go`,
+`checkout_tracker.go`, `access_control.go`, `connection_registry.go`), not in one handler file per
+domain (see [ADR-0014](adr/0014-server-deep-modules-and-concurrency-invariants.md)).
+
+**Restart and stop belong to the process owner.** `daemon.restart.request` and
+`daemon.shutdown.request` are acknowledged with a status frame, then queued to the process that
 owns the daemon: a server cannot restart itself. The owner stops serving, drops the pid lock and,
 for a restart, spawns its replacement with the flags it was given — or exits for the service manager
 to restart when one owns it. Every ask is kept and handed over in order, so a restart pressed while
@@ -92,19 +104,26 @@ not retain non-Git directories.
 
 **Key modules:**
 
-| Module                                                     | Responsibility                                              |
-| ---------------------------------------------------------- | ----------------------------------------------------------- |
-| `internal/cli/main.go`                                     | Unified command dispatch and process entry points           |
-| `internal/server/server.go`                                | HTTP/WebSocket server, client sessions, and RPC dispatch    |
-| `internal/agent/providers/`                                | Provider adapters (see "Agent providers" below)             |
-| `internal/workspace/directorysync/`                        | Latest-state sequences for projects, workspaces, and agents |
-| `internal/store/`                                          | File-backed JSON persistence under `$BYSPACE_HOME`          |
-| `internal/server/agentenv.go`                              | The environment that gives an agent its CLI identity        |
-| `internal/server/skills/`                                  | Bundled BySpace skills                                      |
-| `internal/server/relay_runtime.go`                         | Relay endpoint list and per-endpoint outbound attachments   |
-| `internal/relay/`                                          | Relay rooms and frame routing                               |
-| `internal/schedule/`, `internal/server/schedule_runner.go` | Cron schedules and their daemon runner                      |
-| `internal/mcphub/`                                         | The MCP Hub, served over stdio by `byspace mcp-hub serve`   |
+| Module                                                     | Responsibility                                                                              |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `internal/cli/main.go`                                     | Unified command dispatch and process entry points                                           |
+| `internal/server/server.go`                                | HTTP/WebSocket entry, client sessions, and RPC dispatch                                     |
+| `internal/server/lifecycle.go`                             | Server startup/shutdown order and owned background work                                     |
+| `internal/server/agent_runtime.go`                         | Agent lifecycle owner, cold loads, and lifecycle gates                                      |
+| `internal/server/provider_catalog.go`                      | Provider catalog snapshots, probes, and refresh schedule                                    |
+| `internal/server/checkout_tracker.go`                      | Checkout observation, Git invalidation, diff and PR state                                   |
+| `internal/server/access_control.go`                        | Versioned access changes and eviction ordering                                              |
+| `internal/server/connection_registry.go`                   | Connection lifetime context and idempotent cleanup                                          |
+| `internal/agent/providers/`                                | Provider adapters (see "Agent providers" below)                                             |
+| `internal/workspace/directorysync/`                        | Latest-state sequences for projects, workspaces, and agents                                 |
+| `internal/store/`                                          | File-backed JSON persistence: configuration, projects/workspaces, labels, Agents, schedules |
+| `internal/server/agentenv.go`                              | The environment that gives an agent its CLI identity                                        |
+| `internal/skills/`                                         | Bundled skill assets and shared install/upgrade code                                        |
+| `internal/server/skills_embed.go`                          | Temporary extraction leases for bundled skills                                              |
+| `internal/server/relay_runtime.go`                         | Relay endpoint list and per-endpoint outbound attachments                                   |
+| `internal/relay/`                                          | Relay rooms and frame routing                                                               |
+| `internal/schedule/`, `internal/server/schedule_runner.go` | Cron schedules and their daemon runner                                                      |
+| `internal/mcphub/`                                         | The MCP Hub, served over stdio by `byspace mcp-hub serve`                                   |
 
 ### Checkout observation and diff delivery
 
@@ -124,32 +143,31 @@ and web client.
 
 ### `web/src/daemon` — Daemon connection layer and E2EE transport
 
-Owns the low-level daemon WebSocket driver (`web/src/daemon/daemon-connection.ts`), the E2EE relay channel primitives (`web/src/daemon/e2ee/`),
-and the higher-level `BySpaceConnection` facade (`web/src/daemon/index.ts`).
-
-`BySpaceApi` is the capability-only boundary over workspaces, agents, terminals, providers, and config.
-`BySpaceConnection` adds connection lifecycle. App plugin surfaces borrow an API over their selected
-host's connection; plugin subprocesses use the same facade over a host-owned IPC transport. Protocol capability ownership and subscription lifetimes follow
+Owns the low-level daemon WebSocket driver (`web/src/daemon/daemon-connection.ts`) and the E2EE relay channel primitives (`web/src/daemon/e2ee/`).
+The connection owns the transport kernel and exposes narrow Agent, Workspace/Git, Terminal, Host, Schedules and MCP clients plus Access, Provider, daemon config and Chief entries; domain RPCs are not exposed directly on the connection.
+Features reach a daemon through that layer; there is no separate SDK facade. Protocol capability ownership and subscription lifetimes follow
 [the client contract](protocol-compatibility.md#client-capability-ownership).
 
 ### `web` — Web app
 
 React, Vite, and shadcn/ui app that connects to one or more daemons. `web/src` is one tree with a
-single `@/` alias and three directory roles: `ui/` is vendored shadcn (`npx shadcn add` writes here,
+single `@/` alias and three shared homes: `ui/` is vendored shadcn (`npx shadcn add` writes here,
 never restyled), `platform/` is the web stand-ins for the React Native and Expo APIs the app was
-ported from, and every other directory is a feature. `ui/` and `platform/` may import only npm
-packages and each other; features are free to import anything. `scripts/web-layout.test.mjs`
-enforces both rules and the alias.
+ported from, `lib/` is domain-free helpers, and `widgets/` is app components built on shadcn; every
+other directory is a feature. `ui/` and `platform/` may import only npm packages and each other;
+`widgets/` may import only `ui/`, `platform/`, `lib/`, other `widgets/`, `protocol/`, `styles/`, and
+`constants/`; features are free to import anything. `scripts/web-layout.test.mjs` enforces those
+rules, shared-bucket ownership, cross-layer directory cycles, and the alias.
 
 - React Router routes at the Expo app's URLs (`/h/[serverId]/workspace/[workspaceId]`, `/h/[serverId]/agent/[agentId]`, etc.); see [routing.md](routing.md). The `workspaceId` URL segment is an opaque workspace id, not a directly meaningful filesystem path.
 - `HostRuntimeController` manages saved host routes, reconnection, and per-host runtime state. One saved order covers every route, Relay and direct/local; dragging writes the Host's `connections` order. Selection is either automatic or one device-local pinned route (`pinnedConnectionId`). Automatic mode probes available routes in parallel on connect or reconnect and activates the first healthy route in saved order, then stops probing and never switches for latency; losing the active route reruns selection, and failed routes keep age-based backoff while offline. A pinned route bypasses selection, retries only itself with no fallback, and keeps its failure visible. Probe latency is last-known information refreshed by probes, reconnects, and the manual test action. Route edits and removals invalidate in-flight probes, clear removed route probe/backoff state, and clean up an active connection whose route disappeared. Direct TCP, socket/pipe, routed, and relay connections use the ordinary client transport; Remote SSH is not available in the web app; stored Remote SSH connections are marked unsupported and removable rather than dialed. Connection failures carry a structured classification (timeout/DNS/refused/TLS/relay/E2EE/hello refusal, close code/reason, phase/transport, best-effort relay health) with details across Add host, host rows/detail, workspace routes and diagnostics; the last failure stays visible through reconnect attempts and is cleared on online. Host refusals drive structured recovery actions inline and in an episode-scoped sheet, and diagnostics reports redact offer/connect/invite/route/preimage/grant/token secrets. The daemon-served Local Web injects a default-port bootstrap hint and does not fall back to SPA HTML for `/mcp`, `/.well-known/*` or `/_internal/*`.
 - `runtime/replica-cache` is typed storage behind the directory and timeline owners. It never observes or mutates `SessionStore`.
 - `runtime/directory-sync` owns directory cache selection and network reconciliation. On demand it paints accepted rows for one host, then passes the persisted per-entity cursor through `project.list`, `fetch_workspaces`, and `fetch_agents`; the daemon returns each entity's latest projection when its sequence is newer, plus tombstones.
-- `workspace-labels` owns one sequenced catalog replica per connected host, the deterministic cross-host projection that surfaces spanning hosts use (the filter page, the manager), and the per-host resolution a workspace row's chips use. Two hosts may give one name different colors, so a row resolves against its own host's catalog and a merged answer would be wrong there. Catalogs never synchronize between hosts; assignment creates a missing definition only on the target host. On the daemon, catalog and assignment rewrites share a journaled commit boundary. Startup recovery completes that commit before workspace or catalog publication.
+- `workspace-labels` owns one sequenced catalog replica per connected host, the deterministic cross-host projection that surfaces spanning hosts use (the filter page, the manager), and the per-host resolution a workspace row's chips use. Two hosts may give one name different colors, so a row resolves against its own host's catalog and a merged answer would be wrong there. Catalogs never synchronize between hosts; assignment creates a missing definition only on the target host. On the daemon, catalog and assignment rewrites share a journaled commit boundary. The daemon completes recovery before publishing workspaces or the catalog. Opening a Store for a configuration read cannot replay the journal. Periodic backups copy the source files inside the daemon Store read transaction and compress them after releasing it.
 - `SessionContext` wraps the daemon client for the active session
 - Composer UI and submit/draft behavior live in `web/src/composer/`; screens and panels should integrate it from there instead of dropping composer internals into `components/`, `hooks/`, or `screens/workspace/`
 - Timeline reducers in `timeline/session-stream-reducers.ts` handle compaction, gap detection, sequence-based deduplication
-- Timeline sync correctness is documented in [docs/timeline-sync.md](timeline-sync.md): live streams are for immediacy, `fetch_agent_timeline_request` is authoritative, and catch-up is paged but complete.
+- Timeline sync correctness is documented in [docs/timeline-sync.md](timeline-sync.md): live streams are for immediacy, `agent.timeline.get.request` is authoritative, and catch-up is paged but complete.
 
 Consumers request directory or timeline data without choosing memory, cache, or network. The owner
 publishes an accepted cache hit and then reconciles it over the existing network path. A miss or an
@@ -210,7 +228,7 @@ the daemon. `internal/mcphub` holds the server and its tools, `internal/mcphub/c
 Enables remote access when the daemon is behind a firewall.
 
 - Curve25519 establishes the relay-session secret; NaCl `box` protects each payload with XSalsa20-Poly1305
-- The relay is zero-knowledge of frame contents — it routes encrypted bytes and cannot read them. It does see the WebSocket upgrade, so relay connections prove the daemon password in the encrypted `hello.auth`, and a daemon with no password set refuses relay connections. Connected-host relay offers pin the offer key for the same E2EE and use v3 `routeId`/`minimumSecurityMode` identifiers when present.
+- The relay is zero-knowledge of frame contents — it routes encrypted bytes and cannot read them. It does see the WebSocket upgrade, so relay connections start with no authority and prove their credential in the encrypted `hello` (password, device key, invitation, or agent credential); a daemon with no password refuses anonymous relay sessions unless a device credential, invitation, or agent credential admits them under policy. Connected-host relay offers pin the offer key for the same E2EE and use v3 `routeId`/`minimumSecurityMode` identifiers when present.
 - Client and daemon channels with identical API (`createClientChannel`, `createDaemonChannel`)
 - Pairing via QR code transfers the daemon's public key and the Relay endpoint that link belongs to
 - New homes materialize one ordinary official Relay endpoint, disabled, in `daemon.relayEndpoints`; an absent key materializes that entry and an explicitly empty list stays empty. Every enabled endpoint has its own supervisor and outbound attachment with `connected`/`reconnecting`/`error` status, last error, and connected-since; config writes reconcile endpoints live without restarting unchanged healthy endpoints. A launch override (`--relay`/`BYSPACE_RELAY_ENDPOINT`, with `--relay-use-tls`/`BYSPACE_RELAY_USE_TLS`) replaces the persisted set for that launch with one endpoint and never rewrites `config.json`.
@@ -233,7 +251,7 @@ See [SECURITY.md](../SECURITY.md) for the full threat model.
 
 ## WebSocket protocol
 
-Every door — the app, the CLI, the tray — speaks the same WebSocket protocol over a single connection that mixes JSON text frames and a small binary framing for terminal streams. Schemas live in `web/src/protocol/messages.ts`.
+Every door — the app, the CLI, the tray — speaks the same WebSocket protocol over a single connection that mixes JSON text frames and a small binary framing for terminal streams. Wire schemas live under `web/src/protocol/` (`messages.ts` plus domain modules); client persistence schemas live with their state.
 
 **Handshake:**
 
@@ -244,17 +262,27 @@ Connection → Daemon:  WSHelloMessage {
                     clientType?,
                     protocolVersion,
                     appVersion?,
+                    clientInfo?,
                     auth?,
+                    invite?,
+                    device?,
+                    capabilities?,
+                    sessionPermissions?,
+                    routed?,
+                    hostLink?,
+                    producer?,
                   }
 Daemon → Connection:  status message with payload { status: "server_info",
                     serverId, hostname, version, features }
 ```
 
-There is no dedicated welcome message; the daemon emits a `status` session message after accepting the hello, then begins streaming. A refused hello is answered with a `hello.rejected` frame carrying reason, accepted methods and optional message before the socket closes.
+`hello.auth` carries either `{ kind: "password", password }` or `{ kind: "agentCredential", token }`. A device key starts a `hello.challenge` / `hello.proof` exchange whose proof also admits password enrollment or invitation redemption.
+
+There is no dedicated welcome message; after an accepted `hello` the daemon emits a `status` session message with `server_info`, then begins streaming. A refused hello is answered with a `hello.rejected` frame carrying reason, accepted methods, optional message and safe recovery action, followed by the WebSocket close code.
 
 **Top-level WS envelopes** are `hello`, `hello.rejected`, `ping`/`pong`, and `session` (which wraps the rich union of session messages).
 
-Session messages are dispatched concurrently, the way Node's `void dispatchSessionMessage(...)` does: the read loop must not await a handler, or one slow RPC delays every frame behind it. A `send_agent_message` used to sit ~950ms behind a `checkout_pr_status` plus two provider snapshots. The exceptions are the messages that register socket-scoped state (`file.upload.request` before its binary chunks, and the terminal/file/diff/timeline subscriptions); those run inline because the next frame depends on the registration.
+Each connection has eight active handler slots and a shared queue bounded by count and bytes. Ordinary RPCs run concurrently. Uploads, terminal and file registrations, push changes and workspace archive or recovery operations run inline when later frames depend on the result. Timeline subscriptions replace the entire socket view and run in order. Diff operations are ordered per subscription ID, so a slow initial Git read leaves other panes free. Disconnect cancels both RPCs and queued Skills work through the connection registry. Shutdown cancels RPCs while connected Skills commands drain.
 
 Connection liveness checks use the top-level JSON `ping`/`pong` envelope, not a session RPC or RFC6455 control ping. Connections ping every 10 seconds, beginning one interval after connecting. The first ping claims an application-ownership lease for that physical socket, all later inbound activity renews it, and the daemon forcibly terminates the socket if the lease expires. A raw socket that never sends an application ping never enters this lease and is not closed for omitting one. Session RPC timeouts are operation failures and must not be treated as proof that the socket is dead.
 
@@ -269,9 +297,9 @@ New session RPCs use dotted names with `.request` and `.response` suffixes, such
 - `agent_update` — Agent state changed (status, title, labels)
 - `agent_stream` — New timeline event from a running agent
 - `workspace_update`, `script_status_update`, `workspace_setup_progress` — Workspace state
-- `agent_permission_request` / `agent_permission_resolved` — Tool-call permission flow
+- `agent.permission.requested` / `agent_permission_resolved` — Tool-call permission flow
 - `agent_deleted`, `agent_archived`, `agent_list`
-- `checkout_status_update`, `checkout_diff_update`, and the full `checkout_*` request/response set for git operations
+- `checkout_status_update`, `checkout_diff_update`, and the full `checkout.*` request/response set for git operations
 
 Agent snapshots carry the daemon-owned active turn identity, and turn lifecycle
 stream events carry the same `turnId`. The client normalizes status once at the
@@ -280,7 +308,7 @@ directory boundary rather than maintaining a second activity model.
 - Terminal subscribe/input/capture commands
 - Request/response pairs for fetch, list, create, etc., correlated by `requestId`; failures use `rpc_error`
 
-`directory_suggestions_request` is one daemon-owned filesystem search capability. The daemon
+`project.directory.suggest.request` is one daemon-owned filesystem search capability. The daemon
 configures the same `searchDirectoryEntries` engine with a root, output format, path-query policy,
 entry-kind filters, match mode, blank-query behavior, and hidden-directory traversal policy. A
 request without `cwd` searches the host home for absolute project paths; a request with `cwd`
@@ -311,7 +339,12 @@ messages or transfers.
 
 There are none to honor locally: app and daemon ship together, so a wire change lands on both sides in the same commit. [protocol-compatibility.md](protocol-compatibility.md) owns the rules and the reasoning.
 
-A daemon-pushed event reaches every handshaked socket. `broadcastSessionMsg` (`internal/server/server.go:3752`) filters only `agent_stream`, by the per-sink timeline view a client asked for; every other type is unconditional. `session.events.set_subscription.request` is answered but not stored, so the subscription list a client sends has no effect on delivery — do not add a gate there expecting it to be enforced.
+Delivery follows subscription ownership as defined in
+[protocol-compatibility.md](protocol-compatibility.md#subscription-ownership): directory, terminal,
+label, and agent-stream events reach only their subscribed sockets. `broadcastSessionMsg` still
+delivers its remaining broadcast types to every handshaked socket.
+`session.events.set_subscription.request` is answered but not stored, so the subscription list a
+client sends has no effect on delivery — do not add a gate there expecting it to be enforced.
 
 ## System notifications
 
@@ -337,9 +370,10 @@ initializing → idle ⇄ running
 - `error` — last attempt failed; session is still attached
 - `closed` — terminal state, no live session
 
-`ManagedAgent` is a discriminated union over those lifecycle tags. Notes:
+Notes:
 
-- **AgentManager** is the source of truth for agent state and broadcasts updates to all subscribers
+- **The agent runtime** (`internal/server/agent_runtime.go`) is the source of truth for live agent
+  state and broadcasts updates to all subscribers
 - Timeline sequence allocation is append-only with epochs (each run starts a new epoch). The one
   permitted in-place enrichment adds a provider message id to the manager-owned row for an accepted
   prompt; it preserves the row's sequence, content, and timestamp. Storage uses sequence numbers for
@@ -408,8 +442,8 @@ Tool scope is the calling agent's, not the daemon's. `byspace ls` defaults to th
 ## Data flow: running an agent
 
 1. Client sends `CreateAgentRequestMessage` with config (prompt, cwd, provider, model, mode)
-2. Session routes to `AgentManager.create()`
-3. AgentManager creates a `ManagedAgent`, initializes provider session
+2. Session routes to the agent command port in the daemon
+3. The agent runtime creates the agent record and initializes its provider session
 4. Provider runs the agent → emits `AgentStreamEvent` items
 5. Events append to the agent timeline, broadcast to all subscribed clients
 6. Tool calls are normalized to `ToolCallDetail` (shell, read, edit, write, search, etc.)

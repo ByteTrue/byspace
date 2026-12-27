@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,7 +22,8 @@ import (
 // Version 1 could persist generic ACP defaults as discovered mode inventories.
 // Version 3 persists each cached mode's explicit unattended decision in a private
 // encoding; older caches are discarded rather than reloaded without that guard.
-const providerCatalogCacheVersion = 3
+// Version 4 tracks Goose file metadata independently for each configured alias.
+const providerCatalogCacheVersion = 4
 
 // providerCatalogCacheMode is the internal cache representation of a mode. The
 // public ModeDefinition omits UnattendedExplicit from JSON so it stays off the
@@ -45,6 +47,7 @@ type providerCatalogCacheEntry struct {
 	GeneratedAt           string            `json:"generatedAt"`
 	Compact               map[string]any    `json:"compact,omitempty"`
 	MetadataModeProviders map[string]bool   `json:"metadataModeProviders,omitempty"`
+	GooseFingerprint      gooseFingerprints `json:"gooseFingerprint,omitempty"`
 }
 
 type providerCatalogCacheSnapshot struct {
@@ -68,16 +71,17 @@ func providerCatalogConfigHash(cfg map[string]any, piCommandOverride string) str
 	}
 	for id, raw := range entries {
 		entry, _ := raw.(map[string]any)
-		if id != "claude" && entry["extends"] == "claude" && entry["enabled"] != false {
+		spec, _, resolveErr := providers.ProviderSpecForLaunch(id, entry)
+		if id != "claude" && resolveErr == nil && spec.Protocol == "claude-stream" && entry["enabled"] != false {
 			pickers[id] = providers.ClaudeCatalogSettings(entry)
 		}
 	}
-	runtimeIdentity := make(map[string]string, len(providers.BuiltinProviders)+len(entries))
-	for _, spec := range providers.BuiltinProviders {
-		config, _ := entries[spec.ID].(map[string]any)
-		if config["enabled"] != false {
-			runtimeIdentity[spec.ID] = providerLaunchIdentity(providerCatalogLaunch(spec.ID, config, piCommandOverride))
+	runtimeIdentity := make(map[string]string, len(entries))
+	for _, spec := range providers.BuiltinProviders() {
+		if _, configured := entries[spec.ID]; configured {
+			continue
 		}
+		runtimeIdentity[spec.ID] = providerLaunchIdentity(providerCatalogLaunch(spec.ID, nil, piCommandOverride))
 	}
 	for id, raw := range entries {
 		config, _ := raw.(map[string]any)
@@ -85,17 +89,13 @@ func providerCatalogConfigHash(cfg map[string]any, piCommandOverride string) str
 			runtimeIdentity[id] = providerLaunchIdentity(providerCatalogLaunch(id, config, piCommandOverride))
 		}
 	}
-	encoded, _ := json.Marshal([]any{entries, pickers, runtimeIdentity, gooseCatalogFingerprint(entries)})
+	encoded, _ := json.Marshal([]any{entries, pickers, runtimeIdentity})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
 }
 
 func providerCatalogLaunch(id string, config map[string]any, piCommandOverride string) providers.LaunchConfig {
-	launch := providers.LaunchConfig{Provider: id, ProviderConfig: config, Env: providers.ProviderEnvironment(os.Environ(), config)}
-	if id == "pi" && providers.ResolveProviderSpecWithConfig(id, config).Protocol == "pi-rpc" {
-		launch.CommandOverride = piCommandOverride
-	}
-	return launch
+	return providers.LaunchConfig{Provider: id, ProviderConfig: config, PiCommand: piCommandOverride, Env: providers.ProviderEnvironment(os.Environ(), config)}
 }
 
 func providerCatalogRuntimeCommand(id string, config map[string]any, piCommandOverride string) string {
@@ -189,9 +189,12 @@ func (s *Server) loadProviderCatalogCache() {
 	if err != nil || snapshot.Version != providerCatalogCacheVersion {
 		return
 	}
-	if snapshot.ConfigHash != providerCatalogConfigHash(s.store.LoadDaemonConfig(), s.piCommand) {
+	cfg := s.store.LoadDaemonConfig()
+	configHash := providerCatalogConfigHash(cfg, s.piCommand)
+	if snapshot.ConfigHash != configHash {
 		return
 	}
+	gooseFingerprint := gooseCatalogFingerprint(providersFromConfig(cfg))
 	loaded := make(map[string]providerCatalogCacheEntry, len(snapshot.Catalogs))
 	for key, entry := range snapshot.Catalogs {
 		entries, err := decodeProviderCatalogCacheEntries(entry.Entries)
@@ -200,11 +203,25 @@ func (s *Server) loadProviderCatalogCache() {
 			// reload without its explicit unattended decision: fail closed.
 			return
 		}
+		if !maps.Equal(entry.GooseFingerprint, gooseFingerprint) {
+			filtered, metadata, valid := gooseFingerprint.filter(entries, entry.MetadataModeProviders, entry.GooseFingerprint)
+			if len(filtered) != len(entries) {
+				if len(filtered) == 0 {
+					continue
+				}
+				refreshed := providerCatalogFromEntries(filtered, entry.GeneratedAt, metadata)
+				entry.Hash = refreshed.hash
+				entry.FetchedAt = refreshed.fetchedAt
+				entry.Compact = refreshed.compact
+				entry.MetadataModeProviders = refreshed.metadataModeProviders
+				entries = filtered
+			}
+			entry.GooseFingerprint = valid
+		}
 		entry.Entries = entries
 		loaded[key] = entry
 	}
 
-	gooseFingerprint := gooseCatalogFingerprint(providersFromConfig(s.store.LoadDaemonConfig()))
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
 	if floor != s.providerCatalogFloor {
@@ -219,7 +236,8 @@ func (s *Server) loadProviderCatalogCache() {
 		}
 		s.providerCatalogs[key] = &providerCatalog{
 			entries: entry.Entries, hash: entry.Hash, fetchedAt: entry.FetchedAt,
-			generatedAt: entry.GeneratedAt, compact: entry.Compact, gooseFingerprint: gooseFingerprint,
+			generatedAt: entry.GeneratedAt, compact: entry.Compact, gooseFingerprint: entry.GooseFingerprint,
+			baseConfigIdentity:    configHash,
 			metadataModeProviders: cloneMetadataModeProviders(entry.MetadataModeProviders),
 		}
 		if s.providerCatalogDiscovered == nil {
@@ -360,15 +378,16 @@ func catalogModesForCacheEncoding(raw any) ([]providers.ModeDefinition, bool, er
 	return modes, true, nil
 }
 
-// persistProviderCatalogCacheLocked snapshots only probed commits, never the static fallback.
-// The caller holds providerCatalogMu so concurrent probes cannot write an older snapshot last.
-func (s *Server) persistProviderCatalogCacheLocked() {
+// providerCatalogCacheDataLocked encodes the cache snapshot without touching the
+// filesystem or the store. The caller holds providerCatalogMu; the returned bytes
+// are written after the lock is released, serialized by catalogCacheWriteMu.
+func (s *Server) providerCatalogCacheDataLocked(configHash string) ([]byte, bool) {
 	if s.providerCatalogCacheClosed {
-		return
+		return nil, false
 	}
 	snapshot := providerCatalogCacheSnapshot{
 		Version:    providerCatalogCacheVersion,
-		ConfigHash: providerCatalogConfigHash(s.store.LoadDaemonConfig(), s.piCommand),
+		ConfigHash: configHash,
 		Catalogs:   make(map[string]providerCatalogCacheEntry, len(s.providerCatalogs)),
 	}
 	for key, catalog := range s.providerCatalogs {
@@ -378,19 +397,27 @@ func (s *Server) persistProviderCatalogCacheLocked() {
 		entries, err := encodeProviderCatalogCacheEntries(catalog.entries)
 		if err != nil {
 			log.Printf("provider catalog cache: encode %q: %v", key, err)
-			return
+			return nil, false
 		}
 		snapshot.Catalogs[key] = providerCatalogCacheEntry{
 			Entries: entries, Hash: catalog.hash, FetchedAt: catalog.fetchedAt,
 			GeneratedAt: catalog.generatedAt, Compact: catalog.compact,
 			MetadataModeProviders: cloneMetadataModeProviders(catalog.metadataModeProviders),
+			GooseFingerprint:      catalog.gooseFingerprint,
 		}
 	}
 	data, err := json.Marshal(snapshot)
 	if err != nil {
 		log.Printf("provider catalog cache: marshal: %v", err)
-		return
+		return nil, false
 	}
+	return data, true
+}
+
+// writeProviderCatalogCache writes one encoded cache snapshot. Callers serialize
+// writes with catalogCacheWriteMu, not providerCatalogMu, so readers never wait
+// for disk I/O and an older snapshot cannot overwrite a newer one.
+func (s *Server) writeProviderCatalogCache(data []byte) {
 	if err := home.WriteAtomic(providerCatalogCachePath(s.homeDir), data, 0o600); err != nil {
 		log.Printf("provider catalog cache: write: %v", err)
 	}
@@ -401,15 +428,17 @@ func (s *Server) closeProviderCatalogCache() {
 	if s.providerCatalogSchedule != nil {
 		s.providerCatalogSchedule.stop()
 	}
+	s.catalogCacheWriteMu.Lock()
+	defer s.catalogCacheWriteMu.Unlock()
 	s.providerCatalogPublishMu.Lock()
 	defer s.providerCatalogPublishMu.Unlock()
 	s.providerCatalogMu.Lock()
+	defer s.providerCatalogMu.Unlock()
 	s.providerCatalogCacheClosed = true
 	if s.providerCatalogInvalidated != nil {
 		close(s.providerCatalogInvalidated)
 		s.providerCatalogInvalidated = nil
 	}
-	s.providerCatalogMu.Unlock()
 }
 
 func (s *Server) clearProviderCatalogCache() {

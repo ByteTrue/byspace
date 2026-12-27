@@ -116,7 +116,7 @@ func TestACPStartReturnsNativeHandshakeErrors(t *testing.T) {
 				"BYSPACE_PROVIDER_HELPER=jsonrpc-error",
 				"BYSPACE_PROVIDER_HELPER_FAIL_METHOD="+method,
 			)
-			sess, err := StartACPSession(LaunchConfig{Cwd: t.TempDir(), Env: env}, ProviderSpec{
+			sess, err := StartACPSession(LaunchConfig{Provider: "acp-test", Cwd: t.TempDir(), Env: env}, ProviderSpec{
 				ID: "acp-test", Binary: exe,
 			}, exe)
 			if err == nil || !strings.Contains(err.Error(), "native startup rejected") {
@@ -146,7 +146,7 @@ func TestACPStartReportsStartupStage(t *testing.T) {
 				"BYSPACE_PROVIDER_HELPER=jsonrpc-error",
 				"BYSPACE_PROVIDER_HELPER_FAIL_METHOD="+tc.method,
 			)
-			_, err := startACPSession(context.Background(), LaunchConfig{Cwd: t.TempDir(), Env: env}, ProviderSpec{
+			_, err := startACPSession(context.Background(), LaunchConfig{Provider: "acp-test", Cwd: t.TempDir(), Env: env}, ProviderSpec{
 				ID: "acp-test", Binary: exe,
 			}, exe)
 			var startupErr *ACPStartupError
@@ -158,7 +158,7 @@ func TestACPStartReportsStartupStage(t *testing.T) {
 
 	t.Run("launch", func(t *testing.T) {
 		missing := filepath.Join(t.TempDir(), "missing-acp")
-		_, err := startACPSession(context.Background(), LaunchConfig{Cwd: t.TempDir()}, ProviderSpec{
+		_, err := startACPSession(context.Background(), LaunchConfig{Provider: "acp-test", Cwd: t.TempDir()}, ProviderSpec{
 			ID: "acp-test", Binary: missing,
 		}, missing)
 		var startupErr *ACPStartupError
@@ -193,7 +193,7 @@ func TestCodexStartReturnsNativeHandshakeErrors(t *testing.T) {
 				"BYSPACE_PROVIDER_HELPER=jsonrpc-error",
 				"BYSPACE_PROVIDER_HELPER_FAIL_METHOD="+method,
 			)
-			sess, err := StartCodexSession(LaunchConfig{Cwd: t.TempDir(), Env: env}, exe)
+			sess, err := StartCodexSession(LaunchConfig{Provider: "codex", Cwd: t.TempDir(), Env: env}, exe)
 			if err == nil || !strings.Contains(err.Error(), "native startup rejected") {
 				t.Fatalf("StartCodexSession() error = %v, want native rejection", err)
 			}

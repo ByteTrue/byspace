@@ -4,6 +4,7 @@ import {
   addConnectedHostAndReload,
   chooseHostBadgeDisplay,
   chooseHostColor,
+  chooseHostIcon,
   expectHostAppearancePreview,
   expectHostBadgeIconOnly,
   expectHostBadgeName,
@@ -207,6 +208,71 @@ test.describe("Host appearance", () => {
       workspaceId: twoHostSidebar.primaryWorkspaceId,
       hostName: PRIMARY_HOST_LABEL,
     });
+  });
+
+  test("an icon override and its reset survive reconnecting to the same host", async ({
+    page,
+    twoHostSidebar,
+  }, testInfo) => {
+    const serverId = twoHostSidebar.secondaryServerId;
+    const icon = page.getByTestId("host-appearance-icon");
+    const reopen = async () => {
+      await leaveHostAppearanceSettings(page);
+      await reloadPreservingHostRegistry(page);
+      await waitForSidebarHydration(page);
+      await openHostAppearanceSettings(page, serverId);
+    };
+    await openHostAppearanceSettings(page, serverId);
+    await expect(icon).toHaveText(/^Auto\b/);
+    await chooseHostColor(page, "Amber");
+    await chooseHostIcon(page, "Cloud");
+    await expect(icon).toHaveText("Cloud");
+    await reopen();
+    await expect(icon).toHaveText("Cloud");
+    await page.screenshot({ path: testInfo.outputPath("host-icon-override.png") });
+
+    await chooseHostIcon(page, /^Auto\b/);
+    await expect(icon).toHaveText(/^Auto\b/);
+    await reopen();
+    await expect(icon).toHaveText(/^Auto\b/);
+    // Losing the whole appearance record would also restore Auto, but would lose the color.
+    await expect(page.getByRole("button", { name: "Color, Amber" })).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("host-icon-automatic.png") });
+  });
+
+  test("a failed icon write keeps the old selection and can be retried", async ({
+    page,
+    twoHostSidebar,
+  }) => {
+    await openHostAppearanceSettings(page, twoHostSidebar.secondaryServerId);
+    await chooseHostColor(page, "Amber");
+    const icon = page.getByTestId("host-appearance-icon");
+    await expect(icon).toHaveText(/^Auto\b/);
+    // Fill this test origin's real storage, without replacing the API or the app's writer.
+    const keys = await page.evaluate(() => {
+      const added: string[] = [];
+      for (let size = 2 ** 23; size >= 1; size /= 2) {
+        const key = `quota-${size}`;
+        try {
+          localStorage.setItem(key, "x".repeat(size));
+          added.push(key);
+        } catch (error) {
+          if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
+        }
+      }
+      return added;
+    });
+    try {
+      await chooseHostIcon(page, "Workstation");
+      await expect(page.getByText("Unable to save", { exact: true })).toBeVisible();
+      await expect(icon).toHaveText(/^Auto\b/);
+    } finally {
+      await page.evaluate((added) => {
+        for (const key of added) localStorage.removeItem(key);
+      }, keys);
+    }
+    await chooseHostIcon(page, "Workstation");
+    await expect(icon).toHaveText("Workstation");
   });
 
   test("name, color, and display survive a reload", async ({ page, twoHostSidebar }) => {

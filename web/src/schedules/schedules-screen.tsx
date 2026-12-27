@@ -11,7 +11,7 @@ import {
 } from "react";
 import { useIsFocused } from "@/platform/route-focus";
 import { CalendarClock, Plus } from "lucide-react";
-import { MenuHeader } from "@/components/headers/menu-header";
+import { MenuHeader } from "@/app/menu-header";
 import { HostFilter } from "@/hosts/host-filter";
 import { ALL_HOSTS_OPTION_ID } from "@/hosts/host-picker";
 import { ScheduleFormSheet } from "@/schedules/schedule-form-sheet";

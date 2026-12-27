@@ -5,7 +5,7 @@ import type {
   WorkspacePanelTarget,
 } from "@/keyboard/keyboard-action-dispatcher";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
-import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { ShortcutKey } from "@/lib/format-shortcut";
 import type { CommandCenterContribution, CommandCenterIcon } from "./contributions";
 
 export interface WorkspaceCommandCenterLabelChoice {

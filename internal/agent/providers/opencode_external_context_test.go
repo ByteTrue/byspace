@@ -23,7 +23,7 @@ func TestOpenCodeExternalSessionPreservesNativeEnvironment(t *testing.T) {
 	}))
 	defer peer.Close()
 	session, err := StartOpenCodeSession(LaunchConfig{
-		Cwd: t.TempDir(), SessionHandle: "native-root",
+		Provider: "opencode", Cwd: t.TempDir(), SessionHandle: "native-root",
 		Env: []string{"BYSPACE_AGENT_ID=local-agent", "PATH=local-path", "HOME=local-home"},
 	}, peer.URL)
 	if err != nil {
@@ -47,7 +47,7 @@ func TestOpenCodeExternalSessionRejectsProcessOverridesBeforeMutation(t *testing
 	}))
 	defer peer.Close()
 	t.Setenv("BYSPACE_TEST_PROVIDER_OPTION", "baseline")
-	session, err := StartOpenCodeSession(LaunchConfig{Cwd: t.TempDir(), Env: []string{"BYSPACE_TEST_PROVIDER_OPTION=changed"}}, peer.URL)
+	session, err := StartOpenCodeSession(LaunchConfig{Provider: "opencode", Cwd: t.TempDir(), Env: []string{"BYSPACE_TEST_PROVIDER_OPTION=changed"}}, peer.URL)
 	if session != nil {
 		_ = session.Close()
 	}

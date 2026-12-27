@@ -1,5 +1,5 @@
 import type { ProjectIcon } from "@/protocol/messages";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { projectIconCacheStorage } from "./icon-cache-storage";
 import type { ProjectIconTarget } from "./icon-target";
 
@@ -120,7 +120,7 @@ export class ProjectIconCache {
 
   query(
     target: ProjectIconTarget,
-    getDaemonConnection: () => DaemonConnection | null,
+    getWorkspaceGitConnection: () => Pick<WorkspaceGitClient, "getProjectIcon"> | null,
     connected: boolean,
   ) {
     const identity: ProjectIconIdentity = {
@@ -132,14 +132,14 @@ export class ProjectIconCache {
     return {
       queryKey: ["projectIcon", target.serverId, target.projectId, target.iconRevision] as const,
       queryFn: async () => {
-        const connection = getDaemonConnection();
+        const connection = getWorkspaceGitConnection();
         if (!connection) return null;
         const result = await connection.getProjectIcon(target.projectId);
         if (result.error) throw new Error(result.error);
         this.write(identity, result.icon);
         return result.icon;
       },
-      enabled: Boolean(getDaemonConnection() && connected),
+      enabled: Boolean(getWorkspaceGitConnection() && connected),
       staleTime: Infinity,
       gcTime: 1000 * 60 * 60,
       refetchOnMount: false as const,

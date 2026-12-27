@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
 import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import { agentCommandsQueryKey, type AgentCommandsDraftConfig } from "@/hooks/agent-commands-query";
+import { agentCommandsQueryKey, type AgentCommandsDraftConfig } from "@/data/agent-commands-query";
 
 const DRAFT_COMMANDS_STALE_TIME = Number.POSITIVE_INFINITY;
 const SESSION_COMMANDS_STALE_TIME = 60_000;
@@ -17,14 +17,7 @@ export interface AgentSlashCommand {
 
 export type DraftCommandConfig = AgentCommandsDraftConfig;
 
-interface ListAgentCommandsOptions {
-  agentId: string;
-  draftConfig?: DraftCommandConfig;
-}
-
-export interface AgentCommandsConnection {
-  listCommands(options: ListAgentCommandsOptions): ReturnType<DaemonConnection["listCommands"]>;
-}
+export type AgentCommandsConnection = Pick<AgentClient, "listCommands">;
 
 // The daemon answers list_commands with this message when the agent exists but its
 // provider has no command list (mock sessions, CLIs without slash commands). That is
@@ -90,7 +83,7 @@ export function useAgentCommandsQuery({
   const { t } = useTranslation();
   const retainedPanelActive = useRetainedPanelActive();
   const queryEnabled = enabled && retainedPanelActive;
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.agent ?? null;
   const isConnected = useHostRuntimeIsConnected(serverId);
 
   const query = useQuery({

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   buildExplorerCheckoutKey,
   resolveExplorerTabForCheckout,
-  type ExplorerTab,
 } from "@/file-explorer/explorer-tab-memory";
 import {
   buildOpenFileExplorerPatch,
@@ -74,7 +73,7 @@ describe("panel-store explorer tab resolution", () => {
         cwd,
         isGit: true,
         explorerTabByCheckout: {
-          [key]: "terminals" as unknown as ExplorerTab,
+          [key]: "terminals",
         },
       }),
     ).toBe("changes");

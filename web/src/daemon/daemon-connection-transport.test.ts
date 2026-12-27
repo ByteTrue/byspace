@@ -1,26 +1,17 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, test, vi } from "vitest";
+import { createEncryptedTransport } from "./daemon-connection-relay-e2ee-transport.js";
+import { createWebSocketTransportFactory } from "./daemon-connection-websocket-transport.js";
 import {
-  createEncryptedTransport,
-  createWebSocketTransportFactory,
   decodeMessageData,
   describeTransportClose,
   describeTransportError,
   encodeUtf8String,
   extractRelayMessage,
-} from "./daemon-connection-transport.js";
-
-const createAppChannelMock = vi.hoisted(() => vi.fn());
-
-vi.mock("./e2ee/encrypted-channel.js", () => ({
-  createAppChannel: createAppChannelMock,
-}));
+} from "./daemon-connection-transport-utils.js";
 
 describe("daemon-connection transport helpers", () => {
   test("createEncryptedTransport closes handshake failures with browser-safe code", async () => {
-    createAppChannelMock.mockReset();
-    createAppChannelMock.mockRejectedValueOnce(new Error("handshake failed"));
-
     let openHandler = null as (() => void) | null;
     const close = vi.fn();
 
@@ -40,7 +31,7 @@ describe("daemon-connection transport helpers", () => {
         onError: () => () => {},
         onMessage: () => () => {},
       },
-      "daemon-public-key",
+      "not-a-valid-public-key",
       { warn: vi.fn() },
     );
 

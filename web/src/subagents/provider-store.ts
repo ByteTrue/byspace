@@ -3,9 +3,9 @@ import type {
   ProviderSubagentDescriptorPayload,
   SessionOutboundMessage,
 } from "@/protocol/messages";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient } from "@/daemon/daemon-connection";
 import { create } from "zustand";
-import { applyStreamEvent } from "@/types/stream";
+import { applyStreamEvent } from "@/timeline/stream";
 import type { StreamItem } from "@/types/stream";
 import type { AgentLifecycleStatus } from "@/protocol/agent-lifecycle";
 
@@ -71,7 +71,7 @@ export function providerSubagentLifecycleStatus(
   return "idle";
 }
 
-type ProviderSubagentListConnection = Pick<DaemonConnection, "listProviderSubagents">;
+type ProviderSubagentListConnection = Pick<AgentClient, "listProviderSubagents">;
 
 const pendingListRequests = new WeakMap<
   ProviderSubagentListConnection,

@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import type { CheckoutPrStatusResponse, PullRequestTimelineResponse } from "@/protocol/messages";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { useCheckoutPrStatusQuery } from "@/git/use-pr-status-query";
 import type { Forge } from "@/git/forge";
 import { i18n } from "@/i18n/i18next";
@@ -77,7 +77,7 @@ export function shouldFetchTimelineFrom({
   );
 }
 
-export type PrPaneTimelineConnection = Pick<DaemonConnection, "pullRequestTimeline">;
+export type PrPaneTimelineConnection = Pick<WorkspaceGitClient, "pullRequestTimeline">;
 
 export interface UnsupportedTimelineRegistry {
   has(key: string): boolean;
@@ -199,7 +199,7 @@ export function usePrPaneData({
   timelineEnabled = enabled,
 }: UsePrPaneDataOptions): UsePrPaneDataResult {
   const { t } = useTranslation();
-  const daemonConnection = useHostRuntimeConnection(serverId);
+  const daemonConnection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
   const isConnected = useHostRuntimeIsConnected(serverId);
   const checkoutPrStatus = useCheckoutPrStatusQuery({ serverId, cwd, enabled });
   const status = checkoutPrStatus.status;
@@ -320,7 +320,7 @@ export function isUnsupportedTimelineError(error: unknown): boolean {
   if (
     name === "daemonrpcerror" &&
     rpcError.code === "unknown_schema" &&
-    rpcError.requestType === "pull_request_timeline_request"
+    rpcError.requestType === "checkout.pr.timeline.get.request"
   ) {
     return true;
   }

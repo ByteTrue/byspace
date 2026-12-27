@@ -63,6 +63,40 @@ func TestProviderCatalogPersistsAcrossServerRestart(t *testing.T) {
 	}
 }
 
+func TestProviderCatalogCachePreservesUnrelatedProviderWhenGooseMetadataChanges(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	writer := newProviderCatalogCacheServer(home)
+	writer.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{
+		"goose": map[string]any{"extends": "acp", "command": []any{"uninstalled-goose", "acp"}, "env": map[string]any{"GOOSE_PATH_ROOT": root}},
+		"codex": map[string]any{"enabled": true},
+	}})
+	if !writer.commitProviderCatalog("", 1, &providerCatalog{entries: []map[string]any{
+		{"provider": "codex", "models": []sdk.CatalogModel{{ID: "codex/persisted", Provider: "codex"}}},
+		{"provider": "goose", "models": []sdk.CatalogModel{{ID: "goose/persisted", Provider: "goose"}}},
+	}}) {
+		t.Fatal("cache commit rejected")
+	}
+	if err := os.WriteFile(filepath.Join(root, "config", "config.yaml"), []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restarted := newProviderCatalogCacheServer(home)
+	cached := restarted.cachedProviderCatalog("")
+	if cached == nil {
+		t.Fatal("Goose metadata change discarded unrelated persisted discovery")
+	}
+	encoded, err := json.Marshal(cached.entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), "codex/persisted") || strings.Contains(string(encoded), "goose/persisted") {
+		t.Fatalf("reloaded entries = %s, want Codex kept and stale Goose dropped", encoded)
+	}
+}
+
 func TestProviderCatalogCacheIsScopedByWorkspaceAndProviderConfig(t *testing.T) {
 	home := t.TempDir()
 	st := store.New(home)
@@ -119,8 +153,11 @@ func TestProviderCatalogCacheDoesNotWriteAfterServerClose(t *testing.T) {
 	}
 	srv.closeProviderCatalogCache()
 	srv.providerCatalogMu.Lock()
-	srv.persistProviderCatalogCacheLocked()
+	_, writable := srv.providerCatalogCacheDataLocked("test")
 	srv.providerCatalogMu.Unlock()
+	if writable {
+		t.Fatal("late catalog snapshot was produced after Close")
+	}
 	if _, err := os.Stat(providerCatalogCachePath(homeDir)); !os.IsNotExist(err) {
 		t.Fatalf("late catalog write created %s after Close", providerCatalogCachePath(homeDir))
 	}

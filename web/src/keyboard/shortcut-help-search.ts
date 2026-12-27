@@ -1,5 +1,5 @@
 import type { KeyboardShortcutHelpSection } from "@/keyboard/keyboard-shortcuts";
-import { formatShortcut, type ShortcutKey, type ShortcutOs } from "@/utils/format-shortcut";
+import { formatShortcut, type ShortcutKey, type ShortcutOs } from "@/lib/format-shortcut";
 
 /** Resolves an i18n key to display text. The caller's `t`, injected. */
 export type TranslateHelpKey = (key: string) => string;

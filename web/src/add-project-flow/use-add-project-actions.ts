@@ -4,8 +4,8 @@ import {
   getOpenProjectFailureReason,
   registerProjectDescriptor,
   type ProjectGithubCloneProtocol,
-} from "@/hooks/open-project";
-import { useCloneGithubProject, useOpenProject } from "@/hooks/use-open-project";
+} from "@/add-project-flow/open-project";
+import { useCloneGithubProject, useOpenProject } from "@/add-project-flow/use-open-project";
 import { getHostRuntimeStore, useHostRuntimeConnection } from "@/runtime/host-runtime";
 import type { WorkspaceProjectDescriptorPayload } from "@/protocol/messages";
 import { useAddProjectFlowStore } from "@/add-project-flow/add-project-flow-store";
@@ -38,7 +38,7 @@ export function useAddProjectActions({
   setState: Dispatch<SetStateAction<AddProjectFlowState>>;
   onClose: () => void;
 }): AddProjectActions {
-  const connection = useHostRuntimeConnection(hostId ?? "");
+  const connection = useHostRuntimeConnection(hostId ?? "")?.workspaceGit ?? null;
   const openProject = useOpenProject(hostId);
   const cloneGithubProject = useCloneGithubProject(hostId);
   const rememberLocation = useAddProjectFlowStore((store) => store.rememberLocation);

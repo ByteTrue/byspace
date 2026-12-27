@@ -6,7 +6,7 @@ import type {
   ProviderInstallation,
   ProviderInstallationCheck,
   ProviderInstallationOperation,
-} from "@/protocol/provider-installation";
+} from "@/protocol/generated/domains/agent-payloads.gen";
 import { Alert, AlertDescription } from "@/ui/alert";
 import { Button } from "@/ui/button";
 import { FieldError } from "@/ui/field";
@@ -137,12 +137,7 @@ export function ProviderInstallationSection(props: InstallationSectionProps) {
         {installed ? <InstallationLink installed={installed} /> : null}
         {errors ? <FieldError className="px-4 pb-3 text-xs">{errors}</FieldError> : null}
         {current ? (
-          <UpdateOperation
-            current={current}
-            provider={props.provider}
-            cancelling={cancel.isPending}
-            cancel={cancelClick}
-          />
+          <UpdateOperation current={current} cancelling={cancel.isPending} cancel={cancelClick} />
         ) : null}
       </SettingsCard>
     </SettingsSection>
@@ -168,14 +163,13 @@ function InstallationLink({ installed }: { installed: ProviderInstallation }) {
 }
 interface UpdateOperationProps {
   current: ProviderInstallationOperation;
-  provider: string;
   cancelling: boolean;
   cancel: () => void;
 }
-function UpdateOperation({ current, provider, cancelling, cancel }: UpdateOperationProps) {
+function UpdateOperation({ current, cancelling, cancel }: UpdateOperationProps) {
   const { t } = useTranslation();
   const hint =
-    provider === "opencode"
+    current.restartScope === "opencode_server"
       ? t("settings.providers.installation.restartOpenCode")
       : t("settings.providers.installation.newAgents");
   return (

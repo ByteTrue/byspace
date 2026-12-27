@@ -5,12 +5,10 @@ import { useTranslation } from "react-i18next";
 import { buildWorkspaceAttachmentScopeKey } from "@/attachments/workspace-attachments-store";
 import { useToast } from "@/contexts/toast-context";
 import { useCheckoutGitActionsStore } from "@/git/actions-store";
-import {
-  PullRequestPane,
-  PullRequestPaneError,
-  PullRequestPaneSkeleton,
-  usePrPaneData,
-} from "@/git/pull-request-panel";
+import { PullRequestPane } from "@/git/pull-request-panel/pane";
+import { PullRequestPaneError } from "@/git/pull-request-panel/pane-error";
+import { PullRequestPaneSkeleton } from "@/git/pull-request-panel/pane-skeleton";
+import { usePrPaneData } from "@/git/pull-request-panel/use-data";
 import type { UsePrPaneDataResult } from "@/git/pull-request-panel/use-data";
 import { useCheckoutPrStatusQuery } from "@/git/use-pr-status-query";
 import {

@@ -1,14 +1,15 @@
 import { useEffect, useRef } from "react";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { HostClient } from "@/daemon/daemon-connection";
 import {
   type AppActivityTracker,
+  type HeartbeatConnection,
   createAppActivityTracker,
   HEARTBEAT_INTERVAL_MS,
-} from "../hooks/app-activity-tracker";
+} from "./app-activity-tracker";
 import { AppState } from "@/platform/app-state";
 
 interface AppActivityOptions {
-  connection: DaemonConnection;
+  connection: HeartbeatConnection & { host: Pick<HostClient, "subscribeConnectionStatus"> };
   focusedAgentId: string | null;
   focusedTerminalId: string | null;
   onAppResumed?: (awayMs: number) => void;
@@ -115,7 +116,7 @@ export function useAppActivity({
       }
     };
 
-    const unsubscribe = connection.subscribeConnectionStatus((state) => {
+    const unsubscribe = connection.host.subscribeConnectionStatus((state) => {
       if (state.status === "connected") {
         start();
       } else {

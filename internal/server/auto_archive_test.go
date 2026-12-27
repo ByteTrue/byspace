@@ -104,13 +104,47 @@ func TestAutoArchiveSkipsStaleOwnedWorktree(t *testing.T) {
 	}
 }
 
-func TestAutoArchiveDisabledByDefault(t *testing.T) {
-	tmp := t.TempDir()
-	srv, err := New(isolatedServerOptions(t, Options{HomeDir: tmp, Version: "test", PiCommand: writeFaithfulFakePi(t)}))
+func TestAutoArchivePublishesCommitDespiteFailedProviderClose(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	if err := srv.store.SaveDaemonConfig(map[string]any{"autoArchiveAfterMerge": true}); err != nil {
+		t.Fatal(err)
+	}
+	path := createTestWorktree(t, srv)
+	_, ws, err := srv.ensureWorkspaceForCwd(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = srv.Close() }()
+	if err := srv.adoptWorktreePlacement(t.Context(), &ws); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.store.UpsertWorkspace(ws); err != nil {
+		t.Fatal(err)
+	}
+	rec := seedArchiveAgent(t, srv, store.AgentRecord{ID: "merged-close", WorkspaceID: ws.WorkspaceID, Cwd: path})
+	peer := &retryWorkspaceCloseSession{recordingNativeSession: newRecordingNativeSession()}
+	if _, err := srv.registerAgentSession(rec, peer); err != nil {
+		t.Fatal(err)
+	}
+	observer := attachRecordingSink(srv)
+	const url = "https://example.invalid/pr/1"
+	archived := srv.autoArchiveAfterMergeWithState(t.Context(), ws, func(context.Context, store.WorkspaceRecord) autoArchiveState {
+		return autoArchiveState{PullRequestMerged: true, PullRequestURL: url}
+	})
+	saved, ok := srv.workspaceRecord(ws.WorkspaceID)
+	if !ok || saved.ArchivedAt == nil || saved.AutoArchivedChangeRequestURL == nil || *saved.AutoArchivedChangeRequestURL != url || peer.attempts != 1 {
+		t.Fatalf("auto archive did not reach post-commit shutdown: %+v attempts=%d", saved, peer.attempts)
+	}
+	if !archived {
+		t.Error("merge poll reported a committed archive as skipped")
+	}
+	payload := decodeLastSessionPayload(t, observer, "workspace_update")
+	if payload["kind"] != "remove" || payload["id"] != ws.WorkspaceID {
+		t.Fatalf("expected committed workspace removal, got %+v", payload)
+	}
+}
+
+func TestAutoArchiveDisabledByDefault(t *testing.T) {
+	srv := newAgentCreateTestServerAt(t, t.TempDir())
 	if srv.autoArchiveEnabled() {
 		t.Fatal("auto-archive must be opt-in")
 	}

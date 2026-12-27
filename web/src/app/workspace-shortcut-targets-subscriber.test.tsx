@@ -3,9 +3,8 @@
  */
 import React from "react";
 import { act } from "@testing-library/react";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useKeyboardShortcutsStore } from "@/keyboard/shortcuts-store";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
@@ -16,10 +15,6 @@ import type { HostProfile } from "@/types/host-connection";
 import { WorkspaceShortcutTargetsSubscriber } from "./workspace-shortcut-targets-subscriber";
 import { SidebarModelProvider } from "../sidebar/sidebar-model";
 import { defaultHostAppearance } from "@/hosts/appearance";
-
-vi.hoisted(() => {
-  (globalThis as unknown as { __DEV__: boolean }).__DEV__ = false;
-});
 
 function workspaceDescriptor(input: {
   id: string;
@@ -61,11 +56,7 @@ function hostProfile(serverId = "srv"): HostProfile {
 }
 
 function setHostProfiles(hosts: HostProfile[]): void {
-  (
-    getHostRuntimeStore() as unknown as {
-      setHostsAndSync: (hosts: HostProfile[]) => void;
-    }
-  ).setHostsAndSync(hosts);
+  getHostRuntimeStore().replaceHosts(hosts);
 }
 
 describe("WorkspaceShortcutTargetsSubscriber", () => {
@@ -89,7 +80,7 @@ describe("WorkspaceShortcutTargetsSubscriber", () => {
 
     act(() => {
       setHostProfiles([hostProfile()]);
-      useSessionStore.getState().initializeSession("srv", null as unknown as DaemonConnection);
+      useSessionStore.getState().initializeSession("srv", null);
       seedRuntimeWorkspaces(
         "srv",
         new Map([
@@ -205,8 +196,8 @@ describe("WorkspaceShortcutTargetsSubscriber", () => {
   it("publishes shortcut targets from the visible host filter", async () => {
     act(() => {
       setHostProfiles([hostProfile("host-a"), hostProfile("host-b")]);
-      useSessionStore.getState().initializeSession("host-a", null as unknown as DaemonConnection);
-      useSessionStore.getState().initializeSession("host-b", null as unknown as DaemonConnection);
+      useSessionStore.getState().initializeSession("host-a", null);
+      useSessionStore.getState().initializeSession("host-b", null);
       seedRuntimeWorkspaces(
         "host-a",
         new Map([["a-1", workspaceDescriptor({ id: "a-1", name: "Host A" })]]),

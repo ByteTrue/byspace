@@ -55,7 +55,7 @@ func (f switchPeerFixture) send(t *testing.T, id, text string, choice any, behav
 	p := lastSessionPayload[struct {
 		Accepted bool   `json:"accepted"`
 		Error    string `json:"error"`
-	}](t, sink, "send_agent_message_response")
+	}](t, sink, "agent.message.send.response")
 	return p.Accepted, p.Error
 }
 
@@ -70,11 +70,7 @@ func (f switchPeerFixture) finish(t *testing.T) {
 	if err = mp.session.WaitForFinish(ctx); err != nil {
 		t.Fatal(err)
 	}
-	waitForCondition(t, 5*time.Second, func() bool {
-		f.server.mu.Lock()
-		defer f.server.mu.Unlock()
-		return mp.settlingTurns == 0 && mp.recordSnapshot().LastStatus == "idle"
-	}, "provider completion callbacks settled")
+	waitForProviderSettlement(t, f.server, mp)
 	// This same persistence barrier is used by archive/reload, not a test-only timeline path.
 	if err = f.server.syncPiPersistenceChecked(mp); err != nil {
 		t.Fatal(err)
@@ -151,7 +147,7 @@ func TestProviderSwitchNativeContextAndRecovery(t *testing.T) {
 	status := lastSessionPayload[struct {
 		Status string `json:"status"`
 		Error  string `json:"error"`
-	}](t, sink, "status")
+	}](t, sink, "agent.import.response")
 	if status.Status != "agent_create_failed" || !strings.Contains(status.Error, "already imported") {
 		t.Fatalf("previous session lost ownership: %+v", status)
 	}

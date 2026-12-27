@@ -7,7 +7,7 @@ async function fetchTerminalTitle(
   workspace: SeededWorkspace,
   terminalId: string,
 ): Promise<string | null> {
-  const result = await workspace.connection.listTerminals(workspace.repoPath, undefined, {
+  const result = await workspace.connection.terminal.listTerminals(workspace.repoPath, undefined, {
     workspaceId: workspace.workspaceId,
   });
   const terminal = result.terminals.find((entry) => entry.id === terminalId);
@@ -18,15 +18,19 @@ async function waitForCreatedTerminalId(workspace: SeededWorkspace): Promise<str
   await expect
     .poll(
       async () => {
-        const result = await workspace.connection.listTerminals(workspace.repoPath, undefined, {
-          workspaceId: workspace.workspaceId,
-        });
+        const result = await workspace.connection.terminal.listTerminals(
+          workspace.repoPath,
+          undefined,
+          {
+            workspaceId: workspace.workspaceId,
+          },
+        );
         return result.terminals.map((entry) => entry.id);
       },
       { timeout: 30_000 },
     )
     .toHaveLength(1);
-  const result = await workspace.connection.listTerminals(workspace.repoPath, undefined, {
+  const result = await workspace.connection.terminal.listTerminals(workspace.repoPath, undefined, {
     workspaceId: workspace.workspaceId,
   });
   const terminal = result.terminals[0];
@@ -41,7 +45,7 @@ async function cleanupTerminal(
   terminalId: string | null,
 ): Promise<void> {
   if (terminalId) {
-    await workspace.connection.killTerminal(terminalId).catch(() => undefined);
+    await workspace.connection.terminal.killTerminal(terminalId).catch(() => undefined);
   }
   await workspace.cleanup();
 }

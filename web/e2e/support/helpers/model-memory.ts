@@ -50,7 +50,7 @@ export async function expectCreatedModelAgents(
   await expect
     .poll(
       async () => {
-        const result = await connection.fetchAgents({ scope: "active" });
+        const result = await connection.agent.fetchAgents({ scope: "active" });
         return result.entries
           .filter(({ agent }) => agent.provider === provider)
           .map(({ agent }) => agent.model);

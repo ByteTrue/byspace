@@ -12,7 +12,9 @@ export const NotificationPreferencesSchema = z.object({
   }),
 });
 
-export type NotificationPreferences = z.infer<typeof NotificationPreferencesSchema>;
+import type { NotificationPreferences } from "./generated/domains/daemon-messages.gen.js";
+export type { NotificationPreferences };
+
 export type NotificationEvent = keyof NotificationPreferences["events"];
 
 export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
@@ -26,27 +28,6 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
     terminalFinished: false,
   },
 };
-
-// Storage accepts partial/corrupt preferences without discarding valid neighboring choices.
-const StoredNotificationPreferencesSchema = z
-  .object({
-    enabled: z.boolean().catch(true),
-    hidePreviews: z.boolean().catch(false),
-    events: z
-      .object({
-        agentPermission: z.boolean().catch(true),
-        agentError: z.boolean().catch(true),
-        agentFinished: z.boolean().catch(false),
-        terminalNeedsInput: z.boolean().catch(true),
-        terminalFinished: z.boolean().catch(false),
-      })
-      .catch(DEFAULT_NOTIFICATION_PREFERENCES.events),
-  })
-  .catch(DEFAULT_NOTIFICATION_PREFERENCES);
-
-export function normalizeNotificationPreferences(value: unknown): NotificationPreferences {
-  return StoredNotificationPreferencesSchema.parse(value);
-}
 
 export function shouldDeliverNotification(
   preferences: NotificationPreferences,

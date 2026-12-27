@@ -31,7 +31,7 @@ import { resolveSidebarProjectIconTargets } from "@/sidebar/project-row-model";
 import { useProjectIcons } from "@/projects/icons";
 import { useWorkspaceLabelProjection } from "@/workspace-labels";
 import { keepOpen } from "@/widgets/menu-kit";
-import { HostStatusDot } from "@/widgets/host-status-dot";
+import { HostStatusDot } from "@/hosts/host-status-dot";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,

@@ -74,7 +74,9 @@ test.describe("Add Project GitHub flow", () => {
       });
       const connection = await connectSeedConnection();
       try {
-        expect((await connection.fetchWorkspaces({ filter: { projectId } })).entries).toEqual([]);
+        expect(
+          (await connection.workspaceGit.fetchWorkspaces({ filter: { projectId } })).entries,
+        ).toEqual([]);
       } finally {
         await connection.close();
       }
@@ -83,7 +85,7 @@ test.describe("Add Project GitHub flow", () => {
       if (projectId) {
         const connection = await connectSeedConnection();
         try {
-          await connection.removeProject(projectId).catch(() => undefined);
+          await connection.workspaceGit.removeProject(projectId).catch(() => undefined);
         } finally {
           await connection.close();
         }

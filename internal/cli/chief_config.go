@@ -159,13 +159,16 @@ func runChiefConfigSetCmd(args []string, stdout io.Writer) error {
 	}
 
 	req := map[string]any{
-		"type":      "set_daemon_config_request",
+		"type":      "daemon.config.set.request",
 		"requestId": "cli_chief_config_set",
 		"config":    map[string]any{"chief": nestChiefSetting(key, value)},
 	}
-	resp, err := doChiefRPC(*addr, chiefWriteTimeout, req, "set_daemon_config_response")
+	resp, err := doChiefRPC(*addr, chiefWriteTimeout, req, "daemon.config.set.response")
 	if err != nil {
 		return fmt.Errorf("could not reach the BySpace daemon to change %s: %w", key, err)
+	}
+	if providerErr := providerValidationMessage(resp["providerError"]); providerErr != "" {
+		return errors.New(providerErr)
 	}
 	if errMsg, _ := resp["error"].(string); strings.TrimSpace(errMsg) != "" {
 		return errors.New(strings.TrimSpace(errMsg))

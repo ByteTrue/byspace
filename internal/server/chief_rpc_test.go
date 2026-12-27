@@ -20,7 +20,7 @@ func TestChiefInventoryRPC(t *testing.T) {
 	}
 	raw, _ := json.Marshal(map[string]any{"type": "chief.inventory.list.request", "requestId": "inv-1", "sessionKey": "telegram:1"})
 	sink := &recordingSink{}
-	bridge.srv.handleSessionMessage(context.Background(), sink, raw)
+	bridge.hostServer(t).handleSessionMessage(context.Background(), sink, raw)
 	resp := lastSessionPayload[struct {
 		Commands []map[string]any `json:"commands"`
 		Error    *string          `json:"error"`

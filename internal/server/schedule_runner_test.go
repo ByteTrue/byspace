@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -251,11 +253,8 @@ func TestHeartbeatPromptsItsAgent(t *testing.T) {
 		ID: newAgentID(), Provider: "mock", Cwd: project, WorkspaceID: main.WorkspaceID,
 		CreatedAt: now, UpdatedAt: now, LastStatus: "idle", Config: &store.AgentConfig{Model: &model},
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startNewAgent(rec)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := srv.store.UpsertAgent(mp.recordSnapshot()); err != nil {
 		t.Fatal(err)
 	}
 	name := "standup"
@@ -297,4 +296,32 @@ func TestHeartbeatPromptsItsAgent(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("archiving the agent did not end its heartbeat")
+}
+
+func TestUnreadableAgentDoesNotEndHeartbeat(t *testing.T) {
+	srv, project, _ := newScheduleTestServer(t)
+	id := newAgentID()
+	dir := filepath.Join(srv.homeDir, "agents", store.ProjectDirNameFromCwd(project))
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, id+".json")
+	if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	beat, err := srv.schedules.Create(schedule.CreateInput{Prompt: "check", Cadence: schedule.Cadence{Type: "cron", Expression: "0 9 * * *"}, Target: schedule.Target{Type: "agent", AgentID: id}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := srv.schedules.RunOnce(t.Context(), beat.ID)
+	if err != nil || got.Status != "active" || len(got.Runs) != 1 || got.Runs[0].Status != "failed" {
+		t.Fatalf("heartbeat lost after read error: %+v, %v", got, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	got, err = srv.schedules.RunOnce(t.Context(), beat.ID)
+	if err != nil || got.Status != "completed" {
+		t.Fatalf("missing target: %+v, %v", got, err)
+	}
 }

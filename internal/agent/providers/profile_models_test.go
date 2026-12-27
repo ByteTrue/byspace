@@ -92,10 +92,10 @@ func TestMergeProviderModelsReenablesHiddenModel(t *testing.T) {
 	}
 }
 
-func TestResolveProviderSpecWithConfigInheritsExtends(t *testing.T) {
+func TestProviderSpecForLaunchInheritsExtends(t *testing.T) {
 	cfg := map[string]any{"extends": "pi", "label": "Diagnostic", "command": []any{"node", "/tmp/fake-pi.mjs"}}
 
-	spec := ResolveProviderSpecWithConfig("diagnostic", cfg)
+	spec := requireProviderSpec(t, "diagnostic", cfg)
 
 	// Inheriting the base runtime is what makes a pi profile speak pi's RPC; the generic ACP fallback
 	// launched the wrong protocol, so the profile's models existed but no agent could start.
@@ -114,7 +114,7 @@ func TestConfiguredOMPAndMuseKeepTheirNativeProtocols(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		id       string
-		protocol string
+		protocol sdk.Protocol
 		command  []string
 		defaults []string
 	}{
@@ -143,10 +143,10 @@ func TestConfiguredOMPAndMuseKeepTheirNativeProtocols(t *testing.T) {
 	}
 }
 
-func TestResolveProviderSpecWithConfigACPKeepsGenericTransport(t *testing.T) {
+func TestProviderSpecForLaunchACPKeepsGenericTransport(t *testing.T) {
 	cfg := map[string]any{"extends": "acp", "command": []any{"my-agent", "--acp"}}
 
-	spec := ResolveProviderSpecWithConfig("my-agent", cfg)
+	spec := requireProviderSpec(t, "my-agent", cfg)
 
 	if spec.Protocol != "acp" {
 		t.Fatalf("protocol = %q, want acp", spec.Protocol)
@@ -157,7 +157,7 @@ func TestResolveProviderSpecWithConfigACPKeepsGenericTransport(t *testing.T) {
 // defaults to `--acp`, which is wrong for an agent whose ACP mode is a subcommand (`hermes acp`)
 // or whose launcher is a package runner (`npx -y pkg --acp`). The configured tail must replace
 // the default, or the agent starts with the wrong arguments and never answers initialize.
-func TestResolveProviderSpecWithConfigACPUsesCommandTail(t *testing.T) {
+func TestProviderSpecForLaunchACPUsesCommandTail(t *testing.T) {
 	cases := []struct {
 		name    string
 		command []any
@@ -170,7 +170,7 @@ func TestResolveProviderSpecWithConfigACPUsesCommandTail(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := map[string]any{"extends": "acp", "command": tc.command}
-			spec := ResolveProviderSpecWithConfig("my-agent", cfg)
+			spec := requireProviderSpec(t, "my-agent", cfg)
 			if len(spec.DefaultArgs) != len(tc.want) {
 				t.Fatalf("DefaultArgs = %v, want %v", spec.DefaultArgs, tc.want)
 			}

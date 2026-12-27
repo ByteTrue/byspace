@@ -153,10 +153,13 @@ for (const readerDevice of ["mobile", "desktop"] as const) {
         const [reader, peer] = readerDevice === "mobile" ? [mobile, page] : [page, mobile];
         const path = await routeReader(reader);
         await reader.clock.install();
-        await agent.connection.waitForFinish(agent.agentId, 15_000);
+        await agent.connection.agent.waitForFinish(agent.agentId, 15_000);
         for (let file = 1; file <= 5; file++) {
-          await agent.connection.sendAgentMessage(agent.agentId, `Review file ${file} in detail.`);
-          await agent.connection.waitForFinish(agent.agentId, 15_000);
+          await agent.connection.agent.sendAgentMessage(
+            agent.agentId,
+            `Review file ${file} in detail.`,
+          );
+          await agent.connection.agent.waitForFinish(agent.agentId, 15_000);
         }
         for (const client of [reader, peer]) {
           await openAgentRoute(client, agent);
@@ -175,7 +178,7 @@ for (const readerDevice of ["mobile", "desktop"] as const) {
         await fillComposerDraft(peer, update);
         await peer.getByRole("button", { name: "Send message" }).click();
         await expect(peer.getByText(update, { exact: true }).first()).toBeVisible();
-        await agent.connection.waitForFinish(agent.agentId, 15_000);
+        await agent.connection.agent.waitForFinish(agent.agentId, 15_000);
         expect(path.replacements()).toBe(0);
         const before = path.lostPings();
         if (readerDevice === "mobile") {

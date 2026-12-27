@@ -220,7 +220,7 @@ func TestChiefPiArchiveLegacyPosition(t *testing.T) {
 					t.Fatal("missing correction before restart")
 				}
 			}
-			if err := b.srv.Close(); err != nil {
+			if err := b.hostServer(t).Close(); err != nil {
 				t.Fatal(err)
 			}
 			if tc.rewritten {
@@ -280,6 +280,10 @@ func TestChiefPiArchiveContinuity(t *testing.T) {
 			t.Fatal(err)
 		}
 		b.sweepIdleSessions(time.Now().Add(2 * time.Minute))
+		region, err := chief.ContextRegion(b.workspaceDir())
+		if err != nil || !strings.Contains(region, marker) {
+			t.Fatalf("workspace context did not include %q after sweep: %v", marker, err)
+		}
 	}
 	m.replies <- archiveReply{"", "tool_calls"}
 	m.replies <- archiveReply{"Noted.", "stop"}
@@ -297,7 +301,7 @@ func TestChiefPiArchiveContinuity(t *testing.T) {
 		}
 		raw, err := os.ReadFile(nativeSessionHandle(*rec))
 		if err != nil || !strings.Contains(string(raw), second) || strings.Contains(string(raw), "BySpace archived Chief checkpoint context.") || strings.Contains(string(raw), "BYSPACE_CHECKPOINT_REQUEST_TOKEN") {
-			t.Fatalf("expected clean user messages in native session file: %v", err)
+			t.Fatalf("native session after resume: first=%t second=%t checkpoint=%t token=%t read=%v", strings.Contains(string(raw), first), strings.Contains(string(raw), second), strings.Contains(string(raw), "BySpace archived Chief checkpoint context."), strings.Contains(string(raw), "BYSPACE_CHECKPOINT_REQUEST_TOKEN"), err)
 		}
 		pending, _, err := chief.UndeliveredCheckpoints(b.workspaceDir(), rec.ID)
 		if err != nil || len(pending) != 0 {
@@ -346,7 +350,7 @@ func TestChiefPiArchiveContinuity(t *testing.T) {
 		t.Error("first resumed request lost the original image")
 	}
 	if !strings.Contains(next, "wake-one") || !strings.Contains(next, first) || !strings.Contains(next, second) {
-		t.Fatal("first resume lost the workspace update, goal or correction")
+		t.Fatalf("first resume: workspace update=%t, original goal=%t, correction=%t", strings.Contains(next, "wake-one"), strings.Contains(next, first), strings.Contains(next, second))
 	}
 	if archive := <-m.requests; !strings.Contains(archive, second) || strings.Contains(archive, "Region A") || strings.Contains(archive, "NOISE") {
 		t.Errorf("wrong second checkpoint input: ...%s", archive[max(0, len(archive)-200):])
@@ -376,7 +380,7 @@ func TestChiefPiCheckpointDoesNotRewriteExtensionCommand(t *testing.T) {
 	if _, err := chief.AppendCheckpoint(b.workspaceDir(), rec.ID, "keep this for the next model request", time.Unix(123, 0)); err != nil {
 		t.Fatal(err)
 	}
-	mp, err := b.srv.startOrGetPiAgent(*rec)
+	mp, err := b.hostServer(t).startOrGetAgent(*rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +393,7 @@ func TestChiefPiCheckpointDoesNotRewriteExtensionCommand(t *testing.T) {
 	if err != nil || !piPromptIsProviderCommand(prompt, commands) {
 		t.Fatalf("Pi command lookup: %v, %v", commands, err)
 	}
-	if err := b.srv.promptSession(t.Context(), mp, prompt, nil); err != nil {
+	if err := b.hostServer(t).promptSession(t.Context(), mp, prompt, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	waitCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

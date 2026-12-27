@@ -289,6 +289,7 @@ func (s *Session) handleRawEvent(ev map[string]any) {
 	}
 	switch evType {
 	case "agent_start", "turn_start":
+		s.ready = true
 		s.status = "running"
 		s.turnError = ""
 		if evType == "agent_start" {
@@ -900,6 +901,7 @@ func (s *Session) appendItemWithSeqLocked(seq int, item TimelineItem) int {
 // Caller holds s.mu.
 func (s *Session) resetTurnLocked() {
 	s.activeTurnID = ""
+	s.pendingPromptID = ""
 	s.reviewTurn = false
 	s.turnStartedAt = ""
 	s.activeTextIdx = -1
@@ -1083,7 +1085,19 @@ func (s *Session) request(ctx context.Context, command map[string]any) (json.Raw
 
 // Prompt sends a user prompt to Pi and appends the user_message to the timeline.
 func (s *Session) Prompt(ctx context.Context, message string, images []ImageContent) error {
-	message, images = s.promptImages.Prepare(message, images, s.supportsImages())
+	var checkpoint string
+	if sdk.RequestToken(ctx) != "" {
+		message, checkpoint = sdk.SplitCheckpointSuffix(message)
+	}
+	if len(images) > 0 {
+		// A newly resumed runtime may receive an image before the first state sync.
+		if known, _ := s.imageInputSupport(); !known {
+			if _, err := s.GetState(ctx); err != nil {
+				return fmt.Errorf("resolve Pi image input: %w", err)
+			}
+		}
+		message, images = s.promptImages.Prepare(message, images, s.supportsImages())
+	}
 	// Held until the prompt's row is delivered, so its seq reaches subscribers in order with the
 	// frames around it. What is still merging goes out first: it arrived before the prompt.
 	s.emitMu.Lock()
@@ -1119,11 +1133,6 @@ func (s *Session) Prompt(ctx context.Context, message string, images []ImageCont
 		MessageID:           msgID,
 		OptimisticMessageID: optimisticMsgID,
 	}
-	if sdk.RequestToken(ctx) != "" {
-		if visible, stripped := sdk.StripSystemInjectedEnvelopeSuffix(message); stripped && visible != "" {
-			userItem.Text = visible
-		}
-	}
 	s.reviewTurn = sdk.IsReviewPrompt(message)
 	s.reviewText = ""
 	var seq int
@@ -1154,7 +1163,7 @@ func (s *Session) Prompt(ctx context.Context, message string, images []ImageCont
 
 	cmd := map[string]any{
 		"type":    "prompt",
-		"message": sdk.ChatPromptText(ctx, message),
+		"message": sdk.ChatPromptText(ctx, message+checkpoint),
 	}
 	if len(images) > 0 {
 		cmd["images"] = images
@@ -1256,7 +1265,6 @@ func (s *Session) completePromptWithoutAgent(turnID, turnToken string) {
 		}
 		preEvents := s.flushFramesLocked()
 		s.status = "idle"
-		s.pendingPromptID = ""
 		s.resetTurnLocked()
 		s.notifyFinishLocked(nil)
 		subs := s.subscribersLocked()
@@ -1358,7 +1366,6 @@ func (s *Session) WaitForFinish(ctx context.Context) error {
 	}
 }
 
-// GetState queries Pi's current session state.
 // Ready reports whether pi has finished starting up.
 //
 // pi does not answer get_state until its runtime is listening, and a request sent earlier sits
@@ -1367,9 +1374,10 @@ func (s *Session) WaitForFinish(ctx context.Context) error {
 func (s *Session) Ready() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.ready
+	return s.ready && s.status != "closed"
 }
 
+// GetState queries Pi's current session state.
 func (s *Session) GetState(ctx context.Context) (*SessionState, error) {
 	raw, err := s.request(ctx, map[string]any{"type": "get_state"})
 	if err != nil {
@@ -1380,6 +1388,7 @@ func (s *Session) GetState(ctx context.Context) (*SessionState, error) {
 		return nil, err
 	}
 	s.mu.Lock()
+	s.ready = true
 	s.modelInput = nil
 	if st.Model != nil {
 		s.modelInput = cloneModelInput(st.Model.Input)
@@ -1520,7 +1529,7 @@ type piRPCCommand struct {
 
 func mapPiCommands(entries []piRPCCommand) []SlashCommand {
 	// The protocol requires description and argumentHint on every command. An empty description fails
-	// the whole list_commands_response, which empties the palette for every provider rather than for
+	// the whole agent.commands.list.response, which empties the palette for every provider rather than for
 	// one — so the defaults are filled here rather than left to the client.
 	commands := make([]SlashCommand, 0, len(entries)+len(piBuiltinSlashCommands))
 	seen := make(map[string]bool, len(entries)+len(piBuiltinSlashCommands))
@@ -1759,29 +1768,6 @@ func (s *Session) Close() error {
 		cleanup()
 	}
 	return errors.Join(err, s.promptImages.Close())
-}
-
-// readyTimeout bounds how long StartSession waits for pi's startup sequence. A cold start with
-// several extensions loading takes a moment; a minute is generous without hanging a request.
-const readyTimeout = 60 * time.Second
-
-// waitForReady blocks until pi has started its session.
-func (s *Session) waitForReady(timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		s.mu.Lock()
-		ready := s.ready
-		closed := s.status == "closed"
-		s.mu.Unlock()
-		if ready {
-			return nil
-		}
-		if closed {
-			return fmt.Errorf("pi exited during startup")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	return fmt.Errorf("pi did not finish starting within %s", timeout)
 }
 
 // limitToolCall applies the timeline content limits to a freshly built tool call.

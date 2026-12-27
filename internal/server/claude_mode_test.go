@@ -16,7 +16,7 @@ import (
 
 // The daemon and Claude adapter are real; only the external CLI is deterministic.
 // The fixture owns its command, and unrelated providers stay isolated on lazy reads too.
-func claudeModeServer(t *testing.T, binary, provider string, extraEnv ...string) (*Server, *managedPi, *providers.ClaudeSession) {
+func claudeModeServer(t *testing.T, binary, provider string, extraEnv ...string) (*Server, *managedAgent, *providers.ClaudeSession) {
 	t.Helper()
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	home := t.TempDir()
@@ -36,6 +36,9 @@ func claudeModeServer(t *testing.T, binary, provider string, extraEnv ...string)
 	mode := "default"
 	rec.Config = &store.AgentConfig{ModeID: &mode}
 	rec.LastModeID = &mode
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
 	var session *providers.ClaudeSession
 	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
 		if session != nil {
@@ -49,7 +52,7 @@ func claudeModeServer(t *testing.T, binary, provider string, extraEnv ...string)
 		session, err = providers.StartClaudeSession(cfg, binary)
 		return session, err
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +76,7 @@ func buildClaudeModeCLI(t *testing.T) string {
 	return binary
 }
 
-func assertClaudeMode(t *testing.T, srv *Server, mp *managedPi, want string) {
+func assertClaudeMode(t *testing.T, srv *Server, mp *managedAgent, want string) {
 	t.Helper()
 	rec, err := srv.store.GetAgent(mp.recordSnapshot().ID)
 	if err != nil {
@@ -133,7 +136,7 @@ func TestClaudeRejectedModeLeavesDaemonStateUnchanged(t *testing.T) {
 }
 
 // This fixture exercises the server's event subscription without launching a provider process.
-func claudeModeOwnershipServer(t *testing.T) (*Server, *managedPi, *idleStubSession) {
+func claudeModeOwnershipServer(t *testing.T) (*Server, *managedAgent, *idleStubSession) {
 	t.Helper()
 	srv := newStubFactoryTestServer(t, "claude", "")
 	rec := coldAgent(t, srv, "agt_claude_stale_mode", "claude")
@@ -147,7 +150,7 @@ func claudeModeOwnershipServer(t *testing.T) (*Server, *managedPi, *idleStubSess
 	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
 		return oldSession, nil
 	}
-	old, err := srv.startOrGetPiAgent(rec)
+	old, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,6 +254,59 @@ func TestClaudeObservedPlanExitUpdatesDaemonMode(t *testing.T) {
 	}
 	if cold.Config == nil || cold.Config.ModeID == nil || *cold.Config.ModeID != "default" {
 		t.Fatalf("observed mode not persisted: %+v", cold)
+	}
+}
+
+func TestClaudeModePersistencePreservesNewerTitleAndRefusesChangedOwner(t *testing.T) {
+	binary := buildClaudeModeCLI(t)
+	srv, mp, _ := claudeModeServer(t, binary, "claude")
+	id := mp.recordSnapshot().ID
+	title := "title renamed while open"
+	_, updated, err := srv.store.UpdateAgent(id, func(rec *store.AgentRecord) bool {
+		rec.Title = &title
+		return true
+	})
+	if err != nil || !updated {
+		t.Fatalf("rename durable record: updated=%t err=%v", updated, err)
+	}
+	sink := &recordingSink{}
+	srv.handleSetAgentMode(t.Context(), sink, request(t, map[string]any{"requestId": "plan", "agentId": id, "modeId": "plan"}))
+	if response := responsePayload(t, sink); response["accepted"] != true {
+		t.Fatalf("plan response: %v", response)
+	}
+	saved, err := store.New(srv.homeDir).GetAgent(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Title == nil || *saved.Title != title {
+		t.Fatalf("control replaced newer durable title: %v", saved.Title)
+	}
+	if saved.Config == nil || saved.Config.ModeID == nil || *saved.Config.ModeID != "plan" || saved.LastModeID == nil || *saved.LastModeID != "plan" {
+		t.Fatalf("acknowledged mode not durable: %+v", saved.Config)
+	}
+
+	_, updated, err = srv.store.UpdateAgent(id, func(rec *store.AgentRecord) bool {
+		rec.Provider = "different-owner"
+		return true
+	})
+	if err != nil || !updated {
+		t.Fatalf("change durable owner: updated=%t err=%v", updated, err)
+	}
+	beforeOwner, err := store.New(srv.homeDir).GetAgent(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink = &recordingSink{}
+	srv.handleSetAgentMode(t.Context(), sink, request(t, map[string]any{"requestId": "stale", "agentId": id, "modeId": "default"}))
+	if response := responsePayload(t, sink); response["accepted"] != false || !strings.Contains(response["error"].(string), "agent changed before saving") {
+		t.Fatalf("changed owner accepted stale control: %v", response)
+	}
+	afterOwner, err := store.New(srv.homeDir).GetAgent(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterOwner.Provider != "different-owner" || !reflect.DeepEqual(beforeOwner.Config, afterOwner.Config) {
+		t.Fatalf("stale control overwrote changed owner: before=%+v after=%+v", beforeOwner.Config, afterOwner.Config)
 	}
 }
 

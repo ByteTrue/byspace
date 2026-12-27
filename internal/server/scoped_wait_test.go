@@ -14,6 +14,9 @@ import (
 
 type scopedWaitSession struct{ idleStubSession }
 
+func (s *scopedWaitSession) RewindCapabilities() providers.RewindCapabilities {
+	return providers.RewindCapabilities{Conversation: true}
+}
 func (s *scopedWaitSession) TreeEntryForMessage(id string) (string, bool)     { return id, true }
 func (s *scopedWaitSession) RewindConversation(context.Context, string) error { return nil }
 func (s *scopedWaitSession) SeedTimeline(rows []sdk.TimelineEntry) {
@@ -44,16 +47,16 @@ func TestScopedWaitAcrossRestart(t *testing.T) {
 	}
 	request := func(kind string, turn map[string]string) map[string]any {
 		t.Helper()
-		raw, err := json.Marshal(map[string]any{"type": kind + "_request", "requestId": "cli", "agentId": rec.ID, "turn": turn, "timeoutMs": 100})
+		raw, err := json.Marshal(map[string]any{"type": kind + ".request", "requestId": "cli", "agentId": rec.ID, "turn": turn, "timeoutMs": 100})
 		if err != nil {
 			t.Fatal(err)
 		}
 		sink := &recordingSink{}
 		srv.handleSessionMessage(t.Context(), sink, raw)
-		return decodeLastSessionPayload(t, sink, kind+"_response")
+		return decodeLastSessionPayload(t, sink, kind+".response")
 	}
 	// ACP numbers turns from one in every new process, even when history is retained.
-	complete := func(mp *managedPi, message string) string {
+	complete := func(mp *managedAgent, message string) string {
 		t.Helper()
 		session := mp.session.(*scopedWaitSession)
 		session.emit(map[string]any{"type": "byspace_turn_started", "turnId": "turn_1"})
@@ -62,8 +65,8 @@ func TestScopedWaitAcrossRestart(t *testing.T) {
 			sdk.TimelineEntry{TurnID: "turn_1", Item: sdk.TimelineItem{Type: "assistant_message", Text: message + " answer"}},
 		))
 		session.emit(map[string]any{"type": "byspace_turn_completed", "turnId": "turn_1"})
-		id, _ := request("fetch_agent", nil)["turnId"].(string)
-		got := request("wait_for_finish", map[string]string{"turnId": id})
+		id, _ := request("agent.get", nil)["turnId"].(string)
+		got := request("agent.wait_for_finish", map[string]string{"turnId": id})
 		if id == "" || got["turnId"] != id || got["state"] != "completed" || got["lastMessage"] != message+" answer" {
 			t.Fatalf("wait for inspected turn %q: %v", id, got)
 		}
@@ -75,17 +78,17 @@ func TestScopedWaitAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh := complete(next, "fresh")
-	if got := request("wait_for_finish", map[string]string{"messageId": "old"}); got["state"] != "unknown" || got["lastMessage"] != nil {
+	if got := request("agent.wait_for_finish", map[string]string{"messageId": "old"}); got["state"] != "unknown" || got["lastMessage"] != nil {
 		t.Errorf("retained message returned %v: %v", got["state"], got["lastMessage"])
 	}
-	if got := request("wait_for_finish", map[string]string{"messageId": "fresh"}); got["state"] != "completed" || got["turnId"] != fresh {
+	if got := request("agent.wait_for_finish", map[string]string{"messageId": "fresh"}); got["state"] != "completed" || got["turnId"] != fresh {
 		t.Errorf("fresh message: %v", got)
 	}
 	if old == fresh {
 		t.Errorf("inspect reused %q after restart", old)
 	}
 	for _, target := range []string{old, "turn_1"} {
-		got := request("wait_for_finish", map[string]string{"turnId": target})
+		got := request("agent.wait_for_finish", map[string]string{"turnId": target})
 		if got["state"] != "unknown" || got["lastMessage"] != nil {
 			t.Errorf("stale or ambiguous turn %q: %v", target, got)
 		}
@@ -97,7 +100,7 @@ func TestScopedWaitAcrossRestart(t *testing.T) {
 	session := silent.session.(*scopedWaitSession)
 	session.emit(map[string]any{"type": "byspace_turn_started", "turnId": "turn_1"})
 	session.emit(map[string]any{"type": "byspace_turn_completed", "turnId": "turn_1"})
-	if got := request("wait_for_finish", map[string]string{}); got["state"] != "completed" || got["lastMessage"] != nil {
+	if got := request("agent.wait_for_finish", map[string]string{}); got["state"] != "completed" || got["lastMessage"] != nil {
 		t.Errorf("turn without an answer returned %v: %v", got["state"], got["lastMessage"])
 	}
 	// Rewinding into the restored prefix must not hide subsequent live rows.

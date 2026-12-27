@@ -101,14 +101,14 @@ func TestDedicatedCursorFeatureAcknowledgement(t *testing.T) {
 	})
 	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0600) })
 	rec := createTestAgent(t, srv, map[string]any{"config": map[string]any{"provider": "cursor", "cwd": t.TempDir(), "model": "standard"}})
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
 	original := mp.session
 	setFast := func(value string) map[string]any {
 		sink := &recordingSink{}
-		srv.handleAgentParityOps(t.Context(), sink, "set_agent_feature_request", request(t, map[string]any{"agentId": rec.ID, "featureId": "fast", "value": value}))
+		srv.handleAgentParityOps(t.Context(), sink, "agent.feature.set.request", request(t, map[string]any{"agentId": rec.ID, "featureId": "fast", "value": value}))
 		return responsePayload(t, sink)
 	}
 	if response := setFast("on"); response["accepted"] != true {
@@ -151,11 +151,28 @@ func TestDedicatedCursorFeatureAcknowledgement(t *testing.T) {
 	assertNoNativeControlBroadcasts(t, observer)
 }
 
+func TestDedicatedProfileInheritsDiscoveredFeatures(t *testing.T) {
+	srv := dedicatedACPServer(t, "copilot", "success", nil)
+	srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"office": map[string]any{"extends": "copilot"}, "work": map[string]any{"extends": "office"}}})
+	selection := &launchSelection{Provider: new("work"), Model: new("standard"), FeatureValues: map[string]any{"agent": "reviewer"}}
+	var cfg createAgentConfig
+	if err := srv.prepareAgentLaunch(t.Context(), &cfg, "", selection, t.TempDir(), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if *cfg.Provider != "work" || cfg.FeatureValues["agent"] != "reviewer" {
+		t.Fatalf("lost selection: %+v", cfg)
+	}
+	selection.FeatureValues["agent"] = "not-advertised"
+	if err := srv.prepareAgentLaunch(t.Context(), &createAgentConfig{}, "", selection, t.TempDir(), "", ""); err == nil || !strings.Contains(err.Error(), "unsupported value") {
+		t.Fatalf("unadvertised selection: %v", err)
+	}
+}
+
 func TestDedicatedProfileFeaturesExpandHome(t *testing.T) {
 	srv := dedicatedACPServer(t, "copilot", "success", nil)
 	sink := &recordingSink{}
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
-		"type": "list_provider_features_request", "requestId": "profile-home", "provider": "copilot",
+		"type": "provider.features.list.request", "requestId": "profile-home", "provider": "copilot",
 		"draftConfig": map[string]any{"provider": "copilot", "cwd": "~", "model": "standard"},
 	}))
 	response := responsePayload(t, sink)

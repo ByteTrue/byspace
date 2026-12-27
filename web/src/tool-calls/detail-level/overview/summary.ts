@@ -1,4 +1,4 @@
-import type { TFunction } from "i18next";
+import type { Translate } from "@/i18n/translate";
 import { formatDuration } from "@/lib/time";
 import type { OverviewSummary } from "./model";
 
@@ -21,7 +21,7 @@ function joinSummaryParts(parts: string[], conjunction: string): string {
  */
 export function formatOverviewSummary(
   summary: OverviewSummary,
-  t: TFunction,
+  t: Translate,
   options?: { capitalize?: boolean },
 ): string {
   const parts: string[] = [];

@@ -6,6 +6,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/testutil"
 )
 
 // Configure excludes ambient native providers from an ordinary fixture. Explicit
@@ -13,13 +14,14 @@ import (
 // Use a disposable home; this helper persists the fixture's normal daemon config.
 func Configure(t *testing.T, homeDir, piCommand string) string {
 	t.Helper()
+	testutil.IsolateAmbientEnv(t)
 	st := store.New(homeDir)
 	cfg := st.LoadDaemonConfig()
 	entries, _ := cfg["providers"].(map[string]any)
 	if entries == nil {
 		entries = make(map[string]any)
 	}
-	for _, spec := range providers.BuiltinProviders {
+	for _, spec := range providers.BuiltinProviders() {
 		missing := filepath.Join(homeDir, "uninstalled-providers", spec.ID)
 		if raw, explicit := entries[spec.ID]; explicit {
 			entry, _ := raw.(map[string]any)

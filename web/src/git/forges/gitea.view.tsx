@@ -1,4 +1,4 @@
-import { GiteaIcon } from "@/components/icons/gitea-icon";
+import { GiteaIcon } from "@/git/icons/gitea-icon";
 import type { AppForgeViewModule } from "@/git/app-forge-module";
 
 export const giteaForgeView = {

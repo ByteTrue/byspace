@@ -114,7 +114,7 @@ func newNativeJobsHTTPFixture(t *testing.T, ui *webui.Handler) *nativeJobsHTTPFi
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.agents[rec.ID] = &managedPi{record: rec, session: session}
+	srv.agents[rec.ID] = &managedAgent{record: rec, session: session}
 	return f
 }
 

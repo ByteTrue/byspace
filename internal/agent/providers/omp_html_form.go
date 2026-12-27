@@ -122,6 +122,9 @@ func mapOMPHTMLForm(source string) ([]any, map[string]map[string]string, bool) {
 			if field.placeholder != "" {
 				q["placeholder"] = field.placeholder
 			}
+			if field.value == "" && !field.required {
+				q["submitOnDismiss"] = true
+			}
 			if field.value != "" {
 				q["options"] = []any{map[string]any{"label": field.value, "description": "Default"}}
 				q["allowOther"] = true

@@ -201,14 +201,20 @@ test("Muse MSP recovers questions and completion without duplicate deltas, accep
       contentType: "text/plain",
     });
     await page.screenshot({ path: testInfo.outputPath("before-cleanup.png") });
-    await writeFile(
-      testInfo.outputPath("peer-requests.jsonl"),
-      await readFile(path.join(workspace.repoPath, "muse-peer.jsonl"), "utf8"),
-    );
-    await writeFile(
-      testInfo.outputPath("peer-events.jsonl"),
-      await readFile(path.join(workspace.repoPath, "muse-events.jsonl"), "utf8"),
-    );
+    const peerRequests = await readFile(
+      path.join(workspace.repoPath, "muse-peer.jsonl"),
+      "utf8",
+    ).catch(() => null);
+    if (peerRequests !== null) {
+      await writeFile(testInfo.outputPath("peer-requests.jsonl"), peerRequests);
+    }
+    const peerEvents = await readFile(
+      path.join(workspace.repoPath, "muse-events.jsonl"),
+      "utf8",
+    ).catch(() => null);
+    if (peerEvents !== null) {
+      await writeFile(testInfo.outputPath("peer-events.jsonl"), peerEvents);
+    }
     throw error;
   } finally {
     await workspace.cleanup();

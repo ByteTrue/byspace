@@ -42,6 +42,7 @@ func throwawayVisibilityServer(t *testing.T) (*Server, *recordingSink) {
 	srv.mu.Lock()
 	srv.connections[sink] = true
 	srv.mu.Unlock()
+	srv.markDirectorySubscribed(sink, true, true)
 	return srv, sink
 }
 
@@ -65,9 +66,9 @@ func TestFetchAgentsHidesThrowawayChiefTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv.handleFetchAgents(context.Background(), sink, "fetch_agents_request", json.RawMessage(`{"requestId":"r1"}`))
+	srv.handleFetchAgents(context.Background(), sink, "agent.list.request", json.RawMessage(`{"requestId":"r1"}`))
 
-	response := lastSessionPayload[fetchAgentsTestResponse](t, sink, "fetch_agents_response")
+	response := lastSessionPayload[fetchAgentsTestResponse](t, sink, "agent.list.response")
 	ids := make([]string, 0, len(response.Entries))
 	for _, entry := range response.Entries {
 		ids = append(ids, entry.Agent.ID)
@@ -138,10 +139,12 @@ func TestWorkspaceAttentionIgnoresThrowawayChiefTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := srv.workspaceAttentionCandidates(hidden.WorkspaceID); len(got) != 0 {
+	if got, err := srv.workspaceAttentionCandidates(hidden.WorkspaceID); err != nil || len(got) != 0 {
 		t.Fatalf("attention candidates = %+v, want none", got)
 	}
-	if rec, ok := srv.firstMarkableAgent(hidden.WorkspaceID); ok {
+	if rec, ok, err := srv.firstMarkableAgent(hidden.WorkspaceID); err != nil {
+		t.Fatal(err)
+	} else if ok {
 		t.Fatalf("mark-unread picked %s, want no throwaway turn", rec.ID)
 	}
 }

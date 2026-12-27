@@ -1,4 +1,4 @@
-import { z } from "zod";
+import type { z } from "zod";
 import {
   defineForgeFacts,
   type AppForgeLogicModule,
@@ -11,6 +11,7 @@ import {
   CHECK_TRAIT_WARNING,
 } from "@/protocol/check-traits";
 import { GITLAB_ACTIVE_PIPELINE_STATUS_SET } from "@/protocol/gitlab-pipeline";
+import { GitlabMergeFactsSchema } from "@/protocol/gitlab-merge-facts";
 import type { CheckStatus } from "@/git/pull-request-panel/check-status";
 import {
   classifyCheck,
@@ -73,25 +74,7 @@ export function countGitlabPipelineJobs(
   return countCheckPresentations(jobs.map(toPresentableGitlabPipelineJob));
 }
 
-const GitlabMergeFactsSchema = z
-  .object({
-    forge: z.literal("gitlab"),
-    detailedMergeStatus: z.string().nullable().optional().default(null),
-    mergeStatus: z.string().nullable().optional().default(null),
-    hasConflicts: z.boolean().optional().default(false),
-    blockingDiscussionsResolved: z.boolean().optional().default(true),
-    approvalsRequired: z.number().optional().default(0),
-    approvalsGiven: z.number().optional().default(0),
-    pipelineStatus: z.string().nullable().optional().default(null),
-    pipelineId: z.number().nullable().optional().default(null),
-    pipelineUrl: z.string().nullable().optional().default(null),
-    mergeWhenPipelineSucceeds: z.boolean().optional().default(false),
-  })
-  .passthrough();
-
 export type GitlabMergeFacts = z.infer<typeof GitlabMergeFactsSchema>;
-
-export { GitlabMergeFactsSchema };
 
 const GITLAB_MERGEABLE_STATUS = "mergeable";
 const GITLAB_LEGACY_MERGEABLE_STATUS = "can_be_merged";

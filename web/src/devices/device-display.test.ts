@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { TFunction } from "i18next";
 import type { DaemonSessionSummary } from "@/protocol/messages";
 import {
   describeSessionStatus,
@@ -15,14 +14,11 @@ const translations: Record<string, string> = {
   "devices.transport.local": "Local",
   "devices.transport.tailscale": "Tailscale",
   "devices.transport.relay": "Relay",
-  "devices.transport.hub": "Hub",
   "devices.transport.direct": "Direct",
   "devices.transport.viaHost": "Via host",
   "devices.kind.desktop": "Desktop",
   "devices.kind.mobile": "Mobile",
   "devices.kind.web": "Web",
-  "devices.kind.hub": "Hub",
-  "devices.kind.plugin": "Plugin",
   "devices.kind.host": "Host",
   "devices.auth.localMachine": "Local machine",
   "devices.auth.password": "Password",
@@ -32,12 +28,13 @@ const translations: Record<string, string> = {
   "devices.status.reconnecting": "Reconnecting",
 };
 
-const t = ((key: string, options?: { host?: string }) => {
-  if (key === "devices.transport.via" && options?.host) {
-    return `Via ${options.host}`;
+const t = (key: string, options?: Record<string, unknown>) => {
+  const host = typeof options?.host === "string" ? options.host : undefined;
+  if (key === "devices.transport.via" && host) {
+    return `Via ${host}`;
   }
   return translations[key] ?? key;
-}) as unknown as TFunction;
+};
 
 function makeSession(overrides: Partial<DaemonSessionSummary> = {}): DaemonSessionSummary {
   return {
@@ -68,7 +65,7 @@ describe("device-display formatting", () => {
       transport: "local",
       remoteIp: "127.0.0.1",
       ipSource: "direct",
-      authMethod: "local_credential",
+      authMethod: "owner_ipc",
     });
     expect(formatSessionTitle(desktop, t)).toBe("MacBook Pro");
     expect(formatSessionHint(desktop, null, t)).toBe("This device · Local · macOS 15.3");
@@ -127,7 +124,7 @@ describe("device-display formatting", () => {
     expect(formatDeviceDetail(linux)).toBe("workstation · Ubuntu 24.04.1 LTS");
   });
 
-  it("falls back cleanly for unnamed legacy clients and Hub", () => {
+  it("falls back cleanly for unnamed legacy clients", () => {
     const legacy = makeSession({
       isCurrentSession: true,
       name: null,
@@ -139,27 +136,17 @@ describe("device-display formatting", () => {
     expect(formatSessionTitle(legacy, t)).toBe("This device");
     expect(formatSessionHint(legacy, null, t)).toBe("Relay · Mobile 0.18.2");
     expect(formatDeviceDetail(legacy)).toBeNull();
-
-    const hub = makeSession({
-      name: "BySpace Hub",
-      clientType: "hub",
-      appKind: "hub",
-      appVersion: null,
-      transport: "hub",
-    });
-    expect(formatSessionTitle(hub, t)).toBe("BySpace Hub");
-    expect(formatSessionHint(hub, null, t)).toBe("Hub");
-    expect(formatDeviceDetail(hub)).toBeNull();
-    expect(formatAppDetail(hub, t)).toBe("Hub");
   });
 
-  it("maps daemon auth methods", () => {
-    expect(formatAuthMethodLabel("local_credential", t)).toBe("Local machine");
+  it("maps live daemon auth methods and drops retired labels", () => {
+    expect(formatAuthMethodLabel("owner_ipc", t)).toBe("Local machine");
     expect(formatAuthMethodLabel("password", t)).toBe("Password");
-    expect(formatAuthMethodLabel("header_bearer", t)).toBe("Password");
     expect(formatAuthMethodLabel("unprotected", t)).toBe("Open access");
     expect(formatAuthMethodLabel("device_key", t)).toBe("Device key");
     expect(formatAuthMethodLabel("agent_credential", t)).toBe("Agent");
+    expect(formatAuthMethodLabel("header_bearer", t)).toBeNull();
+    expect(formatAuthMethodLabel("hub", t)).toBeNull();
+    expect(formatAuthMethodLabel("plugin", t)).toBeNull();
     expect(formatAuthMethodLabel(null, t)).toBeNull();
   });
 });

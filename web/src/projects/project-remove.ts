@@ -1,4 +1,4 @@
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 export interface ProjectRemoveTarget {
   serverId: string;
   projectId: string;
@@ -9,7 +9,7 @@ export type ProjectRemoveOutcome =
   | { kind: "host_disconnected"; serverIds: string[] }
   | { kind: "failed"; serverIds: string[] };
 
-type ProjectRemoveConnection = Pick<DaemonConnection, "removeProject">;
+type ProjectRemoveConnection = Pick<WorkspaceGitClient, "removeProject">;
 
 export async function removeProjectFromHosts(input: {
   targets: readonly ProjectRemoveTarget[];

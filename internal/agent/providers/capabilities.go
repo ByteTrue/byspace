@@ -38,8 +38,60 @@ func ModesForConfig(provider string, config map[string]any, session ManagedSessi
 	return append([]ModeDefinition{}, spec.Modes...)
 }
 
-func defaultAgentCapabilities() sdk.AgentCapabilities {
-	return sdk.DefaultAgentCapabilities()
+// ProtocolCapabilities describes the adapter before a session negotiates its inventory.
+// Live reports replace (rather than add to) these defaults, including explicit negatives.
+type ProtocolCapabilities struct {
+	Agent            sdk.AgentCapabilities
+	Rewind           RewindCapabilities
+	NegotiatedModes  bool
+	GlobalCatalog    bool
+	Chief            bool
+	ToolPolicy       bool
+	RuntimeStopProbe bool
+}
+
+func CapabilitiesForProtocol(protocol sdk.Protocol) ProtocolCapabilities {
+	c := ProtocolCapabilities{Agent: sdk.DefaultAgentCapabilities()}
+	switch protocol {
+	case sdk.ProtocolACP:
+		c.NegotiatedModes = true
+		c.Agent = sdk.AgentCapabilities{SupportsStreaming: true, SupportsMcpServers: true, SupportsReasoningStream: true, SupportsToolInvocations: true, CanCancel: true, SupportsAttachments: true}
+		return c
+	case sdk.ProtocolClaudeStream:
+		c.GlobalCatalog, c.RuntimeStopProbe = true, true
+		c.Rewind = RewindCapabilities{Conversation: true, Files: true}
+	case sdk.ProtocolCodexRPC:
+		c.GlobalCatalog, c.RuntimeStopProbe = true, true
+		c.Rewind.Conversation = true
+		c.Agent.SupportsNativeArchive = true
+	case sdk.ProtocolOpenCodeHTTP:
+		// Rewind depends on the negotiated server version.
+		c.NegotiatedModes, c.Chief, c.RuntimeStopProbe = true, true, true
+		c.Agent.SupportsNativeArchive = true
+	case sdk.ProtocolPiRPC:
+		c.Chief, c.ToolPolicy, c.RuntimeStopProbe = true, true, true
+		c.Rewind.Conversation = true
+	case sdk.ProtocolOMPRPC:
+		c.Rewind.Conversation = true
+	case sdk.ProtocolMSP:
+		c.GlobalCatalog = true
+	case sdk.ProtocolMockNative:
+		c.Rewind.Conversation = true
+		return c
+	default:
+		return ProtocolCapabilities{}
+	}
+	c.Agent.SupportsDynamicModes = protocol != sdk.ProtocolPiRPC && protocol != sdk.ProtocolOMPRPC
+	c.Agent.SupportsHistoryImport, c.Agent.SupportsSessionListing, c.Agent.SupportsNativeSubagents = true, true, true
+	return c
+}
+
+func HasDynamicModes(spec ProviderSpec) bool {
+	return CapabilitiesForProtocol(spec.Protocol).NegotiatedModes
+}
+func (spec ProviderSpec) SupportsChief() bool { return CapabilitiesForProtocol(spec.Protocol).Chief }
+func (spec ProviderSpec) CatalogIsGlobal() bool {
+	return CapabilitiesForProtocol(spec.Protocol).GlobalCatalog
 }
 
 func CapabilitiesFor(provider string, session ManagedSession) sdk.AgentCapabilities {
@@ -59,39 +111,18 @@ func CapabilitiesForConfig(provider string, config map[string]any, session Manag
 	return capabilitiesForProtocol(spec.Protocol)
 }
 
-func capabilitiesForProtocol(protocol string) sdk.AgentCapabilities {
-	if protocol == "acp" {
-		return sdk.AgentCapabilities{
-			SupportsStreaming: true, SupportsMcpServers: true, SupportsReasoningStream: true,
-			SupportsToolInvocations: true, CanCancel: true, SupportsAttachments: true,
-		}
-	}
-	caps := defaultAgentCapabilities()
-	switch protocol {
-	case "claude-stream", "codex-rpc", "opencode-http", "msp":
-		caps.SupportsDynamicModes = true
-		caps.SupportsHistoryImport = true
-		caps.SupportsNativeSubagents = true
-	case "pi-rpc", "omp-rpc":
-		caps.SupportsHistoryImport = true
-		caps.SupportsNativeSubagents = true
-	case "mock-native":
-	default:
-		return sdk.AgentCapabilities{}
-	}
-	caps.SupportsSessionListing = caps.SupportsHistoryImport
-	caps.SupportsNativeArchive = protocol == "codex-rpc" || protocol == "opencode-http"
-	return caps
+func capabilitiesForProtocol(protocol sdk.Protocol) sdk.AgentCapabilities {
+	return CapabilitiesForProtocol(protocol).Agent
 }
 
 func (s *ClaudeSession) Capabilities() sdk.AgentCapabilities {
-	return capabilitiesForProtocol("claude-stream")
+	return capabilitiesForProtocol(sdk.ProtocolClaudeStream)
 }
 
 func (s *OMPManagedSession) Capabilities() sdk.AgentCapabilities {
-	return capabilitiesForProtocol("omp-rpc")
+	return capabilitiesForProtocol(sdk.ProtocolOMPRPC)
 }
 
 func (s *MuseSession) Capabilities() sdk.AgentCapabilities {
-	return capabilitiesForProtocol("msp")
+	return capabilitiesForProtocol(sdk.ProtocolMSP)
 }

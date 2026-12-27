@@ -76,7 +76,7 @@ test("same chat switch is staged, cancelable, editable and survives reload", asy
         exact: true,
       }),
     ).toBeVisible();
-    const before = await workspace.connection.fetchAgents({ scope: "active" });
+    const before = await workspace.connection.agent.fetchAgents({ scope: "active" });
     const agent = before.entries.find((entry) => entry.agent.provider === "switch-source")?.agent;
     expect(agent).toBeTruthy();
     const count = targetPrompts();
@@ -107,7 +107,7 @@ test("same chat switch is staged, cancelable, editable and survives reload", asy
       page.getByTestId("user-message").getByText("remember original context", { exact: true }),
     ).toBeVisible();
     await expect(page.getByTestId("provider-switch-draft")).toHaveCount(0);
-    const after = await workspace.connection.fetchAgents({ scope: "active" });
+    const after = await workspace.connection.agent.fetchAgents({ scope: "active" });
     expect(after.entries.find((entry) => entry.agent.id === agent?.id)?.agent.provider).toBe(
       "switch-target",
     );
@@ -138,11 +138,11 @@ test("edits during switch startup apply before the next turn", async ({ page }) 
       page.getByText("source: original before edits; model base; thinking low", { exact: true }),
     ).toBeVisible();
     await choose(page, "switch-target", "base");
-    gate.holdNextServerMessage("send_agent_message_response");
+    gate.holdNextServerMessage("agent.message.send.response");
     await send(page, "start target before edit");
-    await gate.waitForHeldServerMessage("send_agent_message_response");
+    await gate.waitForHeldServerMessage("agent.message.send.response");
     await choose(page, "switch-target", "alt");
-    gate.releaseHeldServerMessage("send_agent_message_response");
+    gate.releaseHeldServerMessage("agent.message.send.response");
     await expect(page.getByTestId("provider-switch-draft")).toHaveCount(0);
     await send(page, "after startup edit");
     await expect(

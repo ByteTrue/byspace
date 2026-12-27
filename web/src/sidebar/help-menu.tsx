@@ -3,7 +3,7 @@ import { Activity, CircleHelp, Gift, Keyboard } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { openChangelog } from "@/changelog/open-changelog";
 import { useAppDiagnosticStore } from "@/diagnostics/store";
-import { useKeyboardShortcutsAvailable } from "@/keyboard/availability";
+import { useKeyboardShortcutsAvailable } from "@/lib/keyboard-availability";
 import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import { useKeyboardShortcutsStore } from "@/keyboard/shortcuts-store";
 import { useSessionStore } from "@/stores/session-store";

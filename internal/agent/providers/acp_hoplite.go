@@ -5,7 +5,7 @@ import "github.com/ByteTrue/byspace/internal/agent/sdk"
 // Hoplite provisions remotely. A global catalog must not open a throwaway workspace;
 // discovery is allowed only when the caller supplies the user's selected workspace.
 func (s *ACPSession) handleHopliteRunPhase(method string, params map[string]any) bool {
-	if s.provider != "hoplite" || method != "_hoplite/run_phase" {
+	if method != "_hoplite/run_phase" {
 		return false
 	}
 	runID, ok := params["runId"].(string)

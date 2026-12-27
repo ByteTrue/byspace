@@ -11,7 +11,7 @@ import {
   Wrench,
 } from "lucide-react";
 import type { ToolCallDetail } from "@/protocol/agent-types";
-import { BySpaceLogo } from "@/components/icons/byspace-logo";
+import { BySpaceLogo } from "@/app/byspace-logo";
 import { resolveToolCallIconName, type ToolCallIcon } from "./tool-call-icon-name";
 
 export type ToolCallIconComponent = ComponentType<{ size?: number; color?: string }>;

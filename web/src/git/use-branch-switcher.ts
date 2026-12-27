@@ -1,17 +1,39 @@
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
 import type { ComboboxOption } from "@/widgets/combobox";
 import type { ToastApi } from "@/widgets/toast-host";
-import { invalidateCheckoutGitQueriesForConnection } from "@/git/query-keys";
-import { createBranchSwitcherOperations } from "@/git/branch-switcher-operations";
+import {
+  inspectQueryConnectionScope,
+  refreshQueryAfterConnectionScopeChange,
+  trackQueryConnectionScope,
+  type QueryConnectionScope,
+} from "@/data/query-connection-scope";
+import {
+  branchSuggestionsForServer,
+  checkoutBranchSuggestionsQueryKey,
+  invalidateCheckoutGitQueriesForConnection,
+} from "@/git/query-keys";
+import {
+  createBranchSwitcherOperations,
+  type BranchSwitcherConnection,
+} from "@/git/branch-switcher-operations";
 import { confirmDialog } from "@/utils/confirm-dialog";
 
 interface BranchSuggestionOption {
   name: string;
   hasLocal?: boolean;
   hasRemote?: boolean;
+}
+
+type BranchSuggestionsPayload = Awaited<
+  ReturnType<BranchSwitcherConnection["getBranchSuggestions"]>
+>;
+
+function abortedBranchSuggestionsError(): Error {
+  const error = new Error("Branch suggestions request aborted");
+  error.name = "AbortError";
+  return error;
 }
 
 export type BranchSuggestionScope = "local" | "remote" | "local-and-remote";
@@ -69,13 +91,13 @@ export function buildBranchSwitcherOptions(input: {
 }
 
 interface UseBranchSwitcherInput {
-  connection: DaemonConnection | null;
+  connection: BranchSwitcherConnection | null;
   normalizedServerId: string;
-  normalizedWorkspaceId: string;
   workspaceDirectory: string | null;
   currentBranchName: string | null;
   isGitCheckout: boolean;
   isConnected: boolean;
+  connectionEpoch: number;
   toast: ToastApi;
   queryClient: QueryClient;
 }
@@ -91,19 +113,19 @@ interface UseBranchSwitcherResult {
 export function useBranchSwitcher({
   connection,
   normalizedServerId,
-  normalizedWorkspaceId,
   workspaceDirectory,
   currentBranchName,
   isGitCheckout,
   isConnected,
+  connectionEpoch,
   toast,
   queryClient,
 }: UseBranchSwitcherInput): UseBranchSwitcherResult {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
 
-  // Git operations are bound to the workspace directory; the opaque workspace id is
-  // used only for query cache identity below, never as a cwd.
+  // Git operations and their directory-backed caches are bound to the server and
+  // workspace directory; the opaque workspace id never participates.
   const operations = useMemo(
     () =>
       connection && workspaceDirectory
@@ -111,23 +133,84 @@ export function useBranchSwitcher({
         : null,
     [connection, workspaceDirectory],
   );
+  const branchSuggestionsQueryKey = useMemo(
+    () => checkoutBranchSuggestionsQueryKey(normalizedServerId, workspaceDirectory ?? ""),
+    [normalizedServerId, workspaceDirectory],
+  );
+  const connectionScope = useMemo<QueryConnectionScope>(
+    () => ({
+      serverId: normalizedServerId,
+      connection,
+      epoch: connectionEpoch,
+      connected: isConnected,
+    }),
+    [normalizedServerId, connection, connectionEpoch, isConnected],
+  );
+  const cachedQuery = queryClient.getQueryCache().find({
+    queryKey: branchSuggestionsQueryKey,
+    exact: true,
+  });
+  const scopeStatus = inspectQueryConnectionScope(cachedQuery, connectionScope);
+  const connectionScopeChanged = scopeStatus.scopeChanged;
+  const requestEnabled = isOpen && isGitCheckout && Boolean(operations) && isConnected;
 
-  const branchSuggestionsQuery = useQuery({
-    queryKey: ["branchSuggestions", normalizedServerId, normalizedWorkspaceId],
-    queryFn: async () => {
-      if (!operations) {
-        throw new Error(t("common.errors.daemonConnectionUnavailable"));
-      }
-      const payload = await operations.getBranchSuggestions(200);
-      if (payload.error) {
-        throw new Error(payload.error);
-      }
-      return payload;
-    },
-    enabled: isOpen && isGitCheckout && Boolean(operations) && isConnected,
+  const branchSuggestionsQueryFn = useMemo(
+    () =>
+      trackQueryConnectionScope(
+        connectionScope,
+        async ({ signal }): Promise<BranchSuggestionsPayload> => {
+          if (signal.aborted) throw abortedBranchSuggestionsError();
+          if (!operations) {
+            throw new Error(t("common.errors.daemonConnectionUnavailable"));
+          }
+          const payload = await operations.getBranchSuggestions(200);
+          if (signal.aborted) throw abortedBranchSuggestionsError();
+          if (payload.error) {
+            throw new Error(payload.error);
+          }
+          return payload;
+        },
+      ),
+    [connectionScope, operations, t],
+  );
+  const branchSuggestionsQuery = useQuery<BranchSuggestionsPayload>({
+    queryKey: branchSuggestionsQueryKey,
+    queryFn: branchSuggestionsQueryFn,
+    enabled: requestEnabled,
     retry: false,
     staleTime: 15_000,
   });
+
+  // Stale-scope results are hidden during the render that detects them. Once
+  // React Query has applied the new connection options, cancel this directory's
+  // replaced request and refresh active views once; other directories of the
+  // same host stay stale until they are opened.
+  useEffect(() => {
+    if (!connectionScopeChanged) return;
+    return refreshQueryAfterConnectionScopeChange({
+      queryClient,
+      queryKey: branchSuggestionsQueryKey,
+      connectionScope,
+      requestEnabled,
+      invalidateQueryKey: branchSuggestionsForServer(normalizedServerId),
+      invalidateExact: false,
+      queryFn: branchSuggestionsQueryFn,
+    });
+  }, [
+    branchSuggestionsQueryFn,
+    branchSuggestionsQueryKey,
+    connectionScope,
+    connectionScopeChanged,
+    normalizedServerId,
+    queryClient,
+    requestEnabled,
+  ]);
+
+  const canShowBranchSuggestions =
+    !scopeStatus.refreshPending &&
+    !branchSuggestionsQuery.isFetching &&
+    !branchSuggestionsQuery.isError;
+  const branchSuggestions = canShowBranchSuggestions ? branchSuggestionsQuery.data : undefined;
 
   const branchOptions = useMemo<BranchSwitcherOption[]>(() => {
     const labels: BranchSuggestionLabels = {
@@ -135,29 +218,21 @@ export function useBranchSwitcher({
       remote: t("branchSwitcher.remoteBranch"),
     };
     return buildBranchSwitcherOptions({
-      branchDetails: branchSuggestionsQuery.data?.branchDetails,
-      branches: branchSuggestionsQuery.data?.branches,
-      occupiedBranches: branchSuggestionsQuery.data?.occupiedBranches,
+      branchDetails: branchSuggestions?.branchDetails,
+      branches: branchSuggestions?.branches,
+      occupiedBranches: branchSuggestions?.occupiedBranches,
       currentBranchName,
       labels,
     });
-  }, [branchSuggestionsQuery.data, currentBranchName, t]);
-
-  const stashListQueryKey = useMemo(
-    () => ["stashList", normalizedServerId, normalizedWorkspaceId] as const,
-    [normalizedServerId, normalizedWorkspaceId],
-  );
+  }, [branchSuggestions, currentBranchName, t]);
 
   const invalidateStashAndCheckout = useCallback(async () => {
     if (!workspaceDirectory) return;
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: stashListQueryKey }),
-      invalidateCheckoutGitQueriesForConnection(queryClient, {
-        serverId: normalizedServerId,
-        cwd: workspaceDirectory,
-      }),
-    ]);
-  }, [queryClient, stashListQueryKey, normalizedServerId, workspaceDirectory]);
+    await invalidateCheckoutGitQueriesForConnection(queryClient, {
+      serverId: normalizedServerId,
+      cwd: workspaceDirectory,
+    });
+  }, [queryClient, normalizedServerId, workspaceDirectory]);
 
   const maybeRestoreStashForBranch = useCallback(
     async (branchId: string) => {

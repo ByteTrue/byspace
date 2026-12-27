@@ -26,7 +26,7 @@ import {
   processTimelineResponse,
 } from "./session-stream-reducers";
 import { isTimelineResumeSnapshotAuthoritative } from "./timeline-sync-plan";
-import { replaceWithCanonicalStream } from "@/types/stream";
+import { replaceWithCanonicalStream } from "@/timeline/stream";
 
 export interface TimelineReplicaStorage {
   readTimeline(serverId: string, agentId: string): Promise<CachedTimeline | undefined>;
@@ -169,7 +169,7 @@ export interface TimelinePageResult {
 
 export type TimelineResponsePayload = Extract<
   SessionOutboundMessage,
-  { type: "fetch_agent_timeline_response" }
+  { type: "agent.timeline.get.response" }
 >["payload"] & {
   /** Client-only marker: a rewind replacement must not retain same-epoch live rows. */
   forceReplacement?: boolean;

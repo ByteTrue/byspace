@@ -31,7 +31,7 @@ func TestAgentSnapshotFeatureInventoryContract(t *testing.T) {
 		rec := store.AgentRecord{ID: id, Provider: "pi", Cwd: cwd, LastStatus: "idle", Labels: map[string]string{}}
 		session := &controlledFeatureSession{idleStubSession: &idleStubSession{}, features: features}
 		srv.mu.Lock()
-		srv.agents[id] = &managedPi{session: session}
+		srv.agents[id] = &managedAgent{session: session}
 		srv.mu.Unlock()
 		return rec
 	}
@@ -73,7 +73,7 @@ func TestProviderFeaturesWireOmitsNilAndKeepsOptionError(t *testing.T) {
 	for _, provider := range []string{"pi", "opencode"} {
 		sink := &recordingSink{}
 		srv.handleSessionMessage(context.Background(), sink, request(t, map[string]any{
-			"type": "list_provider_features_request", "requestId": "features-" + provider,
+			"type": "provider.features.list.request", "requestId": "features-" + provider,
 			"provider": provider, "draftConfig": map[string]any{"provider": provider, "cwd": cwd},
 		}))
 		response := responsePayload(t, sink)
@@ -91,7 +91,7 @@ func TestProviderFeaturesWireOmitsNilAndKeepsOptionError(t *testing.T) {
 
 	sink := &recordingSink{}
 	srv.handleSessionMessage(context.Background(), sink, request(t, map[string]any{
-		"type": "list_provider_features_request", "requestId": "features-rejected",
+		"type": "provider.features.list.request", "requestId": "features-rejected",
 		"provider": "pi",
 		"draftConfig": map[string]any{
 			"provider": "pi", "cwd": cwd,
@@ -118,12 +118,12 @@ func TestAgentSnapshotWireOmitsNilFeatureInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.mu.Lock()
-	srv.agents[rec.ID] = &managedPi{session: &controlledFeatureSession{idleStubSession: &idleStubSession{}, features: nil}}
+	srv.agents[rec.ID] = &managedAgent{session: &controlledFeatureSession{idleStubSession: &idleStubSession{}, features: nil}}
 	srv.mu.Unlock()
 
 	sink := &recordingSink{}
 	srv.handleSessionMessage(context.Background(), sink, request(t, map[string]any{
-		"type": "fetch_agents_request", "requestId": "agents-featureless",
+		"type": "agent.list.request", "requestId": "agents-featureless",
 	}))
 	if strings.Contains(sink.texts[0], `"features":null`) {
 		t.Fatalf("fetch_agents frame serialized null features: %s", sink.texts[0])

@@ -24,7 +24,7 @@ export function resolveExplorerTabForCheckout(params: {
   serverId: string;
   cwd: string;
   isGit: boolean;
-  explorerTabByCheckout: Record<string, ExplorerTab>;
+  explorerTabByCheckout: Record<string, unknown>;
 }): ExplorerTab {
   const key = buildExplorerCheckoutKey(params.serverId, params.cwd);
   const stored = key ? params.explorerTabByCheckout[key] : null;

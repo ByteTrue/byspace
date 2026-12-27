@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
 import {
+  DaemonConnection,
+  type DaemonTransport,
+  type WorkspaceLabelListPayload,
+} from "@/daemon/daemon-connection";
+import type { SessionOutboundMessage } from "@/protocol/messages";
+import {
   buildWorkspaceLabelPickerRows,
   createWorkspaceLabelManagerModel,
   createWorkspaceLabelPickerModel,
@@ -7,6 +13,8 @@ import {
   mergeWorkspaceLabelCatalogs,
   projectWorkspaceLabels,
   selectWorkspaceLabelDefinitions,
+  useWorkspaceLabels,
+  workspaceLabels,
   type WorkspaceLabelHostSnapshot,
 } from "./index";
 // A label's color is no longer a table of its own: `swatch.tsx` hands every surface the
@@ -370,5 +378,269 @@ describe("workspace label projection", () => {
     expect(inspected).toEqual(["host-a:Urgent"]);
     expect(deleted).toEqual(["host-a:Urgent"]);
     expect(model.snapshot()).toMatchObject({ serverId: "host-a", draft: null });
+  });
+});
+
+type LabelListResult = WorkspaceLabelListPayload;
+type LabelUpdateMessage = Extract<SessionOutboundMessage, { type: "workspace.label.update" }>;
+type LabelUpdatePayload = LabelUpdateMessage["payload"];
+
+interface SentLabelFrame {
+  type?: string;
+  message?: {
+    type?: string;
+    requestId?: string;
+    sync?: { generation: string; afterSeq: number };
+  };
+}
+
+interface SentListRequest {
+  requestId: string;
+  sync?: { generation: string; afterSeq: number };
+}
+
+function createLabelConnection(connectionId: string) {
+  const sent: SentLabelFrame[] = [];
+  let receive: (data: unknown, isBinary?: boolean) => void = () => {};
+  let triggerOpen: () => void = () => {};
+  const transport: DaemonTransport = {
+    send(data) {
+      const frame: SentLabelFrame = JSON.parse(String(data));
+      sent.push(frame);
+      if (frame.type === "hello") {
+        receive(
+          JSON.stringify({
+            type: "session",
+            message: {
+              type: "status",
+              payload: {
+                status: "server_info",
+                serverId: "srv_test",
+                hostname: null,
+                version: null,
+              },
+            },
+          }),
+        );
+      }
+    },
+    close() {},
+    onMessage(handler) {
+      receive = (data, isBinary = false) => handler(data, isBinary);
+      return () => {};
+    },
+    onOpen(handler) {
+      triggerOpen = handler;
+      return () => {};
+    },
+    onClose() {
+      return () => {};
+    },
+    onError() {
+      return () => {};
+    },
+  };
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId,
+    transportFactory: () => transport,
+    reconnect: { enabled: false },
+  });
+  function receiveSession(message: object): void {
+    receive(JSON.stringify({ type: "session", message }));
+  }
+  function listRequests(): SentListRequest[] {
+    const requests: SentListRequest[] = [];
+    for (const frame of sent) {
+      const message = frame.message;
+      if (frame.type !== "session" || !message) continue;
+      if (message.type !== "workspace.label.list.request" || !message.requestId) continue;
+      requests.push({ requestId: message.requestId, sync: message.sync });
+    }
+    return requests;
+  }
+  return {
+    connection,
+    async connect(): Promise<void> {
+      const ready = connection.connect();
+      triggerOpen();
+      await ready;
+    },
+    close: () => connection.close(),
+    listRequests,
+    receiveUpdate(payload: LabelUpdatePayload): void {
+      receiveSession({ type: "workspace.label.update", payload });
+    },
+    receiveListResponse(payload: LabelListResult): void {
+      receiveSession({ type: "workspace.label.list.response", payload });
+    },
+  };
+}
+
+function labelSnapshot(
+  requestId: string,
+  generation: string,
+  headSeq: number,
+  labels: LabelListResult["labels"],
+): LabelListResult {
+  return {
+    requestId,
+    labels,
+    sync: { mode: "snapshot", generation, headSeq, removals: [] },
+  };
+}
+
+function sameLabelDefinitions(
+  actual: LabelListResult["labels"] | undefined,
+  expected: LabelListResult["labels"],
+): boolean {
+  if (!actual || actual.length !== expected.length) return false;
+  return expected.every(
+    (label, index) => actual[index]?.name === label.name && actual[index]?.color === label.color,
+  );
+}
+
+function waitForHostLabels(serverId: string, expected: LabelListResult["labels"]): Promise<void> {
+  if (sameLabelDefinitions(useWorkspaceLabels.getState().hosts[serverId]?.labels, expected)) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const unsubscribe = useWorkspaceLabels.subscribe((state) => {
+      if (!sameLabelDefinitions(state.hosts[serverId]?.labels, expected)) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
+describe("workspace label connection sync", () => {
+  test("reconnect reuses the saved cursor and resumes live updates", async () => {
+    const serverId = "workspace-labels-reconnect";
+    const first = createLabelConnection("workspace-labels-reconnect-first");
+    const second = createLabelConnection("workspace-labels-reconnect-second");
+    await first.connect();
+    await second.connect();
+    try {
+      const connecting = workspaceLabels.connect({ serverId, connection: first.connection });
+      const initialRequests = first.listRequests();
+      expect(initialRequests).toHaveLength(1);
+      expect(initialRequests[0].sync).toBeUndefined();
+      first.receiveListResponse(
+        labelSnapshot(initialRequests[0].requestId, "gen-1", 2, [{ name: "A", color: "red" }]),
+      );
+      await connecting;
+      expect(useWorkspaceLabels.getState().hosts[serverId]?.status).toBe("online");
+
+      workspaceLabels.disconnect(serverId);
+      expect(useWorkspaceLabels.getState().hosts[serverId]?.status).toBe("offline");
+
+      const reconnecting = workspaceLabels.connect({ serverId, connection: second.connection });
+      const resumedRequests = second.listRequests();
+      expect(resumedRequests).toHaveLength(1);
+      expect(resumedRequests[0].sync).toEqual({ generation: "gen-1", afterSeq: 2 });
+      second.receiveListResponse({
+        requestId: resumedRequests[0].requestId,
+        labels: [{ name: "B", color: "sky" }],
+        sync: { mode: "changes", generation: "gen-1", headSeq: 3, removals: [] },
+      });
+      await reconnecting;
+      expect(useWorkspaceLabels.getState().hosts[serverId]?.labels).toEqual([
+        { name: "A", color: "red" },
+        { name: "B", color: "sky" },
+      ]);
+
+      second.receiveUpdate({
+        kind: "upsert",
+        label: { name: "C", color: "amber" },
+        generation: "gen-1",
+        seq: 4,
+      });
+      expect(useWorkspaceLabels.getState().hosts[serverId]?.labels).toEqual([
+        { name: "A", color: "red" },
+        { name: "B", color: "sky" },
+        { name: "C", color: "amber" },
+      ]);
+    } finally {
+      workspaceLabels.disconnect(serverId);
+      await first.close();
+      await second.close();
+    }
+  });
+
+  test("overlapping list responses never overwrite a newer snapshot", async () => {
+    const serverId = "workspace-labels-overlap";
+    const fake = createLabelConnection("workspace-labels-overlap");
+    await fake.connect();
+    try {
+      const connecting = workspaceLabels.connect({ serverId, connection: fake.connection });
+      const initialRequests = fake.listRequests();
+      expect(initialRequests).toHaveLength(1);
+      expect(initialRequests[0].sync).toBeUndefined();
+      fake.receiveListResponse(
+        labelSnapshot(initialRequests[0].requestId, "gen-1", 1, [{ name: "A", color: "red" }]),
+      );
+      await connecting;
+      expect(useWorkspaceLabels.getState().hosts[serverId]?.labels).toEqual([
+        { name: "A", color: "red" },
+      ]);
+
+      // Two out-of-sequence updates each start a refresh before either earlier refresh answers.
+      const gap: LabelUpdatePayload = {
+        kind: "upsert",
+        label: { name: "Gap", color: "sky" },
+        generation: "gen-1",
+        seq: 9,
+      };
+      fake.receiveUpdate(gap);
+      fake.receiveUpdate(gap);
+      const requests = fake.listRequests();
+      expect(requests).toHaveLength(3);
+      expect(requests[1].sync).toEqual({ generation: "gen-1", afterSeq: 1 });
+      expect(requests[2].sync).toEqual({ generation: "gen-1", afterSeq: 1 });
+
+      fake.receiveListResponse(
+        labelSnapshot(requests[2].requestId, "gen-1", 3, [{ name: "C", color: "sky" }]),
+      );
+      await waitForHostLabels(serverId, [{ name: "C", color: "sky" }]);
+      expect(useWorkspaceLabels.getState().hosts[serverId]?.labels).toEqual([
+        { name: "C", color: "sky" },
+      ]);
+
+      // The older response resolves last with an older snapshot and must not replace C. A
+      // follow-up refresh publishes an observable completion after the older continuation runs.
+      const observed: LabelListResult["labels"][] = [];
+      const nextPublish = new Promise<void>((resolve) => {
+        const unsubscribe = useWorkspaceLabels.subscribe((state) => {
+          const labels = state.hosts[serverId]?.labels;
+          if (!labels) return;
+          observed.push(labels);
+          unsubscribe();
+          resolve();
+        });
+      });
+      fake.receiveListResponse(
+        labelSnapshot(requests[1].requestId, "gen-1", 2, [{ name: "B", color: "sky" }]),
+      );
+      fake.receiveUpdate({
+        kind: "upsert",
+        label: { name: "D", color: "amber" },
+        generation: "gen-1",
+        seq: 10,
+      });
+      const followUpRequests = fake.listRequests();
+      expect(followUpRequests).toHaveLength(4);
+      expect(followUpRequests[3].sync).toEqual({ generation: "gen-1", afterSeq: 3 });
+      fake.receiveListResponse(
+        labelSnapshot(followUpRequests[3].requestId, "gen-1", 3, [{ name: "C", color: "sky" }]),
+      );
+      await nextPublish;
+      expect(observed).toEqual([[{ name: "C", color: "sky" }]]);
+      expect(useWorkspaceLabels.getState().hosts[serverId]?.labels).toEqual([
+        { name: "C", color: "sky" },
+      ]);
+    } finally {
+      workspaceLabels.disconnect(serverId);
+      await fake.close();
+    }
   });
 });

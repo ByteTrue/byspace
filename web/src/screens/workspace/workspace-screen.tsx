@@ -25,8 +25,12 @@ import * as Clipboard from "@/platform/clipboard";
 import { useTranslation } from "react-i18next";
 import { PanelsTopLeft, Plus, Terminal, X } from "lucide-react";
 import invariant from "tiny-invariant";
-import { CompactWorkspacePreview, useCompactPreview } from "@/screens/workspace/compact-preview";
-import { SidebarMenuToggle } from "@/components/headers/menu-header";
+import {
+  CompactWorkspacePreview,
+  type CompactPreviewTarget,
+  useCompactPreview,
+} from "@/screens/workspace/compact-preview";
+import { SidebarMenuToggle } from "@/app/menu-header";
 import { ScreenHeader } from "@/components/headers/screen-header";
 import { ScreenTitle } from "@/components/headers/screen-title";
 import { HostBadge } from "@/hosts/host-badge";
@@ -34,7 +38,7 @@ import { resolveHostBadgeWithoutProjectContext } from "@/hosts/appearance";
 import { useHostBadges } from "@/hosts/use-host-badges";
 import { useLocalDaemonServerId, useLocalDaemonServerIdState } from "@/hooks/use-is-local-daemon";
 import { AdaptiveModalSheet } from "@/widgets/adaptive-modal-sheet";
-import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { ShortcutKey } from "@/lib/format-shortcut";
 import { SplitContainer } from "@/screens/workspace/split-container";
 import { RetainedPanel } from "@/widgets/retained-panel";
 import { WorkspaceActions } from "@/git/workspace-actions";
@@ -48,8 +52,8 @@ import {
   useCompactWorkspaceActionQueue,
   type CompactWorkspaceActionQueue,
 } from "@/screens/workspace/compact-action-queue";
-import { ImportSessionSheet } from "@/components/import-session-sheet";
-import { useNavigateToImportedAgent } from "@/hooks/use-import-session";
+import { ImportSessionSheet } from "@/screens/import-session-sheet";
+import { useNavigateToImportedAgent } from "@/screens/use-import-session";
 import { useToast } from "@/contexts/toast-context";
 import { runAgentReloadWithToast } from "@/screens/workspace/agent-reload-toast";
 import { getOrCreateConnectionId } from "@/utils/connection-id";
@@ -84,7 +88,10 @@ import type {
 } from "@/keyboard/keyboard-action-dispatcher";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { normalizeWorkspaceTabTarget, workspaceTabTargetsEqual } from "@/workspace-tabs/identity";
-import { useVisibleAgentIds } from "@/screens/workspace/visible-agent-ids";
+import {
+  useWorkspaceFocusSync,
+  useWorkspaceViewedTimelines,
+} from "@/screens/workspace/use-workspace-presence";
 import {
   getHostRuntimeStore,
   useHostRuntimeConnection,
@@ -165,7 +172,10 @@ import {
   deriveWorkspaceAgentVisibility,
   workspaceAgentVisibilityEqual,
 } from "@/workspace-tabs/agent-visibility";
-import { deriveWorkspacePaneState } from "@/screens/workspace/workspace-pane-state";
+import {
+  deriveWorkspacePaneState,
+  type WorkspaceDerivedTab,
+} from "@/screens/workspace/workspace-pane-state";
 import {
   buildWorkspacePaneContentModel,
   WorkspacePaneContent,
@@ -184,9 +194,9 @@ import {
   buildBulkCloseConfirmationMessage,
   type BulkCloseConfirmationLabels,
   classifyBulkClosableTabs,
-  closeBulkWorkspaceTabs,
 } from "@/screens/workspace/workspace-bulk-close";
-import { resolveCloseAgentTabPolicy } from "@/subagents";
+import { useWorkspaceBulkClose } from "@/screens/workspace/use-workspace-bulk-close";
+import { resolveCloseAgentTabPolicy } from "@/subagents/close-tab-policy";
 import {
   getPanelInstanceAttributes,
   useModifiedPanelTabIds,
@@ -236,6 +246,20 @@ function getWorkspaceFileLocationFields(
     return { path: null };
   }
   return { path: target.path, lineStart: target.lineStart, lineEnd: target.lineEnd };
+}
+
+function previewAgentIdFor(preview: CompactPreviewTarget | null): string | null {
+  if (preview?.kind === "agent") {
+    return preview.agentId;
+  }
+  return null;
+}
+
+function activeTabTargetFor(tab: WorkspaceDerivedTab | null): WorkspaceTabTarget | null {
+  if (!tab) {
+    return null;
+  }
+  return tab.descriptor.target;
 }
 
 function buildWorkspaceFileLocation(
@@ -685,6 +709,7 @@ export const WorkspaceScreen = memo(function WorkspaceScreen({
 
 interface UseCloseTabsResult {
   closingTabIds: Set<string>;
+  isTabClosing: (tabId: string) => boolean;
   closeTab: (tabId: string, action: () => Promise<void>) => Promise<void>;
 }
 
@@ -707,7 +732,7 @@ function useCloseTabs(): UseCloseTabsResult {
     }
   }, []);
 
-  return { closingTabIds, closeTab };
+  return { closingTabIds, closeTab, isTabClosing: (tabId) => pendingRef.current.has(tabId) };
 }
 
 /**
@@ -1319,6 +1344,18 @@ function useLastMainPane(input: {
   return lastMainPaneRef;
 }
 
+function workspaceGitClient(connection: ReturnType<typeof useHostRuntimeConnection>) {
+  return connection?.workspaceGit ?? null;
+}
+
+function terminalClient(connection: ReturnType<typeof useHostRuntimeConnection>) {
+  return connection?.terminal ?? null;
+}
+
+function agentClient(connection: ReturnType<typeof useHostRuntimeConnection>) {
+  return connection?.agent ?? null;
+}
+
 function WorkspaceScreenContent({
   serverId,
   workspaceId,
@@ -1490,7 +1527,7 @@ function WorkspaceScreenContent({
     removeTerminalFromCache,
     standaloneTerminalIds,
   } = useWorkspaceTerminals({
-    connection,
+    connection: terminalClient(connection),
     isConnected,
     isRouteFocused,
     normalizedServerId,
@@ -1513,10 +1550,10 @@ function WorkspaceScreenContent({
     onScriptTerminalStarted: handleScriptTerminalStarted,
     onViewTerminal: handleViewScriptTerminal,
   });
-  const { archiveAgent } = useArchiveAgent();
+  const { archiveAgent, archiveAgentOrThrow } = useArchiveAgent();
 
   const { checkoutQuery, isCheckoutStatusLoading } = useWorkspaceCheckoutStatus({
-    connection,
+    connection: workspaceGitClient(connection),
     isConnected,
     isRouteFocused,
     normalizedServerId,
@@ -1614,7 +1651,7 @@ function WorkspaceScreenContent({
     [workspaceLayout],
   );
   useOpenAgentTabLabels({
-    connection,
+    connection: agentClient(connection),
     serverId: normalizedServerId,
     tabs: uiTabs,
     enabled: hasHydratedWorkspaceLayoutStore,
@@ -1656,7 +1693,7 @@ function WorkspaceScreenContent({
     persistenceKey ? (state.hiddenAgentIdsByWorkspace[persistenceKey] ?? EMPTY_SET) : EMPTY_SET,
   );
   const pendingByDraftId = useCreateFlowStore((state) => state.pendingByDraftId);
-  const { closingTabIds, closeTab } = useCloseTabs();
+  const { closingTabIds, closeTab, isTabClosing } = useCloseTabs();
   const closeWorkspaceTabWithCleanup = useCallback(
     function closeWorkspaceTabWithCleanup(input: {
       tabId: string;
@@ -1701,88 +1738,27 @@ function WorkspaceScreenContent({
       }),
     [uiTabs, workspaceLayout, unfocusedPaneId],
   );
-  const viewedTimelineSync = useSessionStore(
-    (state) => state.sessions[normalizedServerId]?.viewedTimelineSync ?? null,
-  );
   const syncFocusedPaneOnly = useMemo(
     () => isMobile || isFocusModeEnabled || !supportsDesktopPaneSplits(),
     [isFocusModeEnabled, isMobile],
   );
   const { preview, setPreview } = useCompactPreview(persistenceKey, isRouteFocused);
-  const visibleTabAgentIds = useVisibleAgentIds({
+  const previewAgentId = previewAgentIdFor(preview);
+  useWorkspaceViewedTimelines({
+    serverId: normalizedServerId,
+    workspaceKey: persistenceKey,
     layout: workspaceLayout,
     tabs: uiTabs,
     routeFocused: isRouteFocused,
     focusedPaneOnly: syncFocusedPaneOnly,
+    previewAgentId,
   });
-  const visibleAgentIds = useMemo(
-    () =>
-      preview?.kind === "agent" && !visibleTabAgentIds.includes(preview.agentId)
-        ? [...visibleTabAgentIds, preview.agentId]
-        : visibleTabAgentIds,
-    [preview, visibleTabAgentIds],
-  );
-  useEffect(() => {
-    for (const agentId of visibleAgentIds) {
-      void getHostRuntimeStore()
-        .prepareAgentTimeline(normalizedServerId, agentId)
-        .catch(() => undefined);
-    }
-  }, [normalizedServerId, visibleAgentIds]);
-  useLayoutEffect(() => {
-    if (!persistenceKey || !viewedTimelineSync) {
-      return;
-    }
-    viewedTimelineSync.replaceVisibleAgentIds(persistenceKey, visibleAgentIds);
-  }, [persistenceKey, viewedTimelineSync, visibleAgentIds]);
-  useEffect(() => {
-    if (!persistenceKey || !viewedTimelineSync) {
-      return;
-    }
-    return () => viewedTimelineSync.replaceVisibleAgentIds(persistenceKey, []);
-  }, [persistenceKey, viewedTimelineSync]);
-  const setFocusedAgentId = useSessionStore((state) => state.setFocusedAgentId);
-  const setFocusedTerminalId = useSessionStore((state) => state.setFocusedTerminalId);
-  const focusedPaneAgentId = useMemo(() => {
-    if (preview?.kind === "agent") return preview.agentId;
-    const target = focusedPaneTabState.activeTab?.descriptor.target;
-    if (target?.kind !== "agent") {
-      return null;
-    }
-    return target.agentId;
-  }, [focusedPaneTabState.activeTab, preview]);
-  const focusedPaneTerminalId = useMemo(() => {
-    const target = focusedPaneTabState.activeTab?.descriptor.target;
-    if (target?.kind !== "terminal") {
-      return null;
-    }
-    return target.terminalId;
-  }, [focusedPaneTabState.activeTab]);
-
-  useEffect(() => {
-    if (!isRouteFocused) {
-      return;
-    }
-    setFocusedAgentId(normalizedServerId, focusedPaneAgentId);
-    setFocusedTerminalId(normalizedServerId, focusedPaneTerminalId);
-  }, [
-    focusedPaneAgentId,
-    focusedPaneTerminalId,
-    isRouteFocused,
-    normalizedServerId,
-    setFocusedAgentId,
-    setFocusedTerminalId,
-  ]);
-
-  useEffect(() => {
-    if (!isRouteFocused) {
-      return;
-    }
-    return () => {
-      setFocusedAgentId(normalizedServerId, null);
-      setFocusedTerminalId(normalizedServerId, null);
-    };
-  }, [isRouteFocused, normalizedServerId, setFocusedAgentId, setFocusedTerminalId]);
+  useWorkspaceFocusSync({
+    serverId: normalizedServerId,
+    focused: isRouteFocused,
+    activeTabTarget: activeTabTargetFor(focusedPaneTabState.activeTab),
+    previewAgentId,
+  });
 
   const openWorkspaceDraftTab = useCallback(
     function openWorkspaceDraftTab(input?: {
@@ -1965,7 +1941,7 @@ function WorkspaceScreenContent({
     ensureWorkspaceSetupStatus({
       serverId: normalizedServerId,
       workspaceId: normalizedWorkspaceId,
-      connection,
+      connection: connection.workspaceGit,
     });
   }, [
     connection,
@@ -2148,6 +2124,21 @@ function WorkspaceScreenContent({
     }),
     [t],
   );
+  const bulkCloseController = useWorkspaceBulkClose({
+    serverId: normalizedServerId,
+    workspaceId: normalizedWorkspaceId,
+    persistenceKey,
+    isRouteFocused,
+    isTabClosing,
+    closeTab,
+    closeWorkspaceTabWithCleanup,
+    archiveAgent: archiveAgentOrThrow,
+    queryClient,
+    toast,
+    onClosedTabIds: (tabIds) => {
+      setHoveredCloseTabKey((current) => (current && tabIds.has(current) ? null : current));
+    },
+  });
   const explorerSidebarToggleLabel = isExplorerSidebarShowing
     ? t("workspace.tabs.explorerSidebar.close")
     : t("workspace.tabs.explorerSidebar.open");
@@ -2307,7 +2298,7 @@ function WorkspaceScreenContent({
           }
           try {
             const connectionId = await getOrCreateConnectionId();
-            await sessionConnection.updateAgent(agentId, {
+            await sessionConnection.agent.updateAgent(agentId, {
               labels: { [getOpenAgentTabLabel(connectionId)]: "false" },
             });
             const latestAgent =
@@ -2332,8 +2323,7 @@ function WorkspaceScreenContent({
           return;
         }
 
-        // Errors (e.g. timeout) are handled by the mutation's onSettled callback
-        void archiveAgent({ serverId: normalizedServerId, agentId }).catch(() => {});
+        void archiveAgent({ serverId: normalizedServerId, agentId });
       });
     },
     [
@@ -2392,7 +2382,7 @@ function WorkspaceScreenContent({
       if (!tab) {
         return;
       }
-      if (!(await confirmDiscardModifiedTab(tab))) {
+      if (!(await confirmDiscardModifiedTab(tab)) || bulkCloseController.isPending(tabId)) {
         return;
       }
       if (tab.target.kind === "terminal") {
@@ -2407,6 +2397,7 @@ function WorkspaceScreenContent({
     },
     [
       allTabDescriptorsById,
+      bulkCloseController,
       confirmDiscardModifiedTab,
       handleCloseAgentTab,
       handleClosePassiveTab,
@@ -2501,7 +2492,7 @@ function WorkspaceScreenContent({
           failure: t("workspace.tabs.toasts.failedToReloadAgent"),
         },
         async () => {
-          await connection.refreshAgent(agentId);
+          await connection.agent.refreshAgent(agentId);
           // Send the existing cursor so the server detects the new epoch and
           // returns reset:true. Without a cursor, the server returns reset:false
           // and the app takes the incremental path, where new-epoch rows are
@@ -2570,6 +2561,9 @@ function WorkspaceScreenContent({
       logLabel: string;
     }): Promise<boolean> => {
       const { tabsToClose, title, logLabel } = input;
+      if (bulkCloseController.isPending()) {
+        return false;
+      }
       if (tabsToClose.length === 0) {
         return true;
       }
@@ -2605,60 +2599,24 @@ function WorkspaceScreenContent({
       if (otherCount > 0) {
         messages.push(t("workspace.tabs.confirmations.bulkUnsaved", { count: otherCount }));
       }
-      const confirmed = await confirmDialog({
-        title,
-        message: messages.join("\n\n"),
-        confirmLabel: t("workspace.tabs.confirmations.close"),
-        cancelLabel: t("workspace.tabs.confirmations.cancel"),
-        destructive: true,
-      });
-      if (!confirmed) {
-        return false;
-      }
-
-      await closeBulkWorkspaceTabs({
-        connection,
+      return bulkCloseController.closeTabs({
         groups,
-        closeTab,
-        closeLayoutOnlyAgent: async (agentId) => {
-          if (!connection) {
-            throw new Error(t("common.errors.daemonConnectionUnavailable"));
-          }
-          const connectionId = await getOrCreateConnectionId();
-          await connection.updateAgent(agentId, {
-            labels: { [getOpenAgentTabLabel(connectionId)]: "false" },
-          });
-          const latestAgent =
-            useSessionStore.getState().sessions[normalizedServerId]?.agents?.get(agentId) ?? null;
-          if (resolveCloseAgentTabPolicy(latestAgent).kind === "archive-on-close") {
-            await archiveAgent({ serverId: normalizedServerId, agentId });
-          }
-        },
-        closeWorkspaceTabWithCleanup: (cleanupInput) => {
-          if (!persistenceKey) {
-            return;
-          }
-          closeWorkspaceTabWithCleanup(cleanupInput);
-        },
         logLabel,
-        warn: (message, payload) => {
-          console.warn(message, payload);
-        },
+        confirm: () =>
+          confirmDialog({
+            title,
+            message: messages.join("\n\n"),
+            confirmLabel: t("workspace.tabs.confirmations.close"),
+            cancelLabel: t("workspace.tabs.confirmations.cancel"),
+            destructive: true,
+          }),
       });
-
-      const closedKeys = new Set(tabsToClose.map((tab) => tab.key));
-      setHoveredCloseTabKey((current) => (current && closedKeys.has(current) ? null : current));
-      return true;
     },
     [
-      archiveAgent,
       bulkCloseConfirmationLabels,
-      connection,
-      closeTab,
-      closeWorkspaceTabWithCleanup,
+      bulkCloseController,
       normalizedServerId,
       normalizedWorkspaceId,
-      persistenceKey,
       t,
     ],
   );
@@ -2750,7 +2708,12 @@ function WorkspaceScreenContent({
       if (!closed) {
         return;
       }
-      closeWorkspacePane(persistenceKey, paneId);
+      // A pinned tab or a tab opened while the RPC was pending was never
+      // part of the confirmed close. Never discard it with the pane.
+      const current = useWorkspaceLayoutStore.getState().layoutByWorkspace[persistenceKey];
+      if (current && findPaneById(current.root, paneId)?.tabIds.length === 0) {
+        closeWorkspacePane(persistenceKey, paneId);
+      }
     },
     [
       allTabDescriptorsById,
@@ -3856,7 +3819,7 @@ function WorkspaceScreenContent({
         <div className="flex min-h-0 min-w-0 flex-1 items-stretch">{workspaceCenterColumn}</div>
         <ImportSessionSheet
           visible={isRouteFocused && isImportSheetVisible}
-          connection={connection}
+          connection={agentClient(connection)}
           serverId={normalizedServerId}
           cwd={workspaceDirectory}
           workspaceId={normalizedWorkspaceId}

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
 import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-overrides";
-import { useHardwareKeyboardPresent } from "@/keyboard/availability";
+import { useHardwareKeyboardPresent } from "@/lib/keyboard-availability";
 import {
   buildKeyboardShortcutHelpSections,
   getBindingIdForAction,
@@ -26,8 +26,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/ui/dropdown-menu";
-import type { ShortcutKey } from "@/utils/format-shortcut";
-import { getShortcutOs } from "@/utils/shortcut-platform";
+import type { ShortcutKey } from "@/lib/format-shortcut";
+import { getShortcutOs } from "@/lib/shortcut-platform";
 import { Shortcut } from "@/widgets/shortcut";
 
 const EMPTY_CAPTURED_COMBOS: string[] = [];

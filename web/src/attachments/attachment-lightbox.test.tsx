@@ -3,8 +3,9 @@ import React from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AttachmentMetadata } from "@/attachments/types";
+
 import { AttachmentLightbox, type ImageLightboxSource } from "./attachment-lightbox";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 const { theme, imageMetadata, useAttachmentPreviewUrlMock } = vi.hoisted(() => {
   const hoistedTheme = {
@@ -72,7 +73,7 @@ vi.mock("lucide-react", () => {
   };
 });
 
-vi.mock("@/components/zoomable-viewport/image", () => ({
+vi.mock("@/widgets/zoomable-viewport/image", () => ({
   ZoomableImage: (props: Record<string, unknown>) => {
     const actions = props.actions as Array<{
       label: string;

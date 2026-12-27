@@ -82,13 +82,13 @@ func perfSeed(t *testing.T, s *Server) []*providers.MockSession {
 	root := t.TempDir()
 	stamp := time.Now().UTC()
 	iso := stamp.Format(time.RFC3339Nano)
-	project := store.ProjectRecord{ProjectID: "prj_perf", Kind: "non_git", RootPath: root, DisplayName: "fixture", CreatedAt: iso, UpdatedAt: iso}
-	perfCheck(t, s.store.UpsertProject(project))
 	var sessions []*providers.MockSession
 	for i := range perfWorkspaces {
 		id := fmt.Sprintf("ws_%03d", i)
 		dir := filepath.Join(root, id)
 		perfCheck(t, os.Mkdir(dir, 0700))
+		project := store.ProjectRecord{ProjectID: "prj_" + id, Kind: "non_git", RootPath: dir, DisplayName: id, CreatedAt: iso, UpdatedAt: iso}
+		perfCheck(t, s.store.UpsertProject(project))
 		ws := store.WorkspaceRecord{WorkspaceID: id, ProjectID: project.ProjectID, Cwd: dir, Kind: "directory", DisplayName: id, CreatedAt: iso, UpdatedAt: iso}
 		perfCheck(t, s.store.UpsertWorkspace(ws))
 		if i >= perfAgents {
@@ -138,7 +138,7 @@ func (f *perfFixture) round(t *testing.T) map[string]int64 {
 		start = time.Now()
 		switch kind {
 		case "agents":
-			f.server.handleFetchAgents(ctx, sink, "fetch_agents_request", raw)
+			f.server.handleFetchAgents(ctx, sink, "agent.list.request", raw)
 		case "workspaces":
 			want = perfWorkspaces
 			f.server.handleFetchWorkspaces(ctx, sink, raw)
@@ -176,7 +176,7 @@ func (f *perfFixture) round(t *testing.T) map[string]int64 {
 		client.hello(t, ctx, "perf-client")
 		m["relayConnectUs"] = time.Since(start).Microseconds()
 		start = time.Now()
-		reply := client.request(t, ctx, "fetch_agent_timeline_request", map[string]any{"requestId": "tail", "agentId": "agent_000", "limit": 1})
+		reply := client.request(t, ctx, "agent.timeline.get.request", map[string]any{"requestId": "tail", "agentId": "agent_000", "limit": 1})
 		m["relayTailUs"] = time.Since(start).Microseconds()
 		if len(reply["entries"].([]any)) != 1 || reply["endCursor"].(map[string]any)["seq"] != float64(perfTimeline) {
 			t.Fatal("relay tail mismatch")

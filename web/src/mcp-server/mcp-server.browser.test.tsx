@@ -3,7 +3,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DaemonPermission, McpServerStatus } from "@/protocol/messages";
+import type { DaemonPermission } from "@/protocol/daemon-permissions";
+import type { McpServerStatus } from "@/protocol/messages";
 import type { TunnelProviderInfo } from "@/protocol/tunnels";
 import { ToastProvider } from "@/contexts/toast-context";
 import { i18n } from "@/i18n/i18next";
@@ -50,7 +51,7 @@ function recordingModel(overrides: Partial<McpServerClient> = {}): {
     release: async () => {},
   });
   const client: McpServerClient = {
-    getLastServerInfoMessage: () => ({ features: { mcpServer: true, mcpServerOAuth: true } }),
+    getLastServerInfoMessage: () => ({}),
     observeMcpServerStatus: observation,
     observeMcpServerAccess: observation,
     configureMcpServer: async (patch: McpServerConfigPatch) => {
@@ -166,7 +167,7 @@ function AccessWithApprovalPrompt({
   if (state.host !== "online") return null;
   return (
     <>
-      <AccessSection model={model} status={status} signInSupported access={state.access} />
+      <AccessSection model={model} status={status} access={state.access} />
       {state.prompt ? (
         <ApprovalSheet model={model} approval={state.prompt} hostLabel="Laptop" />
       ) : null}
@@ -177,9 +178,7 @@ function AccessWithApprovalPrompt({
 describe("access", () => {
   it("lists each token with its access while tokens are required", () => {
     const { model } = recordingModel();
-    mount(
-      <AccessSection model={model} status={fakeStatus()} signInSupported access={LISTED_ACCESS} />,
-    );
+    mount(<AccessSection model={model} status={fakeStatus()} access={LISTED_ACCESS} />);
 
     expect(byTestId("mcp-server-credential-cred-1").textContent).toContain(
       "Read-only · Never used",
@@ -193,22 +192,13 @@ describe("access", () => {
 
   it("shows a loading state while tokens are still loading", () => {
     const { model } = recordingModel();
-    mount(
-      <AccessSection model={model} status={fakeStatus()} signInSupported access={LOADING_ACCESS} />,
-    );
+    mount(<AccessSection model={model} status={fakeStatus()} access={LOADING_ACCESS} />);
     expect(byTestId("mcp-server-access-loading").textContent).toContain("Loading...");
   });
 
   it("shows nothing, not even the approval-code action, to a device that cannot manage access", () => {
     const { model } = recordingModel();
-    mount(
-      <AccessSection
-        model={model}
-        status={fakeStatus()}
-        signInSupported
-        access={FORBIDDEN_ACCESS}
-      />,
-    );
+    mount(<AccessSection model={model} status={fakeStatus()} access={FORBIDDEN_ACCESS} />);
     expect(document.querySelector('[data-testid="mcp-server-create-token"]')).toBeNull();
     expect(document.querySelector('[data-testid="mcp-server-credentials"]')).toBeNull();
     expect(document.body.textContent?.trim()).toBe("");
@@ -216,15 +206,13 @@ describe("access", () => {
 
   it("shows an empty list before the first token", () => {
     const { model } = recordingModel();
-    mount(
-      <AccessSection model={model} status={fakeStatus()} signInSupported access={EMPTY_ACCESS} />,
-    );
+    mount(<AccessSection model={model} status={fakeStatus()} access={EMPTY_ACCESS} />);
     expect(byTestId("mcp-server-credentials").textContent).toBe("No tokens or sign-ins yet.");
   });
 
   it("with tokens and sign-in off, says every app gets the default access and keeps tokens revocable", () => {
     const { model } = recordingModel();
-    mount(<AccessSection model={model} status={ALL_OFF} signInSupported access={LISTED_ACCESS} />);
+    mount(<AccessSection model={model} status={ALL_OFF} access={LISTED_ACCESS} />);
 
     expect(byTestId("mcp-server-no-auth-warning").textContent).toContain(
       "Every client that can reach an MCP URL gets the default access below.",
@@ -236,15 +224,13 @@ describe("access", () => {
 
   it("with tokens and sign-in off and none issued, shows no token list", () => {
     const { model } = recordingModel();
-    mount(<AccessSection model={model} status={ALL_OFF} signInSupported access={EMPTY_ACCESS} />);
+    mount(<AccessSection model={model} status={ALL_OFF} access={EMPTY_ACCESS} />);
     expect(document.querySelector('[data-testid="mcp-server-credentials"]')).toBeNull();
   });
 
   it("turns tokens off from the switch when no tunnel is configured", async () => {
     const { model, calls } = recordingModel();
-    mount(
-      <AccessSection model={model} status={fakeStatus()} signInSupported access={EMPTY_ACCESS} />,
-    );
+    mount(<AccessSection model={model} status={fakeStatus()} access={EMPTY_ACCESS} />);
     await act(async () => {
       byTestId("mcp-server-auth-bearer").querySelector<HTMLElement>('[role="switch"]')?.click();
     });
@@ -257,7 +243,6 @@ describe("access", () => {
       <AccessSection
         model={model}
         status={fakeTunnelStatus("https://abc.tunnel.example")}
-        signInSupported
         access={EMPTY_ACCESS}
       />,
     );
@@ -271,34 +256,20 @@ describe("access", () => {
     expect(calls).toEqual([]);
 
     // With both on, either one can go: the other keeps the tunnel authenticated.
-    mount(
-      <AccessSection model={model} status={TUNNEL_BOTH_ON} signInSupported access={EMPTY_ACCESS} />,
-    );
+    mount(<AccessSection model={model} status={TUNNEL_BOTH_ON} access={EMPTY_ACCESS} />);
     await act(async () => {
       byTestId("mcp-server-auth-bearer").querySelector<HTMLElement>('[role="switch"]')?.click();
     });
     expect(calls).toEqual([{ configure: { auth: { bearerTokens: false } } }]);
   });
 
-  it("turns OAuth on from its own switch, and hides it on a host from before sign-in", async () => {
+  it("turns OAuth on from its own switch", async () => {
     const { model, calls } = recordingModel();
-    mount(
-      <AccessSection model={model} status={fakeStatus()} signInSupported access={EMPTY_ACCESS} />,
-    );
+    mount(<AccessSection model={model} status={fakeStatus()} access={EMPTY_ACCESS} />);
     await act(async () => {
       byTestId("mcp-server-auth-sign-in").querySelector<HTMLElement>('[role="switch"]')?.click();
     });
     expect(calls).toEqual([{ configure: { auth: { oauth: true } } }]);
-
-    mount(
-      <AccessSection
-        model={model}
-        status={fakeStatus()}
-        signInSupported={false}
-        access={EMPTY_ACCESS}
-      />,
-    );
-    expect(document.querySelector('[data-testid="mcp-server-auth-sign-in"]')).toBeNull();
   });
 
   it("with only OAuth on, lists signed-in clients and waiting sign-ins, and offers an approval code from the OAuth menu", async () => {
@@ -341,12 +312,10 @@ describe("access", () => {
 
   it("creates an approval code from the OAuth menu, which only exists while OAuth is on", async () => {
     const { model } = recordingModel();
-    mount(
-      <AccessSection model={model} status={fakeStatus()} signInSupported access={EMPTY_ACCESS} />,
-    );
+    mount(<AccessSection model={model} status={fakeStatus()} access={EMPTY_ACCESS} />);
     expect(document.querySelector('[data-testid="mcp-server-oauth-menu"]')).toBeNull();
 
-    mount(<AccessSection model={model} status={BOTH_ON} signInSupported access={EMPTY_ACCESS} />);
+    mount(<AccessSection model={model} status={BOTH_ON} access={EMPTY_ACCESS} />);
     expect(byTestId("mcp-server-create-token")).toBeTruthy();
     await press("mcp-server-oauth-menu");
     await press("mcp-server-create-code");
@@ -461,7 +430,7 @@ describe("server settings", () => {
     );
 
     expect(byTestId("mcp-server-status").textContent).toContain("Listening");
-    expect(byTestId("mcp-server-url").textContent).toContain("http://127.0.0.1:6767/mcp");
+    expect(byTestId("mcp-server-url").textContent).toContain("http://127.0.0.1:6777/mcp");
     expect(byTestId("mcp-server-url").textContent).toContain("This computer");
     expect(tunnelRowText()).toContain("A public HTTPS URL for clients in the cloud");
     expect(byTestId("mcp-server-tunnel-add").textContent).toContain("Add tunnel");
@@ -509,7 +478,7 @@ describe("server settings", () => {
 
   it("never shows a saved tunnel as stopped while the server is on", async () => {
     const { model } = recordingModel();
-    const local = "http://127.0.0.1:6767/mcp";
+    const local = "http://127.0.0.1:6777/mcp";
     const tunnelUrl = "https://abc.tunnel.example";
 
     mount(<UrlsSection serverId="srv-1" model={model} status={tunnelStatus({})} />);
@@ -598,7 +567,7 @@ describe("server settings", () => {
         model={model}
         status={tunnelStatus(
           { state: "ready", url: shared, stability: "stable" },
-          { publicUrl: shared, mcpUrls: [`${shared}/mcp`, "http://127.0.0.1:6767/mcp"] },
+          { publicUrl: shared, mcpUrls: [`${shared}/mcp`, "http://127.0.0.1:6777/mcp"] },
         )}
       />,
     );
@@ -633,7 +602,7 @@ describe("server settings", () => {
         model={model}
         status={fakeStatus({
           publicUrl: custom,
-          mcpUrls: [`${custom}/mcp`, "http://127.0.0.1:6767/mcp"],
+          mcpUrls: [`${custom}/mcp`, "http://127.0.0.1:6777/mcp"],
         })}
       />,
     );
@@ -654,61 +623,38 @@ function connectApp(id: (typeof CONNECT_APPS)[number]["id"]) {
 describe("setup guides", () => {
   it("puts a new token into the Claude Code command", async () => {
     const { model } = recordingModel();
-    mount(
-      <ConnectAppSteps
-        model={model}
-        status={fakeStatus()}
-        signInSupported
-        app={connectApp("claude-code")}
-      />,
-    );
+    mount(<ConnectAppSteps model={model} status={fakeStatus()} app={connectApp("claude-code")} />);
     expect(byTestId("mcp-server-connect-snippet").textContent).toContain("Bearer <token>");
 
     await press("mcp-server-token-create");
     expect(byTestId("mcp-server-connect-snippet").textContent).toBe(
-      "claude mcp add --transport http byspace http://127.0.0.1:6767/mcp --header 'Authorization: Bearer pmcp_0123456789abcdef_secret'",
+      "claude mcp add --transport http byspace http://127.0.0.1:6777/mcp --header 'Authorization: Bearer pmcp_0123456789abcdef_secret'",
     );
   });
 
   it("with tokens and sign-in off, warns and offers no token", () => {
     const { model } = recordingModel();
-    mount(
-      <ConnectAppSteps model={model} status={ALL_OFF} signInSupported app={connectApp("codex")} />,
-    );
+    mount(<ConnectAppSteps model={model} status={ALL_OFF} app={connectApp("codex")} />);
     expect(byTestId("mcp-server-connect-no-auth")).toBeTruthy();
     expect(document.querySelector('[data-testid="mcp-server-token-create"]')).toBeNull();
     expect(byTestId("mcp-server-connect-snippet").textContent).toBe(
-      "codex mcp add byspace --url http://127.0.0.1:6767/mcp",
+      "codex mcp add byspace --url http://127.0.0.1:6777/mcp",
     );
   });
 
   it("with only sign-in on, has a local app sign in instead of sending a token", () => {
     const { model } = recordingModel();
-    mount(
-      <ConnectAppSteps
-        model={model}
-        status={SIGN_IN_ONLY}
-        signInSupported
-        app={connectApp("codex")}
-      />,
-    );
+    mount(<ConnectAppSteps model={model} status={SIGN_IN_ONLY} app={connectApp("codex")} />);
     expect(document.querySelector('[data-testid="mcp-server-token-create"]')).toBeNull();
     expect(document.querySelector('[data-testid="mcp-server-connect-no-auth"]')).toBeNull();
     expect(byTestId("mcp-server-connect-snippet").textContent).toBe(
-      "codex mcp add byspace --url http://127.0.0.1:6767/mcp\ncodex mcp login byspace",
+      "codex mcp add byspace --url http://127.0.0.1:6777/mcp\ncodex mcp login byspace",
     );
   });
 
   it("gives Claude the tunnel's HTTPS URL and a button that opens Claude", () => {
     const { model } = recordingModel();
-    mount(
-      <ConnectAppSteps
-        model={model}
-        status={TUNNEL_BOTH_ON}
-        signInSupported
-        app={connectApp("claude")}
-      />,
-    );
+    mount(<ConnectAppSteps model={model} status={TUNNEL_BOTH_ON} app={connectApp("claude")} />);
     expect(byTestId("mcp-server-connect-url").textContent).toBe("https://abc.tunnel.example/mcp");
     expect(byTestId("mcp-server-connect-open").textContent).toBe("Open Claude");
     expect(document.querySelector('[data-testid="mcp-server-token-create"]')).toBeNull();
@@ -717,14 +663,7 @@ describe("setup guides", () => {
 
   it("puts a new token into Hermes Agent's config.yaml entry and links its MCP docs", async () => {
     const { model } = recordingModel();
-    mount(
-      <ConnectAppSteps
-        model={model}
-        status={fakeStatus()}
-        signInSupported
-        app={connectApp("hermes")}
-      />,
-    );
+    mount(<ConnectAppSteps model={model} status={fakeStatus()} app={connectApp("hermes")} />);
     expect(document.body.textContent).toContain("Add the setup below to ~/.hermes/config.yaml.");
 
     await press("mcp-server-token-create");
@@ -732,7 +671,7 @@ describe("setup guides", () => {
       [
         "mcp_servers:",
         "  byspace:",
-        '    url: "http://127.0.0.1:6767/mcp"',
+        '    url: "http://127.0.0.1:6777/mcp"',
         "    headers:",
         '      Authorization: "Bearer pmcp_0123456789abcdef_secret"',
       ].join("\n"),
@@ -742,22 +681,13 @@ describe("setup guides", () => {
 
   it("tells the owner what Claude needs before it can connect", () => {
     const { model } = recordingModel();
-    mount(
-      <ConnectAppSteps model={model} status={BOTH_ON} signInSupported app={connectApp("claude")} />,
-    );
+    mount(<ConnectAppSteps model={model} status={BOTH_ON} app={connectApp("claude")} />);
     expect(byTestId("mcp-server-connect-needs-public").textContent).toContain(
       "Claude connects from the internet. Add a tunnel or a custom URL first.",
     );
 
     const tunnelTokensOnly = fakeTunnelStatus("https://abc.tunnel.example");
-    mount(
-      <ConnectAppSteps
-        model={model}
-        status={tunnelTokensOnly}
-        signInSupported
-        app={connectApp("chatgpt")}
-      />,
-    );
+    mount(<ConnectAppSteps model={model} status={tunnelTokensOnly} app={connectApp("chatgpt")} />);
     expect(byTestId("mcp-server-connect-needs-sign-in").textContent).toContain(
       "ChatGPT cannot send a token. Turn on OAuth first.",
     );

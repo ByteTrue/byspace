@@ -112,6 +112,34 @@ func TestChiefReloadUsesFullReloadAction(t *testing.T) {
 	}
 }
 
+func TestChiefManualTriggersUseActionWithoutForce(t *testing.T) {
+	for _, tc := range []struct {
+		command, alias, action string
+		wait                   bool
+	}{
+		{"heartbeat", "run", "heartbeat", false},
+		{"heartbeat", "trigger", "heartbeat", false},
+		{"dream", "run", "dream", true},
+		{"dream", "force", "dream", true},
+	} {
+		t.Run(tc.command+"/"+tc.alias, func(t *testing.T) {
+			peer := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
+				return mockChiefResponse{MessageType: "chief.trigger.response", Payload: map[string]any{
+					"requestId": req["requestId"], "accepted": true, "message": "done",
+				}}
+			})
+			if code, _, stderr := runChiefCLI(t, tc.command, tc.alias, "--addr", peer.addr); code != 0 {
+				t.Fatalf("manual trigger failed: %s", stderr)
+			}
+			req := peer.lastRequest(t).Request
+			_, force := req["force"]
+			if req["type"] != "chief.trigger.request" || req["action"] != tc.action || force || (req["wait"] == true) != tc.wait {
+				t.Fatalf("unexpected manual trigger: %v", req)
+			}
+		})
+	}
+}
+
 func TestChiefDreamRunWaitsForSummary(t *testing.T) {
 	mock := startMockChiefDaemon(t, func(req map[string]any) mockChiefResponse {
 		if req["type"] != "chief.trigger.request" || req["action"] != "dream" || req["wait"] != true {

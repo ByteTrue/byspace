@@ -50,6 +50,85 @@ const truncateNotificationText = (text: string, limit: number): string => {
   return trimmed.length > 0 ? `${trimmed}...` : text.slice(0, limit);
 };
 
+const ESCAPE = String.fromCharCode(0x1b);
+const BEL = String.fromCharCode(0x07);
+
+function stripTerminalEscapes(text: string): string {
+  let result = "";
+  let index = 0;
+  while (index < text.length) {
+    const char = text[index];
+    if (char !== ESCAPE) {
+      result += char;
+      index += 1;
+      continue;
+    }
+    const next = text[index + 1];
+    if (next === "[") {
+      let cursor = index + 2;
+      let sequenceEnd = -1;
+      while (cursor < text.length) {
+        const code = text.charCodeAt(cursor);
+        if (code >= 0x40 && code <= 0x7e) {
+          sequenceEnd = cursor + 1;
+          break;
+        }
+        if (code < 0x20 || code > 0x3f) break;
+        cursor += 1;
+      }
+      if (sequenceEnd !== -1) {
+        index = sequenceEnd;
+        continue;
+      }
+    }
+    if (next === "]") {
+      let cursor = index + 2;
+      let sequenceEnd = -1;
+      while (cursor < text.length) {
+        if (text[cursor] === BEL) {
+          sequenceEnd = cursor + 1;
+          break;
+        }
+        if (text[cursor] === ESCAPE && text[cursor + 1] === "\\") {
+          sequenceEnd = cursor + 2;
+          break;
+        }
+        cursor += 1;
+      }
+      if (sequenceEnd !== -1) {
+        index = sequenceEnd;
+        continue;
+      }
+    }
+    result += char;
+    index += 1;
+  }
+  return result;
+}
+
+function isInvisibleControlCode(code: number): boolean {
+  return (
+    (code >= 0x00 && code <= 0x08) ||
+    code === 0x0b ||
+    code === 0x0c ||
+    (code >= 0x0e && code <= 0x1f) ||
+    (code >= 0x7f && code <= 0x9f) ||
+    (code >= 0x200b && code <= 0x200f) ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2066 && code <= 0x2069)
+  );
+}
+
+function stripInvisibleControls(text: string): string {
+  let result = "";
+  for (let index = 0; index < text.length; index += 1) {
+    if (!isInvisibleControlCode(text.charCodeAt(index))) {
+      result += text[index];
+    }
+  }
+  return result;
+}
+
 const stripMarkdownToText = (markdown: string): string => {
   let text = markdown.replace(/\r\n/g, "\n");
 
@@ -87,15 +166,8 @@ export const buildNotificationPreview = (text: string | null | undefined): strin
   }
 
   // Terminal escapes and invisible controls must never reach OS previews.
-  /* eslint-disable no-control-regex */
-  const plain = text
-    .replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001b\\))/g, "")
-    .replace(/<\/?[a-z][^>]*>/gi, "")
-    .replace(
-      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g,
-      "",
-    );
-  /* eslint-enable no-control-regex */
+  const withoutTags = stripTerminalEscapes(text).replace(/<\/?[a-z][^>]*>/gi, "");
+  const plain = stripInvisibleControls(withoutTags);
   const normalized = normalizeNotificationText(stripMarkdownToText(plain));
   if (!normalized) {
     return null;

@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/workspace/projecticon"
 )
 
@@ -39,34 +38,30 @@ type ProjectIconSnapshot struct {
 	Revision string
 }
 
-func (s *Store) customIconPath(projectID string) string {
+func (s *ProjectStore) customIconPath(projectID string) string {
 	sum := sha256.Sum256([]byte(projectID))
 	return filepath.Join(s.homeDir, "projects", "icons", hex.EncodeToString(sum[:])+".bin")
 }
 
 // SetProjectCustomIcon stores an uploaded icon (base64 `data`) or, for automatic, removes the custom
 // one, and records the new revision on the project. Returns the updated record.
-func (s *Store) SetProjectCustomIcon(projectID string, automatic bool, data string) (ProjectRecord, error) {
+func (s *ProjectStore) SetProjectCustomIcon(projectID string, automatic bool, data string) (ProjectRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	projects, err := readJSONArray[ProjectRecord](s.projectsPath())
+	projects, err := s.listProjectsLocked()
 	if err != nil {
 		return ProjectRecord{}, err
 	}
-	index := -1
-	for i := range projects {
-		if projects[i].ProjectID == projectID {
-			index = i
-			break
-		}
-	}
+	index := findProjectIndex(projects, projectID)
 	if index == -1 {
 		return ProjectRecord{}, ErrProjectNotFound
 	}
 
+	iconPath := s.customIconPath(projectID)
+	txn := newFileTxn(s.storeCore)
 	var revision *string
 	if automatic {
-		if err := os.Remove(s.customIconPath(projectID)); err != nil && !os.IsNotExist(err) {
+		if err := txn.remove(iconPath); err != nil {
 			return ProjectRecord{}, err
 		}
 	} else {
@@ -77,7 +72,7 @@ func (s *Store) SetProjectCustomIcon(projectID string, automatic bool, data stri
 		if _, err := validateCustomIcon(raw); err != nil {
 			return ProjectRecord{}, err
 		}
-		if err := home.WriteAtomic(s.customIconPath(projectID), raw, 0o600); err != nil {
+		if err := txn.writeBytes(iconPath, raw, 0o600); err != nil {
 			return ProjectRecord{}, err
 		}
 		next := newRevision()
@@ -86,22 +81,22 @@ func (s *Store) SetProjectCustomIcon(projectID string, automatic bool, data stri
 
 	projects[index].CustomIconRevision = revision
 	projects[index].UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	if err := writeJSONArray(s.projectsPath(), projects); err != nil {
-		return ProjectRecord{}, err
+	if err := txn.writeJSONArray(s.projectsPath(), projects); err != nil {
+		return ProjectRecord{}, txn.rollback(err)
 	}
 	return projects[index], nil
 }
 
 // RemoveProjectCustomIcon deletes a project's custom icon bytes and clears its revision, as Node
 // does when the project is removed.
-func (s *Store) RemoveProjectCustomIcon(projectID string) error {
+func (s *ProjectStore) RemoveProjectCustomIcon(projectID string) error {
 	_, err := s.SetProjectCustomIcon(projectID, true, "")
 	return err
 }
 
 // ProjectIconSnapshot resolves the icon a project renders with, custom or automatic, and gives that
 // exact result a stable identity (Node's readProjectIconSnapshot).
-func (s *Store) ProjectIconSnapshot(project ProjectRecord) ProjectIconSnapshot {
+func (s *ProjectStore) ProjectIconSnapshot(project ProjectRecord) ProjectIconSnapshot {
 	if project.CustomIconRevision != nil && *project.CustomIconRevision != "" {
 		if raw, err := os.ReadFile(s.customIconPath(project.ProjectID)); err == nil {
 			if icon, err := validateCustomIcon(raw); err == nil {

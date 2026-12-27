@@ -11,7 +11,7 @@ const createNoWindow = 0x08000000 // CREATE_NO_WINDOW
 
 var getConsoleWindow = syscall.NewLazyDLL("kernel32.dll").NewProc("GetConsoleWindow")
 
-var hasConsole = func() bool {
+func hasConsole() bool {
 	h, _, _ := getConsoleWindow.Call()
 	return h != 0
 }

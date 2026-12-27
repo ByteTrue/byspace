@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -19,64 +20,11 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/pathutil"
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 	"github.com/ByteTrue/byspace/internal/schedule"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
-
-// probePiModelsInCwd probes with an explicit working directory.
-//
-// A checkout can carry local provider config, and changing the configured launcher
-// can change the available models even in the same checkout.
-func (s *Server) probePiModelsInCwd(ctx context.Context, cwd string) []pi.CatalogModel {
-	return s.probePiLaunch(ctx, providers.LaunchConfig{
-		Provider: "pi", ProviderConfig: s.providerConfigFor("pi"), CommandOverride: s.piCommand, Cwd: cwd, Env: s.agentEnv(store.AgentRecord{Provider: "pi"}),
-	})
-}
-
-func (s *Server) probePiLaunch(ctx context.Context, cfg providers.LaunchConfig) []pi.CatalogModel {
-	if cfg.ProviderConfig["enabled"] == false {
-		return nil
-	}
-	opts, err := providers.PiCatalogLaunch(cfg)
-	if err != nil {
-		return nil
-	}
-	launch := providerLaunchIdentity(cfg)
-	cwd := opts.Cwd
-	s.mu.Lock()
-	hasCachedPiModels := s.cachedPiModels != nil
-	isSameCwd := s.cachedPiModelsCwd == cwd
-	if hasCachedPiModels && isSameCwd && s.cachedPiLaunch == launch {
-		out := s.cachedPiModels
-		s.mu.Unlock()
-		return out
-	}
-	if cwd != "" && s.cachedPiModels != nil && s.cachedPiModelsCwd != cwd {
-		// A different project: the cached list was probed elsewhere and must not be served.
-		s.cachedPiModels = nil
-	}
-	s.mu.Unlock()
-
-	// Probing spawns pi, which loads extensions; a cold or busy machine can exceed a short
-	// timeout. Ten seconds is still well under any user-visible wait, and a failure is NOT
-	// cached: caching the fallback pinned a placeholder model forever, so the real catalog
-	// never appeared for the rest of the daemon's life.
-	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	models, cmds, err := pi.ProbeCatalog(pctx, opts)
-	if err != nil || len(models) == 0 {
-		return pi.DefaultFallbackModels()
-	}
-
-	s.mu.Lock()
-	s.cachedPiModels = models
-	s.cachedPiCommands = cmds
-	s.cachedPiModelsCwd = cwd
-	s.cachedPiLaunch = launch
-	s.mu.Unlock()
-	return models
-}
 
 func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
@@ -86,60 +34,12 @@ func (s *Server) handleSetAgentModel(ctx context.Context, sink frameSink, raw js
 		ModelID          *string `json:"modelId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-
-	mp, release, err := s.beginAgentControl(req.AgentID, req.ExpectedProvider)
-	defer release()
-	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"accepted":  false,
-			"error":     err.Error(),
-		})
-		return
-	}
-
-	selectedModel, modelApplied, applyErr := s.applyModelControl(ctx, mp, req.ModelID)
-
-	var selectedState *sdk.SessionState
-	if applyErr == nil {
-		selectedState, applyErr = s.agentControlState(ctx, mp)
-	}
-	if applyErr != nil && !modelApplied {
-		s.syncACPSelection(ctx, mp)
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
-		return
-	}
-	if ownershipErr := s.checkAgentControl(mp); ownershipErr != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": ownershipErr.Error()})
-		return
-	}
-
-	s.mu.Lock()
-	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-		if rec.Config == nil {
-			rec.Config = &store.AgentConfig{}
-		}
-		rec.Config.Model = selectedModel
-		applyACPSelection(rec, selectedState)
-		if normalizedControl(req.ModelID) == nil {
-			rec.Config.Model = nil
-		}
-		applyEffectiveFeatures(rec, mp.session)
-		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	})
-	s.mu.Unlock()
-	_ = s.store.UpsertAgent(recCopy)
-	// The response only reaches the caller. Every other client — including this one's replicas on
-	// other devices — keeps the old model until an agent_update says otherwise, which is what the
-	// composer renders from.
-	s.broadcastAgentUpdate(recCopy)
-
-	_ = s.sendSessionMsg(ctx, sink, "set_agent_model_response", map[string]any{
+	accepted, err := s.commands().setAgentModel(ctx, req.ExpectedProvider, req.AgentID, req.ModelID)
+	_ = s.sendSessionMsg(ctx, sink, "agent.model.set.response", map[string]any{
 		"requestId": req.RequestID,
 		"agentId":   req.AgentID,
-		"accepted":  applyErr == nil,
-		"error":     errorText(applyErr),
+		"accepted":  accepted,
+		"error":     errorText(err),
 	})
 }
 
@@ -159,68 +59,13 @@ func (s *Server) handleSetAgentThinking(ctx context.Context, sink frameSink, raw
 		ThinkingOptionID *string `json:"thinkingOptionId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-
-	mp, release, err := s.beginAgentControl(req.AgentID, req.ExpectedProvider)
-	defer release()
-	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_thinking_response", map[string]any{
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"accepted":  false,
-			"error":     err.Error(),
-		})
-		return
-	}
-
-	selectedThinking := normalizedControl(req.ThinkingOptionID)
-	level := ""
-	if selectedThinking != nil {
-		level = *selectedThinking
-	}
-	applyErr := mp.session.SetThinkingLevel(ctx, level)
-
-	var selectedState *sdk.SessionState
-	if applyErr == nil {
-		selectedState, applyErr = s.agentControlState(ctx, mp)
-	}
-	if applyErr != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_thinking_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
-		return
-	}
-	if ownershipErr := s.checkAgentControl(mp); ownershipErr != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_thinking_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": ownershipErr.Error()})
-		return
-	}
-
-	s.mu.Lock()
-	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-		if rec.Config == nil {
-			rec.Config = &store.AgentConfig{}
-		}
-		rec.Config.ThinkingOptionID = selectedThinking
-		applyACPSelection(rec, selectedState)
-		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	})
-	// A provider keeps the running turn on its original level and applies the new one next turn.
-	// Without telling the user, changing the level mid-turn looks like it did nothing.
-	midTurn := recCopy.LastStatus == "running"
-	s.mu.Unlock()
-	_ = s.store.UpsertAgent(recCopy)
-
-	s.broadcastAgentUpdate(recCopy)
-
-	var notice *agentnotices.Notice
-	if midTurn && applyErr == nil {
-		notice = &agentnotices.ThinkingAppliesNextTurn
-	}
-	_ = s.sendSessionMsg(ctx, sink, "set_agent_thinking_response", map[string]any{
+	accepted, notice, err := s.commands().setAgentThinking(ctx, req.ExpectedProvider, req.AgentID, req.ThinkingOptionID)
+	_ = s.sendSessionMsg(ctx, sink, "agent.thinking.set.response", map[string]any{
 		"requestId": req.RequestID,
 		"agentId":   req.AgentID,
-		"accepted":  applyErr == nil,
-		"error":     errorText(applyErr),
-		// Nullable and optional: nil is the correct absent value, and an empty object fails the
-		// discriminated union that validates this field.
-		"notice": agentnotices.ToPayload(notice),
+		"accepted":  accepted,
+		"error":     errorText(err),
+		"notice":    agentnotices.ToPayload(notice),
 	})
 }
 
@@ -232,75 +77,12 @@ func (s *Server) handleSetAgentMode(ctx context.Context, sink frameSink, raw jso
 		ModeID           string `json:"modeId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-
-	mp, release, err := s.beginAgentControl(req.AgentID, req.ExpectedProvider)
-	defer release()
-	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"accepted":  false,
-			"error":     err.Error(),
-		})
-		return
-	}
-
-	// Tell the provider when it can take a mode mid-session. Recording it and telling the user
-	// "applies next turn" was true for none of the providers: nothing ever read the new value.
-	setter, canSetMode := mp.session.(providers.ModeSetter)
-	var applyErr error
-	if canSetMode {
-		applyErr = setter.SetMode(ctx, req.ModeID)
-	} else {
-		// Launch-only settings require an explicit restart, never replacement of active work.
-		applyErr = fmt.Errorf("%w: %s reads its mode at launch", providers.ErrSettingNeedsRestart, mp.recordSnapshot().Provider)
-	}
-
-	var selectedState *sdk.SessionState
-	if applyErr == nil {
-		selectedState, applyErr = s.agentControlState(ctx, mp)
-	}
-	spec := providers.ResolveProviderSpecWithConfig(mp.recordSnapshot().Provider, s.providerConfigFor(mp.recordSnapshot().Provider))
-	if applyErr != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": applyErr.Error()})
-		return
-	}
-	if ownershipErr := s.checkAgentControl(mp); ownershipErr != nil {
-		_ = s.sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false, "error": ownershipErr.Error()})
-		return
-	}
-
-	s.mu.Lock()
-	modeCopy := req.ModeID
-	if selectedState != nil && selectedState.ModeID != "" {
-		modeCopy = selectedState.ModeID
-	}
-	recCopy := mp.mutateRecord(func(rec *store.AgentRecord) {
-		if rec.Config == nil {
-			rec.Config = &store.AgentConfig{}
-		}
-		rec.Config.ModeID = &modeCopy
-		rec.LastModeID = &modeCopy
-		applyACPSelection(rec, selectedState)
-		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	})
-	// Same as the thinking level: the running turn keeps its mode, and the user needs to know the
-	// change is not in effect yet.
-	midTurn := recCopy.LastStatus == "running"
-	s.mu.Unlock()
-	_ = s.store.UpsertAgent(recCopy)
-
-	s.broadcastAgentUpdate(recCopy)
-
-	var notice *agentnotices.Notice
-	if midTurn && applyErr == nil && spec.Protocol != "claude-stream" {
-		notice = &agentnotices.ModeAppliesNextTurn
-	}
-	_ = s.sendSessionMsg(ctx, sink, "set_agent_mode_response", map[string]any{
+	accepted, notice, err := s.commands().setAgentMode(ctx, req.ExpectedProvider, req.AgentID, req.ModeID)
+	_ = s.sendSessionMsg(ctx, sink, "agent.mode.set.response", map[string]any{
 		"requestId": req.RequestID,
 		"agentId":   req.AgentID,
-		"accepted":  applyErr == nil,
-		"error":     errorText(applyErr),
+		"accepted":  accepted,
+		"error":     errorText(err),
 		"notice":    agentnotices.ToPayload(notice),
 	})
 }
@@ -319,28 +101,15 @@ func (s *Server) handleAgentConfigApply(ctx context.Context, sink frameSink, raw
 	_ = json.Unmarshal(raw, &fields)
 	_, modelRequested := fields.Config["modelId"]
 	_, thinkingRequested := fields.Config["thinkingOptionId"]
-
-	mp, release, err := s.beginAgentControl(req.AgentID, req.ExpectedProvider)
-	defer release()
-	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "agent.config.apply.response", map[string]any{
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"accepted":  false,
-			"error":     err.Error(),
-		})
-		return
-	}
-
 	req.Config.ModelRequested = modelRequested
 	req.Config.ThinkingRequested = thinkingRequested
-	applyErr := s.applyAgentControls(ctx, mp, req.Config)
 
+	accepted, err := s.commands().applyAgentConfig(ctx, req.ExpectedProvider, req.AgentID, req.Config)
 	_ = s.sendSessionMsg(ctx, sink, "agent.config.apply.response", map[string]any{
 		"requestId": req.RequestID,
 		"agentId":   req.AgentID,
-		"accepted":  applyErr == nil,
-		"error":     errorText(applyErr),
+		"accepted":  accepted,
+		"error":     errorText(err),
 	})
 }
 
@@ -350,39 +119,48 @@ func (s *Server) handleDeleteAgent(ctx context.Context, sink frameSink, raw json
 		AgentID   string `json:"agentId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	if rec, _ := s.store.GetAgent(req.AgentID); rec != nil && agentlabels.IsChiefMainSession(rec.Labels) {
-		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{"status": "agent_delete_failed", "requestId": req.RequestID, "agentId": req.AgentID, "error": "Chief main session cannot be deleted"})
+	if err := s.commands().deleteAgent(ctx, req.AgentID); err != nil {
+		code, message, cause := deleteRPCFailure(err)
+		logErr := err
+		if cause != nil {
+			logErr = cause
+		}
+		slog.Warn("could not delete agent", "agentId", req.AgentID, "code", code, "error", logErr)
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "agent.delete.request",
+			"code": code, "error": message,
+		})
 		return
 	}
-
-	// A delete replaces the runtime: wait for a collection that is already closing it, and veto a
-	// sweep that starts while this one is in flight.
-	defer s.beginLifecycleMutation(req.AgentID)()
-	s.mu.Lock()
-	mp := s.agents[req.AgentID]
-	delete(s.agents, req.AgentID)
-	s.mu.Unlock()
-
-	// Tell every connected client to drop this agent's subagents before the session goes away.
-	// Otherwise the Subagents panel keeps rows for a parent that no longer exists, and they can
-	// never be cleared because the parent they point at is gone.
-	if mp != nil && mp.session != nil {
-		for _, sub := range mp.session.ListSubagents(req.AgentID) {
-			s.broadcastSessionMsg("agent.provider_subagents.update", map[string]any{
-				"kind":          "remove",
-				"parentAgentId": req.AgentID,
-				"subagentId":    sub.ID,
-			})
-		}
-		_ = mp.closeSession()
-	}
-	_ = s.store.DeleteAgent(req.AgentID)
-	s.revokeAgentMCPTokenQuietly(req.AgentID)
-
 	_ = s.sendSessionMsg(ctx, sink, "agent_deleted", map[string]any{
 		"agentId":   req.AgentID,
 		"requestId": req.RequestID,
 	})
+	_ = s.sendSessionMsg(ctx, sink, "agent.delete.response", map[string]any{
+		"agentId":   req.AgentID,
+		"requestId": req.RequestID,
+		"error":     nil,
+	})
+}
+
+var (
+	errArchiveChiefMain = errors.New("Chief main session cannot be archived")
+	errArchiveNotFound  = errors.New("agent not found")
+)
+
+// Only stable categories and safe explanations cross the wire. Provider
+// failures and filesystem errors can contain private paths or command output.
+func archiveRPCFailure(err error) (code, message string) {
+	switch {
+	case errors.Is(err, errArchiveChiefMain):
+		return "chief_main_session", errArchiveChiefMain.Error()
+	case errors.Is(err, errArchiveNotFound):
+		return "agent_not_found", "Agent not found"
+	case isAgentArchivePersistenceError(err):
+		return "agent_archive_storage", "Could not save archived agent"
+	default:
+		return "agent_archive_failed", "Could not archive agent"
+	}
 }
 
 func (s *Server) handleArchiveAgent(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -391,70 +169,58 @@ func (s *Server) handleArchiveAgent(ctx context.Context, sink frameSink, raw jso
 		AgentID   string `json:"agentId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	if err := s.archiveAgentByID(ctx, req.AgentID, req.RequestID); err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "status", map[string]any{
-			"status":    "agent_archive_failed",
-			"requestId": req.RequestID,
-			"agentId":   req.AgentID,
-			"error":     err.Error(),
+	committed, err := s.commands().archiveAgent(ctx, req.AgentID, req.RequestID)
+	if err != nil {
+		code, message := archiveRPCFailure(err)
+		slog.Warn("could not archive agent", "agentId", req.AgentID, "code", code, "error", err)
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "agent.archive.request", "code": code, "error": message,
 		})
+		return
 	}
+	archivedAt := any(nil)
+	if committed.Root != nil && committed.Root.ArchivedAt != nil {
+		archivedAt = *committed.Root.ArchivedAt
+	}
+	_ = s.sendSessionMsg(ctx, sink, "agent.archive.response", map[string]any{
+		"requestId":  req.RequestID,
+		"agentId":    req.AgentID,
+		"archivedAt": archivedAt,
+		"error":      nil,
+	})
 }
 
 func (s *Server) archiveAgentByID(ctx context.Context, agentID, requestID string) error {
-	if rec, _ := s.store.GetAgent(agentID); rec != nil && agentlabels.IsChiefMainSession(rec.Labels) {
-		return fmt.Errorf("Chief main session cannot be archived")
-	}
-
-	// An archive replaces the runtime: wait for a collection that is already closing it, and veto a
-	// sweep that starts while this one is in flight.
-	defer s.beginLifecycleMutation(agentID)()
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	s.mu.Lock()
-	mp := s.agents[agentID]
-	s.mu.Unlock()
-	if mp != nil && mp.session != nil {
-		s.syncPiPersistence(mp)
-	}
-	if err := s.archiveAgentTreeNative(ctx, agentID); err != nil {
+	committed, err := s.archiveAgentLifecycle(ctx, agentID, requestID)
+	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	delete(s.agents, agentID)
-	s.mu.Unlock()
+	return committed.shutdownErr
+}
 
-	if mp != nil && mp.session != nil {
-		// Clients waiting on this turn (a `wait_for_finish`, a blocking CLI) need a terminal
-		// event; otherwise they sit until their own timeout on an agent that no longer exists.
-		if turnID, _ := mp.session.ActiveTurn(); turnID != "" {
-			s.broadcastTurnCanceled(mp.recordSnapshot(), turnID, "agent archived")
-		}
-		_ = mp.closeSession()
+func (s *Server) archiveAgentLifecycle(ctx context.Context, agentID, requestID string) (archiveCommit, error) {
+	plan, err := s.store.PlanAgentArchive(agentID)
+	if err != nil {
+		return archiveCommit{}, wrapAgentArchivePersistenceError(err)
 	}
-	s.revokeAgentMCPTokenQuietly(agentID)
-	if rec, _ := s.store.GetAgent(agentID); rec != nil {
-		// BuildArchivedAgentRecord normalizes the status and clears attention; writing the fields
-		// by hand is what left an archived agent with a permanent unread dot.
-		archived := store.BuildArchivedAgentRecord(*rec, now)
-		_ = s.store.UpsertAgent(archived)
-		s.noteAgentArchived(archived.ID)
-		// The archive has to reach every socket, not just the caller: the directory store on each
-		// client decides which workspace tabs to keep from the archived flag, so a silent write
-		// leaves the archived conversation open everywhere else.
-		s.broadcastAgentUpdate(archived)
+	if plan.Root == nil {
+		return archiveCommit{}, errArchiveNotFound
 	}
-	// Archiving a conversation must not leave its subagents running: they would keep spending
-	// tokens and holding provider processes for a conversation the user removed.
-	s.cascadeArchiveChildren(agentID)
-
-	// Broadcast rather than reply: the client that asked waits for `agent_archived` with its own
-	// requestId, and every other socket needs the same fact to prune the tab.
+	if agentlabels.IsChiefMainSession(plan.Root.Labels) {
+		return archiveCommit{}, errArchiveChiefMain
+	}
+	committed, err := s.commitArchive(ctx, plan, time.Now().UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return committed, err
+	}
+	// Duplicate requests acknowledge the existing stamp, even when no new
+	// changes were necessary. Workspace Undo depends on that exact identity.
 	s.broadcastSessionMsg("agent_archived", map[string]any{
 		"agentId":    agentID,
-		"archivedAt": now,
+		"archivedAt": *committed.Root.ArchivedAt,
 		"requestId":  requestID,
 	})
-	return nil
+	return committed, nil
 }
 
 // mergeLabelPatch applies a label write on top of the agent's current labels.
@@ -487,49 +253,27 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	patch := agentlabels.StripReserved(req.Labels)
-	var reviewKey *string
-	followID, adopting := req.Labels[agentlabels.ChiefFollowAgentIDLabel]
-	if adopting {
+	var adoption *agentAdoption
+	if followID, adopting := req.Labels[agentlabels.ChiefFollowAgentIDLabel]; adopting {
 		actor, err := s.verifiedChiefActor(sink, followID, true)
 		chief, readErr := s.store.GetAgent(actor)
 		if err != nil || actor != followID || readErr != nil || chief == nil || chief.ArchivedAt != nil || !agentlabels.IsChiefMainSession(chief.Labels) {
-			_ = s.sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
+			_ = s.sendSessionMsg(ctx, sink, "agent.update.response", map[string]any{
 				"requestId": req.RequestID, "agentId": req.AgentID, "accepted": false,
 				"error": "Only the authenticated main Chief can adopt an Agent",
 			})
 			return
 		}
-		patch[agentlabels.ChiefFollowAgentIDLabel] = actor
-		reviewKey = s.chief.reviewDestination(*chief)
+		adoption = &agentAdoption{Actor: actor, FollowID: followID, ReviewKey: s.chief.reviewDestination(*chief)}
 	}
-	updatedRec, changed, err := s.store.UpdateAgent(req.AgentID, func(rec *store.AgentRecord) bool {
-		if adopting {
-			if rec.ArchivedAt != nil || agentlabels.IsChiefSession(rec.Labels) {
-				return false
-			}
-			if chiefAssociationID(*rec) != followID || rec.ChiefReviewKey == nil {
-				rec.ChiefReviewKey = reviewKey
-				rec.ChiefAdoptionID = newMessageID()
-			}
-		}
-		if req.Name != nil {
-			rec.Title = req.Name
-			rec.ManualTitleSet = true
-		}
-		if req.Labels != nil {
-			rec.Labels = mergeLabelPatch(rec.Labels, patch)
-		}
-		rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		return true
+	err := s.commands().updateAgent(agentUpdateInput{
+		AgentID: req.AgentID,
+		Name:    req.Name,
+		Labels:  req.Labels,
+		Adopt:   adoption,
 	})
-	if err == nil && updatedRec == nil {
-		err = errors.New("Agent not found")
-	} else if err == nil && !changed {
-		err = errors.New("Cannot adopt a Chief session or an archived Agent")
-	}
 	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "agent.update.response", map[string]any{
 			"requestId": req.RequestID,
 			"agentId":   req.AgentID,
 			"accepted":  false,
@@ -537,16 +281,7 @@ func (s *Server) handleUpdateAgent(ctx context.Context, sink frameSink, raw json
 		})
 		return
 	}
-
-	s.mu.Lock()
-	if mp, ok := s.agents[req.AgentID]; ok {
-		mp.replaceRecord(*updatedRec)
-	}
-	s.mu.Unlock()
-
-	// The response answers the caller; other clients keep the old title until a refetch without this.
-	s.broadcastAgentUpdate(*updatedRec)
-	_ = s.sendSessionMsg(ctx, sink, "update_agent_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "agent.update.response", map[string]any{
 		"requestId": req.RequestID,
 		"agentId":   req.AgentID,
 		"accepted":  true,
@@ -569,7 +304,7 @@ func (s *Server) handleListCommands(ctx context.Context, sink frameSink, raw jso
 	_ = json.Unmarshal(raw, &req)
 
 	commands, errText := s.listCommands(ctx, req.AgentID, req.DraftConfig)
-	_ = s.sendSessionMsg(ctx, sink, "list_commands_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "agent.commands.list.response", map[string]any{
 		"agentId":   req.AgentID,
 		"commands":  commands,
 		"error":     errText,
@@ -630,7 +365,10 @@ func (s *Server) listDraftCommands(ctx context.Context, draft map[string]any) ([
 	if err != nil {
 		return []sdk.SlashCommand{}, err.Error()
 	}
-	spec := providers.ResolveProviderSpecWithConfig(provider, providerConfig)
+	spec, _, err := providers.ProviderSpecForLaunch(provider, providerConfig)
+	if err != nil {
+		return []sdk.SlashCommand{}, err.Error()
+	}
 	modelProvider, modelID, err := spec.ResolveModelIdentity(model, providerOptions)
 	if err != nil {
 		return []sdk.SlashCommand{}, err.Error()
@@ -646,13 +384,11 @@ func (s *Server) listDraftCommands(ctx context.Context, draft map[string]any) ([
 		ThinkingOptionID: draftString(draft, "thinkingOptionId"),
 		// The provider entry's env carries its API keys and base URLs, so a draft can list commands
 		// for a provider the user configured but has no agent on yet.
-		Env:           s.agentEnv(store.AgentRecord{Provider: provider}),
+		Env:           s.agentEnvForConfig(store.AgentRecord{Provider: provider}, "", os.Environ(), providerConfig),
 		FeatureValues: featureValuesOfDraft(draft),
 		HomeDir:       s.homeDir,
 	}
-	if provider == "pi" {
-		launch.CommandOverride = s.piCommand
-	}
+	launch.PiCommand = s.piCommand
 
 	sess, err := providers.StartProviderSession(launch)
 	if err != nil {
@@ -703,7 +439,7 @@ func featureValuesOfDraft(draft map[string]any) map[string]any {
 }
 
 func (s *Server) sendCreateBySpaceWorktreeFailure(ctx context.Context, sink frameSink, requestID, errorCode, errorMessage string) {
-	_ = s.sendSessionMsg(ctx, sink, "create_byspace_worktree_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "workspace.worktree.create.response", map[string]any{
 		"workspace":       nil,
 		"error":           errorMessage,
 		"errorCode":       errorCode,
@@ -712,68 +448,161 @@ func (s *Server) sendCreateBySpaceWorktreeFailure(ctx context.Context, sink fram
 	})
 }
 
-func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID    string `json:"requestId"`
-		Cwd          string `json:"cwd"`
-		WorktreeSlug string `json:"worktreeSlug"`
-		BranchName   string `json:"branchName"`
-		RefName      string `json:"refName"`
-		// `action` and `checkoutSource` decide *what* to create; reading only `refName`
-		// meant "check out this PR" and "check out this existing branch" both became
-		// "create a new branch from refName".
-		Action         string `json:"action"`
-		CheckoutSource *struct {
-			Kind        string `json:"kind"`
-			Forge       string `json:"forge"`
-			Number      int    `json:"number"`
-			ProjectPath string `json:"projectPath"`
-		} `json:"checkoutSource"`
-		// ProjectID names the project when the caller is not inside it — the sidebar creates a
-		// worktree from a project row, and without the id the new worktree was registered under
-		// whatever directory happened to be current.
-		ProjectID string `json:"projectId"`
-		// Attachments are composer files the user queued for the first agent. Dropping them
-		// silently loses the images the user dragged in before the worktree even existed.
-		Attachments []any `json:"attachments"`
-		// NameContext is an optional string on the wire. Decode it raw so a wrong type fails
-		// the request explicitly instead of being accepted as a map or silently dropped.
-		NameContext       json.RawMessage `json:"nameContext"`
-		FirstAgentContext map[string]any  `json:"firstAgentContext"`
+func rawWorktreeCreateFields(raw json.RawMessage) (map[string]json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal(raw, &req); err != nil {
-		s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, "invalid_request", "Invalid worktree create request: "+err.Error())
+	if fields == nil {
+		return nil, errors.New("request body must be a JSON object")
+	}
+	return fields, nil
+}
+
+func rawWorktreeCreateString(fields map[string]json.RawMessage, key string) string {
+	value, _ := rawWorktreeCreateOptionalString(fields, key)
+	return value
+}
+
+func rawWorktreeCreateOptionalString(fields map[string]json.RawMessage, key string) (string, bool) {
+	raw, present := fields[key]
+	if !present {
+		return "", true
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return "", true
+	}
+	var value string
+	if err := json.Unmarshal(trimmed, &value); err != nil {
+		return "", false
+	}
+	return value, true
+}
+
+func rawWorktreeCreateNameContext(fields map[string]json.RawMessage) (string, bool) {
+	raw, present := fields["nameContext"]
+	if !present {
+		return "", true
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '"' {
+		return "", false
+	}
+	return rawWorktreeCreateString(fields, "nameContext"), true
+}
+
+func decodeWorktreeCreateRequest(
+	fields map[string]json.RawMessage,
+	firstAgent *workspaceFirstAgent,
+) (protocoldto.CreateBySpaceWorktreeRequest, error) {
+	normalized := make(map[string]json.RawMessage, len(fields))
+	for key, value := range fields {
+		normalized[key] = value
+	}
+	if firstAgent != nil {
+		context := make(map[string]any, 2)
+		if firstAgent.Prompt != "" {
+			context["prompt"] = firstAgent.Prompt
+		}
+		if firstAgent.Attachments != nil {
+			context["attachments"] = firstAgent.Attachments
+		}
+		encodedContext, err := json.Marshal(context)
+		if err != nil {
+			return protocoldto.CreateBySpaceWorktreeRequest{}, err
+		}
+		normalized["firstAgentContext"] = encodedContext
+	}
+	encoded, err := json.Marshal(normalized)
+	if err != nil {
+		return protocoldto.CreateBySpaceWorktreeRequest{}, err
+	}
+	var req protocoldto.CreateBySpaceWorktreeRequest
+	if err := json.Unmarshal(encoded, &req); err != nil {
+		return protocoldto.CreateBySpaceWorktreeRequest{}, err
+	}
+	return req, nil
+}
+
+func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	fields, fieldsErr := rawWorktreeCreateFields(raw)
+	if fieldsErr != nil {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, "", "invalid_request", "Invalid worktree create request: "+fieldsErr.Error())
 		return
 	}
+	requestID := rawWorktreeCreateString(fields, "requestId")
+	branchName, branchNameValid := rawWorktreeCreateOptionalString(fields, "branchName")
 	// Unmarshal already validated the JSON. The field is optional, not nullable;
 	// the explicit slug and branch still determine the worktree name.
-	if len(req.NameContext) != 0 && req.NameContext[0] != '"' {
-		s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, "invalid_request", "nameContext must be a string")
+	if _, valid := rawWorktreeCreateNameContext(fields); !valid {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, requestID, "invalid_request", "nameContext must be a string")
+		return
+	}
+	if !branchNameValid {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, requestID, "invalid_request", "Invalid worktree create request: branchName must be a string")
 		return
 	}
 
+	firstAgent, firstAgentErr := parseWorkspaceFirstAgent(fields["firstAgentContext"])
+	if firstAgentErr != nil {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, requestID, "invalid_request", firstAgentErr.Error())
+		return
+	}
+
+	var req protocoldto.CreateBySpaceWorktreeRequest
+	decodeErr := json.Unmarshal(raw, &req)
+	if decodeErr != nil {
+		// The generated first-agent contract validates the semantic rules. Its flattened union DTO
+		// needs this adapter for variant-specific extra fields and equivalent JSON numbers.
+		if retryReq, retryErr := decodeWorktreeCreateRequest(fields, firstAgent); retryErr == nil {
+			req = retryReq
+			decodeErr = nil
+		}
+	}
+	if decodeErr != nil {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, requestID, "invalid_request", "Invalid worktree create request: "+decodeErr.Error())
+		return
+	}
+	if req.RequestId != "" {
+		requestID = req.RequestId
+	}
+	if req.Type != "" && req.Type != "workspace.worktree.create.request" {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, requestID, "invalid_request", "Invalid worktree create request: unexpected type")
+		return
+	}
+	if len(bytes.TrimSpace(fields["nameContext"])) > 0 && req.NameContext == nil {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, requestID, "invalid_request", "nameContext must be a string")
+		return
+	}
+	if (firstAgent != nil) != (req.FirstAgentContext != nil) {
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, requestID, "invalid_request", "Invalid firstAgentContext")
+		return
+	}
+
+	worktreeSlug := derefString(req.WorktreeSlug)
 	// Normalize a supplied slug with the same rules the client uses, so a name that passed in
 	// the UI is not rejected here and a third-party client's name is held to the same standard.
-	if normalized := workspace.NormalizeWorktreeSlug(req.WorktreeSlug); normalized != "" {
-		req.WorktreeSlug = normalized
+	if normalized := workspace.NormalizeWorktreeSlug(worktreeSlug); normalized != "" {
+		worktreeSlug = normalized
 	}
 
 	intentInput := workspace.WorktreeIntentInput{
-		WorktreeSlug: req.WorktreeSlug,
-		BranchName:   req.BranchName,
-		RefName:      req.RefName,
-		Action:       req.Action,
+		WorktreeSlug: worktreeSlug,
+		BranchName:   branchName,
+		RefName:      derefString(req.RefName),
+		Action:       derefString(req.Action),
 	}
 	if req.CheckoutSource != nil {
 		intentInput.CheckoutSource = &workspace.CheckoutSource{
 			Kind:        req.CheckoutSource.Kind,
-			Forge:       req.CheckoutSource.Forge,
+			Forge:       derefString(req.CheckoutSource.Forge),
 			Number:      req.CheckoutSource.Number,
-			ProjectPath: req.CheckoutSource.ProjectPath,
+			ProjectPath: derefString(req.CheckoutSource.ProjectPath),
 		}
 	}
 
-	wsRec, prj, err := s.createWorktreeWorkspaceWithProject(ctx, req.Cwd, req.ProjectID, intentInput, req.FirstAgentContext, true)
+	wsRec, prj, err := s.createWorktreeWorkspaceWithProject(ctx, req.Cwd, derefString(req.ProjectId), intentInput, firstAgent, true)
 	if err != nil {
 		errMsg := err.Error()
 		errCode := "worktree_create_failed"
@@ -785,7 +614,7 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 			errCode = code
 			errMsg = msg
 		}
-		s.sendCreateBySpaceWorktreeFailure(ctx, sink, req.RequestID, errCode, errMsg)
+		s.sendCreateBySpaceWorktreeFailure(ctx, sink, requestID, errCode, errMsg)
 		return
 	}
 
@@ -798,38 +627,52 @@ func (s *Server) handleCreateBySpaceWorktree(ctx context.Context, sink frameSink
 		"workspace":       desc,
 		"error":           nil,
 		"setupTerminalId": nil,
-		"requestId":       req.RequestID,
+		"requestId":       requestID,
 	}
 	if setupSkippedReason != nil {
 		respPayload["setupSkippedReason"] = setupSkippedReason
 	}
-	_ = s.sendSessionMsg(ctx, sink, "create_byspace_worktree_response", respPayload)
+	_ = s.sendSessionMsg(ctx, sink, "workspace.worktree.create.response", respPayload)
+}
+
+func derefString(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func derefBool(value *bool) bool {
+	return value != nil && *value
+}
+
+func derefInt(value *int) int {
+	if value == nil {
+		return 0
+	}
+	return *value
 }
 
 func (s *Server) handleBySpaceWorktreeList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		Cwd       string `json:"cwd"`
-		// RepoRoot names the repository when the client is not sitting in it — the sidebar asks
-		// for a project's worktrees by repo root, and ignoring the field listed the daemon's own
-		// directory instead.
-		RepoRoot string `json:"repoRoot"`
-	}
+	var req protocoldto.BySpaceWorktreeListRequest
 	_ = json.Unmarshal(raw, &req)
-	root := strings.TrimSpace(req.RepoRoot)
+	if req.Type != "" && req.Type != "workspace.worktree.list.request" {
+		return
+	}
+	root := strings.TrimSpace(derefString(req.RepoRoot))
 	if root == "" {
-		root = req.Cwd
+		root = derefString(req.Cwd)
 	}
 	wts, err := workspace.ListWorktrees(ctx, root)
 	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "byspace_worktree_list_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "workspace.worktree.list.response", map[string]any{
 			"worktrees": []any{},
 			"error":     map[string]any{"code": "git_error", "message": err.Error()},
-			"requestId": req.RequestID,
+			"requestId": req.RequestId,
 		})
 		return
 	}
-	if checker := s.scopeCheckerForSink(sink); checker != nil {
+	if checker := s.scopeCheckerForRequest(ctx, sink); checker != nil {
 		filtered := make([]workspace.WorktreeEntry, 0, len(wts))
 		for _, wt := range wts {
 			if checker.allowsPath(wt.WorktreePath) {
@@ -838,14 +681,17 @@ func (s *Server) handleBySpaceWorktreeList(ctx context.Context, sink frameSink, 
 		}
 		wts = filtered
 	}
-	_ = s.sendSessionMsg(ctx, sink, "byspace_worktree_list_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "workspace.worktree.list.response", map[string]any{
 		"worktrees": wts,
 		"error":     nil,
-		"requestId": req.RequestID,
+		"requestId": req.RequestId,
 	})
 }
 
 func (s *Server) handleSubscribeCheckoutDiff(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	if ctx.Err() != nil {
+		return
+	}
 	var req struct {
 		RequestID      string         `json:"requestId"`
 		SubscriptionID string         `json:"subscriptionId"`
@@ -857,9 +703,15 @@ func (s *Server) handleSubscribeCheckoutDiff(ctx context.Context, sink frameSink
 	if cmp == nil {
 		cmp = map[string]any{"mode": "uncommitted"}
 	}
-	files := s.checkoutDiffFiles(ctx, req.Cwd, cmp)
-	s.RegisterDiffSubscription(req.SubscriptionID, sink, req.Cwd, cmp)
-	_ = s.sendSessionMsg(ctx, sink, "subscribe_checkout_diff_response", map[string]any{
+	files := s.initialDiff(ctx, req.Cwd, cmp)
+	if ctx.Err() != nil {
+		return
+	}
+	s.registerDiffSubscription(ctx, req.SubscriptionID, sink, req.Cwd, cmp)
+	if ctx.Err() != nil {
+		return
+	}
+	_ = s.sendSessionMsg(ctx, sink, "checkout.diff.subscribe.response", map[string]any{
 		"subscriptionId": req.SubscriptionID,
 		"cwd":            req.Cwd,
 		"files":          files,
@@ -873,7 +725,7 @@ func (s *Server) handleSubscribeCheckoutDiff(ctx context.Context, sink frameSink
 // The mode is the whole point of the picker: "Uncommitted" answers what is not committed yet, "Committed" answers what
 // the branch carries over its base. Go ignored the field and always returned the working diff, so a clean checkout showed
 // an empty Changes pane no matter which mode was selected — and a branch full of commits looked like it had no changes.
-func (s *Server) checkoutDiffFiles(ctx context.Context, cwd string, compare map[string]any) []workspace.ParsedDiffFile {
+func checkoutDiffFiles(ctx context.Context, cwd string, compare map[string]any) []workspace.ParsedDiffFile {
 	mode, _ := compare["mode"].(string)
 	ignoreWhitespace, _ := compare["ignoreWhitespace"].(bool)
 	if strings.TrimSpace(mode) == "base" {
@@ -918,7 +770,7 @@ func (s *Server) handleCheckoutCommit(ctx context.Context, sink frameSink, raw j
 		}
 	}
 	if strings.TrimSpace(message) == "" {
-		_ = s.sendSessionMsg(ctx, sink, "checkout_commit_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "checkout.commit.response", map[string]any{
 			"cwd":     req.Cwd,
 			"success": false,
 			"error": map[string]any{
@@ -935,7 +787,7 @@ func (s *Server) handleCheckoutCommit(ctx context.Context, sink frameSink, raw j
 	// not depend on a watcher that may be degraded.
 	s.diffEngine.InvalidateCwd(req.Cwd)
 	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "checkout_commit_response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "checkout.commit.response", map[string]any{
 			"cwd":       req.Cwd,
 			"success":   false,
 			"error":     map[string]any{"code": "git_error", "message": err.Error()},
@@ -943,7 +795,7 @@ func (s *Server) handleCheckoutCommit(ctx context.Context, sink frameSink, raw j
 		})
 		return
 	}
-	_ = s.sendSessionMsg(ctx, sink, "checkout_commit_response", map[string]any{
+	_ = s.sendSessionMsg(ctx, sink, "checkout.commit.response", map[string]any{
 		"cwd":       req.Cwd,
 		"success":   true,
 		"error":     nil,
@@ -999,7 +851,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 	}
 
 	switch msgType {
-	case "schedule/create":
+	case "schedule.create.request":
 		var req struct {
 			Name        *string          `json:"name"`
 			Prompt      string           `json:"prompt"`
@@ -1017,7 +869,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		if req.Target.Type == "self" {
 			req.Target = schedule.Target{Type: "agent", AgentID: req.Target.AgentID}
 		}
-		created, err := s.schedules.Create(schedule.CreateInput{
+		created, err := s.commands().createSchedule(schedule.CreateInput{
 			Name:        req.Name,
 			Prompt:      req.Prompt,
 			Cadence:     req.Cadence,
@@ -1030,117 +882,110 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 			emitErr(err)
 			return
 		}
-		_ = s.sendSessionMsg(ctx, sink, "schedule/create/response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "schedule.create.response", map[string]any{
 			"requestId": base.RequestID,
 			"schedule":  created.ToSummary(),
 			"error":     nil,
 		})
 
-	case "schedule/list":
-		list, err := s.schedules.List()
+	case "schedule.list.request":
+		checker := s.scopeCheckerForRequest(ctx, sink)
+		summaries, err := s.queries().listSchedules(checker)
 		if err != nil {
 			emitErr(err)
 			return
 		}
-		checker := s.scopeCheckerForSink(sink)
-		summaries := make([]schedule.Summary, 0, len(list))
-		for _, item := range list {
-			if checker != nil && !checker.allowsScheduleTarget(item.Target) {
-				continue
-			}
-			summaries = append(summaries, item.ToSummary())
-		}
-		_ = s.sendSessionMsg(ctx, sink, "schedule/list/response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "schedule.list.response", map[string]any{
 			"requestId": base.RequestID,
 			"schedules": summaries,
 			"error":     nil,
 		})
 
-	case "schedule/inspect":
-		sched, err := s.schedules.Inspect(schedID)
+	case "schedule.inspect.request":
+		sched, err := s.queries().inspectSchedule(schedID)
 		if err != nil {
 			emitErr(err)
 			return
 		}
-		_ = s.sendSessionMsg(ctx, sink, "schedule/inspect/response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "schedule.inspect.response", map[string]any{
 			"requestId": base.RequestID,
 			"schedule":  sched,
 			"error":     nil,
 		})
 
-	case "schedule/logs":
-		runs, err := s.schedules.Logs(schedID)
+	case "schedule.logs.request":
+		runs, err := s.queries().scheduleLogs(schedID)
 		if err != nil {
 			emitErr(err)
 			return
 		}
-		_ = s.sendSessionMsg(ctx, sink, "schedule/logs/response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "schedule.logs.response", map[string]any{
 			"requestId": base.RequestID,
 			"runs":      runs,
 			"error":     nil,
 		})
 
-	case "schedule/pause":
-		sched, err := s.schedules.Pause(schedID)
+	case "schedule.pause.request":
+		sched, err := s.commands().pauseSchedule(schedID)
 		if err != nil {
 			emitErr(err)
 			return
 		}
-		_ = s.sendSessionMsg(ctx, sink, "schedule/pause/response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "schedule.pause.response", map[string]any{
 			"requestId": base.RequestID,
 			"schedule":  sched.ToSummary(),
 			"error":     nil,
 		})
 
-	case "schedule/resume":
-		sched, err := s.schedules.Resume(schedID)
+	case "schedule.resume.request":
+		sched, err := s.commands().resumeSchedule(schedID)
 		if err != nil {
 			emitErr(err)
 			return
 		}
-		_ = s.sendSessionMsg(ctx, sink, "schedule/resume/response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "schedule.resume.response", map[string]any{
 			"requestId": base.RequestID,
 			"schedule":  sched.ToSummary(),
 			"error":     nil,
 		})
 
-	case "schedule/delete":
-		if err := s.schedules.Delete(schedID); err != nil {
+	case "schedule.delete.request":
+		if err := s.commands().deleteSchedule(schedID); err != nil {
 			emitErr(err)
 			return
 		}
-		_ = s.sendSessionMsg(ctx, sink, "schedule/delete/response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "schedule.delete.response", map[string]any{
 			"requestId":  base.RequestID,
 			"scheduleId": schedID,
 			"error":      nil,
 		})
 
-	case "schedule/run-once":
+	case "schedule.run_once.request":
 		// The run belongs to the daemon, not to this connection: a client that goes away mid-run
 		// must not cancel the agent it started.
-		sched, err := s.schedules.RunOnce(context.WithoutCancel(ctx), schedID)
+		sched, err := s.commands().runScheduleOnce(ctx, schedID)
 		if err != nil {
 			emitErr(err)
 			return
 		}
-		_ = s.sendSessionMsg(ctx, sink, "schedule/run-once/response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "schedule.run_once.response", map[string]any{
 			"requestId": base.RequestID,
 			"schedule":  sched,
 			"error":     nil,
 		})
 
-	case "schedule/update":
+	case "schedule.update.request":
 		update, err := parseScheduleUpdate(raw, schedID)
 		if err != nil {
 			emitErr(err)
 			return
 		}
-		sched, err := s.schedules.Update(update)
+		sched, err := s.commands().updateSchedule(update)
 		if err != nil {
 			emitErr(err)
 			return
 		}
-		_ = s.sendSessionMsg(ctx, sink, "schedule/update/response", map[string]any{
+		_ = s.sendSessionMsg(ctx, sink, "schedule.update.response", map[string]any{
 			"requestId": base.RequestID,
 			"schedule":  sched,
 			"error":     nil,
@@ -1148,7 +993,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 	}
 }
 
-// parseScheduleUpdate reads a schedule/update request. A field that is absent stays as it is and a
+// parseScheduleUpdate reads a schedule.update.request request. A field that is absent stays as it is and a
 // null one is cleared, so presence is read from the raw object rather than from pointers.
 func parseScheduleUpdate(raw json.RawMessage, schedID string) (schedule.UpdateInput, error) {
 	var fields map[string]json.RawMessage
@@ -1265,78 +1110,13 @@ func (s *Server) handleAgentPermissionResponse(ctx context.Context, sink frameSi
 			"requestId": req.RequestID, "requestType": "agent.permission.respond.request", "error": problem,
 		})
 	}
-	if req.Response["behavior"] != "allow" && req.Response["behavior"] != "deny" {
-		reject("Invalid permission response")
-		return
-	}
 	actor, _ := s.verifiedChiefActor(sink, "", false)
-	mp := s.runtimeForRead(req.AgentID)
-	if mp == nil {
-		reject("Request is no longer pending")
-		return
-	}
-	mp.permissionMu.Lock()
-	defer mp.permissionMu.Unlock()
-	var pending map[string]any
-	for _, p := range mp.session.PendingPermissions() {
-		if p["id"] == req.RequestID {
-			pending = p
-			break
-		}
-	}
-	if pending == nil {
-		reject("Request is no longer pending")
-		return
-	}
-	if actor != "" && !canAnswerQuestion(actor, mp.recordSnapshot(), pending, req.Response) {
-		reject("Only the user can decide this permission request")
-		return
-	}
-	if err := mp.session.RespondToPermission(req.RequestID, req.Response); err != nil {
+	if err := s.commands().respondPermission(ctx, req.AgentID, req.RequestID, req.Response, actor); err != nil {
 		reject(err.Error())
 		return
 	}
-	input := store.AgentInput{ActorAgentID: actor, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), RequestID: req.RequestID}
-	input.Kind = "response"
-	input.RequestKind, _ = pending["kind"].(string)
-	input.Behavior, _ = req.Response["behavior"].(string)
-	input.SelectedActionID, _ = req.Response["selectedActionId"].(string)
-	if input.RequestKind == "question" && input.Behavior == "allow" {
-		updated, _ := req.Response["updatedInput"].(map[string]any)
-		input.Answers, _ = updated["answers"].(map[string]any)
-	}
-	if err := s.store.RecordAgentInput(req.AgentID, input); err != nil {
-		slog.Warn("could not record permission decision", "agentId", req.AgentID, "error", err)
-	}
 	_ = s.sendSessionMsg(ctx, sink, "agent.permission.respond.response", map[string]any{
 		"agentId": req.AgentID, "requestId": req.RequestID,
-	})
-	// Native admission does not imply settlement (or that the current stage is final).
-	if admission, ok := mp.session.(interface{ PermissionResponsesAreAdmissions() bool }); ok && admission.PermissionResponsesAreAdmissions() {
-		return
-	}
-	// An accepted response need not produce a separate provider resolution event.
-	if len(mp.session.PendingPermissions()) == 0 {
-		s.clearAgentPermissionAttention(req.AgentID)
-	}
-	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
-	s.broadcastSessionMsg("agent_stream", map[string]any{
-		"agentId":   req.AgentID,
-		"provider":  mp.recordSnapshot().Provider,
-		"timestamp": nowStr,
-		"event": map[string]any{
-			"type":       "permission_resolved",
-			"provider":   mp.recordSnapshot().Provider,
-			"requestId":  req.RequestID,
-			"resolution": req.Response,
-		},
-	})
-	// The permission store keys off this dedicated message; the stream event only updates the
-	// inline card.
-	s.broadcastSessionMsg("agent_permission_resolved", map[string]any{
-		"agentId":    req.AgentID,
-		"requestId":  req.RequestID,
-		"resolution": req.Response,
 	})
 }
 
@@ -1516,16 +1296,23 @@ func (s *Server) handleProviderSubagentTimeline(ctx context.Context, sink frameS
 	// A transcript the provider could not hand over is reported. An empty window would read as a
 	// subagent that said nothing.
 	var transcriptError any
-	if file := pi.LocateSubagentSessionFile(sub, s.piSessionDir); sub.Provider == "pi" && file != "" {
-		entries, _ = pi.LoadTimelineFromJSONL(file)
-	} else if native, ok := mp.session.(interface {
-		SubagentTimeline(string, string) ([]sdk.TimelineEntry, error)
-	}); ok {
-		loaded, nativeErr := native.SubagentTimeline(req.ParentAgentID, req.SubagentID)
-		if nativeErr != nil {
-			transcriptError = nativeErr.Error()
+	usedPiTranscript := false
+	if s.recordIsPiBacked(mp.recordSnapshot()) {
+		if file := pi.LocateSubagentSessionFile(sub, s.piSessionDir); file != "" {
+			entries, _ = pi.LoadTimelineFromJSONL(file)
+			usedPiTranscript = true
 		}
-		entries = loaded
+	}
+	if !usedPiTranscript {
+		if native, ok := mp.session.(interface {
+			SubagentTimeline(string, string) ([]sdk.TimelineEntry, error)
+		}); ok {
+			loaded, nativeErr := native.SubagentTimeline(req.ParentAgentID, req.SubagentID)
+			if nativeErr != nil {
+				transcriptError = nativeErr.Error()
+			}
+			entries = loaded
+		}
 	}
 	rows := make([]map[string]any, 0, len(entries))
 	for _, e := range entries {
@@ -1782,35 +1569,6 @@ func (s *Server) broadcastTurnCanceled(rec store.AgentRecord, turnID, reason str
 			"reason":   reason,
 		},
 	})
-}
-
-// firstAgentContextSeed extracts the prompt text the naming model should read.
-func firstAgentContextSeed(ctx map[string]any) string {
-	if ctx == nil {
-		return ""
-	}
-	for _, key := range []string{"prompt", "text", "message", "initialPrompt"} {
-		if value, ok := ctx[key].(string); ok && strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
-}
-
-// namingModel returns the configured metadata-generation model, or "" for pi's default.
-func (s *Server) namingModel() string {
-	cfg := s.store.LoadDaemonConfig()
-	if cfg == nil {
-		return ""
-	}
-	meta, ok := cfg["metadataGeneration"].(map[string]any)
-	if !ok {
-		return ""
-	}
-	if model, ok := meta["model"].(string); ok {
-		return strings.TrimSpace(model)
-	}
-	return ""
 }
 
 func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, prj store.ProjectRecord, wtPath string) (store.WorkspaceRecord, error) {

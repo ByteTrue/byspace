@@ -8,7 +8,7 @@ import { isHomeWorkspace } from "@/chief/home-workspace";
 import { useChiefStatus } from "@/chief/use-chief-missions";
 import invariant from "tiny-invariant";
 import { Composer } from "@/composer";
-import { FileDropZone } from "@/components/file-drop/file-drop-zone";
+import { FileDropZone } from "@/attachments/file-drop/file-drop-zone";
 import { ComposerImportPill } from "@/composer/draft/import-pill";
 import { AgentStreamView } from "@/agent-stream/view";
 import { composerWorkspaceAttachment } from "@/composer/attachments/workspace";
@@ -31,6 +31,7 @@ import type { WorkspaceFileOpenRequest } from "@/workspace/file-open";
 import { shouldAutoFocusWorkspaceDraftComposer } from "@/screens/workspace/workspace-draft-pane-focus";
 import {
   buildDraftInitialValues,
+  filterChiefProviders,
   shouldAllowEmptyDraftText,
   validateDraftSubmission,
 } from "@/composer/draft/workspace-tab-core";
@@ -330,16 +331,6 @@ function DraftSuggestionChip({
   );
 }
 
-function filterChiefProviders<T extends { id: string }>(
-  items: readonly T[],
-  isChiefHomeWorkspace: boolean,
-): T[] {
-  if (!isChiefHomeWorkspace) {
-    return items as T[];
-  }
-  return items.filter((item) => item.id === "pi" || item.id === "opencode");
-}
-
 function buildChiefDraftDefaults(
   isChiefHomeWorkspace: boolean,
   chiefStatus: ReturnType<typeof useChiefStatus>["status"],
@@ -423,11 +414,17 @@ export function WorkspaceDraftAgentTab({
 
   const draftProvider = composerState.selectedProvider;
   const draftProviderDefinitions = useMemo(
-    () => filterChiefProviders(composerState.providerDefinitions, isChiefHomeWorkspace),
+    () =>
+      filterChiefProviders(composerState.providerDefinitions, {
+        chiefHomeWorkspace: isChiefHomeWorkspace,
+      }),
     [composerState.providerDefinitions, isChiefHomeWorkspace],
   );
   const draftModelSelectorProviders = useMemo(
-    () => filterChiefProviders(composerState.modelSelectorProviders, isChiefHomeWorkspace),
+    () =>
+      filterChiefProviders(composerState.modelSelectorProviders, {
+        chiefHomeWorkspace: isChiefHomeWorkspace,
+      }),
     [composerState.modelSelectorProviders, isChiefHomeWorkspace],
   );
   const draftThinkingOptions = composerState.availableThinkingOptions;

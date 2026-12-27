@@ -3,7 +3,10 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
-import type { DaemonConnection as InternalDaemonConnection } from "@/daemon/daemon-connection";
+import type {
+  AgentClient,
+  DaemonConnection as InternalDaemonConnection,
+} from "@/daemon/daemon-connection";
 import type { AgentSkillSelection, AgentSkillTargets } from "@/protocol/messages";
 import { buildOpenProjectRoute } from "@/utils/host-routes";
 import { gotoAppShell, openSettings } from "./app";
@@ -18,10 +21,9 @@ import {
 } from "./settings";
 import { onceConfirm, type ConfirmPrompt } from "./confirm-dialog";
 
-type AgentSkillsConnection = Pick<
-  InternalDaemonConnection,
-  "close" | "connect" | "getAgentSkillsStatus" | "saveAgentSkillsSelection"
->;
+type AgentSkillsConnection = Pick<InternalDaemonConnection, "close" | "connect"> & {
+  agent: Pick<AgentClient, "getAgentSkillsStatus" | "saveAgentSkillsSelection">;
+};
 
 export type SkillTargetName = "agents" | "claude";
 
@@ -37,7 +39,7 @@ export interface AgentSkillsSandbox {
   blockAgentsDirectory(): Promise<void>;
   unblockAgentsDirectory(): Promise<void>;
   close(): Promise<void>;
-  getStatus(): ReturnType<AgentSkillsConnection["getAgentSkillsStatus"]>;
+  getStatus(): ReturnType<AgentSkillsConnection["agent"]["getAgentSkillsStatus"]>;
   install(selection: AgentSkillSelection): Promise<void>;
   keepSkillOnlyIn(skill: string, target: SkillTargetName): Promise<void>;
   placeSkillOnDisk(
@@ -66,7 +68,7 @@ export async function startAgentSkillsSandbox(): Promise<AgentSkillsSandbox> {
     connectionIdPrefix: "app-e2e-agent-skills",
     port: daemon.port,
   });
-  const available = (await connection.getAgentSkillsStatus()).available;
+  const available = (await connection.agent.getAgentSkillsStatus()).available;
   const targets = {
     agents: path.join(home, ".agents", "skills"),
     claude: path.join(home, ".claude", "skills"),
@@ -90,7 +92,10 @@ export async function startAgentSkillsSandbox(): Promise<AgentSkillsSandbox> {
       await mkdir(targets.agents, { recursive: true });
     },
     install: async (selection) => {
-      const result = await connection.saveAgentSkillsSelection(selection, EVERY_INSTALL_TARGET);
+      const result = await connection.agent.saveAgentSkillsSelection(
+        selection,
+        EVERY_INSTALL_TARGET,
+      );
       if (result.confirmationRequired) {
         throw new Error(`Unexpected removal confirmation: ${result.confirmationRequired.removals}`);
       }
@@ -116,10 +121,10 @@ export async function startAgentSkillsSandbox(): Promise<AgentSkillsSandbox> {
     },
     getStatus: async () => {
       try {
-        return await connection.getAgentSkillsStatus();
+        return await connection.agent.getAgentSkillsStatus();
       } catch {
         await connection.connect();
-        return connection.getAgentSkillsStatus();
+        return connection.agent.getAgentSkillsStatus();
       }
     },
   };

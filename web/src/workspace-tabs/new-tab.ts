@@ -1,4 +1,4 @@
-import { generateMessageId } from "@/types/stream";
+import { generateMessageId } from "@/timeline/stream";
 import type { WorkspaceTab } from "@/workspace-tabs/model";
 
 export type NewTabSelection =

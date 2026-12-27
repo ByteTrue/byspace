@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { DaemonConnection } from "@/daemon/daemon-connection";
-import type { WorkspaceDescriptorPayload } from "@/protocol/messages";
+import {
+  WorkspaceDescriptorPayloadSchema,
+  type WorkspaceDescriptorPayload,
+} from "@/protocol/messages";
+import { normalizeWorkspaceDescriptorPayload } from "@/protocol/normalize";
 
 import {
   normalizeWorkspaceDescriptor,
@@ -11,7 +14,7 @@ import {
   type Agent,
   type WorkspaceDescriptor,
 } from "./session-store";
-import type { StreamItem } from "../types/stream";
+import type { StreamItem } from "@/types/stream";
 import { reduceTurnLiveness, type TurnLivenessTransition } from "@/timeline/turn-liveness";
 
 function createTestAgent(agentId: string): Agent {
@@ -89,7 +92,7 @@ afterEach(() => {
 });
 
 function initializeTestSession(): void {
-  useSessionStore.getState().initializeSession("test-server", null as unknown as DaemonConnection);
+  useSessionStore.getState().initializeSession("test-server", null);
 }
 
 function getTestSessionReferences() {
@@ -567,20 +570,23 @@ describe("normalizeWorkspaceDescriptor", () => {
   });
 
   it("defaults missing archivingAt to null", () => {
-    const payload = {
-      id: "1",
-      projectId: "1",
-      projectDisplayName: "Project 1",
-      projectRootPath: "/repo",
-      workspaceDirectory: "/repo",
-      projectKind: "git",
-      workspaceKind: "local_checkout",
-      name: "main",
-      status: "done",
-      activityAt: null,
-      diffStat: null,
-      scripts: [],
-    } as unknown as WorkspaceDescriptorPayload;
+    const payload = normalizeWorkspaceDescriptorPayload(
+      WorkspaceDescriptorPayloadSchema.parse({
+        id: "1",
+        projectId: "1",
+        projectDisplayName: "Project 1",
+        projectRootPath: "/repo",
+        workspaceDirectory: "/repo",
+        projectKind: "git",
+        workspaceKind: "local_checkout",
+        name: "main",
+        status: "done",
+        statusEnteredAt: null,
+        activityAt: null,
+        diffStat: null,
+        scripts: [],
+      }),
+    );
 
     const workspace = normalizeWorkspaceDescriptor(payload);
 
@@ -667,7 +673,7 @@ describe("normalizeWorkspaceDescriptor", () => {
 describe("mergeWorkspaces", () => {
   it("preserves scripts on merged workspace entries", () => {
     const store = useSessionStore.getState();
-    store.initializeSession("test-server", null as unknown as DaemonConnection);
+    store.initializeSession("test-server", null);
     store.setWorkspaces(
       "test-server",
       new Map([["/repo/main", createWorkspace({ id: "/repo/main", scripts: [] })]]),

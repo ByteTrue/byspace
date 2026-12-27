@@ -289,9 +289,6 @@ func (s *Server) recreateArchivedWorktree(ctx context.Context, rec store.Workspa
 // unarchiveWorkspaceRecord clears the archive flag and re-reads the placement from disk.
 func (s *Server) unarchiveWorkspaceRecord(ctx context.Context, rec store.WorkspaceRecord) error {
 	next, _ := reconcileWorkspacePlacement(ctx, rec)
-	next.ArchivedAt = nil
-	next.ArchiveRequestID = ""
-	next.AutoArchivedChangeRequestURL = nil
 	next.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	// The recreated worktree is BySpace's again: an archive that removed it also cleared the
 	// facts pointing at it, and the reconciliation above cannot recover them from a fresh clone.
@@ -306,18 +303,10 @@ func (s *Server) unarchiveWorkspaceRecord(ctx context.Context, rec store.Workspa
 			}
 		}
 	}
-	if err := s.store.UpsertWorkspace(next); err != nil {
+	project, restored, err := s.store.RestoreWorkspace(next)
+	if err != nil {
 		return err
 	}
-	// A project archived alongside its last workspace has to come back too: restoring the
-	// workspace alone would put it in an archived project, which the sidebar does not render.
-	if prj, ok := s.projectForWorkspace(next.ProjectID); ok {
-		if prj.ArchivedAt != nil {
-			prj.ArchivedAt = nil
-			prj.UpdatedAt = next.UpdatedAt
-			_ = s.store.UpsertProject(prj)
-		}
-		s.broadcastWorkspaceUpsert(next, prj)
-	}
+	s.broadcastWorkspaceUpsert(restored, project)
 	return nil
 }

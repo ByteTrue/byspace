@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
+	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/server"
 	"github.com/ByteTrue/byspace/internal/store"
 )
@@ -107,7 +108,11 @@ func startLifecycleDaemon(t *testing.T, version string) *lifecycleDaemon {
 
 // record writes the pid lock the CLI reads to find this daemon.
 func (d *lifecycleDaemon) record(pid int) error {
-	return daemon.WritePIDLock(d.home, daemon.PIDLockInfo{PID: pid, Listen: &d.addr})
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return daemon.WritePIDLock(d.home, daemon.PIDLockInfo{PID: pid, ExeName: filepath.Base(exe), Listen: &d.addr})
 }
 
 // playOwner runs act when the daemon hands its next control ask over, the way the process that
@@ -171,6 +176,59 @@ func unsetEnv(t *testing.T, name string) {
 	}
 }
 
+// An unrelated PID must not be reported as the owner just because it is alive.
+func TestDaemonCommandsDoNotTrustAForeignPID(t *testing.T) {
+	d := startLifecycleDaemon(t, "test")
+	if err := daemon.WritePIDLock(d.home, daemon.PIDLockInfo{PID: os.Getpid(), Hostname: "other-host", Listen: &d.addr}); err != nil {
+		t.Fatal(err)
+	}
+	if daemonBelongsToHome(d.home) {
+		t.Error("a lock from a different host was reported as a local process")
+	}
+	if addr, pid := runningDaemonAddr(d.addr, d.home); addr != d.addr || pid != 0 {
+		t.Errorf("health matched but the process did not: got %s pid=%d", addr, pid)
+	}
+	var out, errOut bytes.Buffer
+	if code := Main("test", []string{"daemon", "start", "--home", d.home, "--addr", d.addr}, &out, &errOut); code != 0 {
+		t.Fatalf("daemon start failed (%d): %s", code, errOut.String())
+	}
+	if strings.Contains(out.String(), fmt.Sprintf("pid=%d ", os.Getpid())) {
+		t.Fatalf("start attributed a foreign lock to a local process: %s", out.String())
+	}
+}
+
+// A matching executable is not enough when the recorded address serves a different home.
+func TestStopRunningChecksThePublishedListener(t *testing.T) {
+	d := startLifecycleDaemon(t, "test")
+	id, err := home.GetOrCreateServerID(d.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := liveOtherProcess(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := daemon.PIDLockInfo{PID: pid, ExeName: filepath.Base(exe), Listen: &d.addr, ServerID: id + "-other"}
+	if err := daemon.WritePIDLock(d.home, lock); err != nil {
+		t.Fatal(err)
+	}
+	if _, stopped, err := daemon.StopRunningWithTimeout(d.home, time.Second); err == nil || stopped {
+		t.Fatalf("stopped=%v err=%v, want refusal for a different server", stopped, err)
+	}
+	owner, ok := daemon.ReadPIDLock(d.home)
+	if !ok || owner.PID != pid || !daemon.ProcessAlive(pid) {
+		t.Fatal("a mismatched listener must leave both the process and its lock alone")
+	}
+	owner.ServerID = id
+	if err := daemon.UpdatePIDLock(d.home, owner, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, stopped, err := daemon.StopRunningWithTimeout(d.home, time.Second); err != nil || !stopped {
+		t.Fatalf("matching listener: stopped=%v err=%v", stopped, err)
+	}
+}
+
 // `byspace restart` is a trigger. It asks the running daemon to restart, the daemon hands the ask
 // to the process that owns it, and the command reports the successor that answers afterwards.
 func TestRestartAsksTheDaemonAndReportsItsSuccessor(t *testing.T) {
@@ -188,6 +246,12 @@ func TestRestartAsksTheDaemonAndReportsItsSuccessor(t *testing.T) {
 			return
 		}
 		d.serving.Store(http.HandlerFunc(successor.ServeHTTP))
+		owner, ok := daemon.ReadPIDLock(d.home)
+		if !ok {
+			t.Error("lock disappeared before handoff")
+			return
+		}
+		daemon.RemovePID(d.home, owner)
 		if err := d.record(os.Getpid()); err != nil {
 			t.Errorf("record the successor: %v", err)
 		}
@@ -204,6 +268,94 @@ func TestRestartAsksTheDaemonAndReportsItsSuccessor(t *testing.T) {
 	}
 	if want := fmt.Sprintf("restarted  pid=%d  addr=%s", os.Getpid(), d.addr); !strings.Contains(out.String(), want) {
 		t.Fatalf("output = %q, want %q", out.String(), want)
+	}
+}
+
+func TestDaemonReloadReportsHandEditedProviderConfigFailure(t *testing.T) {
+	d := startLifecycleDaemon(t, "0.21.2")
+	if err := d.record(os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.New(d.home).SaveDaemonConfig(map[string]any{
+		"providers": map[string]any{
+			"reload-commandless-acp": map[string]any{"extends": "acp", "baseUrl": "http://127.0.0.1:1"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"daemon", "reload"}, &out, &errOut); code == 0 {
+		t.Fatalf("reload succeeded with an invalid provider config; stdout=%q stderr=%q", out.String(), errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "reload-commandless-acp") || !strings.Contains(errOut.String(), "command") {
+		t.Fatalf("reload error = %q, want the provider and missing-command reason", errOut.String())
+	}
+}
+
+func TestDaemonReloadReportsMalformedHandEditedProviders(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		providers any
+		want      string
+	}{
+		{name: "wrong root type", providers: "broken", want: "providers"},
+		{name: "wrong enabled type", providers: map[string]any{"bad": map[string]any{"extends": "pi", "enabled": "false"}}, want: "enabled"},
+		{name: "invalid native launch config", providers: map[string]any{"work-pi": map[string]any{"extends": "pi", "command": 42}}, want: "command"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := startLifecycleDaemon(t, "0.21.2")
+			if err := d.record(os.Getpid()); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.New(d.home).SaveDaemonConfig(map[string]any{"providers": tc.providers}); err != nil {
+				t.Fatal(err)
+			}
+			var out, errOut bytes.Buffer
+			if code := Main("0.21.2", []string{"daemon", "reload"}, &out, &errOut); code == 0 {
+				t.Fatalf("reload accepted malformed provider config; stdout=%q stderr=%q", out.String(), errOut.String())
+			}
+			if !strings.Contains(errOut.String(), tc.want) {
+				t.Fatalf("reload error = %q, want %q", errOut.String(), tc.want)
+			}
+		})
+	}
+}
+
+func TestDaemonReloadReportsMalformedChiefSelection(t *testing.T) {
+	d := startLifecycleDaemon(t, "0.21.2")
+	if err := d.record(os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.New(d.home).SaveDaemonConfig(map[string]any{"chief": map[string]any{"provider": 42}}); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"daemon", "reload"}, &out, &errOut); code == 0 || !strings.Contains(errOut.String(), "chief.provider:") || strings.Contains(errOut.String(), `""`) {
+		t.Fatalf("reload malformed Chief selection: code=%d stderr=%q", code, errOut.String())
+	}
+}
+
+func TestDaemonReloadReportsUnsupportedChiefProvider(t *testing.T) {
+	d := startLifecycleDaemon(t, "0.21.2")
+	if err := d.record(os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.New(d.home).SaveDaemonConfig(map[string]any{
+		"providers": map[string]any{
+			"reload-chief-acp": map[string]any{"extends": "acp", "command": []any{"agent", "acp"}},
+		},
+		"chief": map[string]any{"provider": "reload-chief-acp"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut bytes.Buffer
+	if code := Main("0.21.2", []string{"daemon", "reload"}, &out, &errOut); code == 0 {
+		t.Fatalf("reload succeeded with an unsupported Chief provider; stdout=%q stderr=%q", out.String(), errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "reload-chief-acp") || !strings.Contains(errOut.String(), "not supported") || strings.Contains(errOut.String(), "existing Main Agent remains") {
+		t.Fatalf("reload error = %q, want unsupported provider without claiming a nonexistent Main Agent", errOut.String())
 	}
 }
 

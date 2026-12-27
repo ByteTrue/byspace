@@ -101,6 +101,21 @@ func newSessionScopeFixture(t *testing.T) *sessionScopeFixture {
 	if scopePayload["updated"] != true {
 		t.Fatalf("scope set = %+v", scopePayload)
 	}
+	sendSessionFrame(t, ctx, f.scopedWS, map[string]any{
+		"type": "agent.list.request", "requestId": "scope_subscribe_agents",
+		"scope": "active", "subscribe": map[string]any{},
+	})
+	_ = readUntilSessionType(t, ctx, f.scopedWS, "agent.list.response", "")
+	sendSessionFrame(t, ctx, f.scopedWS, map[string]any{
+		"type": "workspace.list.request", "requestId": "scope_subscribe_workspaces",
+		"subscribe": map[string]any{},
+	})
+	_ = readUntilSessionType(t, ctx, f.scopedWS, "workspace.list.response", "")
+	sendSessionFrame(t, ctx, f.scopedWS, map[string]any{
+		"type": "terminal.list.subscribe.request", "requestId": "scope_terminals",
+		"cwd": dirA, "workspaceId": workspaceA.WorkspaceID,
+	})
+	_ = readUntilSessionType(t, ctx, f.scopedWS, "terminal.list.subscribe.response", "")
 	return f
 }
 
@@ -110,10 +125,10 @@ func (f *sessionScopeFixture) createTerminal(t *testing.T, cwd, workspaceID stri
 	t.Helper()
 	f.ownerWS.SetReadLimit(16 << 20)
 	sendSessionFrame(t, f.ctx, f.ownerWS, map[string]any{
-		"type": "create_terminal_request", "requestId": "term_" + filepath.Base(cwd),
+		"type": "terminal.create.request", "requestId": "term_" + filepath.Base(cwd),
 		"cwd": cwd, "workspaceId": workspaceID,
 	})
-	payload := readUntilSessionType(t, f.ctx, f.ownerWS, "create_terminal_response", "")
+	payload := readUntilSessionType(t, f.ctx, f.ownerWS, "terminal.create.response", "")
 	term, _ := payload["terminal"].(map[string]any)
 	id, _ := term["id"].(string)
 	if id == "" {
@@ -143,12 +158,12 @@ func (f *sessionScopeFixture) sessionIDForOtherConnection(t *testing.T) string {
 func (f *sessionScopeFixture) createSchedule(t *testing.T, target map[string]any) string {
 	t.Helper()
 	sendSessionFrame(t, f.ctx, f.ownerWS, map[string]any{
-		"type": "schedule/create", "requestId": "schedule_create",
+		"type": "schedule.create.request", "requestId": "schedule_create",
 		"name": "scope schedule", "prompt": "check scope", "runOnCreate": false,
 		"cadence": map[string]any{"type": "every", "everyMs": 3600000},
 		"target":  target,
 	})
-	payload := readUntilSessionType(t, f.ctx, f.ownerWS, "schedule/create/response", "")
+	payload := readUntilSessionType(t, f.ctx, f.ownerWS, "schedule.create.response", "")
 	sched, _ := payload["schedule"].(map[string]any)
 	id, _ := sched["id"].(string)
 	if id == "" {
@@ -219,56 +234,56 @@ func TestSessionScopeInboundDeniesOutOfScopeResources(t *testing.T) {
 		{"type": "project.icon.get.request", "requestId": "deny_2", "projectId": f.projectB.ProjectID},
 		{"type": "project.remove.request", "requestId": "deny_3", "projectId": f.projectB.ProjectID},
 		{"type": "project.add.request", "requestId": "deny_4", "cwd": f.dirB},
-		{"type": "open_project_request", "requestId": "deny_5", "cwd": f.dirB},
+		{"type": "project.open.request", "requestId": "deny_5", "cwd": f.dirB},
 		{"type": "workspace.create.request", "requestId": "deny_6", "source": map[string]any{"kind": "directory", "path": f.dirB}},
 		{"type": "workspace.pin.set.request", "requestId": "deny_7", "workspaceId": f.workspaceB.WorkspaceID, "pinned": true},
 		{"type": "workspace.clear_attention.request", "requestId": "deny_8", "workspaceId": []string{f.workspaceA.WorkspaceID, f.workspaceB.WorkspaceID}},
 		{"type": "workspace.mark_unread.request", "requestId": "deny_9", "workspaceId": f.workspaceB.WorkspaceID},
-		{"type": "archive_workspace_request", "requestId": "deny_10", "workspaceId": f.workspaceB.WorkspaceID},
+		{"type": "workspace.archive.request", "requestId": "deny_10", "workspaceId": f.workspaceB.WorkspaceID},
 		{"type": "workspace.recovery.restore.request", "requestId": "deny_11", "workspaceId": f.workspaceB.WorkspaceID},
 		{"type": "workspace.label.assignment.set.request", "requestId": "deny_12", "workspaceId": f.workspaceB.WorkspaceID, "label": map[string]any{"name": "x", "color": "gray"}, "assigned": true},
 		{"type": "workspace.label.update.request", "requestId": "deny_13", "name": "x", "newName": "y"},
 		{"type": "workspace.script.list.request", "requestId": "deny_14", "workspaceId": f.workspaceB.WorkspaceID},
-		{"type": "workspace_setup_status_request", "requestId": "deny_15", "workspaceId": f.workspaceB.WorkspaceID},
+		{"type": "workspace.setup.get_status.request", "requestId": "deny_15", "workspaceId": f.workspaceB.WorkspaceID},
 		{"type": "workspace.setup.run.request", "requestId": "deny_16", "workspaceId": f.workspaceB.WorkspaceID},
 
 		// Agent targets.
-		{"type": "fetch_agent_request", "requestId": "deny_17", "agentId": f.agentB.ID},
-		{"type": "update_agent_request", "requestId": "deny_18", "agentId": f.agentB.ID, "name": "Nope"},
-		{"type": "archive_agent_request", "requestId": "deny_19", "agentId": f.agentB.ID},
-		{"type": "delete_agent_request", "requestId": "deny_20", "agentId": f.agentB.ID},
-		{"type": "send_agent_message_request", "requestId": "deny_21", "agentId": f.agentB.ID, "text": "hello"},
-		{"type": "wait_for_finish_request", "requestId": "deny_22", "agentId": f.agentB.ID},
-		{"type": "fetch_agent_timeline_request", "requestId": "deny_23", "agentId": f.agentB.ID, "cwd": f.dirB},
-		{"type": "set_agent_model_request", "requestId": "deny_24", "agentId": f.agentB.ID, "modelId": "m"},
-		{"type": "cancel_agent_request", "requestId": "deny_25", "agentId": f.agentB.ID},
-		{"type": "clear_agent_attention", "requestId": "deny_26", "agentId": f.agentB.ID},
-		{"type": "close_items_request", "requestId": "deny_27", "agentIds": []string{f.agentB.ID}, "terminalIds": []string{}},
+		{"type": "agent.get.request", "requestId": "deny_17", "agentId": f.agentB.ID},
+		{"type": "agent.update.request", "requestId": "deny_18", "agentId": f.agentB.ID, "name": "Nope"},
+		{"type": "agent.archive.request", "requestId": "deny_19", "agentId": f.agentB.ID},
+		{"type": "agent.delete.request", "requestId": "deny_20", "agentId": f.agentB.ID},
+		{"type": "agent.message.send.request", "requestId": "deny_21", "agentId": f.agentB.ID, "text": "hello"},
+		{"type": "agent.wait_for_finish.request", "requestId": "deny_22", "agentId": f.agentB.ID},
+		{"type": "agent.timeline.get.request", "requestId": "deny_23", "agentId": f.agentB.ID, "cwd": f.dirB},
+		{"type": "agent.model.set.request", "requestId": "deny_24", "agentId": f.agentB.ID, "modelId": "m"},
+		{"type": "agent.cancel.request", "requestId": "deny_25", "agentId": f.agentB.ID},
+		{"type": "agent.clear_attention.request", "requestId": "deny_26", "agentId": f.agentB.ID},
+		{"type": "agent.close_items.request", "requestId": "deny_27", "agentIds": []string{f.agentB.ID}, "terminalIds": []string{}},
 		{"type": "agent.timeline.set_subscription.request", "requestId": "deny_28", "agentIds": []string{f.agentB.ID}},
-		{"type": "create_agent_request", "requestId": "deny_29", "config": map[string]any{"provider": "pi", "cwd": f.dirB}},
-		{"type": "create_agent_request", "requestId": "deny_30", "workspaceId": f.workspaceB.WorkspaceID, "config": map[string]any{"provider": "pi"}},
-		{"type": "create_agent_request", "requestId": "deny_31", "callerAgentId": f.agentB.ID, "config": map[string]any{"provider": "pi", "cwd": f.dirA}},
-		{"type": "create_agent_request", "requestId": "deny_32", "labels": map[string]any{ParentAgentIDLabel: f.agentB.ID}, "config": map[string]any{"provider": "pi", "cwd": f.dirA}},
-		{"type": "import_agent_request", "requestId": "deny_33", "workspaceId": f.workspaceB.WorkspaceID, "providerId": "pi", "providerHandleId": "h"},
-		{"type": "create_byspace_worktree_request", "requestId": "deny_34", "cwd": f.dirA, "projectId": f.projectB.ProjectID},
+		{"type": "agent.create.request", "requestId": "deny_29", "config": map[string]any{"provider": "pi", "cwd": f.dirB}},
+		{"type": "agent.create.request", "requestId": "deny_30", "workspaceId": f.workspaceB.WorkspaceID, "config": map[string]any{"provider": "pi"}},
+		{"type": "agent.create.request", "requestId": "deny_31", "callerAgentId": f.agentB.ID, "config": map[string]any{"provider": "pi", "cwd": f.dirA}},
+		{"type": "agent.create.request", "requestId": "deny_32", "labels": map[string]any{ParentAgentIDLabel: f.agentB.ID}, "config": map[string]any{"provider": "pi", "cwd": f.dirA}},
+		{"type": "agent.import.request", "requestId": "deny_33", "workspaceId": f.workspaceB.WorkspaceID, "providerId": "pi", "providerHandleId": "h"},
+		{"type": "workspace.worktree.create.request", "requestId": "deny_34", "cwd": f.dirA, "projectId": f.projectB.ProjectID},
 
 		// Terminal targets.
-		{"type": "create_terminal_request", "requestId": "deny_35", "cwd": f.dirB},
-		{"type": "create_terminal_request", "requestId": "deny_36", "workspaceId": f.workspaceB.WorkspaceID, "cwd": f.dirB},
-		{"type": "create_terminal_request", "requestId": "deny_37", "agentId": f.agentB.ID, "cwd": f.dirA},
+		{"type": "terminal.create.request", "requestId": "deny_35", "cwd": f.dirB},
+		{"type": "terminal.create.request", "requestId": "deny_36", "workspaceId": f.workspaceB.WorkspaceID, "cwd": f.dirB},
+		{"type": "terminal.create.request", "requestId": "deny_37", "agentId": f.agentB.ID, "cwd": f.dirA},
 		{"type": "terminal.rename.request", "requestId": "deny_38", "terminalId": f.terminalB, "title": "Nope"},
-		{"type": "capture_terminal_request", "requestId": "deny_39", "terminalId": f.terminalB},
-		{"type": "kill_terminal_request", "requestId": "deny_40", "terminalId": f.terminalB},
-		{"type": "subscribe_terminal_request", "requestId": "deny_41", "terminalId": f.terminalB},
-		{"type": "list_terminals_request", "requestId": "deny_42", "workspaceId": f.workspaceB.WorkspaceID},
+		{"type": "terminal.capture.request", "requestId": "deny_39", "terminalId": f.terminalB},
+		{"type": "terminal.kill.request", "requestId": "deny_40", "terminalId": f.terminalB},
+		{"type": "terminal.subscribe.request", "requestId": "deny_41", "terminalId": f.terminalB},
+		{"type": "terminal.list.request", "requestId": "deny_42", "workspaceId": f.workspaceB.WorkspaceID},
 
 		// Filesystem and project directory targets.
-		{"type": "file_explorer_request", "requestId": "deny_43", "cwd": f.dirB, "path": ".", "mode": "list"},
+		{"type": "file.explorer.request", "requestId": "deny_43", "cwd": f.dirB, "path": ".", "mode": "list"},
 		{"type": "fs.file.write.request", "requestId": "deny_44", "cwd": f.dirB, "path": "file.txt", "content": "x"},
 		{"type": "fs.entry.delete.request", "requestId": "deny_45", "cwd": f.dirA, "path": "../b/outside.txt"},
 		{"type": "fs.entry.duplicate.request", "requestId": "deny_46", "cwd": f.dirA, "path": "../b/outside.txt"},
 		{"type": "project.directory.list.request", "requestId": "deny_47", "path": f.dirB},
-		{"type": "directory_suggestions_request", "requestId": "deny_48", "cwd": f.dirB, "query": "out"},
+		{"type": "project.directory.suggest.request", "requestId": "deny_48", "cwd": f.dirB, "query": "out"},
 		{"type": "project.create_directory.request", "requestId": "deny_49", "parentPath": f.dirB, "name": "created"},
 		{"type": "project.create_directory.request", "requestId": "deny_50", "parentPath": filepath.Join(f.dirA, "..", "b"), "name": "created"},
 		{"type": "project.github.clone.request", "requestId": "deny_51", "repo": "owner/repo", "targetDirectory": f.dirB},
@@ -277,22 +292,22 @@ func TestSessionScopeInboundDeniesOutOfScopeResources(t *testing.T) {
 		{"type": "fs.entry.create.request", "requestId": "deny_54", "cwd": f.dirA, "parentPath": ".", "name": "../escape.txt", "kind": "file"},
 		{"type": "fs.entry.rename.request", "requestId": "deny_55", "cwd": f.dirA, "path": "inside.txt", "name": "../escape.txt"},
 		{"type": "fs.entry.rename.request", "requestId": "deny_56", "cwd": f.dirA, "path": "../b/outside.txt", "name": "renamed.txt"},
-		{"type": "read_project_config_request", "requestId": "deny_57", "repoRoot": f.dirB},
-		{"type": "write_project_config_request", "requestId": "deny_58", "repoRoot": f.dirB, "config": map[string]any{}},
-		{"type": "checkout_status_request", "requestId": "deny_59", "cwd": f.dirB},
-		{"type": "fetch_recent_provider_sessions_request", "requestId": "deny_60", "cwd": f.dirB},
+		{"type": "project.config.read.request", "requestId": "deny_57", "repoRoot": f.dirB},
+		{"type": "project.config.write.request", "requestId": "deny_58", "repoRoot": f.dirB, "config": map[string]any{}},
+		{"type": "checkout.get_status.request", "requestId": "deny_59", "cwd": f.dirB},
+		{"type": "provider.session.list_recent.request", "requestId": "deny_60", "cwd": f.dirB},
 
 		// Schedule targets.
-		{"type": "schedule/create", "requestId": "deny_61", "prompt": "x", "cadence": map[string]any{"type": "every", "everyMs": 3600000}, "target": map[string]any{"type": "agent", "agentId": f.agentB.ID}},
-		{"type": "schedule/create", "requestId": "deny_62", "prompt": "x", "cadence": map[string]any{"type": "every", "everyMs": 3600000}, "target": map[string]any{"type": "new-agent", "config": map[string]any{"provider": "pi", "cwd": f.dirB}}},
-		{"type": "schedule/inspect", "requestId": "deny_63", "scheduleId": scheduleTargetAgentB},
-		{"type": "schedule/logs", "requestId": "deny_64", "scheduleId": scheduleTargetAgentB},
-		{"type": "schedule/pause", "requestId": "deny_65", "scheduleId": scheduleTargetAgentB},
-		{"type": "schedule/resume", "requestId": "deny_66", "scheduleId": scheduleTargetNewB},
-		{"type": "schedule/delete", "requestId": "deny_67", "scheduleId": scheduleTargetAgentB},
-		{"type": "schedule/run-once", "requestId": "deny_68", "scheduleId": scheduleTargetAgentB},
-		{"type": "schedule/update", "requestId": "deny_69", "scheduleId": scheduleTargetAgentB, "name": "Nope"},
-		{"type": "schedule/update", "requestId": "deny_70", "scheduleId": scheduleTargetNewA, "newAgentConfig": map[string]any{"cwd": f.dirB}},
+		{"type": "schedule.create.request", "requestId": "deny_61", "prompt": "x", "cadence": map[string]any{"type": "every", "everyMs": 3600000}, "target": map[string]any{"type": "agent", "agentId": f.agentB.ID}},
+		{"type": "schedule.create.request", "requestId": "deny_62", "prompt": "x", "cadence": map[string]any{"type": "every", "everyMs": 3600000}, "target": map[string]any{"type": "new-agent", "config": map[string]any{"provider": "pi", "cwd": f.dirB}}},
+		{"type": "schedule.inspect.request", "requestId": "deny_63", "scheduleId": scheduleTargetAgentB},
+		{"type": "schedule.logs.request", "requestId": "deny_64", "scheduleId": scheduleTargetAgentB},
+		{"type": "schedule.pause.request", "requestId": "deny_65", "scheduleId": scheduleTargetAgentB},
+		{"type": "schedule.resume.request", "requestId": "deny_66", "scheduleId": scheduleTargetNewB},
+		{"type": "schedule.delete.request", "requestId": "deny_67", "scheduleId": scheduleTargetAgentB},
+		{"type": "schedule.run_once.request", "requestId": "deny_68", "scheduleId": scheduleTargetAgentB},
+		{"type": "schedule.update.request", "requestId": "deny_69", "scheduleId": scheduleTargetAgentB, "name": "Nope"},
+		{"type": "schedule.update.request", "requestId": "deny_70", "scheduleId": scheduleTargetNewA, "newAgentConfig": map[string]any{"cwd": f.dirB}},
 	}
 	for _, request := range requests {
 		expectScopedAccessDenied(t, f, request)
@@ -340,26 +355,26 @@ func TestSessionScopeOutboundFiltersEventsAndLists(t *testing.T) {
 	if len(projectIDs) != 1 || projectIDs[0] != f.projectA.ProjectID {
 		t.Fatalf("scoped projects = %+v", projectIDs)
 	}
-	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": "fetch_workspaces_request", "requestId": "list_workspaces"})
-	workspaces := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "fetch_workspaces_response", "list_workspaces")
+	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": "workspace.list.request", "requestId": "list_workspaces"})
+	workspaces := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "workspace.list.response", "list_workspaces")
 	workspaceIDs := scopeIDs(workspaces["entries"], "id")
 	if len(workspaceIDs) != 1 || workspaceIDs[0] != f.workspaceA.WorkspaceID {
 		t.Fatalf("scoped workspaces = %+v", workspaceIDs)
 	}
-	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": "fetch_agents_request", "requestId": "list_agents"})
-	agents := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "fetch_agents_response", "list_agents")
+	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": "agent.list.request", "requestId": "list_agents"})
+	agents := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "agent.list.response", "list_agents")
 	agentIDs := scopeAgentIDs(agents["entries"])
 	if len(agentIDs) != 1 || agentIDs[0] != f.agentA.ID {
 		t.Fatalf("scoped agents = %+v", agentIDs)
 	}
-	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": "list_terminals_request", "requestId": "list_terminals"})
-	terminals := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "list_terminals_response", "list_terminals")
+	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": "terminal.list.request", "requestId": "list_terminals"})
+	terminals := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "terminal.list.response", "list_terminals")
 	terminalIDs := scopeIDs(terminals["terminals"], "id")
 	if len(terminalIDs) != 1 || terminalIDs[0] != f.terminalA {
 		t.Fatalf("scoped terminals = %+v", terminalIDs)
 	}
-	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": "schedule/list", "requestId": "list_schedules"})
-	schedules := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "schedule/list/response", "list_schedules")
+	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": "schedule.list.request", "requestId": "list_schedules"})
+	schedules := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "schedule.list.response", "list_schedules")
 	scheduleIDs := scopeIDs(schedules["schedules"], "id")
 	if len(scheduleIDs) != 1 || scheduleIDs[0] != scheduleA {
 		t.Fatalf("scoped schedules = %+v, want only %s (out %s)", scheduleIDs, scheduleA, scheduleB)
@@ -400,15 +415,15 @@ func TestSessionScopeOutboundFiltersEventsAndLists(t *testing.T) {
 	}
 
 	sendSessionFrame(t, f.ctx, f.ownerWS, map[string]any{
-		"type": "update_agent_request", "requestId": "update_b",
+		"type": "agent.update.request", "requestId": "update_b",
 		"agentId": f.agentB.ID, "name": "Agent B renamed",
 	})
-	readSessionResponseForRequest(t, f.ctx, f.ownerWS, "update_agent_response", "update_b")
+	readSessionResponseForRequest(t, f.ctx, f.ownerWS, "agent.update.response", "update_b")
 	sendSessionFrame(t, f.ctx, f.ownerWS, map[string]any{
-		"type": "update_agent_request", "requestId": "update_a",
+		"type": "agent.update.request", "requestId": "update_a",
 		"agentId": f.agentA.ID, "name": "Agent A renamed",
 	})
-	readSessionResponseForRequest(t, f.ctx, f.ownerWS, "update_agent_response", "update_a")
+	readSessionResponseForRequest(t, f.ctx, f.ownerWS, "agent.update.response", "update_a")
 	agentEvent := readUntilSessionType(t, f.ctx, f.scopedWS, "agent_update", "")
 	agentPayload, _ := agentEvent["agent"].(map[string]any)
 	if agentPayload["id"] != f.agentA.ID {
@@ -423,9 +438,9 @@ func TestSessionScopeOutboundFiltersEventsAndLists(t *testing.T) {
 	})
 	readSessionResponseForRequest(t, f.ctx, f.ownerWS, "terminal.rename.response", "rename_term_b")
 	sendSessionFrame(t, f.ctx, f.ownerWS, map[string]any{
-		"type": "create_terminal_request", "requestId": "create_term_c", "cwd": f.dirA,
+		"type": "terminal.create.request", "requestId": "create_term_c", "cwd": f.dirA,
 	})
-	readSessionResponseForRequest(t, f.ctx, f.ownerWS, "create_terminal_response", "create_term_c")
+	readSessionResponseForRequest(t, f.ctx, f.ownerWS, "terminal.create.response", "create_term_c")
 	terminalEvent := readUntilSessionType(t, f.ctx, f.scopedWS, "terminals_changed", "")
 	if terminalEvent["cwd"] != f.dirA {
 		t.Fatalf("scoped terminal event = %+v, want cwd %s", terminalEvent, f.dirA)
@@ -441,8 +456,8 @@ func TestSessionScopeOutboundFiltersEventsAndLists(t *testing.T) {
 	}
 
 	// Unscoped sessions keep seeing the full directory.
-	sendSessionFrame(t, f.ctx, f.ownerWS, map[string]any{"type": "fetch_agents_request", "requestId": "owner_agents"})
-	ownerAgents := readSessionResponseForRequest(t, f.ctx, f.ownerWS, "fetch_agents_response", "owner_agents")
+	sendSessionFrame(t, f.ctx, f.ownerWS, map[string]any{"type": "agent.list.request", "requestId": "owner_agents"})
+	ownerAgents := readSessionResponseForRequest(t, f.ctx, f.ownerWS, "agent.list.response", "owner_agents")
 	if got := scopeAgentIDs(ownerAgents["entries"]); len(got) != 2 {
 		t.Fatalf("unscoped agents = %+v", got)
 	}
@@ -485,6 +500,61 @@ func scopeAgentIDs(raw any) []string {
 	return ids
 }
 
+func TestSessionScopeSurvivesReconnectAndClear(t *testing.T) {
+	f := newSessionScopeFixture(t)
+	scopedSink := connectionSinkForClientID(t, f.srv, "scope-limited")
+	scopedSessionID := f.srv.clientSessionID(scopedSink)
+	if scopedSessionID == "" {
+		t.Fatal("scoped session has no session id")
+	}
+	if err := f.scopedWS.Close(websocket.StatusNormalClosure, "reconnect"); err != nil {
+		t.Fatalf("close scoped connection: %v", err)
+	}
+	waitForSinkReleased(t, f.srv, scopedSink)
+
+	reconnected := dialOpenSession(t, f.ctx, f.wsURL, "scope-limited")
+	reconnectedSink := connectionSinkForClientID(t, f.srv, "scope-limited")
+	if got := f.srv.clientSessionID(reconnectedSink); got != scopedSessionID {
+		t.Fatalf("reconnected session id = %q, want %q", got, scopedSessionID)
+	}
+	sendSessionFrame(t, f.ctx, reconnected, map[string]any{
+		"type": "agent.get.request", "requestId": "after_reconnect_denied", "agentId": f.agentB.ID,
+	})
+	denied := readSessionResponseForRequest(t, f.ctx, reconnected, "rpc_error", "after_reconnect_denied")
+	if denied["code"] != "access_denied" {
+		t.Fatalf("reconnected out-of-scope request = %+v, want access_denied", denied)
+	}
+	sendSessionFrame(t, f.ctx, reconnected, map[string]any{
+		"type": "agent.get.request", "requestId": "after_reconnect_allowed", "agentId": f.agentA.ID,
+	})
+	allowed := readSessionResponseForRequest(t, f.ctx, reconnected, "agent.get.response", "after_reconnect_allowed")
+	if allowed["requestId"] != "after_reconnect_allowed" {
+		t.Fatalf("reconnected in-scope response = %+v", allowed)
+	}
+
+	sendSessionFrame(t, f.ctx, f.ownerWS, map[string]any{
+		"type": "access.session.set_scope.request", "requestId": "scope_clear_reconnect",
+		"sessionId": scopedSessionID, "scope": nil,
+	})
+	cleared := readUntilSessionType(t, f.ctx, f.ownerWS, "access.session.set_scope.response", "")
+	if cleared["updated"] != true || cleared["scope"] != nil {
+		t.Fatalf("clear scope response = %+v", cleared)
+	}
+	if err := reconnected.Close(websocket.StatusNormalClosure, "reconnect-cleared"); err != nil {
+		t.Fatalf("close reconnected connection: %v", err)
+	}
+	waitForSinkReleased(t, f.srv, reconnectedSink)
+
+	clearedConn := dialOpenSession(t, f.ctx, f.wsURL, "scope-limited")
+	sendSessionFrame(t, f.ctx, clearedConn, map[string]any{
+		"type": "agent.get.request", "requestId": "after_clear_allowed", "agentId": f.agentB.ID,
+	})
+	clearedResp := readSessionResponseForRequest(t, f.ctx, clearedConn, "agent.get.response", "after_clear_allowed")
+	if clearedResp["requestId"] != "after_clear_allowed" {
+		t.Fatalf("cleared-scope response = %+v", clearedResp)
+	}
+}
+
 func TestSessionScopeOutboundFailsClosedAndAllowsKnownResponses(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	_, workspace, err := srv.store.EnsureWorkspaceForCwd(t.TempDir())
@@ -504,7 +574,7 @@ func TestSessionScopeOutboundFailsClosedAndAllowsKnownResponses(t *testing.T) {
 	if _, ok := srv.scopeOutboundMessage(&recordingSink{}, "future_resource_event", map[string]any{}); !ok {
 		t.Fatal("unscoped sessions must receive outbound messages untouched")
 	}
-	for _, msgType := range []string{"fetch_workspaces_response", "project.list.response", "rpc_error", "status"} {
+	for _, msgType := range []string{"workspace.list.response", "project.list.response", "rpc_error", "status"} {
 		if _, ok := srv.scopeOutboundMessage(scopedSink, msgType, map[string]any{}); !ok {
 			t.Fatalf("scoped session lost known response %s", msgType)
 		}
@@ -518,5 +588,12 @@ func TestSessionScopeOutboundFailsClosedAndAllowsKnownResponses(t *testing.T) {
 	outOfScopeTunnel := map[string]any{"exposure": map[string]any{"id": "service:ws_other:web"}}
 	if _, ok := srv.scopeOutboundMessage(scopedSink, "tunnel.exposure.changed", outOfScopeTunnel); ok {
 		t.Fatal("out-of-scope script tunnel event leaked to scoped session")
+	}
+	labelUpdate := map[string]any{
+		"kind": "upsert", "generation": "g1", "seq": 1,
+		"label": map[string]any{"name": "global", "color": "sky"},
+	}
+	if _, ok := srv.scopeOutboundMessage(scopedSink, "workspace.label.update", labelUpdate); !ok {
+		t.Fatal("global label catalog event was dropped for scoped session")
 	}
 }

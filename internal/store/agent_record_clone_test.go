@@ -9,7 +9,15 @@ import (
 
 func recordWithEveryReferenceField() AgentRecord {
 	str := func(v string) *string { return &v }
+	duration := int64(32)
 	return AgentRecord{
+		ProviderHistory: &ProviderHistory{
+			Prefix: []sdk.TimelineEntry{
+				{Item: sdk.TimelineItem{Type: "todo", Items: []sdk.TaskItem{{Text: "review"}}}},
+				{Item: sdk.TimelineItem{Type: "tool_call", Error: map[string]any{"message": "failed"}}},
+			},
+			Snapshot: []sdk.TimelineEntry{{Item: sdk.TimelineItem{Type: "assistant_message", DurationMs: &duration}}},
+		},
 		ID:                "agt_1",
 		ParentAgentID:     str("parent"),
 		LastUserMessageAt: str("2026-01-01T00:00:00Z"),
@@ -86,6 +94,9 @@ func TestAgentRecordCloneIsDeep(t *testing.T) {
 	*clone.RuntimeInfo.Model = "changed"
 	*clone.RuntimeInfo.ModeID = "changed"
 	clone.RuntimeInfo.Extra["items"].([]any)[0] = 2.0
+	clone.ProviderHistory.Prefix[0].Item.Items[0].Completed = true
+	clone.ProviderHistory.Prefix[1].Item.Error.(map[string]any)["message"] = "changed"
+	*clone.ProviderHistory.Snapshot[0].Item.DurationMs = 0
 	clone.Persistence.Metadata["key"] = "changed"
 	*clone.LastError = "changed"
 	*clone.AttentionReason = "changed"

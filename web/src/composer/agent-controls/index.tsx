@@ -46,6 +46,7 @@ import {
   InfoHoverCardContent,
   InfoHoverCardTrigger,
 } from "@/widgets/info-hover-card";
+import type { AgentClient, DaemonConnection } from "@/daemon/daemon-connection";
 import type {
   AgentFeature,
   AgentMode,
@@ -83,15 +84,15 @@ import { AgentControlTrigger } from "@/composer/agent-controls/control";
 import { ComposerOptionControl } from "@/composer/agent-controls/option-control";
 import { CompactModelSheet } from "@/composer/agent-controls/model-sheet";
 import type { AgentProfile } from "@/protocol/messages";
-import {
-  useAgentProfileEditor,
-  useAgentProfilePicker,
-  type AgentProfileApplyTarget,
-  type AgentProfileEditorControls,
-  type AgentProfilePicker,
-  type AgentProfileSeed,
-  type DraftAgentProfileControls,
-} from "@/agent-profiles";
+import { useAgentProfileEditor } from "@/agent-profiles/agent-profile-editor";
+import { useAgentProfilePicker } from "@/agent-profiles/internal/use-agent-profile-picker";
+import type {
+  AgentProfileApplyTarget,
+  AgentProfilePicker,
+  DraftAgentProfileControls,
+} from "@/agent-profiles/internal/use-agent-profile-picker";
+import type { AgentProfileEditorControls } from "@/agent-profiles/agent-profile-editor";
+import type { AgentProfileSeed } from "@/agent-profiles/internal/profile-form-model";
 import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
 import { useThemeObject } from "@/app/theme-object";
 import { blurActiveElement } from "@/platform/blur-active-element";
@@ -1448,6 +1449,16 @@ function ThinkingComboboxOption({
   );
 }
 
+function connectedAgentConnection(
+  connection: DaemonConnection | null,
+  isConnected: boolean,
+): AgentClient | null {
+  if (!isConnected) {
+    return null;
+  }
+  return connection?.agent ?? null;
+}
+
 export const AgentControls = memo(function AgentControls({
   agentId,
   serverId,
@@ -1464,7 +1475,7 @@ export const AgentControls = memo(function AgentControls({
   const sessionConnection = useSessionStore(
     (state) => state.sessions[serverId]?.connection ?? null,
   );
-  const connection = isConnected ? sessionConnection : null;
+  const connection = connectedAgentConnection(sessionConnection, isConnected);
   const toast = useToast();
   const modeControl = useLiveAgentModeControl({ serverId, agentId, connection });
   const commandCenterModes = toCommandCenterModes(modeControl);

@@ -16,7 +16,7 @@ import { resolveHostDisplayConnection } from "@/hosts/connection-display";
 import { normalizeEndpoint } from "@/protocol/daemon-endpoints";
 import { resolveHostRefusal } from "@/hosts/host-refusal";
 import { HostConnectionLine, HostIconGlyph, HostLatencyLabel } from "@/hosts/host-icon";
-import { isVersionMismatch } from "@/lib/version-display";
+import { isVersionMismatch } from "@/lib/format-version";
 import { showAlert } from "@/platform/alert";
 import {
   getHostRuntimeStore,
@@ -25,7 +25,7 @@ import {
   useHosts,
   type HostRuntimeConnectionStatus,
 } from "@/runtime/host-runtime";
-import { HostStatusDot } from "@/widgets/host-status-dot";
+import { HostStatusDot } from "@/hosts/host-status-dot";
 import { classifyConnectionFailure, type ConnectionFailure } from "@/hosts/connection-failure";
 import type { ConnectionProbeState } from "@/runtime/connection-selection";
 import { ConnectionFailureDetails } from "@/hosts/connection-failure-details";

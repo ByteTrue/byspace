@@ -1,22 +1,7 @@
-import type { AgentAttachment, ForgeSearchItem, UploadedFileAttachment } from "@/protocol/messages";
+import type { AgentAttachment, UploadedFileAttachment } from "@/protocol/agent-attachments";
+import type { ForgeSearchItem } from "@/protocol/messages";
+import type { AttachmentMetadata, AttachmentStorageType } from "@/types/attachment";
 import type { ReviewDraftComment } from "@/review/state";
-
-export type AttachmentStorageType = "web-indexeddb" | "desktop-file" | "native-file";
-
-export interface AttachmentMetadata {
-  id: string;
-  mimeType: string;
-  storageType: AttachmentStorageType;
-  /**
-   * Platform-specific location key.
-   * - web-indexeddb: object store key
-   * - desktop-file/native-file: absolute file path without preview URL indirection
-   */
-  storageKey: string;
-  fileName?: string | null;
-  byteSize?: number | null;
-  createdAt: number;
-}
 
 export interface BrowserElementAttachment {
   url: string;

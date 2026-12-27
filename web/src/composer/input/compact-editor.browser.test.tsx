@@ -34,7 +34,7 @@ beforeEach(async () => {
             error: vi.fn(),
             copied: vi.fn(),
             dismiss: vi.fn(),
-            whenIdle: (callback) => callback(),
+            whenIdle: ({ callback }) => callback(),
           }}
         >
           <TooltipProvider>

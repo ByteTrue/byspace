@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { SettingsCard, SettingsDetailRow, SettingsSection } from "@/components/settings";
 import { useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
-import type { ServerInfoStatusPayload } from "@/protocol/messages";
+import type { ServerInfoStatusPayload } from "@/protocol/server-info";
 import {
   CHANGE_PASSWORD,
   SET_PASSWORD,

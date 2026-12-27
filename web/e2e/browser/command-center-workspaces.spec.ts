@@ -61,7 +61,7 @@ test.describe("Command center workspaces", () => {
   }) => {
     const seeded = await seedWorkspace({ repoPrefix: "pending-search-" });
     try {
-      const takeReply = await holdSearchReplies(page, "fetch_agent_history_response");
+      const takeReply = await holdSearchReplies(page, "agent.history.list.response");
       await gotoAppShell(page);
       const panel = await openCommandCenter(page);
       const input = panel.getByTestId("command-center-input");
@@ -121,7 +121,9 @@ test.describe("Command center workspaces", () => {
         workspaceId: seeded.workspaceId,
         title: "Zephyrglass integration",
       });
-      expect((await seeded.connection.archiveWorkspace(seeded.workspaceId)).error).toBeNull();
+      expect(
+        (await seeded.connection.workspaceGit.archiveWorkspace(seeded.workspaceId)).error,
+      ).toBeNull();
       gate.restore();
       await expect(input).toHaveValue("zephyrglass");
       await expect(commandCenterRows(panel).filter({ hasText: agent.title })).toBeVisible();
@@ -137,7 +139,7 @@ test.describe("Command center workspaces", () => {
   }) => {
     const seeded = await seedWorkspace({ repoPrefix: "cached-search-" });
     try {
-      const takeReply = await holdSearchReplies(page, "fetch_agent_history_response");
+      const takeReply = await holdSearchReplies(page, "agent.history.list.response");
       await gotoAppShell(page);
       const panel = await openCommandCenter(page);
       await panel.getByTestId("command-center-tab-workspaces").click();
@@ -176,8 +178,10 @@ test.describe("Command center workspaces", () => {
         ...target,
         title: "Find glacialpath",
       });
-      expect((await seeded.connection.archiveWorkspace(seeded.workspaceId)).error).toBeNull();
-      const takeReply = await holdSearchReplies(page, "fetch_agent_history_response");
+      expect(
+        (await seeded.connection.workspaceGit.archiveWorkspace(seeded.workspaceId)).error,
+      ).toBeNull();
+      const takeReply = await holdSearchReplies(page, "agent.history.list.response");
       await gotoAppShell(page);
       const panel = await openCommandCenter(page);
       await panel.getByTestId("command-center-tab-workspaces").click();
@@ -190,7 +194,7 @@ test.describe("Command center workspaces", () => {
       await expect(
         commandCenterRows(panel).filter({ hasText: seeded.projectDisplayName }),
       ).toHaveCount(0);
-      await seeded.connection.updateAgent(other.id, { name: "Glacialpath" });
+      await seeded.connection.agent.updateAgent(other.id, { name: "Glacialpath" });
       await page.clock.setFixedTime(new Date(Date.now() + 60_000));
       await input.fill("glacialpath");
       const refresh = await takeReply();
@@ -220,8 +224,10 @@ test.describe("Command center workspaces", () => {
         workspaceId: seeded.workspaceId,
         title: "Quasar calibration",
       });
-      expect((await seeded.connection.archiveWorkspace(seeded.workspaceId)).error).toBeNull();
-      const takeReply = await holdSearchReplies(page, "fetch_agent_history_response");
+      expect(
+        (await seeded.connection.workspaceGit.archiveWorkspace(seeded.workspaceId)).error,
+      ).toBeNull();
+      const takeReply = await holdSearchReplies(page, "agent.history.list.response");
       await gotoAppShell(page);
       const panel = await openCommandCenter(page);
       await panel.getByTestId("command-center-tab-workspaces").click();
@@ -256,8 +262,10 @@ test.describe("Command center workspaces", () => {
         workspaceId: seeded.workspaceId,
         title: "Quasar calibration",
       });
-      expect((await seeded.connection.archiveWorkspace(seeded.workspaceId)).error).toBeNull();
-      await failSearchRequests(page, "fetch_agent_history_request", "zxqfailed");
+      expect(
+        (await seeded.connection.workspaceGit.archiveWorkspace(seeded.workspaceId)).error,
+      ).toBeNull();
+      await failSearchRequests(page, "agent.history.list.request", "zxqfailed");
       await gotoAppShell(page);
       const panel = await openCommandCenter(page);
       const input = panel.getByTestId("command-center-input");
@@ -285,7 +293,7 @@ test.describe("Command center workspaces", () => {
         cwd: seeded.repoPath,
         stdio: "ignore",
       });
-      const refreshed = await seeded.connection.checkoutRefresh(seeded.repoPath);
+      const refreshed = await seeded.connection.workspaceGit.checkoutRefresh(seeded.repoPath);
       if (!refreshed.success) {
         throw new Error(`Failed to refresh checkout: ${JSON.stringify(refreshed.error)}`);
       }
@@ -378,7 +386,7 @@ test.describe("Command center workspaces", () => {
         cwd: seeded.repoPath,
         stdio: "ignore",
       });
-      const refreshed = await seeded.connection.checkoutRefresh(seeded.repoPath);
+      const refreshed = await seeded.connection.workspaceGit.checkoutRefresh(seeded.repoPath);
       if (!refreshed.success) {
         throw new Error(`Failed to refresh checkout: ${JSON.stringify(refreshed.error)}`);
       }
@@ -415,13 +423,15 @@ test.describe("Command center workspaces: compact Chinese search", () => {
         workspaceId: remote.workspaceId,
         title: "Quasar calibration",
       });
-      expect((await remote.connection.archiveWorkspace(remote.workspaceId)).error).toBeNull();
+      expect(
+        (await remote.connection.workspaceGit.archiveWorkspace(remote.workspaceId)).error,
+      ).toBeNull();
       let offline = true;
       await page.routeWebSocket(wsRoutePatternForPort(String(secondary.port)), async (socket) => {
         if (offline) await socket.close();
         else socket.connectToServer();
       });
-      const takeReply = await holdSearchReplies(page, "fetch_agent_history_response");
+      const takeReply = await holdSearchReplies(page, "agent.history.list.response");
       await gotoAppShell(page);
       await addConnectedHostAndReload(page, {
         serverId: secondary.serverId,

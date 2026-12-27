@@ -25,10 +25,7 @@ import { useAgentSkills } from "./use-agent-skills";
 
 const runtime = vi.hoisted(() => ({
   connected: true,
-  connections: new Map<
-    string,
-    { getAgentSkillsStatus: ReturnType<typeof vi.fn> } | DaemonConnection
-  >(),
+  connections: new Map<string, { agent: object } | DaemonConnection>(),
 }));
 
 vi.mock("@/runtime/host-runtime", () => ({
@@ -106,7 +103,7 @@ describe("host agent skills", () => {
         .mockResolvedValueOnce(response.data.message.payload)
         .mockResolvedValueOnce({ ...drift, state: "up-to-date", ops: [], error: null }),
     };
-    runtime.connections.set("remote", connection);
+    runtime.connections.set("remote", { agent: connection });
     const { result } = renderHook(() => useAgentSkills("remote"), { wrapper });
     await act(() => result.current.reconcile());
     const message = `${i18n.t("settings.host.skills.updateFailed")} ${detail}`;
@@ -126,7 +123,7 @@ describe("host agent skills", () => {
         .mockResolvedValueOnce({ ...drift, error: detail })
         .mockResolvedValueOnce({ ...drift, state: "not-installed", installed: [], error: null }),
     };
-    runtime.connections.set("remote", connection);
+    runtime.connections.set("remote", { agent: connection });
     const { result } = renderHook(() => useAgentSkills("remote"), { wrapper });
     await act(() => result.current.uninstall());
     const message = `${i18n.t("settings.host.skills.uninstallFailed")} ${detail}`;
@@ -143,7 +140,7 @@ describe("host agent skills", () => {
         .fn()
         .mockRejectedValue(new Error("socket closed\n    at sendRequest")),
     };
-    runtime.connections.set("remote", connection);
+    runtime.connections.set("remote", { agent: connection });
     const { result } = renderHook(() => useAgentSkills("remote"), { wrapper });
     await act(() => result.current.reconcile());
     const feedback = `${i18n.t("settings.host.skills.updateFailed")} ${i18n.t("settings.host.skills.retryConnection")}`;
@@ -183,7 +180,7 @@ describe("host agent skills", () => {
       selectionSaved: false,
       targets: { available: ["agents", "claude"], selected: ["agents", "claude"] },
     };
-    vi.spyOn(connection, "getAgentSkillsStatus").mockResolvedValue(initial);
+    vi.spyOn(connection.agent, "getAgentSkillsStatus").mockResolvedValue(initial);
     runtime.connections.set("remote", connection);
     render(<AgentSkillsSection serverId="remote" />, { wrapper });
     fireEvent.click(
@@ -240,7 +237,7 @@ describe("host agent skills", () => {
         .fn()
         .mockRejectedValue(new Error("socket closed at sendRequest")),
     };
-    runtime.connections.set("remote", connection);
+    runtime.connections.set("remote", { agent: connection });
     render(<AgentSkillsSection serverId="remote" />, { wrapper });
     const choose = screen.getByRole("button", { name: i18n.t("settings.host.skills.choose") });
     await waitFor(() => expect(choose.hasAttribute("disabled")).toBe(false));
@@ -264,8 +261,8 @@ describe("host agent skills", () => {
         selection: { mode: "all" },
       })),
     };
-    runtime.connections.set("local", local);
-    runtime.connections.set("remote", remote);
+    runtime.connections.set("local", { agent: local });
+    runtime.connections.set("remote", { agent: remote });
 
     const { result } = renderHook(() => useAgentSkills("remote"), { wrapper });
     await waitFor(() => expect(result.current.status?.available).toEqual(["byspace"]));

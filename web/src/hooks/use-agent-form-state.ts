@@ -36,7 +36,7 @@ import {
   type FormState,
   type ProviderModelsByProvider,
 } from "@/provider-selection/resolve-agent-form";
-import type { MaterializedAgentProfile } from "@/agent-profiles";
+import type { MaterializedAgentProfile } from "@/agent-profiles/internal/materialize-profile";
 
 export type { FormInitialValues } from "@/provider-selection/resolve-agent-form";
 

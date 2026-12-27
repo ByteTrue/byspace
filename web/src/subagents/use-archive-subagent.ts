@@ -3,7 +3,7 @@ import { useToast } from "@/contexts/toast-context";
 import { useArchiveAgent } from "@/hooks/use-archive-agent";
 import { useSessionStore } from "@/stores/session-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
-import { toErrorMessage } from "@/lib/error-messages";
+import { showUnexpectedArchiveError } from "@/agent-archive/archive-agent-failure-toast";
 import { requestArchiveSubagent, type ResolveArchiveSubagentDialogInput } from "./archive-subagent";
 
 export { resolveArchiveSubagentDialog, requestArchiveSubagent } from "./archive-subagent";
@@ -31,11 +31,10 @@ export function useArchiveSubagent(input: UseArchiveSubagentInput): (subagentId:
             useSessionStore.getState().sessions[serverId]?.agents?.get(id),
           confirm: confirmDialog,
           archiveAgent,
-          reportError: (error) => {
-            toast.error(toErrorMessage(error));
-          },
         },
-      );
+      ).catch(() => {
+        showUnexpectedArchiveError(toast, { serverId, agentId: subagentId });
+      });
     },
     [archiveAgent, serverId, toast],
   );

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/authz"
 	"github.com/ByteTrue/byspace/internal/home"
 )
 
@@ -117,12 +118,7 @@ func notifyMCPListeners(listeners []func()) {
 }
 
 func isValidMCPPermission(permission string) bool {
-	switch permission {
-	case "daemon.read", "daemon.manage", "tunnel.manage", "access.manage",
-		"workspace.read", "workspace.write", "workspace.manage", "automation.manage":
-		return true
-	}
-	return false
+	return authz.IsDaemonPermission(permission)
 }
 
 func parseStoredMCPCredential(raw json.RawMessage) *mcpStoredCredential {

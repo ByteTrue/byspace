@@ -1,11 +1,45 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/authz"
 )
+
+// sessionContextForSink resolves the immutable principal snapshot for a connection. Every real
+// admission path registers before dispatch, so an unknown or detached sink has no grant. Direct
+// handler entry points that never registered any connection keep the local-owner default.
+func (s *Server) sessionContextForSink(sink frameSink) SessionContext {
+	if s == nil || sink == nil {
+		return SessionContext{}
+	}
+	if s.connectionRegistry != nil {
+		if context, ok := s.connectionRegistry.snapshot(sink); ok {
+			return context
+		}
+	}
+	s.mu.Lock()
+	perms, hasPerms := s.sinkPermissions[sink]
+	scope := cloneSessionAccessScope(s.sinkScopes[sink])
+	s.mu.Unlock()
+	initialized := s.connectionRegistry.hasRegistered()
+	if hasPerms || scope != nil {
+		return SessionContext{principal: newPrincipal("", "", "", "", "", perms, scope), admitted: true}
+	}
+	if initialized {
+		return SessionContext{}
+	}
+	return SessionContext{principal: newPrincipal("owner", "", "", "", "", authz.OwnerPermissions(), nil), admitted: true}
+}
+
+func (s *Server) requestSessionContext(ctx context.Context, sink frameSink) SessionContext {
+	if snapshot, ok := requestSessionContextFrom(ctx); ok {
+		return snapshot
+	}
+	return s.sessionContextForSink(sink)
+}
 
 // authorizationForSink returns the principal a connection acts as.
 //
@@ -14,13 +48,36 @@ import (
 // connection that arrived through the relay will carry its granted permissions instead (that is
 // where a restricted principal comes from), so the seam exists now and defaults to owner.
 func (s *Server) authorizationForSink(sink frameSink) *authz.Authorization {
-	s.mu.Lock()
-	perms, ok := s.sinkPermissions[sink]
-	s.mu.Unlock()
-	if ok {
-		return authz.New(perms)
+	snapshot := s.sessionContextForSink(sink)
+	return snapshot.Principal().Authorization()
+}
+
+func (s *Server) authorizationForRequest(ctx context.Context, sink frameSink) *authz.Authorization {
+	snapshot := s.requestSessionContext(ctx, sink)
+	return snapshot.Principal().Authorization()
+}
+
+// outboundMessageAllowed applies the receive side of the semantic permission table. Status is
+// also the handshake and operation-outcome envelope: server_info and correlated status replies
+// must reach the admitted connection even when it does not hold daemon.read, while broadcast
+// statuses such as daemon_config_changed remain permission-filtered.
+func (s *Server) outboundMessageAllowed(ctx context.Context, sink frameSink, msgType string, payload any) bool {
+	if msgType == "status" && outboundStatusEnvelopeDelivered(payload) {
+		return true
 	}
-	return authz.NewOwner()
+	return s.authorizationForRequest(ctx, sink).AllowsOutbound(msgType)
+}
+
+func outboundStatusEnvelopeDelivered(payload any) bool {
+	fields, ok := scopePayloadMap(payload)
+	if !ok {
+		return false
+	}
+	if status, _ := fields["status"].(string); status == "server_info" {
+		return true
+	}
+	_, correlated := fields["requestId"]
+	return correlated
 }
 
 var agentCredentialPermissions = []string{"workspace.read", "workspace.write"}
@@ -36,6 +93,11 @@ func (s *Server) bindSinkAgentIdentity(sink frameSink, agentID string) {
 	s.sinkAgentIDs[sink] = agentID
 	s.sinkPermissions[sink] = append([]string(nil), agentCredentialPermissions...)
 	s.mu.Unlock()
+	if s.connectionRegistry != nil {
+		s.connectionRegistry.updatePrincipal(sink, func(principal Principal) Principal {
+			return newPrincipal("agent:"+agentID, "", "", "", "agent_credential", agentCredentialPermissions, principal.Scope())
+		})
+	}
 }
 
 func (s *Server) bindAgentCredential(sink frameSink, credential string) bool {
@@ -69,19 +131,31 @@ func (s *Server) verifiedChiefActor(sink frameSink, claimed string, requireBound
 
 // SetSinkPermissions grants a connection a permission set, replacing the owner default.
 func (s *Server) SetSinkPermissions(sink frameSink, permissions []string) {
+	permissions = clonePermissionList(permissions)
+	effective := permissions
+	if s.connectionRegistry != nil {
+		if updated, ok := s.connectionRegistry.updatePrincipal(sink, func(principal Principal) Principal {
+			return principal.withPermissions(permissions)
+		}); ok {
+			effective = updated.Permissions()
+		}
+	}
 	s.mu.Lock()
 	if s.sinkPermissions == nil {
 		s.sinkPermissions = make(map[frameSink][]string)
 	}
-	s.sinkPermissions[sink] = permissions
+	if ceiling, ok := s.sinkPermissionCeilings[sink]; ok && ceiling != nil {
+		effective = intersectHostPermissions(effective, ceiling)
+	}
+	s.sinkPermissions[sink] = clonePermissionList(effective)
 	if session := s.sinkClients[sink]; session != nil {
-		session.Permissions = clonePermissionList(permissions)
+		s.syncClientSessionPermissionsLocked(session)
 	}
 	s.mu.Unlock()
 }
 
-// relayAuthPending marks a connection that arrived through the relay and has not yet proven a
-// password inside the encrypted channel. Until it does, the connection holds no permissions at all.
+// relayAuthPending marks a connection that arrived through the relay and has not completed hello
+// admission inside the encrypted channel. Until it does, the connection holds no permissions at all.
 func (s *Server) relayAuthPending(sink frameSink) {
 	s.mu.Lock()
 	if s.relayAuthPending_ == nil {
@@ -91,7 +165,7 @@ func (s *Server) relayAuthPending(sink frameSink) {
 	s.mu.Unlock()
 }
 
-// relayAuthResolved reports whether a relay connection still owes a password, and clears the mark.
+// relayAuthResolved reports whether a relay connection still owes hello admission, and clears the mark.
 func (s *Server) relayAuthResolved(sink frameSink) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -102,7 +176,7 @@ func (s *Server) relayAuthResolved(sink frameSink) bool {
 	return true
 }
 
-// relayAuthIsPending reports whether this socket still has to prove a password.
+// relayAuthIsPending reports whether this socket still has to complete hello admission.
 //
 // Relay sockets always do; their hello resolves it.
 func (s *Server) relayAuthIsPending(sink frameSink) bool {

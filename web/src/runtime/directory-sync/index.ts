@@ -1,9 +1,12 @@
 import type {
+  AgentClient,
   DaemonConnection,
   FetchAgentsEntry,
   FetchAgentsOptions,
   FetchAgentTimelineOptions,
   FetchAgentTimelinePayload,
+  HostClient,
+  WorkspaceGitClient,
 } from "@/daemon/daemon-connection";
 import { fetchAgentTimelineOnce } from "@/timeline/fetch-agent-timeline-once";
 import {
@@ -16,6 +19,7 @@ import {
 } from "@/stores/session-store";
 import type { AgentDirectoryDelta } from "@/runtime/directory-sync/agent-directory-sync";
 import { AgentDirectoryReplica } from "./agent-replica";
+import { DirectoryProjectionTransaction } from "./session-projection";
 import {
   WorkspaceDirectoryReplica,
   type WorkspaceDirectoryDelta,
@@ -26,7 +30,7 @@ import {
   type DirectorySourceToken,
   type DirectoryTransaction,
 } from "./transaction";
-import { workspaceLabels } from "@/workspace-labels";
+import { createInertDirectorySyncPorts, type DirectorySyncPorts } from "./ports";
 import type {
   CachedDirectory,
   CachedWorkspace,
@@ -51,7 +55,7 @@ interface AgentSnapshot {
 
 function applyWorkspaceSnapshotPage(
   snapshot: WorkspaceDirectorySnapshot,
-  payload: Awaited<ReturnType<DaemonConnection["fetchWorkspaces"]>>,
+  payload: Awaited<ReturnType<WorkspaceGitClient["fetchWorkspaces"]>>,
   firstPage: boolean,
 ): void {
   if (firstPage && payload.sync?.mode !== "changes") snapshot.workspaces.clear();
@@ -79,8 +83,24 @@ function applyWorkspaceSnapshotPage(
   }
 }
 
+export interface DirectoryDaemonConnection {
+  host: Pick<HostClient, "on">;
+  agent: Pick<AgentClient, "fetchAgents" | "fetchAgentTimeline">;
+  workspaceGit: Pick<
+    WorkspaceGitClient,
+    | "fetchWorkspaces"
+    | "listProjects"
+    | "listWorkspaceLabels"
+    | "setWorkspaceLabel"
+    | "updateWorkspaceLabel"
+    | "deleteWorkspaceLabel"
+    | "inspectWorkspaceLabelDelete"
+  >;
+  subscribeRawMessages: DaemonConnection["subscribeRawMessages"];
+}
+
 export interface DirectoryConnection {
-  daemonConnection: DaemonConnection | null;
+  daemonConnection: DirectoryDaemonConnection | null;
   status: "online" | "offline";
   source: DirectorySourceToken;
 }
@@ -125,7 +145,7 @@ export class DirectorySync {
     source: { connectionGeneration: 0, connectionEpoch: 0 },
   };
   private unsubscribe: (() => void) | null = null;
-  private timelineReader: Pick<DaemonConnection, "fetchAgentTimeline"> | null = null;
+  private timelineReader: Pick<AgentClient, "fetchAgentTimeline"> | null = null;
   private readonly abortSessionWaits = new Set<() => void>();
   private cacheLoad: Promise<void> | null = null;
   private cacheAccepted = false;
@@ -136,6 +156,7 @@ export class DirectorySync {
   private demandRefresh: Promise<void> | null = null;
   private satisfiedDemandSource: DirectorySourceToken | null = null;
   private cursors: DirectoryCheckpoint = {};
+  private pendingDirectoryPersistence: { mutations: DirectoryReplicaMutation[] } | null = null;
 
   constructor(
     private readonly serverId: string,
@@ -146,11 +167,23 @@ export class DirectorySync {
       markAgentError: (error: string) => void;
     },
     private readonly checkpoints?: DirectoryCheckpointStorage,
+    private readonly ports: DirectorySyncPorts = createInertDirectorySyncPorts(),
   ) {
     const persist = (mutations: readonly DirectoryReplicaMutation[]) =>
-      this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
-    this.agents = new AgentDirectoryReplica(serverId, callbacks.onAgentStoppedRunning, persist);
-    this.workspaces = new WorkspaceDirectoryReplica(serverId);
+      this.persistMutations(mutations);
+    this.agents = new AgentDirectoryReplica(
+      serverId,
+      callbacks.onAgentStoppedRunning,
+      persist,
+      ports,
+    );
+    this.workspaces = new WorkspaceDirectoryReplica(serverId, ports);
+  }
+
+  private transaction(): DirectoryProjectionTransaction {
+    return new DirectoryProjectionTransaction((serverId, state) => {
+      this.ports.saveOutbox(serverId, state);
+    });
   }
 
   connectionChanged(connection: DirectoryConnection): boolean {
@@ -166,7 +199,7 @@ export class DirectorySync {
     this.flushAbortedTransactions();
     this.unsubscribe?.();
     this.unsubscribe = null;
-    workspaceLabels.disconnect(this.serverId);
+    this.ports.workspaceLabels.disconnect(this.serverId);
     this.connection = connection;
     this.timelineReader = null;
     this.abortPendingSessionWaits();
@@ -174,40 +207,46 @@ export class DirectorySync {
     const daemonConnection = connection.daemonConnection;
     const source = connection.source;
     const subscriptions = [
-      daemonConnection.on("agent_update", (message) => {
+      daemonConnection.host.on("agent_update", (message) => {
         if (message.type !== "agent_update" || !this.isCurrent(daemonConnection, source)) return;
         this.revision += 1;
         const recorded = this.agentTransactions.record(source, message.payload);
         if (!recorded) {
-          this.agents.applyDelta(message.payload);
-          this.noteLiveCursor("agents", message.payload);
-          this.persistCheckpoint();
+          this.commitDirectoryPersistence(() => {
+            this.agents.applyDelta(message.payload);
+            this.noteLiveCursor("agents", message.payload);
+            this.persistCheckpoint();
+          });
         }
       }),
-      daemonConnection.on("workspace_update", (message) => {
+      daemonConnection.host.on("workspace_update", (message) => {
         if (message.type !== "workspace_update" || !this.isCurrent(daemonConnection, source))
           return;
         this.revision += 1;
         this.workspaceRevision += 1;
         const recorded = this.workspaceTransactions.record(source, message.payload);
         if (!recorded) {
-          this.applyWorkspaceDelta(message.payload);
-          this.noteLiveCursor("workspaces", message.payload);
-          this.persistCheckpoint();
+          this.commitDirectoryPersistence(() => {
+            this.applyWorkspaceDelta(message.payload);
+            this.noteLiveCursor("workspaces", message.payload);
+            this.persistCheckpoint();
+          });
         }
       }),
-      daemonConnection.on("project.update", (message) => {
+      daemonConnection.host.on("project.update", (message) => {
         if (message.type !== "project.update" || !this.isCurrent(daemonConnection, source)) return;
         this.revision += 1;
         this.workspaceRevision += 1;
         const recorded = this.workspaceTransactions.record(source, message.payload);
         if (!recorded) {
-          this.applyWorkspaceDelta(message.payload);
-          this.noteLiveCursor("projects", message.payload);
-          this.persistCheckpoint();
+          this.commitDirectoryPersistence(() => {
+            this.applyWorkspaceDelta(message.payload);
+            this.noteLiveCursor("projects", message.payload);
+            this.persistCheckpoint();
+          });
         }
       }),
-      daemonConnection.on("script_status_update", (message) => {
+      daemonConnection.host.on("script_status_update", (message) => {
         if (message.type !== "script_status_update" || !this.isCurrent(daemonConnection, source))
           return;
         this.revision += 1;
@@ -218,22 +257,28 @@ export class DirectorySync {
         };
         const recorded = this.workspaceTransactions.record(source, delta);
         if (!recorded) {
-          this.applyWorkspaceDelta(delta);
-          this.persistCheckpoint();
+          this.commitDirectoryPersistence(() => {
+            this.applyWorkspaceDelta(delta);
+            this.persistCheckpoint();
+          });
         }
       }),
-      daemonConnection.on("agent_deleted", (message) => {
+      daemonConnection.host.on("agent_deleted", (message) => {
         if (message.type === "agent_deleted" && this.isCurrent(daemonConnection, source)) {
           this.revision += 1;
-          this.agents.remove(message.payload.agentId);
-          this.persistCheckpoint();
+          this.commitDirectoryPersistence(() => {
+            this.agents.remove(message.payload.agentId);
+            this.persistCheckpoint();
+          });
         }
       }),
-      daemonConnection.on("agent_archived", (message) => {
+      daemonConnection.host.on("agent_archived", (message) => {
         if (message.type === "agent_archived" && this.isCurrent(daemonConnection, source)) {
           this.revision += 1;
-          this.agents.archive(message.payload.agentId, message.payload.archivedAt);
-          this.persistCheckpoint();
+          this.commitDirectoryPersistence(() => {
+            this.agents.archive(message.payload.agentId, message.payload.archivedAt);
+            this.persistCheckpoint();
+          });
         }
       }),
     ];
@@ -277,7 +322,7 @@ export class DirectorySync {
     this.timelineReader = null;
     this.fullDemandSources.clear();
     this.routeDemandIds.clear();
-    workspaceLabels.disconnect(this.serverId);
+    this.ports.workspaceLabels.disconnect(this.serverId);
   }
 
   private hasDemand(): boolean {
@@ -369,10 +414,12 @@ export class DirectorySync {
       const cached = await checkpoints.readDirectory(this.serverId);
       if (this.cacheAccepted) return;
       if (!useSessionStore.getState().sessions[this.serverId]) return;
-      this.agents.commitCached(cached.agents);
-      this.workspaces.commitCached(cached);
       if (this.revision === revision) this.cursors = cached.checkpoint ?? {};
       this.cacheAccepted = true;
+      const transaction = this.transaction();
+      this.agents.commitCached(cached.agents, transaction);
+      this.workspaces.commitCached(cached, transaction);
+      transaction.commit(this.serverId);
     })();
     return this.cacheLoad;
   }
@@ -405,7 +452,7 @@ export class DirectorySync {
   }
 
   private async readTimeline(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     agentId: string,
     request?: FetchAgentTimelineOptions,
   ): Promise<FetchAgentTimelinePayload> {
@@ -415,18 +462,20 @@ export class DirectorySync {
     // Timeline listeners can drain a restored queue before the RPC promise resolves.
     // Publish this page's agent first so they never act on a cached idle turn.
     const unsubscribe = connection.subscribeRawMessages((message) => {
-      if (message.type !== "fetch_agent_timeline_response" || reader !== this.timelineReader)
-        return;
+      if (message.type !== "agent.timeline.get.response" || reader !== this.timelineReader) return;
       const page = message.payload;
       if (page.requestId !== requestId || page.agentId !== agentId || page.error || !page.agent)
         return;
-      if (this.agents.submitTimelineAgent(token, page.agent)) {
-        this.revision += 1;
-        this.persistCheckpoint();
-      }
+      const agent = page.agent;
+      this.commitDirectoryPersistence(() => {
+        if (this.agents.submitTimelineAgent(token, agent)) {
+          this.revision += 1;
+          this.persistCheckpoint();
+        }
+      });
     });
     try {
-      return await connection.fetchAgentTimeline(agentId, { ...request, requestId });
+      return await connection.agent.fetchAgentTimeline(agentId, { ...request, requestId });
     } finally {
       unsubscribe();
     }
@@ -476,14 +525,21 @@ export class DirectorySync {
       }
       const deltas = completion.deltas;
       this.revision += 1;
-      const agents = this.commitAgentSnapshot(completion.snapshot, deltas);
-      this.persistAgentCursors(completion.snapshot, completion.deltas);
-      this.persistCheckpoint();
+      const committedAgents = this.commitDirectoryPersistence(() => {
+        const agents = this.commitAgentSnapshot(completion.snapshot, deltas);
+        this.persistAgentCursors(completion.snapshot, completion.deltas);
+        this.persistCheckpoint();
+        return agents;
+      });
       this.callbacks.markAgentReady();
-      return { agents, subscriptionId: completion.snapshot.subscriptionId };
+      return { agents: committedAgents, subscriptionId: completion.snapshot.subscriptionId };
     } catch (error) {
       const deltas = this.agentTransactions.fail(transaction);
-      if (deltas) for (const delta of deltas) this.agents.applyDelta(delta);
+      if (deltas) {
+        this.commitDirectoryPersistence(() => {
+          for (const delta of deltas) this.agents.applyDelta(delta);
+        });
+      }
       if (!(error instanceof DirectoryRefreshSupersededError)) {
         this.callbacks.markAgentError(error instanceof Error ? error.message : String(error));
       }
@@ -523,13 +579,17 @@ export class DirectorySync {
       this.completeWorkspaceRefresh(daemonConnection, source, transaction);
     } catch (error) {
       const deltas = this.workspaceTransactions.fail(transaction);
-      if (deltas) for (const delta of deltas) this.applyWorkspaceDelta(delta);
+      if (deltas) {
+        this.commitDirectoryPersistence(() => {
+          for (const delta of deltas) this.applyWorkspaceDelta(delta);
+        });
+      }
       throw error;
     }
   }
 
   private async fetchWorkspaceSnapshot(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
     transaction: DirectoryTransaction<WorkspaceDirectorySnapshot, WorkspaceDirectoryDelta>,
     initialSubscribe: boolean,
@@ -537,7 +597,7 @@ export class DirectorySync {
     let cursor: string | null = null;
     let subscribe = initialSubscribe;
     while (true) {
-      const payload = await connection.fetchWorkspaces({
+      const payload = await connection.workspaceGit.fetchWorkspaces({
         sort: [{ key: "activity_at", direction: "desc" }],
         ...(subscribe ? { subscribe: {} } : {}),
         page: cursor ? { limit: PAGE_LIMIT, cursor } : { limit: PAGE_LIMIT },
@@ -566,12 +626,12 @@ export class DirectorySync {
 
   async connectWorkspaceLabels(): Promise<void> {
     const { daemonConnection } = this.requireOnline();
-    await workspaceLabels.connect({ serverId: this.serverId, connection: daemonConnection });
+    await this.ports.workspaceLabels.connect(this.serverId, daemonConnection);
   }
 
   acceptWorkspaces(workspaces: readonly WorkspaceDescriptor[]): void {
     const mutations = this.workspaces.acceptWorkspaces(workspaces);
-    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
+    this.persistMutations(mutations);
   }
 
   archiveAgent(agentId: string, archivedAt: string): void {
@@ -584,12 +644,12 @@ export class DirectorySync {
 
   acceptProject(project: ProjectDescriptor): void {
     const mutations = this.workspaces.acceptProject(project);
-    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
+    this.persistMutations(mutations);
   }
 
   removeWorkspace(workspaceId: string): void {
     const mutations = this.workspaces.removeWorkspaceSnapshot(workspaceId);
-    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
+    this.persistMutations(mutations);
   }
 
   markWorkspacesHydrated(hydrated: boolean): void {
@@ -597,7 +657,7 @@ export class DirectorySync {
   }
 
   private async fetchAgents(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
     transaction: DirectoryTransaction<AgentSnapshot, AgentDirectoryDelta>,
     input: RefreshAgentDirectoryInput,
@@ -606,7 +666,7 @@ export class DirectorySync {
     let subscribe = input.subscribe;
     while (true) {
       const limit = input.page?.limit ?? PAGE_LIMIT;
-      const payload = await connection.fetchAgents({
+      const payload = await connection.agent.fetchAgents({
         ...(input.filter ? { filter: input.filter } : { scope: "active" as const }),
         sort: AGENT_SORT,
         ...(subscribe ? { subscribe } : {}),
@@ -625,7 +685,7 @@ export class DirectorySync {
   }
 
   private assertAgentTransactionCurrent(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
     transaction: DirectoryTransaction<AgentSnapshot, AgentDirectoryDelta>,
   ): void {
@@ -635,7 +695,7 @@ export class DirectorySync {
   }
 
   private assertWorkspaceTransactionCurrent(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
     transaction: DirectoryTransaction<WorkspaceDirectorySnapshot, WorkspaceDirectoryDelta>,
   ): void {
@@ -644,7 +704,10 @@ export class DirectorySync {
     }
   }
 
-  private requireOnline(): { daemonConnection: DaemonConnection; source: DirectorySourceToken } {
+  private requireOnline(): {
+    daemonConnection: DirectoryDaemonConnection;
+    source: DirectorySourceToken;
+  } {
     const connection = this.getOnlineConnection();
     if (!connection) {
       throw new Error(`Host ${this.serverId} is not connected`);
@@ -653,7 +716,7 @@ export class DirectorySync {
   }
 
   private getOnlineConnection(): {
-    daemonConnection: DaemonConnection;
+    daemonConnection: DirectoryDaemonConnection;
     source: DirectorySourceToken;
   } | null {
     if (!this.connection.daemonConnection || this.connection.status !== "online") return null;
@@ -688,11 +751,13 @@ export class DirectorySync {
   }
 
   private async fetchProjectSnapshot(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
     transaction: DirectoryTransaction<WorkspaceDirectorySnapshot, WorkspaceDirectoryDelta>,
   ): Promise<void> {
-    const payload = await connection.listProjects({ sync: this.readCursors().projects ?? {} });
+    const payload = await connection.workspaceGit.listProjects({
+      sync: this.readCursors().projects ?? {},
+    });
     this.assertWorkspaceTransactionCurrent(connection, source, transaction);
     // A snapshot response is as of its send time; buffered live deltas may be
     // newer. Keep the store's rows so replaying those deltas stays authoritative.
@@ -723,7 +788,7 @@ export class DirectorySync {
   }
 
   private completeWorkspaceRefresh(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
     transaction: DirectoryTransaction<WorkspaceDirectorySnapshot, WorkspaceDirectoryDelta>,
   ): void {
@@ -751,20 +816,22 @@ export class DirectorySync {
       if (mutation.kind === "workspace") workspaceIds.add(mutation.id);
       if (mutation.kind === "project") projectIds.add(mutation.id);
     }
-    this.persistWorkspaceChanges(previous, workspaceIds, projectIds);
-    for (const [entity, cursor] of Object.entries(completion.snapshot.syncCursors ?? {})) {
-      if (cursor) this.writeCursor(entity as "projects" | "workspaces", cursor);
-    }
-    for (const delta of completion.deltas) {
-      if (delta.kind === "script_status") continue;
-      const entity = "projectId" in delta || "project" in delta ? "projects" : "workspaces";
-      this.noteLiveCursor(entity, delta);
-    }
-    this.persistCheckpoint();
+    this.commitDirectoryPersistence(() => {
+      this.persistWorkspaceChanges(previous, workspaceIds, projectIds);
+      for (const [entity, cursor] of Object.entries(completion.snapshot.syncCursors ?? {})) {
+        if (cursor) this.writeCursor(entity as "projects" | "workspaces", cursor);
+      }
+      for (const delta of completion.deltas) {
+        if (delta.kind === "script_status") continue;
+        const entity = "projectId" in delta || "project" in delta ? "projects" : "workspaces";
+        this.noteLiveCursor(entity, delta);
+      }
+      this.persistCheckpoint();
+    });
   }
 
   private persistCheckpoint(): void {
-    this.checkpoints?.commitDirectoryMutations(this.serverId, [], this.cursors);
+    this.persistMutations([]);
   }
 
   private readWorkspaceState(): WorkspaceDirectorySnapshot {
@@ -773,7 +840,32 @@ export class DirectorySync {
 
   private applyWorkspaceDelta(delta: WorkspaceDirectoryDelta): void {
     const mutations = this.workspaces.applyDelta(delta);
-    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
+    this.persistMutations(mutations);
+  }
+
+  private persistMutations(mutations: readonly DirectoryReplicaMutation[]): void {
+    if (this.pendingDirectoryPersistence) {
+      this.pendingDirectoryPersistence.mutations.push(...mutations);
+      return;
+    }
+    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations, this.cursors);
+  }
+
+  private commitDirectoryPersistence<T>(operation: () => T): T {
+    const outermost = this.pendingDirectoryPersistence === null;
+    const buffer = this.pendingDirectoryPersistence ?? { mutations: [] };
+    if (outermost) this.pendingDirectoryPersistence = buffer;
+    try {
+      const result = operation();
+      if (outermost) {
+        this.pendingDirectoryPersistence = null;
+        this.checkpoints?.commitDirectoryMutations(this.serverId, buffer.mutations, this.cursors);
+      }
+      return result;
+    } catch (error) {
+      if (outermost) this.pendingDirectoryPersistence = null;
+      throw error;
+    }
   }
 
   private persistWorkspaceChanges(
@@ -794,12 +886,12 @@ export class DirectorySync {
       if (value) mutations.push({ kind: "project", type: "upsert", id, value });
       else if (previous.projects.has(id)) mutations.push({ kind: "project", type: "delete", id });
     }
-    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
+    this.persistMutations(mutations);
   }
 
   private recordAgentSync(
     snapshot: AgentSnapshot,
-    sync: Awaited<ReturnType<DaemonConnection["fetchAgents"]>>["sync"],
+    sync: Awaited<ReturnType<AgentClient["fetchAgents"]>>["sync"],
   ): void {
     if (!sync) return;
     snapshot.syncMode = sync.mode;
@@ -832,7 +924,7 @@ export class DirectorySync {
     this.cursors = { ...current, [entity]: cursor };
   }
 
-  private isCurrent(connection: DaemonConnection, source: DirectorySourceToken): boolean {
+  private isCurrent(connection: DirectoryDaemonConnection, source: DirectorySourceToken): boolean {
     return (
       this.connection.daemonConnection === connection &&
       this.connection.status === "online" &&
@@ -842,7 +934,7 @@ export class DirectorySync {
   }
 
   private async waitForSession(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
   ): Promise<void> {
     await this.waitForSessionState(connection, source, () =>
@@ -851,7 +943,7 @@ export class DirectorySync {
   }
 
   private async waitForSessionMetadata(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
   ): Promise<void> {
     await this.waitForSessionState(connection, source, () => {
@@ -861,7 +953,7 @@ export class DirectorySync {
   }
 
   private async waitForSessionState(
-    connection: DaemonConnection,
+    connection: DirectoryDaemonConnection,
     source: DirectorySourceToken,
     matches: () => boolean,
   ): Promise<void> {
@@ -891,7 +983,10 @@ export class DirectorySync {
     });
   }
 
-  private hasMatchingSession(connection: DaemonConnection, source: DirectorySourceToken): boolean {
+  private hasMatchingSession(
+    connection: DirectoryDaemonConnection,
+    source: DirectorySourceToken,
+  ): boolean {
     const session = useSessionStore.getState().sessions[this.serverId];
     return (
       session?.connection === connection &&
@@ -900,8 +995,10 @@ export class DirectorySync {
   }
 
   private flushAbortedTransactions(): void {
-    for (const delta of this.agentTransactions.abort()) this.agents.applyDelta(delta);
-    for (const delta of this.workspaceTransactions.abort()) this.applyWorkspaceDelta(delta);
+    this.commitDirectoryPersistence(() => {
+      for (const delta of this.agentTransactions.abort()) this.agents.applyDelta(delta);
+      for (const delta of this.workspaceTransactions.abort()) this.applyWorkspaceDelta(delta);
+    });
   }
 
   private abortPendingSessionWaits(): void {

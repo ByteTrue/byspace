@@ -195,7 +195,7 @@ func TestFinishNotificationStopsOnShutdown(t *testing.T) {
 		// Keep the background tasks and their WaitGroup on the same virtual clock.
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		server := &Server{store: srv.store, agents: make(map[string]*managedPi), bgCtx: ctx}
+		server := &Server{store: srv.store, agentRuntime: agentRuntime{agents: make(map[string]*managedAgent)}, bgCtx: ctx}
 		parent := installNotificationParent(t, server, nil)
 		if err := parent.Prompt(t.Context(), "withhold synthetic user message until interrupted", nil); err != nil {
 			t.Fatal(err)

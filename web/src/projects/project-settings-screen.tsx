@@ -23,7 +23,7 @@ import type {
   BySpaceConfigRevision,
   ProjectConfigRpcError,
 } from "@/protocol/messages";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { AgentClient, WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { Button } from "@/ui/button";
 import {
   InfoHoverCard,
@@ -36,7 +36,7 @@ import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-s
 import { ProjectEditSheet } from "@/projects/project-edit-sheet";
 import { SettingsTextArea } from "@/widgets/settings-textarea";
 import { SelectField } from "@/widgets/select-field";
-import { SettingsGroup } from "@/components/settings/headings/settings-group";
+import { SettingsGroup } from "@/widgets/settings-group";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { persistAppSettings, useSettings } from "@/hooks/use-settings";
 import { useProjects } from "@/hooks/use-projects";
@@ -114,7 +114,18 @@ const METADATA_PROMPT_FIELDS: Record<MetadataPromptKey, MetadataPromptField> = {
 const WORKTREE_DOCS_URL = "https://github.com/ByteTrue/byspace/blob/main/public-docs/worktrees.md";
 const PROJECT_SETUP_SKILL_NAME = "byspace-project-setup";
 
-type ReadProjectConfigData = Awaited<ReturnType<DaemonConnection["readProjectConfig"]>>;
+type ReadProjectConfigData = Awaited<ReturnType<WorkspaceGitClient["readProjectConfig"]>>;
+
+interface ProjectSettingsConnection {
+  workspaceGit: Pick<
+    WorkspaceGitClient,
+    "readProjectConfig" | "writeProjectConfig" | "renameProject" | "setProjectIcon"
+  >;
+  agent: Pick<
+    AgentClient,
+    "getAgentSkillsStatus" | "saveAgentSkillsSelection" | "reconcileAgentSkills"
+  >;
+}
 
 export interface ProjectSettingsScreenProps {
   serverId: string;
@@ -370,7 +381,7 @@ function DefaultBaseBranchSection({ project }: { project: ProjectSummary }) {
     [defaultHostByProject, project.hosts, project.viewKey],
   );
   const serverId = targetHost?.serverId ?? "";
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
   const isConnected = useHostRuntimeIsConnected(serverId);
 
   const branchesQuery = useQuery({
@@ -502,7 +513,7 @@ function BackToProjectsButton({ onPress }: { onPress: () => void }) {
 interface ProjectSettingsBodyProps {
   project: ProjectSummary;
   selectedHost: ProjectHostEntry;
-  connection: DaemonConnection;
+  connection: ProjectSettingsConnection;
   isHostGone: boolean;
   onBackToProjects: () => void;
   showBackToProjects: boolean;
@@ -531,7 +542,7 @@ function ProjectSettingsBody({
 
   const readQuery = useQuery({
     queryKey,
-    queryFn: () => connection.readProjectConfig(selectedHost.repoRoot),
+    queryFn: () => connection.workspaceGit.readProjectConfig(selectedHost.repoRoot),
     retry: false,
   });
   const refetchProjectConfig = readQuery.refetch;
@@ -611,7 +622,7 @@ function ProjectSettingsBody({
         serverId={selectedHost.serverId}
         projectId={selectedHost.projectId}
         projectViewKey={project.viewKey}
-        connection={connection}
+        connection={connection.workspaceGit}
         snapshot={editSnapshot}
       />
 
@@ -645,7 +656,7 @@ interface RenderContentInput {
   readError: ProjectConfigRpcError | null;
   selectedHost: ProjectHostEntry;
   queryKey: readonly [string, string, string];
-  connection: DaemonConnection;
+  connection: ProjectSettingsConnection;
   onReload: () => void;
   isHostGone: boolean;
   onBackToProjects: () => void;
@@ -798,7 +809,7 @@ interface ProjectConfigFormProps {
   selectedHost: ProjectHostEntry;
   repoRoot: string;
   queryKey: readonly [string, string, string];
-  connection: DaemonConnection;
+  connection: ProjectSettingsConnection;
   onReload: () => void;
 }
 
@@ -826,7 +837,7 @@ function ProjectConfigForm({
       config: BySpaceConfigRaw;
       expectedRevision: BySpaceConfigRevision | null;
     }) => {
-      return connection.writeProjectConfig({
+      return connection.workspaceGit.writeProjectConfig({
         repoRoot,
         config: input.config,
         expectedRevision: input.expectedRevision,
@@ -1041,7 +1052,7 @@ function ProjectConfigForm({
   return (
     <div className="flex flex-col">
       <ProjectSetupAgentCard
-        connection={connection}
+        connection={connection.agent}
         hasConfig={revision !== null}
         projectName={projectName}
         selectedHost={selectedHost}
@@ -1213,7 +1224,10 @@ function ProjectConfigForm({
 }
 
 interface ProjectSetupAgentCardProps {
-  connection: DaemonConnection;
+  connection: Pick<
+    AgentClient,
+    "getAgentSkillsStatus" | "saveAgentSkillsSelection" | "reconcileAgentSkills"
+  >;
   hasConfig: boolean;
   projectName: string;
   selectedHost: ProjectHostEntry;

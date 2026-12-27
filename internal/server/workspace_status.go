@@ -1,9 +1,11 @@
 package server
 
 import (
+	"context"
 	"strings"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -128,8 +130,8 @@ func (s *Server) computeWorkspaceStatusState() (map[string]string, map[string]st
 
 func (s *Server) overlayLoadedAgentRecords(active map[string]store.AgentRecord) map[string]int {
 	counts := make(map[string]int, len(active))
+	sessions := make(map[string]providers.ManagedSession)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for id := range active {
 		mp := s.agents[id]
 		if mp == nil {
@@ -140,9 +142,13 @@ func (s *Server) overlayLoadedAgentRecords(active map[string]store.AgentRecord) 
 			active[id] = record
 		}
 		if mp.session != nil {
-			if n := len(mp.session.PendingPermissions()); n > 0 {
-				counts[id] = n
-			}
+			sessions[id] = mp.session
+		}
+	}
+	s.mu.Unlock()
+	for id, session := range sessions {
+		if n := len(session.PendingPermissions()); n > 0 {
+			counts[id] = n
 		}
 	}
 	return counts
@@ -184,7 +190,7 @@ func (s *Server) refreshWorkspaceStatusBuckets() map[string]string {
 	return changed
 }
 
-func (s *Server) publishWorkspaceStatusChanges() {
+func (s *Server) publishWorkspaceStatusChanges(ctx context.Context) {
 	changed := s.refreshWorkspaceStatusBuckets()
 	if len(changed) == 0 {
 		return
@@ -202,7 +208,7 @@ func (s *Server) publishWorkspaceStatusChanges() {
 		if _, ok := changed[ws.WorkspaceID]; !ok {
 			continue
 		}
-		s.broadcastWorkspaceUpsert(ws, projectsByID[ws.ProjectID])
+		s.broadcastWorkspaceUpsertContext(ctx, ws, projectsByID[ws.ProjectID], "")
 	}
 }
 
@@ -279,31 +285,6 @@ func (s *Server) HasActiveAgentWork() bool {
 	if s == nil {
 		return false
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.hasActiveAgentWorkLocked()
-}
-
-func (s *Server) hasActiveAgentWorkLocked() bool {
-	for _, mp := range s.agents {
-		if mp == nil {
-			continue
-		}
-		record := mp.recordSnapshot()
-		if record.ArchivedAt != nil {
-			continue
-		}
-		if record.LastStatus == "running" {
-			return true
-		}
-		// A prompt the daemon admitted and has not handed to the provider yet has no turn and no
-		// status to show, so the admission is the only thing that says work is in flight.
-		if mp.admittedPrompts > 0 {
-			return true
-		}
-		if mp.session != nil && len(mp.session.PendingPermissions()) > 0 {
-			return true
-		}
-	}
-	return false
+	snapshots := s.snapshotAgentRuntimes()
+	return agentRuntimeWorkInProgress(snapshots) || agentSessionWorkPending(snapshots)
 }

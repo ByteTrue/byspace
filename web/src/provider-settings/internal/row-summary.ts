@@ -1,4 +1,4 @@
-import type { TFunction } from "i18next";
+import type { Translate } from "@/i18n/translate";
 import { filterSelectableModels } from "@/provider-selection/model-catalog";
 import type { ProviderEntry } from "./provider-config";
 
@@ -13,7 +13,7 @@ export interface ProviderRowSummary {
  * The one line under a provider's name in a list: why it needs attention, or its version and how
  * many models it offers.
  */
-export function readRowSummary(input: { entry: ProviderEntry; t: TFunction }): ProviderRowSummary {
+export function readRowSummary(input: { entry: ProviderEntry; t: Translate }): ProviderRowSummary {
   const { entry, t } = input;
   if (!entry.enabled) {
     return { text: t("settings.providers.statuses.disabled"), tone: "muted" };

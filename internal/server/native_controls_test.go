@@ -90,7 +90,7 @@ func TestNativeFeatureRejectionDoesNotReplaceSession(t *testing.T) {
 	srv, mp, session := claudeModeServer(t, buildClaudeModeCLI(t), "custom-claude")
 	before, _ := session.GetState(t.Context())
 	sink := &recordingSink{}
-	srv.handleAgentParityOps(t.Context(), sink, "set_agent_feature_request", request(t, map[string]any{
+	srv.handleAgentParityOps(t.Context(), sink, "agent.feature.set.request", request(t, map[string]any{
 		"agentId": mp.recordSnapshot().ID, "featureId": "fast_mode", "value": true,
 	}))
 	response := responsePayload(t, sink)
@@ -136,7 +136,7 @@ func TestClaudeLiveFeaturesRequireNativeAcknowledgement(t *testing.T) {
 				t.Fatal(responsePayload(t, modelSink))
 			}
 			sink := &recordingSink{}
-			srv.handleAgentParityOps(t.Context(), sink, "set_agent_feature_request", request(t, map[string]any{"agentId": mp.recordSnapshot().ID, "featureId": feature, "value": true}))
+			srv.handleAgentParityOps(t.Context(), sink, "agent.feature.set.request", request(t, map[string]any{"agentId": mp.recordSnapshot().ID, "featureId": feature, "value": true}))
 			if responsePayload(t, sink)["accepted"] != true {
 				t.Fatal(responsePayload(t, sink))
 			}
@@ -163,7 +163,7 @@ func TestClaudeFeatureNativeRejectionRollsBack(t *testing.T) {
 	modelSink := &recordingSink{}
 	srv.handleSetAgentModel(t.Context(), modelSink, request(t, map[string]any{"agentId": mp.recordSnapshot().ID, "modelId": "claude-opus-4-6"}))
 	sink := &recordingSink{}
-	srv.handleAgentParityOps(t.Context(), sink, "set_agent_feature_request", request(t, map[string]any{"agentId": mp.recordSnapshot().ID, "featureId": "fast_mode", "value": true}))
+	srv.handleAgentParityOps(t.Context(), sink, "agent.feature.set.request", request(t, map[string]any{"agentId": mp.recordSnapshot().ID, "featureId": "fast_mode", "value": true}))
 	response := responsePayload(t, sink)
 	if response["accepted"] != false || !strings.Contains(response["error"].(string), "flag settings refused by policy") {
 		t.Fatalf("response=%v", response)
@@ -285,7 +285,7 @@ func TestOMPRejectedNativeControlsRemainVisible(t *testing.T) {
 		cfg.MCPServers = nil
 		return providers.StartProviderSession(cfg)
 	}
-	mp, err := srv.startOrGetPiAgent(rec)
+	mp, err := srv.startOrGetAgent(rec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestOMPRejectedNativeControlsRemainVisible(t *testing.T) {
 			case "thinking":
 				srv.handleSetAgentThinking(t.Context(), sink, req)
 			case "feature":
-				srv.handleAgentParityOps(t.Context(), sink, "set_agent_feature_request", req)
+				srv.handleAgentParityOps(t.Context(), sink, "agent.feature.set.request", req)
 			}
 			response := responsePayload(t, sink)
 			if response["accepted"] != false || !strings.Contains(response["error"].(string), "native OMP control refused") {

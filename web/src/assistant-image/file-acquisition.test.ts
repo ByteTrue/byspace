@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { ImageReadInput, ImageReadResult } from "@/daemon/daemon-connection";
-import type { AttachmentMetadata } from "@/attachments/types";
+
 import { createAssistantImageAcquisitionCache } from "./acquisition-cache";
 import {
   createAssistantImageFileAcquisition,
   type AssistantImageFileAcquisitionPort,
   type ImagePreviewInput,
 } from "./file-acquisition";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 class MemoryFileAcquisitionPort implements AssistantImageFileAcquisitionPort {
   readonly reads: ImageReadInput[] = [];

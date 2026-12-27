@@ -9,7 +9,7 @@ import {
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 async function archiveWorkspaceOutsideTheApp(workspace: SeededWorkspace): Promise<void> {
-  const result = await workspace.connection.archiveWorkspace(workspace.workspaceId);
+  const result = await workspace.connection.workspaceGit.archiveWorkspace(workspace.workspaceId);
   expect(result.error).toBeNull();
 }
 

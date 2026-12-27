@@ -9,12 +9,15 @@ import {
   openChangesPanel,
   switchBranchFromChangesPanel,
 } from "../support/helpers/branch-switcher";
+import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { seedWorkspace } from "../support/helpers/seed-connection";
 import { getServerId } from "../support/helpers/server-id";
+import { seedSavedSettingsHosts } from "../support/helpers/settings";
 import { readWorktreeBranchInfo } from "../support/helpers/workspace";
 import {
   switchWorkspaceViaSidebar,
   waitForSidebarHydration,
+  waitForWorkspaceInSidebar,
 } from "../support/helpers/workspace-ui";
 
 test.describe("Branch switcher", () => {
@@ -147,6 +150,67 @@ test.describe("Branch switcher", () => {
     }
   });
 
+  test("refreshes branch suggestions after reconnecting to a restarted host", async ({ page }) => {
+    test.setTimeout(120_000);
+    const daemon = await startIsolatedHostDaemon("branch-reconnect");
+    let workspace: Awaited<ReturnType<typeof seedWorkspace>> | null = null;
+
+    try {
+      workspace = await seedWorkspace({
+        port: daemon.port,
+        repoPrefix: "branch-reconnect-",
+        repo: { branches: ["main"] },
+      });
+      await seedSavedSettingsHosts(page, [
+        {
+          serverId: daemon.serverId,
+          label: "Branch reconnect",
+          endpoint: `127.0.0.1:${daemon.port}`,
+        },
+      ]);
+      await gotoAppShell(page);
+      await waitForWorkspaceInSidebar(page, {
+        serverId: daemon.serverId,
+        workspaceId: workspace.workspaceId,
+      });
+      await switchWorkspaceViaSidebar({
+        page,
+        serverId: daemon.serverId,
+        workspaceId: workspace.workspaceId,
+      });
+      await openChangesPanel(page);
+
+      const trigger = page
+        .getByTestId("changes-repository-header")
+        .getByRole("button", { name: /Current branch: main\b/ })
+        .filter({ visible: true })
+        .first();
+      await expect(trigger).toBeVisible({ timeout: 30_000 });
+      await trigger.click();
+
+      const picker = page.getByTestId("combobox-desktop-container");
+      await expect(picker).toBeVisible({ timeout: 30_000 });
+      await expect(picker.getByText("main", { exact: true })).toBeVisible();
+      await expect(picker.getByText("after-reconnect", { exact: true })).toHaveCount(0);
+
+      execFileSync("git", ["branch", "after-reconnect"], { cwd: workspace.repoPath });
+      const reconnectedSocket = page.waitForEvent("websocket", {
+        timeout: 30_000,
+        predicate: (socket) => new URL(socket.url()).port === String(daemon.port),
+      });
+      await daemon.restart();
+      await reconnectedSocket;
+
+      await expect(picker).toBeVisible({ timeout: 30_000 });
+      await expect(picker.getByText("after-reconnect", { exact: true })).toBeVisible({
+        timeout: 30_000,
+      });
+    } finally {
+      if (workspace) await workspace.cleanup();
+      await daemon.close();
+    }
+  });
+
   test("omits branches occupied by another active workspace on the same host", async ({ page }) => {
     test.setTimeout(90_000);
     const serverId = getServerId();
@@ -157,7 +221,7 @@ test.describe("Branch switcher", () => {
     let worktreeId: string | null = null;
 
     try {
-      const worktree = await workspace.connection.createWorkspace({
+      const worktree = await workspace.connection.workspaceGit.createWorkspace({
         source: {
           kind: "worktree",
           cwd: workspace.repoPath,
@@ -190,7 +254,7 @@ test.describe("Branch switcher", () => {
       await expect(picker.getByText("feat-occupied", { exact: true })).toHaveCount(0);
     } finally {
       if (worktreeId) {
-        await workspace.connection.archiveWorkspace(worktreeId).catch(() => undefined);
+        await workspace.connection.workspaceGit.archiveWorkspace(worktreeId).catch(() => undefined);
       }
       await workspace.cleanup();
     }

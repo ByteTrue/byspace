@@ -38,13 +38,13 @@ export async function seedMockAgentWorkspace(
     password: options.password,
   });
   try {
-    const agent = await workspace.connection.createAgent({
+    const agent = await workspace.connection.agent.createAgent({
       provider: "mock",
       cwd: workspace.repoPath,
       workspaceId: workspace.workspaceId,
       title: options.title,
       modeId: options.modeId ?? "load-test",
-      model: options.model ?? "e2e-fast-stream",
+      model: options.model ?? "ten-second-stream",
       initialPrompt: options.initialPrompt,
       featureValues: options.featureValues,
     });
@@ -66,7 +66,7 @@ export async function seedRunningMockAgentWorkspace(
 ): Promise<MockAgentWorkspace> {
   const agent = await seedMockAgentWorkspace(options);
   try {
-    await agent.connection.waitForAgentUpsert(
+    await agent.connection.agent.waitForAgentUpsert(
       agent.agentId,
       (snapshot) => snapshot.status === "running",
       15_000,

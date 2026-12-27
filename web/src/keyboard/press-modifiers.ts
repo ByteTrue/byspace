@@ -1,4 +1,4 @@
-import { getShortcutOs } from "@/utils/shortcut-platform";
+import { getShortcutOs } from "@/lib/shortcut-platform";
 
 export type HeldModifierKey = "Shift" | "Meta" | "Control";
 

@@ -1,5 +1,5 @@
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
-import { isWorkspaceRootAgent } from "@/subagents/policies";
+import { isWorkspaceRootAgent } from "@/subagents/workspace-root-policy";
 import { deriveSidebarStateBucket } from "../sidebar/agent-state";
 
 export interface WorkspaceAgentActivity {

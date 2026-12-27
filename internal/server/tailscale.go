@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
+	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
 )
 
 // SetListeners attaches the daemon's extra-listener controller. The process entry point calls
@@ -122,21 +123,21 @@ func (s *Server) sinkLocalEndpoint(sink frameSink) string {
 }
 
 func (s *Server) handleDaemonTailscaleSet(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID string `json:"requestId"`
-		Enabled   bool   `json:"enabled"`
-		Confirmed bool   `json:"confirmed"`
-	}
+	var req protocoldto.DaemonTailscaleSetRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": req.RequestID, "requestType": "daemon.tailscale.set.request",
+			"requestId": req.RequestId, "requestType": "daemon.tailscale.set.request",
 			"code": "invalid_request", "error": "Invalid Tailscale request",
 		})
 		return
 	}
+	if req.Type != "" && req.Type != "daemon.tailscale.set.request" {
+		return
+	}
+	confirmed := derefBool(req.Confirmed)
 	sendErr := func(message string) {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
-			"requestId": req.RequestID, "requestType": "daemon.tailscale.set.request",
+			"requestId": req.RequestId, "requestType": "daemon.tailscale.set.request",
 			"code": "handler_error", "error": message,
 		})
 	}
@@ -152,7 +153,7 @@ func (s *Server) handleDaemonTailscaleSet(ctx context.Context, sink frameSink, r
 	var plan daemon.TailscaleChangePlan
 	var err error
 	if listeners != nil {
-		plan, err = listeners.PrepareTailscaleChange(persisted, req.Enabled, localEndpoint, req.Confirmed)
+		plan, err = listeners.PrepareTailscaleChange(persisted, req.Enabled, localEndpoint, confirmed)
 	} else {
 		network := s.tailscaleNetwork()
 		startup := strings.TrimSpace(s.listenAddr)
@@ -169,7 +170,7 @@ func (s *Server) handleDaemonTailscaleSet(ctx context.Context, sink frameSink, r
 		extras := s.fallbackListenerSnapshots(effective, main, network)
 		plan, err = daemon.PlanTailscaleChange(
 			startup, persisted, main, network, s.listenerOverridden(), false,
-			extras, localEndpoint, req.Enabled, req.Confirmed,
+			extras, localEndpoint, req.Enabled, confirmed,
 		)
 	}
 	if err != nil {
@@ -179,7 +180,7 @@ func (s *Server) handleDaemonTailscaleSet(ctx context.Context, sink frameSink, r
 	if plan.ConfirmationRequired {
 		tailscale, extraListeners := s.listenerStatusPayload(localEndpoint, true)
 		_ = s.sendSessionMsg(ctx, sink, "daemon.tailscale.set.response", map[string]any{
-			"requestId":            req.RequestID,
+			"requestId":            req.RequestId,
 			"confirmationRequired": true,
 			"tailscale":            tailscale,
 			"extraListeners":       extraListeners,
@@ -195,7 +196,7 @@ func (s *Server) handleDaemonTailscaleSet(ctx context.Context, sink frameSink, r
 	}
 	tailscale, extraListeners := s.listenerStatusPayload(localEndpoint, true)
 	_ = s.sendSessionMsg(ctx, sink, "daemon.tailscale.set.response", map[string]any{
-		"requestId":            req.RequestID,
+		"requestId":            req.RequestId,
 		"confirmationRequired": false,
 		"tailscale":            tailscale,
 		"extraListeners":       extraListeners,

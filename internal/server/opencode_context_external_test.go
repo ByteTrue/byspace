@@ -91,9 +91,9 @@ await peer.close();
 	record := store.AgentRecord{ID: "controlled-agent", Config: &store.AgentConfig{Env: map[string]string{
 		"USER": "fixture-user", "GOPATH": "/fixture/go", "HOME": "/fixture/home",
 	}}}
-	env := srv.agentEnvWithCredential(record, "fixture-only-not-a-real-credential")
+	env := srv.agentEnvForConfig(record, "fixture-only-not-a-real-credential", os.Environ(), nil)
 	env = setEnv(env, "NO_PROXY", "127.0.0.1,localhost,::1")
-	session, err := providers.StartOpenCodeSession(providers.LaunchConfig{Cwd: t.TempDir(), Env: env}, endpoint)
+	session, err := providers.StartOpenCodeSession(providers.LaunchConfig{Provider: "opencode", Cwd: t.TempDir(), Env: env}, endpoint)
 	if err != nil {
 		t.Fatalf("external peer rejected daemon operational environment: %v", err)
 	}

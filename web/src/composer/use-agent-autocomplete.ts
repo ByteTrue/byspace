@@ -8,7 +8,7 @@ import {
   type AgentSlashCommand,
   type DraftCommandConfig,
 } from "../hooks/use-agent-commands-query";
-import { orderAutocompleteOptions } from "@/widgets/autocomplete-utils";
+import { orderAutocompleteOptions } from "@/lib/autocomplete";
 import { useAutocomplete } from "../lib/use-autocomplete";
 import { useSessionStore } from "@/stores/session-store";
 import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
@@ -386,7 +386,7 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     return agentCwd.trim();
   }, [agentCwd, isDraftContext, queryDraftConfig]);
 
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
   const isConnected = useHostRuntimeIsConnected(serverId);
 
   const mode = resolveAutocompleteMode({ showFileAutocomplete, showCommandAutocomplete });

@@ -4,6 +4,7 @@ import {
   TERMINAL_ACTIVITY_STATES,
   TerminalActivitySchema,
   deriveTerminalActivityStatusBucket,
+  normalizeTerminalActivity,
 } from "./terminal-activity.js";
 
 describe("TerminalActivitySchema", () => {
@@ -17,7 +18,9 @@ describe("TerminalActivitySchema", () => {
   // The old client must still parse the payload (degrading to idle) rather than
   // rejecting the whole message on a strict enum.
   it("degrades an unknown future state to idle while keeping the rest of the payload", () => {
-    const parsed = TerminalActivitySchema.parse({ state: "compacting", changedAt: 1718000000000 });
+    const parsed = normalizeTerminalActivity(
+      TerminalActivitySchema.parse({ state: "compacting", changedAt: 1718000000000 }),
+    );
     expect(parsed.state).toBe("idle");
     expect(parsed.changedAt).toBe(1718000000000);
   });

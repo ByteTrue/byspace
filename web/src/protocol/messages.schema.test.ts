@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
+import { parseServerInfoStatusPayload, ServerInfoStatusPayloadSchema } from "./server-info.js";
 import {
   AgentSnapshotPayloadSchema,
   AgentTimelineItemPayloadSchema,
-  ServerInfoStatusPayloadSchema,
   SessionOutboundMessageSchema,
   WSHelloMessageSchema,
   WorkspaceSetupSnapshotSchema,
@@ -12,7 +12,7 @@ import {
 
 test("terminal listings retain optional per-terminal directories", () => {
   const response = {
-    type: "list_terminals_response",
+    type: "terminal.list.response",
     payload: {
       requestId: "terminal-list",
       cwd: "/workspace",
@@ -31,6 +31,114 @@ test("terminal listings retain optional per-terminal directories", () => {
 });
 
 describe("wire schema compatibility", () => {
+  test("provider update snapshots carry the resolved restart scope", () => {
+    const operation = {
+      id: "1",
+      status: "succeeded",
+      output: "",
+      truncated: false,
+      message: "",
+      startedAt: "",
+      finishedAt: "",
+      restartScope: "opencode_server",
+    };
+    const response = {
+      type: "provider.installation.get_update.response",
+      payload: { requestId: "1", provider: "work", operation, error: null },
+    };
+    expect(SessionOutboundMessageSchema.parse(response)).toEqual(response);
+    expect(
+      SessionOutboundMessageSchema.safeParse({
+        ...response,
+        payload: { ...response.payload, operation: { ...operation, restartScope: "unknown" } },
+      }).success,
+    ).toBe(false);
+  });
+
+  test("daemon reload reports structured provider failures", () => {
+    const response = {
+      type: "daemon.config.reload.response",
+      payload: {
+        requestId: "reload-1",
+        appliedPaths: [],
+        restartRequiredPaths: [],
+        overrideControlledPaths: [],
+        providerConfigError: {
+          provider: "broken-acp",
+          code: "invalid_provider_config",
+          reason: "ACP providers need a configured command",
+        },
+        chiefProviderError: {
+          provider: "unsupported-chief",
+          code: "chief_provider_unsupported",
+          reason: "it must resolve to pi-rpc or opencode-http",
+          mainAgentRetained: true,
+        },
+      },
+    };
+    expect(SessionOutboundMessageSchema.parse(response)).toEqual(response);
+    expect(() =>
+      SessionOutboundMessageSchema.parse({
+        ...response,
+        payload: {
+          ...response.payload,
+          chiefProviderError: { provider: "unsupported-chief", reason: 42 },
+        },
+      }),
+    ).toThrow();
+  });
+
+  test("reload distinguishes provider config errors from Chief retention", () => {
+    const payload = {
+      requestId: "reload-2",
+      appliedPaths: [],
+      restartRequiredPaths: [],
+      overrideControlledPaths: [],
+    };
+    const chief = {
+      provider: "broken-chief",
+      code: "chief_provider_unavailable",
+      reason: "unknown base",
+    };
+    const type = "daemon.config.reload.response";
+    expect(
+      SessionOutboundMessageSchema.safeParse({
+        type,
+        payload: { ...payload, chiefProviderError: chief },
+      }).success,
+    ).toBe(false);
+    expect(
+      SessionOutboundMessageSchema.safeParse({
+        type,
+        payload: { ...payload, providerConfigError: chief },
+      }).success,
+    ).toBe(false);
+    const response = {
+      type,
+      payload: { ...payload, chiefProviderError: { ...chief, mainAgentRetained: false } },
+    };
+    expect(SessionOutboundMessageSchema.parse(response)).toEqual(response);
+  });
+
+  test("reload reports malformed Chief settings without inventing a provider id", () => {
+    const response = {
+      type: "daemon.config.reload.response",
+      payload: {
+        requestId: "reload-3",
+        appliedPaths: [],
+        restartRequiredPaths: [],
+        overrideControlledPaths: [],
+        chiefProviderError: {
+          provider: "",
+          code: "invalid_chief_config",
+          reason: "chief.workspace: must be a string",
+          mainAgentRetained: false,
+        },
+      },
+    };
+    expect(SessionOutboundMessageSchema.parse(response)).toEqual(response);
+  });
+
   test("a minimal hello parses", () => {
     expect(
       WSHelloMessageSchema.parse({
@@ -58,22 +166,78 @@ describe("wire schema compatibility", () => {
     });
   });
 
-  test("server info strips unknown feature keys", () => {
-    const parsed = ServerInfoStatusPayloadSchema.parse({
+  test("server info keeps display metadata unchanged on the wire and normalizes it on read", () => {
+    const input = {
       status: "server_info",
-      serverId: "legacy-server",
+      serverId: "srv_1",
+      hostname: "  linux  ",
+      version: "  ",
+      machineKind: "  laptop  ",
+    };
+    expect(ServerInfoStatusPayloadSchema.parse(input)).toEqual(input);
+    expect(parseServerInfoStatusPayload(input)).toEqual({
+      ...input,
+      hostname: "linux",
+      version: null,
+      machineKind: "laptop",
+    });
+    expect(parseServerInfoStatusPayload({ ...input, serverId: "  " })).toBeNull();
+    expect(parseServerInfoStatusPayload({ ...input, permissions: ["unrecognised"] })).toBeNull();
+  });
+
+  test("invalid display metadata does not discard server identity or permissions", () => {
+    const input = {
+      status: "server_info",
+      serverId: "srv_1",
+      hostname: 42,
+      version: false,
+      machineKind: { unexpected: true },
+      permissions: [],
+      features: { webPush: true },
+    };
+    expect(ServerInfoStatusPayloadSchema.parse(input)).toEqual(input);
+    expect(parseServerInfoStatusPayload(input)).toEqual({
+      ...input,
+      hostname: null,
+      version: null,
+      machineKind: null,
+    });
+    expect(parseServerInfoStatusPayload({ ...input, permissions: ["unrecognised"] })).toBeNull();
+    expect(parseServerInfoStatusPayload({ ...input, serverId: false })).toBeNull();
+  });
+
+  test("server info strips removed version-gate features and keeps runtime-state features", () => {
+    const parsed = parseServerInfoStatusPayload({
+      status: "server_info",
+      serverId: "srv_1",
       features: {
-        workspaceGithubClone: true,
-        agentTurnIdentity: true,
+        webPush: true,
+        daemonPasswordManagement: true,
+        daemonAccounts: true,
+        connectedClients: true,
+        connectedHosts: true,
+        hostMultiplexing: true,
+        networkTunnel: true,
+        routedNetworkTunnel: true,
+        tailscale: true,
+        mcpServer: true,
+        mcpServerOAuth: true,
+        workspaceScriptTunnels: true,
+        tunnelProviders: true,
+        daemonDiagnostics: true,
       },
     });
 
     expect(parsed).toEqual({
       status: "server_info",
-      serverId: "legacy-server",
+      serverId: "srv_1",
       hostname: null,
       version: null,
-      features: {},
+      features: {
+        webPush: true,
+        daemonPasswordManagement: true,
+        daemonAccounts: true,
+      },
     });
   });
 

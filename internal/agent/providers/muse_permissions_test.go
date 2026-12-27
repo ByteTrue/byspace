@@ -52,7 +52,7 @@ func TestMuseQuestionUsesNormalizedPermissionContract(t *testing.T) {
 		t.Fatalf("normalized question identity = %#v", got)
 	}
 	questions := got["input"].(map[string]any)["questions"].([]any)
-	if len(questions) != 2 || questions[0].(map[string]any)["id"] != "q1" || questions[1].(map[string]any)["optional"] != true || questions[1].(map[string]any)["allowFreeText"] != true {
+	if len(questions) != 2 || questions[0].(map[string]any)["id"] != "q1" || questions[1].(map[string]any)["optional"] != true || questions[1].(map[string]any)["allowFreeText"] != true || questions[1].(map[string]any)["submitOnDismiss"] != true || questions[0].(map[string]any)["submitOnDismiss"] == true {
 		t.Fatalf("normalized questions = %#v", questions)
 	}
 }

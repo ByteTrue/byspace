@@ -41,15 +41,15 @@ func newInterruptSession(t *testing.T) (*Server, *interruptSession) {
 	return f.srv, sess
 }
 
-const stopRequest = `{"type":"cancel_agent_request","requestId":"stop","agentId":"target"}`
-const replaceRequest = `{"type":"send_agent_message_request","requestId":"send","agentId":"target","text":"B","activeTurnBehavior":"interrupt"}`
+const stopRequest = `{"type":"agent.cancel.request","requestId":"stop","agentId":"target"}`
+const replaceRequest = `{"type":"agent.message.send.request","requestId":"send","agentId":"target","text":"B","activeTurnBehavior":"interrupt"}`
 
 func checkInterruptReply(t *testing.T, sink *recordingSink, request string, wantError string) {
 	t.Helper()
-	typ := "send_agent_message_response"
+	typ := "agent.message.send.response"
 	success := wantError == ""
 	if request == stopRequest {
-		typ = "cancel_agent_response"
+		typ = "agent.cancel.response"
 		if got := hasBroadcastFrameMatching(sink, "status", "agent_cancelled"); got != success {
 			t.Errorf("agent_cancelled = %v, want %v", got, success)
 		}

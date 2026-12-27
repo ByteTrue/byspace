@@ -14,14 +14,14 @@ import (
 // Cached rather than computed on demand: `fetch_workspaces` describes every active workspace in
 // one response, and a merge-base plus a shortstat per workspace would put several git processes
 // behind a single listing. The subscription poller and the explicit refresh keep the cache warm.
-func (s *Server) checkoutDiffStat(cwd string) *workspace.CheckoutDiffStat {
+func (t *checkoutTracker) checkoutDiffStat(cwd string) *workspace.CheckoutDiffStat {
 	key := workspace.CanonicalCwd(cwd)
-	if key == "" {
+	if key == "" || t == nil {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.checkoutDiffStats[key]
+	t.srv.mu.Lock()
+	defer t.srv.mu.Unlock()
+	return t.checkoutDiffStats[key]
 }
 
 // refreshCheckoutDiffStat recomputes the diff stat for one checkout and re-broadcasts its
@@ -30,25 +30,31 @@ func (s *Server) checkoutDiffStat(cwd string) *workspace.CheckoutDiffStat {
 // The composer's diff pill reads `diffStat` off the workspace descriptor, which the app caches
 // and only updates from pushes. Recomputing without broadcasting changes nothing visible, and
 // never recomputing at all is why the pill never appeared.
-func (s *Server) refreshCheckoutDiffStat(ctx context.Context, cwd string) {
+func (t *checkoutTracker) refreshCheckoutDiffStat(ctx context.Context, cwd string) {
+	if t == nil || ctx.Err() != nil || t.isClosed() {
+		return
+	}
 	key := workspace.CanonicalCwd(cwd)
 	if key == "" {
 		return
 	}
 	stat := workspace.GetCheckoutDiffStat(ctx, key)
-
-	s.mu.Lock()
-	if s.checkoutDiffStats == nil {
-		s.checkoutDiffStats = make(map[string]*workspace.CheckoutDiffStat)
+	if ctx.Err() != nil || t.isClosed() {
+		return
 	}
-	previous := s.checkoutDiffStats[key]
-	s.checkoutDiffStats[key] = stat
-	s.mu.Unlock()
+
+	t.srv.mu.Lock()
+	if t.checkoutDiffStats == nil {
+		t.checkoutDiffStats = make(map[string]*workspace.CheckoutDiffStat)
+	}
+	previous := t.checkoutDiffStats[key]
+	t.checkoutDiffStats[key] = stat
+	t.srv.mu.Unlock()
 
 	if sameDiffStat(previous, stat) {
 		return
 	}
-	s.broadcastWorkspaceForCwd(key)
+	t.broadcastWorkspaceForCwd(key)
 }
 
 // sameDiffStat compares two stats. A nil stat and a zero stat are different answers — nil means
@@ -63,32 +69,38 @@ func sameDiffStat(left, right *workspace.CheckoutDiffStat) bool {
 
 // broadcastWorkspaceForCwd re-sends every live workspace on cwd: the facts it carries (diff stat,
 // git runtime, PR status) belong to the checkout, and several workspaces can share one.
-func (s *Server) broadcastWorkspaceForCwd(cwd string) {
-	workspaces, err := s.store.ListWorkspaces()
-	if err != nil {
+func (t *checkoutTracker) broadcastWorkspaceForCwd(cwd string) {
+	if t == nil {
 		return
 	}
-	projects, err := s.store.ListProjects()
-	if err != nil {
-		return
-	}
-	projectByID := make(map[string]store.ProjectRecord, len(projects))
-	for _, project := range projects {
-		if project.ArchivedAt == nil {
-			projectByID[project.ProjectID] = project
+	t.whileOpen(func() {
+		s := t.srv
+		workspaces, err := s.store.ListWorkspaces()
+		if err != nil {
+			return
 		}
-	}
-	// The watcher and the client spell the same checkout differently; compare the canonical form
-	// so a change made by one is broadcast to the workspaces the other opened.
-	target := workspace.CanonicalCwd(cwd)
-	for _, ws := range workspaces {
-		if ws.ArchivedAt != nil || workspace.CanonicalCwd(ws.Cwd) != target {
-			continue
+		projects, err := s.store.ListProjects()
+		if err != nil {
+			return
 		}
-		if project, ok := projectByID[ws.ProjectID]; ok {
-			s.broadcastWorkspaceUpsert(ws, project)
+		projectByID := make(map[string]store.ProjectRecord, len(projects))
+		for _, project := range projects {
+			if project.ArchivedAt == nil {
+				projectByID[project.ProjectID] = project
+			}
 		}
-	}
+		// The watcher and the client spell the same checkout differently; compare the canonical form
+		// so a change made by one is broadcast to the workspaces the other opened.
+		target := workspace.CanonicalCwd(cwd)
+		for _, ws := range workspaces {
+			if ws.ArchivedAt != nil || workspace.CanonicalCwd(ws.Cwd) != target {
+				continue
+			}
+			if project, ok := projectByID[ws.ProjectID]; ok {
+				s.broadcastWorkspaceUpsertContext(t.ctx, ws, project, "")
+			}
+		}
+	})
 }
 
 // checkoutGitRuntime reads the last observed git runtime for a checkout.
@@ -96,24 +108,24 @@ func (s *Server) broadcastWorkspaceForCwd(cwd string) {
 // Same tradeoff as checkoutDiffStat: the descriptor is built per row on every listing, so asking
 // git here would run several processes per response. The subscription poller and the explicit
 // refresh write this, and both are already reading the checkout status for their own pushes.
-func (s *Server) checkoutGitRuntime(cwd string) map[string]any {
+func (t *checkoutTracker) checkoutGitRuntime(cwd string) map[string]any {
 	key := workspace.CanonicalCwd(cwd)
-	if key == "" {
+	if key == "" || t == nil {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.checkoutGitRuntimes[key]
+	t.srv.mu.Lock()
+	defer t.srv.mu.Unlock()
+	return t.checkoutGitRuntimes[key]
 }
 
-func (s *Server) checkoutShortHeadSHA(cwd string) string {
+func (t *checkoutTracker) checkoutShortHeadSHA(cwd string) string {
 	key := workspace.CanonicalCwd(cwd)
-	if key == "" {
+	if key == "" || t == nil {
 		return ""
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.checkoutShortHeadSHAs[key]
+	t.srv.mu.Lock()
+	defer t.srv.mu.Unlock()
+	return t.checkoutShortHeadSHAs[key]
 }
 
 // buildGitRuntime shapes the descriptor's gitRuntime field from a checkout status.
@@ -164,14 +176,24 @@ func sameGitRuntime(left, right map[string]any) bool {
 	return string(leftJSON) == string(rightJSON)
 }
 
-// storeCheckoutGitRuntimeFromStatus records one checkout's git runtime and re-broadcasts the
-// workspace when it changed.
+func (t *checkoutTracker) storeCheckoutGitRuntimeFromStatus(cwd string, status workspace.CheckoutStatus) {
+	if t == nil {
+		return
+	}
+	t.storeCheckoutGitRuntimeFromStatusContext(t.ctx, cwd, status)
+}
+
+// storeCheckoutGitRuntimeFromStatusContext records one checkout's git runtime and re-broadcasts
+// the workspace when it changed.
 //
 // The app derives the command center's branch, the dirty dot and the ahead/behind counts from
 // gitRuntime, and it only learns new values from pushes. A workspace record's branch is fixed at
 // creation, so without this a checkout that switched branches keeps naming the old one. Takes an
 // already-read status so callers that read git themselves do not pay for a second process.
-func (s *Server) storeCheckoutGitRuntimeFromStatus(cwd string, status workspace.CheckoutStatus) {
+func (t *checkoutTracker) storeCheckoutGitRuntimeFromStatusContext(ctx context.Context, cwd string, status workspace.CheckoutStatus) {
+	if t == nil || ctx.Err() != nil || t.isClosed() {
+		return
+	}
 	key := workspace.CanonicalCwd(cwd)
 	if key == "" {
 		return
@@ -179,29 +201,32 @@ func (s *Server) storeCheckoutGitRuntimeFromStatus(cwd string, status workspace.
 	runtime := buildGitRuntime(status)
 	shortSHA := ""
 	if status.IsGit && (status.CurrentBranch == nil || strings.TrimSpace(*status.CurrentBranch) == "" || strings.EqualFold(strings.TrimSpace(*status.CurrentBranch), "HEAD")) {
-		shortSHA = workspace.ShortHeadSHA(context.Background(), key)
+		shortSHA = workspace.ShortHeadSHA(ctx, key)
+	}
+	if ctx.Err() != nil || t.isClosed() {
+		return
 	}
 
-	s.mu.Lock()
-	if s.checkoutGitRuntimes == nil {
-		s.checkoutGitRuntimes = make(map[string]map[string]any)
+	t.srv.mu.Lock()
+	if t.checkoutGitRuntimes == nil {
+		t.checkoutGitRuntimes = make(map[string]map[string]any)
 	}
-	if s.checkoutShortHeadSHAs == nil {
-		s.checkoutShortHeadSHAs = make(map[string]string)
+	if t.checkoutShortHeadSHAs == nil {
+		t.checkoutShortHeadSHAs = make(map[string]string)
 	}
-	previous := s.checkoutGitRuntimes[key]
-	s.checkoutGitRuntimes[key] = runtime
+	previous := t.checkoutGitRuntimes[key]
+	t.checkoutGitRuntimes[key] = runtime
 	if shortSHA != "" {
-		s.checkoutShortHeadSHAs[key] = shortSHA
+		t.checkoutShortHeadSHAs[key] = shortSHA
 	} else {
-		delete(s.checkoutShortHeadSHAs, key)
+		delete(t.checkoutShortHeadSHAs, key)
 	}
-	s.mu.Unlock()
+	t.srv.mu.Unlock()
 
 	if sameGitRuntime(previous, runtime) {
 		return
 	}
-	s.broadcastWorkspaceForCwd(key)
+	t.broadcastWorkspaceForCwd(key)
 	// A new branch or commit can be a different PR.
-	s.notePRStatusWorkspaceTouched(key, false)
+	t.notePRStatusWorkspaceTouched(key, false)
 }

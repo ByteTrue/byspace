@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,8 @@ import (
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
+
+const workspaceCleanupIncomplete = "Workspace cleanup did not complete"
 
 var errArchiveNeedsConfirmation = errors.New("worktree contains uncommitted changes; confirm removal or use --force")
 
@@ -45,7 +48,7 @@ func (s *Server) checkArchiveChanges(ctx context.Context, path string, ids []str
 
 func (s *Server) archiveWorkspaces(ctx context.Context, ids []string, now string) (*directoryLeftBehind, error) {
 	result := s.reserveWorkspaceOperation(ctx, archiveOperation, ids, false, now, "")()
-	return result.left, result.err
+	return result.left, errors.Join(result.err, result.shutdownErr)
 }
 
 // archiveWithConfirmation archives workspace records and then deletes the BySpace-owned worktree behind
@@ -60,95 +63,170 @@ func (s *Server) archiveWorkspaces(ctx context.Context, ids []string, now string
 //   - Only BySpace-owned worktrees are deleted. A checkout the user made by hand is not ours.
 //   - The teardown commands run before the delete and a failure keeps the directory. Deleting on a
 //     failed teardown removes the evidence needed to fix it.
-//
-// Returns a message describing why the directory is still on disk, or nil when it is gone (or was
-// never ours to remove).
-func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now string, force bool, requestID string) (*directoryLeftBehind, error) {
+func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOperation, now string) workspaceOperationResult {
+	ids, force, requestID := op.ids, op.force, op.archiveID
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return workspaceOperationResult{err: err}
 	}
 	if len(ids) > 0 && !force {
 		if rec, ok := s.workspaceRecord(ids[0]); ok && rec.ArchivedAt == nil {
 			if err := s.checkArchiveChanges(ctx, rec.Cwd, ids); err != nil {
-				return nil, err
+				if ctx.Err() != nil {
+					return workspaceOperationResult{err: ctx.Err()}
+				}
+				return workspaceOperationResult{err: err}
 			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return workspaceOperationResult{err: err}
 	}
-	// Native and local archive must agree. Once native archival starts, finish
-	// recording its exact stamp so an Undo can restore just those sessions.
-	commitCtx := context.WithoutCancel(ctx)
-	// Native archival is the fallible remote phase. Finish it for every workspace before
-	// mutating any local records, so a later failure cannot leave a half-archived batch.
+	records, err := s.store.ListWorkspaces()
+	if err != nil {
+		return workspaceOperationResult{err: err}
+	}
+	byID := make(map[string]store.WorkspaceRecord, len(records))
+	for _, rec := range records {
+		byID[rec.WorkspaceID] = rec
+	}
+	targets := make([]store.WorkspaceRecord, 0, len(ids))
 	for _, id := range ids {
-		rec, ok := s.workspaceRecord(id)
+		rec, ok := byID[id]
 		if !ok || rec.ArchivedAt != nil {
 			continue
 		}
-		if err := s.prepareArchivedWorkspaceNative(commitCtx, id); err != nil {
-			return nil, err
+		delete(byID, id)
+		rec.ArchiveRequestID = requestID
+		// Remember the backing checkout even for nested workspace directories.
+		owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)
+		if owned.Owned && workspace.IsWorktreeCheckoutPresent(owned.Path) {
+			if repo := workspace.WorktreeMainRepoRoot(ctx, owned.Path); repo != "" {
+				rec.WorktreeRoot, rec.MainRepoRoot = &owned.Path, &repo
+				rec.Kind, rec.IsBySpaceOwnedWorktree = "worktree", true
+			}
 		}
+		targets = append(targets, rec)
 	}
-	var shutdownErr error
-	archived := make([]store.WorkspaceRecord, 0, len(ids))
-	for _, id := range ids {
-		rec, ok := s.workspaceRecord(id)
-		if !ok || rec.ArchivedAt != nil {
-			continue
+	if len(targets) == 0 {
+		if len(ids) == 1 {
+			rec, found := byID[ids[0]]
+			if !found && op.kind == archiveOperation {
+				return workspaceOperationResult{err: errors.New("Workspace not found: " + ids[0])}
+			}
+			return workspaceOperationResult{archivedAt: rec.ArchivedAt}
 		}
-		shutdownErr = errors.Join(shutdownErr, s.teardownArchivedWorkspaceLocal(id, now))
-		// A workspace opened directly at a nested cwd may have the cwd
-		// itself recorded as the main repo. Capture the actual backing before
-		// removing it, including for siblings in a worktree-scoped archive.
-		var root, repo string
-		if owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd); owned.Owned && workspace.IsWorktreeCheckoutPresent(owned.Path) {
-			root = owned.Path
-			repo = workspace.WorktreeMainRepoRoot(commitCtx, root)
-		}
-		saved, err := s.store.ArchiveWorkspaceForRequest(id, now, requestID, root, repo)
-		if err != nil {
-			return nil, err
-		}
-		if saved == nil {
-			continue
-		}
-		rec = *saved
+		return workspaceOperationResult{}
+	}
+	plan, err := s.store.PlanWorkspaceArchive(targets, nil)
+	if err != nil {
+		return workspaceOperationResult{err: err}
+	}
+	saved, err := s.commitArchive(ctx, plan, now)
+	if err != nil {
+		return workspaceOperationResult{err: err}
+	}
+	// Return the committed stamp even if the registry becomes unreadable during
+	// cleanup. Clients interpret a rejection as permission to undo their UI change.
+	result := workspaceOperationResult{
+		archivedAt:       saved.Workspaces[0].ArchivedAt,
+		archivedAgentIDs: make([]string, 0, len(saved.Agents)),
+		shutdownErr:      saved.shutdownErr,
+	}
+	for _, rec := range saved.Agents {
+		result.archivedAgentIDs = append(result.archivedAgentIDs, rec.ID)
+	}
+	slices.Sort(result.archivedAgentIDs)
+	target := saved.Workspaces[0]
+	for _, rec := range saved.Workspaces {
 		if prj, ok := s.projectForWorkspace(rec.ProjectID); ok {
 			s.broadcastWorkspaceUpsert(rec, prj)
 		}
-		if err := s.releaseArchivedWorkspaceObservation(commitCtx, id); err != nil {
-			return nil, err
+		if err := s.releaseArchivedWorkspaceObservation(context.WithoutCancel(ctx), rec.WorkspaceID); err != nil {
+			slog.Warn("workspace archived with an active checkout observer", "workspaceId", rec.WorkspaceID, "error", err)
+			result.shutdownErr = errors.Join(result.shutdownErr, err)
 		}
-		archived = append(archived, rec)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if len(archived) == 0 {
-		return nil, nil
-	}
-	// Trust belongs to the checkout: a second workspace must not authorize a
-	// blocked change request's teardown, even when the user confirmed deletion.
-	target := archived[0]
-	for _, rec := range archived {
+		// Trust belongs to the checkout. An unblocked sibling cannot authorize teardown.
 		if rec.UntrustedSource.IsBlocked() {
 			target = rec
-			break
 		}
 	}
-	if shutdownErr != nil {
+	if result.shutdownErr != nil || ctx.Err() != nil {
+		reason := workspaceCleanupIncomplete
+		if errors.Is(result.shutdownErr, errArchivedProviderShutdown) {
+			reason = "Workspace retained: provider tree still alive or exit not confirmed"
+		}
 		if owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), target.Cwd); owned.Owned {
-			return &directoryLeftBehind{Path: owned.Path, Reason: shutdownErr.Error()}, nil
+			result.left = &directoryLeftBehind{Path: owned.Path, Reason: reason}
+		} else if target.IsBySpaceOwnedDirectory {
+			result.left = &directoryLeftBehind{Path: target.Cwd, Reason: reason}
 		}
-		return nil, nil
+		return result
 	}
-	left := s.removeArchivedWorktree(ctx, target, force)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	result.left = s.removeArchivedWorktree(ctx, target, force)
+	if target.IsBySpaceOwnedWorktree {
+		_, statErr := os.Stat(target.Cwd)
+		result.removedDirectory = os.IsNotExist(statErr)
+		return result
 	}
-	return left, nil
+	requestedRemoval := op.directoryToRemove != "" && target.Cwd == op.directoryToRemove
+	if requestedRemoval && target.IsBySpaceOwnedDirectory && result.left == nil {
+		if err := s.removeArchivedDirectory(ctx, target, force); err != nil {
+			result.left = &directoryLeftBehind{Path: target.Cwd, Reason: err.Error()}
+		} else {
+			result.removedDirectory = true
+		}
+	}
+	return result
+}
+
+// Run inside the archive operation so a queued restore cannot pass deletion.
+// Opening a directory directly also activates its workspace, but uses only the
+// checkout lock. Verify the committed archive again under that same lock.
+func (s *Server) removeArchivedDirectory(ctx context.Context, target store.WorkspaceRecord, force bool) error {
+	return s.withWorktreeLifecycle(target.Cwd, func() error {
+		records, err := s.store.ListWorkspaces()
+		if err != nil {
+			slog.Warn("cannot read workspace registry before directory removal", "workspaceId", target.WorkspaceID, "error", err)
+			return errors.New("cannot verify workspace ownership")
+		}
+		owned := slices.ContainsFunc(records, func(rec store.WorkspaceRecord) bool {
+			sameDirectory := rec.WorkspaceID == target.WorkspaceID && rec.Cwd == target.Cwd
+			managed := rec.IsBySpaceOwnedDirectory && !rec.IsBySpaceOwnedWorktree
+			sameArchive := rec.ArchivedAt != nil && *rec.ArchivedAt == *target.ArchivedAt && rec.ArchiveRequestID == target.ArchiveRequestID
+			return sameDirectory && managed && sameArchive
+		})
+		if !owned || worktreeStillReferenced(records, target.Cwd) {
+			return errors.New("workspace directory is no longer available for removal")
+		}
+		if err := s.checkDirectoryWriters(target.Cwd); err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return errors.New(workspaceCleanupIncomplete)
+		}
+		info, err := os.Lstat(target.Cwd)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			slog.Warn("cannot inspect archived directory", "workspaceId", target.WorkspaceID, "error", err)
+			return errors.New("cannot verify workspace directory")
+		}
+		if !info.IsDir() {
+			return errors.New("workspace path is no longer a directory")
+		}
+		// The preflight emptiness check may predate a new file. Only an
+		// explicitly forced request is allowed to remove contents.
+		remove := os.Remove
+		if force {
+			remove = os.RemoveAll
+		}
+		if err := remove(target.Cwd); err != nil && !os.IsNotExist(err) {
+			slog.Warn("could not remove archived directory", "workspaceId", target.WorkspaceID, "error", err)
+			return errors.New("could not remove workspace directory")
+		}
+		return nil
+	})
 }
 
 // adoptWorktreePlacement gives a workspace created on a BySpace worktree directory the worktree
@@ -157,9 +235,9 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, ids []string, now 
 // Without them a second workspace on the same checkout calls itself an ordinary local checkout:
 // the sidebar loses the worktree badge, and archiving either workspace cannot tell that the
 // directory is BySpace's to delete once both are gone.
-func (s *Server) adoptWorktreePlacement(ctx context.Context, rec *store.WorkspaceRecord) {
+func (s *Server) adoptWorktreePlacement(ctx context.Context, rec *store.WorkspaceRecord) error {
 	if rec.IsBySpaceOwnedWorktree {
-		return
+		return nil
 	}
 	ownership := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)
 	root := ""
@@ -170,7 +248,7 @@ func (s *Server) adoptWorktreePlacement(ctx context.Context, rec *store.Workspac
 		var linked bool
 		root, linked = linkedWorktreeRoot(ctx, rec.Cwd)
 		if !linked {
-			return
+			return nil
 		}
 	}
 	rec.Kind = "worktree"
@@ -178,7 +256,7 @@ func (s *Server) adoptWorktreePlacement(ctx context.Context, rec *store.Workspac
 	if repoRoot := workspace.WorktreeMainRepoRoot(ctx, root); repoRoot != "" {
 		rec.MainRepoRoot = &repoRoot
 	}
-	_ = s.store.UpsertWorkspace(*rec)
+	return s.store.UpsertWorkspace(*rec)
 }
 
 // workspaceRecord reads one workspace record, archived or not.
@@ -277,6 +355,34 @@ func (s *Server) checkWorktreeCleanupTarget(target worktreeCleanupTarget) error 
 	}
 	if worktreeStillReferenced(records, target.path) {
 		return errWorktreeStillReferenced
+	}
+	return s.checkDirectoryWriters(target.path)
+}
+
+// Archived records no longer count as workspace references. A runtime may
+// still hold the checkout during an earlier Agent or sibling workspace close.
+// Do not wait here: this can run from the close callback itself.
+func (s *Server) checkDirectoryWriters(path string) error {
+	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		return errors.New("server is shutting down")
+	}
+	paths := make([]string, 0, len(s.agents)+len(s.pendingArchiveCloses))
+	for _, mp := range s.agents {
+		if mp != nil && mp.session != nil {
+			paths = append(paths, mp.recordCwd())
+		}
+	}
+	for _, mp := range s.pendingArchiveCloses {
+		paths = append(paths, mp.recordCwd())
+	}
+	s.mu.Unlock()
+	root := worktreeLifecycleKey(path)
+	for _, cwd := range paths {
+		if cwd != "" && (pathutil.IsWithin(path, cwd) || pathutil.IsWithin(root, worktreeLifecycleKey(cwd))) {
+			return errors.New("an agent is still using this directory")
+		}
 	}
 	return nil
 }

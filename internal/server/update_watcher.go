@@ -84,22 +84,9 @@ func (s *Server) StartUpdateWatcher() {
 		return
 	}
 	s.updateWatchOnce.Do(func() {
-		if !s.registerBackgroundGoroutine() {
-			return
-		}
-		go func() {
-			defer s.bgWg.Done()
-			ticker := time.NewTicker(s.updateWatchTick())
-			defer ticker.Stop()
-			for {
-				select {
-				case <-s.pollStop:
-					return
-				case <-ticker.C:
-					s.updateWatchPass(s.updateClockNow())
-				}
-			}
-		}()
+		s.startBackgroundLoop(s.updateWatchTick(), func(time.Time) {
+			s.updateWatchPass(s.updateClockNow())
+		})
 	})
 }
 
@@ -158,11 +145,20 @@ func (s *Server) idleRestartPass(now time.Time, prefs UpdatePreferences) {
 }
 
 // Decide under the same lock that admits prompts and setup runs. An admission either
-// vetoes this pass or arrives after the handoff and is refused.
+// vetoes this pass or arrives after the handoff and is refused. Provider sessions are
+// probed from the runtime snapshot before taking Server.mu; the snapshot is then compared
+// again so a runtime replacement or newly admitted work keeps the restart waiting.
 func (s *Server) commitIdleRestart(now time.Time) bool {
+	snapshots := s.snapshotAgentRuntimes()
+	if agentRuntimeWorkInProgress(snapshots) || agentSessionWorkPending(snapshots) {
+		s.update.RestartHandoffDue(now, updateSettleWindow, true, false)
+		return false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	busy := s.workInProgressLocked()
+	current := s.snapshotAgentRuntimesLocked()
+	stable := sameAgentRuntimeMembership(snapshots, current)
+	busy := !stable || agentRuntimeWorkInProgress(current) || s.nonAgentWorkInProgressLocked()
 	output := s.terminalProducedOutputWithinLocked(now, updateSettleWindow)
 	if !s.update.RestartHandoffDue(now, updateSettleWindow, busy, output) {
 		return false
@@ -171,13 +167,9 @@ func (s *Server) commitIdleRestart(now time.Time) bool {
 	return true
 }
 
-// workInProgressLocked reports whether a restart would interrupt work: an agent turn running, a prompt
-// admitted but not handed to the provider yet, a permission waiting for an answer, a workspace
-// script or a worktree setup running, or a terminal whose job is running.
-func (s *Server) workInProgressLocked() bool {
-	if s.hasActiveAgentWorkLocked() {
-		return true
-	}
+// nonAgentWorkInProgressLocked reports work outside Agent runtimes that a restart would interrupt:
+// a workspace script, a worktree setup run, or a terminal whose job is running.
+func (s *Server) nonAgentWorkInProgressLocked() bool {
 	if s.workspaceSetupRunning() {
 		return true
 	}
@@ -186,6 +178,12 @@ func (s *Server) workInProgressLocked() bool {
 			return true
 		}
 	}
+	return s.terminalJobRunningLocked()
+}
+
+// terminalJobRunningLocked belongs to the terminal owner; the idle-restart check keeps its
+// existing terminal veto until that owner provides a snapshot outside Server.mu.
+func (s *Server) terminalJobRunningLocked() bool {
 	for _, sess := range s.terminals {
 		if sess != nil && sess.Activity() == "working" {
 			return true

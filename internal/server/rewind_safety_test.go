@@ -27,7 +27,7 @@ func TestRewindConversationTruncatesCanonicalTimelineExclusively(t *testing.T) {
 	} {
 		session.AppendTimelineItem(item)
 	}
-	mp := &managedPi{record: store.AgentRecord{Provider: "mock", Cwd: t.TempDir()}, session: session}
+	mp := &managedAgent{record: store.AgentRecord{Provider: "mock", Cwd: t.TempDir()}, session: session}
 	if err := (&Server{}).rewindConversation(context.Background(), mp, "msg_2", "conversation"); err != nil {
 		t.Fatal(err)
 	}
@@ -70,6 +70,20 @@ func (s *rewindOrderSession) GetState(context.Context) (*sdk.SessionState, error
 	return nil, s.stateErr
 }
 
+type undeclaredRewindSession struct{ providers.ManagedSession }
+
+func (*undeclaredRewindSession) RewindConversation(context.Context, string) error { return nil }
+func (*undeclaredRewindSession) TreeEntryForMessage(id string) (string, bool)     { return id, true }
+
+func TestRewindDoesNotInferLiveSupportFromSelectedID(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	rec := store.AgentRecord{Provider: "claude", CapabilitySnapshot: &sdk.CapabilitySnapshot{Protocol: sdk.ProtocolACP}}
+	got := srv.agentCapabilities(rec, &undeclaredRewindSession{})
+	if got.RewindConversation {
+		t.Fatal("an undeclared operation inherited Claude's rewind support")
+	}
+}
+
 type incompleteRewindSession struct {
 	providers.ManagedSession
 	calls int
@@ -88,8 +102,8 @@ func TestRewindRejectsMissingCombinedPrimitiveBeforeConversation(t *testing.T) {
 	mock := providers.StartMockSession(providers.MockLaunchOptions{Cwd: t.TempDir()})
 	mock.AppendTimelineItem(sdk.TimelineItem{Type: "user_message", MessageID: "current"})
 	session := &incompleteRewindSession{ManagedSession: mock}
-	mp := &managedPi{record: store.AgentRecord{Provider: "claude"}, session: session}
-	if caps := rewindCapabilitiesForSession("claude", session); caps.Files || caps.SupportsRewindBoth() {
+	mp := &managedAgent{record: store.AgentRecord{Provider: "claude"}, session: session}
+	if caps := rewindCapabilitiesForSession(session); caps.Files || caps.SupportsRewindBoth() {
 		t.Fatalf("missing native operation was advertised: %#v", caps)
 	}
 	if err := (&Server{}).rewindConversation(t.Context(), mp, "current", "both"); err == nil {
@@ -112,7 +126,7 @@ func TestRewindRejectsUnsupportedModesBeforeMutation(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			session := &rewindOrderSession{capabilities: &tt.caps, entries: []sdk.TimelineEntry{{Item: sdk.TimelineItem{Type: "user_message", MessageID: "current"}}}}
-			mp := &managedPi{record: store.AgentRecord{Provider: "claude"}, session: session}
+			mp := &managedAgent{record: store.AgentRecord{Provider: "claude"}, session: session}
 			if err := (&Server{}).rewindConversation(context.Background(), mp, tt.target, tt.mode); err == nil {
 				t.Fatal("unsupported rewind succeeded")
 			}
@@ -130,7 +144,7 @@ func TestRewindOrdersDestructiveFilesAfterConversation(t *testing.T) {
 	t.Run("conversation failure leaves files untouched", func(t *testing.T) {
 		session := newSession()
 		session.convErr = errors.New("fork failed")
-		mp := &managedPi{record: store.AgentRecord{Provider: "claude"}, session: session}
+		mp := &managedAgent{record: store.AgentRecord{Provider: "claude"}, session: session}
 		if err := (&Server{}).rewindConversation(context.Background(), mp, "msg_1", "both"); err == nil {
 			t.Fatal("expected fork failure")
 		}
@@ -141,7 +155,7 @@ func TestRewindOrdersDestructiveFilesAfterConversation(t *testing.T) {
 	t.Run("file failure is explicit after conversation success", func(t *testing.T) {
 		session := newSession()
 		session.fileErr = errors.New("checkpoint failed")
-		mp := &managedPi{record: store.AgentRecord{Provider: "claude"}, session: session}
+		mp := &managedAgent{record: store.AgentRecord{Provider: "claude"}, session: session}
 		err := (&Server{}).rewindConversation(context.Background(), mp, "msg_1", "both")
 		if err == nil || !strings.Contains(err.Error(), "conversation rewind succeeded but file rewind failed") {
 			t.Fatalf("error = %v", err)
@@ -165,7 +179,7 @@ func (s *combinedRewindSession) RewindConversationAndFiles(context.Context, stri
 func TestCombinedNativeRewindUsesThePreparedSessionPrimitive(t *testing.T) {
 	base := &rewindOrderSession{entries: []sdk.TimelineEntry{{Item: sdk.TimelineItem{Type: "user_message", MessageID: "msg_1"}}}}
 	session := &combinedRewindSession{rewindOrderSession: base, combinedErr: errors.New("checkpoint failed")}
-	mp := &managedPi{record: store.AgentRecord{Provider: "claude"}, session: session}
+	mp := &managedAgent{record: store.AgentRecord{Provider: "claude"}, session: session}
 	if err := (&Server{}).rewindConversation(context.Background(), mp, "msg_1", "both"); err == nil {
 		t.Fatal("expected the native failure")
 	}
@@ -179,7 +193,7 @@ func TestRewindDoesNotReportSuccessWhenHandlePersistenceFails(t *testing.T) {
 		entries:  []sdk.TimelineEntry{{Item: sdk.TimelineItem{Type: "user_message", MessageID: "msg_1"}}},
 		stateErr: errors.New("state unavailable"),
 	}
-	mp := &managedPi{record: store.AgentRecord{Provider: "claude"}, session: session}
+	mp := &managedAgent{record: store.AgentRecord{Provider: "claude"}, session: session}
 	err := (&Server{store: &store.Store{}}).rewindConversation(context.Background(), mp, "msg_1", "conversation")
 	if err == nil || !strings.Contains(err.Error(), "saving the replacement session failed") {
 		t.Fatalf("error = %v", err)
@@ -230,7 +244,7 @@ func TestNativeRewindNeverDiscardsUnrelatedWorkspaceChanges(t *testing.T) {
 	t.Run("chat only leaves files untouched", func(t *testing.T) {
 		session := providers.StartMockSession(providers.MockLaunchOptions{Cwd: cwd, Model: "e2e-fast-stream"})
 		session.AppendTimelineItem(sdk.TimelineItem{Type: "user_message", MessageID: "msg_1", Text: "hello"})
-		mp := &managedPi{record: store.AgentRecord{Provider: "mock", Cwd: cwd}, session: session}
+		mp := &managedAgent{record: store.AgentRecord{Provider: "mock", Cwd: cwd}, session: session}
 		if err := (&Server{}).rewindConversation(context.Background(), mp, "msg_1", "conversation"); err != nil {
 			t.Fatal(err)
 		}
@@ -240,7 +254,7 @@ func TestNativeRewindNeverDiscardsUnrelatedWorkspaceChanges(t *testing.T) {
 	t.Run("unsupported files rewind fails without touching files", func(t *testing.T) {
 		session := providers.StartMockSession(providers.MockLaunchOptions{Cwd: cwd, Model: "e2e-fast-stream"})
 		session.AppendTimelineItem(sdk.TimelineItem{Type: "user_message", MessageID: "msg_1", Text: "hello"})
-		mp := &managedPi{record: store.AgentRecord{Provider: "mock", Cwd: cwd}, session: session}
+		mp := &managedAgent{record: store.AgentRecord{Provider: "mock", Cwd: cwd}, session: session}
 		if err := (&Server{}).rewindConversation(context.Background(), mp, "msg_1", "files"); err == nil {
 			t.Fatal("files rewind succeeded without native file checkpoints")
 		}
@@ -271,13 +285,13 @@ func TestNativeRewindNeverDiscardsUnrelatedWorkspaceChanges(t *testing.T) {
 			}
 		}))
 		defer server.Close()
-		session, err := providers.StartOpenCodeSession(providers.LaunchConfig{Cwd: cwd}, server.URL)
+		session, err := providers.StartOpenCodeSession(providers.LaunchConfig{Provider: "opencode", Cwd: cwd}, server.URL)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer session.Close()
 		session.SeedTimeline([]sdk.TimelineEntry{{Item: sdk.TimelineItem{Type: "user_message", MessageID: "msg_1", Text: "hello"}}})
-		mp := &managedPi{record: store.AgentRecord{Provider: "opencode", Cwd: cwd}, session: session}
+		mp := &managedAgent{record: store.AgentRecord{Provider: "opencode", Cwd: cwd}, session: session}
 		if err := (&Server{}).rewindConversation(context.Background(), mp, "msg_1", "both"); err != nil {
 			t.Fatal(err)
 		}

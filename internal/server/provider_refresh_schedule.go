@@ -35,6 +35,9 @@ type providerRefreshSchedule struct {
 	cancelTick     func()
 	tickGeneration uint64
 	stopped        bool
+	// wg tracks dispatched refresh probes. stop does not wait because callers cancel the
+	// context first; wait lets Server.Close join them before tearing down shared state.
+	wg sync.WaitGroup
 }
 
 func newProviderRefreshSchedule(ctx context.Context, interval time.Duration, timers providerRefreshTimers, refresh func(context.Context, string)) *providerRefreshSchedule {
@@ -82,6 +85,12 @@ func (s *providerRefreshSchedule) stop() {
 		s.cancelTick = nil
 	}
 }
+
+// wait blocks until every dispatched refresh probe has returned. Call it after stop and after the
+// schedule context has been canceled so a probe cannot block on that context.
+func (s *providerRefreshSchedule) wait() {
+	s.wg.Wait()
+}
 func (s *providerRefreshSchedule) scheduleTickLocked() {
 	s.tickGeneration++
 	if s.cancelTick != nil {
@@ -120,8 +129,10 @@ func (s *providerRefreshSchedule) tick(generation uint64) {
 	}
 	s.refreshedAt[provider] = s.timers.Now()
 	s.running[provider] = true
+	s.wg.Add(1)
 	s.mu.Unlock()
 	go func() {
+		defer s.wg.Done()
 		defer func() { s.mu.Lock(); delete(s.running, provider); s.mu.Unlock() }()
 		if s.ctx.Err() == nil {
 			s.refresh(s.ctx, provider)

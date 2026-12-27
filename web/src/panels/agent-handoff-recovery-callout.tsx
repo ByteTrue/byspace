@@ -18,7 +18,7 @@ export function AgentHandoffRecoveryCallout({
   recovery: AgentHandoffRecovery;
 }) {
   const { t } = useTranslation();
-  const connection = useHostRuntimeConnection(serverId);
+  const connection = useHostRuntimeConnection(serverId)?.agent ?? null;
   const isConnected = useHostRuntimeIsConnected(serverId);
   const [isResolving, setIsResolving] = useState(false);
   const [resolveError, setResolveError] = useState<string | null>(null);

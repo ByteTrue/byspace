@@ -95,6 +95,19 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
   byspace version                 print version
 `
 
+func runDaemonRoot(version string, args []string, stdout, stderr io.Writer) int {
+	heartbeat := time.NewTicker(daemonHeartbeatInterval)
+	defer heartbeat.Stop()
+	if err := runDaemonProcess(version, args, stdout, stderr, heartbeat.C); err != nil {
+		// A supervised restart is silent only when it is the entire result.
+		if err != errRestartUnderSupervisor {
+			fmt.Fprintln(stderr, "byspace:", err)
+		}
+		return 1
+	}
+	return 0
+}
+
 // Main dispatches command-line arguments and returns the process exit code.
 func Main(version string, args []string, stdout, stderr io.Writer) int {
 	// What has to happen before this process does anything else: a successor waits for the
@@ -104,13 +117,7 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	}
 
 	if len(args) == 0 {
-		if err := runDaemonProcess(version, nil, stdout); err != nil {
-			if !errors.Is(err, errRestartUnderSupervisor) {
-				fmt.Fprintln(stderr, "byspace:", err)
-			}
-			return 1
-		}
-		return 0
+		return runDaemonRoot(version, nil, stdout, stderr)
 	}
 
 	if len(args) >= 3 && args[0] == "--host" {
@@ -144,13 +151,7 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 
 	// Running the executable is the daemon, so the root command takes the daemon's own flags.
 	if strings.HasPrefix(cmd, "-") {
-		if err := runDaemonProcess(version, args, stdout); err != nil {
-			if !errors.Is(err, errRestartUnderSupervisor) {
-				fmt.Fprintln(stderr, "byspace:", err)
-			}
-			return 1
-		}
-		return 0
+		return runDaemonRoot(version, args, stdout, stderr)
 	}
 
 	// A bare path opens that project, the way `code .` does. Checked before the switch so the
@@ -591,7 +592,7 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 	// makes the flag useless to a script.
 	outputSchema := fs.String("output-schema", "", "JSON Schema the reply must satisfy (object or @file)")
 	features := launchFlag(fs, "features", "provider feature values as a JSON object, e.g. '{\"fast_mode\":true}'")
-	// Worktree group. The three modes are what `create_agent_request.worktree` accepts; exposing
+	// Worktree group. The three modes are what `agent.create.request.worktree` accepts; exposing
 	// them here is what lets a CLI user get the same isolation the app's "new worktree" button
 	// gives, instead of every agent sharing the main checkout.
 	worktreeMode := fs.String("worktree-mode", "", "branch-off | checkout-branch | checkout-pr")
@@ -696,7 +697,7 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 		cfg["cwd"] = workDir
 	}
 	request := map[string]any{
-		"type":          "create_agent_request",
+		"type":          "agent.create.request",
 		"requestId":     "cli_create",
 		"initialPrompt": prompt,
 		"config":        cfg,
@@ -712,7 +713,7 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 	if caller := strings.TrimSpace(os.Getenv("BYSPACE_AGENT_ID")); caller != "" {
 		request["callerAgentId"] = caller
 	}
-	// env is a top-level field of create_agent_request, not part of config. The daemon stores it
+	// env is a top-level field of agent.create.request, not part of config. The daemon stores it
 	// with the agent and hands it to the provider process on every launch.
 	if len(env) > 0 {
 		request["env"] = env
@@ -839,7 +840,7 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 		return err
 	}
 
-	created, err := waitSessionResp(ctx, ws, "status", "agent_created")
+	created, err := waitSessionResp(ctx, ws, "agent.create.response", "agent_created")
 	if err != nil {
 		return err
 	}
@@ -854,14 +855,14 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 	}
 
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "wait_for_finish_request",
+		"type":      "agent.wait_for_finish.request",
 		"requestId": "cli_wait",
 		"agentId":   agentID,
 		"timeoutMs": waitBudget(*waitTimeout),
 	}); err != nil {
 		return err
 	}
-	waitResp, err := waitSessionResp(ctx, ws, "wait_for_finish_response", "")
+	waitResp, err := waitSessionResp(ctx, ws, "agent.wait_for_finish.response", "")
 	if err != nil {
 		return err
 	}
@@ -883,12 +884,12 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 
 // lastAssistantTextFromTimeline reads the newest assistant message from an agent's timeline.
 //
-// Needed because `wait_for_finish_response.lastMessage` can be empty while the transcript holds the
+// Needed because `agent.wait_for_finish.response.lastMessage` can be empty while the transcript holds the
 // answer. Printing the agent id instead is a silent failure: a script gets an opaque string and no
 // way to tell it apart from a real reply.
 func lastAssistantTextFromTimeline(ctx context.Context, ws cliWS, agentID string) string {
 	if err := sendSessionReq(ctx, ws, map[string]any{
-		"type":      "fetch_agent_timeline_request",
+		"type":      "agent.timeline.get.request",
 		"requestId": "cli_timeline",
 		"agentId":   agentID,
 		"direction": "tail",
@@ -896,7 +897,7 @@ func lastAssistantTextFromTimeline(ctx context.Context, ws cliWS, agentID string
 	}); err != nil {
 		return ""
 	}
-	resp, err := waitSessionResp(ctx, ws, "fetch_agent_timeline_response", "")
+	resp, err := waitSessionResp(ctx, ws, "agent.timeline.get.response", "")
 	if err != nil {
 		return ""
 	}
@@ -934,11 +935,11 @@ func runLogs(args []string, stdout io.Writer) error {
 		if c.json && *tail == 0 {
 			*tail = 50
 		}
-		req := map[string]any{"type": "fetch_agent_timeline_request", "limit": *tail}
+		req := map[string]any{"type": "agent.timeline.get.request", "limit": *tail}
 		needle := strings.ToLower(strings.TrimSpace(*filter))
 		for {
 			readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			resp, err := c.request(readCtx, ws, req, "fetch_agent_timeline_response")
+			resp, err := c.request(readCtx, ws, req, "agent.timeline.get.response")
 			cancel()
 			if err != nil {
 				return err
@@ -1060,11 +1061,8 @@ func probeRecordedDaemon(explicit, homeDir string) (*healthStatus, error) {
 // is still alive. It is how `daemon status` tells its own daemon from one another home left running
 // on the same port, which the health answer cannot say when it comes from an older build.
 func daemonBelongsToHome(homeDir string) bool {
-	lock, ok := daemon.ReadPIDLock(homeDir)
-	if !ok || !daemon.ProcessAlive(lock.PID) {
-		return false
-	}
-	return true
+	_, alive := daemon.ReadPID(homeDir)
+	return alive
 }
 
 func probeHealth(addr string) (*healthStatus, error) {
@@ -1186,28 +1184,35 @@ func runDaemonCmd(cliVersion string, args []string, stdout io.Writer) error {
 		// Probe the address this daemon will actually use, which may be the home's saved
 		// daemon.listen rather than the packaged default.
 		listenAddr := resolveServeListenAddr(*addr, resolvedHome)
-		recordedPID := 0
-		if lock, ok := daemon.ReadPIDLock(resolvedHome); ok && daemon.ProcessAlive(lock.PID) {
-			recordedPID = lock.PID
+		lock, ok := daemon.ReadPIDLock(resolvedHome)
+		if !ok || daemon.IsStale(resolvedHome, lock) {
+			lock = daemon.PIDLockInfo{}
 		}
 		if st, probeErr := probeHealth(listenAddr); probeErr == nil {
 			srvID, _ := home.GetOrCreateServerID(resolvedHome)
 			if st.ServerID == "" || st.ServerID != srvID {
 				return fmt.Errorf("a daemon that is not this build is already listening on %s; stop it first", listenAddr)
 			}
-			fmt.Fprintf(stdout, "already running  pid=%d  addr=%s  serverId=%s\n", recordedPID, listenAddr, st.ServerID)
+			if lock.PID == 0 {
+				fmt.Fprintf(stdout, "already running  addr=%s  serverId=%s\n", listenAddr, st.ServerID)
+			} else {
+				fmt.Fprintf(stdout, "already running  pid=%d  addr=%s  serverId=%s\n", lock.PID, listenAddr, st.ServerID)
+			}
 			return nil
 		}
 		// The home may already have a daemon on another address. Starting a second one for the same
 		// home loses the bind race, and the pid lock can only describe one daemon, so report the
 		// running one instead. Only the address that home recorded counts: a daemon on the default
 		// port that belongs to a different home is a different daemon.
-		if lock, ok := daemon.ReadPIDLock(resolvedHome); ok && lock.Listen != nil {
+		if lock.Listen != nil {
 			recorded := strings.TrimSpace(*lock.Listen)
 			if recorded != "" && recorded != listenAddr {
 				recorded = daemonHostCandidatesForHome(recorded, resolvedHome)[0]
 				if st, recErr := probeHealth(recorded); recErr == nil {
-					fmt.Fprintf(stdout, "already running  pid=%d  addr=%s  serverId=%s\n", recordedPID, recorded, st.ServerID)
+					if lock.ServerID != "" && st.ServerID != lock.ServerID {
+						return fmt.Errorf("the recorded listener on %s belongs to a different daemon", recorded)
+					}
+					fmt.Fprintf(stdout, "already running  pid=%d  addr=%s  serverId=%s\n", lock.PID, recorded, st.ServerID)
 					fmt.Fprintf(stdout, "note: asked for %s; stop the daemon before changing its address\n", listenAddr)
 					return nil
 				}
@@ -1626,9 +1631,18 @@ func waitSessionResp(ctx context.Context, ws cliWS, wantType, wantStatus string)
 		if err := json.Unmarshal(env.Message, &msg); err != nil {
 			continue
 		}
-		if msg.Type == "status" {
-			status, _ := msg.Payload["status"].(string)
+		status, _ := msg.Payload["status"].(string)
+		switch msg.Type {
+		case "status":
 			if status == "agent_create_failed" || status == "error" {
+				errMsg, _ := msg.Payload["error"].(string)
+				if strings.TrimSpace(errMsg) == "" {
+					errMsg = "the daemon reported an error"
+				}
+				return nil, errors.New(errMsg)
+			}
+		case "agent.create.response", "agent.import.response", "agent.resume.response":
+			if status == "agent_create_failed" {
 				errMsg, _ := msg.Payload["error"].(string)
 				if strings.TrimSpace(errMsg) == "" {
 					errMsg = "the daemon reported an error"
@@ -1723,7 +1737,7 @@ func reportProviderHealth(stdout io.Writer) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	for _, spec := range providers.BuiltinProviders {
+	for _, spec := range providers.BuiltinProviders() {
 		path := execres.Find(ctx, spec.Binary)
 		if path == "" {
 			fmt.Fprintf(stdout, "  %-16s %s (not found)\n", spec.ID, spec.Binary)

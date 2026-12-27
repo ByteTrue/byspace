@@ -17,7 +17,7 @@ var (
 	errChiefRuntimeChanged = errors.New("chief runtime changed")
 )
 
-func (mp *managedPi) setPiSessionBaseline(path string) {
+func (mp *managedAgent) setPiSessionBaseline(path string) {
 	if mp == nil {
 		return
 	}
@@ -36,7 +36,7 @@ func (mp *managedPi) setPiSessionBaseline(path string) {
 	mp.sessionBaselineMu.Unlock()
 }
 
-func (s *Server) markPiSessionBaseline(mp *managedPi) {
+func (s *Server) markPiSessionBaseline(mp *managedAgent) {
 	if mp == nil {
 		return
 	}
@@ -53,7 +53,7 @@ func (s *Server) markPiSessionBaseline(mp *managedPi) {
 	}
 }
 
-func (s *Server) piSessionExternallyModified(mp *managedPi) bool {
+func (s *Server) piSessionExternallyModified(mp *managedAgent) bool {
 	if mp == nil {
 		return false
 	}
@@ -132,7 +132,7 @@ func recordWithPiSessionState(rec store.AgentRecord, state *sdk.SessionState) st
 // reloadPiRuntimeFromDisk replaces a live Pi runtime with a fresh process that reads the current
 // session JSONL. The old runtime is deliberately not allowed to overwrite the transcript with its
 // stale in-memory leaf; the fresh provider process owns the session from here on.
-func (s *Server) reloadPiRuntimeFromDisk(ctx context.Context, mp *managedPi) (*managedPi, error) {
+func (s *Server) reloadPiRuntimeFromDisk(ctx context.Context, mp *managedAgent) (*managedAgent, error) {
 	if mp == nil || mp.session == nil {
 		return nil, errors.New("no session to reload")
 	}
@@ -172,7 +172,16 @@ func (s *Server) reloadPiRuntimeFromDisk(ctx context.Context, mp *managedPi) (*m
 		}
 		// The runtime's own GetState is authoritative: a newly created session may report its
 		// file before the asynchronous persistence sync has written the handle to the store.
-		rec = recordWithPiSessionState(rec, state)
+		reported := recordWithPiSessionState(rec.Clone(), state)
+		if !samePersistenceIdentity(rec.Persistence, reported.Persistence) {
+			// Commit a newly reported file before detaching. A failed write
+			// must not leave the only runtime that knows the file closed.
+			if err := s.persistSessionState(mp, state); err != nil {
+				release()
+				return nil, err
+			}
+			rec = mp.recordSnapshot()
+		}
 		previous := mp.session.Timeline()
 		if err := s.detachAndCloseRuntime(rec.ID, mp); err != nil {
 			release()
@@ -182,7 +191,7 @@ func (s *Server) reloadPiRuntimeFromDisk(ctx context.Context, mp *managedPi) (*m
 			return nil, err
 		}
 
-		restarted, err := s.startOrGetPiAgent(rec)
+		restarted, err := s.startOrGetAgent(rec)
 		if err != nil {
 			release()
 			return nil, err
@@ -205,51 +214,45 @@ func (s *Server) reloadPiRuntimeFromDisk(ctx context.Context, mp *managedPi) (*m
 // detachAndCloseRuntime unregisters a runtime and closes it for replacement. A failed close that
 // did not actually stop the provider leaves the runtime registered and returns the error, so the
 // replacement never runs beside a live old process.
-func (s *Server) detachAndCloseRuntime(agentID string, mp *managedPi) error {
+func (s *Server) detachAndCloseRuntime(agentID string, mp *managedAgent) error {
 	s.mu.Lock()
-	if s.agents[agentID] != mp {
+	if !s.agentRuntime.remove(agentID, mp) {
 		s.mu.Unlock()
 		return errChiefRuntimeChanged
 	}
-	delete(s.agents, agentID)
 	s.mu.Unlock()
 	if err := mp.closeSession(); err != nil && mp.session.Status() != "closed" {
 		mp.closing.Store(false)
 		s.mu.Lock()
-		if s.agents[agentID] == nil {
-			s.agents[agentID] = mp
-		}
+		s.agentRuntime.restore(agentID, mp)
 		s.mu.Unlock()
 		return fmt.Errorf("close previous runtime: %w", err)
 	}
 	s.revokeAgentMCPTokenQuietly(agentID)
+	s.revokeAgentCredentialQuietly(agentID)
 	return nil
 }
 
 // discardReplacementRuntime closes a failed replacement runtime during rollback. A close failure
 // re-registers the surviving runtime so it is retained for cleanup instead of leaving two
 // providers alive for the same agent.
-func (s *Server) discardReplacementRuntime(agentID string, mp *managedPi) error {
+func (s *Server) discardReplacementRuntime(agentID string, mp *managedAgent) error {
 	if mp == nil {
 		return nil
 	}
 	s.mu.Lock()
-	wasRegistered := s.agents[agentID] == mp
-	if wasRegistered {
-		delete(s.agents, agentID)
-	}
+	wasRegistered := s.agentRuntime.remove(agentID, mp)
 	s.mu.Unlock()
 	if err := mp.closeSession(); err != nil && mp.session.Status() != "closed" {
 		mp.closing.Store(false)
 		s.mu.Lock()
-		if s.agents[agentID] == nil {
-			s.agents[agentID] = mp
-		}
+		s.agentRuntime.restore(agentID, mp)
 		s.mu.Unlock()
 		return fmt.Errorf("close replacement runtime: %w", err)
 	}
 	if wasRegistered {
 		s.revokeAgentMCPTokenQuietly(agentID)
+		s.revokeAgentCredentialQuietly(agentID)
 	}
 	return nil
 }

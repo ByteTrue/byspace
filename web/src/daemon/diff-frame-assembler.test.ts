@@ -5,7 +5,7 @@ import {
   encodeDiffFrame,
   serializeDiffBody,
   decodeDiffFrame,
-} from "@/protocol/binary-frames/index";
+} from "@/protocol/binary-frames/diff";
 import { DiffFrameAssembler } from "./diff-frame-assembler.js";
 
 function file(path: string, additions: number): ParsedDiffFile {

@@ -11,7 +11,7 @@ describe("formatConnectionEndpoint", () => {
   it("strips the default daemon port and standard web ports", () => {
     expect(formatConnectionEndpoint("100.84.12.9:6777")).toBe("100.84.12.9");
     expect(formatConnectionEndpoint("mac-mini.tail123.ts.net:6767")).toBe(
-      "mac-mini.tail123.ts.net",
+      "mac-mini.tail123.ts.net:6767",
     );
     expect(formatConnectionEndpoint("relay.byspace.sh:443")).toBe("relay.byspace.sh");
   });

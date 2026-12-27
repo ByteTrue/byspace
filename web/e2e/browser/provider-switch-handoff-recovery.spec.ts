@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import {
   AgentStreamMessageSchema,
   AgentUpdateMessageSchema,
+  normalizeSessionOutboundMessage,
   type AgentStreamMessage,
   type AgentUpdateMessage,
 } from "@/protocol/messages";
@@ -181,7 +182,9 @@ function parseAgentUpdateFrame(frame: string): AgentUpdateMessage | null {
   const message = readSessionMessagePayload(frame);
   if (message === null) return null;
   const parsed = AgentUpdateMessageSchema.safeParse(message);
-  return parsed.success ? parsed.data : null;
+  if (!parsed.success) return null;
+  const normalized = normalizeSessionOutboundMessage(parsed.data);
+  return normalized.type === "agent_update" ? normalized : null;
 }
 
 interface HandoffRejectionEvidence {
@@ -347,7 +350,7 @@ test("uncertain provider handoff requires explicit recovery without resending co
         exact: true,
       }),
     ).toBeVisible({ timeout: 30_000 });
-    const before = await workspace.connection.fetchAgents({ scope: "active" });
+    const before = await workspace.connection.agent.fetchAgents({ scope: "active" });
     const sourceAgent = before.entries.find(
       (entry) => entry.agent.provider === "switch-source",
     )?.agent;

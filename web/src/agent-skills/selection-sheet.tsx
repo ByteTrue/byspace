@@ -7,7 +7,7 @@ import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import { Switch } from "@/ui/switch";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
-import { DaemonRpcError } from "@/daemon/daemon-connection";
+import { DaemonRpcError } from "@/rpc/error";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import type {
   AgentSkillSelection as SkillSelection,

@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
-import { HostStatusDot } from "@/widgets/host-status-dot";
+import { HostStatusDot } from "@/hosts/host-status-dot";
 import { useToast } from "@/contexts/toast-context";
 import { useHosts, getHostRuntimeStore } from "@/runtime/host-runtime";
 import { removeProjectFromHosts } from "@/projects/project-remove";
@@ -96,7 +96,8 @@ export function ProjectRemoveModal({
       try {
         const outcome = await removeProjectFromHosts({
           targets: [{ serverId: host.serverId, projectId: host.projectId }],
-          getDaemonConnection: (serverId) => getHostRuntimeStore().getDaemonConnection(serverId),
+          getDaemonConnection: (serverId) =>
+            getHostRuntimeStore().getDaemonConnection(serverId)?.workspaceGit ?? null,
         });
 
         if (outcome.kind === "host_disconnected") {
@@ -124,7 +125,8 @@ export function ProjectRemoveModal({
     try {
       const outcome = await removeProjectFromHosts({
         targets: hosts.map((host) => ({ serverId: host.serverId, projectId: host.projectId })),
-        getDaemonConnection: (serverId) => getHostRuntimeStore().getDaemonConnection(serverId),
+        getDaemonConnection: (serverId) =>
+          getHostRuntimeStore().getDaemonConnection(serverId)?.workspaceGit ?? null,
       });
 
       if (outcome.kind === "host_disconnected") {

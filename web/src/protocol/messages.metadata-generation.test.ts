@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MutableDaemonConfigPatchSchema, MutableDaemonConfigSchema } from "./messages.js";
+import { normalizeMutableDaemonConfig } from "./normalize.js";
 
 const baseConfig = {
   relayEndpoints: [],
@@ -13,13 +14,15 @@ const baseConfig = {
 
 describe("metadata generation instructions", () => {
   it("carries host instructions in the config view and in a patch", () => {
-    const parsed = MutableDaemonConfigSchema.parse({
-      ...baseConfig,
-      metadataGeneration: {
-        providers: [{ provider: "pi", model: "fast" }],
-        instructions: "Write in Simplified Chinese.",
-      },
-    });
+    const parsed = normalizeMutableDaemonConfig(
+      MutableDaemonConfigSchema.parse({
+        ...baseConfig,
+        metadataGeneration: {
+          providers: [{ provider: "pi", model: "fast" }],
+          instructions: "Write in Simplified Chinese.",
+        },
+      }),
+    );
     const patch = MutableDaemonConfigPatchSchema.parse({
       metadataGeneration: { instructions: "Keep commits short." },
     });
@@ -29,7 +32,9 @@ describe("metadata generation instructions", () => {
   });
 
   it("keeps instructions optional while providers stay declared", () => {
-    const withoutInstructions = MutableDaemonConfigSchema.parse(baseConfig);
+    const withoutInstructions = normalizeMutableDaemonConfig(
+      MutableDaemonConfigSchema.parse(baseConfig),
+    );
 
     expect(withoutInstructions.metadataGeneration.providers).toEqual([]);
     expect(withoutInstructions.metadataGeneration.instructions).toBeUndefined();

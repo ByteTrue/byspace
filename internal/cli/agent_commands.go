@@ -100,7 +100,7 @@ func (c *agentCommand) request(ctx context.Context, ws cliWS, request map[string
 }
 
 func (c *agentCommand) snapshot(ctx context.Context, ws cliWS) (map[string]any, error) {
-	resp, err := c.request(ctx, ws, map[string]any{"type": "fetch_agent_request", "includeInputs": c.Name() == "inspect"}, "fetch_agent_response")
+	resp, err := c.request(ctx, ws, map[string]any{"type": "agent.get.request", "includeInputs": c.Name() == "inspect"}, "agent.get.response")
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +195,7 @@ func runAgentStop(args []string, stdout io.Writer) error {
 		if _, err := c.snapshot(ctx, ws); err != nil {
 			return err
 		}
-		if _, err := c.request(ctx, ws, map[string]any{"type": "cancel_agent_request"}, "cancel_agent_response"); err != nil {
+		if _, err := c.request(ctx, ws, map[string]any{"type": "agent.cancel.request"}, "agent.cancel.response"); err != nil {
 			return err
 		}
 		c.result["state"] = "stop_requested"
@@ -283,7 +283,7 @@ func (c *agentCommand) wait(ctx context.Context, ws cliWS, turnID string, ms int
 	c.result["background"] = "unknown"
 	c.result["state"] = "unknown"
 	target := map[string]string{"turnId": turnID, "messageId": c.messageID}
-	resp, err := c.request(ctx, ws, map[string]any{"type": "wait_for_finish_request", "turn": target, "timeoutMs": ms}, "wait_for_finish_response")
+	resp, err := c.request(ctx, ws, map[string]any{"type": "agent.wait_for_finish.request", "turn": target, "timeoutMs": ms}, "agent.wait_for_finish.response")
 	if resp == nil {
 		return err
 	}
@@ -348,12 +348,12 @@ func runAgentSend(args []string, stdout io.Writer) error {
 		if c.messageID == "" {
 			c.messageID = rand.Text()
 		}
-		req := map[string]any{"type": "send_agent_message_request", "text": prompt, "messageId": c.messageID}
+		req := map[string]any{"type": "agent.message.send.request", "text": prompt, "messageId": c.messageID}
 		if len(blocks) > 0 {
 			req["images"] = blocks
 		}
 		sendCtx, stopSend := context.WithTimeout(ctx, 5*time.Minute)
-		resp, err := c.request(sendCtx, ws, req, "send_agent_message_response")
+		resp, err := c.request(sendCtx, ws, req, "agent.message.send.response")
 		stopSend()
 		if err != nil || resp["accepted"] != true {
 			c.result["delivery"] = "unknown"

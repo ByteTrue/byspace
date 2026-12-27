@@ -1,21 +1,20 @@
 import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
+import type { AgentClient, WorkspaceGitClient } from "@/daemon/daemon-connection";
 import type { ForgeSearchItem } from "@/protocol/messages";
 import type { ActiveTurnBehavior, ProviderSwitch } from "@/protocol/messages";
-import type {
-  AttachmentMetadata,
-  ComposerAttachment,
-  UserComposerAttachment,
-} from "@/attachments/types";
+import type { ComposerAttachment, UserComposerAttachment } from "@/attachments/types";
 import {
   isWorkspaceAttachment,
   userAttachmentsOnly,
 } from "@/attachments/workspace-attachment-utils";
 import { splitComposerAttachmentsForSubmit } from "@/composer/attachments/submit";
 import { enforceImageWireBudget } from "@/composer/attachments/image-wire-budget";
-import { createUserMessage, generateMessageId, type UserMessageItem } from "@/types/stream";
+import { createUserMessage, generateMessageId } from "@/timeline/stream";
+import type { UserMessageItem } from "@/types/stream";
 import type { MessageSubmissionRejectionOutcome } from "@/composer/submission/model";
 import type { PickedImageAttachmentInput } from "@/composer/image-attachment-picker";
 import { i18n } from "@/i18n/i18next";
+import type { AttachmentMetadata } from "@/types/attachment";
 
 export interface QueuedComposerMessage {
   id: string;
@@ -45,34 +44,23 @@ export interface AttachmentPersister {
 }
 
 export interface ComposerSendConnection {
-  sendAgentMessage: (
-    agentId: string,
-    text: string,
-    options: {
-      messageId: string;
-      activeTurnBehavior?: ActiveTurnBehavior;
-      providerSwitch?: ProviderSwitch;
-      images: Array<{ data: string; mimeType: string }>;
-      attachments: ReturnType<typeof splitComposerAttachmentsForSubmit>["attachments"];
-    },
-  ) => Promise<void>;
-  uploadFile: (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => Promise<{
-    requestId: string;
-    file: {
-      type: "uploaded_file";
-      id: string;
-      fileName: string;
-      mimeType: string;
-      size: number;
-      path: string;
-    } | null;
-    error: string | null;
-  }>;
+  agent: {
+    sendAgentMessage: (
+      agentId: string,
+      text: string,
+      options: {
+        messageId: string;
+        activeTurnBehavior?: ActiveTurnBehavior;
+        providerSwitch?: ProviderSwitch;
+        images: Array<{ data: string; mimeType: string }>;
+        attachments: ReturnType<typeof splitComposerAttachmentsForSubmit>["attachments"];
+      },
+    ) => Promise<void>;
+  };
+  workspaceGit: Pick<WorkspaceGitClient, "uploadFile">;
 }
 
-export interface ComposerCancelConnection {
-  cancelAgent: (agentId: string) => Promise<void> | void;
-}
+export type ComposerCancelConnection = Pick<AgentClient, "cancelAgent">;
 
 export interface MessageSubmissionWriter {
   begin: (agentId: string, message: UserMessageItem) => void;
@@ -124,7 +112,7 @@ export async function pickAndPersistImages(input: {
 }
 
 export async function uploadFileAttachments(input: {
-  connection: ComposerSendConnection;
+  connection: Pick<WorkspaceGitClient, "uploadFile">;
   files: Array<{ fileName: string; mimeType: string; bytes: Uint8Array }>;
 }): Promise<Extract<ComposerAttachment, { kind: "file" }>[]> {
   const result: Extract<ComposerAttachment, { kind: "file" }>[] = [];
@@ -207,13 +195,13 @@ export async function dispatchComposerAgentMessage(
       throw new Error(i18n.t("composer.errors.missingImages"));
     }
     const budgeted = await enforceImageWireBudget({
-      connection: input.connection,
+      connection: input.connection.workspaceGit,
       text: input.text,
       images: imagesData ?? [],
       attachments: wirePayload.attachments,
       fileNames: wirePayload.images.map((metadata) => metadata.fileName),
     });
-    await input.connection.sendAgentMessage(input.agentId, input.text, {
+    await input.connection.agent.sendAgentMessage(input.agentId, input.text, {
       messageId: optimisticMessageId,
       ...(input.activeTurnBehavior ? { activeTurnBehavior: input.activeTurnBehavior } : {}),
       ...(input.providerSwitch ? { providerSwitch: input.providerSwitch } : {}),

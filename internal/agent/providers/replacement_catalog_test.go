@@ -12,6 +12,47 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
+func TestSnapshotEntriesDistinguishUnknownAndEmptyModes(t *testing.T) {
+	for _, id := range []string{"opencode", "team"} {
+		t.Run(id, func(t *testing.T) {
+			snapshot := func(catalog ProviderCatalog) map[string]any {
+				cfg := map[string]any{id: map[string]any{"extends": "opencode"}}
+				entries := buildSnapshotEntries(func(string) ProviderCatalog { return catalog }, "", cfg, []string{id}, func(LaunchConfig) bool { return true }, nil)
+				return providerSnapshotEntry(t, entries, id)
+			}
+			if _, exists := snapshot(ProviderCatalog{})["modes"]; exists {
+				t.Error("unobserved modes reported as known")
+			}
+			if modes, ok := snapshot(ProviderCatalog{ModesProvided: true})["modes"].([]ModeDefinition); !ok || modes == nil || len(modes) != 0 {
+				t.Errorf("explicit empty modes = %#v", modes)
+			}
+			got := snapshot(ProviderCatalog{Modes: []ModeDefinition{{ID: "review", Label: "Review"}}, DefaultModeID: "review"})
+			if got["defaultModeId"] != "review" {
+				t.Errorf("negotiated default = %v", got["defaultModeId"])
+			}
+		})
+	}
+}
+
+func TestSnapshotEntriesKeepDisplayMetadataForInvalidBase(t *testing.T) {
+	cfg := map[string]any{"team": map[string]any{"extends": "missing", "label": "Team", "description": "Team configuration"}}
+	entries := buildSnapshotEntries(nil, "", cfg, []string{"team"}, func(LaunchConfig) bool { t.Fatal("invalid provider reached availability"); return false }, nil)
+	entry := providerSnapshotEntry(t, entries, "team")
+	if entry["status"] != "error" || entry["label"] != "Team" || entry["description"] != "Team configuration" {
+		t.Fatalf("unrecognized invalid entry: %#v", entry)
+	}
+}
+
+func TestReplacementCatalogKeepsDeclaredACPModesWhenDiscoveryIsUnavailable(t *testing.T) {
+	cfg := map[string]any{"agy": map[string]any{"extends": "acp", "command": []any{"agy", "acp"}}}
+	entries := buildSnapshotEntries(func(string) ProviderCatalog { return ProviderCatalog{} }, "", cfg, []string{"agy"}, func(LaunchConfig) bool { return true }, nil)
+	entry := providerSnapshotEntry(t, entries, "agy")
+	want := GetProviderSpec("agy").Modes
+	if !reflect.DeepEqual(entry["modes"], want) {
+		t.Fatalf("declared ACP modes = %#v, want %#v", entry["modes"], want)
+	}
+}
+
 func TestReplacementCatalogRejectsMalformedCommandBeforeAvailability(t *testing.T) {
 	for _, id := range []string{"claude", "static-profile-301"} {
 		t.Run(id, func(t *testing.T) {
@@ -192,6 +233,9 @@ func TestReplacementCatalogWithStaticModesSkipsDiscovery(t *testing.T) {
 				}
 				if !reflect.DeepEqual(entry["models"], want) {
 					t.Fatalf("replacement models = %#v, want %#v", entry["models"], want)
+				}
+				if want := GetProviderSpec(base).DefaultModeID; entry["defaultModeId"] != want {
+					t.Errorf("static default = %v, want %v", entry["defaultModeId"], want)
 				}
 				if !reflect.DeepEqual(entry["modes"], GetProviderSpec(base).Modes) {
 					t.Fatalf("static modes changed: %#v", entry["modes"])

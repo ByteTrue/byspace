@@ -29,7 +29,7 @@ func TestAgentEnvironmentUsesEffectiveProviderConfig(t *testing.T) {
 	if _, inherited := resolved["enabled"]; inherited {
 		t.Fatal("derived provider inherited the base's disabled state")
 	}
-	env := srv.agentEnvFrom(store.AgentRecord{ID: "derived-agent", Provider: "derived", Config: &store.AgentConfig{Env: map[string]string{"ORDER": "session"}}}, "fixture-credential", []string{"PATH=/fixture/bin"})
+	env := srv.agentEnvForConfig(store.AgentRecord{ID: "derived-agent", Provider: "derived", Config: &store.AgentConfig{Env: map[string]string{"ORDER": "session"}}}, "fixture-credential", []string{"PATH=/fixture/bin"}, resolved)
 	if !slices.Contains(env, "BASE=base") || !slices.Contains(env, "ORDER=session") {
 		t.Fatalf("inherited environment = %v", env)
 	}
@@ -55,10 +55,10 @@ func TestAgentEnvironmentLayersKeepDaemonIdentity(t *testing.T) {
 		"ORDER": "session", "CLAUDECODE": "session-parent", "BYSPACE_NODE_ENV": "session-runtime",
 		"BYSPACE_HOME": "session-home", "BYSPACE_HOST": "session-host", "BYSPACE_AGENT_ID": "session-agent", "BYSPACE_AGENT_CREDENTIAL": "session-fixture",
 	}}}
-	env := srv.agentEnvFrom(rec, "daemon-fixture", []string{
+	env := srv.agentEnvForConfig(rec, "daemon-fixture", []string{
 		"PATH=/fixture/bin", "REMOVE=ambient", "RESTORE=ambient", "ORDER=ambient",
 		"HTTP_PROXY=http://127.0.0.1:12346", "NO_PROXY=ambient.invalid", "PI_SESSION_ID=parent-session",
-	})
+	}, srv.providerConfigFor("fixture"))
 	for _, want := range []string{
 		"RESTORE=provider", "ORDER=session", "NO_PROXY=provider.invalid,127.0.0.1,localhost,::1",
 		"HTTP_PROXY=http://127.0.0.1:12346", "BYSPACE_HOME=" + homeDir, "BYSPACE_HOST=127.0.0.1:12345",

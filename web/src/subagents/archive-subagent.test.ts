@@ -16,7 +16,6 @@ interface FakeArchiveSubagentEnv {
   deps: ArchiveSubagentDeps;
   recordedArchives: RecordedArchive[];
   recordedConfirmInputs: ConfirmDialogInput[];
-  recordedErrors: unknown[];
   setSubagent(id: string, snapshot: ResolveArchiveSubagentDialogInput | undefined): void;
 }
 
@@ -32,12 +31,10 @@ function createFakeEnv(
   }
   const recordedArchives: RecordedArchive[] = [];
   const recordedConfirmInputs: ConfirmDialogInput[] = [];
-  const recordedErrors: unknown[] = [];
 
   return {
     recordedArchives,
     recordedConfirmInputs,
-    recordedErrors,
     setSubagent(id, snapshot) {
       subagents.set(id, snapshot);
     },
@@ -49,9 +46,6 @@ function createFakeEnv(
       },
       archiveAgent: async (input) => {
         recordedArchives.push(input);
-      },
-      reportError: (error) => {
-        recordedErrors.push(error);
       },
     },
   };
@@ -182,7 +176,7 @@ describe("requestArchiveSubagent", () => {
     expect(env.recordedArchives).toEqual([]);
   });
 
-  it("reports archive errors after the user confirms", async () => {
+  it("passes archive errors to the caller after the user confirms", async () => {
     const env = createFakeEnv({
       confirmResult: true,
       initialSubagents: [
@@ -199,7 +193,6 @@ describe("requestArchiveSubagent", () => {
 
     await expect(
       requestArchiveSubagent({ serverId: "server-1", subagentId: "child-agent" }, env.deps),
-    ).resolves.toBeUndefined();
-    expect(env.recordedErrors).toEqual([error]);
+    ).rejects.toBe(error);
   });
 });

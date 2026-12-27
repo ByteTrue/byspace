@@ -31,7 +31,8 @@ export function useDetachSubagent(input: UseDetachSubagentInput): (subagentId: s
             useSessionStore.getState().sessions[serverId]?.agents?.get(id),
           confirm: confirmDialog,
           detachAgent: async ({ serverId: targetServerId, agentId }) => {
-            const connection = useSessionStore.getState().sessions[targetServerId]?.connection;
+            const connection =
+              useSessionStore.getState().sessions[targetServerId]?.connection?.agent;
             if (!connection) {
               throw new Error(i18n.t("workspaceSetup.errors.hostDisconnected"));
             }

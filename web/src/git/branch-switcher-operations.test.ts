@@ -1,31 +1,33 @@
 import { describe, expect, it } from "vitest";
-import type { DaemonConnection } from "@/daemon/daemon-connection";
-import { createBranchSwitcherOperations } from "./branch-switcher-operations";
+import {
+  createBranchSwitcherOperations,
+  type BranchSwitcherConnection,
+} from "./branch-switcher-operations";
 
 function createRecordingConnection() {
   const cwds: string[] = [];
-  const connection = {
-    getBranchSuggestions: async (options: { cwd: string; limit?: number }) => {
+  const connection: BranchSwitcherConnection = {
+    getBranchSuggestions: async (options) => {
       cwds.push(options.cwd);
-      return { branches: [], error: null };
+      return { branches: [], error: null, requestId: "" };
     },
-    stashList: async (cwd: string) => {
+    stashList: async (cwd) => {
       cwds.push(cwd);
-      return { entries: [] };
+      return { cwd, entries: [], error: null, requestId: "" };
     },
-    stashSave: async (cwd: string) => {
+    stashSave: async (cwd) => {
       cwds.push(cwd);
-      return { error: null };
+      return { cwd, success: true, error: null, requestId: "" };
     },
-    stashPop: async (cwd: string) => {
+    stashPop: async (cwd) => {
       cwds.push(cwd);
-      return { error: null };
+      return { cwd, success: true, error: null, requestId: "" };
     },
-    checkoutSwitchBranch: async (cwd: string) => {
+    checkoutSwitchBranch: async (cwd) => {
       cwds.push(cwd);
-      return { error: null };
+      return { cwd, success: true, branch: "", error: null, requestId: "" };
     },
-  } as unknown as DaemonConnection;
+  };
   return { connection, cwds };
 }
 

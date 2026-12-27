@@ -22,7 +22,7 @@ const CREATE_AGENT_PREFERENCES_KEY = "@byspace:create-agent-preferences";
 type WebSocketMessage = string | Buffer;
 
 interface CreateAgentRequestMessage {
-  type: "create_agent_request";
+  type: "agent.create.request";
   config?: {
     provider?: unknown;
     modeId?: unknown;
@@ -157,7 +157,7 @@ async function recordAndBlockCreateAgentRequests(page: Page): Promise<{
 
     ws.onMessage((message) => {
       const sessionMessage = getSessionMessage(message);
-      if (sessionMessage?.type === "create_agent_request") {
+      if (sessionMessage?.type === "agent.create.request") {
         resolveRequest?.(sessionMessage as unknown as CreateAgentRequestMessage);
         return;
       }
@@ -220,7 +220,7 @@ test.describe("New workspace Codex mode preferences", () => {
     const seeded = await seedWorkspace({ repoPrefix: "codex-live-mode-preferences-" });
     try {
       const model = await seedCodexDefaultPermissionPreferences(page, seeded.repoPath);
-      const agent = await seeded.connection.createAgent({
+      const agent = await seeded.connection.agent.createAgent({
         provider: "codex",
         cwd: seeded.repoPath,
         workspaceId: seeded.workspaceId,

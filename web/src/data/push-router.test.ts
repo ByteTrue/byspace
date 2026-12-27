@@ -20,7 +20,7 @@ type ProvidersSnapshotUpdateMessage = Extract<
 type CheckoutDiffUpdateMessage = Extract<SessionOutboundMessage, { type: "checkout_diff_update" }>;
 type SubscribeCheckoutDiffResponseMessage = Extract<
   SessionOutboundMessage,
-  { type: "subscribe_checkout_diff_response" }
+  { type: "checkout.diff.subscribe.response" }
 >;
 type StatusMessage = Extract<SessionOutboundMessage, { type: "status" }>;
 type TerminalsChangedMessage = Extract<SessionOutboundMessage, { type: "terminals_changed" }>;
@@ -31,7 +31,6 @@ type RouterMessage =
   | StatusMessage
   | TerminalsChangedMessage;
 type RouterMessageType = RouterMessage["type"];
-type RouterHandler = (message: RouterMessage) => void;
 type RouterConnection = Parameters<typeof mountServerDataPushRouter>[0]["connection"];
 
 const daemonConfig: MutableDaemonConfig = {
@@ -59,13 +58,10 @@ function createFakeConnection(config: { rejectCheckoutDiffSubscribe?: boolean } 
   subscribeTerminalCalls: Array<{ cwd: string; workspaceId?: string }>;
   unsubscribeTerminalCalls: Array<{ cwd: string; workspaceId?: string }>;
 } {
-  const handlers: Record<RouterMessageType, RouterHandler[]> = {
-    providers_snapshot_update: [],
-    checkout_diff_update: [],
-    subscribe_checkout_diff_response: [],
-    status: [],
-    terminals_changed: [],
-  };
+  const handlers = new Map<
+    SessionOutboundMessage["type"],
+    Array<(message: SessionOutboundMessage) => void>
+  >();
   const subscribeCheckoutDiffCalls: Array<{
     cwd: string;
     compare: { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean };
@@ -75,23 +71,26 @@ function createFakeConnection(config: { rejectCheckoutDiffSubscribe?: boolean } 
   const subscribeTerminalCalls: Array<{ cwd: string; workspaceId?: string }> = [];
   const unsubscribeTerminalCalls: Array<{ cwd: string; workspaceId?: string }> = [];
 
-  function on<K extends RouterMessageType>(
-    type: K,
-    handler: (message: Extract<RouterMessage, { type: K }>) => void,
+  function on<TType extends SessionOutboundMessage["type"]>(
+    type: TType,
+    handler: (message: Extract<SessionOutboundMessage, { type: TType }>) => void,
   ): () => void {
-    const routerHandler: RouterHandler = (message) => {
+    const routerHandler = (message: SessionOutboundMessage) => {
       if (message.type === type) {
-        handler(message as Extract<RouterMessage, { type: K }>);
+        handler(message as Extract<SessionOutboundMessage, { type: TType }>);
       }
     };
-    handlers[type].push(routerHandler);
+    handlers.set(type, [...(handlers.get(type) ?? []), routerHandler]);
     return () => {
-      handlers[type] = handlers[type].filter((candidate) => candidate !== routerHandler);
+      handlers.set(
+        type,
+        (handlers.get(type) ?? []).filter((candidate) => candidate !== routerHandler),
+      );
     };
   }
 
   function emit<K extends RouterMessageType>(message: Extract<RouterMessage, { type: K }>): void {
-    for (const handler of handlers[message.type]) {
+    for (const handler of handlers.get(message.type) ?? []) {
       handler(message);
     }
   }
@@ -101,32 +100,37 @@ function createFakeConnection(config: { rejectCheckoutDiffSubscribe?: boolean } 
       async getProvidersSnapshot() {
         throw new Error("Unexpected snapshot pull");
       },
-      on,
-      async subscribeCheckoutDiff(cwd, compare, requestOptions) {
-        subscribeCheckoutDiffCalls.push({
-          cwd,
-          compare,
-          subscriptionId: requestOptions.subscriptionId,
-        });
-        if (config.rejectCheckoutDiffSubscribe) {
-          throw new Error("subscribe failed");
-        }
-        return {
-          subscriptionId: requestOptions.subscriptionId,
-          cwd,
-          files: [],
-          error: null,
-          requestId: requestOptions.requestId ?? "subscribe-checkout-diff",
-        };
+      host: { on },
+      workspaceGit: {
+        async subscribeCheckoutDiff(cwd, compare, requestOptions) {
+          const subscriptionId = requestOptions?.subscriptionId ?? "subscribe-checkout-diff";
+          subscribeCheckoutDiffCalls.push({
+            cwd,
+            compare,
+            subscriptionId,
+          });
+          if (config.rejectCheckoutDiffSubscribe) {
+            throw new Error("subscribe failed");
+          }
+          return {
+            subscriptionId,
+            cwd,
+            files: [],
+            error: null,
+            requestId: requestOptions?.requestId ?? "subscribe-checkout-diff",
+          };
+        },
+        unsubscribeCheckoutDiff(subscriptionId) {
+          unsubscribeCheckoutDiffCalls.push(subscriptionId);
+        },
       },
-      unsubscribeCheckoutDiff(subscriptionId) {
-        unsubscribeCheckoutDiffCalls.push(subscriptionId);
-      },
-      subscribeTerminals(subscription) {
-        subscribeTerminalCalls.push(subscription);
-      },
-      unsubscribeTerminals(subscription) {
-        unsubscribeTerminalCalls.push(subscription);
+      terminal: {
+        subscribeTerminals(subscription) {
+          subscribeTerminalCalls.push(subscription);
+        },
+        unsubscribeTerminals(subscription) {
+          unsubscribeTerminalCalls.push(subscription);
+        },
       },
     },
     emit,
@@ -200,7 +204,7 @@ describe("server data push router", () => {
     }));
     const publish = (incomingFiles: Payload["files"], requestId: string) => {
       fake.emit({
-        type: "subscribe_checkout_diff_response",
+        type: "checkout.diff.subscribe.response",
         payload: { subscriptionId, cwd, files: incomingFiles, requestId, error: null },
       });
       return queryClient.getQueryData<Payload>(queryKey)!;
@@ -300,7 +304,7 @@ describe("server data push router", () => {
     ]);
 
     fake.emit({
-      type: "subscribe_checkout_diff_response",
+      type: "checkout.diff.subscribe.response",
       payload: {
         subscriptionId,
         cwd,

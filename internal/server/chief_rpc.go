@@ -2,11 +2,8 @@ package server
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
@@ -55,8 +52,8 @@ func (b *chiefBridge) listNativeSessions(ctx context.Context, provider string) (
 	if err != nil {
 		return nil, err
 	}
-	if b.srv.providerIsPiBacked(provider) {
-		options, optionsErr := b.srv.piHistoryOptions(provider, workspace.Cwd, 500)
+	if b.host.providerIsPiBacked(provider) {
+		options, optionsErr := b.host.piHistoryOptions(provider, workspace.Cwd, 500)
 		if optionsErr != nil {
 			return nil, optionsErr
 		}
@@ -65,7 +62,7 @@ func (b *chiefBridge) listNativeSessions(ctx context.Context, provider string) (
 			return nil, err
 		}
 		label := "Pi"
-		if spec, _, specErr := b.srv.resolveConfiguredProvider(provider); specErr == nil && spec.Label != "" {
+		if spec, specErr := b.host.resolveProvider(provider); specErr == nil && spec.Label != "" {
 			label = spec.Label
 		}
 		result := make([]sdk.ImportableSession, 0, len(listed))
@@ -83,7 +80,7 @@ func (b *chiefBridge) listNativeSessions(ctx context.Context, provider string) (
 		}
 		return result, nil
 	}
-	return b.srv.listNativeProviderSessions(ctx, provider, workspace.Cwd, 500)
+	return b.host.listNativeProviderSessions(ctx, provider, workspace.Cwd, 500)
 }
 
 func (b *chiefBridge) listChiefNativeSessions(ctx context.Context, sessionKey string) ([]chiefNativeSession, error) {
@@ -161,6 +158,9 @@ func (b *chiefBridge) ensureChiefNativeRecord(session chiefNativeSession, sessio
 	if session.Record != nil {
 		return session.Record, nil
 	}
+	if err := b.host.validateChiefConfig(b.host.daemonConfig()); err != nil {
+		return nil, err
+	}
 	workspace, err := b.homeWorkspace()
 	if err != nil {
 		return nil, err
@@ -178,229 +178,9 @@ func (b *chiefBridge) ensureChiefNativeRecord(session chiefNativeSession, sessio
 	}
 	rec.Persistence = &store.AgentPersistenceHandle{Provider: session.Provider, SessionID: handle, NativeHandle: handle}
 	rec.Labels[agentlabels.ChiefSessionKeyLabel] = sessionKey
-	if err := b.srv.store.UpsertAgent(rec); err != nil {
+	if err := b.host.upsertAgent(rec); err != nil {
 		return nil, err
 	}
-	b.srv.broadcastAgentUpdate(rec)
+	b.host.broadcastAgentUpdate(rec)
 	return &rec, nil
-}
-
-func (s *Server) handleChiefInventoryList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID  string `json:"requestId"`
-		SessionKey string `json:"sessionKey"`
-	}
-	_ = json.Unmarshal(raw, &req)
-	commands, err := s.chief.nativeCommandsForTelegram(s.chief.rpcSessionKey(req.SessionKey))
-	payload := map[string]any{"requestId": req.RequestID, "commands": []any{}, "error": nil}
-	if err != nil {
-		payload["error"] = err.Error()
-	} else {
-		items := make([]map[string]any, 0, len(commands))
-		for _, command := range commands {
-			kind := command.Kind
-			if kind == "" && command.Source == "skill" {
-				kind = "skill"
-			}
-			if kind == "" {
-				kind = "command"
-			}
-			items = append(items, map[string]any{
-				"name": command.Name, "description": command.Description, "argumentHint": command.ArgumentHint,
-				"kind": kind, "source": command.Source, "scope": command.Scope, "path": command.Path,
-			})
-		}
-		payload["commands"] = items
-	}
-	_ = s.sendSessionMsg(ctx, sink, "chief.inventory.list.response", payload)
-}
-
-func (s *Server) handleChiefSessionList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID  string `json:"requestId"`
-		SessionKey string `json:"sessionKey"`
-		All        bool   `json:"all"`
-	}
-	_ = json.Unmarshal(raw, &req)
-	sessionKey := s.chief.rpcSessionKey(req.SessionKey)
-	sessions, err := s.chief.listChiefNativeSessions(ctx, sessionKey)
-	payload := map[string]any{
-		"requestId": req.RequestID, "provider": s.chief.loadConfig().Provider,
-		"sessions": []any{}, "archivedCount": 0, "error": nil,
-	}
-	if err != nil {
-		payload["error"] = err.Error()
-	} else {
-		visible := make([]map[string]any, 0, len(sessions))
-		archivedCount := 0
-		for _, session := range sessions {
-			active, main, archived := chiefNativeTags(session, sessionKey)
-			if archived && !active && !main {
-				archivedCount++
-				if !req.All {
-					continue
-				}
-			}
-			title := strings.TrimSpace(session.Title)
-			if title == "" && session.FirstPromptPreview != nil {
-				title = *session.FirstPromptPreview
-			}
-			var agentID any
-			if session.Record != nil {
-				agentID = session.Record.ID
-			}
-			visible = append(visible, map[string]any{
-				"id": chiefNativeID(session), "providerHandleId": session.ProviderHandleID,
-				"agentId": agentID, "title": title, "messageCount": session.MessageCount,
-				"modifiedAt": chiefNativeModified(session), "active": active, "main": main, "archived": archived,
-			})
-		}
-		payload["sessions"] = visible
-		payload["archivedCount"] = archivedCount
-	}
-	_ = s.sendSessionMsg(ctx, sink, "chief.session.list.response", payload)
-}
-
-func (s *Server) handleChiefSessionManage(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var req struct {
-		RequestID  string `json:"requestId"`
-		SessionKey string `json:"sessionKey"`
-		Action     string `json:"action"`
-		Target     string `json:"target"`
-	}
-	_ = json.Unmarshal(raw, &req)
-	sessionKey := s.chief.rpcSessionKey(req.SessionKey)
-	action := strings.ToLower(strings.TrimSpace(req.Action))
-	target := strings.TrimSpace(req.Target)
-	response := map[string]any{
-		"requestId": req.RequestID, "action": action, "sessionKey": sessionKey,
-		"sessionId": nil, "count": 0, "error": nil,
-	}
-	var actionErr error
-	switch action {
-	case "main", "switch":
-		var selected *chiefNativeSession
-		if action == "main" {
-			for _, rec := range s.chief.listAllChiefAgents() {
-				if agentlabels.IsChiefMainSession(rec.Labels) {
-					sessions, err := s.chief.listChiefNativeSessions(ctx, sessionKey)
-					if err != nil {
-						actionErr = err
-						break
-					}
-					for i := range sessions {
-						if sessions[i].Record != nil && sessions[i].Record.ID == rec.ID {
-							selected = &sessions[i]
-							break
-						}
-					}
-					break
-				}
-			}
-			if selected == nil && actionErr == nil {
-				actionErr = fmt.Errorf("no main session recorded yet")
-			}
-		} else {
-			if target == "" {
-				actionErr = fmt.Errorf("session switch requires a target")
-				break
-			}
-			sessions, err := s.chief.listChiefNativeSessions(ctx, sessionKey)
-			if err != nil {
-				actionErr = err
-				break
-			}
-			for i := range sessions {
-				session := &sessions[i]
-				agentID := ""
-				if session.Record != nil {
-					agentID = session.Record.ID
-				}
-				id := chiefNativeID(*session)
-				if target == id || target == session.ProviderHandleID || target == agentID || strings.HasPrefix(id, target) || strings.HasPrefix(agentID, target) {
-					selected = session
-					break
-				}
-			}
-			if selected == nil {
-				actionErr = fmt.Errorf("session not found: %s", target)
-			}
-		}
-		if actionErr == nil && selected != nil {
-			rec, err := s.chief.ensureChiefNativeRecord(*selected, sessionKey)
-			if err == nil && rec.ArchivedAt != nil {
-				_, err = s.unarchiveAgent(ctx, rec.ID)
-			}
-			if err == nil {
-				_, err = s.chief.switchSessionKeyToAgent(sessionKey, rec.ID)
-			}
-			if err != nil {
-				actionErr = err
-			} else {
-				response["sessionId"] = chiefNativeID(*selected)
-			}
-		}
-	case "archive", "unarchive":
-		sessions, err := s.chief.listChiefNativeSessions(ctx, sessionKey)
-		if err != nil {
-			actionErr = err
-			break
-		}
-		count := 0
-		cutoff := time.Now().Add(-7 * 24 * time.Hour)
-		for i := range sessions {
-			session := &sessions[i]
-			active, main, archived := chiefNativeTags(*session, sessionKey)
-			if action == "unarchive" {
-				if !archived {
-					continue
-				}
-			} else {
-				if active || main || archived {
-					continue
-				}
-				mode := strings.ToLower(target)
-				if mode == "" {
-					mode = "others"
-				}
-				selected := mode == "others" || mode == "all" || mode == "side"
-				if mode == "7d" {
-					modified, parseErr := time.Parse(time.RFC3339Nano, chiefNativeModified(*session))
-					selected = parseErr == nil && modified.Before(cutoff)
-				} else if !selected {
-					id := chiefNativeID(*session)
-					agentID := ""
-					if session.Record != nil {
-						agentID = session.Record.ID
-					}
-					selected = target == id || target == agentID || strings.HasPrefix(id, target) || strings.HasPrefix(agentID, target)
-				}
-				if !selected {
-					continue
-				}
-			}
-			rec, ensureErr := s.chief.ensureChiefNativeRecord(*session, sessionKey)
-			if ensureErr != nil {
-				actionErr = ensureErr
-				break
-			}
-			if action == "unarchive" {
-				_, err = s.unarchiveAgent(ctx, rec.ID)
-			} else {
-				err = s.archiveAgentByID(ctx, rec.ID, "chief-cli")
-			}
-			if err != nil {
-				actionErr = err
-				break
-			}
-			count++
-		}
-		response["count"] = count
-	default:
-		actionErr = fmt.Errorf("unsupported Chief session action %q", req.Action)
-	}
-	if actionErr != nil {
-		response["error"] = actionErr.Error()
-	}
-	_ = s.sendSessionMsg(ctx, sink, "chief.session.manage.response", response)
 }

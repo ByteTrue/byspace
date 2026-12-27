@@ -44,7 +44,7 @@ func resolveCodexTier(requested string, model *sdk.CatalogModel, supportsUnadver
 		return "default", true
 	}
 	if model != nil {
-		for _, feature := range ProviderFeaturesForModel(GetProviderSpec("codex"), "codex", *model) {
+		for _, feature := range ProviderFeaturesForModel(GetProviderSpec("codex"), *model) {
 			if feature.ID != "service_tier" {
 				continue
 			}
@@ -266,7 +266,7 @@ func (s *CodexSession) FeatureDefinitions() []FeatureDefinition {
 			model.Metadata = map[string]any{"serviceTiers": []any{map[string]any{"id": "flex", "name": "Flex", "description": "Slower processing, reduced usage"}}}
 		}
 	}
-	features := ProviderFeaturesForModel(GetProviderSpec("codex"), "codex", *model)
+	features := ProviderFeaturesForModel(GetProviderSpec("codex"), *model)
 	if _, available := pickCodexCollaborationMode(s.collaborationModes, true); !available {
 		out := make([]FeatureDefinition, 0, len(features))
 		for _, feature := range features {

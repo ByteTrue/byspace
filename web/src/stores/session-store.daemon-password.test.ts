@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { daemonServerInfoFromPayload, useSessionStore } from "./session-store";
 
 describe("session store daemon server info", () => {
-  test("keeps password status, local credential auth, permissions, and capability flags", () => {
+  test("keeps password status, local credential auth, permissions, and runtime-state flags", () => {
     const store = useSessionStore;
     store.getState().initializeSession("srv_pw", null);
     store.getState().updateSessionServerInfo(
@@ -16,7 +16,11 @@ describe("session store daemon server info", () => {
         passwordConfigured: true,
         passwordManagedByEnv: false,
         localCredentialAuth: true,
-        features: { connectedClients: true, daemonPasswordManagement: true },
+        features: {
+          webPush: true,
+          daemonPasswordManagement: true,
+          daemonAccounts: true,
+        },
       }),
     );
     expect(store.getState().sessions.srv_pw?.serverInfo).toMatchObject({
@@ -25,7 +29,11 @@ describe("session store daemon server info", () => {
       passwordManagedByEnv: false,
       localCredentialAuth: true,
       permissions: ["daemon.read", "daemon.manage", "access.manage"],
-      features: { connectedClients: true, daemonPasswordManagement: true },
+      features: {
+        webPush: true,
+        daemonPasswordManagement: true,
+        daemonAccounts: true,
+      },
     });
 
     store.getState().updateSessionServerInfo(
@@ -39,7 +47,11 @@ describe("session store daemon server info", () => {
         passwordConfigured: false,
         passwordManagedByEnv: false,
         localCredentialAuth: true,
-        features: { connectedClients: true, daemonPasswordManagement: true },
+        features: {
+          webPush: true,
+          daemonPasswordManagement: true,
+          daemonAccounts: true,
+        },
       }),
     );
     expect(store.getState().sessions.srv_pw?.serverInfo?.passwordConfigured).toBe(false);

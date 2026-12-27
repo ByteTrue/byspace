@@ -126,7 +126,7 @@ test.describe("Project with no workspaces persists", () => {
       await addEmptyProjectFromPicker(page, repo.path);
       projectId = await resolveProjectId(connection, repo.path);
 
-      const projectList = await connection.listProjects();
+      const projectList = await connection.workspaceGit.listProjects();
       const addedProject = projectList.projects.find((entry) => entry.projectId === projectId);
       if (!addedProject?.projectKey) {
         throw new Error(`Expected projectKey for added project ${projectId}`);
@@ -140,11 +140,11 @@ test.describe("Project with no workspaces persists", () => {
       });
       await expect(page.getByTestId("sidebar-empty-new-workspace")).toBeVisible();
 
-      const workspaces = await connection.fetchWorkspaces({ filter: { projectId } });
+      const workspaces = await connection.workspaceGit.fetchWorkspaces({ filter: { projectId } });
       expect(workspaces.entries).toEqual([]);
     } finally {
       if (projectId) {
-        await connection.removeProject(projectId).catch(() => undefined);
+        await connection.workspaceGit.removeProject(projectId).catch(() => undefined);
       }
       await connection.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
@@ -237,7 +237,7 @@ test.describe("Project remove", () => {
       await waitForSidebarProjectListReady(page);
       await expect(projectRow).toHaveCount(0, { timeout: 30_000 });
 
-      const readded = await workspace.connection.addProject(workspace.repoPath);
+      const readded = await workspace.connection.workspaceGit.addProject(workspace.repoPath);
       expect(readded.error).toBeNull();
       expect(readded.project).not.toBeNull();
       readdedProjectId = readded.project?.projectId ?? "";
@@ -254,7 +254,9 @@ test.describe("Project remove", () => {
       });
     } finally {
       if (readdedProjectId) {
-        await workspace.connection.removeProject(readdedProjectId).catch(() => undefined);
+        await workspace.connection.workspaceGit
+          .removeProject(readdedProjectId)
+          .catch(() => undefined);
       }
       await workspace.cleanup();
     }

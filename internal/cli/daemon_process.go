@@ -29,6 +29,8 @@ import (
 // restart on a non-zero exit and leave a clean exit alone, which is what makes daemon stop stick.
 var errRestartUnderSupervisor = errors.New("restarting under the service manager")
 
+const daemonHeartbeatInterval = 30 * time.Second
+
 // runDaemonProcess serves the daemon in this process. Running the executable is the daemon: there
 // is no headless server command, no foreground mode and no tray command that starts a different
 // kind of process. The only difference between a laptop and a server is whether this process can
@@ -36,7 +38,7 @@ var errRestartUnderSupervisor = errors.New("restarting under the service manager
 //
 // It never opens the interface. Opening is a tray action and a command, never a side effect of
 // starting.
-func runDaemonProcess(version string, args []string, stdout io.Writer) error {
+func runDaemonProcess(version string, args []string, stdout, stderr io.Writer, heartbeat <-chan time.Time) (result error) {
 	fs := flag.NewFlagSet("byspace", flag.ContinueOnError)
 	addr := fs.String("addr", "", "listen address (default "+defaultListenAddr()+")")
 	homeDir := fs.String("home", "", "byspace home directory")
@@ -52,19 +54,6 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	}
 	myPID := os.Getpid()
 
-	// A second instance for the same home reports the daemon that owns it and exits. It neither
-	// attaches to it nor takes it over: two processes must never fight over one daemon. The lock
-	// is this home's own, so a daemon on another home or another port is a different daemon.
-	if existing, ok := daemon.ReadPIDLock(resolvedHome); ok && existing.PID != myPID &&
-		!daemon.IsStale(resolvedHome, existing) {
-		listen := ""
-		if existing.Listen != nil {
-			listen = *existing.Listen
-		}
-		fmt.Fprintf(stdout, "already running  pid=%d  addr=%s\n", existing.PID, listen)
-		return nil
-	}
-
 	// The settings page saves daemon.listen; honouring it here is what makes the LAN toggle take
 	// effect after a restart. An explicit --addr or BYSPACE_LISTEN still outranks it.
 	listenAddr := resolveServeListenAddr(*addr, resolvedHome)
@@ -74,6 +63,35 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	}
 	listenOverridden := flagWasSet(fs, "addr") || strings.TrimSpace(os.Getenv("BYSPACE_LISTEN")) != ""
 	mainListenAddr := listenParts[0]
+
+	startupExe, _ := selfupdate.Executable()
+	exeName := ""
+	if startupExe != "" {
+		exeName = filepath.Base(startupExe)
+	} else if exe, exeErr := os.Executable(); exeErr == nil {
+		exeName = filepath.Base(exe)
+	}
+	// Acquire the home's lock before binding or applying any startup side effects. Two launches
+	// racing for one home elect exactly one owner here; the loser reports the owner and exits.
+	lock, err := daemon.AcquirePIDLock(resolvedHome, daemon.PIDLockInfo{
+		PID:     myPID,
+		Listen:  &listenAddr,
+		ExeName: exeName,
+	})
+	if errors.Is(err, daemon.ErrPIDLockHeld) {
+		listen := ""
+		if lock.Listen != nil {
+			listen = *lock.Listen
+		}
+		fmt.Fprintf(stdout, "already running  pid=%d  addr=%s\n", lock.PID, listen)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("record daemon pid lock: %w", err)
+	}
+	var removeOnce sync.Once
+	removePID := func() { removeOnce.Do(func() { daemon.RemovePID(resolvedHome, lock) }) }
+	defer removePID()
 
 	srv, err := server.New(server.Options{
 		HomeDir: resolvedHome,
@@ -87,9 +105,22 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var closeOnce sync.Once
-	closeServer := func() { closeOnce.Do(func() { _ = srv.Close() }) }
-	defer closeServer()
+	// Restart must close before spawning; startup failures and stops close on return.
+	// Keep the first outcome so the common exit path reports it exactly once.
+	closeServer := sync.OnceValue(srv.Close)
+	defer func() {
+		if err := closeServer(); err != nil {
+			closeErr := fmt.Errorf("close daemon server: %w", err)
+			if result == nil && daemon.Supervised() {
+				// A service manager treats a non-zero exit as a restart. Report
+				// the cleanup failure without undoing an intentional stop or
+				// asking the manager to start a failed restart's replacement.
+				fmt.Fprintln(stderr, "byspace:", closeErr)
+				return
+			}
+			result = errors.Join(result, closeErr)
+		}
+	}()
 
 	// The daemon owns the start-at-login preference and applies it as it starts: the machine
 	// follows the resolved preference from the moment the daemon runs, so a home that never wrote
@@ -98,7 +129,7 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	if err := srv.ApplyStartAtLogin(); err != nil {
 		fmt.Fprintf(os.Stderr, "byspace daemon: could not apply start at login: %v\n", err)
 	}
-	stopJobs := server.StartLocalHostJobs(resolvedHome, srv.HasActiveAgentWork)
+	stopJobs := srv.StartLocalHostJobs()
 	defer stopJobs()
 	// The daemon ships the skills, so an installed copy can be stale after an update. This runs on
 	// the real entry point, not in server.New: constructing a server must not write to the user's
@@ -135,38 +166,12 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	}
 	defer func() { _ = ownerLn.Close() }()
 	boundAddr := listenTarget.Address()
-	startupExe, _ := selfupdate.Executable()
-	exeName := ""
-	if startupExe != "" {
-		exeName = filepath.Base(startupExe)
-	} else if exe, exeErr := os.Executable(); exeErr == nil {
-		exeName = filepath.Base(exe)
+	lock.Listen = &boundAddr
+	lock.OwnerEndpoint = ownerLn.Endpoint()
+	lock.ServerID = srv.ServerID()
+	if err := daemon.UpdatePIDLock(srv.HomeDir(), lock, lock); err != nil {
+		return fmt.Errorf("record daemon pid lock: %w", err)
 	}
-	_ = daemon.WritePIDLock(srv.HomeDir(), daemon.PIDLockInfo{
-		PID:           myPID,
-		Listen:        &boundAddr,
-		OwnerEndpoint: ownerLn.Endpoint(),
-		ServerID:      srv.ServerID(),
-		ExeName:       exeName,
-	})
-	var removeOnce sync.Once
-	removePID := func() { removeOnce.Do(func() { daemon.RemovePID(srv.HomeDir(), myPID) }) }
-	defer removePID()
-
-	heartbeatStop := make(chan struct{})
-	defer close(heartbeatStop)
-	go func() {
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-heartbeatStop:
-				return
-			case <-ticker.C:
-				daemon.TouchPIDLock(srv.HomeDir())
-			}
-		}
-	}()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -205,25 +210,39 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 	go func() {
 		defer close(done)
 		var control server.ControlRequest
-		select {
-		case err := <-serveErr:
-			if err != nil && !errors.Is(err, http.ErrServerClosed) {
-				handoffErr = err
+		for {
+			select {
+			case err := <-serveErr:
+				if err != nil && !errors.Is(err, http.ErrServerClosed) {
+					handoffErr = err
+				}
+			case <-heartbeat:
+				if err := daemon.TouchPIDLock(resolvedHome, lock); err != nil {
+					handoffErr = fmt.Errorf("refresh daemon pid lock: %w", err)
+				} else {
+					continue
+				}
+			case <-ctx.Done():
+			case <-trayGone:
+			case control = <-srv.ControlRequests():
 			}
-			return
-		case <-ctx.Done():
-		case <-trayGone:
-		case control = <-srv.ControlRequests():
+			break
 		}
 		shutdownHTTP()
 		if !control.Restart {
+			return
+		}
+		// A failed close leaves resources a successor would collide with, so do not hand off.
+		// Leave the pid lock and owner socket to the deferred cleanup and let the common exit
+		// path report the failure (under a service manager it keeps the exit clean so the
+		// manager does not start a replacement either).
+		if err := closeServer(); err != nil {
 			return
 		}
 		// The pid lock and owner socket have to go before the replacement starts, or it fails the
 		// second-instance check or finds the owner socket still in use.
 		removePID()
 		_ = ownerLn.Close()
-		closeServer()
 		if daemon.Supervised() {
 			handoffErr = errRestartUnderSupervisor
 			return
@@ -237,7 +256,7 @@ func runDaemonProcess(version string, args []string, stdout io.Writer) error {
 			restartArgs = withoutFlag(args, "addr")
 		}
 		if _, spawnErr := daemon.StartBackgroundReplacement(startupExe, srv.HomeDir(), restartArgs, myPID); spawnErr != nil {
-			fmt.Fprintf(os.Stderr, "daemon restart: %v\n", spawnErr)
+			handoffErr = fmt.Errorf("daemon restart: %w", spawnErr)
 		}
 	}()
 
