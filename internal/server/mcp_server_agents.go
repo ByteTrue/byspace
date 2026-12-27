@@ -94,7 +94,10 @@ func mcpNormalizeAgentSnapshot(raw any) (map[string]any, error) {
 }
 
 func (r *mcpServerRuntime) mcpAgentSnapshotFromID(agentID string) (map[string]any, error) {
-	payload := r.s.queries().agentPayload(agentID)
+	payload, err := r.s.queries().agentPayload(agentID)
+	if err != nil {
+		return nil, err
+	}
 	if payload == nil {
 		return nil, fmt.Errorf("Agent %s not found", agentID)
 	}
@@ -362,7 +365,10 @@ func (r *mcpServerRuntime) mcpGetAgentStatus(ctx context.Context, permissions []
 	if err != nil {
 		return nil, err
 	}
-	result := r.s.queries().agentStatus(agentID)
+	result, err := r.s.queries().agentStatus(agentID)
+	if err != nil {
+		return nil, err
+	}
 	if result.Agent == nil {
 		return nil, fmt.Errorf("Agent %s not found", agentID)
 	}

@@ -192,6 +192,9 @@ func lockIOIsTargetLock(path, recvType, pkg string, aliases map[string]bool) boo
 	if recvType == "checkoutTracker" && (path == "t.mu" || path == "tracker.mu") {
 		return true
 	}
+	if recvType == "serialQueue" && (path == "q.mu" || path == "queue.mu") {
+		return true
+	}
 	if pkg == "directorysync" && recvType == "Service" && path == "s.mu" {
 		return true
 	}
@@ -387,10 +390,12 @@ func findLockedIOCalls(t *testing.T, sources map[string]string) []lockIOCall {
 	var violations []lockIOCall
 	for _, info := range funcs {
 		aliases := map[string]bool{}
-		labelOps := map[string]bool{}
+		labelLocks := map[string]bool{}
 		trackLabelLocks := func(receiver string) {
 			aliases[receiver+".mu"] = true
-			labelOps[receiver+".ops"] = true
+			labelLocks[receiver+".mu"] = true
+			labelLocks[receiver+".ops"] = true
+			labelLocks[receiver+".queue.mu"] = true
 		}
 		if info.recvType == "workspaceLabelService" {
 			trackLabelLocks(info.recvName)
@@ -428,7 +433,7 @@ func findLockedIOCalls(t *testing.T, sources map[string]string) []lockIOCall {
 
 		lockCall := func(call *ast.CallExpr) (string, string) {
 			path, op := lockIOCallPath(call)
-			if path == "" || (!labelOps[path] && !lockIOIsTargetLock(path, info.recvType, info.pkg, aliases)) {
+			if path == "" || (!labelLocks[path] && !lockIOIsTargetLock(path, info.recvType, info.pkg, aliases)) {
 				return "", ""
 			}
 			return path, op
@@ -458,11 +463,8 @@ func findLockedIOCalls(t *testing.T, sources map[string]string) []lockIOCall {
 					}
 				}
 			}
-			// Only the operation serializer spans catalog I/O. A nested queue
-			// or Server lock must still reject it, and neither may send frames.
-			if labelOps[state.active()] {
-				delete(categories, "store")
-			}
+			// Label state and serializer locks are ordinary state locks: store I/O, network
+			// writes and broadcasts all have to run outside them, on the serial owner.
 			if len(categories) == 0 {
 				return
 			}
@@ -858,10 +860,17 @@ func (m *tunnelExposureManager) bad(sink frameSink) {
 	}
 }
 
-func TestLockedIOGuardDistinguishesLabelQueueAndOperationLocks(t *testing.T) {
+func TestLockedIOGuardTreatsLabelOperationSerializerAsStateLock(t *testing.T) {
 	sources := map[string]string{
 		"labels.go": `package server
-type workspaceLabelService struct { mu, ops sync.Mutex }
+type serialQueue struct { mu sync.Mutex }
+func (q *serialQueue) enqueue(fn func()) { fn() }
+func (q *serialQueue) badDisk() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	_ = os.Remove("x")
+}
+type workspaceLabelService struct { mu, ops sync.Mutex; queue *serialQueue }
 type Server struct { workspaceLabels workspaceLabelService; store store }
 func (s *Server) queueRead() {
 	s.workspaceLabels.mu.Lock()
@@ -881,6 +890,18 @@ func (s *Server) aliasedQueueWrite() {
 	stream.mu.Unlock()
 	stream.ops.Unlock()
 }
+func (s *Server) opsOnlyStoreRead() {
+	stream := &s.workspaceLabels
+	stream.ops.Lock()
+	defer stream.ops.Unlock()
+	s.store.LoadLabelCatalog()
+}
+func (s *Server) queueLockRead() {
+	stream := &s.workspaceLabels
+	stream.queue.mu.Lock()
+	defer stream.queue.mu.Unlock()
+	s.store.LoadLabelCatalog()
+}
 func (s *Server) sendBeforeCommitRelease() {
 	stream := &s.workspaceLabels
 	stream.ops.Lock()
@@ -896,6 +917,22 @@ func (s *Server) serializeThenDeliver() {
 	stream.mu.Unlock()
 	stream.ops.Unlock()
 	s.sendSessionMsg(ctx, sink, "workspace.label.update", payload)
+}
+func (s *Server) queuedOwnerRunsIOOutsideStateLock() {
+	stream := &s.workspaceLabels
+	stream.queue.enqueue(func() {
+		s.store.LoadLabelCatalog()
+		s.broadcastSomething()
+		stream.mu.Lock()
+		stream.queue = nil
+		stream.mu.Unlock()
+	})
+}
+func (s *Server) stateLockHeldAroundQueuedClosure() {
+	stream := &s.workspaceLabels
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	stream.queue.enqueue(func() { s.store.LoadLabelCatalog() })
 }`,
 	}
 	var got []string
@@ -903,7 +940,7 @@ func (s *Server) serializeThenDeliver() {
 		got = append(got, violation.Function+":"+violation.Categories)
 	}
 	sort.Strings(got)
-	const want = "aliasedQueueWrite:store,queueRead:store,queueSend:network send,sendBeforeCommitRelease:network send"
+	const want = "aliasedQueueWrite:store,badDisk:disk,opsOnlyStoreRead:store,queueLockRead:store,queueRead:store,queueSend:network send,sendBeforeCommitRelease:network send,serializeThenDeliver:store,stateLockHeldAroundQueuedClosure:store"
 	if strings.Join(got, ",") != want {
 		t.Fatalf("label lock violations = %v, want %s", got, want)
 	}

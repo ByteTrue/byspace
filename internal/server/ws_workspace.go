@@ -821,7 +821,24 @@ func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw js
 	nowMs := time.Now().UnixMilli()
 	cwd := derefString(req.Cwd)
 	workspaceID := derefString(req.WorkspaceId)
-	rows := s.queries().listTerminals(cwd, workspaceID, nowMs)
+	responseType := "terminal.list.response"
+	if req.Type == "terminal.list.subscribe.request" {
+		responseType = "terminal.list.subscribe.response"
+	}
+	rows, err := s.queries().listTerminals(cwd, workspaceID, nowMs)
+	if err != nil {
+		requestType := req.Type
+		if requestType == "" {
+			requestType = "terminal.list.request"
+		}
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId":   req.RequestId,
+			"requestType": requestType,
+			"error":       err.Error(),
+			"code":        "terminal_list_failed",
+		})
+		return
+	}
 
 	checker := s.scopeCheckerForRequest(ctx, sink)
 	list := make([]map[string]any, 0, len(rows))
@@ -839,10 +856,6 @@ func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw js
 	}
 	if cwd != "" {
 		payload["cwd"] = cwd
-	}
-	responseType := "terminal.list.response"
-	if req.Type == "terminal.list.subscribe.request" {
-		responseType = "terminal.list.subscribe.response"
 	}
 	_ = s.sendSessionMsg(ctx, sink, responseType, payload)
 }

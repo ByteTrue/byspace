@@ -370,7 +370,10 @@ func (r *mcpServerRuntime) mcpListWorkspaces(input map[string]any) (map[string]a
 	if err != nil {
 		return nil, err
 	}
-	lastMessages := r.s.queries().workspaceLastUserMessages()
+	lastMessages, err := r.s.queries().workspaceLastUserMessages()
+	if err != nil {
+		return nil, err
+	}
 	type rankedRow struct {
 		row     map[string]any
 		rank    int
@@ -444,7 +447,10 @@ func (r *mcpServerRuntime) mcpInspectWorkspace(ctx context.Context, input map[st
 	if err != nil {
 		return nil, err
 	}
-	result := r.s.queries().workspaceInspect(workspaceID)
+	result, err := r.s.queries().workspaceInspect(workspaceID)
+	if err != nil {
+		return nil, err
+	}
 	if !result.Found || result.Archived {
 		return nil, fmt.Errorf("Workspace %s not found", workspaceID)
 	}
@@ -677,7 +683,10 @@ func (r *mcpServerRuntime) mcpUpdateWorkspace(ctx context.Context, input map[str
 	if err != nil {
 		return nil, err
 	}
-	prj, hasPrj := r.s.queries().workspaceProject(updated)
+	prj, hasPrj, err := r.s.queries().workspaceProject(updated)
+	if err != nil {
+		return nil, err
+	}
 	return r.s.mcpWorkspaceSummary(updated, prj, hasPrj), nil
 }
 
@@ -695,7 +704,10 @@ func (r *mcpServerRuntime) mcpArchiveWorkspace(ctx context.Context, input map[st
 		return nil, nil, errors.New("workspaceId is required")
 	}
 	force := mcpBoolField(input, "force")
-	ws, ok := r.s.queries().workspaceRecord(workspaceID)
+	ws, ok, err := r.s.queries().workspaceRecord(workspaceID)
+	if err != nil {
+		return nil, nil, err
+	}
 	if !ok || ws.ArchivedAt != nil {
 		return nil, nil, fmt.Errorf("Workspace not found: %s", workspaceID)
 	}

@@ -960,7 +960,16 @@ func (s *Server) handleWorkspaceScripts(ctx context.Context, sink frameSink, msg
 
 	switch msgType {
 	case "workspace.script.list.request":
-		result := s.queries().workspaceScripts(req.WorkspaceID)
+		result, err := s.queries().workspaceScripts(req.WorkspaceID)
+		if err != nil {
+			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+				"requestId":   req.RequestID,
+				"requestType": msgType,
+				"error":       err.Error(),
+				"code":        "workspace_script_list_failed",
+			})
+			return
+		}
 		_ = s.sendSessionMsg(ctx, sink, "workspace.script.list.response", map[string]any{
 			"requestId":   req.RequestID,
 			"workspaceId": req.WorkspaceID,

@@ -793,6 +793,7 @@ func New(opts Options) (*Server, error) {
 		),
 		pollStop:             make(chan struct{}),
 		skillsQueue:          newSerialQueue(),
+		workspaceLabels:      newWorkspaceLabelService(st),
 		bundledSkills:        bundledSkills,
 		startProviderSession: providers.StartProviderSession,
 		externalUsageReports: make(map[string]*accountUsageState),
@@ -1923,7 +1924,16 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			AgentID       string `json:"agentId"`
 		}
 		_ = json.Unmarshal(raw, &req)
-		status := s.queries().agentStatus(req.AgentID)
+		status, err := s.queries().agentStatus(req.AgentID)
+		if err != nil {
+			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+				"requestId":   req.RequestID,
+				"requestType": "agent.get.request",
+				"error":       err.Error(),
+				"code":        "agent_get_failed",
+			})
+			return
+		}
 		agentPayload := status.Agent
 		result := map[string]any{
 			"requestId": req.RequestID,
@@ -2243,7 +2253,24 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 }
 
 func (s *Server) handleProjectList(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	projects, _ := s.store.ListProjects()
+	var requestID string
+	if len(raw) > 0 {
+		var req struct {
+			RequestID string `json:"requestId"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		requestID = req.RequestID
+	}
+	projects, err := s.store.ListProjects()
+	if err != nil {
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId":   requestID,
+			"requestType": "project.list.request",
+			"error":       err.Error(),
+			"code":        "project_list_failed",
+		})
+		return
+	}
 	checker := s.scopeCheckerForRequest(ctx, sink)
 	descriptors := make([]map[string]any, 0, len(projects))
 	for _, p := range projects {
@@ -2254,14 +2281,6 @@ func (s *Server) handleProjectList(ctx context.Context, sink frameSink, raw json
 			continue
 		}
 		descriptors = append(descriptors, s.projectDescriptor(p))
-	}
-	var requestID string
-	if len(raw) > 0 {
-		var req struct {
-			RequestID string `json:"requestId"`
-		}
-		_ = json.Unmarshal(raw, &req)
-		requestID = req.RequestID
 	}
 
 	// The client's cursor decides whether this is a snapshot or a delta. Without reading it every
@@ -2306,15 +2325,23 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 		})
 		return
 	}
-	if subscribeRequestObject(raw) {
-		s.markDirectorySubscribed(sink, false, true)
-	}
-
 	// The aggregate is derived from agent records that outlive any single broadcast, so a
 	// listing cannot rely on the last agent_update having refreshed it.
 	s.refreshWorkspaceStatusBuckets()
 
-	catalog, _ := s.queries().workspaceCatalog()
+	catalog, err := s.queries().workspaceCatalog()
+	if err != nil {
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId":   req.RequestID,
+			"requestType": "workspace.list.request",
+			"error":       err.Error(),
+			"code":        "workspace_list_failed",
+		})
+		return
+	}
+	if subscribeRequestObject(raw) {
+		s.markDirectorySubscribed(sink, false, true)
+	}
 	projects := catalog.Projects
 	workspaces := catalog.Workspaces
 	checker := s.scopeCheckerForRequest(ctx, sink)
@@ -2613,11 +2640,19 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 			_, _ = s.chief.EnsureMainAgent()
 		}
 	}
+	catalog, err := s.queries().agentCatalog()
+	if err != nil {
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId":   req.RequestID,
+			"requestType": reqType,
+			"error":       err.Error(),
+			"code":        "agent_list_failed",
+		})
+		return
+	}
 	if reqType == "agent.list.request" && subscribeRequestObject(raw) {
 		s.markDirectorySubscribed(sink, true, false)
 	}
-
-	catalog, _ := s.queries().agentCatalog()
 	allRecords := catalog.Agents
 	checker := s.scopeCheckerForRequest(ctx, sink)
 	activeOrHist := make([]store.AgentRecord, 0, len(allRecords))
@@ -4450,6 +4485,10 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 func (s *Server) buildProjectPlacementForRecord(rec store.AgentRecord) map[string]any {
 	projects, _ := s.store.ListProjects()
 	workspaces, _ := s.store.ListWorkspaces()
+	return buildProjectPlacementForRecordWith(rec, projects, workspaces)
+}
+
+func buildProjectPlacementForRecordWith(rec store.AgentRecord, projects []store.ProjectRecord, workspaces []store.WorkspaceRecord) map[string]any {
 	prjByID := make(map[string]store.ProjectRecord, len(projects))
 	for _, p := range projects {
 		prjByID[p.ProjectID] = p

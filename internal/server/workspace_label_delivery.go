@@ -69,13 +69,11 @@ func (l *workspaceLabelService) ensureSinkLocked(s *Server, sink frameSink, pare
 	return state
 }
 
-// queueLabelSubscription registers the writer and its opening frame together.
+// queueLabelSubscriptionLocked registers the writer and its opening frame together.
 // Cleanup drops the connection under s.mu before detaching its writer under mu.
 // With mu held here, it either finds this writer or registration sees a dead sink.
-func (s *Server) queueLabelSubscription(ctx context.Context, sink frameSink, frame labelListFrame) workspaceLabelReply {
+func (s *Server) queueLabelSubscriptionLocked(ctx context.Context, sink frameSink, frame labelListFrame) workspaceLabelReply {
 	labels := &s.workspaceLabels
-	labels.mu.Lock()
-	defer labels.mu.Unlock()
 	if labels.closed || ctx.Err() != nil || !s.addLabelSubscriber(sink) {
 		return workspaceLabelReply{}
 	}
@@ -153,8 +151,8 @@ func (l *workspaceLabelService) detachSink(sink frameSink) {
 	l.mu.Unlock()
 }
 
-// close stops all label delivery writers and waits for them to exit. It is safe to call once
-// during server shutdown.
+// close rejects new label operations, stops all label delivery writers and waits for them to
+// exit. It is safe to call once during server shutdown.
 func (l *workspaceLabelService) close() {
 	l.mu.Lock()
 	if l.closed {
@@ -173,7 +171,8 @@ func (l *workspaceLabelService) close() {
 }
 
 // runWorkspaceLabelWriter drains one sink's queue in order. It is the only writer of label frames
-// to that sink, so a list response queued under ops cannot be overtaken by updates that follow it.
+// to that sink, so a list response queued by the label owner cannot be overtaken by updates that
+// follow it.
 func (s *Server) runWorkspaceLabelWriter(state *workspaceLabelSink) {
 	labels := &s.workspaceLabels
 	defer labels.wg.Done()
@@ -243,8 +242,8 @@ func (s *Server) flushWorkspaceLabelDeliveries(deliveries []workspaceLabelDelive
 }
 
 // pushLabelUpdate appends exactly the revision committed with the label to the journal and queues
-// its live frame for subscribed sessions only. The caller holds s.workspaceLabels.ops; the
-// returned deliveries must be settled after unlocking ops.
+// its live frame for subscribed sessions only. The caller is the label operation owner, not a
+// state-lock holder; the returned deliveries must be settled after the state lock is released.
 func (s *Server) pushLabelUpdate(revision store.LabelRevision, previousName string, label store.LabelDefinition, kind string) []workspaceLabelDelivery {
 	change := workspaceLabelChange{kind: kind}
 	if kind == "remove" {
@@ -256,11 +255,10 @@ func (s *Server) pushLabelUpdate(revision store.LabelRevision, previousName stri
 		}
 	}
 	entry := workspaceLabelJournalEntry{generation: revision.Generation, seq: revision.Seq, change: change}
-	s.workspaceLabels.recordLocked(entry)
-
 	active := s.activeLabelSubscribers()
 	labels := &s.workspaceLabels
 	labels.mu.Lock()
+	labels.recordLocked(entry)
 	deliveries := make([]workspaceLabelDelivery, 0, len(active))
 	for _, sink := range active {
 		state := labels.sinks[sink]
@@ -298,7 +296,7 @@ func (l *workspaceLabelService) enqueueReplyLocked(sink frameSink, frame workspa
 	return workspaceLabelReply{done: done, overflowed: overflowed}
 }
 
-// The caller holds ops. A mutation's live update may already have overflowed
+// The caller is the label operation owner. A mutation's live update may already have overflowed
 // the requesting sink. Never bypass the canceled writer with a direct reply.
 func (l *workspaceLabelService) queueLabelReply(sink frameSink, frame workspaceLabelFrame, deliveries ...workspaceLabelDelivery) workspaceLabelReply {
 	for _, delivery := range deliveries {
@@ -311,8 +309,8 @@ func (l *workspaceLabelService) queueLabelReply(sink frameSink, frame workspaceL
 	return l.enqueueReplyLocked(sink, frame)
 }
 
-// Delivery happens outside ops and mu. Only an unsubscribed sink with no
-// writer can send directly, using exactly the same frame as a queued reply.
+// Delivery happens outside the operation owner's execution and the state lock. Only an
+// unsubscribed sink with no writer can send directly, using exactly the same frame as a queued reply.
 func (s *Server) deliverLabelReply(ctx context.Context, sink frameSink, reply workspaceLabelReply) {
 	if reply.overflowed {
 		s.removeLabelSubscriber(sink)
@@ -338,7 +336,7 @@ func (s *Server) deliverLabelReply(ctx context.Context, sink frameSink, reply wo
 }
 
 // queueLabelError builds the rpc_error a refused label request returns, queued at the operation's
-// position. The caller holds l.ops.
+// position. The caller is the label operation owner and holds no state lock.
 func (s *Server) queueLabelError(sink frameSink, requestID, requestType string, err error) workspaceLabelReply {
 	code := "workspace_label_failed"
 	var labelErr *store.LabelError

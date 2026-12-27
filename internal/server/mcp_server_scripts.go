@@ -11,7 +11,10 @@ func (r *mcpServerRuntime) mcpRequireWorkspace(workspaceID string) (workspaceScr
 	if strings.TrimSpace(workspaceID) == "" {
 		return workspaceScriptsQueryResult{}, errors.New("workspaceId is required")
 	}
-	result := r.s.queries().workspaceScripts(workspaceID)
+	result, err := r.s.queries().workspaceScripts(workspaceID)
+	if err != nil {
+		return workspaceScriptsQueryResult{}, err
+	}
 	if !result.Found || !result.Active {
 		return workspaceScriptsQueryResult{}, fmt.Errorf("Workspace %s not found", strings.TrimSpace(workspaceID))
 	}
