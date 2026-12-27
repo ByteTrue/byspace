@@ -102,6 +102,16 @@ func TestAgentControlCanReceiveInlinePermissionEvents(t *testing.T) {
 	}
 }
 
+func newAttentionTestServer(t *testing.T, home string) *Server {
+	t.Helper()
+	srv, err := New(isolatedServerOptions(t, Options{HomeDir: home, Version: "test", SkipProviderCatalogWarmup: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Close() })
+	return srv
+}
+
 func TestAgentAttentionWriteFailureDoesNotAdvanceStateOrBroadcast(t *testing.T) {
 	for _, live := range []bool{false, true} {
 		mode := "stored"
@@ -110,7 +120,7 @@ func TestAgentAttentionWriteFailureDoesNotAdvanceStateOrBroadcast(t *testing.T) 
 		}
 		t.Run(mode+"/set", func(t *testing.T) {
 			home := t.TempDir()
-			srv := newTestServer(t, home)
+			srv := newAttentionTestServer(t, home)
 			cwd := t.TempDir()
 			id := "attention-fail-set-" + mode
 			rec := store.AgentRecord{
@@ -162,7 +172,7 @@ func TestAgentAttentionWriteFailureDoesNotAdvanceStateOrBroadcast(t *testing.T) 
 
 		t.Run(mode+"/clear", func(t *testing.T) {
 			home := t.TempDir()
-			srv := newTestServer(t, home)
+			srv := newAttentionTestServer(t, home)
 			cwd := t.TempDir()
 			id := "attention-fail-clear-" + mode
 			reason := AttentionReasonPermission

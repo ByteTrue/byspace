@@ -4,6 +4,25 @@ import { openSettingsSection } from "../support/helpers/settings";
 import { openWhatsNew, release, serveChangelog } from "../support/helpers/changelog";
 import { revealTopLevelNavItem } from "../support/helpers/sidebar-chrome";
 
+declare global {
+  interface Window {
+    __openedExternalUrls?: string[];
+  }
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__openedExternalUrls = [];
+    Object.defineProperty(window, "open", {
+      configurable: true,
+      value: (url?: string | URL) => {
+        window.__openedExternalUrls?.push(String(url ?? ""));
+        return null;
+      },
+    });
+  });
+});
+
 const DISCORD_DESTINATION =
   /^https:\/\/(?:discord\.gg\/jz8T2uahpH|discord\.com\/invite\/jz8T2uahpH)(?:[/?#]|$)/;
 const GITHUB_ISSUE_DESTINATION =
@@ -14,9 +33,18 @@ const CHANGELOG_DESTINATION = /^https:\/\/github\.com\/ByteTrue\/byspace\/releas
 const APP_VERSION = /^BySpace\s*v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 async function openHelpMenu(page: Page): Promise<void> {
-  const trigger = await revealTopLevelNavItem(page, "sidebar-help");
-  await trigger.click();
-  await expect(page.getByTestId("sidebar-help-menu")).toBeVisible();
+  await expect(async () => {
+    if (
+      !(await page
+        .getByTestId("sidebar-help-menu")
+        .isVisible()
+        .catch(() => false))
+    ) {
+      const trigger = await revealTopLevelNavItem(page, "sidebar-help");
+      await trigger.click({ timeout: 5_000 });
+    }
+    await expect(page.getByTestId("sidebar-help-menu")).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 30_000 });
 }
 
 async function expectDiagnosticReport(page: Page): Promise<void> {
@@ -37,11 +65,17 @@ async function expectExternalPage(
   actionTestID: string,
   expectedUrl: RegExp,
 ): Promise<void> {
-  const popupPromise = page.waitForEvent("popup");
-  await page.getByTestId(actionTestID).click();
-  const popup = await popupPromise;
-  expect(popup.url()).toMatch(expectedUrl);
-  await popup.close();
+  // Assert the URL passed to window.open without making the browser navigate to an external site.
+  await expect(async () => {
+    const action = page.getByTestId(actionTestID);
+    if (!(await action.isVisible().catch(() => false))) {
+      await openHelpMenu(page);
+    }
+    await action.click({ timeout: 5_000 });
+    await expect
+      .poll(() => page.evaluate(() => window.__openedExternalUrls?.pop() ?? ""))
+      .toMatch(expectedUrl);
+  }).toPass({ timeout: 30_000 });
 }
 
 test("opens troubleshooting and support destinations", async ({ page }) => {
@@ -66,10 +100,7 @@ test("opens troubleshooting and support destinations", async ({ page }) => {
   });
 
   await test.step("opens support pages", async () => {
-    await openHelpMenu(page);
     await expectExternalPage(page, "sidebar-help-discord", DISCORD_DESTINATION);
-
-    await openHelpMenu(page);
     await expectExternalPage(page, "sidebar-help-github", GITHUB_ISSUE_DESTINATION);
   });
 });
