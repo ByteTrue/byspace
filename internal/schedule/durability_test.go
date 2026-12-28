@@ -13,16 +13,21 @@ func TestScheduledReceiptSurvivesUnreachableSuccessor(t *testing.T) {
 	for _, status := range []string{"succeeded", "failed"} {
 		t.Run(status, func(t *testing.T) {
 			h := newHarness(t)
+			// In 2006, New York still had a reachable second-Sunday 02:30 in March.
+			// Once that slot passes, the newer DST rule skips it every year.
+			h.clock.Set(time.Date(2006, time.March, 11, 10, 0, 0, 0, time.UTC))
+			cadence := Cadence{Type: "cron", Expression: "30 2 8-14 3 */7", Timezone: "America/New_York"}
 			agent := "fixture-agent"
 			receipt := "fixture receipt"
 			h.execute = func(context.Context, StoredSchedule, RunHandle) (ExecutionResult, error) {
+				h.clock.Set(time.Date(2006, time.March, 13, 10, 0, 0, 0, time.UTC))
 				if status == "failed" {
 					return ExecutionResult{}, errors.New("fixture execution failed")
 				}
 				return ExecutionResult{AgentID: &agent, Output: &receipt}, nil
 			}
 			immediate := true
-			created := mustCreate(t, h, CreateInput{Cadence: cron("0 0 30 2 *"), RunOnCreate: &immediate})
+			created := mustCreate(t, h, CreateInput{Cadence: cadence, RunOnCreate: &immediate})
 
 			h.svc.Tick()
 			h.waitIdle(t)
@@ -109,8 +114,47 @@ func TestRecoveryPersistsInterruptedRunsWithNoSuccessor(t *testing.T) {
 	if run := receipts["older-receipt"]; run.Status != "succeeded" || run.EndedAt == nil || *run.EndedAt != due {
 		t.Errorf("older receipt was not preserved: %+v", run)
 	}
-	if h.runCount() != 0 || len(h.archived) != 1 || h.archived[0] != workspace {
+	if h.runCount() != 0 || len(h.archived) != 0 {
 		t.Errorf("recovery executed %d times and archived %v", h.runCount(), h.archived)
+	}
+}
+
+func TestImpossibleNonFinalImmediateCronPausesWithoutDispatch(t *testing.T) {
+	two := 2
+	for _, tt := range []struct {
+		name  string
+		limit *int
+	}{
+		{"unlimited", nil},
+		{"finite with more slots left", &two},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			immediate := true
+			created := mustCreate(t, h, CreateInput{Cadence: cron("0 0 30 2 *"), RunOnCreate: &immediate, MaxRuns: tt.limit})
+			if created.Status != "active" || created.NextRunAt == nil || *created.NextRunAt != "2026-11-02T10:00:00.000Z" {
+				t.Fatalf("explicit immediate create did not queue the slot: %+v", created)
+			}
+
+			h.svc.Tick()
+			h.waitIdle(t)
+			h.svc.Tick()
+			h.waitIdle(t)
+			h.svc.Stop()
+			h.svc = NewService(h.homeDir, h.svc.hooks)
+			h.svc.Start()
+			h.svc.Tick()
+			h.svc.Stop()
+
+			got, err := h.svc.Inspect(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if h.runCount() != 0 || len(got.Runs) != 0 || got.LastRunAt != nil ||
+				got.Status != "paused" || got.NextRunAt != nil || got.PausedAt == nil {
+				t.Fatalf("unreachable slot after %d fake executions: %+v", h.runCount(), got)
+			}
+		})
 	}
 }
 
@@ -125,6 +169,16 @@ func TestImmediateCronWithFinalSlotOrValidSuccessor(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newHarness(t)
+			h.execute = func(_ context.Context, record StoredSchedule, _ RunHandle) (ExecutionResult, error) {
+				next := ""
+				if record.NextRunAt != nil {
+					next = *record.NextRunAt
+				}
+				if next != tt.next {
+					return ExecutionResult{}, fmt.Errorf("successor at dispatch = %q, want %q", next, tt.next)
+				}
+				return ExecutionResult{}, nil
+			}
 			immediate := true
 			created := mustCreate(t, h, CreateInput{
 				Cadence: cron(tt.expression), RunOnCreate: &immediate, MaxRuns: tt.maxRuns,
@@ -328,7 +382,7 @@ func TestScheduledReceiptPreservesOrAdvancesEditedCadence(t *testing.T) {
 				return ExecutionResult{}, err
 			}
 			immediate := true
-			created := mustCreate(t, h, CreateInput{Cadence: cron("0 0 30 2 *"), RunOnCreate: &immediate})
+			created := mustCreate(t, h, CreateInput{Cadence: cron("0 9 * * *"), RunOnCreate: &immediate})
 			h.svc.Tick()
 			h.waitIdle(t)
 			h.svc.Tick()
@@ -371,5 +425,110 @@ func TestManualAdmissionLeavesUnresolvedClaimForStartupRecovery(t *testing.T) {
 		got.Runs[0].EndedAt == nil || got.Runs[1].Status != "succeeded" ||
 		got.NextRunAt == nil || *got.NextRunAt != "2026-11-02T11:00:00.000Z" {
 		t.Fatalf("after recovery and deliberate manual run: %+v, fake executions=%d", got, h.runCount())
+	}
+}
+func TestRestoredStorageAllowsNextDistinctIntervalSlot(t *testing.T) {
+	h := newHarness(t)
+	created := mustCreate(t, h, CreateInput{Cadence: every(60_000)})
+	disk := h.svc.files
+	h.svc.files = rejectTerminalWrite{scheduleStore: disk}
+	h.svc.Tick()
+	h.waitIdle(t)
+
+	h.svc.files = disk
+	h.svc.Tick()
+	h.waitIdle(t)
+	if count := h.runCount(); count != 1 {
+		t.Errorf("restoring writes replayed the original slot: %d executions", count)
+	}
+	h.clock.Set(h.clock.Now().Add(time.Minute))
+	h.svc.Tick()
+	h.waitIdle(t)
+
+	got, err := h.svc.Inspect(created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.runCount() != 2 || len(got.Runs) != 2 || got.NextRunAt == nil || *got.NextRunAt != "2026-11-02T10:02:00.000Z" {
+		t.Fatalf("expected two distinct slots and the 10:02 successor, got %+v, executions=%d", got, h.runCount())
+	}
+	first, second := got.Runs[0], got.Runs[1]
+	if first.Status != "running" || first.ScheduledFor != "2026-11-02T10:00:00.000Z" ||
+		second.Status != "succeeded" || second.ScheduledFor != "2026-11-02T10:01:00.000Z" {
+		t.Fatalf("old uncertain receipt and fresh terminal receipt: %+v", got.Runs)
+	}
+}
+
+func TestRecoveryOfInterruptedFinalSlot(t *testing.T) {
+	for _, tt := range []struct {
+		name, status, next string
+		limit, archives    int
+	}{
+		{"limit exhausted", "completed", "", 1, 0},
+		{"limit raised", "active", "2026-11-02T11:00:00.000Z", 2, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			immediate := true
+			created := mustCreate(t, h, CreateInput{
+				Cadence: cron("0 11 * * *"), RunOnCreate: &immediate, MaxRuns: &tt.limit,
+			})
+			due := *created.NextRunAt
+			workspace := "disposable-final-workspace"
+			created.NextRunAt = nil
+			created.Runs = []Run{{
+				ID: "unconfirmed-final", ScheduledFor: due, StartedAt: due, Status: "running", WorkspaceID: &workspace,
+			}}
+			if err := h.svc.files.SaveSchedule(*created); err != nil {
+				t.Fatal(err)
+			}
+			h.svc.Stop()
+			h.svc = NewService(h.homeDir, h.svc.hooks)
+			h.svc.Start()
+			h.svc.Tick()
+			h.svc.Stop()
+			got, err := h.svc.Inspect(created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := ""
+			if got.NextRunAt != nil {
+				next = *got.NextRunAt
+			}
+			if h.runCount() != 0 || len(got.Runs) != 1 || got.Runs[0].Status != "failed" ||
+				got.Status != tt.status || next != tt.next {
+				t.Fatalf("recovered final claim = %+v, next = %q, executions=%d", got, next, h.runCount())
+			}
+			if len(h.archived) != tt.archives || tt.archives == 1 && h.archived[0] != workspace {
+				t.Fatalf("archive callbacks = %v, want %d", h.archived, tt.archives)
+			}
+		})
+	}
+}
+
+func TestCadenceEditAfterClockRollbackDoesNotRearmClaimedSlot(t *testing.T) {
+	h := newHarness(t)
+	due := h.clock.Now()
+	cadence := cron("0 10 * * *")
+	h.execute = func(_ context.Context, record StoredSchedule, _ RunHandle) (ExecutionResult, error) {
+		h.clock.Set(due.Add(-time.Hour))
+		_, err := h.svc.Update(UpdateInput{ID: record.ID, Cadence: &cadence})
+		return ExecutionResult{}, err
+	}
+	immediate := true
+	created := mustCreate(t, h, CreateInput{Cadence: cadence, RunOnCreate: &immediate})
+	h.svc.Tick()
+	h.waitIdle(t)
+	h.clock.Set(due)
+	h.svc.Tick()
+	h.waitIdle(t)
+
+	got, err := h.svc.Inspect(created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.runCount() != 1 || len(got.Runs) != 1 || got.Runs[0].Status != "succeeded" ||
+		got.NextRunAt == nil || *got.NextRunAt != "2026-11-03T10:00:00.000Z" {
+		t.Fatalf("edit during rollback rearmed the claimed slot: %+v, executions=%d", got, h.runCount())
 	}
 }

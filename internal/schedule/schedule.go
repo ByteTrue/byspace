@@ -922,15 +922,18 @@ func (s *Service) recoverInterruptedSchedule(id string, now time.Time) {
 			current.Runs = runs
 			current.UpdatedAt = isoTime(now)
 		}
-		if current.Status != "active" || current.NextRunAt == nil {
+		if current.Status != "active" {
 			return current, interrupted, nil
 		}
-		due, parseErr := parseTime(*current.NextRunAt)
-		if parseErr != nil || !needsSlotRecovery(priorRuns, due, now) {
-			return current, interrupted, nil
-		}
-		if shouldComplete(current, now) {
+		due, needsRecovery := recoverySlot(current.NextRunAt, priorRuns, now)
+		if (interrupted || needsRecovery) && shouldComplete(current, now) {
+			// Do not expand archive eligibility when recovery can now complete
+			// the schedule without calculating a reachable successor.
+			interruptedWorkspace = nil
 			return completeSchedule(current, now), true, nil
+		}
+		if !needsRecovery {
+			return current, interrupted, nil
 		}
 		current, advanceErr = advanceSchedule(current, due, now)
 		return current, true, nil
@@ -941,6 +944,9 @@ func (s *Service) recoverInterruptedSchedule(id string, now time.Time) {
 	}
 	if advanceErr != nil {
 		s.logf("schedule %s: paused during recovery after successor calculation failed: %v", id, advanceErr)
+		// Previously this path could not persist recovery or reach cleanup.
+		// Ownership of these legacy workspaces is not established here.
+		return
 	}
 	if interruptedWorkspace != nil && s.hooks.ArchiveWorkspace != nil {
 		if err := s.hooks.ArchiveWorkspace(*interruptedWorkspace); err != nil {
@@ -949,9 +955,21 @@ func (s *Service) recoverInterruptedSchedule(id string, now time.Time) {
 	}
 }
 
-func needsSlotRecovery(runs []Run, due, now time.Time) bool {
-	// The clock may have moved backwards since this slot was durably claimed.
-	return !due.After(now) || hasUnresolvedScheduledSlot(runs, due)
+func recoverySlot(next *string, runs []Run, now time.Time) (time.Time, bool) {
+	if next != nil {
+		due, err := parseTime(*next)
+		// The clock may have moved backwards since this slot was durably claimed.
+		return due, err == nil && (!due.After(now) || hasUnresolvedScheduledSlot(runs, due))
+	}
+	// A claimed final run has no successor. The limit may have been raised
+	// before the daemon stopped, in which case resume from its original slot.
+	for i := len(runs) - 1; i >= 0; i-- {
+		if runs[i].Status == "running" {
+			due, err := parseTime(runs[i].ScheduledFor)
+			return due, err == nil
+		}
+	}
+	return time.Time{}, false
 }
 
 func settleInterruptedRuns(sched StoredSchedule, now time.Time) ([]Run, *string) {
@@ -1051,6 +1069,22 @@ func canClaimScheduledSlot(sched StoredSchedule, scheduledFor string, now time.T
 	return !hasUnresolvedScheduledSlot(sched.Runs, due)
 }
 
+func scheduledSuccessor(sched StoredSchedule, scheduledFor string, now time.Time) (*string, error) {
+	// A final scheduled run does not need a successor.
+	if sched.MaxRuns != nil && countCompletedRuns(sched)+1 >= *sched.MaxRuns {
+		return nil, nil
+	}
+	due, err := parseTime(scheduledFor)
+	if err != nil {
+		return nil, err
+	}
+	next, err := nextRunAfter(sched.Cadence, due, now)
+	if err != nil {
+		return nil, err
+	}
+	return stringPtr(isoTime(next)), nil
+}
+
 // runSchedule records a running run, executes it and records the outcome. The caller has already
 // marked the schedule running.
 func (s *Service) runSchedule(ctx context.Context, sched StoredSchedule, now time.Time, manual bool) {
@@ -1067,19 +1101,32 @@ func (s *Service) runSchedule(ctx context.Context, sched StoredSchedule, now tim
 		Status:       "running",
 	}
 	claimed := false
+	var successorErr error
 	withRun, err := s.update(sched.ID, func(current StoredSchedule) (StoredSchedule, bool, error) {
-		if !manual && !canClaimScheduledSlot(current, scheduledFor, now) {
-			return current, false, nil
+		if !manual {
+			if !canClaimScheduledSlot(current, scheduledFor, now) {
+				return current, false, nil
+			}
+			current.NextRunAt, successorErr = scheduledSuccessor(current, scheduledFor, now)
+			if successorErr != nil {
+				return pauseSchedule(current, now), true, nil
+			}
 		}
+		// Persist the successor and the running receipt together. A failed
+		// terminal write cannot make the old slot due a second time.
 		claimed = true
 		current.Runs = append(append([]Run(nil), current.Runs...), running)
 		current.UpdatedAt = started
 		return current, true, nil
 	})
-	if err != nil || withRun == nil || !claimed {
-		if err != nil {
-			s.logf("schedule %s: failed to record run start: %v", sched.ID, err)
-		}
+	if err != nil {
+		s.logf("schedule %s: failed to persist run admission: %v", sched.ID, err)
+		return
+	}
+	if successorErr != nil {
+		s.logf("schedule %s: paused before dispatch after successor calculation failed: %v", sched.ID, successorErr)
+	}
+	if withRun == nil || !claimed {
 		return
 	}
 
@@ -1168,7 +1215,7 @@ func (s *Service) finishRun(scheduleID, runID, status string, agentID, output, r
 		case current.Status == "paused":
 			current.NextRunAt = nil
 		case preservePendingSlot:
-			// A cadence edit or resume has supplied a different future slot.
+			// Admission, a cadence edit, or resume already chose this future slot.
 		default:
 			current, advanceErr = advanceSchedule(current, from, now)
 		}
