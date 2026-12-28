@@ -22,6 +22,9 @@ func TestCheckoutPullRequestMutation(t *testing.T) {
 	root := workspace.WorktreeMainRepoRoot(t.Context(), topic)
 	runGitOut(t, root, "remote", "add", "origin", "https://github.com/acme/app.git")
 	runGitOut(t, root, "tag", "feature/x", "HEAD")
+	if target := workspace.ResolvePRLookupTarget(t.Context(), topic); target == nil || target.HeadRef != "feature/x" {
+		t.Fatalf("status selected another branch: %+v", target)
+	}
 	sha := runGitOut(t, topic, "rev-parse", "HEAD")
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -89,6 +92,9 @@ func TestCheckoutPullRequestMutation(t *testing.T) {
 			}
 			if next != "" && strings.Count(string(calls), "query=query(") != 2 {
 				t.Fatalf("expected two lookup calls: %s", calls)
+			}
+			if strings.Contains(string(calls), "pr merge") {
+				t.Fatal("unexpected implicit PR merge command")
 			}
 			wantWrites := 0
 			if tc.refusal == "" {
