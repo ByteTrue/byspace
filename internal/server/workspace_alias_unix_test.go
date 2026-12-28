@@ -22,3 +22,11 @@ func TestExternalCheckoutSymlink(t *testing.T) {
 		}
 	})
 }
+
+func TestScheduledWorkspaceSymlink(t *testing.T) {
+	testScheduledWorkspaceAlias(t, func(t *testing.T, alias, real string) {
+		if err := os.Symlink(real, alias); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

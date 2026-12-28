@@ -4676,6 +4676,9 @@ func buildWorkspaceDescriptorWithMissing(ws store.WorkspaceRecord, prj store.Pro
 		}
 	}
 	name := deriveWorkspaceDescriptorNameWithMissing(ws, projectDisplayName, projectKind, workspaceKind, checkoutMissing)
+	if ws.ScheduledRunID != "" {
+		name = fmt.Sprintf("%.8s · %s", ws.ScheduledRunID, name)
+	}
 	var gitRuntime any
 	if !checkoutMissing && workspaceKind != "directory" && projectKind == "git" {
 		gitRuntime = map[string]any{

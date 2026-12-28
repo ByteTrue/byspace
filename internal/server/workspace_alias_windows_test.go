@@ -140,3 +140,5 @@ func TestNewAgentWorktreeWithUnresolvedSibling(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestScheduledWorkspaceJunction(t *testing.T) { testScheduledWorkspaceAlias(t, checkoutJunction) }

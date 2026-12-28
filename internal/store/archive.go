@@ -34,9 +34,18 @@ func (s *AgentStore) PlanAgentArchive(id string) (ArchivePlan, error) {
 	return s.planArchiveLocked(id, nil, nil)
 }
 
+// Until run-only teardown is available, reject the whole batch before
+// preparing Agents or inferring disposal rights from a shared directory.
+var errScheduledArchive = errors.New("scheduled local workspaces cannot be archived yet")
+
 func (s *AgentStore) PlanWorkspaceArchive(workspaces []WorkspaceRecord, project *ProjectRecord) (ArchivePlan, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	for _, ws := range workspaces {
+		if ws.ScheduledRunID != "" {
+			return ArchivePlan{}, errScheduledArchive
+		}
+	}
 	return s.planArchiveLocked("", workspaces, project)
 }
 
@@ -212,6 +221,9 @@ func (s *AgentStore) saveArchiveRegistriesLocked(plan *ArchivePlan, stamp string
 				return ErrArchiveChanged
 			}
 			continue
+		}
+		if ws.ScheduledRunID != "" {
+			return errScheduledArchive
 		}
 		target := plan.Workspaces[index]
 		if ws.ArchivedAt != nil || ws.ProjectID != target.ProjectID || ws.Cwd != target.Cwd || ws.UpdatedAt != target.UpdatedAt {
