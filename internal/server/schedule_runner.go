@@ -207,7 +207,7 @@ func (s *Server) createScheduleRunWorkspace(ctx context.Context, config schedule
 	if err != nil {
 		var conflict *store.WorkspaceConflictError
 		if errors.As(err, &conflict) && conflict.ExistingWorkspaceID != "" {
-			if existing, ok := s.workspaceRecord(conflict.ExistingWorkspaceID); ok && existing.ArchivedAt == nil {
+			if existing, ok := s.workspaceRecord(conflict.ExistingWorkspaceID); ok && existing.IsActiveOrdinary() {
 				return existing, false, nil
 			}
 		}
@@ -227,7 +227,7 @@ func (s *Server) findActiveWorkspaceByDirectory(cwd string) (store.WorkspaceReco
 		return store.WorkspaceRecord{}, false
 	}
 	for _, ws := range workspaces {
-		if ws.ArchivedAt == nil && pathutil.AreEquivalent(ws.Cwd, cwd) {
+		if ws.IsActiveOrdinary() && pathutil.AreEquivalent(ws.Cwd, cwd) {
 			return ws, true
 		}
 	}

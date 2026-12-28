@@ -4606,7 +4606,20 @@ func deriveWorkspaceDescriptorName(ws store.WorkspaceRecord, projectDisplayName,
 	return deriveWorkspaceDescriptorNameWithMissing(ws, projectDisplayName, projectKind, workspaceKind, isWorktreeCheckoutMissing(ws))
 }
 
+// Keep the same run label when live checkout facts replace the saved branch.
+func workspaceNameForRecord(ws store.WorkspaceRecord, name string) string {
+	if ws.IsScheduledLocalRun() {
+		return fmt.Sprintf("%.8s · %s", ws.ScheduledRunID, name)
+	}
+	return name
+}
+
 func deriveWorkspaceDescriptorNameWithMissing(ws store.WorkspaceRecord, projectDisplayName, projectKind, workspaceKind string, checkoutMissing bool) string {
+	name := workspaceBaseName(ws, projectDisplayName, projectKind, workspaceKind, checkoutMissing)
+	return workspaceNameForRecord(ws, name)
+}
+
+func workspaceBaseName(ws store.WorkspaceRecord, projectDisplayName, projectKind, workspaceKind string, checkoutMissing bool) string {
 	if ws.Title != nil {
 		if title := strings.TrimSpace(*ws.Title); title != "" {
 			return title

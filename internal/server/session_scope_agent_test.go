@@ -10,6 +10,15 @@ import (
 )
 
 func TestSessionScopeAgentOwnershipAfterReconnect(t *testing.T) {
+	testScopedAgentOwnership(t, false)
+}
+
+func TestSessionScopeScheduledWorkspaceAfterReconnect(t *testing.T) {
+	testScopedAgentOwnership(t, true)
+}
+
+func testScopedAgentOwnership(t *testing.T, sharedCheckout bool) {
+	t.Helper()
 	clearAdmissionOverrides(t)
 	srv, ctx, url := openAuthorizationTestServer(t)
 	manager := dialOpenSession(t, ctx, url, "manager")
@@ -18,7 +27,19 @@ func TestSessionScopeAgentOwnershipAfterReconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, b, err := srv.store.EnsureWorkspaceForCwd(dirB)
+	// The ordinary case targets a different directory. The scheduled case shares
+	// the allowed directory but has no grant for the inferred ordinary Workspace.
+	var b store.WorkspaceRecord
+	if sharedCheckout {
+		dirB = dirA
+		a, err = srv.store.CreateScheduledLocalWorkspace(dirA, "run-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err = srv.store.CreateScheduledLocalWorkspace(dirB, "run-b")
+	} else {
+		_, b, err = srv.store.EnsureWorkspaceForCwd(dirB)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +85,21 @@ func TestSessionScopeAgentOwnershipAfterReconnect(t *testing.T) {
 		t.Fatal("session changed")
 	}
 
+	caller := agentB.ID
+	if sharedCheckout {
+		caller = agentA.ID
+	}
+	for _, create := range []map[string]any{
+		{"type": "agent.create.request", "requestId": "ambiguous", "config": map[string]any{"provider": "mock", "cwd": dirB}},
+		{"type": "agent.create.request", "requestId": "inherited", "callerAgentId": caller, "config": map[string]any{"provider": "mock"}},
+	} {
+		id := create["requestId"].(string)
+		sendSessionFrame(t, ctx, reconnected, create)
+		kind, result := readSessionResponseForTestRequest(t, ctx, reconnected, id)
+		if kind != "rpc_error" || result["code"] != "access_denied" {
+			t.Fatalf("%s creation without Workspace ID: %s %v", id, kind, result["code"])
+		}
+	}
 	sendSessionFrame(t, ctx, manager, map[string]any{"type": "agent.list.request", "requestId": "all"})
 	all := readSessionResponseForRequest(t, ctx, manager, "agent.list.response", "all")
 	if got := scopeAgentIDs(all["entries"]); len(got) != 3 {
