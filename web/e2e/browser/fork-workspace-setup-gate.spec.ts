@@ -104,11 +104,17 @@ test("fork workspace setup stays blocked until the user runs it", async ({ page 
       await expect(panel.getByText("exit 7", { exact: true })).toBeVisible();
       await page.screenshot({ path: path.join(evidenceDir, "failed.png") });
       const worktree = await findWorktreeWorkspaceForProject(connection, repo.path);
+      const configPath = path.join(worktree.workspaceDirectory, "byspace.json");
+      const retry = panel.getByRole("button", { name: "Retry" });
+      writeFileSync(configPath, "{}");
+      await retry.click();
+      await expect(panel.getByText("no setup commands configured in byspace.json")).toBeVisible();
+      await expect(retry).toBeEnabled();
       writeFileSync(
-        path.join(worktree.workspaceDirectory, "byspace.json"),
+        configPath,
         JSON.stringify({ worktree: { setup: ["echo fixture-recovered"] } }),
       );
-      await panel.getByRole("button", { name: "Retry" }).click();
+      await retry.click();
       await expect(panel.getByTestId("workspace-setup-status")).toHaveText("Completed");
       await expect(panel.getByTestId("workspace-setup-log")).toContainText("fixture-recovered");
       await page.screenshot({ path: path.join(evidenceDir, "recovered.png") });

@@ -110,32 +110,33 @@ type SetupCommand = WorkspaceSetupSnapshot["detail"]["commands"][number];
 
 const EMPTY_COMMANDS: SetupCommand[] = [];
 
-function SetupAction({
-  serverId,
-  workspaceId,
-  source,
-}: {
+interface SetupActionProps {
   serverId: string;
   workspaceId: string;
   source?: WorkspaceSetupSnapshot["blockedSource"];
-}) {
+}
+
+type SetupActionState = { status: "idle" | "pending" } | { status: "failed"; message: string };
+
+function SetupAction({ serverId, workspaceId, source }: SetupActionProps) {
   const { t } = useTranslation();
   const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
-  const [runError, setRunError] = useState<string | null>(null);
-  const [isRunningSetup, setIsRunningSetup] = useState(false);
+  const [state, setState] = useState<SetupActionState>({ status: "idle" });
+  const isRunningSetup = state.status === "pending";
   const runSetup = useCallback(async () => {
     if (!connection) return;
-    setRunError(null);
-    setIsRunningSetup(true);
+    setState({ status: "pending" });
     try {
-      const response = await connection.runWorkspaceSetup(workspaceId);
-      if (response.error) throw new Error(response.error);
+      const response = await connection.runWorkspaceSetup(workspaceId, source);
+      if (response.error || !response.started)
+        throw new Error(response.error || t("workspace.setup.blocked.runFailed"));
+      setState({ status: "idle" });
     } catch (error) {
-      setRunError(error instanceof Error ? error.message : t("workspace.setup.blocked.runFailed"));
-    } finally {
-      setIsRunningSetup(false);
+      const message =
+        error instanceof Error ? error.message : t("workspace.setup.blocked.runFailed");
+      setState({ status: "failed", message });
     }
-  }, [connection, t, workspaceId]);
+  }, [connection, source, t, workspaceId]);
 
   const action = (
     <Button
@@ -164,10 +165,10 @@ function SetupAction({
       ) : (
         <div>{action}</div>
       )}
-      {runError ? (
+      {state.status === "failed" ? (
         <Alert variant="destructive">
           <CircleAlert />
-          <AlertDescription>{runError}</AlertDescription>
+          <AlertDescription>{state.message}</AlertDescription>
         </Alert>
       ) : null}
     </>

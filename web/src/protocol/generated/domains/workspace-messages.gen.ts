@@ -300,14 +300,15 @@ export interface WorkspaceSetupProgressMessagePayload {
   status: "running" | "completed" | "failed" | "blocked";
   detail: WorktreeSetupDetailPayload;
   error: string | null;
-  blockedSource?: WorkspaceSetupProgressMessagePayloadBlockedSource;
+  blockedSource?: WorkspaceAutomationSource;
 }
 
-export interface WorkspaceSetupProgressMessagePayloadBlockedSource {
+export interface WorkspaceAutomationSource {
   kind: "change_request";
   forge: string;
   number: number;
   headRepository: string;
+  checkoutId?: string;
 }
 
 export interface WorkspaceSetupStatusResponseMessage {
@@ -325,14 +326,7 @@ export interface WorkspaceSetupSnapshot {
   status: "running" | "completed" | "failed" | "blocked";
   detail: WorktreeSetupDetailPayload;
   error: string | null;
-  blockedSource?: WorkspaceSetupSnapshotBlockedSource;
-}
-
-export interface WorkspaceSetupSnapshotBlockedSource {
-  kind: "change_request";
-  forge: string;
-  number: number;
-  headRepository: string;
+  blockedSource?: WorkspaceAutomationSource;
 }
 
 export interface WorkspaceSetupRunResponseMessage {
@@ -949,6 +943,7 @@ export interface WorkspaceSetupStatusRequest {
 
 export interface WorkspaceSetupRunRequest {
   type: "workspace.setup.run.request";
+  approveSource?: WorkspaceAutomationSource;
   workspaceId: string;
   requestId: string;
 }
@@ -2903,7 +2898,7 @@ const __contract: __ProtocolContract = {
           "name": "blockedSource",
           "type": {
             "kind": "ref",
-            "name": "WorkspaceSetupProgressMessagePayloadBlockedSource",
+            "name": "WorkspaceAutomationSource",
           },
           "optional": true,
         },
@@ -3015,7 +3010,7 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
-    "WorkspaceSetupProgressMessagePayloadBlockedSource": {
+    "WorkspaceAutomationSource": {
       "kind": "object",
       "fields": [
         {
@@ -3044,6 +3039,13 @@ const __contract: __ProtocolContract = {
           "type": {
             "kind": "string",
           },
+        },
+        {
+          "name": "checkoutId",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
         },
       ],
     },
@@ -3124,41 +3126,9 @@ const __contract: __ProtocolContract = {
           "name": "blockedSource",
           "type": {
             "kind": "ref",
-            "name": "WorkspaceSetupSnapshotBlockedSource",
+            "name": "WorkspaceAutomationSource",
           },
           "optional": true,
-        },
-      ],
-    },
-    "WorkspaceSetupSnapshotBlockedSource": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "kind",
-          "type": {
-            "kind": "literal",
-            "value": "change_request",
-          },
-        },
-        {
-          "name": "forge",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "number",
-          "type": {
-            "kind": "number",
-            "integer": true,
-            "minimum": 1,
-          },
-        },
-        {
-          "name": "headRepository",
-          "type": {
-            "kind": "string",
-          },
         },
       ],
     },
@@ -6565,6 +6535,14 @@ const __contract: __ProtocolContract = {
             "kind": "literal",
             "value": "workspace.setup.run.request",
           },
+        },
+        {
+          "name": "approveSource",
+          "type": {
+            "kind": "ref",
+            "name": "WorkspaceAutomationSource",
+          },
+          "optional": true,
         },
         {
           "name": "workspaceId",

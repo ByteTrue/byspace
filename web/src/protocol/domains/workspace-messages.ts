@@ -305,8 +305,17 @@ export const WorkspaceSetupStatusRequestSchema = z.object({
   requestId: z.string(),
 });
 
+const WorkspaceAutomationSourceSchema = z.object({
+  kind: z.literal("change_request"),
+  forge: z.string(),
+  number: z.number().int().positive(),
+  headRepository: z.string(),
+  checkoutId: z.string().optional(),
+});
+
 export const WorkspaceSetupRunRequestSchema = z.object({
   type: z.literal("workspace.setup.run.request"),
+  approveSource: WorkspaceAutomationSourceSchema.optional(),
   workspaceId: z.string(),
   requestId: z.string(),
 });
@@ -722,14 +731,7 @@ export const WorkspaceSetupProgressMessageSchema = z.object({
     status: z.enum(["running", "completed", "failed", "blocked"]),
     detail: WorktreeSetupDetailPayloadSchema,
     error: z.string().nullable(),
-    blockedSource: z
-      .object({
-        kind: z.literal("change_request"),
-        forge: z.string(),
-        number: z.number().int().positive(),
-        headRepository: z.string(),
-      })
-      .optional(),
+    blockedSource: WorkspaceAutomationSourceSchema.optional(),
   }),
 });
 
@@ -737,14 +739,7 @@ export const WorkspaceSetupSnapshotSchema = z.object({
   status: z.enum(["running", "completed", "failed", "blocked"]),
   detail: WorktreeSetupDetailPayloadSchema,
   error: z.string().nullable(),
-  blockedSource: z
-    .object({
-      kind: z.literal("change_request"),
-      forge: z.string(),
-      number: z.number().int().positive(),
-      headRepository: z.string(),
-    })
-    .optional(),
+  blockedSource: WorkspaceAutomationSourceSchema.optional(),
 });
 
 export const WorkspaceSetupRunResponseMessageSchema = z.object({

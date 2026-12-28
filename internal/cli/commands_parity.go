@@ -483,12 +483,20 @@ func runWorkspaceGroupCmd(args []string, stdout io.Writer) error {
 			return errors.New("usage: byspace workspace setup <workspace-id>")
 		}
 		workspaceID := fs.Arg(0)
-		if reqErr := sendSessionReq(ctx, ws, map[string]any{
-			"type":        "workspace.setup.run.request",
-			"requestId":   "cli_ws_setup",
-			"workspaceId": workspaceID,
-		}); reqErr != nil {
-			return reqErr
+		if err := sendSessionReq(ctx, ws, map[string]any{"type": "workspace.setup.get_status.request", "requestId": "cli_ws_source", "workspaceId": workspaceID}); err != nil {
+			return err
+		}
+		current, err := waitSessionResp(ctx, ws, "workspace.setup.get_status.response", "")
+		if err != nil {
+			return err
+		}
+		request := map[string]any{"type": "workspace.setup.run.request", "requestId": "cli_ws_setup", "workspaceId": workspaceID}
+		snapshot, _ := current["snapshot"].(map[string]any)
+		if source, ok := snapshot["blockedSource"]; ok {
+			request["approveSource"] = source
+		}
+		if err := sendSessionReq(ctx, ws, request); err != nil {
+			return err
 		}
 		resp, respErr := waitSessionResp(ctx, ws, "workspace.setup.run.response", "")
 		if respErr != nil {

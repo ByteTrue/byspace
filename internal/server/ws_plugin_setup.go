@@ -51,8 +51,9 @@ type setupSnapshot struct {
 // the frontend does not ask for, keeping the snapshot available for later status polls.
 func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
 	var req struct {
-		RequestID   string `json:"requestId"`
-		WorkspaceID string `json:"workspaceId"`
+		RequestID     string                 `json:"requestId"`
+		WorkspaceID   string                 `json:"workspaceId"`
+		ApproveSource *store.UntrustedSource `json:"approveSource"`
 	}
 	_ = json.Unmarshal(raw, &req)
 
@@ -115,9 +116,7 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 		return
 	}
 
-	// An explicit setup request is the user's consent: they are asking for this worktree to be
-	// prepared, which is exactly the action the gate was waiting for ("Run setup to allow them").
-	// Remember approval on this Workspace alone. The checkout marker survives reuse.
+	// Retry carries no consent. Run setup must name the exact source shown in the warning.
 	if target.ArchivedAt != nil {
 		_ = s.sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "started": false, "error": "workspace archived"})
 		return
@@ -127,15 +126,19 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 		_ = s.sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "started": false, "error": err.Error()})
 		return
 	}
+	if !sameSource(source, req.ApproveSource) {
+		reason := "workspace source changed"
+		if source != nil {
+			reason = workspace.AutomationBlockedError{Source: *source}.Error()
+			s.broadcastSetupProgress(&setupSnapshot{WorkspaceID: req.WorkspaceID, Status: "blocked", WorktreePath: target.Cwd, Error: &reason, BlockedSource: source})
+		}
+		_ = s.sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "started": false, "error": reason})
+		return
+	}
 	if source != nil {
-		changed := !sameSource(source, target.UntrustedSource)
 		updated, err := s.store.UpdateWorkspace(req.WorkspaceID, func(rec *store.WorkspaceRecord) error {
 			if rec.ArchivedAt != nil || rec.Cwd != target.Cwd || !sameSource(rec.UntrustedSource, target.UntrustedSource) {
 				return errors.New("workspace changed during approval")
-			}
-			if changed {
-				rec.UntrustedSource = source
-				return nil
 			}
 			rec.ApprovedSource = source
 			rec.UntrustedSource = nil
@@ -158,12 +161,6 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 				"started":     false,
 				"error":       "workspace not found",
 			})
-			return
-		}
-		if changed {
-			reason := workspace.AutomationBlockedError{Source: *source}.Error()
-			s.broadcastSetupProgress(&setupSnapshot{WorkspaceID: req.WorkspaceID, Status: "blocked", WorktreePath: target.Cwd, Error: &reason, BlockedSource: source})
-			_ = s.sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "started": false, "error": reason})
 			return
 		}
 		target = updated
@@ -920,5 +917,6 @@ func blockedSourcePayload(source *store.UntrustedSource) any {
 		"forge":          source.Forge,
 		"number":         source.Number,
 		"headRepository": source.HeadRepository,
+		"checkoutId":     source.CheckoutID,
 	}
 }

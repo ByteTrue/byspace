@@ -175,7 +175,7 @@ func testCheckoutAutomationAlias(t *testing.T, link func(*testing.T, string, str
 		}
 	}
 	sink := &recordingSink{}
-	srv.handleWorkspaceSetupProject(t.Context(), sink, "workspace.setup.run.request", []byte(`{"requestId":"approve","workspaceId":"`+id+`"}`))
+	srv.handleWorkspaceSetupProject(t.Context(), sink, "workspace.setup.run.request", request(t, map[string]any{"requestId": "approve", "workspaceId": id, "approveSource": snapshot["blockedSource"]}))
 	if response := decodeLastSessionPayload(t, sink, "workspace.setup.run.response"); response["started"] != true {
 		t.Fatalf("approval: %v", response)
 	}
@@ -196,10 +196,12 @@ func testCheckoutAutomationAlias(t *testing.T, link func(*testing.T, string, str
 	if _, err := srv.startWorkspaceScript(t.Context(), id, "dev"); err == nil || !strings.Contains(err.Error(), "PR #7") {
 		t.Fatalf("replacement script: %v", err)
 	}
-	stale := &recordingSink{}
-	srv.handleWorkspaceSetupProject(t.Context(), stale, "workspace.setup.run.request", request(t, map[string]any{"requestId": "stale", "workspaceId": id}))
-	if response := decodeLastSessionPayload(t, stale, "workspace.setup.run.response"); response["started"] != false {
-		t.Fatal(response)
+	for _, approval := range []any{snapshot["blockedSource"], nil, nil} {
+		stale := &recordingSink{}
+		srv.handleWorkspaceSetupProject(t.Context(), stale, "workspace.setup.run.request", request(t, map[string]any{"requestId": "stale", "workspaceId": id, "approveSource": approval}))
+		if response := decodeLastSessionPayload(t, stale, "workspace.setup.run.response"); response["started"] != false {
+			t.Fatal(response)
+		}
 	}
 	meta.UntrustedSource.CheckoutID = "current"
 	if err := workspace.WriteWorktreeMetadata(repo, *meta); err != nil {

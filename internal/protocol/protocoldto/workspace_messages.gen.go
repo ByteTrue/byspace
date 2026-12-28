@@ -347,18 +347,19 @@ type WorkspaceSetupProgressMessage struct {
 }
 
 type WorkspaceSetupProgressMessagePayload struct {
-	WorkspaceId   string                                             `json:"workspaceId"`
-	Status        string                                             `json:"status"`
-	Detail        WorktreeSetupDetailPayload                         `json:"detail"`
-	Error         Nullable[string]                                   `json:"error"`
-	BlockedSource *WorkspaceSetupProgressMessagePayloadBlockedSource `json:"blockedSource,omitempty"`
+	WorkspaceId   string                     `json:"workspaceId"`
+	Status        string                     `json:"status"`
+	Detail        WorktreeSetupDetailPayload `json:"detail"`
+	Error         Nullable[string]           `json:"error"`
+	BlockedSource *WorkspaceAutomationSource `json:"blockedSource,omitempty"`
 }
 
-type WorkspaceSetupProgressMessagePayloadBlockedSource struct {
-	Kind           string `json:"kind"`
-	Forge          string `json:"forge"`
-	Number         int    `json:"number"`
-	HeadRepository string `json:"headRepository"`
+type WorkspaceAutomationSource struct {
+	Kind           string  `json:"kind"`
+	Forge          string  `json:"forge"`
+	Number         int     `json:"number"`
+	HeadRepository string  `json:"headRepository"`
+	CheckoutId     *string `json:"checkoutId,omitempty"`
 }
 
 type WorkspaceSetupStatusResponseMessage struct {
@@ -373,17 +374,10 @@ type WorkspaceSetupStatusResponseMessagePayload struct {
 }
 
 type WorkspaceSetupSnapshot struct {
-	Status        string                               `json:"status"`
-	Detail        WorktreeSetupDetailPayload           `json:"detail"`
-	Error         Nullable[string]                     `json:"error"`
-	BlockedSource *WorkspaceSetupSnapshotBlockedSource `json:"blockedSource,omitempty"`
-}
-
-type WorkspaceSetupSnapshotBlockedSource struct {
-	Kind           string `json:"kind"`
-	Forge          string `json:"forge"`
-	Number         int    `json:"number"`
-	HeadRepository string `json:"headRepository"`
+	Status        string                     `json:"status"`
+	Detail        WorktreeSetupDetailPayload `json:"detail"`
+	Error         Nullable[string]           `json:"error"`
+	BlockedSource *WorkspaceAutomationSource `json:"blockedSource,omitempty"`
 }
 
 type WorkspaceSetupRunResponseMessage struct {
@@ -1021,9 +1015,10 @@ type WorkspaceSetupStatusRequest struct {
 }
 
 type WorkspaceSetupRunRequest struct {
-	Type        string `json:"type"`
-	WorkspaceId string `json:"workspaceId"`
-	RequestId   string `json:"requestId"`
+	Type          string                     `json:"type"`
+	ApproveSource *WorkspaceAutomationSource `json:"approveSource,omitempty"`
+	WorkspaceId   string                     `json:"workspaceId"`
+	RequestId     string                     `json:"requestId"`
 }
 
 type OpenProjectRequest struct {
