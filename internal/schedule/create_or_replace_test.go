@@ -275,3 +275,67 @@ func TestCreateOrReplaceKeepsConsumedCapacity(t *testing.T) {
 		t.Fatalf("replacing schedule forgot a durable claim: %+v, executions = %d", replaced, h.runCount())
 	}
 }
+
+func TestCreateOrReplaceSkipsRecordedSlotAfterClockRollback(t *testing.T) {
+	h := newHarness(t)
+	name := "nightly"
+	input := CreateInput{
+		Name: &name, Prompt: "p", Cadence: cron("0 11 * * *"), Target: newAgentTarget(), MaxRuns: intPtr(2),
+	}
+	first, err := h.svc.CreateOrReplace(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := h.clock.Now().Add(time.Hour)
+	h.clock.Set(due)
+	h.svc.Tick()
+	h.waitIdle(t)
+	h.clock.Set(due.Add(-5 * time.Minute))
+	replaced, err := h.svc.CreateOrReplace(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h.clock.Set(due)
+	h.svc.Tick()
+	h.waitIdle(t)
+	if h.runCount() != 1 {
+		t.Fatalf("retry dispatched the recorded slot again: %d executions", h.runCount())
+	}
+	tomorrow := due.AddDate(0, 0, 1)
+	if replaced.ID != first.ID || replaced.NextRunAt == nil || *replaced.NextRunAt != isoTime(tomorrow) ||
+		len(replaced.Runs) != 1 || replaced.Runs[0].Status != "succeeded" {
+		t.Fatalf("replacement should retain history and prepare the next fresh slot: %+v", replaced)
+	}
+
+	h.clock.Set(tomorrow)
+	h.svc.Tick()
+	h.waitIdle(t)
+	final, err := h.svc.Inspect(first.ID)
+	if err != nil || h.runCount() != 2 || final.Status != "completed" || len(final.Runs) != 2 ||
+		final.Runs[1].ScheduledFor != isoTime(tomorrow) {
+		t.Fatalf("replacement should spend its remaining capacity on the fresh slot: %+v, %v", final, err)
+	}
+}
+
+func TestCreateOrReplaceSkipsInvalidStatus(t *testing.T) {
+	h := newHarness(t)
+	name := "same name"
+	input := CreateInput{Name: &name, Prompt: "first", Cadence: every(60_000), Target: newAgentTarget()}
+	damaged := mustCreate(t, h, input)
+	damaged.Status = "unknown"
+	if err := h.svc.files.SaveSchedule(*damaged); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Set(h.clock.Now().Add(time.Minute))
+	eligible := mustCreate(t, h, input)
+	input.Prompt = "revised"
+	got, err := h.svc.CreateOrReplace(input)
+	if err != nil || got.ID != eligible.ID || got.Prompt != input.Prompt {
+		t.Fatalf("replacement selected the wrong record: %+v, %v", got, err)
+	}
+	unchanged, err := h.svc.Inspect(damaged.ID)
+	if err != nil || unchanged.Status != "unknown" || unchanged.Prompt != "first" {
+		t.Fatalf("replacement changed a damaged record: %+v, %v", unchanged, err)
+	}
+}

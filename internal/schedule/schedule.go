@@ -464,7 +464,15 @@ func (s *Service) CreateOrReplace(in CreateInput) (*StoredSchedule, error) {
 		}
 		nextRunAt := now
 		if !runOnCreate {
-			if nextRunAt, err = ComputeNextRunAt(cadence, now); err != nil {
+			// A clock rollback must not reopen the portion of the cadence already
+			// covered by retained receipts. Explicit run-on-create still uses now.
+			from := now
+			for _, run := range current.Runs {
+				if due, err := parseTime(run.ScheduledFor); err == nil && due.After(from) {
+					from = due
+				}
+			}
+			if nextRunAt, err = ComputeNextRunAt(cadence, from); err != nil {
 				return nil, err
 			}
 		}
@@ -504,8 +512,11 @@ func findScheduleReplacement(schedules []StoredSchedule, name string, target Tar
 	var fallback *StoredSchedule
 	for i := range schedules {
 		current := &schedules[i]
+		if current.Status != "active" && current.Status != "paused" {
+			continue
+		}
 		currentName := trimOptionalName(current.Name)
-		if current.Status == "completed" || currentName == nil || *currentName != name ||
+		if currentName == nil || *currentName != name ||
 			targetKey(withoutArchivePolicy(current.Target)) != identity {
 			continue
 		}

@@ -501,14 +501,14 @@ const mcpCreateScheduleInputSchema = `{
   "properties":{
     "prompt":{"type":"string","minLength":1,"description":"Prompt sent to each scheduled run."},
     "cron":{"type":"string","minLength":1,"description":"Five-field cron expression."},
-    "timezone":{"type":"string","minLength":1,"description":"IANA time zone for the cron cadence (for example America/New_York). Default: UTC."},
-    "name":{"type":"string","description":"Optional schedule name."},
+    "timezone":{"type":"string","minLength":1,"description":"IANA time zone for the cron cadence (for example America/New_York). On refresh, omission keeps the existing time zone. New schedules default to UTC."},
+    "name":{"type":"string","description":"Optional schedule name. A name and matching target can identify an existing active or paused schedule to refresh."},
     "provider":{"type":"string","minLength":1,"description":"Provider or provider/model (for example codex or codex/gpt-5.4)."},
     "cwd":{"type":"string","description":"Working directory. Defaults to the daemon cwd."},
     "isolation":{"type":"string","enum":["local","worktree"],"description":"Workspace isolation for scheduled runs."},
-    "archiveOnFinish":{"type":"boolean","description":"Archive each run's workspace and agent when the run ends. Default: true; pass false to keep them active."},
-    "maxRuns":{"type":"integer","minimum":1,"description":"Maximum number of runs (positive integer)."},
-    "expiresIn":{"type":"string","minLength":1,"description":"Relative expiry duration: integer seconds or s/m/h units (for example 30s, 5m, 2h30m)."}
+    "archiveOnFinish":{"type":"boolean","description":"Archive each run's workspace and agent when the run ends. On refresh, omission keeps the saved setting. New schedules default to true."},
+    "maxRuns":{"type":"integer","minimum":1,"description":"Maximum number of runs (positive integer). Omission clears the limit on refresh."},
+    "expiresIn":{"type":"string","minLength":1,"description":"Relative expiry duration: integer seconds or s/m/h units (for example 30s, 5m, 2h30m). Omission clears expiry on refresh."}
   },
   "required":["prompt","cron","provider"],
   "additionalProperties":false
