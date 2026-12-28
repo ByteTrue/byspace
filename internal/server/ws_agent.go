@@ -816,25 +816,25 @@ func (s *Server) handleCheckoutDiscardChanges(ctx context.Context, sink frameSin
 		Cwd       string   `json:"cwd"`
 		Paths     []string `json:"paths"`
 	}
-	_ = json.Unmarshal(raw, &req)
-	err := workspace.WithCheckoutMutation(ctx, req.Cwd, func() error {
-		return workspace.DiscardPaths(ctx, req.Cwd, req.Paths)
-	})
-	s.diffEngine.InvalidateCwd(req.Cwd)
-	if err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "checkout.discard_changes.response", map[string]any{
-			"cwd":       req.Cwd,
-			"success":   false,
-			"error":     map[string]any{"code": "git_error", "message": err.Error()},
-			"requestId": req.RequestID,
+	err := json.Unmarshal(raw, &req)
+	if err != nil || strings.TrimSpace(req.Cwd) == "" || len(req.Paths) == 0 {
+		err = errors.New("discard requires a checkout and selected paths")
+	} else {
+		err = workspace.WithCheckoutMutation(ctx, req.Cwd, func() error {
+			checker := s.scopeCheckerForRequest(ctx, sink)
+			if checker == nil {
+				return workspace.DiscardPaths(ctx, req.Cwd, req.Paths)
+			}
+			return workspace.DiscardPathsInScope(ctx, req.Cwd, req.Paths, checker.allowsPath)
 		})
-		return
+		s.diffEngine.InvalidateCwd(req.Cwd)
+	}
+	var failure any
+	if err != nil {
+		failure = map[string]any{"code": "git_error", "message": err.Error()}
 	}
 	_ = s.sendSessionMsg(ctx, sink, "checkout.discard_changes.response", map[string]any{
-		"cwd":       req.Cwd,
-		"success":   true,
-		"error":     nil,
-		"requestId": req.RequestID,
+		"cwd": req.Cwd, "success": err == nil, "error": failure, "requestId": req.RequestID,
 	})
 }
 
