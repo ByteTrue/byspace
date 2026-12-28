@@ -78,7 +78,8 @@ func envOwnsSetting(ownedPath, envName string) bool {
 	if !present {
 		return false
 	}
-	if ownedPath == "daemon.auth.password" {
+	blankClearsOverride := ownedPath == "daemon.auth.password" || ownedPath == "daemon.trustedProxies"
+	if blankClearsOverride {
 		return strings.TrimSpace(value) != ""
 	}
 	return true
@@ -94,6 +95,7 @@ func pathBelongsTo(path, owner string) bool {
 func (s *Server) reloadConfigReport() map[string]any {
 	config := s.store.LoadDaemonConfig()
 	next := s.daemonConfigSnapshotFor(config)
+	proxies := passwordProxies(config)
 	var providerErr, chiefErr *ProviderValidationFailure
 	if err := validateDaemonSettings(map[string]any{"providers": config["providers"]}); err != nil {
 		providerErr = providerValidationDetails(err)
@@ -114,6 +116,7 @@ func (s *Server) reloadConfigReport() map[string]any {
 		retainConfigBlock(previous, next, "daemon", "chief")
 	}
 	s.lastConfigSnapshot = next
+	s.passwordProxies = proxies
 	s.mu.Unlock()
 
 	report := configReloadReport(previous, next, diffConfigPaths(previous, next))

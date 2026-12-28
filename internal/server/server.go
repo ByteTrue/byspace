@@ -256,8 +256,9 @@ type frameSink interface {
 }
 
 type wsSink struct {
-	ws      *websocket.Conn
-	writeMu sync.Mutex
+	passwordSource string
+	ws             *websocket.Conn
+	writeMu        sync.Mutex
 	// pending is bytes handed to the connection but not yet flushed — Go's equivalent of the
 	// JavaScript `socket.bufferedAmount` the Node daemon used to decide when a slow client should
 	// get a snapshot instead of more output.
@@ -549,6 +550,7 @@ type Server struct {
 	// lastConfigSnapshot is the config as of the previous reload, so the next reload can say
 	// which paths changed.
 	lastConfigSnapshot map[string]any
+	passwordProxies    passwordProxyPolicy
 	corsMu             sync.RWMutex
 	corsCache          []string
 	setupSnapshots     map[string]*setupSnapshot
@@ -817,6 +819,8 @@ func New(opts Options) (*Server, error) {
 	// config.daemon.hostnames takes precedence when present.
 	srv.allowedHostnames = resolveAllowedHostnames(st)
 	srv.lastConfigSnapshot = srv.daemonConfigSnapshot()
+	daemon, _ := srv.lastConfigSnapshot["daemon"].(map[string]any)
+	srv.passwordProxies = passwordProxies(daemon)
 	srv.schedules = schedule.NewService(homeDir, srv.scheduleHooks())
 	srv.startRuntimeServices(opts)
 	return srv, nil
@@ -885,7 +889,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				_, _ = w.Write([]byte(`{"error":"Unauthorized"}`))
 				return
 			}
-			verification := s.verifyDaemonPassword(token)
+			verification := s.verifyDaemonPassword(s.requestPasswordSource(r), token)
 			if verification.Throttled {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusTooManyRequests)
@@ -989,7 +993,7 @@ func (s *Server) handleDirectWS(w http.ResponseWriter, r *http.Request) {
 	}
 	ws.SetReadLimit(64 * 1024 * 1024)
 
-	sink := &wsSink{ws: ws}
+	sink := &wsSink{ws: ws, passwordSource: s.requestPasswordSource(r)}
 	s.setSinkUserAgent(sink, r.UserAgent())
 	if IsOwnerRequest(r) {
 		s.markOwnerSink(sink)

@@ -52,6 +52,7 @@ func verifyEd25519DeviceSignature(publicKeyB64, signatureB64 string, transcript 
 }
 
 type pendingHelloChallenge struct {
+	passwordSource     string
 	nonce              string
 	hello              helloEnvelope
 	devicePublicKeyB64 string

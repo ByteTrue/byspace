@@ -74,7 +74,7 @@ func (s *Server) resolveAgentMCPCaller(r *http.Request) agentMCPCaller {
 		}
 	}
 	if s.daemonPasswordHash() != "" {
-		verification := s.verifyDaemonPassword(token)
+		verification := s.verifyDaemonPassword(s.requestPasswordSource(r), token)
 		if verification.Throttled {
 			return agentMCPCaller{kind: "throttled"}
 		}

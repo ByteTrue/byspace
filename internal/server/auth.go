@@ -75,9 +75,9 @@ func (s *Server) daemonPasswordHash() string {
 }
 
 // verifyDaemonPassword checks a presented password through the shared limiter and version check.
-func (s *Server) verifyDaemonPassword(candidate string) passwordVerifyResult {
+func (s *Server) verifyDaemonPassword(source, candidate string) passwordVerifyResult {
 	if s.passwords != nil {
-		return s.passwords.verify(candidate)
+		return s.passwords.verifyFrom(source, candidate)
 	}
 	hash := s.daemonPasswordHash()
 	if hash == "" {
