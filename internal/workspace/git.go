@@ -1116,22 +1116,30 @@ func extractDiffFilePath(lines []string) string {
 	return "unknown"
 }
 
-// diffArgs builds a `git diff` invocation; ignoreWhitespace is the Changes pane's "Hide whitespace",
-// which Node passed to git as -w (checkout-git.ts buildGitDiffArgs). Git then leaves out files whose
-// only change is whitespace.
-func diffArgs(ignoreWhitespace bool, extra ...string) []string {
-	args := []string{"diff", "--no-color"}
+// gitPatch keeps the parser's context markers and path prefixes independent
+// of repository presentation settings. Neither diff drivers nor text conversion
+// commands should run when a pane opens or metadata is generated.
+func gitPatch(ctx context.Context, cwd, command string, extra ...string) (string, error) {
+	args := []string{"-c", "diff.suppressBlankEmpty=false", command,
+		"--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"}
+	out, err := GitRawOutput(ctx, cwd, append(args, extra...)...)
+	// A trailing space can be the entire last context line.
+	return strings.TrimSuffix(out, "\n"), err
+}
+
+// GitDiff runs the same comparison for initial and live views.
+func GitDiff(ctx context.Context, cwd string, ignoreWhitespace bool, extra ...string) (string, error) {
 	if ignoreWhitespace {
-		args = append(args, "-w")
+		extra = append([]string{"-w"}, extra...)
 	}
-	return append(args, extra...)
+	return gitPatch(ctx, cwd, "diff", extra...)
 }
 
 // GetWorkingDiff computes modified and untracked files with full unified diff hunks against HEAD.
 func GetWorkingDiff(ctx context.Context, cwd string, ignoreWhitespace bool) ([]ParsedDiffFile, error) {
-	patch, err := runGit(ctx, cwd, diffArgs(ignoreWhitespace, "HEAD")...)
+	patch, err := GitDiff(ctx, cwd, ignoreWhitespace, "HEAD")
 	if err != nil {
-		patch, _ = runGit(ctx, cwd, diffArgs(ignoreWhitespace)...)
+		patch, _ = GitDiff(ctx, cwd, ignoreWhitespace)
 	}
 	files := ParseUnifiedDiff(patch)
 
@@ -1142,7 +1150,7 @@ func GetWorkingDiff(ctx context.Context, cwd string, ignoreWhitespace bool) ([]P
 		if files[i].OldPath == "" || len(files[i].Hunks) > 0 {
 			continue
 		}
-		perPath, perPathErr := runGit(ctx, cwd, diffArgs(ignoreWhitespace, "HEAD", "--", files[i].Path)...)
+		perPath, perPathErr := GitDiff(ctx, cwd, ignoreWhitespace, "HEAD", "--", files[i].Path)
 		if perPathErr != nil {
 			continue
 		}
@@ -1210,7 +1218,7 @@ func GetWorkingDiff(ctx context.Context, cwd string, ignoreWhitespace bool) ([]P
 
 // GetCommitFileDiff returns the parsed unified diff for a single file in a specific commit.
 func GetCommitFileDiff(ctx context.Context, cwd, sha, relPath string) (*ParsedDiffFile, error) {
-	patch, err := runGit(ctx, cwd, "show", "--no-color", "--format=", sha, "--", relPath)
+	patch, err := gitPatch(ctx, cwd, "show", "--format=", "--end-of-options", sha, "--", relPath)
 	if err != nil || strings.TrimSpace(patch) == "" {
 		return nil, err
 	}
@@ -2168,7 +2176,7 @@ func clampDiffLine(line string) string {
 func GetDiffSummaryForPrompt(ctx context.Context, cwd string) (string, error) {
 	const maxDiffPromptBytes = 20000
 
-	if out, err := runGit(ctx, cwd, "diff", "HEAD"); err == nil && strings.TrimSpace(out) != "" {
+	if out, err := GitDiff(ctx, cwd, false, "HEAD"); err == nil && strings.TrimSpace(out) != "" {
 		return clampPromptDiff(out, maxDiffPromptBytes), nil
 	}
 	// Nothing tracked has changed; the change may be an untracked file.
@@ -2254,7 +2262,7 @@ func GetBaseDiff(ctx context.Context, cwd, baseRef string, ignoreWhitespace bool
 		// present the whole repository as this branch's work.
 		return []ParsedDiffFile{}, nil
 	}
-	patch, err := runGit(ctx, cwd, diffArgs(ignoreWhitespace, base+"...HEAD")...)
+	patch, err := GitDiff(ctx, cwd, ignoreWhitespace, base+"...HEAD")
 	if err != nil {
 		return nil, err
 	}

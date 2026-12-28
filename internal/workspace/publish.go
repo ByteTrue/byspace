@@ -291,7 +291,7 @@ func committedPRDiff(ctx context.Context, cwd, requestedBase, headSHA string) (s
 		if _, err := runGit(ctx, cwd, "show-ref", "--verify", "--quiet", ref); err != nil {
 			continue
 		}
-		diff, err := runGit(ctx, cwd, "diff", "--no-ext-diff", ref+"..."+headSHA, "--")
+		diff, err := GitDiff(ctx, cwd, false, ref+"..."+headSHA, "--")
 		if err == nil {
 			return clampPromptDiff(diff, 20000), nil
 		}
