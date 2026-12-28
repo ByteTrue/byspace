@@ -37,10 +37,9 @@ func TestCreateOrReplaceUpdatesInPlace(t *testing.T) {
 	if second.ID != first.ID {
 		t.Fatalf("a same-name same-target call created a second schedule: %q vs %q", second.ID, first.ID)
 	}
-	// The replacement is the new definition in full: active again, and limits it does not state are
-	// cleared rather than inherited.
+	// Refresh resumes a paused schedule and retains omitted limits.
 	if second.Prompt != "check the build and the tests" || second.Cadence.EveryMs != 120000 ||
-		second.Status != "active" || second.PausedAt != nil || second.MaxRuns != nil {
+		second.Status != "active" || second.PausedAt != nil || second.MaxRuns == nil || *second.MaxRuns != 5 {
 		t.Fatalf("replaced schedule: %+v", second)
 	}
 	if len(second.Runs) != 1 || second.Runs[0].ID != recorded.Runs[0].ID ||
@@ -264,13 +263,14 @@ func TestCreateOrReplaceKeepsConsumedCapacity(t *testing.T) {
 	h.svc.files = disk
 	h.clock.Set(h.clock.Now().Add(time.Minute))
 	target.Config.ArchiveOnFinish = boolPtr(false)
+	input.MaxRuns = nil
 	replaced, err := h.svc.CreateOrReplace(input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	h.svc.Tick()
 	h.waitIdle(t)
-	if replaced.ID != first.ID || len(replaced.Runs) != 1 || replaced.Runs[0].Status != "running" ||
+	if replaced.ID != first.ID || replaced.MaxRuns == nil || *replaced.MaxRuns != 1 || replaced.NextRunAt != nil || len(replaced.Runs) != 1 || replaced.Runs[0].Status != "running" ||
 		h.runCount() != 1 {
 		t.Fatalf("replacing schedule forgot a durable claim: %+v, executions = %d", replaced, h.runCount())
 	}
@@ -337,5 +337,38 @@ func TestCreateOrReplaceSkipsInvalidStatus(t *testing.T) {
 	unchanged, err := h.svc.Inspect(damaged.ID)
 	if err != nil || unchanged.Status != "unknown" || unchanged.Prompt != "first" {
 		t.Fatalf("replacement changed a damaged record: %+v, %v", unchanged, err)
+	}
+}
+
+func TestCreateOrReplaceKeepsExpiredScheduleIneligible(t *testing.T) {
+	h := newHarness(t)
+	name := "expiring"
+	expiry := isoTime(h.clock.Now().Add(time.Minute))
+	input := CreateInput{Name: &name, Prompt: "p", Cadence: every(60_000),
+		Target: newAgentTarget(), ExpiresAt: &expiry}
+	first := mustCreate(t, h, input)
+	if _, err := h.svc.Pause(first.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Set(h.clock.Now().Add(time.Minute))
+	input.ExpiresAt = nil
+	for range 2 {
+		refreshed, err := h.svc.CreateOrReplace(input)
+		if err != nil || refreshed.ID != first.ID || refreshed.Status != "paused" ||
+			refreshed.NextRunAt != nil || refreshed.ExpiresAt == nil || *refreshed.ExpiresAt != expiry {
+			t.Fatalf("refresh of expired schedule = %+v, %v", refreshed, err)
+		}
+	}
+	h.svc.Tick()
+	h.waitIdle(t)
+	if h.runCount() != 0 {
+		t.Fatalf("expired schedule dispatched %d times", h.runCount())
+	}
+	renewedExpiry := isoTime(h.clock.Now().Add(time.Hour))
+	input.ExpiresAt = &renewedExpiry
+	renewed, err := h.svc.CreateOrReplace(input)
+	if err != nil || renewed.ID != first.ID || renewed.Status != "active" ||
+		renewed.NextRunAt == nil || renewed.ExpiresAt == nil || *renewed.ExpiresAt != renewedExpiry {
+		t.Fatalf("explicit renewal = %+v, %v", renewed, err)
 	}
 }

@@ -507,8 +507,8 @@ const mcpCreateScheduleInputSchema = `{
     "cwd":{"type":"string","description":"Working directory. Defaults to the daemon cwd."},
     "isolation":{"type":"string","enum":["local","worktree"],"description":"Workspace isolation for scheduled runs."},
     "archiveOnFinish":{"type":"boolean","description":"Archive each run's workspace and agent when the run ends. On refresh, omission keeps the saved setting. New schedules default to true."},
-    "maxRuns":{"type":"integer","minimum":1,"description":"Maximum number of runs (positive integer). Omission clears the limit on refresh."},
-    "expiresIn":{"type":"string","minLength":1,"description":"Relative expiry duration: integer seconds or s/m/h units (for example 30s, 5m, 2h30m). Omission clears expiry on refresh."}
+    "maxRuns":{"type":"integer","minimum":1,"description":"Maximum number of runs (positive integer). Omission keeps the saved limit on refresh. To clear it, use update_schedule with maxRuns set to null."},
+    "expiresIn":{"type":"string","minLength":1,"description":"Relative expiry duration: integer seconds or s/m/h units (for example 30s, 5m, 2h30m). Omission keeps the saved expiry on refresh. To clear it, use update_schedule with clearExpires set to true."}
   },
   "required":["prompt","cron","provider"],
   "additionalProperties":false

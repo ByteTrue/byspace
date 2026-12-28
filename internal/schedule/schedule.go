@@ -458,39 +458,52 @@ func (s *Service) CreateOrReplace(in CreateInput) (*StoredSchedule, error) {
 	if current := findScheduleReplacement(all, *name, in.Target); current != nil {
 		now := s.now()
 		cadence := mergeCadenceTimezone(current.Cadence, in.Cadence)
-		runOnCreate := cadence.Type == "every"
-		if in.RunOnCreate != nil {
-			runOnCreate = *in.RunOnCreate
-		}
-		nextRunAt := now
-		if !runOnCreate {
-			// A clock rollback must not reopen the portion of the cadence already
-			// covered by retained receipts. Explicit run-on-create still uses now.
-			from := now
-			for _, run := range current.Runs {
-				if due, err := parseTime(run.ScheduledFor); err == nil && due.After(from) {
-					from = due
-				}
-			}
-			if nextRunAt, err = ComputeNextRunAt(cadence, from); err != nil {
-				return nil, err
-			}
-		}
-		maxRuns, err := normalizeMaxRuns(in.MaxRuns)
-		if err != nil {
-			return nil, err
-		}
 		updated := *current
 		updated.Name = name
 		updated.Prompt = prompt
 		updated.Cadence = cadence
 		updated.Target = inheritArchivePolicy(in.Target, current.Target)
-		updated.Status = "active"
-		updated.PausedAt = nil
-		updated.NextRunAt = stringPtr(isoTime(nextRunAt))
-		updated.ExpiresAt = in.ExpiresAt
-		updated.MaxRuns = maxRuns
+		updated.NextRunAt = nil
 		updated.UpdatedAt = isoTime(now)
+		if in.MaxRuns != nil {
+			maxRuns, err := normalizeMaxRuns(in.MaxRuns)
+			if err != nil {
+				return nil, err
+			}
+			updated.MaxRuns = maxRuns
+		}
+		if in.ExpiresAt != nil {
+			updated.ExpiresAt = in.ExpiresAt
+		}
+		if shouldComplete(updated, now) || !hasRunCapacity(updated) {
+			// Keep this record eligible for another refresh so a retry cannot
+			// create an unrestricted sibling after reaching its saved limits.
+			if updated.Status != "paused" {
+				updated = pauseSchedule(updated, now)
+			}
+		} else {
+			updated.Status = "active"
+			updated.PausedAt = nil
+			runOnCreate := cadence.Type == "every"
+			if in.RunOnCreate != nil {
+				runOnCreate = *in.RunOnCreate
+			}
+			nextRunAt := now
+			if !runOnCreate {
+				// A clock rollback must not reopen the portion of the cadence already
+				// covered by retained receipts. Explicit run-on-create still uses now.
+				from := now
+				for _, run := range current.Runs {
+					if due, err := parseTime(run.ScheduledFor); err == nil && due.After(from) {
+						from = due
+					}
+				}
+				if nextRunAt, err = ComputeNextRunAt(cadence, from); err != nil {
+					return nil, err
+				}
+			}
+			updated.NextRunAt = stringPtr(isoTime(nextRunAt))
+		}
 		if err := validateRecord(updated); err != nil {
 			return nil, err
 		}
