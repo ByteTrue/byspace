@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 )
 
 // DiscardPaths takes literal paths relative to the checkout root, even when
@@ -50,10 +52,14 @@ func DiscardPathsInScope(ctx context.Context, cwd string, paths []string, allows
 		return err
 	}
 	for _, entry := range before {
-		if !strings.Contains(entry[:2], "D") {
+		deleted := strings.Contains(entry.state, "D")
+		// Unmerged entries report the index stages, hiding a replacement
+		// directory or blocked parent in the working tree.
+		unmerged := strings.Contains(entry.state, "U") || entry.state == "AA"
+		if !deleted && !unmerged {
 			continue
 		}
-		if err := checkDiscardDeletion(root, entry[3:]); err != nil {
+		if err := checkDiscardRestore(root, entry.name, deleted); err != nil {
 			return err
 		}
 	}
@@ -63,16 +69,18 @@ func DiscardPathsInScope(ctx context.Context, cwd string, paths []string, allows
 	if _, err := runGit(ctx, root, args...); err != nil {
 		return err
 	}
-	after, err := discardStatus(ctx, root, paths, "normal")
+	// Restoring .gitignore can expose previously ignored files. Give clean
+	// only the individual files visible before checkout, never a collapsed folder.
+	after, err := discardStatus(ctx, root, paths, "all")
 	if err != nil {
 		return err
 	}
 	var tracked, untracked []string
 	for _, entry := range after {
-		if entry[:2] == "??" {
-			untracked = append(untracked, entry[3:])
+		if entry.state == "??" {
+			untracked = append(untracked, entry.name)
 		} else {
-			tracked = append(tracked, entry[3:])
+			tracked = append(tracked, entry.name)
 		}
 	}
 	if len(tracked) > 0 {
@@ -82,10 +90,13 @@ func DiscardPathsInScope(ctx context.Context, cwd string, paths []string, allows
 		}
 	}
 	if len(untracked) > 0 {
-		args := append([]string{"--literal-pathspecs", "clean", "-fd", "-q", "--"}, untracked...)
-		_, err = runGit(ctx, root, args...)
+		args := append([]string{"--literal-pathspecs", "clean", "-f", "-q", "--"}, untracked...)
+		if _, err := runGit(ctx, root, args...); err != nil {
+			return err
+		}
+		return removeDiscardedFolders(root, paths, untracked)
 	}
-	return err
+	return nil
 }
 
 func discardLocalPath(name string) (string, error) {
@@ -103,24 +114,27 @@ func discardLocalPath(name string) (string, error) {
 	return local, nil
 }
 
+type discardEntry struct{ state, name string }
+
 // Keep both status columns and all filename whitespace. Disable rename
 // detection so both sides of a staged move are checked independently.
-func discardStatus(ctx context.Context, root string, paths []string, untracked string) ([]string, error) {
+func discardStatus(ctx context.Context, root string, paths []string, untracked string) ([]discardEntry, error) {
 	args := append([]string{"--literal-pathspecs", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=" + untracked, "--"}, paths...)
 	raw, err := GitRawOutput(ctx, root, args...)
 	if err != nil || raw == "" {
 		return nil, err
 	}
-	entries := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
-	for _, entry := range entries {
+	var entries []discardEntry
+	for entry := range strings.SplitSeq(strings.TrimSuffix(raw, "\x00"), "\x00") {
 		if len(entry) < 4 || entry[2] != ' ' {
 			return nil, errors.New("invalid git status for discard")
 		}
+		entries = append(entries, discardEntry{state: entry[:2], name: entry[3:]})
 	}
 	return entries, nil
 }
 
-func checkDiscardDeletion(root, name string) error {
+func checkDiscardRestore(root, name string, deleted bool) error {
 	path := root
 	parts := strings.Split(name, "/")
 	for i, part := range parts {
@@ -132,10 +146,39 @@ func checkDiscardDeletion(root, name string) error {
 		if err != nil {
 			return err
 		}
-		blockedParent := !info.IsDir() || info.Mode()&os.ModeSymlink != 0
-		if i == len(parts)-1 || blockedParent {
+		last := i == len(parts)-1
+		blockedParent := !last && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0)
+		blockedLeaf := last && (deleted || info.IsDir() || info.Mode()&os.ModeSymlink != 0)
+		if blockedParent || blockedLeaf {
 			return fmt.Errorf("move %q before restoring %q", strings.Join(parts[:i+1], "/"), name)
 		}
+	}
+	return nil
+}
+
+// Git leaves empty folders when given individual files. Only prune explicitly
+// selected folders that contained discarded files. Rmdir cannot unlink a replacement file or delete
+// ignored or newly arrived contents.
+func removeDiscardedFolders(root string, paths, untracked []string) error {
+	selected := make(map[string]bool, len(paths))
+	for _, name := range paths {
+		selected[name] = true
+	}
+	for _, name := range untracked {
+		dir := path.Dir(name)
+		if !selected[dir] {
+			continue
+		}
+		delete(selected, dir)
+		target := filepath.Join(root, filepath.FromSlash(dir))
+		err := syscall.Rmdir(target)
+		if err == nil || os.IsNotExist(err) {
+			continue
+		}
+		if entries, readErr := os.ReadDir(target); readErr == nil && len(entries) > 0 {
+			continue
+		}
+		return err
 	}
 	return nil
 }

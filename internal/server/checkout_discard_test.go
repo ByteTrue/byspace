@@ -81,8 +81,11 @@ func TestDiscardRefusesUnsafeSelection(t *testing.T) {
 			writeRepoFile(t, repo, "private", "ignored")
 			before := discardSnapshot(t, repo)
 			got := discardRequest(t, ctx, ws, repo, tc.paths)
-			if got["success"] != false || got["error"] == nil {
-				t.Errorf("expected refusal: %+v", got)
+			failure, _ := got["error"].(map[string]any)
+			message, _ := failure["message"].(string)
+			invalid := strings.Contains(message, "invalid discard path") || strings.Contains(message, "discard requires")
+			if got["success"] != false || !invalid {
+				t.Errorf("expected input refusal: %+v", got)
 			}
 			if !reflect.DeepEqual(before, discardSnapshot(t, repo)) {
 				t.Error("refusal changed index, refs or files")
@@ -120,7 +123,9 @@ func TestDiscardChecksEveryObstructionBeforeReset(t *testing.T) {
 			writeRepoFile(t, repo, "keep", "unrelated")
 			before := discardSnapshot(t, repo)
 			got := discardRequest(t, ctx, ws, repo, []string{"f.txt", tc.selection})
-			if got["success"] != false || got["error"] == nil {
+			failure, _ := got["error"].(map[string]any)
+			message, _ := failure["message"].(string)
+			if got["success"] != false || !strings.Contains(message, "before restoring \"src/old\"") {
 				t.Errorf("expected obstruction refusal: %+v", got)
 			}
 			if !reflect.DeepEqual(before, discardSnapshot(t, repo)) {
@@ -142,7 +147,7 @@ func TestDiscardRootRelativeSelection(t *testing.T) {
 	refs := runGitOut(t, repo, "show-ref")
 	gitIn(t, repo, "mv", "f.txt", "new.txt")
 	gitIn(t, repo, "rm", "removed")
-	for _, name := range []string{"[ab].txt", "a.txt", " leading", "nested/[ab].txt", "folder/tracked", "folder/junk", "folder/private", "folder2/keep", "added", "keep", "junk/[ab]", "junk/a"} {
+	for _, name := range []string{"[ab].txt", "a.txt", " leading", "nested/[ab].txt", "folder/tracked", "folder/junk", "folder/private", "folder2/keep", "added", "keep", "junk/[ab]", "junk/a", "scratch/untracked"} {
 		writeRepoFile(t, repo, name, "changed\x00"+name)
 	}
 	writeRepoFile(t, repo, ".gitignore", "private\n")
@@ -151,7 +156,7 @@ func TestDiscardRootRelativeSelection(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	ws := dialDiffSession(t, ctx, srv)
-	paths := []string{"new.txt", "f.txt", "[ab].txt", " leading", "folder", "added", "removed", "junk/[ab]"}
+	paths := []string{"new.txt", "f.txt", "[ab].txt", " leading", "folder", "added", "removed", "junk/[ab]", "scratch"}
 	got := discardRequest(t, ctx, ws, filepath.Join(repo, "nested"), paths)
 	if got["success"] != true {
 		t.Fatalf("discard: %+v", got)
@@ -167,7 +172,7 @@ func TestDiscardRootRelativeSelection(t *testing.T) {
 	if mutationRead(t, repo, "f.txt") != "x" {
 		t.Error("rename source not restored")
 	}
-	for _, name := range []string{"new.txt", "added", "folder/junk", "junk/[ab]"} {
+	for _, name := range []string{"new.txt", "added", "folder/junk", "junk/[ab]", "scratch"} {
 		if _, err := os.Lstat(filepath.Join(repo, name)); !os.IsNotExist(err) {
 			t.Errorf("%q should be gone: %v", name, err)
 		}
