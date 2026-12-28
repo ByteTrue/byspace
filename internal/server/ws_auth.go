@@ -232,7 +232,7 @@ func (s *Server) admitHelloCredential(
 			message: "Daemon password required",
 		}
 	}
-	if verification := s.verifyDaemonPassword(token); verification.Throttled {
+	if verification := s.verifyDaemonPassword(s.sinkPasswordSource(sink), token); verification.Throttled {
 		return helloAdmission{}, &helloRefusal{reason: "throttled", message: "Too many password attempts"}
 	} else if !verification.OK {
 		return helloAdmission{}, &helloRefusal{reason: "incorrect_password", accepts: []string{"password"}, message: "Incorrect password"}
@@ -326,7 +326,8 @@ func (s *Server) issueHelloDeviceChallenge(ctx context.Context, sink frameSink, 
 	}
 	label := sanitizeDeviceLabel(hello.Device.Label, normalizeClientType(hello.ClientType))
 	s.storePendingChallenge(sink, &pendingHelloChallenge{
-		nonce: nonce, hello: hello,
+		passwordSource: s.sinkPasswordSource(sink),
+		nonce:          nonce, hello: hello,
 		devicePublicKeyB64: hello.Device.PublicKeyB64,
 		deviceLabel:        label,
 		passwordVersion:    passwordVersionOf(s),
@@ -397,7 +398,7 @@ func (s *Server) resolveProvenDeviceAdmission(pending *pendingHelloChallenge, re
 		if hello.Auth.Kind != "password" {
 			return &helloRefusal{reason: "incorrect_password", accepts: []string{"password"}, message: "Incorrect password"}, false
 		}
-		verification := s.verifyDaemonPassword(hello.Auth.Password)
+		verification := s.verifyDaemonPassword(pending.passwordSource, hello.Auth.Password)
 		if verification.Throttled {
 			return &helloRefusal{reason: "throttled", message: "Too many password attempts"}, true
 		}

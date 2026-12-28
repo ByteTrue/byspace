@@ -1078,6 +1078,7 @@ func (s *Server) handleDaemonAuthPasswordSet(ctx context.Context, sink frameSink
 	}
 
 	result, err := s.passwords.setPassword(setDaemonPasswordInput{
+		source:            s.sinkPasswordSource(sink),
 		Password:          req.Password,
 		CurrentPassword:   req.CurrentPassword,
 		IsLocalCredential: s.sinkAuthMethodOf(sink) == "owner_ipc",

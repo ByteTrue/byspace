@@ -368,6 +368,7 @@ type daemonPasswordChange struct {
 }
 
 type setDaemonPasswordInput struct {
+	source            string
 	Password          *string
 	CurrentPassword   string
 	IsLocalCredential bool
@@ -509,7 +510,7 @@ func (s *daemonPasswordStore) setPassword(input setDaemonPasswordInput) (daemonP
 				"Current password is required",
 			)
 		}
-		verified := s.verify(input.CurrentPassword)
+		verified := s.verifyFrom(input.source, input.CurrentPassword)
 		if verified.Throttled {
 			return daemonPasswordChange{}, newDaemonPasswordError(
 				daemonPasswordErrThrottled,
