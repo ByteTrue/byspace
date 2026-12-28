@@ -2,6 +2,8 @@ import { explorerFileFromReadResult } from "@/file-explorer/read-result";
 import type { LiveFileObservation } from "../live-file/model";
 import type { FileEditorObservation, FileObservationSource } from "./model";
 
+export const MAX_EDITABLE_BYTES = 1024 * 1024;
+
 export interface LiveObservationSource {
   subscribe(listener: () => void): () => void;
   getObservation(): LiveFileObservation | null;
@@ -30,6 +32,14 @@ function fileEditorObservation(
   observation: LiveFileObservation | null,
 ): FileEditorObservation | null {
   if (!observation || observation.status !== "ready") return observation;
+  if (observation.version.size > MAX_EDITABLE_BYTES) {
+    return {
+      status: "error",
+      cwd: observation.version.cwd,
+      path: observation.version.path,
+      error: "File is too large to edit.",
+    };
+  }
   const decodedFile = explorerFileFromReadResult(observation.file);
   if (decodedFile.kind !== "text" || decodedFile.content === undefined) {
     return {

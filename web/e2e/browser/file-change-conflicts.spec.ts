@@ -348,6 +348,35 @@ test.describe("Workspace file change conflicts", () => {
     gate.releaseHeldReadyFileUpdate();
   });
 
+  for (const replacement of [
+    { name: "binary", bytes: Buffer.from([65, 0, 66]) },
+    { name: "oversized", bytes: Buffer.alloc(1024 * 1024 + 1, "x") },
+  ]) {
+    test(`a draft survives a switch to ${replacement.name} content on disk`, async ({
+      page,
+      withWorkspace,
+    }) => {
+      const gate = await installDaemonWebSocketGate(page);
+      const relativePath = "draft.txt";
+      const filePath = await openTrackedFile(page, withWorkspace, {
+        prefix: "file-replaced-",
+        relativePath,
+        content: "before",
+      });
+      await gate.waitForFileSubscription(relativePath);
+      gate.holdNextReadyFileUpdate(relativePath);
+      await replaceEditorText(page, "local draft");
+      await writeFile(filePath, replacement.bytes);
+      await gate.waitForHeldReadyFileUpdate();
+      await expect(filePane(page).getByText("Save failed", { exact: true })).toBeVisible();
+      gate.releaseHeldReadyFileUpdate();
+      await expectOnlyFileCallout(page, "Couldn't check file on disk");
+      await expect(visibleEditor(page)).toHaveText("local draft");
+      await expect(fileCallout(page).getByRole("button", { name: "Overwrite" })).toHaveCount(0);
+      expect((await readFile(filePath)).equals(replacement.bytes)).toBe(true);
+    });
+  }
+
   test("a changed file with local edits offers overwrite and a working reload", async ({
     page,
     withWorkspace,
