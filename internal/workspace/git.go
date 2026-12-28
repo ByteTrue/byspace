@@ -2313,6 +2313,9 @@ func clampPromptDiff(diff string, limit int) string {
 // remote the conventional names are tried. Returns "" when nothing resolves, which means "there is no base to compare
 // against" rather than "compare against everything" — the caller must show the working diff instead.
 func ResolveDiffBaseRef(ctx context.Context, cwd string) string {
+	if meta := ReadWorktreeMetadata(cwd); meta != nil {
+		return recordedWorktreeBase(ctx, cwd, meta)
+	}
 	if out, err := runGit(ctx, cwd, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil {
 		if ref := strings.TrimSpace(out); ref != "" {
 			ref = strings.TrimPrefix(ref, "refs/remotes/")

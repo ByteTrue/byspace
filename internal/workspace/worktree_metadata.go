@@ -111,19 +111,50 @@ func ReadWorktreeMetadata(worktreePath string) *WorktreeMetadata {
 	if path == "" {
 		return nil
 	}
+	meta, _ := readWorktreeMetadata(path)
+	return meta
+}
+
+func readWorktreeMetadata(path string) (*WorktreeMetadata, error) {
 	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var meta WorktreeMetadata
-	if json.Unmarshal(raw, &meta) != nil {
-		return nil
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return nil, err
 	}
 	if meta.Version != 1 && meta.Version != 2 {
-		return nil
+		return nil, fmt.Errorf("unknown worktree metadata version %d", meta.Version)
 	}
 	if strings.TrimSpace(meta.BaseRefName) == "" {
-		return nil
+		return nil, fmt.Errorf("worktree metadata has no base branch")
 	}
-	return &meta
+	return &meta, nil
+}
+
+func recordedWorktreeBase(ctx context.Context, cwd string, meta *WorktreeMetadata) string {
+	ref := meta.BaseRef
+	if ref == "" {
+		return meta.BaseRefName
+	}
+	// Older worktrees use an origin ref for local-only repositories. Use the
+	// recorded local name only when this repository has no origin remote.
+	if strings.HasPrefix(ref, "refs/remotes/origin/") {
+		if remotes, err := runGit(ctx, cwd, "remote"); err == nil {
+			hasOrigin := false
+			for name := range strings.SplitSeq(remotes, "\n") {
+				if name == "origin" {
+					hasOrigin = true
+				}
+			}
+			if !hasOrigin {
+				return "refs/heads/" + strings.TrimPrefix(ref, "refs/remotes/origin/")
+			}
+		}
+	}
+	return ref
 }

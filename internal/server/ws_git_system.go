@@ -121,6 +121,15 @@ func (s *Server) validateBranchRenameTarget(
 	return nil
 }
 
+// Serialize explicit checkout changes with local merges that may target the same checkout.
+func (s *Server) withCheckoutMutation(ctx context.Context, cwd string, run func() error) error {
+	root, err := workspace.Git(ctx, cwd, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return err
+	}
+	return s.withWorktreeLifecycle(root, run)
+}
+
 func (s *Server) renameCheckoutBranch(ctx context.Context, cwd, targetBranch string) (string, error) {
 	trimmed := strings.TrimSpace(targetBranch)
 	if trimmed == "" {
@@ -328,7 +337,8 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			Create    bool   `json:"create"`
 		}
 		_ = json.Unmarshal(raw, &req)
-		if err := workspace.SwitchBranch(ctx, req.Cwd, req.Branch, req.Create); err != nil {
+		err := s.withCheckoutMutation(ctx, req.Cwd, func() error { return workspace.SwitchBranch(ctx, req.Cwd, req.Branch, req.Create) })
+		if err != nil {
 			_ = s.sendSessionMsg(ctx, sink, "checkout.switch_branch.response", map[string]any{
 				"cwd":       req.Cwd,
 				"success":   false,
@@ -361,7 +371,12 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			Branch string `json:"branch"`
 		}
 		_ = json.Unmarshal(raw, &req)
-		cur, err := s.renameCheckoutBranch(ctx, req.Cwd, req.Branch)
+		var cur string
+		err := s.withCheckoutMutation(ctx, req.Cwd, func() error {
+			renamed, err := s.renameCheckoutBranch(ctx, req.Cwd, req.Branch)
+			cur = renamed
+			return err
+		})
 		if err != nil {
 			_ = s.sendSessionMsg(ctx, sink, "checkout.rename_branch.response", map[string]any{
 				"requestId":     req.RequestID,

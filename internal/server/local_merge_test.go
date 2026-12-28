@@ -29,6 +29,9 @@ func TestLocalMergeDirection(t *testing.T) {
 		{"target outside scope", "checkout.merge", "scope"},
 		{"ignored target file", "checkout.merge", "ignored"},
 		{"squash into base", "checkout.merge", "squash"},
+		{"stale default base", "checkout.merge", "stale-default"},
+		{"recorded non-default base", "checkout.merge", "recorded-base"},
+		{"already contained", "checkout.merge", "contained"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newWorktreeArchiveTestServer(t)
@@ -75,10 +78,22 @@ func TestLocalMergeDirection(t *testing.T) {
 				runGitOut(t, base, "branch", "unchecked")
 				baseBranch = "unchecked"
 			case "ignored":
+				commit(base, "base.txt", "base")
 				for name, contents := range map[string]string{filepath.Join(base, ".git", "info", "exclude"): "/topic.txt\n", filepath.Join(base, "topic.txt"): "local only"} {
 					if err := os.WriteFile(name, []byte(contents), 0600); err != nil {
 						t.Fatal(err)
 					}
+				}
+			case "contained":
+				runGitOut(t, base, "merge", "--ff-only", "refs/heads/feature/x")
+			case "recorded-base", "stale-default":
+				linked := filepath.Join(t.TempDir(), "release")
+				runGitOut(t, base, "worktree", "add", "-b", "release/next", linked)
+				if err := workspace.WriteWorktreeMetadata(topic, workspace.WorktreeMetadata{BaseRefName: "release/next", BaseRef: "refs/heads/release/next"}); err != nil {
+					t.Fatal(err)
+				}
+				if tc.restriction == "recorded-base" {
+					base, target, baseBranch = linked, linked, workspace.ResolveDiffBaseRef(t.Context(), topic)
 				}
 			case "busy":
 				if err := os.WriteFile(filepath.Join(base, ".git", "MERGE_HEAD"), []byte(runGitOut(t, topic, "rev-parse", "HEAD")+"\n"), 0600); err != nil {
@@ -113,7 +128,7 @@ func TestLocalMergeDirection(t *testing.T) {
 			}
 			sendSessionFrame(t, ctx, conn, req)
 			result := readUntilSessionType(t, ctx, conn, tc.method+".response", "")
-			wantSuccess := tc.restriction == "" || tc.restriction == "origin" || tc.restriction == "squash"
+			wantSuccess := tc.restriction == "" || tc.restriction == "origin" || tc.restriction == "squash" || tc.restriction == "recorded-base"
 			if result["success"] != wantSuccess {
 				t.Fatalf("merge response: %+v", result)
 			}
