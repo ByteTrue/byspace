@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -172,8 +173,9 @@ func workspaceRelative(root, rel string) (string, error) {
 	}
 }
 
-func fileRevision(info os.FileInfo) string {
-	return fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
+// Include the bytes the editor saw. A replacement can preserve both size and mtime.
+func fileRevision(info os.FileInfo, digest []byte) string {
+	return fmt.Sprintf("%d:%d:%x", info.Size(), info.ModTime().UnixNano(), digest)
 }
 
 // ListDirectory lists entries inside a workspace directory, sorted directories-first then alphabetically.
@@ -287,14 +289,15 @@ func ReadFileIfImageChanged(root, relPath string, maxBytes int, ifImageDigest st
 	}
 
 	modAt := info.ModTime().UTC().Format(time.RFC3339Nano)
-	rev := fileRevision(info)
+	sum := sha256.Sum256(raw)
+	rev := fileRevision(info, sum[:])
 	ext := strings.ToLower(filepath.Ext(p.display))
 
 	if mime, ok := imageMimeByExt[ext]; ok {
 		if maxBytes > 0 && len(raw) > maxBytes {
 			return nil, ErrFileTooLarge
 		}
-		digest := fmt.Sprintf("%x", sha256.Sum256(raw))
+		digest := fmt.Sprintf("%x", sum)
 		image := &FileContent{
 			ImageDigest: digest,
 			Path:        normalizedRel,
@@ -351,63 +354,49 @@ func StatFileVersion(root, relPath string) FileVersion {
 		return FileVersion{Status: "error", Cwd: root, Path: relPath, Error: err.Error()}
 	}
 	defer p.root.Close()
-	normalizedRel := p.display
-	info, err := p.root.Stat(p.target)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return FileVersion{Status: "missing", Cwd: root, Path: normalizedRel}
-		}
-		return FileVersion{Status: "error", Cwd: root, Path: normalizedRel, Error: err.Error()}
-	}
-	if info.IsDir() {
-		// A directory where a file used to be is a state the pane has to report, not one it should paper over as
-		// "ready" with a zero size.
-		return FileVersion{Status: "error", Cwd: root, Path: normalizedRel, Error: "Requested path is not a file"}
-	}
-	return FileVersion{
-		Status:     "ready",
-		Cwd:        root,
-		Path:       normalizedRel,
-		Size:       info.Size(),
-		ModifiedAt: info.ModTime().UTC().Format(time.RFC3339Nano),
-		Revision:   fileRevision(info),
-	}
+	version, _ := p.version(root)
+	return version
 }
 
-// WriteFile writes text content to a workspace file with optional optimistic concurrency checks.
-func WriteFile(root, relPath, content, expectedModifiedAt, expectedRevision string) FileWriteResult {
-	p, err := resolveScopedPath(root, relPath)
-	if err != nil {
-		return FileWriteResult{Status: "error", Error: err.Error()}
+func (p scopedPath) version(root string) (FileVersion, os.FileInfo) {
+	v := FileVersion{Cwd: root, Path: p.display}
+	info, digest, err := p.fileDigest()
+	if os.IsNotExist(err) {
+		v.Status = "missing"
+	} else if err != nil {
+		v.Status = "error"
+		v.Error = err.Error()
+	} else {
+		v.Status = "ready"
+		v.Size = info.Size()
+		v.ModifiedAt = info.ModTime().UTC().Format(time.RFC3339Nano)
+		v.Revision = fileRevision(info, digest)
 	}
-	defer p.root.Close()
-	normalizedRel := p.display
+	return v, info
+}
 
-	if info, err := p.root.Stat(p.target); err == nil {
-		curRev := fileRevision(info)
-		curMod := info.ModTime().UTC().Format(time.RFC3339Nano)
-		if expectedRevision != "" && expectedRevision != curRev {
-			ver := StatFileVersion(root, normalizedRel)
-			return FileWriteResult{Status: "conflict", Version: &ver}
-		} else if expectedRevision == "" && expectedModifiedAt != "" && expectedModifiedAt != curMod {
-			ver := StatFileVersion(root, normalizedRel)
-			return FileWriteResult{Status: "conflict", Version: &ver}
-		}
-	}
-
-	if err := p.root.WriteFile(p.target, []byte(content), 0o644); err != nil {
-		return FileWriteResult{Status: "error", Error: err.Error()}
-	}
+func (p scopedPath) fileDigest() (os.FileInfo, []byte, error) {
 	info, err := p.root.Stat(p.target)
 	if err != nil {
-		return FileWriteResult{Status: "error", Error: err.Error()}
+		return nil, nil, err
 	}
-	return FileWriteResult{
-		Status:     "written",
-		ModifiedAt: info.ModTime().UTC().Format(time.RFC3339Nano),
-		Size:       info.Size(),
-		Revision:   fileRevision(info),
+	if !info.Mode().IsRegular() {
+		return nil, nil, errors.New("Requested path is not a file")
 	}
+	f, err := p.root.Open(p.target)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	info, err = f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	h := sha256.New()
+	if _, err = io.Copy(h, f); err != nil {
+		return nil, nil, err
+	}
+	return info, h.Sum(nil), nil
 }
 
 // errEntryExists means the target name is taken. Callers turn it into the message the app shows,
