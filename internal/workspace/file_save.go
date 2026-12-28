@@ -41,24 +41,31 @@ var fileSaveLocks [256]sync.Mutex
 const maxEditableBytes = 1 << 20
 
 var errTooLargeToEdit = errors.New("File is too large to edit")
+var errBinaryText = errors.New("Binary files cannot be edited")
 
 func checkEditableText(content string) error {
 	if len(content) > maxEditableBytes {
 		return errTooLargeToEdit
 	}
-	if !utf8.ValidString(content) || strings.IndexByte(content, 0) >= 0 {
-		return errors.New("Binary files cannot be edited")
+	if !utf8.ValidString(content) {
+		return errBinaryText
 	}
 	// The editor permits up to 30% control bytes, excluding tab, CR and LF.
 	controls := 0
 	for i := 0; i < len(content); i++ {
 		b := content[i]
-		if b == 127 || (b < 32 && b != '\t' && b != '\n' && b != '\r') {
+		switch b {
+		case 0:
+			return errBinaryText
+		case '\t', '\r', '\n':
+			continue
+		}
+		if b < 32 || b == 127 {
 			controls++
 		}
 	}
 	if controls*10 > len(content)*3 {
-		return errors.New("Binary files cannot be edited")
+		return errBinaryText
 	}
 	return nil
 }
@@ -77,7 +84,7 @@ func saveFile(root, relPath, content, expectedModifiedAt, expectedRevision strin
 	if expectedRevision == "" && expectedModifiedAt == "" {
 		lock.Lock()
 		defer lock.Unlock()
-		if v, _ := p.version(root, true); v.Status == "error" {
+		if v, _ := p.version(root, forEdit); v.Status == "error" {
 			return FileWriteResult{Status: "error", Error: v.Error}
 		}
 		if err := p.root.WriteFile(p.target, []byte(content), 0o644); err != nil {
@@ -90,7 +97,7 @@ func saveFile(root, relPath, content, expectedModifiedAt, expectedRevision strin
 		return savedFile(info, content)
 	}
 
-	v, original := p.version(root, true)
+	v, original := p.version(root, forEdit)
 	if v.Status == "error" {
 		return FileWriteResult{Status: "error", Error: v.Error}
 	}
@@ -138,7 +145,7 @@ func saveFile(root, relPath, content, expectedModifiedAt, expectedRevision strin
 	if err != nil {
 		return saveError(err)
 	}
-	latest, info := current.version(root, true)
+	latest, info := current.version(root, forEdit)
 	if latest.Status == "error" {
 		return FileWriteResult{Status: "error", Error: latest.Error}
 	}

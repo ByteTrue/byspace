@@ -354,13 +354,20 @@ func StatFileVersion(root, relPath string) FileVersion {
 		return FileVersion{Status: "error", Cwd: root, Path: relPath, Error: err.Error()}
 	}
 	defer p.root.Close()
-	version, _ := p.version(root, false)
+	version, _ := p.version(root, forObservation)
 	return version
 }
 
-func (p scopedPath) version(root string, editing bool) (FileVersion, os.FileInfo) {
+type versionPurpose int
+
+const (
+	forObservation versionPurpose = iota
+	forEdit
+)
+
+func (p scopedPath) version(root string, purpose versionPurpose) (FileVersion, os.FileInfo) {
 	v := FileVersion{Cwd: root, Path: p.display}
-	info, digest, err := p.fileDigest(editing)
+	info, digest, err := p.fileDigest(purpose)
 	if os.IsNotExist(err) {
 		v.Status = "missing"
 	} else if err != nil {
@@ -375,7 +382,7 @@ func (p scopedPath) version(root string, editing bool) (FileVersion, os.FileInfo
 	return v, info
 }
 
-func (p scopedPath) fileDigest(editing bool) (os.FileInfo, []byte, error) {
+func (p scopedPath) fileDigest(purpose versionPurpose) (os.FileInfo, []byte, error) {
 	info, err := p.root.Stat(p.target)
 	if err != nil {
 		return nil, nil, err
@@ -392,7 +399,7 @@ func (p scopedPath) fileDigest(editing bool) (os.FileInfo, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if editing {
+	if purpose == forEdit {
 		if info.Size() > maxEditableBytes {
 			return nil, nil, errTooLargeToEdit
 		}

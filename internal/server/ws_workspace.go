@@ -175,12 +175,13 @@ func (s *Server) handleFileWrite(ctx context.Context, sink frameSink, raw json.R
 	// encoding/json replaces malformed Unicode with U+FFFD. Reject it before
 	// the editor can silently write different bytes back to disk.
 	res := workspace.FileWriteResult{Status: "error", Error: "Expected UTF-8 text content"}
-	if err := json.Unmarshal(raw, &req); err == nil && req.Content != nil && jsontext.Value(raw).IsValid() {
-		if req.ContentEncoding != nil {
-			res.Error = "Only plain text saves are supported"
-		} else {
-			res = workspace.WriteFile(req.Cwd, req.Path, *req.Content, req.ExpectedModifiedAt, req.ExpectedRevision)
-		}
+	err := json.Unmarshal(raw, &req)
+	validText := err == nil && req.Content != nil && jsontext.Value(raw).IsValid()
+	switch {
+	case req.ContentEncoding != nil:
+		res.Error = "Only plain text saves are supported"
+	case validText:
+		res = workspace.WriteFile(req.Cwd, req.Path, *req.Content, req.ExpectedModifiedAt, req.ExpectedRevision)
 	}
 	_ = s.sendSessionMsg(ctx, sink, "fs.file.write.response", map[string]any{
 		"result":    res,
