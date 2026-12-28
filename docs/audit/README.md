@@ -156,7 +156,7 @@ The table counts acceptance rows, including separate entry surfaces, enhancement
 
 ### Count by work owner
 
-The #444 PR body listed 88 G and 32 E. #462 moved J06 from E to G in J-ISO, which already contained J02. The #466 tables contain 724 unique IDs. Trim the final cell of each seven-cell observation and skip the em dash when tallying named work owners. Count each exact ticket once. Of 241 named groups, 76 contain G, 155 have P or U without G and 10 contain only S, D, E or X. V and VU account for 122 screen observations.
+The #444 revision recorded 88 G and 32 E. #462 moved J06 from E to G. That made J-TIME a group with a confirmed gap, moving the distribution from 75/156/10 to 76/155/10. The #466 tables contain 724 unique IDs. Trim the final cell of each seven-cell observation and skip the em dash when tallying named work owners. Count each exact ticket once. Of 241 named groups, 76 contain G, 155 have P or U without G and 10 contain only S, D, E or X. V and VU account for 122 screen observations.
 
 Six historical G rows have targeted changes in the checkpoint above (C04, C38–40 and W74–75). Record these as **changed, replay due**, with C41 still unresolved alongside the calendar cases. The other 83 G observations retain their baseline finding pending a current check. These are evidence categories. A group can hold several independent behaviors, and a single fix can serve several groups. Additional preservation cases in the [BySpace inventory](coverage.md#byspace-entry-points) are outside this count.
 
