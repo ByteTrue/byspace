@@ -163,6 +163,42 @@ func TestManagedDirectoryPersistenceFailure(t *testing.T) {
 	}
 }
 
+func TestManagedDirectoryRollbackKeepsUserFiles(t *testing.T) {
+	for _, scenario := range []string{"populated", "replaced"} {
+		t.Run(scenario, func(t *testing.T) {
+			srv := newIsolatedTestServer(t, t.TempDir())
+			var note string
+			srv.store.SetAtomicWriter(func(filename string, data []byte, mode os.FileMode) error {
+				if filepath.Base(filename) != filepath.Base(home.WorkspacesFile) {
+					return home.WriteAtomic(filename, data, mode)
+				}
+				var records []store.WorkspaceRecord
+				if err := json.Unmarshal(data, &records); err != nil {
+					return err
+				}
+				leaf := records[0].Cwd
+				note = filepath.Join(leaf, "note")
+				if scenario == "replaced" {
+					if err := os.Rename(leaf, leaf+".original"); err != nil {
+						return err
+					}
+					note = leaf
+				}
+				if err := os.WriteFile(note, []byte("keep"), 0600); err != nil {
+					return err
+				}
+				return errors.New("write failed")
+			})
+			if _, err := srv.commands().createWorkspace(t.Context(), workspaceCreateInput{Isolation: "managed"}); err == nil {
+				t.Fatal("accepted failed workspace write")
+			}
+			if content, err := os.ReadFile(note); err != nil || string(content) != "keep" {
+				t.Fatalf("lost user file: %q, %v", content, err)
+			}
+		})
+	}
+}
+
 func testManagedDirectoryRejectsLinkedParent(t *testing.T, link func(*testing.T, string, string)) {
 	dir := t.TempDir()
 	srv := newIsolatedTestServer(t, dir)

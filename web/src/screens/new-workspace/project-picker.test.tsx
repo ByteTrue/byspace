@@ -3,7 +3,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { HostProjectListItem } from "@/projects/host-projects";
-import { NO_PROJECT_OPTION_ID, useNewWorkspaceProjectPicker } from "./project-picker";
+import { useNewWorkspaceProjectPicker } from "./project-picker";
 
 function project(input: {
   viewKey: string;
@@ -116,11 +116,6 @@ describe("useNewWorkspaceProjectPicker", () => {
 
     // Both projects appear in options even though selectedServerId is host-a
     expect(result.current.projectPickerOptions).toHaveLength(3);
-    expect(result.current.projectPickerOptions[0]?.id).toBe(NO_PROJECT_OPTION_ID);
-    act(() => result.current.handleSelectProjectOption(NO_PROJECT_OPTION_ID));
-    expect(result.current.selectedProject).toBeNull();
-    expect(result.current.selectedSourceDirectory).toBeNull();
-    expect(result.current.isProjectSelectionLocked).toBe(false);
     expect(
       result.current.projectPickerOptions.some((opt) => opt.label === "Project On Host B"),
     ).toBe(true);

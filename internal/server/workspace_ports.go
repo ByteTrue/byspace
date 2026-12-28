@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/store"
@@ -360,11 +361,16 @@ func (c *commandPort) createWorkspace(ctx context.Context, input workspaceCreate
 		}
 		if err := s.store.UpsertWorkspace(ws); err != nil {
 			// A writer may already have put files here. Roll back only the empty allocation.
-			current, statErr := allocations.Lstat(workspaceID)
+			currentParent, statErr := os.Lstat(filepath.Dir(cwd))
+			if statErr != nil || !os.SameFile(opened, currentParent) {
+				return workspaceCreateResult{}, errors.Join(err, statErr)
+			}
+			current, statErr := os.Lstat(cwd)
 			if statErr != nil || !current.IsDir() || !os.SameFile(allocated, current) {
 				return workspaceCreateResult{}, errors.Join(err, statErr)
 			}
-			if cleanupErr := allocations.Remove(workspaceID); cleanupErr != nil {
+			// Rmdir cannot unlink a replacement file or remove a non-empty directory.
+			if cleanupErr := syscall.Rmdir(cwd); cleanupErr != nil {
 				return workspaceCreateResult{}, errors.Join(err, cleanupErr)
 			}
 			return workspaceCreateResult{}, err
