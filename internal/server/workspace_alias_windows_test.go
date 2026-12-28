@@ -1,13 +1,25 @@
 package server
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/proc"
 	"github.com/ByteTrue/byspace/internal/store"
 )
+
+func TestExternalCheckoutSymlink(t *testing.T) {
+	testExternalCheckoutAlias(t, func(t *testing.T, alias, real string) {
+		if err := os.Symlink(real, alias); errors.Is(err, syscall.ERROR_PRIVILEGE_NOT_HELD) {
+			t.Skipf("directory symlink unavailable: %v", err)
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	})
+}
 
 func TestExternalCheckoutJunction(t *testing.T) {
 	testExternalCheckoutAlias(t, checkoutJunction)
@@ -21,13 +33,25 @@ func checkoutJunction(t *testing.T, alias, real string) {
 }
 
 func TestArchiveKeepsNestedJunctionReference(t *testing.T) {
+	testArchiveWithJunctionReference(t, false)
+}
+
+func TestArchiveKeepsUnresolvedJunctionReference(t *testing.T) {
+	testArchiveWithJunctionReference(t, true)
+}
+
+func testArchiveWithJunctionReference(t *testing.T, unresolved bool) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	path := filepath.Join(srv.worktreesBaseDir(), "repo", "stale")
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	alias := filepath.Join(t.TempDir(), "alias")
-	checkoutJunction(t, alias, path)
+	target := path
+	if unresolved {
+		target = alias
+	}
+	checkoutJunction(t, alias, target)
 	if err := os.Mkdir(filepath.Join(path, "nested"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -40,10 +64,13 @@ func TestArchiveKeepsNestedJunctionReference(t *testing.T) {
 		}
 	}
 	result := srv.reserveWorkspaceOperation(t.Context(), archiveOperation, []string{"managed"}, true, "2026-12-01T00:00:00Z", "")()
-	if result.archivedAt == nil || result.err != nil || result.left != nil || result.shutdownErr != nil {
+	if result.archivedAt == nil || result.err != nil {
 		t.Fatalf("archive: %+v", result)
 	}
-	if _, err := os.Stat(filepath.Join(alias, "nested")); err != nil {
+	if result.left != nil || result.shutdownErr != nil {
+		t.Fatalf("checkout cleanup: %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(path, "nested")); err != nil {
 		t.Fatalf("lost active nested workspace: %v", err)
 	}
 }
@@ -62,10 +89,35 @@ func TestArchiveRefusesDanglingRepositoryJunction(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := srv.reserveWorkspaceOperation(t.Context(), archiveOperation, []string{"stale"}, true, "2026-12-01T00:00:00Z", "")()
-	if result.err != nil || result.shutdownErr != nil || result.archivedAt == nil || result.left == nil || result.left.Path != path {
+	if result.archivedAt == nil || result.err != nil {
+		t.Fatalf("archive: %+v", result)
+	}
+	if result.shutdownErr != nil {
+		t.Fatal(result.shutdownErr)
+	}
+	if result.left == nil || result.left.Path != path {
 		t.Fatalf("expected archive with cleanup refused: %+v", result)
 	}
 	if _, err := os.Lstat(alias); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCatalogPauseCoversNestedJunction(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	root := filepath.Join(srv.worktreesBaseDir(), "repo", "slug")
+	if err := os.MkdirAll(filepath.Join(root, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	checkoutJunction(t, alias, root)
+	resume, err := srv.pauseCheckoutProbes(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resume()
+	if _, finish := srv.beginCheckoutProbe(t.Context(), filepath.Join(alias, "nested")); finish != nil {
+		finish()
+		t.Fatal("started probe during checkout removal")
 	}
 }

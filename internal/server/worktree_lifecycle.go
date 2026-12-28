@@ -1,6 +1,7 @@
 package server
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -8,21 +9,32 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/store"
-	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
 func worktreeLifecycleKey(path string) string {
+	key, _ := resolveLifecyclePath(path)
+	return key
+}
+
+// Only genuinely missing components can be reconstructed from an ancestor.
+// Locks still need a stable fallback key, but cleanup must respect an unknown identity.
+func resolveLifecyclePath(path string) (string, bool) {
 	key := filepath.Clean(path)
+	known := false
 	// Resolve the nearest existing ancestor, then reattach the missing suffix. Resolving only the
 	// complete path gives a new worktree different keys before and after creation under a symlinked parent.
 	current := key
 	var missing []string
 	for {
 		if resolved, err := pathutil.CanonicalPath(current); err == nil {
+			known = true
 			key = resolved
 			for i := len(missing) - 1; i >= 0; i-- {
 				key = filepath.Join(key, missing[i])
 			}
+			break
+		}
+		if _, err := os.Lstat(current); !os.IsNotExist(err) {
 			break
 		}
 		parent := filepath.Dir(current)
@@ -35,7 +47,23 @@ func worktreeLifecycleKey(path string) string {
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		key = strings.ToLower(key)
 	}
-	return filepath.Clean(key)
+	return filepath.Clean(key), known
+}
+
+// Checkout coordination includes aliases and paths awaiting creation.
+// It grants no authority to delete the directory.
+func (s *Server) checkoutLifecycleRoot(path string) (string, bool) {
+	key := worktreeLifecycleKey(path)
+	base := worktreeLifecycleKey(s.worktreesBaseDir())
+	rel, err := filepath.Rel(base, key)
+	if err != nil || !filepath.IsLocal(rel) {
+		return key, false
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
+	if len(parts) < 2 {
+		return key, false
+	}
+	return filepath.Join(base, parts[0], parts[1]), true
 }
 
 // withWorktreeLifecycle serializes activation and deletion of one checkout. Keep entries for the
@@ -47,10 +75,7 @@ func (s *Server) withWorktreeLifecycle(path string, fn func() error) error {
 }
 
 func (s *Server) lockWorktreeLifecycle(path string) func() {
-	if ownership := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), path); ownership.Owned {
-		path = ownership.Path
-	}
-	key := worktreeLifecycleKey(path)
+	key, _ := s.checkoutLifecycleRoot(path)
 	lock, _ := s.worktreeLifecycleLocks.LoadOrStore(key, &sync.Mutex{})
 	mutex := lock.(*sync.Mutex)
 	mutex.Lock()

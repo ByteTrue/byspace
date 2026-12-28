@@ -10,14 +10,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
-func TestExternalCheckoutSymlink(t *testing.T) {
-	testExternalCheckoutAlias(t, func(t *testing.T, alias, real string) {
-		if err := os.Symlink(real, alias); err != nil {
-			t.Skipf("directory symlink unavailable: %v", err)
-		}
-	})
-}
-
 func testExternalCheckoutAlias(t *testing.T, link func(*testing.T, string, string)) {
 	repo := t.TempDir()
 	gitInit(t, repo)
@@ -65,7 +57,10 @@ func testExternalCheckoutAlias(t *testing.T, link func(*testing.T, string, strin
 				t.Fatalf("archive: %v %v", left, err)
 			}
 			saved, ok := srv.workspaceRecord(rec.WorkspaceID)
-			if !ok || saved.ArchivedAt == nil || saved.Kind != tc.kind || saved.IsBySpaceOwnedWorktree {
+			if !ok || saved.ArchivedAt == nil {
+				t.Fatal("archive did not persist")
+			}
+			if saved.Kind != tc.kind || saved.IsBySpaceOwnedWorktree {
 				t.Fatalf("archived record: %+v", saved)
 			}
 			if data, err := os.ReadFile(dirty); err != nil || string(data) != "keep" {

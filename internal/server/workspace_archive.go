@@ -382,7 +382,7 @@ func (s *Server) checkDirectoryWriters(path string) error {
 	s.mu.Unlock()
 	root := worktreeLifecycleKey(path)
 	for _, cwd := range paths {
-		if cwd != "" && (pathutil.IsWithin(path, cwd) || pathutil.IsWithin(root, worktreeLifecycleKey(cwd))) {
+		if cwd != "" && mayReferenceCheckout(path, root, cwd) {
 			return errors.New("an agent is still using this directory")
 		}
 	}
@@ -402,6 +402,15 @@ func (s *Server) deleteWorktreeCleanupTarget(ctx context.Context, target worktre
 	})
 }
 
+// An inaccessible alias cannot rule out a live writer or Workspace.
+func mayReferenceCheckout(path, root, cwd string) bool {
+	if pathutil.IsWithin(path, cwd) {
+		return true
+	}
+	resolved, known := resolveLifecyclePath(cwd)
+	return !known || pathutil.IsWithin(root, resolved)
+}
+
 // worktreeStillReferenced reports whether an active workspace is checked out at path.
 //
 // The check runs over the records on disk rather than over the caller's intent: the request names
@@ -413,10 +422,10 @@ func worktreeStillReferenced(records []store.WorkspaceRecord, path string) bool 
 		if rec.ArchivedAt != nil {
 			continue
 		}
-		if pathutil.IsWithin(path, rec.Cwd) || pathutil.IsWithin(root, worktreeLifecycleKey(rec.Cwd)) {
+		if mayReferenceCheckout(path, root, rec.Cwd) {
 			return true
 		}
-		if rec.WorktreeRoot != nil && pathutil.AreEquivalent(*rec.WorktreeRoot, path) {
+		if rec.WorktreeRoot != nil && mayReferenceCheckout(path, root, *rec.WorktreeRoot) {
 			return true
 		}
 	}

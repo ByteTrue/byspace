@@ -12,8 +12,8 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/store"
-	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
 // providerCatalog is the provider snapshot the daemon serves from memory.
@@ -43,11 +43,10 @@ type checkoutProbe struct {
 }
 
 func (s *Server) beginCheckoutProbe(ctx context.Context, cwd string) (context.Context, func()) {
-	checkout := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), cwd)
-	if !checkout.Owned {
+	root, managed := s.checkoutLifecycleRoot(cwd)
+	if !managed {
 		return ctx, func() {}
 	}
-	root := worktreeLifecycleKey(checkout.Path)
 	s.providerCatalogMu.Lock()
 	defer s.providerCatalogMu.Unlock()
 	if s.pausedCheckouts[root] > 0 {
@@ -243,17 +242,23 @@ func (s *Server) discoveredModels(ctx context.Context, id, cwd string) []sdk.Cat
 // its MCP children to the cwd long after the probe exits. Use host discovery
 // for a disposable checkout unless it has local OpenCode configuration.
 func (s *Server) openCodeModelScope(cwd string) string {
-	checkout := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), cwd)
-	if !checkout.Owned {
+	root, managed := s.checkoutLifecycleRoot(cwd)
+	if !managed {
 		return cwd
 	}
-	for dir := filepath.Clean(cwd); ; dir = filepath.Dir(dir) {
+	// A junction can point directly at a subdirectory. Walk its physical
+	// ancestors so configuration at the checkout root remains visible.
+	dir, err := pathutil.CanonicalPath(cwd)
+	if err != nil {
+		return cwd
+	}
+	for ; ; dir = filepath.Dir(dir) {
 		for _, name := range []string{"opencode.json", "opencode.jsonc", ".opencode"} {
 			if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
 				return cwd
 			}
 		}
-		if dir == checkout.Path || dir == filepath.Dir(dir) {
+		if worktreeLifecycleKey(dir) == root || dir == filepath.Dir(dir) {
 			break
 		}
 	}
