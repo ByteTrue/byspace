@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { devNull, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test as base } from "../support/fixtures";
 import { gotoWorkspace } from "../support/helpers/launcher";
@@ -12,13 +12,15 @@ import {
 import { createTempGitRepo } from "../support/helpers/workspace";
 import { waitForWorkspaceTabsVisible } from "../support/helpers/workspace-tabs";
 
-const isolatedGit = {
-  GIT_ALLOW_PROTOCOL: "file",
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_CONFIG_GLOBAL: devNull,
-  GIT_CONFIG_COUNT: "0",
-  GIT_CONFIG_PARAMETERS: "",
-};
+function isolatedGit(fixture: string): Record<string, string> {
+  return {
+    GIT_ALLOW_PROTOCOL: "file",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: path.join(fixture, "gitconfig"),
+    GIT_CONFIG_COUNT: "0",
+    GIT_CONFIG_PARAMETERS: "",
+  };
+}
 
 const test = base.extend<{}, { publishForgeDir: string }>({
   publishForgeDir: [
@@ -36,6 +38,7 @@ const test = base.extend<{}, { publishForgeDir: string }>({
             stdio: "pipe",
           },
         );
+        await writeFile(path.join(fixture, "gitconfig"), "");
         await provide(fixture);
       } finally {
         await rm(fixture, { recursive: true, force: true });
@@ -47,7 +50,7 @@ const test = base.extend<{}, { publishForgeDir: string }>({
     async ({ publishForgeDir }, provide) => {
       await provide({
         PATH: publishForgeDir + path.delimiter + (process.env.PATH ?? ""),
-        ...isolatedGit,
+        ...isolatedGit(publishForgeDir),
         BYSPACE_TEST_FORGE_CALLS: path.join(publishForgeDir, "calls.txt"),
         BYSPACE_TEST_FORGE_DEFAULT: "",
       });
@@ -56,20 +59,20 @@ const test = base.extend<{}, { publishForgeDir: string }>({
   ],
 });
 
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", args, {
-    cwd,
-    env: { ...process.env, ...isolatedGit },
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
-}
-
 test("publishes a fresh worktree and sends its selected base when creating a PR", async ({
   page,
   publishForgeDir,
 }) => {
   test.setTimeout(120_000);
+
+  function git(cwd: string, ...args: string[]): string {
+    return execFileSync("git", args, {
+      cwd,
+      env: { ...process.env, ...isolatedGit(publishForgeDir) },
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  }
   const repo = await createTempGitRepo("publish-");
   const connection = await connectNewWorkspaceDaemonConnection().catch(async (error: unknown) => {
     await repo.cleanup();
