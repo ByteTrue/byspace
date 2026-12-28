@@ -1,7 +1,6 @@
 package schedule
 
 import (
-	"strings"
 	"testing"
 	"time"
 )
@@ -113,10 +112,15 @@ func TestInvalidCadenceRejected(t *testing.T) {
 	}
 }
 
-// An expression that never matches within a year is an error, not a runaway or a silent park.
 func TestCronWithoutAnOccurrenceFails(t *testing.T) {
-	_, err := ComputeNextRunAt(cron("0 0 30 2 *"), time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC))
-	if err == nil || !strings.Contains(err.Error(), "Unable to compute next run time") {
-		t.Fatalf("err = %v", err)
+	for _, zone := range []string{"UTC", "America/New_York"} {
+		t.Run(zone, func(t *testing.T) {
+			cadence := Cadence{Type: "cron", Expression: "0 0 30 2 *", Timezone: zone}
+			after := time.Date(2026, 10, 17, 0, 0, 0, 0, time.UTC)
+			_, err := ComputeNextRunAt(cadence, after)
+			if err == nil || err.Error() != "Unable to compute next run time for cron expression: 0 0 30 2 *" {
+				t.Fatalf("err = %v", err)
+			}
+		})
 	}
 }

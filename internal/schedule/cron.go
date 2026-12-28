@@ -210,12 +210,16 @@ func validateCronNumericSteps(expression string) error {
 	return nil
 }
 
-// cronHorizonMinutes bounds the next-run search, as in Node: a year of minutes.
-const cronHorizonMinutes = 366 * 24 * 60
+const (
+	cronDay = 24 * time.Hour
+	// The Gregorian calendar's dates and weekdays repeat every 400 years.
+	// The extra days cover UTC days that straddle the cycle in a local time zone.
+	cronSearchDays = 146097 + 2
+)
 
 // ComputeNextRunAt returns the next fire time strictly after `after`.
 //
-// Cron expressions are evaluated minute by minute in their time zone (UTC by default).
+// Cron expressions are evaluated in their time zone (UTC by default).
 // If both day fields are restricted, either may match. If either is wildcarded, both must match.
 func ComputeNextRunAt(cadence Cadence, after time.Time) (time.Time, error) {
 	if cadence.Type == "every" {
@@ -231,16 +235,50 @@ func ComputeNextRunAt(cadence Cadence, after time.Time) (time.Time, error) {
 			return time.Time{}, err
 		}
 	}
-	cursor := after.UTC().Truncate(time.Minute).Add(time.Minute)
-	for index := 0; index < cronHorizonMinutes; index++ {
+
+	firstMinute := after.UTC().Truncate(time.Minute).Add(time.Minute)
+	firstDay := firstMinute.Truncate(cronDay)
+	limit := firstDay.AddDate(0, 0, cronSearchDays)
+	for day := firstDay; day.Before(limit); day = day.Add(cronDay) {
+		if !cron.mayMatchUTCDate(day, loc) {
+			continue
+		}
+		start := day
+		if start.Before(firstMinute) {
+			start = firstMinute
+		}
+		if next, found := cron.nextMatchInDay(start, day.Add(cronDay), loc); found {
+			return next, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("Unable to compute next run time for cron expression: %s", cadence.Expression)
+}
+
+func (cron *parsedCron) matchesDate(date time.Time) bool {
+	return cron.month.matches(int(date.Month())) && cron.matchesDay(date)
+}
+
+func (cron *parsedCron) mayMatchUTCDate(day time.Time, loc *time.Location) bool {
+	if cron.matchesDate(day) {
+		return true
+	}
+	if loc == time.UTC {
+		return false
+	}
+	// An IANA offset can move part of a UTC day onto either adjacent local date.
+	return cron.matchesDate(day.Add(-cronDay)) || cron.matchesDate(day.Add(cronDay))
+}
+
+func (cron *parsedCron) nextMatchInDay(start, end time.Time, loc *time.Location) (time.Time, bool) {
+	// Walk UTC minutes only on candidate dates. This visits both occurrences of a
+	// repeated wall time and never invents a minute in a gap.
+	for cursor := start; cursor.Before(end); cursor = cursor.Add(time.Minute) {
 		local := cursor.In(loc)
 		if cron.minute.matches(local.Minute()) &&
 			cron.hour.matches(local.Hour()) &&
-			cron.month.matches(int(local.Month())) &&
-			cron.matchesDay(local) {
-			return cursor, nil
+			cron.matchesDate(local) {
+			return cursor, true
 		}
-		cursor = cursor.Add(time.Minute)
 	}
-	return time.Time{}, fmt.Errorf("Unable to compute next run time for cron expression: %s", cadence.Expression)
+	return time.Time{}, false
 }
