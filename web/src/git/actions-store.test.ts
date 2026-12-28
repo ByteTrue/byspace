@@ -65,6 +65,28 @@ describe("checkout-git-actions-store", () => {
     useSessionStore.setState((state) => ({ ...state, sessions: {} }));
   });
 
+  it("sends the selected base to Create PR", async () => {
+    const checkoutPrCreate = vi.fn<WorkspaceGitClient["checkoutPrCreate"]>();
+    checkoutPrCreate.mockResolvedValue({
+      cwd,
+      url: "https://github.com/example/repo/pull/12",
+      number: 12,
+      requestId: "create-pr",
+      error: null,
+    });
+    const connection = new FakeWorkspaceGitConnection({ checkoutPrCreate });
+    useSessionStore.getState().initializeSession(serverId, connection);
+    const request = {
+      serverId,
+      cwd,
+      baseRef: "refs/remotes/origin/release/next",
+    };
+    await useCheckoutGitActionsStore.getState().createPr(request);
+    expect(checkoutPrCreate).toHaveBeenCalledWith(cwd, {
+      baseRef: request.baseRef,
+    });
+  });
+
   it.each([
     { method: "mergeBranch", rpc: "checkoutMerge", actionId: "merge-branch" },
     { method: "mergeFromBase", rpc: "checkoutMergeFromBase", actionId: "merge-from-base" },

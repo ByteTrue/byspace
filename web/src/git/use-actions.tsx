@@ -567,7 +567,7 @@ export function useGitActions({ serverId, cwd, icons }: UseGitActionsInput): Use
 
   const handleCreatePr = useCallback(() => {
     void persistShipDefault("pr");
-    void runCreatePr({ serverId, cwd })
+    void runCreatePr({ serverId, cwd, baseRef })
       .then(() => {
         toastActionSuccess(t("workspace.git.actions.createPr.success", forgeVocabulary(forge)));
         return;
@@ -576,6 +576,7 @@ export function useGitActions({ serverId, cwd, icons }: UseGitActionsInput): Use
         toastCheckoutActionError(err, t("workspace.git.actions.toasts.failedCreatePr"));
       });
   }, [
+    baseRef,
     cwd,
     forge,
     persistShipDefault,

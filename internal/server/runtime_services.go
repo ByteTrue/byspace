@@ -763,7 +763,7 @@ func (t *checkoutTracker) broadcastCheckoutStatusIfChanged(ctx context.Context, 
 		return
 	}
 	s := t.srv
-	st := workspace.GetCheckoutStatus(ctx, cwd, "")
+	st := s.checkoutStatus(ctx, cwd, "")
 	if ctx.Err() != nil || t.isClosed() {
 		return
 	}

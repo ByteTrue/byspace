@@ -591,38 +591,15 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 			baseRef = req.Base
 		}
 
-		// A missing title or body is generated from the diff, the way the node daemon does it.
-		// Creating a PR with an empty title makes the forge reject it, and an empty body loses
-		// the explanation a reviewer needs.
-		prTitle := strings.TrimSpace(req.Title)
-		prBody := strings.TrimSpace(req.Body)
-		if prTitle == "" || prBody == "" {
-			if diff, diffErr := workspace.GetDiffSummaryForPrompt(ctx, req.Cwd); diffErr == nil && strings.TrimSpace(diff) != "" {
+		prURL, prNum, err := workspace.CreatePR(ctx, req.Cwd, workspace.CreatePROptions{
+			Title: strings.TrimSpace(req.Title), Body: strings.TrimSpace(req.Body), BaseRef: baseRef, Draft: req.Draft,
+			Generate: func(ctx context.Context, material string) (string, string, error) {
 				genCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-				generated, genErr := s.generatePRText(genCtx, base.Cwd, diff)
-				cancel()
-				if genErr == nil {
-					if prTitle == "" {
-						prTitle = generated.Title
-					}
-					if prBody == "" {
-						prBody = generated.Body
-					}
-				}
-			}
-		}
-		if prTitle == "" {
-			_ = s.sendSessionMsg(ctx, sink, "checkout.pr.create.response", map[string]any{
-				"cwd":       req.Cwd,
-				"url":       nil,
-				"number":    nil,
-				"error":     map[string]any{"code": "title_required", "message": "A pull request title is required"},
-				"requestId": req.RequestID,
-			})
-			return
-		}
-
-		prURL, prNum, err := workspace.CreatePR(ctx, req.Cwd, prTitle, prBody, baseRef, req.Draft)
+				defer cancel()
+				pr, err := s.generatePRText(genCtx, req.Cwd, material)
+				return pr.Title, pr.Body, err
+			},
+		})
 		var urlVal any
 		var errObj any
 		if err != nil {

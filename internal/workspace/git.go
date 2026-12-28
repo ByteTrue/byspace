@@ -30,6 +30,7 @@ type CheckoutStatus struct {
 	Cwd           string  `json:"cwd"`
 	IsGit         bool    `json:"isGit"`
 	RepoRoot      *string `json:"repoRoot"`
+	MainRepoRoot  *string `json:"mainRepoRoot,omitempty"`
 	CurrentBranch *string `json:"currentBranch"`
 	DefaultBranch *string `json:"defaultBranch"`
 	IsDirty       *bool   `json:"isDirty"`
@@ -390,7 +391,8 @@ func GetCheckoutStatus(ctx context.Context, cwd, requestID string) CheckoutStatu
 		}
 	}
 
-	branch, _ := runGit(ctx, absCwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+	head, _ := runGit(ctx, absCwd, "symbolic-ref", "--quiet", "HEAD")
+	branch := strings.TrimPrefix(head, "refs/heads/")
 	var branchPtr *string
 	if branch != "" {
 		branchPtr = &branch
@@ -412,7 +414,7 @@ func GetCheckoutStatus(ctx context.Context, cwd, requestID string) CheckoutStatu
 	} else if base := checkoutDiffBase(ctx, absCwd, gitDir); base != "" {
 		baseRefPtr = &base
 		if branch != "" && base != branch {
-			if out, behindErr := runGit(ctx, absCwd, "rev-list", "--left-right", "--count", base+"..."+branch); behindErr == nil {
+			if out, behindErr := runGit(ctx, absCwd, "rev-list", "--left-right", "--count", base+"..."+head); behindErr == nil {
 				if fields := strings.Fields(out); len(fields) == 2 {
 					behind, behindErr := strconv.Atoi(fields[0])
 					ahead, aheadErr := strconv.Atoi(fields[1])
@@ -812,7 +814,7 @@ func createWorktree(ctx context.Context, repoCwd, worktreesBaseDir, slug, branch
 		targetBranch = cleanSlug
 	}
 	wtPath := filepath.Join(worktreesBaseDir, filepath.Base(topLevel), cleanSlug)
-	args := []string{"worktree", "add", "-b", targetBranch, wtPath}
+	args := []string{"worktree", "add", "--no-track", "-b", targetBranch, wtPath}
 	if strings.TrimSpace(baseRef) != "" {
 		args = append(args, baseRef)
 	}
@@ -1252,7 +1254,7 @@ func SwitchBranch(ctx context.Context, cwd, branch string, create bool) error {
 		}
 	}
 	if create {
-		_, err := runGit(ctx, cwd, "checkout", "-b", branch)
+		_, err := runGit(ctx, cwd, "checkout", "--no-track", "-b", branch)
 		return err
 	}
 	_, err := runGit(ctx, cwd, "checkout", branch)
@@ -1507,12 +1509,6 @@ func maxInt64(left, right int64) int64 {
 		return left
 	}
 	return right
-}
-
-// Push runs `git push`.
-func Push(ctx context.Context, cwd string) error {
-	_, err := runGit(ctx, cwd, "push")
-	return err
 }
 
 // Pull runs `git pull`.

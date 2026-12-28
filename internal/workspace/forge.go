@@ -498,18 +498,85 @@ func gitHubReviewDecision(value string) any {
 	return nil
 }
 
-// CreatePR runs `gh pr create` and returns (url, prNumber, error).
-func CreatePR(ctx context.Context, cwd, title, body, base string, draft bool) (string, *int, error) {
-	args := []string{"pr", "create", "--title", title, "--body", body}
-	if strings.TrimSpace(base) != "" {
-		args = append(args, "--base", base)
-	}
-	if draft {
-		args = append(args, "--draft")
-	}
-	out, err := runGH(ctx, cwd, args...)
+type CreatePROptions struct {
+	Title, Body, BaseRef string
+	Draft                bool
+	Generate             func(context.Context, string) (string, string, error)
+}
+
+// CreatePR publishes the head branch before requesting a pull request.
+func CreatePR(ctx context.Context, cwd string, opts CreatePROptions) (string, *int, error) {
+	var out string
+	err := WithCheckoutMutation(ctx, cwd, func() error {
+		title, body := opts.Title, opts.Body
+		if title == "" || body == "" {
+			branch, err := publicationHead(ctx, cwd)
+			if err != nil {
+				return err
+			}
+			message, err := runGit(ctx, cwd, "log", "-1", "--no-show-signature", "--format=%H%x00%s%x00%b", "HEAD", "--")
+			if err != nil {
+				return err
+			}
+			sha, rest, _ := strings.Cut(message, "\x00")
+			subject, description, _ := strings.Cut(rest, "\x00")
+			if opts.Generate != nil {
+				material, err := committedPRDiff(ctx, cwd, opts.BaseRef, sha)
+				if err != nil {
+					return err
+				}
+				if material != "" {
+					generatedTitle, generatedBody, err := opts.Generate(ctx, material)
+					if err == nil {
+						if title == "" {
+							title = strings.TrimSpace(generatedTitle)
+						}
+						if body == "" {
+							body = strings.TrimSpace(generatedBody)
+						}
+					}
+				}
+				current, err := runGit(ctx, cwd, "rev-parse", "--verify", "HEAD")
+				if err != nil {
+					return err
+				}
+				currentBranch, err := publicationHead(ctx, cwd)
+				if err != nil {
+					return err
+				}
+				if current != sha || currentBranch != branch {
+					return errors.New("current branch or commit changed during PR generation; retry")
+				}
+			}
+			if title == "" {
+				title = strings.TrimSpace(subject)
+				if title == "" {
+					return errors.New("a pull request title is required")
+				}
+			}
+			if body == "" {
+				body = strings.TrimSpace(description)
+			}
+		}
+		repo, head, baseBranch, err := preparePRPublication(ctx, cwd, opts.BaseRef)
+		if err != nil {
+			return err
+		}
+		args := []string{"pr", "create", "--title", title, "--body", body, "--repo", repo, "--head", head}
+		if baseBranch != "" {
+			args = append(args, "--base", baseBranch)
+		}
+		if opts.Draft {
+			args = append(args, "--draft")
+		}
+		out, err = runGH(ctx, cwd, args...)
+		return err
+	})
 	if err != nil {
 		return "", nil, err
+	}
+	if out == "" {
+		return "", nil, errors.New("forge did not return a PR URL")
 	}
 	var numPtr *int
 	parts := strings.Split(strings.TrimRight(out, "/"), "/")
