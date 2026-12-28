@@ -111,9 +111,11 @@ func openScopedPath(root, rel string, allowDanglingLink bool) (scopedPath, error
 		return p, nil
 	}
 	if allowDanglingLink && p.entry != "" && os.IsNotExist(err) {
-		if _, linkErr := dir.Readlink(p.entry); linkErr == nil {
+		_, linkErr := dir.Readlink(p.entry)
+		if linkErr == nil {
 			return p, nil
 		}
+		err = linkErr
 	}
 	dir.Close()
 	return scopedPath{}, err
@@ -158,8 +160,12 @@ func workspaceRelative(root, rel string) (string, error) {
 		if !os.IsNotExist(err) || probe == root {
 			return "", err
 		}
-		if _, statErr := os.Lstat(probe); !os.IsNotExist(statErr) {
+		_, statErr := os.Lstat(probe)
+		if statErr == nil {
 			return "", err
+		}
+		if !os.IsNotExist(statErr) {
+			return "", statErr
 		}
 		suffix = filepath.Join(filepath.Base(probe), suffix)
 		probe = filepath.Dir(probe)
