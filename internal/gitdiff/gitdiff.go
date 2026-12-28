@@ -354,7 +354,7 @@ func computeGit(ctx context.Context, key Key, cache map[string]cachedFile) (Resu
 	}
 	configHash := shaOf(config)
 
-	raw, err := workspace.Git(ctx, cwd, "diff", "--raw", "-z", "-M", diffTarget)
+	raw, err := workspace.GitDiff(ctx, cwd, false, "--raw", "-z", "-M", diffTarget)
 	if err != nil {
 		res.Err = fmt.Errorf("list changes: %w", err)
 		return res, cache
@@ -551,15 +551,11 @@ func readHunkBodies(ctx context.Context, key Key, diffTarget string, entries []r
 		if end > len(entries) {
 			end = len(entries)
 		}
-		args := []string{"diff", "--no-color"}
-		if key.IgnoreWhitespace {
-			args = append(args, "-w")
-		}
-		args = append(args, diffTarget, "--")
+		args := []string{diffTarget, "--"}
 		for _, entry := range entries[start:end] {
 			args = append(args, entry.path)
 		}
-		out, err := workspace.Git(ctx, key.Cwd, args...)
+		out, err := workspace.GitDiff(ctx, key.Cwd, key.IgnoreWhitespace, args...)
 		if err != nil {
 			return nil, fmt.Errorf("diff: %w", err)
 		}
