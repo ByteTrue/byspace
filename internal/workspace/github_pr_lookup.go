@@ -30,6 +30,10 @@ func ResolvePRLookupTarget(ctx context.Context, cwd string) *PRLookupTarget {
 	if branch == "" {
 		return nil
 	}
+	return prLookupForBranch(ctx, cwd, branch)
+}
+
+func prLookupForBranch(ctx context.Context, cwd, branch string) *PRLookupTarget {
 	target := prLookupTargetFromMetadata(ctx, cwd, branch)
 	if target == nil {
 		origin := OriginRemoteURL(ctx, cwd)
@@ -61,8 +65,8 @@ func ResolvePRLookupTarget(ctx context.Context, cwd string) *PRLookupTarget {
 // currentBranchForPRLookup is the checked-out branch, or the branch being rebased: mid-rebase HEAD
 // is detached, and the PR is still the one for the branch under rebase.
 func currentBranchForPRLookup(ctx context.Context, cwd string) string {
-	if branch, err := runGit(ctx, cwd, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil && strings.TrimSpace(branch) != "" {
-		return strings.TrimSpace(branch)
+	if branch, err := publicationHead(ctx, cwd); err == nil {
+		return branch
 	}
 	for _, path := range []string{"rebase-merge/head-name", "rebase-apply/head-name"} {
 		gitPath, err := runGit(ctx, cwd, "rev-parse", "--git-path", path)

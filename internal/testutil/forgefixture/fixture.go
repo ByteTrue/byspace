@@ -16,10 +16,11 @@ type Rule struct {
 	Args           string
 	Prefix         bool
 	Stdout, Stderr string
+	NextStdout     string
 	Exit           int
 }
 
-func Install(t *testing.T, name string, rules []Rule) {
+func Install(t *testing.T, name string, rules []Rule) string {
 	t.Helper()
 	dir := t.TempDir()
 	data, err := json.Marshal(rules)
@@ -38,6 +39,7 @@ func Install(t *testing.T, name string, rules []Rule) {
 		t.Fatalf("build %s: %v\n%s", name, err, out)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return filepath.Join(dir, "calls.jsonl")
 }
 
 func Repo(t *testing.T, origin, branch string) string {
