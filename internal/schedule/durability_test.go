@@ -566,6 +566,53 @@ func TestFiniteLimitReservesUnconfirmedClaims(t *testing.T) {
 	}
 }
 
+func TestRaisedLimitRecoversAfterLatestClaim(t *testing.T) {
+	h := newHarness(t)
+	created := mustCreate(t, h, CreateInput{Cadence: every(60_000), MaxRuns: intPtr(2)})
+	start := h.clock.Now()
+	disk := h.svc.files
+	h.svc.files = rejectTerminalWrite{scheduleStore: disk}
+	h.svc.Tick()
+	h.waitIdle(t)
+	h.svc.files = disk
+	h.clock.Set(start.Add(time.Minute))
+	h.svc.Tick()
+	h.waitIdle(t)
+
+	updated, err := h.svc.Update(UpdateInput{ID: created.ID, MaxRuns: Present(intPtr(3))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.runCount() != 2 || updated.NextRunAt != nil || len(updated.Runs) != 2 ||
+		updated.Runs[0].Status != "running" || updated.Runs[1].Status != "succeeded" {
+		t.Fatalf("limit-only edit after the two claims: %+v, executions = %d", updated, h.runCount())
+	}
+	h.svc.Stop()
+	h.clock.Set(start.Add(30 * time.Second))
+	h.svc = NewService(h.homeDir, h.svc.hooks)
+	h.svc.Start()
+	defer h.svc.Stop()
+
+	h.clock.Set(start.Add(time.Minute))
+	h.svc.Tick()
+	h.waitIdle(t)
+	if h.runCount() != 2 {
+		t.Fatalf("restart redispatched a successful slot after the clock moved back: %d executions", h.runCount())
+	}
+	h.clock.Set(start.Add(2 * time.Minute))
+	h.svc.Tick()
+	h.waitIdle(t)
+	got, err := h.svc.Inspect(created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.runCount() != 3 || got.Status != "completed" || len(got.Runs) != 3 ||
+		got.Runs[0].Status != "failed" || got.Runs[1].ID != updated.Runs[1].ID ||
+		got.Runs[2].ScheduledFor != isoTime(start.Add(2*time.Minute)) {
+		t.Fatalf("expected only the newly eligible slot after restart: %+v, executions = %d", got, h.runCount())
+	}
+}
+
 func TestRecoveryOfInterruptedFinalSlot(t *testing.T) {
 	for _, tt := range []struct {
 		name, status, next string

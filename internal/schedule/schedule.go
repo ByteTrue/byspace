@@ -971,11 +971,15 @@ func recoverySlot(next *string, runs []Run, now time.Time) (time.Time, bool) {
 		// The clock may have moved backwards since this slot was durably claimed.
 		return due, err == nil && (!due.After(now) || hasUnresolvedScheduledSlot(runs, due))
 	}
-	// A claimed final run has no successor. The limit may have been raised
-	// before the daemon stopped, in which case resume from its original slot.
+	// A spent budget can leave an interrupted receipt and no cursor. If the
+	// limit was raised, continue after the newest claim, which may already
+	// have a terminal receipt.
 	for i := len(runs) - 1; i >= 0; i-- {
 		if runs[i].Status == "running" {
-			due, err := parseTime(runs[i].ScheduledFor)
+			due, err := parseTime(runs[len(runs)-1].ScheduledFor)
+			if err != nil {
+				due, err = parseTime(runs[i].ScheduledFor)
+			}
 			return due, err == nil
 		}
 	}
