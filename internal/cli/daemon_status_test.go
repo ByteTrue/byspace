@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -12,8 +11,10 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/relay"
 	"github.com/ByteTrue/byspace/internal/server"
 )
 
@@ -147,64 +148,43 @@ func TestDaemonStatusReportsControlledProviderVersions(t *testing.T) {
 
 func TestDaemonStatusReportsLiveRelay(t *testing.T) {
 	installCLIHealthExecutables(t)
+	t.Setenv("BYSPACE_RELAY_ENDPOINT", "")
+	local := httptest.NewServer(relay.NewServer(relay.Options{}))
+	defer local.Close()
+	offline := httptest.NewUnstartedServer(relay.NewServer(relay.Options{}))
+	offlineAddr := offline.Listener.Addr().String()
+	offline.Close()
+
 	home := t.TempDir()
+	writeHomeConfig(t, home, fmt.Sprintf(`{"version":1,"daemon":{"relayEndpoints":[
+ {"id":"relay_smoke","label":"Deploy smoke relay","address":"relay.example:443","useTls":true,
+ "internalAddress":%q,"internalUseTls":false,"enabled":true},
+ {"id":"relay_off","label":"Disabled","address":"off.example:443","useTls":true,"enabled":false},
+ {"id":"relay_offline","label":"Offline","address":%q,"useTls":false,"enabled":true}
+ ]}}`, local.Listener.Addr().String(), offlineAddr))
 	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: home, Version: "9.9.9-test"}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer srv.Close()
+	host := httptest.NewServer(srv)
+	defer host.Close()
 
-	detail := "dial refused"
-	disabled := server.RelayEndpointState{ID: "off", Label: "Off", Address: "off.example:443", UseTLS: true, Status: server.RelayStatusDisabled}
-	for _, tc := range []struct {
-		name string
-		live server.RelayRuntimeState
-		want string
-	}{
-		{
-			name: "connected for deploy pairing",
-			live: server.RelayRuntimeState{Enabled: true, Connected: true, Endpoints: []server.RelayEndpointState{
-				{ID: "relay_smoke", Label: "Deploy smoke relay", Address: "relay.example:443", UseTLS: true, Enabled: true, Status: server.RelayStatusConnected},
-			}},
-			want: "relay     Deploy smoke relay  wss://relay.example:443  connected\n",
-		},
-		{
-			name: "enabled but offline",
-			live: server.RelayRuntimeState{Enabled: true, Endpoints: []server.RelayEndpointState{
-				disabled,
-				{ID: "local", Label: "Local", Address: "localhost:6767", Enabled: true, Status: server.RelayStatusReconnecting},
-				{ID: "remote", Label: "Remote", Address: "remote.example:443", UseTLS: true, Enabled: true, Status: server.RelayStatusError, LastError: &detail},
-			}},
-			want: "relay     Local  ws://localhost:6767  not connected (reconnecting)\n" +
-				"relay     Remote  wss://remote.example:443  not connected (dial refused)\n",
-		},
-		{name: "disabled", live: server.RelayRuntimeState{Endpoints: []server.RelayEndpointState{disabled}}, want: "relay     disabled\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/health" {
-					srv.ServeHTTP(w, r)
-					return
-				}
-				if err := json.NewEncoder(w).Encode(map[string]any{"status": "ok", "serverId": srv.ServerID(), "relay": tc.live}); err != nil {
-					t.Error(err)
-				}
-			}))
-			defer host.Close()
-			var out, errOut bytes.Buffer
-			if code := Main("9.9.9-test", []string{"daemon", "status", "--home", home, "--addr", host.URL}, &out, &errOut); code != 0 {
-				t.Fatalf("daemon status failed (%d): %s", code, errOut.String())
-			}
-			// Deploy App waits for the first relay line before opening the pairing link.
-			var lines []string
-			for line := range strings.Lines(out.String()) {
-				if strings.HasPrefix(line, "relay ") {
-					lines = append(lines, line)
-				}
-			}
-			if got := strings.Join(lines, ""); got != tc.want {
-				t.Fatalf("relay status = %q, want %q", got, tc.want)
-			}
-		})
+	// Deploy App waits for the first relay line before opening the pairing link.
+	const connected = "relay     Deploy smoke relay  wss://relay.example:443  connected\n"
+	offlineLine := "relay     Offline  ws://" + offlineAddr + "  not connected ("
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		var out, errOut bytes.Buffer
+		if code := Main("9.9.9-test", []string{"daemon", "status", "--home", home, "--addr", host.URL}, &out, &errOut); code != 0 {
+			t.Fatalf("daemon status failed (%d): %s", code, errOut.String())
+		}
+		if strings.Contains(out.String(), "\n"+connected+offlineLine) && !strings.Contains(out.String(), "relay     Disabled") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected connected and offline relay lines:\n%s", out.String())
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
