@@ -374,8 +374,11 @@ func TestPasswordChangeRequiresBothManagementGrants(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := New(tc.grants)
-			if a.AllowsInbound(request) != tc.allow || a.AllowsRequest(request, nil) != tc.allow {
-				t.Errorf("password request: want allowed=%t", tc.allow)
+			if a.AllowsInbound(request) != tc.allow {
+				t.Errorf("AllowsInbound: want allowed=%t", tc.allow)
+			}
+			if a.AllowsRequest(request, nil) != tc.allow {
+				t.Errorf("AllowsRequest: want allowed=%t", tc.allow)
 			}
 			if a.AllowsOutbound("daemon.auth.password.set.response") != tc.allow {
 				t.Errorf("password response: want allowed=%t", tc.allow)

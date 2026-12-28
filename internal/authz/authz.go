@@ -132,7 +132,8 @@ func (a *Authorization) allows(messageType string, requirements []string, unrest
 	if len(requirements) == 0 {
 		return false
 	}
-	if messageType == "daemon.auth.password.set.request" || messageType == "daemon.auth.password.set.response" {
+	isPasswordChange := messageType == "daemon.auth.password.set.request" || messageType == "daemon.auth.password.set.response"
+	if isPasswordChange {
 		for _, required := range requirements {
 			if !a.Has(required) {
 				return false
