@@ -1750,6 +1750,7 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	locked = false
 	// Record what the worktree was cut from before reading checkout status so gitRuntime includes
 	// baseRef/defaultBranch/upstreamRef immediately on the initial workspace broadcast.
+	intent.BaseRef = intent.MetadataBaseRef(ctx, wtPath)
 	s.writeCreatedWorktreeMetadata(wtPath, intent, branch)
 	s.broadcastCheckoutStatusUpdate(ctx, wsRec.Cwd)
 	s.broadcastWorkspaceUpsertStatus(wsRec, prj, statusOverride)

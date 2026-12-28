@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -207,6 +208,11 @@ func TestLocalMergeDirection(t *testing.T) {
 // A second connection must not take that index, even from another working directory.
 func TestLocalMergeSquashExcludesConcurrentCommit(t *testing.T) {
 	srv := newWorktreeArchiveTestServer(t)
+	// A competing Commit from the UI omits the message. Never launch a
+	// provider in this fixture, even if the busy check regresses.
+	if err := srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"pi": map[string]any{"enabled": false}}}); err != nil {
+		t.Fatal(err)
+	}
 	topic := createTestWorktree(t, srv)
 	base := workspace.WorktreeMainRepoRoot(t.Context(), topic)
 	t.Chdir(base)
@@ -255,10 +261,11 @@ done
 	if got := runGitOut(t, base, "diff", "--cached", "--name-only"); got != "topic.txt" {
 		t.Fatalf("staged during squash: %q", got)
 	}
-	for _, competing := range []struct {
+	for index, competing := range []struct {
 		method, cwd string
 		request     map[string]any
 	}{
+		{"checkout.commit", base, map[string]any{"addAll": true}},
 		{"checkout.commit", base, map[string]any{"message": "unrelated commit", "addAll": false}},
 		{"checkout.commit", ".", map[string]any{"message": "relative path commit", "addAll": false}},
 		{"checkout.discard_changes", base, map[string]any{"paths": []string{"topic.txt"}}},
@@ -271,7 +278,7 @@ done
 		req := competing.request
 		req["type"] = competing.method + ".request"
 		req["cwd"] = competing.cwd
-		req["requestId"] = competing.method + "-" + competing.cwd
+		req["requestId"] = competing.method + "-" + strconv.Itoa(index)
 		sendSessionFrame(t, ctx, writer, req)
 		other := readUntilSessionType(t, ctx, writer, competing.method+".response", "")
 		failure, _ := other["error"].(map[string]any)
@@ -291,5 +298,37 @@ done
 	}
 	if got := runGitOut(t, base, "status", "--porcelain"); got != "" {
 		t.Fatalf("unexpected changes: %s", got)
+	}
+
+	// The same message-less request after the squash should see a clean index
+	// and the regular message-required response, not a lingering busy gate.
+	sendSessionFrame(t, ctx, writer, map[string]any{"type": "checkout.commit.request", "requestId": "after", "cwd": base, "addAll": true})
+	after := readUntilSessionType(t, ctx, writer, "checkout.commit.response", "")
+	failure, _ := after["error"].(map[string]any)
+	if failure["code"] != "message_required" {
+		t.Fatalf("commit after squash: %+v", after)
+	}
+}
+
+func TestLocalMergeUsesLocalBranchBeforeFirstFetch(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	base := t.TempDir()
+	gitInit(t, base)
+	baseRef := runGitOut(t, base, "symbolic-ref", "HEAD")
+	origin := t.TempDir()
+	runGitOut(t, origin, "init", "--bare", "-q")
+	runGitOut(t, base, "remote", "add", "origin", origin)
+	topic := createTestWorktreeWorkspace(t, srv, base, map[string]any{"worktreeSlug": "unpublished"}).Cwd
+	runGitOut(t, topic, "commit", "--allow-empty", "-m", "topic")
+	status := workspace.GetCheckoutStatus(t.Context(), topic, "probe")
+	if status.BaseRef == nil {
+		t.Fatal("new worktree has no comparison base")
+	}
+	if *status.BaseRef != baseRef {
+		t.Fatalf("new worktree compares against %q, want %q", *status.BaseRef, baseRef)
+	}
+	counts, _ := status.AheadBehind.(map[string]int)
+	if counts["ahead"] != 1 {
+		t.Fatalf("topic commit not available to merge: %+v", status.AheadBehind)
 	}
 }

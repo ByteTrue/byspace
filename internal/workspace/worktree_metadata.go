@@ -83,7 +83,11 @@ func WorktreeMetadataPath(worktreePath string) string {
 	if err != nil || strings.TrimSpace(gitDir) == "" {
 		return ""
 	}
-	return filepath.Join(strings.TrimSpace(gitDir), "byspace", "worktree.json")
+	return worktreeMetadataFile(gitDir)
+}
+
+func worktreeMetadataFile(gitDir string) string {
+	return filepath.Join(gitDir, "byspace", "worktree.json")
 }
 
 // WriteWorktreeMetadata stores the metadata for a worktree.
@@ -121,7 +125,7 @@ func readWorktreeMetadata(gitDir string) (*WorktreeMetadata, error) {
 	if gitDir == "" {
 		return nil, nil
 	}
-	raw, err := os.ReadFile(filepath.Join(gitDir, "byspace", "worktree.json"))
+	raw, err := os.ReadFile(worktreeMetadataFile(gitDir))
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -139,6 +143,26 @@ func readWorktreeMetadata(gitDir string) (*WorktreeMetadata, error) {
 		return nil, fmt.Errorf("worktree metadata has no base branch")
 	}
 	return &meta, nil
+}
+
+// MetadataBaseRef records an unqualified local starting branch even when an
+// origin remote exists but has never been fetched. Only resolve this at creation:
+// a missing explicitly selected remote ref must not redirect a later merge.
+func (intent WorktreeIntent) MetadataBaseRef(ctx context.Context, cwd string) string {
+	ordinaryBranch := intent.Kind == IntentBranchOff && intent.ChangeRequestNumber == 0
+	inferredOrigin := intent.BaseRef == "refs/remotes/origin/"+intent.BaseBranch
+	inspectLocal := ordinaryBranch && inferredOrigin
+	if !inspectLocal {
+		return intent.BaseRef
+	}
+	local := "refs/heads/" + intent.BaseBranch
+	tag := "refs/tags/" + intent.BaseBranch
+	refs, err := runGit(ctx, cwd, "for-each-ref", "--format=%(refname)", local, intent.BaseRef, tag)
+	onlyLocal := err == nil && refs == local
+	if onlyLocal {
+		return local
+	}
+	return intent.BaseRef
 }
 
 func recordedWorktreeBase(ctx context.Context, cwd string, meta *WorktreeMetadata) string {

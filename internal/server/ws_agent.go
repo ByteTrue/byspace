@@ -744,6 +744,28 @@ func checkoutDiffFiles(ctx context.Context, cwd string, compare map[string]any) 
 	return files
 }
 
+var errCommitMessageRequired = errors.New("A commit message is required")
+
+func (s *Server) checkoutCommitMessage(ctx context.Context, cwd, message string) string {
+	if trimmed := strings.TrimSpace(message); trimmed != "" {
+		return trimmed
+	}
+	// The Commit action can omit a message. Never launch a Git editor from
+	// the daemon when there is no diff or generation is unavailable.
+	diff, err := workspace.GetDiffSummaryForPrompt(ctx, cwd)
+	hasDiff := err == nil && strings.TrimSpace(diff) != ""
+	if !hasDiff {
+		return ""
+	}
+	genCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	generated, err := s.generateCommitMessage(genCtx, cwd, diff)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(generated)
+}
+
 func (s *Server) handleCheckoutCommit(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		RequestID string `json:"requestId"`
@@ -754,45 +776,28 @@ func (s *Server) handleCheckoutCommit(ctx context.Context, sink frameSink, raw j
 	_ = json.Unmarshal(raw, &req)
 	addAll := req.AddAll == nil || *req.AddAll
 
-	message := strings.TrimSpace(req.Message)
-	if message == "" {
-		// An empty -m makes git open an editor, which hangs a daemon that has no terminal —
-		// and the UI offers Commit without requiring the user to type a message. Generate one
-		// from the diff instead of failing or hanging.
-		diff, diffErr := workspace.GetDiffSummaryForPrompt(ctx, req.Cwd)
-		if diffErr == nil && strings.TrimSpace(diff) != "" {
-			genCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-			generated, genErr := s.generateCommitMessage(genCtx, req.Cwd, diff)
-			cancel()
-			if genErr == nil {
-				message = generated
-			}
-		}
-	}
-	if strings.TrimSpace(message) == "" {
-		_ = s.sendSessionMsg(ctx, sink, "checkout.commit.response", map[string]any{
-			"cwd":     req.Cwd,
-			"success": false,
-			"error": map[string]any{
-				"code":    "message_required",
-				"message": "A commit message is required",
-			},
-			"requestId": req.RequestID,
-		})
-		return
-	}
-
+	// Acquire before reading the index, even when generating a message. A
+	// request that sees a squash in progress must not run later against its
+	// recovery state. Release before publishing the result.
 	err := workspace.WithCheckoutMutation(ctx, req.Cwd, func() error {
+		message := s.checkoutCommitMessage(ctx, req.Cwd, req.Message)
+		if message == "" {
+			return errCommitMessageRequired
+		}
 		return workspace.CommitWithOptions(ctx, req.Cwd, message, addAll)
 	})
 	// The commit empties the working comparison; the watcher would also report it, but a pane must
 	// not depend on a watcher that may be degraded.
 	s.diffEngine.InvalidateCwd(req.Cwd)
 	if err != nil {
+		code := "git_error"
+		if errors.Is(err, errCommitMessageRequired) {
+			code = "message_required"
+		}
 		_ = s.sendSessionMsg(ctx, sink, "checkout.commit.response", map[string]any{
 			"cwd":       req.Cwd,
 			"success":   false,
-			"error":     map[string]any{"code": "git_error", "message": err.Error()},
+			"error":     map[string]any{"code": code, "message": err.Error()},
 			"requestId": req.RequestID,
 		})
 		return

@@ -61,7 +61,10 @@ test("local merge reports a dirty base and advances it after the user retries", 
     const primary = page.getByTestId("changes-primary-cta").filter({ visible: true });
     await expect(primary).toHaveAccessibleName("Merge locally");
     await primary.click();
-    await expect(page.getByText(/target has uncommitted changes/i).last()).toBeVisible();
+    const refusal = page
+      .getByTestId("app-toast-message")
+      .filter({ hasText: /target has uncommitted changes/i });
+    await expect(refusal).toBeVisible();
     await expect(primary).toHaveAccessibleName("Merge locally");
     expect(git(repo.path, "rev-parse", "HEAD")).toBe(originalBase);
 
