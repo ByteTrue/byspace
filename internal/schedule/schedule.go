@@ -282,6 +282,13 @@ func normalizeMaxRuns(value *int) (*int, error) {
 	return &v, nil
 }
 
+// hasRunCapacity gates automatic admission. Every durable receipt reserves
+// capacity, including when its terminal write fails. Recovery settles the same
+// receipt in place.
+func hasRunCapacity(sched StoredSchedule) bool {
+	return sched.MaxRuns == nil || len(sched.Runs) < *sched.MaxRuns
+}
+
 func countCompletedRuns(sched StoredSchedule) int {
 	count := 0
 	for _, run := range sched.Runs {
@@ -742,7 +749,7 @@ func (s *Service) CompleteForAgent(agentID string) (int, error) {
 
 // RunOnce runs a schedule now, outside its cadence, and returns it once the run has finished.
 //
-// A manual run does not move the next scheduled run and does not count toward completion.
+// A manual run does not move the next slot or complete the schedule. Its receipt stays in history.
 func (s *Service) RunOnce(ctx context.Context, id string) (*StoredSchedule, error) {
 	sched, err := s.reserveManualRun(id)
 	if err != nil {
@@ -864,6 +871,9 @@ func (s *Service) Tick() {
 		}
 		if shouldComplete(sched, now) {
 			s.completeIfDue(sched.ID, now)
+			continue
+		}
+		if !hasRunCapacity(sched) {
 			continue
 		}
 		next, err := parseTime(*sched.NextRunAt)
@@ -1057,7 +1067,7 @@ func hasUnresolvedScheduledSlot(runs []Run, due time.Time) bool {
 }
 
 func canClaimScheduledSlot(sched StoredSchedule, scheduledFor string, now time.Time) bool {
-	if sched.Status != "active" || sched.NextRunAt == nil || shouldComplete(sched, now) {
+	if sched.Status != "active" || sched.NextRunAt == nil || shouldComplete(sched, now) || !hasRunCapacity(sched) {
 		return false
 	}
 	due, err := parseTime(scheduledFor)
@@ -1071,7 +1081,7 @@ func canClaimScheduledSlot(sched StoredSchedule, scheduledFor string, now time.T
 
 func scheduledSuccessor(sched StoredSchedule, scheduledFor string, now time.Time) (*string, error) {
 	// A final scheduled run does not need a successor.
-	if sched.MaxRuns != nil && countCompletedRuns(sched)+1 >= *sched.MaxRuns {
+	if sched.MaxRuns != nil && len(sched.Runs)+1 >= *sched.MaxRuns {
 		return nil, nil
 	}
 	due, err := parseTime(scheduledFor)
@@ -1212,7 +1222,7 @@ func (s *Service) finishRun(scheduleID, runID, status string, agentID, output, r
 			// A manual run moves neither the cadence nor completion.
 		case shouldComplete(current, now):
 			current = completeSchedule(current, now)
-		case current.Status == "paused":
+		case current.Status == "paused" || !hasRunCapacity(current):
 			current.NextRunAt = nil
 		case preservePendingSlot:
 			// Admission, a cadence edit, or resume already chose this future slot.

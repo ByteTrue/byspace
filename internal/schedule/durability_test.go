@@ -459,6 +459,113 @@ func TestRestoredStorageAllowsNextDistinctIntervalSlot(t *testing.T) {
 	}
 }
 
+func TestFiniteLimitReservesUnconfirmedClaims(t *testing.T) {
+	for _, raiseLimit := range []bool{false, true} {
+		name := "exhausted"
+		if raiseLimit {
+			name = "raised"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			created := mustCreate(t, h, CreateInput{Cadence: every(60_000), MaxRuns: intPtr(2)})
+			inspect := func() *StoredSchedule {
+				t.Helper()
+				got, err := h.svc.Inspect(created.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got
+			}
+			tick := func(at time.Time) {
+				t.Helper()
+				h.clock.Set(at)
+				h.svc.Tick()
+				h.waitIdle(t)
+			}
+			start := h.clock.Now()
+			disk := h.svc.files
+			h.svc.files = rejectTerminalWrite{scheduleStore: disk}
+			tick(start)
+			first := inspect().Runs[0]
+			if first.Status != "running" || first.Output != nil || first.EndedAt != nil || first.ScheduledFor != isoTime(start) {
+				t.Fatalf("uncertain first claim = %+v", first)
+			}
+
+			h.svc.files = disk
+			tick(start.Add(time.Minute))
+			second := inspect()
+			if h.runCount() != 2 || len(second.Runs) != 2 || second.Runs[1].Status != "succeeded" ||
+				second.Runs[1].ScheduledFor != isoTime(start.Add(time.Minute)) {
+				t.Fatalf("after second claim: %+v, executions = %d", second, h.runCount())
+			}
+			if second.Status != "active" || second.NextRunAt != nil {
+				t.Errorf("exhausted budget should have no successor while the first outcome is unknown: %+v", second)
+			}
+			tick(start.Add(2 * time.Minute))
+			if h.runCount() != 2 {
+				t.Fatalf("a third automatic dispatch exceeded the limit: %d executions", h.runCount())
+			}
+
+			// Replacing the cadence and rolling the clock back must not refill
+			// the budget, even when resume computes another due instant.
+			h.clock.Set(start.Add(-time.Hour))
+			cadence := cron("0 11 * * *")
+			if _, err := h.svc.Update(UpdateInput{ID: created.ID, Cadence: &cadence}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.svc.Pause(created.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.svc.Resume(created.ID); err != nil {
+				t.Fatal(err)
+			}
+			tick(start.Add(time.Hour))
+			if _, err := h.svc.RunOnce(context.Background(), created.ID); err == nil ||
+				!strings.Contains(err.Error(), "outcome has not been recorded") {
+				t.Fatalf("manual run with an unresolved claim: %v", err)
+			}
+			if h.runCount() != 2 {
+				t.Fatalf("an edit or resume refilled the budget: %d executions", h.runCount())
+			}
+
+			if raiseLimit {
+				if _, err := h.svc.Pause(created.ID); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := h.svc.Update(UpdateInput{ID: created.ID, MaxRuns: Present(intPtr(3))}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := h.svc.Resume(created.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.svc.Stop()
+			h.svc = NewService(h.homeDir, h.svc.hooks)
+			h.svc.Start()
+			tick(start.Add(time.Hour))
+			recovered := inspect()
+			if h.runCount() != 2 || len(recovered.Runs) != 2 ||
+				recovered.Runs[0].ID != first.ID || recovered.Runs[0].Status != "failed" ||
+				recovered.Runs[0].Error == nil || !strings.Contains(*recovered.Runs[0].Error, "outcome was recorded") ||
+				recovered.Runs[0].Output != nil || recovered.Runs[1].ID != second.Runs[1].ID {
+				t.Fatalf("restart must settle the original claim once: %+v, executions = %d", recovered, h.runCount())
+			}
+			tick(start.Add(25 * time.Hour))
+			tick(start.Add(49 * time.Hour))
+			h.svc.Stop()
+			final := inspect()
+			wantRuns := 2
+			if raiseLimit {
+				wantRuns = 3
+			}
+			if h.runCount() != wantRuns || len(final.Runs) != wantRuns ||
+				final.Status != "completed" || final.NextRunAt != nil {
+				t.Fatalf("after future ticks: %+v, executions = %d, want %d", final, h.runCount(), wantRuns)
+			}
+		})
+	}
+}
+
 func TestRecoveryOfInterruptedFinalSlot(t *testing.T) {
 	for _, tt := range []struct {
 		name, status, next string
