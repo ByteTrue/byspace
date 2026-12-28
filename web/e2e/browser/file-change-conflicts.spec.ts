@@ -365,9 +365,10 @@ test.describe("Workspace file change conflicts", () => {
       });
       await gate.waitForFileSubscription(relativePath);
       gate.holdNextReadyFileUpdate(relativePath);
-      await replaceEditorText(page, "local draft");
-      await writeFile(filePath, replacement.bytes);
+      await writeFile(`${filePath}.tmp`, replacement.bytes);
+      await rename(`${filePath}.tmp`, filePath);
       await gate.waitForHeldReadyFileUpdate();
+      await replaceEditorText(page, "local draft");
       await expect(filePane(page).getByText("Save failed", { exact: true })).toBeVisible();
       gate.releaseHeldReadyFileUpdate();
       await expectOnlyFileCallout(page, "Couldn't check file on disk");
@@ -376,6 +377,39 @@ test.describe("Workspace file change conflicts", () => {
       expect((await readFile(filePath)).equals(replacement.bytes)).toBe(true);
     });
   }
+
+  test("a replacement seen before save confirmation keeps the conflicting buffer", async ({
+    page,
+    withWorkspace,
+  }) => {
+    const gate = await installDaemonWebSocketGate(page);
+    const relativePath = "in-flight.txt";
+    const filePath = await openTrackedFile(page, withWorkspace, {
+      prefix: "file-save-confirmation-",
+      relativePath,
+      content: "before",
+    });
+    await gate.waitForFileSubscription(relativePath);
+    gate.holdNextServerMessage("fs.file.write.response");
+    await replaceEditorText(page, "local draft");
+    await gate.waitForHeldServerMessage("fs.file.write.response");
+    await gate.waitForFileUpdate(relativePath, "ready");
+    await expect.poll(() => readFile(filePath, "utf8")).toBe("local draft");
+
+    const replacement = Buffer.from([65, 0, 66]);
+    gate.holdFileReads(relativePath);
+    await writeFile(`${filePath}.tmp`, replacement);
+    await rename(`${filePath}.tmp`, filePath);
+    await gate.waitForHeldFileRead();
+    const reads = gate.getConnectionRequestCount("file.explorer.request");
+    gate.releaseHeldFileRead();
+    await gate.waitForServerMessage("file.explorer.response", reads);
+    gate.releaseHeldServerMessage("fs.file.write.response");
+
+    await expectOnlyFileCallout(page, "Couldn't check file on disk");
+    await expect(visibleEditor(page)).toHaveText("local draft");
+    expect(await readFile(filePath)).toEqual(replacement);
+  });
 
   test("a changed file with local edits offers overwrite and a working reload", async ({
     page,

@@ -352,8 +352,8 @@ function FilePanePresentation({
 }) {
   // A read-only replacement must not unmount the editor that owns a local draft.
   // The editor still observes the disk through liveFile for conflict handling.
-  const [draftPreview, setDraftPreview] = useState<TextExplorerFile | null>(null);
-  const editorPreview = isEditableTextFile(preview) ? preview : draftPreview;
+  const [retainedPreview, setRetainedPreview] = useState<TextExplorerFile | null>(null);
+  const editorPreview = isEditableTextFile(preview) ? preview : retainedPreview;
   if (!connection && readTarget) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" data-testid="workspace-file-pane">
@@ -371,7 +371,7 @@ function FilePanePresentation({
         cwd={readTarget.cwd}
         path={readTarget.path}
         preview={editorPreview}
-        onDraftChange={setDraftPreview}
+        onRetainedPreviewChange={setRetainedPreview}
         liveFile={liveFile}
         onRetryRead={onRetryRead}
         retryingRead={retryingRead}
@@ -438,7 +438,7 @@ function EditableFilePane({
   cwd,
   path,
   preview,
-  onDraftChange,
+  onRetainedPreviewChange,
   liveFile,
   onRetryRead,
   retryingRead,
@@ -454,7 +454,7 @@ function EditableFilePane({
   cwd: string;
   path: string;
   preview: TextExplorerFile;
-  onDraftChange: (preview: TextExplorerFile | null) => void;
+  onRetainedPreviewChange: (preview: TextExplorerFile | null) => void;
   liveFile: LiveFileModel;
   onRetryRead: () => void;
   retryingRead: boolean;
@@ -502,8 +502,14 @@ function EditableFilePane({
   }, [liveFile, model]);
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
   useEffect(() => {
-    return model.subscribe(() => onDraftChange(model.getSnapshot().modified ? preview : null));
-  }, [model, onDraftChange, preview]);
+    return model.subscribe(() => {
+      const { modified, status } = model.getSnapshot();
+      // A save acknowledgement can mark the buffer unmodified while a later disk
+      // replacement still conflicts with it. Release the preview only once clean.
+      if (modified) onRetainedPreviewChange(preview);
+      else if (status === "clean") onRetainedPreviewChange(null);
+    });
+  }, [model, onRetainedPreviewChange, preview]);
   const suspendPendingSave = useCallback(() => model.suspendAutosave(), [model]);
   usePublishPanelInstanceAttributes({ modified: snapshot.modified, suspendPendingSave });
   const theme = useThemeObject();
