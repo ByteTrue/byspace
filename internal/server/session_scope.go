@@ -202,19 +202,15 @@ func (c *scopeChecker) allowsWorkspaceLocation(workspaceID, cwd string) bool {
 }
 
 func (c *scopeChecker) allowsAgentRecord(rec store.AgentRecord) bool {
-	if rec.ID == "" {
+	return rec.ID != "" && c.allowsAgentLocation(rec.WorkspaceID, rec.Cwd)
+}
+
+func (c *scopeChecker) allowsAgentLocation(workspaceID, cwd string) bool {
+	// An agent's directory can be shared and cannot stand in for a workspace grant.
+	if c.scope.WorkspaceIDs != nil && workspaceID == "" {
 		return false
 	}
-	if rec.WorkspaceID != "" && !c.allowsWorkspace(rec.WorkspaceID) {
-		return false
-	}
-	if rec.Cwd != "" && !c.allowsPath(rec.Cwd) {
-		return false
-	}
-	if rec.WorkspaceID == "" && rec.Cwd == "" {
-		return false
-	}
-	return true
+	return c.allowsWorkspaceLocation(workspaceID, cwd)
 }
 
 func (c *scopeChecker) allowsAgent(id string) bool {
@@ -235,10 +231,7 @@ func (c *scopeChecker) allowsAgentFields(id, workspaceID, cwd string) bool {
 	if rec, err := c.server.store.GetAgent(id); err == nil && rec != nil && rec.ID != "" {
 		return c.allowsAgentRecord(*rec)
 	}
-	if workspaceID == "" && cwd == "" {
-		return false
-	}
-	return c.allowsWorkspaceLocation(workspaceID, cwd)
+	return c.allowsAgentLocation(workspaceID, cwd)
 }
 
 func (c *scopeChecker) allowsTerminalFields(id, workspaceID, cwd string) bool {
