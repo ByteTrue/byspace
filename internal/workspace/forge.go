@@ -1078,6 +1078,10 @@ func decodeForgeItems(raw, kind string, fields forgeSearchFields) ([]ForgeSearch
 	if err := decoder.Decode(&rows); err != nil {
 		return []ForgeSearchItem{}, err
 	}
+	trailing := raw[decoder.InputOffset():]
+	if strings.TrimSpace(trailing) != "" {
+		return nil, fmt.Errorf("unexpected data after %s search results", kind)
+	}
 	out := make([]ForgeSearchItem, 0, len(rows))
 	for _, row := range rows {
 		title, _ := row["title"].(string)

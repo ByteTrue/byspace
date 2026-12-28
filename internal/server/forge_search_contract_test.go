@@ -92,21 +92,30 @@ func TestForgeSearchNativeNumberContract(t *testing.T) {
 	}
 }
 
-func TestForgeSearchRejectsMalformedIndex(t *testing.T) {
-	testutil.IsolateFileGit(t)
-	repo := forgefixture.Repo(t, "https://codeberg.org/acme/app.git", "feature")
-	installForgeSearchCLI(t, "tea", []forgefixture.Rule{
-		{Args: "issues list", Prefix: true, Stdout: `[{"index":"7x","title":"Issue","url":"https://codeberg.org/acme/app/issues/7"}]`},
-	})
-	items, err := workspace.SearchIssuesAndPullRequests(t.Context(), repo, "", 20, []string{"issue"})
-	if err == nil {
-		t.Fatal("expected malformed index rejection")
-	}
-	if err.Error() != "invalid issue index: 7x" {
-		t.Fatalf("expected malformed index rejection, got %v", err)
-	}
-	if len(items) != 0 {
-		t.Fatalf("unexpected search results: %+v", items)
+func TestForgeSearchRejectsMalformedOutput(t *testing.T) {
+	const valid = `[{"index":7,"title":"Issue"}]`
+	for _, fixture := range []struct{ name, output, message string }{
+		{"invalid index", `[{"index":"7x","title":"Issue"}]`, "invalid issue index: 7x"},
+		{"extra text", valid + "garbage", "unexpected data after issue search results"},
+		{"second array", valid + "[]", "unexpected data after issue search results"},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			testutil.IsolateFileGit(t)
+			repo := forgefixture.Repo(t, "https://codeberg.org/acme/app.git", "feature")
+			installForgeSearchCLI(t, "tea", []forgefixture.Rule{
+				{Args: "issues list", Prefix: true, Stdout: fixture.output},
+			})
+			items, err := workspace.SearchIssuesAndPullRequests(t.Context(), repo, "", 20, []string{"issue"})
+			if err == nil {
+				t.Fatal("expected malformed search output rejection")
+			}
+			if err.Error() != fixture.message {
+				t.Fatalf("expected %q, got %v", fixture.message, err)
+			}
+			if len(items) != 0 {
+				t.Fatalf("unexpected search results: %+v", items)
+			}
+		})
 	}
 }
 
