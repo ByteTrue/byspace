@@ -75,6 +75,8 @@ Paths below use the index pins. On the left, A = `packages/app/src/`, S = `packa
 
 For [C-I P0](https://github.com/ByteTrue/byspace/pull/453), the owner approved reserving finite automatic execution capacity when a claim is durably recorded, including when its outcome remains unknown after a failed terminal write. The pinned upstream implementation counts terminal receipts. BySpace settles the original receipt in place on recovery. This limit depends on retained claims and cannot establish whether an external action succeeded or whether a lost or corrupted store retained all claims.
 
+For [C44 named MCP refresh](https://github.com/ByteTrue/byspace/pull/457), the owner approved preserving the saved run limit and expiry when omitted. The pinned upstream implementation clears them. Explicit values replace the saved limits. Use the authorized `update_schedule` operation with `maxRuns: null` or `clearExpires: true` to clear them. Refresh retains consumed capacity and keeps a schedule without a deadline when its effective limits prevent further automatic runs.
+
 ## Attention and notifications
 
 | ID  | Upstream behavior and evidence                                                                                               | BySpace entry and finding                                                                                                       | State | Priority | Acceptance including failure or recovery                                                                                                          | Ticket |
