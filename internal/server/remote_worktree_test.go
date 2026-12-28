@@ -9,12 +9,17 @@ import (
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
-func TestWorkspaceCheckoutRemoteBranch(t *testing.T) {
+func isolateRemoteCheckoutGit(t *testing.T) {
+	t.Helper()
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
 	t.Setenv("GIT_CONFIG_COUNT", "0")
 	t.Setenv("GIT_CONFIG_PARAMETERS", "")
+}
+
+func TestWorkspaceCheckoutRemoteBranch(t *testing.T) {
+	isolateRemoteCheckoutGit(t)
 	srv := newWorktreeArchiveTestServer(t)
 	repo := t.TempDir()
 	gitInit(t, repo)
@@ -29,6 +34,8 @@ func TestWorkspaceCheckoutRemoteBranch(t *testing.T) {
 	if got := runGitOut(t, repo, "rev-parse", "refs/remotes/origin/"+branch); got != cached {
 		t.Fatalf("fixture changed cached tracking ref: %s", got)
 	}
+	runGitOut(t, repo, "branch", "unrelated-local", cached)
+	runGitOut(t, repo, "symbolic-ref", "refs/remotes/origin/"+branch, "refs/heads/unrelated-local")
 	runGitOut(t, repo, "config", "branch.autoSetupMerge", "always")
 	// A same-name tag cannot supply or replace the checkout branch.
 	runGitOut(t, repo, "tag", branch)
@@ -53,12 +60,19 @@ func TestWorkspaceCheckoutRemoteBranch(t *testing.T) {
 	if got := runGitOut(t, repo, "rev-parse", "refs/heads/"+branch); got != head || got == want {
 		t.Fatalf("local commit did not advance the selected branch: %s", got)
 	}
+	if got := runGitOut(t, repo, "rev-parse", "refs/heads/unrelated-local"); got != cached {
+		t.Fatalf("fetch followed a remote-tracking alias and advanced unrelated local work: %s", got)
+	}
+	if got := runGitOut(t, repo, "for-each-ref", "refs/byspace/worktree-fetch"); got != "" {
+		t.Fatalf("checkout leaked a temporary fetch ref: %s", got)
+	}
 	if got := runGitOut(t, remote, "rev-parse", "refs/heads/"+branch); strings.TrimSpace(got) != want {
 		t.Fatalf("checkout unexpectedly changed the remote: %s", got)
 	}
 }
 
 func TestWorkspaceCheckoutBranchRetainsRegisteredWorktreeOnConflict(t *testing.T) {
+	isolateRemoteCheckoutGit(t)
 	srv := newWorktreeArchiveTestServer(t)
 	repo := t.TempDir()
 	gitInit(t, repo)
@@ -89,6 +103,7 @@ func TestWorkspaceCheckoutBranchRetainsRegisteredWorktreeOnConflict(t *testing.T
 }
 
 func TestWorkspaceCheckoutBranchRejectsDetachedHEAD(t *testing.T) {
+	isolateRemoteCheckoutGit(t)
 	srv := newWorktreeArchiveTestServer(t)
 	repo := t.TempDir()
 	gitInit(t, repo)
@@ -128,6 +143,7 @@ printf 'keep' > local.txt
 }
 
 func TestWorkspaceCheckoutBranchRechecksHEADBeforeRegistration(t *testing.T) {
+	isolateRemoteCheckoutGit(t)
 	srv := newWorktreeArchiveTestServer(t)
 	repo := t.TempDir()
 	gitInit(t, repo)

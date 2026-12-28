@@ -2,8 +2,10 @@ package workspace
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 )
 
@@ -31,7 +33,15 @@ func checkoutExistingBranch(ctx context.Context, repoCwd, worktreesBaseDir, slug
 		if exists {
 			args = append(args, "--", path, branch)
 		} else {
-			ref, track, err := remoteCheckoutStart(ctx, root, branch)
+			scratch := "refs/byspace/worktree-fetch/" + rand.Text()
+			defer func() {
+				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitPruneTimeout)
+				defer cancel()
+				if _, err := runGit(cleanupCtx, root, "update-ref", "--no-deref", "-d", scratch); err != nil {
+					slog.Warn("could not remove temporary checkout ref", "ref", scratch, "error", err)
+				}
+			}()
+			ref, track, err := remoteCheckoutStart(ctx, root, branch, scratch)
 			if err != nil {
 				return err
 			}
@@ -66,25 +76,24 @@ func checkoutExistingBranch(ctx context.Context, repoCwd, worktreesBaseDir, slug
 	return path, branch, nil
 }
 
-func remoteCheckoutStart(ctx context.Context, cwd, branch string) (string, string, error) {
+func remoteCheckoutStart(ctx context.Context, cwd, branch, scratch string) (string, string, error) {
 	remotes, err := runGit(ctx, cwd, "remote")
 	if err != nil {
 		return "", "", err
 	}
 	remoteNames := strings.Fields(remotes)
-	originRef := "refs/remotes/origin/" + branch
 	var fetchErr error
 	for _, name := range remoteNames {
 		if name != "origin" {
 			continue
 		}
-		// Fetch only this branch, without touching local heads or applying the
-		// repository's fetch refspecs to a branch checkout.
+		// Fetch into a private ref. A user-configured remote-tracking symref
+		// can otherwise redirect the fetch into an unrelated local branch.
 		_, fetchErr = runGit(ctx, cwd, "fetch", "--no-tags", "--no-prune", "--no-prune-tags",
 			"--no-recurse-submodules", "--no-write-fetch-head", "--refmap=", "origin",
-			"refs/heads/"+branch+":"+originRef)
+			"refs/heads/"+branch+":"+scratch)
 		if fetchErr == nil {
-			return originRef, "--no-track", nil
+			return scratch, "--no-track", nil
 		}
 		break
 	}
