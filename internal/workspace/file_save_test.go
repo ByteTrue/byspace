@@ -77,14 +77,20 @@ func TestEditorSaveRefusesNonEditableText(t *testing.T) {
 			if version.Status != "ready" {
 				t.Fatalf("version = %+v", version)
 			}
-			for _, revision := range []string{version.Revision, ""} {
-				result := WriteFile(root, draftName, tc.draft, "", revision)
-				if result.Status != "error" || result.Error != tc.want {
-					t.Errorf("save with revision %q = %+v", revision, result)
-				}
-				requireOnlyDraft(t, root, tc.disk)
-			}
+			checked := WriteFile(root, draftName, tc.draft, "", version.Revision)
+			requireRefusedSave(t, checked, tc.want)
+			requireOnlyDraft(t, root, tc.disk)
+			unconditional := WriteFile(root, draftName, tc.draft, "", "")
+			requireRefusedSave(t, unconditional, tc.want)
+			requireOnlyDraft(t, root, tc.disk)
 		})
+	}
+}
+
+func requireRefusedSave(t *testing.T, result FileWriteResult, want string) {
+	t.Helper()
+	if result.Status != "error" || result.Error != want {
+		t.Fatalf("save = %+v, want error %q", result, want)
 	}
 }
 
