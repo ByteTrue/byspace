@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -154,21 +155,32 @@ func TestRunHooksClaudeNotification(t *testing.T) {
 			os.Stdin = input
 			defer func() { os.Stdin = original }()
 			var output discardWriter
-			if err := runHooks([]string{"claude", "Notification"}, &output); err != nil || len(output.written) != 0 {
-				t.Fatalf("hook returned %v, output %q", err, output.written)
+			if err := runHooks([]string{"claude", "Notification"}, &output); err != nil {
+				t.Fatal(err)
 			}
-			select {
-			case report := <-reports:
-				if tc.want == "" || report["provider"] != "claude" || report["event"] != "Notification" ||
-					report["state"] != tc.want || report["terminalId"] != "fixture" {
-					t.Fatalf("unexpected report %v, want state %q", report, tc.want)
-				}
-			default:
-				if tc.want != "" {
-					t.Fatalf("missing activity report for %s", tc.want)
-				}
+			if len(output.written) != 0 {
+				t.Fatalf("unexpected hook output %q", output.written)
 			}
+			checkClaudeNotificationReport(t, reports, tc.want)
 		})
+	}
+}
+
+func checkClaudeNotificationReport(t *testing.T, reports <-chan map[string]string, state string) {
+	t.Helper()
+	var got, want map[string]string
+	select {
+	case got = <-reports:
+	default:
+	}
+	if state != "" {
+		want = map[string]string{
+			"provider": "claude", "event": "Notification", "state": state,
+			"terminalId": "fixture", "token": "fixture-token",
+		}
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("activity report %v, want %v", got, want)
 	}
 }
 

@@ -100,13 +100,17 @@ func runHooks(args []string, stdout io.Writer) error {
 
 	const maxHookPayload = 1 << 20
 	state := hookEventStates[provider][event]
-	if provider == "claude" && event == "Notification" {
+	isClaudeNotification := provider == "claude" && event == "Notification"
+	if isClaudeNotification {
 		if term.IsTerminal(int(os.Stdin.Fd())) {
 			return nil
 		}
 		// Reject oversized input even when its first MiB is valid JSON.
 		raw, err := io.ReadAll(io.LimitReader(os.Stdin, maxHookPayload+1))
-		if err != nil || len(raw) > maxHookPayload {
+		if err != nil {
+			return nil
+		}
+		if len(raw) > maxHookPayload {
 			return nil
 		}
 		state = claudeNotificationState(raw)
@@ -160,10 +164,12 @@ func claudeNotificationState(raw []byte) string {
 	if json.Unmarshal(payload["notification_type"], &kind) != nil {
 		return ""
 	}
-	if kind == "permission_prompt" || kind == "idle_prompt" {
+	switch kind {
+	case "permission_prompt", "idle_prompt":
 		return string(agenthooks.StateNeedsInput)
+	default:
+		return ""
 	}
-	return ""
 }
 
 // runHookInstall installs or removes the hooks for every supported provider.
