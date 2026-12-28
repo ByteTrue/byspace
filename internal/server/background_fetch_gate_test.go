@@ -28,7 +28,7 @@ func TestBackgroundGitFetchSkipsBusyLinkedRepository(t *testing.T) {
 	for _, dir := range []string{root, topic} {
 		runGitOut(t, dir, "branch", "--set-upstream-to=origin/main")
 	}
-	runGitOut(t, other, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "advance")
+	runGitOut(t, other, "commit", "--allow-empty", "-m", "advance")
 	runGitOut(t, other, "push", "origin", "HEAD:main")
 	runGitOut(t, remote, "branch", "incoming", "main")
 	want := runGitOut(t, remote, "rev-parse", "main")

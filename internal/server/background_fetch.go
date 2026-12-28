@@ -40,7 +40,9 @@ func (s *Server) runBackgroundGitFetchOnce() {
 		if strings.TrimSpace(workspace.OriginRemoteURL(ctx, repo)) == "" {
 			return
 		}
-		if _, _, err := workspace.FetchRemote(ctx, repo); err != nil && s.backgroundContext().Err() == nil {
+		_, _, err := workspace.FetchRemote(ctx, repo)
+		shuttingDown := s.backgroundContext().Err() != nil
+		if err != nil && !shuttingDown {
 			fmt.Fprintf(os.Stderr, "git fetch: %s: %v\n", repo, err)
 		}
 	})
