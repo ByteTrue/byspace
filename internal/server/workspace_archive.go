@@ -281,6 +281,7 @@ type directoryLeftBehind struct {
 }
 
 type worktreeCleanupTarget struct {
+	force    bool
 	path     string
 	repoRoot string
 }
@@ -296,7 +297,8 @@ func (s *Server) removeArchivedWorktree(ctx context.Context, rec store.Workspace
 		return &directoryLeftBehind{Path: rec.Cwd, Reason: message}
 	}
 	target := worktreeCleanupTarget{
-		path: filepath.Clean(ownership.Path),
+		path:  filepath.Clean(ownership.Path),
+		force: force,
 	}
 	if err := s.checkWorktreeCleanupTarget(target); err != nil {
 		if errors.Is(err, errWorktreeStillReferenced) {
@@ -390,7 +392,10 @@ func (s *Server) checkDirectoryWriters(path string) error {
 func (s *Server) deleteWorktreeCleanupTarget(ctx context.Context, target worktreeCleanupTarget) error {
 	deleteWorktree := s.deleteOwnedWorktree
 	if deleteWorktree == nil {
-		deleteWorktree = workspace.DeleteOwnedWorktreeWithGuard
+		deleteWorktree = workspace.RemoveCleanWorktree
+		if target.force {
+			deleteWorktree = workspace.DeleteOwnedWorktreeWithGuard
+		}
 	}
 	return deleteWorktree(ctx, target.repoRoot, target.path, func() error {
 		return s.checkWorktreeCleanupTarget(target)

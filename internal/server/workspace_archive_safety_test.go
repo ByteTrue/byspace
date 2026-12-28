@@ -241,3 +241,63 @@ func TestArchiveDoesNotHoldLifecycleLockDuringTeardown(t *testing.T) {
 		t.Fatal("archive did not finish after teardown completed")
 	}
 }
+
+func TestOrdinaryArchiveRetainsLockedWorktree(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	path := createTestWorktree(t, srv)
+	runGitOut(t, path, "worktree", "lock", "--reason", "keep for review", path)
+	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
+		WorkspaceID: "locked", Cwd: path, DisplayName: "locked", Kind: "worktree",
+		CreatedAt: "2026-01-01T00:00:00Z", WorktreeRoot: &path, IsBySpaceOwnedWorktree: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sink := &recordingSink{}
+	srv.handleWorkspaceMutation(t.Context(), sink, "workspace.archive.request", []byte(`{"requestId":"a","workspaceId":"locked"}`))()
+	payload := decodeLastSessionPayload(t, sink, "workspace.archive.response")
+	left, _ := payload["directoryLeftBehind"].(map[string]any)
+	rec, ok := srv.workspaceRecord("locked")
+	reason, _ := left["reason"].(string)
+	if !ok || rec.ArchivedAt == nil || payload["archivedAt"] != *rec.ArchivedAt || payload["error"] != nil || left["path"] != path || reason == "" {
+		t.Fatalf("want committed archive and a retained directory, got %+v", payload)
+	}
+	if _, err := os.Stat(filepath.Join(path, "f.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if listing := runGitOut(t, path, "worktree", "list", "--porcelain"); !strings.Contains(listing, "locked keep for review") {
+		t.Fatalf("lost worktree lock: %s", listing)
+	}
+}
+
+// Ordinary archive follows Git's clean-worktree semantics. Ignored files
+// (including local-only data) are disposable along with the checkout.
+func TestOrdinaryArchiveUsesGitIgnoredFileSemantics(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	path := createTestWorktree(t, srv)
+	gitDir := runGitOut(t, path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err := os.WriteFile(filepath.Join(gitDir, "info", "exclude"), []byte("/ignored-only.txt\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(path, "ignored-only.txt")
+	if err := os.WriteFile(marker, []byte("unique to this fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := runGitOut(t, path, "status", "--ignored", "--porcelain"); got != "!! ignored-only.txt" {
+		t.Fatal(got)
+	}
+	if err := srv.store.UpsertWorkspace(store.WorkspaceRecord{
+		WorkspaceID: "ignored", Cwd: path, DisplayName: "ignored", Kind: "worktree",
+		CreatedAt: "2026-01-01T00:00:00Z", WorktreeRoot: &path, IsBySpaceOwnedWorktree: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := srv.archiveWorkspaces(t.Context(), []string{"ignored"}, "2026-02-01T00:00:00Z"); err != nil || left != nil {
+		t.Fatalf("archive: %+v, %v", left, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("checkout still present: %v", err)
+	}
+	if listing := runGitOut(t, filepath.Dir(gitDir), "worktree", "list", "--porcelain"); strings.Contains(listing, "branch refs/heads/feature/x") {
+		t.Fatalf("registration remains: %s", listing)
+	}
+}
