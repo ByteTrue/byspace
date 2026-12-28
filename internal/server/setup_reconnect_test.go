@@ -25,7 +25,7 @@ func TestSetupReconnectRetry(t *testing.T) {
 	}
 	put("byspace.json", `{"worktree":{"setup":["node fixture.cjs; exit 7"]}}`)
 	put("fixture.cjs", `const fs=require("fs");
- if (process.env.BYSPACE_WORKTREE_PATH !== process.cwd() || process.env.BYSPACE_WORKSPACE_SETUP !== "1") throw Error("wrong checkout");
+ if (fs.realpathSync.native(process.env.BYSPACE_WORKTREE_PATH) !== fs.realpathSync.native(process.cwd()) || process.env.BYSPACE_WORKSPACE_SETUP !== "1") throw Error("wrong checkout");
  fs.appendFileSync("starts","x");
  console.log("fixture output");
  const timer=setInterval(()=>{if(fs.existsSync("finish"))clearInterval(timer)},20);
@@ -46,13 +46,22 @@ func TestSetupReconnectRetry(t *testing.T) {
 			t.Fatal(response)
 		}
 	}
-	status := func() map[string]any { return call("get_status")["snapshot"].(map[string]any) }
+	status := func() map[string]any {
+		snap, _ := call("get_status")["snapshot"].(map[string]any)
+		return snap
+	}
 	wait := func(want string) {
 		t.Helper()
 		waitForCondition(t, 15*time.Second, func() bool { return status()["status"] == want }, "setup "+want)
 	}
 	start()
-	waitForFile(t, filepath.Join(root, "starts"))
+	waitForCondition(t, 15*time.Second, func() bool {
+		if snap := status(); snap["status"] == "failed" {
+			t.Fatalf("setup failed before marker: %v", snap)
+		}
+		_, err := os.Stat(filepath.Join(root, "starts"))
+		return err == nil
+	}, "setup process start")
 	_ = conn.CloseNow()
 	conn = dialOpenSession(t, ctx, url, "setup")
 	start()
