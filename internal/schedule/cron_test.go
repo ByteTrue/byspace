@@ -5,6 +5,15 @@ import (
 	"time"
 )
 
+func TestInvalidStoredIntervalCannotAdvance(t *testing.T) {
+	after := time.Date(2026, 11, 2, 10, 0, 0, 0, time.UTC)
+	for _, ms := range []int64{0, -1, 9_223_372_036_855} {
+		if next, err := ComputeNextRunAt(every(ms), after); err == nil {
+			t.Errorf("invalid interval %dms produced %v", ms, next)
+		}
+	}
+}
+
 func nextRun(t *testing.T, cadence Cadence, after time.Time) time.Time {
 	t.Helper()
 	next, err := ComputeNextRunAt(cadence, after)
