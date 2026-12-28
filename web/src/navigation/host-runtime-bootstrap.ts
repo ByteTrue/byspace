@@ -2,7 +2,6 @@ import type { ActiveWorkspaceSelection } from "@/stores/navigation-active-worksp
 import type { Href } from "@/platform/navigation";
 import {
   buildHostRootRoute,
-  buildNewWorkspaceRoute,
   buildHostWorkspaceRoute,
   buildOpenProjectRoute,
 } from "@/utils/host-routes";
@@ -111,7 +110,6 @@ export function resolveHostIndexRoute(input: {
   ) {
     return buildHostWorkspaceRoute(input.serverId, input.workspaceSelection.workspaceId);
   }
-  if (!input.workspaceSelection) return buildNewWorkspaceRoute({ serverId: input.serverId });
   return buildOpenProjectRoute();
 }
 

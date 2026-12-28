@@ -331,7 +331,7 @@ export const ProjectBlock = memo(function ProjectBlock({
   const { t } = useTranslation();
   const toast = useToast();
   const projectless = project.viewKey === NO_PROJECT_VIEW_KEY;
-  const displayName = projectless ? t("newWorkspace.noProject") : project.projectName;
+  const displayName = project.projectName;
   const rowModel = useMemo(
     () => buildSidebarProjectRowModel({ project, preferredServerIds }),
     [project, preferredServerIds],

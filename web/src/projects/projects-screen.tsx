@@ -4,7 +4,6 @@ import { Alert, AlertDescription } from "@/ui/alert";
 import { useCallback, useMemo, type CSSProperties } from "react";
 import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { NO_PROJECT_VIEW_KEY } from "@/projects/workspace-structure";
 import { isHomeProjectViewKey } from "@/chief/home-workspace";
 import { ProjectIconView } from "@/projects/project-icon-view";
 import { Spinner } from "@/ui/spinner";
@@ -34,10 +33,7 @@ export default function ProjectsScreen({ serverId }: ProjectsScreenProps) {
         // The Chief project is the daemon's own Home: its settings screen offers default-host and
         // removal, neither of which means anything for a workspace the daemon re-creates on boot.
         // The sidebar row is disabled for the same reason; this is the other way in.
-        .filter(
-          (project) =>
-            project.viewKey !== NO_PROJECT_VIEW_KEY && !isHomeProjectViewKey(project.viewKey),
-        )
+        .filter((project) => !isHomeProjectViewKey(project.viewKey))
         .flatMap((project) =>
           project.hosts
             .filter((host) => host.serverId === serverId)

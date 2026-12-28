@@ -62,11 +62,8 @@ describe("reconcileProjectSelection", () => {
   it("keeps an explicit No project choice when a host hydrates its projects", () => {
     const fallback = project("existing");
     const hydrated = context({ initialProject: fallback, projects: [fallback] });
-    const choice: ProjectSelection = {
-      contextKey: hydrated.manualContextKey,
-      source: "managed",
-      project: null,
-    };
+    const choice = createProjectSelection({ ...hydrated, noProject: true });
+    expect(resolveProjectSelection(choice, hydrated)).toBeNull();
     expect(reconcileProjectSelection(choice, hydrated)).toEqual(choice);
   });
 

@@ -41,23 +41,6 @@ async function expectProjectPreselectedWithin(
   await expect(projectPicker).toContainText(projectDisplayName, { timeout });
 }
 
-async function expectAnyProjectPreselectedWithin(
-  page: import("@playwright/test").Page,
-  timeout: number,
-): Promise<void> {
-  const projectPicker = page.getByRole("button", { name: "Workspace project", exact: true });
-  await expect(projectPicker).toBeVisible({ timeout });
-  await expect
-    .poll(
-      async () => {
-        const label = ((await projectPicker.textContent()) ?? "").trim();
-        return label || "Choose project";
-      },
-      { timeout },
-    )
-    .not.toBe("Choose project");
-}
-
 async function openColdRestoredWorkspaceWithOfflineHostFirst(
   page: import("@playwright/test").Page,
   workspace: SeededWorkspace,
@@ -248,7 +231,19 @@ test.describe("New workspace preselects the open workspace's project", () => {
     await expect(page.getByTestId("host-picker-trigger")).toContainText("Connected host", {
       timeout: 8_000,
     });
-    await expectAnyProjectPreselectedWithin(page, 8_000);
+    const placement = page.getByRole("button", { name: "Workspace project", exact: true });
+    await expect
+      .poll(
+        async () => {
+          const label = await placement.textContent();
+          return (
+            label?.includes(projectA.projectDisplayName) ||
+            label?.includes(projectB.projectDisplayName)
+          );
+        },
+        { timeout: 8000 },
+      )
+      .toBe(true);
   });
 
   test("stale remembered offline host heals after visiting the connected workspace", async ({

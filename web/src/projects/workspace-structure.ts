@@ -126,6 +126,7 @@ export function buildWorkspaceStructureProjects(input: {
     projectEntries.flatMap(({ project }) => (project.projectKey ? [project.projectKey] : [])),
   );
 
+  allocatedViewKeys.add(NO_PROJECT_VIEW_KEY);
   const placementByServerProjectId = new Map<
     string,
     Map<string, WorkspaceStructureHostPlacement>
@@ -253,7 +254,9 @@ function addProjectToView(input: {
   const { byProject, keyCountsByServer, serverId, project, isHomeProject } = input;
   const sharedKey = isHomeProject ? null : (project.projectKey ?? null);
   const canUseSharedKey =
-    sharedKey !== null && keyCountsByServer.get(serverId)?.get(sharedKey) === 1;
+    sharedKey !== null &&
+    sharedKey !== NO_PROJECT_VIEW_KEY &&
+    keyCountsByServer.get(serverId)?.get(sharedKey) === 1;
   let viewKey: string;
   if (isHomeProject) {
     viewKey = HOME_PROJECT_VIEW_KEY;

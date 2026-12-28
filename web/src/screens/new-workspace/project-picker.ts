@@ -175,6 +175,11 @@ export function useNewWorkspaceProjectPicker({
     () => computeProjectOptionData(selectableProjects),
     [selectableProjects],
   );
+  const noProjectLabel = t("newWorkspace.noProject");
+  const projectPickerOptions = useMemo(
+    () => [{ id: NO_PROJECT_OPTION_ID, label: noProjectLabel }, ...options],
+    [noProjectLabel, options],
+  );
   const handleSelectProjectOption = useCallback(
     (id: string) => {
       if (id === NO_PROJECT_OPTION_ID) {
@@ -202,15 +207,12 @@ export function useNewWorkspaceProjectPicker({
     selectedSourceDirectory: selectedProject
       ? getHostProjectSourceDirectory(selectedProject, selectedServerId)
       : null,
-    projectPickerOptions: [
-      { id: NO_PROJECT_OPTION_ID, label: t("newWorkspace.noProject") },
-      ...options,
-    ],
+    projectPickerOptions,
     projectByOptionId,
     selectedProjectOptionId: selectedProject
       ? projectOptionId(selectedProject.viewKey)
       : NO_PROJECT_OPTION_ID,
-    projectTriggerLabel: selectedProject?.projectName ?? t("newWorkspace.noProject"),
+    projectTriggerLabel: selectedProject?.projectName ?? noProjectLabel,
     handleSelectProjectOption,
     // A manual pick or a routed project pins the project: the host picker must
     // only offer hosts that have it. An automatically carried-over project

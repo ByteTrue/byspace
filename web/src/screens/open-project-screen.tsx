@@ -4,7 +4,7 @@ import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/ui/i
 import { useCallback, useEffect, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import { useRouter } from "@/platform/navigation";
-import { FolderOpen, Inbox, Plug, Smartphone } from "lucide-react";
+import { Plus, FolderOpen, Inbox, Plug, Smartphone } from "lucide-react";
 import { BySpaceLogo } from "@/app/byspace-logo";
 import { CommunityLinks } from "@/screens/community-links";
 import { MenuHeader } from "@/app/menu-header";
@@ -15,7 +15,7 @@ import { usePanelStore } from "@/stores/panel-store";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { PairDeviceModal } from "@/settings/pair-device-modal";
-import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
+import { buildNewWorkspaceRoute, buildSettingsHostSectionRoute } from "@/utils/host-routes";
 import { useHosts } from "@/runtime/host-runtime";
 import { resolveActiveHostServerId } from "@/types/host-connection";
 import { useActiveRefusalHost } from "@/hosts/host-refusal-sheet-state";
@@ -47,6 +47,12 @@ export function OpenProjectScreen() {
       openDesktopAgentList();
     }
   }, [isCompactLayout, openDesktopAgentList]);
+
+  const handleNewWorkspace = useCallback(() => {
+    router.push(
+      buildNewWorkspaceRoute({ serverId: activeRefusalServerId ?? undefined, noProject: true }),
+    );
+  }, [activeRefusalServerId, router]);
 
   const handleOpenPicker = useCallback(() => {
     void openProjectPicker();
@@ -80,6 +86,13 @@ export function OpenProjectScreen() {
               onPress={handleOpenPicker}
               testID="open-project-submit"
               accent
+            />
+            <HomeTile
+              icon={Plus}
+              title={t("newWorkspace.title")}
+              description={t("newWorkspace.noProject")}
+              onPress={handleNewWorkspace}
+              testID="open-project-no-project"
             />
             <HomeTile
               icon={Inbox}

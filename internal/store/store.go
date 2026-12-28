@@ -53,6 +53,14 @@ func New(homeDir string) *Store {
 	return store
 }
 
+// SetAtomicWriter installs a transaction writer for isolated persistence-failure tests.
+// The store lock serializes installation with registry commits.
+func (s *Store) SetAtomicWriter(write func(string, []byte, os.FileMode) error) {
+	s.core.mu.Lock()
+	defer s.core.mu.Unlock()
+	s.core.writeFile = write
+}
+
 // ReadBackup holds the same read transaction as workspace and label queries.
 // The reader copies file contents only. Compression and publication run after it returns.
 func (s *Store) ReadBackup(read func() error) error {

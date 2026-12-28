@@ -2,6 +2,9 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,14 +12,13 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/home"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
-func TestManagedDirectoryWorkspaceCreation(t *testing.T) {
-	dir := t.TempDir()
-	srv, ts, _, _ := newMCPToolTestServer(t, dir)
+func createManagedPair(t *testing.T, endpoint string) []map[string]any {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	endpoint := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
 	a := dialOpenSession(t, ctx, endpoint, "managed-a")
 	b := dialOpenSession(t, ctx, endpoint, "managed-b")
 	request := map[string]any{"type": "workspace.create.request", "requestId": "scratch", "source": map[string]any{"kind": "managed_directory"}}
@@ -24,8 +26,20 @@ func TestManagedDirectoryWorkspaceCreation(t *testing.T) {
 	sendSessionFrame(t, ctx, b, request)
 	first := readUntilSessionType(t, ctx, a, "workspace.create.response", "")
 	second := readUntilSessionType(t, ctx, b, "workspace.create.response", "")
+	return []map[string]any{first, second}
+}
+
+func TestManagedDirectoryWorkspaceCreation(t *testing.T) {
+	dir := t.TempDir()
+	srv := newIsolatedTestServer(t, dir)
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	responses := createManagedPair(t, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws")
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	a := dialOpenSession(t, ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", "reload")
 	seen := map[string]bool{}
-	for _, resp := range []map[string]any{first, second} {
+	for _, resp := range responses {
 		ws, ok := resp["workspace"].(map[string]any)
 		if !ok || resp["error"] != nil {
 			t.Fatalf("managed create: %+v", resp)
@@ -67,27 +81,85 @@ func TestManagedDirectoryWorkspaceCreation(t *testing.T) {
 	}
 }
 
+func TestManagedDirectoryInsideCheckout(t *testing.T) {
+	checkout := t.TempDir()
+	gitInit(t, checkout)
+	dir := filepath.Join(checkout, ".dev", "byspace-home")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	srv := newIsolatedTestServer(t, dir)
+	if _, _, err := srv.store.CreateWorkspaceForDirectory(checkout, ""); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		created, err := srv.commands().createWorkspace(t.Context(), workspaceCreateInput{Isolation: "managed"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws := created.Workspace
+		if next, _ := reconcileWorkspacePlacement(t.Context(), ws); next.Kind != "directory" || next.Branch != nil || next.WorktreeRoot != nil || next.ProjectID != "" {
+			t.Fatalf("inherited enclosing checkout: %+v", next)
+		}
+		if _, _, err := srv.store.CreateWorkspaceForDirectory(ws.Cwd, ""); err == nil {
+			t.Fatal("managed directory was opened twice")
+		}
+	}
+	projects, err := srv.store.ListProjects()
+	if err != nil || len(projects) != 1 {
+		t.Fatalf("projects = %+v, err = %v", projects, err)
+	}
+}
+
 func TestManagedDirectoryPersistenceFailure(t *testing.T) {
 	dir := t.TempDir()
 	srv := newIsolatedTestServer(t, dir)
-	parent := filepath.Join(dir, "workspaces")
-	if err := os.MkdirAll(parent, 0700); err != nil {
-		t.Fatal(err)
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	// Reject only the first atomic workspace write. Both public requests use the
+	// same registry, so either client may receive the failure.
+	failed := make(chan string, 1)
+	intercepted := false
+	srv.store.SetAtomicWriter(func(filename string, data []byte, mode os.FileMode) error {
+		if !intercepted && filepath.Base(filename) == filepath.Base(home.WorkspacesFile) {
+			var records []store.WorkspaceRecord
+			if err := json.Unmarshal(data, &records); err != nil {
+				return err
+			}
+			if len(records) == 1 && records[0].IsManagedDirectory() {
+				intercepted = true
+				failed <- records[0].Cwd
+				return errors.New("workspace registry unavailable")
+			}
+		}
+		return home.WriteAtomic(filename, data, mode)
+	})
+	replies := createManagedPair(t, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws")
+	var kept string
+	for _, resp := range replies {
+		if resp["error"] == "workspace registry unavailable" && resp["workspace"] == nil {
+			continue
+		}
+		ws, ok := resp["workspace"].(map[string]any)
+		if !ok || kept != "" || resp["error"] != nil {
+			t.Fatalf("expected one success and one write failure: %+v", replies)
+		}
+		kept = ws["workspaceDirectory"].(string)
 	}
-	sentinel := filepath.Join(parent, "keep")
-	if err := os.WriteFile(sentinel, []byte("user"), 0600); err != nil {
-		t.Fatal(err)
+	select {
+	case discarded := <-failed:
+		if _, err := os.Lstat(discarded); !os.IsNotExist(err) {
+			t.Fatalf("failed allocation remains: %v", err)
+		}
+	default:
+		t.Fatal("did not intercept a workspace write")
 	}
-	if err := os.MkdirAll(filepath.Join(dir, home.WorkspacesFile), 0700); err != nil {
-		t.Fatal(err)
+	records, err := srv.store.ListWorkspaces()
+	if err != nil || len(records) != 1 || records[0].Cwd != kept {
+		t.Fatalf("surviving workspaces: %+v, err=%v", records, err)
 	}
-	_, err := srv.commands().createWorkspace(t.Context(), workspaceCreateInput{Isolation: "managed"})
-	if err == nil || !strings.Contains(err.Error(), filepath.Base(home.WorkspacesFile)) {
-		t.Fatalf("expected registry error, got %v", err)
-	}
-	entries, err := os.ReadDir(parent)
-	if err != nil || len(entries) != 1 || entries[0].Name() != "keep" {
-		t.Fatalf("after failed create: %v, %v", entries, err)
+	if info, err := os.Stat(kept); err != nil || !info.IsDir() {
+		t.Fatalf("lost concurrent allocation: %v", err)
 	}
 }
 

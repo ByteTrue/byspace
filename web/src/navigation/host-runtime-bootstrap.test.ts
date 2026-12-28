@@ -265,14 +265,14 @@ describe("resolveHostIndexRoute", () => {
     ).toEqual("/open-project");
   });
 
-  it("offers workspace creation when no workspace is remembered", () => {
+  it("opens global project selection when no workspace is remembered", () => {
     expect(
       resolveHostIndexRoute({
         serverId: "server-saved",
         workspaceSelection: null,
         workspaceSelectionStatus: "unknown",
       }),
-    ).toEqual("/new?serverId=server-saved");
+    ).toEqual("/open-project");
   });
 });
 

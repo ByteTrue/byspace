@@ -24,8 +24,7 @@ export function resolveActiveProjectFilters(
 /**
  * Applies the Project page's selection to the sidebar's workspace entries.
  *
- * A workspace belongs to exactly one project, so this is a plain allowlist — no tri-state, and
- * no "unassigned" row of the kind the label filter needs.
+ * Every row has one group key. Managed directories share the “No project” key.
  */
 export function filterWorkspacesByProjects(input: {
   workspaces: readonly SidebarWorkspaceEntry[];

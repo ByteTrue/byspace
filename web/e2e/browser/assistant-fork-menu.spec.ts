@@ -1,3 +1,5 @@
+import path from "node:path";
+import { writeFile, unlink } from "node:fs/promises";
 import { expect, test as base } from "../support/fixtures";
 import { awaitAssistantMessage } from "../support/helpers/agent-stream";
 import {
@@ -126,6 +128,30 @@ test.describe("Assistant fork menu", () => {
     });
     await expect(agentTab).toHaveAttribute("aria-selected", "false");
     await expectChatHistoryAttachment(page);
+  });
+
+  test("keeps No project selected when the host cannot allocate a directory", async ({ page }) => {
+    const home = process.env.E2E_BYSPACE_HOME;
+    if (!home) throw new Error("Isolated worker home missing");
+    await page.goto("/open-project");
+    await page.getByTestId("open-project-no-project").click();
+    const parent = path.join(home, "workspaces");
+    await writeFile(parent, "occupied", { flag: "wx" });
+    try {
+      await submitNewWorkspaceEmpty(page);
+      await expect(page.getByText(/managed workspace root/).first()).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Workspace project", exact: true }),
+      ).toContainText("No project");
+    } finally {
+      await unlink(parent);
+    }
+    await submitNewWorkspaceEmpty(page);
+    await expect(page).toHaveURL(/\/workspace\//);
+    const row = page.getByTestId("sidebar-project-row-no-project");
+    await expect(row.first()).toBeVisible();
+    await page.reload();
+    await expect(row.first()).toBeVisible();
   });
 
   test("creates and forks with No project even when a checkout is available", async ({

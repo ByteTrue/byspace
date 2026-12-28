@@ -8,6 +8,7 @@ import type { AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
 import { useStableEvent } from "@/lib/use-stable-event";
 import { generateDraftId } from "@/stores/draft-keys";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
+import { selectWorkspace } from "@/stores/session-store-hooks/selectors";
 import { useSessionStore } from "@/stores/session-store";
 import {
   buildDraftWorkspaceAttachmentScopeKey,
@@ -113,10 +114,12 @@ function buildForkDraftTabTarget(
   return setup ? { kind: "draft", draftId, setup } : { kind: "draft", draftId };
 }
 
-function forkPlacement(serverId: string, workspaceId: string | undefined, agent: ForkAgentSource) {
-  const source = workspaceId
-    ? useSessionStore.getState().sessions[serverId]?.workspaces.get(workspaceId)
-    : null;
+function forkPlacement({
+  serverId,
+  workspaceId,
+  agent,
+}: Pick<ForkAgentRequest, "workspaceId" | "agent"> & { serverId: string }) {
+  const source = selectWorkspace(useSessionStore.getState(), serverId, workspaceId ?? null);
   if (source?.projectId === "") return { noProject: true };
   const sourceDirectory =
     agent.projectPlacement?.checkout?.cwd?.trim() || agent.cwd.trim() || undefined;
@@ -184,7 +187,7 @@ export function useForkAgent(
       }
 
       const draftId = await prepareForkDraft();
-      const placement = forkPlacement(serverId, workspaceId, agent);
+      const placement = forkPlacement({ serverId, workspaceId, agent });
       if (draftSetup) {
         useWorkspaceDraftSubmissionStore.getState().setDraftSetup({
           draftId,

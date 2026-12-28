@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo } from "react";
-import { useWorkspaceDirectoryServerIds } from "@/stores/session-store-hooks";
-import { useHostProjects } from "@/projects/host-projects";
+import {
+  useWorkspaceDirectoryServerIds,
+  useWorkspaceStructure,
+} from "@/stores/session-store-hooks";
+import { useTranslation } from "react-i18next";
+import { NO_PROJECT_VIEW_KEY } from "@/projects/workspace-structure";
 import { getHostRuntimeStore, useHostRegistryLoaded, useHosts } from "@/runtime/host-runtime";
 import { useSidebarOrderStore } from "@/sidebar/order-store";
 import { useSidebarViewStore } from "@/sidebar/view-store";
@@ -97,14 +101,19 @@ export function useSidebarWorkspacesList(options?: {
 
   const directoryServerIds = useWorkspaceDirectoryServerIds(serverIds);
 
-  const hostProjects = useHostProjects(directoryServerIds);
+  const { t } = useTranslation();
+  const { projects: groups } = useWorkspaceStructure(directoryServerIds);
 
   const sidebarModel = useMemo(
     () =>
       buildSidebarWorkspacePlacementModel({
-        projects: hostProjects,
+        projects: groups.map((group) =>
+          group.viewKey === NO_PROJECT_VIEW_KEY
+            ? { ...group, projectName: t("newWorkspace.noProject") }
+            : group,
+        ),
       }),
-    [hostProjects],
+    [groups, t],
   );
 
   const projects = sidebarModel.projects.length > 0 ? sidebarModel.projects : EMPTY_PROJECTS;

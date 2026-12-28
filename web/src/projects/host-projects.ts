@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+import { NO_PROJECT_VIEW_KEY } from "./workspace-structure";
 import { useWorkspaceStructure } from "@/stores/session-store-hooks";
 import { type HostProjectListItem } from "@/projects/host-project-model";
 
@@ -25,5 +27,8 @@ export {
 
 export function useHostProjects(serverIds: string[]): HostProjectListItem[] {
   const workspaceStructure = useWorkspaceStructure(serverIds);
-  return workspaceStructure.projects;
+  return useMemo(
+    () => workspaceStructure.projects.filter((project) => project.viewKey !== NO_PROJECT_VIEW_KEY),
+    [workspaceStructure.projects],
+  );
 }
