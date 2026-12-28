@@ -841,7 +841,8 @@ func (s *Service) reserveManualRun(ctx context.Context, id string) (*StoredSched
 	// A manual run admitted before Start keeps its reservation. Once startup
 	// begins, wait without holding the file lock needed by recovery.
 	runningErr := fmt.Errorf("Schedule %s is already running", id)
-	if s.waiting[id] || s.isRunning(id) {
+	busy := s.waiting[id] || s.isRunning(id)
+	if busy {
 		return nil, runningErr
 	}
 	if ready := s.recovering; ready != nil {

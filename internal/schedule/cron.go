@@ -3,6 +3,7 @@ package schedule
 import (
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -182,6 +183,9 @@ func validateStoredCadence(cadence Cadence) error {
 		if cadence.EveryMs <= 0 {
 			return errors.New("everyMs must be a positive integer")
 		}
+		if cadence.EveryMs > math.MaxInt64/int64(time.Millisecond) {
+			return errors.New("everyMs exceeds the maximum supported duration")
+		}
 		return nil
 	case "cron":
 		if _, err := ParseCron(cadence.Expression); err != nil {
@@ -223,6 +227,11 @@ const (
 // If both day fields are restricted, either may match. If either is wildcarded, both must match.
 func ComputeNextRunAt(cadence Cadence, after time.Time) (time.Time, error) {
 	if cadence.Type == "every" {
+		// Recovery can encounter an invalid saved interval before any write
+		// validates it. A zero or wrapped duration can stall the entire clock.
+		if err := validateStoredCadence(cadence); err != nil {
+			return time.Time{}, err
+		}
 		return after.Add(time.Duration(cadence.EveryMs) * time.Millisecond), nil
 	}
 	cron, err := ParseCron(cadence.Expression)
