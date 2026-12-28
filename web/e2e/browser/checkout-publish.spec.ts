@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test as base } from "../support/fixtures";
@@ -29,15 +30,17 @@ const test = base.extend<{}, { publishForgeDir: string }>({
       const fixture = await mkdtemp(path.join(tmpdir(), "byspace-publish-gh-"));
       try {
         const root = path.resolve(import.meta.dirname, "../../..");
-        const cli = process.platform === "win32" ? "gh.exe" : "gh";
-        execFileSync(
-          "go",
-          ["build", "-o", path.join(fixture, cli), "./internal/server/testdata/publish-gh"],
-          {
+        const suffix = process.platform === "win32" ? ".exe" : "";
+        const cli = path.join(fixture, "gh" + suffix);
+        const prebuilt = path.join(root, ".dev", "bin", "publish-fixture-gh" + suffix);
+        if (existsSync(prebuilt)) {
+          await copyFile(prebuilt, cli);
+        } else {
+          execFileSync("go", ["build", "-o", cli, "./internal/server/testdata/publish-gh"], {
             cwd: root,
             stdio: "pipe",
-          },
-        );
+          });
+        }
         await writeFile(path.join(fixture, "gitconfig"), "");
         await provide(fixture);
       } finally {

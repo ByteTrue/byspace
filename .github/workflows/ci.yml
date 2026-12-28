@@ -457,6 +457,7 @@ jobs:
         run: |
           npm run build:daemon-web-ui
           make build
+          CGO_ENABLED=0 go build -o .dev/bin/publish-fixture-gh ./internal/server/testdata/publish-gh
 
       - name: Verify desktop and compact discovery and build the desktop shard plan
         run: npm exec --workspace=@bytetrue/web -- playwright test --project=browser --project=compact --list --reporter=../scripts/playwright-shard.mjs
@@ -467,6 +468,7 @@ jobs:
           name: e2e-prebuilt
           path: |
             .dev/bin/byspace
+            .dev/bin/publish-fixture-gh
             .dev/browser-tests.json
             web/dist
             web/src/protocol/generated/validation/ws-outbound.aot.ts
@@ -511,7 +513,7 @@ jobs:
           path: .
 
       - name: Make prebuilt daemon binary executable
-        run: chmod +x .dev/bin/byspace
+        run: chmod +x .dev/bin/byspace .dev/bin/publish-fixture-gh
 
       - name: Install Playwright browsers
         timeout-minutes: 10
