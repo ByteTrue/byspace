@@ -37,11 +37,11 @@ func TestSetupBlockedForUntrustedWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	blocked, reason := srv.automationBlocked(wsr.WorkspaceID)
-	if !blocked {
+	_, source, gateErr := srv.automationTarget(wsr.WorkspaceID)
+	if source == nil {
 		t.Fatal("expected the workspace to be blocked")
 	}
-	if reason == "" {
+	if gateErr == nil || gateErr.Error() == "" {
 		t.Fatal("expected an explanation naming the change request")
 	}
 
@@ -70,7 +70,7 @@ func TestSetupAllowedForTrustedWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if blocked, _ := srv.automationBlocked(wsr.WorkspaceID); blocked {
+	if _, _, err := srv.automationTarget(wsr.WorkspaceID); err != nil {
 		t.Fatal("an ordinary workspace must not be blocked")
 	}
 }
@@ -130,6 +130,10 @@ func testCheckoutAutomationAlias(t *testing.T, link func(*testing.T, string, str
 	if err != nil {
 		t.Fatal(err)
 	}
+	old.ApprovedSource = &store.UntrustedSource{CheckoutID: "old", Kind: "change_request", Forge: "gitea", Number: 7, HeadRepository: "unknown repository"}
+	if err := srv.store.UpsertWorkspace(old); err != nil {
+		t.Fatal(err)
+	}
 	archived, err := srv.store.ArchiveWorkspace(old.WorkspaceID, "2026-01-01T00:00:00Z")
 	if err != nil {
 		t.Fatal(err)
@@ -138,14 +142,11 @@ func testCheckoutAutomationAlias(t *testing.T, link func(*testing.T, string, str
 	if err := os.MkdirAll(filepath.Dir(metadata), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(metadata, []byte(`{"version":2,"baseRefName":"main","untrustedSource":{"kind":"change_request","forge":"gitea","number":7,"headRepository":"unknown repository"}}`), 0600); err != nil {
+	if err := os.WriteFile(metadata, []byte(`{"version":2,"baseRefName":"main","untrustedSource":{"checkoutId":"current","kind":"change_request","forge":"gitea","number":7,"headRepository":"unknown repository"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := srv.unarchiveWorkspaceRecord(t.Context(), *archived); err != nil {
 		t.Fatal(err)
-	}
-	if blocked, _ := srv.automationBlocked(old.WorkspaceID); !blocked {
-		t.Fatal("restored session ignored checkout metadata")
 	}
 	status := &recordingSink{}
 	srv.handleWorkspaceSetupProject(t.Context(), status, "workspace.setup.get_status.request", request(t, map[string]any{"workspaceId": old.WorkspaceID, "requestId": "reconnect"}))
@@ -178,29 +179,36 @@ func testCheckoutAutomationAlias(t *testing.T, link func(*testing.T, string, str
 	if response := decodeLastSessionPayload(t, sink, "workspace.setup.run.response"); response["started"] != true {
 		t.Fatalf("approval: %v", response)
 	}
-	srv.setupRunsMu.Lock()
-	run := srv.setupRuns[id]
-	srv.setupRunsMu.Unlock()
-	if run != nil {
-		select {
-		case <-run.done:
-		case <-time.After(10 * time.Second):
-			t.Fatal("setup timeout")
-		}
-	}
+	waitForCondition(t, 10*time.Second, func() bool {
+		poll := &recordingSink{}
+		srv.handleWorkspaceSetupProject(t.Context(), poll, "workspace.setup.get_status.request", request(t, map[string]any{"workspaceId": id, "requestId": "poll"}))
+		result, _ := decodeLastSessionPayload(t, poll, "workspace.setup.get_status.response")["snapshot"].(map[string]any)
+		return result["status"] == "completed"
+	}, "approved setup")
 	if _, err := os.Stat(filepath.Join(repo, "setup-ran")); err != nil {
 		t.Fatal(err)
-	}
-	if blocked, _ := srv.automationBlocked(id); blocked {
-		t.Fatal("approved workspace still blocked")
 	}
 	meta := workspace.ReadWorktreeMetadata(repo)
 	meta.UntrustedSource.CheckoutID = "replacement"
 	if err := workspace.WriteWorktreeMetadata(repo, *meta); err != nil {
 		t.Fatal(err)
 	}
-	if blocked, _ := srv.automationBlocked(id); !blocked {
-		t.Fatal("approval followed a replacement checkout")
+	if _, err := srv.startWorkspaceScript(t.Context(), id, "dev"); err == nil || !strings.Contains(err.Error(), "PR #7") {
+		t.Fatalf("replacement script: %v", err)
+	}
+	stale := &recordingSink{}
+	srv.handleWorkspaceSetupProject(t.Context(), stale, "workspace.setup.run.request", request(t, map[string]any{"requestId": "stale", "workspaceId": id}))
+	if response := decodeLastSessionPayload(t, stale, "workspace.setup.run.response"); response["started"] != false {
+		t.Fatal(response)
+	}
+	meta.UntrustedSource.CheckoutID = "current"
+	if err := workspace.WriteWorktreeMetadata(repo, *meta); err != nil {
+		t.Fatal(err)
+	}
+	status = &recordingSink{}
+	srv.handleWorkspaceSetupProject(t.Context(), status, "workspace.setup.get_status.request", request(t, map[string]any{"workspaceId": id, "requestId": "restored"}))
+	if result := decodeLastSessionPayload(t, status, "workspace.setup.get_status.response"); result["snapshot"].(map[string]any)["status"] != "completed" {
+		t.Fatal(result)
 	}
 }
 
@@ -253,5 +261,22 @@ func TestGiteaCheckoutWithoutHeadIdentity(t *testing.T) {
 	result := decodeLastSessionPayload(t, sink, "workspace.archive.response")
 	if result["error"] != nil || result["directoryLeftBehind"] != nil || result["archivedAt"] == nil {
 		t.Fatalf("teardown was not skipped: %v", result)
+	}
+}
+
+func TestAgentCheckoutPRRequiresConsent(t *testing.T) {
+	repo := t.TempDir()
+	gitInit(t, repo)
+	gitIn(t, repo, "update-ref", "refs/pull/9/head", "HEAD")
+	srv := newIsolatedTestServer(t, t.TempDir())
+	launch, err := srv.createAgentWorktree(t.Context(), repo, &agentWorktreeRequest{Mode: "checkout-pr", PrNumber: 9}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.startWorkspaceScript(t.Context(), launch.workspace.WorkspaceID, "dev"); err == nil || !strings.Contains(err.Error(), "PR #9") {
+		t.Fatalf("unverified agent PR: %v", err)
+	}
+	if err := srv.rollbackAgentWorktree(t.Context(), launch); err != nil {
+		t.Fatal(err)
 	}
 }

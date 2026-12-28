@@ -27,7 +27,10 @@ func checkoutBlock(rec store.WorkspaceRecord) (*store.UntrustedSource, error) {
 	if err != nil {
 		return rec.UntrustedSource, err
 	}
-	if source != nil && !sameSource(source, rec.ApprovedSource) {
+	if source != nil {
+		if sameSource(source, rec.ApprovedSource) {
+			return nil, nil
+		}
 		return source, nil
 	}
 	if rec.UntrustedSource.IsBlocked() && !sameSource(rec.UntrustedSource, rec.ApprovedSource) {

@@ -847,14 +847,41 @@ func readProjectConfig(path string) (map[string]any, *projectConfigRevision, err
 	if config == nil {
 		return nil, nil, errors.New("expected a project config object")
 	}
-	return config, configRevision(info), workspace.ValidateProjectConfig(config)
+	return config, configRevision(info), validateEditorConfig(config)
+}
+
+// The script runner also accepts shorthand strings. The project editor wire
+// schema requires script objects so it can round-trip unknown entry fields.
+func validateEditorConfig(config map[string]any) error {
+	if err := workspace.ValidateProjectConfig(config); err != nil {
+		return err
+	}
+	if raw, present := config["metadataGeneration"]; present {
+		if _, ok := raw.(map[string]any); !ok {
+			return errors.New("metadataGeneration must be an object")
+		}
+	}
+	raw, present := config["scripts"]
+	if !present {
+		return nil
+	}
+	scripts, ok := raw.(map[string]any)
+	if !ok {
+		return errors.New("scripts must be an object")
+	}
+	for name, entry := range scripts {
+		if _, ok := entry.(map[string]any); !ok {
+			return fmt.Errorf("scripts.%s must be an object", name)
+		}
+	}
+	return nil
 }
 
 // Compare and replace as one operation across daemon editors. Keep Git probes
 // and response delivery outside this file transaction.
 func (s *Server) saveProjectConfig(path string, expected *projectConfigRevision, data []byte) (*projectConfigRevision, error) {
-	s.projectConfigMu.Lock()
-	defer s.projectConfigMu.Unlock()
+	unlock := s.lockWorktreeLifecycle(filepath.Dir(path))
+	defer unlock()
 	info, err := os.Stat(path)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -917,7 +944,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 			return
 		}
 	} else {
-		if req.Config == nil || workspace.ValidateProjectConfig(req.Config) != nil {
+		if req.Config == nil || validateEditorConfig(req.Config) != nil {
 			fail(workspace.ConfigErrInvalidConfig, nil)
 			return
 		}
@@ -1664,7 +1691,7 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 		return store.WorkspaceRecord{}, store.ProjectRecord{}, err
 	}
 	rollback := func() error {
-		if intent.Kind != workspace.IntentCheckoutBranch {
+		if intent.Kind != workspace.IntentCheckoutBranch && intent.ChangeRequestNumber == 0 {
 			return workspace.RemoveWorktreeFromDisk(ctx, wtPath)
 		}
 		// The lifecycle lock is held through registration. Roll back a clean,

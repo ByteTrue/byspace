@@ -1,9 +1,13 @@
 package server
 
 import (
+	"context"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestProjectConfigRevision(t *testing.T) {
@@ -24,9 +28,11 @@ func TestProjectConfigRevision(t *testing.T) {
 		return decodeLastSessionPayload(t, sink, "project.config."+op+".response")
 	}
 	read := func() map[string]any { return call("read", nil, nil) }
-	put(`{"worktree":{"setup":123}}`)
-	if result := read(); result["ok"] != false || result["error"].(map[string]any)["code"] != "invalid_project_config" {
-		t.Fatalf("invalid setup: %v", result)
+	for _, raw := range []string{`{"worktree":{"setup":123}}`, `{"metadataGeneration":false}`, `{"scripts":null}`, `{"scripts":{"dev":"echo test"}}`} {
+		put(raw)
+		if result := read(); result["ok"] != false || result["error"].(map[string]any)["code"] != "invalid_project_config" {
+			t.Fatalf("invalid setup: %v", result)
+		}
 	}
 	put(`{"custom":"keep"}`)
 	initial := read()
@@ -71,22 +77,24 @@ func TestLateProjectConfigRefresh(t *testing.T) {
 	if err := os.Remove(root); err != nil {
 		t.Fatal(err)
 	}
-	client := addTestClient(srv)
-	defer removeTestClient(srv, client)
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	conn := dialOpenSession(t, ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", "late")
+	sendSessionAwait(t, ctx, conn, map[string]any{"type": "workspace.list.request", "requestId": "subscribe", "subscribe": map[string]any{}}, "workspace.list.response")
 	file := filepath.Join(root, "byspace.json")
 	check := func(want string) {
 		t.Helper()
-		result, err := srv.queries().workspaceScripts(ws.WorkspaceID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		result := sendSessionAwait(t, ctx, conn, map[string]any{"type": "workspace.script.list.request", "workspaceId": ws.WorkspaceID, "requestId": "list"}, "workspace.script.list.response")
+		scripts := result["scripts"].([]any)
 		if want == "" {
-			if len(result.Scripts) != 0 {
+			if len(scripts) != 0 {
 				t.Fatal(result)
 			}
 			return
 		}
-		if len(result.Scripts) != 1 || result.Scripts[0]["scriptName"] != want {
+		if len(scripts) != 1 || scripts[0].(map[string]any)["scriptName"] != want {
 			t.Fatal(result)
 		}
 	}

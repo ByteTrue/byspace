@@ -32,40 +32,13 @@ func ValidateProjectConfig(config map[string]any) error {
 		if !ok {
 			return fmt.Errorf("worktree: expected an object")
 		}
-		for _, name := range []string{"setup", "teardown"} {
-			value, present := wt[name]
-			if !present {
-				continue
-			}
-			switch commands := value.(type) {
-			case string:
-			case []any:
-				for i, command := range commands {
-					if _, ok := command.(string); !ok {
-						return fmt.Errorf("worktree.%s[%d]: expected a command string", name, i)
-					}
-				}
-			default:
-				return fmt.Errorf("worktree.%s: expected a string or an array of strings", name)
-			}
+		if err := validateWorktreeCommands(wt); err != nil {
+			return err
 		}
 	}
-	if raw, ok := config["setup"]; ok {
-		switch value := raw.(type) {
-		case nil:
-		case string:
-			// A single command is a common shorthand; the node schema accepts it.
-			if strings.TrimSpace(value) == "" {
-				return fmt.Errorf("setup: a string value must not be empty")
-			}
-		case []any:
-			for i, item := range value {
-				if _, isString := item.(string); !isString {
-					return fmt.Errorf("setup[%d]: must be a string", i)
-				}
-			}
-		default:
-			return fmt.Errorf("setup: must be a string or an array of strings")
+	if raw := config["setup"]; raw != nil {
+		if err := validateLifecycleCommands("setup", raw); err != nil {
+			return err
 		}
 	}
 
@@ -135,4 +108,35 @@ func toNumber(value any) (float64, bool) {
 	default:
 		return 0, false
 	}
+}
+
+func validateLifecycleCommands(key string, raw any) error {
+	switch commands := raw.(type) {
+	case string:
+		if key == "setup" && strings.TrimSpace(commands) == "" {
+			return fmt.Errorf("setup: a string value must not be empty")
+		}
+	case []any:
+		for i, item := range commands {
+			if _, ok := item.(string); !ok {
+				return fmt.Errorf("%s[%d]: must be a string", key, i)
+			}
+		}
+	default:
+		return fmt.Errorf("%s: must be a string or an array of strings", key)
+	}
+	return nil
+}
+
+func validateWorktreeCommands(wt map[string]any) error {
+	for _, name := range []string{"setup", "teardown"} {
+		value, ok := wt[name]
+		if !ok {
+			continue
+		}
+		if err := validateLifecycleCommands("worktree."+name, value); err != nil {
+			return err
+		}
+	}
+	return nil
 }

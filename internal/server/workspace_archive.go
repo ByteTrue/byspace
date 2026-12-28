@@ -313,7 +313,13 @@ func (s *Server) removeArchivedWorktree(ctx context.Context, rec store.Workspace
 		return &directoryLeftBehind{Path: target.path, Reason: err.Error()}
 	}
 
-	if source, err := checkoutBlock(rec); err == nil && source == nil {
+	// Teardown runs at the owned root, even when the last workspace was nested.
+	rec.Cwd = target.path
+	source, err := checkoutBlock(rec)
+	if err != nil {
+		return &directoryLeftBehind{Path: target.path, Reason: err.Error()}
+	}
+	if source == nil {
 		if message := s.runWorktreeTeardownCommands(ctx, target.path, rec.WorkspaceID); message != nil {
 			return &directoryLeftBehind{Path: target.path, Reason: *message}
 		}

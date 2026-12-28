@@ -110,14 +110,14 @@ type SetupCommand = WorkspaceSetupSnapshot["detail"]["commands"][number];
 
 const EMPTY_COMMANDS: SetupCommand[] = [];
 
-function BlockedSetupNotice({
+function SetupAction({
   serverId,
   workspaceId,
   source,
 }: {
   serverId: string;
   workspaceId: string;
-  source: NonNullable<WorkspaceSetupSnapshot["blockedSource"]>;
+  source?: WorkspaceSetupSnapshot["blockedSource"];
 }) {
   const { t } = useTranslation();
   const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
@@ -137,23 +137,33 @@ function BlockedSetupNotice({
     }
   }, [connection, t, workspaceId]);
 
+  const action = (
+    <Button
+      variant="secondary"
+      onClick={runSetup}
+      size="sm"
+      disabled={!connection || isRunningSetup}
+    >
+      {isRunningSetup ? <Spinner data-icon="inline-start" /> : null}
+      {source ? t("workspace.setup.blocked.run") : t("common.actions.retry")}
+    </Button>
+  );
   return (
     <>
-      <Alert data-testid="workspace-setup-blocked">
-        <TriangleAlert />
-        <AlertTitle>{t("workspace.setup.blocked.title")}</AlertTitle>
-        <AlertDescription>
-          {t("workspace.setup.blocked.description", {
-            repository: source.headRepository,
-          })}
-        </AlertDescription>
-        <AlertAction>
-          <Button variant="secondary" onClick={runSetup} size="sm" disabled={isRunningSetup}>
-            {isRunningSetup ? <Spinner data-icon="inline-start" /> : null}
-            {t("workspace.setup.blocked.run")}
-          </Button>
-        </AlertAction>
-      </Alert>
+      {source ? (
+        <Alert data-testid="workspace-setup-blocked">
+          <TriangleAlert />
+          <AlertTitle>{t("workspace.setup.blocked.title")}</AlertTitle>
+          <AlertDescription>
+            {t("workspace.setup.blocked.description", {
+              repository: source.headRepository,
+            })}
+          </AlertDescription>
+          <AlertAction>{action}</AlertAction>
+        </Alert>
+      ) : (
+        <div>{action}</div>
+      )}
       {runError ? (
         <Alert variant="destructive">
           <CircleAlert />
@@ -341,7 +351,7 @@ function SetupPanelBody(props: SetupPanelBodyProps) {
   const { snapshot, commands, log } = props;
   if (snapshot?.status === "blocked" && snapshot.blockedSource) {
     return (
-      <BlockedSetupNotice
+      <SetupAction
         serverId={props.serverId}
         workspaceId={props.workspaceId}
         source={snapshot.blockedSource}
@@ -391,6 +401,9 @@ function SetupPanelBody(props: SetupPanelBodyProps) {
       })}
       <StandaloneLogView commands={commands} log={log} />
       <TopLevelSetupError snapshotError={snapshot?.error ?? null} commands={commands} />
+      {snapshot?.status === "failed" && commands.length > 0 ? (
+        <SetupAction serverId={props.serverId} workspaceId={props.workspaceId} />
+      ) : null}
     </div>
   );
 }
@@ -438,6 +451,11 @@ function SetupCommandRow({
             <CommandStatusIcon status={command.status} />
           </span>
           <span className="min-w-0 flex-1 truncate text-sm text-foreground">{command.command}</span>
+          {command.status === "failed" && command.exitCode != null ? (
+            <span className="shrink-0 text-xs text-destructive">
+              {t("workspace.scripts.states.exitCode", { code: command.exitCode })}
+            </span>
+          ) : null}
           {command.durationMs != null ? (
             <span className="shrink-0 text-xs text-muted-foreground">
               {formatDuration(command.durationMs)}

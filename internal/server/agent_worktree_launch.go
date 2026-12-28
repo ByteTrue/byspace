@@ -131,7 +131,18 @@ func (s *Server) createAgentWorktree(ctx context.Context, repo string, req *agen
 		launch.startHead, _ = workspace.Git(ctx, created, "rev-parse", "HEAD")
 	}
 	launch.gitFile, _ = os.Lstat(filepath.Join(created, ".git"))
-	launch.workspace, err = s.registerAgentWorktreeWorkspace(ctx, project, created, verifiedBranch)
+	var source *store.UntrustedSource
+	if req != nil && req.Mode == "checkout-pr" {
+		// This path branches from a local pull ref without asking the forge.
+		plan.Forge = workspace.DetectForge(ctx, repo)
+		plan.ChangeRequestNumber = req.PrNumber
+		plan.UnverifiedHead = true
+		source = changeRequestSource(plan, store.NewWorkspaceID())
+		if err := s.writeCreatedWorktreeMetadata(created, plan, branch, source.CheckoutID); err != nil {
+			return launch, err
+		}
+	}
+	launch.workspace, err = s.registerAgentWorktreeWorkspace(ctx, project, created, verifiedBranch, source)
 	return launch, err
 }
 

@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,11 +30,15 @@ func TestSetupReconnectRetry(t *testing.T) {
  console.log("fixture output");
  const timer=setInterval(()=>{if(fs.existsSync("finish"))clearInterval(timer)},20);
  setTimeout(()=>process.exit(2),15000).unref();`)
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	url := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
+	conn := dialOpenSession(t, ctx, url, "setup")
 	call := func(op string) map[string]any {
 		t.Helper()
-		sink := &recordingSink{}
-		srv.handleWorkspaceSetupProject(t.Context(), sink, "workspace.setup."+op+".request", request(t, map[string]any{"workspaceId": ws.WorkspaceID, "requestId": op}))
-		return decodeLastSessionPayload(t, sink, "workspace.setup."+op+".response")
+		return sendSessionAwait(t, ctx, conn, map[string]any{"type": "workspace.setup." + op + ".request", "workspaceId": ws.WorkspaceID, "requestId": op}, "workspace.setup."+op+".response")
 	}
 	start := func() {
 		t.Helper()
@@ -41,22 +47,20 @@ func TestSetupReconnectRetry(t *testing.T) {
 		}
 	}
 	status := func() map[string]any { return call("get_status")["snapshot"].(map[string]any) }
-	wait := func() {
+	wait := func(want string) {
 		t.Helper()
-		waitForCondition(t, 15*time.Second, func() bool {
-			srv.setupRunsMu.Lock()
-			defer srv.setupRunsMu.Unlock()
-			return srv.setupRuns[ws.WorkspaceID] == nil
-		}, "setup process finished")
+		waitForCondition(t, 15*time.Second, func() bool { return status()["status"] == want }, "setup "+want)
 	}
 	start()
 	waitForFile(t, filepath.Join(root, "starts"))
+	_ = conn.CloseNow()
+	conn = dialOpenSession(t, ctx, url, "setup")
 	start()
 	if snap := status(); snap["status"] != "running" {
 		t.Fatal(snap)
 	}
 	put("finish", "")
-	wait()
+	wait("failed")
 	failed := status()
 	command := failed["detail"].(map[string]any)["commands"].([]any)[0].(map[string]any)
 	if failed["status"] != "failed" || command["exitCode"] != float64(7) || !strings.Contains(command["log"].(string), "fixture output") {
@@ -64,7 +68,7 @@ func TestSetupReconnectRetry(t *testing.T) {
 	}
 	put("byspace.json", `{"worktree":{"setup":["node fixture.cjs"]}}`)
 	start()
-	wait()
+	wait("completed")
 	if snap := status(); snap["status"] != "completed" {
 		t.Fatal(snap)
 	}
