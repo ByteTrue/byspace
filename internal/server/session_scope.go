@@ -552,12 +552,9 @@ func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool
 
 	// Cwd-only creation would infer the ordinary Workspace even when
 	// the session has a grant for just one run on that checkout.
-	if msgType == "agent.create.request" && c.scope.WorkspaceIDs != nil {
-		config, _ := fields["config"].(map[string]any)
-		cwd := resolveScopePath("", scopeFieldString(config, "cwd"))
-		if scopeFieldString(fields, "workspaceId") == "" && c.hasScheduledCheckout(cwd) {
-			return false, "Shared checkout requires a Workspace ID"
-		}
+	scopedCreate := msgType == "agent.create.request" && c.scope.WorkspaceIDs != nil
+	if scopedCreate && c.requiresExplicitWorkspace(fields) {
+		return false, "Shared checkout requires a Workspace ID"
 	}
 
 	if msgType == "project.remove.request" {
@@ -596,7 +593,20 @@ func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool
 	return allowed, reason
 }
 
-func (c *scopeChecker) hasScheduledCheckout(cwd string) bool {
+func (c *scopeChecker) requiresExplicitWorkspace(fields map[string]any) bool {
+	if scopeFieldString(fields, "workspaceId") != "" {
+		return false
+	}
+	config, _ := fields["config"].(map[string]any)
+	requested := scopeFieldString(config, "cwd")
+	cwd := resolveScopePath("", requested)
+	if caller := scopeFieldString(fields, "callerAgentId"); caller != "" {
+		parent := c.server.findAgentRecord(caller)
+		if parent == nil {
+			return true
+		}
+		cwd = resolveChildCwd(parent.Cwd, requested)
+	}
 	for _, ws := range c.workspaces {
 		if ws.IsScheduledLocalRun() && pathutil.AreEquivalent(ws.Cwd, cwd) {
 			return true

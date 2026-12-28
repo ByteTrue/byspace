@@ -85,13 +85,20 @@ func testScopedAgentOwnership(t *testing.T, sharedCheckout bool) {
 		t.Fatal("session changed")
 	}
 
-	sendSessionFrame(t, ctx, reconnected, map[string]any{
-		"type": "agent.create.request", "requestId": "ambiguous",
-		"config": map[string]any{"provider": "mock", "cwd": dirB},
-	})
-	kind, result := readSessionResponseForTestRequest(t, ctx, reconnected, "ambiguous")
-	if kind != "rpc_error" || result["code"] != "access_denied" {
-		t.Fatalf("creation without Workspace ID: %s %v", kind, result["code"])
+	caller := agentB.ID
+	if sharedCheckout {
+		caller = agentA.ID
+	}
+	for _, create := range []map[string]any{
+		{"type": "agent.create.request", "requestId": "ambiguous", "config": map[string]any{"provider": "mock", "cwd": dirB}},
+		{"type": "agent.create.request", "requestId": "inherited", "callerAgentId": caller, "config": map[string]any{"provider": "mock"}},
+	} {
+		id := create["requestId"].(string)
+		sendSessionFrame(t, ctx, reconnected, create)
+		kind, result := readSessionResponseForTestRequest(t, ctx, reconnected, id)
+		if kind != "rpc_error" || result["code"] != "access_denied" {
+			t.Fatalf("%s creation without Workspace ID: %s %v", id, kind, result["code"])
+		}
 	}
 	sendSessionFrame(t, ctx, manager, map[string]any{"type": "agent.list.request", "requestId": "all"})
 	all := readSessionResponseForRequest(t, ctx, manager, "agent.list.response", "all")
