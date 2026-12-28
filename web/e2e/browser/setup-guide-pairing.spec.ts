@@ -3,6 +3,7 @@ import { test, expect, type Page } from "../support/fixtures";
 import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
 import { waitForConnectedHost } from "../support/helpers/hosts";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
+import { submitNewHostOffer } from "../support/helpers/submit-new-host-offer";
 import { startLocalGoRelay } from "../support/helpers/local-go-relay";
 import { openSettings } from "../support/helpers/app";
 import { buildDirectTcpConnection } from "../support/helpers/daemon-registry";
@@ -143,9 +144,11 @@ test("pairs with an offer link", async ({ page }) => {
     await expect(page.getByTestId("pair-link-modal")).toBeVisible();
     await expect(page.getByTestId("pair-link-input")).toHaveValue(/#offer=/);
 
-    await page.getByTestId("pair-link-daemon-password-input").fill(DAEMON_PASSWORD);
-    await page.getByTestId("pair-link-submit").click();
-    await page.getByTestId("host-confirmation-connect").click();
+    await submitNewHostOffer(page, {
+      password: DAEMON_PASSWORD,
+      serverId: SERVER_ID,
+      relayEndpoint: host.relay.endpoint,
+    });
 
     await expectPaired(page, host.relay);
   } finally {
