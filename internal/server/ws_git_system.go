@@ -622,11 +622,18 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 			Method      string `json:"method"`
 			MergeMethod string `json:"mergeMethod"`
 		}
-		_ = json.Unmarshal(raw, &req)
+		parseErr := json.Unmarshal(raw, &req)
 		if req.Method == "" {
 			req.Method = req.MergeMethod
 		}
-		err := workspace.MergePR(ctx, req.Cwd, req.Method)
+		err := parseErr
+		if err == nil {
+			if req.MergeMethod != "" && req.Method != req.MergeMethod {
+				err = fmt.Errorf("conflicting merge methods")
+			} else {
+				err = workspace.MergePR(ctx, req.Cwd, req.Method)
+			}
+		}
 		var errObj any
 		if err != nil {
 			errObj = checkoutErr(err.Error())
@@ -700,13 +707,17 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 		})
 
 	case "checkout.forge.set_auto_merge.request":
-		// `mergeMethod` is optional in the protocol; without it a squash-only repo rejects
-		// the merge because this defaulted to --merge.
 		var autoMergeReq struct {
+			Enabled     *bool  `json:"enabled"`
 			MergeMethod string `json:"mergeMethod"`
 		}
-		_ = json.Unmarshal(raw, &autoMergeReq)
-		err := workspace.SetAutoMerge(ctx, base.Cwd, base.Enabled, autoMergeReq.MergeMethod)
+		err := json.Unmarshal(raw, &autoMergeReq)
+		if err == nil && autoMergeReq.Enabled == nil {
+			err = fmt.Errorf("auto-merge requires an explicit enabled value")
+		}
+		if err == nil {
+			err = workspace.SetAutoMerge(ctx, base.Cwd, *autoMergeReq.Enabled, autoMergeReq.MergeMethod)
+		}
 		var errObj any
 		if err != nil {
 			errObj = checkoutErr(err.Error())
