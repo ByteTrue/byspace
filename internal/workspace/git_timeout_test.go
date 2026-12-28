@@ -19,6 +19,7 @@ func TestGitCommandTimeoutGivesMutationsTheLongBudget(t *testing.T) {
 	for _, args := range [][]string{
 		{"worktree", "add", "-b", "branch", "path"},
 		{"worktree", "remove", "--force", "path"},
+		{"-c", "status.showUntrackedFiles=normal", "worktree", "remove", "--", "path"},
 		{"checkout", "main"},
 		{"merge", "--no-edit", "main"},
 		{"commit", "-m", "message"},

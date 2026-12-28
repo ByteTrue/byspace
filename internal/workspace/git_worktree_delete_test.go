@@ -108,6 +108,7 @@ func assertWorktreePruned(t *testing.T, repo, linked string) {
 
 func TestRemoveCleanWorktreePreservesLateFile(t *testing.T) {
 	repo, linked := testLinkedWorktree(t)
+	runGitTest(t, repo, "config", "status.showUntrackedFiles", "no")
 	marker := filepath.Join(linked, "late.txt")
 	if status := gitOutput(t, linked, "status", "--porcelain"); status != "" {
 		t.Fatal(status)
@@ -118,7 +119,9 @@ func TestRemoveCleanWorktreePreservesLateFile(t *testing.T) {
 	if err == nil {
 		t.Fatal("accepted late edit")
 	}
-	if got, readErr := os.ReadFile(marker); readErr != nil || string(got) != "late edit" {
+	got, readErr := os.ReadFile(marker)
+	kept := readErr == nil && string(got) == "late edit"
+	if !kept {
 		t.Fatalf("lost late edit: %q, %v", got, readErr)
 	}
 	assertFeatureRegistration(t, repo, true)
@@ -145,8 +148,25 @@ func TestRemoveCleanWorktreePreservesUnregisteredResidue(t *testing.T) {
 	if err := RemoveCleanWorktree(t.Context(), repo, linked, func() error { return nil }); err == nil {
 		t.Fatal("missing residual diagnostic")
 	}
-	if got, err := os.ReadFile(marker); err != nil || string(got) != "kept" {
+	got, err := os.ReadFile(marker)
+	kept := err == nil && string(got) == "kept"
+	if !kept {
 		t.Fatalf("lost residue: %q, %v", got, err)
+	}
+	assertFeatureRegistration(t, repo, false)
+}
+
+func TestRemoveCleanWorktreeDropsMissingRegistration(t *testing.T) {
+	repo, linked := testLinkedWorktree(t)
+	if err := os.RemoveAll(linked); err != nil {
+		t.Fatal(err)
+	}
+	assertFeatureRegistration(t, repo, true)
+	if err := RemoveCleanWorktree(t.Context(), repo, linked, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !pathAbsent(linked) {
+		t.Fatal("missing worktree reappeared")
 	}
 	assertFeatureRegistration(t, repo, false)
 }

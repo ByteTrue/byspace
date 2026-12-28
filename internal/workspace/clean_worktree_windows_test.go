@@ -22,7 +22,9 @@ func TestCleanWorktreeWindowsHeldFile(t *testing.T) {
 	if err := RemoveCleanWorktree(t.Context(), repo, linked, func() error { return nil }); err == nil {
 		t.Fatal("reported a held file as removed")
 	}
-	if got, err := os.ReadFile(path); err != nil || string(got) != "in use" {
+	got, err := os.ReadFile(path)
+	kept := err == nil && string(got) == "in use"
+	if !kept {
 		t.Fatalf("lost held file: %q, %v", got, err)
 	}
 	assertFeatureRegistration(t, repo, false)
@@ -44,7 +46,11 @@ func TestCleanWorktreeRetriesEmptyWindowsDirectory(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil || !pathAbsent(path) || checks < 3 {
-		t.Fatalf("empty directory after %d checks: %v", checks, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retriedAndRemoved := checks >= 3 && pathAbsent(path)
+	if !retriedAndRemoved {
+		t.Fatalf("empty directory after %d checks", checks)
 	}
 }

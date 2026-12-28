@@ -18,15 +18,15 @@ func RemoveCleanWorktree(ctx context.Context, repoRoot, path string, guard func(
 	if err := guard(); err != nil {
 		return err
 	}
-	if pathAbsent(path) {
-		return nil
-	}
 	if repoRoot == "" {
 		// A stale owned directory may no longer have a repository.
 		return removeEmptyWorktreeDir(ctx, path, guard)
 	}
-	_, err := runGit(ctx, repoRoot, "worktree", "remove", "--", path)
-	if err == nil && pathAbsent(path) {
+	// Git runs its own status check. A repository that hides untracked files
+	// from status must still protect new work between preflight and removal.
+	_, err := runGit(ctx, repoRoot, "-c", "status.showUntrackedFiles=normal", "worktree", "remove", "--", path)
+	removed := err == nil && pathAbsent(path)
+	if removed {
 		return nil
 	}
 	if err == nil {
@@ -36,11 +36,16 @@ func RemoveCleanWorktree(ctx context.Context, repoRoot, path string, guard func(
 	// Git can unregister the checkout even if Windows could not delete a file.
 	// Never infer deregistration from a missing .git file or a failed listing.
 	listing, listErr := runGit(ctx, repoRoot, "worktree", "list", "--porcelain", "-z")
-	if listErr != nil || listing == "" {
+	unknownRegistration := listErr != nil || listing == ""
+	if unknownRegistration {
 		return errors.Join(err, listErr)
 	}
 	for field := range strings.SplitSeq(listing, "\x00") {
-		if registered, ok := strings.CutPrefix(field, "worktree "); ok && pathutil.AreEquivalent(registered, path) {
+		registered, ok := strings.CutPrefix(field, "worktree ")
+		if !ok {
+			continue
+		}
+		if pathutil.AreEquivalent(registered, path) {
 			return err
 		}
 	}
@@ -76,7 +81,8 @@ func removeEmptyWorktreeDir(ctx context.Context, path string, guard func() error
 			return fmt.Errorf("retaining nonempty worktree directory %s", path)
 		}
 		lastErr = syscall.Rmdir(path)
-		if lastErr == nil || os.IsNotExist(lastErr) {
+		gone := lastErr == nil || os.IsNotExist(lastErr)
+		if gone {
 			return nil
 		}
 	}

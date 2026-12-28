@@ -258,8 +258,17 @@ func TestOrdinaryArchiveRetainsLockedWorktree(t *testing.T) {
 	left, _ := payload["directoryLeftBehind"].(map[string]any)
 	rec, ok := srv.workspaceRecord("locked")
 	reason, _ := left["reason"].(string)
-	if !ok || rec.ArchivedAt == nil || payload["archivedAt"] != *rec.ArchivedAt || payload["error"] != nil || left["path"] != path || reason == "" {
-		t.Fatalf("want committed archive and a retained directory, got %+v", payload)
+	archived := ok && rec.ArchivedAt != nil
+	if !archived {
+		t.Fatalf("archive not persisted: %+v", rec)
+	}
+	acknowledged := payload["archivedAt"] == *rec.ArchivedAt && payload["error"] == nil
+	if !acknowledged {
+		t.Fatalf("archive response: %+v", payload)
+	}
+	warned := left["path"] == path && reason != ""
+	if !warned {
+		t.Fatalf("expected retained directory warning, got %+v", payload)
 	}
 	if _, err := os.Stat(filepath.Join(path, "f.txt")); err != nil {
 		t.Fatal(err)
@@ -291,7 +300,9 @@ func TestOrdinaryArchiveUsesGitIgnoredFileSemantics(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if left, err := srv.archiveWorkspaces(t.Context(), []string{"ignored"}, "2026-02-01T00:00:00Z"); err != nil || left != nil {
+	left, err := srv.archiveWorkspaces(t.Context(), []string{"ignored"}, "2026-02-01T00:00:00Z")
+	removed := err == nil && left == nil
+	if !removed {
 		t.Fatalf("archive: %+v, %v", left, err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {

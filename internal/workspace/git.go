@@ -172,6 +172,12 @@ var gitMutationCommands = map[string]bool{
 }
 
 func gitCommandTimeout(args []string) time.Duration {
+	for len(args) >= 2 {
+		if args[0] != "-c" {
+			break
+		}
+		args = args[2:]
+	}
 	if len(args) == 0 {
 		return gitLocalTimeout
 	}
