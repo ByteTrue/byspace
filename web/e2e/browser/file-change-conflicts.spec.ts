@@ -348,6 +348,79 @@ test.describe("Workspace file change conflicts", () => {
     gate.releaseHeldReadyFileUpdate();
   });
 
+  for (const replacement of [
+    { name: "binary", bytes: Buffer.from([65, 0, 66]) },
+    { name: "oversized", bytes: Buffer.alloc(1024 * 1024 + 1, "x") },
+  ]) {
+    test(`a draft survives a switch to ${replacement.name} content on disk`, async ({
+      page,
+      withWorkspace,
+    }) => {
+      const gate = await installDaemonWebSocketGate(page);
+      const relativePath = "draft.txt";
+      const filePath = await openTrackedFile(page, withWorkspace, {
+        prefix: "file-replaced-",
+        relativePath,
+        content: "before",
+      });
+      await gate.waitForFileSubscription(relativePath);
+      gate.holdNextReadyFileUpdate(relativePath);
+      await writeFile(`${filePath}.tmp`, replacement.bytes);
+      await rename(`${filePath}.tmp`, filePath);
+      await gate.waitForHeldReadyFileUpdate();
+      await replaceEditorText(page, "local draft");
+      await expect(filePane(page).getByText("Save failed", { exact: true })).toBeVisible();
+      gate.releaseHeldReadyFileUpdate();
+      await expectOnlyFileCallout(page, "Couldn't check file on disk");
+      await expect(visibleEditor(page)).toHaveText("local draft");
+      await expect(fileCallout(page).getByRole("button", { name: "Overwrite" })).toHaveCount(0);
+      expect((await readFile(filePath)).equals(replacement.bytes)).toBe(true);
+    });
+  }
+
+  for (const order of ["before", "after"]) {
+    test(`a replacement read ${order} save confirmation keeps the conflicting buffer`, async ({
+      page,
+      withWorkspace,
+    }) => {
+      const gate = await installDaemonWebSocketGate(page);
+      const relativePath = "in-flight.txt";
+      const filePath = await openTrackedFile(page, withWorkspace, {
+        prefix: "file-save-confirmation-",
+        relativePath,
+        content: "before",
+      });
+      await gate.waitForFileSubscription(relativePath);
+      gate.holdNextServerMessage("fs.file.write.response");
+      await replaceEditorText(page, "local draft");
+      await gate.waitForHeldServerMessage("fs.file.write.response");
+      await gate.waitForFileUpdate(relativePath, "ready");
+      await expect.poll(() => readFile(filePath, "utf8")).toBe("local draft");
+
+      const replacement = Buffer.from([65, 0, 66]);
+      gate.holdFileReads(relativePath);
+      await writeFile(`${filePath}.tmp`, replacement);
+      await rename(`${filePath}.tmp`, filePath);
+      await gate.waitForHeldFileRead();
+      const reads = gate.getConnectionRequestCount("file.explorer.request");
+      if (order === "before") {
+        gate.releaseHeldFileRead();
+        await gate.waitForServerMessage("file.explorer.response", reads);
+        gate.releaseHeldServerMessage("fs.file.write.response");
+      } else {
+        const saving = filePane(page).getByText("Saving...", { exact: true });
+        await expect(saving).toBeVisible();
+        gate.releaseHeldServerMessage("fs.file.write.response");
+        await expect(saving).toHaveCount(0);
+        gate.releaseHeldFileRead();
+      }
+
+      await expectOnlyFileCallout(page, "Couldn't check file on disk");
+      await expect(visibleEditor(page)).toHaveText("local draft");
+      expect(await readFile(filePath)).toEqual(replacement);
+    });
+  }
+
   test("a changed file with local edits offers overwrite and a working reload", async ({
     page,
     withWorkspace,

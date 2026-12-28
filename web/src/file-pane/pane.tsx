@@ -27,7 +27,10 @@ import {
   getFileConflictCallout,
   type FileConflictCallout,
 } from "@/file-pane/editor/model";
-import { createFileObservationSource } from "@/file-pane/editor/observation-source";
+import {
+  createFileObservationSource,
+  MAX_EDITABLE_BYTES,
+} from "@/file-pane/editor/observation-source";
 import { FileEditorView } from "@/file-pane/editor/view";
 import { FileSourceView } from "@/file-pane/source/view";
 import type { FileConflictAlertState } from "@/file-pane/conflict-alert";
@@ -263,7 +266,6 @@ export function FilePane({
   const { file: preview, imageAttachment } = resolveFilePreviewLifecycle(previewLifecycle);
   const imagePreviewUri = useAttachmentPreviewUrl(imageAttachment);
   const isRenderable = isRenderablePreview(preview, location.path);
-  const editable = !readOnly && isEditableTextFile(preview);
   const canTogglePreviewMode = isRenderable && !location.lineStart;
   const lineCount =
     preview?.kind === "text" ? (preview.content ?? "").split("\n").length : undefined;
@@ -275,7 +277,7 @@ export function FilePane({
 
   return (
     <FilePanePresentation
-      serverId={serverId}
+      key={JSON.stringify([serverId, readTarget?.cwd, readTarget?.path, readOnly])}
       connection={connection}
       readTarget={readTarget}
       preview={preview}
@@ -287,7 +289,7 @@ export function FilePane({
       previewMode={canTogglePreviewMode ? previewMode : undefined}
       onPreviewModeChange={canTogglePreviewMode ? setPreviewMode : undefined}
       lineCount={lineCount}
-      editable={editable}
+      readOnly={readOnly}
       disconnectedMessage={t("workspace.terminal.hostDisconnected")}
       errorMessage={errorMessage}
       isLoading={isLoading}
@@ -303,12 +305,11 @@ function isRenderablePreview(preview: ExplorerFile | null, path: string): boolea
   return preview?.kind === "text" && filePreviewRenderKind(path) !== null;
 }
 
-function isEditableTextFile(preview: ExplorerFile | null): boolean {
-  return Boolean(preview?.kind === "text" && preview.size <= 1024 * 1024);
+function isEditableTextFile(preview: ExplorerFile | null): preview is TextExplorerFile {
+  return preview?.kind === "text" && preview.size <= MAX_EDITABLE_BYTES;
 }
 
 function FilePanePresentation({
-  serverId,
   connection,
   readTarget,
   preview,
@@ -320,7 +321,7 @@ function FilePanePresentation({
   previewMode,
   onPreviewModeChange,
   lineCount,
-  editable,
+  readOnly,
   disconnectedMessage,
   errorMessage,
   isLoading,
@@ -329,7 +330,6 @@ function FilePanePresentation({
   navigationRevision,
   imagePreviewUri,
 }: {
-  serverId: string;
   connection: Pick<WorkspaceGitClient, "writeFile"> | null;
   readTarget: { cwd: string; path: string } | null;
   preview: ExplorerFile | null;
@@ -341,7 +341,7 @@ function FilePanePresentation({
   previewMode?: "preview" | "source";
   onPreviewModeChange?: (mode: "preview" | "source") => void;
   lineCount?: number;
-  editable: boolean;
+  readOnly: boolean;
   disconnectedMessage: string;
   errorMessage: string | null;
   isLoading: boolean;
@@ -350,6 +350,10 @@ function FilePanePresentation({
   navigationRevision: number;
   imagePreviewUri: string | null;
 }) {
+  // A read-only replacement must not unmount the editor that owns a local draft.
+  // The editor still observes the disk through liveFile for conflict handling.
+  const [retainedPreview, setRetainedPreview] = useState<TextExplorerFile | null>(null);
+  const editorPreview = isEditableTextFile(preview) ? preview : retainedPreview;
   if (!connection && readTarget) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-background" data-testid="workspace-file-pane">
@@ -360,14 +364,14 @@ function FilePanePresentation({
     );
   }
 
-  if (editable && connection && readTarget && preview?.kind === "text") {
+  if (!readOnly && connection && readTarget && editorPreview) {
     return (
       <EditableFilePane
-        key={`${serverId}:${readTarget.cwd}:${readTarget.path}`}
         connection={connection}
         cwd={readTarget.cwd}
         path={readTarget.path}
-        preview={preview as TextExplorerFile}
+        preview={editorPreview}
+        onRetainedPreviewChange={setRetainedPreview}
         liveFile={liveFile}
         onRetryRead={onRetryRead}
         retryingRead={retryingRead}
@@ -434,6 +438,7 @@ function EditableFilePane({
   cwd,
   path,
   preview,
+  onRetainedPreviewChange,
   liveFile,
   onRetryRead,
   retryingRead,
@@ -449,6 +454,7 @@ function EditableFilePane({
   cwd: string;
   path: string;
   preview: TextExplorerFile;
+  onRetainedPreviewChange: (preview: TextExplorerFile | null) => void;
   liveFile: LiveFileModel;
   onRetryRead: () => void;
   retryingRead: boolean;
@@ -495,6 +501,21 @@ function EditableFilePane({
     return () => model.disconnectFileObservations();
   }, [liveFile, model]);
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
+  useEffect(() => {
+    return model.subscribe(() => {
+      const { modified, status, observedVersion } = model.getSnapshot();
+      // A save acknowledgement can precede a pending disk read or leave a
+      // conflict unmodified. Wait for both the write and observation to settle.
+      if (modified) onRetainedPreviewChange(preview);
+      else if (
+        status === "clean" &&
+        observedVersion.status === "ready" &&
+        liveFile.getSnapshot().read.status === "idle"
+      ) {
+        onRetainedPreviewChange(null);
+      }
+    });
+  }, [liveFile, model, onRetainedPreviewChange, preview]);
   const suspendPendingSave = useCallback(() => model.suspendAutosave(), [model]);
   usePublishPanelInstanceAttributes({ modified: snapshot.modified, suspendPendingSave });
   const theme = useThemeObject();
