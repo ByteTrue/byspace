@@ -36,13 +36,14 @@ test("publishes a fresh worktree and sends its selected base when creating a PR"
     git(remote, "init", "--bare", "-b", "main");
     git(repo.path, "remote", "add", "origin", remote);
     git(repo.path, "config", "push.autoSetupRemote", "false");
+    git(repo.path, "config", "branch.autoSetupMerge", "always");
     git(repo.path, "branch", "release/next");
     git(repo.path, "push", "origin", "refs/heads/main", "refs/heads/release/next");
     await openProjectViaDaemon(connection, repo.path);
     const result = await connection.workspaceGit.createBySpaceWorktree({
       cwd: repo.path,
       worktreeSlug: "publish",
-      refName: "release/next",
+      refName: "origin/release/next",
     });
     expect(result.error).toBeFalsy();
     if (!result.workspace) throw new Error("Creation did not return a workspace");
@@ -51,6 +52,7 @@ test("publishes a fresh worktree and sends its selected base when creating a PR"
     await writeFile(path.join(topic, "topic.txt"), "topic change");
     git(topic, "add", "topic.txt");
     git(topic, "commit", "-m", "topic change");
+    expect(git(topic, "for-each-ref", "--format=%(upstream)", "refs/heads/" + branch)).toBe("");
 
     // The browser uses the real daemon for checkout and Push. Stub only the
     // forge-facing replies here. Server integration tests verify real PR RPC

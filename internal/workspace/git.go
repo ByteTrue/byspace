@@ -30,6 +30,7 @@ type CheckoutStatus struct {
 	Cwd           string  `json:"cwd"`
 	IsGit         bool    `json:"isGit"`
 	RepoRoot      *string `json:"repoRoot"`
+	MainRepoRoot  *string `json:"mainRepoRoot,omitempty"`
 	CurrentBranch *string `json:"currentBranch"`
 	DefaultBranch *string `json:"defaultBranch"`
 	IsDirty       *bool   `json:"isDirty"`
@@ -812,7 +813,7 @@ func createWorktree(ctx context.Context, repoCwd, worktreesBaseDir, slug, branch
 		targetBranch = cleanSlug
 	}
 	wtPath := filepath.Join(worktreesBaseDir, filepath.Base(topLevel), cleanSlug)
-	args := []string{"worktree", "add", "-b", targetBranch, wtPath}
+	args := []string{"worktree", "add", "--no-track", "-b", targetBranch, wtPath}
 	if strings.TrimSpace(baseRef) != "" {
 		args = append(args, baseRef)
 	}
@@ -1252,7 +1253,7 @@ func SwitchBranch(ctx context.Context, cwd, branch string, create bool) error {
 		}
 	}
 	if create {
-		_, err := runGit(ctx, cwd, "checkout", "-b", branch)
+		_, err := runGit(ctx, cwd, "checkout", "--no-track", "-b", branch)
 		return err
 	}
 	_, err := runGit(ctx, cwd, "checkout", branch)

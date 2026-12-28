@@ -5210,7 +5210,7 @@ func (s *Server) broadcastCheckoutStatusUpdate(ctx context.Context, cwd string) 
 	// Serving a checkout is the moment to start watching it: the caller here is a workspace being
 	// created or opened, and the user's first edit is what the sidebar is waiting for.
 	s.noteCheckoutSetChanged()
-	st := workspace.GetCheckoutStatus(ctx, cwd, "")
+	st := s.checkoutStatus(ctx, cwd, "")
 	s.storeCheckoutGitRuntimeFromStatus(cwd, st)
 	s.broadcastSessionMsg("checkout_status_update", st)
 }

@@ -265,13 +265,35 @@ func (s *Server) handleFileEntryDelete(ctx context.Context, sink frameSink, raw 
 	})
 }
 
+func (s *Server) checkoutStatus(ctx context.Context, cwd, requestID string) workspace.CheckoutStatus {
+	status := workspace.GetCheckoutStatus(ctx, cwd, requestID)
+	if !status.IsGit || status.RepoRoot == nil ||
+		!workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), *status.RepoRoot).Owned {
+		return status
+	}
+	mainRoot := workspace.WorktreeMainRepoRoot(ctx, *status.RepoRoot)
+	if mainRoot == "" {
+		return status
+	}
+	if status.BaseRef == nil {
+		baseRef := workspace.ResolveDiffBaseRef(ctx, *status.RepoRoot)
+		if baseRef == "" {
+			return status
+		}
+		status.BaseRef = &baseRef
+	}
+	status.MainRepoRoot = &mainRoot
+	status.IsBySpaceOwnedWorktree = true
+	return status
+}
+
 func (s *Server) handleCheckoutStatus(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
 		RequestID string `json:"requestId"`
 		Cwd       string `json:"cwd"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	st := workspace.GetCheckoutStatus(ctx, req.Cwd, req.RequestID)
+	st := s.checkoutStatus(ctx, req.Cwd, req.RequestID)
 	_ = s.sendSessionMsg(ctx, sink, "checkout.get_status.response", st)
 }
 

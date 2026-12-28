@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 )
@@ -38,7 +39,11 @@ func publicationHead(ctx context.Context, cwd string) (string, error) {
 func resolvePushTarget(ctx context.Context, cwd, head string) (pushTarget, error) {
 	config := func(key string) string { return gitConfigValue(ctx, cwd, key) }
 	prefix := "branch." + head + "."
-	upstreamRemote, mergeRef := config(prefix+"remote"), config(prefix+"merge")
+	upstreamRemote := config(prefix + "remote")
+	mergeRef, _ := runGit(ctx, cwd, "config", "--get-all", prefix+"merge")
+	if strings.Contains(mergeRef, "\n") {
+		return pushTarget{}, errors.New("multiple configured upstream branches; push from a terminal")
+	}
 	upstream, remoteBranch := strings.CutPrefix(mergeRef, "refs/heads/")
 	explicitRemote := config(prefix + "pushRemote")
 	hasOrigin := OriginRemoteURL(ctx, cwd) != ""
@@ -57,15 +62,35 @@ func resolvePushTarget(ctx context.Context, cwd, head string) (pushTarget, error
 	}
 
 	if remoteBranch && configuredRemote(upstreamRemote) {
-		if !hasOrigin {
+		if config("remote."+upstreamRemote+".push") != "" {
+			return pushTarget{}, errors.New("configured push refspec and upstream are ambiguous; push from a terminal")
+		}
+		if !hasOrigin && upstream != head {
+			return pushTarget{}, errors.New("Git push settings do not confirm the upstream destination; push from a terminal")
+		}
+		selected := explicitRemote
+		if selected == "" {
+			selected = config("remote.pushDefault")
+		}
+		if selected != "" && selected != upstreamRemote {
+			return pushTarget{}, errors.New("configured push remote differs from upstream; push from a terminal")
+		}
+		if upstream != head {
+			var recordedBase string
+			if meta := worktreeMetadataHint(ctx, cwd); meta != nil {
+				recordedBase = BranchNameFromRef(recordedWorktreeBase(ctx, cwd, meta))
+			}
+			if upstream == recordedBase || upstream == BranchNameFromRef(resolveRepositoryBaseRef(ctx, cwd)) {
+				return pushTarget{}, errors.New("this topic tracks a base branch; set a topic upstream before pushing")
+			}
+		}
+		if !hasOrigin || upstream != head {
 			out, err := runGit(ctx, cwd, "for-each-ref", "--format=%(push:remotename)%00%(push)%00%(upstream)", "refs/heads/"+head)
 			fields := strings.Split(out, "\x00")
-			if err != nil || upstream != head || config("push.default") == "matching" ||
+			if err != nil || config("push.default") == "matching" ||
 				len(fields) != 3 || fields[0] != upstreamRemote || fields[1] == "" || fields[1] != fields[2] {
 				return pushTarget{}, errors.New("Git push settings do not confirm the upstream destination; push from a terminal")
 			}
-		} else if explicitRemote != "" && explicitRemote != upstreamRemote {
-			return pushTarget{}, errors.New("configured push remote differs from upstream; push from a terminal")
 		}
 		return pushTarget{upstreamRemote, upstream, true}, nil
 	}
@@ -81,6 +106,9 @@ func resolvePushTarget(ctx context.Context, cwd, head string) (pushTarget, error
 	}
 	if selected != "" && selected != "origin" {
 		return pushTarget{}, fmt.Errorf("Git is set to push to %q; push from a terminal", selected)
+	}
+	if config("remote.origin.push") != "" {
+		return pushTarget{}, errors.New("configured origin push refspec is ambiguous; push from a terminal")
 	}
 	return pushTarget{"origin", head, true}, nil
 }
@@ -193,6 +221,15 @@ func preparePRPublication(ctx context.Context, cwd, requested string) (repo, hea
 	if target.remote != "origin" || target.branch != head {
 		return "", "", "", errors.New("the configured push target differs from this origin PR's head; create the PR from a terminal")
 	}
+	repo = host + "/" + slug
+	defaultRepo, err := runGH(ctx, cwd, "repo", "set-default", "--view")
+	if err != nil {
+		return "", "", "", fmt.Errorf("read GitHub default repository: %w", err)
+	}
+	if defaultRepo != "" && !strings.EqualFold(defaultRepo, slug) && !strings.EqualFold(defaultRepo, repo) {
+		return "", "", "", errors.New("GitHub's configured PR repository differs from origin; create the PR from a terminal")
+	}
+
 	// A distinct push URL is allowed when it still denotes the same repository
 	// (for example HTTPS for reads and SSH for writes).
 	fetchURL, err := runGit(ctx, cwd, "remote", "get-url", "origin")
@@ -203,8 +240,9 @@ func preparePRPublication(ctx context.Context, cwd, requested string) (repo, hea
 	if err != nil {
 		return "", "", "", err
 	}
+	localMirror := fetchURL == pushURL && (filepath.IsAbs(fetchURL) || strings.HasPrefix(fetchURL, "file://"))
 	for _, endpoint := range []string{fetchURL, pushURL} {
-		if fetchURL == pushURL && (filepath.IsAbs(endpoint) || strings.HasPrefix(endpoint, "file://")) {
+		if localMirror {
 			continue
 		}
 		actual, parsed := parseRemoteLocation(endpoint)
@@ -215,5 +253,18 @@ func preparePRPublication(ctx context.Context, cwd, requested string) (repo, hea
 	if err := pushBranch(ctx, cwd, head, target); err != nil {
 		return "", "", "", err
 	}
-	return host + "/" + slug, head, base, nil
+	if localMirror {
+		// Git accepted the push at the mirror. The forge must resolve the same
+		// head before it can create a PR against the hosted repository.
+		expected, err := runGit(ctx, cwd, "rev-parse", "--verify", "refs/heads/"+head)
+		if err != nil {
+			return "", "", "", err
+		}
+		path := "repos/" + slug + "/git/ref/heads/" + url.PathEscape(head)
+		actual, err := runGH(ctx, cwd, "api", "--hostname", host, path, "--jq", ".object.sha")
+		if err != nil || actual != expected {
+			return "", "", "", errors.New("the hosted repository does not have the published branch commit")
+		}
+	}
+	return repo, head, base, nil
 }

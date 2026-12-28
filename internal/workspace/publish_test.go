@@ -19,9 +19,12 @@ func TestPushDestination(t *testing.T) {
 		withoutOrigin bool
 	}{
 		{name: "explicit HEAD mapping", config: [][]string{{"branch.feature/x.pushRemote", "other"}, {"remote.other.push", "+HEAD:refs/heads/published/x"}}, destination: "published/x"},
-		{name: "existing upstream", config: [][]string{{"branch.feature/x.remote", "other"}, {"branch.feature/x.merge", "refs/heads/tracked/x"}}, destination: "tracked/x"},
+		{name: "existing upstream", config: [][]string{{"branch.feature/x.remote", "other"}, {"branch.feature/x.merge", "refs/heads/tracked/x"}, {"push.default", "upstream"}}, destination: "tracked/x"},
 		{name: "no origin with a confirmed upstream", config: [][]string{{"branch.feature/x.remote", "other"}, {"branch.feature/x.merge", "refs/heads/feature/x"}, {"push.default", "simple"}}, destination: "feature/x", withoutOrigin: true},
 		{name: "no origin with differently named upstream", config: [][]string{{"branch.feature/x.remote", "other"}, {"branch.feature/x.merge", "refs/heads/shared"}}, refusal: "do not confirm", withoutOrigin: true},
+		{name: "conflicting push default with upstream", config: [][]string{{"remote.pushDefault", "other"}, {"branch.feature/x.remote", "origin"}, {"branch.feature/x.merge", "refs/heads/feature/x"}}, refusal: "differs from upstream"},
+		{name: "multiple upstreams", config: [][]string{{"branch.feature/x.remote", "origin"}, {"branch.feature/x.merge", "refs/heads/release/next"}, {"branch.feature/x.merge", "refs/heads/other"}}, refusal: "multiple configured upstream branches"},
+		{name: "implicit differently named upstream", config: [][]string{{"branch.feature/x.remote", "origin"}, {"branch.feature/x.merge", "refs/heads/release/next"}}, refusal: "do not confirm"},
 		{name: "ambiguous remote", config: [][]string{{"remote.pushDefault", "other"}}, refusal: "Git is set to push to"},
 		{name: "multiple push rules", config: [][]string{{"branch.feature/x.pushRemote", "other"}, {"remote.other.push", "HEAD:refs/heads/only/x"}, {"remote.other.push", "HEAD:refs/heads/extra"}}, refusal: "does not name one HEAD destination"},
 	} {

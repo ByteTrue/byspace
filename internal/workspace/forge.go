@@ -502,6 +502,22 @@ func gitHubReviewDecision(value string) any {
 func CreatePR(ctx context.Context, cwd, title, body, base string, draft bool) (string, *int, error) {
 	var out string
 	err := WithCheckoutMutation(ctx, cwd, func() error {
+		if title == "" || body == "" {
+			message, err := runGit(ctx, cwd, "log", "-1", "--no-show-signature", "--format=%s%x00%b", "HEAD", "--")
+			if err != nil {
+				return err
+			}
+			subject, description, _ := strings.Cut(message, "\x00")
+			if title == "" {
+				title = strings.TrimSpace(subject)
+				if title == "" {
+					return errors.New("a pull request title is required")
+				}
+			}
+			if body == "" {
+				body = strings.TrimSpace(description)
+			}
+		}
 		repo, head, baseBranch, err := preparePRPublication(ctx, cwd, base)
 		if err != nil {
 			return err
