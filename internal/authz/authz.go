@@ -80,7 +80,7 @@ func NewOwner() *Authorization { return New(DaemonPermissions) }
 
 // AllowsInbound reports whether a request type may be sent.
 func (a *Authorization) AllowsInbound(messageType string) bool {
-	return a.allows(InboundPermission[messageType], InboundUnrestricted[messageType])
+	return a.allows(messageType, InboundPermission[messageType], InboundUnrestricted[messageType])
 }
 
 // AllowsRequest applies payload-dependent authority before dispatch. Cached provider
@@ -102,7 +102,7 @@ func (a *Authorization) AllowsRequest(messageType string, payload json.RawMessag
 
 // AllowsOutbound reports whether a message type may be delivered.
 func (a *Authorization) AllowsOutbound(messageType string) bool {
-	return a.allows(OutboundPermission[messageType], OutboundUnrestricted[messageType])
+	return a.allows(messageType, OutboundPermission[messageType], OutboundUnrestricted[messageType])
 }
 
 // List returns the permissions held, in protocol order.
@@ -119,18 +119,26 @@ func (a *Authorization) List() []string {
 // Has reports whether one permission is held.
 func (a *Authorization) Has(permission string) bool { return a.permissions[permission] }
 
-// allows applies a requirement: any one of the listed permissions is sufficient, and an
-// operation with neither a requirement nor an explicit "unrestricted" entry is denied.
+// Password changes require every listed grant in both directions. Other operations
+// accept any listed permission or an explicit unrestricted entry.
 //
 // Denying unknown operations is deliberate. The table is generated from the Node source; a
 // message type missing from it is either a new RPC that has not been classified or a typo, and
 // defaulting to "allowed" would turn either into an open door.
-func (a *Authorization) allows(requirements []string, unrestricted bool) bool {
+func (a *Authorization) allows(messageType string, requirements []string, unrestricted bool) bool {
 	if unrestricted {
 		return true
 	}
 	if len(requirements) == 0 {
 		return false
+	}
+	if messageType == "daemon.auth.password.set.request" || messageType == "daemon.auth.password.set.response" {
+		for _, required := range requirements {
+			if !a.Has(required) {
+				return false
+			}
+		}
+		return true
 	}
 	for _, required := range requirements {
 		if a.permissions[required] {

@@ -1484,6 +1484,10 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	// reached the handler. Local connections hold everything, which is what keeps the app
 	// working unchanged. Payload-dependent authorization runs before dispatch.
 	if !s.authorizationForRequest(ctx, sink).AllowsRequest(base.Type, raw) {
+		if base.Type == "daemon.auth.password.set.request" {
+			s.sendDaemonPasswordRPCError(ctx, sink, base.RequestID, "Permission denied", "access_denied")
+			return
+		}
 		if base.Type == "network.tunnel.create_ticket.request" {
 			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 				"requestId": base.RequestID, "requestType": base.Type,

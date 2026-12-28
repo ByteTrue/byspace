@@ -359,6 +359,31 @@ func TestProviderUsageRefreshResponseAllowsManager(t *testing.T) {
 	}
 }
 
+func TestPasswordChangeRequiresBothManagementGrants(t *testing.T) {
+	const request = "daemon.auth.password.set.request"
+	for _, tc := range []struct {
+		name   string
+		grants []string
+		allow  bool
+	}{
+		{"neither", nil, false},
+		{"daemon only", []string{"daemon.manage"}, false},
+		{"access only", []string{"access.manage"}, false},
+		{"both", []string{"daemon.manage", "access.manage"}, true},
+		{"owner", OwnerPermissions(), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := New(tc.grants)
+			if a.AllowsInbound(request) != tc.allow || a.AllowsRequest(request, nil) != tc.allow {
+				t.Errorf("password request: want allowed=%t", tc.allow)
+			}
+			if a.AllowsOutbound("daemon.auth.password.set.response") != tc.allow {
+				t.Errorf("password response: want allowed=%t", tc.allow)
+			}
+		})
+	}
+}
+
 func TestListIsStable(t *testing.T) {
 	a := New([]string{"workspace.write", "daemon.read"})
 	got := a.List()
