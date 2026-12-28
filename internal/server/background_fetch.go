@@ -33,29 +33,40 @@ func (s *Server) startBackgroundGitFetch() {
 	})
 }
 
-// runBackgroundGitFetchOnce fetches every open project repository once.
+// runBackgroundGitFetchOnce refreshes idle repositories. A busy checkout
+// is retried on the next scheduled pass, never in a loop behind a foreground write.
 func (s *Server) runBackgroundGitFetchOnce() {
-	// The fetch itself can block for the network timeout; it must not hold the server lock or an
-	// unpushed workspace list would freeze the UI for the length of a stalled connection.
-	repos := s.backgroundGitFetchTargets()
-	for _, repo := range repos {
+	s.forEachIdleGitRepository(func(ctx context.Context, repo string) {
+		if strings.TrimSpace(workspace.OriginRemoteURL(ctx, repo)) == "" {
+			return
+		}
+		_, _, err := workspace.FetchRemote(ctx, repo)
+		shuttingDown := s.backgroundContext().Err() != nil
+		if err != nil && !shuttingDown {
+			fmt.Fprintf(os.Stderr, "git fetch: %s: %v\n", repo, err)
+		}
+	})
+}
+
+func (s *Server) forEachIdleGitRepository(refresh func(context.Context, string)) {
+	// Snapshot the project list before doing network work without the server lock.
+	parent := s.backgroundContext()
+	for _, repo := range s.backgroundGitFetchTargets() {
 		select {
 		case <-s.pollStop:
 			return
+		case <-parent.Done():
+			return
 		default:
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), workspace.GitNetworkTimeout)
-		if strings.TrimSpace(workspace.OriginRemoteURL(ctx, repo)) == "" {
-			cancel()
-			continue
-		}
-		_, _, err := workspace.FetchRemote(ctx, repo)
+		ctx, cancel := context.WithTimeout(parent, workspace.GitNetworkTimeout)
+		// A busy or unavailable repository is a normal skip for this best-effort
+		// poll. Only report fetch errors from inside the acquired gate.
+		_ = workspace.WithCheckoutMutation(ctx, repo, func() error {
+			refresh(ctx, repo)
+			return nil
+		})
 		cancel()
-		if err != nil {
-			// Logged once per repository per cycle instead of per workspace: the same unreachable
-			// remote failing five times in a row is one fact, not five.
-			fmt.Fprintf(os.Stderr, "git fetch: %s: %v\n", repo, err)
-		}
 	}
 }
 
