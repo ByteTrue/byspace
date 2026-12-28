@@ -22,6 +22,14 @@ func TestEditorSaveReportsMissingWithoutRecreatingFile(t *testing.T) {
 	if revision == "" || file["content"] != "initial\r\n" {
 		t.Fatalf("open: %+v", opened)
 	}
+	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{
+		"type": "fs.file.subscribe.request", "requestId": "subscribe", "subscriptionId": "watch", "cwd": f.dirA, "path": name,
+	})
+	sub := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "fs.file.subscribe.response", "subscribe")
+	initial, _ := sub["initial"].(map[string]any)
+	if initial["revision"] != revision {
+		t.Fatalf("initial version = %+v", initial)
+	}
 	if err := os.Remove(disk); err != nil {
 		t.Fatal(err)
 	}
@@ -29,11 +37,13 @@ func TestEditorSaveReportsMissingWithoutRecreatingFile(t *testing.T) {
 		"type": "fs.file.write.request", "requestId": "save", "cwd": f.dirA, "path": name,
 		"content": "local draft\r\n", "expectedModifiedAt": file["modifiedAt"], "expectedRevision": revision,
 	})
-	saved := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "fs.file.write.response", "save")
-	result, _ := saved["result"].(map[string]any)
+	result, missing := readSaveAndObservation(t, f, "save", "conflict")
+	if missing["status"] != "missing" {
+		t.Fatalf("observed deletion = %+v", missing)
+	}
 	version, _ := result["version"].(map[string]any)
 	if result["status"] != "conflict" || version["status"] != "missing" || version["path"] != name || version["cwd"] != f.dirA {
-		t.Errorf("save after deletion = %+v", saved)
+		t.Errorf("save after deletion = %+v", result)
 	}
 	if _, err := os.Lstat(disk); !os.IsNotExist(err) {
 		t.Fatalf("deleted file was recreated, stat = %v", err)
@@ -41,34 +51,54 @@ func TestEditorSaveReportsMissingWithoutRecreatingFile(t *testing.T) {
 
 	// After the file is explicitly restored, the editor can save the draft
 	// against a new version. The observer should publish that same revision.
-	if err := os.WriteFile(disk, []byte("restored"), 0o600); err != nil {
+	replacement := filepath.Join(f.dirA, "replacement")
+	if err := os.WriteFile(replacement, []byte("restored"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{
-		"type": "fs.file.subscribe.request", "requestId": "subscribe", "subscriptionId": "watch", "cwd": f.dirA, "path": name,
-	})
-	sub := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "fs.file.subscribe.response", "subscribe")
-	initial, _ := sub["initial"].(map[string]any)
-	restored, _ := initial["revision"].(string)
-	if initial["status"] != "ready" || restored == "" || restored == revision {
-		t.Fatalf("restored version = %+v", sub)
+	if err := os.Rename(replacement, disk); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.PollSubscriptionsOnce(f.ctx)
+	update := readUntilSessionType(t, f.ctx, f.scopedWS, "fs.file.update", "")
+	ready, _ := update["version"].(map[string]any)
+	restored, _ := ready["revision"].(string)
+	if ready["status"] != "ready" || restored == "" || restored == revision {
+		t.Fatalf("restored version = %+v", update)
 	}
 	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{
 		"type": "fs.file.write.request", "requestId": "retry", "cwd": f.dirA, "path": name,
-		"content": "local draft\r\n", "expectedModifiedAt": initial["modifiedAt"], "expectedRevision": restored,
+		"content": "local draft\r\n", "expectedModifiedAt": ready["modifiedAt"], "expectedRevision": restored,
 	})
-	retry := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "fs.file.write.response", "retry")
-	written, _ := retry["result"].(map[string]any)
-	if written["status"] != "written" || written["revision"] == restored {
-		t.Fatalf("retry = %+v", retry)
+	written, observed := readSaveAndObservation(t, f, "retry", "written")
+	if written["revision"] == restored {
+		t.Fatalf("unchanged revision: %+v", written)
 	}
 	requireScopedFileBytes(t, disk, "local draft\r\n")
-	f.srv.PollSubscriptionsOnce(f.ctx)
-	update := readUntilSessionType(t, f.ctx, f.scopedWS, "fs.file.update", "")
-	observed, _ := update["version"].(map[string]any)
-	if update["subscriptionId"] != "watch" || observed["revision"] != written["revision"] || observed["status"] != "ready" {
-		t.Fatalf("observed = %+v, saved = %+v", update, written)
+	if observed["revision"] != written["revision"] || observed["status"] != "ready" {
+		t.Fatalf("observed = %+v, saved = %+v", observed, written)
 	}
 	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": "fs.file.unsubscribe.request", "requestId": "close", "subscriptionId": "watch"})
 	readSessionResponseForRequest(t, f.ctx, f.scopedWS, "fs.file.unsubscribe.response", "close")
+}
+
+// The poller can send an update before the write response. Keep both.
+func readSaveAndObservation(t *testing.T, f *sessionScopeFixture, id, status string) (result, observed map[string]any) {
+	t.Helper()
+	for result == nil || observed == nil {
+		_, frame, err := f.scopedWS.Read(f.ctx)
+		if err != nil {
+			t.Fatalf("%s: %v, result = %+v, observed = %+v", id, err, result, observed)
+		}
+		if resp, ok := matchSessionFrame(frame, "fs.file.write.response", ""); ok && resp["requestId"] == id {
+			result, _ = resp["result"].(map[string]any)
+			if result["status"] != status {
+				t.Fatalf("%s: %+v", id, resp)
+			}
+			f.srv.PollSubscriptionsOnce(f.ctx)
+		}
+		if update, ok := matchSessionFrame(frame, "fs.file.update", ""); ok && update["subscriptionId"] == "watch" {
+			observed, _ = update["version"].(map[string]any)
+		}
+	}
+	return result, observed
 }

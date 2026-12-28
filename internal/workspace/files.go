@@ -252,7 +252,7 @@ func ReadFileWithLimit(root, relPath string, maxBytes int) (*FileContent, error)
 }
 
 // ReadFileIfImageChanged omits image bytes only after checking scope, size and actual
-// contents. The editor revision (size and mtime) can survive a same-size rewrite.
+// contents. Images use the content digest alone so a timestamp change can reuse bytes.
 func ReadFileIfImageChanged(root, relPath string, maxBytes int, ifImageDigest string) (*FileContent, error) {
 	if filepath.IsAbs(relPath) {
 		absRoot, err := filepath.Abs(root)
