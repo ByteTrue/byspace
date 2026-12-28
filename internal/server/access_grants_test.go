@@ -30,16 +30,24 @@ func TestPasswordGrantsFollowLiveAccountEdits(t *testing.T) {
 		})
 	}
 
-	for _, grant := range both {
-		update("grant-"+grant, []string{grant})
-		setPassword(grant)
-		kind, denied := readSessionResponseForTestRequest(t, ctx, manager, grant)
-		accessDenied := kind == "rpc_error" && denied["code"] == "access_denied"
+	for _, tc := range []struct {
+		id     string
+		grants []string
+	}{
+		{"daemon-only", []string{"daemon.manage"}},
+		{"access-only", []string{"access.manage"}},
+		{"neither", []string{"daemon.read"}},
+	} {
+		update("grant-"+tc.id, tc.grants)
+		setPassword(tc.id)
+		kind, denied := readSessionResponseForTestRequest(t, ctx, manager, tc.id)
+		accessDenied := kind == "rpc_error" && denied["code"] == "access_denied" &&
+			denied["requestType"] == "daemon.auth.password.set.request" && denied["error"] == "Permission denied"
 		if !accessDenied {
-			t.Fatalf("%s alone: unexpected error %v", grant, denied["error"])
+			t.Fatalf("%s: unexpected %s response: %v", tc.id, kind, denied)
 		}
 		if srv.Store().DaemonPasswordHash() != "" {
-			t.Fatalf("%s alone persisted a password", grant)
+			t.Fatalf("%s persisted a password", tc.id)
 		}
 	}
 	update("restore", both)
