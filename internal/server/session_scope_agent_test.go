@@ -33,6 +33,7 @@ func TestSessionScopeAgentOwnershipAfterReconnect(t *testing.T) {
 	// A directory shared with A does not establish the missing workspace identity.
 	unassigned := agentA
 	unassigned.ID, unassigned.WorkspaceID = "33333333-3333-4333-8333-333333333333", ""
+	unassigned.Persistence = &store.AgentPersistenceHandle{Provider: "fixture", SessionID: "unassigned"}
 	for _, agent := range []store.AgentRecord{agentA, agentB, unassigned} {
 		if err := srv.store.UpsertAgent(agent); err != nil {
 			t.Fatal(err)
@@ -58,7 +59,8 @@ func TestSessionScopeAgentOwnershipAfterReconnect(t *testing.T) {
 	waitForSinkReleased(t, srv, sink)
 	reconnected := startDeviceProofHandshake(t, ctx, url, "limited", pub, key, nil)
 	readUntilSessionType(t, ctx, reconnected, "status", "server_info")
-	if srv.clientSessionID(connectionSinkForClientID(t, srv, "limited")) != sessionID {
+	sink = connectionSinkForClientID(t, srv, "limited")
+	if srv.clientSessionID(sink) != sessionID {
 		t.Fatal("session changed")
 	}
 
@@ -74,12 +76,17 @@ func TestSessionScopeAgentOwnershipAfterReconnect(t *testing.T) {
 	}
 
 	sendSessionFrame(t, ctx, reconnected, map[string]any{"type": "agent.get.request", "requestId": "allowed", "agentId": agentA.ID})
-	readSessionResponseForRequest(t, ctx, reconnected, "agent.get.response", "allowed")
+	allowed := readSessionResponseForRequest(t, ctx, reconnected, "agent.get.response", "allowed")
+	visible, _ := allowed["agent"].(map[string]any)
+	if visible["id"] != agentA.ID {
+		t.Fatalf("allowed read = %v, want agent A", visible["id"])
+	}
 	for _, request := range []map[string]any{
 		{"type": "agent.get.request", "requestId": "other", "agentId": agentB.ID},
 		{"type": "agent.get.request", "requestId": "unassigned", "agentId": unassigned.ID},
 		{"type": "agent.import.request", "requestId": "no-target", "providerId": "fixture", "providerHandleId": "missing"},
 		{"type": "agent.resume.request", "requestId": "unknown", "handle": map[string]any{"provider": "fixture", "sessionId": "missing"}},
+		{"type": "agent.resume.request", "requestId": "resume", "handle": map[string]any{"provider": "fixture", "sessionId": "unassigned"}},
 	} {
 		id := request["requestId"].(string)
 		sendSessionFrame(t, ctx, reconnected, request)
@@ -93,33 +100,45 @@ func TestSessionScopeAgentOwnershipAfterReconnect(t *testing.T) {
 			"type": "agent.update.request", "requestId": rec.ID,
 			"agentId": rec.ID, "name": "Updated " + rec.ID,
 		})
-		readSessionResponseForRequest(t, ctx, manager, "agent.update.response", rec.ID)
+		updated := readSessionResponseForRequest(t, ctx, manager, "agent.update.response", rec.ID)
+		if updated["accepted"] != true {
+			t.Fatalf("manager update for %s failed: %v", rec.ID, updated["error"])
+		}
 	}
-	event := readUntilSessionType(t, ctx, reconnected, "agent_update", "")
-	agent, _ := event["agent"].(map[string]any)
-	if got := agent["id"]; got != agentA.ID {
-		t.Errorf("first update = %s, want A", got)
+	expectUpdate := func(want string) {
+		t.Helper()
+		event := readUntilSessionType(t, ctx, reconnected, "agent_update", "")
+		agent, _ := event["agent"].(map[string]any)
+		if got := agent["id"]; got != want {
+			t.Fatalf("agent update = %v, want %s", got, want)
+		}
 	}
-}
+	expectUpdate(agentA.ID)
 
-func TestSessionScopeAgentEventWithoutStoredRecord(t *testing.T) {
-	srv := newIsolatedTestServer(t, t.TempDir())
-	dir := t.TempDir()
-	_, ws, err := srv.store.EnsureWorkspaceForCwd(dir)
-	if err != nil {
-		t.Fatal(err)
+	// Upserts can arrive before their record is available to the store lookup.
+	sendUpdate := func(id, workspaceID string) {
+		t.Helper()
+		agent := map[string]any{"id": id, "cwd": dirA}
+		if workspaceID != "" {
+			agent["workspaceId"] = workspaceID
+		}
+		if err := srv.sendSessionMsg(ctx, sink, "agent_update", map[string]any{"kind": "upsert", "agent": agent}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	event := map[string]any{"agentId": "44444444-4444-4444-8444-444444444444", "cwd": dir}
-	scope := &sessionAccessScope{PathPrefixes: []string{dir}}
-	if _, ok := srv.scopeOutboundMessageForScope(scope, "agent_stream", event); !ok {
-		t.Fatal("path-only scope dropped a matching directory")
+	const missing = "44444444-4444-4444-8444-444444444444"
+	const assigned = "55555555-5555-4555-8555-555555555555"
+	sendUpdate(missing, "")
+	sendUpdate(assigned, a.WorkspaceID)
+	expectUpdate(assigned)
+
+	sendSessionFrame(t, ctx, manager, map[string]any{
+		"type": "access.session.set_scope.request", "requestId": "path-only", "sessionId": sessionID,
+		"scope": map[string]any{"pathPrefixes": []string{dirA}},
+	})
+	if readSessionResponseForRequest(t, ctx, manager, "access.session.set_scope.response", "path-only")["updated"] != true {
+		t.Fatal("path-only scope not applied")
 	}
-	scope.WorkspaceIDs = []string{ws.WorkspaceID}
-	if _, ok := srv.scopeOutboundMessageForScope(scope, "agent_stream", event); ok {
-		t.Fatal("workspace scope accepted an event without a workspace ID")
-	}
-	event["workspaceId"] = ws.WorkspaceID
-	if _, ok := srv.scopeOutboundMessageForScope(scope, "agent_stream", event); !ok {
-		t.Fatal("workspace scope dropped an event with a matching workspace ID")
-	}
+	sendUpdate(missing, "")
+	expectUpdate(missing)
 }
