@@ -22,6 +22,11 @@ const jiti = createJiti(import.meta.url, {
 });
 const { normalizeRelayEndpointAddress } = await jiti.import("../web/src/hosts/relay-endpoints.ts");
 
+const { submitNewHostOffer } = await jiti.import(
+  "../web/e2e/support/helpers/submit-new-host-offer.ts",
+);
+const SERVER_ID = "deploy-pairing-smoke";
+
 // Throwaway: the temp home is deleted, and the password only guards a daemon that lives for this
 // run. Keeping it fixed makes the log easy to read when the step fails.
 const PASSWORD = "deploy-pairing-smoke";
@@ -153,7 +158,7 @@ try {
     cwd: repoRoot,
     env: {
       ...env,
-      BYSPACE_SERVER_ID: "deploy-pairing-smoke",
+      BYSPACE_SERVER_ID: SERVER_ID,
       BYSPACE_DISABLE_HOME_WORKSPACE: "1",
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -192,8 +197,11 @@ try {
   try {
     await page.goto(offerUrl, { waitUntil: "domcontentloaded", timeout: 60_000 });
     await page.getByTestId("pair-link-modal").waitFor({ state: "visible", timeout: 30_000 });
-    await page.getByTestId("pair-link-daemon-password-input").fill(PASSWORD);
-    await page.getByTestId("pair-link-submit").click();
+    await submitNewHostOffer(page, {
+      password: PASSWORD,
+      serverId: SERVER_ID,
+      relayEndpoint: relayHost,
+    });
     await page.getByTestId("sidebar-settings").waitFor({ state: "visible", timeout: 60_000 });
     console.log(`paired with ${origin} through ${relayHost}`);
   } catch (error) {
