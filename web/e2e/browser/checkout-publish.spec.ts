@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test as base } from "../support/fixtures";
 import { gotoWorkspace } from "../support/helpers/launcher";
@@ -11,6 +11,14 @@ import {
 } from "../support/helpers/new-workspace";
 import { createTempGitRepo } from "../support/helpers/workspace";
 import { waitForWorkspaceTabsVisible } from "../support/helpers/workspace-tabs";
+
+const isolatedGit = {
+  GIT_ALLOW_PROTOCOL: "file",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: devNull,
+  GIT_CONFIG_COUNT: "0",
+  GIT_CONFIG_PARAMETERS: "",
+};
 
 const test = base.extend<{}, { publishForgeDir: string }>({
   publishForgeDir: [
@@ -39,7 +47,7 @@ const test = base.extend<{}, { publishForgeDir: string }>({
     async ({ publishForgeDir }, provide) => {
       await provide({
         PATH: publishForgeDir + path.delimiter + (process.env.PATH ?? ""),
-        GIT_ALLOW_PROTOCOL: "file",
+        ...isolatedGit,
         BYSPACE_TEST_FORGE_CALLS: path.join(publishForgeDir, "calls.txt"),
         BYSPACE_TEST_FORGE_DEFAULT: "",
       });
@@ -51,6 +59,7 @@ const test = base.extend<{}, { publishForgeDir: string }>({
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, {
     cwd,
+    env: { ...process.env, ...isolatedGit },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
