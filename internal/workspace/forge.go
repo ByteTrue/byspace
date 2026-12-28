@@ -1084,9 +1084,11 @@ func decodeForgeItems(raw, kind string, fields forgeSearchFields) ([]ForgeSearch
 			continue
 		}
 		// tea can render the repository index as text.
-		number, err := strconv.Atoi(strings.TrimSpace(fmt.Sprint(row[fields.number])))
+		rawNumber := fmt.Sprint(row[fields.number])
+		numberText := strings.TrimSpace(rawNumber)
+		number, err := strconv.Atoi(numberText)
 		if err != nil || number <= 0 {
-			return nil, fmt.Errorf("invalid %s %s: %v", kind, fields.number, row[fields.number])
+			return nil, fmt.Errorf("invalid %s %s: %s", kind, fields.number, rawNumber)
 		}
 		item := ForgeSearchItem{
 			Kind:      kind,

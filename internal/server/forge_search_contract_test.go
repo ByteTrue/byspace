@@ -99,8 +99,11 @@ func TestForgeSearchRejectsMalformedIndex(t *testing.T) {
 		{Args: "issues list", Prefix: true, Stdout: `[{"index":"7x","title":"Issue","url":"https://codeberg.org/acme/app/issues/7"}]`},
 	})
 	items, err := workspace.SearchIssuesAndPullRequests(t.Context(), repo, "", 20, []string{"issue"})
-	if err == nil || len(items) != 0 {
-		t.Fatalf("expected malformed index rejection, got %+v, %v", items, err)
+	if err == nil || err.Error() != "invalid issue index: 7x" {
+		t.Fatalf("expected malformed index rejection, got %v", err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("unexpected search results: %+v", items)
 	}
 }
 
