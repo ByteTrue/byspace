@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.38.0 - 2026-12-28
+
+**Upgrade the app and daemon together.** The old single-Relay configuration and saved Host routes have no automatic migration. Save custom Relay settings before upgrading, then reconfigure endpoints and pair affected devices again.
+
+### Added
+
+- Added multiple Relay endpoints per daemon, each with its own pairing link and connection status
+- Added per-device route ordering and an option to pin a Host to one route without fallback
+- Added device invitations, access policies and connected client management
+- Added an MCP server with tool approvals and settings for connecting external clients
+- Added optional OMP and Muse providers
+- Added a six-second Undo window when archiving one or more workspaces
+- Added folder browsing and search on the selected Host when opening a project
+- Added per-device notification preferences and an option to hide previews
+- Added Host settings for choosing models and instructions for workspace names, commits and pull requests
+
+### Improved
+
+- Chief now delivers the idle checkpoint on the next provider turn without rotating the session
+- Archived imports can be reopened from the session picker
+- Chat now groups consecutive images into thumbnails and opens the original for zooming
+- Cached messages stay visible while chat history syncs
+- Automatic connections now follow saved route priority instead of switching to the lowest latency
+- Revoking access now closes associated Host links and tunnels
+
+### Fixed
+
+- Fixed backups missing projects and schedules during restore
+- Fixed failed settings and label writes being reported as successful
+- Fixed duplicate Codex replies after reconnecting or reloading a chat
+- Fixed repeated subagent updates flooding the Relay when nothing changed
+- Fixed worktree setup timing out on large Windows checkouts
+- Fixed Windows terminals ignoring the configured shell and mishandling Escape and Alt keys
+- Fixed Pi session refresh missing changes made in an external terminal
+
 ## 0.37.1 - 2026-12-19
 
 ### Added
