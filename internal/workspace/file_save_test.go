@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -30,7 +31,76 @@ func requireOnlyDraft(t *testing.T, root, want string) {
 	}
 	got, err := os.ReadFile(filepath.Join(root, draftName))
 	if err != nil || string(got) != want {
-		t.Fatalf("draft = %q, %v, want %q", got, err, want)
+		t.Fatalf("draft bytes differ (got %d, want %d), read error = %v", len(got), len(want), err)
+	}
+}
+
+func TestEditorSaveByteLimit(t *testing.T) {
+	root, file := openDraft(t)
+	exact := strings.Repeat("é", 512*1024)
+	result := WriteFile(root, draftName, exact+"x", file.ModifiedAt, "")
+	if result.Status != "error" || result.Error != "File is too large to edit" {
+		t.Fatalf("oversize draft = %+v", result)
+	}
+	requireOnlyDraft(t, root, "one\r\n")
+	result = WriteFile(root, draftName, exact, "", file.Revision)
+	if result.Status != "written" || result.Size != 1048576 {
+		t.Fatalf("exact limit = %+v", result)
+	}
+	requireOnlyDraft(t, root, exact)
+	result = WriteFile(root, draftName, "", "", result.Revision)
+	if result.Status != "written" || result.Size != 0 {
+		t.Fatalf("emptying limit-sized file = %+v", result)
+	}
+	requireOnlyDraft(t, root, "")
+}
+
+func TestEditorSaveRefusesNonEditableText(t *testing.T) {
+	const tooLarge = "File is too large to edit"
+	const binary = "Binary files cannot be edited"
+	prefix := strings.Repeat("a", 8192)
+	for _, tc := range []struct{ name, disk, draft, want string }{
+		{"oversize disk", strings.Repeat("a", 1048577), "small", tooLarge},
+		{"invalid disk suffix", prefix + "\xff", "small", binary},
+		{"binary disk suffix", prefix + "\x00", "small", binary},
+		{"control bytes on disk", "abc\x01\x02", "small", binary},
+		{"invalid draft", "old", "a\xff", binary},
+		{"binary draft", "old", "a\x00b", binary},
+		{"control bytes in draft", "old", "abc\x7f\x01", binary},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, draftName), []byte(tc.disk), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			version := StatFileVersion(root, draftName)
+			if version.Status != "ready" {
+				t.Fatalf("version = %+v", version)
+			}
+			result := WriteFile(root, draftName, tc.draft, "", version.Revision)
+			if result.Status != "error" || result.Error != tc.want {
+				t.Errorf("save = %+v", result)
+			}
+			requireOnlyDraft(t, root, tc.disk)
+		})
+	}
+}
+
+func TestEditorSaveUnconditionalCreateAndOverwrite(t *testing.T) {
+	root := t.TempDir()
+	if result := WriteFile(root, draftName, "\x00", "", ""); result.Status != "error" {
+		t.Fatalf("binary create = %+v", result)
+	}
+	if _, err := os.Stat(filepath.Join(root, draftName)); !os.IsNotExist(err) {
+		t.Fatalf("refused create left an entry: %v", err)
+	}
+	// Exactly 30% control bytes is still text.
+	const text = "abcdefg\x01\x02\x03"
+	for _, content := range []string{text, "plain\t\r\n"} {
+		if result := WriteFile(root, draftName, content, "", ""); result.Status != "written" {
+			t.Fatalf("unconditional write = %+v", result)
+		}
+		requireOnlyDraft(t, root, content)
 	}
 }
 
@@ -125,7 +195,7 @@ func testSaveFailure(t *testing.T, step string) {
 }
 
 func TestEditorSaveRechecksBeforeCommit(t *testing.T) {
-	for _, change := range []string{"delete", "replace"} {
+	for _, change := range []string{"delete", "replace", "binary"} {
 		t.Run(change, func(t *testing.T) { testChangeDuringSave(t, change) })
 	}
 }
@@ -145,12 +215,22 @@ func testChangeDuringSave(t *testing.T, change string) {
 		if change == "delete" {
 			return n, os.Remove(path)
 		}
+		if change == "binary" {
+			return n, os.WriteFile(path, []byte("a\x00b"), 0o640)
+		}
 		if err := os.WriteFile(path, []byte("two\r\n"), 0o640); err != nil {
 			return n, err
 		}
 		return n, os.Chtimes(path, before.ModTime(), before.ModTime())
 	}
 	result := saveFile(root, draftName, "local", file.ModifiedAt, file.Revision, saveOps{write: write, rename: (*os.Root).Rename})
+	if change == "binary" {
+		if result.Status != "error" || result.Error != "Binary files cannot be edited" {
+			t.Fatalf("save after binary replacement = %+v", result)
+		}
+		requireOnlyDraft(t, root, "a\x00b")
+		return
+	}
 	disk := StatFileVersion(root, draftName)
 	if result.Status != "conflict" || result.Version == nil || *result.Version != disk {
 		t.Fatalf("save after %s = %+v, disk = %+v", change, result, disk)

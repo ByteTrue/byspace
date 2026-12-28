@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"net"
 	"path/filepath"
@@ -163,15 +164,24 @@ func (s *Server) handleFileUnsubscribe(ctx context.Context, sink frameSink, raw 
 
 func (s *Server) handleFileWrite(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var req struct {
-		RequestID          string `json:"requestId"`
-		Cwd                string `json:"cwd"`
-		Path               string `json:"path"`
-		Content            string `json:"content"`
-		ExpectedModifiedAt string `json:"expectedModifiedAt"`
-		ExpectedRevision   string `json:"expectedRevision"`
+		RequestID          string          `json:"requestId"`
+		Cwd                string          `json:"cwd"`
+		Path               string          `json:"path"`
+		Content            *string         `json:"content"`
+		ContentEncoding    json.RawMessage `json:"contentEncoding"`
+		ExpectedModifiedAt string          `json:"expectedModifiedAt"`
+		ExpectedRevision   string          `json:"expectedRevision"`
 	}
-	_ = json.Unmarshal(raw, &req)
-	res := workspace.WriteFile(req.Cwd, req.Path, req.Content, req.ExpectedModifiedAt, req.ExpectedRevision)
+	// encoding/json replaces malformed Unicode with U+FFFD. Reject it before
+	// the editor can silently write different bytes back to disk.
+	res := workspace.FileWriteResult{Status: "error", Error: "Expected UTF-8 text content"}
+	if err := json.Unmarshal(raw, &req); err == nil && req.Content != nil && jsontext.Value(raw).IsValid() {
+		if req.ContentEncoding != nil {
+			res.Error = "Only plain text saves are supported"
+		} else {
+			res = workspace.WriteFile(req.Cwd, req.Path, *req.Content, req.ExpectedModifiedAt, req.ExpectedRevision)
+		}
+	}
 	_ = s.sendSessionMsg(ctx, sink, "fs.file.write.response", map[string]any{
 		"result":    res,
 		"requestId": req.RequestID,

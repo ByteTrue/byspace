@@ -354,13 +354,13 @@ func StatFileVersion(root, relPath string) FileVersion {
 		return FileVersion{Status: "error", Cwd: root, Path: relPath, Error: err.Error()}
 	}
 	defer p.root.Close()
-	version, _ := p.version(root)
+	version, _ := p.version(root, false)
 	return version
 }
 
-func (p scopedPath) version(root string) (FileVersion, os.FileInfo) {
+func (p scopedPath) version(root string, editing bool) (FileVersion, os.FileInfo) {
 	v := FileVersion{Cwd: root, Path: p.display}
-	info, digest, err := p.fileDigest()
+	info, digest, err := p.fileDigest(editing)
 	if os.IsNotExist(err) {
 		v.Status = "missing"
 	} else if err != nil {
@@ -375,7 +375,7 @@ func (p scopedPath) version(root string) (FileVersion, os.FileInfo) {
 	return v, info
 }
 
-func (p scopedPath) fileDigest() (os.FileInfo, []byte, error) {
+func (p scopedPath) fileDigest(editing bool) (os.FileInfo, []byte, error) {
 	info, err := p.root.Stat(p.target)
 	if err != nil {
 		return nil, nil, err
@@ -391,6 +391,20 @@ func (p scopedPath) fileDigest() (os.FileInfo, []byte, error) {
 	info, err = f.Stat()
 	if err != nil {
 		return nil, nil, err
+	}
+	if editing {
+		if info.Size() > maxEditableBytes {
+			return nil, nil, errTooLargeToEdit
+		}
+		raw, err := io.ReadAll(io.LimitReader(f, maxEditableBytes+1))
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := checkEditableText(string(raw)); err != nil {
+			return nil, nil, err
+		}
+		sum := sha256.Sum256(raw)
+		return info, sum[:], nil
 	}
 	h := sha256.New()
 	if _, err = io.Copy(h, f); err != nil {
