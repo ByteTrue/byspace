@@ -782,7 +782,9 @@ func (s *Server) handleCheckoutCommit(ctx context.Context, sink frameSink, raw j
 		return
 	}
 
-	err := workspace.CommitWithOptions(ctx, req.Cwd, message, addAll)
+	err := workspace.WithCheckoutMutation(ctx, req.Cwd, func() error {
+		return workspace.CommitWithOptions(ctx, req.Cwd, message, addAll)
+	})
 	// The commit empties the working comparison; the watcher would also report it, but a pane must
 	// not depend on a watcher that may be degraded.
 	s.diffEngine.InvalidateCwd(req.Cwd)
@@ -810,7 +812,9 @@ func (s *Server) handleCheckoutDiscardChanges(ctx context.Context, sink frameSin
 		Paths     []string `json:"paths"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	err := workspace.DiscardPaths(ctx, req.Cwd, req.Paths)
+	err := workspace.WithCheckoutMutation(ctx, req.Cwd, func() error {
+		return workspace.DiscardPaths(ctx, req.Cwd, req.Paths)
+	})
 	s.diffEngine.InvalidateCwd(req.Cwd)
 	if err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "checkout.discard_changes.response", map[string]any{

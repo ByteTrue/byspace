@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -14,92 +13,100 @@ import (
 	"github.com/ByteTrue/byspace/internal/pathutil"
 )
 
-type LocalMerge struct {
-	Target                  string
+type localMerge struct {
+	target                  string
 	repo, branch, sourceRef string
 	sourceCheckout          string
 }
 
-// PlanLocalMerge resolves exact branch refs and the checkout Git assigned to the target.
-func PlanLocalMerge(ctx context.Context, cwd, baseRef string, intoBase bool) (LocalMerge, error) {
-	requestedBase := baseRef
-	if requestedBase == "" {
-		baseRef = ResolveDiffBaseRef(ctx, cwd)
-	}
-	if err := AssertSafeGitRef(baseRef, "base branch"); err != nil {
-		return LocalMerge{}, err
-	}
-	head, err := runGit(ctx, cwd, "symbolic-ref", "--quiet", "HEAD")
-	if err != nil {
-		return LocalMerge{}, fmt.Errorf("local merge requires a checked-out branch: %w", err)
-	}
+// MergeLocal selects both branches under the same repository gate as checkout
+// writers. The caller must authorize and protect the resolved target before
+// invoking apply. No part of a squash may run outside either guard.
+func MergeLocal(ctx context.Context, cwd, baseRef, strategy string, intoBase bool, withTarget func(string, func() error) error) error {
 	gitDir, repo, err := ResolveGitDirs(ctx, cwd)
 	if err != nil {
-		return LocalMerge{}, err
+		return err
 	}
-	meta, err := readWorktreeMetadata(filepath.Join(gitDir, "byspace", "worktree.json"))
+	return withRepositoryMutation(ctx, repo, func() error {
+		merge, err := planLocalMerge(ctx, cwd, gitDir, repo, baseRef, intoBase)
+		if err != nil {
+			return err
+		}
+		return withTarget(merge.target, func() error { return merge.apply(ctx, strategy) })
+	})
+}
+
+func planLocalMerge(ctx context.Context, cwd, gitDir, repo, baseRef string, intoBase bool) (localMerge, error) {
+	head, err := runGit(ctx, cwd, "symbolic-ref", "--quiet", "HEAD")
 	if err != nil {
-		return LocalMerge{}, fmt.Errorf("read worktree base: %w", err)
+		return localMerge{}, fmt.Errorf("local merge requires a checked-out branch: %w", err)
+	}
+	meta, err := readWorktreeMetadata(gitDir)
+	if err != nil {
+		return localMerge{}, fmt.Errorf("read worktree base: %w", err)
 	}
 	var recorded string
 	if meta != nil {
 		recorded = recordedWorktreeBase(ctx, cwd, meta)
 	}
 	if recorded != "" {
-		mismatch := requestedBase != "" && requestedBase != recorded
+		matches := baseRef == recorded || baseRef == BranchNameFromRef(recorded)
+		mismatch := baseRef != "" && !matches
 		if mismatch {
-			return LocalMerge{}, fmt.Errorf("worktree base is %s; refresh the checkout before merging", recorded)
+			return localMerge{}, fmt.Errorf("worktree base is %s; refresh the checkout before merging", recorded)
 		}
 		baseRef = recorded
+	} else if baseRef == "" {
+		baseRef = resolveRepositoryBaseRef(ctx, cwd)
 	}
 	base, err := resolveLocalMergeBase(ctx, cwd, baseRef)
 	if err != nil {
-		return LocalMerge{}, err
+		return localMerge{}, err
 	}
 	if !intoBase {
 		root, err := runGit(ctx, cwd, "rev-parse", "--show-toplevel")
 		if err != nil {
-			return LocalMerge{}, err
+			return localMerge{}, err
 		}
 		if head == base {
-			return LocalMerge{}, errors.New("cannot merge a branch into itself")
+			return localMerge{}, errors.New("cannot merge a branch into itself")
 		}
-		return LocalMerge{Target: root, repo: repo, branch: head, sourceRef: base}, nil
+		return localMerge{target: root, repo: repo, branch: head, sourceRef: base}, nil
 	}
 	if name, ok := strings.CutPrefix(base, "refs/remotes/origin/"); ok {
 		local := "refs/heads/" + name
 		upstream, err := runGit(ctx, cwd, "for-each-ref", "--format=%(upstream)", local)
 		if err != nil {
-			return LocalMerge{}, err
+			return localMerge{}, err
 		}
 		switch upstream {
 		case base:
 		case "":
 			remoteSHA, err := mergeGateHeadSHA(ctx, cwd, base)
 			if err != nil {
-				return LocalMerge{}, err
+				return localMerge{}, err
 			}
 			localSHA, err := mergeGateHeadSHA(ctx, cwd, local)
 			if err != nil {
-				return LocalMerge{}, err
+				return localMerge{}, err
 			}
 			if localSHA != remoteSHA {
-				return LocalMerge{}, errors.New("local base does not track the selected remote branch")
+				return localMerge{}, errors.New("local base does not track the selected remote branch")
 			}
 		default:
-			return LocalMerge{}, errors.New("local base tracks a different branch")
+			return localMerge{}, errors.New("local base tracks a different branch")
 		}
 		base = local
 	}
 	if !strings.HasPrefix(base, "refs/heads/") {
-		return LocalMerge{}, errors.New("select a local base branch for merge")
+		return localMerge{}, errors.New("select a local base branch for merge")
 	}
 	if head == base {
-		return LocalMerge{}, errors.New("cannot merge a branch into itself")
+		return localMerge{}, errors.New("cannot merge a branch into itself")
 	}
 	listing, err := runGit(ctx, cwd, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
-		return LocalMerge{}, err
+		return localMerge{}, err
 	}
 	var checkoutPath, targetPath string
 	for field := range strings.SplitSeq(listing, "\x00") {
@@ -108,22 +115,26 @@ func PlanLocalMerge(ctx context.Context, cwd, baseRef string, intoBase bool) (Lo
 		}
 		if field == "branch "+base {
 			if targetPath != "" {
-				return LocalMerge{}, errors.New("base branch has multiple checkouts")
+				return localMerge{}, errors.New("base branch has multiple checkouts")
 			}
 			targetPath = checkoutPath
 		}
 	}
 	if targetPath == "" {
-		return LocalMerge{}, fmt.Errorf("check out %s in a worktree before merging", strings.TrimPrefix(base, "refs/heads/"))
+		return localMerge{}, fmt.Errorf("check out %s in a worktree before merging", strings.TrimPrefix(base, "refs/heads/"))
 	}
-	return LocalMerge{Target: targetPath, repo: repo, branch: base, sourceRef: head, sourceCheckout: cwd}, nil
+	return localMerge{target: targetPath, repo: repo, branch: base, sourceRef: head, sourceCheckout: cwd}, nil
 }
 
 func resolveLocalMergeBase(ctx context.Context, cwd, ref string) (string, error) {
 	if err := AssertSafeGitRef(ref, "base branch"); err != nil {
 		return "", err
 	}
-	if strings.HasPrefix(ref, "refs/heads/") || strings.HasPrefix(ref, "refs/remotes/") {
+	qualified := strings.HasPrefix(ref, "refs/heads/") || strings.HasPrefix(ref, "refs/remotes/")
+	if qualified {
+		if _, err := runGit(ctx, cwd, "show-ref", "--verify", "--quiet", ref); err != nil {
+			return "", fmt.Errorf("cannot resolve base branch %s: %w", ref, err)
+		}
 		return ref, nil
 	}
 	if strings.HasPrefix(ref, "refs/") {
@@ -136,7 +147,8 @@ func resolveLocalMergeBase(ctx context.Context, cwd, ref string) (string, error)
 	}
 	var resolved string
 	for candidate := range strings.SplitSeq(output, "\n") {
-		if candidate != local && candidate != remote {
+		matches := candidate == local || candidate == remote
+		if !matches {
 			continue
 		}
 		if resolved != "" {
@@ -150,22 +162,22 @@ func resolveLocalMergeBase(ctx context.Context, cwd, ref string) (string, error)
 	return resolved, nil
 }
 
-func (m LocalMerge) validateCheckout(ctx context.Context) error {
-	gitDir, repo, err := ResolveGitDirs(ctx, m.Target)
+func (m localMerge) validateTarget(ctx context.Context, expected string) error {
+	gitDir, repo, err := ResolveGitDirs(ctx, m.target)
 	if err != nil {
 		return err
 	}
 	if !pathutil.AreEquivalent(repo, m.repo) {
 		return errors.New("target checkout belongs to a different repository")
 	}
-	root, err := runGit(ctx, m.Target, "rev-parse", "--show-toplevel")
+	root, err := runGit(ctx, m.target, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return err
 	}
-	if !pathutil.AreEquivalent(root, m.Target) {
+	if !pathutil.AreEquivalent(root, m.target) {
 		return errors.New("target checkout has moved")
 	}
-	head, err := runGit(ctx, m.Target, "symbolic-ref", "--quiet", "HEAD")
+	head, err := runGit(ctx, m.target, "symbolic-ref", "--quiet", "HEAD")
 	if err != nil {
 		return err
 	}
@@ -182,7 +194,24 @@ func (m LocalMerge) validateCheckout(ctx context.Context) error {
 		}
 		return fmt.Errorf("target checkout is locked or has a Git operation in progress (%s)", name)
 	}
-	status, err := runGit(ctx, m.Target, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none")
+	if expected == "" {
+		return nil
+	}
+	current, err := mergeGateHeadSHA(ctx, m.target, "HEAD")
+	if err != nil {
+		return err
+	}
+	if current != expected {
+		return errors.New("target advanced during merge; inspect both checkouts")
+	}
+	return nil
+}
+
+func (m localMerge) requireCleanTarget(ctx context.Context, expected string) error {
+	if err := m.validateTarget(ctx, expected); err != nil {
+		return err
+	}
+	status, err := runGit(ctx, m.target, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none")
 	if err != nil {
 		return err
 	}
@@ -192,7 +221,7 @@ func (m LocalMerge) validateCheckout(ctx context.Context) error {
 	return nil
 }
 
-func (m LocalMerge) verifySource(ctx context.Context, expected string) error {
+func (m localMerge) verifySource(ctx context.Context, expected string) error {
 	if m.sourceCheckout != "" {
 		_, repo, err := ResolveGitDirs(ctx, m.sourceCheckout)
 		if err != nil {
@@ -209,7 +238,7 @@ func (m LocalMerge) verifySource(ctx context.Context, expected string) error {
 			return errors.New("working branch changed during merge; inspect both checkouts")
 		}
 	}
-	actual, err := mergeGateHeadSHA(ctx, m.Target, m.sourceRef)
+	actual, err := mergeGateHeadSHA(ctx, m.target, m.sourceRef)
 	if err != nil {
 		return err
 	}
@@ -222,15 +251,17 @@ func (m LocalMerge) verifySource(ctx context.Context, expected string) error {
 // Git's non-fast-forward backend can replace ignored paths despite
 // --no-overwrite-ignore. Compare the paths the preview would write with the
 // ignored files on disk, including file-to-directory changes.
-func (m LocalMerge) checkIgnoredPaths(ctx context.Context, before, after string) error {
-	changed, err := GitRawOutput(ctx, m.Target, "diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", before, after)
+func (m localMerge) checkIgnoredPaths(ctx context.Context, before, after string) error {
+	changed, err := GitRawOutput(ctx, m.target, "diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", before, after)
 	if err != nil {
 		return err
 	}
 	if changed == "" {
 		return nil
 	}
-	ignored, err := GitRawOutput(ctx, m.Target, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")
+	// No exclude rules: include ignored data, but collapse entirely untracked
+	// directories (such as node_modules) instead of enumerating their contents.
+	others, err := GitRawOutput(ctx, m.target, "ls-files", "--others", "--directory", "-z")
 	if err != nil {
 		return err
 	}
@@ -240,23 +271,49 @@ func (m LocalMerge) checkIgnoredPaths(ctx context.Context, before, after string)
 			changedPaths[mergePathKey(name)] = true
 		}
 	}
-	ignoredFiles := make(map[string]bool)
-	for name := range strings.SplitSeq(ignored, "\x00") {
+	untracked := make(map[string]bool)
+	for name := range strings.SplitSeq(others, "\x00") {
 		if name == "" {
 			continue
 		}
-		key := mergePathKey(name)
-		ignoredFiles[key] = true
+		key := mergePathKey(strings.TrimSuffix(name, "/"))
 		if pathOrParentIn(key, changedPaths) {
-			return fmt.Errorf("merge would overwrite ignored file %q", name)
+			return fmt.Errorf("merge would overwrite untracked path %q", name)
 		}
+		untracked[key] = true
 	}
-	for name := range changedPaths {
-		if pathOrParentIn(name, ignoredFiles) {
-			return fmt.Errorf("merge would overwrite an ignored path at %q", name)
+	for name := range strings.SplitSeq(changed, "\x00") {
+		if name == "" {
+			continue
+		}
+		if !pathOrParentIn(mergePathKey(name), untracked) {
+			continue
+		}
+		if err := checkUntrackedMergePath(m.target, name); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// Inspect just the incoming path inside a collapsed directory. A sibling
+// cache is harmless, but a file or symlink in the way must not be replaced.
+func checkUntrackedMergePath(root, name string) error {
+	current := root
+	for part := range strings.SplitSeq(name, "/") {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			break
+		}
+	}
+	return fmt.Errorf("merge would overwrite an untracked path at %q", name)
 }
 
 func pathOrParentIn(name string, files map[string]bool) bool {
@@ -276,60 +333,39 @@ func mergePathKey(name string) string {
 	return strings.ToLower(name)
 }
 
-// Apply preflights the commit graph before touching the checkout. Git owns the actual
+// apply preflights the commit graph before touching the checkout. Git owns the actual
 // worktree and ref update. If a concurrent external writer causes Git to stop mid-merge,
 // report the failure and leave Git's recovery state available.
-func (m LocalMerge) Apply(ctx context.Context, strategy string) error {
-	unlock, err := lockMergeGateRepository(ctx, m.repo)
-	if err != nil {
+func (m localMerge) apply(ctx context.Context, strategy string) error {
+	if err := m.requireCleanTarget(ctx, ""); err != nil {
 		return err
 	}
-	defer unlock()
-	if err := m.validateCheckout(ctx); err != nil {
-		return err
-	}
-	source, err := mergeGateHeadSHA(ctx, m.Target, m.sourceRef)
+	source, err := mergeGateHeadSHA(ctx, m.target, m.sourceRef)
 	if err != nil {
 		return fmt.Errorf("resolve merge source: %w", err)
 	}
-	target, err := mergeGateHeadSHA(ctx, m.Target, m.branch)
+	target, err := mergeGateHeadSHA(ctx, m.target, m.branch)
 	if err != nil {
 		return err
 	}
-	preview, err := runGit(ctx, m.Target, "merge-tree", "--write-tree", target, source)
+	preview, err := previewMerge(ctx, m.target, MergeDryRunResult{TargetSha: target, SourceSha: source})
 	if err != nil {
-		var exitErr *exec.ExitError
-		conflict := errors.As(err, &exitErr) && exitErr.ExitCode() == 1
-		unsupported := errors.As(err, &exitErr) && exitErr.ExitCode() == 129
-		if unsupported {
-			return errors.New("local merge preview requires Git 2.38 or newer")
-		}
-		if conflict {
-			return fmt.Errorf("merge conflict in %s", strings.TrimPrefix(m.branch, "refs/heads/"))
-		}
 		return fmt.Errorf("cannot merge cleanly into %s: %w", strings.TrimPrefix(m.branch, "refs/heads/"), err)
 	}
-	if err := m.validateCheckout(ctx); err != nil {
-		return err
+	if !preview.Clean {
+		return fmt.Errorf("merge conflict in %s", strings.TrimPrefix(m.branch, "refs/heads/"))
 	}
-	current, err := mergeGateHeadSHA(ctx, m.Target, "HEAD")
+	beforeTree, err := runGit(ctx, m.target, "rev-parse", target+"^{tree}")
 	if err != nil {
 		return err
 	}
-	if current != target {
-		return errors.New("target advanced during merge; retry")
-	}
-	beforeTree, err := runGit(ctx, m.Target, "rev-parse", target+"^{tree}")
-	if err != nil {
-		return err
-	}
-	mergeTree := mergeGateTreeSHA(preview)
+	mergeTree := preview.MergeTreeSha
 	if err := m.checkIgnoredPaths(ctx, beforeTree, mergeTree); err != nil {
 		return err
 	}
 	mayBeNoOp := source == target || mergeTree == beforeTree
 	if mayBeNoOp {
-		_, ancestorErr := runGit(ctx, m.Target, "merge-base", "--is-ancestor", source, target)
+		_, ancestorErr := runGit(ctx, m.target, "merge-base", "--is-ancestor", source, target)
 		nothingToMerge := ancestorErr == nil || strategy == "squash"
 		if nothingToMerge {
 			return errors.New("base and working branch have nothing to merge in this direction")
@@ -347,32 +383,61 @@ func (m LocalMerge) Apply(ctx context.Context, strategy string) error {
 	if err := m.verifySource(ctx, source); err != nil {
 		return err
 	}
-	if _, err := runGit(ctx, m.Target, append(args, source)...); err != nil {
+	if err := m.requireCleanTarget(ctx, target); err != nil {
+		return err
+	}
+	if _, err := runGit(ctx, m.target, append(args, source)...); err != nil {
 		return err
 	}
 	if strategy == "squash" {
-		tree, err := runGit(ctx, m.Target, "write-tree")
-		if err != nil {
-			return err
+		if err := m.commitSquash(ctx, preview); err != nil {
+			return fmt.Errorf("squash stopped; inspect the index in %s: %w", m.target, err)
 		}
-		if tree != mergeTree {
-			return errors.New("squash result differs from the merge preview")
-		}
-		if _, err := runGit(ctx, m.Target, "commit", "-m", "Squash merge "+m.sourceRef); err != nil {
-			return err
-		}
-		actualTree, err := runGit(ctx, m.Target, "rev-parse", "--verify", m.branch+"^{tree}")
-		if err != nil {
-			return err
-		}
-		if actualTree != mergeTree {
-			return errors.New("the target branch tree differs from the squash preview")
-		}
-		return m.verifySource(ctx, source)
 	}
-	_, err = runGit(ctx, m.Target, "merge-base", "--is-ancestor", source, m.branch)
+	return m.verifyResult(ctx, preview, strategy)
+}
+
+func (m localMerge) commitSquash(ctx context.Context, preview MergeDryRunResult) error {
+	// A post-merge hook or an external Git process can change HEAD or the
+	// index despite the daemon's gate. Never commit a known mismatch.
+	if err := m.verifySource(ctx, preview.SourceSha); err != nil {
+		return err
+	}
+	if err := m.validateTarget(ctx, preview.TargetSha); err != nil {
+		return err
+	}
+	tree, err := runGit(ctx, m.target, "write-tree")
 	if err != nil {
-		return fmt.Errorf("target branch does not contain the merged commit: %w", err)
+		return err
 	}
-	return m.verifySource(ctx, source)
+	if tree != preview.MergeTreeSha {
+		return errors.New("squash index differs from the merge preview")
+	}
+	_, err = runGit(ctx, m.target, "commit", "-m", "Squash merge "+m.sourceRef)
+	return err
+}
+
+func (m localMerge) verifyResult(ctx context.Context, preview MergeDryRunResult, strategy string) error {
+	if err := m.validateTarget(ctx, ""); err != nil {
+		return err
+	}
+	result, err := runGit(ctx, m.target, "log", "-1", "--no-show-signature", "--format=%H %T %P", m.branch, "--")
+	if err != nil {
+		return err
+	}
+	commit, rest, _ := strings.Cut(result, " ")
+	tree, parents, _ := strings.Cut(rest, " ")
+	if tree != preview.MergeTreeSha {
+		return errors.New("target tree differs from the merge preview; inspect both checkouts")
+	}
+	fastForward := commit == preview.SourceSha && commit != preview.TargetSha
+	mergeCommit := parents == preview.TargetSha+" "+preview.SourceSha
+	valid := fastForward || mergeCommit
+	if strategy == "squash" {
+		valid = parents == preview.TargetSha
+	}
+	if !valid {
+		return errors.New("unexpected merge history on the target branch; inspect both checkouts")
+	}
+	return m.verifySource(ctx, preview.SourceSha)
 }

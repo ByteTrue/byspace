@@ -24,6 +24,7 @@ func TestLocalMergeDirection(t *testing.T) {
 		{"conflict", "checkout.merge", "conflict"},
 		{"self merge", "checkout.merge", "self"},
 		{"origin tracking base", "checkout.merge", "origin"},
+		{"local base tracks another branch", "checkout.merge", "other-upstream"},
 		{"base not checked out", "checkout.merge", "unchecked"},
 		{"operation in progress", "checkout.merge", "busy"},
 		{"target outside scope", "checkout.merge", "scope"},
@@ -72,8 +73,15 @@ func TestLocalMergeDirection(t *testing.T) {
 				base, baseBranch, target = linked, "locked-base", linked
 			case "self":
 				baseBranch = "feature/x"
-			case "origin":
+			case "origin", "other-upstream":
+				runGitOut(t, base, "remote", "add", "origin", t.TempDir())
 				runGitOut(t, base, "update-ref", "refs/remotes/origin/"+baseBranch, "HEAD")
+				tracked := baseBranch
+				if tc.restriction == "other-upstream" {
+					tracked = "different"
+					runGitOut(t, base, "update-ref", "refs/remotes/origin/"+tracked, "HEAD")
+				}
+				runGitOut(t, base, "branch", "--set-upstream-to=origin/"+tracked, baseBranch)
 				baseBranch = "origin/" + baseBranch
 			case "unchecked":
 				runGitOut(t, base, "branch", "unchecked")
@@ -105,7 +113,6 @@ func TestLocalMergeDirection(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(base, ".git", "MERGE_HEAD"), []byte(runGitOut(t, topic, "rev-parse", "HEAD")+"\n"), 0600); err != nil {
 					t.Fatal(err)
 				}
-
 			}
 			baseBefore := runGitOut(t, base, "rev-parse", "HEAD")
 			topicBefore := runGitOut(t, topic, "rev-parse", "HEAD")
@@ -144,6 +151,12 @@ func TestLocalMergeDirection(t *testing.T) {
 			}
 			baseAfter := runGitOut(t, base, "rev-parse", "HEAD")
 			topicAfter := runGitOut(t, topic, "rev-parse", "HEAD")
+			if tc.restriction == "other-upstream" {
+				failure, _ := result["error"].(map[string]any)
+				if failure["message"] != "local base tracks a different branch" {
+					t.Fatalf("upstream rejection: %+v", result)
+				}
+			}
 			if tc.restriction == "scope" {
 				failure, _ := result["error"].(map[string]any)
 				if failure["message"] != "merge target is outside the session scope" {
@@ -198,5 +211,94 @@ func TestLocalMergeDirection(t *testing.T) {
 				runGitOut(t, topic, "merge-base", "--is-ancestor", topicBefore, topicAfter)
 			}
 		})
+	}
+}
+
+// Stop Git after squash has populated the index, before BySpace can commit it.
+// A second connection must not take that index, even from another working directory.
+func TestLocalMergeSquashExcludesConcurrentCommit(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	topic := createTestWorktree(t, srv)
+	base := workspace.WorktreeMainRepoRoot(t.Context(), topic)
+	runGitOut(t, base, "config", "user.email", "fixture@example.test")
+	runGitOut(t, base, "config", "user.name", "Fixture")
+	baseBranch := runGitOut(t, base, "symbolic-ref", "--short", "HEAD")
+	before := runGitOut(t, base, "rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(topic, "topic.txt"), []byte("only the topic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGitOut(t, topic, "add", "topic.txt")
+	runGitOut(t, topic, "commit", "-m", "topic")
+	wantTree := runGitOut(t, topic, "rev-parse", "HEAD^{tree}")
+
+	hooks := t.TempDir()
+	runGitOut(t, base, "config", "core.hooksPath", filepath.ToSlash(hooks))
+	const barrier = `#!/bin/sh
+test "$1" = 1 || exit 1
+dir=$(dirname "$0")
+touch "$dir/ready"
+i=0
+while ! test -f "$dir/release"; do
+  i=$((i+1))
+  test "$i" -lt 300 || exit 1
+  sleep 0.05
+done
+`
+	if err := os.WriteFile(filepath.Join(hooks, "post-merge"), []byte(barrier), 0755); err != nil {
+		t.Fatal(err)
+	}
+	httpServer := httptest.NewServer(srv)
+	t.Cleanup(httpServer.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	t.Cleanup(cancel)
+	url := "ws" + strings.TrimPrefix(httpServer.URL, "http") + "/ws"
+	merger := dialOpenSession(t, ctx, url, "merger")
+	writer := dialOpenSession(t, ctx, url, "writer")
+	release := func() {
+		if err := os.WriteFile(filepath.Join(hooks, "release"), nil, 0600); err != nil {
+			t.Error(err)
+		}
+	}
+	defer release()
+	sendSessionFrame(t, ctx, merger, map[string]any{"type": "checkout.merge.request", "requestId": "squash", "cwd": topic, "baseRef": baseBranch, "strategy": "squash", "requireCleanTarget": true})
+	waitForCondition(t, 15*time.Second, func() bool { _, err := os.Stat(filepath.Join(hooks, "ready")); return err == nil }, "squash post-merge hook")
+	if got := runGitOut(t, base, "diff", "--cached", "--name-only"); got != "topic.txt" {
+		t.Fatalf("staged during squash: %q", got)
+	}
+	for _, competing := range []struct {
+		method, cwd string
+		request     map[string]any
+	}{
+		{"checkout.commit", base, map[string]any{"message": "unrelated commit", "addAll": false}},
+		{"checkout.discard_changes", base, map[string]any{"paths": []string{"topic.txt"}}},
+		{"checkout.stash.save", base, map[string]any{"branch": baseBranch}},
+		{"checkout.stash.pop", base, map[string]any{"stashIndex": 0}},
+		{"checkout.pull", base, map[string]any{}},
+		{"checkout.switch_branch", base, map[string]any{"branch": "feature/x"}},
+		{"checkout.rename_branch", topic, map[string]any{"branch": "renamed-topic"}},
+	} {
+		req := competing.request
+		req["type"] = competing.method + ".request"
+		req["cwd"] = competing.cwd
+		req["requestId"] = competing.method
+		sendSessionFrame(t, ctx, writer, req)
+		other := readUntilSessionType(t, ctx, writer, competing.method+".response", "")
+		failure, _ := other["error"].(map[string]any)
+		message, _ := failure["message"].(string)
+		busy := other["success"] == false && strings.Contains(message, "another Git operation")
+		if !busy {
+			t.Fatalf("competing %s was not refused as busy: %+v", competing.method, other)
+		}
+	}
+	release()
+	merged := readUntilSessionType(t, ctx, merger, "checkout.merge.response", "")
+	if merged["success"] != true {
+		t.Fatalf("squash: %+v", merged)
+	}
+	if got := runGitOut(t, base, "log", "-1", "--format=%P %T"); got != before+" "+wantTree {
+		t.Fatalf("wrong squash parent/tree: %s", got)
+	}
+	if got := runGitOut(t, base, "status", "--porcelain"); got != "" {
+		t.Fatalf("unexpected changes: %s", got)
 	}
 }

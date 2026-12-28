@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/home"
@@ -107,16 +108,20 @@ func WriteWorktreeMetadata(worktreePath string, meta WorktreeMetadata) error {
 // failing every status request because a small side file is corrupt is worse than losing the
 // base-ref hint.
 func ReadWorktreeMetadata(worktreePath string) *WorktreeMetadata {
-	path := WorktreeMetadataPath(worktreePath)
-	if path == "" {
-		return nil
-	}
-	meta, _ := readWorktreeMetadata(path)
+	return worktreeMetadataHint(context.Background(), worktreePath)
+}
+
+func worktreeMetadataHint(ctx context.Context, worktreePath string) *WorktreeMetadata {
+	gitDir, _ := runGit(ctx, worktreePath, "rev-parse", "--absolute-git-dir")
+	meta, _ := readWorktreeMetadata(gitDir)
 	return meta
 }
 
-func readWorktreeMetadata(path string) (*WorktreeMetadata, error) {
-	raw, err := os.ReadFile(path)
+func readWorktreeMetadata(gitDir string) (*WorktreeMetadata, error) {
+	if gitDir == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(filepath.Join(gitDir, "byspace", "worktree.json"))
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -152,13 +157,7 @@ func recordedWorktreeBase(ctx context.Context, cwd string, meta *WorktreeMetadat
 	// recorded local name only when this repository has no origin remote.
 	if strings.HasPrefix(ref, "refs/remotes/origin/") {
 		if remotes, err := runGit(ctx, cwd, "remote"); err == nil {
-			hasOrigin := false
-			for name := range strings.SplitSeq(remotes, "\n") {
-				if name == "origin" {
-					hasOrigin = true
-				}
-			}
-			if !hasOrigin {
+			if !slices.Contains(strings.Split(remotes, "\n"), "origin") {
 				return "refs/heads/" + strings.TrimPrefix(ref, "refs/remotes/origin/")
 			}
 		}

@@ -121,15 +121,6 @@ func (s *Server) validateBranchRenameTarget(
 	return nil
 }
 
-// Serialize explicit checkout changes with local merges that may target the same checkout.
-func (s *Server) withCheckoutMutation(ctx context.Context, cwd string, run func() error) error {
-	root, err := workspace.Git(ctx, cwd, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return err
-	}
-	return s.withWorktreeLifecycle(root, run)
-}
-
 func (s *Server) renameCheckoutBranch(ctx context.Context, cwd, targetBranch string) (string, error) {
 	trimmed := strings.TrimSpace(targetBranch)
 	if trimmed == "" {
@@ -191,27 +182,26 @@ func classifyCheckoutError(msg string) string {
 }
 
 func (s *Server) mergeLocalCheckout(ctx context.Context, sink frameSink, cwd, baseRef, strategy string, intoBase bool) error {
-	merge, err := workspace.PlanLocalMerge(ctx, cwd, baseRef, intoBase)
-	if err != nil {
-		return err
-	}
-	attempted := false
-	err = s.withWorktreeLifecycle(merge.Target, func() error {
+	var attempted string
+	withTarget := func(target string, apply func() error) error {
+		unlock := s.lockWorktreeLifecycle(target)
+		defer unlock()
 		checker := s.scopeCheckerForRequest(ctx, sink)
-		outOfScope := checker != nil && !checker.allowsPath(merge.Target)
+		outOfScope := checker != nil && !checker.allowsPath(target)
 		if outOfScope {
 			return errors.New("merge target is outside the session scope")
 		}
-		if err := s.checkDirectoryWriters(merge.Target); err != nil {
+		if err := s.checkDirectoryWriters(target); err != nil {
 			return err
 		}
-		attempted = true
-		return merge.Apply(ctx, strategy)
-	})
+		attempted = target
+		return apply()
+	}
+	err := workspace.MergeLocal(ctx, cwd, baseRef, strategy, intoBase, withTarget)
 	// A failed command can still leave Git recovery state in the target.
-	if attempted {
-		s.broadcastCheckoutStatusUpdate(ctx, merge.Target)
-		s.notePRStatusCheckoutChanged(merge.Target)
+	if attempted != "" {
+		s.broadcastCheckoutStatusUpdate(ctx, attempted)
+		s.notePRStatusCheckoutChanged(attempted)
 	}
 	return err
 }
@@ -337,7 +327,9 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			Create    bool   `json:"create"`
 		}
 		_ = json.Unmarshal(raw, &req)
-		err := s.withCheckoutMutation(ctx, req.Cwd, func() error { return workspace.SwitchBranch(ctx, req.Cwd, req.Branch, req.Create) })
+		err := workspace.WithCheckoutMutation(ctx, req.Cwd, func() error {
+			return workspace.SwitchBranch(ctx, req.Cwd, req.Branch, req.Create)
+		})
 		if err != nil {
 			_ = s.sendSessionMsg(ctx, sink, "checkout.switch_branch.response", map[string]any{
 				"cwd":       req.Cwd,
@@ -372,7 +364,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		}
 		_ = json.Unmarshal(raw, &req)
 		var cur string
-		err := s.withCheckoutMutation(ctx, req.Cwd, func() error {
+		err := workspace.WithCheckoutMutation(ctx, req.Cwd, func() error {
 			renamed, err := s.renameCheckoutBranch(ctx, req.Cwd, req.Branch)
 			cur = renamed
 			return err
@@ -414,11 +406,18 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		}
 
 	case "checkout.pull.request":
-		err := workspace.Pull(ctx, base.Cwd)
+		var refreshBranches bool
+		err := workspace.WithCheckoutMutation(ctx, base.Cwd, func() error {
+			pullErr := workspace.Pull(ctx, base.Cwd)
+			refs, nonRemote, fetchErr := workspace.FetchRemote(ctx, base.Cwd)
+			changed := len(refs) > 0 || nonRemote
+			refreshBranches = fetchErr == nil && changed
+			return pullErr
+		})
 		// A pull can move remote-tracking branches. Push the new set so an open branch picker
 		// does not keep offering a branch that was pruned. `checkout.pull.response` has no
 		// field for it, so it travels as a separate update the client already understands.
-		if refs, nonRemote, fetchErr := workspace.FetchRemote(ctx, base.Cwd); fetchErr == nil && (len(refs) > 0 || nonRemote) {
+		if refreshBranches {
 			_ = s.sendSessionMsg(ctx, sink, "checkout.suggest_branches.response", map[string]any{
 				"requestId":        base.RequestID,
 				"branches":         listLocalBranches(ctx, base.Cwd),
@@ -505,7 +504,9 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		if label == "" {
 			label = req.Message
 		}
-		err := workspace.StashSave(ctx, req.Cwd, label)
+		err := workspace.WithCheckoutMutation(ctx, req.Cwd, func() error {
+			return workspace.StashSave(ctx, req.Cwd, label)
+		})
 		var errObj any
 		if err != nil {
 			errObj = checkoutErr(err.Error())
@@ -524,7 +525,9 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			StashIndex int    `json:"stashIndex"`
 		}
 		_ = json.Unmarshal(raw, &stashPopReq)
-		err := workspace.StashPopIndex(ctx, base.Cwd, stashPopReq.StashIndex)
+		err := workspace.WithCheckoutMutation(ctx, base.Cwd, func() error {
+			return workspace.StashPopIndex(ctx, base.Cwd, stashPopReq.StashIndex)
+		})
 		var errObj any
 		if err != nil {
 			errObj = checkoutErr(err.Error())
