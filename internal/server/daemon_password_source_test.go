@@ -177,3 +177,38 @@ func TestSourcePacingEvictsIdleHistory(t *testing.T) {
 		}
 	})
 }
+
+func TestSourcePacingResetReleasesReservations(t *testing.T) {
+	l := newPasswordAttemptLimiter(passwordLimiterOptions{
+		maxConcurrent: passwordIntPtr(1), maxQueued: passwordIntPtr(1),
+	})
+	// Pause after reservation, before either caller can observe cancellation.
+	first := l.begin("A")
+	second := l.begin("B")
+	if first == nil {
+		t.Fatal("first reservation refused")
+	}
+	if second == nil {
+		t.Fatal("second reservation refused")
+	}
+	l.Reset()
+	fresh := l.begin("C")
+	if fresh == nil {
+		t.Fatal("reset left canceled reservations charged")
+	}
+	queued := l.begin("D")
+	if queued == nil {
+		t.Fatal("fresh queue slot unavailable")
+	}
+	stale := func() bool { t.Fatal("retired comparison ran"); return false }
+	l.run(first, stale)
+	l.run(second, stale)
+	if l.begin("E") != nil {
+		t.Fatal("retired callers released fresh capacity")
+	}
+	for _, request := range []*passwordSource{fresh, queued} {
+		if !l.run(request, func() bool { return true }).OK {
+			t.Fatal("fresh comparison refused")
+		}
+	}
+}

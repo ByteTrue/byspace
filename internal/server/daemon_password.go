@@ -65,6 +65,7 @@ type passwordAttemptLimiter struct {
 	resetWindowMs int64
 	now           func() int64
 	sleep         func(int64)
+	active        int
 	sleepers      int
 	slots         chan struct{}
 	pending       int
@@ -158,6 +159,8 @@ func (l *passwordAttemptLimiter) Reset() {
 	close(l.reset)
 	l.reset = make(chan struct{})
 	clear(l.sources)
+	l.pending = l.active
+	l.sleepers = 0
 	// Running comparisons still count against the global budget until they return.
 }
 
@@ -168,7 +171,8 @@ func (l *passwordAttemptLimiter) evictIdleSource() bool {
 		if b.pending != 0 {
 			continue
 		}
-		if oldest == nil || b.lastUsed < oldest.lastUsed {
+		isOlder := oldest == nil || b.lastUsed < oldest.lastUsed
+		if isOlder {
 			key, oldest = k, b
 		}
 	}
@@ -189,13 +193,15 @@ func (l *passwordAttemptLimiter) begin(key string) *passwordSource {
 	}
 	b := l.sources[key]
 	if b == nil {
-		if len(l.sources) >= passwordSourceLimit && !l.evictIdleSource() {
+		noRoom := len(l.sources) >= passwordSourceLimit && !l.evictIdleSource()
+		if noRoom {
 			return nil
 		}
 		b = &passwordSource{reset: l.reset, shared: key == ""}
 		l.sources[key] = b
 	}
-	if !b.shared && (b.pending >= passwordPendingPerSource || b.cooling) {
+	sourceBusy := !b.shared && (b.pending >= passwordPendingPerSource || b.cooling)
+	if sourceBusy {
 		return nil
 	}
 	l.sequence++
@@ -222,13 +228,12 @@ func (l *passwordAttemptLimiter) computeBackoffMs(failures int) int64 {
 	return backoff
 }
 
-func (l *passwordAttemptLimiter) delay(b *passwordSource) int64 {
-	now := l.now()
-	if b.failures > 0 && now-b.lastFailureAt >= l.resetWindowMs {
+func (l *passwordAttemptLimiter) expireHistory(b *passwordSource, now int64) {
+	expired := b.failures > 0 && now-b.lastFailureAt >= l.resetWindowMs
+	if expired {
 		b.failures = 0
 		b.nextSlotAt = 0
 	}
-	return max(0, b.nextSlotAt-now)
 }
 
 func (l *passwordAttemptLimiter) wait(b *passwordSource, ms int64) {
@@ -254,12 +259,15 @@ func (l *passwordAttemptLimiter) acquire(b *passwordSource) bool {
 		case l.slots <- struct{}{}:
 		}
 		l.mu.Lock()
-		if b.reset != l.reset || b.cooling {
+		unavailable := b.reset != l.reset || b.cooling
+		if unavailable {
 			l.mu.Unlock()
 			<-l.slots
 			return false
 		}
-		ms := l.delay(b)
+		now := l.now()
+		l.expireHistory(b, now)
+		ms := max(0, b.nextSlotAt-now)
 		if ms == 0 {
 			l.mu.Unlock()
 			return true
@@ -288,7 +296,9 @@ func (l *passwordAttemptLimiter) acquire(b *passwordSource) bool {
 		<-l.slots
 		l.wait(b, ms)
 		l.mu.Lock()
-		l.sleepers--
+		if b.reset == l.reset {
+			l.sleepers--
+		}
 		b.cooling = false
 		l.mu.Unlock()
 	}
@@ -298,16 +308,31 @@ func (l *passwordAttemptLimiter) run(b *passwordSource, verify func() bool) pass
 	if b == nil {
 		return passwordVerifyResult{Throttled: true}
 	}
+	active := false
 	defer func() {
 		l.mu.Lock()
 		b.pending--
-		l.pending--
+		if active {
+			l.active--
+		}
+		charged := active || b.reset == l.reset
+		if charged {
+			l.pending--
+		}
 		l.mu.Unlock()
 	}()
 	if !l.acquire(b) {
 		return passwordVerifyResult{Throttled: true}
 	}
 	defer func() { <-l.slots }()
+	l.mu.Lock()
+	if b.reset != l.reset {
+		l.mu.Unlock()
+		return passwordVerifyResult{}
+	}
+	l.active++
+	active = true
+	l.mu.Unlock()
 	ok := verify()
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -318,9 +343,10 @@ func (l *passwordAttemptLimiter) run(b *passwordSource, verify func() bool) pass
 		b.failures = 0
 		b.nextSlotAt = 0
 	} else {
-		l.delay(b)
+		now := l.now()
+		l.expireHistory(b, now)
 		b.failures++
-		b.lastFailureAt = l.now()
+		b.lastFailureAt = now
 		b.nextSlotAt = max(b.nextSlotAt, b.lastFailureAt+l.computeBackoffMs(b.failures))
 	}
 	return passwordVerifyResult{OK: ok}
