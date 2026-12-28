@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.38.1 - 2026-12-28
+
+### Fixed
+
+- Fixed `byspace daemon status` reporting enabled Relay endpoints as disabled
+
 ## 0.38.0 - 2026-12-28
 
 **Upgrade the app and daemon together.** The old single-Relay configuration and saved Host routes have no automatic migration. Save custom Relay settings before upgrading, then reconfigure endpoints and pair affected devices again.
