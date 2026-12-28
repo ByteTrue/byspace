@@ -1,10 +1,50 @@
 package server
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestEditorSaveRejectsInvalidWriteRequests(t *testing.T) {
+	f := newSessionScopeFixture(t)
+	const name = "draft.txt"
+	disk := filepath.Join(f.dirA, name)
+	if err := os.WriteFile(disk, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id       string
+		content  any
+		encoding string
+	}{
+		{"bytes", "AP8=", "base64"},
+		{"unknown", "text", "hex"},
+		{"wrong-type", 123, ""},
+		{"missing", nil, ""},
+		{"unpaired", json.RawMessage(`"\ud800"`), ""},
+		{"binary", "a\x00b", ""},
+	} {
+		req := map[string]any{
+			"type": "fs.file.write.request", "requestId": tc.id, "cwd": f.dirA, "path": name,
+			"expectedModifiedAt": "",
+		}
+		if tc.content != nil {
+			req["content"] = tc.content
+		}
+		if tc.encoding != "" {
+			req["contentEncoding"] = tc.encoding
+		}
+		sendSessionFrame(t, f.ctx, f.scopedWS, req)
+		resp := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "fs.file.write.response", tc.id)
+		result, _ := resp["result"].(map[string]any)
+		if result["status"] != "error" || result["error"] == nil || result["error"] == "" {
+			t.Fatalf("%s: %+v", tc.id, resp)
+		}
+		requireScopedFileBytes(t, disk, "original")
+	}
+}
 
 func TestEditorSaveReportsMissingWithoutRecreatingFile(t *testing.T) {
 	f := newSessionScopeFixture(t)
