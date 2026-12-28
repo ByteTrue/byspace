@@ -69,34 +69,46 @@ func DiscardPathsInScope(ctx context.Context, cwd string, paths []string, allows
 	if _, err := runGit(ctx, root, args...); err != nil {
 		return err
 	}
-	// Restoring .gitignore can expose previously ignored files. Give clean
-	// only the individual files visible before checkout, never a collapsed folder.
+	// Restoring .gitignore can both hide selected files and expose private
+	// ones. Clean only the individual files visible under the original rules
+	// before restoring the ignore rules.
 	after, err := discardStatus(ctx, root, paths, "all")
 	if err != nil {
 		return err
 	}
-	var tracked, untracked []string
+	var tracked, untracked, ignoreFiles []string
 	for _, entry := range after {
-		if entry.state == "??" {
+		switch {
+		case entry.state == "??":
 			untracked = append(untracked, entry.name)
-		} else {
+		case path.Base(entry.name) == ".gitignore":
+			ignoreFiles = append(ignoreFiles, entry.name)
+		default:
 			tracked = append(tracked, entry.name)
 		}
 	}
-	if len(tracked) > 0 {
-		args := append([]string{"--literal-pathspecs", "checkout", "-q", "--"}, tracked...)
-		if _, err := runGit(ctx, root, args...); err != nil {
-			return err
-		}
+	if err := restoreDiscardFiles(ctx, root, tracked); err != nil {
+		return err
 	}
 	if len(untracked) > 0 {
 		args := append([]string{"--literal-pathspecs", "clean", "-f", "-q", "--"}, untracked...)
 		if _, err := runGit(ctx, root, args...); err != nil {
 			return err
 		}
-		return removeDiscardedFolders(root, paths, untracked)
+		if err := removeDiscardedFolders(root, paths, untracked); err != nil {
+			return err
+		}
 	}
-	return nil
+	return restoreDiscardFiles(ctx, root, ignoreFiles)
+}
+
+func restoreDiscardFiles(ctx context.Context, root string, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	args := append([]string{"--literal-pathspecs", "checkout", "-q", "--"}, names...)
+	_, err := runGit(ctx, root, args...)
+	return err
 }
 
 func discardLocalPath(name string) (string, error) {
@@ -157,8 +169,8 @@ func checkDiscardRestore(root, name string, deleted bool) error {
 }
 
 // Git leaves empty folders when given individual files. Only prune explicitly
-// selected folders that contained discarded files. Rmdir cannot unlink a replacement file or delete
-// ignored or newly arrived contents.
+// selected folders that contained discarded files. Rmdir cannot unlink a
+// replacement file or delete ignored or newly arrived contents.
 func removeDiscardedFolders(root string, paths, untracked []string) error {
 	selected := make(map[string]bool, len(paths))
 	for _, name := range paths {

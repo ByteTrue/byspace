@@ -43,7 +43,7 @@ func TestDiscardPathsKeepsIgnoredBytesWhenRestoringIgnoreRules(t *testing.T) {
 	testutil.IsolateFileGit(t)
 	root := t.TempDir()
 	runGitTest(t, root, "init", "-b", "main")
-	mergeGateWrite(t, root, "folder/.gitignore", "# original\n")
+	mergeGateWrite(t, root, "folder/.gitignore", "junk\n")
 	runGitTest(t, root, "add", "folder/.gitignore")
 	runGitTest(t, root, "commit", "-qm", "base")
 	mergeGateWrite(t, root, "folder/.gitignore", "private\n")
@@ -51,6 +51,9 @@ func TestDiscardPathsKeepsIgnoredBytesWhenRestoringIgnoreRules(t *testing.T) {
 	mergeGateWrite(t, root, "folder/sub/junk", "discard")
 	if err := DiscardPaths(t.Context(), root, []string{"folder"}); err != nil {
 		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "folder", ".gitignore")); err != nil || string(data) != "junk\n" {
+		t.Fatalf("ignore rules: %q %v", data, err)
 	}
 	if data, err := os.ReadFile(filepath.Join(root, "folder", "sub", "private")); err != nil || string(data) != "ignored sentinel" {
 		t.Fatalf("ignored file: %q %v", data, err)
