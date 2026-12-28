@@ -182,4 +182,16 @@ func TestAgentWorktreeCheckoutUsesExactBranchWithSameNameTag(t *testing.T) {
 		runGitOut(t, launch.path, "symbolic-ref", "HEAD") != "refs/heads/"+branch {
 		t.Fatalf("agent workspace has the wrong branch: %+v", launch.workspace)
 	}
+	if err := workspace.WithCheckoutMutation(t.Context(), repo, func() error {
+		err := srv.rollbackAgentWorktree(t.Context(), launch)
+		if err == nil || !strings.Contains(err.Error(), "another Git operation") {
+			t.Fatalf("agent rollback ran during another Git operation: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := runGitOut(t, launch.path, "symbolic-ref", "HEAD"); got != "refs/heads/"+branch {
+		t.Fatalf("agent rollback changed HEAD: %s", got)
+	}
 }

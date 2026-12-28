@@ -16,12 +16,13 @@ import (
 )
 
 type agentWorktreeLaunch struct {
-	repo, path string
-	newBranch  string
-	startHead  string
-	startRef   string
-	gitFile    os.FileInfo
-	workspace  store.WorkspaceRecord
+	repo, path     string
+	newBranch      string
+	startHead      string
+	startRef       string
+	gitFile        os.FileInfo
+	workspace      store.WorkspaceRecord
+	checkoutBranch bool
 }
 
 func agentWorktreePlan(req *agentWorktreeRequest, name string) (workspace.WorktreeIntent, string, error) {
@@ -119,6 +120,7 @@ func (s *Server) createAgentWorktree(ctx context.Context, repo string, req *agen
 		launch.startRef = "refs/heads/" + branch
 	case workspace.IntentCheckoutBranch:
 		verifiedBranch = branch
+		launch.checkoutBranch = true
 		launch.startRef = "refs/heads/" + branch
 		launch.startHead, err = workspace.VerifyWorktreeBranch(ctx, created, branch)
 		if err != nil {
@@ -138,6 +140,15 @@ func (s *Server) createAgentWorktree(ctx context.Context, repo string, req *agen
 func (s *Server) rollbackAgentWorktree(ctx context.Context, launch *agentWorktreeLaunch) error {
 	unlock := s.lockWorktreeLifecycle(launch.path)
 	defer unlock()
+	if launch.checkoutBranch {
+		return workspace.WithCheckoutMutation(ctx, launch.repo, func() error {
+			return s.rollbackAgentWorktreeLocked(ctx, launch)
+		})
+	}
+	return s.rollbackAgentWorktreeLocked(ctx, launch)
+}
+
+func (s *Server) rollbackAgentWorktreeLocked(ctx context.Context, launch *agentWorktreeLaunch) error {
 	id := launch.workspace.WorkspaceID
 	records, err := s.store.ListWorkspaces()
 	if err != nil {
