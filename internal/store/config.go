@@ -39,6 +39,25 @@ func (s *ConfigStore) LoadDaemonConfig() map[string]any {
 	return cfg
 }
 
+// LoadDaemonConfigChecked distinguishes a failed reload read from a valid
+// configuration with no overrides. Keep authentication material private.
+func (s *ConfigStore) LoadDaemonConfigChecked() (map[string]any, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	disk, err := readDaemonConfigDisk(s.homeDir)
+	if err != nil {
+		return nil, err
+	}
+	if raw, found := disk["daemon"]; found {
+		if _, ok := raw.(map[string]any); !ok {
+			return nil, errors.New("daemon must be an object")
+		}
+	}
+	cfg := daemonConfigFromDisk(disk)
+	delete(cfg, "auth")
+	return cfg, nil
+}
+
 // PersistedListenAddr returns the saved `daemon.listen`, or "" when the home carries none.
 //
 // This is the only network setting that is stored. The wire's `network` block is derived from it:

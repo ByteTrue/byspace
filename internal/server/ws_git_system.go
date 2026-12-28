@@ -1535,6 +1535,12 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			return
 		}
 		previousConfig := s.store.LoadDaemonConfig()
+		if raw, touched := req.Config["trustedProxies"]; touched {
+			if _, err := parsePasswordProxies(raw); err != nil {
+				s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, err)
+				return
+			}
+		}
 		if rawEndpoints, touched := req.Config["relayEndpoints"]; touched {
 			if _, parseErr := store.ParseRelayEndpoints(rawEndpoints); parseErr != nil {
 				s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, parseErr)
@@ -1613,7 +1619,14 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		// Report what actually took effect. Three empty lists told the settings page nothing:
 		// it could not distinguish "applied", "needs a restart" and "the environment owns
 		// this setting, your edit is ignored".
-		report := s.reloadConfigReport()
+		report, err := s.reloadConfigReport()
+		if err != nil {
+			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+				"requestId": base.RequestID, "requestType": "daemon.config.reload.request",
+				"code": "daemon_config_invalid", "error": err.Error(),
+			})
+			return
+		}
 		if s.passwords != nil {
 			reloaded := s.passwords.reloadFromPersisted(s.store.DaemonPasswordHash())
 			if reloaded.Changed {

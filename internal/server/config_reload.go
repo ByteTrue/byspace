@@ -2,7 +2,9 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -70,7 +72,7 @@ var environmentOwnedPaths = map[string]string{
 //
 // The two kinds of variable are tested differently because they mean different things. A listen
 // target or an endpoint is owned as soon as the variable exists, even an empty string — that is
-// node's `!== undefined` check. A password is owned only when it carries something, because
+// node's `!== undefined` check. Password and trusted proxy overrides ignore blank values because
 // BYSPACE_PASSWORD="" is how a shell clears a variable and claiming an override nobody set sends
 // the user looking for an env var that is not there (node trims this one: config.ts:742).
 func envOwnsSetting(ownedPath, envName string) bool {
@@ -92,10 +94,17 @@ func pathBelongsTo(path, owner string) bool {
 
 // A rejected block must not advance the diff baseline: fixing one field can
 // make the rest of that block take effect on the next reload.
-func (s *Server) reloadConfigReport() map[string]any {
-	config := s.store.LoadDaemonConfig()
+func (s *Server) reloadConfigReport() (map[string]any, error) {
+	config, err := s.store.LoadDaemonConfigChecked()
+	if err != nil {
+		return nil, errors.New("cannot read daemon configuration for reload")
+	}
+	proxies, err := parsePasswordProxies(configuredPasswordProxies(config))
+	if err != nil {
+		return nil, err
+	}
 	next := s.daemonConfigSnapshotFor(config)
-	proxies := passwordProxies(config)
+
 	var providerErr, chiefErr *ProviderValidationFailure
 	if err := validateDaemonSettings(map[string]any{"providers": config["providers"]}); err != nil {
 		providerErr = providerValidationDetails(err)
@@ -116,17 +125,25 @@ func (s *Server) reloadConfigReport() map[string]any {
 		retainConfigBlock(previous, next, "daemon", "chief")
 	}
 	s.lastConfigSnapshot = next
+	policyChanged := !slices.Equal(s.passwordProxies, proxies)
 	s.passwordProxies = proxies
 	s.mu.Unlock()
 
-	report := configReloadReport(previous, next, diffConfigPaths(previous, next))
+	changed := diffConfigPaths(previous, next)
+	// An environment-only change can replace the active policy without a disk diff.
+	const proxyPath = "daemon.trustedProxies"
+	addPolicy := policyChanged && !slices.Contains(changed, proxyPath)
+	if addPolicy {
+		changed = append(changed, proxyPath)
+	}
+	report := configReloadReport(previous, next, changed)
 	if providerErr != nil {
 		report["providerConfigError"] = providerErr
 	}
 	if chiefErr != nil {
 		report["chiefProviderError"] = chiefErr
 	}
-	return report
+	return report, nil
 }
 
 func retainConfigBlock(previous, next map[string]any, section, key string) {
