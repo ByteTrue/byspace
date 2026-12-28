@@ -42,7 +42,7 @@ func (s *AgentStore) PlanWorkspaceArchive(workspaces []WorkspaceRecord, project 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, ws := range workspaces {
-		if ws.ScheduledRunID != "" {
+		if ws.IsScheduledLocalRun() {
 			return ArchivePlan{}, errScheduledArchive
 		}
 	}
@@ -222,7 +222,7 @@ func (s *AgentStore) saveArchiveRegistriesLocked(plan *ArchivePlan, stamp string
 			}
 			continue
 		}
-		if ws.ScheduledRunID != "" {
+		if ws.IsScheduledLocalRun() {
 			return errScheduledArchive
 		}
 		target := plan.Workspaces[index]

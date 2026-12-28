@@ -550,6 +550,16 @@ func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool
 		hasTarget = true
 	}
 
+	// Cwd-only creation would infer the ordinary Workspace even when
+	// the session has a grant for just one run on that checkout.
+	if msgType == "agent.create.request" && c.scope.WorkspaceIDs != nil {
+		config, _ := fields["config"].(map[string]any)
+		cwd := resolveScopePath("", scopeFieldString(config, "cwd"))
+		if scopeFieldString(fields, "workspaceId") == "" && c.hasScheduledCheckout(cwd) {
+			return false, "Shared checkout requires a Workspace ID"
+		}
+	}
+
 	if msgType == "project.remove.request" {
 		projectID, _ := fields["projectId"].(string)
 		if projectID != "" {
@@ -584,6 +594,15 @@ func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool
 		return false, "Target is outside session scope"
 	}
 	return allowed, reason
+}
+
+func (c *scopeChecker) hasScheduledCheckout(cwd string) bool {
+	for _, ws := range c.workspaces {
+		if ws.IsScheduledLocalRun() && pathutil.AreEquivalent(ws.Cwd, cwd) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *scopeChecker) scopedRequestCwd(fields map[string]any) (string, bool) {

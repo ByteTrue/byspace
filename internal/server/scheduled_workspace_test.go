@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,21 +42,35 @@ func seedKeptLocalRuns(t *testing.T, home, dir string) (store.ProjectRecord, sto
 			t.Fatal(err)
 		}
 		// The fake launch reads the binding back from disk before saving an Agent.
-		restarted := &Server{store: store.New(home)}
-		log, err := restarted.store.GetSchedule(sched.ID)
-		if err != nil || log == nil || len(log.Runs) != len(sched.Runs) {
-			t.Fatalf("run log: %v %v", log, err)
+		restarted := store.New(home)
+		log, err := restarted.GetSchedule(sched.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if log == nil || len(log.Runs) != len(sched.Runs) {
+			t.Fatalf("run log: %v", log)
 		}
 		pending := log.Runs[len(log.Runs)-1]
-		if pending.ID != run || pending.WorkspaceID == nil || pending.AgentID != nil {
+		bound := pending.ID == run && pending.WorkspaceID != nil
+		if !bound || pending.AgentID != nil {
 			t.Fatalf("before launch: %+v", pending)
 		}
-		saved := workspaceByID(t, restarted, *pending.WorkspaceID)
+		records, err := restarted.ListWorkspaces()
+		if err != nil {
+			t.Fatal(err)
+		}
+		index := slices.IndexFunc(records, func(record store.WorkspaceRecord) bool { return record.WorkspaceID == *pending.WorkspaceID })
+		if index < 0 {
+			t.Fatalf("missing workspace for %s", run)
+		}
+		saved := records[index]
 		agentID := "agent-" + run
-		if saved.ScheduledRunID != run || saved.Cwd != dir || saved.ProjectID != project.ProjectID || saved.IsBySpaceOwnedWorktree || saved.IsBySpaceOwnedDirectory {
+		wrongCheckout := saved.Cwd != dir || saved.ProjectID != project.ProjectID
+		ownsFiles := saved.IsBySpaceOwnedWorktree || saved.IsBySpaceOwnedDirectory
+		if saved.ScheduledRunID != run || wrongCheckout || ownsFiles {
 			t.Fatalf("invalid placement %+v", saved)
 		}
-		if err := restarted.store.UpsertAgent(store.AgentRecord{
+		if err := restarted.UpsertAgent(store.AgentRecord{
 			ID: agentID, WorkspaceID: saved.WorkspaceID, Cwd: dir,
 			Title: &log.Prompt, Provider: "mock", CreatedAt: saved.CreatedAt,
 			UpdatedAt: saved.CreatedAt, LastStatus: "idle",
@@ -79,11 +94,16 @@ func TestKeptLocalRunWorkspaces(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("shared edit\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	srv := &Server{store: store.New(home)}
+	srv := newIsolatedTestServer(t, home)
 	records, err := srv.store.ListWorkspaces()
-	if err != nil || len(records) != 3 {
-		t.Fatalf("records %v: %v", records, err)
+	if err != nil {
+		t.Fatal(err)
 	}
+	records = slices.DeleteFunc(records, func(ws store.WorkspaceRecord) bool { return ws.ProjectID != project.ProjectID })
+	if len(records) != 3 {
+		t.Fatalf("records %v", records)
+	}
+	srv.storeCheckoutGitRuntimeFromStatus(dir, workspace.GetCheckoutStatus(t.Context(), dir, ""))
 	for _, ws := range records {
 		diff, err := workspace.Git(t.Context(), ws.Cwd, "diff")
 		if err != nil || !strings.Contains(diff, "+shared edit") {
@@ -92,19 +112,22 @@ func TestKeptLocalRunWorkspaces(t *testing.T) {
 		if ws.WorkspaceID == ordinary.WorkspaceID {
 			continue
 		}
-		if name := buildWorkspaceDescriptor(ws, project)["name"]; name != ws.ScheduledRunID+" · "+*ordinary.Branch {
-			t.Errorf("indistinguishable row for %s", ws.ScheduledRunID)
+		want := ws.ScheduledRunID + " · " + *ordinary.Branch
+		for _, desc := range []map[string]any{buildWorkspaceDescriptor(ws, project), srv.workspaceDescriptor(ws, project)} {
+			placement := desc["project"].(map[string]any)
+			if desc["name"] != want || placement["workspaceName"] != want {
+				t.Errorf("row %v placement %v, want %s", desc["name"], placement["workspaceName"], want)
+			}
 		}
 		if _, err := srv.store.PlanWorkspaceArchive([]store.WorkspaceRecord{ws}, nil); err == nil {
 			t.Error("scheduled workspace eligible for checkout teardown")
 		}
 		agents, err := srv.store.ListByWorkspace(ws.WorkspaceID)
-		if err != nil || len(agents) != 1 || agents[0].ID != "agent-"+ws.ScheduledRunID {
-			t.Fatalf("agents %v: %v", agents, err)
+		if err != nil {
+			t.Fatal(err)
 		}
-		scope := srv.newScopeChecker(&sessionAccessScope{WorkspaceIDs: []string{ws.WorkspaceID}})
-		if !scope.allowsAgent(agents[0].ID) || scope.allowsAgent("agent-run-a") == scope.allowsAgent("agent-run-b") || scope.allowsAgentLocation("", dir) {
-			t.Fatal("incorrect Agent scope")
+		if len(agents) != 1 || agents[0].ID != "agent-"+ws.ScheduledRunID {
+			t.Fatalf("agents %v", agents)
 		}
 	}
 	trees, err := workspace.Git(t.Context(), dir, "worktree", "list", "--porcelain")

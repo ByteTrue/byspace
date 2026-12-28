@@ -437,7 +437,7 @@ func (s *ProjectStore) EnsureHomeWorkspaceAt(serverID, homeCwd string) error {
 		// No record carries the label. If one lives at the Home directory, re-badge it instead of
 		// creating a duplicate.
 		for i := range workspaces {
-			if workspaces[i].ScheduledRunID != "" || !pathutil.AreEquivalent(workspaces[i].Cwd, homeCwd) || workspaces[i].ArchivedAt != nil {
+			if !workspaces[i].IsActiveOrdinary() || !pathutil.AreEquivalent(workspaces[i].Cwd, homeCwd) {
 				continue
 			}
 			workspaces[i].Labels = append(workspaces[i].Labels, HomeWorkspaceLabel)

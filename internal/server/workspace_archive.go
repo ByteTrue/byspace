@@ -99,7 +99,7 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 		rec.ArchiveRequestID = requestID
 		// Remember the backing checkout even for nested workspace directories.
 		owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)
-		if rec.ScheduledRunID == "" && owned.Owned && workspace.IsWorktreeCheckoutPresent(owned.Path) {
+		if !rec.IsScheduledLocalRun() && owned.Owned && workspace.IsWorktreeCheckoutPresent(owned.Path) {
 			if repo := workspace.WorktreeMainRepoRoot(ctx, owned.Path); repo != "" {
 				rec.WorktreeRoot, rec.MainRepoRoot = &owned.Path, &repo
 				rec.Kind, rec.IsBySpaceOwnedWorktree = "worktree", true
@@ -236,7 +236,7 @@ func (s *Server) removeArchivedDirectory(ctx context.Context, target store.Works
 // the sidebar loses the worktree badge, and archiving either workspace cannot tell that the
 // directory is BySpace's to delete once both are gone.
 func (s *Server) adoptWorktreePlacement(ctx context.Context, rec *store.WorkspaceRecord) error {
-	if rec.ScheduledRunID != "" || rec.IsBySpaceOwnedWorktree {
+	if rec.IsScheduledLocalRun() || rec.IsBySpaceOwnedWorktree {
 		return nil
 	}
 	ownership := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)

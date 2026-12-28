@@ -780,6 +780,7 @@ func (s *Server) workspaceDescriptor(ws store.WorkspaceRecord, prj store.Project
 					}
 				}
 				if resolvedName != "" {
+					resolvedName = workspaceNameForRecord(ws, resolvedName)
 					out["name"] = resolvedName
 					if placement, ok := out["project"].(map[string]any); ok {
 						placement["workspaceName"] = resolvedName
