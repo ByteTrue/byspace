@@ -1,10 +1,11 @@
 package workspace
 
 import (
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/proc"
 )
 
 func TestPushDestination(t *testing.T) {
@@ -31,7 +32,7 @@ func TestPushDestination(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			run := func(dir string, args ...string) string {
 				t.Helper()
-				cmd := exec.Command("git", args...)
+				cmd := proc.Command("git", args...)
 				cmd.Dir = dir
 				out, err := cmd.CombinedOutput()
 				if err != nil {

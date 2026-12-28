@@ -391,7 +391,8 @@ func GetCheckoutStatus(ctx context.Context, cwd, requestID string) CheckoutStatu
 		}
 	}
 
-	branch, _ := runGit(ctx, absCwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+	head, _ := runGit(ctx, absCwd, "symbolic-ref", "--quiet", "HEAD")
+	branch := strings.TrimPrefix(head, "refs/heads/")
 	var branchPtr *string
 	if branch != "" {
 		branchPtr = &branch
@@ -413,7 +414,7 @@ func GetCheckoutStatus(ctx context.Context, cwd, requestID string) CheckoutStatu
 	} else if base := checkoutDiffBase(ctx, absCwd, gitDir); base != "" {
 		baseRefPtr = &base
 		if branch != "" && base != branch {
-			if out, behindErr := runGit(ctx, absCwd, "rev-list", "--left-right", "--count", base+"..."+branch); behindErr == nil {
+			if out, behindErr := runGit(ctx, absCwd, "rev-list", "--left-right", "--count", base+"..."+head); behindErr == nil {
 				if fields := strings.Fields(out); len(fields) == 2 {
 					behind, behindErr := strconv.Atoi(fields[0])
 					ahead, aheadErr := strconv.Atoi(fields[1])

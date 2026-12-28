@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/proc"
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
@@ -45,7 +45,7 @@ func TestCheckoutPushPublishesNewWorktree(t *testing.T) {
 	runGitOut(t, topic, "config", "push.default", "upstream")
 	sendSessionFrame(t, ctx, ws, map[string]any{"type": "checkout.push.request", "requestId": "legacy", "cwd": topic})
 	rejected := readUntilSessionType(t, ctx, ws, "checkout.push.response", "")
-	if rejected["success"] != false || !strings.Contains(fmt.Sprint(rejected["error"]), "tracks a base branch") {
+	if rejected["success"] != false || !strings.Contains(fmt.Sprint(rejected["error"]), "to a base branch") {
 		t.Fatalf("legacy topic did not refuse to push to its base: %+v", rejected)
 	}
 	if got := runGitOut(t, remote, "show-ref"); got != before {
@@ -69,6 +69,11 @@ func TestCheckoutPushPublishesNewWorktree(t *testing.T) {
 			t.Fatalf("unexpected upstream %s", got)
 		}
 	}
+	sendSessionFrame(t, ctx, ws, map[string]any{"type": "checkout.get_status.request", "requestId": "tracking", "cwd": topic})
+	status := readUntilSessionType(t, ctx, ws, "checkout.get_status.response", "")
+	if status["upstreamRef"] != "refs/remotes/origin/"+strings.TrimPrefix(branch, "refs/heads/") || status["isBySpaceOwnedWorktree"] != true {
+		t.Fatalf("push left incorrect checkout status with a same-name tag: %+v", status)
+	}
 }
 
 func TestCheckoutCreatePRPublishesToRecordedBase(t *testing.T) {
@@ -76,6 +81,9 @@ func TestCheckoutCreatePRPublishesToRecordedBase(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 	srv := newWorktreeArchiveTestServer(t)
+	if err := srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"pi": map[string]any{"enabled": false}}}); err != nil {
+		t.Fatal(err)
+	}
 	topic := createTestWorktree(t, srv)
 	repo := workspace.WorktreeMainRepoRoot(t.Context(), topic)
 	bare := t.TempDir()
@@ -88,7 +96,6 @@ func TestCheckoutCreatePRPublishesToRecordedBase(t *testing.T) {
 	if err := workspace.WriteWorktreeMetadata(topic, workspace.WorktreeMetadata{BaseRefName: "release/next", BaseRef: "refs/remotes/origin/release/next"}); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("BYSPACE_TEST_BARE_REMOTE", bare)
 	calls := stubPublishForge(t)
 	httpServer := httptest.NewServer(srv)
 	t.Cleanup(httpServer.Close)
@@ -150,32 +157,11 @@ func stubPublishForge(t *testing.T) string {
 	bin := t.TempDir()
 	path := filepath.Join(bin, "calls.txt")
 	t.Setenv("BYSPACE_TEST_FORGE_CALLS", path)
-	src := filepath.Join(bin, "main.go")
-	const fake = `package main
-import ("fmt"; "os"; "os/exec"; "strings")
-func main() {
- if len(os.Args)>3 && os.Args[1]=="repo" && os.Args[2]=="set-default" && os.Args[3]=="--view" {
-  fmt.Println(os.Getenv("BYSPACE_TEST_FORGE_DEFAULT"))
-  return
- }
- if len(os.Args)>1 && os.Args[1]=="api" {
-  out, err:=exec.Command("git","--git-dir",os.Getenv("BYSPACE_TEST_BARE_REMOTE"),"rev-parse","refs/heads/feature/x").Output()
-  if err!=nil { os.Exit(1) }
-  fmt.Print(string(out))
-  return
- }
- if len(os.Args)<3 || os.Args[1]!="pr" || os.Args[2]!="create" { os.Exit(1) }
- if err:=os.WriteFile(os.Getenv("BYSPACE_TEST_FORGE_CALLS"),[]byte(strings.Join(os.Args[1:], "\n")),0600); err!=nil { panic(err) }
- fmt.Println("https://github.com/byspace-test/fixture/pull/42")
-}`
-	if err := os.WriteFile(src, []byte(fake), 0600); err != nil {
-		t.Fatal(err)
-	}
 	name := "gh"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	if out, err := exec.Command("go", "build", "-o", filepath.Join(bin, name), src).CombinedOutput(); err != nil {
+	if out, err := proc.Command("go", "build", "-o", filepath.Join(bin, name), "./testdata/publish-gh").CombinedOutput(); err != nil {
 		t.Fatalf("build fake forge: %v: %s", err, out)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))

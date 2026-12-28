@@ -591,7 +591,15 @@ func (s *Server) handleForgeParityOps(ctx context.Context, sink frameSink, msgTy
 			baseRef = req.Base
 		}
 
-		prURL, prNum, err := workspace.CreatePR(ctx, req.Cwd, strings.TrimSpace(req.Title), strings.TrimSpace(req.Body), baseRef, req.Draft)
+		prURL, prNum, err := workspace.CreatePR(ctx, req.Cwd, workspace.CreatePROptions{
+			Title: strings.TrimSpace(req.Title), Body: strings.TrimSpace(req.Body), BaseRef: baseRef, Draft: req.Draft,
+			Generate: func(ctx context.Context, material string) (string, string, error) {
+				genCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+				defer cancel()
+				pr, err := s.generatePRText(genCtx, req.Cwd, material)
+				return pr.Title, pr.Body, err
+			},
+		})
 		var urlVal any
 		var errObj any
 		if err != nil {

@@ -46,6 +46,10 @@ func resolvePushTarget(ctx context.Context, cwd, head string) (pushTarget, error
 	}
 	upstream, remoteBranch := strings.CutPrefix(mergeRef, "refs/heads/")
 	explicitRemote := config(prefix + "pushRemote")
+	configuredPushRemote := explicitRemote
+	if configuredPushRemote == "" {
+		configuredPushRemote = config("remote.pushDefault")
+	}
 	hasOrigin := OriginRemoteURL(ctx, cwd) != ""
 	configuredRemote := func(remote string) bool { return remote != "" && config("remote."+remote+".url") != "" }
 
@@ -56,6 +60,9 @@ func resolvePushTarget(ctx context.Context, cwd, head string) (pushTarget, error
 			destination := headPushRefspecTarget(spec)
 			if strings.Contains(spec, "\n") || destination == "" {
 				return pushTarget{}, errors.New("Git push refspec does not name one HEAD destination; push from a terminal")
+			}
+			if err := protectPushBase(ctx, cwd, head, destination); err != nil {
+				return pushTarget{}, err
 			}
 			return pushTarget{explicitRemote, destination, upstreamRemote == "" && mergeRef == ""}, nil
 		}
@@ -68,21 +75,11 @@ func resolvePushTarget(ctx context.Context, cwd, head string) (pushTarget, error
 		if !hasOrigin && upstream != head {
 			return pushTarget{}, errors.New("Git push settings do not confirm the upstream destination; push from a terminal")
 		}
-		selected := explicitRemote
-		if selected == "" {
-			selected = config("remote.pushDefault")
-		}
-		if selected != "" && selected != upstreamRemote {
+		if configuredPushRemote != "" && configuredPushRemote != upstreamRemote {
 			return pushTarget{}, errors.New("configured push remote differs from upstream; push from a terminal")
 		}
-		if upstream != head {
-			var recordedBase string
-			if meta := worktreeMetadataHint(ctx, cwd); meta != nil {
-				recordedBase = BranchNameFromRef(recordedWorktreeBase(ctx, cwd, meta))
-			}
-			if upstream == recordedBase || upstream == BranchNameFromRef(resolveRepositoryBaseRef(ctx, cwd)) {
-				return pushTarget{}, errors.New("this topic tracks a base branch; set a topic upstream before pushing")
-			}
+		if err := protectPushBase(ctx, cwd, head, upstream); err != nil {
+			return pushTarget{}, err
 		}
 		if !hasOrigin || upstream != head {
 			out, err := runGit(ctx, cwd, "for-each-ref", "--format=%(push:remotename)%00%(push)%00%(upstream)", "refs/heads/"+head)
@@ -97,10 +94,7 @@ func resolvePushTarget(ctx context.Context, cwd, head string) (pushTarget, error
 	if !hasOrigin {
 		return pushTarget{}, errors.New("Remote 'origin' is not configured and there is no usable upstream")
 	}
-	selected := explicitRemote
-	if selected == "" {
-		selected = config("remote.pushDefault")
-	}
+	selected := configuredPushRemote
 	if selected == "" && upstreamRemote != "." {
 		selected = upstreamRemote
 	}
@@ -111,6 +105,20 @@ func resolvePushTarget(ctx context.Context, cwd, head string) (pushTarget, error
 		return pushTarget{}, errors.New("configured origin push refspec is ambiguous; push from a terminal")
 	}
 	return pushTarget{"origin", head, true}, nil
+}
+
+func protectPushBase(ctx context.Context, cwd, head, destination string) error {
+	if head == destination {
+		return nil
+	}
+	var recordedBase string
+	if meta := worktreeMetadataHint(ctx, cwd); meta != nil {
+		recordedBase = BranchNameFromRef(recordedWorktreeBase(ctx, cwd, meta))
+	}
+	if destination == recordedBase || destination == BranchNameFromRef(resolveRepositoryBaseRef(ctx, cwd)) {
+		return errors.New("push would send this topic to a base branch; set a topic upstream before pushing")
+	}
+	return nil
 }
 
 func pushBranch(ctx context.Context, cwd, head string, target pushTarget) error {
@@ -267,4 +275,26 @@ func preparePRPublication(ctx context.Context, cwd, requested string) (repo, hea
 		}
 	}
 	return repo, head, base, nil
+}
+
+// committedPRDiff describes what is going to the forge, without including
+// working tree edits or untracked files.
+func committedPRDiff(ctx context.Context, cwd, requestedBase, headSHA string) (string, error) {
+	base, err := originPRBase(ctx, cwd, requestedBase)
+	if err != nil {
+		return "", err
+	}
+	if base == "" {
+		base = BranchNameFromRef(resolveRepositoryBaseRef(ctx, cwd))
+	}
+	for _, ref := range []string{"refs/remotes/origin/" + base, "refs/heads/" + base} {
+		if _, err := runGit(ctx, cwd, "show-ref", "--verify", "--quiet", ref); err != nil {
+			continue
+		}
+		diff, err := runGit(ctx, cwd, "diff", "--no-ext-diff", ref+"..."+headSHA, "--")
+		if err == nil {
+			return clampPromptDiff(diff, 20000), nil
+		}
+	}
+	return "", nil
 }
