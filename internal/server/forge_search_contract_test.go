@@ -92,6 +92,18 @@ func TestForgeSearchNativeNumberContract(t *testing.T) {
 	}
 }
 
+func TestForgeSearchRejectsMalformedIndex(t *testing.T) {
+	testutil.IsolateFileGit(t)
+	repo := forgefixture.Repo(t, "https://codeberg.org/acme/app.git", "feature")
+	installForgeSearchCLI(t, "tea", []forgefixture.Rule{
+		{Args: "issues list", Prefix: true, Stdout: `[{"index":"7x","title":"Issue","url":"https://codeberg.org/acme/app/issues/7"}]`},
+	})
+	items, err := workspace.SearchIssuesAndPullRequests(t.Context(), repo, "", 20, []string{"issue"})
+	if err == nil || len(items) != 0 {
+		t.Fatalf("expected malformed index rejection, got %+v, %v", items, err)
+	}
+}
+
 func TestForgeSearchEnterpriseHostContract(t *testing.T) {
 	for _, signedIn := range []bool{true, false} {
 		name := "authenticated"
