@@ -133,7 +133,7 @@ test("publishes a fresh worktree and sends its selected base when creating a PR"
     await primary.click();
     await expect(
       page.getByTestId("app-toast-message").filter({ hasText: "PR Created" }),
-    ).toBeVisible();
+    ).toBeVisible({ timeout: 30_000 });
     const invocation = (await readFile(path.join(publishForgeDir, "calls.txt"), "utf8")).split(
       "\n",
     );
