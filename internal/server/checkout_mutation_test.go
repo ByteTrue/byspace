@@ -10,30 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/testutil"
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
-func isolateMutationGit(t *testing.T) {
-	t.Helper()
-	// Never let inherited Git paths or configuration redirect a fixture command.
-	for _, entry := range os.Environ() {
-		key, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(strings.ToUpper(key), "GIT_") {
-			t.Setenv(key, "")
-			if err := os.Unsetenv(key); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	t.Setenv("GIT_TEMPLATE_DIR", t.TempDir())
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
-}
-
 func mutationRepo(t *testing.T) (*Server, string, string, string) {
 	t.Helper()
-	isolateMutationGit(t)
+	testutil.IsolateFileGit(t)
 	srv := newWorktreeArchiveTestServer(t)
 	topic := createTestWorktree(t, srv)
 	root := workspace.WorktreeMainRepoRoot(t.Context(), topic)
@@ -143,7 +126,7 @@ done
 }
 
 func TestMutationCommitSelectionAndRecovery(t *testing.T) {
-	isolateMutationGit(t)
+	testutil.IsolateFileGit(t)
 	srv := newWorktreeArchiveTestServer(t)
 	if err := srv.store.SaveDaemonConfig(map[string]any{
 		"providers":          map[string]any{"pi": map[string]any{"enabled": false}},

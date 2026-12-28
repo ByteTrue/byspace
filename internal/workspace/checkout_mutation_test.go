@@ -3,31 +3,20 @@ package workspace
 import (
 	"context"
 	"errors"
-	"os"
+
 	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/testutil"
 )
 
 // A checkout writer switches the target before yielding to a queued landing.
 // Cancellation of the writer must release the gate without replaying stale work.
 func TestMutationLandingAfterCanceledWriter(t *testing.T) {
-	// Never let inherited Git paths or configuration redirect a fixture command.
-	for _, entry := range os.Environ() {
-		key, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(strings.ToUpper(key), "GIT_") {
-			t.Setenv(key, "")
-			if err := os.Unsetenv(key); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	t.Setenv("GIT_TEMPLATE_DIR", t.TempDir())
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	testutil.IsolateFileGit(t)
 	f := newMergeGateFixture(t)
 	f.commit(t, f.source, "topic.txt", "topic", "topic")
 	mergeGateGit(t, f.target, "branch", "replacement")

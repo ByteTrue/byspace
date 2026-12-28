@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/testutil"
 	"github.com/ByteTrue/byspace/internal/testutil/forgefixture"
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
@@ -45,7 +46,7 @@ func TestMutationEscapeBackgroundFetch(t *testing.T) {
 
 // Only the fixture gh can accept these commands. None contacts a forge.
 func TestMutationEscapePRWrites(t *testing.T) {
-	isolateMutationGit(t)
+	testutil.IsolateFileGit(t)
 	forgefixture.Install(t, "gh", []forgefixture.Rule{
 		{Args: "pr view --json ", Prefix: true, Stdout: `{"mergeStateStatus":"CLEAN","squashMergeAllowed":true}`},
 		{Args: "pr merge --squash"},
