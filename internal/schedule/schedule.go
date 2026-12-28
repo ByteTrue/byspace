@@ -131,6 +131,10 @@ type Service struct {
 	mu    sync.Mutex
 	files scheduleStore
 	hooks Hooks
+	// Protected by mu. Waiting requests exclude other manual requests but
+	// must not reserve execution until recovery has settled the saved runs.
+	recovering chan struct{}
+	waiting    map[string]bool
 
 	runningMu sync.Mutex
 	running   map[string]bool
@@ -816,7 +820,7 @@ func (s *Service) CompleteForAgent(agentID string) (int, error) {
 //
 // A manual run does not move the next slot or complete the schedule. Its receipt stays in history.
 func (s *Service) RunOnce(ctx context.Context, id string) (*StoredSchedule, error) {
-	sched, err := s.reserveManualRun(id)
+	sched, err := s.reserveManualRun(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -829,25 +833,41 @@ func (s *Service) RunOnce(ctx context.Context, id string) (*StoredSchedule, erro
 	return s.Inspect(id)
 }
 
-func (s *Service) reserveManualRun(id string) (*StoredSchedule, error) {
+func (s *Service) reserveManualRun(ctx context.Context, id string) (*StoredSchedule, error) {
 	// Read the persisted claims and reserve execution together. Startup recovery
 	// must be able to reserve a stale record when manual admission refuses it.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A manual run admitted before Start keeps its reservation. Once startup
+	// begins, wait without holding the file lock needed by recovery.
+	runningErr := fmt.Errorf("Schedule %s is already running", id)
+	if s.waiting[id] || s.isRunning(id) {
+		return nil, runningErr
+	}
+	if ready := s.recovering; ready != nil {
+		s.waiting[id] = true
+		s.mu.Unlock()
+		select {
+		case <-s.ctx.Done():
+		case <-ctx.Done():
+		case <-ready:
+		}
+		s.mu.Lock()
+		delete(s.waiting, id)
+	}
 
+	if err := s.ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	sched, err := s.inspectLocked(id)
 	if err != nil {
 		return nil, err
 	}
 	if sched.Status == "completed" {
 		return nil, fmt.Errorf("Schedule %s is already completed", id)
-	}
-	runningErr := fmt.Errorf("Schedule %s is already running", id)
-	if err := s.ctx.Err(); err != nil {
-		return nil, err
-	}
-	if s.isRunning(id) {
-		return nil, runningErr
 	}
 	if slices.ContainsFunc(sched.Runs, func(run Run) bool { return run.Status == "running" }) {
 		return nil, fmt.Errorf("Schedule %s has a run whose outcome has not been recorded", id)
@@ -889,16 +909,25 @@ func (s *Service) isRunning(id string) bool {
 
 // Start settles what the last daemon left behind, then fires due schedules every second.
 func (s *Service) Start() {
+	s.mu.Lock()
 	s.runningMu.Lock()
 	if s.started || s.ctx.Err() != nil {
 		s.runningMu.Unlock()
+		s.mu.Unlock()
 		return
 	}
 	s.started = true
+	s.recovering = make(chan struct{})
+	s.waiting = make(map[string]bool)
 	s.workers.Add(1)
 	s.runningMu.Unlock()
+	s.mu.Unlock()
 	s.recoverInterruptedRuns()
 	s.sweepOrphanedSchedules()
+	s.mu.Lock()
+	close(s.recovering)
+	s.recovering = nil
+	s.mu.Unlock()
 	go func() {
 		defer s.workers.Done()
 		ticker := time.NewTicker(tickInterval)
