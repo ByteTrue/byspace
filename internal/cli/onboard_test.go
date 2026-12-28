@@ -2,8 +2,12 @@ package cli
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/store"
@@ -99,6 +103,72 @@ func TestHookEventStatesCoverKnownProviders(t *testing.T) {
 				t.Fatalf("%s/%s → %q, not an activity state", provider, event, state)
 			}
 		}
+	}
+}
+
+func TestRunHooksClaudeNotification(t *testing.T) {
+	reports := make(chan map[string]string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var report map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&report); err != nil {
+			t.Error(err)
+		}
+		select {
+		case reports <- report:
+		default:
+			t.Error("duplicate activity report")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	t.Setenv("BYSPACE_TERMINAL_ACTIVITY_URL", server.URL)
+	t.Setenv("BYSPACE_TERMINAL_ID", "fixture")
+	t.Setenv("BYSPACE_ACTIVITY_TOKEN", "fixture-token")
+
+	prompt := `{"notification_type":"idle_prompt"}`
+	for _, tc := range []struct {
+		name, payload, want string
+	}{
+		{"permission", `{"notification_type":"permission_prompt","message":"Allow?"}`, "needs-input"},
+		{"idle", `{"notification_type":"idle_prompt"}`, "needs-input"},
+		{"unrelated", `{"notification_type":"auth_success"}`, ""},
+		{"message only", `{"message":"permission_prompt"}`, ""},
+		{"wrong type", `{"notification_type":true}`, ""},
+		{"malformed", `{"notification_type":"idle_prompt"} garbage`, ""},
+		{"empty", "", ""},
+		{"truncated suffix", prompt + strings.Repeat(" ", (1<<20)-len(prompt)) + "garbage", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input, err := os.CreateTemp(t.TempDir(), "stdin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer input.Close()
+			if _, err := input.WriteString(tc.payload); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := input.Seek(0, io.SeekStart); err != nil {
+				t.Fatal(err)
+			}
+			original := os.Stdin
+			os.Stdin = input
+			defer func() { os.Stdin = original }()
+			var output discardWriter
+			if err := runHooks([]string{"claude", "Notification"}, &output); err != nil || len(output.written) != 0 {
+				t.Fatalf("hook returned %v, output %q", err, output.written)
+			}
+			select {
+			case report := <-reports:
+				if tc.want == "" || report["provider"] != "claude" || report["event"] != "Notification" ||
+					report["state"] != tc.want || report["terminalId"] != "fixture" {
+					t.Fatalf("unexpected report %v, want state %q", report, tc.want)
+				}
+			default:
+				if tc.want != "" {
+					t.Fatalf("missing activity report for %s", tc.want)
+				}
+			}
+		})
 	}
 }
 
