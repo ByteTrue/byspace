@@ -1,4 +1,4 @@
-package workspace
+package pathutil
 
 import (
 	"os"
@@ -7,9 +7,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// EvalSymlinks leaves Windows junctions intact. Query the final name with
+// CanonicalPath resolves an existing path. EvalSymlinks leaves Windows junctions intact. Query the final name with
 // metadata-only access so ordinary links and junctions have the same identity.
-func canonicalWorkspacePath(path string) (string, error) {
+func CanonicalPath(path string) (string, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return "", err

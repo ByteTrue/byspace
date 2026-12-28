@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/ByteTrue/byspace/internal/pathutil"
 )
 
 // WorktreeOwnership answers "is this directory a BySpace-managed worktree, and which one".
@@ -16,26 +18,56 @@ type WorktreeOwnership struct {
 	Path string
 }
 
-// ResolveWorktreeOwnership decides ownership from the path shape alone.
-//
-// A BySpace worktree always lives at <worktrees-base>/<repo-hash>/<slug>, and nothing else writes
-// under that tree, so the shape is proof even when git has already forgotten the worktree — a
-// half-finished archive can leave the working tree without its admin directory, and the directory
-// still has to be removable. This matches isBySpaceOwnedWorktreeCwd in the archived Node daemon.
+// ResolveWorktreeOwnership recognizes the managed <repository>/<slug> layout,
+// including stale directories whose Git registration has already been removed.
+// An alias can identify a checkout without granting authority to dispose of it.
 func ResolveWorktreeOwnership(worktreesBaseRoot, cwd string) WorktreeOwnership {
-	base := filepath.Clean(strings.TrimSpace(worktreesBaseRoot))
-	target := filepath.Clean(strings.TrimSpace(cwd))
-	if base == "" || base == "." || target == "" || target == "." {
+	if !filepath.IsAbs(worktreesBaseRoot) || !filepath.IsAbs(cwd) {
 		return WorktreeOwnership{}
 	}
-	relative, ok := relativeWithin(base, target)
-	if !ok {
+	base, target := filepath.Clean(worktreesBaseRoot), filepath.Clean(cwd)
+	home, err := pathutil.CanonicalPath(filepath.Dir(base))
+	if err != nil {
 		return WorktreeOwnership{}
 	}
-	parts := strings.FieldsFunc(relative, func(r rune) bool { return r == '/' || r == '\\' })
-	// <hash>/<slug> is the minimum: a path directly under the base is not a worktree.
+	physicalBase := filepath.Join(home, filepath.Base(base))
+	rel, err := filepath.Rel(base, target)
+	if err != nil || !filepath.IsLocal(rel) {
+		// Git can return the expanded home prefix (Windows 8.3 names
+		// or /private/tmp on macOS). Never expand the target into the
+		// managed tree, or an external alias could acquire ownership.
+		rel, err = filepath.Rel(physicalBase, target)
+		if err != nil || !filepath.IsLocal(rel) {
+			return WorktreeOwnership{}
+		}
+	}
+	parts := strings.Split(rel, string(filepath.Separator))
 	if len(parts) < 2 {
 		return WorktreeOwnership{}
+	}
+
+	// Resolve from the home directory so redirects at the base, repository,
+	// slug or a nested directory cannot authorize cleanup of another checkout.
+	probe, expected := base, physicalBase
+	for i := 0; i <= len(parts); i++ {
+		if i > 0 {
+			probe = filepath.Join(probe, parts[i-1])
+			expected = filepath.Join(expected, parts[i-1])
+		}
+		info, err := os.Lstat(probe)
+		// Agent launch checks the destination before creating its parents,
+		// and pruning checks it again after deletion. Lstat distinguishes a
+		// genuinely absent suffix from a dangling link.
+		if os.IsNotExist(err) {
+			break
+		}
+		if err != nil || !info.IsDir() {
+			return WorktreeOwnership{}
+		}
+		physical, err := pathutil.CanonicalPath(probe)
+		if err != nil || physical != expected {
+			return WorktreeOwnership{}
+		}
 	}
 	root := filepath.Join(base, parts[0])
 	return WorktreeOwnership{Owned: true, Root: root, Path: filepath.Join(root, parts[1])}
@@ -65,47 +97,4 @@ func HasWorktreeGitEntry(path string) bool {
 	}
 	_, err := os.Lstat(filepath.Join(path, ".git"))
 	return err == nil
-}
-
-// relativeWithin returns target relative to base.
-//
-// Both sides are expanded to every spelling they can take (as given, absolute, symlink-resolved)
-// before comparing, because macOS hands out /tmp and /private/tmp for the same directory and the
-// ownership check would otherwise call a BySpace worktree foreign on one spelling only.
-func relativeWithin(base, target string) (string, bool) {
-	for _, root := range pathVariants(base) {
-		for _, candidate := range pathVariants(target) {
-			relative, err := filepath.Rel(root, candidate)
-			if err != nil || relative == "." {
-				continue
-			}
-			if relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-				continue
-			}
-			return relative, true
-		}
-	}
-	return "", false
-}
-
-func pathVariants(path string) []string {
-	variants := []string{filepath.Clean(path)}
-	if absolute, err := filepath.Abs(path); err == nil && absolute != variants[0] {
-		variants = append(variants, absolute)
-	}
-	for _, candidate := range append([]string(nil), variants...) {
-		if resolved, err := filepath.EvalSymlinks(candidate); err == nil && !containsPath(variants, resolved) {
-			variants = append(variants, resolved)
-		}
-	}
-	return variants
-}
-
-func containsPath(list []string, value string) bool {
-	for _, existing := range list {
-		if existing == value {
-			return true
-		}
-	}
-	return false
 }

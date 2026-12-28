@@ -8,8 +8,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
 // Register in socket arrival order, before launching the worker. Otherwise an
@@ -88,11 +86,7 @@ func (s *Server) newWorkspaceOperation(kind workspaceOperationKind, ids []string
 	op := &workspaceOperation{ids: ids, kind: kind, force: force, done: make(chan struct{})}
 	if len(ids) > 0 {
 		if rec, ok := s.workspaceRecord(ids[0]); ok && rec.Cwd != "" {
-			path := rec.Cwd
-			if owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), path); owned.Owned {
-				path = owned.Path
-			}
-			op.path = worktreeLifecycleKey(path)
+			op.path, _ = s.checkoutLifecycleRoot(rec.Cwd)
 		}
 	}
 	return op

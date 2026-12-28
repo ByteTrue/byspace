@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/ByteTrue/byspace/internal/pathutil"
 )
 
 const AccessOutsideWorkspaceErr = "Access outside of workspace is not allowed"
@@ -127,7 +129,7 @@ func resolveWorkspaceEntry(dir *os.Root, rel string) (scopedPath, error) {
 	if rel == "." {
 		return p, nil
 	}
-	canonical, err := canonicalWorkspacePath(dir.Name())
+	canonical, err := pathutil.CanonicalPath(dir.Name())
 	if err != nil {
 		return scopedPath{}, err
 	}
@@ -150,7 +152,7 @@ func workspaceRelative(root, rel string) (string, error) {
 	probe := filepath.Join(root, rel)
 	var suffix string
 	for {
-		real, err := canonicalWorkspacePath(probe)
+		real, err := pathutil.CanonicalPath(probe)
 		if err == nil {
 			local, err := filepath.Rel(root, real)
 			if err != nil || !filepath.IsLocal(local) {
