@@ -14,33 +14,33 @@ import (
 
 func TestLocalMergeDirection(t *testing.T) {
 	for _, tc := range []struct {
-		name, method, restriction string
+		name, method, restriction, refusal string
 	}{
-		{"into base", "checkout.merge", ""},
-		{"from base", "checkout.merge_from_base", ""},
-		{"dirty base", "checkout.merge", "dirty"},
-		{"dirty topic", "checkout.merge_from_base", "dirty"},
-		{"locked base", "checkout.merge", "locked"},
-		{"conflict", "checkout.merge", "conflict"},
-		{"self merge", "checkout.merge", "self"},
-		{"origin tracking base", "checkout.merge", "origin"},
-		{"local base tracks another branch", "checkout.merge", "other-upstream"},
-		{"base not checked out", "checkout.merge", "unchecked"},
-		{"operation in progress", "checkout.merge", "busy"},
-		{"target outside scope", "checkout.merge", "scope"},
-		{"ignored target file", "checkout.merge", "ignored"},
-		{"squash into base", "checkout.merge", "squash"},
-		{"stale default base", "checkout.merge", "stale-default"},
-		{"recorded non-default base", "checkout.merge", "recorded-base"},
-		{"already contained", "checkout.merge", "contained"},
-		{"existing branch metadata", "checkout.merge", "existing"},
+		{"into base", "checkout.merge", "", ""},
+		{"from base", "checkout.merge_from_base", "", ""},
+		{"dirty base", "checkout.merge", "dirty", "target has uncommitted changes"},
+		{"dirty topic", "checkout.merge_from_base", "dirty", "target has uncommitted changes"},
+		{"locked base", "checkout.merge", "locked", "(locked)"},
+		{"conflict", "checkout.merge", "conflict", "merge conflict"},
+		{"self merge", "checkout.merge", "self", "cannot merge a branch into itself"},
+		{"origin tracking base", "checkout.merge", "origin", ""},
+		{"local base tracks another branch", "checkout.merge", "other-upstream", "local base tracks a different branch"},
+		{"base not checked out", "checkout.merge", "unchecked", "check out unchecked in a worktree"},
+		{"operation in progress", "checkout.merge", "busy", "(MERGE_HEAD)"},
+		{"target outside scope", "checkout.merge", "scope", "merge target is outside the session scope"},
+		{"ignored target file", "checkout.merge", "ignored", "merge would overwrite untracked path"},
+		{"squash into base", "checkout.merge", "squash", ""},
+		{"stale default base", "checkout.merge", "stale-default", "worktree base is refs/heads/release/next"},
+		{"recorded non-default base", "checkout.merge", "recorded-base", ""},
+		{"already contained", "checkout.merge", "contained", "nothing to merge in this direction"},
+		{"existing branch metadata", "checkout.merge", "existing", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newWorktreeArchiveTestServer(t)
 			topic := createTestWorktree(t, srv)
 			base := workspace.WorktreeMainRepoRoot(t.Context(), topic)
-			runGitOut(t, base, "config", "user.email", "fixture@example.test")
-			runGitOut(t, base, "config", "user.name", "Fixture")
+			runGitOut(t, base, "config", "user.email", testGitAuthorEmail)
+			runGitOut(t, base, "config", "user.name", testGitAuthorName)
 			baseBranch := runGitOut(t, base, "symbolic-ref", "--short", "HEAD")
 			target := base
 			if tc.method == "checkout.merge_from_base" {
@@ -141,28 +141,12 @@ func TestLocalMergeDirection(t *testing.T) {
 			}
 			sendSessionFrame(t, ctx, conn, req)
 			result := readUntilSessionType(t, ctx, conn, tc.method+".response", "")
-			wantSuccess := false
-			switch tc.restriction {
-			case "", "origin", "squash", "recorded-base", "existing":
-				wantSuccess = true
-			}
+			wantSuccess := tc.refusal == ""
 			if result["success"] != wantSuccess {
 				t.Fatalf("merge response: %+v", result)
 			}
 			baseAfter := runGitOut(t, base, "rev-parse", "HEAD")
 			topicAfter := runGitOut(t, topic, "rev-parse", "HEAD")
-			if tc.restriction == "other-upstream" {
-				failure, _ := result["error"].(map[string]any)
-				if failure["message"] != "local base tracks a different branch" {
-					t.Fatalf("upstream rejection: %+v", result)
-				}
-			}
-			if tc.restriction == "scope" {
-				failure, _ := result["error"].(map[string]any)
-				if failure["message"] != "merge target is outside the session scope" {
-					t.Fatalf("scope rejection: %+v", result)
-				}
-			}
 			if tc.restriction == "ignored" {
 				contents, err := os.ReadFile(filepath.Join(base, "topic.txt"))
 				if err != nil {
@@ -173,6 +157,11 @@ func TestLocalMergeDirection(t *testing.T) {
 				}
 			}
 			if !wantSuccess {
+				failure, _ := result["error"].(map[string]any)
+				message, _ := failure["message"].(string)
+				if !strings.Contains(message, tc.refusal) {
+					t.Fatalf("want refusal containing %q, got %+v", tc.refusal, result)
+				}
 				if got := runGitOut(t, target, "status", "--porcelain"); got != beforeStatus {
 					t.Fatalf("checkout changed after refusal: %s", got)
 				}
@@ -220,8 +209,9 @@ func TestLocalMergeSquashExcludesConcurrentCommit(t *testing.T) {
 	srv := newWorktreeArchiveTestServer(t)
 	topic := createTestWorktree(t, srv)
 	base := workspace.WorktreeMainRepoRoot(t.Context(), topic)
-	runGitOut(t, base, "config", "user.email", "fixture@example.test")
-	runGitOut(t, base, "config", "user.name", "Fixture")
+	t.Chdir(base)
+	runGitOut(t, base, "config", "user.email", testGitAuthorEmail)
+	runGitOut(t, base, "config", "user.name", testGitAuthorName)
 	baseBranch := runGitOut(t, base, "symbolic-ref", "--short", "HEAD")
 	before := runGitOut(t, base, "rev-parse", "HEAD")
 	if err := os.WriteFile(filepath.Join(topic, "topic.txt"), []byte("only the topic"), 0600); err != nil {
@@ -270,6 +260,7 @@ done
 		request     map[string]any
 	}{
 		{"checkout.commit", base, map[string]any{"message": "unrelated commit", "addAll": false}},
+		{"checkout.commit", ".", map[string]any{"message": "relative path commit", "addAll": false}},
 		{"checkout.discard_changes", base, map[string]any{"paths": []string{"topic.txt"}}},
 		{"checkout.stash.save", base, map[string]any{"branch": baseBranch}},
 		{"checkout.stash.pop", base, map[string]any{"stashIndex": 0}},
@@ -280,14 +271,14 @@ done
 		req := competing.request
 		req["type"] = competing.method + ".request"
 		req["cwd"] = competing.cwd
-		req["requestId"] = competing.method
+		req["requestId"] = competing.method + "-" + competing.cwd
 		sendSessionFrame(t, ctx, writer, req)
 		other := readUntilSessionType(t, ctx, writer, competing.method+".response", "")
 		failure, _ := other["error"].(map[string]any)
 		message, _ := failure["message"].(string)
 		busy := other["success"] == false && strings.Contains(message, "another Git operation")
 		if !busy {
-			t.Fatalf("competing %s was not refused as busy: %+v", competing.method, other)
+			t.Fatalf("competing %s in %q was not refused as busy: %+v", competing.method, competing.cwd, other)
 		}
 	}
 	release()

@@ -13,6 +13,11 @@ import (
 	"github.com/ByteTrue/byspace/internal/pathutil"
 )
 
+type LocalMergeOptions struct {
+	Cwd, BaseRef, Strategy string
+	IntoBase               bool
+}
+
 type localMerge struct {
 	target                  string
 	repo, branch, sourceRef string
@@ -22,21 +27,22 @@ type localMerge struct {
 // MergeLocal selects both branches under the same repository gate as checkout
 // writers. The caller must authorize and protect the resolved target before
 // invoking apply. No part of a squash may run outside either guard.
-func MergeLocal(ctx context.Context, cwd, baseRef, strategy string, intoBase bool, withTarget func(string, func() error) error) error {
-	gitDir, repo, err := ResolveGitDirs(ctx, cwd)
+func MergeLocal(ctx context.Context, opts LocalMergeOptions, withTarget func(string, func() error) error) error {
+	gitDir, repo, err := ResolveGitDirs(ctx, opts.Cwd)
 	if err != nil {
 		return err
 	}
 	return withRepositoryMutation(ctx, repo, func() error {
-		merge, err := planLocalMerge(ctx, cwd, gitDir, repo, baseRef, intoBase)
+		merge, err := planLocalMerge(ctx, opts, gitDir, repo)
 		if err != nil {
 			return err
 		}
-		return withTarget(merge.target, func() error { return merge.apply(ctx, strategy) })
+		return withTarget(merge.target, func() error { return merge.apply(ctx, opts.Strategy) })
 	})
 }
 
-func planLocalMerge(ctx context.Context, cwd, gitDir, repo, baseRef string, intoBase bool) (localMerge, error) {
+func planLocalMerge(ctx context.Context, opts LocalMergeOptions, gitDir, repo string) (localMerge, error) {
+	cwd, baseRef := opts.Cwd, opts.BaseRef
 	head, err := runGit(ctx, cwd, "symbolic-ref", "--quiet", "HEAD")
 	if err != nil {
 		return localMerge{}, fmt.Errorf("local merge requires a checked-out branch: %w", err)
@@ -63,7 +69,7 @@ func planLocalMerge(ctx context.Context, cwd, gitDir, repo, baseRef string, into
 	if err != nil {
 		return localMerge{}, err
 	}
-	if !intoBase {
+	if !opts.IntoBase {
 		root, err := runGit(ctx, cwd, "rev-parse", "--show-toplevel")
 		if err != nil {
 			return localMerge{}, err

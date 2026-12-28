@@ -181,7 +181,7 @@ func classifyCheckoutError(msg string) string {
 	}
 }
 
-func (s *Server) mergeLocalCheckout(ctx context.Context, sink frameSink, cwd, baseRef, strategy string, intoBase bool) error {
+func (s *Server) mergeLocalCheckout(ctx context.Context, sink frameSink, opts workspace.LocalMergeOptions) error {
 	var attempted string
 	withTarget := func(target string, apply func() error) error {
 		unlock := s.lockWorktreeLifecycle(target)
@@ -197,9 +197,14 @@ func (s *Server) mergeLocalCheckout(ctx context.Context, sink frameSink, cwd, ba
 		attempted = target
 		return apply()
 	}
-	err := workspace.MergeLocal(ctx, cwd, baseRef, strategy, intoBase, withTarget)
+	err := workspace.MergeLocal(ctx, opts, withTarget)
 	// A failed command can still leave Git recovery state in the target.
 	if attempted != "" {
+		s.diffEngine.InvalidateCwd(attempted)
+		if opts.IntoBase {
+			// The working branch now compares against a different base commit.
+			s.diffEngine.InvalidateCwd(opts.Cwd)
+		}
 		s.broadcastCheckoutStatusUpdate(ctx, attempted)
 		s.notePRStatusCheckoutChanged(attempted)
 	}
@@ -456,7 +461,9 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		if allowDirty {
 			err = errors.New("local merge requires a clean target")
 		} else {
-			err = s.mergeLocalCheckout(ctx, sink, base.Cwd, req.BaseRef, strategy, intoBase)
+			err = s.mergeLocalCheckout(ctx, sink, workspace.LocalMergeOptions{
+				Cwd: base.Cwd, BaseRef: req.BaseRef, Strategy: strategy, IntoBase: intoBase,
+			})
 		}
 		var errObj any
 		if err != nil {

@@ -25,7 +25,10 @@ test("local merge reports a dirty base and advances it after the user retries", 
 }) => {
   test.setTimeout(120_000);
   const repo = await createTempGitRepo("local-merge-");
-  const connection = await connectNewWorkspaceDaemonConnection();
+  const connection = await connectNewWorkspaceDaemonConnection().catch(async (error: unknown) => {
+    await repo.cleanup();
+    throw error;
+  });
   let topic: string | undefined;
   try {
     await openProjectViaDaemon(connection, repo.path);
@@ -52,15 +55,6 @@ test("local merge reports a dirty base and advances it after the user retries", 
     await writeFile(untracked, "local work");
     await connection.workspaceGit.checkoutRefresh(topic);
 
-    const replies: Array<{ success: boolean; error: unknown }> = [];
-    page.on("websocket", (socket) => {
-      socket.on("framereceived", ({ payload }) => {
-        const frame = JSON.parse(payload.toString()) as {
-          message?: { type: string; payload: { success: boolean; error: unknown } };
-        };
-        if (frame.message?.type === "checkout.merge.response") replies.push(frame.message.payload);
-      });
-    });
     await page.setViewportSize({ width: 1400, height: 900 });
     await gotoWorkspace(page, workspace.workspaceId);
     await waitForWorkspaceTabsVisible(page);
@@ -74,17 +68,14 @@ test("local merge reports a dirty base and advances it after the user retries", 
     await unlink(untracked);
     expect(git(repo.path, "status", "--porcelain", "--untracked-files=all")).toBe("");
     await primary.click();
-    await expect.poll(() => replies.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
-    expect(replies[1]).toMatchObject({ success: true, error: null });
+    await expect(primary).toHaveAccessibleName("Archive workspace", { timeout: 30_000 });
     expect(git(repo.path, "rev-parse", "HEAD")).toBe(topicHead);
     expect(git(topic, "rev-parse", "HEAD")).toBe(topicHead);
-    await expect(primary).toHaveAccessibleName("Archive workspace");
   } finally {
     try {
       if (topic) await archiveWorkspaceFromDaemon(connection, topic);
     } finally {
-      await connection.close();
-      await repo.cleanup();
+      await connection.close().finally(repo.cleanup);
     }
   }
 });

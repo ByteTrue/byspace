@@ -1,17 +1,14 @@
 package workspace
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func mergeTestTopic(ctx context.Context, source string) error {
-	return MergeLocal(ctx, source, "main", "merge", true, func(_ string, apply func() error) error {
-		return apply()
-	})
+func applyTestMerge(_ string, apply func() error) error {
+	return apply()
 }
 
 func TestLocalMergeLegacyGit(t *testing.T) {
@@ -20,7 +17,7 @@ func TestLocalMergeLegacyGit(t *testing.T) {
 	source := f.commit(t, f.source, "topic.txt", "topic\n", "topic")
 	before := mergeGateGit(t, f.target, "worktree", "list", "--porcelain")
 	mergeGateForceLegacyGit(t)
-	if err := mergeTestTopic(t.Context(), f.source); err != nil {
+	if err := MergeLocal(t.Context(), LocalMergeOptions{Cwd: f.source, BaseRef: "main", IntoBase: true}, applyTestMerge); err != nil {
 		t.Fatal(err)
 	}
 	mergeGateGit(t, f.target, "merge-base", "--is-ancestor", source, "HEAD")
@@ -51,7 +48,7 @@ func TestLocalMergeIgnoredPathCollisions(t *testing.T) {
 			mergeGateWrite(t, f.target, ".git/info/exclude", "/cache\n")
 			mergeGateWrite(t, f.target, tc.local, "private")
 			before := mergeGateHead(t, f.target)
-			err := mergeTestTopic(t.Context(), f.source)
+			err := MergeLocal(t.Context(), LocalMergeOptions{Cwd: f.source, BaseRef: "main", IntoBase: true}, applyTestMerge)
 			if (err == nil) != tc.allow {
 				t.Fatalf("merge: %v, want success=%v", err, tc.allow)
 			}
@@ -79,7 +76,7 @@ func TestLocalMergeSquashStopsWhenGitHookChangesTarget(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(hooks, "post-merge"), []byte(hook), 0755); err != nil {
 		t.Fatal(err)
 	}
-	err := MergeLocal(t.Context(), f.source, "main", "squash", true, func(_ string, apply func() error) error { return apply() })
+	err := MergeLocal(t.Context(), LocalMergeOptions{Cwd: f.source, BaseRef: "main", Strategy: "squash", IntoBase: true}, applyTestMerge)
 	if err == nil {
 		t.Fatal("unexpected success on a different branch")
 	}
@@ -90,5 +87,56 @@ func TestLocalMergeSquashStopsWhenGitHookChangesTarget(t *testing.T) {
 	}
 	if got := mergeGateGit(t, f.target, "diff", "--cached", "--name-only"); got != "topic.txt" {
 		t.Fatalf("expected recoverable index, got %q", got)
+	}
+}
+
+func TestLocalMergeAfterSwitchingAnExistingBranch(t *testing.T) {
+	f := newMergeGateFixture(t)
+	if err := WriteWorktreeMetadata(f.source, WorktreeMetadata{BaseRefName: "feature"}); err != nil {
+		t.Fatal(err)
+	}
+	mergeGateGit(t, f.source, "checkout", "-b", "another")
+	tip := f.commit(t, f.source, "topic.txt", "topic", "another")
+	original := mergeGateHead(t, f.target)
+	oldCheckout := filepath.Join(f.root, "old")
+	mergeGateGit(t, f.target, "worktree", "add", oldCheckout, "feature")
+	base := ResolveDiffBaseRef(t.Context(), f.source)
+	err := MergeLocal(t.Context(), LocalMergeOptions{Cwd: f.source, BaseRef: base, IntoBase: true}, applyTestMerge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mergeGateHead(t, oldCheckout); got != original {
+		t.Fatalf("former checkout advanced to %s, selected base %q", got, base)
+	}
+	if got := mergeGateHead(t, f.target); got != tip {
+		t.Fatalf("main stayed at %s, selected base %q", got, base)
+	}
+}
+
+func TestLocalMergeUpdatePRCheckoutUsesOriginBase(t *testing.T) {
+	f := newMergeGateFixture(t)
+	base := mergeGateHead(t, f.target)
+	remote := filepath.Join(f.root, "upstream")
+	mergeGateGit(t, f.target, "worktree", "add", "-b", "new-main", remote, "main")
+	tip := f.commit(t, remote, "remote.txt", "change", "upstream")
+	mergeGateGit(t, f.target, "remote", "add", "origin", remote)
+	mergeGateGit(t, f.target, "update-ref", "refs/remotes/origin/main", tip)
+	meta := WorktreeMetadata{BaseRefName: "main", ChangeRequestLookupTarget: &ChangeRequestLookupTarget{HeadRef: "feature"}}
+	if err := WriteWorktreeMetadata(f.source, meta); err != nil {
+		t.Fatal(err)
+	}
+	status := GetCheckoutStatus(t.Context(), f.source, "status")
+	if status.BaseRef == nil {
+		t.Fatal("missing base for PR checkout")
+	}
+	err := MergeLocal(t.Context(), LocalMergeOptions{Cwd: f.source, BaseRef: *status.BaseRef, IntoBase: false}, applyTestMerge)
+	if err != nil {
+		t.Fatalf("update from %q: %v", *status.BaseRef, err)
+	}
+	if got := mergeGateHead(t, f.source); got != tip {
+		t.Fatalf("topic HEAD = %s, want origin/main %s", got, tip)
+	}
+	if got := mergeGateHead(t, f.target); got != base {
+		t.Fatal("local main changed during update")
 	}
 }

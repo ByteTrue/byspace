@@ -144,11 +144,19 @@ func readWorktreeMetadata(gitDir string) (*WorktreeMetadata, error) {
 func recordedWorktreeBase(ctx context.Context, cwd string, meta *WorktreeMetadata) string {
 	ref := meta.BaseRef
 	if ref == "" {
-		// Checking out an existing branch may record its own name for display
-		// without an independent base.
-		if branch, err := BranchName(ctx, cwd); err == nil {
-			if branch == meta.BaseRefName {
-				return ""
+		// A v2 existing-branch checkout records the initial branch for display,
+		// never a comparison base. That remains true after a switch or rename.
+		displayOnly := meta.Version == 2 && meta.ChangeRequestLookupTarget == nil
+		if displayOnly {
+			return ""
+		}
+		// A PR checkout records the base branch name, not an exact ref.
+		// Keep the remote comparison when origin has that branch, including
+		// when the local branch has not yet caught up.
+		if meta.ChangeRequestLookupTarget != nil {
+			remote := "refs/remotes/origin/" + meta.BaseRefName
+			if _, err := runGit(ctx, cwd, "show-ref", "--verify", "--quiet", remote); err == nil {
+				return remote
 			}
 		}
 		return meta.BaseRefName

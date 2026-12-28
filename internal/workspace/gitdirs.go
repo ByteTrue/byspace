@@ -16,8 +16,7 @@ import (
 // watcher of one alone misses half of what changes. Both returned paths are absolute and
 // cleaned; for a main worktree they are the same directory.
 func ResolveGitDirs(ctx context.Context, cwd string) (worktreeDir string, commonDir string, err error) {
-	cwd = strings.TrimSpace(cwd)
-	if cwd == "" {
+	if strings.TrimSpace(cwd) == "" {
 		return "", "", fmt.Errorf("workspace: no directory to resolve git metadata for")
 	}
 	out, err := runGit(ctx, cwd, "rev-parse", "--absolute-git-dir", "--git-common-dir")
@@ -35,8 +34,18 @@ func ResolveGitDirs(ctx context.Context, cwd string) (worktreeDir string, common
 	// look like two watch roots.
 	worktreeInfo, worktreeErr := os.Stat(worktreeDir)
 	commonInfo, commonErr := os.Stat(commonDir)
-	if worktreeErr == nil && commonErr == nil && os.SameFile(worktreeInfo, commonInfo) {
-		worktreeDir = commonDir
+	identified := worktreeErr == nil && commonErr == nil
+	sameDir := identified && os.SameFile(worktreeInfo, commonInfo)
+	if sameDir {
+		// Prefer Git's absolute answer. The other spelling can still be
+		// relative for requests such as "." from a daemon in this repo.
+		commonDir = worktreeDir
+	}
+	// A relative common-dir spelling can resolve somewhere else after a
+	// symlink and "..". Never use an unverified alias as a repository key.
+	unverified := !sameDir && !filepath.IsAbs(strings.TrimSuffix(lines[1], "\r"))
+	if unverified {
+		return "", "", fmt.Errorf("workspace: cannot identify the shared Git directory for %q", cwd)
 	}
 	return worktreeDir, commonDir, nil
 }
