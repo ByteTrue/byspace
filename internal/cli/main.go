@@ -1033,8 +1033,20 @@ type healthStatus struct {
 	addr string
 }
 
-// relayHealth is the relay section of /health.
-type relayHealth = server.RelayRuntimeState
+// RelayEndpointState wraps an internal dial target and only implements JSON encoding.
+// Decode the public fields that daemon status displays from /health.
+type relayHealth struct {
+	Endpoints []relayEndpointHealth `json:"endpoints"`
+}
+
+type relayEndpointHealth struct {
+	Label     string                     `json:"label"`
+	Address   string                     `json:"address"`
+	UseTLS    bool                       `json:"useTls"`
+	Enabled   bool                       `json:"enabled"`
+	Status    server.RelayEndpointStatus `json:"status"`
+	LastError *string                    `json:"lastError"`
+}
 
 // probeRecordedDaemon probes the address the CLI would talk to, then the one the daemon recorded.
 //

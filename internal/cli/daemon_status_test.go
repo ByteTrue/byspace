@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/relay"
+	"github.com/ByteTrue/byspace/internal/server"
 )
 
 // Status diagnoses the CLI host, not the daemon's configured provider commands.
@@ -139,5 +143,51 @@ func TestDaemonStatusReportsControlledProviderVersions(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("status omitted controlled provider version %q:\n%s", want, out.String())
 		}
+	}
+}
+
+func TestDaemonStatusReportsLiveRelay(t *testing.T) {
+	installCLIHealthExecutables(t)
+	t.Setenv("BYSPACE_RELAY_ENDPOINT", "")
+	local := httptest.NewServer(relay.NewServer(relay.Options{}))
+	defer local.Close()
+	offline := httptest.NewUnstartedServer(relay.NewServer(relay.Options{}))
+	offlineAddr := offline.Listener.Addr().String()
+	offline.Close()
+
+	home := t.TempDir()
+	writeHomeConfig(t, home, fmt.Sprintf(`{"version":1,"daemon":{"relayEndpoints":[
+ {"id":"relay_smoke","label":"Deploy smoke relay","address":"relay.example:443","useTls":true,
+ "internalAddress":%q,"internalUseTls":false,"enabled":true},
+ {"id":"relay_off","label":"Disabled","address":"off.example:443","useTls":true,"enabled":false},
+ {"id":"relay_offline","label":"Offline","address":%q,"useTls":false,"enabled":true}
+ ]}}`, local.Listener.Addr().String(), offlineAddr))
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: home, Version: "9.9.9-test"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	host := httptest.NewServer(srv)
+	defer host.Close()
+
+	// Deploy App waits for the first relay line before opening the pairing link.
+	const connected = "relay     Deploy smoke relay  wss://relay.example:443  connected\n"
+	offlineLine := "relay     Offline  ws://" + offlineAddr + "  not connected ("
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		var out, errOut bytes.Buffer
+		if code := Main("9.9.9-test", []string{"daemon", "status", "--home", home, "--addr", host.URL}, &out, &errOut); code != 0 {
+			t.Fatalf("daemon status failed (%d): %s", code, errOut.String())
+		}
+		_, relayLines, _ := strings.Cut(out.String(), "\nrelay ")
+		liveFirst := strings.HasPrefix("relay "+relayLines, connected+offlineLine)
+		disabledHidden := !strings.Contains(relayLines, "relay     Disabled")
+		if liveFirst && disabledHidden {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected connected and offline relay lines:\n%s", out.String())
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
