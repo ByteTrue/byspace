@@ -338,6 +338,7 @@ func beginInviteHello(t *testing.T, ctx context.Context, wsURL, clientID, invite
 }
 
 func TestInvitationHelloRedemptionOverWebSocket(t *testing.T) {
+	clearAdmissionOverrides(t)
 	srv := newIsolatedTestServer(t, t.TempDir())
 	epoch := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	clock := &updateTestClock{now: epoch}

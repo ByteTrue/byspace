@@ -88,6 +88,7 @@ func dialRelayEndpoint(t *testing.T, ctx context.Context, instance *testRelayIns
 }
 
 func TestProtectedPasswordlessRelayAndDirectAdmissionAcrossEndpoints(t *testing.T) {
+	clearAdmissionOverrides(t)
 	srv := newIsolatedTestServer(t, t.TempDir())
 	owner := newOwnerTestServer(t, srv)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

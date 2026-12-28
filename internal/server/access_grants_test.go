@@ -2,7 +2,15 @@ package server
 
 import "testing"
 
+func clearAdmissionOverrides(t *testing.T) {
+	t.Helper()
+	t.Setenv("BYSPACE_PASSWORD", "")
+	t.Setenv("BYSPACE_RELAY_ENDPOINT", "")
+	t.Setenv("BYSPACE_TRUSTED_PROXIES", "")
+}
+
 func TestPasswordGrantsFollowLiveAccountEdits(t *testing.T) {
+	clearAdmissionOverrides(t)
 	srv, ctx, wsURL := openAuthorizationTestServer(t)
 	owner := dialOpenSession(t, ctx, wsURL, "grant-owner")
 	both := []string{"daemon.manage", "access.manage"}
