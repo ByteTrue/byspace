@@ -8,6 +8,7 @@ import type { AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
 import { useStableEvent } from "@/lib/use-stable-event";
 import { generateDraftId } from "@/stores/draft-keys";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
+import { selectWorkspace } from "@/stores/session-store-hooks/selectors";
 import { useSessionStore } from "@/stores/session-store";
 import {
   buildDraftWorkspaceAttachmentScopeKey,
@@ -113,6 +114,22 @@ function buildForkDraftTabTarget(
   return setup ? { kind: "draft", draftId, setup } : { kind: "draft", draftId };
 }
 
+function forkPlacement({
+  serverId,
+  workspaceId,
+  agent,
+}: Pick<ForkAgentRequest, "workspaceId" | "agent"> & { serverId: string }) {
+  const source = selectWorkspace(useSessionStore.getState(), serverId, workspaceId ?? null);
+  if (source?.projectId === "") return { noProject: true };
+  const sourceDirectory =
+    agent.projectPlacement?.checkout?.cwd?.trim() || agent.cwd.trim() || undefined;
+  return {
+    sourceDirectory,
+    displayName: agent.projectPlacement?.projectName,
+    projectId: agent.projectPlacement?.projectKey,
+  };
+}
+
 /**
  * Shared fork driver behind both turn-footer fork affordances: the completed
  * turn's footer (which supplies a boundary pinned to that turn) and the
@@ -170,21 +187,18 @@ export function useForkAgent(
       }
 
       const draftId = await prepareForkDraft();
-      const sourceDirectory =
-        agent.projectPlacement?.checkout?.cwd?.trim() || agent.cwd.trim() || undefined;
+      const placement = forkPlacement({ serverId, workspaceId, agent });
       if (draftSetup) {
         useWorkspaceDraftSubmissionStore.getState().setDraftSetup({
           draftId,
           setup: draftSetup,
-          sourceDirectory,
+          sourceDirectory: placement.sourceDirectory,
         });
       }
       router.push(
         buildNewWorkspaceRoute({
           serverId,
-          sourceDirectory,
-          displayName: agent.projectPlacement?.projectName,
-          projectId: agent.projectPlacement?.projectKey,
+          ...placement,
           draftId,
         }),
       );

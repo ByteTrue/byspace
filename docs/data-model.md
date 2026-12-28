@@ -452,12 +452,12 @@ workspace together with its owning project.
 
 **Path:** `$BYSPACE_HOME/projects/workspaces.json`
 
-Array of workspace records. A workspace is a specific working directory within a project.
+Array of workspace records. A Workspace can belong to a Project or use a standalone directory allocated by the daemon. The No project group exists only in the sidebar.
 
 | Field                          | Type                                                         | Description                                                                                                                                                                                   |
 | ------------------------------ | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `workspaceId`                  | `string`                                                     | Opaque stable identifier (`wks_<hex>`), generated independently of the directory. MUST NOT be treated as a path; compare by exact equality. Use the `cwd` field for directory access.         |
-| `projectId`                    | `string`                                                     | FK to Project.projectId; the workspace's stable project membership                                                                                                                            |
+| `projectId`                    | `string`                                                     | FK to Project.projectId, empty for standalone managed directories                                                                                                                             |
 | `cwd`                          | `string`                                                     | Exact execution directory selected for agents, files, scripts, and setup                                                                                                                      |
 | `kind`                         | `"local_checkout" \| "worktree" \| "directory"`              | Mutable checkout classification                                                                                                                                                               |
 | `displayName`                  | `string`                                                     | Derived display name from runtime state: current Git `branch`, short commit SHA (detached HEAD), or directory/project name (Chief keeps its dedicated Home label)                             |

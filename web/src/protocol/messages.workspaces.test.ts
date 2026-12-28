@@ -1306,6 +1306,21 @@ describe("workspace message schemas", () => {
     });
     expect(newDirectory.type).toBe("workspace.create.request");
     expect(newDirectory.source.kind).toBe("directory");
+
+    expect(
+      WorkspaceCreateRequestSchema.parse({
+        type: "workspace.create.request",
+        requestId: "req-managed",
+        source: { kind: "managed_directory" },
+      }).source,
+    ).toEqual({ kind: "managed_directory" });
+    expect(
+      WorkspaceCreateRequestSchema.safeParse({
+        type: "workspace.create.request",
+        requestId: "managed-path",
+        source: { kind: "managed_directory", path: "/outside" },
+      }).success,
+    ).toBe(false);
   });
 
   test("rejects removed workspace.title.set protocol messages and carries branch guard runtime metadata", () => {

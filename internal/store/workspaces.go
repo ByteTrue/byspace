@@ -53,6 +53,34 @@ type WorkspaceRecord struct {
 	ParentWorkspaceID string `json:"parentWorkspaceId,omitempty"`
 }
 
+// IsManagedDirectory distinguishes a standalone workspace from an orphaned checkout.
+func (ws WorkspaceRecord) IsManagedDirectory() bool {
+	return ws.ProjectID == "" && ws.IsBySpaceOwnedDirectory
+}
+
+// A managed directory can become a checkout, but must never inherit Git facts
+// from an enclosing repository (the development daemon home is inside one).
+func (ws WorkspaceRecord) IsUnversionedManagedDirectory() bool {
+	if !ws.IsManagedDirectory() {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(ws.Cwd, ".git"))
+	return os.IsNotExist(err)
+}
+
+func activeDirectoryConflict(ws WorkspaceRecord, absCwd, targetBranch string) *WorkspaceConflictError {
+	if absCwd != "" && pathutil.AreEquivalent(ws.Cwd, absCwd) {
+		return &WorkspaceConflictError{
+			Code:                WorkspaceConflictAlreadyExists,
+			ExistingWorkspaceID: ws.WorkspaceID,
+			Cwd:                 ws.Cwd,
+			Branch:              targetBranch,
+			Message:             "An active workspace already exists for this directory.",
+		}
+	}
+	return nil
+}
+
 // UntrustedSource records the change request a workspace was checked out from.
 //
 // It is defined here because the workspace record persists it and the workspace package depends on the store.
@@ -200,6 +228,16 @@ func (s *ProjectStore) validateWorkspaceWritableLocked(projects []ProjectRecord,
 	if record.Branch != nil {
 		branch = strings.TrimSpace(*record.Branch)
 	}
+	if record.IsUnversionedManagedDirectory() {
+		for _, ws := range workspaces {
+			if ws.WorkspaceID != record.WorkspaceID && ws.ArchivedAt == nil {
+				if conflict := activeDirectoryConflict(ws, record.Cwd, ""); conflict != nil {
+					return conflict
+				}
+			}
+		}
+		return nil
+	}
 	conflict, err := s.findActiveWorkspaceConflictLocked(
 		workspaces, record.Cwd, record.ProjectID, projectKind, branch, projectRoot, record.WorkspaceID,
 	)
@@ -243,6 +281,9 @@ func (s *ProjectStore) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, Workspa
 		}
 		if pIdx := findProjectIndex(projects, ws.ProjectID); pIdx >= 0 {
 			return projects[pIdx], ws, nil
+		}
+		if ws.IsManagedDirectory() {
+			return ProjectRecord{}, ws, nil
 		}
 		if orphanActive < 0 {
 			orphanActive = i
@@ -468,14 +509,8 @@ func (s *ProjectStore) findActiveWorkspaceConflictLocked(workspaces []WorkspaceR
 		if ws.ArchivedAt != nil || ws.WorkspaceID == excludeWorkspaceID {
 			continue
 		}
-		if absCwd != "" && pathutil.AreEquivalent(ws.Cwd, absCwd) {
-			return &WorkspaceConflictError{
-				Code:                WorkspaceConflictAlreadyExists,
-				ExistingWorkspaceID: ws.WorkspaceID,
-				Cwd:                 ws.Cwd,
-				Branch:              targetBranch,
-				Message:             "An active workspace already exists for this directory.",
-			}, nil
+		if conflict := activeDirectoryConflict(ws, absCwd, targetBranch); conflict != nil {
+			return conflict, nil
 		}
 		if projectKind == "non_git" && projectID != "" && ws.ProjectID == projectID {
 			return &WorkspaceConflictError{

@@ -1,7 +1,11 @@
 import { describe, expect, test } from "vitest";
 import { HOME_PROJECT_VIEW_KEY, HOME_WORKSPACE_LABEL } from "@/chief/home-workspace";
 import type { ProjectDescriptor, WorkspaceDescriptor } from "@/stores/session-store";
-import { buildWorkspaceStructureProjects, createProjectViewKey } from "./workspace-structure";
+import {
+  NO_PROJECT_VIEW_KEY,
+  buildWorkspaceStructureProjects,
+  createProjectViewKey,
+} from "./workspace-structure";
 
 function project(input: {
   id: string;
@@ -39,6 +43,37 @@ function workspace(id: string, projectId: string, root: string): WorkspaceDescri
 }
 
 describe("buildWorkspaceStructureProjects", () => {
+  test("groups projectless workspaces without inventing a host project placement", () => {
+    const groups = buildWorkspaceStructureProjects({
+      sessions: [
+        {
+          serverId: "host-a",
+          projects: [],
+          workspaces: [workspace("one", "", ""), workspace("two", "", "")],
+        },
+      ],
+    });
+    expect(groups).toMatchObject([{ hosts: [], workspaceKeys: ["host-a:one", "host-a:two"] }]);
+  });
+
+  test("keeps an opaque project key separate from the No project group", () => {
+    const rows = buildWorkspaceStructureProjects({
+      sessions: [
+        {
+          serverId: "host-a",
+          projects: [project({ id: "repo", key: NO_PROJECT_VIEW_KEY, root: "/repo" })],
+          workspaces: [workspace("scratch", "", ""), workspace("checkout", "repo", "/repo")],
+        },
+      ],
+    });
+    expect(rows.find((row) => row.viewKey === NO_PROJECT_VIEW_KEY)?.workspaceKeys).toEqual([
+      "host-a:scratch",
+    ]);
+    expect(rows.find((row) => row.projectKey === NO_PROJECT_VIEW_KEY)?.workspaceKeys).toEqual([
+      "host-a:checkout",
+    ]);
+  });
+
   test("groups the same project key across hosts and keeps host-local ids", () => {
     const key = "remote:github.com/acme/app";
     const result = buildWorkspaceStructureProjects({

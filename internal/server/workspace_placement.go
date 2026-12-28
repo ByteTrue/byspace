@@ -28,6 +28,9 @@ func isWorktreeCheckoutMissing(rec store.WorkspaceRecord) bool {
 }
 
 func reconcileWorkspacePlacement(ctx context.Context, rec store.WorkspaceRecord) (store.WorkspaceRecord, bool) {
+	if rec.IsUnversionedManagedDirectory() {
+		return rec, false
+	}
 	if isWorktreeCheckoutMissing(rec) {
 		// The worktree directory or its .git link is gone. Never let git walk up into an
 		// enclosing repository (the dev home lives inside the BySpace checkout): keep the

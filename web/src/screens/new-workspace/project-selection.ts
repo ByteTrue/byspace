@@ -19,13 +19,23 @@ interface ManualProjectSelection {
   source: "manual";
 }
 
-export type ProjectSelection = InitialProjectSelection | ManualProjectSelection;
+interface ManagedDirectorySelection {
+  contextKey: string;
+  source: "managed";
+  project: null;
+}
+
+export type ProjectSelection =
+  | InitialProjectSelection
+  | ManualProjectSelection
+  | ManagedDirectorySelection;
 
 export interface ProjectSelectionContext {
   contextKey: string;
   manualContextKey: string;
   selectedServerId: string;
   initialProject: HostProjectListItem | null;
+  noProject?: boolean;
   initialProjectSource: InitialProjectSelectionSource;
   projects: HostProjectListItem[];
   routeProject: HostProjectListItem | null;
@@ -49,7 +59,10 @@ export function createManualProjectSelectionContextKey(input: {
 export function createProjectSelection({
   contextKey,
   initialProject,
+  noProject,
+  manualContextKey,
 }: ProjectSelectionContext): ProjectSelection {
+  if (noProject) return { contextKey: manualContextKey, source: "managed", project: null };
   return {
     contextKey,
     project: initialProject,
@@ -103,7 +116,7 @@ function refreshSelectionProject(
   selection: ProjectSelection,
   project: HostProjectListItem,
 ): ProjectSelection {
-  if (selection.project === project) {
+  if (selection.source === "managed" || selection.project === project) {
     return selection;
   }
   return {
@@ -212,11 +225,12 @@ export function reconcileProjectSelection(
 ): ProjectSelection {
   const initialSelection = createProjectSelection(context);
   const currentContextKey =
-    current.source === "manual" ? context.manualContextKey : context.contextKey;
+    current.source === "initial" ? context.contextKey : context.manualContextKey;
   if (current.contextKey !== currentContextKey) {
     return initialSelection;
   }
 
+  if (current.source === "managed") return current;
   if (shouldResetHydratedInitialSelection(current, context)) {
     return initialSelection;
   }

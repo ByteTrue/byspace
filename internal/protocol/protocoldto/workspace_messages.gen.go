@@ -1097,7 +1097,7 @@ type WorkspaceCreateRequest struct {
 	Source            WorkspaceCreateRequestSource `json:"source"`
 }
 
-// WorkspaceCreateRequestSource flattens the discriminated union variants WorkspaceCreateRequestSourceDirectory, WorkspaceCreateRequestSourceWorktree.
+// WorkspaceCreateRequestSource flattens the discriminated union variants WorkspaceCreateRequestSourceManagedDirectory, WorkspaceCreateRequestSourceDirectory, WorkspaceCreateRequestSourceWorktree.
 type WorkspaceCreateRequestSource struct {
 	Kind           string                                `json:"kind,omitempty"`
 	Path           Nullable[string]                      `json:"path,omitzero"`
@@ -1109,6 +1109,10 @@ type WorkspaceCreateRequestSource struct {
 	BranchName     Nullable[string]                      `json:"branchName,omitzero"`
 	CheckoutSource Nullable[ChangeRequestCheckoutSource] `json:"checkoutSource,omitzero"`
 	WorktreeSlug   Nullable[string]                      `json:"worktreeSlug,omitzero"`
+}
+
+type WorkspaceCreateRequestSourceManagedDirectory struct {
+	Kind string `json:"kind"`
 }
 
 type WorkspaceCreateRequestSourceDirectory struct {

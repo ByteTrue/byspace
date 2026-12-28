@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import { CircleAlert, Folder, FolderGit2, Monitor } from "lucide-react";
 import { STATUS_BUCKET_LABELS } from "@/sidebar/status-view-model";
 import type { SidebarWorkspaceEntry } from "@/sidebar/use-sidebar-workspaces-list";
+import { NO_PROJECT_VIEW_KEY } from "@/projects/workspace-structure";
 import { ProjectIconView } from "@/projects/project-icon-view";
 import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-display-name";
 import { getProjectStatusBadgeContent } from "@/sidebar/project-status-badge-content";
@@ -107,6 +108,8 @@ export function ProjectIcon({
   projectViewKey: string;
   size?: number;
 }) {
+  if (projectViewKey === NO_PROJECT_VIEW_KEY)
+    return <Folder size={size} className="text-muted-foreground" />;
   return (
     <ProjectIconView
       iconDataUri={iconDataUri}

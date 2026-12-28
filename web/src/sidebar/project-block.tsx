@@ -17,7 +17,8 @@ import { ProjectRemoveModal } from "@/projects/project-remove-modal";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import type { ActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
-import { buildProjectSettingsRoute } from "@/utils/host-routes";
+import { NO_PROJECT_VIEW_KEY } from "@/projects/workspace-structure";
+import { buildNewWorkspaceRoute, buildProjectSettingsRoute } from "@/utils/host-routes";
 import { buildProjectRowPathLines } from "@/sidebar/project-row-cue";
 import {
   buildProjectWorkspaceRoute,
@@ -172,12 +173,20 @@ function ProjectHeaderRow({
     [project, hostLabelByServerId],
   );
   const beginWorkspaceSetup = useCallback(() => {
+    if (project.viewKey === NO_PROJECT_VIEW_KEY) {
+      onWorkspacePress?.();
+      router.navigate(
+        buildNewWorkspaceRoute({ serverId: project.workspaces[0]?.serverId, noProject: true }),
+      );
+      return;
+    }
     if (!worktreeTarget) return;
     onWorkspacePress?.();
     router.navigate(buildProjectWorkspaceRoute(worktreeTarget, displayName));
-  }, [displayName, onWorkspacePress, worktreeTarget]);
+  }, [displayName, onWorkspacePress, project.viewKey, project.workspaces, worktreeTarget]);
 
-  const actionCount = (worktreeTarget ? 1 : 0) + (onRemoveProject ? 1 : 0);
+  const canCreate = !!worktreeTarget || project.viewKey === NO_PROJECT_VIEW_KEY;
+  const actionCount = (canCreate ? 1 : 0) + (onRemoveProject ? 1 : 0);
   const row = (
     <SidebarMenuButton
       ref={sortable?.handle.ref}
@@ -247,7 +256,7 @@ function ProjectHeaderRow({
     <SidebarMenu>
       <SidebarMenuItem>
         {rowWithContextMenu}
-        {worktreeTarget ? (
+        {canCreate ? (
           <NewWorkspaceAction
             projectViewKey={project.viewKey}
             displayName={displayName}
@@ -321,12 +330,13 @@ export const ProjectBlock = memo(function ProjectBlock({
 }: ProjectBlockProps) {
   const { t } = useTranslation();
   const toast = useToast();
+  const projectless = project.viewKey === NO_PROJECT_VIEW_KEY;
   const displayName = project.projectName;
   const rowModel = useMemo(
     () => buildSidebarProjectRowModel({ project, preferredServerIds }),
     [project, preferredServerIds],
   );
-  const isFixedActionRow = isHomeProjectViewKey(project.viewKey);
+  const isFixedActionRow = projectless || isHomeProjectViewKey(project.viewKey);
   const isProjectActive =
     selectionEnabled &&
     project.workspaces.some(

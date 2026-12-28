@@ -1358,6 +1358,7 @@ export const zhCN: TranslationResources = {
     },
   },
   newWorkspace: {
+    noProject: "无项目",
     title: "新建 workspace",
     create: "创建",
     isolation: {

@@ -753,7 +753,7 @@ func (s *Server) workspaceDescriptor(ws store.WorkspaceRecord, prj store.Project
 	out["statusEnteredAt"] = statusEnteredAt
 	out["activityAt"] = activityAt
 	out["scripts"] = s.workspaceScriptsPayload(ws.WorkspaceID, ws.Cwd)
-	if !checkoutMissing {
+	if !checkoutMissing && !ws.IsUnversionedManagedDirectory() {
 		if stat := s.checkoutDiffStat(ws.Cwd); stat != nil {
 			out["diffStat"] = stat
 		}

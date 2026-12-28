@@ -2,6 +2,9 @@ import { HOME_PROJECT_VIEW_KEY, isHomeWorkspace } from "@/chief/home-workspace";
 import type { ProjectDescriptor, WorkspaceDescriptor } from "@/stores/session-store";
 import { projectDisplayNameFromProjectId } from "@/utils/project-display-name";
 
+// Sidebar grouping only. No project or host placement exists for these rows.
+export const NO_PROJECT_VIEW_KEY = "no-project";
+
 export interface WorkspaceStructureHostPlacement {
   serverId: string;
   projectId: string;
@@ -123,6 +126,7 @@ export function buildWorkspaceStructureProjects(input: {
     projectEntries.flatMap(({ project }) => (project.projectKey ? [project.projectKey] : [])),
   );
 
+  allocatedViewKeys.add(NO_PROJECT_VIEW_KEY);
   const placementByServerProjectId = new Map<
     string,
     Map<string, WorkspaceStructureHostPlacement>
@@ -151,8 +155,27 @@ export function buildWorkspaceStructureProjects(input: {
   for (const session of input.sessions) {
     const workspaces = workspacesByServer.get(session.serverId) ?? [];
     for (const workspace of workspaces) {
-      const viewKey = viewKeyByServerProjectId.get(session.serverId)?.get(workspace.projectId);
+      const viewKey =
+        workspace.projectId === ""
+          ? NO_PROJECT_VIEW_KEY
+          : viewKeyByServerProjectId.get(session.serverId)?.get(workspace.projectId);
       if (!viewKey) continue;
+      if (viewKey === NO_PROJECT_VIEW_KEY) {
+        getOrCreate(
+          byProject,
+          viewKey,
+          (): ProjectDraft => ({
+            viewKey,
+            projectKey: null,
+            projectName: "",
+            hasCustomName: false,
+            projectKind: "directory",
+            iconWorkingDir: "",
+            hosts: new Map<string, WorkspaceStructureHostPlacement>(),
+            workspaces: [],
+          }),
+        );
+      }
       byProject.get(viewKey)?.workspaces.push({
         workspaceId: workspace.id,
         workspaceName: workspace.name,
@@ -231,7 +254,9 @@ function addProjectToView(input: {
   const { byProject, keyCountsByServer, serverId, project, isHomeProject } = input;
   const sharedKey = isHomeProject ? null : (project.projectKey ?? null);
   const canUseSharedKey =
-    sharedKey !== null && keyCountsByServer.get(serverId)?.get(sharedKey) === 1;
+    sharedKey !== null &&
+    sharedKey !== NO_PROJECT_VIEW_KEY &&
+    keyCountsByServer.get(serverId)?.get(sharedKey) === 1;
   let viewKey: string;
   if (isHomeProject) {
     viewKey = HOME_PROJECT_VIEW_KEY;

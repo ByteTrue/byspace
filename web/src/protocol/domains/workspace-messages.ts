@@ -382,8 +382,7 @@ export const ArchiveWorkspaceRequestSchema = z.object({
 });
 
 // Create a new workspace record (enforcing one active workspace per branch/directory
-// per host). The source discriminates between an existing local directory and a newly
-// created BySpace worktree.
+// per host). Managed directories get a fresh path from the daemon.
 export const WorkspaceCreateRequestSchema = z.object({
   type: z.literal("workspace.create.request"),
   requestId: z.string(),
@@ -394,6 +393,7 @@ export const WorkspaceCreateRequestSchema = z.object({
   // Optional prompt context for workspace-level branch/tab naming.
   firstAgentContext: FirstAgentContextSchema.optional(),
   source: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("managed_directory") }).strict(),
     z.object({
       kind: z.literal("directory"),
       // Path of the existing checkout/directory to back the workspace.

@@ -389,6 +389,7 @@ export function buildOpenProjectRoute() {
 }
 
 interface NewWorkspaceRouteOptions {
+  noProject?: boolean;
   serverId?: string;
   sourceDirectory?: string;
   displayName?: string;
@@ -411,6 +412,7 @@ function buildNewWorkspaceSearch(options: NewWorkspaceRouteOptions): string {
   if (options.projectId) {
     params.set("projectId", options.projectId);
   }
+  if (options.noProject) params.set("noProject", "1");
   if (options.draftId) {
     params.set("draftId", options.draftId);
   }

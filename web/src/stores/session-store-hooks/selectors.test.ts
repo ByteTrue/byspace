@@ -132,6 +132,22 @@ afterEach(() => {
 });
 
 describe("workspace replica authority", () => {
+  it("keeps standalone workspaces visible on a host with no Projects", () => {
+    const scratch = createWorkspace({
+      id: "scratch",
+      projectId: "",
+      projectKind: "directory",
+      workspaceKind: "directory",
+    });
+    const store = useSessionStore.getState();
+    store.initializeSession(SERVER_ID, null);
+    store.setWorkspaces(SERVER_ID, new Map([[scratch.id, scratch]]));
+    store.setProjects(SERVER_ID, []);
+    expect(selectWorkspaceStructureProjects(useSessionStore.getState(), [SERVER_ID])).toMatchObject(
+      [{ hosts: [], workspaceKeys: [`${SERVER_ID}:scratch`] }],
+    );
+  });
+
   it("publishes a restored directory while keeping remote hydration false", () => {
     const cachedWorkspace = createWorkspace({ id: "cached-workspace" });
     const store = useSessionStore.getState();

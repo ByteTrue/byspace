@@ -9,6 +9,7 @@ export default function NewWorkspaceRoute() {
     name?: string;
     projectId?: string;
     draftId?: string;
+    noProject?: string;
   }>();
   const serverId = typeof params.serverId === "string" ? params.serverId : "";
   const sourceDirectory = typeof params.dir === "string" ? params.dir : undefined;
@@ -21,6 +22,7 @@ export default function NewWorkspaceRoute() {
     displayName ?? null,
     projectId ?? null,
     draftId ?? null,
+    params.noProject,
   ]);
 
   return (
@@ -32,6 +34,7 @@ export default function NewWorkspaceRoute() {
         displayName={displayName}
         projectId={projectId}
         draftId={draftId}
+        noProject={params.noProject === "1"}
       />
     </HostRouteBootstrapBoundary>
   );

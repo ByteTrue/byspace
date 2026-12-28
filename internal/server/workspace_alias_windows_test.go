@@ -21,6 +21,10 @@ func TestExternalCheckoutSymlink(t *testing.T) {
 	})
 }
 
+func TestManagedDirectoryRejectsLinkedParent(t *testing.T) {
+	testManagedDirectoryRejectsLinkedParent(t, checkoutJunction)
+}
+
 func TestExternalCheckoutJunction(t *testing.T) {
 	testExternalCheckoutAlias(t, checkoutJunction)
 }

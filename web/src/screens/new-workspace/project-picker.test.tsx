@@ -115,7 +115,7 @@ describe("useNewWorkspaceProjectPicker", () => {
     );
 
     // Both projects appear in options even though selectedServerId is host-a
-    expect(result.current.projectPickerOptions).toHaveLength(2);
+    expect(result.current.projectPickerOptions).toHaveLength(3);
     expect(
       result.current.projectPickerOptions.some((opt) => opt.label === "Project On Host B"),
     ).toBe(true);

@@ -59,6 +59,14 @@ function context(
 }
 
 describe("reconcileProjectSelection", () => {
+  it("keeps an explicit No project choice when a host hydrates its projects", () => {
+    const fallback = project("existing");
+    const hydrated = context({ initialProject: fallback, projects: [fallback] });
+    const choice = createProjectSelection({ ...hydrated, noProject: true });
+    expect(resolveProjectSelection(choice, hydrated)).toBeNull();
+    expect(reconcileProjectSelection(choice, hydrated)).toEqual(choice);
+  });
+
   it("keeps a still-selectable project when the default moves after archive", () => {
     const remembered = project("remembered");
     const other = project("other");
