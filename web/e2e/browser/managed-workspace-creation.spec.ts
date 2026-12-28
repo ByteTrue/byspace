@@ -38,7 +38,7 @@ test("keeps No project selected when the host cannot allocate a directory", asyn
     await page.reload();
     await expect(row.first()).toBeVisible();
   } finally {
-    await page.goto("/open-project");
-    await workspaceGit.archiveWorkspace(workspace.id);
+    await page.close();
+    expect((await workspaceGit.archiveWorkspace(workspace.id)).error).toBeNull();
   }
 });

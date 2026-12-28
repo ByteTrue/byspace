@@ -265,7 +265,8 @@ export async function startIsolatedHostDaemon(
       closed = true;
       await killProcessTree(child);
       if (!keepHome) {
-        await rm(byspaceHome, { recursive: true, force: true });
+        // Windows can briefly retain handles to managed directories after the daemon exits.
+        await rm(byspaceHome, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
       }
     },
   };
