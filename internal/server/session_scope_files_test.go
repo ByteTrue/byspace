@@ -21,7 +21,14 @@ func testScopedDirectoryLinkDeletion(t *testing.T, createLink func(target, link 
 	if err := createLink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	requireScopedFileBytes(t, filepath.Join(link, "keep.txt"), "keep")
+	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{
+		"type": "file.explorer.request", "requestId": "read_alias", "cwd": f.dirA, "mode": "file", "path": "alias/keep.txt",
+	})
+	kind, resp := readSessionResponseForTestRequest(t, f.ctx, f.scopedWS, "read_alias")
+	file, _ := resp["file"].(map[string]any)
+	if kind != "file.explorer.response" || file["path"] != "alias/keep.txt" || file["content"] != "keep" {
+		t.Fatalf("read through directory link: %s %+v", kind, resp)
+	}
 	deleteScopedEntry(t, f, "alias")
 	requireScopedFileBytes(t, sentinel, "keep")
 }

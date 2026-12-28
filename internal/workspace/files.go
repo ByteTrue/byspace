@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -74,25 +75,83 @@ var imageMimeByExt = map[string]string{
 	".svg":  "image/svg+xml",
 }
 
-func resolveScopedPath(root, rel string) (string, string, error) {
-	absRoot, err := filepath.Abs(root)
-	if err != nil {
-		return "", "", err
-	}
+// scopedPath keeps the Explorer name, the entry being mutated, and the
+// location used for content I/O distinct. Both filesystem names are relative
+// to the same open workspace. The caller must close root.
+type scopedPath struct {
+	root    *os.Root
+	display string
+	entry   string
+	target  string
+}
+
+func resolveScopedPath(root, rel string) (scopedPath, error) {
 	if strings.TrimSpace(rel) == "" {
 		rel = "."
 	}
-	target := filepath.Join(absRoot, rel)
-	absTarget, err := filepath.Abs(target)
+	if !filepath.IsLocal(rel) || root == "" {
+		return scopedPath{}, errors.New(AccessOutsideWorkspaceErr)
+	}
+	absRoot, err := filepath.Abs(root)
 	if err != nil {
-		return "", "", err
+		return scopedPath{}, err
 	}
-	relToRoot, err := filepath.Rel(absRoot, absTarget)
-	if err != nil || relToRoot == ".." || strings.HasPrefix(relToRoot, ".."+string(filepath.Separator)) {
-		return "", "", errors.New(AccessOutsideWorkspaceErr)
+	dir, err := os.OpenRoot(absRoot)
+	if err != nil {
+		return scopedPath{}, err
 	}
-	normalizedRel := filepath.ToSlash(relToRoot)
-	return absTarget, normalizedRel, nil
+	p, err := resolveWorkspaceEntry(dir, filepath.Clean(rel))
+	if err != nil {
+		dir.Close()
+	}
+	return p, err
+}
+
+func resolveWorkspaceEntry(dir *os.Root, rel string) (scopedPath, error) {
+	p := scopedPath{root: dir, display: filepath.ToSlash(rel), entry: ".", target: "."}
+	if rel == "." {
+		return p, nil
+	}
+	canonical, err := canonicalWorkspacePath(dir.Name())
+	if err != nil {
+		return scopedPath{}, err
+	}
+	parent, err := workspaceRelative(canonical, filepath.Dir(rel))
+	if err != nil {
+		return scopedPath{}, err
+	}
+	p.entry = filepath.Join(parent, filepath.Base(rel))
+	p.target, err = workspaceRelative(canonical, p.entry)
+	return p, err
+}
+
+// Resolve absolute in-workspace links before using os.Root, which only
+// follows relative links. A new entry can have missing parents. Only append
+// genuinely absent components, never a link whose target failed to resolve.
+func workspaceRelative(root, rel string) (string, error) {
+	if rel == "." {
+		return ".", nil
+	}
+	probe := filepath.Join(root, rel)
+	var suffix string
+	for {
+		real, err := canonicalWorkspacePath(probe)
+		if err == nil {
+			local, err := filepath.Rel(root, real)
+			if err != nil || !filepath.IsLocal(local) {
+				return "", errors.New(AccessOutsideWorkspaceErr)
+			}
+			return filepath.Join(local, suffix), nil
+		}
+		if !os.IsNotExist(err) || probe == root {
+			return "", err
+		}
+		if _, statErr := os.Lstat(probe); !os.IsNotExist(statErr) {
+			return "", err
+		}
+		suffix = filepath.Join(filepath.Base(probe), suffix)
+		probe = filepath.Dir(probe)
+	}
 }
 
 func fileRevision(info os.FileInfo) string {
@@ -101,11 +160,13 @@ func fileRevision(info os.FileInfo) string {
 
 // ListDirectory lists entries inside a workspace directory, sorted directories-first then alphabetically.
 func ListDirectory(root, relPath string) (*DirectoryListing, error) {
-	absTarget, normalizedRel, err := resolveScopedPath(root, relPath)
+	p, err := resolveScopedPath(root, relPath)
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Stat(absTarget)
+	defer p.root.Close()
+	normalizedRel := p.display
+	info, err := p.root.Stat(p.target)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +174,7 @@ func ListDirectory(root, relPath string) (*DirectoryListing, error) {
 		return nil, errors.New("path is not a directory")
 	}
 
-	dirEntries, err := os.ReadDir(absTarget)
+	dirEntries, err := fs.ReadDir(p.root.FS(), filepath.ToSlash(p.target))
 	if err != nil {
 		return nil, err
 	}
@@ -183,11 +244,13 @@ func ReadFileIfImageChanged(root, relPath string, maxBytes int, ifImageDigest st
 			return nil, errors.New(AccessOutsideWorkspaceErr)
 		}
 	}
-	absTarget, normalizedRel, err := resolveScopedPath(root, relPath)
+	p, err := resolveScopedPath(root, relPath)
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Stat(absTarget)
+	defer p.root.Close()
+	normalizedRel := p.display
+	info, err := p.root.Stat(p.target)
 	if err != nil {
 		return nil, err
 	}
@@ -200,14 +263,14 @@ func ReadFileIfImageChanged(root, relPath string, maxBytes int, ifImageDigest st
 	if maxBytes > 0 && info.Size() > int64(maxBytes) {
 		return nil, ErrFileTooLarge
 	}
-	raw, err := os.ReadFile(absTarget)
+	raw, err := p.root.ReadFile(p.target)
 	if err != nil {
 		return nil, err
 	}
 
 	modAt := info.ModTime().UTC().Format(time.RFC3339Nano)
 	rev := fileRevision(info)
-	ext := strings.ToLower(filepath.Ext(absTarget))
+	ext := strings.ToLower(filepath.Ext(p.display))
 
 	if mime, ok := imageMimeByExt[ext]; ok {
 		if maxBytes > 0 && len(raw) > maxBytes {
@@ -265,11 +328,13 @@ func ReadFileIfImageChanged(root, relPath string, maxBytes int, ifImageDigest st
 
 // StatFileVersion returns the current FileVersion metadata for optimistic concurrency checks.
 func StatFileVersion(root, relPath string) FileVersion {
-	absTarget, normalizedRel, err := resolveScopedPath(root, relPath)
+	p, err := resolveScopedPath(root, relPath)
 	if err != nil {
 		return FileVersion{Status: "error", Cwd: root, Path: relPath, Error: err.Error()}
 	}
-	info, err := os.Stat(absTarget)
+	defer p.root.Close()
+	normalizedRel := p.display
+	info, err := p.root.Stat(p.target)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return FileVersion{Status: "missing", Cwd: root, Path: normalizedRel}
@@ -293,12 +358,14 @@ func StatFileVersion(root, relPath string) FileVersion {
 
 // WriteFile writes text content to a workspace file with optional optimistic concurrency checks.
 func WriteFile(root, relPath, content, expectedModifiedAt, expectedRevision string) FileWriteResult {
-	absTarget, normalizedRel, err := resolveScopedPath(root, relPath)
+	p, err := resolveScopedPath(root, relPath)
 	if err != nil {
 		return FileWriteResult{Status: "error", Error: err.Error()}
 	}
+	defer p.root.Close()
+	normalizedRel := p.display
 
-	if info, err := os.Stat(absTarget); err == nil {
+	if info, err := p.root.Stat(p.target); err == nil {
 		curRev := fileRevision(info)
 		curMod := info.ModTime().UTC().Format(time.RFC3339Nano)
 		if expectedRevision != "" && expectedRevision != curRev {
@@ -310,10 +377,10 @@ func WriteFile(root, relPath, content, expectedModifiedAt, expectedRevision stri
 		}
 	}
 
-	if err := os.WriteFile(absTarget, []byte(content), 0o644); err != nil {
+	if err := p.root.WriteFile(p.target, []byte(content), 0o644); err != nil {
 		return FileWriteResult{Status: "error", Error: err.Error()}
 	}
-	info, err := os.Stat(absTarget)
+	info, err := p.root.Stat(p.target)
 	if err != nil {
 		return FileWriteResult{Status: "error", Error: err.Error()}
 	}
@@ -340,29 +407,37 @@ func ErrEntryMissing(err error) bool { return errors.Is(err, errEntryMissing) }
 
 // CreateEntry creates a new file or directory inside parentPath.
 func CreateEntry(root, parentPath, name, kind string) (string, error) {
-	if strings.TrimSpace(name) == "" || strings.ContainsAny(name, `/\`) {
+	if name == "." || name == ".." || strings.TrimSpace(name) == "" || strings.ContainsAny(name, `/\`) {
 		return "", errors.New("invalid entry name")
 	}
 	rel := name
 	if parentPath != "" && parentPath != "." {
 		rel = filepath.ToSlash(filepath.Join(parentPath, name))
 	}
-	absTarget, normalizedRel, err := resolveScopedPath(root, rel)
+	p, err := resolveScopedPath(root, rel)
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(absTarget); err == nil {
+	defer p.root.Close()
+	normalizedRel := p.display
+	if _, err := p.root.Lstat(p.entry); err == nil {
 		return "", errEntryExists
+	} else if !os.IsNotExist(err) {
+		return "", err
 	}
 	if kind == "directory" {
-		if err := os.MkdirAll(absTarget, 0o755); err != nil {
+		if err := p.root.MkdirAll(p.entry, 0o755); err != nil {
 			return "", err
 		}
 	} else {
-		if err := os.MkdirAll(filepath.Dir(absTarget), 0o755); err != nil {
+		if err := p.root.MkdirAll(filepath.Dir(p.entry), 0o755); err != nil {
 			return "", err
 		}
-		if err := os.WriteFile(absTarget, nil, 0o644); err != nil {
+		file, err := p.root.OpenFile(p.entry, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err != nil {
+			return "", err
+		}
+		if err := file.Close(); err != nil {
 			return "", err
 		}
 	}
@@ -384,29 +459,29 @@ func RenameEntry(root, relPath, newName string) (string, error) {
 	if strings.ContainsAny(trimmed, `/\\`) {
 		return "", errors.New("name cannot contain path separators")
 	}
-	absSrc, normSrc, err := resolveScopedPath(root, relPath)
+	p, err := resolveScopedPath(root, relPath)
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Lstat(absSrc); err != nil {
+	defer p.root.Close()
+	normSrc := p.display
+	if p.target == "." {
+		return "", errors.New("cannot rename workspace root")
+	}
+	if _, err := p.root.Lstat(p.entry); err != nil {
 		return "", errEntryMissing
 	}
-	parentRel := filepath.ToSlash(filepath.Dir(normSrc))
-	dstRel := trimmed
-	if parentRel != "." && parentRel != "" {
-		dstRel = parentRel + "/" + trimmed
-	}
-	absDst, normDst, err := resolveScopedPath(root, dstRel)
-	if err != nil {
-		return "", err
-	}
+	normDst := path.Join(path.Dir(normSrc), trimmed)
+	dst := filepath.Join(filepath.Dir(p.entry), trimmed)
 	if normSrc == normDst {
 		return normDst, nil
 	}
-	if _, err := os.Lstat(absDst); err == nil {
+	if _, err := p.root.Lstat(dst); err == nil {
 		return "", errEntryExists
+	} else if !os.IsNotExist(err) {
+		return "", err
 	}
-	if err := os.Rename(absSrc, absDst); err != nil {
+	if err := p.root.Rename(p.entry, dst); err != nil {
 		return "", err
 	}
 	return normDst, nil
@@ -414,14 +489,15 @@ func RenameEntry(root, relPath, newName string) (string, error) {
 
 // DeleteEntry removes a file or directory inside the workspace.
 func DeleteEntry(root, relPath string) error {
-	absTarget, normRel, err := resolveScopedPath(root, relPath)
+	p, err := resolveScopedPath(root, relPath)
 	if err != nil {
 		return err
 	}
-	if normRel == "." || normRel == "" {
+	defer p.root.Close()
+	if p.target == "." {
 		return errors.New("cannot delete workspace root")
 	}
-	return os.RemoveAll(absTarget)
+	return p.root.RemoveAll(p.entry)
 }
 
 // DuplicateEntry copies a file or directory next to itself with a " copy" suffix.
@@ -430,37 +506,36 @@ func DeleteEntry(root, relPath string) error {
 // recurse, so `DuplicateEntry` cannot be the single-file shortcut it used to be. Numbered suffixes exist
 // because duplicating twice in a row is normal, and overwriting the first copy silently loses work.
 func DuplicateEntry(root, relPath string) (string, error) {
-	absSrc, normSrc, err := resolveScopedPath(root, relPath)
+	p, err := resolveScopedPath(root, relPath)
 	if err != nil {
 		return "", err
 	}
-	absRoot, _ := filepath.Abs(root)
-	if samePath(absSrc, absRoot) {
+	defer p.root.Close()
+	normSrc := p.display
+	if p.target == "." {
 		return "", errors.New("Cannot duplicate the workspace root")
 	}
-	info, err := os.Lstat(absSrc)
+	info, err := p.root.Lstat(p.entry)
 	if err != nil {
 		return "", errors.New("File or folder no longer exists")
 	}
 
 	ext := ""
 	if !info.IsDir() {
-		ext = filepath.Ext(absSrc)
+		ext = filepath.Ext(p.entry)
 	}
 	base := strings.TrimSuffix(filepath.Base(normSrc), ext)
 	relDir := path.Dir(normSrc)
-	var absDst, normDst string
+	var dst, normDst string
 	for copyNumber := 1; ; copyNumber++ {
 		suffix := " copy"
 		if copyNumber > 1 {
 			suffix = fmt.Sprintf(" copy %d", copyNumber)
 		}
-		dstRel := path.Join(relDir, base+suffix+ext)
-		absDst, normDst, err = resolveScopedPath(root, dstRel)
-		if err != nil {
-			return "", err
-		}
-		if _, statErr := os.Lstat(absDst); statErr != nil {
+		name := base + suffix + ext
+		normDst = path.Join(relDir, name)
+		dst = filepath.Join(filepath.Dir(p.entry), name)
+		if _, statErr := p.root.Lstat(dst); statErr != nil {
 			if os.IsNotExist(statErr) {
 				break
 			}
@@ -468,26 +543,26 @@ func DuplicateEntry(root, relPath string) (string, error) {
 		}
 	}
 
-	if err := copyEntryTree(absSrc, absDst, info); err != nil {
+	if err := copyEntryTree(p.root, p.entry, dst, info); err != nil {
 		return "", err
 	}
 	return normDst, nil
 }
 
 // copyEntryTree copies a file, symlink, or directory tree, preserving modes and timestamps.
-func copyEntryTree(src, dst string, info os.FileInfo) error {
+func copyEntryTree(root *os.Root, src, dst string, info os.FileInfo) error {
 	switch {
 	case info.Mode()&os.ModeSymlink != 0:
-		target, err := os.Readlink(src)
+		target, err := root.Readlink(src)
 		if err != nil {
 			return err
 		}
-		return os.Symlink(target, dst)
+		return root.Symlink(target, dst)
 	case info.IsDir():
-		if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
+		if err := root.MkdirAll(dst, info.Mode().Perm()); err != nil {
 			return err
 		}
-		entries, err := os.ReadDir(src)
+		entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(src))
 		if err != nil {
 			return err
 		}
@@ -496,32 +571,19 @@ func copyEntryTree(src, dst string, info os.FileInfo) error {
 			if err != nil {
 				return err
 			}
-			if err := copyEntryTree(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name()), childInfo); err != nil {
+			if err := copyEntryTree(root, filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name()), childInfo); err != nil {
 				return err
 			}
 		}
-		return os.Chtimes(dst, info.ModTime(), info.ModTime())
+		return root.Chtimes(dst, info.ModTime(), info.ModTime())
 	default:
-		raw, err := os.ReadFile(src)
+		raw, err := root.ReadFile(src)
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(dst, raw, info.Mode().Perm()); err != nil {
+		if err := root.WriteFile(dst, raw, info.Mode().Perm()); err != nil {
 			return err
 		}
-		return os.Chtimes(dst, info.ModTime(), info.ModTime())
+		return root.Chtimes(dst, info.ModTime(), info.ModTime())
 	}
-}
-
-// samePath reports whether two paths name the same location, resolving symlinks on both sides.
-func samePath(left, right string) bool {
-	leftReal, leftErr := filepath.EvalSymlinks(left)
-	if leftErr != nil {
-		leftReal = left
-	}
-	rightReal, rightErr := filepath.EvalSymlinks(right)
-	if rightErr != nil {
-		rightReal = right
-	}
-	return leftReal == rightReal
 }
