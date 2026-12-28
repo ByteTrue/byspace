@@ -1896,35 +1896,6 @@ func worktreeLayout(ctx context.Context, repoCwd, worktreesBaseDir, slug string)
 	return topLevel, wtPath, cleanSlug, nil
 }
 
-// checkoutExistingBranch adds a worktree tracking an existing branch.
-//
-// `git worktree add -b` would fail here (the branch exists), so the branch is checked out
-// directly. `-B` is deliberately not used: overwriting an existing local branch would discard
-// work in a repository the user may have several worktrees on.
-func checkoutExistingBranch(ctx context.Context, repoCwd, worktreesBaseDir, slug, branch string) (string, string, error) {
-	if err := AssertSafeGitRef(branch, "branch"); err != nil {
-		return "", "", err
-	}
-	topLevel, wtPath, _, err := worktreeLayout(ctx, repoCwd, worktreesBaseDir, slug)
-	if err != nil {
-		return "", "", err
-	}
-	// Prefer a remote-tracking branch when it exists, which is what "check out this branch"
-	// usually means for a branch the user has not fetched before.
-	target := branch
-	if _, err := runGit(ctx, topLevel, "rev-parse", "--verify", "refs/heads/"+branch); err != nil {
-		if _, remoteErr := runGit(ctx, topLevel, "rev-parse", "--verify", "refs/remotes/origin/"+branch); remoteErr == nil {
-			target = "origin/" + branch
-		}
-	}
-	worktreeExisted := !pathAbsent(wtPath)
-	if _, err := runGit(ctx, topLevel, "worktree", "add", wtPath, target); err != nil {
-		cleanupFailedWorktreeAdd(ctx, topLevel, wtPath, branch, !worktreeExisted, false)
-		return "", "", err
-	}
-	return wtPath, branch, nil
-}
-
 // checkoutChangeRequest fetches and checks out a pull/merge request's head.
 //
 // Ported from the `checkout-change-request` branch of worktree-session.ts. `gh pr checkout` is
