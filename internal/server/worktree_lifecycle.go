@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
@@ -17,7 +18,7 @@ func worktreeLifecycleKey(path string) string {
 	current := key
 	var missing []string
 	for {
-		if resolved, err := filepath.EvalSymlinks(current); err == nil {
+		if resolved, err := pathutil.CanonicalPath(current); err == nil {
 			key = resolved
 			for i := len(missing) - 1; i >= 0; i-- {
 				key = filepath.Join(key, missing[i])

@@ -408,11 +408,12 @@ func (s *Server) deleteWorktreeCleanupTarget(ctx context.Context, target worktre
 // the workspace it wants archived, and the directory only becomes garbage when nothing else (for
 // example a second workspace created on the same checkout) still uses it.
 func worktreeStillReferenced(records []store.WorkspaceRecord, path string) bool {
+	root := worktreeLifecycleKey(path)
 	for _, rec := range records {
 		if rec.ArchivedAt != nil {
 			continue
 		}
-		if pathutil.AreEquivalent(rec.Cwd, path) || pathutil.IsWithin(path, rec.Cwd) {
+		if pathutil.IsWithin(path, rec.Cwd) || pathutil.IsWithin(root, worktreeLifecycleKey(rec.Cwd)) {
 			return true
 		}
 		if rec.WorktreeRoot != nil && pathutil.AreEquivalent(*rec.WorktreeRoot, path) {

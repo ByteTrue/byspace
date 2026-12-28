@@ -57,8 +57,8 @@ func AreEquivalent(left, right string) bool {
 		return true
 	}
 
-	realLeft, leftErr := filepath.EvalSymlinks(lexicalLeft)
-	realRight, rightErr := filepath.EvalSymlinks(lexicalRight)
+	realLeft, leftErr := CanonicalPath(left)
+	realRight, rightErr := CanonicalPath(right)
 	if leftErr != nil || rightErr != nil {
 		return false
 	}
@@ -105,7 +105,7 @@ func collectVariants(path string) []string {
 	if absolute, err := filepath.Abs(ExpandTilde(path)); err == nil {
 		add(absolute)
 	}
-	if resolved, err := filepath.EvalSymlinks(ExpandTilde(path)); err == nil {
+	if resolved, err := CanonicalPath(ExpandTilde(path)); err == nil {
 		add(resolved)
 	}
 	return variants
