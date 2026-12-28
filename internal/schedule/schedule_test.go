@@ -499,7 +499,7 @@ func TestStartRecoversInterruptedRuns(t *testing.T) {
 
 	got, _ := h.svc.Inspect(created.ID)
 	run := got.Runs[0]
-	if run.Status != "failed" || run.Error == nil || *run.Error != "Daemon restarted before the scheduled run completed" || run.EndedAt == nil {
+	if run.Status != "failed" || run.Error == nil || *run.Error != "Daemon restarted before the scheduled run outcome was recorded" || run.EndedAt == nil {
 		t.Fatalf("interrupted run: %+v", run)
 	}
 	if *got.NextRunAt != "2026-11-02T11:00:00.000Z" {

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -117,11 +118,18 @@ func (e TargetGoneError) Error() string { return e.Reason }
 
 const tickInterval = time.Second
 
+type scheduleStore interface {
+	GetSchedule(id string) (*StoredSchedule, error)
+	ListSchedules() ([]StoredSchedule, error)
+	SaveSchedule(record StoredSchedule) error
+	DeleteSchedule(id string) error
+}
+
 // Service manages persisted schedules under $BYSPACE_HOME/schedules/*.json.
 type Service struct {
 	// mu serializes every read-modify-write of the schedule files.
 	mu    sync.Mutex
-	files *store.ScheduleStore
+	files scheduleStore
 	hooks Hooks
 
 	runningMu sync.Mutex
@@ -319,6 +327,27 @@ func mergeCadenceTimezone(current, next Cadence) Cadence {
 	return next
 }
 
+func pauseSchedule(sched StoredSchedule, now time.Time) StoredSchedule {
+	stamp := isoTime(now)
+	sched.Status = "paused"
+	sched.NextRunAt = nil
+	sched.PausedAt = &stamp
+	sched.UpdatedAt = stamp
+	return sched
+}
+
+// advanceSchedule consumes a due slot even if there is no reachable successor.
+// The caller commits the receipt and pause together, then reports the cadence error.
+func advanceSchedule(sched StoredSchedule, from, now time.Time) (StoredSchedule, error) {
+	next, err := nextRunAfter(sched.Cadence, from, now)
+	if err != nil {
+		return pauseSchedule(sched, now), err
+	}
+	sched.NextRunAt = stringPtr(isoTime(next))
+	sched.UpdatedAt = isoTime(now)
+	return sched, nil
+}
+
 // nextRunAfter advances from `from` until the next run is strictly after now.
 func nextRunAfter(cadence Cadence, from, now time.Time) (time.Time, error) {
 	next, err := ComputeNextRunAt(cadence, from)
@@ -499,6 +528,10 @@ func (s *Service) List() ([]StoredSchedule, error) {
 func (s *Service) Inspect(id string) (*StoredSchedule, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.inspectLocked(id)
+}
+
+func (s *Service) inspectLocked(id string) (*StoredSchedule, error) {
 	sched, err := s.files.GetSchedule(id)
 	if err != nil {
 		return nil, err
@@ -528,12 +561,7 @@ func (s *Service) Pause(id string) (*StoredSchedule, error) {
 		if sched.Status == "paused" {
 			return sched, false, nil
 		}
-		now := isoTime(s.now())
-		sched.Status = "paused"
-		sched.NextRunAt = nil
-		sched.PausedAt = &now
-		sched.UpdatedAt = now
-		return sched, true, nil
+		return pauseSchedule(sched, s.now()), true, nil
 	})
 	if err != nil {
 		return nil, err
@@ -716,18 +744,9 @@ func (s *Service) CompleteForAgent(agentID string) (int, error) {
 //
 // A manual run does not move the next scheduled run and does not count toward completion.
 func (s *Service) RunOnce(ctx context.Context, id string) (*StoredSchedule, error) {
-	sched, err := s.Inspect(id)
+	sched, err := s.reserveManualRun(id)
 	if err != nil {
 		return nil, err
-	}
-	if sched.Status == "completed" {
-		return nil, fmt.Errorf("Schedule %s is already completed", id)
-	}
-	if !s.markRunning(id) {
-		if err := s.ctx.Err(); err != nil {
-			return nil, err
-		}
-		return nil, fmt.Errorf("Schedule %s is already running", id)
 	}
 	defer s.unmarkRunning(id)
 	runCtx, cancel := context.WithCancel(ctx)
@@ -736,6 +755,38 @@ func (s *Service) RunOnce(ctx context.Context, id string) (*StoredSchedule, erro
 	defer stop()
 	s.runSchedule(runCtx, *sched, s.now(), true)
 	return s.Inspect(id)
+}
+
+func (s *Service) reserveManualRun(id string) (*StoredSchedule, error) {
+	// Read the persisted claims and reserve execution together. Startup recovery
+	// must be able to reserve a stale record when manual admission refuses it.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	sched, err := s.inspectLocked(id)
+	if err != nil {
+		return nil, err
+	}
+	if sched.Status == "completed" {
+		return nil, fmt.Errorf("Schedule %s is already completed", id)
+	}
+	runningErr := fmt.Errorf("Schedule %s is already running", id)
+	if err := s.ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.isRunning(id) {
+		return nil, runningErr
+	}
+	if slices.ContainsFunc(sched.Runs, func(run Run) bool { return run.Status == "running" }) {
+		return nil, fmt.Errorf("Schedule %s has a run whose outcome has not been recorded", id)
+	}
+	if !s.markRunning(id) {
+		if err := s.ctx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, runningErr
+	}
+	return sched, nil
 }
 
 func (s *Service) markRunning(id string) bool {
@@ -840,8 +891,7 @@ func (s *Service) completeIfDue(id string, now time.Time) {
 	}
 }
 
-// recoverInterruptedRuns fails the run a daemon restart cut off, archives the workspace it was
-// working in, and moves an overdue schedule to its next slot instead of firing the missed one.
+// recoverInterruptedRuns records unconfirmed outcomes and skips overdue slots.
 func (s *Service) recoverInterruptedRuns() {
 	all, err := s.List()
 	if err != nil {
@@ -850,57 +900,93 @@ func (s *Service) recoverInterruptedRuns() {
 	}
 	now := s.now()
 	for _, sched := range all {
-		var interruptedWorkspace *string
-		_, err := s.update(sched.ID, func(current StoredSchedule) (StoredSchedule, bool, error) {
-			dirty := false
-			for index, run := range current.Runs {
-				if run.Status != "running" {
-					continue
-				}
-				if current.Target.Type == "new-agent" && run.WorkspaceID != nil {
-					var archiveOnFinish *bool
-					if current.Target.Config != nil {
-						archiveOnFinish = current.Target.Config.ArchiveOnFinish
-					}
-					if ShouldArchiveRunWorkspace(run.AgentID, archiveOnFinish) {
-						interruptedWorkspace = run.WorkspaceID
-					}
-				}
-				runs := append([]Run(nil), current.Runs...)
-				ended := isoTime(now)
-				message := "Daemon restarted before the scheduled run completed"
-				runs[index].Status = "failed"
-				runs[index].EndedAt = &ended
-				runs[index].Error = &message
-				current.Runs = runs
-				dirty = true
-				break
-			}
-			if current.Status == "active" && current.NextRunAt != nil {
-				if due, parseErr := parseTime(*current.NextRunAt); parseErr == nil && !due.After(now) {
-					next, err := nextRunAfter(current.Cadence, due, now)
-					if err != nil {
-						return current, false, err
-					}
-					current.NextRunAt = stringPtr(isoTime(next))
-					dirty = true
-				}
-			}
-			if dirty {
-				current.UpdatedAt = isoTime(now)
-			}
-			return current, dirty, nil
-		})
-		if err != nil {
-			s.logf("schedule %s: recovery failed: %v", sched.ID, err)
-			continue
+		s.recoverInterruptedSchedule(sched.ID, now)
+	}
+}
+
+func (s *Service) recoverInterruptedSchedule(id string, now time.Time) {
+	// Recovery and an arriving manual run use the same per-schedule reservation.
+	if !s.markRunning(id) {
+		return
+	}
+	defer s.unmarkRunning(id)
+
+	var interruptedWorkspace *string
+	var advanceErr error
+	_, err := s.update(id, func(current StoredSchedule) (StoredSchedule, bool, error) {
+		priorRuns := current.Runs
+		runs, workspace := settleInterruptedRuns(current, now)
+		interruptedWorkspace = workspace
+		interrupted := runs != nil
+		if interrupted {
+			current.Runs = runs
+			current.UpdatedAt = isoTime(now)
 		}
-		if interruptedWorkspace != nil && s.hooks.ArchiveWorkspace != nil {
-			if err := s.hooks.ArchiveWorkspace(*interruptedWorkspace); err != nil {
-				s.logf("schedule %s: failed to archive interrupted run workspace %s: %v", sched.ID, *interruptedWorkspace, err)
-			}
+		if current.Status != "active" || current.NextRunAt == nil {
+			return current, interrupted, nil
+		}
+		due, parseErr := parseTime(*current.NextRunAt)
+		if parseErr != nil || !needsSlotRecovery(priorRuns, due, now) {
+			return current, interrupted, nil
+		}
+		if shouldComplete(current, now) {
+			return completeSchedule(current, now), true, nil
+		}
+		current, advanceErr = advanceSchedule(current, due, now)
+		return current, true, nil
+	})
+	if err != nil {
+		s.logf("schedule %s: recovery failed: %v", id, err)
+		return
+	}
+	if advanceErr != nil {
+		s.logf("schedule %s: paused during recovery after successor calculation failed: %v", id, advanceErr)
+	}
+	if interruptedWorkspace != nil && s.hooks.ArchiveWorkspace != nil {
+		if err := s.hooks.ArchiveWorkspace(*interruptedWorkspace); err != nil {
+			s.logf("schedule %s: failed to archive interrupted run workspace %s: %v", id, *interruptedWorkspace, err)
 		}
 	}
+}
+
+func needsSlotRecovery(runs []Run, due, now time.Time) bool {
+	// The clock may have moved backwards since this slot was durably claimed.
+	return !due.After(now) || hasUnresolvedScheduledSlot(runs, due)
+}
+
+func settleInterruptedRuns(sched StoredSchedule, now time.Time) ([]Run, *string) {
+	var runs []Run
+	var workspace *string
+	ended := isoTime(now)
+	message := "Daemon restarted before the scheduled run outcome was recorded"
+	for i, run := range sched.Runs {
+		if run.Status != "running" {
+			continue
+		}
+		if runs == nil {
+			runs = append([]Run(nil), sched.Runs...)
+			// Preserve the existing cleanup decision for the first interrupted run.
+			workspace = interruptedRunWorkspace(sched.Target, run)
+		}
+		runs[i].Status = "failed"
+		runs[i].EndedAt = &ended
+		runs[i].Error = &message
+	}
+	return runs, workspace
+}
+
+func interruptedRunWorkspace(target Target, run Run) *string {
+	if target.Type != "new-agent" || run.WorkspaceID == nil {
+		return nil
+	}
+	var archiveOnFinish *bool
+	if config := target.Config; config != nil {
+		archiveOnFinish = config.ArchiveOnFinish
+	}
+	if ShouldArchiveRunWorkspace(run.AgentID, archiveOnFinish) {
+		return run.WorkspaceID
+	}
+	return nil
 }
 
 // sweepOrphanedSchedules completes heartbeats whose agent was deleted or archived while the daemon
@@ -938,6 +1024,33 @@ func (s *Service) sweepOrphanedSchedules() {
 	}
 }
 
+func matchesScheduledInstant(timestamp string, instant time.Time) bool {
+	parsed, err := parseTime(timestamp)
+	return err == nil && parsed.Equal(instant)
+}
+
+func hasUnresolvedScheduledSlot(runs []Run, due time.Time) bool {
+	for _, run := range runs {
+		if run.Status == "running" && matchesScheduledInstant(run.ScheduledFor, due) {
+			return true
+		}
+	}
+	return false
+}
+
+func canClaimScheduledSlot(sched StoredSchedule, scheduledFor string, now time.Time) bool {
+	if sched.Status != "active" || sched.NextRunAt == nil || shouldComplete(sched, now) {
+		return false
+	}
+	due, err := parseTime(scheduledFor)
+	if err != nil || due.After(now) || !matchesScheduledInstant(*sched.NextRunAt, due) {
+		return false
+	}
+	// A durable claim may outlive a failed terminal write. Recovery settles its
+	// uncertain outcome; another tick cannot dispatch that same slot.
+	return !hasUnresolvedScheduledSlot(sched.Runs, due)
+}
+
 // runSchedule records a running run, executes it and records the outcome. The caller has already
 // marked the schedule running.
 func (s *Service) runSchedule(ctx context.Context, sched StoredSchedule, now time.Time, manual bool) {
@@ -953,12 +1066,17 @@ func (s *Service) runSchedule(ctx context.Context, sched StoredSchedule, now tim
 		StartedAt:    started,
 		Status:       "running",
 	}
+	claimed := false
 	withRun, err := s.update(sched.ID, func(current StoredSchedule) (StoredSchedule, bool, error) {
+		if !manual && !canClaimScheduledSlot(current, scheduledFor, now) {
+			return current, false, nil
+		}
+		claimed = true
 		current.Runs = append(append([]Run(nil), current.Runs...), running)
 		current.UpdatedAt = started
 		return current, true, nil
 	})
-	if err != nil || withRun == nil {
+	if err != nil || withRun == nil || !claimed {
 		if err != nil {
 			s.logf("schedule %s: failed to record run start: %v", sched.ID, err)
 		}
@@ -1004,23 +1122,33 @@ func (s *Service) recordRunWorkspace(scheduleID, runID, workspaceID string, agen
 }
 
 func (s *Service) finishRun(scheduleID, runID, status string, agentID, output, runErr *string, targetGone, manual bool) {
+	var advanceErr error
 	_, err := s.update(scheduleID, func(current StoredSchedule) (StoredSchedule, bool, error) {
 		now := s.now()
 		ended := isoTime(now)
-		runs := append([]Run(nil), current.Runs...)
-		for index := range runs {
-			if runs[index].ID != runID {
-				continue
-			}
-			runs[index].Status = status
-			runs[index].EndedAt = &ended
-			if agentID != nil {
-				runs[index].AgentID = agentID
-			}
-			runs[index].Output = output
-			runs[index].Error = runErr
+		index := slices.IndexFunc(current.Runs, func(run Run) bool { return run.ID == runID })
+		if index < 0 {
+			return current, false, nil
 		}
-		previousNext := current.NextRunAt
+		runs := append([]Run(nil), current.Runs...)
+		runs[index].Status = status
+		runs[index].EndedAt = &ended
+		if agentID != nil {
+			runs[index].AgentID = agentID
+		}
+		runs[index].Output = output
+		runs[index].Error = runErr
+		from, err := parseTime(runs[index].ScheduledFor)
+		if err != nil {
+			from = now
+		}
+		preservePendingSlot := false
+		if current.NextRunAt != nil {
+			if pending, err := parseTime(*current.NextRunAt); err == nil {
+				preservePendingSlot = !pending.Equal(from) && pending.After(now)
+				from = pending
+			}
+		}
 		current.Runs = runs
 		current.LastRunAt = &ended
 		current.UpdatedAt = ended
@@ -1039,22 +1167,16 @@ func (s *Service) finishRun(scheduleID, runID, status string, agentID, output, r
 			current = completeSchedule(current, now)
 		case current.Status == "paused":
 			current.NextRunAt = nil
+		case preservePendingSlot:
+			// A cadence edit or resume has supplied a different future slot.
 		default:
-			from := now
-			if previousNext != nil {
-				if parsed, err := parseTime(*previousNext); err == nil {
-					from = parsed
-				}
-			}
-			next, err := nextRunAfter(current.Cadence, from, now)
-			if err != nil {
-				return current, false, err
-			}
-			current.NextRunAt = stringPtr(isoTime(next))
+			current, advanceErr = advanceSchedule(current, from, now)
 		}
 		return current, true, nil
 	})
 	if err != nil {
 		s.logf("schedule %s: failed to record run outcome: %v", scheduleID, err)
+	} else if advanceErr != nil {
+		s.logf("schedule %s: paused after successor calculation failed: %v", scheduleID, advanceErr)
 	}
 }
