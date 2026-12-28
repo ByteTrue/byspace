@@ -169,6 +169,10 @@ func (c *commandPort) createSchedule(input schedule.CreateInput) (*schedule.Stor
 	return c.s.schedules.Create(input)
 }
 
+func (c *commandPort) createOrReplaceSchedule(input schedule.CreateInput) (*schedule.StoredSchedule, error) {
+	return c.s.schedules.CreateOrReplace(input)
+}
+
 func (c *commandPort) updateSchedule(input schedule.UpdateInput) (*schedule.StoredSchedule, error) {
 	return c.s.schedules.Update(input)
 }

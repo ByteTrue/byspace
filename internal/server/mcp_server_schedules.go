@@ -194,7 +194,7 @@ func (r *mcpServerRuntime) mcpCreateSchedule(ctx context.Context, permissions []
 		expiresAt := mcpScheduleExpiry(duration)
 		create.ExpiresAt = &expiresAt
 	}
-	created, err := r.s.commands().createSchedule(create)
+	created, err := r.s.commands().createOrReplaceSchedule(create)
 	if err != nil {
 		return nil, err
 	}

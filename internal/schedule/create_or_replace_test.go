@@ -2,7 +2,9 @@ package schedule
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
+	"time"
 )
 
 // A model re-running "set up a nightly check" must not accumulate one schedule per call.
@@ -15,6 +17,12 @@ func TestCreateOrReplaceUpdatesInPlace(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	h.svc.Tick()
+	h.waitIdle(t)
+	recorded, err := h.svc.Inspect(first.ID)
+	if err != nil || len(recorded.Runs) != 1 || recorded.Runs[0].Status != "succeeded" {
+		t.Fatalf("initial run: %+v, %v", recorded, err)
 	}
 	if _, err := h.svc.Pause(first.ID); err != nil {
 		t.Fatal(err)
@@ -34,6 +42,10 @@ func TestCreateOrReplaceUpdatesInPlace(t *testing.T) {
 	if second.Prompt != "check the build and the tests" || second.Cadence.EveryMs != 120000 ||
 		second.Status != "active" || second.PausedAt != nil || second.MaxRuns != nil {
 		t.Fatalf("replaced schedule: %+v", second)
+	}
+	if len(second.Runs) != 1 || second.Runs[0].ID != recorded.Runs[0].ID ||
+		second.Runs[0].Status != "succeeded" || second.CreatedAt != recorded.CreatedAt {
+		t.Fatalf("replacement changed original history: %+v", second)
 	}
 	all, _ := h.svc.List()
 	if len(all) != 1 {
@@ -100,5 +112,166 @@ func TestCreateOrReplaceAfterCompletionCreatesNew(t *testing.T) {
 	}
 	if second.ID == first.ID || second.Status != "active" {
 		t.Fatalf("second = %+v", second)
+	}
+}
+
+func TestCreateOrReplaceConcurrentlyMatchesEquivalentTargets(t *testing.T) {
+	h := newHarness(t)
+	name := "nightly"
+	inputs := []string{
+		`{"type":"new-agent","config":{"provider":"mock","cwd":"/tmp/project","providerOptions":{"alpha":1,"beta":{"left":2,"right":3}}}}`,
+		`{"config":{"providerOptions":{"beta":{"right":3,"left":2},"alpha":1},"cwd":"/tmp/project","provider":"mock"},"type":"new-agent"}`,
+	}
+	type result struct {
+		record *StoredSchedule
+		err    error
+	}
+	results := make(chan result, len(inputs))
+	start := make(chan struct{})
+	for _, data := range inputs {
+		var target Target
+		if err := json.Unmarshal([]byte(data), &target); err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			<-start
+			record, err := h.svc.CreateOrReplace(CreateInput{Name: &name, Prompt: "p", Cadence: every(60_000), Target: target})
+			results <- result{record, err}
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first.err != nil || second.err != nil {
+		t.Fatalf("concurrent creates: %v; %v", first.err, second.err)
+	}
+	all, err := h.svc.List()
+	if err != nil || len(all) != 1 || first.record.ID != second.record.ID || all[0].ID != first.record.ID {
+		t.Fatalf("equivalent targets have different records: %v, %+v, IDs %q and %q", err, all, first.record.ID, second.record.ID)
+	}
+}
+
+func TestCreateOrReplaceArchivePolicyPreservesExistingSchedules(t *testing.T) {
+	h := newHarness(t)
+	name := "nightly"
+	input := func(archive *bool) CreateInput {
+		target := newAgentTarget()
+		target.Config.ArchiveOnFinish = archive
+		return CreateInput{Name: &name, Prompt: "p", Cadence: every(60_000), Target: target}
+	}
+	kept := mustCreate(t, h, input(boolPtr(false)))
+
+	replace := func(archive *bool, wantID string, wantArchive *bool) {
+		t.Helper()
+		after, err := h.svc.CreateOrReplace(input(archive))
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotArchive := after.Target.Config.ArchiveOnFinish
+		if after.ID != wantID || (gotArchive == nil) != (wantArchive == nil) ||
+			gotArchive != nil && *gotArchive != *wantArchive {
+			t.Fatalf("replacement = %q, archive = %v, want ID %q, archive = %v", after.ID, gotArchive, wantID, wantArchive)
+		}
+	}
+	replace(nil, kept.ID, boolPtr(false))
+	replace(boolPtr(true), kept.ID, boolPtr(true))
+	replace(boolPtr(false), kept.ID, boolPtr(false))
+
+	// Ordinary create can hold several same-name schedules with different policies.
+	h.clock.Set(h.clock.Now().Add(time.Minute))
+	archived := mustCreate(t, h, input(boolPtr(true)))
+	h.clock.Set(h.clock.Now().Add(time.Minute))
+	omitted := mustCreate(t, h, input(nil))
+	replace(nil, omitted.ID, nil)
+	replace(boolPtr(true), archived.ID, boolPtr(true))
+	replace(boolPtr(false), kept.ID, boolPtr(false))
+	all, err := h.svc.List()
+	if err != nil || len(all) != 3 {
+		t.Fatalf("legacy siblings: %+v, %v", all, err)
+	}
+}
+
+func TestScheduledRunKeepsPausedEditAndHistory(t *testing.T) {
+	h := newHarness(t)
+	target := newAgentTarget()
+	target.Config.ArchiveOnFinish = boolPtr(true)
+	cadence := cron("0 5 * * *")
+	cadence.Timezone = "America/New_York"
+	created := mustCreate(t, h, CreateInput{Cadence: cadence, Target: target, RunOnCreate: boolPtr(true)})
+	h.execute = func(_ context.Context, record StoredSchedule, _ RunHandle) (ExecutionResult, error) {
+		if _, err := h.svc.Pause(record.ID); err != nil {
+			return ExecutionResult{}, err
+		}
+		edit := cron("0 12 * * *")
+		_, err := h.svc.Update(UpdateInput{ID: record.ID, Cadence: &edit,
+			NewAgentConfig: &NewAgentConfigPatch{ArchiveOnFinish: boolPtr(false)}})
+		return ExecutionResult{Output: stringPtr("fixture receipt")}, err
+	}
+	h.svc.Tick()
+	h.waitIdle(t)
+	h.svc.Tick()
+	h.waitIdle(t)
+	got, err := h.svc.Inspect(created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := got.Target.Config.ArchiveOnFinish
+	if h.runCount() != 1 || got.Status != "paused" || got.NextRunAt != nil ||
+		got.Cadence.Timezone != cadence.Timezone || got.Cadence.Expression != "0 12 * * *" ||
+		archive == nil || *archive || len(got.Runs) != 1 || got.Runs[0].Status != "succeeded" ||
+		got.Runs[0].Output == nil || *got.Runs[0].Output != "fixture receipt" {
+		t.Fatalf("paused in-flight edit lost state: %+v, executions = %d", got, h.runCount())
+	}
+	resumed, err := h.svc.Resume(created.ID)
+	if err != nil || resumed.NextRunAt == nil || *resumed.NextRunAt != "2026-11-02T17:00:00.000Z" ||
+		len(resumed.Runs) != 1 || resumed.Runs[0].ID != got.Runs[0].ID {
+		t.Fatalf("resume lost edited zone or history: %+v, %v", resumed, err)
+	}
+}
+
+func TestLimitOnlyEditDoesNotReopenCompletedSchedule(t *testing.T) {
+	h := newHarness(t)
+	created := mustCreate(t, h, CreateInput{Cadence: every(60_000), MaxRuns: intPtr(1)})
+	h.svc.Tick()
+	h.waitIdle(t)
+	raised, err := h.svc.Update(UpdateInput{ID: created.ID, MaxRuns: Present(intPtr(2))})
+	if err != nil || raised.Status != "completed" || raised.NextRunAt != nil || len(raised.Runs) != 1 {
+		t.Fatalf("limit-only edit reopened a completed schedule: %+v, %v", raised, err)
+	}
+	if _, err := h.svc.Resume(created.ID); err == nil {
+		t.Fatal("resume reopened a completed schedule")
+	}
+	h.clock.Set(h.clock.Now().Add(time.Minute))
+	h.svc.Tick()
+	h.waitIdle(t)
+	if h.runCount() != 1 {
+		t.Fatalf("cap-only edit caused %d fake executions", h.runCount())
+	}
+}
+
+func TestCreateOrReplaceKeepsConsumedCapacity(t *testing.T) {
+	h := newHarness(t)
+	name := "finite"
+	target := newAgentTarget()
+	input := CreateInput{Name: &name, Prompt: "p", Cadence: every(60_000), Target: target, MaxRuns: intPtr(1)}
+	first, err := h.svc.CreateOrReplace(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk := h.svc.files
+	h.svc.files = rejectTerminalWrite{scheduleStore: disk}
+	h.svc.Tick()
+	h.waitIdle(t)
+	h.svc.files = disk
+	h.clock.Set(h.clock.Now().Add(time.Minute))
+	target.Config.ArchiveOnFinish = boolPtr(false)
+	replaced, err := h.svc.CreateOrReplace(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.svc.Tick()
+	h.waitIdle(t)
+	if replaced.ID != first.ID || len(replaced.Runs) != 1 || replaced.Runs[0].Status != "running" ||
+		h.runCount() != 1 {
+		t.Fatalf("replacing schedule forgot a durable claim: %+v, executions = %d", replaced, h.runCount())
 	}
 }

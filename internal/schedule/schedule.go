@@ -435,8 +435,8 @@ func (s *Service) Create(in CreateInput) (*StoredSchedule, error) {
 // CreateOrReplace creates a schedule, or refreshes the live one with the same name and target.
 //
 // Ported from createOrReplace: the MCP create tools call it, and a model re-running "set up a
-// nightly check" must not mint one schedule per call. The match is the name plus the whole target
-// (an agent's id, or a new agent's full config), and a completed schedule never matches.
+// nightly check" must not mint one schedule per call. The match is the name and target
+// (excluding archive policy). A completed schedule never matches.
 func (s *Service) CreateOrReplace(in CreateInput) (*StoredSchedule, error) {
 	name := trimOptionalName(in.Name)
 	prompt, err := normalizePrompt(in.Prompt)
@@ -449,20 +449,13 @@ func (s *Service) CreateOrReplace(in CreateInput) (*StoredSchedule, error) {
 	if name == nil {
 		return s.Create(in)
 	}
-	identity := targetIdentityKey(in.Target)
-
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all, err := s.files.ListSchedules()
 	if err != nil {
 		return nil, err
 	}
-	for _, current := range all {
-		currentName := trimOptionalName(current.Name)
-		if current.Status == "completed" || currentName == nil || *currentName != *name ||
-			targetIdentityKey(current.Target) != identity {
-			continue
-		}
+	if current := findScheduleReplacement(all, *name, in.Target); current != nil {
 		now := s.now()
 		cadence := mergeCadenceTimezone(current.Cadence, in.Cadence)
 		runOnCreate := cadence.Type == "every"
@@ -479,11 +472,11 @@ func (s *Service) CreateOrReplace(in CreateInput) (*StoredSchedule, error) {
 		if err != nil {
 			return nil, err
 		}
-		updated := current
+		updated := *current
 		updated.Name = name
 		updated.Prompt = prompt
 		updated.Cadence = cadence
-		updated.Target = in.Target
+		updated.Target = inheritArchivePolicy(in.Target, current.Target)
 		updated.Status = "active"
 		updated.PausedAt = nil
 		updated.NextRunAt = stringPtr(isoTime(nextRunAt))
@@ -505,8 +498,49 @@ func (s *Service) CreateOrReplace(in CreateInput) (*StoredSchedule, error) {
 	return s.createLocked(record)
 }
 
-// targetIdentityKey is the canonical JSON of what a schedule acts on.
-func targetIdentityKey(target Target) string {
+func findScheduleReplacement(schedules []StoredSchedule, name string, target Target) *StoredSchedule {
+	identity := targetKey(withoutArchivePolicy(target))
+	exact := targetKey(target)
+	var fallback *StoredSchedule
+	for i := range schedules {
+		current := &schedules[i]
+		currentName := trimOptionalName(current.Name)
+		if current.Status == "completed" || currentName == nil || *currentName != name ||
+			targetKey(withoutArchivePolicy(current.Target)) != identity {
+			continue
+		}
+		// Plain creates can leave siblings that differ only by archive policy.
+		if targetKey(current.Target) == exact {
+			return current
+		}
+		if fallback == nil {
+			fallback = current
+		}
+	}
+	return fallback
+}
+
+func withoutArchivePolicy(target Target) Target {
+	if target.Type == "new-agent" && target.Config != nil && target.Config.ArchiveOnFinish != nil {
+		config := *target.Config
+		config.ArchiveOnFinish = nil
+		target.Config = &config
+	}
+	return target
+}
+
+func inheritArchivePolicy(target, current Target) Target {
+	if target.Type == "new-agent" && target.Config != nil && target.Config.ArchiveOnFinish == nil &&
+		current.Config != nil && current.Config.ArchiveOnFinish != nil {
+		config := *target.Config
+		config.ArchiveOnFinish = current.Config.ArchiveOnFinish
+		target.Config = &config
+	}
+	return target
+}
+
+// targetKey returns canonical JSON for a target, including nested option objects.
+func targetKey(target Target) string {
 	var identity map[string]any
 	if target.Type == "agent" {
 		identity = map[string]any{"type": target.Type, "agentId": target.AgentID}
