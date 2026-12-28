@@ -1,0 +1,44 @@
+package server
+
+import "testing"
+
+func TestPasswordGrantsFollowLiveAccountEdits(t *testing.T) {
+	srv, ctx, wsURL := openAuthorizationTestServer(t)
+	owner := dialOpenSession(t, ctx, wsURL, "grant-owner")
+	both := []string{"daemon.manage", "access.manage"}
+	accountID, _, _, manager := createAccessTestAccountAndDevice(t, ctx, owner, wsURL, "manager", both)
+	update := func(id string, permissions []string) {
+		t.Helper()
+		sendSessionFrame(t, ctx, owner, map[string]any{
+			"type": "access.account.update.request", "requestId": id,
+			"accountId": accountID, "permissions": permissions,
+		})
+		readSessionPayloadForRequest(t, ctx, owner, "access.account.update.response", id)
+	}
+	setPassword := func(id string) {
+		t.Helper()
+		sendSessionFrame(t, ctx, manager, map[string]any{
+			"type": "daemon.auth.password.set.request", "requestId": id, "password": "fixture-only-password",
+		})
+	}
+
+	for _, grant := range both {
+		update("grant-"+grant, []string{grant})
+		setPassword(grant)
+		kind, denied := readSessionResponseForTestRequest(t, ctx, manager, grant)
+		accessDenied := kind == "rpc_error" && denied["code"] == "access_denied"
+		if !accessDenied {
+			t.Fatalf("%s alone: unexpected error %v", grant, denied["error"])
+		}
+		if srv.Store().DaemonPasswordHash() != "" {
+			t.Fatalf("%s alone persisted a password", grant)
+		}
+	}
+	update("restore", both)
+	setPassword("both")
+	changed := readSessionPayloadForRequest(t, ctx, manager, "daemon.auth.password.set.response", "both")
+	configured := changed["passwordConfigured"] == true && srv.Store().DaemonPasswordHash() != ""
+	if !configured {
+		t.Fatal("restoring both grants did not enable a password change on the same connection")
+	}
+}
