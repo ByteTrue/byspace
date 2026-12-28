@@ -214,7 +214,7 @@ func validateRecord(sched StoredSchedule) error {
 	if strings.TrimSpace(sched.Prompt) == "" {
 		return errors.New("Schedule prompt is required")
 	}
-	if err := ValidateCadence(sched.Cadence); err != nil {
+	if err := validateStoredCadence(sched.Cadence); err != nil {
 		return err
 	}
 	switch sched.Target.Type {

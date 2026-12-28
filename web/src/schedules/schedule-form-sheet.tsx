@@ -52,7 +52,6 @@ import type {
   ScheduleFormSnapshot,
   ScheduleFormState,
 } from "@/schedules/schedule-form-model";
-import { validateCron } from "@/schedules/schedule-format";
 import { toErrorMessage } from "@/lib/error-messages";
 import { getDeviceTimeZone } from "@/lib/device-timezone";
 import { Input } from "@/ui/input";
@@ -231,9 +230,7 @@ function OpenScheduleFormSheet({
   });
 
   const isSubmitting = isCreating || isUpdating;
-  const cadenceError =
-    state.cadence.type === "cron" ? validateCron(state.cadence.expression) : null;
-  const canSubmit = state.canSubmit && cadenceError === null && !isSubmitting;
+  const canSubmit = state.canSubmit && !isSubmitting;
   const agentTargetLabel = useMemo(() => {
     if (!schedule || schedule.target.type !== "agent") {
       return null;
@@ -401,7 +398,6 @@ function OpenScheduleFormSheet({
         state={state}
         providerSnapshot={providerSnapshot}
         agentTargetLabel={agentTargetLabel}
-        cadenceError={cadenceError}
         mutationServerId={mutationServerId}
       />
     </AdaptiveModalSheet>
@@ -413,7 +409,6 @@ interface ScheduleFormFieldsProps {
   state: ScheduleFormState;
   providerSnapshot: ReturnType<typeof useScheduleFormProviderSnapshot>;
   agentTargetLabel: string | null;
-  cadenceError: string | null;
   mutationServerId: string;
 }
 
@@ -422,7 +417,6 @@ function ScheduleFormFields({
   state,
   providerSnapshot,
   agentTargetLabel,
-  cadenceError,
   mutationServerId,
 }: ScheduleFormFieldsProps): ReactElement {
   const handleMaxRunsInput = useCallback(
@@ -444,7 +438,7 @@ function ScheduleFormFields({
         <CadenceEditor
           value={state.cadence}
           onChange={model.setCadence}
-          error={cadenceError ?? undefined}
+          error={state.cadenceError ?? undefined}
         />
         {state.submitError ? (
           <span role="alert" className="text-xs text-destructive">
@@ -493,7 +487,7 @@ function ScheduleFormFields({
       <CadenceEditor
         value={state.cadence}
         onChange={model.setCadence}
-        error={cadenceError ?? undefined}
+        error={state.cadenceError ?? undefined}
       />
 
       <Field>

@@ -37,11 +37,13 @@ func (m cronMatcher) matches(value int) bool { return m[value] }
 // parsedCron is a full five-field expression.
 type parsedCron struct {
 	minute, hour, dayOfMonth, month, dayOfWeek cronMatcher
+	hasWildcardDay                             bool
 }
 
 var (
-	cronRangePattern  = regexp.MustCompile(`^(\d+)-(\d+)$`)
-	cronNumberPattern = regexp.MustCompile(`^\d+$`)
+	cronRangePattern       = regexp.MustCompile(`^(\d+)-(\d+)$`)
+	cronNumberPattern      = regexp.MustCompile(`^\d+$`)
+	cronNumericStepPattern = regexp.MustCompile(`^\d+/`)
 )
 
 // ParseCron parses a five-field cron expression.
@@ -64,11 +66,13 @@ func ParseCron(expr string) (*parsedCron, error) {
 		dayOfMonth: matchers[2],
 		month:      matchers[3],
 		dayOfWeek:  matchers[4],
+		// A day field beginning with * is wildcarded, including stepped forms.
+		hasWildcardDay: strings.HasPrefix(fields[2], "*") || strings.HasPrefix(fields[4], "*"),
 	}, nil
 }
 
 // parseCronField handles a comma-separated list of `*`, `N`, `A-B`, each with an optional /step.
-// A step on a single value is accepted and ignored, as in Node.
+// A step on a single value is ignored when evaluating legacy schedules.
 func parseCronField(source string, bounds cronBounds) (cronMatcher, error) {
 	trimmed := strings.TrimSpace(source)
 	if trimmed == "" {
@@ -134,6 +138,15 @@ func splitCronStep(part string, bounds cronBounds) (base string, step int, err e
 	return base, step, nil
 }
 
+func (cron *parsedCron) matchesDay(local time.Time) bool {
+	monthDay := cron.dayOfMonth.matches(local.Day())
+	weekDay := cron.dayOfWeek.matches(int(local.Weekday()))
+	if cron.hasWildcardDay {
+		return monthDay && weekDay
+	}
+	return monthDay || weekDay
+}
+
 // loadCronZone resolves a cadence's IANA time zone.
 func loadCronZone(timeZone string) (*time.Location, error) {
 	// "Local" is the host's zone, which is not a time zone name a schedule can carry.
@@ -147,12 +160,23 @@ func loadCronZone(timeZone string) (*time.Location, error) {
 	return loc, nil
 }
 
-// ValidateCadence rejects a cadence that cannot be stored: a malformed cron expression or time zone,
-// or an interval that is not a positive number of milliseconds.
+// ValidateCadence checks a cadence supplied on create or update. A cron step requires a wildcard
+// or range, and an interval must be a positive number of milliseconds.
 //
 // Ported from validateScheduleCadence plus the protocol schema the Node store parses every record
 // with: a zero interval would fire on every tick.
 func ValidateCadence(cadence Cadence) error {
+	if err := validateStoredCadence(cadence); err != nil {
+		return err
+	}
+	if cadence.Type == "cron" {
+		return validateCronNumericSteps(cadence.Expression)
+	}
+	return nil
+}
+
+// validateStoredCadence also accepts legacy cron expressions with numeric steps.
+func validateStoredCadence(cadence Cadence) error {
 	switch cadence.Type {
 	case "every":
 		if cadence.EveryMs <= 0 {
@@ -174,14 +198,25 @@ func ValidateCadence(cadence Cadence) error {
 	}
 }
 
+// validateCronNumericSteps assumes the expression has already been parsed successfully.
+func validateCronNumericSteps(expression string) error {
+	for i, field := range strings.Fields(expression) {
+		for _, part := range strings.Split(field, ",") {
+			if cronNumericStepPattern.MatchString(part) {
+				return fmt.Errorf("Invalid cron %s step: use * or a range before /", cronFields[i].name)
+			}
+		}
+	}
+	return nil
+}
+
 // cronHorizonMinutes bounds the next-run search, as in Node: a year of minutes.
 const cronHorizonMinutes = 366 * 24 * 60
 
 // ComputeNextRunAt returns the next fire time strictly after `after`.
 //
-// Ported from computeNextRunAt. A cron expression is evaluated in its time zone (UTC when it has
-// none), minute by minute, and every field must match — day-of-month and day-of-week included, so
-// `0 0 13 * 5` is Friday the 13th, not every 13th plus every Friday.
+// Cron expressions are evaluated minute by minute in their time zone (UTC by default).
+// If both day fields are restricted, either may match. If either is wildcarded, both must match.
 func ComputeNextRunAt(cadence Cadence, after time.Time) (time.Time, error) {
 	if cadence.Type == "every" {
 		return after.Add(time.Duration(cadence.EveryMs) * time.Millisecond), nil
@@ -201,9 +236,8 @@ func ComputeNextRunAt(cadence Cadence, after time.Time) (time.Time, error) {
 		local := cursor.In(loc)
 		if cron.minute.matches(local.Minute()) &&
 			cron.hour.matches(local.Hour()) &&
-			cron.dayOfMonth.matches(local.Day()) &&
 			cron.month.matches(int(local.Month())) &&
-			cron.dayOfWeek.matches(int(local.Weekday())) {
+			cron.matchesDay(local) {
 			return cursor, nil
 		}
 		cursor = cursor.Add(time.Minute)

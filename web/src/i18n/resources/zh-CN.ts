@@ -2288,6 +2288,7 @@ export const zhCN: TranslationResources = {
     empty: "未找到运行频率",
     expression: "Cron 表达式",
     invalid: "Cron 表达式无效",
+    numericStep: "Cron 步长必须写在 * 或范围后面，例如 */10 或 5-25/10。",
     required: "请输入 Cron 表达式",
     custom: "自定义 Cron",
     interval: "每{{interval}}",

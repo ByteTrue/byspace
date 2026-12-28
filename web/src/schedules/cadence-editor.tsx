@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import type { ScheduleCadence } from "@/protocol/schedule/types";
+import { CRON_NUMERIC_STEP_HINT } from "@/protocol/schedule/cron-expression";
 import { SelectField, type SelectFieldOption } from "@/widgets/select-field";
 import {
   CADENCE_PRESET_OPTIONS,
@@ -96,7 +97,11 @@ export function CadenceEditor({ value, onChange, error }: CadenceEditorProps) {
   let feedback: ReactNode = null;
   if (effectiveError) {
     let message = effectiveError;
-    if (i18n.language === "zh-CN") {
+    const localized = i18n.language === "zh-CN";
+    const numericStep = effectiveError.endsWith(CRON_NUMERIC_STEP_HINT);
+    if (localized && numericStep) {
+      message = t("agentHeartbeats.numericStep");
+    } else if (localized) {
       const key = trimmedCron ? "agentHeartbeats.invalid" : "agentHeartbeats.required";
       message = t(key);
     }
