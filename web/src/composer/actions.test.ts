@@ -1066,9 +1066,12 @@ describe("toggleForgeAttachmentFromPicker", () => {
 });
 
 describe("findForgeItemByOption / isAttachmentSelectedForForgeItem", () => {
-  it("locates items via their composite kind:number id", () => {
-    expect(findForgeItemByOption([issueItem, prItem], "issue:101")).toBe(issueItem);
-    expect(findForgeItemByOption([issueItem, prItem], "change_request:202")).toBe(prItem);
+  const sameNumberPR = { ...prItem, number: 101, url: "https://github.com/acme/byspace/pull/101" };
+
+  it("locates the issue and change request separately when their numbers match", () => {
+    const items = [issueItem, sameNumberPR];
+    expect(findForgeItemByOption(items, "issue:101")).toBe(issueItem);
+    expect(findForgeItemByOption(items, "change_request:101")).toBe(sameNumberPR);
     expect(findForgeItemByOption([issueItem], "change_request:404")).toBeUndefined();
   });
 
@@ -1079,6 +1082,6 @@ describe("findForgeItemByOption / isAttachmentSelectedForForgeItem", () => {
       reviewWorkspaceAttachment("ignored"),
     ];
     expect(isAttachmentSelectedForForgeItem(attachments, issueItem)).toBe(true);
-    expect(isAttachmentSelectedForForgeItem(attachments, prItem)).toBe(false);
+    expect(isAttachmentSelectedForForgeItem(attachments, sameNumberPR)).toBe(false);
   });
 });

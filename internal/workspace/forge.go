@@ -992,7 +992,7 @@ func searchGitLabIssues(ctx context.Context, cwd, query, limitArg string, wantIs
 			return nil, err
 		}
 		if err == nil {
-			decoded, decodeErr := decodeForgeItems(raw, "issue", "web_url", false)
+			decoded, decodeErr := decodeForgeItems(raw, "issue", gitLabSearchFields)
 			if decodeErr != nil && !wantChangeRequests {
 				return nil, decodeErr
 			}
@@ -1008,7 +1008,7 @@ func searchGitLabIssues(ctx context.Context, cwd, query, limitArg string, wantIs
 			}
 			return items, nil
 		}
-		decoded, decodeErr := decodeForgeItems(raw, "change_request", "web_url", true)
+		decoded, decodeErr := decodeForgeItems(raw, "change_request", gitLabSearchFields)
 		if decodeErr != nil {
 			if len(items) == 0 {
 				return nil, decodeErr
@@ -1031,7 +1031,7 @@ func searchGiteaIssues(ctx context.Context, cwd, query, limitArg string, wantIss
 			return nil, err
 		}
 		if err == nil {
-			decoded, decodeErr := decodeForgeItems(raw, "issue", "html_url", false)
+			decoded, decodeErr := decodeForgeItems(raw, "issue", giteaSearchFields)
 			if decodeErr != nil && !wantChangeRequests {
 				return nil, decodeErr
 			}
@@ -1046,7 +1046,7 @@ func searchGiteaIssues(ctx context.Context, cwd, query, limitArg string, wantIss
 			}
 			return items, nil
 		}
-		decoded, decodeErr := decodeForgeItems(raw, "change_request", "html_url", true)
+		decoded, decodeErr := decodeForgeItems(raw, "change_request", giteaSearchFields)
 		if decodeErr != nil {
 			if len(items) == 0 {
 				return nil, decodeErr
@@ -1058,24 +1058,48 @@ func searchGiteaIssues(ctx context.Context, cwd, query, limitArg string, wantIss
 	return items, nil
 }
 
+type forgeSearchFields struct {
+	number, url string
+}
+
+var (
+	gitLabSearchFields = forgeSearchFields{number: "iid", url: "web_url"}
+	giteaSearchFields  = forgeSearchFields{number: "index", url: "url"}
+)
+
 // decodeForgeItems normalizes glab's and tea's JSON into the wire item shape.
-func decodeForgeItems(raw, kind, urlKey string, withRefs bool) ([]ForgeSearchItem, error) {
+func decodeForgeItems(raw, kind string, fields forgeSearchFields) ([]ForgeSearchItem, error) {
 	if strings.TrimSpace(raw) == "" {
 		return []ForgeSearchItem{}, nil
 	}
 	var rows []map[string]any
-	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&rows); err != nil {
 		return []ForgeSearchItem{}, err
+	}
+	trailing := raw[decoder.InputOffset():]
+	if strings.TrimSpace(trailing) != "" {
+		return nil, fmt.Errorf("unexpected data after %s search results", kind)
 	}
 	out := make([]ForgeSearchItem, 0, len(rows))
 	for _, row := range rows {
 		title, _ := row["title"].(string)
-		link, _ := row[urlKey].(string)
+		link, _ := row[fields.url].(string)
 		if title == "" && link == "" {
 			continue
 		}
+		// tea can render the repository index as text.
+		rawNumber := fmt.Sprint(row[fields.number])
+		numberText := strings.TrimSpace(rawNumber)
+		number, err := strconv.Atoi(numberText)
+		invalidNumber := err != nil || number <= 0
+		if invalidNumber {
+			return nil, fmt.Errorf("invalid %s %s: %s", kind, fields.number, rawNumber)
+		}
 		item := ForgeSearchItem{
 			Kind:      kind,
+			Number:    number,
 			Title:     title,
 			URL:       link,
 			State:     stringField(row, "state"),
@@ -1083,10 +1107,7 @@ func decodeForgeItems(raw, kind, urlKey string, withRefs bool) ([]ForgeSearchIte
 			Labels:    []string{},
 			UpdatedAt: firstStringField(row, "updated_at", "updatedAt"),
 		}
-		if raw, ok := row["number"].(float64); ok {
-			item.Number = int(raw)
-		}
-		if withRefs {
+		if kind == "change_request" {
 			item.HeadRefName = emptyToNil(stringField(row, "source_branch"))
 			item.BaseRefName = emptyToNil(stringField(row, "target_branch"))
 		}
