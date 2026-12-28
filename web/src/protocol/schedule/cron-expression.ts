@@ -16,6 +16,8 @@ export interface ParsedCronExpression {
   dayOfWeek: CronFieldMatcher;
 }
 
+export const CRON_NUMERIC_STEP_HINT = "use * or a range before /";
+
 const CRON_FIELD_BOUNDS: CronFieldBounds[] = [
   { min: 0, max: 59, name: "minute" },
   { min: 0, max: 23, name: "hour" },
@@ -122,6 +124,12 @@ export function parseCronExpression(expression: string): ParsedCronExpression {
 export function validateCronExpression(expression: string): string | null {
   try {
     parseCronExpression(expression);
+    const fields = expression.trim().split(/\s+/);
+    for (const [index, field] of fields.entries()) {
+      if (field.split(",").some((part) => /^\d+\//.test(part))) {
+        return `Invalid cron ${CRON_FIELD_BOUNDS[index].name} step: ${CRON_NUMERIC_STEP_HINT}`;
+      }
+    }
     return null;
   } catch (error) {
     return error instanceof Error ? error.message : "Invalid cron expression";

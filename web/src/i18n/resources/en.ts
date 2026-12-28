@@ -2336,6 +2336,7 @@ export const en = {
     empty: "No cadences found",
     expression: "Cron expression",
     invalid: "Invalid cron expression",
+    numericStep: "Use * or a range before / in a cron step, for example */10 or 5-25/10.",
     required: "Enter a cron expression",
     custom: "Custom cron",
     interval: "Every {{interval}}",

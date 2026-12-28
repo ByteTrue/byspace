@@ -27,6 +27,7 @@ import {
 import { buildProviderDefinitions } from "@/utils/provider-definitions";
 import { shortenPath } from "@/lib/shorten-path";
 import { normalizeScheduleFormCadence } from "./schedule-cadence-options";
+import { validateCron } from "./schedule-format";
 import { PROJECT_OPTION_PREFIX, type ScheduleProjectTarget } from "./schedule-project-targets";
 
 export interface ScheduleFormDisplay {
@@ -88,6 +89,7 @@ export interface ScheduleFormState {
   maxRuns: string;
   cadence: ScheduleCadence;
   submitCadence: CronCadence | undefined;
+  cadenceError: string | null;
   hosts: ScheduleFormHost[];
   projectOptions: ScheduleFormProjectOption[];
   selectedServerId: string | null;
@@ -519,6 +521,10 @@ function resolveDisclosure(state: ScheduleFormState): ScheduleDisclosureState {
 }
 
 function resolveCanSubmit(state: ScheduleFormState): boolean {
+  // A metadata edit can preserve a stored legacy cadence by omitting the cadence patch.
+  if (state.submitCadence && state.cadenceError !== null) {
+    return false;
+  }
   if (state.targetKind === "agent") {
     return state.submitCadence !== undefined;
   }
@@ -568,8 +574,11 @@ function updateDerivedState(input: {
     serverId: input.state.selectedServerId,
     cwd: input.state.workingDir,
   });
+  const cadence = input.state.cadence;
+  const cadenceError = cadence.type === "cron" ? validateCron(cadence.expression) : null;
   const nextState: ScheduleFormState = {
     ...input.state,
+    cadenceError,
     hosts: [...input.hosts],
     projectOptions: buildProjectOptions(input.targets, input.state.selectedServerId),
     projectDisplay: resolveProjectDisplay({
@@ -640,6 +649,7 @@ function buildInitialState(snapshot: ScheduleFormSnapshot): ScheduleFormState {
     maxRuns: formatInitialMaxRuns(snapshot.schedule),
     cadence: initialCadence,
     submitCadence,
+    cadenceError: null,
     hosts: [...snapshot.hosts],
     projectOptions: buildProjectOptions(snapshot.defaults.projectTargets, selectedServerId),
     selectedServerId,

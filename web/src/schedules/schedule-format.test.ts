@@ -130,6 +130,12 @@ describe("describeCron", () => {
 });
 
 describe("validateCron", () => {
+  it("rejects a step on a single value in cadence feedback", () => {
+    expect(validateCron("5/10 * * * *")).toBe("Invalid minute step: use * or a range before /");
+    expect(validateCron("1,5/1 * * * *")).toBe("Invalid minute step: use * or a range before /");
+    expect(validateCron("5-25/10 * * * *")).toBeNull();
+    expect(validateCron("*/10 * * * *")).toBeNull();
+  });
   it("accepts structurally valid cron expressions", () => {
     expect(validateCron("*/5 9-17 * 1,6 1-5")).toBeNull();
   });

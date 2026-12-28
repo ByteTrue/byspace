@@ -290,6 +290,71 @@ func TestFailuresAndGoneTargets(t *testing.T) {
 	}
 }
 
+func TestNumericCronStepsAreReadCompatibleButRejectedOnWrite(t *testing.T) {
+	h := newHarness(t)
+	legacy := cron("5/10 * * * *")
+	input := CreateInput{
+		Name: stringPtr("periodic check"), Prompt: "check", Cadence: legacy, Target: newAgentTarget(),
+	}
+	const message = "Invalid cron minute step: use * or a range before /"
+	if _, err := h.svc.Create(input); err == nil || err.Error() != message {
+		t.Errorf("create error = %v, want %q", err, message)
+	}
+	if _, err := h.svc.CreateOrReplace(input); err == nil || err.Error() != message {
+		t.Errorf("create or replace error = %v, want %q", err, message)
+	}
+	if records, err := h.svc.List(); err != nil || len(records) != 0 {
+		t.Errorf("list = %v, %v after rejected creates", records, err)
+	}
+
+	input.Cadence = cron("*/10 * * * *")
+	record, err := h.svc.Create(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Update(UpdateInput{ID: record.ID, Cadence: &legacy}); err == nil || err.Error() != message {
+		t.Errorf("edit error = %v, want %q", err, message)
+	}
+	current, err := h.svc.Inspect(record.ID)
+	if err != nil || current.Cadence != input.Cadence {
+		t.Fatalf("inspect after rejected edit = %v, %v", current, err)
+	}
+	rangeStep := cron("5-25/10 * * * *")
+	if _, err := h.svc.Update(UpdateInput{ID: record.ID, Cadence: &rangeStep}); err != nil {
+		t.Fatalf("range step edit: %v", err)
+	}
+
+	// Seed a record as an older daemon would have stored it, then reopen the same home.
+	record.Cadence = legacy
+	if err := h.svc.files.SaveSchedule(*record); err != nil {
+		t.Fatal(err)
+	}
+	reopened := NewService(h.homeDir, Hooks{Now: h.clock.Now})
+	if got, err := reopened.Inspect(record.ID); err != nil || got.Cadence != legacy {
+		t.Fatalf("inspect stored cadence = %v, %v", got, err)
+	}
+	if _, err := reopened.Update(UpdateInput{ID: record.ID, Cadence: &legacy}); err == nil || err.Error() != message {
+		t.Errorf("resubmitted legacy cadence error = %v, want %q", err, message)
+	}
+	if _, err := reopened.Update(UpdateInput{ID: record.ID, Prompt: stringPtr("edited prompt")}); err != nil {
+		t.Fatalf("edit legacy prompt: %v", err)
+	}
+	if _, err := reopened.Pause(record.ID); err != nil {
+		t.Fatalf("pause legacy schedule: %v", err)
+	}
+	resumed, err := reopened.Resume(record.ID)
+	if err != nil {
+		t.Fatalf("resume legacy schedule: %v", err)
+	}
+	if resumed.Cadence != legacy || resumed.Prompt != "edited prompt" ||
+		resumed.NextRunAt == nil || *resumed.NextRunAt != "2026-11-02T10:05:00.000Z" {
+		t.Fatalf("resumed legacy schedule = %+v", resumed)
+	}
+	if next := nextRun(t, legacy, h.clock.Now().Add(5*time.Minute)); next.Minute() != 5 || next.Hour() != 11 {
+		t.Fatalf("legacy singleton's following occurrence = %s, want 11:05 UTC", next)
+	}
+}
+
 func TestPauseAndResume(t *testing.T) {
 	h := newHarness(t)
 	created := mustCreate(t, h, CreateInput{Cadence: every(60_000)})

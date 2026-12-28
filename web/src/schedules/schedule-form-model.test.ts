@@ -552,6 +552,53 @@ describe("schedule form model", () => {
     });
   });
 
+  it("blocks a new schedule with a numeric step and accepts a range step", () => {
+    const form = open({
+      mode: "create",
+      defaults: { serverId: "host-a", projectTargets: PROJECT_TARGETS },
+    });
+    form.setPrompt("Run on a selected project.");
+    form.setProject(buildProjectOptionId("host-a", "project-a"), { label: "Project A" });
+    form.applyProviderSnapshot("host-a", providerSnapshot(HOST_A_MODELS));
+    form.setModel("mock", "model-a");
+
+    form.setCadence({ type: "cron", expression: "5/10 * * * *" });
+    expect(form.getState()).toMatchObject({
+      cadenceError: "Invalid minute step: use * or a range before /",
+      canSubmit: false,
+    });
+
+    form.setCadence({ type: "cron", expression: "5-25/10 * * * *" });
+    expect(form.getState()).toMatchObject({ cadenceError: null, canSubmit: true });
+  });
+
+  it("allows metadata edits to a legacy cadence and validates an explicit cadence edit", () => {
+    const legacy = { type: "cron", expression: "5/10 * * * *" } as const;
+    const form = open({
+      mode: "edit",
+      schedule: scheduleOnHost({
+        serverId: "host-a",
+        serverName: "Host A",
+        cwd: "/repo/a",
+        model: "model-a",
+        cadence: legacy,
+      }),
+      defaults: { projectTargets: PROJECT_TARGETS },
+    });
+    form.applyProviderSnapshot("host-a", providerSnapshot(HOST_A_MODELS));
+    form.setPrompt("Edited prompt");
+    expect(form.getState()).toMatchObject({ canSubmit: true, submitCadence: undefined });
+
+    form.setCadence(legacy);
+    expect(form.getState()).toMatchObject({
+      cadenceError: "Invalid minute step: use * or a range before /",
+      canSubmit: false,
+    });
+
+    form.setCadence({ type: "cron", expression: "*/10 * * * *" });
+    expect(form.getState()).toMatchObject({ cadenceError: null, canSubmit: true });
+  });
+
   it("clears provider selection while resolving a different project", () => {
     const form = open({
       mode: "create",

@@ -46,12 +46,29 @@ func TestStepRangeAndListCron(t *testing.T) {
 	}
 }
 
-// Node matches every field, day-of-month and day-of-week together: `0 0 13 * 5` is Friday the
-// 13th. Vixie cron's "either day field" rule would fire on the next Friday (2026-11-20) instead.
-func TestDayOfMonthAndWeekdayBothMatch(t *testing.T) {
-	next := nextRun(t, cron("0 0 13 * 5"), time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC))
-	if want := time.Date(2027, 8, 13, 0, 0, 0, 0, time.UTC); !next.Equal(want) {
-		t.Fatalf("next = %v, want %v (the next Friday the 13th)", next, want)
+func TestCronCalendarDayMatching(t *testing.T) {
+	after := time.Date(2026, 10, 17, 0, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name, expression, zone, want string
+	}{
+		{"weekday matches", "0 9 1 * 1", "", "2026-10-19T09:00:00Z"},
+		{"month day matches", "0 9 18 * 1", "", "2026-10-18T09:00:00Z"},
+		{"weekday wildcard", "0 9 1 * *", "", "2026-11-01T09:00:00Z"},
+		{"month day wildcard", "0 9 * * 1", "", "2026-10-19T09:00:00Z"},
+		{"stepped wildcard", "0 9 */2 * 1", "", "2026-10-19T09:00:00Z"},
+		{"full range is restricted", "0 9 1-31 * 1", "", "2026-10-17T09:00:00Z"},
+		{"list starts with wildcard", "0 9 1 * *,1", "", "2026-11-01T09:00:00Z"},
+		{"list starts with restriction", "0 9 1 * 1,*", "", "2026-10-17T09:00:00Z"},
+		{"month restriction still applies", "0 9 1 11 1", "", "2026-11-01T09:00:00Z"},
+		{"local weekday crosses UTC date", "30 0 1 * 1", "Asia/Hong_Kong", "2026-10-18T16:30:00Z"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cadence := Cadence{Type: "cron", Expression: tt.expression, Timezone: tt.zone}
+			if got := nextRun(t, cadence, after).Format(time.RFC3339); got != tt.want {
+				t.Fatalf("next = %s, want %s", got, tt.want)
+			}
+		})
 	}
 }
 
