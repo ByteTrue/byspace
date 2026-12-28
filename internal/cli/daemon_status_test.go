@@ -179,7 +179,10 @@ func TestDaemonStatusReportsLiveRelay(t *testing.T) {
 		if code := Main("9.9.9-test", []string{"daemon", "status", "--home", home, "--addr", host.URL}, &out, &errOut); code != 0 {
 			t.Fatalf("daemon status failed (%d): %s", code, errOut.String())
 		}
-		if strings.Contains(out.String(), "\n"+connected+offlineLine) && !strings.Contains(out.String(), "relay     Disabled") {
+		_, relayLines, _ := strings.Cut(out.String(), "\nrelay ")
+		liveFirst := strings.HasPrefix("relay "+relayLines, connected+offlineLine)
+		disabledHidden := !strings.Contains(relayLines, "relay     Disabled")
+		if liveFirst && disabledHidden {
 			return
 		}
 		if time.Now().After(deadline) {
