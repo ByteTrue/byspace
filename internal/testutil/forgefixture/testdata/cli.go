@@ -40,8 +40,20 @@ func main() {
 		if err != nil {
 			panic(err)
 		}
-		if err := os.WriteFile(path, append(append(previous, line...), 10), 0600); err != nil {
+		// A concurrent status poll can have a stale snapshot. Append its whole
+		// record in one write so it can't erase a lookup before the recheck.
+		log, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+		if err != nil {
 			panic(err)
+		}
+		record := append(line, '\n')
+		_, err = log.Write(record)
+		closeErr := log.Close()
+		if err != nil {
+			panic(err)
+		}
+		if closeErr != nil {
+			panic(closeErr)
 		}
 		repeat = strings.Contains(string(previous), string(line))
 	}
