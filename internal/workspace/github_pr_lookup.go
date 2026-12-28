@@ -33,7 +33,7 @@ func ResolvePRLookupTarget(ctx context.Context, cwd string) *PRLookupTarget {
 	target := prLookupTargetFromMetadata(ctx, cwd, branch)
 	if target == nil {
 		origin := OriginRemoteURL(ctx, cwd)
-		baseRef := ResolveDiffBaseRef(ctx, cwd)
+		baseRef := resolveRepositoryBaseRef(ctx, cwd)
 		remoteName := gitConfigValue(ctx, cwd, "branch."+branch+".remote")
 		var mergeRef, remoteURL string
 		if remoteName != "" {
@@ -103,7 +103,7 @@ func prLookupTargetFromMetadata(ctx context.Context, cwd, branch string) *PRLook
 	if err != nil || strings.TrimSpace(root) == "" {
 		return nil
 	}
-	meta := ReadWorktreeMetadata(strings.TrimSpace(root))
+	meta := worktreeMetadataHint(ctx, strings.TrimSpace(root))
 	if meta == nil || meta.ChangeRequestLookupTarget == nil {
 		return nil
 	}

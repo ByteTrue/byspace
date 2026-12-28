@@ -349,7 +349,13 @@ func dryRunMergeLocked(ctx context.Context, opts DryRunOptions) (MergeDryRunResu
 		return result, nil
 	}
 
-	output, mergeErr := runMergeGateGit(ctx, opts.TargetCwd, "merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", result.TargetSha, result.SourceSha)
+	return previewMerge(ctx, opts.TargetCwd, result)
+}
+
+// previewMerge only needs immutable commits. Older Git uses the existing
+// detached dry-run worktree, never the checkout receiving the merge.
+func previewMerge(ctx context.Context, cwd string, result MergeDryRunResult) (MergeDryRunResult, error) {
+	output, mergeErr := runMergeGateGit(ctx, cwd, "merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", result.TargetSha, result.SourceSha)
 	if mergeErr == nil {
 		result.Clean = true
 		result.MergeTreeSha = mergeGateTreeSHA(output)
@@ -364,7 +370,7 @@ func dryRunMergeLocked(ctx context.Context, opts DryRunOptions) (MergeDryRunResu
 			result.CheckedAt = time.Now()
 			return result, nil
 		case 129: // Git < 2.38 has no merge-tree --write-tree mode.
-			return dryRunMergeFallback(ctx, opts, result)
+			return dryRunMergeFallback(ctx, DryRunOptions{TargetCwd: cwd}, result)
 		}
 	}
 	return result, fmt.Errorf("dry-run merge: %w", mergeErr)
@@ -474,13 +480,43 @@ func sameMergeGatePath(a, b string) bool {
 	return a == b
 }
 
-func lockMergeGateRepository(ctx context.Context, commonDir string) (func(), error) {
+func repositoryGate(commonDir string) chan struct{} {
 	key := commonDir
-	if runtime.GOOS == "windows" {
+	foldCase := runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+	if foldCase {
 		key = strings.ToLower(filepath.Clean(key))
 	}
 	value, _ := mergeGateRepositoryLocks.LoadOrStore(key, make(chan struct{}, 1))
-	lock := value.(chan struct{})
+	return value.(chan struct{})
+}
+
+// WithCheckoutMutation shares the merge gate across linked worktrees, including
+// requests from different clients. Refuse a busy repository rather than replay
+// a commit or discard on a different index after a failed operation.
+func WithCheckoutMutation(ctx context.Context, cwd string, run func() error) error {
+	_, repo, err := ResolveGitDirs(ctx, cwd)
+	if err != nil {
+		return err
+	}
+	return withRepositoryMutation(ctx, repo, run)
+}
+
+func withRepositoryMutation(ctx context.Context, repo string, run func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	lock := repositoryGate(repo)
+	select {
+	case lock <- struct{}{}:
+		defer func() { <-lock }()
+		return run()
+	default:
+		return errors.New("another Git operation is running in this repository; retry when it finishes")
+	}
+}
+
+func lockMergeGateRepository(ctx context.Context, commonDir string) (func(), error) {
+	lock := repositoryGate(commonDir)
 	select {
 	case lock <- struct{}{}:
 		return func() { <-lock }, nil

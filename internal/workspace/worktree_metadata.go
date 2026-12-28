@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/home"
@@ -82,7 +83,11 @@ func WorktreeMetadataPath(worktreePath string) string {
 	if err != nil || strings.TrimSpace(gitDir) == "" {
 		return ""
 	}
-	return filepath.Join(strings.TrimSpace(gitDir), "byspace", "worktree.json")
+	return worktreeMetadataFile(gitDir)
+}
+
+func worktreeMetadataFile(gitDir string) string {
+	return filepath.Join(gitDir, "byspace", "worktree.json")
 }
 
 // WriteWorktreeMetadata stores the metadata for a worktree.
@@ -107,23 +112,87 @@ func WriteWorktreeMetadata(worktreePath string, meta WorktreeMetadata) error {
 // failing every status request because a small side file is corrupt is worse than losing the
 // base-ref hint.
 func ReadWorktreeMetadata(worktreePath string) *WorktreeMetadata {
-	path := WorktreeMetadataPath(worktreePath)
-	if path == "" {
-		return nil
+	return worktreeMetadataHint(context.Background(), worktreePath)
+}
+
+func worktreeMetadataHint(ctx context.Context, worktreePath string) *WorktreeMetadata {
+	gitDir, _ := runGit(ctx, worktreePath, "rev-parse", "--absolute-git-dir")
+	meta, _ := readWorktreeMetadata(gitDir)
+	return meta
+}
+
+func readWorktreeMetadata(gitDir string) (*WorktreeMetadata, error) {
+	if gitDir == "" {
+		return nil, nil
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(worktreeMetadataFile(gitDir))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var meta WorktreeMetadata
-	if json.Unmarshal(raw, &meta) != nil {
-		return nil
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return nil, err
 	}
 	if meta.Version != 1 && meta.Version != 2 {
-		return nil
+		return nil, fmt.Errorf("unknown worktree metadata version %d", meta.Version)
 	}
 	if strings.TrimSpace(meta.BaseRefName) == "" {
-		return nil
+		return nil, fmt.Errorf("worktree metadata has no base branch")
 	}
-	return &meta
+	return &meta, nil
+}
+
+// MetadataBaseRef records an unqualified local starting branch even when an
+// origin remote exists but has never been fetched. Only resolve this at creation:
+// a missing explicitly selected remote ref must not redirect a later merge.
+func (intent WorktreeIntent) MetadataBaseRef(ctx context.Context, cwd string) string {
+	ordinaryBranch := intent.Kind == IntentBranchOff && intent.ChangeRequestNumber == 0
+	inferredOrigin := intent.BaseRef == "refs/remotes/origin/"+intent.BaseBranch
+	inspectLocal := ordinaryBranch && inferredOrigin
+	if !inspectLocal {
+		return intent.BaseRef
+	}
+	local := "refs/heads/" + intent.BaseBranch
+	tag := "refs/tags/" + intent.BaseBranch
+	refs, err := runGit(ctx, cwd, "for-each-ref", "--format=%(refname)", local, intent.BaseRef, tag)
+	onlyLocal := err == nil && refs == local
+	if onlyLocal {
+		return local
+	}
+	return intent.BaseRef
+}
+
+func recordedWorktreeBase(ctx context.Context, cwd string, meta *WorktreeMetadata) string {
+	ref := meta.BaseRef
+	if ref == "" {
+		// A v2 existing-branch checkout records the initial branch for display,
+		// never a comparison base. That remains true after a switch or rename.
+		displayOnly := meta.Version == 2 && meta.ChangeRequestLookupTarget == nil
+		if displayOnly {
+			return ""
+		}
+		// A PR checkout records the base branch name, not an exact ref.
+		// Keep the remote comparison when origin has that branch, including
+		// when the local branch has not yet caught up.
+		if meta.ChangeRequestLookupTarget != nil {
+			remote := "refs/remotes/origin/" + meta.BaseRefName
+			if _, err := runGit(ctx, cwd, "show-ref", "--verify", "--quiet", remote); err == nil {
+				return remote
+			}
+		}
+		return meta.BaseRefName
+	}
+	// Older worktrees use an origin ref for local-only repositories. Use the
+	// recorded local name only when this repository has no origin remote.
+	if strings.HasPrefix(ref, "refs/remotes/origin/") {
+		if remotes, err := runGit(ctx, cwd, "remote"); err == nil {
+			if !slices.Contains(strings.Split(remotes, "\n"), "origin") {
+				return "refs/heads/" + strings.TrimPrefix(ref, "refs/remotes/origin/")
+			}
+		}
+	}
+	return ref
 }

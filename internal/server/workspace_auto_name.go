@@ -363,41 +363,62 @@ func (s *Server) applyGeneratedWorktreeBranch(ctx context.Context, workspaceID, 
 	// Consume eligibility up front so a skipped/colliding auto-rename never runs again later.
 	s.clearWorkspaceBranchAutoNameEligibility(workspaceID)
 
-	status := workspace.GetCheckoutStatus(ctx, ws.Cwd, "")
-	if !status.IsGit || status.CurrentBranch == nil {
+	var renamed bool
+	err := workspace.WithCheckoutMutation(ctx, ws.Cwd, func() error {
+		renamed = s.tryGeneratedWorktreeBranch(ctx, ws.Cwd, expectedInitialBranch, trimmedTarget)
+		return nil
+	})
+	if err != nil {
 		return
 	}
-	currentBranch := strings.TrimSpace(*status.CurrentBranch)
-	if currentBranch == "" || strings.EqualFold(currentBranch, "HEAD") {
-		return
-	}
-	if expectedInitialBranch != "" && currentBranch != expectedInitialBranch {
-		return
-	}
-	if trimmedTarget == currentBranch {
-		return
-	}
-	if err := s.validateBranchRenameTarget(ctx, ws.Cwd, status, currentBranch, trimmedTarget); err != nil {
-		return
-	}
-	if status.DefaultBranch != nil && strings.TrimSpace(*status.DefaultBranch) == trimmedTarget {
-		return
-	}
-	if workspace.BranchHasAnyRemoteRef(ctx, ws.Cwd, currentBranch) {
-		return
-	}
-	if exists, err := workspace.LocalBranchExists(ctx, ws.Cwd, trimmedTarget); err != nil || exists {
-		return
-	}
-	if workspace.BranchHasAnyRemoteRef(ctx, ws.Cwd, trimmedTarget) {
-		return
-	}
-
-	if _, err := workspace.RenameBranch(ctx, ws.Cwd, trimmedTarget); err != nil {
+	if !renamed {
 		return
 	}
 	s.refreshWorkspacePlacementAtCwd(ctx, ws.Cwd)
 	s.broadcastCheckoutStatusUpdate(ctx, ws.Cwd)
+}
+
+func (s *Server) tryGeneratedWorktreeBranch(ctx context.Context, cwd, expectedInitialBranch, trimmedTarget string) bool {
+	status := workspace.GetCheckoutStatus(ctx, cwd, "")
+	attached := status.IsGit && status.CurrentBranch != nil
+	if !attached {
+		return false
+	}
+	currentBranch := strings.TrimSpace(*status.CurrentBranch)
+	detached := currentBranch == "" || strings.EqualFold(currentBranch, "HEAD")
+	if detached {
+		return false
+	}
+	changed := expectedInitialBranch != "" && currentBranch != expectedInitialBranch
+	if changed {
+		return false
+	}
+	if trimmedTarget == currentBranch {
+		return false
+	}
+	if err := s.validateBranchRenameTarget(ctx, cwd, status, currentBranch, trimmedTarget); err != nil {
+		return false
+	}
+	isDefault := status.DefaultBranch != nil && strings.TrimSpace(*status.DefaultBranch) == trimmedTarget
+	if isDefault {
+		return false
+	}
+	if workspace.BranchHasAnyRemoteRef(ctx, cwd, currentBranch) {
+		return false
+	}
+	exists, err := workspace.LocalBranchExists(ctx, cwd, trimmedTarget)
+	available := err == nil && !exists
+	if !available {
+		return false
+	}
+	if workspace.BranchHasAnyRemoteRef(ctx, cwd, trimmedTarget) {
+		return false
+	}
+
+	if _, err := workspace.RenameBranch(ctx, cwd, trimmedTarget); err != nil {
+		return false
+	}
+	return true
 }
 
 func (s *Server) clearWorkspaceBranchAutoNameEligibility(workspaceID string) {

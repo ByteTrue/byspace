@@ -376,7 +376,11 @@ func GetCheckoutStatus(ctx context.Context, cwd, requestID string) CheckoutStatu
 			RequestID: requestID,
 		}
 	}
-	topLevel, err := runGit(ctx, absCwd, "rev-parse", "--show-toplevel")
+	// Resolve the metadata directory with the existing status probe. This
+	// path runs on every refresh, even in repos without worktree metadata.
+	location, err := runGit(ctx, absCwd, "rev-parse", "--show-toplevel", "--absolute-git-dir")
+	topLevel, gitDir, _ := strings.Cut(location, "\n")
+	topLevel = strings.TrimSuffix(topLevel, "\r")
 	if err != nil || topLevel == "" {
 		return CheckoutStatus{
 			Cwd:       cwd,
@@ -405,7 +409,7 @@ func GetCheckoutStatus(ctx context.Context, cwd, requestID string) CheckoutStatu
 		// A dirty tree has uncommitted work, so the uncommitted view is never empty and the
 		// comparison stays put until the user asks otherwise; no base comparison is needed.
 		aheadBehind = nil
-	} else if base := ResolveDiffBaseRef(ctx, absCwd); base != "" {
+	} else if base := checkoutDiffBase(ctx, absCwd, gitDir); base != "" {
 		baseRefPtr = &base
 		if branch != "" && base != branch {
 			if out, behindErr := runGit(ctx, absCwd, "rev-list", "--left-right", "--count", base+"..."+branch); behindErr == nil {
@@ -1674,27 +1678,6 @@ func CommitWithOptions(ctx context.Context, cwd, message string, addAll bool) er
 	return err
 }
 
-// MergeStrategy merges a ref using the requested strategy ("merge" | "squash" | "rebase").
-func MergeStrategy(ctx context.Context, cwd, ref, strategy string) error {
-	if strings.TrimSpace(ref) == "" {
-		ref = "main"
-	}
-	if err := AssertSafeGitRef(ref, "merge ref"); err != nil {
-		return err
-	}
-	switch strings.ToLower(strings.TrimSpace(strategy)) {
-	case "squash":
-		_, err := runGit(ctx, cwd, "merge", "--squash", ref)
-		return err
-	case "rebase":
-		_, err := runGit(ctx, cwd, "rebase", ref)
-		return err
-	default:
-		_, err := runGit(ctx, cwd, "merge", "--no-edit", ref)
-		return err
-	}
-}
-
 // RemoveWorktreeFromDisk runs `git worktree remove --force <path>` against the owning repo.
 func RemoveWorktreeFromDisk(ctx context.Context, worktreePath string) error {
 	if strings.TrimSpace(worktreePath) == "" {
@@ -2328,12 +2311,27 @@ func clampPromptDiff(diff string, limit int) string {
 	return diff[:cut] + "\n… (diff truncated)"
 }
 
-// ResolveDiffBaseRef finds the commit a branch should be compared against.
-//
+// ResolveDiffBaseRef compares the worktree with its recorded base when known.
+func ResolveDiffBaseRef(ctx context.Context, cwd string) string {
+	gitDir, _ := runGit(ctx, cwd, "rev-parse", "--absolute-git-dir")
+	return checkoutDiffBase(ctx, cwd, gitDir)
+}
+
+func checkoutDiffBase(ctx context.Context, cwd, gitDir string) string {
+	meta, _ := readWorktreeMetadata(gitDir)
+	if meta != nil {
+		ref := recordedWorktreeBase(ctx, cwd, meta)
+		if AssertSafeGitRef(ref, "worktree base") == nil {
+			return ref
+		}
+	}
+	return resolveRepositoryBaseRef(ctx, cwd)
+}
+
 // Ported from resolveRepositoryDefaultBranch. `refs/remotes/origin/HEAD` is the clone's own answer and wins; without a
 // remote the conventional names are tried. Returns "" when nothing resolves, which means "there is no base to compare
 // against" rather than "compare against everything" — the caller must show the working diff instead.
-func ResolveDiffBaseRef(ctx context.Context, cwd string) string {
+func resolveRepositoryBaseRef(ctx context.Context, cwd string) string {
 	if out, err := runGit(ctx, cwd, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil {
 		if ref := strings.TrimSpace(out); ref != "" {
 			ref = strings.TrimPrefix(ref, "refs/remotes/")

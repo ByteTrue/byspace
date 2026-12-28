@@ -539,6 +539,22 @@ func TestResolvePRLookupTarget(t *testing.T) {
 		t.Fatalf("plain branch target = %+v", target)
 	}
 
+	// The recorded comparison base is not the repository default. Tracking
+	// origin/main still does not make this branch the head of main's PR.
+	git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+	git(repo, "config", "branch.plain.remote", "origin")
+	git(repo, "config", "branch.plain.merge", "refs/heads/main")
+	if err := WriteWorktreeMetadata(repo, WorktreeMetadata{BaseRefName: "release", BaseRef: "refs/heads/release"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveDiffBaseRef(ctx, repo); got != "refs/heads/release" {
+		t.Fatalf("worktree comparison base = %q", got)
+	}
+	target := ResolvePRLookupTarget(ctx, repo)
+	if target == nil || target.HeadRef != "plain" {
+		t.Fatalf("PR lookup with non-default worktree base = %+v", target)
+	}
+
 	if err := WriteWorktreeMetadata(repo, WorktreeMetadata{
 		Version: 2, BaseRefName: "main",
 		ChangeRequestLookupTarget: &ChangeRequestLookupTarget{HeadRef: "their-branch", HeadRepositoryOwner: "them", LocalBranchName: "plain"},

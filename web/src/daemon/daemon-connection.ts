@@ -5378,6 +5378,7 @@ class DaemonConnectionImpl
         requireCleanTarget: input.requireCleanTarget,
       },
       responseType: "checkout.merge.response",
+      timeout: CHECKOUT_GIT_METADATA_TIMEOUT_MS,
     });
   }
 
@@ -5395,6 +5396,7 @@ class DaemonConnectionImpl
         requireCleanTarget: input.requireCleanTarget,
       },
       responseType: "checkout.merge_from_base.response",
+      timeout: CHECKOUT_GIT_METADATA_TIMEOUT_MS,
     });
   }
 
