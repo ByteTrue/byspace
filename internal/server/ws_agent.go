@@ -1580,14 +1580,16 @@ func (s *Server) broadcastTurnCanceled(rec store.AgentRecord, turnID, reason str
 	})
 }
 
-func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, prj store.ProjectRecord, wtPath string) (store.WorkspaceRecord, error) {
+func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, prj store.ProjectRecord, wtPath, verifiedBranch string) (store.WorkspaceRecord, error) {
 	absWt, err := filepath.Abs(wtPath)
 	if err == nil {
 		wtPath = absWt
 	}
-	branch := ""
+	branch := verifiedBranch
 	var branchPtr *string
-	if b, bErr := workspace.BranchName(ctx, wtPath); bErr == nil {
+	if verifiedBranch != "" {
+		branchPtr = &branch
+	} else if b, bErr := workspace.BranchName(ctx, wtPath); bErr == nil {
 		if trimmed := strings.TrimSpace(b); trimmed != "" && !strings.EqualFold(trimmed, "HEAD") {
 			branch = trimmed
 			branchPtr = &branch
@@ -1614,7 +1616,17 @@ func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, prj store.P
 		CreatedAt:              now,
 		UpdatedAt:              now,
 	}
-	if err := s.store.UpsertWorkspace(wsRec); err != nil {
+	if verifiedBranch != "" {
+		err = workspace.WithCheckoutMutation(ctx, prj.RootPath, func() error {
+			if _, err := workspace.VerifyWorktreeBranch(ctx, wtPath, verifiedBranch); err != nil {
+				return err
+			}
+			return s.store.UpsertWorkspace(wsRec)
+		})
+	} else {
+		err = s.store.UpsertWorkspace(wsRec)
+	}
+	if err != nil {
 		return store.WorkspaceRecord{}, err
 	}
 	s.broadcastCheckoutStatusUpdate(ctx, wsRec.Cwd)

@@ -16,12 +16,13 @@ import (
 )
 
 type agentWorktreeLaunch struct {
-	repo, path string
-	newBranch  string
-	startHead  string
-	startRef   string
-	gitFile    os.FileInfo
-	workspace  store.WorkspaceRecord
+	repo, path     string
+	newBranch      string
+	startHead      string
+	startRef       string
+	gitFile        os.FileInfo
+	workspace      store.WorkspaceRecord
+	checkoutBranch bool
 }
 
 func agentWorktreePlan(req *agentWorktreeRequest, name string) (workspace.WorktreeIntent, string, error) {
@@ -112,15 +113,25 @@ func (s *Server) createAgentWorktree(ctx context.Context, repo string, req *agen
 		return nil, err
 	}
 	launch.path = created
-	if plan.Kind == workspace.IntentBranchOff {
+	verifiedBranch := ""
+	switch plan.Kind {
+	case workspace.IntentBranchOff:
 		launch.newBranch = branch
 		launch.startRef = "refs/heads/" + branch
-	} else {
+	case workspace.IntentCheckoutBranch:
+		verifiedBranch = branch
+		launch.checkoutBranch = true
+		launch.startRef = "refs/heads/" + branch
+		launch.startHead, err = workspace.VerifyWorktreeBranch(ctx, created, branch)
+		if err != nil {
+			return nil, err
+		}
+	default:
 		launch.startRef, _ = workspace.Git(ctx, created, "rev-parse", "--symbolic-full-name", "HEAD")
 		launch.startHead, _ = workspace.Git(ctx, created, "rev-parse", "HEAD")
 	}
 	launch.gitFile, _ = os.Lstat(filepath.Join(created, ".git"))
-	launch.workspace, err = s.registerAgentWorktreeWorkspace(ctx, project, created)
+	launch.workspace, err = s.registerAgentWorktreeWorkspace(ctx, project, created, verifiedBranch)
 	return launch, err
 }
 
@@ -129,6 +140,15 @@ func (s *Server) createAgentWorktree(ctx context.Context, repo string, req *agen
 func (s *Server) rollbackAgentWorktree(ctx context.Context, launch *agentWorktreeLaunch) error {
 	unlock := s.lockWorktreeLifecycle(launch.path)
 	defer unlock()
+	if launch.checkoutBranch {
+		return workspace.WithCheckoutMutation(ctx, launch.repo, func() error {
+			return s.rollbackAgentWorktreeLocked(ctx, launch)
+		})
+	}
+	return s.rollbackAgentWorktreeLocked(ctx, launch)
+}
+
+func (s *Server) rollbackAgentWorktreeLocked(ctx context.Context, launch *agentWorktreeLaunch) error {
 	id := launch.workspace.WorkspaceID
 	records, err := s.store.ListWorkspaces()
 	if err != nil {

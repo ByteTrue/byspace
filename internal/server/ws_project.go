@@ -1681,12 +1681,35 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	if err != nil {
 		return store.WorkspaceRecord{}, store.ProjectRecord{}, err
 	}
-	if conflict, cErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, branch, prj.RootPath, ""); cErr != nil {
-		_ = workspace.RemoveWorktreeFromDisk(ctx, wtPath)
-		return store.WorkspaceRecord{}, store.ProjectRecord{}, cErr
-	} else if conflict != nil {
-		_ = workspace.RemoveWorktreeFromDisk(ctx, wtPath)
-		return store.WorkspaceRecord{}, store.ProjectRecord{}, conflict
+	rollback := func() error {
+		if intent.Kind != workspace.IntentCheckoutBranch {
+			return workspace.RemoveWorktreeFromDisk(ctx, wtPath)
+		}
+		// The lifecycle lock is held through registration. Roll back a clean,
+		// unreferenced checkout through the same guard as ordinary archive.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		target := worktreeCleanupTarget{repoRoot: projectRoot, path: wtPath}
+		guard := func() error {
+			if err := s.checkWorktreeCleanupTarget(target); err != nil {
+				return err
+			}
+			_, err := workspace.VerifyWorktreeBranch(cleanupCtx, wtPath, branch)
+			return err
+		}
+		return workspace.WithCheckoutMutation(cleanupCtx, projectRoot, func() error {
+			return workspace.RemoveCleanWorktree(cleanupCtx, projectRoot, wtPath, guard)
+		})
+	}
+	conflict, conflictErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, branch, prj.RootPath, "")
+	if conflictErr == nil && conflict != nil {
+		conflictErr = conflict
+	}
+	if conflictErr != nil {
+		if cleanupErr := rollback(); cleanupErr != nil && intent.Kind == workspace.IntentCheckoutBranch {
+			conflictErr = errors.Join(conflictErr, cleanupErr)
+		}
+		return store.WorkspaceRecord{}, store.ProjectRecord{}, conflictErr
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -1736,11 +1759,21 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 		// observers (like broadcastCheckoutStatusUpdate below) cannot announce "done" first.
 		s.markPendingInitialAgent(wsRec.WorkspaceID)
 	}
-	if err := s.store.UpsertWorkspace(wsRec); err != nil {
+	if intent.Kind == workspace.IntentCheckoutBranch {
+		err = workspace.WithCheckoutMutation(ctx, projectRoot, func() error {
+			if _, err := workspace.VerifyWorktreeBranch(ctx, wtPath, branch); err != nil {
+				return err
+			}
+			return s.store.UpsertWorkspace(wsRec)
+		})
+	} else {
+		err = s.store.UpsertWorkspace(wsRec)
+	}
+	if err != nil {
 		if statusOverride == bucketRunning {
 			s.clearPendingInitialAgent(wsRec.WorkspaceID)
 		}
-		cleanupErr := workspace.RemoveWorktreeFromDisk(ctx, wtPath)
+		cleanupErr := rollback()
 		if cleanupErr != nil {
 			cleanupErr = fmt.Errorf("remove unregistered worktree %s: %w", wtPath, cleanupErr)
 		}
