@@ -28,12 +28,16 @@ func TestProxyConfigReload(t *testing.T) {
 	if err := st.SetDaemonPasswordHash(sentinel); err != nil {
 		t.Fatal(err)
 	}
-	save := func(host, origin string, proxies []string) {
+	type settings struct {
+		host, origin string
+		proxies      []string
+	}
+	save := func(cfg settings) {
 		t.Helper()
 		if err := st.SaveDaemonConfig(map[string]any{
-			"hostnames":      []string{host},
-			"cors":           map[string]any{"allowedOrigins": []string{origin}},
-			"trustedProxies": proxies,
+			"hostnames":      []string{cfg.host},
+			"cors":           map[string]any{"allowedOrigins": []string{cfg.origin}},
+			"trustedProxies": cfg.proxies,
 			"relayEndpoints": []any{},
 			"update":         map[string]any{"autoCheck": false},
 		}); err != nil {
@@ -42,29 +46,38 @@ func TestProxyConfigReload(t *testing.T) {
 	}
 	const direct = "http://localhost:3001"
 	const proxied = "http://localhost:3002"
-	save("direct.test", direct, []string{})
+	save(settings{host: "direct.test", origin: direct, proxies: []string{}})
 	srv := newFactoryTestServer(t, home)
 
-	check := func(host, origin string, proxy bool, status int, wantOrigin string) {
+	type requestCase struct {
+		host, origin string
+		viaProxy     bool
+		wantStatus   int
+		wantOrigin   string
+	}
+	check := func(tc requestCase) {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "http://"+host+"/health", nil)
+		req := httptest.NewRequest(http.MethodGet, "http://"+tc.host+"/health", nil)
 		req.RemoteAddr = "127.0.0.1:48001"
-		req.Header.Set("Origin", origin)
-		if proxy {
+		req.Header.Set("Origin", tc.origin)
+		if tc.viaProxy {
 			req.Header.Set("X-Forwarded-For", "127.0.0.2")
 		}
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, req)
-		if got := w.Header().Get("Access-Control-Allow-Origin"); w.Code != status || got != wantOrigin {
-			t.Errorf("%s from %s: got %d CORS %q, want %d CORS %q", host, origin, w.Code, got, status, wantOrigin)
+		if w.Code != tc.wantStatus {
+			t.Errorf("%s from %s: status %d, want %d", tc.host, tc.origin, w.Code, tc.wantStatus)
+		}
+		if got := w.Header().Get("Access-Control-Allow-Origin"); got != tc.wantOrigin {
+			t.Errorf("%s from %s: CORS %q, want %q", tc.host, tc.origin, got, tc.wantOrigin)
 		}
 	}
 	before := availabilityRPC(t, srv, t.Context(), "daemon.config.get.request", nil)
-	check("direct.test", direct, false, http.StatusOK, direct)
-	check("direct.test", proxied, false, http.StatusOK, "")
-	check("proxy.test", proxied, false, http.StatusForbidden, "")
-	save("proxy.test", proxied, []string{"loopback"})
-	check("direct.test", direct, false, http.StatusOK, direct)
+	check(requestCase{host: "direct.test", origin: direct, viaProxy: false, wantStatus: http.StatusOK, wantOrigin: direct})
+	check(requestCase{host: "direct.test", origin: proxied, viaProxy: false, wantStatus: http.StatusOK, wantOrigin: ""})
+	check(requestCase{host: "proxy.test", origin: proxied, viaProxy: false, wantStatus: http.StatusForbidden, wantOrigin: ""})
+	save(settings{host: "proxy.test", origin: proxied, proxies: []string{"loopback"}})
+	check(requestCase{host: "direct.test", origin: direct, viaProxy: false, wantStatus: http.StatusOK, wantOrigin: direct})
 	report := availabilityRPC(t, srv, t.Context(), "daemon.config.reload.request", nil)
 	applied, _ := report["appliedPaths"].([]any)
 	for _, path := range []string{"daemon.hostnames", "daemon.cors.allowedOrigins"} {
@@ -72,12 +85,18 @@ func TestProxyConfigReload(t *testing.T) {
 			t.Errorf("missing %s in applied paths %v", path, applied)
 		}
 	}
-	check("proxy.test", proxied, true, http.StatusOK, proxied)
-	check("proxy.test", direct, true, http.StatusOK, "")
-	check("direct.test", direct, false, http.StatusForbidden, "")
+	check(requestCase{host: "proxy.test", origin: proxied, viaProxy: true, wantStatus: http.StatusOK, wantOrigin: proxied})
+	check(requestCase{host: "proxy.test", origin: direct, viaProxy: true, wantStatus: http.StatusOK, wantOrigin: ""})
+	check(requestCase{host: "direct.test", origin: direct, viaProxy: false, wantStatus: http.StatusForbidden, wantOrigin: ""})
 	view := availabilityRPC(t, srv, t.Context(), "daemon.config.get.request", nil)
-	if before["config"] == nil || view["config"] == nil || st.DaemonPasswordHash() != sentinel {
-		t.Fatal("missing config or fixture marker")
+	if before["config"] == nil {
+		t.Fatal("missing config before reload")
+	}
+	if view["config"] == nil {
+		t.Fatal("missing config after reload")
+	}
+	if st.DaemonPasswordHash() != sentinel {
+		t.Fatal("missing fixture marker")
 	}
 	out, err := json.Marshal([]any{before, report, view})
 	if err != nil {
