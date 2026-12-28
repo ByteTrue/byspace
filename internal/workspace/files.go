@@ -86,6 +86,12 @@ type scopedPath struct {
 }
 
 func resolveScopedPath(root, rel string) (scopedPath, error) {
+	return openScopedPath(root, rel, false)
+}
+
+// Only deletion may operate on a dangling final link. A missing target is
+// never a usable content path, and a parent must always resolve normally.
+func openScopedPath(root, rel string, allowDanglingLink bool) (scopedPath, error) {
 	if strings.TrimSpace(rel) == "" {
 		rel = "."
 	}
@@ -101,10 +107,16 @@ func resolveScopedPath(root, rel string) (scopedPath, error) {
 		return scopedPath{}, err
 	}
 	p, err := resolveWorkspaceEntry(dir, filepath.Clean(rel))
-	if err != nil {
-		dir.Close()
+	if err == nil {
+		return p, nil
 	}
-	return p, err
+	if allowDanglingLink && p.entry != "" && os.IsNotExist(err) {
+		if _, linkErr := dir.Readlink(p.entry); linkErr == nil {
+			return p, nil
+		}
+	}
+	dir.Close()
+	return scopedPath{}, err
 }
 
 func resolveWorkspaceEntry(dir *os.Root, rel string) (scopedPath, error) {
@@ -469,7 +481,10 @@ func RenameEntry(root, relPath, newName string) (string, error) {
 		return "", errors.New("cannot rename workspace root")
 	}
 	if _, err := p.root.Lstat(p.entry); err != nil {
-		return "", errEntryMissing
+		if os.IsNotExist(err) {
+			return "", errEntryMissing
+		}
+		return "", err
 	}
 	normDst := path.Join(path.Dir(normSrc), trimmed)
 	dst := filepath.Join(filepath.Dir(p.entry), trimmed)
@@ -489,13 +504,16 @@ func RenameEntry(root, relPath, newName string) (string, error) {
 
 // DeleteEntry removes a file or directory inside the workspace.
 func DeleteEntry(root, relPath string) error {
-	p, err := resolveScopedPath(root, relPath)
+	p, err := openScopedPath(root, relPath, true)
 	if err != nil {
 		return err
 	}
 	defer p.root.Close()
 	if p.target == "." {
 		return errors.New("cannot delete workspace root")
+	}
+	if p.target == "" {
+		return p.root.Remove(p.entry)
 	}
 	return p.root.RemoveAll(p.entry)
 }
@@ -517,7 +535,10 @@ func DuplicateEntry(root, relPath string) (string, error) {
 	}
 	info, err := p.root.Lstat(p.entry)
 	if err != nil {
-		return "", errors.New("File or folder no longer exists")
+		if os.IsNotExist(err) {
+			return "", errors.New("File or folder no longer exists")
+		}
+		return "", err
 	}
 
 	ext := ""

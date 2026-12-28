@@ -98,3 +98,28 @@ func TestWorkspaceEntryInvalidNameLeavesDirectoryUnchanged(t *testing.T) {
 		t.Fatalf("content = %q, %v", got, err)
 	}
 }
+
+func TestWorkspaceEntryRemovesLinkAfterTargetIsGone(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "notes")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkWorkspaceDir(t, root, "notes", "alias")
+	keep := filepath.Join(root, "keep.txt")
+	if err := os.WriteFile(keep, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteEntry(root, "alias"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "alias")); !os.IsNotExist(err) {
+		t.Fatalf("link still present: %v", err)
+	}
+	if got, err := os.ReadFile(keep); err != nil || string(got) != "keep" {
+		t.Fatalf("sibling content = %q, %v", got, err)
+	}
+}
