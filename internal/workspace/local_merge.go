@@ -41,8 +41,11 @@ func PlanLocalMerge(ctx context.Context, cwd, baseRef string, intoBase bool) (Lo
 	if err != nil {
 		return LocalMerge{}, fmt.Errorf("read worktree base: %w", err)
 	}
+	var recorded string
 	if meta != nil {
-		recorded := recordedWorktreeBase(ctx, cwd, meta)
+		recorded = recordedWorktreeBase(ctx, cwd, meta)
+	}
+	if recorded != "" {
 		mismatch := requestedBase != "" && requestedBase != recorded
 		if mismatch {
 			return LocalMerge{}, fmt.Errorf("worktree base is %s; refresh the checkout before merging", recorded)

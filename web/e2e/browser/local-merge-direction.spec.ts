@@ -24,7 +24,7 @@ test("local merge reports a dirty base and advances it after the user retries", 
   page,
 }) => {
   test.setTimeout(120_000);
-  const repo = await createTempGitRepo("local-merge-", { withRemote: true });
+  const repo = await createTempGitRepo("local-merge-");
   const connection = await connectNewWorkspaceDaemonConnection();
   let topic: string | undefined;
   try {
@@ -72,8 +72,10 @@ test("local merge reports a dirty base and advances it after the user retries", 
     expect(git(repo.path, "rev-parse", "HEAD")).toBe(originalBase);
 
     await unlink(untracked);
+    expect(git(repo.path, "status", "--porcelain", "--untracked-files=all")).toBe("");
     await primary.click();
-    await expect.poll(() => replies[1], { timeout: 30_000 }).toMatchObject({ success: true });
+    await expect.poll(() => replies.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+    expect(replies[1]).toMatchObject({ success: true, error: null });
     expect(git(repo.path, "rev-parse", "HEAD")).toBe(topicHead);
     expect(git(topic, "rev-parse", "HEAD")).toBe(topicHead);
     await expect(primary).toHaveAccessibleName("Archive workspace");

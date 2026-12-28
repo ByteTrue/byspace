@@ -32,6 +32,7 @@ func TestLocalMergeDirection(t *testing.T) {
 		{"stale default base", "checkout.merge", "stale-default"},
 		{"recorded non-default base", "checkout.merge", "recorded-base"},
 		{"already contained", "checkout.merge", "contained"},
+		{"existing branch metadata", "checkout.merge", "existing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newWorktreeArchiveTestServer(t)
@@ -84,6 +85,11 @@ func TestLocalMergeDirection(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+			case "existing":
+				if err := workspace.WriteWorktreeMetadata(topic, workspace.WorktreeMetadata{BaseRefName: "feature/x"}); err != nil {
+					t.Fatal(err)
+				}
+				baseBranch = workspace.ResolveDiffBaseRef(t.Context(), topic)
 			case "contained":
 				runGitOut(t, base, "merge", "--ff-only", "refs/heads/feature/x")
 			case "recorded-base", "stale-default":
@@ -128,7 +134,11 @@ func TestLocalMergeDirection(t *testing.T) {
 			}
 			sendSessionFrame(t, ctx, conn, req)
 			result := readUntilSessionType(t, ctx, conn, tc.method+".response", "")
-			wantSuccess := tc.restriction == "" || tc.restriction == "origin" || tc.restriction == "squash" || tc.restriction == "recorded-base"
+			wantSuccess := false
+			switch tc.restriction {
+			case "", "origin", "squash", "recorded-base", "existing":
+				wantSuccess = true
+			}
 			if result["success"] != wantSuccess {
 				t.Fatalf("merge response: %+v", result)
 			}

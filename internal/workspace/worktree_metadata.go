@@ -139,6 +139,13 @@ func readWorktreeMetadata(path string) (*WorktreeMetadata, error) {
 func recordedWorktreeBase(ctx context.Context, cwd string, meta *WorktreeMetadata) string {
 	ref := meta.BaseRef
 	if ref == "" {
+		// Checking out an existing branch may record its own name for display
+		// without an independent base.
+		if branch, err := BranchName(ctx, cwd); err == nil {
+			if branch == meta.BaseRefName {
+				return ""
+			}
+		}
 		return meta.BaseRefName
 	}
 	// Older worktrees use an origin ref for local-only repositories. Use the
