@@ -101,10 +101,10 @@ The table counts acceptance rows, including separate entry surfaces, enhancement
 | N         | 16   | 1   | 1   | 0   | 4   | 2   | 8   | 0   |
 | H         | 25   | 1   | 5   | 2   | 15  | 1   | 1   | 0   |
 | T         | 22   | 0   | 3   | 0   | 19  | 0   | 0   | 0   |
-| J         | 19   | 0   | 7   | 4   | 6   | 1   | 1   | 0   |
+| J         | 19   | 0   | 7   | 5   | 6   | 1   | 0   | 0   |
 | I         | 17   | 0   | 0   | 17  | 0   | 0   | 0   | 0   |
 | D         | 11   | 0   | 8   | 0   | 0   | 0   | 3   | 0   |
-| ALL       | 724  | 206 | 131 | 88  | 251 | 13  | 32  | 3   |
+| ALL       | 724  | 206 | 131 | 89  | 251 | 13  | 31  | 3   |
 
 ### Paired schedule probe on Windows
 
