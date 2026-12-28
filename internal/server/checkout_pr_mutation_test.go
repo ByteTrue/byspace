@@ -3,20 +3,25 @@ package server
 import (
 	"context"
 	"fmt"
-	"github.com/ByteTrue/byspace/internal/testutil"
-	"github.com/ByteTrue/byspace/internal/testutil/forgefixture"
-	"github.com/ByteTrue/byspace/internal/workspace"
+	"os"
+
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/testutil"
+	"github.com/ByteTrue/byspace/internal/testutil/forgefixture"
+	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
 func TestCheckoutPullRequestMutation(t *testing.T) {
 	testutil.IsolateFileGit(t)
+	forgefixture.Install(t, "gh", nil)
 	srv := newWorktreeArchiveTestServer(t)
 	topic := createTestWorktree(t, srv)
 	root := workspace.WorktreeMainRepoRoot(t.Context(), topic)
 	runGitOut(t, root, "remote", "add", "origin", "https://github.com/acme/app.git")
+	runGitOut(t, root, "tag", "feature/x", "HEAD")
 	sha := runGitOut(t, topic, "rev-parse", "HEAD")
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -43,6 +48,9 @@ func TestCheckoutPullRequestMutation(t *testing.T) {
 		{"direct", merge, clean, method + "mergePullRequest" + tail, false, ""},
 		{"schedule", auto, blocked, method + "enablePullRequestAutoMerge" + tail, true, ""},
 		{"cancel", auto, scheduled, prefix + " -f query=mutation($id:ID!){result:disablePullRequestAutoMerge(input:{pullRequestId:$id}){pullRequest{id}}}", false, ""},
+		{"replaced schedule", auto, scheduled, "", false, "changed before dispatch"},
+		{"changed after lookup", merge, clean, "", false, "changed before dispatch"},
+		{"readiness changed", merge, clean, "", false, "not ready"},
 		{"stale", merge, strings.ReplaceAll(clean, sha, "stale"), "", false, "target changed"},
 		{"missing", merge, "", "", false, "incomplete"},
 		{"malformed", auto, "{", "", true, "incomplete"},
@@ -50,13 +58,22 @@ func TestCheckoutPullRequestMutation(t *testing.T) {
 		{"partial", merge, `{"errors":[{}],"data":{}}`, "", false, "incomplete"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// Any write on a refusal path would return success and fail the assertion.
+			t.Setenv("BYSPACE_FIXTURE_CALL_LOG", "1")
+			var next string
+			switch tc.name {
+			case "replaced schedule":
+				next = strings.ReplaceAll(scheduled, "2026-01-01", "2026-01-02")
+			case "changed after lookup":
+				next = strings.ReplaceAll(clean, "PR_7", "PR_8")
+			case "readiness changed":
+				next = blocked
+			}
 			write := forgefixture.Rule{Args: tc.write, Stdout: result}
 			if tc.refusal != "" {
 				write.Args = prefix
 				write.Prefix = true
 			}
-			forgefixture.Install(t, "gh", []forgefixture.Rule{{Args: lookup, Prefix: true, Stdout: tc.read}, write})
+			logPath := forgefixture.Install(t, "gh", []forgefixture.Rule{{Args: lookup, Prefix: true, Stdout: tc.read, NextStdout: next}, write})
 			req := map[string]any{"type": tc.op + ".request", "requestId": tc.name, "cwd": topic}
 			if tc.op == auto {
 				req["enabled"] = tc.enabled
@@ -66,6 +83,20 @@ func TestCheckoutPullRequestMutation(t *testing.T) {
 			}
 			sendSessionFrame(t, ctx, ws, req)
 			response := readUntilSessionType(t, ctx, ws, tc.op+".response", "")
+			calls, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if next != "" && strings.Count(string(calls), "query=query(") != 2 {
+				t.Fatalf("expected two lookup calls: %s", calls)
+			}
+			wantWrites := 0
+			if tc.refusal == "" {
+				wantWrites = 1
+			}
+			if got := strings.Count(string(calls), "query=mutation("); got != wantWrites {
+				t.Fatalf("writes=%d want %d", got, wantWrites)
+			}
 			if response["requestId"] != tc.name || response["success"] != (tc.refusal == "") {
 				t.Fatalf("response: %+v", response)
 			}

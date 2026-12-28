@@ -28,6 +28,9 @@ func SetAutoMerge(ctx context.Context, cwd string, enabled bool, method string) 
 
 // Keep lookup, readiness and dispatch inside the same gate as publication.
 func mutateGitHubPR(ctx context.Context, cwd string, action prAction, method string) error {
+	// Both web requests have a 60s deadline. Share one command budget across all reads and the write.
+	ctx, cancel := context.WithTimeout(ctx, forgeCommandTimeout)
+	defer cancel()
 	return WithCheckoutMutation(ctx, cwd, func() error {
 		if action != cancelMerge {
 			switch method {
@@ -53,7 +56,9 @@ func mutateGitHubPR(ctx context.Context, cwd string, action prAction, method str
 		if err != nil {
 			return err
 		}
-		if fresh.ID != pr.ID || fresh.Number != pr.Number || fresh.BaseRefName != pr.BaseRefName || fresh.repo != pr.repo {
+		samePR := fresh.ID == pr.ID && fresh.Number == pr.Number && fresh.repo == pr.repo
+		sameSchedule := action != cancelMerge || fresh.schedule() == pr.schedule()
+		if !samePR || fresh.BaseRefName != pr.BaseRefName || !sameSchedule {
 			return errors.New("pull request changed before dispatch")
 		}
 		if err := fresh.check(action, method); err != nil {
@@ -90,14 +95,14 @@ func readMutationTarget(ctx context.Context, cwd string) (prMutationTarget, erro
 		return t, errors.New("invalid GitHub repository")
 	}
 	t.host = "github.com"
-	if !isGitHubCloudHost(loc.host) {
+	if !isGitHubCloudHost(resolvedRemoteHost(ctx, loc)) {
 		host, err := gitHubRoutingHost(ctx, cwd)
 		if err != nil || host == "" {
 			return t, errors.New("GitHub host unavailable")
 		}
 		t.host = host
 	}
-	lookup := ResolvePRLookupTarget(ctx, cwd)
+	lookup := prLookupForBranch(ctx, cwd, branch)
 	if lookup == nil || lookup.HeadRef == "" || lookup.HeadSha == "" {
 		return t, errors.New("missing pull request head")
 	}
@@ -204,13 +209,25 @@ func (t prMutationTarget) readPullRequest(ctx context.Context, cwd string) (muta
 	return *match, nil
 }
 
+type autoMergeIdentity struct {
+	EnabledAt, MergeMethod string
+	EnabledBy              struct{ Login string }
+}
+
+func (pr mutationPR) schedule() autoMergeIdentity {
+	var request autoMergeIdentity
+	if json.Unmarshal(pr.AutoMergeRequest, &request) != nil {
+		return autoMergeIdentity{}
+	}
+	return request
+}
+
 func (pr mutationPR) check(action prAction, method string) error {
 	if pr.IsMergeQueueEnabled == nil || pr.IsInMergeQueue == nil || *pr.IsMergeQueueEnabled || *pr.IsInMergeQueue {
 		return errors.New("pull request merge queue active or unknown")
 	}
 	if action == cancelMerge {
-		var request struct{ EnabledAt string }
-		if json.Unmarshal(pr.AutoMergeRequest, &request) != nil || request.EnabledAt == "" || !boolOrFalse(pr.ViewerCanDisableAutoMerge) {
+		if pr.schedule().EnabledAt == "" || !boolOrFalse(pr.ViewerCanDisableAutoMerge) {
 			return errors.New("auto-merge cancellation is unavailable")
 		}
 		return nil

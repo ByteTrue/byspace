@@ -30,6 +30,10 @@ func ResolvePRLookupTarget(ctx context.Context, cwd string) *PRLookupTarget {
 	if branch == "" {
 		return nil
 	}
+	return prLookupForBranch(ctx, cwd, branch)
+}
+
+func prLookupForBranch(ctx context.Context, cwd, branch string) *PRLookupTarget {
 	target := prLookupTargetFromMetadata(ctx, cwd, branch)
 	if target == nil {
 		origin := OriginRemoteURL(ctx, cwd)
