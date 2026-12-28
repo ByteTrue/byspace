@@ -26,9 +26,20 @@ func ResolveWorktreeOwnership(worktreesBaseRoot, cwd string) WorktreeOwnership {
 		return WorktreeOwnership{}
 	}
 	base, target := filepath.Clean(worktreesBaseRoot), filepath.Clean(cwd)
+	home, err := pathutil.CanonicalPath(filepath.Dir(base))
+	if err != nil {
+		return WorktreeOwnership{}
+	}
+	physicalBase := filepath.Join(home, filepath.Base(base))
 	rel, err := filepath.Rel(base, target)
 	if err != nil || !filepath.IsLocal(rel) {
-		return WorktreeOwnership{}
+		// Git can return the expanded home prefix (Windows 8.3 names
+		// or /private/tmp on macOS). Never expand the target into the
+		// managed tree, or an external alias could acquire ownership.
+		rel, err = filepath.Rel(physicalBase, target)
+		if err != nil || !filepath.IsLocal(rel) {
+			return WorktreeOwnership{}
+		}
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
 	if len(parts) < 2 {
@@ -37,21 +48,17 @@ func ResolveWorktreeOwnership(worktreesBaseRoot, cwd string) WorktreeOwnership {
 
 	// Resolve from the home directory so redirects at the base, repository,
 	// slug or a nested directory cannot authorize cleanup of another checkout.
-	home, err := pathutil.CanonicalPath(filepath.Dir(base))
-	if err != nil {
-		return WorktreeOwnership{}
-	}
-	probe, expected := base, filepath.Join(home, filepath.Base(base))
+	probe, expected := base, physicalBase
 	for i := 0; i <= len(parts); i++ {
 		if i > 0 {
 			probe = filepath.Join(probe, parts[i-1])
 			expected = filepath.Join(expected, parts[i-1])
 		}
 		info, err := os.Lstat(probe)
-		// Git rechecks the target after removal, before pruning. Only
-		// accept absence below a verified repository directory. Lstat
-		// distinguishes a dangling link from a genuinely missing entry.
-		if i >= 2 && os.IsNotExist(err) {
+		// Agent launch checks the destination before creating its parents,
+		// and pruning checks it again after deletion. Lstat distinguishes a
+		// genuinely absent suffix from a dangling link.
+		if os.IsNotExist(err) {
 			break
 		}
 		if err != nil || !info.IsDir() {
