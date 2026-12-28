@@ -103,9 +103,7 @@ type terminalCaptureQuery struct {
 	StripANSI bool
 }
 
-// captureTerminal reads a terminal's scrollback slice. The bool reports whether the terminal
-// exists; callers choose their transport contract for a missing terminal (WS returns empty lines,
-// MCP returns a tool error).
+// captureTerminal reports whether the terminal exists independently of the number of lines.
 func (q *queryPort) captureTerminal(terminalID string, query terminalCaptureQuery) (terminal.CaptureResult, bool) {
 	sess := q.terminalSession(terminalID)
 	allLines := []string{}

@@ -1049,11 +1049,20 @@ func (s *Server) handleTerminalParityOps(ctx context.Context, sink frameSink, ms
 		if capReq.StripAnsi != nil {
 			stripAnsi = *capReq.StripAnsi
 		}
-		captured, _ := s.queries().captureTerminal(capReq.TerminalId, terminalCaptureQuery{
+		captured, found := s.queries().captureTerminal(capReq.TerminalId, terminalCaptureQuery{
 			Start:     capReq.Start,
 			End:       capReq.End,
 			StripANSI: stripAnsi,
 		})
+		if !found {
+			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+				"requestId":   capReq.RequestId,
+				"requestType": "terminal.capture.request",
+				"code":        "handler_error",
+				"error":       "Terminal not found",
+			})
+			return
+		}
 		_ = s.sendSessionMsg(ctx, sink, "terminal.capture.response", map[string]any{
 			"terminalId": capReq.TerminalId,
 			"lines":      captured.Lines,
