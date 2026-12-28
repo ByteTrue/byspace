@@ -99,6 +99,9 @@ func TestInvitationServiceCreateListRevokeHashAndExpiry(t *testing.T) {
 	}
 
 	// Expired invitations are not listed and report invite_expired on redemption.
+	epoch := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	clock := &updateTestClock{now: epoch}
+	svc.now = clock.Now
 	short := int64(1)
 	expiring, accessErr := svc.createInvitation(owner, invitationCreateInput{
 		TargetKind: "new_account", TargetLabel: "Expired",
@@ -107,7 +110,7 @@ func TestInvitationServiceCreateListRevokeHashAndExpiry(t *testing.T) {
 	if accessErr != nil {
 		t.Fatal(accessErr)
 	}
-	time.Sleep(5 * time.Millisecond)
+	clock.Advance(time.Millisecond)
 	if list, _ := svc.listInvitations(owner); len(list) != 0 {
 		t.Fatalf("expired invitation listed: %+v", list)
 	}
@@ -236,6 +239,65 @@ func TestInvitationRedemptionRules(t *testing.T) {
 	}
 }
 
+func TestInvitationConcurrentRedemptionPersistsOneDevice(t *testing.T) {
+	home := t.TempDir()
+	open := func() *accessService {
+		t.Helper()
+		svc, err := newAccessService(home, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}
+	svc := open()
+	permissions := authz.OwnerPermissions()
+	owner := accessCaller{AccountID: "owner", Permissions: permissions}
+	invitation, err := svc.createInvitation(owner, invitationCreateInput{
+		TargetKind: "new_account", TargetLabel: "Reader", TargetPermissions: []string{"workspace.read"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := invitation["token"].(string)
+	type outcome struct {
+		key      string
+		admitted *invitationRedemption
+		reason   string
+	}
+	start := make(chan struct{})
+	results := make(chan outcome, 2)
+	first, second := accessTestPublicKey(t), accessTestPublicKey(t)
+	for _, key := range []string{first, second} {
+		go func() {
+			<-start
+			admitted, reason, _ := svc.redeemInvitation(token, key, "Reader", "browser")
+			results <- outcome{key, admitted, reason}
+		}()
+	}
+	close(start)
+	winner, other := <-results, <-results
+	if winner.admitted == nil {
+		winner, other = other, winner
+	}
+	successful := winner.admitted != nil && winner.reason == ""
+	if !successful {
+		t.Fatalf("no successful redemption: %q, %q", winner.reason, other.reason)
+	}
+	refused := other.admitted == nil && other.reason == "invalid_invite"
+	if !refused {
+		t.Fatalf("expected one refused redemption, got reason %q", other.reason)
+	}
+	reopened := open()
+	device, reason, _ := reopened.admissionCredential("", winner.key)
+	sameAccount := device != nil && device.Account.ID == winner.admitted.Account.ID
+	if !sameAccount {
+		t.Fatalf("winning device not admitted after reopen: %q", reason)
+	}
+	if reopened.resolveCredentialByPublicKey(other.key) != nil {
+		t.Fatal("second device also persisted")
+	}
+}
+
 func accessTestPublicKey(t *testing.T) string {
 	t.Helper()
 	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
@@ -246,6 +308,13 @@ func accessTestPublicKey(t *testing.T) string {
 }
 
 func dialInviteHello(t *testing.T, ctx context.Context, wsURL, clientID, inviteToken string, publicKeyB64 string, privateKey ed25519.PrivateKey) *websocket.Conn {
+	t.Helper()
+	ws, challenge := beginInviteHello(t, ctx, wsURL, clientID, inviteToken, publicKeyB64)
+	sendDeviceProof(t, ctx, ws, challenge, privateKey)
+	return ws
+}
+
+func beginInviteHello(t *testing.T, ctx context.Context, wsURL, clientID, inviteToken, publicKeyB64 string) (*websocket.Conn, deviceChallengeWire) {
 	t.Helper()
 	ws, _, err := websocket.Dial(ctx, wsURL, nil)
 	if err != nil {
@@ -265,13 +334,17 @@ func dialInviteHello(t *testing.T, ctx context.Context, wsURL, clientID, inviteT
 	if err != nil {
 		t.Fatalf("read invite challenge: %v", err)
 	}
-	challenge := decodeDeviceChallenge(t, string(data))
-	sendDeviceProof(t, ctx, ws, challenge, privateKey)
-	return ws
+	return ws, decodeDeviceChallenge(t, string(data))
 }
 
 func TestInvitationHelloRedemptionOverWebSocket(t *testing.T) {
+	clearAdmissionOverrides(t)
 	srv := newIsolatedTestServer(t, t.TempDir())
+	epoch := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	clock := &updateTestClock{now: epoch}
+	srv.access.mu.Lock()
+	srv.access.now = clock.Now
+	srv.access.mu.Unlock()
 	ctx, wsURL := directHelloGate(t, srv)
 	ownerWS := dialOpenSession(t, ctx, wsURL, "owner-invite")
 
@@ -309,9 +382,24 @@ func TestInvitationHelloRedemptionOverWebSocket(t *testing.T) {
 	}
 	_ = noDeviceWS.CloseNow()
 
-	// A device redeems the invite and lands on the invited account.
+	// A stale challenge must leave the invitation available for a fresh proof.
 	publicKey, privateKey := newTestDeviceKey(t)
 	publicKeyB64 := base64.StdEncoding.EncodeToString(publicKey)
+	previous, stale := beginInviteHello(t, ctx, wsURL, "alice-device", token, publicKeyB64)
+	_ = previous.CloseNow()
+	unverified, _ := beginInviteHello(t, ctx, wsURL, "alice-device", token, publicKeyB64)
+	sendDeviceProof(t, ctx, unverified, stale, privateKey)
+	_, rejection, err := unverified.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refused helloRejectedWire
+	err = json.Unmarshal(rejection, &refused)
+	staleRejected := err == nil && refused.Reason == "invalid_credential"
+	if !staleRejected {
+		t.Fatalf("unverified device refusal = %q, err = %v", refused.Reason, err)
+	}
+
 	aliceWS := dialInviteHello(t, ctx, wsURL, "alice-device", token, publicKeyB64, privateKey)
 	readUntilSessionType(t, ctx, aliceWS, "status", "server_info")
 
@@ -379,7 +467,7 @@ func TestInvitationHelloRedemptionOverWebSocket(t *testing.T) {
 	})
 	expiredCreated := readUntilSessionType(t, ctx, ownerWS, "access.invitation.create.response", "")
 	expiredToken := expiredCreated["token"].(string)
-	time.Sleep(5 * time.Millisecond)
+	clock.Advance(time.Millisecond)
 	expiredPub, expiredPriv := newTestDeviceKey(t)
 	expiredWS := dialInviteHello(t, ctx, wsURL, "expired-device", expiredToken, base64.StdEncoding.EncodeToString(expiredPub), expiredPriv)
 	_, data, err = expiredWS.Read(ctx)

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/coder/websocket"
 )
@@ -383,7 +382,6 @@ func TestDeviceAuthServicePersistence(t *testing.T) {
 		t.Fatal(accessErr)
 	}
 	credentialID, _ := summary["id"].(string)
-	time.Sleep(time.Millisecond)
 	reloaded, err := newAccessService(home, func() daemonPasswordStatus { return daemonPasswordStatus{} })
 	if err != nil {
 		t.Fatal(err)
@@ -412,6 +410,11 @@ func TestDeviceAuthServicePersistence(t *testing.T) {
 	}
 	if got := reloaded2.resolveCredentialByPublicKey(pubB64); got == nil || got.Credential.RevokedAt == nil {
 		t.Fatalf("revoked state not persisted: %+v", got)
+	}
+	device, reason, _ := reloaded2.admissionCredential(credentialID, pubB64)
+	refused := device == nil && reason == "invalid_credential"
+	if !refused {
+		t.Fatalf("expected revoked credential refusal after reopen, got reason %q", reason)
 	}
 }
 

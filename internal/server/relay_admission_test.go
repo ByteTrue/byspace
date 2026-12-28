@@ -88,6 +88,7 @@ func dialRelayEndpoint(t *testing.T, ctx context.Context, instance *testRelayIns
 }
 
 func TestProtectedPasswordlessRelayAndDirectAdmissionAcrossEndpoints(t *testing.T) {
+	clearAdmissionOverrides(t)
 	srv := newIsolatedTestServer(t, t.TempDir())
 	owner := newOwnerTestServer(t, srv)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -238,6 +239,24 @@ func TestProtectedPasswordlessRelayAndDirectAdmissionAcrossEndpoints(t *testing.
 	sendDeviceProof(t, ctx, knownDirect, challenge, reconnectPrivate)
 	readUntilSessionType(t, ctx, knownDirect, "status", "server_info")
 	_ = knownDirect.CloseNow()
+
+	// Disabling protection reopens direct admission while Relay remains invite-only.
+	sendSessionFrame(t, ctx, ownerWS, map[string]any{
+		"type": "access.policy.set.request", "requestId": "disable", "mode": "open",
+	})
+	readSessionPayloadForRequest(t, ctx, ownerWS, "access.policy.set.response", "disable")
+	dialOpenSession(t, ctx, directURL, "reopened-direct")
+	conn, shared, cleanup := dialRelayEndpoint(t, ctx, relayA, srv, "after_disable")
+	defer cleanup()
+	hello := helloFrameWithPassword("after-disable", "")
+	writeEncrypted(t, conn, shared, hello)
+	reply := readEncrypted(t, conn, shared)
+	var rejected helloRejectedWire
+	err = json.Unmarshal([]byte(reply), &rejected)
+	requiresAuth := err == nil && rejected.Reason == "auth_required"
+	if !requiresAuth {
+		t.Fatalf("expected invite-only relay after disable, got reason %q, err=%v", rejected.Reason, err)
+	}
 }
 
 func TestClearingPasswordWithRelayEnabledKeepsRelayAttached(t *testing.T) {
