@@ -1509,12 +1509,6 @@ func maxInt64(left, right int64) int64 {
 	return right
 }
 
-// Push runs `git push`.
-func Push(ctx context.Context, cwd string) error {
-	_, err := runGit(ctx, cwd, "push")
-	return err
-}
-
 // Pull runs `git pull`.
 func Pull(ctx context.Context, cwd string) error {
 	_, err := runGit(ctx, cwd, "pull", "--no-edit")

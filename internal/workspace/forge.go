@@ -500,16 +500,27 @@ func gitHubReviewDecision(value string) any {
 
 // CreatePR runs `gh pr create` and returns (url, prNumber, error).
 func CreatePR(ctx context.Context, cwd, title, body, base string, draft bool) (string, *int, error) {
-	args := []string{"pr", "create", "--title", title, "--body", body}
-	if strings.TrimSpace(base) != "" {
-		args = append(args, "--base", base)
-	}
-	if draft {
-		args = append(args, "--draft")
-	}
-	out, err := runGH(ctx, cwd, args...)
+	var out string
+	err := WithCheckoutMutation(ctx, cwd, func() error {
+		repo, head, baseBranch, err := preparePRPublication(ctx, cwd, base)
+		if err != nil {
+			return err
+		}
+		args := []string{"pr", "create", "--title", title, "--body", body, "--repo", repo, "--head", head}
+		if baseBranch != "" {
+			args = append(args, "--base", baseBranch)
+		}
+		if draft {
+			args = append(args, "--draft")
+		}
+		out, err = runGH(ctx, cwd, args...)
+		return err
+	})
 	if err != nil {
 		return "", nil, err
+	}
+	if out == "" {
+		return "", nil, errors.New("forge did not return a PR URL")
 	}
 	var numPtr *int
 	parts := strings.Split(strings.TrimRight(out, "/"), "/")

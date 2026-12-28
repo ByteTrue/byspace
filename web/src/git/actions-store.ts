@@ -92,7 +92,7 @@ interface CheckoutGitActionsStoreState {
   push: (params: { serverId: string; cwd: string }) => Promise<void>;
   pullAndPush: (params: { serverId: string; cwd: string }) => Promise<void>;
   refresh: (params: { serverId: string; cwd: string }) => Promise<void>;
-  createPr: (params: { serverId: string; cwd: string }) => Promise<void>;
+  createPr: (params: { serverId: string; cwd: string; baseRef?: string }) => Promise<void>;
   mergePr: (params: {
     serverId: string;
     cwd: string;
@@ -246,16 +246,19 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
     });
   },
 
-  createPr: async ({ serverId, cwd }) => {
+  createPr: async ({ serverId, cwd, baseRef }) => {
     await runCheckoutAction({
       serverId,
       cwd,
       actionId: "create-pr",
       run: async () => {
         const connection = resolveConnection(serverId);
-        const payload = await connection.checkoutPrCreate(cwd, {});
+        const payload = await connection.checkoutPrCreate(cwd, { baseRef });
         if (payload.error) {
           throw new Error(payload.error.message);
+        }
+        if (!payload.url) {
+          throw new Error("The forge did not return a pull request URL");
         }
       },
     });
