@@ -55,15 +55,7 @@ func passwordProxies(config map[string]any) passwordProxyPolicy {
 				netip.MustParsePrefix("fc00::/7"),
 			)
 		default:
-			if addr, err := netip.ParseAddr(text); err == nil {
-				if addr.Zone() != "" {
-					return nil
-				}
-				addr = addr.Unmap()
-				policy = append(policy, netip.PrefixFrom(addr, addr.BitLen()))
-				continue
-			}
-			prefix, err := netip.ParsePrefix(text)
+			prefix, err := passwordProxyPrefix(text)
 			if err != nil {
 				return nil
 			}
@@ -71,6 +63,24 @@ func passwordProxies(config map[string]any) passwordProxyPolicy {
 		}
 	}
 	return policy
+}
+
+func passwordProxyPrefix(text string) (netip.Prefix, error) {
+	addr, err := netip.ParseAddr(text)
+	plainAddress := err == nil && addr.Zone() == ""
+	if plainAddress {
+		addr = addr.Unmap()
+		return netip.PrefixFrom(addr, addr.BitLen()), nil
+	}
+	prefix, err := netip.ParsePrefix(text)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	mapped := prefix.Addr().Is4In6() && prefix.Bits() >= 96
+	if mapped {
+		return netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96), nil
+	}
+	return prefix, nil
 }
 
 func (p passwordProxyPolicy) trusts(addr netip.Addr) bool {
@@ -120,7 +130,9 @@ func (s *Server) requestPasswordSource(r *http.Request) string {
 	s.mu.Lock()
 	policy := s.passwordProxies
 	s.mu.Unlock()
-	addr := policy.client(peer.Addr().WithZone("").Unmap(), r.Header.Values("X-Forwarded-For"))
+	socketIP := peer.Addr().WithZone("").Unmap()
+	forwarded := r.Header.Values("X-Forwarded-For")
+	addr := policy.client(socketIP, forwarded)
 	return "ip:" + addr.String()
 }
 

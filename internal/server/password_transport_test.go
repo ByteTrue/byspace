@@ -31,33 +31,56 @@ func TestPasswordSourceAcrossTransports(t *testing.T) {
 		now:          func() int64 { return 10000 + elapsed.Load() },
 		sleep:        func(ms int64) { elapsed.Add(ms) },
 	})
-	checkRetry := func(peer, forwarded string) {
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	checkRetry := func(forwarded string) {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "http://localhost/api/status", nil)
-		req.RemoteAddr = peer
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/api/status", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		req.Header.Set("Authorization", "Bearer fixture")
 		if forwarded != "" {
 			req.Header.Set("X-Forwarded-For", forwarded)
 		}
-		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, req)
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("status=%d", w.Code)
+		response, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("status=%d", response.StatusCode)
 		}
 	}
-	checkRetry("127.0.0.1:8000", "127.0.0.2")
-	checkRetry("127.0.0.1:8001", "127.0.0.3")
+	checkRetry("127.0.0.2")
+	checkRetry("127.0.0.3")
 	if elapsed := elapsed.Load(); elapsed != 0 {
 		t.Fatalf("second source waited %dms", elapsed)
 	}
-	checkRetry("[::ffff:127.0.0.2]:8002", "")
+	checkRetry("::ffff:127.0.0.2")
 	if elapsed := elapsed.Load(); elapsed != 500 {
 		t.Fatalf("same source waited %dms", elapsed)
 	}
 
 	// Seed the relay's independent cooldown. The direct source owes 1000ms.
 	srv.passwords.verifyFrom("relay", "fixture")
-	conn, shared, cleanup := relaySession(t, srv)
+	instance := startTestRelayInstance(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ready := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		defer close(done)
+		done <- srv.connectRelay(ctx, "ws://"+instance.address+"/ws", func() { close(ready) })
+	}()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("relay stopped before connecting: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	conn, shared, cleanup := dialRelayEndpoint(t, ctx, instance, srv, "retry-source")
 	defer cleanup()
 	writeEncrypted(t, conn, shared, helloFrameWithPassword("relay-fixture", "accepted"))
 	if info := readEncrypted(t, conn, shared); !strings.Contains(info, "server_info") {
@@ -67,8 +90,6 @@ func TestPasswordSourceAcrossTransports(t *testing.T) {
 		t.Fatal("relay did not use its own 500ms delay")
 	}
 
-	ts := httptest.NewServer(srv)
-	defer ts.Close()
 	login := func(forwarded string) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -92,7 +113,7 @@ func TestPasswordSourceAcrossTransports(t *testing.T) {
 	if elapsed := elapsed.Load(); elapsed != 1500 {
 		t.Fatalf("proxied socket elapsed %dms", elapsed)
 	}
-	checkRetry("127.0.0.1:8003", "")
+	checkRetry("")
 	login("")
 	if elapsed := elapsed.Load(); elapsed != 2000 {
 		t.Fatalf("direct socket elapsed %dms", elapsed)
@@ -105,6 +126,8 @@ func TestPasswordSourceProxyPolicy(t *testing.T) {
 		config          map[string]any
 	}{
 		{name: "default loopback", want: "ip:127.0.0.3"},
+		{name: "mapped address", env: "::ffff:127.0.0.1", want: "ip:127.0.0.2"},
+		{name: "mapped prefix", env: "::ffff:127.0.0.1/128", want: "ip:127.0.0.2"},
 		{name: "direct", config: map[string]any{"trustedProxies": []any{}}, want: "ip:127.0.0.1"},
 		{name: "nearest client", config: map[string]any{"trustedProxies": []any{"127.0.0.1"}}, want: "ip:127.0.0.2"},
 		{name: "configured network", env: "127.0.0.0/8", config: map[string]any{"trustedProxies": []any{}}, want: "ip:127.0.0.3"},
@@ -121,5 +144,13 @@ func TestPasswordSourceProxyPolicy(t *testing.T) {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+func TestPasswordSourceBlankOverride(t *testing.T) {
+	t.Setenv("BYSPACE_TRUSTED_PROXIES", "  ")
+	report := configReloadReport(nil, nil, []string{"daemon.trustedProxies"})
+	applied := report["appliedPaths"].([]string)
+	if len(applied) != 1 {
+		t.Fatalf("blank override masked persisted policy: %v", report)
 	}
 }

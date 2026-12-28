@@ -78,7 +78,8 @@ func envOwnsSetting(ownedPath, envName string) bool {
 	if !present {
 		return false
 	}
-	if ownedPath == "daemon.auth.password" {
+	blankClearsOverride := ownedPath == "daemon.auth.password" || ownedPath == "daemon.trustedProxies"
+	if blankClearsOverride {
 		return strings.TrimSpace(value) != ""
 	}
 	return true
