@@ -475,34 +475,21 @@ func (s *Service) CreateOrReplace(in CreateInput) (*StoredSchedule, error) {
 		if in.ExpiresAt != nil {
 			updated.ExpiresAt = in.ExpiresAt
 		}
-		if shouldComplete(updated, now) || !hasRunCapacity(updated) {
-			// Keep this record eligible for another refresh so a retry cannot
-			// create an unrestricted sibling after reaching its saved limits.
-			if updated.Status != "paused" {
-				updated = pauseSchedule(updated, now)
+		if !shouldComplete(updated, now) && hasRunCapacity(updated) {
+			nextRunAt, err := replacementDeadline(in.RunOnCreate, cadence, current.Runs, now)
+			if err != nil {
+				return nil, err
 			}
-		} else {
-			updated.Status = "active"
-			updated.PausedAt = nil
-			runOnCreate := cadence.Type == "every"
-			if in.RunOnCreate != nil {
-				runOnCreate = *in.RunOnCreate
+			if !shouldComplete(updated, nextRunAt) {
+				updated.Status = "active"
+				updated.PausedAt = nil
+				updated.NextRunAt = stringPtr(isoTime(nextRunAt))
 			}
-			nextRunAt := now
-			if !runOnCreate {
-				// A clock rollback must not reopen the portion of the cadence already
-				// covered by retained receipts. Explicit run-on-create still uses now.
-				from := now
-				for _, run := range current.Runs {
-					if due, err := parseTime(run.ScheduledFor); err == nil && due.After(from) {
-						from = due
-					}
-				}
-				if nextRunAt, err = ComputeNextRunAt(cadence, from); err != nil {
-					return nil, err
-				}
-			}
-			updated.NextRunAt = stringPtr(isoTime(nextRunAt))
+		}
+		// When saved limits prevent the next run, keep this match available
+		// so a retry cannot create an unrestricted sibling.
+		if updated.NextRunAt == nil && updated.Status != "paused" {
+			updated = pauseSchedule(updated, now)
 		}
 		if err := validateRecord(updated); err != nil {
 			return nil, err
@@ -517,6 +504,26 @@ func (s *Service) CreateOrReplace(in CreateInput) (*StoredSchedule, error) {
 		return nil, err
 	}
 	return s.createLocked(record)
+}
+
+func replacementDeadline(immediate *bool, cadence Cadence, runs []Run, now time.Time) (time.Time, error) {
+	runOnCreate := cadence.Type == "every"
+	if immediate != nil {
+		runOnCreate = *immediate
+	}
+	if runOnCreate {
+		return now, nil
+	}
+
+	// A clock rollback must not reopen the portion of the cadence already
+	// covered by retained receipts.
+	from := now
+	for _, run := range runs {
+		if due, err := parseTime(run.ScheduledFor); err == nil && due.After(from) {
+			from = due
+		}
+	}
+	return ComputeNextRunAt(cadence, from)
 }
 
 func findScheduleReplacement(schedules []StoredSchedule, name string, target Target) *StoredSchedule {
