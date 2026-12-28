@@ -1,47 +1,29 @@
 package server
 
 import (
-	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
-	"syscall"
 	"testing"
 )
 
-func TestScopedExplorerDeletesOnlyDirectoryLink(t *testing.T) {
-	for _, kind := range []string{"symlink", "junction"} {
-		if kind == "junction" && runtime.GOOS != "windows" {
-			continue
-		}
-		t.Run(kind, func(t *testing.T) {
-			f := newSessionScopeFixture(t)
-			target := filepath.Join(f.dirA, "target")
-			link := filepath.Join(f.dirA, "alias")
-			if err := os.Mkdir(target, 0700); err != nil {
-				t.Fatal(err)
-			}
-			sentinel := filepath.Join(target, "keep.txt")
-			if err := os.WriteFile(sentinel, []byte("keep"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			if kind == "junction" {
-				if out, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
-					t.Fatalf("create junction: %v: %s", err, out)
-				}
-			} else if err := os.Symlink(target, link); err != nil {
-				// Windows ERROR_PRIVILEGE_NOT_HELD when Developer Mode is unavailable.
-				if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
-					t.Skipf("symlink privilege unavailable: %v", err)
-				}
-				t.Fatal(err)
-			}
-			requireScopedFileBytes(t, filepath.Join(link, "keep.txt"), "keep")
-			deleteScopedEntry(t, f, "alias")
-			requireScopedFileBytes(t, sentinel, "keep")
-		})
+func testScopedDirectoryLinkDeletion(t *testing.T, createLink func(target, link string) error) {
+	t.Helper()
+	f := newSessionScopeFixture(t)
+	target := filepath.Join(f.dirA, "target")
+	link := filepath.Join(f.dirA, "alias")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
 	}
+	sentinel := filepath.Join(target, "keep.txt")
+	if err := os.WriteFile(sentinel, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := createLink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	requireScopedFileBytes(t, filepath.Join(link, "keep.txt"), "keep")
+	deleteScopedEntry(t, f, "alias")
+	requireScopedFileBytes(t, sentinel, "keep")
 }
 
 func requireScopedFileBytes(t *testing.T, path, want string) {
@@ -71,10 +53,10 @@ func TestScopedExplorerDeletesOnlyNestedCopy(t *testing.T) {
 	const source = "notes/item.txt"
 	const copyPath = "notes/item copy.txt"
 	for root, contents := range map[string]string{f.dirA: "draft", f.dirB: "private"} {
-		if err := os.Mkdir(filepath.Join(root, "notes"), 0700); err != nil {
+		if err := os.Mkdir(filepath.Join(root, "notes"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(root, source), []byte(contents), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(root, source), []byte(contents), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
