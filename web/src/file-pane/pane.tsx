@@ -503,13 +503,19 @@ function EditableFilePane({
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
   useEffect(() => {
     return model.subscribe(() => {
-      const { modified, status } = model.getSnapshot();
-      // A save acknowledgement can mark the buffer unmodified while a later disk
-      // replacement still conflicts with it. Release the preview only once clean.
+      const { modified, status, observedVersion } = model.getSnapshot();
+      // A save acknowledgement can precede a pending disk read or leave a
+      // conflict unmodified. Wait for both the write and observation to settle.
       if (modified) onRetainedPreviewChange(preview);
-      else if (status === "clean") onRetainedPreviewChange(null);
+      else if (
+        status === "clean" &&
+        observedVersion.status === "ready" &&
+        liveFile.getSnapshot().read.status === "idle"
+      ) {
+        onRetainedPreviewChange(null);
+      }
     });
-  }, [model, onRetainedPreviewChange, preview]);
+  }, [liveFile, model, onRetainedPreviewChange, preview]);
   const suspendPendingSave = useCallback(() => model.suspendAutosave(), [model]);
   usePublishPanelInstanceAttributes({ modified: snapshot.modified, suspendPendingSave });
   const theme = useThemeObject();
