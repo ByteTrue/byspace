@@ -1674,27 +1674,6 @@ func CommitWithOptions(ctx context.Context, cwd, message string, addAll bool) er
 	return err
 }
 
-// MergeStrategy merges a ref using the requested strategy ("merge" | "squash" | "rebase").
-func MergeStrategy(ctx context.Context, cwd, ref, strategy string) error {
-	if strings.TrimSpace(ref) == "" {
-		ref = "main"
-	}
-	if err := AssertSafeGitRef(ref, "merge ref"); err != nil {
-		return err
-	}
-	switch strings.ToLower(strings.TrimSpace(strategy)) {
-	case "squash":
-		_, err := runGit(ctx, cwd, "merge", "--squash", ref)
-		return err
-	case "rebase":
-		_, err := runGit(ctx, cwd, "rebase", ref)
-		return err
-	default:
-		_, err := runGit(ctx, cwd, "merge", "--no-edit", ref)
-		return err
-	}
-}
-
 // RemoveWorktreeFromDisk runs `git worktree remove --force <path>` against the owning repo.
 func RemoveWorktreeFromDisk(ctx context.Context, worktreePath string) error {
 	if strings.TrimSpace(worktreePath) == "" {

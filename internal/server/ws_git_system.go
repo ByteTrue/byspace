@@ -181,6 +181,32 @@ func classifyCheckoutError(msg string) string {
 	}
 }
 
+func (s *Server) mergeLocalCheckout(ctx context.Context, sink frameSink, cwd, baseRef, strategy string, intoBase bool) error {
+	merge, err := workspace.PlanLocalMerge(ctx, cwd, baseRef, intoBase)
+	if err != nil {
+		return err
+	}
+	attempted := false
+	err = s.withWorktreeLifecycle(merge.Target, func() error {
+		checker := s.scopeCheckerForRequest(ctx, sink)
+		outOfScope := checker != nil && !checker.allowsPath(merge.Target)
+		if outOfScope {
+			return errors.New("merge target is outside the session scope")
+		}
+		if err := s.checkDirectoryWriters(merge.Target); err != nil {
+			return err
+		}
+		attempted = true
+		return merge.Apply(ctx, strategy)
+	})
+	// A failed command can still leave Git recovery state in the target.
+	if attempted {
+		s.broadcastCheckoutStatusUpdate(ctx, merge.Target)
+		s.notePRStatusCheckoutChanged(merge.Target)
+	}
+	return err
+}
+
 func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
 	var base struct {
 		RequestID string `json:"requestId"`
@@ -400,43 +426,30 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 
 	case "checkout.merge.request", "checkout.merge_from_base.request":
 		var req struct {
-			RequestID        string `json:"requestId"`
-			Cwd              string `json:"cwd"`
-			Branch           string `json:"branch"`
-			BaseRef          string `json:"baseRef"`
-			Strategy         string `json:"strategy"`
-			RequireCleanTree bool   `json:"requireCleanTarget"`
+			BaseRef            string `json:"baseRef"`
+			Strategy           string `json:"strategy"`
+			RequireCleanTarget *bool  `json:"requireCleanTarget"`
 		}
 		_ = json.Unmarshal(raw, &req)
-		ref := req.Branch
-		if ref == "" {
-			ref = req.BaseRef
+		intoBase := msgType == "checkout.merge.request"
+		respType := strings.TrimSuffix(msgType, ".request") + ".response"
+		strategy := ""
+		if intoBase {
+			strategy = req.Strategy
 		}
-		if req.RequireCleanTree {
-			if st := workspace.GetCheckoutStatus(ctx, req.Cwd, req.RequestID); st.IsGit && st.IsDirty != nil && *st.IsDirty {
-				_ = s.sendSessionMsg(ctx, sink, "checkout.merge.response", map[string]any{
-					"cwd":       req.Cwd,
-					"success":   false,
-					"error":     checkoutErr("target has uncommitted changes"),
-					"requestId": req.RequestID,
-				})
-				return
-			}
+		var err error
+		allowDirty := req.RequireCleanTarget != nil && !*req.RequireCleanTarget
+		if allowDirty {
+			err = errors.New("local merge requires a clean target")
+		} else {
+			err = s.mergeLocalCheckout(ctx, sink, base.Cwd, req.BaseRef, strategy, intoBase)
 		}
-		err := workspace.MergeStrategy(ctx, req.Cwd, ref, req.Strategy)
 		var errObj any
 		if err != nil {
 			errObj = checkoutErr(err.Error())
 		}
-		respType := "checkout.merge.response"
-		if msgType == "checkout.merge_from_base.request" {
-			respType = "checkout.merge_from_base.response"
-		}
 		_ = s.sendSessionMsg(ctx, sink, respType, map[string]any{
-			"cwd":       req.Cwd,
-			"success":   err == nil,
-			"error":     errObj,
-			"requestId": req.RequestID,
+			"cwd": base.Cwd, "success": err == nil, "error": errObj, "requestId": base.RequestID,
 		})
 
 	case "checkout.stash.list.request":

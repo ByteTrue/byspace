@@ -318,8 +318,10 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
           strategy: "merge",
           requireCleanTarget: true,
         });
-        if (payload.error) {
-          throw new Error(payload.error.message);
+        if (payload.error || !payload.success) {
+          throw new Error(
+            payload.error?.message ?? i18n.t("workspace.git.actions.toasts.failedMerge"),
+          );
         }
       },
     });
@@ -336,8 +338,10 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
           baseRef,
           requireCleanTarget: true,
         });
-        if (payload.error) {
-          throw new Error(payload.error.message);
+        if (payload.error || !payload.success) {
+          throw new Error(
+            payload.error?.message ?? i18n.t("workspace.git.actions.toasts.failedMergeFromBase"),
+          );
         }
       },
     });

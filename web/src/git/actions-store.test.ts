@@ -65,6 +65,30 @@ describe("checkout-git-actions-store", () => {
     useSessionStore.setState((state) => ({ ...state, sessions: {} }));
   });
 
+  it.each([
+    { method: "mergeBranch", rpc: "checkoutMerge", actionId: "merge-branch" },
+    { method: "mergeFromBase", rpc: "checkoutMergeFromBase", actionId: "merge-from-base" },
+  ] as const)(
+    "uses $rpc for $method and requires confirmed success",
+    async ({ method, rpc, actionId }) => {
+      const reply = vi.fn<WorkspaceGitClient[typeof rpc]>();
+      const connection = new FakeWorkspaceGitConnection({ [rpc]: reply });
+      useSessionStore.getState().initializeSession(serverId, connection);
+      const store = useCheckoutGitActionsStore.getState();
+      const baseRef = "origin/main";
+      reply.mockResolvedValueOnce({ ...checkoutResult(cwd), success: false });
+      await expect(store[method]({ serverId, cwd, baseRef })).rejects.toThrow();
+      expect(store.getStatus({ serverId, cwd, actionId })).toBe("idle");
+      reply.mockResolvedValueOnce(checkoutResult(cwd));
+      await store[method]({ serverId, cwd, baseRef });
+      expect(reply).toHaveBeenLastCalledWith(
+        cwd,
+        expect.objectContaining({ baseRef, requireCleanTarget: true }),
+      );
+      expect(store.getStatus({ serverId, cwd, actionId })).toBe("success");
+    },
+  );
+
   it("shares pending state per checkout and de-dupes in-flight calls", async () => {
     const deferred = createDeferred<Awaited<ReturnType<WorkspaceGitClient["checkoutCommit"]>>>();
     const connection = new FakeWorkspaceGitConnection({
