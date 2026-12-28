@@ -121,3 +121,22 @@ func TestCatalogPauseCoversNestedJunction(t *testing.T) {
 		t.Fatal("started probe during checkout removal")
 	}
 }
+
+func TestNewAgentWorktreeWithUnresolvedSibling(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	alias := filepath.Join(t.TempDir(), "loop")
+	checkoutJunction(t, alias, alias)
+	rec := store.WorkspaceRecord{WorkspaceID: "unrelated", Cwd: alias, Kind: "directory"}
+	if err := srv.store.UpsertWorkspace(rec); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	gitInit(t, repo)
+	launch, err := srv.createAgentWorktree(t.Context(), repo, nil, "fresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(launch.path, ".git")); err != nil {
+		t.Fatal(err)
+	}
+}
