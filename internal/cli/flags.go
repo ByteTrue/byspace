@@ -145,7 +145,7 @@ func reportRelayStatus(stdout io.Writer, homeFlag string, live *relayHealth) {
 
 // reportLiveRelayStatus prints the daemon's own answer per endpoint.
 func reportLiveRelayStatus(stdout io.Writer, live *relayHealth) {
-	enabled := make([]server.RelayEndpointState, 0, len(live.Endpoints))
+	enabled := make([]relayEndpointHealth, 0, len(live.Endpoints))
 	for _, endpoint := range live.Endpoints {
 		if endpoint.Enabled {
 			enabled = append(enabled, endpoint)

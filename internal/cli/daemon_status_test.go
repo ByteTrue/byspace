@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/server"
 )
 
 // Status diagnoses the CLI host, not the daemon's configured provider commands.
@@ -139,5 +142,69 @@ func TestDaemonStatusReportsControlledProviderVersions(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("status omitted controlled provider version %q:\n%s", want, out.String())
 		}
+	}
+}
+
+func TestDaemonStatusReportsLiveRelay(t *testing.T) {
+	installCLIHealthExecutables(t)
+	home := t.TempDir()
+	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: home, Version: "9.9.9-test"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	detail := "dial refused"
+	disabled := server.RelayEndpointState{ID: "off", Label: "Off", Address: "off.example:443", UseTLS: true, Status: server.RelayStatusDisabled}
+	for _, tc := range []struct {
+		name string
+		live server.RelayRuntimeState
+		want string
+	}{
+		{
+			name: "connected for deploy pairing",
+			live: server.RelayRuntimeState{Enabled: true, Connected: true, Endpoints: []server.RelayEndpointState{
+				{ID: "relay_smoke", Label: "Deploy smoke relay", Address: "relay.example:443", UseTLS: true, Enabled: true, Status: server.RelayStatusConnected},
+			}},
+			want: "relay     Deploy smoke relay  wss://relay.example:443  connected\n",
+		},
+		{
+			name: "enabled but offline",
+			live: server.RelayRuntimeState{Enabled: true, Endpoints: []server.RelayEndpointState{
+				disabled,
+				{ID: "local", Label: "Local", Address: "localhost:6767", Enabled: true, Status: server.RelayStatusReconnecting},
+				{ID: "remote", Label: "Remote", Address: "remote.example:443", UseTLS: true, Enabled: true, Status: server.RelayStatusError, LastError: &detail},
+			}},
+			want: "relay     Local  ws://localhost:6767  not connected (reconnecting)\n" +
+				"relay     Remote  wss://remote.example:443  not connected (dial refused)\n",
+		},
+		{name: "disabled", live: server.RelayRuntimeState{Endpoints: []server.RelayEndpointState{disabled}}, want: "relay     disabled\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/health" {
+					srv.ServeHTTP(w, r)
+					return
+				}
+				if err := json.NewEncoder(w).Encode(map[string]any{"status": "ok", "serverId": srv.ServerID(), "relay": tc.live}); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer host.Close()
+			var out, errOut bytes.Buffer
+			if code := Main("9.9.9-test", []string{"daemon", "status", "--home", home, "--addr", host.URL}, &out, &errOut); code != 0 {
+				t.Fatalf("daemon status failed (%d): %s", code, errOut.String())
+			}
+			// Deploy App waits for the first relay line before opening the pairing link.
+			var lines []string
+			for line := range strings.Lines(out.String()) {
+				if strings.HasPrefix(line, "relay ") {
+					lines = append(lines, line)
+				}
+			}
+			if got := strings.Join(lines, ""); got != tc.want {
+				t.Fatalf("relay status = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
