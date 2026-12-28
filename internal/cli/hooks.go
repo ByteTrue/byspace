@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/hooks"
+	"golang.org/x/term"
 )
 
 // `byspace hooks <agent> <event>` records agent hook activity.
@@ -22,9 +23,7 @@ import (
 // running indicator. Without the shim the terminal shows a shell that is idle while an agent is
 // working inside it, which is the opposite of what the indicator is for.
 //
-// The mapping is coarse and per-event on purpose: the installed extension has more context (for
-// pi it distinguishes an idle-time dialog close from a run), and this path is only for providers
-// whose hook system gives nothing but an event name.
+// Most events have a fixed state. Claude's Notification also needs the prompt type from stdin.
 
 // hookEventStates maps a provider's event names onto activity states.
 var hookEventStates = map[string]map[string]string{
@@ -99,16 +98,29 @@ func runHooks(args []string, stdout io.Writer) error {
 		return nil
 	}
 
-	state, ok := hookEventStates[provider][event]
-	if !ok {
-		// An unknown event is ignored rather than reported as running: guessing "running" would
-		// leave the indicator stuck on for a provider whose events we do not understand.
+	const maxHookPayload = 1 << 20
+	state := hookEventStates[provider][event]
+	isClaudeNotification := provider == "claude" && event == "Notification"
+	if isClaudeNotification {
+		if term.IsTerminal(int(os.Stdin.Fd())) {
+			return nil
+		}
+		// Reject oversized input even when its first MiB is valid JSON.
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, maxHookPayload+1))
+		if err != nil {
+			return nil
+		}
+		if len(raw) > maxHookPayload {
+			return nil
+		}
+		state = claudeNotificationState(raw)
+	} else if state != "" {
+		// Drain fixed-state events so a provider writing its payload cannot block.
+		_, _ = io.Copy(io.Discard, io.LimitReader(os.Stdin, maxHookPayload))
+	}
+	if state == "" {
 		return nil
 	}
-
-	// The payload is drained but not required: some providers write a JSON body, others nothing.
-	// An unread stdin pipe would leave the provider's hook process blocked.
-	_, _ = io.Copy(io.Discard, io.LimitReader(os.Stdin, 1<<20))
 
 	body, err := json.Marshal(map[string]any{
 		"terminalId": target.terminalID,
@@ -141,6 +153,23 @@ func runHooks(args []string, stdout io.Writer) error {
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	return nil
+}
+
+func claudeNotificationState(raw []byte) string {
+	var payload map[string]json.RawMessage
+	if json.Unmarshal(raw, &payload) != nil {
+		return ""
+	}
+	var kind string
+	if json.Unmarshal(payload["notification_type"], &kind) != nil {
+		return ""
+	}
+	switch kind {
+	case "permission_prompt", "idle_prompt":
+		return string(agenthooks.StateNeedsInput)
+	default:
+		return ""
+	}
 }
 
 // runHookInstall installs or removes the hooks for every supported provider.
