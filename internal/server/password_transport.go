@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"net/netip"
 	"os"
@@ -18,7 +19,7 @@ func configuredPasswordProxies(config map[string]any) any {
 		case "1", "true", "yes", "on":
 			raw = true
 		case "0", "false", "no", "off":
-			return nil
+			return []any{}
 		default:
 			var values []any
 			for _, part := range strings.Split(env, ",") {
@@ -33,11 +34,21 @@ func configuredPasswordProxies(config map[string]any) any {
 }
 
 func passwordProxies(config map[string]any) passwordProxyPolicy {
-	raw := configuredPasswordProxies(config)
+	// Startup retains the existing direct-only fallback. Reload is checked separately.
+	policy, _ := parsePasswordProxies(configuredPasswordProxies(config))
+	return policy
+}
+
+var errTrustedProxies = errors.New("daemon.trustedProxies requires true or a list of IP addresses, CIDR ranges or supported network names")
+
+func parsePasswordProxies(raw any) (passwordProxyPolicy, error) {
 	if raw == true {
-		return passwordProxyPolicy{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}
+		return passwordProxyPolicy{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}, nil
 	}
-	values, _ := raw.([]any)
+	values, ok := raw.([]any)
+	if !ok {
+		return nil, errTrustedProxies
+	}
 	var policy passwordProxyPolicy
 	for _, value := range values {
 		text, _ := value.(string)
@@ -57,12 +68,12 @@ func passwordProxies(config map[string]any) passwordProxyPolicy {
 		default:
 			prefix, err := passwordProxyPrefix(text)
 			if err != nil {
-				return nil
+				return nil, errTrustedProxies
 			}
 			policy = append(policy, prefix)
 		}
 	}
-	return policy
+	return policy, nil
 }
 
 func passwordProxyPrefix(text string) (netip.Prefix, error) {

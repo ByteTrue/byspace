@@ -31,12 +31,33 @@ const daemonPasswordHashKey = "password"
 // keeps unknown keys so a round-trip through SaveDaemonConfig does not erase sections this code
 // does not model yet.
 func (s *ConfigStore) LoadDaemonConfig() map[string]any {
-	cfg := s.loadDaemonConfigRaw()
+	return publicDaemonConfig(s.loadDaemonConfigRaw())
+}
+
+func publicDaemonConfig(cfg map[string]any) map[string]any {
 	// Auth is never part of the config view: passwords live in their own RPC and server_info
 	// publishes only passwordConfigured/passwordManagedByEnv. Keeping the persisted hash out of
 	// this map also guarantees a config response can never leak it.
 	delete(cfg, "auth")
 	return cfg
+}
+
+// LoadDaemonConfigChecked distinguishes a failed reload read from a valid
+// configuration with no overrides. Keep authentication material private.
+func (s *ConfigStore) LoadDaemonConfigChecked() (map[string]any, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	disk, err := readDaemonConfigDisk(s.homeDir)
+	if err != nil {
+		return nil, err
+	}
+	if raw, found := disk["daemon"]; found {
+		if _, ok := raw.(map[string]any); !ok {
+			return nil, errors.New("daemon must be an object")
+		}
+	}
+	cfg := daemonConfigFromDisk(disk)
+	return publicDaemonConfig(cfg), nil
 }
 
 // PersistedListenAddr returns the saved `daemon.listen`, or "" when the home carries none.
