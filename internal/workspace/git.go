@@ -172,6 +172,12 @@ var gitMutationCommands = map[string]bool{
 }
 
 func gitCommandTimeout(args []string) time.Duration {
+	for len(args) >= 2 {
+		if args[0] != "-c" {
+			break
+		}
+		args = args[2:]
+	}
 	if len(args) == 0 {
 		return gitLocalTimeout
 	}
@@ -1722,10 +1728,14 @@ func DeleteOwnedWorktree(ctx context.Context, repoRoot, worktreePath string) err
 	return DeleteOwnedWorktreeWithGuard(ctx, repoRoot, worktreePath, nil)
 }
 
+func worktreeRemovalDelays() []time.Duration {
+	return []time.Duration{0, 100 * time.Millisecond, 300 * time.Millisecond, 700 * time.Millisecond, 1500 * time.Millisecond}
+}
+
 // DeleteOwnedWorktreeWithGuard rechecks guard before every destructive Git or filesystem operation.
-// Archive uses it to stop if the path leaves BySpace ownership or gains an active workspace.
+// Confirmed force archive uses it to stop if the path leaves BySpace ownership or gains an active workspace.
 func DeleteOwnedWorktreeWithGuard(ctx context.Context, repoRoot, worktreePath string, guard func() error) error {
-	return deleteOwnedWorktreeGuarded(ctx, repoRoot, worktreePath, os.RemoveAll, []time.Duration{0, 100 * time.Millisecond, 300 * time.Millisecond, 700 * time.Millisecond, 1500 * time.Millisecond}, guard)
+	return deleteOwnedWorktreeGuarded(ctx, repoRoot, worktreePath, os.RemoveAll, worktreeRemovalDelays(), guard)
 }
 
 func deleteOwnedWorktree(ctx context.Context, repoRoot, worktreePath string, removeAll func(string) error, delays []time.Duration) error {

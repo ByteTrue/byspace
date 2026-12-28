@@ -38,7 +38,9 @@ With a custom root, BySpace keeps the same hashed layout under that directory:
 1. Create a workspace with worktree isolation; BySpace creates the worktree and runs your setup hooks
 2. Launch one or more agents in that workspace
 3. Review the diff against the base branch
-4. Merge or archive the workspace; after the last workspace using it is archived, BySpace runs teardown and removes the worktree
+4. Merge or archive the workspace. After you archive the last workspace using it, BySpace runs teardown and asks Git to remove the worktree.
+
+Back up any local files you need before archiving. Git can remove ignored files such as `.env` along with the worktree. If Git refuses removal after the archive is saved or files remain, the workspace stays archived and BySpace reports the retained path. Inspect it before retrying cleanup.
 
 ## Create a worktree-backed workspace
 

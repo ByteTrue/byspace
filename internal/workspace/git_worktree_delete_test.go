@@ -105,3 +105,68 @@ func assertWorktreePruned(t *testing.T, repo, linked string) {
 		t.Fatalf("worktree registration remains after prune:\n%s", list)
 	}
 }
+
+func TestRemoveCleanWorktreePreservesLateFile(t *testing.T) {
+	repo, linked := testLinkedWorktree(t)
+	runGitTest(t, repo, "config", "status.showUntrackedFiles", "no")
+	marker := filepath.Join(linked, "late.txt")
+	if status := gitOutput(t, linked, "status", "--porcelain"); status != "" {
+		t.Fatal(status)
+	}
+	err := RemoveCleanWorktree(t.Context(), repo, linked, func() error {
+		return os.WriteFile(marker, []byte("late edit"), 0600)
+	})
+	if err == nil {
+		t.Fatal("accepted late edit")
+	}
+	got, readErr := os.ReadFile(marker)
+	kept := readErr == nil && string(got) == "late edit"
+	if !kept {
+		t.Fatalf("lost late edit: %q, %v", got, readErr)
+	}
+	assertFeatureRegistration(t, repo, true)
+}
+
+func assertFeatureRegistration(t *testing.T, repo string, want bool) {
+	t.Helper()
+	listing := gitOutput(t, repo, "worktree", "list", "--porcelain")
+	if strings.Contains(listing, "branch refs/heads/feature\n") != want {
+		t.Fatalf("want feature registered=%v, got %s", want, listing)
+	}
+}
+
+func TestRemoveCleanWorktreePreservesUnregisteredResidue(t *testing.T) {
+	repo, linked := testLinkedWorktree(t)
+	runGitTest(t, repo, "worktree", "remove", linked)
+	if err := os.Mkdir(linked, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(linked, "recovered.txt")
+	if err := os.WriteFile(marker, []byte("kept"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveCleanWorktree(t.Context(), repo, linked, func() error { return nil }); err == nil {
+		t.Fatal("missing residual diagnostic")
+	}
+	got, err := os.ReadFile(marker)
+	kept := err == nil && string(got) == "kept"
+	if !kept {
+		t.Fatalf("lost residue: %q, %v", got, err)
+	}
+	assertFeatureRegistration(t, repo, false)
+}
+
+func TestRemoveCleanWorktreeDropsMissingRegistration(t *testing.T) {
+	repo, linked := testLinkedWorktree(t)
+	if err := os.RemoveAll(linked); err != nil {
+		t.Fatal(err)
+	}
+	assertFeatureRegistration(t, repo, true)
+	if err := RemoveCleanWorktree(t.Context(), repo, linked, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !pathAbsent(linked) {
+		t.Fatal("missing worktree reappeared")
+	}
+	assertFeatureRegistration(t, repo, false)
+}
