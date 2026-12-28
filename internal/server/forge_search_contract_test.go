@@ -1,5 +1,3 @@
-//go:build audit_forge
-
 package server
 
 import (
@@ -11,8 +9,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
-// W48. Run with -tags audit_forge. GitLab and Gitea currently lose the
-// repository-local number from native CLI payloads.
+// W48. Issues and change requests can share a repository-local number.
 func TestForgeSearchNativeNumberContract(t *testing.T) {
 	for _, fixture := range []struct {
 		forge, binary, host         string
@@ -27,7 +24,7 @@ func TestForgeSearchNativeNumberContract(t *testing.T) {
 			`{"id":301,"iid":7,"title":"Change","web_url":"https://gitlab.com/acme/app/-/merge_requests/7"}`},
 		{"gitea", "tea", "codeberg.org", "issues list", "pulls list", "login list",
 			`{"index":7,"title":"Issue","url":"https://codeberg.org/acme/app/issues/7"}`,
-			`{"index":7,"title":"Change","url":"https://codeberg.org/acme/app/pulls/7"}`},
+			`{"index":"7","title":"Change","url":"https://codeberg.org/acme/app/pulls/7"}`},
 	} {
 		t.Run(fixture.forge, func(t *testing.T) {
 			testutil.IsolateFileGit(t)

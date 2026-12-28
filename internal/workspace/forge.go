@@ -992,7 +992,7 @@ func searchGitLabIssues(ctx context.Context, cwd, query, limitArg string, wantIs
 			return nil, err
 		}
 		if err == nil {
-			decoded, decodeErr := decodeForgeItems(raw, "issue", "web_url", false)
+			decoded, decodeErr := decodeForgeItems(raw, "issue", "iid", "web_url", false)
 			if decodeErr != nil && !wantChangeRequests {
 				return nil, decodeErr
 			}
@@ -1008,7 +1008,7 @@ func searchGitLabIssues(ctx context.Context, cwd, query, limitArg string, wantIs
 			}
 			return items, nil
 		}
-		decoded, decodeErr := decodeForgeItems(raw, "change_request", "web_url", true)
+		decoded, decodeErr := decodeForgeItems(raw, "change_request", "iid", "web_url", true)
 		if decodeErr != nil {
 			if len(items) == 0 {
 				return nil, decodeErr
@@ -1031,7 +1031,7 @@ func searchGiteaIssues(ctx context.Context, cwd, query, limitArg string, wantIss
 			return nil, err
 		}
 		if err == nil {
-			decoded, decodeErr := decodeForgeItems(raw, "issue", "html_url", false)
+			decoded, decodeErr := decodeForgeItems(raw, "issue", "index", "url", false)
 			if decodeErr != nil && !wantChangeRequests {
 				return nil, decodeErr
 			}
@@ -1046,7 +1046,7 @@ func searchGiteaIssues(ctx context.Context, cwd, query, limitArg string, wantIss
 			}
 			return items, nil
 		}
-		decoded, decodeErr := decodeForgeItems(raw, "change_request", "html_url", true)
+		decoded, decodeErr := decodeForgeItems(raw, "change_request", "index", "url", true)
 		if decodeErr != nil {
 			if len(items) == 0 {
 				return nil, decodeErr
@@ -1059,7 +1059,7 @@ func searchGiteaIssues(ctx context.Context, cwd, query, limitArg string, wantIss
 }
 
 // decodeForgeItems normalizes glab's and tea's JSON into the wire item shape.
-func decodeForgeItems(raw, kind, urlKey string, withRefs bool) ([]ForgeSearchItem, error) {
+func decodeForgeItems(raw, kind, numberKey, urlKey string, withRefs bool) ([]ForgeSearchItem, error) {
 	if strings.TrimSpace(raw) == "" {
 		return []ForgeSearchItem{}, nil
 	}
@@ -1083,8 +1083,12 @@ func decodeForgeItems(raw, kind, urlKey string, withRefs bool) ([]ForgeSearchIte
 			Labels:    []string{},
 			UpdatedAt: firstStringField(row, "updated_at", "updatedAt"),
 		}
-		if raw, ok := row["number"].(float64); ok {
-			item.Number = int(raw)
+		switch number := row[numberKey].(type) {
+		case float64:
+			item.Number = int(number)
+		case string:
+			// tea can render the repository index as text.
+			item.Number, _ = strconv.Atoi(strings.TrimSpace(number))
 		}
 		if withRefs {
 			item.HeadRefName = emptyToNil(stringField(row, "source_branch"))
