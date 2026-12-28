@@ -99,7 +99,11 @@ import { buildWorkspaceDraftAgentConfig } from "@/screens/workspace/workspace-dr
 import type { MessagePayload } from "@/composer/types";
 import type { UserComposerAttachment } from "@/attachments/types";
 import type { AgentAttachment } from "@/protocol/agent-attachments";
-import type { CheckoutWorktree, ForgeSearchItem } from "@/protocol/messages";
+import type {
+  WorkspaceCreateRequest,
+  CheckoutWorktree,
+  ForgeSearchItem,
+} from "@/protocol/messages";
 import type { DaemonConnection, WorkspaceGitClient } from "@/daemon/daemon-connection";
 import type { AgentProvider } from "@/protocol/agent-types";
 import type { WorkspaceDraftTabSetup, WorkspaceTabTarget } from "@/workspace-tabs/model";
@@ -145,7 +149,10 @@ import {
   resolveNewWorkspaceInitialServerId,
 } from "@/screens/new-workspace/new-workspace-initial-context";
 import { buildNewWorkspaceProjectIconTargets } from "@/screens/new-workspace/project-icon-targets";
-import { useNewWorkspaceProjectPicker } from "@/screens/new-workspace/project-picker";
+import {
+  NO_PROJECT_OPTION_ID,
+  useNewWorkspaceProjectPicker,
+} from "@/screens/new-workspace/project-picker";
 import {
   buildTerminalsQueryKey,
   type ListTerminalsPayload,
@@ -211,6 +218,7 @@ function buildFirstAgentContext(input: {
 }
 
 interface NewWorkspaceScreenProps {
+  noProject?: boolean;
   serverId: string;
   sourceDirectory?: string;
   projectId?: string;
@@ -839,6 +847,19 @@ function NewWorkspaceProjectPickerOption({
   isPending: boolean;
 }) {
   const project = projectByOptionId.get(option.id);
+  if (option.id === NO_PROJECT_OPTION_ID) {
+    return (
+      <ComboboxItem
+        testID="new-workspace-no-project"
+        label={option.label}
+        selected={selected}
+        active={active}
+        disabled={isPending}
+        onPress={onPress}
+        accessibilityLabel={option.label}
+      />
+    );
+  }
   if (!project) return null;
   const sourceDirectory =
     getHostProjectSourceDirectory(project, selectedServerId) ?? project.iconWorkingDir;
@@ -1386,11 +1407,11 @@ interface WorkspaceDraftSubmissionConfig {
   target: WorkspaceTabTarget;
 }
 
-async function createMultiplicityWorkspace(input: {
+interface NewWorkspaceCreateInput {
   connection: Pick<WorkspaceGitClient, "createWorkspace">;
   isolation: "local" | "worktree";
-  project: HostProjectListItem;
-  sourceDirectory: string;
+  project: HostProjectListItem | null;
+  sourceDirectory: string | null;
   checkoutRequest: PickerCheckoutRequest | undefined;
   explicitBranchName?: string;
   withInitialAgent: boolean;
@@ -1402,33 +1423,44 @@ async function createMultiplicityWorkspace(input: {
   ) => void;
   serverId: string;
   createFailedMessage: string;
-}): Promise<ReturnType<typeof normalizeWorkspaceDescriptor>> {
+}
+
+function workspaceSource(input: NewWorkspaceCreateInput): WorkspaceCreateRequest["source"] {
+  if (!input.project) return { kind: "managed_directory" };
   const projectId = getHostProjectId(input.project, input.serverId);
-  if (!projectId) throw new Error("Project is not available on the selected host");
+  if (!projectId || !input.sourceDirectory) {
+    throw new Error("Project is not available on the selected host");
+  }
   const isWorktree = input.isolation === "worktree";
   const explicitBranch =
     isWorktree && input.checkoutRequest?.action !== "checkout"
       ? input.explicitBranchName?.trim() || undefined
       : undefined;
+  return isWorktree
+    ? {
+        kind: "worktree",
+        cwd: input.sourceDirectory,
+        projectId,
+        worktreeSlug: createNameId(),
+        ...input.checkoutRequest,
+        ...(explicitBranch ? { branchName: explicitBranch } : {}),
+      }
+    : {
+        kind: "directory",
+        path: input.sourceDirectory,
+        projectId,
+      };
+}
+
+async function createMultiplicityWorkspace(
+  input: NewWorkspaceCreateInput,
+): Promise<ReturnType<typeof normalizeWorkspaceDescriptor>> {
   const firstAgentContext = buildFirstAgentContext({
     prompt: input.prompt,
     attachments: input.attachments,
   });
   const payload = await input.connection.createWorkspace({
-    source: isWorktree
-      ? {
-          kind: "worktree",
-          cwd: input.sourceDirectory,
-          projectId,
-          worktreeSlug: createNameId(),
-          ...input.checkoutRequest,
-          ...(explicitBranch ? { branchName: explicitBranch } : {}),
-        }
-      : {
-          kind: "directory",
-          path: input.sourceDirectory,
-          projectId,
-        },
+    source: workspaceSource(input),
     ...(firstAgentContext ? { firstAgentContext } : {}),
   });
   if (payload.error || !payload.workspace) {
@@ -1825,6 +1857,7 @@ function useNewWorkspaceHostSelector(input: {
 }
 
 interface NewWorkspaceInitialContextState {
+  preferNoProject: boolean;
   allHosts: HostProfile[];
   selectedServerId: string;
   hostPickerOpen: boolean;
@@ -1840,6 +1873,7 @@ interface NewWorkspaceInitialContextState {
 }
 
 function useNewWorkspaceInitialContext({
+  noProject,
   serverId,
   sourceDirectory: sourceDirectoryProp,
   projectId,
@@ -1933,6 +1967,7 @@ function useNewWorkspaceInitialContext({
     routeProject,
     routeProjectContextViewKey: routePlacement?.viewKey ?? null,
     lastActiveProject,
+    preferNoProject: noProject || (lastWorkspace?.projectId === "" && !routeProject),
     pinViewKey,
   };
 }
@@ -2087,7 +2122,8 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
   const systemHosts = host.systemHosts ?? host.allHosts;
   const selectedHostLabel =
     systemHosts.find((h) => h.serverId === host.selectedServerId)?.label ?? "Host";
-  const showHostControl = systemHosts.length > 1;
+  const showHostControl =
+    systemHosts.length > 1 || (systemHosts.length === 1 && !project.selectedProject);
   const isolationTriggerLabel = isolationLabel(t, isolation.choice);
   const worktreeAnchorRef = useRef<HTMLButtonElement>(null);
   const [worktreePickerOpen, setWorktreePickerOpen] = useState(false);
@@ -2396,6 +2432,7 @@ function NewWorkspaceImportButton({ onOpen, disabled, testID }: NewWorkspaceImpo
 }
 
 export function NewWorkspaceScreen({
+  noProject,
   serverId,
   sourceDirectory: sourceDirectoryProp,
   projectId,
@@ -2424,8 +2461,10 @@ export function NewWorkspaceScreen({
     routeProject,
     routeProjectContextViewKey,
     lastActiveProject,
+    preferNoProject,
     pinViewKey,
   } = useNewWorkspaceInitialContext({
+    noProject,
     serverId,
     sourceDirectory: sourceDirectoryProp,
     projectId,
@@ -2509,6 +2548,7 @@ export function NewWorkspaceScreen({
     handleSelectProjectOption: selectProjectOption,
     isProjectSelectionLocked,
   } = useNewWorkspaceProjectPicker({
+    noProject: preferNoProject,
     selectedServerId,
     projects,
     routeProject,
@@ -2873,10 +2913,7 @@ export function NewWorkspaceScreen({
       if (createdWorkspace) {
         return createdWorkspace;
       }
-      if (!selectedProject) {
-        throw new Error("Choose a project");
-      }
-      if (!selectedSourceDirectory || !workingDirectory) {
+      if (selectedProject && (!selectedSourceDirectory || !workingDirectory)) {
         throw new Error("Choose a host for this project");
       }
       if (isOccupiedNonGitProject) {
@@ -2884,14 +2921,15 @@ export function NewWorkspaceScreen({
       }
       const connectedConnection = withConnectedConnection();
       const createsWorktree = effectiveIsolation === "worktree";
-      const checkoutStatusForCreate = createsWorktree
-        ? await ensureCheckoutStatus({
-            queryClient,
-            connection: connectedConnection.workspaceGit,
-            serverId: selectedServerId,
-            cwd: selectedSourceDirectory,
-          })
-        : null;
+      const checkoutStatusForCreate =
+        createsWorktree && selectedSourceDirectory
+          ? await ensureCheckoutStatus({
+              queryClient,
+              connection: connectedConnection.workspaceGit,
+              serverId: selectedServerId,
+              cwd: selectedSourceDirectory,
+            })
+          : null;
       const checkoutRequest = checkoutStatusForCreate
         ? checkoutRequestOrExplain(() => {
             const resolvedBaseItem = resolveNewWorkspaceBaseItem({

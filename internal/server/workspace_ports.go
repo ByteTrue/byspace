@@ -301,10 +301,45 @@ func (c *commandPort) createWorkspace(ctx context.Context, input workspaceCreate
 			return workspaceCreateResult{}, errors.New("projectId cannot be set when isolation is managed")
 		}
 		workspaceID := store.NewWorkspaceID()
-		cwd := filepath.Join(s.homeDir, "workspaces", workspaceID)
-		if err := os.MkdirAll(cwd, 0o755); err != nil {
+		root, err := os.OpenRoot(s.homeDir)
+		if err != nil {
 			return workspaceCreateResult{}, err
 		}
+		defer root.Close()
+		if err := root.Mkdir("workspaces", 0o700); err != nil && !os.IsExist(err) {
+			return workspaceCreateResult{}, err
+		}
+		parent, err := root.Lstat("workspaces")
+		if err != nil {
+			return workspaceCreateResult{}, err
+		}
+		if !parent.IsDir() || parent.Mode()&os.ModeSymlink != 0 {
+			return workspaceCreateResult{}, errors.New("managed workspace root must be a real directory")
+		}
+		allocations, err := root.OpenRoot("workspaces")
+		if err != nil {
+			return workspaceCreateResult{}, err
+		}
+		defer allocations.Close()
+		opened, err := allocations.Stat(".")
+		if err != nil {
+			return workspaceCreateResult{}, err
+		}
+		if !os.SameFile(parent, opened) {
+			return workspaceCreateResult{}, errors.New("managed workspace root changed during creation")
+		}
+		// Claim only a fresh leaf. An existing directory, even an empty one, belongs to someone else.
+		if err := allocations.Mkdir(workspaceID, 0o700); err != nil {
+			return workspaceCreateResult{}, err
+		}
+		allocated, err := allocations.Lstat(workspaceID)
+		if err != nil {
+			return workspaceCreateResult{}, err
+		}
+		if !allocated.IsDir() {
+			return workspaceCreateResult{}, errors.New("managed workspace allocation was replaced")
+		}
+		cwd := filepath.Join(s.homeDir, "workspaces", workspaceID)
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		metadata := initialMetadata
 		if metadata == nil {
@@ -324,10 +359,17 @@ func (c *commandPort) createWorkspace(ctx context.Context, input workspaceCreate
 			UpdatedAt:               now,
 		}
 		if err := s.store.UpsertWorkspace(ws); err != nil {
-			_ = os.RemoveAll(cwd)
+			// A writer may already have put files here. Roll back only the empty allocation.
+			current, statErr := allocations.Lstat(workspaceID)
+			if statErr != nil || !current.IsDir() || !os.SameFile(allocated, current) {
+				return workspaceCreateResult{}, errors.Join(err, statErr)
+			}
+			if cleanupErr := allocations.Remove(workspaceID); cleanupErr != nil {
+				return workspaceCreateResult{}, errors.Join(err, cleanupErr)
+			}
 			return workspaceCreateResult{}, err
 		}
-		s.broadcastWorkspaceUpsertStatus(ws, store.ProjectRecord{}, "")
+		s.broadcastWorkspaceUpsertStatus(ws, store.ProjectRecord{}, createdWorkspaceStatusOverride(input.FirstAgent))
 		return workspaceCreateResult{Workspace: ws, Project: store.ProjectRecord{}, HasProject: false}, nil
 	default:
 		return workspaceCreateResult{}, fmt.Errorf("Unknown workspace isolation %q", isolation)

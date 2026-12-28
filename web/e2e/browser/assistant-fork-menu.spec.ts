@@ -19,7 +19,10 @@ import {
 } from "../support/helpers/mock-agent";
 import { getServerId } from "../support/helpers/server-id";
 import { seedSavedSettingsHosts } from "../support/helpers/settings";
-import { submitNewWorkspaceEmpty } from "../support/helpers/new-workspace";
+import {
+  openGlobalNewWorkspaceComposer,
+  submitNewWorkspaceEmpty,
+} from "../support/helpers/new-workspace";
 
 const test = base.extend<{
   seedForkWorkspace: (options: MockAgentOptions) => Promise<MockAgentWorkspace>;
@@ -123,6 +126,66 @@ test.describe("Assistant fork menu", () => {
     });
     await expect(agentTab).toHaveAttribute("aria-selected", "false");
     await expectChatHistoryAttachment(page);
+  });
+
+  test("creates and forks with No project even when a checkout is available", async ({
+    page,
+    seedForkWorkspace,
+  }) => {
+    const session = await seedForkWorkspace({
+      repoPrefix: "fork-placement-",
+      title: "Existing project",
+    });
+    const { workspaceGit, agent } = session.connection;
+    const projectIds = async () =>
+      (await workspaceGit.listProjects()).projects.map((p) => p.projectId).sort();
+    const before = await projectIds();
+    const created: string[] = [];
+    const create = async () => {
+      await submitNewWorkspaceEmpty(page);
+      await expect(page).toHaveURL(/\/workspace\//, { timeout: 30000 });
+      const { entries } = await workspaceGit.fetchWorkspaces();
+      const route = new URL(page.url()).pathname;
+      const ws = entries.find((entry) => route.endsWith("/workspace/" + entry.id));
+      if (!ws) throw new Error("Created workspace missing from the directory");
+      created.push(ws.id);
+      expect(ws.projectId).toBe("");
+      return ws;
+    };
+
+    try {
+      await openAgentRoute(page, session);
+      await openGlobalNewWorkspaceComposer(page);
+      await page.getByRole("button", { name: "Workspace project", exact: true }).click();
+      await page.getByTestId("new-workspace-no-project").click();
+      const first = await create();
+      const mock = await agent.createAgent({
+        provider: "mock",
+        model: "ten-second-stream",
+        modeId: "load-test",
+        workspaceId: first.id,
+        cwd: first.workspaceDirectory,
+        initialPrompt: "emit 1 coalesced agent stream updates for a scratch fork.",
+      });
+      await openAgentRoute(page, { workspaceId: first.id, agentId: mock.id });
+      await awaitAssistantMessage(page);
+      await agent.waitForFinish(mock.id, 45000);
+      await forkMostRecentAssistantTurnToNewWorkspace(page);
+      await expectChatHistoryAttachment(page);
+      await expect(
+        page.getByRole("button", { name: "Workspace project", exact: true }),
+      ).toContainText("No project");
+      const second = await create();
+      await expect(
+        page.getByTestId("user-message").filter({ hasText: "Chat history" }).last(),
+      ).toBeVisible({ timeout: 30000 });
+      expect(second.id).not.toBe(first.id);
+      expect(second.workspaceDirectory).not.toBe(first.workspaceDirectory);
+      expect(await projectIds()).toEqual(before);
+    } finally {
+      await openAgentRoute(page, session);
+      for (const id of created) await workspaceGit.archiveWorkspace(id);
+    }
   });
 
   test("keeps the fork attachment after submitting an existing-workspace draft tab", async ({

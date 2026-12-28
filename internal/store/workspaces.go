@@ -53,6 +53,11 @@ type WorkspaceRecord struct {
 	ParentWorkspaceID string `json:"parentWorkspaceId,omitempty"`
 }
 
+// IsManagedDirectory distinguishes a standalone workspace from an orphaned checkout.
+func (ws WorkspaceRecord) IsManagedDirectory() bool {
+	return ws.ProjectID == "" && ws.IsBySpaceOwnedDirectory
+}
+
 // UntrustedSource records the change request a workspace was checked out from.
 //
 // It is defined here because the workspace record persists it and the workspace package depends on the store.
@@ -243,6 +248,9 @@ func (s *ProjectStore) EnsureWorkspaceForCwd(cwd string) (ProjectRecord, Workspa
 		}
 		if pIdx := findProjectIndex(projects, ws.ProjectID); pIdx >= 0 {
 			return projects[pIdx], ws, nil
+		}
+		if ws.IsManagedDirectory() {
+			return ProjectRecord{}, ws, nil
 		}
 		if orphanActive < 0 {
 			orphanActive = i

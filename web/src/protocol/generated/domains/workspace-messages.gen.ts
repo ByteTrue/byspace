@@ -1019,7 +1019,11 @@ export interface WorkspaceCreateRequest {
   source: WorkspaceCreateRequestSource;
 }
 
-export type WorkspaceCreateRequestSource = WorkspaceCreateRequestSourceDirectory | WorkspaceCreateRequestSourceWorktree;
+export type WorkspaceCreateRequestSource = WorkspaceCreateRequestSourceManagedDirectory | WorkspaceCreateRequestSourceDirectory | WorkspaceCreateRequestSourceWorktree;
+
+export interface WorkspaceCreateRequestSourceManagedDirectory {
+  kind: "managed_directory";
+}
 
 export interface WorkspaceCreateRequestSourceDirectory {
   kind: "directory";
@@ -6890,6 +6894,12 @@ const __contract: __ProtocolContract = {
       "discriminator": "kind",
       "variants": [
         {
+          "name": "WorkspaceCreateRequestSourceManagedDirectory",
+          "tags": [
+            "managed_directory",
+          ],
+        },
+        {
           "name": "WorkspaceCreateRequestSourceDirectory",
           "tags": [
             "directory",
@@ -6900,6 +6910,19 @@ const __contract: __ProtocolContract = {
           "tags": [
             "worktree",
           ],
+        },
+      ],
+    },
+    "WorkspaceCreateRequestSourceManagedDirectory": {
+      "kind": "object",
+      "unknownKeys": "strict",
+      "fields": [
+        {
+          "name": "kind",
+          "type": {
+            "kind": "literal",
+            "value": "managed_directory",
+          },
         },
       ],
     },

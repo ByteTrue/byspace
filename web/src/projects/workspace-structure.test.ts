@@ -39,6 +39,19 @@ function workspace(id: string, projectId: string, root: string): WorkspaceDescri
 }
 
 describe("buildWorkspaceStructureProjects", () => {
+  test("groups projectless workspaces without inventing a host project placement", () => {
+    const groups = buildWorkspaceStructureProjects({
+      sessions: [
+        {
+          serverId: "host-a",
+          projects: [],
+          workspaces: [workspace("one", "", ""), workspace("two", "", "")],
+        },
+      ],
+    });
+    expect(groups).toMatchObject([{ hosts: [], workspaceKeys: ["host-a:one", "host-a:two"] }]);
+  });
+
   test("groups the same project key across hosts and keeps host-local ids", () => {
     const key = "remote:github.com/acme/app";
     const result = buildWorkspaceStructureProjects({

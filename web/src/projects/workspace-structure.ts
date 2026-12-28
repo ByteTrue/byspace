@@ -2,6 +2,9 @@ import { HOME_PROJECT_VIEW_KEY, isHomeWorkspace } from "@/chief/home-workspace";
 import type { ProjectDescriptor, WorkspaceDescriptor } from "@/stores/session-store";
 import { projectDisplayNameFromProjectId } from "@/utils/project-display-name";
 
+// Sidebar grouping only. No project or host placement exists for these rows.
+export const NO_PROJECT_VIEW_KEY = "no-project";
+
 export interface WorkspaceStructureHostPlacement {
   serverId: string;
   projectId: string;
@@ -151,8 +154,27 @@ export function buildWorkspaceStructureProjects(input: {
   for (const session of input.sessions) {
     const workspaces = workspacesByServer.get(session.serverId) ?? [];
     for (const workspace of workspaces) {
-      const viewKey = viewKeyByServerProjectId.get(session.serverId)?.get(workspace.projectId);
+      const viewKey =
+        workspace.projectId === ""
+          ? NO_PROJECT_VIEW_KEY
+          : viewKeyByServerProjectId.get(session.serverId)?.get(workspace.projectId);
       if (!viewKey) continue;
+      if (viewKey === NO_PROJECT_VIEW_KEY) {
+        getOrCreate(
+          byProject,
+          viewKey,
+          (): ProjectDraft => ({
+            viewKey,
+            projectKey: null,
+            projectName: "",
+            hasCustomName: false,
+            projectKind: "directory",
+            iconWorkingDir: "",
+            hosts: new Map<string, WorkspaceStructureHostPlacement>(),
+            workspaces: [],
+          }),
+        );
+      }
       byProject.get(viewKey)?.workspaces.push({
         workspaceId: workspace.id,
         workspaceName: workspace.name,

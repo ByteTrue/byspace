@@ -1386,6 +1386,7 @@ export const en = {
     },
   },
   newWorkspace: {
+    noProject: "No project",
     title: "New workspace",
     create: "Create",
     isolation: {

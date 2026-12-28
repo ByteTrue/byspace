@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { ComboboxOption as ComboboxOptionType } from "@/widgets/combobox";
 import { isHomeProjectViewKey } from "@/chief/home-workspace";
 import { isWorkspaceArchivePending } from "@/contexts/session-workspace-upserts";
@@ -19,9 +20,11 @@ import {
   type ProjectSelectionContext,
 } from "./project-selection";
 
+export const NO_PROJECT_OPTION_ID = "no-project";
 const PROJECT_OPTION_PREFIX = "project:";
 
 interface NewWorkspaceProjectPickerInput {
+  noProject?: boolean;
   selectedServerId: string;
   projects: HostProjectListItem[];
   routeProject: HostProjectListItem | null;
@@ -84,12 +87,14 @@ function hasPendingArchiveForProject(input: {
 }
 
 export function useNewWorkspaceProjectPicker({
+  noProject,
   selectedServerId,
   projects,
   routeProject,
   routeProjectContextViewKey,
   lastActiveProject,
 }: NewWorkspaceProjectPickerInput): NewWorkspaceProjectPickerState {
+  const { t } = useTranslation();
   const selectableProjects = useMemo(
     () =>
       projects.filter(
@@ -129,6 +134,7 @@ export function useNewWorkspaceProjectPicker({
   );
   const selectionContext = useMemo<ProjectSelectionContext>(
     () => ({
+      noProject,
       contextKey: selectionContextKey,
       manualContextKey: manualSelectionContextKey,
       selectedServerId,
@@ -147,6 +153,7 @@ export function useNewWorkspaceProjectPicker({
       initialProject,
       lastActiveProject,
       manualSelectionContextKey,
+      noProject,
       routeProject,
       selectableProjects,
       selectedServerId,
@@ -164,12 +171,20 @@ export function useNewWorkspaceProjectPicker({
 
   const activeSelection = reconcileProjectSelection(projectSelection, selectionContext);
   const selectedProject = resolveProjectSelection(activeSelection, selectionContext);
-  const { options: projectPickerOptions, projectByOptionId } = useMemo(
+  const { options, projectByOptionId } = useMemo(
     () => computeProjectOptionData(selectableProjects),
     [selectableProjects],
   );
   const handleSelectProjectOption = useCallback(
     (id: string) => {
+      if (id === NO_PROJECT_OPTION_ID) {
+        setProjectSelection({
+          source: "managed",
+          contextKey: manualSelectionContextKey,
+          project: null,
+        });
+        return;
+      }
       const project = projectByOptionId.get(id);
       if (!project) return;
       setProjectSelection({
@@ -187,16 +202,21 @@ export function useNewWorkspaceProjectPicker({
     selectedSourceDirectory: selectedProject
       ? getHostProjectSourceDirectory(selectedProject, selectedServerId)
       : null,
-    projectPickerOptions,
+    projectPickerOptions: [
+      { id: NO_PROJECT_OPTION_ID, label: t("newWorkspace.noProject") },
+      ...options,
+    ],
     projectByOptionId,
-    selectedProjectOptionId: selectedProject ? projectOptionId(selectedProject.viewKey) : "",
-    projectTriggerLabel: selectedProject?.projectName ?? "Choose project",
+    selectedProjectOptionId: selectedProject
+      ? projectOptionId(selectedProject.viewKey)
+      : NO_PROJECT_OPTION_ID,
+    projectTriggerLabel: selectedProject?.projectName ?? t("newWorkspace.noProject"),
     handleSelectProjectOption,
     // A manual pick or a routed project pins the project: the host picker must
     // only offer hosts that have it. An automatically carried-over project
     // (last-active / fallback) must not restrict the host list.
     isProjectSelectionLocked:
-      projectSelection.source === "manual" ||
-      (projectSelection.source === "initial" && selectionContext.initialProjectSource === "route"),
+      activeSelection.source === "manual" ||
+      (activeSelection.source === "initial" && selectionContext.initialProjectSource === "route"),
   };
 }

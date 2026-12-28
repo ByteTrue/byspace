@@ -2367,7 +2367,7 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 			continue
 		}
 		prj, ok := prjByID[ws.ProjectID]
-		if !ok || prj.ArchivedAt != nil {
+		if !ok && !ws.IsManagedDirectory() || prj.ArchivedAt != nil {
 			continue
 		}
 		if checker != nil && !checker.allowsWorkspace(ws.WorkspaceID) {
@@ -2530,9 +2530,14 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 		return
 	}
 
+	isolation := "local"
 	cwd := firstNonEmptyTrimmed(req.Source.Path, req.Cwd)
+	if req.Source.Kind == "managed_directory" {
+		cwd = firstNonEmptyTrimmed(cwd, req.Source.Cwd)
+		isolation = "managed"
+	}
 	result, err := s.commands().createWorkspace(ctx, workspaceCreateInput{
-		Isolation:   "local",
+		Isolation:   isolation,
 		Path:        cwd,
 		ProjectID:   req.Source.ProjectID,
 		FirstAgent:  firstAgent,
@@ -4641,6 +4646,9 @@ func buildWorkspaceDescriptorWithMissing(ws store.WorkspaceRecord, prj store.Pro
 		projectDisplayName = strings.TrimSpace(*prj.CustomName)
 	}
 	projectKind := prj.Kind
+	if ws.IsManagedDirectory() {
+		projectKind = "directory"
+	}
 	if projectKind != "git" && projectKind != "non_git" && projectKind != "directory" {
 		projectKind = "git"
 	}
@@ -4710,6 +4718,9 @@ func buildWorkspaceDescriptorWithMissing(ws store.WorkspaceRecord, prj store.Pro
 			"workspaceName": name,
 			"checkout":      buildProjectCheckoutPayload(ws.Cwd, ws, projectKind == "git" && workspaceKind != "directory"),
 		},
+	}
+	if ws.IsManagedDirectory() {
+		delete(out, "project")
 	}
 	if len(labels) > 0 {
 		out["labels"] = labels
