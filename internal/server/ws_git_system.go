@@ -2058,6 +2058,12 @@ func promptPreview(text string) string {
 
 func (s *Server) loadDaemonConfigView() (map[string]any, error) {
 	cfg := withLifecycleSettingsView(s.store.LoadDaemonConfig())
+	// Hand edits can leave an invalid value on disk even under a valid environment override.
+	if raw, present := cfg["trustedProxies"]; present {
+		if _, err := parsePasswordProxies(raw); err != nil {
+			delete(cfg, "trustedProxies")
+		}
+	}
 	cfg = withDaemonNetworkView(cfg, s.listenIntent(s.store.PersistedListenAddr()))
 	return withDaemonRelayConfigView(cfg)
 }

@@ -209,6 +209,11 @@ func flattenedConfigPaths(cfg map[string]any, prefix string) map[string]any {
 			if path != "" {
 				full = path + "." + key
 			}
+			// A masked, malformed proxy value must not contribute arbitrary report paths.
+			if full == "daemon.trustedProxies" {
+				out[full] = value
+				continue
+			}
 			if child, ok := value.(map[string]any); ok {
 				walk(child, full)
 				continue

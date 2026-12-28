@@ -29,13 +29,16 @@ func newProxyConfigFixture(t *testing.T) *Server {
 func TestTrustedProxiesRejectInvalidWrite(t *testing.T) {
 	srv := newProxyConfigFixture(t)
 	t.Setenv("BYSPACE_TRUSTED_PROXIES", "false")
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	ws, _ := newOwnerTestServer(t, srv).dialAndReadHello(t, ctx, nil)
 	path := filepath.Join(srv.HomeDir(), "config.json")
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, value := range []any{42, false, nil, "loopback", map[string]any{}, []any{true}, []any{""}, []any{"loopback", "private-marker/99"}} {
-		response := availabilityRPC(t, srv, t.Context(), "daemon.config.set.request", map[string]any{"config": map[string]any{"trustedProxies": value}})
+		response := hostRPCRequest(t, ctx, ws, map[string]any{"type": "daemon.config.set.request", "requestId": "reject-proxy", "config": map[string]any{"trustedProxies": value}}, "daemon.config.set.response")
 		message, _ := response["error"].(string)
 		if !strings.Contains(message, "trustedProxies") {
 			t.Fatalf("missing validation error for %T", value)
@@ -154,5 +157,35 @@ func TestTrustedProxiesValidWrites(t *testing.T) {
 		if !valuesEqual(saved["trustedProxies"], value) {
 			t.Fatal("config did not round-trip")
 		}
+	}
+}
+
+func TestTrustedProxiesRedactMaskedInvalidSetting(t *testing.T) {
+	srv := newProxyConfigFixture(t)
+	t.Setenv("BYSPACE_TRUSTED_PROXIES", "false")
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	ws, _ := newOwnerTestServer(t, srv).dialAndReadHello(t, ctx, nil)
+	invalid := map[string]any{"private-marker": true}
+	if err := srv.Store().SaveDaemonConfig(map[string]any{"trustedProxies": invalid}); err != nil {
+		t.Fatal(err)
+	}
+	report := reloadConfig(t, ctx, ws)
+	overrides := report["overrideControlledPaths"].([]any)
+	if !slices.Equal(overrides, []any{"daemon.trustedProxies"}) {
+		t.Error("override report must name only the setting")
+	}
+	view := readDaemonConfig(t, ctx, ws)
+	if _, present := view["trustedProxies"]; present {
+		t.Error("invalid persisted setting returned in config")
+	}
+	request := map[string]any{"type": "daemon.config.set.request", "requestId": "invalid-masked", "config": map[string]any{"trustedProxies": 42}}
+	failed := hostRPCRequest(t, ctx, ws, request, "daemon.config.set.response")
+	if failed["error"] == nil {
+		t.Fatal("invalid patch accepted")
+	}
+	config := failed["config"].(map[string]any)
+	if _, present := config["trustedProxies"]; present {
+		t.Error("invalid persisted setting returned in rejection")
 	}
 }
