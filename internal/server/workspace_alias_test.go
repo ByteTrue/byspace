@@ -72,3 +72,23 @@ func testExternalCheckoutAlias(t *testing.T, link func(*testing.T, string, strin
 		})
 	}
 }
+
+func TestCatalogPauseCoversRelativeWorkspace(t *testing.T) {
+	home := t.TempDir()
+	t.Chdir(home)
+	srv := newIsolatedTestServer(t, home)
+	root := filepath.Join(srv.worktreesBaseDir(), "repo", "slug")
+	if err := os.MkdirAll(filepath.Join(root, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resume, err := srv.pauseCheckoutProbes(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resume()
+	relative := filepath.Join("worktrees", "repo", "slug", "nested")
+	if _, finish := srv.beginCheckoutProbe(t.Context(), relative); finish != nil {
+		finish()
+		t.Fatal("relative path started a probe during checkout removal")
+	}
+}

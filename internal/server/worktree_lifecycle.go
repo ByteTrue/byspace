@@ -19,7 +19,11 @@ func worktreeLifecycleKey(path string) string {
 // Only genuinely missing components can be reconstructed from an ancestor.
 // Locks still need a stable fallback key, but cleanup must respect an unknown identity.
 func resolveLifecyclePath(path string) (string, bool) {
-	key := filepath.Clean(path)
+	// Match the store's absolute cwd before taking the activation lock.
+	key, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path), false
+	}
 	known := false
 	// Resolve the nearest existing ancestor, then reattach the missing suffix. Resolving only the
 	// complete path gives a new worktree different keys before and after creation under a symlinked parent.
