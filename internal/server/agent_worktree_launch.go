@@ -93,7 +93,7 @@ func (s *Server) createAgentWorktree(ctx context.Context, repo string, req *agen
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
-	if err := s.checkWorktreeTarget(path, true); err != nil {
+	if err := s.checkWorktreeTarget(path, createWorktreeTarget); err != nil {
 		return nil, err
 	}
 	launch := &agentWorktreeLaunch{repo: repo}

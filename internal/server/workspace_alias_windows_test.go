@@ -33,25 +33,21 @@ func checkoutJunction(t *testing.T, alias, real string) {
 }
 
 func TestArchiveKeepsNestedJunctionReference(t *testing.T) {
-	testArchiveWithJunctionReference(t, false)
+	testArchiveWithJunctionReference(t, func(_, path string) string { return path })
 }
 
 func TestArchiveKeepsUnresolvedJunctionReference(t *testing.T) {
-	testArchiveWithJunctionReference(t, true)
+	testArchiveWithJunctionReference(t, func(alias, _ string) string { return alias })
 }
 
-func testArchiveWithJunctionReference(t *testing.T, unresolved bool) {
+func testArchiveWithJunctionReference(t *testing.T, target func(alias, path string) string) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	path := filepath.Join(srv.worktreesBaseDir(), "repo", "stale")
 	if err := os.MkdirAll(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	alias := filepath.Join(t.TempDir(), "alias")
-	target := path
-	if unresolved {
-		target = alias
-	}
-	checkoutJunction(t, alias, target)
+	checkoutJunction(t, alias, target(alias, path))
 	if err := os.Mkdir(filepath.Join(path, "nested"), 0o755); err != nil {
 		t.Fatal(err)
 	}

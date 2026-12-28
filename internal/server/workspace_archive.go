@@ -346,20 +346,27 @@ func (s *Server) removeArchivedWorktree(ctx context.Context, rec store.Workspace
 	return nil
 }
 
+type worktreeAction string
+
+const (
+	createWorktreeTarget worktreeAction = "create"
+	removeWorktreeTarget worktreeAction = "remove"
+)
+
 func (s *Server) checkWorktreeCleanupTarget(target worktreeCleanupTarget) error {
-	return s.checkWorktreeTarget(target.path, false)
+	return s.checkWorktreeTarget(target.path, removeWorktreeTarget)
 }
 
-func (s *Server) checkWorktreeTarget(path string, creating bool) error {
+func (s *Server) checkWorktreeTarget(path string, action worktreeAction) error {
 	ownership := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), path)
 	if !ownership.Owned || !pathutil.AreEquivalent(ownership.Path, path) {
-		return errors.New("refusing to remove worktree outside BySpace management: " + path)
+		return fmt.Errorf("refusing to %s worktree outside BySpace management: %s", action, path)
 	}
 	records, err := s.store.ListWorkspaces()
 	if err != nil {
 		return errors.New("cannot read workspaces: " + err.Error())
 	}
-	references := checkoutReferences(path, creating)
+	references := checkoutReferences(path, action)
 	if anyWorkspaceReferences(records, references) {
 		return errWorktreeStillReferenced
 	}
@@ -370,7 +377,7 @@ func (s *Server) checkWorktreeTarget(path string, creating bool) error {
 // still hold the checkout during an earlier Agent or sibling workspace close.
 // Do not wait here: this can run from the close callback itself.
 func (s *Server) checkDirectoryWriters(path string) error {
-	return s.checkWriters(checkoutReferences(path, false))
+	return s.checkWriters(checkoutReferences(path, removeWorktreeTarget))
 }
 
 func (s *Server) checkWriters(references func(string) bool) error {
@@ -412,7 +419,7 @@ func (s *Server) deleteWorktreeCleanupTarget(ctx context.Context, target worktre
 
 // An unknown reference must prevent deletion. During creation the caller
 // has already verified the destination is absent, so only matching paths block.
-func checkoutReferences(path string, creating bool) func(string) bool {
+func checkoutReferences(path string, action worktreeAction) func(string) bool {
 	root := worktreeLifecycleKey(path)
 	return func(cwd string) bool {
 		if pathutil.IsWithin(path, cwd) {
@@ -420,7 +427,7 @@ func checkoutReferences(path string, creating bool) func(string) bool {
 		}
 		resolved, known := resolveLifecyclePath(cwd)
 		if !known {
-			return !creating
+			return action != createWorktreeTarget
 		}
 		return pathutil.IsWithin(root, resolved)
 	}
@@ -432,7 +439,7 @@ func checkoutReferences(path string, creating bool) func(string) bool {
 // the workspace it wants archived, and the directory only becomes garbage when nothing else (for
 // example a second workspace created on the same checkout) still uses it.
 func worktreeStillReferenced(records []store.WorkspaceRecord, path string) bool {
-	return anyWorkspaceReferences(records, checkoutReferences(path, false))
+	return anyWorkspaceReferences(records, checkoutReferences(path, removeWorktreeTarget))
 }
 
 func anyWorkspaceReferences(records []store.WorkspaceRecord, references func(string) bool) bool {
