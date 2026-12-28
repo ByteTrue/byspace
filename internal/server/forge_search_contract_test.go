@@ -33,7 +33,7 @@ func TestForgeSearchNativeNumberContract(t *testing.T) {
 			testutil.IsolateFileGit(t)
 			srv := newIsolatedTestServer(t, t.TempDir())
 			repo := forgefixture.Repo(t, "https://"+fixture.host+"/acme/app.git", "feature")
-			forgefixture.Install(t, fixture.binary, []forgefixture.Rule{
+			installForgeSearchCLI(t, fixture.binary, []forgefixture.Rule{
 				{Args: fixture.issueArgs, Prefix: true, Stdout: "[" + fixture.issue + "]"},
 				{Args: fixture.prArgs, Prefix: true, Stdout: "[" + fixture.pr + "]"},
 				{Args: fixture.authArgs},
@@ -65,7 +65,17 @@ func TestForgeSearchNativeNumberContract(t *testing.T) {
 					t.Fatalf("%s rows: %+v", kind, items)
 				}
 				item := items[0]
-				if item.Kind != kind || item.Number != 7 || item.Title != title || item.Forge != fixture.forge || item.URL == "" {
+				path := map[string]string{"github": "pull", "gitlab": "-/merge_requests", "gitea": "pulls"}[fixture.forge]
+				if kind == "issue" {
+					path = "issues"
+					if fixture.forge == "gitlab" {
+						path = "-/issues"
+					}
+				}
+				wantURL := "https://" + fixture.host + "/acme/app/" + path + "/7"
+				wrongIdentity := item.Kind != kind || item.Number != 7 || item.Forge != fixture.forge
+				wrongDisplay := item.Title != title || item.URL != wantURL
+				if wrongIdentity || wrongDisplay {
 					t.Errorf("expected %s %s #7 for %s, got %+v", kind, title, fixture.forge, item)
 				}
 			}
@@ -73,6 +83,12 @@ func TestForgeSearchNativeNumberContract(t *testing.T) {
 			if len(both) != 2 {
 				t.Fatalf("combined rows: %+v", both)
 			}
+			byKind := make(map[string][]workspace.ForgeSearchItem)
+			for _, item := range both {
+				byKind[item.Kind] = append(byKind[item.Kind], item)
+			}
+			check(byKind["issue"], "issue", "Issue")
+			check(byKind["change_request"], "change_request", "Change")
 			check(request([]string{"issue"}), "issue", "Issue")
 			check(request([]string{"change_request"}), "change_request", "Change")
 		})
@@ -106,7 +122,7 @@ func TestForgeSearchEnterpriseHostContract(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			forgefixture.Install(t, "gh", rules)
+			installForgeSearchCLI(t, "gh", rules)
 			sink := &recordingSink{}
 			srv.handleForgeParityOps(t.Context(), sink, "forge.search.request", raw)
 			payload := lastSessionPayload[struct {
@@ -125,5 +141,17 @@ func TestForgeSearchEnterpriseHostContract(t *testing.T) {
 				t.Fatalf("signed-out search: %+v", payload)
 			}
 		})
+	}
+}
+
+// Shadow all forge CLIs so an unexpected adapter cannot invoke a host CLI.
+func installForgeSearchCLI(t *testing.T, expected string, rules []forgefixture.Rule) {
+	t.Helper()
+	for _, binary := range []string{"gh", "glab", "tea"} {
+		if binary == expected {
+			forgefixture.Install(t, binary, rules)
+		} else {
+			forgefixture.Install(t, binary, nil)
+		}
 	}
 }

@@ -1,6 +1,6 @@
 # Workspace behavior ledger
 
-Pins and state definitions follow the audit index. All evidence here is source inspection, including test cases. No daemon, provider or Git mutation was exercised. A ticket on an S row means a regression constraint, with no feature rewrite proposed. Paths below use these roots, with extensions shown except for the named aliases.
+Pins and state definitions follow the audit index. All evidence here is source inspection, including test cases. No daemon, provider or Git mutation was exercised. A ticket on an S row means a regression constraint, with no feature rewrite proposed. Paths below use these roots, with extensions shown except for the named aliases. [W-P forge contract evidence](forge-contract-evidence.md) records the fixture results and the W-AJ handoff.
 
 | Side     | Prefix or alias               | Path                                                                                                                            |
 | -------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
