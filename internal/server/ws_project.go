@@ -1681,11 +1681,25 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	if err != nil {
 		return store.WorkspaceRecord{}, store.ProjectRecord{}, err
 	}
+	rollback := func() error {
+		if intent.Kind != workspace.IntentCheckoutBranch {
+			return workspace.RemoveWorktreeFromDisk(ctx, wtPath)
+		}
+		// The lifecycle lock is held through registration. Roll back a clean,
+		// unreferenced checkout through the same guard as ordinary archive.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		return s.deleteWorktreeCleanupTarget(cleanupCtx, worktreeCleanupTarget{repoRoot: projectRoot, path: wtPath})
+	}
 	if conflict, cErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, branch, prj.RootPath, ""); cErr != nil {
-		_ = workspace.RemoveWorktreeFromDisk(ctx, wtPath)
+		if cleanupErr := rollback(); cleanupErr != nil && intent.Kind == workspace.IntentCheckoutBranch {
+			return store.WorkspaceRecord{}, store.ProjectRecord{}, errors.Join(cErr, cleanupErr)
+		}
 		return store.WorkspaceRecord{}, store.ProjectRecord{}, cErr
 	} else if conflict != nil {
-		_ = workspace.RemoveWorktreeFromDisk(ctx, wtPath)
+		if cleanupErr := rollback(); cleanupErr != nil && intent.Kind == workspace.IntentCheckoutBranch {
+			return store.WorkspaceRecord{}, store.ProjectRecord{}, errors.Join(conflict, cleanupErr)
+		}
 		return store.WorkspaceRecord{}, store.ProjectRecord{}, conflict
 	}
 
@@ -1736,11 +1750,23 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 		// observers (like broadcastCheckoutStatusUpdate below) cannot announce "done" first.
 		s.markPendingInitialAgent(wsRec.WorkspaceID)
 	}
-	if err := s.store.UpsertWorkspace(wsRec); err != nil {
+	register := func() error { return s.store.UpsertWorkspace(wsRec) }
+	if intent.Kind == workspace.IntentCheckoutBranch {
+		err = workspace.WithCheckoutMutation(ctx, projectRoot, func() error {
+			head, err := workspace.Git(ctx, wtPath, "symbolic-ref", "--quiet", "HEAD")
+			if err != nil || head != "refs/heads/"+branch {
+				return fmt.Errorf("cannot register checkout at %s: HEAD is no longer on branch %q", wtPath, branch)
+			}
+			return register()
+		})
+	} else {
+		err = register()
+	}
+	if err != nil {
 		if statusOverride == bucketRunning {
 			s.clearPendingInitialAgent(wsRec.WorkspaceID)
 		}
-		cleanupErr := workspace.RemoveWorktreeFromDisk(ctx, wtPath)
+		cleanupErr := rollback()
 		if cleanupErr != nil {
 			cleanupErr = fmt.Errorf("remove unregistered worktree %s: %w", wtPath, cleanupErr)
 		}

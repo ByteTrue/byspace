@@ -66,7 +66,7 @@ func checkoutExistingBranch(ctx context.Context, repoCwd, worktreesBaseDir, slug
 	return path, branch, nil
 }
 
-func remoteCheckoutStart(ctx context.Context, cwd, branch string) (ref, track string, err error) {
+func remoteCheckoutStart(ctx context.Context, cwd, branch string) (string, string, error) {
 	remotes, err := runGit(ctx, cwd, "remote")
 	if err != nil {
 		return "", "", err
@@ -91,6 +91,7 @@ func remoteCheckoutStart(ctx context.Context, cwd, branch string) (ref, track st
 	if ctx.Err() != nil {
 		return "", "", ctx.Err()
 	}
+	var ref string
 	for _, name := range remoteNames {
 		candidate := "refs/remotes/" + name + "/" + branch
 		out, err := runGit(ctx, cwd, "for-each-ref", "--format=%(refname)%00%(symref)", candidate)
