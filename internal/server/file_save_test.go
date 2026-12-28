@@ -58,7 +58,7 @@ func TestEditorSaveReportsMissingWithoutRecreatingFile(t *testing.T) {
 	if err := os.Rename(replacement, disk); err != nil {
 		t.Fatal(err)
 	}
-	f.srv.PollSubscriptionsOnce(f.ctx)
+
 	update := readUntilSessionType(t, f.ctx, f.scopedWS, "fs.file.update", "")
 	ready, _ := update["version"].(map[string]any)
 	restored, _ := ready["revision"].(string)
@@ -94,7 +94,6 @@ func readSaveAndObservation(t *testing.T, f *sessionScopeFixture, id, status str
 			if result["status"] != status {
 				t.Fatalf("%s: %+v", id, resp)
 			}
-			f.srv.PollSubscriptionsOnce(f.ctx)
 		}
 		if update, ok := matchSessionFrame(frame, "fs.file.update", ""); ok && update["subscriptionId"] == "watch" {
 			observed, _ = update["version"].(map[string]any)
