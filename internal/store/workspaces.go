@@ -25,6 +25,7 @@ type WorkspaceRecord struct {
 	// UntrustedSource marks a workspace checked out from someone else's change request. Its
 	// byspace.json belongs to that author, so setup and scripts stay blocked until the user
 	// explicitly allows them (`workspace.setup` clears it).
+	ApprovedSource               *UntrustedSource `json:"approvedSource,omitempty"`
 	UntrustedSource              *UntrustedSource `json:"untrustedSource,omitempty"`
 	DisplayName                  string           `json:"displayName"`
 	Branch                       *string          `json:"branch"`
@@ -95,6 +96,7 @@ func activeDirectoryConflict(ws WorkspaceRecord, absCwd, targetBranch string) *W
 //
 // It is defined here because the workspace record persists it and the workspace package depends on the store.
 type UntrustedSource struct {
+	CheckoutID     string `json:"checkoutId,omitempty"`
 	Kind           string `json:"kind"` // "change_request"
 	Forge          string `json:"forge"`
 	Number         int    `json:"number"`
@@ -841,6 +843,10 @@ func (s *ProjectStore) RestoreWorkspace(record WorkspaceRecord) (ProjectRecord, 
 		return ProjectRecord{}, WorkspaceRecord{}, fmt.Errorf("workspace changed during recovery: %s", record.WorkspaceID)
 	}
 	// Placement was re-probed outside the transaction. Keep metadata committed while Git ran.
+	// Recovery may add checkout evidence, but absence never grants consent.
+	if current.UntrustedSource == nil && record.UntrustedSource.IsBlocked() {
+		current.UntrustedSource = record.UntrustedSource
+	}
 	current.Kind, current.DisplayName, current.Branch = record.Kind, record.DisplayName, record.Branch
 	current.BranchAutoNameEligible = record.BranchAutoNameEligible
 	current.WorktreeRoot, current.MainRepoRoot = record.WorktreeRoot, record.MainRepoRoot

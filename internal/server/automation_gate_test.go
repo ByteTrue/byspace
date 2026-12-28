@@ -3,9 +3,13 @@ package server
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
 // A worktree from someone else's PR must refuse setup: its byspace.json is that author's code.
@@ -113,5 +117,141 @@ func TestSetupProgressNamesTheBlockingChangeRequest(t *testing.T) {
 	// A run with no gate must not send the key at all.
 	if blockedSourcePayload(nil) != nil {
 		t.Fatal("no gate must produce no blockedSource")
+	}
+}
+
+func testCheckoutAutomationAlias(t *testing.T, link func(*testing.T, string, string)) {
+	repo := t.TempDir()
+	gitInit(t, repo)
+	alias := filepath.Join(t.TempDir(), "alias")
+	link(t, alias, repo)
+	srv := newIsolatedTestServer(t, t.TempDir())
+	_, old, err := srv.store.EnsureWorkspaceForCwd(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, err := srv.store.ArchiveWorkspace(old.WorkspaceID, "2026-01-01T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := workspace.WorktreeMetadataPath(repo)
+	if err := os.MkdirAll(filepath.Dir(metadata), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(metadata, []byte(`{"version":2,"baseRefName":"main","untrustedSource":{"kind":"change_request","forge":"gitea","number":7,"headRepository":"unknown repository"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.unarchiveWorkspaceRecord(t.Context(), *archived); err != nil {
+		t.Fatal(err)
+	}
+	if blocked, _ := srv.automationBlocked(old.WorkspaceID); !blocked {
+		t.Fatal("restored session ignored checkout metadata")
+	}
+	status := &recordingSink{}
+	srv.handleWorkspaceSetupProject(t.Context(), status, "workspace.setup.get_status.request", request(t, map[string]any{"workspaceId": old.WorkspaceID, "requestId": "reconnect"}))
+	snapshot := decodeLastSessionPayload(t, status, "workspace.setup.get_status.response")["snapshot"].(map[string]any)
+	if snapshot["status"] != "blocked" {
+		t.Fatal(snapshot)
+	}
+	if _, err := srv.store.ArchiveWorkspace(old.WorkspaceID, "2026-01-02T00:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	created, err := (&commandPort{s: srv}).createWorkspace(t.Context(), workspaceCreateInput{Path: alias})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Workspace.WorkspaceID
+	if err := os.WriteFile(filepath.Join(repo, "byspace.json"), []byte(`{"worktree":{"setup":["echo approved > setup-ran"]},"scripts":{"dev":{"command":"echo bad > script-ran"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv.runWorkspaceSetup(id, alias, "main", []string{"echo bad > setup-ran"})
+	if _, err := srv.startWorkspaceScript(t.Context(), id, "dev"); err == nil || !strings.Contains(err.Error(), "PR #7") {
+		t.Fatalf("script denial: %v", err)
+	}
+	for _, name := range []string{"setup-ran", "script-ran"} {
+		if _, err := os.Stat(filepath.Join(repo, name)); !os.IsNotExist(err) {
+			t.Fatalf("unexpected %s: %v", name, err)
+		}
+	}
+	sink := &recordingSink{}
+	srv.handleWorkspaceSetupProject(t.Context(), sink, "workspace.setup.run.request", []byte(`{"requestId":"approve","workspaceId":"`+id+`"}`))
+	if response := decodeLastSessionPayload(t, sink, "workspace.setup.run.response"); response["started"] != true {
+		t.Fatalf("approval: %v", response)
+	}
+	srv.setupRunsMu.Lock()
+	run := srv.setupRuns[id]
+	srv.setupRunsMu.Unlock()
+	if run != nil {
+		select {
+		case <-run.done:
+		case <-time.After(10 * time.Second):
+			t.Fatal("setup timeout")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(repo, "setup-ran")); err != nil {
+		t.Fatal(err)
+	}
+	if blocked, _ := srv.automationBlocked(id); blocked {
+		t.Fatal("approved workspace still blocked")
+	}
+	meta := workspace.ReadWorktreeMetadata(repo)
+	meta.UntrustedSource.CheckoutID = "replacement"
+	if err := workspace.WriteWorktreeMetadata(repo, *meta); err != nil {
+		t.Fatal(err)
+	}
+	if blocked, _ := srv.automationBlocked(id); !blocked {
+		t.Fatal("approval followed a replacement checkout")
+	}
+}
+
+func TestGiteaCheckoutWithoutHeadIdentity(t *testing.T) {
+	bin := t.TempDir()
+	name, body := "tea", "#!/bin/sh\ncat \"$FIXTURE_PR\"\n"
+	if runtime.GOOS == "windows" {
+		name, body = "tea.cmd", "@type \"%FIXTURE_PR%\"\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	fixture := filepath.Join(bin, "pr.json")
+	if err := os.WriteFile(fixture, []byte(`{"head":{"ref":"incoming"},"base":{"ref":"main","repo":{"id":123}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FIXTURE_PR", fixture)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	repo := t.TempDir()
+	gitInit(t, repo)
+	git := func(args ...string) {
+		t.Helper()
+		if _, err := workspace.Git(t.Context(), repo, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const remote = "https://gitea.com/example/fixture.git"
+	git("remote", "add", "origin", remote)
+	git("config", "url."+filepath.ToSlash(repo)+".insteadOf", remote)
+	git("update-ref", "refs/heads/incoming", "HEAD")
+	srv := newIsolatedTestServer(t, t.TempDir())
+	rec, _, err := srv.createWorktreeWorkspaceWithSetup(t.Context(), repo, workspace.WorktreeIntentInput{WorktreeSlug: "review", Action: "checkout", CheckoutSource: &workspace.CheckoutSource{Kind: "change_request", Forge: "gitea", Number: 7}}, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := workspace.ReadWorktreeMetadata(rec.Cwd)
+	if meta == nil || !meta.UntrustedSource.IsBlocked() || meta.UntrustedSource.Number != 7 || meta.UntrustedSource.Forge != "gitea" || meta.UntrustedSource.HeadRepository != "unknown repository" {
+		t.Fatalf("missing checkout provenance: %+v", meta)
+	}
+	if err := os.WriteFile(filepath.Join(rec.Cwd, "byspace.json"), []byte(`{"worktree":{"setup":["echo bad > setup-ran"],"teardown":["exit 7"]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv.runWorkspaceSetup(rec.WorkspaceID, rec.Cwd, "incoming", workspace.ReadSetupCommands(rec.Cwd))
+	if _, err := os.Stat(filepath.Join(rec.Cwd, "setup-ran")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected setup: %v", err)
+	}
+	sink := &recordingSink{}
+	srv.handleWorkspaceMutation(t.Context(), sink, "workspace.archive.request", request(t, map[string]any{"workspaceId": rec.WorkspaceID, "requestId": "archive", "force": true}))()
+	result := decodeLastSessionPayload(t, sink, "workspace.archive.response")
+	if result["error"] != nil || result["directoryLeftBehind"] != nil || result["archivedAt"] == nil {
+		t.Fatalf("teardown was not skipped: %v", result)
 	}
 }

@@ -27,6 +27,29 @@ func ValidateProjectConfig(config map[string]any) error {
 		return nil
 	}
 
+	if raw, ok := config["worktree"]; ok {
+		wt, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("worktree: expected an object")
+		}
+		for _, name := range []string{"setup", "teardown"} {
+			value, present := wt[name]
+			if !present {
+				continue
+			}
+			switch commands := value.(type) {
+			case string:
+			case []any:
+				for i, command := range commands {
+					if _, ok := command.(string); !ok {
+						return fmt.Errorf("worktree.%s[%d]: expected a command string", name, i)
+					}
+				}
+			default:
+				return fmt.Errorf("worktree.%s: expected a string or an array of strings", name)
+			}
+		}
+	}
 	if raw, ok := config["setup"]; ok {
 		switch value := raw.(type) {
 		case nil:

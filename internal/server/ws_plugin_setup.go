@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -58,6 +59,18 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 		s.mu.Lock()
 		snap := s.setupSnapshots[req.WorkspaceID]
 		s.mu.Unlock()
+		// A restored workspace may have no in-memory run, or an old successful one.
+		if rec := s.findWorkspaceRecord(req.WorkspaceID); rec != nil && rec.ArchivedAt == nil {
+			if source, err := checkoutBlock(*rec); err != nil {
+				reason := err.Error()
+				snap = &setupSnapshot{WorkspaceID: req.WorkspaceID, Status: "failed", WorktreePath: rec.Cwd, Error: &reason}
+			} else if source != nil {
+				reason := workspace.AutomationBlockedError{Source: *source}.Error()
+				snap = &setupSnapshot{WorkspaceID: req.WorkspaceID, Status: "blocked", WorktreePath: rec.Cwd, Error: &reason, BlockedSource: source}
+			} else if snap != nil && snap.BlockedSource != nil {
+				snap = nil
+			}
+		}
 		// The wire shape, not the struct: marshalling the snapshot directly sends the Go field
 		// names ("Status", "Log" as `{}`) and the client's schema rejects the whole message, which
 		// leaves it with no snapshot at all — no setup entry in the header menu, no banner.
@@ -103,9 +116,22 @@ func (s *Server) handleWorkspaceSetupProject(ctx context.Context, sink frameSink
 
 	// An explicit setup request is the user's consent: they are asking for this worktree to be
 	// prepared, which is exactly the action the gate was waiting for ("Run setup to allow them").
-	// Clearing the source makes the same request work from here on.
-	if target.UntrustedSource != nil {
+	// Remember approval on this Workspace alone. The checkout marker survives reuse.
+	if target.ArchivedAt != nil {
+		_ = s.sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "started": false, "error": "workspace archived"})
+		return
+	}
+	source, err := checkoutBlock(*target)
+	if err != nil {
+		_ = s.sendSessionMsg(ctx, sink, "workspace.setup.run.response", map[string]any{"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "started": false, "error": err.Error()})
+		return
+	}
+	if source != nil {
 		updated, err := s.store.UpdateWorkspace(req.WorkspaceID, func(rec *store.WorkspaceRecord) error {
+			if rec.ArchivedAt != nil || rec.Cwd != target.Cwd || !sameSource(rec.UntrustedSource, target.UntrustedSource) {
+				return errors.New("workspace changed during approval")
+			}
+			rec.ApprovedSource = source
 			rec.UntrustedSource = nil
 			rec.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 			return nil
@@ -322,6 +348,9 @@ func (s *Server) executeWorkspaceSetup(run *workspaceSetupRun, workspaceID, cwd,
 		exitCode := 0
 		if err != nil {
 			exitCode = 1
+			if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() > 0 {
+				exitCode = cmd.ProcessState.ExitCode()
+			}
 		}
 		status := "completed"
 		if err != nil {
@@ -849,33 +878,24 @@ func isPortOpen(port int) bool {
 // The reason names the change request so the user knows what they are trusting if they allow it:
 // "Scripts are blocked for PR #123 from someone/fork" is actionable, "blocked" is not.
 func (s *Server) automationBlocked(workspaceID string) (bool, string) {
-	workspaces, err := s.store.ListWorkspaces()
-	if err != nil {
-		return false, ""
+	rec := s.findWorkspaceRecord(workspaceID)
+	if rec == nil || rec.ArchivedAt != nil {
+		return true, "workspace unavailable"
 	}
-	for _, ws := range workspaces {
-		if ws.WorkspaceID != workspaceID {
-			continue
-		}
-		if !ws.UntrustedSource.IsBlocked() {
-			return false, ""
-		}
-		return true, workspace.AutomationBlockedError{Source: *ws.UntrustedSource}.Error()
+	source, err := checkoutBlock(*rec)
+	if err != nil {
+		return true, err.Error()
+	}
+	if source != nil {
+		return true, workspace.AutomationBlockedError{Source: *source}.Error()
 	}
 	return false, ""
 }
 
-// untrustedSourceFor returns the change-request origin that blocked a workspace, if any.
 func (s *Server) untrustedSourceFor(workspaceID string) *store.UntrustedSource {
-	workspaces, err := s.store.ListWorkspaces()
-	if err != nil {
-		return nil
-	}
-	for _, ws := range workspaces {
-		if ws.WorkspaceID == workspaceID && ws.UntrustedSource.IsBlocked() {
-			source := *ws.UntrustedSource
-			return &source
-		}
+	if rec := s.findWorkspaceRecord(workspaceID); rec != nil {
+		source, _ := checkoutBlock(*rec)
+		return source
 	}
 	return nil
 }
@@ -892,7 +912,7 @@ func commandsPayload(commands []map[string]any) []map[string]any {
 	if commands == nil {
 		return []map[string]any{}
 	}
-	return commands
+	return slices.Clone(commands)
 }
 
 func blockedSourcePayload(source *store.UntrustedSource) any {

@@ -45,6 +45,7 @@ type WorktreeIntent struct {
 	ChangeRequestNumber int
 	HeadRef             string
 	BaseRefName         string
+	UnverifiedHead      bool
 	IsCrossRepository   bool
 	HeadRepository      string
 }
@@ -187,23 +188,16 @@ func resolveInputChangeRequest(input WorktreeIntentInput, workspaceForge string)
 
 // resolveChangeRequestIntent resolves the head ref for a change request.
 func resolveChangeRequestIntent(ctx context.Context, refName string, source CheckoutSource, repoRoot string, deps WorktreeIntentDeps) (WorktreeIntent, error) {
-	headRef := refName
-	isCrossRepository := false
-	headRepository := ""
+	// A client ref is a naming hint, never evidence of where the PR came from.
+	target, err := deps.changeRequestTarget(ctx, repoRoot, source.Number)
+	if err != nil {
+		return WorktreeIntent{}, err
+	}
+	headRef := target.HeadRef
 	if headRef == "" {
-		target, err := deps.changeRequestTarget(ctx, repoRoot, source.Number)
-		if err != nil {
-			return WorktreeIntent{}, err
-		}
-		headRef = target.HeadRef
-		isCrossRepository = target.IsCrossRepository
-		headRepository = target.HeadRepository
+		headRef = refName
 	}
-
-	baseRefName := ""
-	if target, err := deps.changeRequestTarget(ctx, repoRoot, source.Number); err == nil {
-		baseRefName = target.BaseRefName
-	}
+	baseRefName := target.BaseRefName
 	if baseRefName == "" {
 		if resolved, err := deps.DefaultBranch(ctx, repoRoot); err == nil {
 			baseRefName = resolved
@@ -216,8 +210,9 @@ func resolveChangeRequestIntent(ctx context.Context, refName string, source Chec
 		ChangeRequestNumber: source.Number,
 		HeadRef:             headRef,
 		BaseRefName:         baseRefName,
-		IsCrossRepository:   isCrossRepository,
-		HeadRepository:      headRepository,
+		UnverifiedHead:      target.UnverifiedHead,
+		IsCrossRepository:   target.IsCrossRepository,
+		HeadRepository:      target.HeadRepository,
 	}, nil
 }
 
@@ -225,6 +220,7 @@ func resolveChangeRequestIntent(ctx context.Context, refName string, source Chec
 type ChangeRequestCheckoutTarget struct {
 	HeadRef           string
 	BaseRefName       string
+	UnverifiedHead    bool
 	IsCrossRepository bool
 	HeadRepository    string
 }

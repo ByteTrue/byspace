@@ -235,6 +235,10 @@ func (c *commandPort) createWorkspace(ctx context.Context, input workspaceCreate
 			return workspaceCreateResult{}, err
 		}
 		changed := false
+		if source, err := checkoutBlock(ws); err == nil && !sameSource(source, ws.UntrustedSource) {
+			ws.UntrustedSource = source
+			changed = true
+		}
 		if title != nil {
 			ws.Title = title
 			changed = true

@@ -13,7 +13,9 @@ func defaultMain(context.Context, string) (string, error) { return "main", nil }
 // The client says what it wants across three loosely coupled fields; each combination has a
 // different meaning, and reading only refName collapses them all into "branch off refName".
 func TestResolveWorktreeIntent(t *testing.T) {
-	deps := WorktreeIntentDeps{Forge: "github", DefaultBranch: defaultMain}
+	deps := WorktreeIntentDeps{Forge: "github", DefaultBranch: defaultMain, ChangeRequestTarget: func(context.Context, string, string, int) (ChangeRequestCheckoutTarget, error) {
+		return ChangeRequestCheckoutTarget{HeadRef: "pr-head", BaseRefName: "main"}, nil
+	}}
 
 	cases := []struct {
 		name  string
@@ -178,5 +180,16 @@ func TestCreateWorktreeFromIntentUsesResolvedBranchName(t *testing.T) {
 	}
 	if cur, curErr := runGit(ctx, checkoutPath, "branch", "--show-current"); curErr != nil || cur != "existing-feature" {
 		t.Fatalf("checked out existing branch = %q (%v), want existing-feature", cur, curErr)
+	}
+}
+
+func TestChangeRequestRefHintPreservesFork(t *testing.T) {
+	for _, action := range []string{"checkout", "branch-off"} {
+		intent, err := ResolveWorktreeIntent(t.Context(), WorktreeIntentInput{Action: action, RefName: "topic", CheckoutSource: &CheckoutSource{Number: 42}}, t.TempDir(), WorktreeIntentDeps{Forge: "github", DefaultBranch: defaultMain, ChangeRequestTarget: func(context.Context, string, string, int) (ChangeRequestCheckoutTarget, error) {
+			return ChangeRequestCheckoutTarget{HeadRef: "topic", BaseRefName: "main", IsCrossRepository: true, HeadRepository: "fork/repo"}, nil
+		}})
+		if err != nil || !intent.IsCrossRepository || intent.HeadRepository != "fork/repo" {
+			t.Fatalf("%s: %+v %v", action, intent, err)
+		}
 	}
 }

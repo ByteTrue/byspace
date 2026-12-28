@@ -18,3 +18,4 @@ func TestManagedDirectoryRejectsLinkedParent(t *testing.T) {
 }
 func TestExternalCheckoutSymlink(t *testing.T)   { testExternalCheckoutAlias(t, checkoutSymlink) }
 func TestScheduledWorkspaceSymlink(t *testing.T) { testScheduledWorkspaceAlias(t, checkoutSymlink) }
+func TestCheckoutAutomationAlias(t *testing.T)   { testCheckoutAutomationAlias(t, checkoutSymlink) }

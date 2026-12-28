@@ -303,6 +303,7 @@ func (s *Server) unarchiveWorkspaceRecord(ctx context.Context, rec store.Workspa
 			}
 		}
 	}
+	next.UntrustedSource, _ = checkoutBlock(next)
 	project, restored, err := s.store.RestoreWorkspace(next)
 	if err != nil {
 		return err

@@ -255,7 +255,7 @@ func TestPRWorktreeRecordsItsChangeRequest(t *testing.T) {
 		srv.writeCreatedWorktreeMetadata(repo, workspace.WorktreeIntent{
 			Kind: workspace.IntentCheckoutChangeRequest, ChangeRequestNumber: 42, HeadRef: "fix-typo",
 			BaseRefName: "trunk", IsCrossRepository: tc.cross, HeadRepository: "contributor/app",
-		}, "fix-typo")
+		}, "fix-typo", "checkout")
 		meta := workspace.ReadWorktreeMetadata(repo)
 		if meta == nil || meta.BaseRefName != "trunk" || meta.ChangeRequestLookupTarget == nil {
 			t.Fatalf("metadata = %+v", meta)

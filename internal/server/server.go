@@ -553,6 +553,7 @@ type Server struct {
 	passwordProxies    passwordProxyPolicy
 	corsMu             sync.RWMutex
 	corsCache          []string
+	projectConfigMu    sync.Mutex
 	setupSnapshots     map[string]*setupSnapshot
 	workspaceScripts   map[string]*workspaceScript
 	// labelSubscribers are sinks that asked for incremental label updates.
