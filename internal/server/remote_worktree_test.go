@@ -6,20 +6,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ByteTrue/byspace/internal/testutil"
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
-func isolateRemoteCheckoutGit(t *testing.T) {
-	t.Helper()
-	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
-	t.Setenv("GIT_CONFIG_COUNT", "0")
-	t.Setenv("GIT_CONFIG_PARAMETERS", "")
-}
-
 func TestWorkspaceCheckoutRemoteBranch(t *testing.T) {
-	isolateRemoteCheckoutGit(t)
+	testutil.IsolateFileGit(t)
 	srv := newWorktreeArchiveTestServer(t)
 	repo := t.TempDir()
 	gitInit(t, repo)
@@ -29,7 +21,7 @@ func TestWorkspaceCheckoutRemoteBranch(t *testing.T) {
 	runGitOut(t, repo, "remote", "add", "origin", remote)
 	runGitOut(t, repo, "push", "origin", "HEAD:refs/heads/"+branch)
 	cached := runGitOut(t, repo, "rev-parse", "refs/remotes/origin/"+branch)
-	runGitOut(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "new origin tip")
+	runGitOut(t, repo, "commit", "--allow-empty", "-m", "new origin tip")
 	runGitOut(t, remote, "fetch", "--no-tags", repo, "HEAD:refs/heads/"+branch)
 	if got := runGitOut(t, repo, "rev-parse", "refs/remotes/origin/"+branch); got != cached {
 		t.Fatalf("fixture changed cached tracking ref: %s", got)
@@ -55,7 +47,7 @@ func TestWorkspaceCheckoutRemoteBranch(t *testing.T) {
 	if got := runGitOut(t, repo, "for-each-ref", "--format=%(upstream)", "refs/heads/"+branch); got != "" {
 		t.Fatalf("origin checkout unexpectedly configured an upstream: %s", got)
 	}
-	runGitOut(t, workspace.Cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "local work")
+	runGitOut(t, workspace.Cwd, "commit", "--allow-empty", "-m", "local work")
 	head := runGitOut(t, workspace.Cwd, "rev-parse", "HEAD")
 	if got := runGitOut(t, repo, "rev-parse", "refs/heads/"+branch); got != head || got == want {
 		t.Fatalf("local commit did not advance the selected branch: %s", got)
@@ -72,7 +64,7 @@ func TestWorkspaceCheckoutRemoteBranch(t *testing.T) {
 }
 
 func TestWorkspaceCheckoutBranchRetainsRegisteredWorktreeOnConflict(t *testing.T) {
-	isolateRemoteCheckoutGit(t)
+	testutil.IsolateFileGit(t)
 	srv := newWorktreeArchiveTestServer(t)
 	repo := t.TempDir()
 	gitInit(t, repo)
@@ -103,16 +95,18 @@ func TestWorkspaceCheckoutBranchRetainsRegisteredWorktreeOnConflict(t *testing.T
 }
 
 func TestWorkspaceCheckoutBranchRejectsDetachedHEAD(t *testing.T) {
-	isolateRemoteCheckoutGit(t)
+	testutil.IsolateFileGit(t)
 	srv := newWorktreeArchiveTestServer(t)
 	repo := t.TempDir()
 	gitInit(t, repo)
 	runGitOut(t, repo, "branch", "hook-topic")
+	runGitOut(t, repo, "config", "user.name", "Fixture")
+	runGitOut(t, repo, "config", "user.email", "fixture@example.test")
 	hooks := t.TempDir()
 	runGitOut(t, repo, "config", "core.hooksPath", filepath.ToSlash(hooks))
 	const script = `#!/bin/sh
-git update-ref --no-deref HEAD "$(git rev-parse HEAD)" || exit 1
-printf 'keep' > local.txt
+commit=$(git commit-tree "HEAD^{tree}" -p HEAD -m "keep detached commit") || exit 1
+git update-ref --no-deref HEAD "$commit" || exit 1
 `
 	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
@@ -124,12 +118,11 @@ printf 'keep' > local.txt
 	created, _, err := srv.createWorktreeWorkspace(t.Context(), repo, workspace.WorktreeIntentInput{
 		Action: "checkout", RefName: "hook-topic", WorktreeSlug: "detach-guard",
 	}, nil)
-	if err == nil || !strings.Contains(err.Error(), "did not attach HEAD") || created.WorkspaceID != "" {
+	if err == nil || !strings.Contains(err.Error(), "HEAD is no longer") || created.WorkspaceID != "" {
 		t.Fatalf("detached HEAD reported as a workspace: %+v, %v", created, err)
 	}
-	got, readErr := os.ReadFile(filepath.Join(target, "local.txt"))
-	if readErr != nil || string(got) != "keep" {
-		t.Fatalf("checkout rollback removed hook output: %q, %v", got, readErr)
+	if got := runGitOut(t, target, "log", "-1", "--format=%s"); got != "keep detached commit" {
+		t.Fatalf("checkout rollback did not preserve the detached commit: %s", got)
 	}
 	records, err := srv.store.ListWorkspaces()
 	if err != nil {
@@ -143,18 +136,50 @@ printf 'keep' > local.txt
 }
 
 func TestWorkspaceCheckoutBranchRechecksHEADBeforeRegistration(t *testing.T) {
-	isolateRemoteCheckoutGit(t)
+	testutil.IsolateFileGit(t)
+	for _, test := range []struct{ name, message string }{
+		{"detached", "HEAD is no longer"},
+		{"unborn", "no HEAD commit"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			srv := newWorktreeArchiveTestServer(t)
+			repo := t.TempDir()
+			gitInit(t, repo)
+			const branch = "late-change"
+			runGitOut(t, repo, "branch", branch)
+			srv.beforeWorktreeWorkspaceRegister = func(path string) {
+				if test.name == "unborn" {
+					runGitOut(t, path, "update-ref", "-d", "refs/heads/"+branch)
+				} else {
+					runGitOut(t, path, "update-ref", "--no-deref", "HEAD", runGitOut(t, path, "rev-parse", "HEAD"))
+				}
+			}
+			created, _, err := srv.createWorktreeWorkspace(t.Context(), repo, workspace.WorktreeIntentInput{
+				Action: "checkout", RefName: branch, WorktreeSlug: branch,
+			}, nil)
+			if err == nil || !strings.Contains(err.Error(), test.message) || created.WorkspaceID != "" {
+				t.Fatalf("registration accepted a changed HEAD: %+v, %v", created, err)
+			}
+		})
+	}
+}
+
+func TestAgentWorktreeCheckoutUsesExactBranchWithSameNameTag(t *testing.T) {
+	testutil.IsolateFileGit(t)
 	srv := newWorktreeArchiveTestServer(t)
 	repo := t.TempDir()
 	gitInit(t, repo)
-	runGitOut(t, repo, "branch", "late-detach")
-	srv.beforeWorktreeWorkspaceRegister = func(path string) {
-		runGitOut(t, path, "update-ref", "--no-deref", "HEAD", runGitOut(t, path, "rev-parse", "HEAD"))
+	const branch = "feature/agent"
+	runGitOut(t, repo, "branch", branch)
+	runGitOut(t, repo, "tag", branch)
+	launch, err := srv.createAgentWorktree(t.Context(), repo, &agentWorktreeRequest{
+		Mode: "checkout-branch", Branch: branch, Slug: "agent-topic",
+	}, "")
+	if err != nil || launch == nil {
+		t.Fatalf("agent worktree checkout: %v", err)
 	}
-	created, _, err := srv.createWorktreeWorkspace(t.Context(), repo, workspace.WorktreeIntentInput{
-		Action: "checkout", RefName: "late-detach", WorktreeSlug: "late-detach",
-	}, nil)
-	if err == nil || !strings.Contains(err.Error(), "HEAD is no longer") || created.WorkspaceID != "" {
-		t.Fatalf("registration accepted a changed HEAD: %+v, %v", created, err)
+	if launch.workspace.Branch == nil || *launch.workspace.Branch != branch ||
+		runGitOut(t, launch.path, "symbolic-ref", "HEAD") != "refs/heads/"+branch {
+		t.Fatalf("agent workspace has the wrong branch: %+v", launch.workspace)
 	}
 }

@@ -5,14 +5,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/testutil"
 )
 
 func TestCheckoutBranchWorktreeDestinations(t *testing.T) {
-	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
-	t.Setenv("GIT_CONFIG_COUNT", "0")
-	t.Setenv("GIT_CONFIG_PARAMETERS", "")
+	testutil.IsolateFileGit(t)
 	const branch = "release/next"
 	const ref = "refs/heads/" + branch
 	for _, tc := range []struct {

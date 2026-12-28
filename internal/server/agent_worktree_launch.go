@@ -112,15 +112,24 @@ func (s *Server) createAgentWorktree(ctx context.Context, repo string, req *agen
 		return nil, err
 	}
 	launch.path = created
-	if plan.Kind == workspace.IntentBranchOff {
+	verifiedBranch := ""
+	switch plan.Kind {
+	case workspace.IntentBranchOff:
 		launch.newBranch = branch
 		launch.startRef = "refs/heads/" + branch
-	} else {
+	case workspace.IntentCheckoutBranch:
+		verifiedBranch = branch
+		launch.startRef = "refs/heads/" + branch
+		launch.startHead, err = workspace.VerifyWorktreeBranch(ctx, created, branch)
+		if err != nil {
+			return nil, err
+		}
+	default:
 		launch.startRef, _ = workspace.Git(ctx, created, "rev-parse", "--symbolic-full-name", "HEAD")
 		launch.startHead, _ = workspace.Git(ctx, created, "rev-parse", "HEAD")
 	}
 	launch.gitFile, _ = os.Lstat(filepath.Join(created, ".git"))
-	launch.workspace, err = s.registerAgentWorktreeWorkspace(ctx, project, created)
+	launch.workspace, err = s.registerAgentWorktreeWorkspace(ctx, project, created, verifiedBranch)
 	return launch, err
 }
 

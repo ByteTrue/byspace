@@ -34,13 +34,7 @@ func checkoutExistingBranch(ctx context.Context, repoCwd, worktreesBaseDir, slug
 			args = append(args, "--", path, branch)
 		} else {
 			scratch := "refs/byspace/worktree-fetch/" + rand.Text()
-			defer func() {
-				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitPruneTimeout)
-				defer cancel()
-				if _, err := runGit(cleanupCtx, root, "update-ref", "--no-deref", "-d", scratch); err != nil {
-					slog.Warn("could not remove temporary checkout ref", "ref", scratch, "error", err)
-				}
-			}()
+			defer removeCheckoutFetchRef(ctx, root, scratch)
 			ref, track, err := remoteCheckoutStart(ctx, root, branch, scratch)
 			if err != nil {
 				return err
@@ -54,26 +48,37 @@ func checkoutExistingBranch(ctx context.Context, repoCwd, worktreesBaseDir, slug
 			}
 			return err
 		}
-		head, err := runGit(ctx, path, "symbolic-ref", "--quiet", "HEAD")
-		if err == nil && head == "refs/heads/"+branch {
-			return nil
-		}
-
-		verificationErr := fmt.Errorf("checkout at %s did not attach HEAD to branch %q", path, branch)
-		if !newPath {
-			return errors.Join(verificationErr, err)
-		}
-		// Leave branches in place on failure. An external Git client can use a
-		// newly created branch as soon as Git publishes it.
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitPruneTimeout)
-		defer cancel()
-		cleanupErr := RemoveCleanWorktree(cleanupCtx, root, path, func() error { return nil })
-		return errors.Join(verificationErr, err, cleanupErr)
+		// A clean detached checkout can have a commit held only by HEAD.
+		// Report its location and retain it for recovery if validation fails.
+		_, err = VerifyWorktreeBranch(ctx, path, branch)
+		return err
 	})
 	if err != nil {
 		return "", "", err
 	}
 	return path, branch, nil
+}
+
+// VerifyWorktreeBranch requires the exact local branch and a usable HEAD
+// commit. A symbolic HEAD can still name an unborn branch.
+func VerifyWorktreeBranch(ctx context.Context, cwd, branch string) (string, error) {
+	head, err := runGit(ctx, cwd, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil || head != "refs/heads/"+branch {
+		return "", fmt.Errorf("checkout at %s: HEAD is no longer on branch %q", cwd, branch)
+	}
+	commit, err := runGit(ctx, cwd, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("checkout at %s has no HEAD commit on branch %q: %w", cwd, branch, err)
+	}
+	return commit, nil
+}
+
+func removeCheckoutFetchRef(ctx context.Context, cwd, ref string) {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitPruneTimeout)
+	defer cancel()
+	if _, err := runGit(cleanupCtx, cwd, "update-ref", "--no-deref", "-d", ref); err != nil {
+		slog.Warn("could not remove temporary checkout ref", "ref", ref, "error", err)
+	}
 }
 
 func remoteCheckoutStart(ctx context.Context, cwd, branch, scratch string) (string, string, error) {

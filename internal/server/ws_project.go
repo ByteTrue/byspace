@@ -1689,18 +1689,27 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 		// unreferenced checkout through the same guard as ordinary archive.
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		return s.deleteWorktreeCleanupTarget(cleanupCtx, worktreeCleanupTarget{repoRoot: projectRoot, path: wtPath})
+		target := worktreeCleanupTarget{repoRoot: projectRoot, path: wtPath}
+		guard := func() error {
+			if err := s.checkWorktreeCleanupTarget(target); err != nil {
+				return err
+			}
+			_, err := workspace.VerifyWorktreeBranch(cleanupCtx, wtPath, branch)
+			return err
+		}
+		return workspace.WithCheckoutMutation(cleanupCtx, projectRoot, func() error {
+			return workspace.RemoveCleanWorktree(cleanupCtx, projectRoot, wtPath, guard)
+		})
 	}
-	if conflict, cErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, branch, prj.RootPath, ""); cErr != nil {
+	conflict, conflictErr := s.store.FindActiveWorkspaceConflict(wtPath, prj.ProjectID, prj.Kind, branch, prj.RootPath, "")
+	if conflictErr == nil && conflict != nil {
+		conflictErr = conflict
+	}
+	if conflictErr != nil {
 		if cleanupErr := rollback(); cleanupErr != nil && intent.Kind == workspace.IntentCheckoutBranch {
-			return store.WorkspaceRecord{}, store.ProjectRecord{}, errors.Join(cErr, cleanupErr)
+			conflictErr = errors.Join(conflictErr, cleanupErr)
 		}
-		return store.WorkspaceRecord{}, store.ProjectRecord{}, cErr
-	} else if conflict != nil {
-		if cleanupErr := rollback(); cleanupErr != nil && intent.Kind == workspace.IntentCheckoutBranch {
-			return store.WorkspaceRecord{}, store.ProjectRecord{}, errors.Join(conflict, cleanupErr)
-		}
-		return store.WorkspaceRecord{}, store.ProjectRecord{}, conflict
+		return store.WorkspaceRecord{}, store.ProjectRecord{}, conflictErr
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -1750,17 +1759,15 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 		// observers (like broadcastCheckoutStatusUpdate below) cannot announce "done" first.
 		s.markPendingInitialAgent(wsRec.WorkspaceID)
 	}
-	register := func() error { return s.store.UpsertWorkspace(wsRec) }
 	if intent.Kind == workspace.IntentCheckoutBranch {
 		err = workspace.WithCheckoutMutation(ctx, projectRoot, func() error {
-			head, err := workspace.Git(ctx, wtPath, "symbolic-ref", "--quiet", "HEAD")
-			if err != nil || head != "refs/heads/"+branch {
-				return fmt.Errorf("cannot register checkout at %s: HEAD is no longer on branch %q", wtPath, branch)
+			if _, err := workspace.VerifyWorktreeBranch(ctx, wtPath, branch); err != nil {
+				return err
 			}
-			return register()
+			return s.store.UpsertWorkspace(wsRec)
 		})
 	} else {
-		err = register()
+		err = s.store.UpsertWorkspace(wsRec)
 	}
 	if err != nil {
 		if statusOverride == bucketRunning {
