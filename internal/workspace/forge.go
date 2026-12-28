@@ -1073,7 +1073,9 @@ func decodeForgeItems(raw, kind string, fields forgeSearchFields) ([]ForgeSearch
 		return []ForgeSearchItem{}, nil
 	}
 	var rows []map[string]any
-	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&rows); err != nil {
 		return []ForgeSearchItem{}, err
 	}
 	out := make([]ForgeSearchItem, 0, len(rows))
@@ -1087,7 +1089,8 @@ func decodeForgeItems(raw, kind string, fields forgeSearchFields) ([]ForgeSearch
 		rawNumber := fmt.Sprint(row[fields.number])
 		numberText := strings.TrimSpace(rawNumber)
 		number, err := strconv.Atoi(numberText)
-		if err != nil || number <= 0 {
+		invalidNumber := err != nil || number <= 0
+		if invalidNumber {
 			return nil, fmt.Errorf("invalid %s %s: %s", kind, fields.number, rawNumber)
 		}
 		item := ForgeSearchItem{

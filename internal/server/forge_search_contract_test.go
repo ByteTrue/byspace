@@ -17,14 +17,14 @@ func TestForgeSearchNativeNumberContract(t *testing.T) {
 		issue, pr                   string
 	}{
 		{"github", "gh", "github.com", "issue list", "pr list", "auth status",
-			`{"number":7,"title":"Issue","url":"https://github.com/acme/app/issues/7"}`,
-			`{"number":7,"title":"Change","url":"https://github.com/acme/app/pull/7"}`},
+			`{"number":1000007,"title":"Issue","url":"https://github.com/acme/app/issues/1000007"}`,
+			`{"number":1000007,"title":"Change","url":"https://github.com/acme/app/pull/1000007"}`},
 		{"gitlab", "glab", "gitlab.com", "api projects/:id/issues?", "api projects/:id/merge_requests?", "auth status",
-			`{"id":201,"iid":7,"title":"Issue","web_url":"https://gitlab.com/acme/app/-/issues/7"}`,
-			`{"id":301,"iid":7,"title":"Change","web_url":"https://gitlab.com/acme/app/-/merge_requests/7"}`},
+			`{"id":201,"iid":1000007,"title":"Issue","web_url":"https://gitlab.com/acme/app/-/issues/1000007"}`,
+			`{"id":301,"iid":1000007,"title":"Change","web_url":"https://gitlab.com/acme/app/-/merge_requests/1000007"}`},
 		{"gitea", "tea", "codeberg.org", "issues list", "pulls list", "login list",
-			`{"index":7,"title":"Issue","url":"https://codeberg.org/acme/app/issues/7"}`,
-			`{"index":"7","title":"Change","url":"https://codeberg.org/acme/app/pulls/7"}`},
+			`{"index":1000007,"title":"Issue","url":"https://codeberg.org/acme/app/issues/1000007"}`,
+			`{"index":"1000007","title":"Change","url":"https://codeberg.org/acme/app/pulls/1000007"}`},
 	} {
 		t.Run(fixture.forge, func(t *testing.T) {
 			testutil.IsolateFileGit(t)
@@ -69,11 +69,11 @@ func TestForgeSearchNativeNumberContract(t *testing.T) {
 						path = "-/issues"
 					}
 				}
-				wantURL := "https://" + fixture.host + "/acme/app/" + path + "/7"
-				wrongIdentity := item.Kind != kind || item.Number != 7 || item.Forge != fixture.forge
+				wantURL := "https://" + fixture.host + "/acme/app/" + path + "/1000007"
+				wrongIdentity := item.Kind != kind || item.Number != 1000007 || item.Forge != fixture.forge
 				wrongDisplay := item.Title != title || item.URL != wantURL
 				if wrongIdentity || wrongDisplay {
-					t.Errorf("expected %s %s #7 for %s, got %+v", kind, title, fixture.forge, item)
+					t.Errorf("expected %s %s #1000007 for %s, got %+v", kind, title, fixture.forge, item)
 				}
 			}
 			both := request(nil)
@@ -99,7 +99,10 @@ func TestForgeSearchRejectsMalformedIndex(t *testing.T) {
 		{Args: "issues list", Prefix: true, Stdout: `[{"index":"7x","title":"Issue","url":"https://codeberg.org/acme/app/issues/7"}]`},
 	})
 	items, err := workspace.SearchIssuesAndPullRequests(t.Context(), repo, "", 20, []string{"issue"})
-	if err == nil || err.Error() != "invalid issue index: 7x" {
+	if err == nil {
+		t.Fatal("expected malformed index rejection")
+	}
+	if err.Error() != "invalid issue index: 7x" {
 		t.Fatalf("expected malformed index rejection, got %v", err)
 	}
 	if len(items) != 0 {
