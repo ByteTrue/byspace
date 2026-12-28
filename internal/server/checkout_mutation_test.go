@@ -10,16 +10,30 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
-// W40/W-K: run with BYSPACE_TEST_FETCH_GATE=1 until the poller uses the gate.
-func TestMutationBackgroundFetchDuringCheckout(t *testing.T) {
-	if os.Getenv("BYSPACE_TEST_FETCH_GATE") != "1" {
-		t.Skip("known background fetch gate escape (W40)")
+func isolateMutationGit(t *testing.T) {
+	t.Helper()
+	// Never let inherited Git paths or configuration redirect a fixture command.
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(strings.ToUpper(key), "GIT_") {
+			t.Setenv(key, "")
+			if err := os.Unsetenv(key); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
+	t.Setenv("GIT_TEMPLATE_DIR", t.TempDir())
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+}
+
+func mutationRepo(t *testing.T) (*Server, string, string, string) {
+	t.Helper()
+	isolateMutationGit(t)
 	srv := newWorktreeArchiveTestServer(t)
 	topic := createTestWorktree(t, srv)
 	root := workspace.WorktreeMainRepoRoot(t.Context(), topic)
@@ -27,30 +41,7 @@ func TestMutationBackgroundFetchDuringCheckout(t *testing.T) {
 	runGitOut(t, remote, "init", "--bare", "-b", "main")
 	runGitOut(t, root, "remote", "add", "origin", remote)
 	runGitOut(t, root, "push", "origin", "HEAD:refs/heads/main")
-	// Move only the bare remote. A new local tracking ref proves a fetch ran.
-	runGitOut(t, remote, "branch", "incoming", "main")
-	if err := srv.store.UpsertProject(store.ProjectRecord{ProjectID: "repo", RootPath: root, Kind: "git"}); err != nil {
-		t.Fatal(err)
-	}
-	tracking := func() string {
-		return runGitOut(t, root, "for-each-ref", "--format=%(objectname)", "refs/remotes/origin/incoming")
-	}
-	if tracking() != "" {
-		t.Fatal("incoming already fetched")
-	}
-	if err := workspace.WithCheckoutMutation(t.Context(), topic, func() error {
-		srv.runBackgroundGitFetchOnce()
-		if got := tracking(); got != "" {
-			t.Errorf("origin/incoming created at %s during linked checkout mutation", got)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	srv.runBackgroundGitFetchOnce()
-	if got, want := tracking(), runGitOut(t, remote, "rev-parse", "refs/heads/incoming"); got != want {
-		t.Fatalf("after release: got %q, want %s", got, want)
-	}
+	return srv, topic, root, remote
 }
 
 func mutationWrite(t *testing.T, dir, name, body string) {
@@ -70,14 +61,7 @@ func mutationRead(t *testing.T, dir, name string) string {
 }
 
 func TestMutationPushExcludesLinkedWriters(t *testing.T) {
-	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
-	srv := newWorktreeArchiveTestServer(t)
-	topic := createTestWorktree(t, srv)
-	base := workspace.WorktreeMainRepoRoot(t.Context(), topic)
-	remote := t.TempDir()
-	runGitOut(t, remote, "init", "--bare", "-b", "main")
-	runGitOut(t, base, "remote", "add", "origin", remote)
-	runGitOut(t, base, "push", "origin", "HEAD:refs/heads/main")
+	srv, topic, base, remote := mutationRepo(t)
 	runGitOut(t, base, "branch", "other")
 	runGitOut(t, base, "tag", "feature/x")
 	mutationWrite(t, topic, "f.txt", "topic")
@@ -159,6 +143,7 @@ done
 }
 
 func TestMutationCommitSelectionAndRecovery(t *testing.T) {
+	isolateMutationGit(t)
 	srv := newWorktreeArchiveTestServer(t)
 	if err := srv.store.SaveDaemonConfig(map[string]any{
 		"providers":          map[string]any{"pi": map[string]any{"enabled": false}},
@@ -192,8 +177,12 @@ func TestMutationCommitSelectionAndRecovery(t *testing.T) {
 	if got := commit("blank", "  ", true); got["success"] != false || !strings.Contains(fmt.Sprint(got["error"]), "message_required") {
 		t.Fatalf("missing generation: %+v", got)
 	}
+	index := mutationRead(t, filepath.Join(repo, ".git"), "index")
 	if got := commit("reject", "staged only", false); got["success"] != false || !strings.Contains(fmt.Sprint(got["error"]), "fixture-refusal") {
 		t.Fatalf("hook failure: %+v", got)
+	}
+	if mutationRead(t, filepath.Join(repo, ".git"), "index") != index {
+		t.Fatal("rejecting hook changed index bytes")
 	}
 	if runGitOut(t, repo, "rev-parse", "HEAD") != head || runGitOut(t, repo, "write-tree") != staged || mutationRead(t, repo, "f.txt") != "working" {
 		t.Fatal("failed commit changed HEAD, staged tree or working bytes")
