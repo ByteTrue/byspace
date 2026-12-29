@@ -15,6 +15,17 @@ vi.mock("@/app/theme-object", async (importOriginal) => ({
   withTheme: (Component: React.ComponentType) => Component,
 }));
 
+function setScrollGeometry(
+  element: HTMLElement,
+  { clientHeight, scrollHeight }: Pick<HTMLElement, "clientHeight" | "scrollHeight">,
+) {
+  Object.defineProperties(element, {
+    clientWidth: { configurable: true, value: 500 },
+    clientHeight: { configurable: true, value: clientHeight },
+    scrollHeight: { configurable: true, value: scrollHeight },
+  });
+}
+
 function userMessage(index: number): StreamItem {
   return {
     kind: "user_message",
@@ -355,6 +366,14 @@ describe("createWebStreamStrategy", () => {
       );
     });
 
+    const scrollContainer = container.querySelector('[data-testid="agent-chat-scroll"]');
+    if (!(scrollContainer instanceof HTMLElement)) {
+      throw new Error("Expected agent chat scroll container");
+    }
+    setScrollGeometry(scrollContainer, { clientHeight: 400, scrollHeight: 400 });
+    act(() => {
+      scrollContainer.dispatchEvent(new Event("scroll"));
+    });
     expect(onReadingPositionChange).toHaveBeenLastCalledWith("message-2");
   });
 
@@ -400,8 +419,7 @@ describe("createWebStreamStrategy", () => {
     if (!(scrollContainer instanceof HTMLElement)) {
       throw new Error("Expected agent chat scroll container");
     }
-    Object.defineProperty(scrollContainer, "clientHeight", { configurable: true, value: 766 });
-    Object.defineProperty(scrollContainer, "scrollHeight", { configurable: true, value: 5725 });
+    setScrollGeometry(scrollContainer, { clientHeight: 766, scrollHeight: 5725 });
     Object.defineProperty(scrollContainer, "scrollTop", {
       configurable: true,
       value: 4959.1708984375,
@@ -490,8 +508,7 @@ describe("createWebStreamStrategy", () => {
     if (!(scrollContainer instanceof HTMLElement)) {
       throw new Error("Expected agent chat scroll container");
     }
-    Object.defineProperty(scrollContainer, "clientHeight", { configurable: true, value: 400 });
-    Object.defineProperty(scrollContainer, "scrollHeight", { configurable: true, value: 1200 });
+    setScrollGeometry(scrollContainer, { clientHeight: 400, scrollHeight: 1200 });
     Object.defineProperty(scrollContainer, "scrollTop", { configurable: true, value: 0 });
 
     act(() => {
@@ -583,8 +600,7 @@ describe("createWebStreamStrategy", () => {
       throw new Error("Expected agent chat scroll container");
     }
     const scrollElement = scrollContainer;
-    Object.defineProperty(scrollElement, "clientHeight", { configurable: true, value: 400 });
-    Object.defineProperty(scrollElement, "scrollHeight", { configurable: true, value: 400 });
+    setScrollGeometry(scrollElement, { clientHeight: 400, scrollHeight: 400 });
     Object.defineProperty(scrollElement, "scrollTop", { configurable: true, value: 0 });
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -683,8 +699,7 @@ describe("createWebStreamStrategy", () => {
     if (!(scrollContainer instanceof HTMLElement)) {
       throw new Error("Expected agent chat scroll container");
     }
-    Object.defineProperty(scrollContainer, "clientHeight", { configurable: true, value: 400 });
-    Object.defineProperty(scrollContainer, "scrollHeight", { configurable: true, value: 1400 });
+    setScrollGeometry(scrollContainer, { clientHeight: 400, scrollHeight: 1400 });
     Object.defineProperty(scrollContainer, "scrollTop", { configurable: true, value: 1000 });
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -785,8 +800,7 @@ describe("createWebStreamStrategy", () => {
     if (!(scrollContainer instanceof HTMLElement)) {
       throw new Error("Expected agent chat scroll container");
     }
-    Object.defineProperty(scrollContainer, "clientHeight", { configurable: true, value: 500 });
-    Object.defineProperty(scrollContainer, "scrollHeight", { configurable: true, value: 1491 });
+    setScrollGeometry(scrollContainer, { clientHeight: 500, scrollHeight: 1491 });
     Object.defineProperty(scrollContainer, "scrollTop", { configurable: true, value: 0 });
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -881,8 +895,7 @@ describe("createWebStreamStrategy", () => {
     if (!(scrollContainer instanceof HTMLElement)) {
       throw new Error("Expected agent chat scroll container");
     }
-    Object.defineProperty(scrollContainer, "clientHeight", { configurable: true, value: 500 });
-    Object.defineProperty(scrollContainer, "scrollHeight", { configurable: true, value: 550 });
+    setScrollGeometry(scrollContainer, { clientHeight: 500, scrollHeight: 550 });
     Object.defineProperty(scrollContainer, "scrollTop", { configurable: true, value: 50 });
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -1331,8 +1344,7 @@ describe("createWebStreamStrategy", () => {
     scrollContainer.getBoundingClientRect = vi.fn(() => ({ top: 0 }) as DOMRect);
     firstRow.getBoundingClientRect = vi.fn(() => ({ bottom: rowsShifted ? 4 : 120 }) as DOMRect);
     secondRow.getBoundingClientRect = vi.fn(() => ({ bottom: rowsShifted ? 120 : 160 }) as DOMRect);
-    Object.defineProperty(scrollContainer, "clientHeight", { configurable: true, value: 500 });
-    Object.defineProperty(scrollContainer, "scrollHeight", { configurable: true, value: 1500 });
+    setScrollGeometry(scrollContainer, { clientHeight: 500, scrollHeight: 1500 });
     Object.defineProperty(scrollContainer, "scrollTop", { configurable: true, value: 1000 });
     act(() => scrollContainer.dispatchEvent(new Event("scroll")));
     const viewportObservation = observed.get(scrollContainer);

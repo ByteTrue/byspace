@@ -1,4 +1,5 @@
 import type { ComponentType, CSSProperties, ReactElement, ReactNode, RefObject } from "react";
+import type { AppSettings } from "@/hooks/use-settings/storage";
 import type { StreamItem } from "@/types/stream";
 import type { StreamHistoryBoundary, StreamRenderSegments } from "./model";
 import type {
@@ -59,6 +60,7 @@ export interface StreamHistoryRowRevision {
 
 export interface StreamRenderInput {
   agentId: string;
+  contentWidth?: AppSettings["contentWidth"];
   segments: StreamRenderSegments;
   historyRowRevision?: StreamHistoryRowRevision;
   liveHeadRowRevision?: unknown;
