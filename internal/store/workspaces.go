@@ -310,21 +310,40 @@ func (s *ProjectStore) CreateScheduledLocalWorkspace(cwd, runID string) (Workspa
 	if err != nil {
 		return WorkspaceRecord{}, err
 	}
-	var source *WorkspaceRecord
+	var source, sibling *WorkspaceRecord
 	for i := range records {
 		rec := &records[i]
 		if rec.ScheduledRunID == runID {
 			return WorkspaceRecord{}, fmt.Errorf("workspace already recorded for run %s", runID)
 		}
-		if rec.IsActiveOrdinary() && pathutil.AreEquivalent(rec.Cwd, cwd) {
+		if rec.ArchivedAt != nil || !pathutil.AreEquivalent(rec.Cwd, cwd) {
+			continue
+		}
+		if rec.IsScheduledLocalRun() {
+			if sibling != nil && sibling.ProjectID != rec.ProjectID {
+				return WorkspaceRecord{}, fmt.Errorf("ambiguous scheduled checkout")
+			}
+			sibling = rec
+		} else {
 			if source != nil {
 				return WorkspaceRecord{}, fmt.Errorf("ambiguous scheduled checkout")
 			}
 			source = rec
 		}
 	}
-	hasProject := source != nil && source.ProjectID != ""
-	if !hasProject || hasWorkspaceLabel(*source, HomeWorkspaceLabel) {
+	// A directory first opened by a schedule may have only kept runs.
+	// Copy placement only. No sibling grants ownership of the checkout.
+	if source != nil && sibling != nil && source.ProjectID != sibling.ProjectID {
+		return WorkspaceRecord{}, fmt.Errorf("ambiguous scheduled checkout")
+	}
+	if source == nil {
+		source = sibling
+	}
+	if source == nil {
+		_, ws, err := s.createWorkspaceForDirectoryLocked(cwd, "", runID)
+		return ws, err
+	}
+	if source.ProjectID == "" || hasWorkspaceLabel(*source, HomeWorkspaceLabel) {
 		return WorkspaceRecord{}, fmt.Errorf("scheduled workspace requires an active project checkout")
 	}
 	projects, err := s.listProjectsLocked()
@@ -710,12 +729,16 @@ func (s *ProjectStore) ListOccupiedBranchesForRepo(cwd, mainRepoRoot string) []s
 // CreateWorkspaceForDirectory creates a new workspace for an existing directory, enforcing the
 // one-active-workspace-per-branch-and-directory invariant (ADR-0001).
 func (s *ProjectStore) CreateWorkspaceForDirectory(cwd, projectID string) (ProjectRecord, WorkspaceRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.createWorkspaceForDirectoryLocked(cwd, projectID, "")
+}
+
+func (s *ProjectStore) createWorkspaceForDirectoryLocked(cwd, projectID, scheduledRunID string) (ProjectRecord, WorkspaceRecord, error) {
 	absCwd, err := filepath.Abs(cwd)
 	if err != nil {
 		absCwd = cwd
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	trimmedProjectID := strings.TrimSpace(projectID)
@@ -787,16 +810,17 @@ func (s *ProjectStore) CreateWorkspaceForDirectory(cwd, projectID string) (Proje
 
 	rootCopy := absCwd
 	record := WorkspaceRecord{
-		WorkspaceID:  NewWorkspaceID(),
-		ProjectID:    project.ProjectID,
-		Cwd:          absCwd,
-		Kind:         wsKind,
-		DisplayName:  DeriveWorkspaceDisplayName(absCwd),
-		Branch:       branchPtr,
-		WorktreeRoot: &rootCopy,
-		MainRepoRoot: &rootCopy,
-		CreatedAt:    now,
-		UpdatedAt:    now,
+		ScheduledRunID: scheduledRunID,
+		WorkspaceID:    NewWorkspaceID(),
+		ProjectID:      project.ProjectID,
+		Cwd:            absCwd,
+		Kind:           wsKind,
+		DisplayName:    DeriveWorkspaceDisplayName(absCwd),
+		Branch:         branchPtr,
+		WorktreeRoot:   &rootCopy,
+		MainRepoRoot:   &rootCopy,
+		CreatedAt:      now,
+		UpdatedAt:      now,
 	}
 	for i := range workspaces {
 		if workspaces[i].ArchivedAt == nil || !pathutil.AreEquivalent(workspaces[i].Cwd, absCwd) {
