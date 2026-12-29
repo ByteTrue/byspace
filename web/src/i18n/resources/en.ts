@@ -1774,6 +1774,8 @@ export const en = {
       expiresMinutes: "Single-use · Expires in {{count}}m",
       expiresHours: "Single-use · Expires in {{count}}h",
       expiresDays: "Single-use · Expires in {{count}}d",
+      joined: "Device joined",
+      inactive: "Invite no longer active",
       expired: "Invite expired",
       createNew: "Create new invite",
       createFailed: "Could not create the invite",

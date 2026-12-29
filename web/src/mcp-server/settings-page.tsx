@@ -1,8 +1,10 @@
 import { useCallback, useMemo, useState } from "react";
+import { CircleAlert, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { McpServerStatus } from "@/protocol/messages";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
-import { Alert, AlertDescription } from "@/ui/alert";
+import { Alert, AlertTitle, AlertAction, AlertDescription } from "@/ui/alert";
+import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import { AccessSection } from "./access-section";
 import { ConnectAppSheet } from "./connect-app-sheet";
@@ -22,6 +24,34 @@ export function McpServerSettings({
   const resolvedModel = model ?? mcpServerModelFor(serverId);
   const state = useMcpServer(resolvedModel);
   if (state.host === "offline") {
+    if (state.retained) {
+      return (
+        <div>
+          <Alert data-testid="mcp-server-offline">
+            <TriangleAlert />
+            <AlertTitle>{t("common.connectionStatus.offline")}</AlertTitle>
+            <AlertDescription>{t("mcpServer.unavailable")}</AlertDescription>
+          </Alert>
+          <SettingsSection title={t("mcpServer.server.section")}>
+            <SettingsCard>
+              <SettingsRow
+                label={t("mcpServer.server.enable")}
+                right={t(
+                  state.retained.enabled
+                    ? "agentControls.features.on"
+                    : "agentControls.features.off",
+                )}
+              />
+            </SettingsCard>
+          </SettingsSection>
+          <SettingsCard>
+            <SettingsRow label={t("mcpServer.urls.section")} disabled />
+            <SettingsRow label={t("mcpServer.auth.section")} disabled />
+            <SettingsRow label={t("mcpServer.guides.section")} disabled />
+          </SettingsCard>
+        </div>
+      );
+    }
     return (
       <SettingsCard>
         <SettingsRow label="" hint={t("mcpServer.unavailable")} testID="mcp-server-unavailable" />
@@ -30,11 +60,11 @@ export function McpServerSettings({
   }
   if (state.status.kind === "error") {
     return (
-      <Alert variant="destructive">
-        <AlertDescription>
-          {t("mcpServer.loadFailed", { message: state.status.message })}
-        </AlertDescription>
-      </Alert>
+      <LoadError
+        title={t("mcpServer.title")}
+        message={t("mcpServer.loadFailed", { message: state.status.message })}
+        retry={resolvedModel.retry}
+      />
     );
   }
   if (state.status.kind === "loading") {
@@ -46,12 +76,54 @@ export function McpServerSettings({
   }
   const status = state.status.value;
   return (
-    <div>
-      <ServerSection model={resolvedModel} status={status} />
-      <UrlsSection serverId={serverId} model={resolvedModel} status={status} />
-      <AccessSection model={resolvedModel} status={status} access={state.access} />
-      <SetupGuidesSection model={resolvedModel} status={status} />
+    <div key={JSON.stringify([serverId, state.revision])}>
+      <ServerSection model={resolvedModel} status={status} readOnly={!state.mayConfigure} />
+      {state.mayConfigure ? (
+        <UrlsSection serverId={serverId} model={resolvedModel} status={status} />
+      ) : null}
+      {state.access.kind === "error" ? (
+        <LoadError
+          title={t("mcpServer.presets.label")}
+          message={t("mcpServer.access.loadFailed", { message: state.access.message })}
+          retry={resolvedModel.retry}
+        />
+      ) : (
+        <AccessSection model={resolvedModel} status={status} access={state.access} />
+      )}
+      {state.access.kind === "ready" ? (
+        <SetupGuidesSection model={resolvedModel} status={status} />
+      ) : null}
     </div>
+  );
+}
+
+function LoadError({
+  title,
+  message,
+  retry,
+}: {
+  title: string;
+  message: string;
+  retry: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Alert variant="destructive">
+      <CircleAlert />
+      <AlertTitle>{title}</AlertTitle>
+      <AlertDescription className="wrap-anywhere">{message}</AlertDescription>
+      <AlertAction>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={retry}
+          data-testid="mcp-server-retry"
+        >
+          {t("common.actions.retry")}
+        </Button>
+      </AlertAction>
+    </Alert>
   );
 }
 

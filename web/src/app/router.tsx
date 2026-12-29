@@ -9,6 +9,7 @@ import PairScanRoute from "@/app/pair-scan";
 import SessionsRoute from "@/app/sessions";
 import WelcomeRoute from "@/app/welcome";
 import StartupIndexRoute from "@/app/index";
+import { SettingsVisit } from "@/app/settings/visit";
 import SettingsHostIndexRoute from "@/app/settings/hosts/[serverId]/index";
 import SettingsSectionRoute from "@/app/settings/[section]";
 import SettingsHostSectionRoute from "@/app/settings/hosts/[serverId]/[hostSection]";
@@ -37,25 +38,31 @@ export const router = createBrowserRouter([
       { path: "open-project", element: <OpenProjectRoute /> },
       { path: "sessions", element: <SessionsRoute /> },
       { path: "schedules", element: <SchedulesRoute /> },
-      { path: "settings", element: <SettingsIndexRoute /> },
-      { path: "settings/:section", element: <SettingsSectionRoute /> },
-      { path: "settings/device-hosts/:serverId", element: <SettingsDeviceHostRoute /> },
-      { path: "settings/hosts/:serverId", element: <SettingsHostIndexRoute /> },
       {
-        path: "settings/hosts/:serverId/:hostSection",
-        element: <SettingsHostSectionRoute />,
-      },
-      {
-        path: "settings/hosts/:serverId/projects",
-        element: <SettingsHostProjectsRoute />,
-      },
-      {
-        path: "settings/hosts/:serverId/projects/:projectId",
-        element: <SettingsHostProjectDetailRoute />,
-      },
-      {
-        path: "settings/hosts/:serverId/providers/:providerId",
-        element: <SettingsHostProviderDetailRoute />,
+        path: "settings",
+        element: <SettingsVisit />,
+        children: [
+          { index: true, element: <SettingsIndexRoute /> },
+          { path: ":section", element: <SettingsSectionRoute /> },
+          { path: "device-hosts/:serverId", element: <SettingsDeviceHostRoute /> },
+          { path: "hosts/:serverId", element: <SettingsHostIndexRoute /> },
+          {
+            path: "hosts/:serverId/:hostSection",
+            element: <SettingsHostSectionRoute />,
+          },
+          {
+            path: "hosts/:serverId/projects",
+            element: <SettingsHostProjectsRoute />,
+          },
+          {
+            path: "hosts/:serverId/projects/:projectId",
+            element: <SettingsHostProjectDetailRoute />,
+          },
+          {
+            path: "hosts/:serverId/providers/:providerId",
+            element: <SettingsHostProviderDetailRoute />,
+          },
+        ],
       },
       {
         path: "h/:serverId",

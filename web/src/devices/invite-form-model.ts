@@ -1,4 +1,9 @@
-import type { AccessInvitationCreateRequest, AccessPermissionPreset } from "@/protocol/messages";
+import type { AccessAccountsPayload, DaemonConnection } from "@/daemon/daemon-connection";
+import type {
+  AccessInvitationSummary,
+  AccessInvitationCreateRequest,
+  AccessPermissionPreset,
+} from "@/protocol/messages";
 import { ACCESS_PERMISSION_PRESETS } from "@/protocol/messages";
 import { composeInviteLinks, type DirectEndpoint } from "@/protocol/invite-links";
 import { getErrorMessage } from "@/protocol/error-utils";
@@ -70,7 +75,7 @@ export type InviteCreateRequest = Omit<AccessInvitationCreateRequest, "type" | "
 export interface InviteFormDeps {
   createInvitation(
     request: InviteCreateRequest,
-  ): Promise<{ token: string; invitation: { createdAt: string; expiresAt: string } }>;
+  ): ReturnType<DaemonConnection["createAccessInvitation"]>;
   now?(): number;
 }
 
@@ -94,6 +99,88 @@ interface InviteFormFields {
   canSubmit: boolean;
 }
 
+type InviteDirectory = Pick<AccessAccountsPayload, "accounts" | "invitations">;
+interface InvitationChange {
+  invite: AccessInvitationSummary;
+  before: InviteDirectory;
+  after: InviteDirectory;
+}
+
+function canStillGrant(invite: AccessInvitationSummary, directory: InviteDirectory) {
+  const issuer = directory.accounts.find((account) => account.id === invite.createdByAccountId);
+  const permissions = issuer?.permissions;
+  if (!permissions?.includes("access.manage")) return false;
+  const target = directory.accounts.find((account) => account.id === invite.targetAccountId);
+  const grants =
+    invite.targetKind === "existing_account" ? target?.permissions : invite.targetPermissions;
+  if (!grants || grants.length === 0) return false;
+  return grants.every((grant) => permissions.includes(grant));
+}
+
+type Outcome = "checking" | "pending" | "joined" | "inactive" | "expired";
+
+function isWaiting(outcome: Outcome) {
+  return outcome === "pending" || outcome === "checking";
+}
+
+// The directory carries no redemption ID. Require a unique new credential on
+// the intended account and reject competing invites for the same recipient.
+function recipientAccount(change: InvitationChange) {
+  const { invite, before, after } = change;
+  const id = invite.targetAccountId;
+  if (
+    before.invitations?.some(
+      (other) =>
+        other.id !== invite.id &&
+        (id !== null ? other.targetAccountId === id : other.targetLabel === invite.targetLabel),
+    )
+  )
+    return null;
+  if (id !== null) {
+    if (!before.accounts.find((account) => account.id === id)?.credentials) return null;
+    return after.accounts.find((account) => account.id === id && !account.service) ?? null;
+  }
+  const matches = after.accounts.filter((account) => account.label === invite.targetLabel);
+  const account = matches[0];
+  const grants = invite.targetPermissions;
+  if (!account || account.service || matches.length !== 1 || !grants) return null;
+  if (
+    before.accounts.some(
+      (previous) => previous.id === account.id || previous.label === account.label,
+    )
+  )
+    return null;
+  if (
+    account.permissions?.length !== grants.length ||
+    !grants.every((grant) => account.permissions?.includes(grant))
+  )
+    return null;
+  if (!(Date.parse(account.createdAt ?? "") >= Date.parse(invite.createdAt))) return null;
+  return account;
+}
+
+function joinedDevice(change: InvitationChange) {
+  const { invite, before } = change;
+  const account = recipientAccount(change);
+  if (!account) return null;
+  const previous = before.accounts.flatMap((a) => a.credentials ?? []);
+  const known = new Set(previous.map((credential) => credential.id));
+  const added = account.credentials?.filter((c) => !known.has(c.id));
+  const device = added?.[0];
+  if (
+    !device ||
+    added?.length !== 1 ||
+    device.accountId !== account.id ||
+    device.revokedAt !== null
+  )
+    return null;
+  const enrolled = Date.parse(device.createdAt);
+  const issued = Date.parse(invite.createdAt);
+  if (!(issued <= enrolled && enrolled <= Date.parse(invite.expiresAt))) return null;
+
+  return device;
+}
+
 export type InviteFormState =
   | (InviteFormFields & { step: "form" | "creating" })
   | (InviteFormFields & {
@@ -102,11 +189,14 @@ export type InviteFormState =
       linkKind: InviteLinkKind;
       expiry: InviteExpiry;
       expired: boolean;
+      outcome: Outcome;
+      deviceLabel: string | null;
     });
 
 export interface InviteFormModel {
   getState(): InviteFormState;
   subscribe(listener: () => void): () => void;
+  applyDirectory(directory: InviteDirectory | null): void;
   applyCurrentAccount(accountId: string | null): void;
   applyEndpoints(endpoints: InviteEndpoints | null): void;
   setAudience(audience: InviteAudience): void;
@@ -128,13 +218,19 @@ interface Submitted {
 
 type Phase =
   | { step: "form" }
-  | { step: "creating"; submitted: Submitted }
+  | { step: "creating"; submitted: Submitted; early: (InviteDirectory | null)[] }
   | {
       step: "share";
       submitted: Submitted;
       link: ShareableLink;
       expiresAtMs: number;
+      invitation: AccessInvitationSummary;
+      pending: InviteDirectory | null;
+      outcome: Outcome;
+      deviceLabel: string | null;
     };
+
+type Sharing = Extract<Phase, { step: "share" }>;
 
 interface Inputs {
   audience: InviteAudience;
@@ -306,7 +402,7 @@ export function describeInviteExpiry(remainingMs: number): InviteExpiry {
 }
 
 export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): InviteFormModel {
-  const now = deps.now ?? Date.now;
+  const now = deps.now ?? (() => performance.now());
   const listeners = new Set<() => void>();
   const { targetAccount } = seed;
   let inputs: Inputs = {
@@ -380,10 +476,9 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
     const name = submitted ? submitted.name : current.name;
     const role = submitted ? submitted.role : current.role;
     const asksWho = !targetAccount && audience === "other";
-    const needsCurrentAccount = !targetAccount && audience === "self";
+
     const relayIsOff = selected.choice?.kind === "relay-enable";
-    const loading =
-      current.endpoints === null || (needsCurrentAccount && current.currentAccountId === null);
+    const loading = current.endpoints === null || current.currentAccountId === null;
     return {
       loading,
       audience,
@@ -412,13 +507,16 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
     const { phase } = current;
     if (phase.step !== "share") return { ...fields, step: phase.step };
     const timeLeftMs = phase.expiresAtMs - now();
+    const showLink = phase.outcome === "pending" && timeLeftMs > 0;
     return {
       ...fields,
       step: "share",
-      link: phase.link.url,
+      outcome: phase.outcome,
+      deviceLabel: phase.deviceLabel,
+      link: showLink ? phase.link.url : "",
       linkKind: phase.link.kind,
       expiry: describeInviteExpiry(timeLeftMs),
-      expired: timeLeftMs <= 0,
+      expired: phase.outcome === "expired",
     };
   }
 
@@ -434,6 +532,17 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
 
   function publish(next: Partial<Inputs>): void {
     inputs = { ...inputs, ...next };
+    const phase = inputs.phase;
+    if (phase.step === "share" && isWaiting(phase.outcome) && now() >= phase.expiresAtMs) {
+      inputs = {
+        ...inputs,
+        phase: {
+          ...phase,
+          outcome: "expired",
+          link: { ...phase.link, url: "" },
+        },
+      };
+    }
     state = derive(inputs);
     rememberShownConnection();
     for (const listener of listeners) listener();
@@ -482,9 +591,16 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
     };
     const request = buildRequest(submitted);
     if (request === null) return;
-    publish({ phase: { step: "creating", submitted }, submitError: null, nameError: null });
+    const started = now();
+    const creating: Extract<Phase, { step: "creating" }> = {
+      step: "creating",
+      submitted,
+      early: [],
+    };
+    publish({ phase: creating, submitError: null, nameError: null });
     try {
       const created = await deps.createInvitation(request);
+      if (inputs.phase !== creating) return;
       const link = inputs.endpoints
         ? linkForChoice(created.token, inputs.endpoints, connection)
         : undefined;
@@ -494,13 +610,78 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
       }
       const lifetimeMs =
         Date.parse(created.invitation.expiresAt) - Date.parse(created.invitation.createdAt);
-      publish({ phase: { step: "share", submitted, link, expiresAtMs: now() + lifetimeMs } });
+      const phase: Sharing = {
+        step: "share",
+        submitted,
+        link,
+        invitation: created.invitation,
+        pending: null,
+        outcome: "checking",
+        deviceLabel: null,
+        expiresAtMs: started + (Number.isFinite(lifetimeMs) ? lifetimeMs : 0),
+      };
+      // A push can beat the create reply. Replay only observations from this request.
+      publish({ phase: creating.early.reduce(reconcile, phase) });
     } catch (error) {
+      if (inputs.phase !== creating) return;
       publish({
         phase: { step: "form" },
         submitError: { kind: "failed", message: getErrorMessage(error) },
       });
     }
+  }
+
+  function resetViewer(currentAccountId: string | null) {
+    publish({
+      currentAccountId,
+      phase: { step: "form" },
+      name: "",
+      audience: "self",
+      role: "collaborator",
+      nameError: null,
+      submitError: null,
+    });
+  }
+
+  function reconcile(phase: Sharing, directory: InviteDirectory | null): Sharing {
+    if (phase.outcome === "joined" || phase.outcome === "inactive") return phase;
+    const expired = phase.outcome === "expired" || now() >= phase.expiresAtMs;
+    if (!directory) {
+      if (expired) return phase;
+      return { ...phase, outcome: "checking" };
+    }
+    if (directory.invitations?.some((invitation) => invitation.id === phase.invitation.id)) {
+      if (expired) return phase;
+      if (!canStillGrant(phase.invitation, directory))
+        return retire({ phase, outcome: "inactive", deviceLabel: null });
+      return { ...phase, pending: directory, outcome: "pending" };
+    }
+    if (!phase.pending) return phase;
+    const unused = expired ? "expired" : "inactive";
+    const device = joinedDevice({
+      invite: phase.invitation,
+      before: phase.pending,
+      after: directory,
+    });
+    const outcome = device ? "joined" : unused;
+    return retire({ phase, outcome, deviceLabel: device?.label.trim() || null });
+  }
+  function retire({
+    phase,
+    outcome,
+    deviceLabel,
+  }: {
+    phase: Sharing;
+    outcome: Outcome;
+    deviceLabel: string | null;
+  }): Sharing {
+    return {
+      ...phase,
+      pending: null,
+      outcome,
+      deviceLabel,
+      link: { ...phase.link, url: "" },
+    };
   }
 
   function editForm(next: Partial<Inputs>): void {
@@ -515,8 +696,23 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
         listeners.delete(listener);
       };
     },
+    applyDirectory(directory) {
+      const viewer = directory?.accounts.find((account) => account.id === inputs.currentAccountId);
+      if (
+        directory &&
+        (!directory.invitations || !viewer?.permissions?.includes("access.manage"))
+      ) {
+        resetViewer(null);
+        return;
+      }
+      const phase = inputs.phase;
+      if (phase.step === "creating") phase.early.push(directory);
+      if (phase.step === "share") publish({ phase: reconcile(phase, directory) });
+    },
     applyCurrentAccount(currentAccountId) {
-      if (inputs.currentAccountId !== currentAccountId) publish({ currentAccountId });
+      if (inputs.currentAccountId === currentAccountId) return;
+      if (inputs.currentAccountId === null) publish({ currentAccountId });
+      else resetViewer(currentAccountId);
     },
     applyEndpoints(endpoints) {
       if (!sameEndpoints(inputs.endpoints, endpoints)) publish({ endpoints });
@@ -532,14 +728,18 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
     submit,
     refresh() {
       if (inputs.phase.step !== "share" || state.step !== "share") return;
-      const next = derive(inputs);
-      if (next.step !== "share") return;
-      if (next.expired === state.expired && sameExpiry(next.expiry, state.expiry)) return;
+      if (!isWaiting(state.outcome)) return;
+      const remaining = inputs.phase.expiresAtMs - now();
+      if (remaining > 0 && sameExpiry(describeInviteExpiry(remaining), state.expiry)) return;
       publish({});
     },
     startOver() {
-      if (inputs.phase.step !== "share") return;
-      publish({ phase: { step: "form" }, submitError: null });
+      if (inputs.phase.step !== "share" || isWaiting(inputs.phase.outcome)) return;
+      publish({
+        phase: { step: "form" },
+        name: inputs.phase.outcome === "joined" ? "" : inputs.name,
+        submitError: null,
+      });
     },
   };
 }

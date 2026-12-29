@@ -1741,6 +1741,8 @@ export const zhCN: TranslationResources = {
       expiresMinutes: "一次性 · {{count}} 分钟后过期",
       expiresHours: "一次性 · {{count}} 小时后过期",
       expiresDays: "一次性 · {{count}} 天后过期",
+      joined: "设备已加入",
+      inactive: "邀请已失效",
       expired: "邀请已过期",
       createNew: "创建新邀请",
       createFailed: "无法创建邀请",
