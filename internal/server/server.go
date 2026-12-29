@@ -2369,7 +2369,8 @@ func (s *Server) handleFetchWorkspaces(ctx context.Context, sink frameSink, raw 
 			continue
 		}
 		prj, ok := prjByID[ws.ProjectID]
-		if !ok && !ws.IsManagedDirectory() || prj.ArchivedAt != nil {
+		missingProject := !ok && !ws.IsProjectlessDirectory()
+		if missingProject || prj.ArchivedAt != nil {
 			continue
 		}
 		if checker != nil && !checker.allowsWorkspace(ws.WorkspaceID) {
@@ -4674,7 +4675,7 @@ func buildWorkspaceDescriptorWithMissing(ws store.WorkspaceRecord, prj store.Pro
 		projectDisplayName = strings.TrimSpace(*prj.CustomName)
 	}
 	projectKind := prj.Kind
-	if ws.IsManagedDirectory() {
+	if ws.IsProjectlessDirectory() {
 		projectKind = "directory"
 	}
 	if projectKind != "git" && projectKind != "non_git" && projectKind != "directory" {
@@ -4747,7 +4748,7 @@ func buildWorkspaceDescriptorWithMissing(ws store.WorkspaceRecord, prj store.Pro
 			"checkout":      buildProjectCheckoutPayload(ws.Cwd, ws, projectKind == "git" && workspaceKind != "directory"),
 		},
 	}
-	if ws.IsManagedDirectory() {
+	if ws.IsProjectlessDirectory() {
 		delete(out, "project")
 	}
 	if len(labels) > 0 {
@@ -5295,6 +5296,15 @@ func providerFetchedAt(entries []map[string]any, fallback string) map[string]str
 }
 
 // projectForWorkspace returns the project record that owns a workspace.
+// Directory updates accept an empty Project only for a known projectless
+// placement. Other missing Projects still suppress the update.
+func (s *Server) workspaceUpdatePlacement(ws store.WorkspaceRecord) (store.ProjectRecord, bool) {
+	if ws.IsProjectlessDirectory() {
+		return store.ProjectRecord{}, true
+	}
+	return s.projectForWorkspace(ws.ProjectID)
+}
+
 func (s *Server) projectForWorkspace(projectID string) (store.ProjectRecord, bool) {
 	projects, _ := s.store.ListProjects()
 	for _, prj := range projects {

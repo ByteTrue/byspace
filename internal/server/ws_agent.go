@@ -859,6 +859,12 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		})
 	}
 
+	// Resolve grants after execution, when the new Workspace is durable.
+	visibleSchedule := func(sched *schedule.StoredSchedule) schedule.StoredSchedule {
+		result := *sched
+		result.Runs = s.scopeCheckerForRequest(ctx, sink).visibleScheduleRuns(sched.Runs)
+		return result
+	}
 	switch msgType {
 	case "schedule.create.request":
 		var req struct {
@@ -918,7 +924,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		}
 		_ = s.sendSessionMsg(ctx, sink, "schedule.inspect.response", map[string]any{
 			"requestId": base.RequestID,
-			"schedule":  sched,
+			"schedule":  visibleSchedule(sched),
 			"error":     nil,
 		})
 
@@ -930,7 +936,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		}
 		_ = s.sendSessionMsg(ctx, sink, "schedule.logs.response", map[string]any{
 			"requestId": base.RequestID,
-			"runs":      runs,
+			"runs":      s.scopeCheckerForRequest(ctx, sink).visibleScheduleRuns(runs),
 			"error":     nil,
 		})
 
@@ -979,7 +985,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		}
 		_ = s.sendSessionMsg(ctx, sink, "schedule.run_once.response", map[string]any{
 			"requestId": base.RequestID,
-			"schedule":  sched,
+			"schedule":  visibleSchedule(sched),
 			"error":     nil,
 		})
 
@@ -996,7 +1002,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		}
 		_ = s.sendSessionMsg(ctx, sink, "schedule.update.response", map[string]any{
 			"requestId": base.RequestID,
-			"schedule":  sched,
+			"schedule":  visibleSchedule(sched),
 			"error":     nil,
 		})
 	}

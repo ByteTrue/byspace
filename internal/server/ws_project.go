@@ -731,7 +731,7 @@ func (s *Server) handleWorkspacePinSet(ctx context.Context, sink frameSink, raw 
 		})
 		return
 	}
-	if prj, ok := s.projectForWorkspace(updated.ProjectID); ok {
+	if prj, ok := s.workspaceUpdatePlacement(*updated); ok {
 		s.broadcastWorkspaceUpsert(*updated, prj)
 	}
 	_ = s.sendSessionMsg(ctx, sink, "workspace.pin.set.response", map[string]any{

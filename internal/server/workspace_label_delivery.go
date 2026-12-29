@@ -278,7 +278,7 @@ func (s *Server) pushLabelUpdate(revision store.LabelRevision, previousName stri
 // Node's registry publishes every workspace a label mutation committed.
 func (s *Server) broadcastWorkspaceRecords(records []store.WorkspaceRecord) {
 	for _, workspace := range records {
-		if prj, ok := s.projectForWorkspace(workspace.ProjectID); ok {
+		if prj, ok := s.workspaceUpdatePlacement(workspace); ok {
 			s.broadcastWorkspaceUpsert(workspace, prj)
 		}
 	}

@@ -105,6 +105,19 @@ func (ws WorkspaceRecord) IsUnversionedManagedDirectory() bool {
 	if !ws.IsManagedDirectory() {
 		return false
 	}
+	return ws.hasNoLocalGitEntry()
+}
+
+// IsUnversionedProjectlessDirectory protects display and placement even for
+// runs that share a directory without owning it.
+func (ws WorkspaceRecord) IsUnversionedProjectlessDirectory() bool {
+	if !ws.IsProjectlessDirectory() {
+		return false
+	}
+	return ws.hasNoLocalGitEntry()
+}
+
+func (ws WorkspaceRecord) hasNoLocalGitEntry() bool {
 	_, err := os.Lstat(filepath.Join(ws.Cwd, ".git"))
 	return os.IsNotExist(err)
 }

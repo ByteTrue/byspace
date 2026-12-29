@@ -152,7 +152,7 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 	slices.Sort(result.archivedAgentIDs)
 	target := saved.Workspaces[0]
 	for _, rec := range saved.Workspaces {
-		if prj, ok := s.projectForWorkspace(rec.ProjectID); ok {
+		if prj, ok := s.workspaceUpdatePlacement(rec); ok {
 			s.broadcastWorkspaceUpsert(rec, prj)
 		}
 		if err := s.releaseArchivedWorkspaceObservation(context.WithoutCancel(ctx), rec.WorkspaceID); err != nil {
