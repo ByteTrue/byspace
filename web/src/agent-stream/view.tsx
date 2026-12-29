@@ -1181,19 +1181,19 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       [handleForkAssistantTurn, readOnly, renderStreamItemContent, streamRenderStrategy],
     );
 
-    const pendingPermissionItems = useMemo(
-      () => Array.from(pendingPermissions.values()).filter((perm) => perm.agentId === agentId),
-      [pendingPermissions, agentId],
-    );
+    const pendingPermissionItems = useMemo(() => {
+      if (!canReadPrompts) return [];
+      return Array.from(pendingPermissions.values()).filter((perm) => perm.agentId === agentId);
+    }, [canReadPrompts, pendingPermissions, agentId]);
 
     const promptConnection = canAnswerPrompts ? (connection?.agent ?? null) : null;
     const pendingPermissionsNode = useMemo(
       () =>
         renderPendingPermissionsNode({
-          pendingPermissions: canReadPrompts ? pendingPermissionItems : [],
+          pendingPermissions: pendingPermissionItems,
           connection: promptConnection,
         }),
-      [canReadPrompts, promptConnection, pendingPermissionItems],
+      [promptConnection, pendingPermissionItems],
     );
     const turnFooterNode = useMemo(
       () =>

@@ -552,9 +552,12 @@ describe("viewed timeline persistence", () => {
   });
 
   it.each([
-    { name: "plan_approval", detail: { type: "plan", text: "private plan" } },
-    { name: "AskUserQuestion", detail: { type: "unknown", input: { questions: ["private"] } } },
-    { name: "Bash", detail: { type: "shell", command: "echo private" } },
+    { name: "plan_approval", detail: { type: "plan" as const, text: "private plan" } },
+    {
+      name: "AskUserQuestion",
+      detail: { type: "unknown" as const, input: { questions: ["private"] }, output: null },
+    },
+    { name: "Bash", detail: { type: "shell" as const, command: "echo private" } },
   ])("excludes running $name inputs from replicas and coverage", async ({ name, detail }) => {
     const store = useSessionStore.getState();
     store.initializeSession(SERVER_ID, null);
@@ -576,7 +579,7 @@ describe("viewed timeline persistence", () => {
           error: null,
           detail,
         },
-      } as AgentStreamEventPayload,
+      },
       seq: 9,
       epoch: "epoch-1",
       timestamp: new Date("2026-08-26T10:00:01.000Z"),

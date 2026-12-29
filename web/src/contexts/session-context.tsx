@@ -45,11 +45,13 @@ function withoutPromptDetails(agents: Map<string, Agent>) {
   const next = new Map(agents);
   for (const [id, agent] of agents) {
     if (!agent.pendingPermissions.length && agent.attentionReason !== "permission") continue;
-    const attention =
-      agent.attentionReason === "permission"
-        ? { requiresAttention: false, attentionReason: null, attentionTimestamp: null }
-        : {};
-    next.set(id, { ...agent, pendingPermissions: [], ...attention });
+    const cleared: Agent = { ...agent, pendingPermissions: [] };
+    if (agent.attentionReason === "permission") {
+      cleared.requiresAttention = false;
+      cleared.attentionReason = null;
+      cleared.attentionTimestamp = null;
+    }
+    next.set(id, cleared);
   }
   return next;
 }
