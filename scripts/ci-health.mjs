@@ -1,4 +1,5 @@
 // node scripts/ci-health.mjs — read-only, public Actions metadata only.
+import { classifyReleaseEvidence } from "./release-version-utils.mjs";
 import { readGh } from "./release-reads.mjs";
 import { isMainModule } from "./is-main-module.mjs";
 
@@ -78,7 +79,10 @@ export function report(data) {
     ({ first, latest }) => first.conclusion === "failure" && latest.conclusion === "success",
   );
   const count = (status) => data.filter(({ first }) => first.conclusion === status).length;
-  for (const { first, jobs } of data) {
+  const modes = { full: 0, daily: 0 };
+  for (const { first, latest, jobs } of data) {
+    const mode = classifyReleaseEvidence({ sha: latest.head_sha, run: latest, jobs });
+    if (mode !== "indeterminate") modes[mode]++;
     const initial = jobs.filter((job) => job.run_attempt === 1);
     const failures = [];
     const timed = [];
@@ -111,6 +115,13 @@ export function report(data) {
         `- [${first.id}](${first.html_url}/attempts/1) ${first.conclusion}: ${failures.join("; ") || "no failed job reported"}`,
       );
   }
+  const shadow = [];
+  if (modes.full + modes.daily > 0) {
+    shadow.push(
+      `CI evidence (shadow): full ${modes.full}, daily ${modes.daily}. Only marked main runs with every job green in one attempt.`,
+      "",
+    );
+  }
   return [
     `# CI · ${data.length} completed runs · ${data.at(-1).first.created_at} – ${data[0].first.created_at}`,
     "",
@@ -118,6 +129,7 @@ export function report(data) {
     "",
     `Rerun workflows: ${reruns.length}; first failures later successful: ${recovered.length} (latest attempt). Causes unknown.`,
     "",
+    ...shadow,
     `First-attempt jobs: ${outcomes.attempted} attempted, ${outcomes.passed} passed, ${outcomes.skipped} skipped, ${outcomes.cancelled} cancelled, ${outcomes.other} other. Attempted counts success, failure and timeout even without timings or in cancelled runs.`,
     "",
     "First-attempt jobs in seconds (nearest rank). Queue: job creation to start; execution: start to completion. Excludes cancelled runs, skipped/cancelled jobs and incomplete timings.",
