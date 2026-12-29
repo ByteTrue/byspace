@@ -562,7 +562,6 @@ func (v *roomView) messagePeers(conn relay.Connection) {
 			// A failed direct write must be able to notify every client
 			// before retiring the data socket takes away its close trigger.
 			v.Peers("client:" + cid)
-			v.Peers("server-control")
 		}
 	} else if isData(conn) {
 		v.Peers("client:" + conn.ConnectionID())
@@ -571,11 +570,9 @@ func (v *roomView) messagePeers(conn relay.Connection) {
 
 func (v *roomView) prepareDisconnect(conn relay.Connection) bool {
 	if conn.Role() == "client" {
-		cid := conn.ConnectionID()
-		if len(v.Peers("client:"+cid)) == 0 {
-			v.Peers("server:" + cid)
-			v.Peers("server-control")
-		}
+		// Only the client roster decides queue ownership. Disconnected drops
+		// the last client's queue before looking up notification targets.
+		v.Peers("client:" + conn.ConnectionID())
 	}
 	return !v.failed
 }
@@ -642,10 +639,6 @@ func (v *roomView) dataLost(conn relay.Connection) {
 	cid := conn.ConnectionID()
 	clients := v.Peers("client:" + cid)
 	if len(clients) == 0 {
-		return
-	}
-	v.Peers("server-control")
-	if v.failed {
 		return
 	}
 	router := relay.Router{}
