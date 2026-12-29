@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, matchesGlob, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { collect, report } from "./ci-health.mjs";
@@ -179,6 +179,40 @@ test("ci-paths routing globs name trees that exist", () => {
     [],
     `ci-paths.yml names paths that do not exist:\n${missing.join("\n")}`,
   );
+});
+
+test("Go sources checked by gofmt also route to vet and Go tests", () => {
+  const filters = contracts(".github/ci-paths.yml");
+  const missing = [];
+  for (const path of [
+    "main.go",
+    "internal/server/script_ownership_test.go",
+    "internal/relay/relay.go",
+    "workers/relay/main.go",
+    "workers/relay/probe/main.go",
+    "third_party/go-pty/pty_windows.go",
+  ]) {
+    for (const contract of ["format", "quality", "go"]) {
+      if (!filters[contract].some((pattern) => matchesGlob(path, pattern)))
+        missing.push([path, contract]);
+    }
+  }
+  assert.deepEqual(missing, []);
+});
+
+test("vet reaches packages outside the default root module build", () => {
+  const workflow = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
+  const vet = workflow.split("- name: Vet Go")[1].split(/\n  \w/)[0];
+  for (const command of [
+    "go vet ./...",
+    "GOOS=js GOARCH=wasm go vet ./workers/relay",
+    "go vet github.com/aymanbagabas/go-pty",
+  ]) {
+    assert.ok(
+      vet.split("\n").some((line) => line.trim().replace(/^run: /, "") === command),
+      command,
+    );
+  }
 });
 
 test("vendored Go runtime changes route to daemon and browser checks", () => {

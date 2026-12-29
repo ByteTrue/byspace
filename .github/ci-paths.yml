@@ -18,14 +18,26 @@ workspace:
   - ".node-version"
 
 format:
+  # Keep these in sync with gofmt in the format job.
+  - "main.go"
+  - "internal/**/*.go"
+  - "workers/**/*.go"
+  - "third_party/go-pty/**/*.go"
   - ".agents/**/*.{cjs,css,html,js,json,jsonc,jsx,md,mjs,ts,tsx,yaml,yml}"
   - ".github/**/*.{cjs,css,html,js,json,jsonc,jsx,md,mjs,ts,tsx,yaml,yml}"
   - "**/*.{cjs,css,html,js,json,jsonc,jsx,md,mjs,ts,tsx,yaml,yml}"
 
 quality:
   - "**/*.{cjs,js,json,jsx,mjs,ts,tsx}"
-  # The TS-based protocol checks and go vet also cover changes on the daemon side.
+  # Vet the root module, the Wasm worker and the nested PTY module.
+  - "main.go"
   - "internal/**/*.go"
+  - "workers/**/*.go"
+  - "third_party/go-pty/**/*.go"
+  - "go.mod"
+  - "go.sum"
+  - "third_party/go-pty/go.mod"
+  - "third_party/go-pty/go.sum"
 
 go:
   - "scripts/audit*.mjs"

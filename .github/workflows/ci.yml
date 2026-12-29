@@ -154,7 +154,11 @@ jobs:
         run: npm run lint
 
       - name: Vet Go
-        run: go vet ./...
+        # ./... excludes the Wasm entry point and the nested module replaced in go.mod.
+        run: |
+          go vet ./...
+          GOOS=js GOARCH=wasm go vet ./workers/relay
+          go vet github.com/aymanbagabas/go-pty
 
   typecheck:
     name: typecheck
