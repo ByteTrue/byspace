@@ -413,9 +413,13 @@ async function testLiveBudget() {
   await client.opened;
   const daemon = connect("local-live-budget", "server", "local-one");
   await daemon.opened;
+  // Each upgrade costs two requests. The third crosses the limit of four.
+  const control = connect("local-live-budget", "server");
+  await control.opened;
+  assert.deepEqual(JSON.parse(await control.next()).connectionIds, ["local-one"]);
   client.socket.send("must-still-route");
   assert.equal(await daemon.next(), "must-still-route");
   assert.match(await workerWarnings(), /relay daily request observation threshold exceeded/);
   console.log("PASS live message forwarding continues after the observation threshold");
-  daemon.socket.close();
+  for (const peer of [daemon, client, control]) peer.socket.close();
 }

@@ -121,7 +121,7 @@ func (r *room) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	// What this socket is has to be written onto the socket: after hibernation
 	// this wasm instance is gone, so the next message's handler starts from the
 	// attachment alone, like reading `deserializeAttachment()` in TypeScript.
-	unroutable := view.registrationFailed || !writeAttachment(socket.JSValue(), conn, false)
+	unroutable := view.failed || !writeAttachment(socket.JSValue(), conn, false)
 	if unroutable {
 		_ = socket.Close(1011, "Relay attachment unavailable")
 		view.dataLost(conn)
@@ -142,10 +142,14 @@ func (r *room) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 func (r *room) WebSocketMessage(_ context.Context, socket *cfws.HibernatingConn, mt cfws.MessageType, data []byte) error {
 	view := &roomView{room: r}
 	conn, ok := view.activeConnection(socket.JSValue())
+	if ok {
+		view.messagePeers(conn)
+	}
+	if view.failed {
+		_ = socket.Close(1011, "Relay attachment unavailable")
+		return nil
+	}
 	if !ok {
-		if view.registrationFailed {
-			_ = socket.Close(1011, "Relay attachment unavailable")
-		}
 		return nil
 	}
 	kind := relay.MessageText
@@ -171,7 +175,7 @@ func (r *room) WebSocketClose(_ context.Context, socket *cfws.HibernatingConn, c
 	// handshake. Echo the code and reason so the peer receives a close event instead of waiting for
 	// its transport timeout. This also completes router-initiated peer closes.
 	_ = socket.Close(code, reason)
-	if !ok {
+	if !ok || !view.canDisconnect(conn) {
 		return nil
 	}
 	js.Global().Get("console").Call("warn", "relay socket close", conn.ServerID(), conn.Role(), conn.ConnectionID(), code, reason)
@@ -499,16 +503,17 @@ func handleFetch(w http.ResponseWriter, req *http.Request) {
 // first time the object hibernated.
 type roomView struct {
 	room *room
-	// BeforeRegister must not publish a replacement if a predecessor could
-	// still route frames or close the new client.
-	registrationFailed bool
+	// Snapshot only for this synchronous trigger. Validate every required
+	// tag before routing so a failed read cannot look like an empty tag.
+	snapshots map[string][]relay.Peer
+	failed    bool
 	// closing is still returned by getWebSockets during its own webSocketClose callback. It must not
 	// count as a surviving replacement connection, or Disconnected skips notifying the counterpart.
 	closing js.Value
 }
 
 func (v *roomView) lookupFailed() {
-	v.registrationFailed = true
+	v.failed = true
 	js.Global().Get("console").Call("warn", "relay socket identity unavailable")
 }
 
@@ -516,21 +521,51 @@ func (v *roomView) beforeRegister(conn relay.Connection) {
 	// If a closing client's attachment was unreadable, its callback could
 	// not identify the queue. Recheck the runtime registry before either
 	// a new client or a data-first socket can inherit those frames.
-	if cid := conn.ConnectionID(); cid != "" {
+	cid := conn.ConnectionID()
+	if cid == "" {
+		// Control admission sends this roster after replacing the old control.
+		v.Peers("client")
+	} else {
 		clients := v.Peers("client:" + cid)
-		if v.registrationFailed {
-			return
+		if conn.Role() == "client" {
+			v.Peers("server-control")
 		}
-		if len(clients) == 0 {
+		if len(clients) == 0 && !v.failed {
 			v.room.frames.Drop(cid)
 		}
 	}
-	relay.Router{}.BeforeRegister(v, conn)
+	if !v.failed {
+		relay.Router{}.BeforeRegister(v, conn)
+	}
+}
+
+func (v *roomView) messagePeers(conn relay.Connection) {
+	// In particular, do not strand a frame in the offline queue on a
+	// transient lookup failure while the data socket is actually live.
+	if conn.Role() == "client" {
+		v.Peers("server:" + conn.ConnectionID())
+	} else if isData(conn) {
+		v.Peers("client:" + conn.ConnectionID())
+	}
+}
+
+func (v *roomView) canDisconnect(conn relay.Connection) bool {
+	if conn.Role() == "client" {
+		cid := conn.ConnectionID()
+		if len(v.Peers("client:"+cid)) == 0 {
+			v.Peers("server:" + cid)
+			v.Peers("server-control")
+		}
+	}
+	return !v.failed
 }
 
 func (v *roomView) Peers(tag string) []relay.Peer {
-	if v.registrationFailed {
+	if v.failed {
 		return nil
+	}
+	if snapshot, ok := v.snapshots[tag]; ok {
+		return snapshot
 	}
 	sockets, err := v.room.state.GetWebSockets(tag)
 	if err != nil {
@@ -544,7 +579,7 @@ func (v *roomView) Peers(tag string) []relay.Peer {
 			continue
 		}
 		conn, ok := v.activeConnection(socket)
-		if v.registrationFailed {
+		if v.failed {
 			return nil
 		}
 		if !ok {
@@ -556,6 +591,10 @@ func (v *roomView) Peers(tag string) []relay.Peer {
 			view:  v,
 		})
 	}
+	if v.snapshots == nil {
+		v.snapshots = make(map[string][]relay.Peer)
+	}
+	v.snapshots[tag] = peers
 	return peers
 }
 
@@ -592,7 +631,7 @@ func (p *wsPeer) Close(code relay.StatusCode, reason string) {
 	p.closeOnce.Do(func() {
 		retirementFailed := isData(p.route) && !writeAttachment(p.conn.JSValue(), p.route, true)
 		if retirementFailed {
-			p.view.registrationFailed = true
+			p.view.failed = true
 			_ = p.conn.Close(1011, "Relay retirement failed")
 			return
 		}
