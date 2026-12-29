@@ -43,6 +43,11 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: github.event_name == 'push' || inputs.publish
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
       - id: release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,6 +65,7 @@ jobs:
               test "$sha" = "$(git rev-parse origin/main)"
             fi
             test -n "$(gh run list --repo "$GITHUB_REPOSITORY" --workflow CI --branch main --commit "$sha" --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+            node scripts/verify-full-ci.mjs --sha "$sha"
           fi
           {
             echo "sha=$sha"
@@ -214,6 +220,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
       packages: write
     outputs:
       digest: ${{ steps.verify.outputs.digest }}
@@ -264,10 +271,19 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_ENV"
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.plan.outputs.push == 'true'
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
       - name: Revalidate remote release tag before image push
         if: steps.plan.outputs.push == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SHA"
+          node scripts/verify-full-ci.mjs --sha "$SHA"
           git fetch origin "refs/tags/$TAG:refs/tags/$TAG" --force
           test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$SHA"
 
@@ -332,6 +348,7 @@ jobs:
       (needs.context.outputs.publish != 'true' || needs.docker.result == 'success')
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     env:
       NATIVE_ASSETS: byspace-darwin-arm64.dmg byspace-darwin-arm64.zip byspace-linux-amd64 byspace-linux-arm64 byspace-windows-amd64.exe byspace-windows-arm64.exe
@@ -374,6 +391,15 @@ jobs:
           if (!notes) throw new Error("Missing release changelog entry");
           process.stdout.write(notes);
           NODE
+      - name: Recheck full CI before publication
+        if: needs.context.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.context.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SHA"
+          node scripts/verify-full-ci.mjs --sha "$SHA"
       - name: Publish to GitHub Release
         if: needs.context.outputs.publish == 'true'
         env:

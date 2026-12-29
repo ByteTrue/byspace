@@ -74,6 +74,7 @@ jobs:
           scripts/parity-surface.test.mjs
           scripts/mcp-hub-web-vendors.test.mjs
           scripts/relay-worker.test.mjs
+          scripts/publication-gate.test.mjs
           scripts/repo-config.test.mjs
           scripts/run-repo-guards.test.mjs
           scripts/commit-msg-guard.test.mjs
