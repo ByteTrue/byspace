@@ -31,7 +31,7 @@ node scripts/prepare-agent-worktree.mjs <worktree-path>
 # or: BYSPACE_SOURCE_CHECKOUT_PATH=<source-checkout> npm run worktree:prepare -- <worktree-path>
 ```
 
-The script symlinks the source checkout's `node_modules` and workspace `node_modules` directories in milliseconds; it does not run `npm ci` or touch tracked files. Seed the worktree before running checks and never commit with `--no-verify` — the pre-commit hooks need those links to run lint, typecheck, format, parity and guards.
+The script reuses an existing private npm install or links compatible source dependencies without downloading packages. It checks the manifests, Node pin and lockfiles before linking. If setup rejects a stale install or an unexpected link, use a clean worktree with a private install. Never run npm ci through shared dependency links. AOT generation patches the compiler in memory so concurrent builds leave installed files alone. Keep the pre-commit checks enabled and never commit with `--no-verify`.
 
 Merge a ticket branch into the current integration checkout with:
 
