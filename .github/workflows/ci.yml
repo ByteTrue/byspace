@@ -154,7 +154,8 @@ jobs:
         run: npm run lint
 
       - name: Vet Go
-        # ./... excludes the Wasm entry point and the nested module replaced in go.mod.
+        # ./... excludes the Wasm entry point and the nested PTY module.
+        # Vet the PTY package for Linux using the root go.mod replacement.
         run: |
           go vet ./...
           GOOS=js GOARCH=wasm go vet ./workers/relay

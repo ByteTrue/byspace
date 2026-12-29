@@ -520,9 +520,10 @@ test("attempt counts survive missing timing and unknown outcomes stay unclassifi
 test("exclude cancelled, skipped and invalid timings; count cancellations separately", () => {
   const jobs = Array.from({ length: 20 }, (_, i) => ({ ...ciJob, completed_at: at(49 + i) }));
   jobs.push({ ...ciJob, conclusion: "skipped" }, { ...ciJob, started_at: null });
+  const cancelled = { ...ciRun, id: 12, conclusion: "cancelled" };
   const output = report([
-    { first: ciRun, jobs },
-    { first: { ...ciRun, id: 12, conclusion: "cancelled" }, jobs: [ciJob] },
+    { first: ciRun, latest: ciRun, jobs },
+    { first: cancelled, latest: cancelled, jobs: [ciJob] },
   ]);
   assert.match(output, /First-attempt success: 1\/2/);
   assert.match(output, /cancelled: 1/);

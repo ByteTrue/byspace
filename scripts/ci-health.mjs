@@ -45,12 +45,15 @@ function percentiles(values) {
 function exceptionDetail(job, jobs) {
   if (["success", "skipped"].includes(job.conclusion)) return null;
   const step = job.steps?.find((s) => s.conclusion === "failure");
-  const passed = jobs
+  const passedAttempts = jobs
     .filter(
       (other) => other.run_attempt > 1 && other.name === job.name && other.conclusion === "success",
     )
     .map((other) => other.run_attempt);
-  return `${job.name} [${job.conclusion ?? "unknown"}]${step ? ": " + step.name : ""}${passed.length ? ` (passed attempt ${Math.min(...passed)})` : ""}`;
+  let detail = `${job.name} [${job.conclusion ?? "unknown"}]`;
+  if (step) detail += ": " + step.name;
+  if (passedAttempts.length) detail += ` (passed attempt ${Math.min(...passedAttempts)})`;
+  return detail;
 }
 
 function addWorkflowSample(samples, first, timed) {
@@ -70,7 +73,7 @@ export function report(data) {
   const samples = new Map();
   const evidence = [];
   const outcomes = { attempted: 0, passed: 0, skipped: 0, cancelled: 0, other: 0 };
-  const reruns = data.filter(({ latest }) => latest?.run_attempt > 1);
+  const reruns = data.filter(({ latest }) => latest.run_attempt > 1);
   const recovered = reruns.filter(
     ({ first, latest }) => first.conclusion === "failure" && latest.conclusion === "success",
   );
@@ -82,10 +85,12 @@ export function report(data) {
     for (const job of initial) {
       const detail = exceptionDetail(job, jobs);
       if (detail) failures.push(detail);
+      if (["skipped", "cancelled"].includes(job.conclusion)) {
+        outcomes[job.conclusion]++;
+        continue;
+      }
       if (!["success", "failure", "timed_out"].includes(job.conclusion)) {
-        if (job.conclusion === "skipped") outcomes.skipped++;
-        else if (job.conclusion === "cancelled") outcomes.cancelled++;
-        else outcomes.other++;
+        outcomes.other++;
         continue;
       }
       outcomes.attempted++;
