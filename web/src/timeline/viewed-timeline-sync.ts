@@ -3,6 +3,7 @@ import {
   planTimelineResumeFetch,
   type ProjectedTimelineForwardFetchPlan,
 } from "./timeline-sync-plan";
+import type { StreamItem } from "@/types/stream";
 import type { CachedTimeline } from "@/runtime/replica-cache";
 import {
   selectAgentTimelineState,
@@ -33,6 +34,27 @@ export interface TimelineReplicaStorage {
   commitTimeline(serverId: string, agentId: string, timeline: CachedTimeline): void;
 }
 
+// A running plan duplicates a pending permission. Only live, authorized
+// delivery may supply it. A gap means the cache cannot claim continuity.
+export function isPendingPlan(item: StreamItem): boolean {
+  return (
+    item.kind === "tool_call" &&
+    item.payload.source === "agent" &&
+    item.payload.data.status === "running" &&
+    item.payload.data.detail.type === "plan"
+  );
+}
+
+function cacheableTimeline(timeline: CachedTimeline): CachedTimeline {
+  if (!timeline.items.some(isPendingPlan)) return timeline;
+  return {
+    ...timeline,
+    items: timeline.items.filter((item) => !isPendingPlan(item)),
+    range: null,
+    hasOlder: false,
+  };
+}
+
 async function prepareCachedTimeline(input: {
   serverId: string;
   agentId: string;
@@ -42,11 +64,12 @@ async function prepareCachedTimeline(input: {
   const before = useSessionStore.getState().sessions[input.serverId];
   const beforeTimeline = selectAgentTimelineState(before, input.agentId);
   if (beforeTimeline.status === "synced") return undefined;
-  const [stored] = await Promise.all([
+  const [cached] = await Promise.all([
     input.storage.readTimeline(input.serverId, input.agentId),
     input.prepareAgent(input.agentId),
   ]);
-  if (!stored) return undefined;
+  if (!cached) return undefined;
+  const stored = cacheableTimeline(cached);
   const session = useSessionStore.getState().sessions[input.serverId];
   const currentTimeline = selectAgentTimelineState(session, input.agentId);
   const currentHead = session?.agentStreamHead.get(input.agentId);
@@ -145,12 +168,16 @@ class TimelineReplicaOwner implements TimelineReplica {
     const timeline = selectAgentTimelineState(session, agentId);
     if (timeline.status === "cold") return;
     if (timeline.status === "synced") this.cachedRanges.delete(agentId);
-    this.storage.commitTimeline(this.serverId, agentId, {
+    this.storage.commitTimeline(
+      this.serverId,
       agentId,
-      items: [...timeline.items, ...(session?.agentStreamHead.get(agentId) ?? [])],
-      range: timeline.status === "synced" ? timeline.range : null,
-      hasOlder: timeline.status === "synced" && timeline.older === "available",
-    });
+      cacheableTimeline({
+        agentId,
+        items: [...timeline.items, ...(session?.agentStreamHead.get(agentId) ?? [])],
+        range: timeline.status === "synced" ? timeline.range : null,
+        hasOlder: timeline.status === "synced" && timeline.older === "available",
+      }),
+    );
   }
 }
 
@@ -355,7 +382,7 @@ export interface ViewedTimelineOwnerPorts extends Omit<
 export interface ViewedTimelineOwner extends ViewedTimelineSync {
   applyTimelineResponse(payload: TimelineResponsePayload): void;
   enqueueStreamEvent(agentId: string, event: AgentStreamReducerEvent): void;
-  flushStreamAgent(agentId: string): void;
+  flushStreamAgent(agentId?: string): void;
 }
 
 export function createViewedTimelineOwner(input: {
@@ -397,7 +424,8 @@ export function createViewedTimelineOwner(input: {
       streamQueue.enqueue(agentId, event);
     },
     flushStreamAgent(agentId) {
-      streamQueue.flushAgent(agentId);
+      if (agentId === undefined) streamQueue.flush();
+      else streamQueue.flushAgent(agentId);
     },
     dispose() {
       unsubscribe();

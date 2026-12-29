@@ -3612,7 +3612,7 @@ export class HostRuntimeStore {
     this.viewedTimelineOwnerByServer.get(serverId)?.enqueueStreamEvent(agentId, event);
   }
 
-  flushAgentStream(serverId: string, agentId: string): void {
+  flushAgentStream(serverId: string, agentId?: string): void {
     this.viewedTimelineOwnerByServer.get(serverId)?.flushStreamAgent(agentId);
   }
 
