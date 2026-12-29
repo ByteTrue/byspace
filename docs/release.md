@@ -44,11 +44,11 @@ GitHub Release assets include one container descriptor with its `.sha256` siblin
 
 Run `gh workflow run release.yml --ref <workflow-branch> -f ref=<full-source-sha> -f publish=false` to exercise the six downloads and checksum checks without changing a Release. The workflow branch selects the packaging logic; the input ref selects the code being built. Keep those two refs explicit when rehearsing a workflow change.
 
-macOS jobs use the Intel pool by default after repeated ARM64 capacity cancellations. Both pools package Apple Silicon builds. The workflow verifies the architecture and version inside both the ZIP and the mounted DMG. A cross-build does not launch the app on Apple Silicon. For native ARM64 checks or an Intel queue outage, choose `macos-latest` in the manual CI or Release Binaries runner input. For a packaging retry, keep `ref=vX.Y.Z` and set `publish=true` only for that existing tag.
+macOS jobs use the Intel pool by default after repeated ARM64 capacity cancellations. Both pools package Apple Silicon builds. The workflow verifies the architecture and version inside both the ZIP and the mounted DMG. A cross-build does not launch the app on Apple Silicon. For native ARM64 checks or an Intel queue outage, choose `macos-latest` in the manual CI or Release Binaries runner input. For a [packaging retry](#fixing-a-failed-release-build), keep the original release tag.
 
 Before tagging, the Docker workflow can be dry-run with `workflow_dispatch` on the current `main` SHA (`byspace_version=<version>`); it builds without publishing.
 
-`ref` requires the full 40-character SHA — `actions/checkout` fetch mode fails on abbreviated SHAs.
+When using a commit as `ref`, supply the full 40-character SHA. Checkout fails on abbreviated SHAs.
 
 ## Tag and publish
 
@@ -96,14 +96,18 @@ locally rather than pushed ahead of it. Pushing the work first to watch CI is
 fine, but it adds a second full run (about 13 minutes) because the version
 commit lands on top and needs its own.
 
-Tag pushes start **Release Binaries**, **Deploy App**, **Docker**, and **Release Notes Sync**.
-Stable `vX.Y.Z` tag pushes publish `ghcr.io/bytetrue/byspace:X.Y.Z` and
-`latest`; prerelease `vX.Y.Z-beta.N` tag pushes publish only the exact
-prerelease tag and never move `latest`.
+Tag pushes start **Release Binaries**, **Deploy App**, and **Release Notes Sync**.
+Within **Release Binaries**, the native builds and the `docker` job run in parallel.
+The `publish` job waits for all builds and the multi-platform image and smoke checks.
+It stages the six downloads, `SHA256SUMS`, the container descriptor and its checksum
+in one draft. It verifies the upload state, size and SHA-256 of all nine required
+[assets](#published-targets), then rechecks the registry digest and tag commit
+before publishing the GitHub Release once.
 
-After the tag push, **Release Notes Sync** sets the GitHub Release body from the
-changelog automatically; confirm it landed (see **Release notes**). Then confirm every
-item in the completion checklist.
+GHCR and GitHub Releases publish separately. The versioned image and, for stable
+releases, `latest` can already be visible if a native build or upload fails.
+Prereleases publish only the versioned image. Confirm the [release notes](#release-notes-on-github)
+and every item in the completion checklist.
 
 **Stable means stable.** If the user says "stable" or "ship stable", do not ask whether they want a beta first. They picked stable; treat it as a direct stable release. Only run the beta flow when the user explicitly says "beta".
 
@@ -118,8 +122,7 @@ npm run version:all:minor
 npm run release:push         # Push the branch, wait for CI, then create and push the tag
 ```
 
-Publishing is CI-driven. There is no local publish step: the tag push is what makes
-**Release Binaries** and **Docker** run.
+The tag push starts [publication in CI](#standard-release-stable).
 
 ## Beta flow
 
@@ -176,7 +179,12 @@ The command only reads public release data. Omit `--gh` to use anonymous GitHub 
 45 minutes for Actions. Run the watch in the background when possible. Progress goes to
 stderr. Save stdout as JSON for the release record; require exit zero and `verified: true`.
 
-The report ties main CI and the four tag workflows to the tag commit. It compares the
+The verifier matches main CI and tag-push runs to the exact tag commit. It reads the
+tagged `release.yml` to determine which runs to require. Coordinated releases need
+successful `docker` and `publish` jobs in **Release Binaries**. Historical tags with
+a separate **Docker** workflow still require its tag-push run.
+
+The report compares the
 published notes with the tagged changelog, streams all six downloads through SHA-256,
 checks the container descriptor and its checksum against GHCR, and checks the channel's
 web bundle version and relay health. The frame-order and pairing evidence comes from
@@ -194,17 +202,11 @@ may have succeeded. Never repeat a version bump to recover from a network error.
 
 ## Release notes on GitHub
 
-The **Release Notes Sync** workflow (`.github/workflows/release-notes-sync.yml`) makes
-the Release body match the changelog. It runs on every `v*` tag push, waits for
-**Release Binaries** or **Docker** to create the Release, then overwrites the body with the
-matching `CHANGELOG.md` entry. It does not create the Release itself: the sync script's
-create path marks a Release as a draft, and nothing in this repository publishes drafts.
-
-The workflows that create the Release both pick an initial body, which is why the sync
-step exists — whichever runs first wins:
-
-- **Release Binaries** uses `.github/release/<tag>.md` when present, otherwise the placeholder `BySpace <tag>`
-- **Docker** uses `.github/release/<tag>.md` when present, otherwise `--generate-notes` (the PR-title list)
+**Release Binaries** initializes a new draft from `.github/release/<tag>.md` when
+present, otherwise from the tagged changelog. A retry preserves existing notes.
+**Release Notes Sync** waits up to ten minutes for the release on a tag push and
+updates its body from `CHANGELOG.md`. If the wait expires, the workflow can finish
+successfully without updating the body. Check the published notes against the tagged entry.
 
 To re-sync a Release whose body drifted, dispatch the workflow with a tag, or run it
 directly:
@@ -213,29 +215,27 @@ directly:
 node scripts/sync-release-notes-from-changelog.mjs --repo ByteTrue/byspace --tag vX.Y.Z
 ```
 
-The script updates the existing Release body from the matching `CHANGELOG.md`
-entry. Without it, a Release whose body came from `--generate-notes` keeps the
-PR-title list.
-
 ## Fixing a failed release build
 
 **NEVER bump the version to fix a build problem.** New versions are reserved for meaningful product changes (features, fixes, improvements). Build/CI failures are fixed on the current version.
 
-**A workflow retry cannot change the tagged application.** Use [a manual run](#dry-runs) for packaging-only fixes. A source fix must pass CI on the corrected release commit before it can ship.
+After the original tag-push run finishes, rerun its failed jobs with
+`gh run rerun <run-id> --failed`. This includes Docker failures in **Release Binaries**.
+Keep the tag on the same commit. A retry resumes a matching draft, reuses verified
+files and repairs missing or mismatched required assets. It preserves unrelated assets.
+If the release is already public, the workflow skips the image push and checks the
+existing release. Stop and investigate missing files, changed bytes or registry drift.
 
-For Docker-only retries, **do not push or force-push a `v*` release tag**.
+For a packaging-only retry, dispatch **Release Binaries** with the original
+`ref=vX.Y.Z` (or the exact beta tag) and `publish=true`. The workflow branch selects
+the packaging logic. The existing versioned GHCR image must carry the tagged commit
+in its `org.opencontainers.image.revision` index annotation and pass platform and smoke
+checks. An absent or mismatched revision blocks publication. The dispatch leaves
+registry tags alone. Use [a dry run](#dry-runs) to check packaging without publishing.
 
-```bash
-npm run release:push
-```
-
-`release:push` checks the actual jobs on the exact release SHA, including the browser shards. A lockfile version bump runs the full suite directly. If a filtered push skipped any required suite, the gate reuses an active or fully verified manual CI run on the same branch and commit, or dispatches one. A failed check blocks tagging.
-
-If CI fails on unchanged test files, check whether the failure is a known flake (seed-timeout
-E2E specs, windows vitest timing assertions) and rerun only the failed jobs with
-`gh run rerun <run-id> --failed`. A run must be completed before `--failed` reruns are accepted.
-
-Tag pushes are the one supported way to rebuild a release: `git tag -f vX.Y.Z HEAD && git push origin vX.Y.Z --force` re-runs the tag workflows against `main` as it stands, so the checkout ref matches the actual code with the fix included. Prefer rerunning the failed job over moving the tag.
+A successful manual dispatch cannot satisfy a missing or failed tag-push run in
+[release verification](#release-completion). A source fix must pass CI on the
+corrected release commit before it can ship.
 
 ## Notes
 
@@ -390,8 +390,8 @@ Each beta entry records what its testers receive. Promotion produces the single 
 - [ ] Every GitHub Actions run for the complete release commit and tag is green
 - [ ] The GitHub prerelease has the changelog body and all [published assets](#published-targets)
 - [ ] The GitHub prerelease is marked as a prerelease
-- [ ] Docker published the versioned beta image without moving `latest`
-- [ ] **Release Notes Sync** overwrote the prerelease body with the changelog entry
+- [ ] The `docker` job published the versioned beta image without moving `latest`
+- [ ] **Release Notes Sync** completed and the published notes match the tagged changelog
 - [ ] The tag's runs were watched to completion in the release session
 
 ### Stable release
@@ -408,7 +408,7 @@ Each beta entry records what its testers receive. Promotion produces the single 
 - [ ] `release:patch`, `release:minor`, or `release:promote` completes successfully
 - [ ] Every GitHub Actions run for the complete release commit and tag is green
 - [ ] The GitHub Release is published with the changelog body and all [published assets](#published-targets)
-- [ ] Docker published both the versioned and `latest` images
+- [ ] The `docker` job published both the versioned and `latest` images
 - [ ] **Deploy App** deployed the stable web build to `app.byspace.cc.cd`
-- [ ] **Release Notes Sync** overwrote the Release body with the changelog entry
-- [ ] The tag's **Release Binaries**, **Docker**, **Deploy App**, and **Release Notes Sync** runs were watched to completion in the release session
+- [ ] **Release Notes Sync** completed and the published notes match the tagged changelog
+- [ ] The tag's **Release Binaries**, **Deploy App**, and **Release Notes Sync** runs were watched to completion in the release session
