@@ -12,11 +12,8 @@ import { DEFAULT_NOTIFICATION_PREFERENCES } from "@/protocol/notification-prefer
 
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import { type Agent, daemonServerInfoFromPayload, useSessionStore } from "@/stores/session-store";
+import { daemonServerInfoFromPayload, useSessionStore } from "@/stores/session-store";
 import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
-import { isRunningAgentTool } from "@/timeline/viewed-timeline-sync";
-import type { StreamItem } from "@/types/stream";
-import { buildWorkspaceAgentActivityIndex } from "@/utils/workspace-agent-activity";
 import { sendOsNotification } from "@/push-notifications/os-notifications";
 import { getIsAppActivelyVisible } from "@/platform/app-visibility";
 import { derivePendingPermissionKey } from "@/utils/agent-snapshots";
@@ -40,73 +37,6 @@ interface SessionProviderConnectionProps extends SessionProviderSharedProps {
 }
 
 export type SessionProviderProps = SessionProviderConnectionProps;
-
-function withoutPromptDetails(agents: Map<string, Agent>) {
-  const next = new Map(agents);
-  for (const [id, agent] of agents) {
-    if (!agent.pendingPermissions.length && agent.attentionReason !== "permission") continue;
-    const cleared: Agent = { ...agent, pendingPermissions: [] };
-    if (agent.attentionReason === "permission") {
-      cleared.requiresAttention = false;
-      cleared.attentionReason = null;
-      cleared.attentionTimestamp = null;
-    }
-    next.set(id, cleared);
-  }
-  return next;
-}
-
-// Running tools may mirror a pending question or command before the provider
-// sends its permission card. Settled history keeps its original order.
-function withoutRunningTools(streams: Map<string, StreamItem[]>, invalidated: Set<string>) {
-  let clean: Map<string, StreamItem[]> | undefined;
-  for (const [id, items] of streams) {
-    if (!items.some(isRunningAgentTool)) continue;
-    const remaining = items.filter((item) => !isRunningAgentTool(item));
-    invalidated.add(id);
-    clean ??= new Map(streams);
-    clean.set(id, remaining);
-  }
-  return clean ?? streams;
-}
-
-function forgetPrompts(serverId: string, connection: DaemonConnection) {
-  getHostRuntimeStore().flushAgentStreams(serverId);
-  useSessionStore.setState((state) => {
-    const session = state.sessions[serverId];
-    if (!session || (session.connection && session.connection !== connection)) return state;
-    const agents = withoutPromptDetails(session.agents);
-    const invalidated = new Set<string>();
-    const agentStreamTail = withoutRunningTools(session.agentStreamTail, invalidated);
-    const agentStreamHead = withoutRunningTools(session.agentStreamHead, invalidated);
-    const agentTimelineCursor = new Map(session.agentTimelineCursor);
-    const agentAuthoritativeHistoryApplied = new Map(session.agentAuthoritativeHistoryApplied);
-    for (const id of invalidated) {
-      agentTimelineCursor.delete(id);
-      agentAuthoritativeHistoryApplied.delete(id);
-    }
-    return {
-      sessions: {
-        ...state.sessions,
-        [serverId]: {
-          ...session,
-          agents,
-          workspaceAgentActivity: buildWorkspaceAgentActivityIndex(
-            agents,
-            session.workspaceAgentActivity,
-          ),
-          agentDetails: withoutPromptDetails(session.agentDetails),
-          agentStreamTail,
-          agentStreamHead,
-          agentTimelineCursor,
-          agentAuthoritativeHistoryApplied,
-          pendingPermissions: new Map(),
-          promptAccessRevision: session.promptAccessRevision + 1,
-        },
-      },
-    };
-  });
-}
 
 function SessionProviderWithConnection({
   children,
@@ -216,7 +146,6 @@ function SessionProviderInternal({
   // If the connection drops mid-initialization, clear pending flags
   useEffect(() => {
     if (!isConnected) {
-      forgetPrompts(serverId, connection);
       flushAgentLastActivity();
       setInitializingAgents(serverId, new Map());
     }
@@ -232,9 +161,12 @@ function SessionProviderInternal({
   // Daemon message handlers - directly update Zustand store
   useEffect(() => {
     const runtime = getHostRuntimeStore();
+    // A route switch can replace the socket before React removes its listeners.
+    const isCurrent = () =>
+      useSessionStore.getState().sessions[serverId]?.connection === connection;
 
     const unsubAgentStream = connection.host.on("agent_stream", (message) => {
-      if (message.type !== "agent_stream") return;
+      if (message.type !== "agent_stream" || !isCurrent()) return;
       const { agentId, event, timestamp, seq, epoch } = message.payload;
       const parsedTimestamp = new Date(timestamp);
       const turnLiveness = deriveAgentStreamTurnLiveness([
@@ -256,11 +188,11 @@ function SessionProviderInternal({
     });
 
     const unsubAgentAttention = connection.agent.onAgentAttentionRequired((notification) => {
-      notifications.agent(notification);
+      if (isCurrent()) notifications.agent(notification);
     });
 
     const unsubAgentTimeline = connection.host.on("agent.timeline.get.response", (message) => {
-      if (message.type !== "agent.timeline.get.response") return;
+      if (message.type !== "agent.timeline.get.response" || !isCurrent()) return;
       runtime.flushAgentStream(serverId, message.payload.agentId);
       runtime.applyAgentTimelineResponse(serverId, message.payload);
     });
@@ -313,13 +245,12 @@ function SessionProviderInternal({
     let hadRead =
       connection.mcp.getLastServerInfoMessage()?.permissions?.includes("workspace.read") ?? false;
     const unsubStatus = connection.host.on("status", (message) => {
-      if (message.type !== "status") return;
+      if (message.type !== "status" || !isCurrent()) return;
       const serverInfo = parseServerInfoStatusPayload(message.payload);
       if (serverInfo) {
         const canRead = serverInfo.permissions?.includes("workspace.read") ?? false;
         if (!canRead || serverInfo.scopeChanged || !hadRead) {
-          runtime.invalidateAgentAccess(serverId);
-          forgetPrompts(serverId, connection);
+          runtime.invalidateAgentAccess(serverId, connection);
         }
         if (canRead && (serverInfo.scopeChanged || !hadRead)) {
           void runtime.refreshAgentDirectory({ serverId }).catch(() => {
@@ -333,7 +264,7 @@ function SessionProviderInternal({
     });
 
     const unsubPermissionRequest = connection.host.on("agent.permission.requested", (message) => {
-      if (message.type !== "agent.permission.requested" || !hadRead) return;
+      if (message.type !== "agent.permission.requested" || !hadRead || !isCurrent()) return;
       const { agentId, request } = message.payload;
 
       setPendingPermissions(serverId, (prev) => {

@@ -229,6 +229,9 @@ func (c *commandPort) deleteAgent(ctx context.Context, agentID string) error {
 	if err != nil {
 		return &agentRemovalError{code: "agent_delete_storage", message: "Could not delete agent", cause: err}
 	}
+	// Retire the caller before provider shutdown, which can block on callbacks.
+	s.revokeAgentMCPTokenQuietly(agentID)
+	s.revokeAgentCredentialQuietly(agentID)
 	s.mu.Lock()
 	mp := s.agentRuntime.take(agentID)
 	s.mu.Unlock()
@@ -242,8 +245,6 @@ func (c *commandPort) deleteAgent(ctx context.Context, agentID string) error {
 		}
 		_ = mp.closeSession()
 	}
-	s.revokeAgentMCPTokenQuietly(agentID)
-	s.revokeAgentCredentialQuietly(agentID)
 	return nil
 }
 

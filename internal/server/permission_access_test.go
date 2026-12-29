@@ -72,6 +72,28 @@ func TestPermissionReplacementBeforeAnnouncement(t *testing.T) {
 	}
 }
 
+func TestPermissionAgentCredentialRevokedBeforeSocketEviction(t *testing.T) {
+	s, _, sink := newQuestionResponseFixture(t, "running", "ask")
+	actor := "parent"
+	putAgent(t, s, actor, questionResponseWorkspaceID, "running", nil)
+	token, err := s.ensureAgentCredential(actor)
+	if err != nil || !s.bindAgentCredential(sink, token) {
+		t.Fatal("could not bind synthetic parent")
+	}
+	caller := s.wsPermissionCaller(t.Context(), sink)
+	target := s.runtimeForRead(questionResponseAgentID).recordSnapshot()
+	if !caller.current(target) {
+		t.Fatal("expected live credential before revocation")
+	}
+	// Exercise the interval between publishing revocation and evicting sockets.
+	if err := s.credentialStore().revoke(actor); err != nil {
+		t.Fatal(err)
+	}
+	if caller.current(target) || s.accessCurrent(s.sessionContextForSink(sink)) {
+		t.Fatal("revoked actor retained access to a protected prompt")
+	}
+}
+
 func TestPermissionRoutedActorCannotApproveTool(t *testing.T) {
 	s, _, sink := newQuestionResponseFixture(t, "running", "ask")
 	principal := newPrincipal("agent:other", "", "", "", "agent_credential", agentCredentialPermissions, nil).withPermissionCeiling(agentCredentialPermissions)

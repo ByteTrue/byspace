@@ -52,6 +52,17 @@ func (s *Server) accessCurrent(session SessionContext) bool {
 	if !session.admitted || session.revoked == nil || s.access.changingAccess(session.principal) {
 		return false
 	}
+	// Agent credential revocation is published before disk cleanup and socket eviction.
+	if session.principal.AuthMethod() == "agent_credential" {
+		actor, valid := strings.CutPrefix(session.principal.ID(), "agent:")
+		view := s.credentialStore().revocations()
+		if !valid || actor == "" || view == nil || view.clearing {
+			return false
+		}
+		if _, revoked := view.revoked[actor]; revoked {
+			return false
+		}
+	}
 	select {
 	case <-session.revoked:
 		return false

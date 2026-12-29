@@ -71,6 +71,7 @@ import {
 } from "@/stores/session-store";
 import type { TurnLivenessTransition } from "@/timeline/turn-liveness";
 import { DirectorySync, type RefreshAgentDirectoryResult } from "@/runtime/directory-sync";
+import { forgetPrompts } from "@/runtime/prompt-access";
 import { ReplicaCache } from "@/runtime/replica-cache";
 import type { ReplicaRowStore } from "@/runtime/replica-cache/row-store";
 import { createReplicaRowStore } from "@/runtime/replica-cache/row-store";
@@ -3243,10 +3244,18 @@ export class HostRuntimeStore {
   }
 
   private syncSessionReplica(serverId: string, snapshot: HostRuntimeSnapshot): void {
-    if (!snapshot.daemonConnection) {
-      return;
-    }
     const sessionStore = useSessionStore.getState();
+    const previous = sessionStore.sessions[serverId];
+    if (previous?.connection) {
+      const replaced =
+        previous.connection !== snapshot.daemonConnection ||
+        previous.connectionGeneration !== snapshot.connectionGeneration;
+      const disconnected =
+        this.lastConnectionStatusByServer.get(serverId) === "online" &&
+        snapshot.connectionStatus !== "online";
+      if (replaced || disconnected) this.invalidateAgentAccess(serverId, previous.connection);
+    }
+    if (!snapshot.daemonConnection) return;
     sessionStore.initializeSession(
       serverId,
       snapshot.daemonConnection,
@@ -3509,8 +3518,11 @@ export class HostRuntimeStore {
     ).then(() => undefined);
   }
 
-  invalidateAgentAccess(serverId: string) {
+  invalidateAgentAccess(serverId: string, connection: DaemonConnection) {
+    if (useSessionStore.getState().sessions[serverId]?.connection !== connection) return;
     this.directorySyncByServer.get(serverId)?.invalidateAgentAccess();
+    this.viewedTimelineOwnerByServer.get(serverId)?.flushAllStreams();
+    forgetPrompts(serverId, connection);
   }
 
   async refreshAgentDirectory(
@@ -3610,10 +3622,6 @@ export class HostRuntimeStore {
 
   enqueueAgentStreamEvent(serverId: string, agentId: string, event: AgentStreamReducerEvent): void {
     this.viewedTimelineOwnerByServer.get(serverId)?.enqueueStreamEvent(agentId, event);
-  }
-
-  flushAgentStreams(serverId: string): void {
-    this.viewedTimelineOwnerByServer.get(serverId)?.flushAllStreams();
   }
 
   flushAgentStream(serverId: string, agentId: string): void {
