@@ -725,6 +725,7 @@ func TestIdleRestartCommitFencesPromptAndSetupAdmission(t *testing.T) {
 		t.Run(work, func(t *testing.T) {
 			mp := &managedAgent{record: store.AgentRecord{ID: "agent_watch"}}
 			srv := &Server{
+				store:        store.New(t.TempDir()),
 				update:       NewUpdateCore("0.20.2", nil),
 				agentRuntime: agentRuntime{agents: map[string]*managedAgent{"agent_watch": mp}},
 			}
