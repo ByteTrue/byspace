@@ -1,4 +1,5 @@
 // node scripts/ci-health.mjs — read-only, public Actions metadata only.
+import { classifyReleaseEvidence } from "./release-version-utils.mjs";
 import { readGh } from "./release-reads.mjs";
 import { isMainModule } from "./is-main-module.mjs";
 
@@ -32,7 +33,7 @@ export async function collect(get = github) {
       if (jobs.length >= batch.total_count) break;
       if (!batch.jobs.length) throw new Error(`Incomplete jobs for run ${run.id}`);
     }
-    data.push({ first, jobs });
+    data.push({ first, latest: run, jobs });
   }
   return data;
 }
@@ -42,16 +43,18 @@ function percentiles(values) {
   return [0.5, 0.95].map((p) => values[Math.ceil(values.length * p) - 1] / 1000).join(" | ");
 }
 
-function failureDetail(job, jobs) {
-  if (["failure", "timed_out", "startup_failure", "cancelled"].includes(job.conclusion)) {
-    const step = job.steps?.find((s) => s.conclusion === "failure");
-    const recovered = jobs.find(
+function exceptionDetail(job, jobs) {
+  if (["success", "skipped"].includes(job.conclusion)) return null;
+  const step = job.steps?.find((s) => s.conclusion === "failure");
+  const passedAttempts = jobs
+    .filter(
       (other) => other.run_attempt > 1 && other.name === job.name && other.conclusion === "success",
-    );
-    return `${job.name} [${job.conclusion}]${step ? ": " + step.name : ""}${recovered ? ` (passed attempt ${recovered.run_attempt}, possible flake)` : ""}`;
-  }
-
-  return null;
+    )
+    .map((other) => other.run_attempt);
+  let detail = `${job.name} [${job.conclusion ?? "unknown"}]`;
+  if (step) detail += ": " + step.name;
+  if (passedAttempts.length) detail += ` (passed attempt ${Math.min(...passedAttempts)})`;
+  return detail;
 }
 
 function addWorkflowSample(samples, first, timed) {
@@ -70,19 +73,33 @@ export function report(data) {
   if (!data.length) throw new Error("No completed CI runs");
   const samples = new Map();
   const evidence = [];
+  const outcomes = { attempted: 0, passed: 0, skipped: 0, cancelled: 0, other: 0 };
+  const reruns = data.filter(({ latest }) => latest.run_attempt > 1);
+  const recovered = reruns.filter(
+    ({ first, latest }) => first.conclusion === "failure" && latest.conclusion === "success",
+  );
   const count = (status) => data.filter(({ first }) => first.conclusion === status).length;
-  for (const { first, jobs } of data) {
+  const modes = { full: 0, daily: 0 };
+  for (const { first, latest, jobs } of data) {
+    const mode = classifyReleaseEvidence({ sha: latest.head_sha, run: latest, jobs });
+    if (mode !== "indeterminate") modes[mode]++;
     const initial = jobs.filter((job) => job.run_attempt === 1);
     const failures = [];
     const timed = [];
     for (const job of initial) {
-      const detail = failureDetail(job, jobs);
+      const detail = exceptionDetail(job, jobs);
       if (detail) failures.push(detail);
-      if (
-        first.conclusion === "cancelled" ||
-        !["success", "failure", "timed_out"].includes(job.conclusion)
-      )
+      if (["skipped", "cancelled"].includes(job.conclusion)) {
+        outcomes[job.conclusion]++;
         continue;
+      }
+      if (!["success", "failure", "timed_out"].includes(job.conclusion)) {
+        outcomes.other++;
+        continue;
+      }
+      outcomes.attempted++;
+      if (job.conclusion === "success") outcomes.passed++;
+      if (first.conclusion === "cancelled") continue;
       const queue = Date.parse(job.started_at) - Date.parse(job.created_at);
       const execution = Date.parse(job.completed_at) - Date.parse(job.started_at);
       if (!(queue >= 0 && execution >= 0)) continue;
@@ -98,10 +115,22 @@ export function report(data) {
         `- [${first.id}](${first.html_url}/attempts/1) ${first.conclusion}: ${failures.join("; ") || "no failed job reported"}`,
       );
   }
+  const shadow = [];
+  if (modes.full + modes.daily > 0) {
+    shadow.push(
+      `CI evidence (shadow): full ${modes.full}, daily ${modes.daily}. Only marked main runs with every job green in one attempt.`,
+      "",
+    );
+  }
   return [
     `# CI · ${data.length} completed runs · ${data.at(-1).first.created_at} – ${data[0].first.created_at}`,
     "",
     `First-attempt success: ${count("success")}/${data.length} (${((100 * count("success")) / data.length).toFixed(1)}%); failed: ${count("failure")}; cancelled: ${count("cancelled")}`,
+    "",
+    `Rerun workflows: ${reruns.length}; first failures later successful: ${recovered.length} (latest attempt). Causes unknown.`,
+    "",
+    ...shadow,
+    `First-attempt jobs: ${outcomes.attempted} attempted, ${outcomes.passed} passed, ${outcomes.skipped} skipped, ${outcomes.cancelled} cancelled, ${outcomes.other} other. Attempted counts success, failure and timeout even without timings or in cancelled runs.`,
     "",
     "First-attempt jobs in seconds (nearest rank). Queue: job creation to start; execution: start to completion. Excludes cancelled runs, skipped/cancelled jobs and incomplete timings.",
     "",

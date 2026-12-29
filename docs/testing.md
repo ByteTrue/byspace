@@ -177,8 +177,8 @@ Match what an element is, and scope the match to where it lives.
 ### Test setup
 
 - Daemon: Go tests, `go test ./...` (or `npm run test:go`). Use `newIsolatedTestServer` (or set `BYSPACE_DISABLE_HOME_WORKSPACE=1`, as `newTunnelTestServer` does) in `internal/server` tests unless the test explicitly verifies Home/Chief workspace bootstrap. There is no JS test setup for the daemon — it left with the Node server.
-- Go tests that create commits use the shared fixture identity (`setTestGitIdentity`) rather than the developer's global Git config. `internal/server`'s `TestMain` points `GIT_CONFIG_GLOBAL` at the null device and disables system config so missing fixture identity fails locally as it does in CI.
-- Go test entrypoints isolate the six ambient variable families (`BYSPACE_AGENT_CREDENTIAL`, `BYSPACE_AGENT_ID`, `BYSPACE_HOME`, `BYSPACE_HOST`, `BYSPACE_PASSWORD`, and `PI_*`) through `internal/testutil`. Fixtures that need a value opt in with `t.Setenv` or an explicit config entry.
+- Go tests that create commits use the shared fixture identity (`setTestGitIdentity`) rather than the developer's global Git config. `internal/server`'s `TestMain` points `GIT_CONFIG_GLOBAL` at the null device and disables system config so missing fixture identity fails locally as it does in CI. For file-only Git fixtures, call `testutil.IsolateFileGit(t)` before running Git. Its temporary `XDG_CONFIG_HOME` keeps user ignore rules and attributes out of the fixture.
+- The server and CLI Go test entrypoints use `internal/testutil` to clear inherited values for `BYSPACE_AGENT_CREDENTIAL`, `BYSPACE_AGENT_ID`, `BYSPACE_HOME`, `BYSPACE_HOST`, `BYSPACE_PASSWORD`, `OPENAI_API_KEY`, and `PI_*`. Fixtures that need a value opt in with `t.Setenv` or an explicit config entry.
 - App: `web/vitest.config.ts` resolves modules the way the build does (`@/` to `web/src`) and swaps `@xterm/addon-ligatures` for a stub, since it reads Node's `diagnostics_channel` at import. `web/vitest.setup.ts` sets `__DEV__`, gives jsdom `matchMedia` and `requestAnimationFrame`, and records `@/platform/navigation` calls instead of mounting React Router. Stubbing there is for modules that have no meaningful Node behavior — not a license to mock app code. `*.browser.test.ts(x)` files run in Chromium (the `browser` project). Use `npm run test:web:unit` or `npm run test:web:related -- <files>` for Node-only `web/src/` changes.
 
 ## Running tests locally
@@ -246,9 +246,11 @@ Keep the JSONL under `.dev/perf/` with the commit and machine details. Round zer
 
 ## Pull-request test routing
 
-PR checks are routed by the behavior each suite proves, using `.github/ci-paths.yml`. Static compatibility belongs to `typecheck`; full integration coverage runs after merge on `main` and in manual `workflow_dispatch` runs.
+**Temporary Windows-first CI.** Pull requests and pushes to `main` use `.github/ci-paths.yml`. Go changes run all five Windows shards. Web changes keep app tests and all 16 browser shards. Workspace changes, including lockfile and CI routing edits, run all 27 daily jobs. Shared checks still use Ubuntu runners.
 
-Required matrix legs are declared as statically named jobs. Job-level `if` conditions let GitHub skip an unaffected leg without allocating a runner or losing the required-check name. When verifying a CI run for a change, confirm that the relevant job (`go-tests`, `app-tests`, `playwright`) actually executed rather than being skipped by path filters or cancelled by a later push (`cancel-in-progress`).
+Manual `workflow_dispatch` and merge queue runs execute all 35 jobs. The eight jobs deferred from daily CI cover Linux Go tests, the race detector and native Apple Silicon tests. Before release, complete [full CI on the final commit](release.md#fixing-a-failed-release-build). When this exception ends, restore native coverage to the daily Go and workspace routes and review the workflow pin again.
+
+Required matrix legs are declared as statically named jobs. Job-level `if` conditions let GitHub skip an unaffected leg without allocating a runner or losing the required-check name. When verifying a CI run for a change, confirm that the relevant jobs (`go-tests-windows`, `app-tests`, `playwright`) actually executed. A skipped or cancelled check leaves that work unverified.
 
 Most small structural contract tests (`scripts/*.test.mjs`) run in the routing job without installing dependencies. Keep the two [protocol parity audit tests](go-parity-audit.md#协议模块解析) in a job that installs their dependencies.
 
