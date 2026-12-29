@@ -127,6 +127,48 @@ describe("daemon-connection transport helpers", () => {
     expect(ws.removeEventListener).toHaveBeenCalledWith("message", expect.any(Function));
   });
 
+  test.each([
+    [1000, 1000],
+    [1001, 1000],
+    [1011, 1000],
+    [2999, 1000],
+    [3000, 3000],
+    [4001, 4001],
+    [4999, 4999],
+    [5000, 1000],
+  ])("browser close maps %i to %i and keeps the reason", (code, expected) => {
+    const close = vi.fn();
+    const transport = createWebSocketTransportFactory(() => ({
+      readyState: 1,
+      send: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      close,
+    }))({ url: "ws://example.test" });
+
+    transport.close(code, "Connection timed out");
+    expect(close).toHaveBeenCalledWith(expected, "Connection timed out");
+  });
+
+  test.each([
+    ["界".repeat(41), "界".repeat(41)],
+    ["a".repeat(119) + "😀!", "a".repeat(119) + "😀"],
+    ["界".repeat(40) + "😀!", "界".repeat(40)],
+  ])(
+    "close keeps the longest complete UTF-8 prefix within 123 bytes (case %#)",
+    (reason, expected) => {
+      const close = vi.fn();
+      const transport = createWebSocketTransportFactory(() => ({
+        readyState: 1,
+        send: vi.fn(),
+        close,
+      }))({ url: "ws://example.test" });
+
+      transport.close(4401, reason);
+      expect(close).toHaveBeenCalledWith(4401, expected);
+    },
+  );
+
   test("createWebSocketTransportFactory suppresses close-before-open ws errors", () => {
     class MockNodeWebSocket extends EventEmitter {
       readyState = 0;
@@ -141,6 +183,8 @@ describe("daemon-connection transport helpers", () => {
     const transport = createWebSocketTransportFactory(() => ws)({ url: "ws://example.test" });
 
     expect(() => transport.close(1001, "Connection timed out")).not.toThrow();
+    expect(ws.close).toHaveBeenCalledWith(1001, "Connection timed out");
+    expect(ws.listenerCount("error")).toBe(0);
   });
 
   test("describeTransportClose prefers reason, then message, then code", () => {
