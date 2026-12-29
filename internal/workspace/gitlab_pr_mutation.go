@@ -318,7 +318,7 @@ func (m gitLabMergeRequest) ready(action prAction) bool {
 	clear := m.HasConflicts != nil && !*m.HasConflicts
 	eligible := published && unscheduled && clear
 	if action == scheduleMerge {
-		return eligible && m.activeHeadPipeline()
+		return eligible && m.activeHeadPipelineID() > 0
 	}
 	return eligible && gitLabMergeable(m) == "MERGEABLE"
 }
@@ -380,10 +380,12 @@ func mutateGitLabMR(ctx context.Context, cwd string, action prAction, method str
 	if !c.unchanged(ctx, cwd, "") {
 		return errors.New("checkout changed before GitLab merge")
 	}
-	if action != mergeNow {
-		if action == scheduleMerge && *mr.HeadPipeline.ID != *fresh.HeadPipeline.ID {
+	if action == scheduleMerge {
+		if mr.activeHeadPipelineID() != fresh.activeHeadPipelineID() {
 			return errors.New("GitLab pipeline changed before scheduling")
 		}
+	}
+	if action != mergeNow {
 		return c.setAutoMerge(ctx, cwd, p, fresh, action, method)
 	}
 	// glab schedules by default during a running pipeline. Pin the reviewed head

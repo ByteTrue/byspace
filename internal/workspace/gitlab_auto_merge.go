@@ -8,14 +8,17 @@ import (
 	"strconv"
 )
 
-func (m gitLabMergeRequest) activeHeadPipeline() bool {
+func (m gitLabMergeRequest) activeHeadPipelineID() int64 {
 	p := m.HeadPipeline
 	if p == nil || p.ID == nil || p.Status == nil {
-		return false
+		return 0
 	}
 	sameHead := m.SHA != "" && p.SHA == m.SHA
 	active := *p.ID > 0 && gitLabActivePipelineStatuses[*p.Status]
-	return sameHead && active
+	if sameHead && active {
+		return *p.ID
+	}
+	return 0
 }
 
 // REST auto_merge=true can fall through to an immediate merge if CI ends
@@ -81,8 +84,9 @@ func gitLabAutoMergeOptions(ctx context.Context, cwd string, target PRLookupTarg
 	methods := []string{}
 	sameHead := target.HeadSha != "" && mr.SHA == target.HeadSha && mr.SourceBranch == target.HeadRef
 	cancel := mr.ready(cancelMerge)
+	current := sameHead && mr.State == "opened"
 	candidate := cancel || mr.ready(scheduleMerge)
-	if !sameHead || !candidate || mr.State != "opened" {
+	if !current || !candidate {
 		return methods, false
 	}
 	c, err := readGitLabCheckout(ctx, cwd, "")

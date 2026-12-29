@@ -605,10 +605,15 @@ export function useGitActions({ serverId, cwd, icons }: UseGitActionsInput): Use
 
   const showAutoMergeError = useCallback(
     (error: unknown, fallback: string) => {
-      const message = error instanceof Error ? error.message : fallback;
+      let message = fallback;
+      if (isCheckoutTimeout(error)) {
+        message = t("workspace.git.actions.toasts.mayStillBeRunning");
+      } else if (error instanceof Error) {
+        message = error.message;
+      }
       toast.show(message, { variant: "error", durationMs: null });
     },
-    [toast],
+    [isCheckoutTimeout, t, toast],
   );
 
   const handleEnablePrAutoMerge = useCallback(
