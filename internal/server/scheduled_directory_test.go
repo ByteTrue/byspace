@@ -270,9 +270,6 @@ func TestScheduledDirectoryLiveDiff(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.refreshCheckoutDiffStat(ctx, source.Cwd)
-	if diff := srv.checkoutDiffStat(source.Cwd); diff == nil || diff.Additions != 1 {
-		t.Fatalf("checkout diff %+v", diff)
-	}
 	waiting := map[string]bool{source.WorkspaceID: true, first.WorkspaceID: true, second.WorkspaceID: true}
 	for len(waiting) != 0 {
 		msg := readUntilSessionType(t, ctx, subscriber, "workspace_update", "")

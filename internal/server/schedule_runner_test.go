@@ -409,11 +409,8 @@ func runWithLostBinding(t *testing.T, fault lostBinding) (schedule.Run, []store.
 		if ws.ScheduledRunID != run.ID {
 			continue
 		}
-		ordinaryScope := srv.newScopeChecker(&sessionAccessScope{WorkspaceIDs: []string{main.WorkspaceID}})
-		for _, visible := range ordinaryScope.visibleScheduleRuns(got.Runs) {
-			if strings.Contains(derefOr(visible.Error, ""), ws.WorkspaceID) {
-				t.Error("binding failure exposed its Workspace ID in scoped history")
-			}
+		if strings.Contains(derefOr(run.Error, ""), ws.WorkspaceID) {
+			t.Error("binding failure exposed its Workspace ID in run history")
 		}
 		if ws.ArchivedAt == nil {
 			t.Errorf("run workspace %s not archived for %s", ws.WorkspaceID, run.ID)
