@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,36 +36,63 @@ func TestRelayControlChannelSurvivesASilentRelay(t *testing.T) {
 			return
 		}
 		defer conn.CloseNow()
-		// Read everything so the library keeps processing control frames (a pong is only
-		// delivered to the socket when something is reading).
-		go func() {
-			for {
-				if _, _, err := conn.Read(r.Context()); err != nil {
-					return
-				}
-			}
-		}()
-		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"sync","connectionIds":[]}`))
-		<-r.Context().Done()
-	}))
-	defer server.Close()
-
-	srv := &Server{serverID: "srv_watchdog"}
-	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-	defer cancel()
-
-	url := "ws" + strings.TrimPrefix(server.URL, "http")
-	done := make(chan error, 1)
-	go func() { done <- srv.ConnectRelay(ctx, url) }()
-
-	// The handler runs for the whole window: a watchdog that closes the socket on staleness
-	// returns early with a read error.
-	select {
-	case err := <-done:
-		if err != nil && !strings.Contains(err.Error(), "context deadline") {
-			t.Fatalf("the control channel was torn down while the relay was healthy: %v", err)
+		if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"type":"sync","connectionIds":[]}`)); err != nil {
+			return
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("ConnectRelay did not return after the context deadline")
+		// Reading lets the WebSocket layer answer pings while the relay sends no messages.
+		for {
+			if _, _, err := conn.Read(r.Context()); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	live := make(chan struct{})
+	pongs := live
+	var firstPong time.Time
+	srv := &Server{serverID: "srv_watchdog", relayDialOptions: websocket.DialOptions{
+		OnPongReceived: func(_ context.Context, _ []byte) {
+			now := time.Now()
+			if firstPong.IsZero() {
+				firstPong = now
+			}
+			if pongs != nil && now.Sub(firstPong) > relayPingTimeout {
+				close(pongs)
+				pongs = nil
+			}
+		},
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	var connectErr error
+	url := "ws" + strings.TrimPrefix(server.URL, "http")
+	go func() {
+		defer close(done)
+		connectErr = srv.ConnectRelay(ctx, url)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+			if !t.Failed() && !errors.Is(connectErr, context.Canceled) && !errors.Is(connectErr, net.ErrClosed) {
+				t.Errorf("unexpected result after cancelling the control channel: %v", connectErr)
+			}
+		case <-time.After(2 * time.Second):
+			t.Error("ConnectRelay did not return after cancellation")
+		}
+	})
+
+	select {
+	case <-done:
+		t.Fatalf("the control channel closed before proving relay liveness: %v", connectErr)
+	case <-live:
+		select {
+		case <-done:
+			t.Fatalf("the control channel closed before cancellation: %v", connectErr)
+		default:
+		}
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatal("did not observe pongs spanning the watchdog timeout")
 	}
 }
