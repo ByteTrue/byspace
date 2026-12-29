@@ -134,3 +134,17 @@ func TestArchiveRetainsWorktreeWhenBranchCannotRoundTrip(t *testing.T) {
 		t.Fatalf("expected refusal before losing the exact branch name: %v", result)
 	}
 }
+
+func TestArchiveRetainsWorktreeWithShadowedUnbornHead(t *testing.T) {
+	srv, ws := newArchiveHeadFixture(t)
+	runServerGit(t, ws.Cwd, "symbolic-ref", "HEAD", "refs/heads/unborn")
+	runServerGit(t, ws.Cwd, "symbolic-ref", "refs/HEAD", "refs/heads/feature/x")
+	if got := runGitOut(t, ws.Cwd, "symbolic-ref", "HEAD"); got != "refs/heads/unborn" {
+		t.Fatalf("unexpected symbolic HEAD: %s", got)
+	}
+	result := forceArchiveRetainingFiles(t, srv, ws)
+	refused := result["error"] != nil && result["archivedAt"] == nil
+	if !refused {
+		t.Fatalf("expected refusal despite the shadowing ref: %v", result)
+	}
+}
