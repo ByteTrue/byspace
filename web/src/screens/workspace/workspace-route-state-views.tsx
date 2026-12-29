@@ -133,19 +133,18 @@ function ArchivedWorkspaceRecovery({
   const { t } = useTranslation();
   const { recovery } = state;
   const isRestoring = recovery.phase === "restoring";
+  const { action, workspaceName, branch } = recovery.recovery;
   let actionLabel = t("workspace.route.recovery.unarchiveAction");
-  if (recovery.recovery.action === "restore")
+  let description = t("workspace.route.recovery.unarchiveDescription", { workspaceName });
+  if (action === "restore") {
     actionLabel = t("workspace.route.recovery.restoreAction");
+    if (branch) {
+      description = t("workspace.route.recovery.restoreDescription", { workspaceName, branch });
+    } else {
+      description = t("workspace.route.recovery.restoreEmptyDescription", { workspaceName });
+    }
+  }
   if (recovery.phase === "failed") actionLabel = t("common.actions.retry");
-  const description =
-    recovery.recovery.action === "restore"
-      ? t("workspace.route.recovery.restoreDescription", {
-          workspaceName: recovery.recovery.workspaceName,
-          branch: recovery.recovery.branch,
-        })
-      : t("workspace.route.recovery.unarchiveDescription", {
-          workspaceName: recovery.recovery.workspaceName,
-        });
   return (
     <StateFrame>
       {isRestoring ? <Spinner className="text-muted-foreground" /> : null}

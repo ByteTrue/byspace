@@ -801,6 +801,7 @@ type WorkspaceRecoveryRestoreResponsePayload struct {
 	Accepted               bool             `json:"accepted"`
 	Error                  Nullable[string] `json:"error"`
 	ConflictingWorkspaceId *string          `json:"conflictingWorkspaceId,omitempty"`
+	ActionChanged          *bool            `json:"actionChanged,omitempty"`
 }
 
 type DirectorySuggestionsResponse struct {
@@ -1006,9 +1007,10 @@ type WorkspaceRecoveryInspectRequest struct {
 }
 
 type WorkspaceRecoveryRestoreRequest struct {
-	Type        string `json:"type"`
-	WorkspaceId string `json:"workspaceId"`
-	RequestId   string `json:"requestId"`
+	Type           string `json:"type"`
+	ExpectedAction string `json:"expectedAction"`
+	WorkspaceId    string `json:"workspaceId"`
+	RequestId      string `json:"requestId"`
 }
 
 type DirectorySuggestionsRequest struct {

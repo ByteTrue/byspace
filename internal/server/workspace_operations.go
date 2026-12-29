@@ -24,13 +24,14 @@ type workspaceOperationKind string
 var errStaleArchiveUndo = errors.New("this Undo does not match the current archive")
 
 type workspaceOperation struct {
-	archiveID string
-	review    string
-	scope     *sessionAccessScope
-	ids       []string
-	path      string
-	kind      workspaceOperationKind
-	force     bool
+	expectedAction string
+	archiveID      string
+	review         string
+	scope          *sessionAccessScope
+	ids            []string
+	path           string
+	kind           workspaceOperationKind
+	force          bool
 	// Only MCP archive requests deletion of an ordinary managed directory.
 	directoryToRemove string
 	// An ordinary restore waiting on an archive can still be promoted to Undo.
@@ -167,6 +168,11 @@ func (s *Server) queueWorkspaceOperation(ctx context.Context, op *workspaceOpera
 			if kind == undoOperation && previous.archiveID != archiveID {
 				return stale
 			}
+			if previous.expectedAction != op.expectedAction {
+				return func() workspaceOperationResult {
+					return workspaceOperationResult{err: errors.New("a different recovery action is already in progress")}
+				}
+			}
 			if previous.review != op.review || previous.force != op.force || previous.directoryToRemove != op.directoryToRemove {
 				return func() workspaceOperationResult {
 					return workspaceOperationResult{err: errors.New("archive with different confirmation settings already in progress")}
@@ -208,7 +214,7 @@ func (s *Server) queueWorkspaceOperation(ctx context.Context, op *workspaceOpera
 				undoID = op.archiveID
 			}
 			ops.mu.Unlock()
-			op.result.err = s.recoverArchivedWorkspace(ctx, ids[0], undoID)
+			op.result.err = s.recoverArchivedWorkspace(ctx, ids[0], undoID, op.expectedAction)
 		} else {
 			if stamp == "" {
 				stamp = time.Now().UTC().Format(time.RFC3339Nano)

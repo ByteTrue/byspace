@@ -491,6 +491,7 @@ export const zhCN: TranslationResources = {
         archivedTitle: "Workspace 已归档",
         restoreDescription:
           "{{workspaceName}} 已归档，其 worktree 已移除。恢复分支 {{branch}} 以重新打开。",
+        restoreEmptyDescription: "将 {{workspaceName}} 恢复为空工作区。已删除的文件无法恢复。",
         unarchiveDescription: "{{workspaceName}} 已归档。取消归档以重新打开。",
         restoreAction: "恢复",
         unarchiveAction: "取消归档",

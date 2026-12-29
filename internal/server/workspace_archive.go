@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/pathutil"
@@ -90,6 +92,7 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 		byID[rec.WorkspaceID] = rec
 	}
 	targets := make([]store.WorkspaceRecord, 0, len(ids))
+	heads := make(map[string]archiveHead)
 	for _, id := range ids {
 		rec, ok := byID[id]
 		if !ok || rec.ArchivedAt != nil {
@@ -102,14 +105,6 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 		}
 		delete(byID, id)
 		rec.ArchiveRequestID = requestID
-		// Remember the backing checkout even for nested workspace directories.
-		owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)
-		if !rec.IsScheduledLocalRun() && owned.Owned && workspace.IsWorktreeCheckoutPresent(owned.Path) {
-			if repo := workspace.WorktreeMainRepoRoot(ctx, owned.Path); repo != "" {
-				rec.WorktreeRoot, rec.MainRepoRoot = &owned.Path, &repo
-				rec.Kind, rec.IsBySpaceOwnedWorktree = "worktree", true
-			}
-		}
 		targets = append(targets, rec)
 	}
 	if len(targets) == 0 {
@@ -122,17 +117,46 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 		}
 		return workspaceOperationResult{}
 	}
+	// A pull may detach HEAD temporarily. Reserve the checkout before reading
+	// its identity and keep it reserved until disposal finishes.
+	ownedCheckout := !targets[0].IsScheduledLocalRun() && workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), targets[0].Cwd).Owned
+	if op.review != "" || ownedCheckout {
+		release, err := s.reserveArchiveWriters(store.ArchivePlan{Workspaces: targets})
+		if err != nil {
+			return workspaceOperationResult{err: err}
+		}
+		defer release()
+	}
+	for i := range targets {
+		rec := &targets[i]
+		// Remember the backing checkout even for nested workspace directories.
+		owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)
+		managed := !rec.IsScheduledLocalRun() && owned.Owned && isDirectory(owned.Path)
+		knownCheckout := rec.MainRepoRoot != nil || rec.Branch != nil
+		verifyCheckout := managed && (knownCheckout || workspace.HasWorktreeGitEntry(owned.Path))
+		if verifyCheckout {
+			head, err := readArchiveHead(ctx, owned.Path)
+			if err != nil {
+				return workspaceOperationResult{err: fmt.Errorf("cannot verify worktree HEAD before archive: %w", err)}
+			}
+			repo := workspace.WorktreeMainRepoRoot(ctx, owned.Path)
+			if repo == "" {
+				return workspaceOperationResult{err: errors.New("cannot identify worktree repository before archive")}
+			}
+			rec.WorktreeRoot, rec.MainRepoRoot = &owned.Path, &repo
+			rec.Kind, rec.IsBySpaceOwnedWorktree = "worktree", true
+			if err := head.record(ctx, rec); err != nil {
+				return workspaceOperationResult{err: err}
+			}
+			heads[rec.WorkspaceID] = head
+		}
+	}
 	plan, err := s.store.PlanWorkspaceArchive(targets, nil)
 	if err != nil {
 		return workspaceOperationResult{err: err}
 	}
 	var review *archiveReview
 	if op.review != "" {
-		release, err := s.reserveArchiveWriters(plan)
-		if err != nil {
-			return workspaceOperationResult{err: err}
-		}
-		defer release()
 		review = &archiveReview{revision: op.review, discard: force, scope: s.newScopeChecker(op.scope)}
 	}
 	saved, err := s.commitReviewedArchive(ctx, plan, now, review)
@@ -180,14 +204,14 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 	if target.IsScheduledLocalRun() {
 		return result
 	}
-	var checkout string
+	cleanup := worktreeCleanupTarget{force: force, head: heads[target.WorkspaceID]}
 	if review != nil {
 		if !review.dispose {
 			return result
 		}
-		checkout = review.checkout
+		cleanup.checkout = review.checkout
 	}
-	result.left = s.removeReviewedWorktree(ctx, target, force, checkout)
+	result.left = s.removeReviewedWorktree(ctx, target, cleanup)
 	if target.IsBySpaceOwnedWorktree {
 		_, statErr := os.Stat(target.Cwd)
 		result.removedDirectory = os.IsNotExist(statErr)
@@ -305,7 +329,80 @@ type directoryLeftBehind struct {
 	Reason string `json:"reason"`
 }
 
+type archiveHead struct {
+	commit string
+	branch string
+}
+
+func readArchiveHead(ctx context.Context, path string) (archiveHead, error) {
+	// Never let Git discover an enclosing repository after a checkout disappears.
+	info, err := os.Lstat(filepath.Join(path, ".git"))
+	if err != nil || !info.Mode().IsRegular() {
+		return archiveHead{}, errReviewChanged
+	}
+	// A stopped rebase can have a clean index and a detached intermediate HEAD.
+	dir, _, err := workspace.ResolveGitDirs(ctx, path)
+	if err != nil {
+		return archiveHead{}, errReviewChanged
+	}
+	for _, marker := range []string{"rebase-merge", "rebase-apply"} {
+		if _, err := os.Lstat(filepath.Join(dir, marker)); !os.IsNotExist(err) {
+			return archiveHead{}, errors.New("finish or abort the current Git operation before archiving")
+		}
+	}
+	// Strip only Git's line endings. Trimming a legal ref can name a different branch.
+	out, err := workspace.GitRawOutput(ctx, path, "--git-dir=.git", "rev-parse", "HEAD^{commit}", "--symbolic-full-name", "HEAD")
+	commit, ref, ok := strings.Cut(out, "\n")
+	commit = strings.TrimSuffix(commit, "\r")
+	ref = strings.TrimRight(ref, "\r\n")
+	verified := err == nil && ok && commit != ""
+	if !verified {
+		return archiveHead{}, errReviewChanged
+	}
+	// Revision lookup can resolve an unborn HEAD through a different ref named
+	// refs/HEAD. Check the checkout's own symbolic ref before trusting it.
+	symbolic, err := workspace.GitRawOutput(ctx, path, "--git-dir=.git", "symbolic-ref", "--quiet", "HEAD")
+	if err != nil {
+		var exit *exec.ExitError
+		detached := ref == "HEAD" && errors.As(err, &exit) && exit.ExitCode() == 1
+		if detached {
+			return archiveHead{commit: commit}, nil
+		}
+		return archiveHead{}, errReviewChanged
+	}
+	if strings.TrimRight(symbolic, "\r\n") != ref {
+		return archiveHead{}, errReviewChanged
+	}
+	branch, attached := strings.CutPrefix(ref, "refs/heads/")
+	// The JSON registry and recovery must agree on the exact name.
+	roundTrips := attached && branch != "" && utf8.ValidString(branch) && branch == strings.TrimSpace(branch)
+	if !roundTrips {
+		return archiveHead{}, errReviewChanged
+	}
+	return archiveHead{commit: commit, branch: branch}, nil
+}
+
+// Only a live branch authorizes recovery. A detached commit supplies a label only.
+func (head archiveHead) record(ctx context.Context, rec *store.WorkspaceRecord) error {
+	name := head.branch
+	if name != "" {
+		rec.Branch = &name
+	} else {
+		rec.Branch = nil
+		short, err := workspace.Git(ctx, *rec.WorktreeRoot, "--git-dir=.git", "rev-parse", "--short", head.commit)
+		if err != nil {
+			return fmt.Errorf("cannot abbreviate archived worktree HEAD: %w", err)
+		}
+		name = short
+	}
+	if !isHomeWorkspaceRecord(*rec) {
+		rec.DisplayName = name
+	}
+	return nil
+}
+
 type worktreeCleanupTarget struct {
+	head     archiveHead
 	checkout string
 	force    bool
 	path     string
@@ -314,10 +411,10 @@ type worktreeCleanupTarget struct {
 
 // removeArchivedWorktree performs one-time archive preparation, then deletes an immutable target.
 func (s *Server) removeArchivedWorktree(ctx context.Context, rec store.WorkspaceRecord, force bool) *directoryLeftBehind {
-	return s.removeReviewedWorktree(ctx, rec, force, "")
+	return s.removeReviewedWorktree(ctx, rec, worktreeCleanupTarget{force: force})
 }
 
-func (s *Server) removeReviewedWorktree(ctx context.Context, rec store.WorkspaceRecord, force bool, checkout string) *directoryLeftBehind {
+func (s *Server) removeReviewedWorktree(ctx context.Context, rec store.WorkspaceRecord, target worktreeCleanupTarget) *directoryLeftBehind {
 	ownership := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)
 	if !ownership.Owned {
 		if !rec.IsBySpaceOwnedWorktree {
@@ -326,11 +423,7 @@ func (s *Server) removeReviewedWorktree(ctx context.Context, rec store.Workspace
 		message := "refusing to remove worktree outside BySpace management: " + filepath.Clean(rec.Cwd)
 		return &directoryLeftBehind{Path: rec.Cwd, Reason: message}
 	}
-	target := worktreeCleanupTarget{
-		checkout: checkout,
-		path:     filepath.Clean(ownership.Path),
-		force:    force,
-	}
+	target.path = filepath.Clean(ownership.Path)
 	if err := s.checkWorktreeCleanupTarget(target); err != nil {
 		if errors.Is(err, errWorktreeStillReferenced) {
 			return nil
@@ -338,6 +431,11 @@ func (s *Server) removeReviewedWorktree(ctx context.Context, rec store.Workspace
 		return &directoryLeftBehind{Path: target.path, Reason: err.Error()}
 	}
 
+	// A force flag does not turn an unverified directory into a checkout.
+	unverifiedDiscard := target.force && target.head.commit == "" && isDirectory(target.path)
+	if unverifiedDiscard {
+		return &directoryLeftBehind{Path: target.path, Reason: "cannot verify worktree HEAD before removal"}
+	}
 	if err := target.checkRevision(ctx); err != nil {
 		return &directoryLeftBehind{Path: target.path, Reason: err.Error()}
 	}
@@ -359,17 +457,13 @@ func (s *Server) removeReviewedWorktree(ctx context.Context, rec store.Workspace
 		}
 	}
 
-	if rec.MainRepoRoot != nil {
-		target.repoRoot = strings.TrimSpace(*rec.MainRepoRoot)
-	}
-	if target.repoRoot == "" {
-		target.repoRoot = workspace.WorktreeMainRepoRoot(ctx, target.path)
-	}
-	if target.repoRoot != "" {
-		target.repoRoot = filepath.Clean(target.repoRoot)
+	// Without a verified HEAD only an empty stale directory may be removed.
+	verifiedRepo := target.head.commit != "" && rec.MainRepoRoot != nil
+	if verifiedRepo {
+		target.repoRoot = filepath.Clean(*rec.MainRepoRoot)
 	}
 	deleteErr := s.withWorktreeLifecycle(target.path, func() error {
-		if !force {
+		if !target.force {
 			if err := s.checkArchiveChanges(ctx, target.path, nil); err != nil {
 				return err
 			}
@@ -463,13 +557,11 @@ func (s *Server) deleteWorktreeCleanupTarget(ctx context.Context, target worktre
 	deleteWorktree := s.deleteOwnedWorktree
 	if deleteWorktree == nil {
 		deleteWorktree = workspace.RemoveCleanWorktree
-		if target.checkout != "" {
+		checkRevision := target.checkout != "" || target.head.commit != ""
+		if checkRevision {
 			return workspace.RemoveReviewedWorktree(ctx, target.repoRoot, target.path, target.force,
 				func() error { return target.checkRevision(ctx) },
 				func() error { return s.checkWorktreeCleanupTarget(target) })
-		}
-		if target.force {
-			deleteWorktree = workspace.DeleteOwnedWorktreeWithGuard
 		}
 	}
 	return deleteWorktree(ctx, target.repoRoot, target.path, func() error {
