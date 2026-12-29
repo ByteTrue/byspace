@@ -355,7 +355,9 @@ fi
 	assertPullFile(t, filepath.Join(hooks, "record"), moved+"\n")
 	got := mergeGateGit(t, f.source, "rev-parse", "refs/heads/feature")
 	t.Logf("before=%s external=%s after=%s pull=%v", before, moved, got, err)
-	if got != moved || err == nil || !strings.Contains(err.Error(), "original branch moved") || !strings.Contains(err.Error(), "git status") {
+	preserved := got == moved
+	refused := err != nil && strings.Contains(err.Error(), "original branch moved") && strings.Contains(err.Error(), "git status")
+	if !preserved || !refused {
 		t.Fatal("expected refusal with the moved branch intact")
 	}
 	dir := mergeGateGit(t, f.source, "rev-parse", "--absolute-git-dir")

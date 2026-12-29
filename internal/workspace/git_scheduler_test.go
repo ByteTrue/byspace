@@ -116,7 +116,11 @@ func TestPullRecoveryRequiresImmediateGitSlot(t *testing.T) {
 	t.Setenv("BYSPACE_GIT_MAX_PROCESS_CONCURRENCY", "1")
 	t.Setenv("BYSPACE_GIT_MAX_PROCESSES_PER_SECOND", "2")
 	gitSchedulerOnce = sync.Once{}
-	t.Cleanup(func() { gitSchedulerOnce = sync.Once{} })
+	gitWindowCount = 0
+	t.Cleanup(func() {
+		gitWindowCount = 0
+		gitSchedulerOnce = sync.Once{}
+	})
 	release, err := acquireGitSlot(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -135,5 +139,7 @@ func TestPullRecoveryRequiresImmediateGitSlot(t *testing.T) {
 	if _, err := runPullRecoveryGit(ctx, t.TempDir(), "--version"); err != nil {
 		t.Fatal(err)
 	}
+	gitWindowStart = time.Now()
+	gitWindowCount = gitMaxPerSecond
 	checkBusy() // rate capacity
 }
