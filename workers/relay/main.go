@@ -541,11 +541,11 @@ func (v *roomView) beforeRegister(conn relay.Connection) {
 		v.Peers("client")
 	} else {
 		clients := v.Peers("client:" + cid)
-		if conn.Role() == "client" || len(clients) > 0 {
-			v.Peers("server-control")
-		}
 		if len(clients) == 0 && !v.failed {
 			v.room.frames.Drop(cid)
+		}
+		if conn.Role() == "client" || len(clients) > 0 {
+			v.Peers("server-control")
 		}
 	}
 	if !v.failed {

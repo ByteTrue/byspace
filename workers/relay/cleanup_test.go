@@ -21,6 +21,7 @@ func TestDepartureFaults(t *testing.T) {
 		name, fault               string
 		overflow, sibling, retain bool
 	}{
+		{"admission", "server-control", false, false, false},
 		{"control close", "server-control", false, false, false},
 		{"data close", "server:a", false, false, false},
 		{"overflow", "server-control", true, false, false},
@@ -62,7 +63,20 @@ func TestDepartureFaults(t *testing.T) {
 					t.Fatalf("overflow close = %v", code)
 				}
 			}
-			r.WebSocketClose(ctx, a, 1000, "", true)
+			if tc.name == "admission" {
+				// A previously unreadable close left a queue but no live socket.
+				view := &roomView{room: r}
+				client, ok := view.activeConnection(a.JSValue())
+				if !ok || !writeAttachment(a.JSValue(), client, true) {
+					t.Fatal("cannot retire client")
+				}
+				view.beforeRegister(client)
+				if !view.failed {
+					t.Fatal("admission ignored unavailable control")
+				}
+			} else {
+				r.WebSocketClose(ctx, a, 1000, "", true)
+			}
 			// Attach directly to the buffer so admission-time cleanup cannot mask a leaked queue.
 			dst := socket("server", "a")
 			view := &roomView{room: r}
