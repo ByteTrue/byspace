@@ -1,11 +1,12 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DaemonPermission } from "@/protocol/daemon-permissions";
 import type { McpServerStatus } from "@/protocol/messages";
 import type { TunnelProviderInfo } from "@/protocol/tunnels";
+import { getPendingConfirmDialog } from "@/utils/confirm-dialog";
 import { ToastProvider } from "@/contexts/toast-context";
 import { i18n } from "@/i18n/i18next";
 import { AccessSection } from "./access-section";
@@ -41,19 +42,24 @@ function unmount() {
 
 afterEach(unmount);
 
-function recordingModel(overrides: Partial<McpServerClient> = {}): {
+interface RecordingModel {
   model: McpServerModel;
   calls: unknown[];
-} {
+  disconnect(): void;
+}
+function recordingModel(overrides: Partial<McpServerClient> = {}): RecordingModel {
   const calls: unknown[] = [];
-  const observation = () => ({
-    subscribe: () => () => {},
+  const observation = <T,>(snapshot: T) => ({
+    subscribe: (observer: { snapshot(value: T, id: string): void }) => {
+      observer.snapshot(snapshot, "test");
+      return () => {};
+    },
     release: async () => {},
   });
   const client: McpServerClient = {
     getLastServerInfoMessage: () => ({}),
-    observeMcpServerStatus: observation,
-    observeMcpServerAccess: observation,
+    observeMcpServerStatus: () => observation({ status: fakeStatus() }),
+    observeMcpServerAccess: () => observation({ credentials: [], approvals: [fakeApproval()] }),
     configureMcpServer: async (patch: McpServerConfigPatch) => {
       calls.push({ configure: patch });
       return fakeStatus();
@@ -76,9 +82,24 @@ function recordingModel(overrides: Partial<McpServerClient> = {}): {
     },
     ...overrides,
   };
-  const model = createMcpServerModel({ getClient: () => client, subscribe: () => () => {} });
+  let changed = () => {};
+  let online = true;
+  const model = createMcpServerModel({
+    getConnection: () => ({ client: online ? client : null, epoch: 1, generation: 1 }),
+    subscribe(listener) {
+      changed = listener;
+      return () => {};
+    },
+  });
   model.subscribe(() => {});
-  return { model, calls };
+  return {
+    model,
+    calls,
+    disconnect() {
+      online = false;
+      act(() => changed());
+    },
+  };
 }
 
 function mount(node: React.ReactNode) {
@@ -164,7 +185,7 @@ function AccessWithApprovalPrompt({
   status: McpServerStatus;
 }) {
   const state = useMcpServer(model);
-  if (state.host !== "online") return null;
+  if (state.host !== "online" || state.access.kind === "error") return null;
   return (
     <>
       <AccessSection model={model} status={status} access={state.access} />
@@ -277,7 +298,7 @@ describe("access", () => {
     const { model } = recordingModel({
       observeMcpServerAccess: () => ({
         subscribe: (observer) => {
-          emitAccess = observer.snapshot;
+          emitAccess = (value) => observer.snapshot(value, "test");
           return () => {};
         },
         release: async () => {},
@@ -366,6 +387,19 @@ describe("sign-in approval", () => {
     ]);
   });
 
+  it("does not queue a decision for network recovery when the local host is still reachable", async () => {
+    const { model, calls } = recordingModel();
+    mount(<ApprovalSheet model={model} approval={fakeApproval("approval-1")} hostLabel="Laptop" />);
+    onlineManager.setOnline(false);
+    try {
+      await press("mcp-server-approval-deny");
+      expect(calls).toEqual([{ decide: { approvalId: "approval-1", decision: "deny" } }]);
+    } finally {
+      await act(async () => onlineManager.setOnline(true));
+    }
+    expect(calls).toHaveLength(1);
+  });
+
   it("denies a sign-in", async () => {
     const { model, calls } = recordingModel();
     mount(<ApprovalSheet model={model} approval={fakeApproval("approval-1")} hostLabel="Laptop" />);
@@ -414,8 +448,99 @@ function tunnelRowText(): string {
 }
 
 describe("server settings", () => {
+  it("shows the stopped server and empty access when changes beat both snapshots", () => {
+    const { model } = recordingModel({
+      observeMcpServerStatus: () => ({
+        subscribe(observer) {
+          observer.update({
+            type: "mcp_server.status.changed",
+            payload: {
+              subscriptionId: "status",
+              status: fakeStatus({ enabled: false, mcpUrls: [] }),
+            },
+          });
+          observer.snapshot({ status: fakeStatus() }, "status");
+          return () => {};
+        },
+        release: async () => {},
+      }),
+      observeMcpServerAccess: () => ({
+        subscribe(observer) {
+          observer.update({
+            type: "mcp_server.access.changed",
+            payload: { subscriptionId: "access", credentials: [], approvals: [] },
+          });
+          observer.snapshot(
+            { credentials: [fakeCredential()], approvals: [fakeApproval()] },
+            "access",
+          );
+          return () => {};
+        },
+        release: async () => {},
+      }),
+    });
+    mount(<McpServerSettings serverId="srv" model={model} />);
+    expect(byTestId("mcp-server-status").textContent).toContain("Stopped");
+    expect(byTestId("mcp-server-urls").textContent).toContain("Turn on MCP Server to get a URL");
+    expect(byTestId("mcp-server-credentials").textContent).toBe("No tokens or sign-ins yet.");
+    expect(model.getSnapshot()).toMatchObject({ prompt: null });
+  });
+
+  it("withdraws the credential confirmation when the host goes offline", async () => {
+    const { model, disconnect } = recordingModel({
+      observeMcpServerAccess: () => ({
+        subscribe(observer) {
+          observer.snapshot(LISTED_ACCESS.value, "test");
+          return () => {};
+        },
+        release: async () => {},
+      }),
+    });
+    mount(<McpServerSettings serverId="srv" model={model} />);
+    await press("mcp-server-revoke-cred-2");
+    expect(getPendingConfirmDialog()?.input.title).toContain("Build bot");
+    disconnect();
+    expect(getPendingConfirmDialog()).toBeNull();
+  });
+
+  it("recovers the full page after status failure and hides the setup sheet on interruption", async () => {
+    let fail = true;
+    const { model, disconnect } = recordingModel({
+      observeMcpServerStatus: () => ({
+        subscribe(observer) {
+          if (fail) observer.error?.(new Error("status unavailable"));
+          else observer.snapshot({ status: fakeStatus() }, "test");
+          return () => {};
+        },
+        release: async () => {},
+      }),
+      observeMcpServerAccess: () => ({
+        subscribe(observer) {
+          observer.snapshot({ credentials: [fakeCredential()], approvals: [] }, "test");
+          return () => {};
+        },
+        release: async () => {},
+      }),
+    });
+    mount(<McpServerSettings serverId="srv-1" model={model} />);
+    expect(container?.textContent).toContain("status unavailable");
+    fail = false;
+    await press("mcp-server-retry");
+    expect(byTestId("mcp-server-urls").textContent).toContain("127.0.0.1");
+    await press("mcp-server-connect-app");
+    expect(byTestId("mcp-server-connect-codex").textContent).toContain("Codex");
+    disconnect();
+    expect(byTestId("mcp-server-offline").textContent).toContain("Offline");
+    expect(container?.textContent).toContain("Setup guides");
+    expect(document.body.textContent).not.toContain("127.0.0.1");
+    expect(document.body.textContent).not.toContain("Claude Code");
+    expect(document.querySelector("[data-testid=mcp-server-connect]")).toBeNull();
+  });
+
   it("shows a loading spinner while the host status is loading", () => {
-    const { model } = recordingModel();
+    const { model } = recordingModel({
+      observeMcpServerStatus: () => ({ subscribe: () => () => {}, release: async () => {} }),
+    });
     mount(<McpServerSettings serverId="srv-1" model={model} />);
     expect(byTestId("mcp-server-loading")).toBeTruthy();
   });

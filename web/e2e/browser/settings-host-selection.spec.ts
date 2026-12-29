@@ -1,9 +1,15 @@
-import { test } from "../support/fixtures";
+import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
+import { checkSettingsVisit, seedVisitHosts } from "../support/helpers/settings-visit";
+import { getServerId } from "../support/helpers/server-id";
+import { expect, test } from "../support/fixtures";
 import { openSettings } from "../support/helpers/app";
 import { getE2EDaemonPort, wsRoutePatternForPort } from "../support/helpers/daemon-port";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import {
   addDirectHostFromSettings,
+  openSettingsSection,
+  expectSettingsHostPickerLabel,
+  selectSettingsHost,
   clickSettingsBackToWorkspace,
   openSettingsHostSection,
 } from "../support/helpers/settings";
@@ -46,6 +52,35 @@ test.describe("Settings host selection", () => {
     } finally {
       await remoteWorkspace.cleanup().catch(() => undefined);
       await remoteDaemon.close().catch(() => undefined);
+    }
+  });
+
+  test("Devices follows the picker through General on the rail", async ({ page }) => {
+    await checkSettingsVisit(page, "desktop");
+  });
+
+  test("a retained Provider list does not replace a newer picker choice", async ({ page }) => {
+    const remote = await startIsolatedHostDaemon("settings-history-b");
+    try {
+      const local = getServerId();
+      await seedVisitHosts(page, remote);
+      await page.setViewportSize({ width: 390, height: 844 });
+      const list = buildSettingsHostSectionRoute(local, "providers");
+      await page.goto(list);
+      await page.getByTestId("provider-row-claude").click();
+      await expect(page.getByTestId("provider-detail-claude")).toBeVisible();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await selectSettingsHost(page, remote.serverId);
+      await expect(page).toHaveURL(buildSettingsHostSectionRoute(remote.serverId, "providers"));
+      await expect(page.getByTestId("provider-row-claude")).toBeVisible();
+      await page.goBack();
+      await expect(page).toHaveURL(list);
+      await expectSettingsHostPickerLabel(page, "Host A");
+      await openSettingsSection(page, "general");
+      await expectSettingsHostPickerLabel(page, "Host B");
+      await openSettingsHostSection(page, remote.serverId, "devices");
+    } finally {
+      await remote.close();
     }
   });
 });

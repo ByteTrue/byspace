@@ -11,7 +11,7 @@ import { Alert, AlertDescription } from "@/ui/alert";
 import { Button } from "@/ui/button";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { useHosts } from "@/runtime/host-runtime";
-import { mcpServerModelFor, useMcpServer } from "./host";
+import { mcpMutationOptions, mcpServerModelFor, useMcpServer } from "./host";
 import type { McpServerModel } from "./model";
 import { DEFAULT_PRESET, PresetPicker } from "./parts";
 
@@ -29,6 +29,7 @@ export function ApprovalSheet({
   const { t } = useTranslation();
   const [preset, setPreset] = useState<McpServerPermissionPreset>(DEFAULT_PRESET);
   const decide = useMutation({
+    ...mcpMutationOptions,
     mutationFn: (decision: Decision) =>
       decision.kind === "approve"
         ? model.approve(approval.id, MCP_SERVER_PERMISSION_PRESETS[decision.preset])
@@ -131,7 +132,7 @@ function HostApprovalPrompt({ serverId, hostLabel }: { serverId: string; hostLab
   if (state.host !== "online" || !state.prompt) return null;
   return (
     <ApprovalSheet
-      key={state.prompt.id}
+      key={JSON.stringify([state.revision, state.prompt.id])}
       model={model}
       approval={state.prompt}
       hostLabel={hostLabel}

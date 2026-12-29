@@ -6,6 +6,7 @@ import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-s
 import { Alert, AlertDescription } from "@/ui/alert";
 import { Button } from "@/ui/button";
 import { Input } from "@/ui/input";
+import { mcpMutationOptions } from "./host";
 import type { McpServerModel } from "./model";
 import { CopyBlock, DEFAULT_PRESET, PresetPicker } from "./parts";
 
@@ -22,6 +23,7 @@ export function TokenCreator({
   const [name, setName] = useState(defaultName);
   const [preset, setPreset] = useState<McpServerPermissionPreset>(DEFAULT_PRESET);
   const create = useMutation({
+    ...mcpMutationOptions,
     mutationFn: () =>
       model.createToken({
         label: name.trim() || defaultName,
@@ -135,6 +137,7 @@ function ApprovalCodeCreator({ model }: { model: McpServerModel }) {
   const { t } = useTranslation();
   const [preset, setPreset] = useState<McpServerPermissionPreset>(DEFAULT_PRESET);
   const create = useMutation({
+    ...mcpMutationOptions,
     mutationFn: () => model.createApprovalCode(MCP_SERVER_PERMISSION_PRESETS[preset]),
   });
   const { mutate } = create;
