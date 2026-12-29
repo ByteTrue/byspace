@@ -104,15 +104,18 @@ func TestPermissionStaleSubagentTimeline(t *testing.T) {
 	}
 	sink.mu.Lock()
 	defer sink.mu.Unlock()
+	denied := false
 	for _, frame := range sink.texts {
 		if strings.Contains(frame, "private-input") {
 			t.Fatal("stale child timeline delivered after read loss")
 		}
-		if result, ok := matchSessionFrame([]byte(frame), "rpc_error", ""); ok && result["requestId"] == "child" {
-			return
+		if result, ok := matchSessionFrame([]byte(frame), "rpc_error", ""); ok && result["requestId"] == "child" && result["code"] == "access_denied" {
+			denied = true
 		}
 	}
-	t.Fatal("expected access denial for stale child timeline")
+	if !denied {
+		t.Fatal("expected access denial for stale child timeline")
+	}
 }
 
 func TestPermissionRoutedActorCannotApproveTool(t *testing.T) {
