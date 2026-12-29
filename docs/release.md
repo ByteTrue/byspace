@@ -184,8 +184,8 @@ tagged `release.yml` to determine which runs to require. Coordinated releases ne
 successful `docker` and `publish` jobs in **Release Binaries**. Historical tags with
 a separate **Docker** workflow still require its tag-push run.
 
-The report compares the
-published notes with the tagged changelog, streams all six downloads through SHA-256,
+The report compares published notes with the tagged changelog, streams all six
+downloads through SHA-256,
 checks the container descriptor and its checksum against GHCR, and checks the channel's
 web bundle version and relay health. The frame-order and pairing evidence comes from
 Deploy App. A beta digest must differ from `latest`; proving that `latest` didn't move
@@ -219,8 +219,14 @@ node scripts/sync-release-notes-from-changelog.mjs --repo ByteTrue/byspace --tag
 
 **NEVER bump the version to fix a build problem.** New versions are reserved for meaningful product changes (features, fixes, improvements). Build/CI failures are fixed on the current version.
 
-After the original tag-push run finishes, rerun its failed jobs with
-`gh run rerun <run-id> --failed`. This includes Docker failures in **Release Binaries**.
+`release:push` checks the actual jobs on the exact release SHA, including the browser shards. A lockfile version bump runs the full suite directly. If a filtered push skipped any required suite, the gate reuses an active or fully verified manual CI run on the same branch and commit, or dispatches one. A failed check blocks tagging.
+
+If CI fails on unchanged test files, check whether the failure is a known flake (seed-timeout
+E2E specs, windows vitest timing assertions) and rerun only the failed jobs with
+`gh run rerun <run-id> --failed`. A run must be completed before `--failed` reruns are accepted.
+
+For a failed tag-push run, use the same command on the original run. This includes
+Docker failures in **Release Binaries**.
 Keep the tag on the same commit. A retry resumes a matching draft, reuses verified
 files and repairs missing or mismatched required assets. It preserves unrelated assets.
 If the release is already public, the workflow skips the image push and checks the
