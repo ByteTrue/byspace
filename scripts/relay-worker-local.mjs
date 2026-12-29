@@ -23,20 +23,27 @@ const wsOrigin = `ws://127.0.0.1:${port}`;
 const wrangler = spawn(
   process.execPath,
   [
-    resolvePath(ROOT, "node_modules/wrangler/bin/wrangler.js"),
+    // Own the CLI directly. Killing its launcher alone leaves the Worker running on Windows.
+    resolvePath(ROOT, "node_modules/wrangler/wrangler-dist/cli.js"),
     "dev",
     "--local",
     `--persist-to=${stateDirectory}`,
     "--ip=127.0.0.1",
     `--port=${port}`,
     "--log-level=log",
-    "--config=workers/relay/wrangler.jsonc",
+    "--config=wrangler.jsonc",
     `--var=RELAY_DAILY_REQUEST_BUDGET:${DAILY_BUDGET}`,
   ],
   {
-    cwd: ROOT,
+    // Wrangler runs the configured npm build in its working directory.
+    cwd: resolvePath(ROOT, "workers/relay"),
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, CI: "1" },
+    env: {
+      ...process.env,
+      CI: "1",
+      CLOUDFLARE_CF_FETCH_ENABLED: "false",
+      WRANGLER_SEND_METRICS: "false",
+    },
   },
 );
 let workerLog = "";
@@ -63,7 +70,7 @@ try {
     new Promise((resolve) => wrangler.once("exit", resolve)),
     new Promise((resolve) => setTimeout(resolve, 10_000)),
   ]);
-  rmSync(stateDirectory, { recursive: true, force: true });
+  rmSync(stateDirectory, { recursive: true, force: true, maxRetries: 5 });
 }
 
 async function freePort() {
@@ -230,6 +237,54 @@ async function testClose() {
   secondClient.destroy();
   secondDaemon.destroy();
   console.log("PASS close handshakes and raw peer departure close frames");
+
+  await testDataRetirement("data-first");
+  await testDataRetirement("client-first");
+}
+
+async function testDataRetirement(order) {
+  const room = `local-retirement-${order}`;
+  const control = connect(room, "server");
+  await control.opened;
+  assert.equal(JSON.parse(await control.next()).type, "sync");
+  const original = order === "client-first" ? connect(room, "client", "same") : null;
+  if (original) {
+    await original.opened;
+    assert.equal(JSON.parse(await control.next()).type, "connected");
+  }
+  // Hold the close acknowledgement until the reused ID has a new client.
+  const old = await rawSocket(room, "server", "same");
+  const sockets = [old];
+  try {
+    if (original) {
+      original.socket.close();
+      assert.equal(JSON.parse(await control.next()).type, "disconnected");
+    }
+    const client = await rawSocket(room, "client", "same");
+    sockets.push(client);
+    assert.equal(JSON.parse(await control.next()).type, "connected");
+    client.send("C");
+    await old.expectClose(1001);
+
+    const current = await rawSocket(room, "server", "same");
+    sockets.push(current);
+    client.send("D");
+    await current.expectText("C");
+    await current.expectText("D");
+    const replacement = connect(room, "server", "same");
+    await replacement.opened;
+    await current.expectClose(1008);
+    replacement.socket.send("reply");
+    await client.expectText("reply");
+    client.send("E");
+    assert.equal(await replacement.next(), "E");
+    replacement.socket.close();
+    await client.expectClose(1012);
+    console.log(`PASS ${order} retirement, replacement and genuine data loss`);
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    control.socket.close();
+  }
 }
 
 async function rawSocket(serverId, role, connectionId) {
@@ -278,14 +333,34 @@ async function rawSocket(serverId, role, connectionId) {
     waits.push(resolve);
     setTimeout(() => reject(new Error(`raw ${role} upgrade timed out`)), 3000).unref();
   });
+  function sendFrame(opcode, payload) {
+    assert.ok(payload.length < 126);
+    const mask = randomBytes(4);
+    const masked = payload.map((byte, index) => byte ^ mask[index % 4]);
+    socket.write(
+      Buffer.concat([Buffer.from([0x80 | opcode, 0x80 | payload.length]), mask, masked]),
+    );
+  }
   return {
+    send(text) {
+      sendFrame(1, Buffer.from(text));
+    },
+    async expectText(text) {
+      const frame = await this.nextFrame();
+      assert.equal(frame?.opcode, 1);
+      assert.equal(frame.payload.toString(), text);
+    },
+    async expectClose(code) {
+      const frame = await this.nextFrame();
+      assert.equal(frame?.opcode, 8);
+      assert.equal(frame.payload.readUInt16BE(), code);
+      sendFrame(8, frame.payload);
+    },
     close(code, reason) {
       const payload = Buffer.alloc(2 + Buffer.byteLength(reason));
       payload.writeUInt16BE(code);
       payload.write(reason, 2);
-      const mask = randomBytes(4);
-      const masked = payload.map((byte, index) => byte ^ mask[index % 4]);
-      socket.write(Buffer.concat([Buffer.from([0x88, 0x80 | payload.length]), mask, masked]));
+      sendFrame(8, payload);
     },
     async nextFrame() {
       const deadline = Date.now() + 3000;
@@ -301,12 +376,16 @@ async function rawSocket(serverId, role, connectionId) {
 }
 
 async function testConcurrentStreams() {
-  const streams = Array.from({ length: 6 }, (_, index) => ({
-    id: `stream-${index}`,
-    client: connect("local-concurrent-streams", "client", `stream-${index}`),
-    daemon: connect("local-concurrent-streams", "server", `stream-${index}`),
-  }));
-  await Promise.all(streams.flatMap(({ client, daemon }) => [client.opened, daemon.opened]));
+  const streams = await Promise.all(
+    Array.from({ length: 6 }, async (_, index) => {
+      const id = `stream-${index}`;
+      const client = connect("local-concurrent-streams", "client", id);
+      await client.opened;
+      const daemon = connect("local-concurrent-streams", "server", id);
+      await daemon.opened;
+      return { client, daemon };
+    }),
+  );
   const expected =
     Array.from({ length: 250 }, (_, index) => `data: ${index}\n\n`).join("") + "data: [DONE]\n\n";
 
@@ -330,10 +409,10 @@ async function testConcurrentStreams() {
 
 // Crossing the daily observation threshold must not cut a live response.
 async function testLiveBudget() {
-  const daemon = connect("local-live-budget", "server", "local-one");
-  await daemon.opened;
   const client = connect("local-live-budget", "client", "local-one");
   await client.opened;
+  const daemon = connect("local-live-budget", "server", "local-one");
+  await daemon.opened;
   client.socket.send("must-still-route");
   assert.equal(await daemon.next(), "must-still-route");
   assert.match(await workerWarnings(), /relay daily request observation threshold exceeded/);

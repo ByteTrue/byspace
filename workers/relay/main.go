@@ -114,22 +114,24 @@ func (r *room) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	tags := conn.Tags()
 	if err := r.state.AcceptHibernatingConn(socket, tags...); err != nil {
 		_ = socket.Close(1011, "accept failed")
+		view.dataLost(conn)
 		return
 	}
 
 	// What this socket is has to be written onto the socket: after hibernation
 	// this wasm instance is gone, so the next message's handler starts from the
 	// attachment alone, like reading `deserializeAttachment()` in TypeScript.
-	writeAttachment(socket.JSValue(), attachment{
-		ServerID:     conn.ServerID(),
-		Role:         conn.Role(),
-		ConnectionID: conn.ConnectionID(),
-	})
+	unroutable := view.registrationFailed || !writeAttachment(socket.JSValue(), conn, false)
+	if unroutable {
+		_ = socket.Close(1011, "Relay attachment unavailable")
+		view.dataLost(conn)
+		return
+	}
 
 	// Opening bookkeeping runs on this request, exactly like the TypeScript
 	// worker's post-accept block: the daemon gets its `sync`, clients notify the
 	// control channel, and a superseded socket is closed.
-	peer := &wsPeer{conn: socket, connectionID: conn.ConnectionID()}
+	peer := &wsPeer{conn: socket, route: conn, view: view}
 	router.Connected(context.Background(), view, r.frames, peer, conn)
 }
 
@@ -138,7 +140,8 @@ func (r *room) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // It may run on a brand new wasm instance after hibernation, so nothing from
 // ServeHTTP survives here except what was serialized onto the socket.
 func (r *room) WebSocketMessage(_ context.Context, socket *cfws.HibernatingConn, mt cfws.MessageType, data []byte) error {
-	conn, ok := connectionFromAttachment(socket.JSValue())
+	view := &roomView{room: r}
+	conn, ok := view.activeConnection(socket.JSValue())
 	if !ok {
 		return nil
 	}
@@ -146,29 +149,29 @@ func (r *room) WebSocketMessage(_ context.Context, socket *cfws.HibernatingConn,
 	if mt == cfws.BinaryMessage {
 		kind = relay.MessageBinary
 	}
-	peer := &wsPeer{conn: socket, connectionID: conn.ConnectionID()}
+	peer := &wsPeer{conn: socket, route: conn, view: view}
 	// Nothing in this handler may await before the frame is forwarded. The runtime dispatches
 	// message events concurrently, so one suspension is enough for a later frame to overtake an
 	// earlier one: measured on the hosted build, 30 back-to-back frames arrived in a different
 	// order than they were sent, which scrambles every byte stream (terminal output, file
 	// transfer chunks, tunnel data) that crosses the relay. Counting lives on the handshake in
 	// handleFetch, where a suspension cannot reorder anything.
-	relay.Router{}.Message(context.Background(), &roomView{room: r}, r.frames, peer, conn, kind, data)
+	relay.Router{}.Message(context.Background(), view, r.frames, peer, conn, kind, data)
 	return nil
 }
 
 // WebSocketClose is the webSocketClose trigger: the departure bookkeeping.
 func (r *room) WebSocketClose(_ context.Context, socket *cfws.HibernatingConn, code int, reason string, _ bool) error {
+	view := &roomView{room: r, closing: socket.JSValue()}
+	conn, ok := view.activeConnection(socket.JSValue())
 	// acceptWebSocket delivers a peer's close frame here but does not send our side of the closing
 	// handshake. Echo the code and reason so the peer receives a close event instead of waiting for
 	// its transport timeout. This also completes router-initiated peer closes.
 	_ = socket.Close(code, reason)
-	conn, ok := connectionFromAttachment(socket.JSValue())
 	if !ok {
 		return nil
 	}
 	js.Global().Get("console").Call("warn", "relay socket close", conn.ServerID(), conn.Role(), conn.ConnectionID(), code, reason)
-	view := &roomView{room: r, closing: socket.JSValue()}
 	relay.Router{}.Disconnected(context.Background(), view, r.frames, conn)
 	return nil
 }
@@ -333,23 +336,31 @@ type attachment struct {
 	ServerID     string `json:"serverId"`
 	Role         string `json:"role"`
 	ConnectionID string `json:"connectionId"`
+	// Older records without this field are active. Include false at admission
+	// so marking retirement cannot increase the size of a new attachment.
+	Retired bool `json:"retired"`
 }
 
 // writeAttachment serializes a socket's routing identity onto the socket.
 //
-// workers-go exposes no wrapper for this, so it calls the runtime method the
-// hibernation API provides. It is best effort: a runtime without attachments
-// would leave the socket unroutable, which is worth failing on at accept time.
-func writeAttachment(socket js.Value, value attachment) {
+// Retirement belongs to this physical socket, even after hibernation or ID reuse.
+func writeAttachment(socket js.Value, conn relay.Connection, retired bool) bool {
+	value := attachment{
+		ServerID:     conn.ServerID(),
+		Role:         conn.Role(),
+		ConnectionID: conn.ConnectionID(),
+		Retired:      retired,
+	}
 	encoded, err := json.Marshal(value)
 	if err != nil {
-		return
+		return false
 	}
 	// Call through the socket, not through a function pulled off it: a method detached with
 	// `socket.Get(...)` loses its `this`, and the runtime rejects that with "Illegal invocation:
 	// function called with incorrect `this` value", which the Durable Object surfaces as a panic in
 	// the message and close handlers.
-	callJS(socket, "serializeAttachment", string(encoded))
+	_, ok := callJS(socket, "serializeAttachment", string(encoded))
+	return ok
 }
 
 // callJS invokes a method with its receiver intact.
@@ -369,10 +380,17 @@ func callJS(receiver js.Value, method string, args ...any) (result js.Value, ok 
 	return receiver.Call(method, args...), true
 }
 
-// connectionFromAttachment rebuilds the Connection a socket belongs to.
-func connectionFromAttachment(socket js.Value) (relay.Connection, bool) {
+// All three paths (peer lookup, inbound frames and close) must agree on
+// whether this exact socket still participates in routing.
+func (v *roomView) activeConnection(socket js.Value) (relay.Connection, bool) {
 	saved, ok := attachmentOf(socket)
-	if !ok {
+	if saved.Retired {
+		return relay.Connection{}, false
+	}
+	missingClientID := saved.Role == "client" && strings.TrimSpace(saved.ConnectionID) == ""
+	invalid := !ok || missingClientID
+	if invalid {
+		v.registrationFailed = true
 		return relay.Connection{}, false
 	}
 	values := url.Values{}
@@ -383,7 +401,11 @@ func connectionFromAttachment(socket js.Value) (relay.Connection, bool) {
 		values.Set("connectionId", saved.ConnectionID)
 	}
 	conn, problem := relay.NewConnection(values)
-	return conn, problem == ""
+	if problem != "" {
+		v.registrationFailed = true
+		return relay.Connection{}, false
+	}
+	return conn, true
 }
 
 // attachmentOf reads a socket's serialized routing identity. Same reason as writeAttachment: the
@@ -474,6 +496,9 @@ func handleFetch(w http.ResponseWriter, req *http.Request) {
 // first time the object hibernated.
 type roomView struct {
 	room *room
+	// BeforeRegister must not publish a replacement if a predecessor could
+	// still route frames or close the new client.
+	registrationFailed bool
 	// closing is still returned by getWebSockets during its own webSocketClose callback. It must not
 	// count as a surviving replacement connection, or Disconnected skips notifying the counterpart.
 	closing js.Value
@@ -482,32 +507,46 @@ type roomView struct {
 func (v *roomView) Peers(tag string) []relay.Peer {
 	sockets, err := v.room.state.GetWebSockets(tag)
 	if err != nil {
+		v.registrationFailed = true
 		return nil
 	}
 	peers := make([]relay.Peer, 0, len(sockets))
 	for _, socket := range sockets {
-		if !v.closing.IsUndefined() && !v.closing.IsNull() && socket.Equal(v.closing) {
+		isClosing := !v.closing.IsUndefined() && !v.closing.IsNull() && socket.Equal(v.closing)
+		if isClosing {
 			continue
 		}
-		conn, ok := connectionFromAttachment(socket)
+		conn, ok := v.activeConnection(socket)
 		if !ok {
 			continue
 		}
 		peers = append(peers, &wsPeer{
-			conn:         cfws.HibernatingConnFromJS(socket),
-			connectionID: conn.ConnectionID(),
+			conn:  cfws.HibernatingConnFromJS(socket),
+			route: conn,
+			view:  v,
 		})
 	}
 	return peers
 }
 
-type wsPeer struct {
-	conn         *cfws.HibernatingConn
-	connectionID string
+// A failed data write or admission really lost the server. Run its 1012
+// teardown now, since a retired socket's later close has no routing authority.
+func (v *roomView) dataLost(conn relay.Connection) {
+	if isData(conn) {
+		relay.Router{}.Disconnected(context.Background(), v, v.room.frames, conn)
+	}
+}
 
-	// closeOnce guards Close. A peer is closed from two places — the router
-	// closing a replaced connection, and the close trigger — and each call
-	// reaches the JS socket.
+func isData(conn relay.Connection) bool {
+	return conn.Role() == "server" && conn.ConnectionID() != ""
+}
+
+type wsPeer struct {
+	conn  *cfws.HibernatingConn
+	route relay.Connection
+	view  *roomView
+
+	// Guards repeated router calls during this trigger only.
 	closeOnce sync.Once
 }
 
@@ -521,8 +560,17 @@ func (p *wsPeer) Send(_ context.Context, mt relay.MessageType, data []byte) erro
 
 func (p *wsPeer) Close(code relay.StatusCode, reason string) {
 	p.closeOnce.Do(func() {
+		retirementFailed := isData(p.route) && !writeAttachment(p.conn.JSValue(), p.route, true)
+		if retirementFailed {
+			p.view.registrationFailed = true
+			_ = p.conn.Close(1011, "Relay retirement failed")
+			return
+		}
+		if code == relay.StatusInternalError {
+			p.view.dataLost(p.route)
+		}
 		_ = p.conn.Close(int(code), reason)
 	})
 }
 
-func (p *wsPeer) ConnectionID() string { return p.connectionID }
+func (p *wsPeer) ConnectionID() string { return p.route.ConnectionID() }
