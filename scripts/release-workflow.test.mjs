@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { readGh, remoteTagCommit } from "./release-reads.mjs";
 import {
@@ -281,6 +284,346 @@ test("only a published body from the tagged changelog passes, including GitHub m
 });
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
+const nativeFiles = [
+  "byspace-darwin-arm64.dmg",
+  "byspace-darwin-arm64.zip",
+  "byspace-linux-amd64",
+  "byspace-linux-arm64",
+  "byspace-windows-amd64.exe",
+  "byspace-windows-arm64.exe",
+];
+
+function fakeReleaseService() {
+  const { readFileSync: readFixture, writeFileSync: writeFixture } = require("node:fs");
+  const { basename } = require("node:path");
+  const { createHash: hashAsset } = require("node:crypto");
+  const state = JSON.parse(readFixture("service.json", "utf8"));
+  const [command, action, ...args] = process.argv.slice(2);
+  const tool = basename(process.argv[1]);
+  const save = () => writeFixture("service.json", JSON.stringify(state));
+  const output = (result) => console.log(JSON.stringify(result));
+  const releases = "repos/ByteTrue/byspace/releases";
+  const endpoint = releases + "/1";
+  function upload(path) {
+    const contents = readFixture(path);
+    const name = basename(path);
+    if (state.release.assets.some((asset) => asset.name === name)) {
+      throw new Error("Duplicate upload " + name);
+    }
+    if (name === state.interruptOn) {
+      state.release.assets.push({ id: 20, name, size: 0, state: "starter" });
+      save();
+      process.exit(1);
+    }
+    state.release.assets.push({
+      id: state.nextId++,
+      name,
+      size: contents.length,
+      state: "uploaded",
+      digest:
+        "sha256:" +
+        hashAsset("sha256")
+          .update(name === state.corruptOn ? "wrong" : contents)
+          .digest("hex"),
+    });
+    save();
+    if (name === state.moveTagOn) {
+      state.remote = "b".repeat(40);
+      save();
+    }
+  }
+
+  function create(draft, prerelease, releaseTag, target) {
+    state.release = {
+      id: 1,
+      tag_name: releaseTag,
+      target_commitish: target,
+      draft,
+      prerelease,
+      published_at: draft ? null : "2026-12-29T00:00:00Z",
+      assets: [],
+    };
+    if (!draft) state.publications++;
+    save();
+  }
+
+  function git() {
+    if (command === "fetch" && action === "origin") {
+      state.fetched = state.remote;
+      save();
+    } else if (command === "rev-parse" && action === "HEAD") {
+      console.log(state.head);
+    } else if (command === "rev-parse" && action === `refs/tags/${process.env.TAG}^{commit}`) {
+      console.log(state.fetched);
+    } else {
+      throw new Error("Unexpected git call");
+    }
+  }
+
+  function legacyRelease() {
+    switch (action) {
+      case "view":
+        if (!state.release) process.exitCode = 1;
+        break;
+      case "create":
+        create(args.includes("--draft"), args.includes("--prerelease"), args[0], state.head);
+        break;
+      case "upload":
+        for (const path of args.filter((arg) => arg.startsWith("dist/"))) upload(path);
+        break;
+      default:
+        throw new Error("Unexpected release command " + action);
+    }
+  }
+
+  function readApi() {
+    if (action === endpoint) {
+      output(existingRelease());
+    } else if (action === "--paginate" && args[0] === releases + "?per_page=100") {
+      if (state.listUnavailable) process.exit(1);
+      output(state.release ? [state.release] : []);
+    } else if (action === "--paginate" && args[0] === endpoint + "/assets?per_page=100") {
+      output(existingRelease().assets);
+    } else {
+      throw new Error("Unexpected collection " + args[0]);
+    }
+  }
+
+  function mutateApi() {
+    const [method, path, ...fields] = args;
+    function field(name) {
+      return fields.find((value) => value.startsWith(name + "="))?.slice(name.length + 1);
+    }
+    if (method === "POST" && path === releases) {
+      if (state.release) throw new Error("Duplicate release");
+      create(
+        field("draft") === "true",
+        field("prerelease") === "true",
+        field("tag_name"),
+        field("target_commitish"),
+      );
+      output(state.release);
+    } else if (method === "DELETE" && path.startsWith(releases + "/assets/")) {
+      const draft = existingRelease();
+      const id = Number(basename(path));
+      draft.assets = draft.assets.filter((asset) => asset.id !== id);
+      save();
+    } else if (method === "PATCH" && path === endpoint && field("draft") === "false") {
+      const draft = existingRelease();
+      draft.draft = false;
+      draft.published_at = "2026-12-29T00:00:00Z";
+      state.publications++;
+      state.assetsAtPublication = draft.assets;
+      save();
+      if (state.losePublishResponse) process.exit(1);
+      output(state.release);
+    } else {
+      throw new Error("Unexpected release mutation " + method + " " + path);
+    }
+  }
+
+  function curl() {
+    existingRelease();
+    const url = new URL(args.at(-1));
+    if (
+      url.origin !== "https://uploads.github.com" ||
+      url.pathname !== "/" + endpoint + "/assets"
+    ) {
+      throw new Error("Wrong upload endpoint");
+    }
+    const path = args[args.indexOf("--data-binary") + 1].slice(1);
+    if (url.searchParams.get("name") !== basename(path)) throw new Error("Wrong upload name");
+    upload(path);
+  }
+
+  function existingRelease() {
+    if (!state.release) throw new Error("Release does not exist");
+    return state.release;
+  }
+
+  if (tool === "git") git();
+  else if (tool === "curl") curl();
+  else if (command === "release") legacyRelease();
+  else if (command === "api" && action === "--method") mutateApi();
+  else if (command === "api") readApi();
+  else throw new Error(`Unexpected ${tool} call: ${process.argv.slice(2).join(" ")}`);
+}
+
+function stageRelease(t, releaseTag = "v1.2.3") {
+  const cwd = mkdtempSync(join(tmpdir(), "byspace-release-workflow-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, "dist"));
+  const manifest = [];
+  for (const name of nativeFiles) {
+    const contents = `fixture contents for ${name}\n`;
+    writeFileSync(join(cwd, "dist", name), contents);
+    manifest.push(`${hash(contents)}  ${name}\n`);
+  }
+  writeFileSync(join(cwd, "dist", "SHA256SUMS"), manifest.join(""));
+  const env = {
+    PATH: `${cwd}:/usr/bin:/bin`,
+    TAG: releaseTag,
+    GITHUB_REPOSITORY: "ByteTrue/byspace",
+    GH_TOKEN: "fake-release-token",
+    RUNNER_TEMP: cwd,
+  };
+  for (const tool of ["gh", "git", "curl"]) {
+    writeFileSync(join(cwd, tool), `#!${process.execPath}\n(${fakeReleaseService})();\n`, {
+      mode: 0o700,
+    });
+  }
+  const serviceFile = join(cwd, "service.json");
+  const save = (state) => writeFileSync(serviceFile, JSON.stringify(state));
+  const read = () => JSON.parse(readFileSync(serviceFile, "utf8"));
+  save({ head: "a".repeat(40), remote: "a".repeat(40), nextId: 30, publications: 0 });
+  const body = release
+    .split("      - name: Publish to GitHub Release\n")[1]
+    .split("        run: |\n")[1]
+    .split(/\n(?=\S| {0,9}\S)/)[0]
+    .replace(/^ {10}/gm, "");
+  return {
+    save,
+    read,
+    run: () => spawnSync("bash", ["-e", "-c", body], { cwd, env, encoding: "utf8" }),
+  };
+}
+
+test(
+  "an interrupted native asset upload leaves no public release",
+  { skip: process.platform !== "linux" },
+  (t) => {
+    const fixture = stageRelease(t);
+    fixture.save({ ...fixture.read(), interruptOn: nativeFiles[1] });
+    const result = fixture.run();
+    assert.notEqual(result.status, 0, result.stderr);
+    const state = fixture.read();
+    assert.equal(state.publications, 0);
+    assert.equal(state.release.draft, true);
+    assert.deepEqual(
+      state.release.assets.map((asset) => [asset.name, asset.state]),
+      [
+        [nativeFiles[0], "uploaded"],
+        [nativeFiles[1], "starter"],
+      ],
+    );
+  },
+);
+
+const linuxOnly = { skip: process.platform !== "linux" };
+
+test("a tag moved during upload cannot publish the staged files", linuxOnly, (t) => {
+  const fixture = stageRelease(t);
+  fixture.save({ ...fixture.read(), moveTagOn: "SHA256SUMS" });
+  const result = fixture.run();
+  assert.equal(fixture.read().publications, 0);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Remote tag v1.2.3 moved/);
+  assert.equal(fixture.read().release.draft, true);
+});
+
+test(
+  "a prerelease retry completes the same draft and leaves unrelated assets alone",
+  linuxOnly,
+  (t) => {
+    const fixture = stageRelease(t, "v1.2.3-beta.1");
+    fixture.save({ ...fixture.read(), interruptOn: nativeFiles[1] });
+    assert.notEqual(fixture.run().status, 0);
+    const state = fixture.read();
+    const kept = state.release.assets[0];
+    const unrelated = { id: 21, name: "release-extras.txt", size: 1, state: "uploaded" };
+    state.release.assets.push(unrelated);
+    delete state.interruptOn;
+    fixture.save(state);
+    const result = fixture.run();
+    assert.equal(result.status, 0, result.stderr);
+    const published = fixture.read();
+    assert.equal(published.publications, 1);
+    assert.equal(published.release.id, state.release.id);
+    assert.equal(published.release.draft, false);
+    assert.equal(published.release.prerelease, true);
+    assert.deepEqual(
+      published.assetsAtPublication.map(({ name }) => name).sort(),
+      [...nativeFiles, "SHA256SUMS", unrelated.name].sort(),
+    );
+    assert.equal(
+      published.assetsAtPublication.every((asset) => asset.state === "uploaded"),
+      true,
+    );
+    assert.deepEqual(published.release.assets.slice(0, 2), [kept, unrelated]);
+  },
+);
+
+test(
+  "a stable publish with a lost response is recognized on retry without editing",
+  linuxOnly,
+  (t) => {
+    const fixture = stageRelease(t);
+    fixture.save({ ...fixture.read(), losePublishResponse: true });
+    assert.notEqual(fixture.run().status, 0);
+    const published = fixture.read();
+    assert.equal(published.publications, 1);
+    assert.equal(published.release.draft, false);
+    assert.equal(published.release.prerelease, false);
+    assert.deepEqual(
+      published.assetsAtPublication.map(({ name }) => name).sort(),
+      [...nativeFiles, "SHA256SUMS"].sort(),
+    );
+    const result = fixture.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(fixture.read(), published);
+  },
+);
+
+test("an incomplete existing public release stops for explicit recovery", linuxOnly, (t) => {
+  const fixture = stageRelease(t);
+  const state = fixture.read();
+  state.release = {
+    id: 1,
+    tag_name: "v1.2.3",
+    target_commitish: "main",
+    draft: false,
+    prerelease: false,
+    published_at: "2026-12-29T00:00:00Z",
+    assets: [{ id: 21, name: "release-extras.txt", size: 1, state: "uploaded" }],
+  };
+  fixture.save(state);
+  const result = fixture.run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Public release v1.2.3 has missing or different native assets/);
+  assert.deepEqual(fixture.read().release, state.release);
+});
+
+test("a draft bound to a different commit cannot be reused", linuxOnly, (t) => {
+  const fixture = stageRelease(t);
+  fixture.save({ ...fixture.read(), interruptOn: nativeFiles[1] });
+  assert.notEqual(fixture.run().status, 0);
+  const state = fixture.read();
+  state.release.target_commitish = "b".repeat(40);
+  delete state.interruptOn;
+  fixture.save(state);
+  const result = fixture.run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /does not match v1.2.3/);
+  assert.deepEqual(fixture.read(), state);
+});
+
+test("the staged digest must match even when the upload reports success", linuxOnly, (t) => {
+  const fixture = stageRelease(t);
+  fixture.save({ ...fixture.read(), corruptOn: "SHA256SUMS" });
+  const result = fixture.run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /does not have the verified native asset set/);
+  assert.equal(fixture.read().publications, 0);
+  assert.equal(fixture.read().release.draft, true);
+});
+
+test("a failed release lookup cannot be mistaken for an absent release", linuxOnly, (t) => {
+  const fixture = stageRelease(t);
+  fixture.save({ ...fixture.read(), listUnavailable: true });
+  assert.notEqual(fixture.run().status, 0);
+  assert.equal(fixture.read().release, undefined);
+});
+
 const manifest = JSON.stringify({
   manifests: ["amd64", "arm64"].map((architecture) => ({
     platform: { os: "linux", architecture },
@@ -289,14 +632,7 @@ const manifest = JSON.stringify({
 const digest = "sha256:" + hash(manifest);
 
 test("hash all six downloaded files and bind the container to the release commit", async () => {
-  const names = [
-    "darwin-arm64.dmg",
-    "darwin-arm64.zip",
-    "linux-amd64",
-    "linux-arm64",
-    "windows-amd64.exe",
-    "windows-arm64.exe",
-  ].map((file) => "byspace-" + file);
+  const names = nativeFiles;
   const descriptor = "BySpace-1.2.3-container.txt";
   const files = new Map(names.map((name) => [name, name]));
   files.set(
@@ -314,6 +650,22 @@ test("hash all six downloaded files and bind the container to the release commit
   const report = await verifyAssets(info, sha, assets, read);
   assert.equal(report.digest, digest);
   assert.equal(Object.keys(report.sha256).length, 7);
+  for (const name of [...names, "SHA256SUMS", descriptor, descriptor + ".sha256"]) {
+    await assert.rejects(
+      verifyAssets(
+        info,
+        sha,
+        assets.filter((asset) => asset.name !== name),
+        read,
+      ),
+      /Missing or invalid asset/,
+    );
+  }
+  const malformed = { name: names[0], size: 0, state: "starter" };
+  await assert.rejects(
+    verifyAssets(info, sha, [...assets, malformed], read),
+    /Missing or invalid asset/,
+  );
   await assert.rejects(verifyAssets(info, "wrong", assets, read), /descriptor or source/);
   files.set(names.at(-1), "damaged");
   await assert.rejects(verifyAssets(info, sha, assets, read), /Checksum mismatch/);
