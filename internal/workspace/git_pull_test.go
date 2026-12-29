@@ -236,88 +236,93 @@ func TestPullFirstCommitOnNamedBranch(t *testing.T) {
 func TestPullPreservesEditDuringRejectedMerge(t *testing.T) {
 	for _, kind := range []string{"staged", "working", "both", "index-only"} {
 		t.Run(kind, func(t *testing.T) {
-			f := divergentPull(t)
-			f.commit(t, f.source, "shared.txt", "base\n", "revert conflict")
-			before := f.commit(t, f.source, "other", "original\n", "independent change")
-			incoming := mergeGateHead(t, f.target)
-			mergeGateGit(t, f.source, "config", "pull.rebase", "false")
-			hooks := t.TempDir()
-			mergeGateGit(t, f.source, "config", "core.hooksPath", filepath.ToSlash(hooks))
-			t.Setenv("PULL_SYNC", filepath.ToSlash(hooks))
-			script := `#!/bin/sh
+			checkRejectedMergeEdit(t, kind)
+		})
+	}
+}
+
+func checkRejectedMergeEdit(t *testing.T, kind string) {
+	t.Helper()
+	f := divergentPull(t)
+	f.commit(t, f.source, "shared.txt", "base\n", "revert conflict")
+	before := f.commit(t, f.source, "other", "original\n", "independent change")
+	incoming := mergeGateHead(t, f.target)
+	mergeGateGit(t, f.source, "config", "pull.rebase", "false")
+	hooks := t.TempDir()
+	mergeGateGit(t, f.source, "config", "core.hooksPath", filepath.ToSlash(hooks))
+	t.Setenv("PULL_SYNC", filepath.ToSlash(hooks))
+	script := `#!/bin/sh
 touch "$PULL_SYNC/ready"
 while test ! -f "$PULL_SYNC/release"; do sleep 0.05; done
 echo rejected-by-hook >&2
 exit 1
 `
-			if err := os.WriteFile(filepath.Join(hooks, "pre-merge-commit"), []byte(script), 0755); err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-			done := make(chan error, 1)
-			go func() {
-				defer close(done)
-				done <- Pull(ctx, f.source)
-			}()
-			defer func() {
-				cancel()
-				<-done
-			}()
-			for {
-				if _, err := os.Stat(filepath.Join(hooks, "ready")); err == nil {
-					break
-				}
-				select {
-				case err := <-done:
-					t.Fatalf("pull ended before hook: %v", err)
-				case <-time.After(10 * time.Millisecond):
-				}
-			}
-			if kind != "working" {
-				mergeGateWrite(t, f.source, "other", "staged edit\n")
-				mergeGateGit(t, f.source, "add", "other")
-			}
-			if kind == "index-only" {
-				mergeGateWrite(t, f.source, "other", "original\n")
-			} else if kind != "staged" {
-				mergeGateWrite(t, f.source, "other", "working edit\n")
-			}
-			snapshot := func() string {
-				content, err := os.ReadFile(filepath.Join(f.source, "other"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				staged, err := GitRawOutput(t.Context(), f.source, "show", ":other")
-				if err != nil {
-					t.Fatal(err)
-				}
-				return fmt.Sprintf("index=%q worktree=%q HEAD=%s branch=%s", staged, content, mergeGateHead(t, f.source), mergeGateGit(t, f.source, "symbolic-ref", "HEAD"))
-			}
-			dir, _, err := ResolveGitDirs(t.Context(), f.source)
-			if err != nil {
-				t.Fatal(err)
-			}
-			indexPath := filepath.Join(dir, "index")
-			originalIndex, err := os.ReadFile(indexPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			initial := snapshot()
-			mergeGateWrite(t, hooks, "release", "go")
-			err = <-done
-			final := snapshot()
-			t.Logf("before %s; after %s; incoming=%s; pull=%v", initial, final, incoming, err)
-			assertPullFile(t, indexPath, string(originalIndex))
-			if final != initial || mergeGateHead(t, f.source) != before {
-				t.Error("external edit or checkout changed")
-			}
-			refused := err != nil && strings.Contains(err.Error(), "rejected-by-hook") && strings.Contains(err.Error(), "git status")
-			if !refused {
-				t.Errorf("missing recovery advice: %v", err)
-			}
-			if got := mergeGateGit(t, f.source, "rev-parse", "MERGE_HEAD"); got != incoming {
-				t.Errorf("MERGE_HEAD=%s", got)
-			}
-		})
+	if err := os.WriteFile(filepath.Join(hooks, "pre-merge-commit"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	done := make(chan error, 1)
+	go func() {
+		defer close(done)
+		done <- Pull(ctx, f.source)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	for {
+		if _, err := os.Stat(filepath.Join(hooks, "ready")); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("pull ended before hook: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if kind != "working" {
+		mergeGateWrite(t, f.source, "other", "staged edit\n")
+		mergeGateGit(t, f.source, "add", "other")
+	}
+	if kind == "index-only" {
+		mergeGateWrite(t, f.source, "other", "original\n")
+	} else if kind != "staged" {
+		mergeGateWrite(t, f.source, "other", "working edit\n")
+	}
+	snapshot := func() string {
+		content, err := os.ReadFile(filepath.Join(f.source, "other"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		staged, err := GitRawOutput(t.Context(), f.source, "show", ":other")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("index=%q worktree=%q HEAD=%s branch=%s", staged, content, mergeGateHead(t, f.source), mergeGateGit(t, f.source, "symbolic-ref", "HEAD"))
+	}
+	dir, _, err := ResolveGitDirs(t.Context(), f.source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexPath := filepath.Join(dir, "index")
+	originalIndex, err := os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := snapshot()
+	mergeGateWrite(t, hooks, "release", "go")
+	err = <-done
+	final := snapshot()
+	t.Logf("before %s; after %s; incoming=%s; pull=%v", initial, final, incoming, err)
+	assertPullFile(t, indexPath, string(originalIndex))
+	if final != initial || mergeGateHead(t, f.source) != before {
+		t.Error("external edit or checkout changed")
+	}
+	refused := err != nil && strings.Contains(err.Error(), "rejected-by-hook") && strings.Contains(err.Error(), "git status")
+	if !refused {
+		t.Errorf("missing recovery advice: %v", err)
+	}
+	if got := mergeGateGit(t, f.source, "rev-parse", "MERGE_HEAD"); got != incoming {
+		t.Errorf("MERGE_HEAD=%s", got)
 	}
 }
