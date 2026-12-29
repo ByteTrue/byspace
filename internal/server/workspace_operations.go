@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/schedule"
 )
 
 // Register in socket arrival order, before launching the worker. Otherwise an
@@ -24,6 +26,7 @@ type workspaceOperationKind string
 var errStaleArchiveUndo = errors.New("this Undo does not match the current archive")
 
 type workspaceOperation struct {
+	interrupted    *schedule.InterruptedWorkspace
 	expectedAction string
 	archiveID      string
 	review         string
