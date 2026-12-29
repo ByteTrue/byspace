@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -86,8 +87,34 @@ func (s *Server) clearAgentPermissionAttention(agentID string) {
 }
 
 func (s *Server) clearAttentionIf(agentID, reason string) (bool, error) {
+	return s.clearAttentionWhen(agentID, func(rec *store.AgentRecord) bool {
+		return reason == "" || rec.AttentionReason != nil && *rec.AttentionReason == reason
+	})
+}
+
+// A write-only caller may clear ordinary badges, but a live permission
+// belongs to the same visibility boundary as the answer itself.
+func (s *Server) clearClientAttention(ctx context.Context, sink frameSink, agentID string) (bool, error) {
+	captured := s.requestSessionContext(ctx, sink)
+	checker := s.newScopeChecker(captured.principal.Scope())
+	return s.clearAttentionWhen(agentID, func(rec *store.AgentRecord) bool {
+		if checker != nil && !checker.allowsAgentRecord(*rec) {
+			return false
+		}
+		live, ok := s.connectionRegistry.snapshot(sink)
+		if !ok || !live.admitted || live.revision != captured.revision {
+			return false
+		}
+		auth := live.principal.Authorization()
+		if rec.AttentionReason != nil && *rec.AttentionReason == AttentionReasonPermission {
+			return auth.AllowsInbound(answerOperation)
+		}
+		return auth.Has("workspace.write")
+	})
+}
+func (s *Server) clearAttentionWhen(agentID string, allowed func(*store.AgentRecord) bool) (bool, error) {
 	saved, _, err := s.commitAgentAttention(agentID, func(rec *store.AgentRecord, _ bool) bool {
-		if !rec.RequiresAttention || (reason != "" && (rec.AttentionReason == nil || *rec.AttentionReason != reason)) {
+		if !rec.RequiresAttention || !allowed(rec) {
 			return false
 		}
 		rec.RequiresAttention = false

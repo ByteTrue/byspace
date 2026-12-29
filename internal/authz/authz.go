@@ -119,7 +119,7 @@ func (a *Authorization) List() []string {
 // Has reports whether one permission is held.
 func (a *Authorization) Has(permission string) bool { return a.permissions[permission] }
 
-// Password changes require every listed grant in both directions. Other operations
+// Password changes and interactive decisions require every listed grant in both directions. Other operations
 // accept any listed permission or an explicit unrestricted entry.
 //
 // Denying unknown operations is deliberate. The table is generated from the Node source; a
@@ -133,7 +133,8 @@ func (a *Authorization) allows(messageType string, requirements []string, unrest
 		return false
 	}
 	isPasswordChange := messageType == "daemon.auth.password.set.request" || messageType == "daemon.auth.password.set.response"
-	if isPasswordChange {
+	isDecision := messageType == "agent.permission.respond.request" || messageType == "agent.permission.respond.response"
+	if isPasswordChange || isDecision {
 		for _, required := range requirements {
 			if !a.Has(required) {
 				return false

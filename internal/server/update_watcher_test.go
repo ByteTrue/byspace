@@ -476,7 +476,7 @@ func TestIdleWatcherWaitsWhileAPermissionIsPending(t *testing.T) {
 	clock.Advance(3 * time.Hour)
 	requireNoRestartHandoff(t, srv)
 
-	answerPermission(t, ctx, ws, "agent_watch", "perm_watch")
+	answerPermission(t, ctx, ws, "agent_watch", visiblePermission(t, ctx, ws, "agent_watch"))
 	clock.Advance(11 * time.Second)
 	requireRestartHandoff(t, srv)
 }

@@ -251,7 +251,7 @@ func (q *queryPort) pendingPermissions() map[string]any {
 		if mp == nil || mp.session == nil {
 			continue
 		}
-		pending := mp.session.PendingPermissions()
+		pending := mp.visiblePermissions()
 		if len(pending) == 0 {
 			continue
 		}

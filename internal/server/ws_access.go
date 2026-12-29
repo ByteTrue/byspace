@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/ByteTrue/byspace/internal/pathutil"
 	protocoldto "github.com/ByteTrue/byspace/internal/protocol/protocoldto"
@@ -589,6 +590,15 @@ func (s *Server) handleAccessSessionSetScope(ctx context.Context, sink frameSink
 					return principal.withScope(scope)
 				})
 			}
+		}
+		for _, target := range append(targets, childSinks...) {
+			s.startBackgroundTask(func() {
+				sendCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				info := s.buildServerInfoPayloadForSink(target)
+				info["scopeChanged"] = true
+				_ = s.sendSessionMsg(sendCtx, target, "status", info)
+			})
 		}
 		if scope != nil {
 			affectedSinks := make([]frameSink, 0, len(targets)+len(childSinks))

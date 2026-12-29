@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/authz"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -254,6 +255,9 @@ func buildMCPServerForPermissions(r *mcpServerRuntime, permissions []string) *mc
 		granted[permission] = struct{}{}
 	}
 	for _, def := range mcpToolDefs() {
+		if def.name == "respond_to_permission" && !authz.New(permissions).AllowsInbound("agent.permission.respond.request") {
+			continue
+		}
 		if _, ok := granted[def.permission]; !ok {
 			continue
 		}
@@ -272,7 +276,15 @@ func buildMCPServerForPermissions(r *mcpServerRuntime, permissions []string) *mc
 			if input == nil {
 				input = map[string]any{}
 			}
-			return executeMCPTool(ctx, r, definition, permissions, input)
+			result, output, err := executeMCPTool(ctx, r, definition, permissions, input)
+			switch definition.name {
+			case "list_pending_permissions", "get_agent_status", "list_agents":
+				caller, _ := ctx.Value(permissionCallerKey{}).(permissionCaller)
+				if caller.canRead == nil || !caller.canRead() {
+					return nil, nil, fmt.Errorf("Session access changed")
+				}
+			}
+			return result, output, err
 		})
 	}
 	return server

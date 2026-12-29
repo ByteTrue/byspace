@@ -12,7 +12,7 @@ import { DEFAULT_NOTIFICATION_PREFERENCES } from "@/protocol/notification-prefer
 
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import { daemonServerInfoFromPayload, useSessionStore } from "@/stores/session-store";
+import { type Agent, daemonServerInfoFromPayload, useSessionStore } from "@/stores/session-store";
 import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
 import { sendOsNotification } from "@/push-notifications/os-notifications";
 import { getIsAppActivelyVisible } from "@/platform/app-visibility";
@@ -37,6 +37,39 @@ interface SessionProviderConnectionProps extends SessionProviderSharedProps {
 }
 
 export type SessionProviderProps = SessionProviderConnectionProps;
+
+function withoutPromptDetails(agents: Map<string, Agent>) {
+  const next = new Map(agents);
+  for (const [id, agent] of agents) {
+    if (!agent.pendingPermissions.length && agent.attentionReason !== "permission") continue;
+    next.set(id, {
+      ...agent,
+      pendingPermissions: [],
+      ...(agent.attentionReason === "permission"
+        ? { requiresAttention: false, attentionReason: null, attentionTimestamp: null }
+        : {}),
+    });
+  }
+  return next;
+}
+
+function forgetPrompts(serverId: string, connection: DaemonConnection) {
+  useSessionStore.setState((state) => {
+    const session = state.sessions[serverId];
+    if (!session || (session.connection && session.connection !== connection)) return state;
+    return {
+      sessions: {
+        ...state.sessions,
+        [serverId]: {
+          ...session,
+          agents: withoutPromptDetails(session.agents),
+          agentDetails: withoutPromptDetails(session.agentDetails),
+          pendingPermissions: new Map(),
+        },
+      },
+    };
+  });
+}
 
 function SessionProviderWithConnection({
   children,
@@ -146,10 +179,11 @@ function SessionProviderInternal({
   // If the connection drops mid-initialization, clear pending flags
   useEffect(() => {
     if (!isConnected) {
+      forgetPrompts(serverId, connection);
       flushAgentLastActivity();
       setInitializingAgents(serverId, new Map());
     }
-  }, [flushAgentLastActivity, serverId, isConnected, setInitializingAgents]);
+  }, [connection, flushAgentLastActivity, serverId, isConnected, setInitializingAgents]);
 
   const applyWorkspaceSetupProgress = useCallback(
     (payload: WorkspaceSetupProgressPayload) => {
@@ -239,17 +273,27 @@ function SessionProviderInternal({
       },
     );
 
+    let hadRead =
+      connection.mcp.getLastServerInfoMessage()?.permissions?.includes("workspace.read") ?? false;
     const unsubStatus = connection.host.on("status", (message) => {
       if (message.type !== "status") return;
       const serverInfo = parseServerInfoStatusPayload(message.payload);
       if (serverInfo) {
+        const canRead = serverInfo.permissions?.includes("workspace.read") ?? false;
+        if (!canRead || serverInfo.scopeChanged) forgetPrompts(serverId, connection);
+        if (canRead && (serverInfo.scopeChanged || !hadRead)) {
+          void runtime.refreshAgentDirectory({ serverId }).catch(() => {
+            /* Keep inaccessible prompts cleared until a fresh directory arrives. */
+          });
+        }
+        hadRead = canRead;
         updateSessionServerInfo(serverId, daemonServerInfoFromPayload(serverInfo));
         return;
       }
     });
 
     const unsubPermissionRequest = connection.host.on("agent.permission.requested", (message) => {
-      if (message.type !== "agent.permission.requested") return;
+      if (message.type !== "agent.permission.requested" || !hadRead) return;
       const { agentId, request } = message.payload;
 
       setPendingPermissions(serverId, (prev) => {

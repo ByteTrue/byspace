@@ -1150,7 +1150,7 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 
 		agentsPayload := make([]any, 0, len(agentIDs))
 		for _, id := range agentIDs {
-			_, err := s.clearAttentionIf(id, "")
+			_, err := s.clearClientAttention(ctx, sink, id)
 			var rec *store.AgentRecord
 			if err == nil {
 				rec, err = s.store.GetAgent(id)
@@ -1159,7 +1159,7 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 				_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{"requestId": req.RequestID, "requestType": "agent.clear_attention.request", "error": err.Error(), "code": "handler_error"})
 				return
 			}
-			if rec != nil {
+			if rec != nil && s.authorizationForSink(sink).Has("workspace.read") {
 				agentsPayload = append(agentsPayload, s.buildAgentSnapshotPayload(*rec))
 			}
 		}

@@ -115,6 +115,7 @@ func (p Principal) withProvenDevice(device *provenDeviceIdentity) Principal {
 // Snapshot before doing work, so policy changes replace the connection context without racing an
 // in-flight request or exposing mutable slices to it.
 type SessionContext struct {
+	revision  uint64
 	principal Principal
 	admitted  bool
 }
@@ -131,7 +132,7 @@ func (c *SessionContext) Snapshot() SessionContext {
 	if c == nil {
 		return SessionContext{}
 	}
-	return SessionContext{principal: c.principal.Snapshot(), admitted: c.admitted}
+	return SessionContext{principal: c.principal.Snapshot(), admitted: c.admitted, revision: c.revision}
 }
 
 func (c *SessionContext) Principal() Principal {
@@ -164,6 +165,7 @@ func requestSessionContextFrom(ctx context.Context) (SessionContext, bool) {
 }
 
 type connectionRecord struct {
+	delivery sync.Mutex
 	context  SessionContext
 	cleanups []func()
 }
@@ -175,6 +177,7 @@ type connectionRegistry struct {
 	mu          sync.Mutex
 	entries     map[frameSink]*connectionRecord
 	initialized bool
+	revision    uint64
 }
 
 func newConnectionRegistry() *connectionRegistry {
@@ -188,6 +191,15 @@ func (r *connectionRegistry) hasRegistered() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.initialized
+}
+
+func (r *connectionRegistry) record(sink frameSink) *connectionRecord {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.entries[sink]
 }
 
 func (r *connectionRegistry) register(sink frameSink, context *SessionContext) bool {
@@ -204,6 +216,8 @@ func (r *connectionRegistry) register(sink frameSink, context *SessionContext) b
 		return false
 	}
 	snapshot := context.Snapshot()
+	r.revision++
+	snapshot.revision = r.revision
 	r.entries[sink] = &connectionRecord{context: snapshot}
 	return true
 }
@@ -219,6 +233,8 @@ func (r *connectionRegistry) update(sink frameSink, context *SessionContext) boo
 		return false
 	}
 	entry.context = context.Snapshot()
+	r.revision++
+	entry.context.revision = r.revision
 	return true
 }
 
@@ -233,6 +249,8 @@ func (r *connectionRegistry) updatePrincipal(sink frameSink, mutate func(Princip
 		return Principal{}, false
 	}
 	principal := mutate(entry.context.principal.Snapshot()).Snapshot()
+	r.revision++
+	entry.context.revision = r.revision
 	entry.context.principal = principal
 	return principal, true
 }

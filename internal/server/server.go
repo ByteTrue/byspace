@@ -109,7 +109,8 @@ type managedAgent struct {
 	projectionMu     sync.Mutex                    // orders durable-to-live projections; no provider calls or sends
 	firstPersistence *store.AgentPersistenceHandle // established by this runtime under projectionMu
 	chiefDispatchMu  sync.Mutex                    // orders daemon prompts and checkpoint delivery for this Chief session
-	permissionMu     sync.Mutex                    // Serialize the pending check and response across clients.
+	permissions      permissionOccurrences
+	permissionMu     sync.Mutex // Serialize the pending check and response across clients.
 	record           store.AgentRecord
 	session          providers.ManagedSession
 	transition       atomic.Pointer[turnTransition]
@@ -3539,7 +3540,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 
 		case "extension_ui_request":
 			mp.turns.notify()
-			if perm := pi.MapExtensionUIRequestToPermission(ev); perm != nil {
+			if perm := mp.permissions.project(pi.MapExtensionUIRequestToPermission(ev), true); perm != nil {
 				s.chief.receivePermission(mp, perm, nowStr)
 				// Two consumers: the timeline renders an inline card from the agent_stream
 				// event, and the permission modal listens for the dedicated
@@ -3716,7 +3717,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			// timeline renders an inline card from agent_stream, and the modal listens for the dedicated
 			// agent.permission.requested. Handling only pi's shape left every other provider's modal empty.
 			request, _ := ev["request"].(map[string]any)
-			if request != nil {
+			if request = mp.permissions.project(request, true); request != nil {
 				s.chief.receivePermission(mp, request, nowStr)
 				s.broadcastSessionMsg("agent_stream", map[string]any{
 					"agentId":   rec.ID,
@@ -3736,7 +3737,8 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			}
 
 		case "permission_resolved":
-			requestID, _ := ev["requestId"].(string)
+			rawID, _ := ev["requestId"].(string)
+			requestID := mp.permissions.finish(rawID, "", false)
 			if requestID != "" {
 				s.broadcastSessionMsg("agent_stream", map[string]any{
 					"agentId": rec.ID, "provider": rec.Provider, "timestamp": nowStr, "event": map[string]any{
@@ -4393,15 +4395,14 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 	var activeTurn any
 	var session providers.ManagedSession
 	s.mu.Lock()
-	if mp, ok := s.agents[rec.ID]; ok && mp.session != nil {
+	mp := s.agents[rec.ID]
+	if mp != nil {
 		session = mp.session
 	}
 	s.mu.Unlock()
 	if session != nil {
 		status = resolveAgentStatus(rec.LastStatus, session.Status())
-		if pending := session.PendingPermissions(); pending != nil {
-			pendingPerms = pending
-		}
+		pendingPerms = mp.visiblePermissions()
 		if tid, startedAt := session.ActiveTurn(); tid != "" && status == "running" {
 			var sa any
 			if startedAt != "" {
@@ -4887,6 +4888,12 @@ func newAgentID() string {
 // decides what a connection may receive; scoped sinks additionally get events and directory
 // entries filtered to their session scope.
 func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType string, payload any) error {
+	if strings.HasPrefix(msgType, "agent.") || strings.HasPrefix(msgType, "agent_") {
+		return s.sendAgentFrame(ctx, sink, msgType, payload)
+	}
+	if fields, ok := payload.(map[string]any); ok && msgType == "status" && fields["status"] == "server_info" {
+		return s.sendAgentFrame(ctx, sink, msgType, payload)
+	}
 	if !s.outboundMessageAllowed(ctx, sink, msgType, payload) {
 		return nil
 	}

@@ -135,7 +135,7 @@ func (e accountUpdateEffect) apply(c *accessControl) int {
 			s.networkTunnel.revokePrincipal(e.accountID)
 		}
 	}
-	if e.alwaysBroadcast {
+	if e.alwaysBroadcast || e.permissionsChanged {
 		s.broadcastServerInfoToAdmitted()
 		s.notifyConnectedClientsChanged()
 	}

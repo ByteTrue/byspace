@@ -16,6 +16,8 @@ export const ServerInfoStatusPayloadSchema = z
     webPushPublicKey: z.string().regex(/\S/).optional(),
     protocolVersion: z.number().int().optional(),
     permissions: z.array(DaemonPermissionSchema).optional(),
+    accessRevision: z.number().int().optional(),
+    scopeChanged: z.boolean().optional(),
     passwordConfigured: z.boolean().optional(),
     passwordManagedByEnv: z.boolean().optional(),
     localCredentialAuth: z.boolean().optional(),

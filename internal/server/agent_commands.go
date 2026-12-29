@@ -313,7 +313,8 @@ func (c *commandPort) updateAgent(input agentUpdateInput) error {
 	return nil
 }
 
-func (c *commandPort) respondPermission(ctx context.Context, agentID, requestID string, response map[string]any, actor string) error {
+func (c *commandPort) respondPermission(ctx context.Context, agentID, requestID string, response map[string]any, caller permissionCaller) error {
+	actor := caller.actor
 	s := c.s
 	if response["behavior"] != "allow" && response["behavior"] != "deny" {
 		return errors.New("Invalid permission response")
@@ -325,19 +326,33 @@ func (c *commandPort) respondPermission(ctx context.Context, agentID, requestID 
 	mp.permissionMu.Lock()
 	defer mp.permissionMu.Unlock()
 	var pending map[string]any
+	var rawID string
 	for _, p := range mp.session.PendingPermissions() {
-		if p["id"] == requestID {
+		if view := mp.permissions.project(p, false); view != nil && view["id"] == requestID {
 			pending = p
+			rawID, _ = p["id"].(string)
 			break
 		}
 	}
 	if pending == nil {
 		return errors.New("Request is no longer pending")
 	}
-	if actor != "" && !canAnswerQuestion(actor, mp.recordSnapshot(), pending, response) {
+	rec, err := s.store.GetAgent(agentID)
+	owner := mp.recordSnapshot()
+	if err != nil || rec == nil || !sameActiveSegment(rec, owner) || rec.WorkspaceID != owner.WorkspaceID || rec.Cwd != owner.Cwd {
+		return errors.New("Request is no longer pending")
+	}
+	if actor != "" && !canAnswerQuestion(actor, *rec, pending, response) {
 		return errors.New("Only the user can decide this permission request")
 	}
-	if err := mp.session.RespondToPermission(requestID, response); err != nil {
+	if !mp.permissions.claim(rawID, requestID, func() bool {
+		return ctx.Err() == nil && caller.current != nil && caller.current(*rec) && s.runtimeForRead(agentID) == mp && !mp.closing.Load()
+	}) {
+		return errors.New("Request is no longer pending")
+	}
+	delete(response, "metadata")
+	if err := mp.session.RespondToPermission(rawID, response); err != nil {
+		mp.permissions.finish(rawID, requestID, true)
 		return err
 	}
 	input := store.AgentInput{ActorAgentID: actor, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), RequestID: requestID}
@@ -353,6 +368,9 @@ func (c *commandPort) respondPermission(ctx context.Context, agentID, requestID 
 		slog.Warn("could not record permission decision", "agentId", agentID, "error", err)
 	}
 	if admission, ok := mp.session.(interface{ PermissionResponsesAreAdmissions() bool }); ok && admission.PermissionResponsesAreAdmissions() {
+		return nil
+	}
+	if mp.permissions.finish(rawID, requestID, false) == "" {
 		return nil
 	}
 	if len(mp.session.PendingPermissions()) == 0 {

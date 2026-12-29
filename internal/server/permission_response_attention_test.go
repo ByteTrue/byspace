@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"github.com/ByteTrue/byspace/internal/authz"
 	"testing"
 )
 
@@ -54,13 +55,29 @@ func newQuestionResponseFixture(t *testing.T, status string, ids ...string) (*Se
 	srv.agents[questionResponseAgentID] = &managedAgent{record: *rec, session: sess}
 	srv.connections[sink] = true
 	srv.mu.Unlock()
+	registerPermissionOwner(srv, sink)
 	srv.markDirectorySubscribed(sink, true, true)
 	return srv, sess, sink
 }
 
-func respondToAttentionQuestion(t *testing.T, srv *Server, id, behavior string) {
+func registerPermissionOwner(srv *Server, sink frameSink) {
+	srv.connectionRegistry.register(sink, newAdmittedSessionContext(newPrincipal("owner", "owner", "", "", "owner_ipc", authz.OwnerPermissions(), nil)))
+}
+
+func permissionTestHandle(srv *Server, id, raw string) string {
+	mp := srv.runtimeForRead(id)
+	for _, p := range mp.session.PendingPermissions() {
+		if p["id"] == raw {
+			return mp.permissions.project(p, false)["id"].(string)
+		}
+	}
+	return raw
+}
+
+func respondToAttentionQuestion(t *testing.T, srv *Server, sink *recordingSink, id, behavior string) {
 	t.Helper()
-	srv.handleAgentPermissionResponse(context.Background(), &recordingSink{}, request(t, map[string]any{
+	id = permissionTestHandle(srv, questionResponseAgentID, id)
+	srv.handleAgentPermissionResponse(context.Background(), sink, request(t, map[string]any{
 		"agentId": questionResponseAgentID, "requestId": id,
 		"response": map[string]any{"behavior": behavior, "updatedInput": map[string]any{"answers": map[string]any{"Release": "confirmed"}}},
 	}))
@@ -76,7 +93,7 @@ func TestAnsweredQuestionClearsWorkspaceNeedsInput(t *testing.T) {
 				if before[questionResponseWorkspaceID] != bucketNeedsInput {
 					t.Fatalf("question must first need input: %q", before[questionResponseWorkspaceID])
 				}
-				respondToAttentionQuestion(t, srv, "question-1", behavior)
+				respondToAttentionQuestion(t, srv, sink, "question-1", behavior)
 				if pending := sess.PendingPermissions(); len(pending) != 0 {
 					t.Fatalf("answer was not accepted: %+v", pending)
 				}
@@ -114,14 +131,14 @@ func TestAnsweredQuestionClearsWorkspaceNeedsInput(t *testing.T) {
 }
 
 func TestQuestionResponseKeepsOtherPendingQuestions(t *testing.T) {
-	srv, sess, _ := newQuestionResponseFixture(t, "running", "question-1", "question-2")
+	srv, sess, sink := newQuestionResponseFixture(t, "running", "question-1", "question-2")
 	srv.markAgentAttention(questionResponseAgentID, AttentionReasonPermission, "2026-12-13T04:00:00Z")
-	respondToAttentionQuestion(t, srv, "question-1", "allow")
+	respondToAttentionQuestion(t, srv, sink, "question-1", "allow")
 	buckets, _, _ := srv.computeWorkspaceStatusState()
 	if len(sess.PendingPermissions()) != 1 || buckets[questionResponseWorkspaceID] != bucketNeedsInput {
 		t.Fatal("answering one question cleared another pending question")
 	}
-	respondToAttentionQuestion(t, srv, "question-2", "allow")
+	respondToAttentionQuestion(t, srv, sink, "question-2", "allow")
 	buckets, _, _ = srv.computeWorkspaceStatusState()
 	if buckets[questionResponseWorkspaceID] != bucketRunning {
 		t.Fatalf("last answer did not resume running state: %q", buckets[questionResponseWorkspaceID])
@@ -129,10 +146,10 @@ func TestQuestionResponseKeepsOtherPendingQuestions(t *testing.T) {
 }
 
 func TestFailedQuestionResponseKeepsNeedsInput(t *testing.T) {
-	srv, sess, _ := newQuestionResponseFixture(t, "running", "question-1")
+	srv, sess, sink := newQuestionResponseFixture(t, "running", "question-1")
 	sess.replyErr = errors.New("response write failed")
 	srv.markAgentAttention(questionResponseAgentID, AttentionReasonPermission, "2026-12-13T04:00:00Z")
-	respondToAttentionQuestion(t, srv, "question-1", "allow")
+	respondToAttentionQuestion(t, srv, sink, "question-1", "allow")
 	rec, _ := srv.store.GetAgent(questionResponseAgentID)
 	buckets, _, _ := srv.computeWorkspaceStatusState()
 	if len(sess.PendingPermissions()) != 1 || !rec.RequiresAttention || buckets[questionResponseWorkspaceID] != bucketNeedsInput {
@@ -142,15 +159,15 @@ func TestFailedQuestionResponseKeepsNeedsInput(t *testing.T) {
 
 func TestStaleAnswerRejectedWithoutOverwritingUserInput(t *testing.T) {
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	srv, _, _ := newQuestionResponseFixture(t, "running", "answered")
-	respondToAttentionQuestion(t, srv, "answered", "allow")
-	sink := &recordingSink{}
+	srv, _, sink := newQuestionResponseFixture(t, "running", "answered")
+	handle := permissionTestHandle(srv, questionResponseAgentID, "answered")
+	respondToAttentionQuestion(t, srv, sink, "answered", "allow")
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
 		"type": "agent.permission.respond.request", "agentId": questionResponseAgentID,
-		"requestId": "answered", "response": map[string]any{"behavior": "deny"},
+		"requestId": handle, "response": map[string]any{"behavior": "deny"},
 	}))
 	got := decodeLastSessionPayload(t, sink, "rpc_error")
-	if got["requestId"] != "answered" || got["error"] == nil {
+	if got["requestId"] != handle || got["error"] == nil {
 		t.Fatalf("stale response: %v", got)
 	}
 }
@@ -158,9 +175,9 @@ func TestStaleAnswerRejectedWithoutOverwritingUserInput(t *testing.T) {
 func TestDuplicateQuestionResponsePreservesOtherAttention(t *testing.T) {
 	for _, reason := range []string{AttentionReasonFinished, AttentionReasonError} {
 		t.Run(reason, func(t *testing.T) {
-			srv, _, _ := newQuestionResponseFixture(t, "idle")
+			srv, _, sink := newQuestionResponseFixture(t, "idle")
 			srv.markAgentAttention(questionResponseAgentID, reason, "2026-12-13T04:00:00Z")
-			respondToAttentionQuestion(t, srv, "already-answered", "allow")
+			respondToAttentionQuestion(t, srv, sink, "already-answered", "allow")
 			rec, _ := srv.store.GetAgent(questionResponseAgentID)
 			if !rec.RequiresAttention || rec.AttentionReason == nil || *rec.AttentionReason != reason {
 				t.Fatalf("duplicate answer erased %s attention: %+v", reason, rec)
@@ -179,7 +196,7 @@ func TestPermissionAdmissionDoesNotPublishResolution(t *testing.T) {
 	srv, sess, sink := newQuestionResponseFixture(t, "running", "stage-1")
 	srv.agents[questionResponseAgentID].session = &admittedQuestionSession{sess}
 	srv.markAgentAttention(questionResponseAgentID, AttentionReasonPermission, "2026-12-13T04:00:00Z")
-	srv.handleAgentPermissionResponse(t.Context(), sink, request(t, map[string]any{"agentId": questionResponseAgentID, "requestId": "stage-1", "response": map[string]any{"behavior": "allow"}}))
+	srv.handleAgentPermissionResponse(t.Context(), sink, request(t, map[string]any{"agentId": questionResponseAgentID, "requestId": permissionTestHandle(srv, questionResponseAgentID, "stage-1"), "response": map[string]any{"behavior": "allow"}}))
 	acknowledged := false
 	for _, frame := range decodeRecordedMessages(t, sink) {
 		message, _ := frame["message"].(map[string]any)

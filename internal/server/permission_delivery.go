@@ -1,0 +1,73 @@
+package server
+
+import (
+	"context"
+	"maps"
+	"strings"
+)
+
+// Serialize protected delivery with the access-change notification on this
+// connection only. A snapshot blocked before delivery must not overtake it.
+func (s *Server) sendAgentFrame(ctx context.Context, sink frameSink, kind string, payload any) error {
+	entry := s.connectionRegistry.record(sink)
+	if entry != nil {
+		entry.delivery.Lock()
+		defer entry.delivery.Unlock()
+	}
+	live := s.sessionContextForSink(sink)
+	if captured, ok := requestSessionContextFrom(ctx); ok && captured.revision != live.revision && strings.HasSuffix(kind, ".response") {
+		if fields, ok := scopePayloadMap(payload); ok && fields["requestId"] != nil && live.admitted {
+			return writeSessionMsg(ctx, sink, "rpc_error", map[string]any{"requestId": fields["requestId"], "requestType": strings.TrimSuffix(kind, ".response") + ".request", "code": "access_denied", "error": "Session access changed"})
+		}
+		return nil
+	}
+	if kind == "status" {
+		if !live.admitted {
+			return nil
+		}
+		fields := maps.Clone(payload.(map[string]any))
+		fields["permissions"] = live.principal.Authorization().List()
+		fields["accessRevision"] = live.revision
+		return writeSessionMsg(ctx, sink, kind, fields)
+	}
+	authorizer := live.principal.Authorization()
+	if !authorizer.AllowsOutbound(kind) {
+		return nil
+	}
+	if !authorizer.Has("workspace.read") {
+		payload = withoutPendingPermissions(kind, payload)
+	}
+	filtered, ok := s.scopeOutboundMessageForScope(live.principal.Scope(), kind, payload)
+	if !ok {
+		return nil
+	}
+	return writeSessionMsg(ctx, sink, kind, filtered)
+}
+
+// Keep write acknowledgements valid without disclosing pending prompts.
+func withoutPendingPermissions(kind string, payload any) any {
+	fields, ok := payload.(map[string]any)
+	if !ok {
+		return payload
+	}
+	switch kind {
+	case "agent.clear_attention.response":
+		result := maps.Clone(fields)
+		result["agents"] = []any{}
+		return result
+	case "agent.cancel.response", "agent.create.response", "agent.resume.response", "agent.import.response":
+		if agent, ok := fields["agent"].(map[string]any); ok {
+			result := maps.Clone(fields)
+			snapshot := maps.Clone(agent)
+			snapshot["pendingPermissions"] = []any{}
+			if snapshot["attentionReason"] == AttentionReasonPermission {
+				snapshot["attentionReason"] = nil
+				snapshot["attentionTimestamp"] = nil
+				snapshot["requiresAttention"] = false
+			}
+			result["agent"] = snapshot
+			return result
+		}
+	}
+	return payload
+}

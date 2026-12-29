@@ -1,0 +1,258 @@
+package server
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/coder/websocket"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func seedPermission(t *testing.T, s *Server, id string) (string, *blockedPermission) {
+	t.Helper()
+	cwd := t.TempDir()
+	_, w, err := s.store.EnsureWorkspaceForCwd(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	rec := store.AgentRecord{ID: id, Provider: "codex", Cwd: cwd, WorkspaceID: w.WorkspaceID, CreatedAt: now, UpdatedAt: now, LastStatus: "idle"}
+	if err := s.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	session := &blockedPermission{questionResponseSession: &questionResponseSession{idleStubSession: &idleStubSession{status: "idle"}}, entered: make(chan struct{}), release: make(chan struct{})}
+	if _, err := s.registerAgentSession(rec, session); err != nil {
+		t.Fatal(err)
+	}
+	emitTestApproval(session.questionResponseSession)
+	return w.WorkspaceID, session
+}
+func emitTestApproval(p *questionResponseSession) {
+	request := map[string]any{"id": "reused", "kind": "tool", "provider": "codex", "name": "example", "title": "fixture-only"}
+	p.mu.Lock()
+	p.perms = []map[string]any{request}
+	p.mu.Unlock()
+	p.emit(map[string]any{"type": "permission_requested", "request": request})
+}
+func visiblePermission(t *testing.T, ctx context.Context, ws *websocket.Conn, id string) string {
+	t.Helper()
+	sendSessionFrame(t, ctx, ws, map[string]any{"type": "agent.get.request", "requestId": "inspect", "agentId": id})
+	payload := readSessionResponseForRequest(t, ctx, ws, "agent.get.response", "inspect")
+	rows := payload["agent"].(map[string]any)["pendingPermissions"].([]any)
+	if len(rows) != 1 {
+		t.Fatal("expected one visible pending permission")
+	}
+	return rows[0].(map[string]any)["id"].(string)
+}
+func answerTestPermission(id, handle string) map[string]any {
+	return map[string]any{"type": "agent.permission.respond.request", "requestId": handle, "agentId": id, "response": map[string]any{"behavior": "allow"}}
+}
+func TestPermissionOccurrenceCannotBeReplayed(t *testing.T) {
+	s, ctx, url := openAuthorizationTestServer(t)
+	owner := dialOpenSession(t, ctx, url, "owner")
+	_, p := seedPermission(t, s, "worker")
+	first := visiblePermission(t, ctx, owner, "worker")
+	if first == "" || first == "reused" {
+		t.Fatal("provider ID escaped as the public handle")
+	}
+	sendSessionFrame(t, ctx, owner, answerTestPermission("worker", first))
+	readSessionResponseForRequest(t, ctx, owner, "agent.permission.respond.response", first)
+	emitTestApproval(p.questionResponseSession)
+	next := visiblePermission(t, ctx, owner, "worker")
+	if next == first {
+		t.Fatal("reused a completed permission handle")
+	}
+	sendSessionFrame(t, ctx, owner, answerTestPermission("worker", first))
+	readSessionResponseForRequest(t, ctx, owner, "rpc_error", first)
+	if len(p.PendingPermissions()) != 1 {
+		t.Fatal("late response reached replacement")
+	}
+}
+
+type blockedPermission struct {
+	*questionResponseSession
+	armed            atomic.Bool
+	entered, release chan struct{}
+}
+
+func (p *blockedPermission) PendingPermissions() []map[string]any {
+	if p.armed.CompareAndSwap(true, false) {
+		close(p.entered)
+		<-p.release
+	}
+	return p.questionResponseSession.PendingPermissions()
+}
+
+func TestPermissionRevocationBeforeAdmission(t *testing.T) {
+	for _, drop := range []string{"read", "write", "scope"} {
+		t.Run(drop, func(t *testing.T) {
+			s, ctx, url := openAuthorizationTestServer(t)
+			owner := dialOpenSession(t, ctx, url, "owner")
+			wa, p := seedPermission(t, s, "worker")
+			wb, other := seedPermission(t, s, "other")
+			account, _, _, device := createAccessTestAccountAndDevice(t, ctx, owner, url, "device", []string{"daemon.read", "workspace.read", "workspace.write"})
+			f := &sessionScopeFixture{ctx: ctx, ownerWS: owner, scopedWS: device}
+			sid := f.sessionIDForOtherConnection(t)
+			setScope := func(id string) {
+				sendSessionFrame(t, ctx, owner, map[string]any{"type": "access.session.set_scope.request", "requestId": "scope", "sessionId": sid, "scope": map[string]any{"workspaceIds": []string{id}}})
+				if readSessionResponseForRequest(t, ctx, owner, "access.session.set_scope.response", "scope")["updated"] != true {
+					t.Fatal("scope not applied")
+				}
+			}
+			setScope(wa)
+			handle := visiblePermission(t, ctx, device, "worker")
+			foreign := visiblePermission(t, ctx, owner, "other")
+			expectScopedAccessDenied(t, f, answerTestPermission("other", foreign))
+			gate := p
+			release := sync.OnceFunc(func() { close(gate.release) })
+			defer release()
+			gate.armed.Store(true)
+			sendSessionFrame(t, ctx, device, answerTestPermission("worker", handle))
+			awaitSignal(t, gate.entered, "permission check")
+			if drop == "scope" {
+				setScope(wb)
+			} else {
+				keep := "workspace.write"
+				if drop == "write" {
+					keep = "workspace.read"
+				}
+				sendSessionFrame(t, ctx, owner, map[string]any{"type": "access.account.update.request", "requestId": "edit", "accountId": account, "permissions": []string{"daemon.read", keep}})
+				readSessionResponseForRequest(t, ctx, owner, "access.account.update.response", "edit")
+			}
+			release()
+			for {
+				_, data, err := device.Read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if result, ok := matchSessionFrame(data, "agent.permission.respond.response", ""); ok && result["requestId"] == handle {
+					t.Fatal("stale admission")
+				}
+				if result, ok := matchSessionFrame(data, "rpc_error", ""); ok && result["requestId"] == handle {
+					break
+				}
+			}
+			if len(p.PendingPermissions()) != 1 || len(other.PendingPermissions()) != 1 {
+				t.Fatal("stale client affected a pending request")
+			}
+			sendSessionFrame(t, ctx, owner, answerTestPermission("worker", handle))
+			readSessionResponseForRequest(t, ctx, owner, "agent.permission.respond.response", handle)
+			if len(p.PendingPermissions()) != 0 || len(other.PendingPermissions()) != 1 {
+				t.Fatal("owner response was not isolated")
+			}
+		})
+	}
+}
+
+func TestAgentMCPCannotApproveOwnTool(t *testing.T) {
+	s, ctx, url := openAuthorizationTestServer(t)
+	owner := dialOpenSession(t, ctx, url, "owner")
+	_, p := seedPermission(t, s, "worker")
+	handle := visiblePermission(t, ctx, owner, "worker")
+	token, err := s.issueAgentMCPToken("worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, done := connectMCPToolClient(t, "http"+strings.TrimSuffix(strings.TrimPrefix(url, "ws"), "/ws")+agentMCPEndpointPath, token)
+	defer done()
+	result, _ := callMCPTool(t, client, "respond_to_permission", map[string]any{"agentId": "worker", "requestId": handle, "response": map[string]any{"behavior": "allow"}})
+	if !result.IsError || len(p.PendingPermissions()) != 1 {
+		t.Fatal("agent approved its own tool")
+	}
+}
+
+func TestPermissionMCPCredentialRevoked(t *testing.T) {
+	for _, name := range []string{"respond_to_permission", "list_pending_permissions", "get_agent_status"} {
+		t.Run(name, func(t *testing.T) {
+			s, ts, _, grants := newMCPToolTestServer(t, t.TempDir())
+			credential, token, err := s.mcpServer.createToken("Answer", []string{"workspace.read", "workspace.write"}, nil, grants)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client, done := connectMCPToolClient(t, ts.URL+"/mcp", token)
+			defer done()
+			_, gate := seedPermission(t, s, "worker")
+			handle := permissionTestHandle(s, "worker", "reused")
+			release := sync.OnceFunc(func() { close(gate.release) })
+			defer release()
+			gate.armed.Store(true)
+			args := map[string]any{}
+			if name != "list_pending_permissions" {
+				args["agentId"] = "worker"
+			}
+			if name == "respond_to_permission" {
+				args["requestId"] = handle
+				args["response"] = map[string]any{"behavior": "allow"}
+			}
+			result := make(chan bool, 1)
+			go func() {
+				res, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+				result <- err == nil && res.IsError
+			}()
+			awaitSignal(t, gate.entered, "MCP admission")
+			if !s.mcpServer.credentials.revoke(credential["id"].(string)) {
+				t.Fatal("failed to revoke synthetic token")
+			}
+			release()
+			if !<-result || len(gate.PendingPermissions()) != 1 {
+				t.Fatal("revoked credential retained access to pending permission")
+			}
+		})
+	}
+}
+
+func TestPermissionLateSnapshotRevoked(t *testing.T) {
+	s, ctx, url := openAuthorizationTestServer(t)
+	owner := dialOpenSession(t, ctx, url, "owner")
+	_, gate := seedPermission(t, s, "worker")
+	account, _, _, device := createAccessTestAccountAndDevice(t, ctx, owner, url, "reader", []string{"workspace.read", "workspace.write"})
+	release := sync.OnceFunc(func() { close(gate.release) })
+	defer release()
+	gate.armed.Store(true)
+	sendSessionFrame(t, ctx, device, map[string]any{"type": "agent.get.request", "agentId": "worker", "requestId": "late"})
+	awaitSignal(t, gate.entered, "snapshot read")
+	sendSessionFrame(t, ctx, owner, map[string]any{"type": "access.account.update.request", "requestId": "drop", "accountId": account, "permissions": []string{"workspace.write"}})
+	readSessionResponseForRequest(t, ctx, owner, "access.account.update.response", "drop")
+	release()
+	for {
+		_, data, err := device.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := matchSessionFrame(data, "agent.get.response", ""); ok {
+			t.Fatal("delivered a stale protected snapshot")
+		}
+		if payload, ok := matchSessionFrame(data, "rpc_error", ""); ok && payload["requestId"] == "late" {
+			if payload["code"] != "access_denied" || strings.Contains(string(data), "fixture-only") {
+				t.Fatal("expected redacted denial")
+			}
+			break
+		}
+	}
+}
+
+func TestWriteOnlyCannotClearOrReceivePermissionAttention(t *testing.T) {
+	s, ctx, url := openAuthorizationTestServer(t)
+	owner := dialOpenSession(t, ctx, url, "owner")
+	wa, _ := seedPermission(t, s, "worker")
+	_, _, _, device := createAccessTestAccountAndDevice(t, ctx, owner, url, "writer", []string{"workspace.write"})
+	for _, target := range []any{"worker", []string{"worker"}} {
+		sendSessionFrame(t, ctx, device, map[string]any{"type": "agent.clear_attention.request", "requestId": "clear", "agentId": target})
+		response := readSessionResponseForRequest(t, ctx, device, "agent.clear_attention.response", "clear")
+		if agents, ok := response["agents"].([]any); !ok || len(agents) != 0 {
+			t.Fatal("write returned a private snapshot")
+		}
+	}
+	sendSessionFrame(t, ctx, device, map[string]any{"type": "workspace.clear_attention.request", "requestId": "clearWorkspace", "workspaceId": wa})
+	readSessionResponseForRequest(t, ctx, device, "workspace.clear_attention.response", "clearWorkspace")
+	sendSessionFrame(t, ctx, owner, map[string]any{"type": "agent.get.request", "requestId": "attention", "agentId": "worker"})
+	rec := readSessionResponseForRequest(t, ctx, owner, "agent.get.response", "attention")["agent"].(map[string]any)
+	if rec["attentionReason"] != "permission" || rec["requiresAttention"] != true {
+		t.Fatal("write-only client dismissed protected permission attention")
+	}
+}

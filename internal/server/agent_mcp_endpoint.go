@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strings"
@@ -11,11 +12,13 @@ import (
 const agentMCPForbiddenCallerMismatch = "callerAgentId does not match token"
 
 type agentMCPCaller struct {
-	kind          string // agent | owner | forbidden | throttled | unauthorized
-	agentID       string
-	callerAgentID string
-	reason        string
-	permissions   []string
+	tokenHash, passwordHash string
+	localOwner              bool
+	kind                    string // agent | owner | forbidden | throttled | unauthorized
+	agentID                 string
+	callerAgentID           string
+	reason                  string
+	permissions             []string
 }
 
 func isAgentMCPRoute(path string) bool {
@@ -54,7 +57,7 @@ func (s *Server) resolveAgentMCPCaller(r *http.Request) agentMCPCaller {
 	if authorization == "" {
 		if IsOwnerRequest(r) {
 			return agentMCPCaller{
-				kind: "owner", callerAgentID: ownerCallerID,
+				kind: "owner", callerAgentID: ownerCallerID, localOwner: true,
 				permissions: authz.OwnerPermissions(),
 			}
 		}
@@ -69,18 +72,21 @@ func (s *Server) resolveAgentMCPCaller(r *http.Request) agentMCPCaller {
 			return agentMCPCaller{kind: "forbidden", reason: agentMCPForbiddenCallerMismatch}
 		}
 		return agentMCPCaller{
-			kind: "agent", agentID: agentID, callerAgentID: agentID,
+			kind: "agent", tokenHash: agentMCPTokenHash(token), agentID: agentID, callerAgentID: agentID,
 			permissions: append([]string(nil), agentCredentialPermissions...),
 		}
 	}
-	if s.daemonPasswordHash() != "" {
+	if hash := s.daemonPasswordHash(); hash != "" {
 		verification := s.verifyDaemonPassword(s.requestPasswordSource(r), token)
 		if verification.Throttled {
 			return agentMCPCaller{kind: "throttled"}
 		}
 		if verification.OK {
+			if hash != s.daemonPasswordHash() {
+				return agentMCPCaller{kind: "unauthorized"}
+			}
 			return agentMCPCaller{
-				kind: "owner", callerAgentID: ownerCallerID,
+				kind: "owner", callerAgentID: ownerCallerID, passwordHash: hash,
 				permissions: authz.OwnerPermissions(),
 			}
 		}
@@ -124,6 +130,7 @@ func (s *Server) serveAgentMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := withMCPPermissions(r.Context(), caller.permissions)
+	ctx = context.WithValue(ctx, permissionCallerKey{}, s.agentPermissionCaller(caller))
 	if caller.callerAgentID != "" {
 		ctx = withMCPCallerAgentID(ctx, caller.callerAgentID)
 	}
