@@ -108,9 +108,9 @@ class ReleaseEvidenceError extends Error {
   }
 }
 
-// Pin the whole Git blob from 64030060, including the architecture assertion,
-// native commands and routing. Review and rotate the pin alongside CI changes.
-const armWorkflow = "30ffcee4da6d3933184158453007f37d419aed32";
+// Pin the reviewed workflow, including ARM commands, routing and dispatch
+// concurrency. Review and rotate this pin alongside CI changes.
+const armWorkflow = "44b921d54befba92e8009d435da7169462fe616b";
 
 export async function readEvidence({ api, run, sha, expectedJobs }) {
   const root = `actions/runs/${run.id}`;

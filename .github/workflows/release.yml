@@ -544,6 +544,7 @@ jobs:
             echo "The release for $TAG changed during staging" >&2
             exit 1
           }
+          node scripts/verify-full-ci.mjs --sha "$sha"
           verify_registry
           verify_tag
           # After an uncertain response, retry reads and verifies the existing release.

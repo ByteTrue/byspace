@@ -1,7 +1,7 @@
 import { nativeExecution, workflow as armWorkflow } from "./native-ci.fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +26,18 @@ const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url),
   "\r",
   "",
 );
+
+test("the reviewed CI fixture matches the checked-in workflow blob", () => {
+  const blob = createHash("sha1")
+    .update(`blob ${Buffer.byteLength(ci)}\0`)
+    .update(ci)
+    .digest("hex");
+  assert.equal(
+    blob,
+    armWorkflow.sha,
+    "Review CI routing, native commands and jobs before rotating the pin",
+  );
+});
 
 test("native CI runs on Apple Silicon while release builds retain both runner pools", () => {
   const mac = ci.split("  go-tests-macos:\n")[1].split("\n  go-tests-windows:")[0];
@@ -505,6 +517,19 @@ function stageRelease({ t, releaseTag = "v1.2.3" }) {
       mode: 0o700,
     });
   }
+  symlinkSync(process.execPath, join(cwd, "node"));
+  mkdirSync(join(cwd, "scripts"));
+  writeFileSync(
+    join(cwd, "scripts", "verify-full-ci.mjs"),
+    `
+    import {readFileSync} from "node:fs";
+    const state = JSON.parse(readFileSync("service.json", "utf8"));
+    const [flag, sha, ...extra] = process.argv.slice(2);
+    if (flag !== "--sha" || sha !== state.head || extra.length) throw new Error("Invalid CI request");
+    if (state.rejectAfterUpload && state.release?.assets.length === 9)
+      throw new Error("Full CI rejected after upload");
+  `,
+  );
   const serviceFile = join(cwd, "service.json");
   const save = (state) => writeFileSync(serviceFile, JSON.stringify(state));
   const read = () => JSON.parse(readFileSync(serviceFile, "utf8"));
@@ -562,6 +587,19 @@ test(
 );
 
 const linuxOnly = { skip: process.platform !== "linux" };
+
+test("a full CI rejection after all nine uploads leaves the release private", linuxOnly, (t) => {
+  const fixture = stageRelease({ t });
+  fixture.save({ ...fixture.read(), rejectAfterUpload: true });
+  const result = fixture.run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Full CI rejected after upload/);
+  const state = fixture.read();
+  assert.equal(state.release.assets.length, 9);
+  assert.ok(state.release.assets.every((asset) => asset.state === "uploaded"));
+  assert.equal(state.release.draft, true);
+  assert.equal(state.publications, 0);
+});
 
 test("a tag moved during upload cannot publish the staged files", linuxOnly, (t) => {
   const fixture = stageRelease({ t });
