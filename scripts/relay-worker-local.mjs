@@ -243,6 +243,43 @@ async function testClose() {
   await testClientRetirement(1012, false);
   await testClientRetirement(1013, false);
   await testClientRetirement(1013, true);
+  await testControlRetirement();
+}
+
+async function testControlRetirement() {
+  const room = "local-control-replacement";
+  const old = await rawSocket(room, "server", "");
+  const sockets = [old];
+  try {
+    assert.equal(JSON.parse((await old.nextFrame()).payload.toString()).type, "sync");
+    const client = await rawSocket(room, "client", "x");
+    sockets.push(client);
+    assert.equal(JSON.parse((await old.nextFrame()).payload.toString()).type, "connected");
+    const data = await rawSocket(room, "server", "x");
+    sockets.push(data);
+    const control = await rawSocket(room, "server", "");
+    sockets.push(control);
+    const sync = await control.nextFrame();
+    assert.deepEqual(JSON.parse(sync.payload.toString()).connectionIds, ["x"]);
+    const close = await old.nextFrame();
+    assert.equal(close?.opcode, 8);
+    assert.equal(close.payload.readUInt16BE(), 1008);
+    client.send("X");
+    await data.expectText("X");
+    const other = await rawSocket(room, "client", "y");
+    sockets.push(other);
+    const event = await control.nextFrame();
+    assert.deepEqual(JSON.parse(event.payload.toString()), {
+      type: "connected",
+      connectionId: "y",
+    });
+    old.close(1008, "done");
+    client.send("Z");
+    await data.expectText("Z");
+    console.log("PASS control replacement preserves traffic and new admissions");
+  } finally {
+    for (const socket of sockets) socket.destroy();
+  }
 }
 
 async function testClientRetirement(code, keepSibling) {

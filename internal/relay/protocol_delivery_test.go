@@ -65,7 +65,7 @@ func connectPeer(t *testing.T, room *sessionRoom, p Peer, c Connection) {
 		t.Errorf("registration refused for %s", c.ConnectionID())
 		return
 	}
-	Router{}.Connected(t.Context(), room, room.frames, p, c)
+	room.connected(t.Context(), p, c)
 }
 
 func TestRouterRetriesFailedHeadAndUnsentSuffix(t *testing.T) {
@@ -115,6 +115,67 @@ func TestLastClientRemovalRetiresQueueBeforeCallbacks(t *testing.T) {
 	connectPeer(t, room, data, server)
 	if !slices.Equal(got, []string{"C"}) {
 		t.Fatalf("new client delivered %v", got)
+	}
+}
+
+func TestForcedRestartRejectsPausedReaderAfterReuse(t *testing.T) {
+	r, room := Router{}, newSessionRoom()
+	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
+	old := &replacedPeer{deliveryPeer: &deliveryPeer{id: "x"}}
+	data, fresh := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
+	connectPeer(t, room, old, client)
+	connectPeer(t, room, data, server)
+	var got []string
+	old.duringClose = func() {
+		// The old reader has returned from Read but has not entered the FIFO.
+		connectPeer(t, room, fresh, client)
+		r.Message(t.Context(), room, room.frames, old, client, MessageText, []byte("A"))
+		r.Message(t.Context(), room, room.frames, fresh, client, MessageText, []byte("C"))
+		connectPeer(t, room, recordText("x", &got), server)
+	}
+	room.remove(data)
+	old.checkClose(t, 1012)
+	room.remove(old)
+	r.Message(t.Context(), room, room.frames, fresh, client, MessageText, []byte("D"))
+	if !slices.Equal(got, []string{"C", "D"}) {
+		t.Fatalf("received %v", got)
+	}
+}
+
+func TestForcedOverflowRetiresOnlyClosingClient(t *testing.T) {
+	for _, sibling := range []bool{false, true} {
+		r, room := Router{}, newSessionRoom()
+		client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
+		old := &replacedPeer{deliveryPeer: &deliveryPeer{id: "x"}}
+		sender := &clientPeer{Peer: old, room: room}
+		current := &deliveryPeer{id: "x"}
+		connectPeer(t, room, sender, client)
+		if sibling {
+			connectPeer(t, room, current, client)
+		}
+		var got []string
+		old.duringClose = func() {
+			if !sibling {
+				connectPeer(t, room, current, client)
+			}
+			connectPeer(t, room, recordText("x", &got), server)
+		}
+		for i := 0; i <= MaxBufferedFrames; i++ {
+			r.Message(t.Context(), room, room.frames, sender, client, MessageText, []byte("A"))
+		}
+		old.checkClose(t, 1013)
+		want := 0
+		if sibling {
+			want = MaxBufferedFrames
+		}
+		if len(got) != want {
+			t.Fatalf("sibling %v, drained %d frames, expected %d", sibling, len(got), want)
+		}
+		room.remove(sender)
+		r.Message(t.Context(), room, room.frames, current, client, MessageText, []byte("C"))
+		if len(got) != want+1 || got[want] != "C" {
+			t.Fatalf("sibling %v, delivery after late close %v", sibling, got)
+		}
 	}
 }
 
@@ -353,7 +414,11 @@ func TestDataUpgradeRequiresPublishedReplacementToAvoidRestart(t *testing.T) {
 	old := &replacedPeer{deliveryPeer: &deliveryPeer{id: "x"}}
 	connectPeer(t, room, old, server)
 	old.duringClose = func() { room.remove(old) }
-	connectPeer(t, room, &deliveryPeer{id: "x"}, server)
+	replacement := &deliveryPeer{id: "x"}
+	if registerPeer(room, t.Context(), replacement, server) {
+		t.Error("published a data socket after its clients were forced to restart")
+	}
+	replacement.checkClose(t, 1001)
 	c.checkClose(t, 1012)
 }
 
@@ -392,6 +457,71 @@ func TestRetiredServerCannotSendToReusedID(t *testing.T) {
 	if !slices.Equal(got, []string{"current"}) {
 		t.Fatalf("reused ID received %v", got)
 	}
+}
+
+func TestControlSkipsRetiredClientAfterUnboundClose(t *testing.T) {
+	room := newSessionRoom()
+	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
+	var events []string
+	control := &deliveryPeer{write: func(_ context.Context, _ MessageType, data []byte) error {
+		var event struct{ Type string }
+		if err := json.Unmarshal(data, &event); err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, event.Type)
+		return nil
+	}}
+	old, fresh := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
+	unbound := &replacedPeer{deliveryPeer: &deliveryPeer{id: "x"}}
+	connectPeer(t, room, unbound, server)
+	unbound.duringClose = func() {
+		// A control sync can observe the published client before its own
+		// connected notification. The corresponding data socket then dies.
+		connectPeer(t, room, control, deliveryConn(t, "server", ""))
+		data := &deliveryPeer{id: "x"}
+		connectPeer(t, room, data, server)
+		room.remove(data)
+		connectPeer(t, room, fresh, client)
+	}
+	connectPeer(t, room, old, client)
+	old.checkClose(t, 1012)
+	if !slices.Equal(events, []string{"sync", "disconnected", "connected"}) {
+		t.Fatalf("control events %v", events)
+	}
+}
+
+func TestControlFinishesAnnouncementBeforeForcedRestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		room := newSessionRoom()
+		client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
+		started, release := make(chan struct{}), make(chan struct{})
+		var events []string
+		control := &deliveryPeer{write: func(_ context.Context, _ MessageType, data []byte) error {
+			var event struct{ Type string }
+			if err := json.Unmarshal(data, &event); err != nil {
+				t.Error(err)
+			}
+			if event.Type == "connected" {
+				close(started)
+				<-release
+			}
+			events = append(events, event.Type)
+			return nil
+		}}
+		registerPeer(room, t.Context(), control, deliveryConn(t, "server", ""))
+		old, data := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
+		go connectPeer(t, room, old, client)
+		<-started
+		connectPeer(t, room, data, server)
+		go room.remove(data)
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		old.checkClose(t, 1012)
+		if !slices.Equal(events, []string{"connected", "disconnected"}) {
+			t.Fatalf("control events %v", events)
+		}
+	})
 }
 
 func TestControlDisconnectPrecedesReusedID(t *testing.T) {

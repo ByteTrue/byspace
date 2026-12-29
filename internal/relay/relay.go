@@ -150,7 +150,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 
 	// The upgrade and closing a replaced peer can both block across ID reuse.
 	// Bind the incoming data handler before either can yield to a new client.
-	var lifetime <-chan struct{}
+	var lifetime *clientLifetime
 	if conn.meta.ServerData() {
 		s.mu.Lock()
 		existing := s.rooms[conn.RoomKey()]
@@ -171,7 +171,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	room := s.acquireRoom(conn.RoomKey())
-	peer := &peerConn{ws: ws, conn: conn, bytesOut: &s.bytesOut}
+	var peer Peer = &peerConn{ws: ws, conn: conn, bytesOut: &s.bytesOut}
+	if conn.Role() == "client" {
+		peer = &clientPeer{Peer: peer, room: room}
+	}
 	router := Router{}
 
 	if conn.meta.ServerControl() {
@@ -186,7 +189,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		room.remove(peer)
 	}()
 
-	router.Connected(r.Context(), room, room.frames, peer, conn)
+	room.connected(r.Context(), peer, conn)
 
 	for {
 		msgType, data, err := ws.Read(r.Context())
@@ -233,13 +236,33 @@ func (p *peerConn) ConnectionID() string {
 	return p.conn.ConnectionID()
 }
 
+// An overflow closes just the sending client. Retire its routing identity
+// before the transport waits for an acknowledgement. The reader still owns
+// the physical connection slot until remove runs.
+type clientPeer struct {
+	Peer
+	room *sessionRoom
+}
+
+func (p *clientPeer) Close(code StatusCode, reason string) {
+	if code == StatusTryAgainLater {
+		p.room.retire(p)
+	}
+	p.Peer.Close(code, reason)
+}
+
+type clientLifetime struct {
+	done       chan struct{}
+	announcing sync.WaitGroup
+}
+
 // The registry and queue share frames.mu so a zero-client interval cannot
 // disappear between removing a socket and running its teardown.
 type sessionRoom struct {
 	tagged    map[string][]Peer
 	frames    *frameBuffer
 	conns     int
-	lifetimes map[string]chan struct{}
+	lifetimes map[string]*clientLifetime
 }
 
 func newSessionRoom() *sessionRoom {
@@ -248,14 +271,14 @@ func newSessionRoom() *sessionRoom {
 	return &sessionRoom{
 		tagged:    make(map[string][]Peer),
 		frames:    frames,
-		lifetimes: make(map[string]chan struct{}),
+		lifetimes: make(map[string]*clientLifetime),
 	}
 }
 
 // add registers a peer unless the room is at its socket cap. The check and the increment share one
 // lock acquisition: checking first and adding later let concurrent handshakes all pass at conns-1
 // and overshoot the cap by the number in flight.
-func (r *sessionRoom) add(ctx context.Context, p Peer, conn Connection, lifetime <-chan struct{}) bool {
+func (r *sessionRoom) add(ctx context.Context, p Peer, conn Connection, lifetime *clientLifetime) bool {
 	cid := conn.ConnectionID()
 	r.frames.mu.Lock()
 	if conn.meta.ServerData() {
@@ -276,15 +299,15 @@ func (r *sessionRoom) add(ctx context.Context, p Peer, conn Connection, lifetime
 	// until the previous disconnected notification has left the room.
 	if conn.Role() == "client" {
 		for len(r.tagged["client:"+cid]) == 0 {
-			done := r.lifetimes[cid]
-			if done == nil {
+			previous := r.lifetimes[cid]
+			if previous == nil {
 				unbound = r.detachDataLocked(cid)
-				r.lifetimes[cid] = make(chan struct{})
+				r.lifetimes[cid] = &clientLifetime{done: make(chan struct{})}
 				break
 			}
 			r.frames.mu.Unlock()
 			select {
-			case <-done:
+			case <-previous.done:
 			case <-ctx.Done():
 			}
 			r.frames.mu.Lock()
@@ -311,6 +334,28 @@ func (r *sessionRoom) add(ctx context.Context, p Peer, conn Connection, lifetime
 	return true
 }
 
+func (r *sessionRoom) activeClientLocked(cid string, p Peer) bool {
+	return slices.Contains(r.tagged["client:"+cid], p)
+}
+
+func (r *sessionRoom) connected(ctx context.Context, p Peer, conn Connection) {
+	if conn.Role() == "client" {
+		// Closing an unbound data peer may have outlived this client.
+		// Once a notification starts, order it before the last departure.
+		cid := conn.ConnectionID()
+		r.frames.mu.Lock()
+		if !r.activeClientLocked(cid, p) {
+			r.frames.mu.Unlock()
+			return
+		}
+		lifetime := r.lifetimes[cid]
+		lifetime.announcing.Add(1)
+		r.frames.mu.Unlock()
+		defer lifetime.announcing.Done()
+	}
+	Router{}.Connected(ctx, r, r.frames, p, conn)
+}
+
 func (r *sessionRoom) detachDataLocked(cid string) []Peer {
 	r.frames.dropLocked(cid)
 	servers := r.tagged["server:"+cid]
@@ -318,15 +363,15 @@ func (r *sessionRoom) detachDataLocked(cid string) []Peer {
 	return servers
 }
 
-func (r *sessionRoom) lifetime(cid string) <-chan struct{} {
+func (r *sessionRoom) lifetime(cid string) *clientLifetime {
 	r.frames.mu.Lock()
 	defer r.frames.mu.Unlock()
 	return r.lifetimes[cid]
 }
 
 // Check before taking the replacement snapshot and again before publication.
-// The channel identifies the entire group of concurrent client sockets.
-func (r *sessionRoom) replaceDataLocked(ctx context.Context, cid string, lifetime <-chan struct{}) StatusCode {
+// The lifetime identifies the entire group of concurrent client sockets.
+func (r *sessionRoom) replaceDataLocked(ctx context.Context, cid string, lifetime *clientLifetime) StatusCode {
 	eligible := func() bool {
 		departing := lifetime != nil && len(r.tagged["client:"+cid]) == 0
 		return ctx.Err() == nil && !departing && r.lifetimes[cid] == lifetime
@@ -355,11 +400,22 @@ func (r *sessionRoom) replaceDataLocked(ctx context.Context, cid string, lifetim
 }
 
 func (r *sessionRoom) remove(p Peer) {
-	cid := p.ConnectionID()
 	r.frames.mu.Lock()
-	isClient := slices.Contains(r.tagged["client:"+cid], p)
-	isData := slices.Contains(r.tagged["server:"+cid], p)
 	r.conns--
+	r.retireLocked(p)
+}
+
+func (r *sessionRoom) retire(p Peer) {
+	r.frames.mu.Lock()
+	r.retireLocked(p)
+}
+
+// retireLocked consumes the lock. A late close can release a physical slot
+// but cannot retire a different socket registered under the same ID.
+func (r *sessionRoom) retireLocked(p Peer) {
+	cid := p.ConnectionID()
+	isClient := r.activeClientLocked(cid, p)
+	isData := slices.Contains(r.tagged["server:"+cid], p)
 	for tag, list := range r.tagged {
 		next := slices.DeleteFunc(list, func(item Peer) bool { return item == p })
 		if len(next) == 0 {
@@ -368,26 +424,32 @@ func (r *sessionRoom) remove(p Peer) {
 			r.tagged[tag] = next
 		}
 	}
-	clients := r.tagged["client:"+cid]
-	lastClient := isClient && len(clients) == 0
-	if lastClient {
-		servers := r.detachDataLocked(cid)
-		r.frames.mu.Unlock()
-		clientGone(context.Background(), r, cid, servers)
-		r.frames.mu.Lock()
-		close(r.lifetimes[cid])
-		delete(r.lifetimes, cid)
-		r.frames.mu.Unlock()
-		return
-	}
+	var restarting []Peer
 	if isData {
 		r.frames.unregisterLocked(cid, p)
-		remaining := slices.Clone(clients)
+		// All of these exact clients are about to receive 1012. Fence
+		// them together before waiting for even the first close reply.
+		restarting = r.tagged["client:"+cid]
+		delete(r.tagged, "client:"+cid)
+		r.tagged["client"] = slices.DeleteFunc(r.tagged["client"], func(item Peer) bool {
+			return slices.Contains(restarting, item)
+		})
+	}
+	lastClient := isClient && len(r.tagged["client:"+cid]) == 0
+	if !lastClient && len(restarting) == 0 {
 		r.frames.mu.Unlock()
-		serverGone(remaining)
 		return
 	}
+	servers := r.detachDataLocked(cid)
+	lifetime := r.lifetimes[cid]
 	r.frames.mu.Unlock()
+	lifetime.announcing.Wait()
+	clientGone(context.Background(), r, cid, servers)
+	r.frames.mu.Lock()
+	close(lifetime.done)
+	delete(r.lifetimes, cid)
+	r.frames.mu.Unlock()
+	serverGone(restarting)
 }
 
 func (r *sessionRoom) Peers(tag string) []Peer {

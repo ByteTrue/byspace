@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -175,7 +176,7 @@ func (r *room) WebSocketClose(_ context.Context, socket *cfws.HibernatingConn, c
 	// handshake. Echo the code and reason so the peer receives a close event instead of waiting for
 	// its transport timeout. This also completes router-initiated peer closes.
 	_ = socket.Close(code, reason)
-	if !ok || !view.canDisconnect(conn) {
+	if !ok || !view.prepareDisconnect(conn) {
 		return nil
 	}
 	js.Global().Get("console").Call("warn", "relay socket close", conn.ServerID(), conn.Role(), conn.ConnectionID(), code, reason)
@@ -568,7 +569,7 @@ func (v *roomView) messagePeers(conn relay.Connection) {
 	}
 }
 
-func (v *roomView) canDisconnect(conn relay.Connection) bool {
+func (v *roomView) prepareDisconnect(conn relay.Connection) bool {
 	if conn.Role() == "client" {
 		cid := conn.ConnectionID()
 		if len(v.Peers("client:"+cid)) == 0 {
@@ -577,6 +578,21 @@ func (v *roomView) canDisconnect(conn relay.Connection) bool {
 		}
 	}
 	return !v.failed
+}
+
+func (v *roomView) prepareOverflow(sender *wsPeer) bool {
+	// Keep the same snapshot for a subsequent failed-write teardown.
+	// Only the sending client is getting 1013. Surviving siblings can
+	// still own the FIFO or require a 1012 of their own.
+	tag := "client:" + sender.ConnectionID()
+	clients := v.Peers(tag)
+	if v.failed {
+		return false
+	}
+	v.snapshots[tag] = slices.DeleteFunc(clients, func(peer relay.Peer) bool {
+		return peer.(*wsPeer).conn.JSValue().Equal(sender.conn.JSValue())
+	})
+	return v.prepareDisconnect(sender.route)
 }
 
 func (v *roomView) Peers(tag string) []relay.Peer {
@@ -663,21 +679,20 @@ func (p *wsPeer) Send(_ context.Context, mt relay.MessageType, data []byte) erro
 	if mt == relay.MessageBinary {
 		kind = cfws.BinaryMessage
 	}
-	return p.conn.WriteMessage(kind, data)
+	err := p.conn.WriteMessage(kind, data)
+	if err != nil && isData(p.route) {
+		// The router owns failed destinations until its 1011 cleanup.
+		// A simultaneous overflow must not close them first with 1001.
+		p.view.snapshots["server:"+p.ConnectionID()] = nil
+	}
+	return err
 }
 
 func (p *wsPeer) Close(code relay.StatusCode, reason string) {
 	p.closeOnce.Do(func() {
 		socket := p.conn.JSValue()
-		var overflow *roomView
-		if code == relay.StatusTryAgainLater {
-			// Only this sender leaves. An open sibling owns the FIFO until
-			// its own departure, even if the close reply never arrives.
-			overflow = &roomView{room: p.view.room, closing: socket}
-			overflow.canDisconnect(p.route)
-		}
-		retirementFailed := p.route.ConnectionID() != "" && !writeAttachment(socket, p.route, true)
-		if retirementFailed {
+		overflow := code == relay.StatusTryAgainLater && p.view.prepareOverflow(p)
+		if !writeAttachment(socket, p.route, true) {
 			p.view.failed = true
 			_ = p.conn.Close(1011, "Relay retirement failed")
 			return
@@ -685,8 +700,8 @@ func (p *wsPeer) Close(code relay.StatusCode, reason string) {
 		if code == relay.StatusInternalError {
 			p.view.dataLost(p.route)
 		}
-		if overflow != nil && !overflow.failed {
-			relay.Router{}.Disconnected(context.Background(), overflow, overflow.room.frames, p.route)
+		if overflow {
+			relay.Router{}.Disconnected(context.Background(), p.view, p.view.room.frames, p.route)
 		}
 		_ = p.conn.Close(int(code), reason)
 	})
