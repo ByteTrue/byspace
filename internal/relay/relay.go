@@ -7,6 +7,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -173,7 +174,6 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		s.activeConns.Add(-1)
 		room.remove(peer)
-		router.Disconnected(context.Background(), room, room.frames, conn)
 	}()
 
 	router.Connected(r.Context(), room, room.frames, peer, conn)
@@ -223,18 +223,20 @@ func (p *peerConn) ConnectionID() string {
 	return p.conn.ConnectionID()
 }
 
-// sessionRoom is the in-memory Room used by the Go server build.
+// The registry and queue share frames.mu so a zero-client interval cannot
+// disappear between removing a socket and running its teardown.
 type sessionRoom struct {
-	mu     sync.Mutex
 	tagged map[string][]Peer
 	frames *frameBuffer
 	conns  int
 }
 
 func newSessionRoom() *sessionRoom {
+	frames := newFrameBuffer()
+	frames.attaching = make(map[string]Peer)
 	return &sessionRoom{
 		tagged: make(map[string][]Peer),
-		frames: newFrameBuffer(),
+		frames: frames,
 	}
 }
 
@@ -242,40 +244,69 @@ func newSessionRoom() *sessionRoom {
 // lock acquisition: checking first and adding later let concurrent handshakes all pass at conns-1
 // and overshoot the cap by the number in flight.
 func (r *sessionRoom) add(p Peer, tags []string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.frames.mu.Lock()
+	defer r.frames.mu.Unlock()
 	if r.conns >= MaxRoomConns {
 		return false
 	}
 	r.conns++
 	for _, tag := range tags {
 		r.tagged[tag] = append(r.tagged[tag], p)
+		if cid, ok := strings.CutPrefix(tag, "server:"); ok {
+			r.frames.attaching[cid] = p
+			if q := r.frames.queues[cid]; q != nil {
+				q.next = nil
+			}
+		}
 	}
 	return true
 }
 
 func (r *sessionRoom) remove(p Peer) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	cid := p.ConnectionID()
+	r.frames.mu.Lock()
+	isClient := slices.Contains(r.tagged["client:"+cid], p)
+	isData := slices.Contains(r.tagged["server:"+cid], p)
 	r.conns--
 	for tag, list := range r.tagged {
-		next := list[:0]
-		for _, item := range list {
-			if item != p {
-				next = append(next, item)
-			}
-		}
+		next := slices.DeleteFunc(list, func(item Peer) bool { return item == p })
 		if len(next) == 0 {
 			delete(r.tagged, tag)
 		} else {
 			r.tagged[tag] = next
 		}
 	}
+	clients := r.tagged["client:"+cid]
+	if isClient && len(clients) == 0 {
+		r.frames.dropLocked(cid)
+		delete(r.frames.attaching, cid)
+		servers := r.tagged["server:"+cid]
+		delete(r.tagged, "server:"+cid)
+		r.frames.mu.Unlock()
+		clientGone(context.Background(), r, cid, servers)
+		return
+	}
+	if isData {
+		if r.frames.attaching[cid] == p {
+			delete(r.frames.attaching, cid)
+		}
+		// A replacement may leave before the old write returns. Park the
+		// suffix unless another attachment has already claimed it.
+		q := r.frames.queues[cid]
+		if q != nil && q.sending && (q.next == nil || slices.Contains(q.next.peers, p)) {
+			q.next = &destination{}
+		}
+		remaining := slices.Clone(clients)
+		r.frames.mu.Unlock()
+		serverGone(remaining)
+		return
+	}
+	r.frames.mu.Unlock()
 }
 
 func (r *sessionRoom) Peers(tag string) []Peer {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.frames.mu.Lock()
+	defer r.frames.mu.Unlock()
 	src := r.tagged[tag]
 	out := make([]Peer, len(src))
 	copy(out, src)
