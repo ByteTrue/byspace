@@ -34,10 +34,14 @@ S = strong code match for the named slice. P = partial evidence or behavior. G =
 
 ## Decisions and prior work
 
+Use the upstream product to compare user journeys and UI. Treat BySpace architecture, development workflow, [test routing](../testing.md#pull-request-test-routing) and [release gates](../release.md) as local engineering decisions. Evaluate changes to them against [engineering evidence](engineering.md). An upstream difference alone establishes no defect.
+
+Fix a demonstrated failure while preserving the decision it touches. Require explicit user scope before reversing an intentional difference, removing a BySpace extension or weakening a safety check.
+
 - Keep [#436](https://github.com/ByteTrue/byspace/pull/436) ownership, [glossary](../glossary.md), ADRs 0001–0016 and the single Go daemon with embedded React/shadcn. Use [architecture audit](../architecture-audit.md) for earlier closures. #439 defines scope. Use the [retention checks](coverage.md#byspace-entry-points) for BySpace features and documented differences. No second runtime, generic migration layer or upstream wire rename.
 - Reuse [#440](https://github.com/ByteTrue/byspace/pull/440) archive refusal and late-file protection, [#441](https://github.com/ByteTrue/byspace/pull/441) local merge direction and [#442](https://github.com/ByteTrue/byspace/pull/442) first publish and PR base. Repeat with the combined Git tests. W-D consumes [#443](https://github.com/ByteTrue/byspace/pull/443), included in this checkpoint.
 - [#309](https://github.com/ByteTrue/byspace/issues/309) and [#325](https://github.com/ByteTrue/byspace/issues/325) are tracking references. Reconcile C and M per case. Built-in providers already exist (#333/#335), and [#355](https://github.com/ByteTrue/byspace/pull/355) plus [ADR 0011](../adr/0011-multiple-relay-endpoints-and-route-priority.md) supersede fastest-wins. Keep parallel probes, first healthy saved route, strict pin and no fallback. Do not reopen those features. Test current scope filtering, stream teardown, exposure readiness and revocation separately.
-- Exclude only Hub platform, Plugin platform, Voice/Dictation and built-in Browser. Retain native provider and billing outcomes, regular uploads, hosted Web/PWA, MCP and routed access. Avoid changing a deliberate difference without a demonstrated task failure.
+- Exclude only the upstream Hub platform, Plugin platform, Voice/Dictation and built-in Browser. Retain native provider and billing outcomes, regular uploads, hosted Web/PWA, MCP Hub, MCP Server and routed access.
 
 ## Merge checkpoint
 
