@@ -257,17 +257,26 @@ func TestScheduledRunRequiresDurableOwnershipBeforeLaunch(t *testing.T) {
 		{name: "keep"}, {name: "archive", archive: true},
 	} {
 		t.Run("workspace/"+tc.name, func(t *testing.T) {
-			run, agents, _ := runWithLostBinding(t, tc.archive, false)
-			if run.WorkspaceID != nil || len(agents) != 0 {
-				t.Error("failed first binding left a workspace link or Agent")
+			run, agents, _ := runWithLostBinding(t, lostBinding{archiveOnFinish: tc.archive})
+			if run.WorkspaceID != nil {
+				t.Error("failed first binding left a workspace link")
+			}
+			if len(agents) != 0 {
+				t.Error("failed first binding left an Agent")
 			}
 		})
 		t.Run("agent/"+tc.name, func(t *testing.T) {
-			run, agents, launched := runWithLostBinding(t, tc.archive, true)
-			if launched == nil || launched.closes() != 1 {
+			run, agents, launched := runWithLostBinding(t, lostBinding{archiveOnFinish: tc.archive, failAgentBinding: true})
+			if launched == nil {
+				t.Fatal("provider did not launch")
+			}
+			if launched.closes() != 1 {
 				t.Error("unbound provider did not close exactly once")
 			}
-			if len(agents) != 1 || agents[0].ArchivedAt == nil {
+			if len(agents) != 1 {
+				t.Fatalf("got %d run Agents", len(agents))
+			}
+			if agents[0].ArchivedAt == nil {
 				t.Fatal("unbound Agent was not archived")
 			}
 			if derefOr(run.WorkspaceID, "") != agents[0].WorkspaceID {
@@ -280,7 +289,12 @@ func TestScheduledRunRequiresDurableOwnershipBeforeLaunch(t *testing.T) {
 	}
 }
 
-func runWithLostBinding(t *testing.T, archiveOnFinish, failAgentBinding bool) (schedule.Run, []store.AgentRecord, *recordingNativeSession) {
+type lostBinding struct {
+	archiveOnFinish  bool
+	failAgentBinding bool
+}
+
+func runWithLostBinding(t *testing.T, fault lostBinding) (schedule.Run, []store.AgentRecord, *recordingNativeSession) {
 	t.Helper()
 	t.Setenv("BYSPACE_NODE_ENV", "development")
 	home, project := t.TempDir(), t.TempDir()
@@ -301,8 +315,11 @@ func runWithLostBinding(t *testing.T, archiveOnFinish, failAgentBinding bool) (s
 	loseSchedule := func(id string) {
 		t.Helper()
 		saved, err := srv.store.GetSchedule(id)
-		if err != nil || saved == nil {
-			t.Fatalf("read admission: %v", err)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved == nil {
+			t.Fatal("missing admission")
 		}
 		snapshot = saved
 		if err := srv.store.DeleteSchedule(id); err != nil {
@@ -312,7 +329,7 @@ func runWithLostBinding(t *testing.T, archiveOnFinish, failAgentBinding bool) (s
 	var launched *recordingNativeSession
 	hooks := srv.scheduleHooks()
 	hooks.Execute = func(ctx context.Context, sched schedule.StoredSchedule, run schedule.RunHandle) (schedule.ExecutionResult, error) {
-		if !failAgentBinding {
+		if !fault.failAgentBinding {
 			loseSchedule(sched.ID)
 		}
 		result, err := srv.executeScheduledRun(ctx, sched, run)
@@ -329,14 +346,14 @@ func runWithLostBinding(t *testing.T, archiveOnFinish, failAgentBinding bool) (s
 	created, err := service.Create(schedule.CreateInput{
 		Prompt: "Do not prompt", Cadence: schedule.Cadence{Type: "cron", Expression: "0 9 * * *"},
 		Target: schedule.Target{Type: "new-agent", Config: &schedule.TargetConfig{
-			Cwd: project, Provider: "mock", Model: "e2e-fast-stream", Isolation: "local", ArchiveOnFinish: &archiveOnFinish,
+			Cwd: project, Provider: "mock", Model: "e2e-fast-stream", Isolation: "local", ArchiveOnFinish: &fault.archiveOnFinish,
 		}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
-		if !failAgentBinding {
+		if !fault.failAgentBinding {
 			t.Fatal("provider launched without durable workspace ownership")
 		}
 		loseSchedule(created.ID)
@@ -348,24 +365,41 @@ func runWithLostBinding(t *testing.T, archiveOnFinish, failAgentBinding bool) (s
 		t.Fatal(err)
 	}
 	run := got.Runs[0]
-	if run.Status != "failed" || run.AgentID != nil {
+	if run.Status != "failed" {
+		t.Fatalf("unexpected status %s", run.Status)
+	}
+	if run.AgentID != nil {
 		t.Fatalf("unexpected run %+v", run)
 	}
 	if !strings.Contains(derefOr(run.Error, ""), run.ID) {
 		t.Fatalf("missing run in error: %s", derefOr(run.Error, ""))
 	}
 	records, err := srv.store.ListWorkspaces()
-	if err != nil || len(records) != 2 {
-		t.Fatalf("workspaces %+v: %v", records, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("workspaces %+v", records)
 	}
 	if !workspaceByID(t, srv, main.WorkspaceID).IsActiveOrdinary() {
 		t.Fatal("ordinary workspace changed")
 	}
-	if a, err := srv.store.GetAgent(ordinary.ID); err != nil || a == nil || a.ArchivedAt != nil {
-		t.Fatalf("ordinary Agent %+v: %v", a, err)
+	a, err := srv.store.GetAgent(ordinary.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if data, err := os.ReadFile(file); err != nil || string(data) != "unfinished" {
-		t.Fatalf("shared file %q: %v", data, err)
+	if a == nil {
+		t.Fatal("missing ordinary Agent")
+	}
+	if a.ArchivedAt != nil {
+		t.Fatal("ordinary Agent archived")
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "unfinished" {
+		t.Fatalf("shared file %q", data)
 	}
 
 	for _, ws := range records {
