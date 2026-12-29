@@ -140,6 +140,8 @@ const WorkingIndicator = memo(function WorkingIndicator({
 
 function TurnFooterRow({ children }: { children: ReactNode }) {
   return (
-    <div className="mx-auto mt-[13px] flex w-full max-w-[820px] flex-col px-2">{children}</div>
+    <div className="mx-auto mt-[13px] flex w-full max-w-(--conversation-max-width) flex-col px-2">
+      {children}
+    </div>
   );
 }

@@ -127,6 +127,7 @@ export function useAppSettings(): UseAppSettingsReturn {
   const { data, isPending, error } = useQuery({
     queryKey: APP_SETTINGS_QUERY_KEY,
     queryFn: () => loadAppSettingsFromStorage(),
+    networkMode: "always",
     staleTime: Infinity,
     gcTime: Infinity,
   });
