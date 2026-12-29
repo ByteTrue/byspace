@@ -420,7 +420,7 @@ func TestSessionScopeChangePropagatesToChildrenAndRevokesCrossHostResources(t *t
 		"type": "access.session.set_scope.request", "requestId": "scope_cascade_set",
 		"sessionId": aliceSessionID,
 		"scope": map[string]any{
-			"projectIds": []any{}, "workspaceIds": []any{workspaceA.WorkspaceID}, "pathPrefixes": []any{dirA},
+			"workspaceIds": []any{workspaceA.WorkspaceID}, "pathPrefixes": []any{dirA},
 		},
 	})
 	scoped := readUntilSessionType(t, ctx, owner, "access.session.set_scope.response", "")

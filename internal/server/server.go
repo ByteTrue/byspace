@@ -2780,12 +2780,25 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return
 	}
+	checker := s.scopeCheckerForRequest(ctx, sink)
+	if checker != nil && !checker.bindCreate(&req) {
+		s.denyAgentTarget(ctx, sink, "agent.create.request", req.RequestID)
+		return
+	}
 	result, err := s.commands().createAgent(ctx, req)
 	if err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "agent.create.response", map[string]any{
 			"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error(),
 		})
 		return
+	}
+	if checker != nil && result.Existing {
+		rec := result.Snapshot
+		sameTarget := rec.WorkspaceID == req.WorkspaceID && normalizeAccessScopePath(rec.Cwd) == req.Config.Cwd
+		if !sameTarget || !checker.allowsAgentRecord(rec) {
+			s.denyAgentTarget(ctx, sink, "agent.create.request", req.RequestID)
+			return
+		}
 	}
 	_ = s.sendSessionMsg(ctx, sink, "agent.create.response", map[string]any{
 		"status":    "agent_created",

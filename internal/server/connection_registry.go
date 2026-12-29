@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/ByteTrue/byspace/internal/authz"
@@ -286,9 +287,9 @@ func cloneSessionAccessScope(scope *sessionAccessScope) *sessionAccessScope {
 		return nil
 	}
 	return &sessionAccessScope{
-		ProjectIDs:   append([]string(nil), scope.ProjectIDs...),
-		WorkspaceIDs: append([]string(nil), scope.WorkspaceIDs...),
-		PathPrefixes: append([]string(nil), scope.PathPrefixes...),
+		ProjectIDs:   slices.Clone(scope.ProjectIDs),
+		WorkspaceIDs: slices.Clone(scope.WorkspaceIDs),
+		PathPrefixes: slices.Clone(scope.PathPrefixes),
 	}
 }
 

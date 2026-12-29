@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -614,27 +615,33 @@ func (s *Server) handleAccessSessionSetScope(ctx context.Context, sink frameSink
 }
 
 func normalizeAccessScopePath(raw string) string {
-	expanded := pathutil.ExpandTilde(raw)
-	abs := expanded
-	if !filepath.IsAbs(abs) {
-		if resolved, err := filepath.Abs(abs); err == nil {
-			abs = resolved
-		}
+	if strings.TrimSpace(raw) == "" {
+		return ""
 	}
-	abs = filepath.Clean(abs)
-	// Resolve symlinks through the deepest existing ancestor, matching pathutil identity rules.
-	probe := abs
+	probe, err := filepath.Abs(pathutil.ExpandTilde(raw))
+	if err != nil {
+		return ""
+	}
+	// Only a genuinely absent suffix may inherit its nearest existing ancestor.
+	// A dangling link or an inaccessible directory cannot establish authority.
 	var tail []string
 	for {
-		if resolved, err := filepath.EvalSymlinks(probe); err == nil {
+		resolved, err := pathutil.CanonicalPath(probe)
+		if err == nil {
 			for i := len(tail) - 1; i >= 0; i-- {
 				resolved = filepath.Join(resolved, tail[i])
 			}
 			return filepath.Clean(resolved)
 		}
+		if !os.IsNotExist(err) {
+			return ""
+		}
+		if _, err := os.Lstat(probe); !os.IsNotExist(err) {
+			return ""
+		}
 		parent := filepath.Dir(probe)
 		if parent == probe {
-			return abs
+			return ""
 		}
 		tail = append(tail, filepath.Base(probe))
 		probe = parent
@@ -668,7 +675,7 @@ func normalizeAccessSessionScope(scope *sessionAccessScope) *sessionAccessScope 
 		normalized := make([]string, 0, len(values))
 		for _, value := range values {
 			path := normalizeAccessScopePath(value)
-			if seen[path] {
+			if path == "" || seen[path] {
 				continue
 			}
 			seen[path] = true

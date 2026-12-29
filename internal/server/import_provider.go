@@ -13,14 +13,16 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
 // importedTranscript is everything an import needs from a provider's on-disk transcript: the record
 // to create and the history to seed it with.
 type importedTranscript struct {
-	record  store.AgentRecord
-	history []sdk.TimelineEntry
+	sourceCwd string
+	record    store.AgentRecord
+	history   []sdk.TimelineEntry
 }
 
 // importProviderTranscript builds an agent record from a provider session handle.
@@ -55,24 +57,19 @@ func (s *Server) importProviderTranscript(provider, handle, requestedCwd string)
 	if cwd == "" {
 		return importedTranscript{}, errors.New("the Claude transcript does not record a working directory")
 	}
-	_, ws, err := s.ensureWorkspaceForCwd(cwd)
-	if err != nil {
-		return importedTranscript{}, err
-	}
 	lastActivity := time.Now().UTC().Format(time.RFC3339Nano)
 	if info, statErr := os.Stat(transcript); statErr == nil {
 		lastActivity = info.ModTime().UTC().Format(time.RFC3339Nano)
 	}
 	return importedTranscript{
 		record: store.AgentRecord{
-			ID:          newAgentID(),
-			Provider:    provider,
-			Cwd:         cwd,
-			WorkspaceID: ws.WorkspaceID,
-			CreatedAt:   time.Now().UTC().Format(time.RFC3339Nano),
-			UpdatedAt:   lastActivity,
-			Title:       &title,
-			LastStatus:  "idle",
+			ID:         newAgentID(),
+			Provider:   provider,
+			Cwd:        cwd,
+			CreatedAt:  time.Now().UTC().Format(time.RFC3339Nano),
+			UpdatedAt:  lastActivity,
+			Title:      &title,
+			LastStatus: "idle",
 			Persistence: &store.AgentPersistenceHandle{
 				Provider:  provider,
 				SessionID: descriptor.ProviderHandleID,
@@ -81,7 +78,8 @@ func (s *Server) importProviderTranscript(provider, handle, requestedCwd string)
 				NativeHandle: descriptor.ProviderHandleID,
 			},
 		},
-		history: history,
+		history:   history,
+		sourceCwd: transcriptCwd,
 	}, nil
 }
 
@@ -123,14 +121,15 @@ func (s *Server) reopenArchivedImport(ctx context.Context, original store.AgentR
 		return nil, errors.New("archived agent changed before import")
 	}
 	rec := original.Clone()
-	if strings.TrimSpace(rec.Cwd) != "" {
+	// Scoped imports require an existing owner before reaching this point.
+	// Only an unassigned, unrestricted import needs ordinary Workspace inference.
+	needsWorkspace := rec.WorkspaceID == "" && strings.TrimSpace(rec.Cwd) != ""
+	if needsWorkspace {
 		_, ws, err := s.ensureWorkspaceForCwd(rec.Cwd)
 		if err != nil {
 			return nil, err
 		}
-		if ws.WorkspaceID != "" {
-			rec.WorkspaceID = ws.WorkspaceID
-		}
+		rec.WorkspaceID = ws.WorkspaceID
 	}
 	cfg, err := s.nativeArchiveLaunchConfig(rec)
 	if err != nil {
@@ -253,20 +252,15 @@ func (s *Server) importHandleOnlyRecord(provider, handle, requestedCwd string) (
 	if cwd == "" {
 		return importedTranscript{}, errors.New("an import needs the working directory of the session")
 	}
-	_, ws, err := s.ensureWorkspaceForCwd(cwd)
-	if err != nil {
-		return importedTranscript{}, err
-	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	return importedTranscript{
 		record: store.AgentRecord{
-			ID:          newAgentID(),
-			Provider:    provider,
-			Cwd:         cwd,
-			WorkspaceID: ws.WorkspaceID,
-			CreatedAt:   now,
-			UpdatedAt:   now,
-			LastStatus:  "idle",
+			ID:         newAgentID(),
+			Provider:   provider,
+			Cwd:        cwd,
+			CreatedAt:  now,
+			UpdatedAt:  now,
+			LastStatus: "idle",
 			Persistence: &store.AgentPersistenceHandle{
 				Provider:     provider,
 				SessionID:    trimmed,
@@ -306,6 +300,10 @@ func nativeProviderHandleMatches(owner string, persistence *store.AgentPersisten
 		trimmed := strings.TrimSpace(candidate)
 		if trimmed == "" {
 			continue
+		}
+		fileHandles := filepath.IsAbs(trimmed) && filepath.IsAbs(wanted)
+		if fileHandles && pathutil.AreEquivalent(trimmed, wanted) {
+			return true
 		}
 		if trimmed == wanted || strings.TrimSuffix(trimmed, ".jsonl") == wanted {
 			return true

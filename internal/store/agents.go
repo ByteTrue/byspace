@@ -163,6 +163,13 @@ func (s *AgentStore) ListAgents() ([]AgentRecord, error) {
 	return s.listAgentsLocked()
 }
 
+// ListAgentsStrict requires a complete, unambiguous inventory for ownership decisions.
+func (s *AgentStore) ListAgentsStrict() ([]AgentRecord, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.scanAgentsLocked(agentScan{strict: true})
+}
+
 func (s *AgentStore) listAgentsLocked() ([]AgentRecord, error) {
 	return s.scanAgentsLocked(agentScan{})
 }
