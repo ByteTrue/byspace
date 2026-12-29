@@ -293,6 +293,10 @@ func runGitAttempt(ctx context.Context, cwd, input string, trimSpace bool, pull 
 		return "", acquireErr
 	}
 	defer release()
+	return runGitInSlot(cctx, cwd, input, trimSpace, pull, args...)
+}
+
+func runGitInSlot(cctx context.Context, cwd, input string, trimSpace bool, pull *pullAttempt, args ...string) (string, error) {
 	cmd := proc.CommandContext(cctx, "git", args...)
 	cmd.Dir = cwd
 	// GIT_TERMINAL_PROMPT=0: a fetch against a repository that needs credentials would
@@ -1616,37 +1620,60 @@ func Pull(ctx context.Context, cwd string) error {
 	if current != dir || !owned {
 		return fmt.Errorf("%w. Inspect the current %s before retrying", err, operation)
 	}
-	if checkErr := verifyPullEdits(recovery, cwd); checkErr != nil {
+	if checkErr := attempt.verifyPullState(recovery, cwd); checkErr != nil {
 		return fmt.Errorf("Left the %s in progress because %v. Run git status and review your changes before continuing or aborting. Pull failed: %w", operation, checkErr, err)
 	}
-	if _, abortErr := runGit(recovery, cwd, operation, "--abort"); abortErr != nil {
-		return fmt.Errorf("%w. Could not abort %s: %v", err, operation, abortErr)
+	if _, abortErr := runPullRecoveryGit(recovery, cwd, operation, "--abort"); abortErr != nil {
+		return fmt.Errorf("Could not abort %s: %v. Run git status and review your changes. Pull failed: %w", operation, abortErr, err)
 	}
 	return fmt.Errorf("Pull failed. Aborted the %s. Check the cause before retrying: %w", operation, err)
+}
+
+// Do not wait for scheduler capacity between checks or before abort.
+// Another process can still write between verification and Git taking its locks.
+func runPullRecoveryGit(ctx context.Context, cwd string, args ...string) (string, error) {
+	release, ok := tryAcquireGitSlot()
+	if !ok {
+		return "", errors.New("Git scheduler is busy")
+	}
+	defer release()
+	cctx, cancel := context.WithTimeout(ctx, gitCommandTimeout(args))
+	defer cancel()
+	return runGitInSlot(cctx, cwd, "", false, nil, args...)
 }
 
 // The mutation gate cannot stop an external client from editing or staging
 // files during pull. Compare both copies with the tree Git recorded before
 // running hooks. Unmerged index stages are expected, but their working files
 // must still match Git's original conflict output.
-func verifyPullEdits(ctx context.Context, cwd string) error {
-	tree, err := runGit(ctx, cwd, "rev-parse", "--verify", "AUTO_MERGE^{tree}")
+func (p pullAttempt) verifyPullState(ctx context.Context, cwd string) error {
+	tree, err := runPullRecoveryGit(ctx, cwd, "rev-parse", "--verify", "AUTO_MERGE^{tree}")
 	if err != nil {
 		return fmt.Errorf("Git's automatic merge result is unavailable: %w", err)
 	}
-	staged, err := GitRawOutput(ctx, cwd, "diff", "--cached", "--diff-filter=u", "--name-only", "-z", tree, "--")
+	tree = strings.TrimSpace(tree)
+	staged, err := runPullRecoveryGit(ctx, cwd, "diff", "--cached", "--diff-filter=u", "--name-only", "-z", tree, "--")
 	if err != nil {
 		return fmt.Errorf("could not verify the index: %w", err)
 	}
 	if staged != "" {
 		return errors.New("staged changes differ from Git's automatic merge")
 	}
-	working, err := GitRawOutput(ctx, cwd, "diff", "--name-only", "-z", tree, "--")
+	working, err := runPullRecoveryGit(ctx, cwd, "diff", "--name-only", "-z", tree, "--")
 	if err != nil {
 		return fmt.Errorf("could not verify working files: %w", err)
 	}
 	if working != "" {
 		return errors.New("working files differ from Git's automatic merge")
+	}
+	// Rebase detaches HEAD. Its orig-head file cannot tell us whether
+	// another client has since moved the branch that abort would restore.
+	tip, err := runPullRecoveryGit(ctx, cwd, "show-ref", "--verify", "--hash", p.branch)
+	if err != nil {
+		return fmt.Errorf("could not verify the original branch: %w", err)
+	}
+	if strings.TrimSpace(tip) != p.head {
+		return errors.New("the original branch moved during pull")
 	}
 	return nil
 }

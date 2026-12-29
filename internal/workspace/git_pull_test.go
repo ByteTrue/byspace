@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,10 @@ import (
 )
 
 func divergentPull(t *testing.T) mergeGateFixture {
+	// Give each recovery fixture a fresh rate window independent of earlier tests.
+	t.Setenv("BYSPACE_GIT_MAX_PROCESSES_PER_SECOND", "1000")
+	gitSchedulerOnce = sync.Once{}
+	t.Cleanup(func() { gitSchedulerOnce = sync.Once{} })
 	t.Helper()
 	testutil.IsolateFileGit(t)
 	f := newMergeGateFixture(t)
@@ -324,5 +329,38 @@ exit 1
 	}
 	if got := mergeGateGit(t, f.source, "rev-parse", "MERGE_HEAD"); got != incoming {
 		t.Errorf("MERGE_HEAD=%s", got)
+	}
+}
+
+func TestPullPreservesMovedRebaseBranch(t *testing.T) {
+	f := divergentPull(t)
+	mergeGateGit(t, f.source, "config", "pull.rebase", "true")
+	before, moved := mergeGateHead(t, f.source), mergeGateHead(t, f.target)
+	hooks := t.TempDir()
+	mergeGateGit(t, f.source, "config", "core.hooksPath", filepath.ToSlash(hooks))
+	t.Setenv("PULL_BEFORE", before)
+	t.Setenv("PULL_MOVED", moved)
+	t.Setenv("PULL_RECORD", filepath.ToSlash(filepath.Join(hooks, "record")))
+	// Model an external writer once rebase has detached HEAD.
+	hook := `#!/bin/sh
+if ! git symbolic-ref -q HEAD >/dev/null; then
+    git update-ref refs/heads/feature "$PULL_MOVED" "$PULL_BEFORE" || exit 1
+    git rev-parse refs/heads/feature >"$PULL_RECORD"
+fi
+`
+	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(hook), 0755); err != nil {
+		t.Fatal(err)
+	}
+	err := Pull(t.Context(), f.source)
+	assertPullFile(t, filepath.Join(hooks, "record"), moved+"\n")
+	got := mergeGateGit(t, f.source, "rev-parse", "refs/heads/feature")
+	t.Logf("before=%s external=%s after=%s pull=%v", before, moved, got, err)
+	if got != moved || err == nil || !strings.Contains(err.Error(), "original branch moved") || !strings.Contains(err.Error(), "git status") {
+		t.Fatal("expected refusal with the moved branch intact")
+	}
+	dir := mergeGateGit(t, f.source, "rev-parse", "--absolute-git-dir")
+	assertPullFile(t, filepath.Join(dir, "rebase-merge", "orig-head"), before+"\n")
+	if mergeGateGit(t, f.source, "ls-files", "-u") == "" {
+		t.Fatal("expected pending conflicts")
 	}
 }
