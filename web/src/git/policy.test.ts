@@ -3,7 +3,7 @@ import { normalizeCheckoutPrStatus } from "@/protocol/normalize";
 import { CheckoutPrStatusSchema } from "@/protocol/messages";
 import { i18n } from "@/i18n/i18next";
 
-import { buildGitActions, type BuildGitActionsInput } from "./policy";
+import { buildGitActions, getMenuOnlyGitActions, type BuildGitActionsInput } from "./policy";
 import { deriveMergeCapability, type ForgeSpecificStatusFacts } from "./merge-capability";
 
 type GithubMergeFactsFixture = ForgeSpecificStatusFacts & {
@@ -906,6 +906,40 @@ describe("git-actions-policy", () => {
         ["merge-pr-squash", "merge-pr-merge", "merge-pr-rebase"].includes(action.id),
       ),
     ).toBe(false);
+  });
+
+  it("offers only SHA-preserving GitLab scheduling methods", () => {
+    const actions = buildGitActions(
+      createInput({
+        hasRemote: true,
+        isOnBaseBranch: false,
+        hasPullRequest: true,
+        pullRequestState: "open",
+        pullRequestGithub: {
+          forge: "gitlab",
+          detailedMergeStatus: "ci_still_running",
+          hasConflicts: false,
+          blockingDiscussionsResolved: true,
+          approvalsRequired: 0,
+          approvalsGiven: 0,
+          pipelineStatus: "running",
+          pipelineId: 77,
+          pipelineUrl: null,
+          mergeWhenPipelineSucceeds: false,
+          autoMergeMethods: ["merge", "squash"],
+        },
+      }),
+    );
+    const compact = getMenuOnlyGitActions(actions).map((action) => action.id);
+    expect(compact[0]).toBe("enable-pr-auto-merge-squash");
+    expect(compact.filter((id) => id.startsWith("enable-pr-auto-merge-"))).toEqual([
+      "enable-pr-auto-merge-squash",
+      "enable-pr-auto-merge-merge",
+    ]);
+    const ids = actions.secondary.map((action) => action.id);
+    expect(ids).toContain("enable-pr-auto-merge-squash");
+    expect(ids).toContain("enable-pr-auto-merge-merge");
+    expect(ids).not.toContain("enable-pr-auto-merge-rebase");
   });
 
   it.each([

@@ -23,7 +23,7 @@ func SetAutoMerge(ctx context.Context, cwd string, enabled bool, method string) 
 	if enabled {
 		return mutatePR(ctx, cwd, scheduleMerge, method)
 	}
-	return mutatePR(ctx, cwd, cancelMerge, "")
+	return mutatePR(ctx, cwd, cancelMerge, method)
 }
 
 // Keep lookup, readiness and dispatch inside the same gate as publication.
@@ -40,10 +40,7 @@ func mutatePR(ctx context.Context, cwd string, action prAction, method string) e
 			}
 		}
 		if DetectForge(ctx, cwd) == "gitlab" {
-			if action != mergeNow {
-				return errors.New("GitLab auto-merge is unavailable")
-			}
-			return mergeGitLabMR(ctx, cwd, method)
+			return mutateGitLabMR(ctx, cwd, action, method)
 		}
 		target, err := readMutationTarget(ctx, cwd)
 		if err != nil {

@@ -7,7 +7,7 @@ import { useCallback, useMemo } from "react";
 import { Check, ChevronDown, GitBranch, MoreVertical } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Shortcut } from "@/widgets/shortcut";
-import type { GitAction, GitActions } from "@/git/policy";
+import { getMenuOnlyGitActions, type GitAction, type GitActions } from "@/git/policy";
 import { useGitActionRunner } from "@/git/use-actions";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import type { ShortcutKey } from "@/lib/format-shortcut";
@@ -127,12 +127,7 @@ function GitActionsMenuOnly({ gitActions }: { gitActions: GitActions }) {
   const { t } = useTranslation();
   const runGitAction = useGitActionRunner();
   const archiveShortcutKeys = useShortcutKeys("archive-workspace");
-  const primary = gitActions.primary;
-  const menuOnlyActions = [
-    ...(primary ? [primary] : []),
-    ...gitActions.secondary,
-    ...gitActions.menu,
-  ];
+  const menuOnlyActions = getMenuOnlyGitActions(gitActions);
 
   if (menuOnlyActions.length === 0) return null;
   return (

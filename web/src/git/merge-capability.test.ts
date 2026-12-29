@@ -79,6 +79,7 @@ function gitlabFacts(overrides: Partial<GitlabMergeFactsFixture> = {}): GitlabMe
     pipelineId: null,
     pipelineUrl: null,
     mergeWhenPipelineSucceeds: false,
+    autoMergeMethods: ["merge", "squash"],
     ...overrides,
   };
 }
@@ -214,12 +215,23 @@ describe("deriveMergeCapability (gitlab)", () => {
 
   it("reflects merge-when-pipeline-succeeds as an enabled auto-merge", () => {
     const enabled = deriveMergeCapability(
-      gitlabFacts({ mergeWhenPipelineSucceeds: true, pipelineStatus: "running" }),
+      gitlabFacts({
+        mergeWhenPipelineSucceeds: true,
+        canCancelAutoMerge: true,
+        pipelineStatus: "running",
+      }),
     );
     expect(enabled?.autoMergeEnabled).toBe(true);
     expect(enabled?.canDisableAutoMerge).toBe(true);
     expect(enabled?.canEnableAutoMerge).toBe(false);
     expect(deriveMergeCapability(gitlabFacts())?.autoMergeEnabled).toBe(false);
+  });
+
+  it("requires a verified, non-conflicting GitLab schedule", () => {
+    const conflict = gitlabFacts({ pipelineStatus: "running", hasConflicts: true });
+    const unknown = gitlabFacts({ pipelineStatus: "running", autoMergeMethods: [] });
+    expect(deriveMergeCapability(conflict)?.canEnableAutoMerge).toBe(false);
+    expect(deriveMergeCapability(unknown)?.canEnableAutoMerge).toBe(false);
   });
 
   it("can enable auto-merge only while a pipeline is still in flight", () => {

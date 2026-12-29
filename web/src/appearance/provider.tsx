@@ -6,6 +6,9 @@ import { resolveSyntaxColors } from "@/highlight/themes";
 import { DEFAULT_UI_BASE_FONT_SIZE, useAppSettings, type AppSettings } from "@/hooks/use-settings";
 import { useResolvedColorScheme } from "@/app/color-scheme";
 import { useThemeObject } from "@/app/theme-object";
+import { MAX_CONTENT_WIDTH } from "@/constants/layout";
+
+const CONVERSATION_WIDTH = { default: `${MAX_CONTENT_WIDTH}px`, wide: "1200px", full: "none" };
 
 const DARK_VARIANT_CLASSES: Partial<Record<AppSettings["theme"], string>> = {
   zinc: "theme-zinc",
@@ -60,6 +63,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     for (const [step, size] of UI_TEXT_STEPS) {
       root.style.setProperty(`--ui-text-${step}`, `${Math.round(size * ratio)}px`);
     }
+    root.style.setProperty("--conversation-max-width", CONVERSATION_WIDTH[settings.contentWidth]);
     root.style.setProperty("--content-font-size", `${settings.contentFontSize}px`);
     root.style.setProperty("--code-font-size", `${settings.codeFontSize}px`);
     setOptionalProperty("--app-font-sans", settings.uiFontFamily.trim());
@@ -67,6 +71,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   }, [
     isLoading,
     settings.uiBaseFontSize,
+    settings.contentWidth,
     settings.contentFontSize,
     settings.codeFontSize,
     settings.uiFontFamily,

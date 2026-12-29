@@ -42,7 +42,7 @@ import {
   X,
 } from "lucide-react";
 import * as Clipboard from "@/platform/clipboard";
-import { FOOTER_HEIGHT, MAX_CONTENT_WIDTH } from "@/constants/layout";
+import { FOOTER_HEIGHT } from "@/constants/layout";
 import {
   AgentControls,
   DraftAgentControls,
@@ -2238,7 +2238,7 @@ function ComposerContentImpl({
         <AttachmentLightbox source={lightboxSource} onClose={handleLightboxClose} />
         {/* Input area */}
         <div className={inputAreaContainerClassName} style={INPUT_AREA_STYLE}>
-          <div className="flex w-full shrink flex-col gap-3" style={INPUT_AREA_CONTENT_STYLE}>
+          <div className="flex w-full max-w-(--conversation-max-width) shrink flex-col gap-3">
             {queueList}
             {sendError && (
               <span role="alert" className="text-sm text-destructive">
@@ -2356,7 +2356,6 @@ function ComposerContentImpl({
 }
 
 const INPUT_AREA_STYLE: CSSProperties = { minHeight: FOOTER_HEIGHT };
-const INPUT_AREA_CONTENT_STYLE: CSSProperties = { maxWidth: MAX_CONTENT_WIDTH };
 
 const ThemedGitPullRequest = withTheme(GitPullRequest);
 const ThemedCircleDot = withTheme(CircleDot);

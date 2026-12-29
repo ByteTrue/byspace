@@ -50,7 +50,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { useRevealedText } from "@/agent-stream/use-revealed-text";
 import { useFileExplorerActions } from "@/file-explorer/use-file-explorer-actions";
 import { useLoadOlderAgentHistory } from "@/agent-stream/use-load-older-agent-history";
-import { useSettings } from "@/hooks/use-settings";
+import { useAppSettings } from "@/hooks/use-settings";
 import {
   expandsThinking,
   expandsToolDetail,
@@ -438,9 +438,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     ref,
   ) {
     const { t } = useTranslation();
-    const timelineDetailLevel = useSettings((settings) => settings.timelineDetailLevel);
+    const { timelineDetailLevel, chatOutlineEnabled, contentWidth } = useAppSettings().settings;
     const toolCallDetailLevel = toToolCallDetailLevel(timelineDetailLevel);
-    const chatOutlineEnabled = useSettings((settings) => settings.chatOutlineEnabled);
     const viewportRef = useRef<StreamViewportHandle | null>(null);
     const pendingOptimisticMessageIds = useMemo(
       () => new Set(pendingMessageSubmissions.map((submission) => submission.optimisticMessageId)),
@@ -1351,6 +1350,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           <MessageOuterSpacingProvider disableOuterSpacing>
             {streamRenderStrategy.render({
               agentId,
+              contentWidth,
               segments: renderModel.segments,
               historyRowRevision,
               liveHeadRowRevision,
@@ -1861,8 +1861,7 @@ function PermissionRequestCard({
   );
 }
 
-// One column of the conversation: 820px wide at most, centred, 8px gutters.
-const CONTENT_COLUMN = "mx-auto w-full max-w-[820px] px-2";
+const CONTENT_COLUMN = "mx-auto w-full max-w-(--conversation-max-width) px-2";
 const EMPTY_STATE = cn("flex flex-1 flex-col items-center justify-center py-12", CONTENT_COLUMN);
 
 interface StreamItemWrapperProps {

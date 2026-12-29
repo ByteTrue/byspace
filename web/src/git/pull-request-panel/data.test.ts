@@ -566,7 +566,11 @@ describe("mapPrPaneData", () => {
       "gitlab",
     );
 
-    expect(data?.forgeSpecific).toEqual({ ...gitlabFacts, mergeStatus: null });
+    expect(data?.forgeSpecific).toEqual({
+      ...gitlabFacts,
+      mergeStatus: null,
+      canCancelAutoMerge: false,
+    });
   });
 
   it("omits forgeSpecific when the status carries no native facts", () => {

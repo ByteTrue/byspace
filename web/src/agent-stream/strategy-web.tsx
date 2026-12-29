@@ -8,6 +8,7 @@ import React, {
   useState,
 } from "react";
 import { measureElement as measureVirtualElement, useVirtualizer } from "@tanstack/react-virtual";
+import { useIsFocused } from "@/platform/route-focus";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
 import { Spinner } from "@/ui/spinner";
 import { useStableEvent } from "@/lib/use-stable-event";
@@ -36,10 +37,17 @@ interface CreateWebStreamStrategyInput {
   isMobileBreakpoint: boolean;
 }
 
-interface HistoryStartPrependAnchor {
-  progressKey: string;
+interface RowAnchor {
   rowId: string;
   viewportOffset: number;
+}
+
+interface HistoryStartPrependAnchor extends RowAnchor {
+  progressKey: string;
+}
+
+interface ReadingAnchor extends RowAnchor {
+  width: StreamRenderInput["contentWidth"];
 }
 
 type ScrollBehaviorLike = "auto" | "smooth";
@@ -103,9 +111,10 @@ function isScrollContainerAtBottom(
 }
 
 function isScrollContainerMeasurable(
-  scrollContainer: Pick<HTMLElement, "clientHeight" | "scrollHeight">,
+  scrollContainer: Pick<HTMLElement, "clientWidth" | "clientHeight" | "scrollHeight">,
 ): boolean {
-  return scrollContainer.clientHeight > 0 && scrollContainer.scrollHeight > 0;
+  const hasViewport = scrollContainer.clientWidth > 0 && scrollContainer.clientHeight > 0;
+  return hasViewport && scrollContainer.scrollHeight > 0;
 }
 
 function isEditableEventTarget(target: EventTarget | null): boolean {
@@ -268,6 +277,7 @@ function isScrollContainerOverscrolledPastBottom(
 function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: boolean }) {
   const {
     segments: inputSegments,
+    contentWidth,
     historyRowRevision,
     liveHeadRowRevision,
     boundary,
@@ -470,18 +480,11 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     setHistoryStartPaginationState(rearmed);
     evaluateHistoryStart();
   });
-  const applyHistoryStartPrependAnchor = useStableEvent(() => {
+  const restoreRowOffset = useStableEvent((anchor: RowAnchor) => {
     const scrollContainer = scrollContainerRef.current;
     const contentNode = contentRef.current;
-    const anchor = historyStartPrependAnchorRef.current;
-    if (
-      !scrollContainer ||
-      !contentNode ||
-      !anchor ||
-      !historyStartPrependAnchorActiveRef.current
-    ) {
-      return;
-    }
+    if (!scrollContainer || !contentNode) return;
+    if (!isScrollContainerMeasurable(scrollContainer)) return;
     const anchorElement = findHistoryRowElement(contentNode, anchor.rowId);
     if (!anchorElement) {
       return;
@@ -490,6 +493,10 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       anchorElement.getBoundingClientRect().top - scrollContainer.getBoundingClientRect().top;
     scrollContainer.scrollTop += viewportOffset - anchor.viewportOffset;
     lastKnownScrollTopRef.current = scrollContainer.scrollTop;
+  });
+  const applyHistoryStartPrependAnchor = useStableEvent(() => {
+    const anchor = historyStartPrependAnchorRef.current;
+    if (anchor && historyStartPrependAnchorActiveRef.current) restoreRowOffset(anchor);
   });
   const scheduleHistoryStartPrependSettle = useStableEvent(() => {
     let scheduler = historyStartSettleSchedulerRef.current;
@@ -674,22 +681,34 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     scheduleStickToBottom();
   }, [cancelPendingStickToBottom, scheduleStickToBottom, scrollMessagesToBottom]);
 
+  const readingAnchor = useRef<ReadingAnchor | null>(null);
+
+  // Settings hides the retained workspace. Restore the row before the first
+  // visible paint, once wrapping at the new width can be measured.
+  const focused = useIsFocused();
+  useLayoutEffect(() => {
+    const anchor = readingAnchor.current;
+    const readingHistory = focused && isActive && !followOutputRef.current;
+    const widthChanged = anchor && anchor.width !== contentWidth;
+    if (readingHistory && widthChanged) restoreRowOffset(anchor);
+  }, [focused, isActive, contentWidth, restoreRowOffset]);
+
   // Rows are laid out in DOM order, virtualized block first, so the first row whose bottom
   // clears the reading line is the one the reader is looking at.
   const reportReadingPosition = useStableEvent(() => {
     if (!isActiveRef.current) {
       return;
     }
-    if (!onReadingPositionChange) {
-      return;
-    }
     const scrollContainer = scrollContainerRef.current;
     const contentNode = contentRef.current;
     if (!scrollContainer || !contentNode) {
-      onReadingPositionChange(null);
+      onReadingPositionChange?.(null);
       return;
     }
-    const readingLine = scrollContainer.getBoundingClientRect().top + READING_POSITION_OFFSET_PX;
+    if (!isScrollContainerMeasurable(scrollContainer)) return;
+    readingAnchor.current = null;
+    const top = scrollContainer.getBoundingClientRect().top;
+    const readingLine = top + READING_POSITION_OFFSET_PX;
     let readingRowId: string | null = null;
     for (const element of contentNode.querySelectorAll<HTMLElement>("[data-history-row-id]")) {
       const rowId = element.dataset.historyRowId;
@@ -697,11 +716,14 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
         continue;
       }
       readingRowId = rowId;
-      if (element.getBoundingClientRect().bottom > readingLine) {
-        break;
+      const bounds = element.getBoundingClientRect();
+      if (bounds.bottom <= readingLine) continue;
+      if (!followOutputRef.current) {
+        readingAnchor.current = { rowId, viewportOffset: bounds.top - top, width: contentWidth };
       }
+      break;
     }
-    onReadingPositionChange(readingRowId);
+    onReadingPositionChange?.(readingRowId);
   });
 
   const updateScrollMetrics = useCallback(() => {

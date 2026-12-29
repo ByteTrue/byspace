@@ -107,6 +107,8 @@ export const MIN_CODE_FONT_SIZE = 9;
 export const MAX_CODE_FONT_SIZE = 22; // line-height 1.5×22=33 stays safe
 export const MAX_FONT_FAMILY_LENGTH = 200;
 
+export const CONTENT_WIDTHS = ["default", "wide", "full"] as const;
+
 export interface AppSettings {
   notifications: NotificationPreferences;
   theme: ThemePreference;
@@ -118,6 +120,7 @@ export interface AppSettings {
   uiFontFamily: string; // "" = platform default UI stack
   monoFontFamily: string; // "" = platform default mono stack
   uiBaseFontSize: number; // clamped px, platform default 14 or 15
+  contentWidth: (typeof CONTENT_WIDTHS)[number];
   contentFontSize: number; // clamped px, platform default 15 or 16
   codeFontSize: number; // clamped px, default 12
   syntaxTheme: SyntaxThemeId; // default "one"
@@ -176,6 +179,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   uiFontFamily: "",
   monoFontFamily: "",
   uiBaseFontSize: DEFAULT_UI_BASE_FONT_SIZE,
+  contentWidth: "default",
   contentFontSize: DEFAULT_CONTENT_FONT_SIZE,
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
   syntaxTheme: "one",
@@ -239,6 +243,7 @@ const StoredAppSettingsSchema = z
     uiBaseFontSize: clampedNumber(MIN_UI_BASE_FONT_SIZE, MAX_UI_BASE_FONT_SIZE).catch(
       DEFAULT_UI_BASE_FONT_SIZE,
     ),
+    contentWidth: z.enum(CONTENT_WIDTHS).catch("default"),
     contentFontSize: clampedNumber(MIN_CONTENT_FONT_SIZE, MAX_CONTENT_FONT_SIZE).catch(
       DEFAULT_CONTENT_FONT_SIZE,
     ),

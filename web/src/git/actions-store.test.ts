@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DaemonConnection, type WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { queryClient as appQueryClient } from "@/data/query-client";
+import { checkoutPrStatusQueryKey } from "@/git/query-keys";
 import { useSessionStore } from "@/stores/session-store";
 import {
   __resetCheckoutGitActionsStoreForTests,
@@ -236,6 +237,21 @@ describe("checkout-git-actions-store", () => {
         .getState()
         .getStatus({ serverId, cwd, actionId: "discard-changes" }),
     ).toBe("success");
+  });
+
+  it("refreshes checkout state when an auto-merge response is lost", async () => {
+    const connection = new FakeWorkspaceGitConnection({
+      checkoutForgeSetAutoMerge: async () => {
+        throw new Error("lost response");
+      },
+    });
+    useSessionStore.getState().initializeSession(serverId, connection);
+    const status = checkoutPrStatusQueryKey(serverId, cwd);
+    appQueryClient.setQueryData(status, { mergeWhenPipelineSucceeds: true });
+    await expect(
+      useCheckoutGitActionsStore.getState().disablePrAutoMerge({ serverId, cwd }),
+    ).rejects.toThrow("lost response");
+    expect(appQueryClient.getQueryState(status)?.isInvalidated).toBe(true);
   });
 
   // The daemon ships with the app, so auto-merge is one unconditional forge RPC. The legacy GitHub

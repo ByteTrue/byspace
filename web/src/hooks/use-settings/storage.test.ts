@@ -36,6 +36,27 @@ function makeDeps(
 }
 
 describe("loadAppSettingsFromStorage", () => {
+  it("defaults the conversation width independently of existing preferences", async () => {
+    const deps = makeDeps({
+      storage: createInMemoryKeyValueStorage({
+        [APP_SETTINGS_KEY]: JSON.stringify({ theme: "dark", contentWidth: "unknown" }),
+      }),
+    });
+    expect(await loadAppSettingsFromStorage(deps)).toMatchObject({
+      theme: "dark",
+      contentWidth: "default",
+    });
+    await saveAppSettings({
+      queryClient: new QueryClient(),
+      deps,
+      updates: { contentWidth: "wide" },
+    });
+    expect(await loadAppSettingsFromStorage(deps)).toMatchObject({
+      theme: "dark",
+      contentWidth: "wide",
+    });
+  });
+
   it("preserves a persisted steer send behavior", async () => {
     const deps = makeDeps({
       storage: createInMemoryKeyValueStorage({
