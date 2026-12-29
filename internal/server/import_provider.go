@@ -55,24 +55,19 @@ func (s *Server) importProviderTranscript(provider, handle, requestedCwd string)
 	if cwd == "" {
 		return importedTranscript{}, errors.New("the Claude transcript does not record a working directory")
 	}
-	_, ws, err := s.ensureWorkspaceForCwd(cwd)
-	if err != nil {
-		return importedTranscript{}, err
-	}
 	lastActivity := time.Now().UTC().Format(time.RFC3339Nano)
 	if info, statErr := os.Stat(transcript); statErr == nil {
 		lastActivity = info.ModTime().UTC().Format(time.RFC3339Nano)
 	}
 	return importedTranscript{
 		record: store.AgentRecord{
-			ID:          newAgentID(),
-			Provider:    provider,
-			Cwd:         cwd,
-			WorkspaceID: ws.WorkspaceID,
-			CreatedAt:   time.Now().UTC().Format(time.RFC3339Nano),
-			UpdatedAt:   lastActivity,
-			Title:       &title,
-			LastStatus:  "idle",
+			ID:         newAgentID(),
+			Provider:   provider,
+			Cwd:        cwd,
+			CreatedAt:  time.Now().UTC().Format(time.RFC3339Nano),
+			UpdatedAt:  lastActivity,
+			Title:      &title,
+			LastStatus: "idle",
 			Persistence: &store.AgentPersistenceHandle{
 				Provider:  provider,
 				SessionID: descriptor.ProviderHandleID,
@@ -123,15 +118,7 @@ func (s *Server) reopenArchivedImport(ctx context.Context, original store.AgentR
 		return nil, errors.New("archived agent changed before import")
 	}
 	rec := original.Clone()
-	if strings.TrimSpace(rec.Cwd) != "" {
-		_, ws, err := s.ensureWorkspaceForCwd(rec.Cwd)
-		if err != nil {
-			return nil, err
-		}
-		if ws.WorkspaceID != "" {
-			rec.WorkspaceID = ws.WorkspaceID
-		}
-	}
+	// The archived record owns the session. A shared checkout cannot identify it.
 	cfg, err := s.nativeArchiveLaunchConfig(rec)
 	if err != nil {
 		return nil, err
@@ -253,20 +240,15 @@ func (s *Server) importHandleOnlyRecord(provider, handle, requestedCwd string) (
 	if cwd == "" {
 		return importedTranscript{}, errors.New("an import needs the working directory of the session")
 	}
-	_, ws, err := s.ensureWorkspaceForCwd(cwd)
-	if err != nil {
-		return importedTranscript{}, err
-	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	return importedTranscript{
 		record: store.AgentRecord{
-			ID:          newAgentID(),
-			Provider:    provider,
-			Cwd:         cwd,
-			WorkspaceID: ws.WorkspaceID,
-			CreatedAt:   now,
-			UpdatedAt:   now,
-			LastStatus:  "idle",
+			ID:         newAgentID(),
+			Provider:   provider,
+			Cwd:        cwd,
+			CreatedAt:  now,
+			UpdatedAt:  now,
+			LastStatus: "idle",
 			Persistence: &store.AgentPersistenceHandle{
 				Provider:     provider,
 				SessionID:    trimmed,

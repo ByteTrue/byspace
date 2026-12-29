@@ -27,3 +27,5 @@ func TestScopedExplorerDeletesOnlyJunction(t *testing.T) {
 		return cmd.Run()
 	})
 }
+
+func TestSessionScopeAgentMutations(t *testing.T) { testScopedAgentMutations(t, checkoutJunction) }

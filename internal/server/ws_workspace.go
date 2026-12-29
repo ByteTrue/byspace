@@ -556,11 +556,38 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		}
 		handle = descriptor.ProviderHandleID
 	}
-	if s.providerSessionAlreadyImported(provider, handle) {
-		failImport(fmt.Sprintf("Provider session is already imported: %s", handle))
-		return
+	checker := s.scopeCheckerForRequest(ctx, sink)
+	deny := func() { s.denyAgentTarget(ctx, sink, req.Type, req.RequestID) }
+	var archived *store.AgentRecord
+	if checker != nil {
+		var ok bool
+		archived, ok = checker.importOwner(provider, handle, strings.TrimSpace(req.WorkspaceID))
+		if !ok {
+			deny()
+			return
+		}
+		if req.Type == "agent.resume.request" {
+			if archived == nil || req.Handle == nil || req.Handle.Provider != provider || archived.Persistence.SessionID != req.Handle.SessionID {
+				deny()
+				return
+			}
+		}
+		if archived == nil && strings.TrimSpace(req.Cwd) != "" {
+			id, ok := checker.agentWorkspace(req.WorkspaceID, strings.TrimSpace(req.Cwd))
+			if !ok {
+				deny()
+				return
+			}
+			req.WorkspaceID = id
+		}
+	} else {
+		if s.providerSessionAlreadyImported(provider, handle) {
+			failImport(fmt.Sprintf("Provider session is already imported: %s", handle))
+			return
+		}
+		archived = s.archivedProviderSession(provider, handle)
 	}
-	if archived := s.archivedProviderSession(provider, handle); archived != nil {
+	if archived != nil {
 		reopened, err := s.reopenArchivedImport(ctx, *archived, req.Overrides)
 		if err != nil {
 			failImport(err.Error())
@@ -590,22 +617,16 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		if cwd == "" {
 			cwd = desc.Cwd
 		}
-		_, ws, err := s.ensureWorkspaceForCwd(cwd)
-		if err != nil {
-			failImport(err.Error())
-			return
-		}
 		now := time.Now().UTC().Format(time.RFC3339Nano)
 		rec = store.AgentRecord{
-			ID:          newAgentID(),
-			Provider:    provider,
-			Cwd:         cwd,
-			WorkspaceID: ws.WorkspaceID,
-			CreatedAt:   now,
-			UpdatedAt:   desc.LastActivityAt,
-			Title:       desc.Title,
-			Labels:      importLabels(req.Labels),
-			LastStatus:  "idle",
+			ID:         newAgentID(),
+			Provider:   provider,
+			Cwd:        cwd,
+			CreatedAt:  now,
+			UpdatedAt:  desc.LastActivityAt,
+			Title:      desc.Title,
+			Labels:     importLabels(req.Labels),
+			LastStatus: "idle",
 			Config: &store.AgentConfig{
 				Model:            desc.Model,
 				ThinkingOptionID: desc.ThinkingOptionID,
@@ -631,11 +652,6 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 				failImport("an import needs the working directory of the session")
 				return
 			}
-			_, ws, err := s.ensureWorkspaceForCwd(cwd)
-			if err != nil {
-				failImport(err.Error())
-				return
-			}
 			now := time.Now().UTC().Format(time.RFC3339Nano)
 			updated := strings.TrimSpace(desc.LastActivityAt)
 			if updated == "" {
@@ -650,15 +666,14 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 				title = &value
 			}
 			rec = store.AgentRecord{
-				ID:          newAgentID(),
-				Provider:    provider,
-				Cwd:         cwd,
-				WorkspaceID: ws.WorkspaceID,
-				CreatedAt:   now,
-				UpdatedAt:   updated,
-				Title:       title,
-				Labels:      importLabels(req.Labels),
-				LastStatus:  "idle",
+				ID:         newAgentID(),
+				Provider:   provider,
+				Cwd:        cwd,
+				CreatedAt:  now,
+				UpdatedAt:  updated,
+				Title:      title,
+				Labels:     importLabels(req.Labels),
+				LastStatus: "idle",
 				Persistence: &store.AgentPersistenceHandle{
 					Provider:     provider,
 					SessionID:    sessionID,
@@ -686,8 +701,22 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		history = imported.history
 	}
 
-	if strings.TrimSpace(req.WorkspaceID) != "" {
-		rec.WorkspaceID = strings.TrimSpace(req.WorkspaceID)
+	rec.WorkspaceID = strings.TrimSpace(req.WorkspaceID)
+	if checker != nil {
+		id, ok := checker.agentWorkspace(rec.WorkspaceID, rec.Cwd)
+		if !ok {
+			deny()
+			return
+		}
+		rec.WorkspaceID = id
+	}
+	if rec.WorkspaceID == "" {
+		_, ws, err := s.ensureWorkspaceForCwd(rec.Cwd)
+		if err != nil {
+			failImport(err.Error())
+			return
+		}
+		rec.WorkspaceID = ws.WorkspaceID
 	}
 	sess, agentRecord, err := s.prepareImportedSession(ctx, rec, req.Overrides)
 	if err != nil {
