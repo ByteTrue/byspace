@@ -1,6 +1,8 @@
 package server
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/chief"
@@ -157,6 +159,61 @@ func TestChiefReviewKeepsWebDeliveryPolicy(t *testing.T) {
 	}
 }
 
+// Sample only after the wait fails. The fixture can omit a Worker start, so
+// an unrecorded turn alone doesn't prove rejection. Check the receipt too.
+func reviewPromptDiagnostic(srv *Server, main, id string, target *inboxSession) string {
+	worker, loaded := srv.snapshotAgentRuntime(id)
+	completed := false
+	if loaded {
+		turn, _ := worker.runtime.turns.lookup("build")
+		completed = turn.state == turnCompleted
+	}
+	mail := "absent"
+	items, err := srv.Store().ListChiefInbox(nil) // Skip pruning during diagnosis.
+	if err != nil {
+		mail = "unreadable"
+	}
+	for _, item := range items {
+		if item.AgentID == id && item.TurnID == "build" && item.Kind == "completed" {
+			mail = item.State
+			if item.ChiefID != main {
+				mail = "other-chief"
+			}
+			break
+		}
+	}
+	b := srv.chief
+	b.inbox.mu.Lock()
+	again, draining := b.inbox.draining[main]
+	b.inbox.mu.Unlock()
+	current, present := srv.snapshotAgentRuntime(main)
+	return fmt.Sprintf("workerLoaded=%t workerRunning=%t buildCompleted=%t mail=%s draining=%t queuedWake=%t chiefLoaded=%t sameSession=%t running=%t admitted=%d settling=%d transition=%t stream=%t",
+		loaded, worker.agentRecord.LastStatus == "running", completed, mail, draining, again,
+		present, current.session == target, current.agentRecord.LastStatus == "running",
+		current.admittedPrompts, current.settlingTurns, current.transition != nil, b.hasActiveStream(main))
+}
+
+func TestChiefReviewPromptTimeoutDiagnostic(t *testing.T) {
+	srv, target, worker, main := inboxFixture(t)
+	target.event("started", "private-chat")
+	worker.event("started", "private-work")
+	worker.event("completed", "build") // Rejected while a different turn owns the Worker.
+	got := reviewPromptDiagnostic(srv, main, "worker", target)
+	if !strings.Contains(got, "workerRunning=true buildCompleted=false mail=absent") || strings.Contains(got, "private") {
+		t.Fatalf("rejected completion: %s", got)
+	}
+	worker.event("completed", "private-work")
+	worker.event("started", "build")
+	worker.event("completed", "build")
+	got = reviewPromptDiagnostic(srv, main, "worker", target)
+	if !strings.Contains(got, "workerRunning=false buildCompleted=true mail=pending") || !strings.Contains(got, "sameSession=true running=true") {
+		t.Fatalf("busy Chief: %s", got)
+	}
+	if got := reviewPromptDiagnostic(srv, main, "worker", worker); !strings.Contains(got, "sameSession=false") {
+		t.Fatalf("wrong session: %s", got)
+	}
+}
+
 func TestChiefReviewInheritsInitiatingTurnDuringRebind(t *testing.T) {
 	srv, target, _, main := inboxFixture(t)
 	srv.chief.handleTelegramPrompt(&fakeChiefCommandPlatform{}, &chief.TelegramMessage{
@@ -174,5 +231,6 @@ func TestChiefReviewInheritsInitiatingTurnDuringRebind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	target.onTimeout = func() string { return reviewPromptDiagnostic(srv, main, id, target) }
 	finishReview(t, target, worker.session.(*inboxSession), deliveries, "42/7: Report")
 }

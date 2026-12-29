@@ -24,6 +24,7 @@ type inboxSession struct {
 	prompts     chan string
 	permission  atomic.Pointer[string]
 	onFinalText func()
+	onTimeout   func() string
 }
 
 func (s *inboxSession) GetState(context.Context) (*sdk.SessionState, error) {
@@ -96,6 +97,9 @@ func nextInboxPrompt(t *testing.T, s *inboxSession) string {
 	case p := <-s.prompts:
 		return p
 	case <-time.After(3 * time.Second):
+		if s.onTimeout != nil {
+			t.Log(s.onTimeout())
+		}
 		t.Fatal("no inbox turn")
 	}
 	return ""
