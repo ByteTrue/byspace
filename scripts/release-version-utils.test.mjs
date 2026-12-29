@@ -1,4 +1,5 @@
-import { preTagDecision, readEvidence } from "./release-reads.mjs";
+import { nativeExecution, workflow as armWorkflow } from "./native-ci.fixture.mjs";
+import { preTagDecision, readEvidence, verifyFullCi } from "./release-reads.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { collect, report } from "./ci-health.mjs";
@@ -298,6 +299,7 @@ function execution(attempt = 1) {
       completed_at: "2026-01-01T00:00:10Z",
     });
   }
+  nativeExecution(sample.jobs);
   return sample;
 }
 
@@ -353,7 +355,12 @@ test("failed-only retries require an unbroken execution history for copied succe
 
 test("only explicit daily routing permits a skipped job to request full CI", () => {
   const sample = execution();
-  sample.jobs[1].conclusion = "skipped";
+  Object.assign(sample.jobs[1], {
+    conclusion: "skipped",
+    runner_id: null,
+    runner_name: null,
+    steps: [],
+  });
   assert.equal(verifyExecutionHistory(sample), "indeterminate");
   const markers = sample.jobs[0].steps;
   markers[0].conclusion = "skipped";
@@ -367,6 +374,7 @@ test("attempt reads require the same run and verified original execution", async
   const { sha, run, jobs, history } = retrySample();
   const [first] = history;
   const responses = new Map([
+    [`contents/.github/workflows/ci.yml?ref=${sha}`, armWorkflow],
     ["actions/runs/42/attempts/2/jobs?per_page=100&page=1", { jobs, total_count: jobs.length }],
     ["actions/runs/42/attempts/1", first.run],
     [
@@ -382,24 +390,36 @@ test("attempt reads require the same run and verified original execution", async
   await assert.rejects(readEvidence({ api, sha, run }), /Require a full rerun/);
 });
 
-test("pre-tag decisions wait, dispatch once and require full evidence even with zero wait", async () => {
-  const { sha, run, jobs } = execution();
+function pushAndDispatch({ sha, run, jobs }) {
   const dispatch = { ...run, id: 43, event: "workflow_dispatch" };
-  const copy = structuredClone(jobs);
-  for (const job of copy) {
+  const dispatchJobs = execution().jobs;
+  for (const job of dispatchJobs) {
     job.id += 100;
     job.run_id = 43;
   }
   const responses = new Map([
+    [`contents/.github/workflows/ci.yml?ref=${sha}`, armWorkflow],
     ["actions/runs/42/attempts/1/jobs?per_page=100&page=1", { jobs, total_count: jobs.length }],
     [
       "actions/runs/43/attempts/1/jobs?per_page=100&page=1",
-      { jobs: copy, total_count: copy.length },
+      { jobs: dispatchJobs, total_count: dispatchJobs.length },
     ],
     ["actions/runs/42", run],
     ["actions/runs/43", dispatch],
   ]);
-  const api = (path) => responses.get(path);
+  const runs = [run];
+  function api(path) {
+    if (path === `actions/runs?head_sha=${sha}&per_page=100&page=1`)
+      return { workflow_runs: runs, total_count: runs.length };
+    assert.ok(responses.has(path), path);
+    return responses.get(path);
+  }
+  return { api, runs, dispatch, dispatchJobs };
+}
+
+test("pre-tag decisions wait, dispatch once and require full evidence even with zero wait", async () => {
+  const { sha, run, jobs } = execution();
+  const { api, dispatch, dispatchJobs } = pushAndDispatch({ sha, run, jobs });
   const push = { sha, api, runs: [run] };
   assert.equal(await preTagDecision({ ...push, runs: [] }), "wait");
   assert.equal(await preTagDecision(push), "tag");
@@ -409,13 +429,119 @@ test("pre-tag decisions wait, dispatch once and require full evidence even with 
   await assert.rejects(preTagDecision({ ...push, runs: [run, failed] }), /cancelled/);
   jobs[0].steps[0].conclusion = "skipped";
   jobs[0].steps[1].conclusion = "success";
-  jobs[2].conclusion = "skipped";
+  Object.assign(jobs[2], { conclusion: "skipped", runner_id: null, runner_name: null, steps: [] });
   assert.equal(await preTagDecision(push), "dispatch");
   assert.equal(await preTagDecision({ ...push, requested: true }), "wait");
   assert.equal(await preTagDecision({ ...push, noWait: true }), "dispatch");
   const both = { ...push, runs: [run, dispatch] };
   assert.equal(await preTagDecision(both), "tag");
   assert.equal(await preTagDecision({ ...both, noWait: true }), "wait");
-  copy[2].runner_id = 0;
+  dispatchJobs[2].runner_id = 0;
   await assert.rejects(preTagDecision(both), /Require a full rerun/);
+});
+
+// #493 returned one literal name per skipped matrix. Give this synthetic
+// push the explicit daily markers that the historical run did not have.
+function dailyPush() {
+  const sample = execution();
+  sample.jobs[0].steps[0].conclusion = "skipped";
+  sample.jobs[0].steps[1].conclusion = "success";
+  const templates = [
+    "go-tests (linux-server-${{ matrix.shard }})",
+    "go-tests (${{ matrix.shard }})",
+    "go-tests (windows-latest, ${{ matrix.shard }})",
+    "playwright (shard ${{ matrix.shard }}/${{ strategy.job-total }})",
+  ];
+  const names = [
+    "typecheck",
+    "lint",
+    "go-tests",
+    "go-tests (macOS)",
+    "app-tests",
+    "build-e2e",
+    ...templates,
+  ];
+  sample.jobs = sample.jobs.slice(0, 12);
+  for (const [index, name] of names.entries()) {
+    Object.assign(sample.jobs[index + 2], {
+      name,
+      conclusion: "skipped",
+      runner_id: null,
+      runner_name: null,
+      steps: [],
+    });
+  }
+  return sample;
+}
+
+test("only daily pushes can report whole skipped matrices as literal job names", () => {
+  assert.equal(verifyExecutionHistory(dailyPush()), "daily");
+  for (const mutate of [
+    (s) => s.jobs.pop(),
+    (s) => s.jobs.splice(3, 1),
+    (s) => s.jobs.push({ ...s.jobs[8], id: 200 }),
+    (s) => s.jobs.push({ ...s.jobs[8], id: 200, name: "go-tests (linux-server-1)" }),
+    (s) => (s.jobs[8].name += " "),
+    (s) => (s.jobs[8].runner_id = 10),
+    (s) => (s.jobs[8].conclusion = "success"),
+    (s) => (s.jobs[4] = execution().jobs[4]),
+    (s) => (s.jobs[0] = execution().jobs[0]),
+    (s) => (s.run.event = "workflow_dispatch"),
+  ]) {
+    const sample = dailyPush();
+    mutate(sample);
+    assert.equal(verifyExecutionHistory(sample), "indeterminate", String(mutate));
+  }
+});
+
+test("native execution requires the ARM guard and each ordered Mac test", () => {
+  for (const mutate of [
+    (job) => (job.labels = ["macos-15-intel"]),
+    (job) => (job.runner_id = 0),
+    (job) => (job.steps[1].name = "Verify architecture"),
+    (job) => (job.steps[1].conclusion = "skipped"),
+    (job) => (job.steps[4].started_at = job.started_at),
+    (job) => job.steps[5].number++,
+    (job) => job.steps.push(job.steps[7]),
+    (job) => (job.steps[7].completed_at = "2026-01-01T00:00:11Z"),
+    ...[4, 5, 6, 7].map((i) => (job) => (job.steps[i].conclusion = "skipped")),
+  ]) {
+    const sample = execution();
+    mutate(nativeExecution(sample.jobs));
+    assert.equal(verifyExecutionHistory(sample), "indeterminate", String(mutate));
+  }
+  const retry = retrySample();
+  nativeExecution(retry.history[0].jobs).labels = ["macos-15-intel"];
+  assert.equal(verifyExecutionHistory(retry), "indeterminate");
+});
+
+test("read-only admission needs a successful push and complete native proof at one SHA", async () => {
+  const push = dailyPush();
+  const { sha } = push;
+  const { api, runs, dispatch, dispatchJobs } = pushAndDispatch(push);
+  function check() {
+    return verifyFullCi({ api, sha });
+  }
+  await assert.rejects(check(), /full CI/);
+  runs.push(dispatch);
+  await check();
+  runs.shift();
+  await assert.rejects(check(), /full CI/);
+  runs.push({ ...push.run, conclusion: "cancelled" });
+  await assert.rejects(check(), /cancelled/);
+  runs[1] = { ...push.run, head_sha: "b".repeat(40) };
+  await assert.rejects(check(), /full CI/);
+  runs[1] = push.run;
+  dispatchJobs[0].steps = [];
+  await assert.rejects(check(), /CI evidence/);
+});
+
+test("current evidence cannot redefine the full inventory or hide an assigned runner as skipped", () => {
+  const full = execution();
+  full.jobs = full.jobs.filter((job) => job.name !== "go-tests (macOS)");
+  full.expectedJobs = full.jobs.map((job) => job.name);
+  assert.equal(verifyExecutionHistory(full), "indeterminate");
+  const daily = dailyPush();
+  daily.jobs[5].runner_id = 9;
+  assert.equal(verifyExecutionHistory(daily), "indeterminate");
 });

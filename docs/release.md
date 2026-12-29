@@ -221,7 +221,11 @@ node scripts/sync-release-notes-from-changelog.mjs --repo ByteTrue/byspace --tag
 
 `release:push` needs a successful main push and one complete full-mode run on the same SHA. A daily run cannot authorize a tag even when all jobs pass. A lockfile bump selects full CI directly. After a daily push, the command waits for an existing full dispatch or requests one. Resolve any failed matching runs before retrying.
 
-For a failed job on unchanged code, investigate the failure before using `gh run rerun <run-id> --failed`. GitHub can copy earlier successes into a later attempt with new job IDs. Both release commands check the execution history of those jobs within the same run. If the history is incomplete or contradictory, inspect the run and use `gh run rerun <run-id>` for a complete rerun. The gate never requests that recovery automatically.
+Before publishing or deploying, run `node scripts/verify-full-ci.mjs --sha <40hex>` with GitHub CLI read access to BySpace contents and Actions. It only reads evidence and returns zero for a successful main push plus complete native Apple Silicon CI on that commit. A daily push may show one skipped row for each matrix. Those rows can account for the daily route only. They never replace executed shards.
+
+The verifier trusts reviewed CI workflow blobs. When changing `ci.yml`, review the native commands, routing and job inventory before updating the blob pin in `scripts/release-reads.mjs`. Never refresh it automatically from the candidate under test.
+
+For a failed job on unchanged code, investigate the failure before using `gh run rerun <run-id> --failed`. GitHub can copy earlier successes into a later attempt with new job IDs. The release checks verify the execution history of those jobs within the same run. If the history is incomplete or contradictory, inspect the run and use `gh run rerun <run-id>` for a complete rerun. The gate never requests that recovery automatically.
 
 For historical verification only, tags at or before main commit `551984cefef005b67658face1a4f9c57ded6b9e3` use their original job inventory without the v1 execution markers introduced in #500. Use a checkout with that history available.
 

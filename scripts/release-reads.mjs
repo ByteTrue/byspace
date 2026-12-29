@@ -100,6 +100,18 @@ export function mainCiRuns(runs, sha) {
   );
 }
 
+class ReleaseEvidenceError extends Error {
+  constructor(sha, reason) {
+    super(reason + " for " + sha);
+    this.sha = sha;
+    this.reason = reason;
+  }
+}
+
+// Pin the whole Git blob from 64030060, including the architecture assertion,
+// native commands and routing. Review and rotate the pin alongside CI changes.
+const armWorkflow = "30ffcee4da6d3933184158453007f37d419aed32";
+
 export async function readEvidence({ api, run, sha, expectedJobs }) {
   const root = `actions/runs/${run.id}`;
   const ambiguous = new Error(`Unverified CI evidence for run ${run.id}. Require a full rerun.`);
@@ -118,6 +130,10 @@ export async function readEvidence({ api, run, sha, expectedJobs }) {
   }
   const mode = verifyExecutionHistory({ sha, run, jobs, history, expectedJobs });
   if (mode === "indeterminate") throw ambiguous;
+  const source = await api(`contents/.github/workflows/ci.yml?ref=${sha}`);
+  const file = source.type === "file" && source.path === run.path;
+  const trusted = file && source.sha === armWorkflow;
+  if (!trusted) throw new ReleaseEvidenceError(sha, "Unreviewed CI workflow");
   const current = await api(root);
   if (!sameRun(current, run)) throw ambiguous;
   return { mode, jobs };
@@ -177,4 +193,16 @@ export async function preTagDecision({ api, sha, runs, noWait, requested }) {
   if (full) return "tag";
   if (requested) return "wait";
   return "dispatch";
+}
+
+// Publication and deployment can only observe the pre-tag decision. Neither
+// waiting for a run nor requesting a dispatch constitutes release evidence.
+export async function verifyFullCi({ api, sha }) {
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw new TypeError("Expected a full lowercase commit SHA");
+  const all = await list(api, `actions/runs?head_sha=${sha}`, "workflow_runs");
+  const runs = mainCiRuns(all, sha);
+  const decision = await preTagDecision({ api, sha, runs });
+  if (decision !== "tag")
+    throw new ReleaseEvidenceError(sha, "No verified full CI and successful main push");
+  await confirmRuns({ api, sha, runs });
 }

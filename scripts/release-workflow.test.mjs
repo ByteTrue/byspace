@@ -1,3 +1,4 @@
+import { nativeExecution, workflow as armWorkflow } from "./native-ci.fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -942,7 +943,9 @@ test("publication requires marked main evidence and a stable run attempt", async
     completed_at: finish,
     steps: [{ name: "Run tests", status: "completed", conclusion: "success" }],
   }));
+  nativeExecution(jobs);
   const api = (path) => {
+    if (path === `contents/.github/workflows/ci.yml?ref=${sha}`) return armWorkflow;
     if (path.startsWith("actions/runs?"))
       return { workflow_runs: selected, total_count: selected.length };
     if (path === "actions/runs/42") return main;
@@ -961,6 +964,15 @@ test("publication requires marked main evidence and a stable run attempt", async
     { name: "CI evidence v1 daily", status: "completed", conclusion: "skipped" },
   );
   await actions({ api, tag, sha });
+  function intel(path) {
+    if (path.startsWith("contents/"))
+      return { ...armWorkflow, sha: "52e30a0016bc148838183afe15a24fc9ae597fa5" };
+    return api(path);
+  }
+  await assert.rejects(actions({ api: intel, tag, sha }), {
+    sha,
+    reason: "Unreviewed CI workflow",
+  });
   const changed = (path) => (path === "actions/runs/42" ? { ...main, run_attempt: 2 } : api(path));
   await assert.rejects(actions({ api: changed, tag, sha }), /CI evidence/);
 });

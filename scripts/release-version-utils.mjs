@@ -243,11 +243,58 @@ function successful(record) {
   return record?.status === "completed" && record.conclusion === "success";
 }
 
-function completeAttempt({ run, jobs, expectedJobs }) {
+// GitHub skips a matrix before expansion. Its one literal record accounts
+// for the entire matrix on a daily route, never for a successful execution.
+const goTemplates = [
+  "go-tests (linux-server-${{ matrix.shard }})",
+  "go-tests (${{ matrix.shard }})",
+  "go-tests (windows-latest, ${{ matrix.shard }})",
+];
+const browserTemplate = "playwright (shard ${{ matrix.shard }}/${{ strategy.job-total }})";
+
+function skippedMatrixRoute({ jobs, remaining, templates, peers, members }) {
+  const records = jobs.filter((job) => templates.includes(job?.name));
+  if (!records.length) return true;
+  function skipped(job) {
+    return job?.conclusion === "skipped";
+  }
+  if (!records.every(skipped)) return false;
+  for (const name of peers) {
+    const peer = jobs.find((job) => job?.name === name);
+    if (!skipped(peer)) return false;
+  }
+  for (const name of members) {
+    if (!remaining.delete(name)) return false;
+  }
+  for (const template of templates) remaining.add(template);
+  return true;
+}
+
+function dailyInventory(jobs, remaining) {
+  const peers = ["go-tests", "go-tests (macOS)"];
+  function isGoShard(name) {
+    return name.startsWith("go-tests (") && !peers.includes(name);
+  }
+  const go = requiredJobs.filter(isGoShard);
+  const browser = requiredJobs.filter((name) => name.startsWith("playwright ("));
+  if (!skippedMatrixRoute({ jobs, remaining, templates: goTemplates, peers, members: go }))
+    return false;
+  return skippedMatrixRoute({
+    jobs,
+    remaining,
+    templates: [browserTemplate],
+    peers: ["build-e2e"],
+    members: browser,
+  });
+}
+
+function completeAttempt({ run, jobs, expectedJobs, mode }) {
   if (!Array.isArray(jobs)) return false;
   const remaining = new Set(expectedJobs);
   const invalidInventory = !remaining.has("changes") || remaining.size !== expectedJobs.length;
   if (invalidInventory) return false;
+  const invalidRoute = mode === "daily" && !dailyInventory(jobs, remaining);
+  if (invalidRoute) return false;
   const ids = new Set();
   for (const job of jobs) {
     if (job?.status !== "completed") return false;
@@ -297,10 +344,11 @@ export function classifyReleaseEvidence({
   const validAttempt = positiveInteger(run.id) && positiveInteger(run.run_attempt);
   if (!validAttempt) return "indeterminate";
 
-  if (!completeAttempt({ run, jobs, expectedJobs })) return "indeterminate";
-  const changes = jobs.find((job) => job.name === "changes");
+  if (!Array.isArray(jobs)) return "indeterminate";
+  const changes = jobs.find((job) => job?.name === "changes");
   if (!successful(changes)) return "indeterminate";
   const mode = recordedMode(changes, run.event);
+  if (!completeAttempt({ run, jobs, expectedJobs, mode })) return "indeterminate";
   const allowSkipped = routed && mode === "daily";
   const accepted = jobs.every(
     (job) => successful(job) || (allowSkipped && job.conclusion === "skipped"),
@@ -345,10 +393,47 @@ function priorAttempt({ previous, current, expectedJobs, mode }) {
   if (notFailed) return false;
   if (run.run_attempt !== current.run_attempt - 1) return false;
   if (!(Date.parse(run.updated_at) <= Date.parse(current.run_started_at))) return false;
-  if (!completeAttempt({ run, jobs, expectedJobs })) return false;
+  if (!completeAttempt({ run, jobs, expectedJobs, mode })) return false;
   if (!jobs.some((job) => job.conclusion === "failure")) return false;
   const changes = jobs.find((job) => job.name === "changes");
   return successful(changes) && recordedMode(changes, run.event) === mode;
+}
+
+// Positions in the pinned workflow include runner setup, checkout and setup-go.
+// A fast architecture assertion can begin and finish within the same second.
+const nativeSteps = new Map([
+  [2, "Verify Apple Silicon runner"],
+  [5, "Test native tray"],
+  [6, "Test process identity and daemon handoff"],
+  [7, "Test file observation"],
+  [8, "Test checkout observation"],
+]);
+
+function nativeExecution(job) {
+  if (!isDeepStrictEqual(job.labels, ["macos-15"])) return false;
+  const missingSteps = !Array.isArray(job.steps) || job.steps.length < 8;
+  if (missingSteps) return false;
+  let end = Date.parse(job.started_at);
+  const names = new Set();
+  let last = 0;
+  for (const [index, step] of job.steps.entries()) {
+    const invalid = !successful(step) || names.has(step.name);
+    if (invalid) return false;
+    const numbered = positiveInteger(step.number) && step.number > last;
+    if (!numbered) return false;
+    last = step.number;
+    names.add(step.name);
+    const expected = nativeSteps.get(index + 1);
+    const wrongName = expected && step.name !== expected;
+    const wrongPosition = index < 8 && step.number !== index + 1;
+    if (wrongName || wrongPosition) return false;
+    const start = Date.parse(step.started_at);
+    const finish = Date.parse(step.completed_at);
+    const ordered = end <= start && start <= finish;
+    if (!ordered) return false;
+    end = finish;
+  }
+  return end <= Date.parse(job.completed_at);
 }
 
 function verifiedSnapshot({ run, jobs, previous, ids, mode }) {
@@ -361,8 +446,15 @@ function verifiedSnapshot({ run, jobs, previous, ids, mode }) {
     if (ids.has(job.id)) return false;
     ids.add(job.id);
     const routedSkip = mode === "daily" && job.conclusion === "skipped";
-    if (routedSkip) continue;
+    if (routedSkip) {
+      const unassigned = job.runner_id === null && job.runner_name === null;
+      const empty = Array.isArray(job.steps) && !job.steps.length;
+      if (!unassigned || !empty) return false;
+      continue;
+    }
     if (!["success", "failure"].includes(job.conclusion)) return false;
+    const mac = job.name === "go-tests (macOS)" && successful(job);
+    if (mac && !nativeExecution(job)) return false;
     if (executed(job, run)) {
       fresh = true;
       continue;
@@ -380,6 +472,9 @@ export function verifyExecutionHistory({
   history = [],
   expectedJobs = requiredJobs,
 }) {
+  const inventory = new Set(expectedJobs);
+  const reviewed = new Set(requiredJobs);
+  if (!isDeepStrictEqual(inventory, reviewed)) return "indeterminate";
   const mode = classifyReleaseEvidence({ sha, run, jobs, expectedJobs, routed: true });
   if (mode === "indeterminate") return mode;
   const ids = new Set();
