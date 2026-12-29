@@ -44,7 +44,7 @@ GitHub Release assets include one container descriptor with its `.sha256` siblin
 
 Run `gh workflow run release.yml --ref <workflow-branch> -f ref=<full-source-sha> -f publish=false` to exercise the six downloads and checksum checks without changing a Release. The workflow branch selects the packaging logic; the input ref selects the code being built. Keep those two refs explicit when rehearsing a workflow change.
 
-macOS jobs use the Intel pool by default after repeated ARM64 capacity cancellations. Both pools package Apple Silicon builds. The workflow verifies the architecture and version inside both the ZIP and the mounted DMG. A cross-build does not launch the app on Apple Silicon. For native ARM64 checks or an Intel queue outage, choose `macos-latest` in the manual CI or Release Binaries runner input. For a [packaging retry](#fixing-a-failed-release-build), keep the original release tag.
+Native macOS CI runs on Apple Silicon (`macos-15`), including manual runs. Release Binaries still defaults to the Intel pool after earlier ARM64 capacity cancellations. Both release pools package Apple Silicon builds. The workflow verifies the architecture and version inside both the ZIP and the mounted DMG. A cross-build does not launch the app on Apple Silicon. For native ARM64 checks or an Intel queue outage, choose `macos-latest` in the manual Release Binaries runner input. For a [packaging retry](#fixing-a-failed-release-build), keep the original release tag.
 
 Before tagging, the Docker workflow can be dry-run with `workflow_dispatch` on the current `main` SHA (`byspace_version=<version>`); it builds without publishing.
 
