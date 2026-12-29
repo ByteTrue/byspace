@@ -7,7 +7,10 @@ export interface ProjectRemoveTarget {
 
 export type ProjectReview = ProjectRemoveTarget & { impact: ArchiveImpact };
 export type ProjectRemoveOutcome =
-  | { kind: "canceled" | "removed" | "host_disconnected" | "changed"; serverIds: string[] }
+  | {
+      kind: "canceled" | "removed" | "host_disconnected" | "inspection_failed" | "changed";
+      serverIds: string[];
+    }
   | { kind: "failed"; serverIds: string[]; removed: string[]; incomplete: string[] }
   | { kind: "incomplete"; serverIds: string[] };
 
@@ -40,7 +43,7 @@ export async function removeProjectFromHosts(input: {
   try {
     reviews = await Promise.all(hosts.map(inspect));
   } catch {
-    return { kind: "changed", serverIds: [] };
+    return { kind: "inspection_failed", serverIds: [] };
   }
   if (!(await input.confirm(reviews))) return { kind: "canceled", serverIds: [] };
 
@@ -53,7 +56,7 @@ export async function removeProjectFromHosts(input: {
         return { kind: "changed", serverIds: [] };
     }
   } catch {
-    return { kind: "changed", serverIds: [] };
+    return { kind: "inspection_failed", serverIds: [] };
   }
   const lost = hosts.filter((h) => input.getDaemonConnection(h.serverId) !== h.connection);
   if (lost.length) return { kind: "host_disconnected", serverIds: lost.map((h) => h.serverId) };

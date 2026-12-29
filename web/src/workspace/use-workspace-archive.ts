@@ -61,6 +61,7 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
       return;
     }
     checking.current = true;
+    onSetHiding?.(true);
     void (async () => {
       try {
         const { item, review, force } = await inspectWorkspaceArchive(connection, workspaceId);
@@ -71,7 +72,6 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
         if (!confirmed) return;
         if (getHostRuntimeStore().getDaemonConnection(serverId)?.workspaceGit !== connection)
           throw new Error(t("sidebar.workspace.toasts.hostDisconnected"));
-        onSetHiding?.(true);
         onArchiveStarted();
         const workspace = { serverId, workspaceId };
         await workspaceArchiveUndo.archive({

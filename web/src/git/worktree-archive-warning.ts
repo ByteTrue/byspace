@@ -124,19 +124,22 @@ export function archiveImpactWarnings(item: ArchiveImpact["workspaces"][number])
   return warnings;
 }
 
+function hasUncommittedChanges({ isDirty, diffStat }: WorktreeArchiveRisk): boolean {
+  return isDirty ?? (!!diffStat && (diffStat.additions > 0 || diffStat.deletions > 0));
+}
+
 export function buildWorktreeArchiveRiskReasons(
   input: WorktreeArchiveRisk,
   labels: WorktreeArchiveWarningLabels = DEFAULT_WORKTREE_ARCHIVE_WARNING_LABELS,
 ): string[] {
   const reasons = input.impact ? archiveImpactWarnings(input.impact) : [];
-  if (input.impact && !input.impact.dispose) return reasons;
-  const diffStat = input.diffStat;
-  const hasDiffStatChanges = diffStat ? diffStat.additions > 0 || diffStat.deletions > 0 : false;
-  const hasUncommittedChanges =
-    input.isDirty === true || (input.isDirty == null && hasDiffStatChanges);
-
-  if (hasUncommittedChanges) {
-    const diffStatLabel = formatDiffStat(diffStat, labels);
+  if (input.impact && !input.impact.dispose) {
+    if (reasons.length && !input.impact.shared && !input.impact.dirty)
+      reasons.push(i18n.t("workspace.git.actions.archiveWarning.keepCheckout"));
+    return reasons;
+  }
+  if (hasUncommittedChanges(input)) {
+    const diffStatLabel = formatDiffStat(input.diffStat, labels);
     reasons.push(
       diffStatLabel ? labels.uncommittedChangesWithDiff(diffStatLabel) : labels.uncommittedChanges,
     );
@@ -149,6 +152,8 @@ export function buildWorktreeArchiveRiskReasons(
     reasons.push(labels.unpushedCommit(input.aheadOfOrigin));
   }
 
+  if (input.impact?.dispose && !input.impact.dirty && reasons.length)
+    reasons.push(i18n.t("workspace.git.actions.archiveWarning.removeCheckout"));
   return reasons;
 }
 

@@ -48,6 +48,8 @@ export function removalProblem(
   switch (outcome.kind) {
     case "host_disconnected":
       return i18n.t("sidebar.project.toasts.hostDisconnected");
+    case "inspection_failed":
+      return i18n.t("workspace.git.actions.archiveWarning.inspectFailed");
     case "changed":
       return i18n.t("workspace.git.actions.archiveWarning.changed");
     case "failed":

@@ -25,6 +25,43 @@ func RemoveCleanWorktree(ctx context.Context, repoRoot, path string, guard func(
 	// Git runs its own status check. A repository that hides untracked files
 	// from status must still protect new work between preflight and removal.
 	_, err := runGit(ctx, repoRoot, "-c", "status.showUntrackedFiles=normal", "worktree", "remove", "--", path)
+	return finishWorktreeRemoval(ctx, repoRoot, path, guard, err)
+}
+
+// RemoveReviewedWorktree honors Git locks even when the user explicitly
+// approved discarding edits. Only retry rmdir on the same empty directory.
+func RemoveReviewedWorktree(ctx context.Context, repoRoot, path string, discard bool, review, guard func() error) error {
+	if repoRoot == "" {
+		return errors.New("cannot identify the reviewed repository")
+	}
+	before, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if err := guard(); err != nil {
+		return err
+	}
+	if err := review(); err != nil {
+		return err
+	}
+	args := []string{"-c", "status.showUntrackedFiles=normal", "worktree", "remove"}
+	if discard {
+		args = append(args, "--force")
+	}
+	_, err = runGit(ctx, repoRoot, append(args, "--", path)...)
+	return finishWorktreeRemoval(ctx, repoRoot, path, func() error {
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil || !os.SameFile(before, info) {
+			return errors.New("reviewed Worktree directory changed")
+		}
+		return guard()
+	}, err)
+}
+
+func finishWorktreeRemoval(ctx context.Context, repoRoot, path string, guard func() error, err error) error {
 	removed := err == nil && pathAbsent(path)
 	if removed {
 		return nil

@@ -928,6 +928,8 @@ export const zhCN: TranslationResources = {
           failedMergeFromBase: "从 base merge 失败",
         },
         archiveWarning: {
+          keepCheckout: "文件将保留在磁盘上。",
+          removeCheckout: "归档将移除此工作树。",
           running_one: "将停止 1 个正在运行的智能体。撤销无法恢复本轮任务。",
           running_other: "将停止 {{count}} 个正在运行的智能体。撤销无法恢复这些任务。",
           terminals_one: "将关闭 1 个终端。",

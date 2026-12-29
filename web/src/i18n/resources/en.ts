@@ -952,6 +952,8 @@ export const en = {
           failedMergeFromBase: "Failed to merge from base",
         },
         archiveWarning: {
+          keepCheckout: "Files will stay on disk.",
+          removeCheckout: "Archiving will remove this Worktree.",
           running_one: "1 running agent will stop. Undo cannot resume its turn.",
           running_other: "{{count}} running agents will stop. Undo cannot resume their turns.",
           terminals_one: "1 terminal will close.",

@@ -293,6 +293,12 @@ func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw js
 			})
 			return
 		}
+		release, err := s.reserveArchiveTerminals(plan)
+		if err != nil {
+			s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, err)
+			return
+		}
+		defer release()
 		guard = &archiveReview{revision: review, scope: scope}
 	}
 	saved, err := s.commitReviewedArchive(ctx, plan, now, guard)

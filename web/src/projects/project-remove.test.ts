@@ -3,12 +3,13 @@ import { removeProjectFromHosts } from "./project-remove";
 
 function createProjectRemoveConnection() {
   const removedProjectKeys: string[] = [];
-  const state = { revision: "initial", fail: false, incomplete: false };
+  const state = { revision: "initial", unavailable: false, fail: false, incomplete: false };
   return {
     state,
     removedProjectKeys,
     connection: {
       async removeProject(projectKey: string, _requestId?: string, review?: string) {
+        if (state.unavailable) throw new Error("offline");
         if (review === "preview")
           return { removedWorkspaceIds: [], impact: { revision: state.revision, workspaces: [] } };
         if (state.fail) throw new Error("lost host");
@@ -95,6 +96,20 @@ describe("multi-host Project review", () => {
       },
     });
     expect(result.kind).toBe("changed");
+    expect([...a.removedProjectKeys, ...b.removedProjectKeys]).toEqual([]);
+  });
+  it("blocks every removal if one host becomes unavailable during review", async () => {
+    const a = createProjectRemoveConnection(),
+      b = createProjectRemoveConnection();
+    const result = await removeProjectFromHosts({
+      targets,
+      getDaemonConnection: (id) => (id === "a" ? a.connection : b.connection),
+      confirm: async () => {
+        b.state.unavailable = true;
+        return true;
+      },
+    });
+    expect(result.kind).toBe("inspection_failed");
     expect([...a.removedProjectKeys, ...b.removedProjectKeys]).toEqual([]);
   });
   it("cancels all hosts together", async () => {

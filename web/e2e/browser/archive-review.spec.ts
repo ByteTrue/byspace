@@ -53,10 +53,13 @@ for (const width of [1440, 390])
         });
         const readAgent = () => c.agent.fetchAgent({ agentId: a.id });
         await expect.poll(readAgent).toMatchObject({ agent: { status: "running" } });
-        await page.locator('[data-testid^="sidebar-project-row-"]').first().hover();
-        await page.locator('[data-testid^="sidebar-project-kebab-"]').first().click();
-        await page.locator('[data-testid^="sidebar-project-menu-remove-"]').first().click();
-        const prompt = await waitForConfirm(page);
+        const openRemoval = async () => {
+          await page.locator('[data-testid^="sidebar-project-row-"]').first().hover();
+          await page.locator('[data-testid^="sidebar-project-kebab-"]').first().click();
+          await page.locator('[data-testid^="sidebar-project-menu-remove-"]').first().click();
+          return waitForConfirm(page);
+        };
+        const prompt = await openRemoval();
         expect(prompt.message()).toContain("1 running agent");
         expect(prompt.message()).toContain("wg-side");
         expect(prompt.message()).toContain("Uncommitted changes");
@@ -99,6 +102,25 @@ for (const width of [1440, 390])
           )
           .not.toContain(w.workspaceId);
         expect(readFileSync(dirty, "utf8")).toBe("preserve");
+        expect(registrations()).toEqual(before);
+        if (
+          width === 390 &&
+          !(await page.locator('[data-testid^="sidebar-project-row-"]').first().isVisible())
+        )
+          await openMobileAgentSidebar(page);
+        const stale = await openRemoval();
+        writeFileSync(dirty, "edited during review");
+        await stale.accept();
+        await expect(
+          page.getByText("Could not confirm Project removal.", { exact: false }).first(),
+        ).toBeVisible();
+        expect(registrations()).toEqual(before);
+        expect(readFileSync(dirty, "utf8")).toBe("edited during review");
+        const retry = await openRemoval();
+        expect(retry.message()).toContain("Uncommitted changes");
+        await retry.accept();
+        await expect(page.locator('[data-testid^="sidebar-project-row-"]')).toHaveCount(0);
+        expect(readFileSync(dirty, "utf8")).toBe("edited during review");
         expect(registrations()).toEqual(before);
       } finally {
         await w.cleanup();

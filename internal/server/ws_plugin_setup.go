@@ -487,6 +487,11 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 	if err != nil {
 		return nil, err
 	}
+	release, err := s.reserveTerminalStart(workspaceID, cwd)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	configs := workspace.ReadScriptConfigs(cwd)
 	scriptCfg, ok := configs[name]
 	if !ok {

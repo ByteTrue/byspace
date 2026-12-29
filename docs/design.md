@@ -266,7 +266,7 @@ New status pills are `<Badge>`. Identity, shortcut, and interactive link badges 
 - Hover-revealed controls that only JavaScript reveals, or that compact layouts cannot reach. Hover is CSS `group-hover` with a compact fallback ([hover.md](hover.md)).
 - Spacing values outside the scale. `padding: 20` and `gap: 10` are wrong.
 - Color changes for disabled state. Opacity only.
-- Destructive actions without `confirmDialog`. Restart, remove, and future destructive actions are confirmed. Archive workspace is confirmed only when its worktree backing reports uncommitted changes or unpushed commits; otherwise it archives immediately.
+- Destructive actions without `confirmDialog`. Restart, remove, and future destructive actions are confirmed. Confirm Workspace archive when it stops running Agents or terminals, affects a shared checkout, or risks losing work. Identify whether files stay on disk and require explicit consent to discard uncommitted changes.
 - Bespoke status pills. The pill is shadcn's `<Badge>`.
 - A bare `Dialog` or `Drawer` for a focused task. `<AdaptiveModalSheet>` is the modal primitive.
 - A hand-rolled spinner. The spinner is shadcn's `<Spinner>`.

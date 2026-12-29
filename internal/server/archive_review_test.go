@@ -208,3 +208,71 @@ func TestArchiveReviewRetainsChangesAfterCommit(t *testing.T) {
 		t.Fatalf("lost late edit %q %v", data, err)
 	}
 }
+
+func TestArchiveReviewRejectsLateWorktreeLock(t *testing.T) {
+	s := newWorktreeArchiveTestServer(t)
+	path := createTestWorktree(t, s)
+	_, w, err := s.ensureWorkspaceForCwd(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(path, "work.txt")
+	if err := os.WriteFile(file, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	preview := reviewWorkspace(t, s, w.WorkspaceID, "preview", false)
+	revision := preview["impact"].(map[string]any)["revision"]
+	runGitOut(t, path, "worktree", "lock", "--reason", "keep for review", path)
+	reply := reviewWorkspace(t, s, w.WorkspaceID, revision, true)
+	if reply["archivedAt"] != nil || reply["error"] == nil {
+		t.Fatalf("discard crossed new lock: %+v", reply)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "keep" {
+		t.Fatalf("lost locked file %q %v", data, err)
+	}
+}
+
+func TestArchiveReviewRejectsReplacedCheckout(t *testing.T) {
+	s := newWorktreeArchiveTestServer(t)
+	path := createTestWorktree(t, s)
+	_, w, err := s.ensureWorkspaceForCwd(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(path, "edit.txt")
+	if err := os.WriteFile(file, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	revision := reviewWorkspace(t, s, w.WorkspaceID, "preview", false)["impact"].(map[string]any)["revision"]
+	if err := os.Rename(path, path+"-original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(path, os.DirFS(path+"-original")); err != nil {
+		t.Fatal(err)
+	}
+	reply := reviewWorkspace(t, s, w.WorkspaceID, revision, true)
+	if reply["error"] == nil || reply["archivedAt"] != nil {
+		t.Fatalf("discarded replacement: %+v", reply)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "keep" {
+		t.Fatalf("replacement lost %q %v", data, err)
+	}
+}
+
+func TestArchiveReviewBlocksTerminalDuringRetirement(t *testing.T) {
+	s := newWorktreeArchiveTestServer(t)
+	path := createTestWorktree(t, s)
+	_, w, err := s.ensureWorkspaceForCwd(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := reviewWorkspace(t, s, w.WorkspaceID, "preview", false)["impact"].(map[string]any)["revision"]
+	var startErr error
+	onWorkspaceRemoval(t, s, w.WorkspaceID, func() {
+		_, startErr = s.commands().createTerminal(t.Context(), terminalCreateInput{Cwd: path})
+	})
+	reply := reviewWorkspace(t, s, w.WorkspaceID, revision, false)
+	if reply["error"] != nil || reply["archivedAt"] == nil || startErr != errReviewChanged {
+		t.Fatalf("archive: %+v terminal start: %v", reply, startErr)
+	}
+}

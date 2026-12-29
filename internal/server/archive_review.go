@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
@@ -29,7 +31,7 @@ func parseArchiveReview(raw json.RawMessage, force bool) (string, error) {
 	}
 	for key := range fields {
 		switch key {
-		case "type", "workspaceId", "projectId", "requestId", "force", "review":
+		case "type", "workspaceId", "projectId", "requestId", "archiveRequestId", "force", "review":
 		default:
 			return "", errors.New("Unexpected archive request field")
 		}
@@ -96,7 +98,7 @@ func (s *Server) inspectArchive(ctx context.Context, plan store.ArchivePlan, sco
 		item.Shared = worktreeStillReferenced(others, root)
 		if owned.Owned && workspace.IsWorktreeCheckoutPresent(root) && !w.IsScheduledLocalRun() {
 			item.Dispose = plan.Project == nil && !item.Shared
-			item.checkout, item.Dirty, err = inspectArchiveCheckout(ctx, root)
+			item.checkout, item.Dirty, err = inspectArchiveCheckout(ctx, root, item.Dispose)
 			if err != nil {
 				return nil, errors.New("Cannot inspect Worktree changes. Check the checkout and retry.")
 			}
@@ -142,7 +144,15 @@ func (s *Server) inspectArchive(ctx context.Context, plan store.ArchivePlan, sco
 
 // Porcelain v2 includes HEAD and index object IDs. A second edit to the
 // same dirty file leaves its status unchanged, so include the worktree bytes.
-func inspectArchiveCheckout(ctx context.Context, path string) (string, bool, error) {
+func inspectArchiveCheckout(ctx context.Context, path string, dispose bool) (string, bool, error) {
+	identity := ""
+	if dispose {
+		var err error
+		identity, err = reviewedCheckoutIdentity(ctx, path)
+		if err != nil {
+			return "", false, err
+		}
+	}
 	status, err := workspace.GitRawOutput(ctx, path, "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none")
 	if err != nil {
 		return "", false, err
@@ -153,6 +163,7 @@ func inspectArchiveCheckout(ctx context.Context, path string) (string, bool, err
 	}
 	defer root.Close()
 	digest := sha256.New()
+	io.WriteString(digest, identity)
 	io.WriteString(digest, status)
 	dirty := false
 	for line := range strings.SplitSeq(status, "\x00") {
@@ -270,9 +281,40 @@ func (target worktreeCleanupTarget) checkRevision(ctx context.Context) error {
 	if _, err := os.Stat(target.path); os.IsNotExist(err) {
 		return nil
 	}
-	current, _, err := inspectArchiveCheckout(ctx, target.path)
+	current, _, err := inspectArchiveCheckout(ctx, target.path, true)
 	if err != nil || current != target.checkout {
 		return errReviewChanged
 	}
 	return nil
+}
+
+// A reviewed discard may remove dirty files, never a Git lock or a
+// directory that is no longer a registered linked Worktree.
+func reviewedCheckoutIdentity(ctx context.Context, path string) (string, error) {
+	listing, err := workspace.GitRawOutput(ctx, path, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return "", err
+	}
+	for index, entry := range strings.Split(listing, "\x00\x00") {
+		fields := strings.Split(entry, "\x00")
+		registered, ok := strings.CutPrefix(fields[0], "worktree ")
+		if index == 0 || !ok || !pathutil.AreEquivalent(registered, path) {
+			continue
+		}
+		for _, field := range fields {
+			if field == "locked" || strings.HasPrefix(field, "locked ") || strings.HasPrefix(field, "prunable") {
+				return "", errReviewChanged
+			}
+		}
+		root, err := archiveFileID(path)
+		if err != nil {
+			return "", err
+		}
+		gitFile, err := archiveFileID(filepath.Join(path, ".git"))
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprint(root, gitFile, entry), nil
+	}
+	return "", errReviewChanged
 }
