@@ -3,6 +3,7 @@ package testutil
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -33,8 +34,8 @@ func TestIsolateEnvClearsAmbientVariableFamilies(t *testing.T) {
 	IsolateEnv(t)
 
 	for _, key := range isolatedKeys() {
-		if value, present := os.LookupEnv(key); present {
-			t.Fatalf("%s = %q after IsolateEnv, want it cleared", key, value)
+		if _, present := os.LookupEnv(key); present {
+			t.Fatalf("%s survived IsolateEnv", key)
 		}
 	}
 }
@@ -60,14 +61,14 @@ func TestIsolateProcessEnvClearsAndRestores(t *testing.T) {
 	}
 	restore := IsolateProcessEnv()
 	for _, key := range isolatedKeys() {
-		if value, present := os.LookupEnv(key); present {
-			t.Fatalf("%s = %q after IsolateProcessEnv, want it cleared", key, value)
+		if _, present := os.LookupEnv(key); present {
+			t.Fatalf("%s survived IsolateProcessEnv", key)
 		}
 	}
 	restore()
 	for _, key := range isolatedKeys() {
 		if got := os.Getenv(key); got != "process-"+key {
-			t.Fatalf("%s = %q after restore, want %q", key, got, "process-"+key)
+			t.Fatalf("%s was not restored", key)
 		}
 	}
 }
@@ -78,5 +79,29 @@ func TestIsolateAmbientEnvPreservesExplicitTestOverrides(t *testing.T) {
 	IsolateAmbientEnv(t)
 	if got := os.Getenv("BYSPACE_HOME"); got != explicit {
 		t.Fatalf("BYSPACE_HOME = %q, want explicit test override %q preserved", got, explicit)
+	}
+}
+
+func TestIsolateEnvRespectsOpenAIKeyCaseOnHost(t *testing.T) {
+	const mixed = "OpenAI_Api_Key"
+	t.Setenv(mixed, "synthetic-mixed-case")
+	t.Run("isolated", func(t *testing.T) {
+		IsolateEnv(t)
+		if _, present := os.LookupEnv("OPENAI_API_KEY"); present {
+			t.Fatal("canonical provider key survived isolation")
+		}
+		value, present := os.LookupEnv(mixed)
+		if runtime.GOOS == "windows" {
+			if present {
+				t.Fatal("case-insensitive provider key survived isolation")
+			}
+			return
+		}
+		if value != "synthetic-mixed-case" {
+			t.Fatal("isolation changed a distinct case-sensitive variable")
+		}
+	})
+	if os.Getenv(mixed) != "synthetic-mixed-case" {
+		t.Fatal("mixed-case variable was not restored")
 	}
 }

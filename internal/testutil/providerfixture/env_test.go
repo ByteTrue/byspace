@@ -129,7 +129,7 @@ func TestConfigurePreservesExplicitTestEnvironment(t *testing.T) {
 	Configure(t, home, "")
 	for key, value := range values {
 		if got := os.Getenv(key); got != value {
-			t.Fatalf("%s = %q after Configure, want explicit test override %q", key, got, value)
+			t.Fatalf("%s explicit override was not preserved after Configure", key)
 		}
 	}
 }
