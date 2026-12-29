@@ -489,6 +489,10 @@ func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool
 				continue
 			}
 			hasTarget = true
+			// Scoped create binds its effective child directory in the typed handler.
+			if msgType == "agent.create.request" && nestedKey == "config" && key == "cwd" {
+				continue
+			}
 			candidate := resolveScopePath(nestedCwd, value)
 			if !c.allowsPath(candidate) {
 				return false, reasonFor("Path", value)
@@ -537,7 +541,8 @@ func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool
 			return false, "Agent persistence handle is outside session scope"
 		}
 		owner, ok := c.importOwner(provider, sessionID, scopeFieldString(fields, "workspaceId"))
-		if !ok || owner == nil || owner.Persistence.SessionID != sessionID {
+		matches := ok && owner != nil && owner.Persistence.SessionID == sessionID
+		if !matches {
 			return false, "Agent persistence handle is outside session scope"
 		}
 		hasTarget = true
@@ -579,60 +584,99 @@ func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool
 	return allowed, reason
 }
 
-// Scoped mutations bind an existing Workspace before any provider or store writes.
-// A directory alone can identify only the ordinary Workspace, never a scheduled run.
-func (c *scopeChecker) agentWorkspace(id, cwd string) (string, bool) {
+// Bind the checked physical directory to the operation. Only an ordinary
+// Workspace can be inferred from a directory shared with scheduled runs.
+type scopedAgentTarget struct {
+	workspaceID string
+	cwd         string
+}
+
+func (c *scopeChecker) agentTarget(id, cwd string) (scopedAgentTarget, bool) {
 	id = strings.TrimSpace(id)
-	if cwd != "" && !c.allowsPath(cwd) {
-		return "", false
+	var target scopedAgentTarget
+	if cwd != "" {
+		target.cwd = normalizeAccessScopePath(cwd)
+		if target.cwd == "" || !c.allowsPath(target.cwd) {
+			return target, false
+		}
 	}
-	var selected string
 	for _, ws := range c.workspaces {
 		if id != "" {
 			if ws.WorkspaceID != id {
 				continue
 			}
-		} else if !ws.IsActiveOrdinary() || !pathutil.AreEquivalent(ws.Cwd, cwd) {
+		} else if !ws.IsActiveOrdinary() || !pathutil.AreEquivalent(ws.Cwd, target.cwd) {
 			continue
 		}
-		if selected != "" || ws.WorkspaceID == "" || ws.ArchivedAt != nil || !c.allowsWorkspace(ws.WorkspaceID) {
-			return "", false
+		invalid := ws.WorkspaceID == "" || ws.ArchivedAt != nil || target.workspaceID != ""
+		if invalid || !c.allowsWorkspace(ws.WorkspaceID) {
+			return target, false
 		}
 		root := normalizeAccessScopePath(ws.Cwd)
-		if root == "" || (cwd != "" && !pathutil.IsWithin(root, normalizeAccessScopePath(cwd))) {
-			return "", false
+		if root == "" {
+			return target, false
 		}
-		selected = ws.WorkspaceID
+		if target.cwd == "" {
+			target.cwd = root
+		}
+		if !pathutil.IsWithin(root, target.cwd) {
+			return target, false
+		}
+		target.workspaceID = ws.WorkspaceID
 	}
-	if selected != "" {
-		return selected, true
-	}
-	// Path-only grants also permit creating an ordinary Workspace at a new location.
-	return "", id == "" && cwd != "" && c.scope.WorkspaceIDs == nil && c.scope.ProjectIDs == nil
+	pathOnly := c.scope.WorkspaceIDs == nil && c.scope.ProjectIDs == nil
+	allowNew := pathOnly && id == "" && target.cwd != ""
+	return target, target.workspaceID != "" || allowNew
 }
 
-// importOwner returns (nil, true) only for a new handle. A retired segment
-// or multiple matches cannot establish the identity of an archived Agent.
+func (c *scopeChecker) bindCreate(req *createAgentRequest) bool {
+	// A new worktree would replace the checked directory after admission.
+	worktreeMode := req.Worktree != nil && strings.TrimSpace(req.Worktree.Mode) != ""
+	if worktreeMode || strings.TrimSpace(req.WorktreeName) != "" {
+		return false
+	}
+	cwd := strings.TrimSpace(req.Config.Cwd)
+	useWorkspaceRoot := cwd == "" && strings.TrimSpace(req.WorkspaceID) != ""
+	if caller := strings.TrimSpace(req.CallerAgentID); caller != "" && !useWorkspaceRoot {
+		parent := c.server.findAgentRecord(caller)
+		if parent == nil || !c.allowsAgentRecord(*parent) {
+			return false
+		}
+		cwd = resolveChildCwd(parent.Cwd, cwd)
+	}
+	target, ok := c.agentTarget(req.WorkspaceID, cwd)
+	if !ok {
+		return false
+	}
+	req.WorkspaceID, req.Config.Cwd = target.workspaceID, target.cwd
+	return true
+}
+
+// A new handle requires a complete scan. A retired segment or multiple matches
+// cannot establish the identity of an archived Agent.
 func (c *scopeChecker) importOwner(provider, handle, requested string) (*store.AgentRecord, bool) {
-	owners, err := c.server.providerSessionRecords(provider, handle)
-	if err != nil || len(owners) > 1 {
+	records, err := c.server.store.ListAgentsStrict()
+	if err != nil {
 		return nil, false
 	}
-	if len(owners) == 0 {
-		return nil, true
+	var owner *store.AgentRecord
+	for i := range records {
+		rec := &records[i]
+		if !providerSessionHandleMatches(*rec, provider, handle) {
+			continue
+		}
+		invalid := owner != nil || rec.ArchivedAt == nil || strings.TrimSpace(rec.WorkspaceID) == "" || strings.TrimSpace(rec.Cwd) == ""
+		different := requested != "" && requested != rec.WorkspaceID
+		current := nativeProviderHandleMatches(rec.Provider, rec.Persistence, provider, handle) && rec.Persistence.Provider == provider
+		if invalid || different || !current {
+			return nil, false
+		}
+		if _, ok := c.agentTarget(rec.WorkspaceID, rec.Cwd); !ok {
+			return nil, false
+		}
+		owner = rec
 	}
-	rec := &owners[0]
-	if rec.ArchivedAt == nil || rec.ID == "" || strings.TrimSpace(rec.WorkspaceID) == "" || strings.TrimSpace(rec.Cwd) == "" {
-		return nil, false
-	}
-	if requested != "" && requested != rec.WorkspaceID {
-		return nil, false
-	}
-	if !nativeProviderHandleMatches(rec.Provider, rec.Persistence, provider, handle) || rec.Persistence.Provider != provider {
-		return nil, false
-	}
-	_, ok := c.agentWorkspace(rec.WorkspaceID, rec.Cwd)
-	return rec, ok
+	return owner, true
 }
 
 func (s *Server) denyAgentTarget(ctx context.Context, sink frameSink, kind, id string) {

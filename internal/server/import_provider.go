@@ -13,14 +13,16 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
 // importedTranscript is everything an import needs from a provider's on-disk transcript: the record
 // to create and the history to seed it with.
 type importedTranscript struct {
-	record  store.AgentRecord
-	history []sdk.TimelineEntry
+	sourceCwd string
+	record    store.AgentRecord
+	history   []sdk.TimelineEntry
 }
 
 // importProviderTranscript builds an agent record from a provider session handle.
@@ -76,7 +78,8 @@ func (s *Server) importProviderTranscript(provider, handle, requestedCwd string)
 				NativeHandle: descriptor.ProviderHandleID,
 			},
 		},
-		history: history,
+		history:   history,
+		sourceCwd: transcriptCwd,
 	}, nil
 }
 
@@ -288,6 +291,10 @@ func nativeProviderHandleMatches(owner string, persistence *store.AgentPersisten
 		trimmed := strings.TrimSpace(candidate)
 		if trimmed == "" {
 			continue
+		}
+		fileHandles := filepath.IsAbs(trimmed) && filepath.IsAbs(wanted)
+		if fileHandles && pathutil.AreEquivalent(trimmed, wanted) {
+			return true
 		}
 		if trimmed == wanted || strings.TrimSuffix(trimmed, ".jsonl") == wanted {
 			return true

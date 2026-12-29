@@ -4,11 +4,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/store"
 )
 
@@ -230,6 +232,7 @@ func testScopedAgentMutations(t *testing.T, link func(*testing.T, string, string
 	if readSessionResponseForRequest(t, ctx, manager, "access.session.set_scope.response", "set")["updated"] != true {
 		t.Fatal("scope not applied")
 	}
+	wantWorkspace, wantCwd := run.WorkspaceID, nested
 	check := func(op, name string, fields message, wantID string) {
 		t.Helper()
 		before, err := srv.store.ListAgents()
@@ -252,7 +255,8 @@ func testScopedAgentMutations(t *testing.T, link func(*testing.T, string, string
 			t.Errorf("%s changed Workspaces: %v", name, err)
 		}
 		if wantID == "" {
-			if kind != "rpc_error" || result["code"] != "access_denied" || !reflect.DeepEqual(before, after) {
+			denied := kind == "rpc_error" && result["code"] == "access_denied"
+			if !denied || !reflect.DeepEqual(before, after) {
 				t.Errorf("%s: expected denial without Agent writes, got %s", name, kind)
 			}
 			return
@@ -260,8 +264,23 @@ func testScopedAgentMutations(t *testing.T, link func(*testing.T, string, string
 		snap, _ := result["agent"].(message)
 		id, _ := snap["id"].(string)
 		rec, err := srv.store.GetAgent(id)
-		if err != nil || kind != "agent."+op+".response" || rec == nil || rec.ArchivedAt != nil || rec.WorkspaceID != run.WorkspaceID || snap["workspaceId"] != run.WorkspaceID || (wantID != "new" && id != wantID) {
-			t.Errorf("%s: expected original ownership, got %s %v", name, kind, err)
+		if err != nil || rec == nil {
+			t.Fatalf("%s: missing saved Agent: %v", name, err)
+		}
+		correctOwner := rec.WorkspaceID == wantWorkspace && snap["workspaceId"] == wantWorkspace
+		if !correctOwner || rec.ArchivedAt != nil || kind != "agent."+op+".response" {
+			t.Errorf("%s: expected original ownership, got %s", name, kind)
+		}
+		if wantID == "new" {
+			existed := slices.ContainsFunc(before, func(a store.AgentRecord) bool { return a.ID == id })
+			if existed || len(after) != len(before)+1 {
+				t.Errorf("%s: expected one new Agent", name)
+			}
+			if !filepath.IsAbs(rec.Cwd) || !pathutil.AreEquivalent(rec.Cwd, wantCwd) {
+				t.Errorf("%s: unexpected directory, got %q", name, rec.Cwd)
+			}
+		} else if id != wantID || len(after) != len(before) {
+			t.Errorf("%s: expected original Agent", name)
 		}
 	}
 	resume := func(handle string) message {
@@ -287,8 +306,36 @@ func testScopedAgentMutations(t *testing.T, link func(*testing.T, string, string
 	}
 	check("import", "other", message{"providerId": "mock", "providerHandleId": "ordinary", "workspaceId": run.WorkspaceID, "cwd": dir}, "")
 	check("resume", "implicit", resume("implicit"), implicit)
-	check("create", "create", message{"workspaceId": run.WorkspaceID, "config": message{"provider": "mock", "cwd": nested}}, "new")
-	check("import", "import", message{"providerId": "mock", "providerHandleId": "fresh", "workspaceId": run.WorkspaceID, "cwd": nested}, "new")
+	t.Setenv("HOME", dir)
+	check("create", "create", message{"workspaceId": run.WorkspaceID, "config": message{"provider": "mock", "cwd": "~/nested"}}, "new")
+	// Seed the completed request without submitting a prompt.
+	srv.rememberIdempotentAgent("nested", implicit)
+	check("create", "retry", message{"workspaceId": run.WorkspaceID, "idempotencyKey": "nested", "config": message{"provider": "mock", "cwd": nested}}, "")
+	check("import", "import", message{"providerId": "mock", "providerHandleId": "fresh", "workspaceId": run.WorkspaceID, "cwd": "~/nested"}, "new")
+	check("create", "child", message{"workspaceId": run.WorkspaceID, "callerAgentId": implicit, "config": message{"provider": "mock", "cwd": "nested"}}, "new")
+	alias := filepath.Join(t.TempDir(), "alias")
+	link(t, alias, nested)
+	archived(filepath.Join(nested, "existing.jsonl"), ordinary.WorkspaceID)
+	if err := os.WriteFile(filepath.Join(nested, "existing.jsonl"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("import", "file-alias", message{"providerId": "mock", "providerHandleId": filepath.Join(alias, "existing.jsonl"), "workspaceId": run.WorkspaceID, "cwd": nested}, "")
+	sendSessionFrame(t, ctx, manager, message{"type": "access.session.set_scope.request", "requestId": "both", "sessionId": sessionID,
+		"scope": message{"projectIds": []string{project.ProjectID}, "workspaceIds": []string{run.WorkspaceID, ordinary.WorkspaceID}, "pathPrefixes": []string{dir}}})
+	if readSessionResponseForRequest(t, ctx, manager, "access.session.set_scope.response", "both")["updated"] != true {
+		t.Fatal("shared grant was not applied")
+	}
+	mismatch := resume("ordinary")
+	mismatch["workspaceId"] = run.WorkspaceID
+	check("resume", "mismatch", mismatch, "")
+	wantWorkspace, wantCwd = ordinary.WorkspaceID, dir
+	check("create", "ordinary-create", message{"config": message{"provider": "mock", "cwd": dir}}, "new")
+	check("import", "ordinary-import", message{"providerId": "mock", "providerHandleId": "ordinary-fresh", "cwd": dir}, "new")
+	broken := filepath.Join(srv.homeDir, "agents", newAgentID()+".json")
+	if err := os.WriteFile(broken, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("import", "unreadable", message{"providerId": "mock", "providerHandleId": "unreadable", "workspaceId": run.WorkspaceID, "cwd": nested}, "")
 
 	reader := inviteRestrictedClient(t, ctx, manager, url, "reader", []string{"workspace.read"})
 	request := resume("readonly")
@@ -296,7 +343,23 @@ func testScopedAgentMutations(t *testing.T, link func(*testing.T, string, string
 	sendSessionFrame(t, ctx, reader, request)
 	kind, result := readSessionResponseForTestRequest(t, ctx, reader, "readonly")
 	saved, err := srv.store.GetAgent(readOnlyID)
-	if kind != "status" || result["error"] != "Permission denied for agent.resume.request" || err != nil || saved == nil || saved.ArchivedAt == nil {
+	permissionDenied := kind == "status" && result["error"] == "Permission denied for agent.resume.request"
+	stillArchived := err == nil && saved != nil && saved.ArchivedAt != nil
+	if !permissionDenied || !stillArchived {
 		t.Errorf("read-only resume: %s %v", kind, err)
 	}
+
+	sendSessionFrame(t, ctx, manager, message{"type": "access.session.set_scope.request", "requestId": "empty", "sessionId": sessionID, "scope": message{"pathPrefixes": []string{}}})
+	if readSessionResponseForRequest(t, ctx, manager, "access.session.set_scope.response", "empty")["updated"] != true {
+		t.Fatal("empty restriction was not applied")
+	}
+	check("create", "empty", message{"workspaceId": run.WorkspaceID, "config": message{"provider": "mock", "cwd": nested}}, "")
+	sink = connectionSinkForClientID(t, srv, "limited")
+	if err := device.Close(websocket.StatusNormalClosure, "reconnect"); err != nil {
+		t.Fatal(err)
+	}
+	waitForSinkReleased(t, srv, sink)
+	device = startDeviceProofHandshake(t, ctx, url, "limited", pub, key, nil)
+	readUntilSessionType(t, ctx, device, "status", "server_info")
+	check("create", "empty-reconnected", message{"workspaceId": run.WorkspaceID, "config": message{"provider": "mock", "cwd": nested}}, "")
 }

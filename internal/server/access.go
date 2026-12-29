@@ -89,9 +89,9 @@ type accessState struct {
 }
 
 type sessionAccessScope struct {
-	ProjectIDs   []string `json:"projectIds,omitempty"`
-	WorkspaceIDs []string `json:"workspaceIds,omitempty"`
-	PathPrefixes []string `json:"pathPrefixes,omitempty"`
+	ProjectIDs   []string `json:"projectIds,omitzero"`
+	WorkspaceIDs []string `json:"workspaceIds,omitzero"`
+	PathPrefixes []string `json:"pathPrefixes,omitzero"`
 }
 
 type accessService struct {

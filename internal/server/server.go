@@ -2780,24 +2780,10 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return
 	}
-	if checker := s.scopeCheckerForRequest(ctx, sink); checker != nil {
-		cwd := strings.TrimSpace(req.Config.Cwd)
-		if caller := strings.TrimSpace(req.CallerAgentID); caller != "" {
-			parent := s.findAgentRecord(caller)
-			if parent == nil || !checker.allowsAgentRecord(*parent) {
-				s.denyAgentTarget(ctx, sink, "agent.create.request", req.RequestID)
-				return
-			}
-			cwd = resolveChildCwd(parent.Cwd, cwd)
-		}
-		id, ok := checker.agentWorkspace(req.WorkspaceID, cwd)
-		// A new worktree would replace the authorized directory after admission.
-		if !ok || (req.Worktree != nil && strings.TrimSpace(req.Worktree.Mode) != "") || strings.TrimSpace(req.WorktreeName) != "" {
-			s.denyAgentTarget(ctx, sink, "agent.create.request", req.RequestID)
-			return
-		}
-		req.WorkspaceID = id
-		req.Config.Cwd = cwd
+	checker := s.scopeCheckerForRequest(ctx, sink)
+	if checker != nil && !checker.bindCreate(&req) {
+		s.denyAgentTarget(ctx, sink, "agent.create.request", req.RequestID)
+		return
 	}
 	result, err := s.commands().createAgent(ctx, req)
 	if err != nil {
@@ -2805,6 +2791,14 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 			"status": "agent_create_failed", "requestId": req.RequestID, "error": err.Error(),
 		})
 		return
+	}
+	if checker != nil && result.Existing {
+		rec := result.Snapshot
+		sameTarget := rec.WorkspaceID == req.WorkspaceID && normalizeAccessScopePath(rec.Cwd) == req.Config.Cwd
+		if !sameTarget || !checker.allowsAgentRecord(rec) {
+			s.denyAgentTarget(ctx, sink, "agent.create.request", req.RequestID)
+			return
+		}
 	}
 	_ = s.sendSessionMsg(ctx, sink, "agent.create.response", map[string]any{
 		"status":    "agent_created",

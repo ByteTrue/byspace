@@ -567,18 +567,19 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 			return
 		}
 		if req.Type == "agent.resume.request" {
-			if archived == nil || req.Handle == nil || req.Handle.Provider != provider || archived.Persistence.SessionID != req.Handle.SessionID {
+			matches := archived != nil && req.Handle != nil && req.Handle.Provider == provider && archived.Persistence.SessionID == req.Handle.SessionID
+			if !matches {
 				deny()
 				return
 			}
 		}
 		if archived == nil && strings.TrimSpace(req.Cwd) != "" {
-			id, ok := checker.agentWorkspace(req.WorkspaceID, strings.TrimSpace(req.Cwd))
+			target, ok := checker.agentTarget(req.WorkspaceID, strings.TrimSpace(req.Cwd))
 			if !ok {
 				deny()
 				return
 			}
-			req.WorkspaceID = id
+			req.WorkspaceID, req.Cwd = target.workspaceID, target.cwd
 		}
 	} else {
 		if s.providerSessionAlreadyImported(provider, handle) {
@@ -605,6 +606,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 	}
 
 	var rec store.AgentRecord
+	var sourceCwd string
 	var history []sdk.TimelineEntry
 	if spec.Protocol == "pi-rpc" {
 		sessionFile := strings.TrimSpace(req.ProviderHandleID)
@@ -613,6 +615,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 			failImport("invalid or missing Pi session file")
 			return
 		}
+		sourceCwd = desc.Cwd
 		cwd := strings.TrimSpace(req.Cwd)
 		if cwd == "" {
 			cwd = desc.Cwd
@@ -644,6 +647,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		importCfg := s.providerLaunchConfig(provider, resolved.Config(), strings.TrimSpace(req.Cwd))
 		desc, resolveErr := providers.ResolveOMPImportSession(importCfg, strings.TrimSpace(req.ProviderHandleID))
 		if resolveErr == nil {
+			sourceCwd = desc.Cwd
 			cwd := strings.TrimSpace(req.Cwd)
 			if cwd == "" {
 				cwd = strings.TrimSpace(desc.Cwd)
@@ -686,6 +690,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 				failImport(importFailureMessage(provider, err))
 				return
 			}
+			sourceCwd = imported.sourceCwd
 			rec = imported.record
 			rec.Labels = importLabels(req.Labels)
 			history = imported.history
@@ -696,6 +701,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 			failImport(importFailureMessage(provider, err))
 			return
 		}
+		sourceCwd = imported.sourceCwd
 		rec = imported.record
 		rec.Labels = importLabels(req.Labels)
 		history = imported.history
@@ -703,12 +709,30 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 
 	rec.WorkspaceID = strings.TrimSpace(req.WorkspaceID)
 	if checker != nil {
-		id, ok := checker.agentWorkspace(rec.WorkspaceID, rec.Cwd)
+		target, ok := checker.agentTarget(rec.WorkspaceID, rec.Cwd)
 		if !ok {
 			deny()
 			return
 		}
-		rec.WorkspaceID = id
+		rec.WorkspaceID, rec.Cwd = target.workspaceID, target.cwd
+		if sourceCwd != "" {
+			if _, ok := checker.agentTarget(rec.WorkspaceID, sourceCwd); !ok {
+				deny()
+				return
+			}
+		}
+		// A provider can translate the selection into a different session ID.
+		// A fresh import cannot claim a handle already owned by any Agent.
+		for _, resolvedHandle := range []string{rec.Persistence.SessionID, stringifyHandle(rec.Persistence.NativeHandle)} {
+			if resolvedHandle == "" || resolvedHandle == handle {
+				continue
+			}
+			owner, ok := checker.importOwner(provider, resolvedHandle, rec.WorkspaceID)
+			if !ok || owner != nil {
+				deny()
+				return
+			}
+		}
 	}
 	if rec.WorkspaceID == "" {
 		_, ws, err := s.ensureWorkspaceForCwd(rec.Cwd)
