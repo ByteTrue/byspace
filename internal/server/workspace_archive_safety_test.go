@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -205,37 +206,58 @@ func TestArchiveDoesNotHoldLifecycleLockDuringTeardown(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	archiveDone := make(chan error, 1)
-	go func() {
-		_, err := srv.archiveWorkspaces(context.Background(), []string{"ws_1"}, "2026-02-01T00:00:00Z")
-		archiveDone <- err
-	}()
-	for deadline := time.Now().Add(5 * time.Second); ; {
+	// Stop the shell and join both workers before TempDir removes the checkout,
+	// even if the shell never signals readiness or the lock check fails.
+	ctx, cancel := context.WithCancel(t.Context())
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer cancel()
+	archiveDone := make(chan struct{})
+	var left *directoryLeftBehind
+	var archiveErr error
+	workers.Go(func() {
+		left, archiveErr = srv.archiveWorkspaces(ctx, []string{"ws_1"}, "2026-02-01T00:00:00Z")
+		close(archiveDone)
+	})
+	// Allow for archive preflight and cold shell startup before timing the lock.
+	startup := time.After(10 * time.Second)
+	for {
 		if _, err := os.Stat(started); err == nil {
 			break
+		} else if !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-archiveDone:
+			t.Fatalf("archive finished before teardown started: left=%+v err=%v", left, archiveErr)
+		case <-startup:
 			t.Fatal("teardown did not start")
+		case <-time.After(20 * time.Millisecond):
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
-	lockAcquired := make(chan func(), 1)
-	go func() { lockAcquired <- srv.lockWorktreeLifecycle(path) }()
-	var unlock func()
-	select {
-	case unlock = <-lockAcquired:
+	lockAcquired := make(chan struct{})
+	workers.Go(func() {
+		unlock := srv.lockWorktreeLifecycle(path)
 		unlock()
+		close(lockAcquired)
+	})
+	select {
+	case <-lockAcquired:
 	case <-time.After(200 * time.Millisecond):
-		_ = os.WriteFile(release, []byte("release"), 0o600)
 		t.Fatal("archive held the lifecycle lock while teardown was running")
+	}
+	select {
+	case <-archiveDone:
+		t.Fatalf("archive finished before teardown was released: left=%+v err=%v", left, archiveErr)
+	default:
 	}
 	if err := os.WriteFile(release, []byte("release"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case err := <-archiveDone:
-		if err != nil {
-			t.Fatalf("archiveWorkspaces() error = %v", err)
+	case <-archiveDone:
+		if archiveErr != nil {
+			t.Fatalf("archiveWorkspaces() error = %v", archiveErr)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("archive did not finish after teardown completed")

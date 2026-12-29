@@ -4,9 +4,9 @@ BySpace's public command is `byspace`. New runtime state uses `$BYSPACE_HOME` (`
 
 ## CI
 
-CI and Docker runs cancel superseded runs on the same branch: a new push to `main` immediately cancels any in-flight run. When a run exists to verify a specific commit (a release bump, a fix under validation), do not push anything else to `main` — including docs-only commits — until it finishes; rerun via `gh workflow run CI --ref main` if a verification run gets cancelled by mistake.
+Wait for verification to finish before pushing another commit to `main`. A new push can cancel the previous push’s [daily CI](testing.md#pull-request-test-routing) and supersede a Docker run on the same branch.
 
-Main pushes route through the same path filters as pull requests (`.github/ci-paths.yml`); only merge-group checks and manual dispatches run the full matrix unconditionally. A release bump commit touches `package.json`, so it always runs the full matrix as the release gate.
+Manual CI runs are grouped by commit. A new push cannot cancel them, but a second dispatch can replace a pending one for the same SHA. If a release run was cancelled, [recover the original run](release.md#fixing-a-failed-release-build). A manual dispatch cannot replace a successful push.
 
 ## Prerequisites
 
@@ -31,7 +31,7 @@ node scripts/prepare-agent-worktree.mjs <worktree-path>
 # or: BYSPACE_SOURCE_CHECKOUT_PATH=<source-checkout> npm run worktree:prepare -- <worktree-path>
 ```
 
-The script symlinks the source checkout's `node_modules` and workspace `node_modules` directories in milliseconds; it does not run `npm ci` or touch tracked files. Seed the worktree before running checks and never commit with `--no-verify` — the pre-commit hooks need those links to run lint, typecheck, format, parity and guards.
+The script reuses an existing private npm install or links compatible source dependencies without downloading packages. It checks the manifests, Node pin and lockfiles before linking. If setup rejects a stale install or an unexpected link, use a clean worktree with a private install. Never run npm ci through shared dependency links. AOT generation patches the compiler in memory so concurrent builds leave installed files alone. Keep the pre-commit checks enabled and never commit with `--no-verify`.
 
 Merge a ticket branch into the current integration checkout with:
 

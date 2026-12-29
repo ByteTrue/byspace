@@ -188,10 +188,10 @@ func TestTheExecutableIsTheDaemonAndOpensNothing(t *testing.T) {
 
 // The interface is part of the daemon: whatever a build embeds is what it serves. A plain
 // `go test` binary embeds none — the bundle is exported into it by the daemon-web-ui build —
-// so this is the one test the go-tests job runs again after exporting the bundle.
+// so CI runs this test separately after exporting the bundle.
 func TestTheDaemonServesTheInterfaceItEmbeds(t *testing.T) {
 	if webui.NewHandler("") == nil {
-		t.Skip("this build embeds no web interface; the go-tests job runs this after exporting the bundle")
+		t.Skip("this build embeds no web interface. CI runs this test after exporting the bundle")
 	}
 	homeDir := isolatedDaemonHome(t)
 	addr := freeLoopbackAddr(t)

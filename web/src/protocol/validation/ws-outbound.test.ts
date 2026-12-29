@@ -1,5 +1,4 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createJiti } from "jiti";
@@ -13,7 +12,6 @@ interface GeneratedSchema {
 
 const protocolRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const generatedWSOutboundPath = resolve(protocolRoot, "generated/validation/ws-outbound.aot.ts");
-const require = createRequire(import.meta.url);
 
 async function compileInlineSchema(sourceSchema: string): Promise<GeneratedSchema> {
   const scratchRoot = resolve(protocolRoot, "../../../.tmp");
@@ -35,23 +33,11 @@ async function compileInlineSchema(sourceSchema: string): Promise<GeneratedSchem
       ].join("\n"),
     );
 
-    const zodAotEntry = require.resolve("zod-aot");
-    const zodAotRoot = resolve(dirname(zodAotEntry), "..");
-    const [{ discoverSchemas }, { compileSchemas }, { generateCompiledFileContent }] =
-      await Promise.all([
-        import(pathToFileURL(resolve(zodAotRoot, "dist/discovery.js")).href),
-        import(pathToFileURL(resolve(zodAotRoot, "dist/core/pipeline.js")).href),
-        import(pathToFileURL(resolve(zodAotRoot, "dist/cli/emitter.js")).href),
-      ]);
+    const compiler = resolve(protocolRoot, "../../../scripts/compile-validation-aot.mjs");
+    const { compileValidation } = await import(pathToFileURL(compiler).href);
+    await writeFile(outputPath, await compileValidation(sourcePath, "./schema.source.js"));
 
-    const schemas = await discoverSchemas(sourcePath, { cacheBust: true });
-    const compiled = compileSchemas(schemas, { mode: "inline" });
-    const content = generateCompiledFileContent(compiled, "./schema.source.js", {
-      zodCompat: false,
-    });
-    await writeFile(outputPath, content);
-
-    const jiti = createJiti(import.meta.url, { moduleCache: false });
+    const jiti = createJiti(import.meta.url, { fsCache: false, moduleCache: false });
     const generated = (await jiti.import(outputPath)) as { Schema: GeneratedSchema };
     return generated.Schema;
   } finally {

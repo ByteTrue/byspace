@@ -16,18 +16,18 @@ const (
 )
 
 func MergePR(ctx context.Context, cwd, method string) error {
-	return mutateGitHubPR(ctx, cwd, mergeNow, method)
+	return mutatePR(ctx, cwd, mergeNow, method)
 }
 
 func SetAutoMerge(ctx context.Context, cwd string, enabled bool, method string) error {
 	if enabled {
-		return mutateGitHubPR(ctx, cwd, scheduleMerge, method)
+		return mutatePR(ctx, cwd, scheduleMerge, method)
 	}
-	return mutateGitHubPR(ctx, cwd, cancelMerge, "")
+	return mutatePR(ctx, cwd, cancelMerge, "")
 }
 
 // Keep lookup, readiness and dispatch inside the same gate as publication.
-func mutateGitHubPR(ctx context.Context, cwd string, action prAction, method string) error {
+func mutatePR(ctx context.Context, cwd string, action prAction, method string) error {
 	// Both web requests have a 60s deadline. Share one command budget across all reads and the write.
 	ctx, cancel := context.WithTimeout(ctx, forgeCommandTimeout)
 	defer cancel()
@@ -38,6 +38,12 @@ func mutateGitHubPR(ctx context.Context, cwd string, action prAction, method str
 			default:
 				return errors.New("choose a supported merge method")
 			}
+		}
+		if DetectForge(ctx, cwd) == "gitlab" {
+			if action != mergeNow {
+				return errors.New("GitLab auto-merge is unavailable")
+			}
+			return mergeGitLabMR(ctx, cwd, method)
 		}
 		target, err := readMutationTarget(ctx, cwd)
 		if err != nil {

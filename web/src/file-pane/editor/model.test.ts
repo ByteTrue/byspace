@@ -197,6 +197,41 @@ describe("FileEditorModel", () => {
     ]);
   });
 
+  test.each([
+    ["before", "before", "clean", "written"],
+    ["before", "external", "conflict", "external"],
+    ["", "", "conflict", ""],
+  ])(
+    "reconciles a save against %s with a fresh read of revision %s",
+    async (expectedRevision, revision, status, observed) => {
+      const { model, session } = makeModel();
+      observeFile(model, {
+        content: "one",
+        hasBom: false,
+        version: { ...ready(), revision: expectedRevision },
+      });
+      session.holdNextWrite();
+      model.edit("saved");
+      const save = model.save();
+      expect(session.writes[0]).toMatchObject({ expectedRevision });
+      observeFile(model, { content: "one", hasBom: false, version: { ...ready(), revision } });
+      session.finishHeldWrite({
+        status: "written",
+        modifiedAt: "2026-07-18T00:00:01.000Z",
+        size: 5,
+        revision: "written",
+      });
+      await save;
+
+      expect(model.getSnapshot()).toMatchObject({
+        status,
+        content: "saved",
+        version: { revision: "written" },
+        observedVersion: { revision: observed },
+      });
+    },
+  );
+
   test("conflicts when a same-content observation changes the BOM during a save", async () => {
     const { model, session } = makeModel();
     session.holdNextWrite();
