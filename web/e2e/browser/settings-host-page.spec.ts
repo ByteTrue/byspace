@@ -65,7 +65,7 @@ test.describe("Settings host page", () => {
     await openDeviceHostSettings(page, serverId);
 
     const card = page.getByTestId("host-page-connections-card");
-    const rows = card.locator('[data-testid^="host-connection-"]');
+    const rows = card.locator("[data-connection-id]");
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(0)).toHaveAttribute(
       "data-testid",
