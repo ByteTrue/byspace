@@ -36,7 +36,10 @@ import {
   prepareDroppedPathsForTerminal,
 } from "../terminal/drop/terminal-file-drop";
 
-export interface TerminalEmulatorHandle {
+export interface TerminalEmulatorHandle extends Pick<
+  TerminalEmulatorRuntime,
+  "find" | "clearFind" | "focusFind"
+> {
   writeOutput: (data: TerminalOutputData) => void;
   restoreOutput: (data: TerminalOutputData) => void;
   renderSnapshot: (state: TerminalState | null) => void;
@@ -228,6 +231,9 @@ export default function TerminalEmulator({
   useImperativeHandle(
     ref,
     (): TerminalEmulatorHandle => ({
+      find: (request) => runtimeRef.current?.find(request),
+      clearFind: () => runtimeRef.current?.clearFind(),
+      focusFind: (field) => runtimeRef.current?.focusFind(field),
       writeOutput: (data: TerminalOutputData) => {
         runtimeRef.current?.write({ data });
       },

@@ -628,6 +628,10 @@ export const zhCN: TranslationResources = {
       },
     },
     terminal: {
+      find: "在终端中查找",
+      findPrevious: "上一个匹配项",
+      findNext: "下一个匹配项",
+      findClose: "关闭查找",
       hostDisconnected: "Host 未连接",
       unableToSubscribe: "无法订阅 Terminal",
       clipboardImageTooLarge: "剪贴板图片过大（最大 50 MiB）",

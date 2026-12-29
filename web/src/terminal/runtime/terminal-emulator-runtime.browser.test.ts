@@ -318,6 +318,64 @@ afterEach(() => {
 });
 
 describe("terminal emulator runtime in a real browser", () => {
+  it("keeps Find focus transfers local even with terminal focus reporting enabled", async () => {
+    const { runtime, root, inputs } = createTerminalHost({ width: 720, height: 360 });
+    const field = document.createElement("input");
+    root.appendChild(field);
+    runtime.focus();
+    await new Promise<void>((resolve) => {
+      runtime.write({ data: terminalOutput("\x1b[?1004h"), onCommitted: resolve });
+    });
+    expect(inputs.splice(0)).toEqual(["\x1b[I"]);
+    runtime.focusFind(field);
+    expect(document.activeElement).toBe(field);
+    runtime.focusFind(null);
+    expect(document.activeElement).toBe(root.querySelector("textarea"));
+    expect(inputs).toEqual([]);
+    field.focus();
+    expect(inputs).toEqual(["\x1b[O"]);
+  });
+
+  it("drops the previous session's search results when remounted", async () => {
+    const { runtime, root, host } = createTerminalHost({ width: 720, height: 360 });
+    await new Promise<void>((resolve) => {
+      runtime.write({ data: terminalOutput("old session"), onCommitted: resolve });
+    });
+    const oldResults = vi.fn();
+    runtime.find({ query: "old", direction: "incremental", onResult: oldResults });
+    expect(oldResults).toHaveBeenCalledWith({ resultIndex: 0, resultCount: 1 });
+    runtime.mount({ root, host, initialSnapshot: null, scrollback: 1000, theme: {} });
+    const newResults = vi.fn();
+    runtime.find({ query: "old", direction: "incremental", onResult: newResults });
+    expect(newResults).toHaveBeenCalledWith({ resultIndex: -1, resultCount: 0 });
+    expect(oldResults).toHaveBeenCalledTimes(1);
+  });
+
+  it("navigates real scrollback and clears Find without terminal input", async () => {
+    const { runtime, inputs, terminalKeys } = createTerminalHost({ width: 720, height: 360 });
+    const terminal = getBrowserTerminal();
+    await new Promise<void>((resolve) => {
+      runtime.write({
+        data: terminalOutput("needle\r\nneedle\r\n" + "line\r\n".repeat(100)),
+        onCommitted: resolve,
+      });
+    });
+    expect(terminal.buffer.active.viewportY).toBeGreaterThan(0);
+    const results = vi.fn();
+    runtime.find({ query: "needle", direction: "incremental", onResult: results });
+    expect(results).toHaveBeenLastCalledWith({ resultIndex: 1, resultCount: 2 });
+    expect(terminal.buffer.active.viewportY).toBe(0);
+    expect(terminal.getSelection()).toBe("needle");
+    runtime.find({ query: "needle", direction: "next", onResult: results });
+    expect(results).toHaveBeenLastCalledWith({ resultIndex: 0, resultCount: 2 });
+    runtime.find({ query: "needle", direction: "previous", onResult: results });
+    expect(results).toHaveBeenLastCalledWith({ resultIndex: 1, resultCount: 2 });
+    runtime.clearFind();
+    expect(terminal.getSelection()).toBe("");
+    expect(inputs).toEqual([]);
+    expect(terminalKeys).toEqual([]);
+  });
+
   it("passes configured scrollback to xterm", async () => {
     await page.viewport(900, 600);
     createTerminalHost({ width: 720, height: 360, scrollback: 42_000 });
