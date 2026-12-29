@@ -5,12 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-	"time"
 )
 
 func TestWorkspaceScriptTunnelOldExitDoesNotCloseRestartedGeneration(t *testing.T) {
@@ -84,7 +81,7 @@ func TestWorkspaceScriptTunnelOldExitDoesNotCloseRestartedGeneration(t *testing.
 	if _, err := srv.openWorkspaceScriptTunnel(context.Background(), workspace.WorkspaceID, "web", "script-test"); err != nil {
 		t.Fatalf("open old generation tunnel: %v", err)
 	}
-	srv.closeWorkspaceScriptTunnel(workspace.WorkspaceID, "web")
+	srv.stopWorkspaceScript(workspace.WorkspaceID, "web")
 	_ = oldListener.Close()
 
 	newScript, _ := startGeneration()
@@ -101,17 +98,8 @@ func TestWorkspaceScriptTunnelOldExitDoesNotCloseRestartedGeneration(t *testing.
 	}
 	provider.closed = false
 
-	ts := httptest.NewServer(srv)
-	t.Cleanup(ts.Close)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	t.Cleanup(cancel)
-	ws := dialOpenSession(t, ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", "script-tunnel-generation-owner")
-	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type":       "terminal.kill.request",
-		"requestId":  "kill_old_generation",
-		"terminalId": oldTerminalID,
-	})
-	readUntilSessionType(t, ctx, ws, "script_status_update", "")
+	// Replay delayed cleanup from the old terminal after the replacement is ready.
+	srv.closeWorkspaceScriptTunnelForTerminal(workspace.WorkspaceID, "web", oldTerminalID)
 
 	snapshot := srv.workspaceScriptSnapshot(workspace.WorkspaceID, "web")
 	tunnel, _ := snapshot["tunnel"].(map[string]any)
