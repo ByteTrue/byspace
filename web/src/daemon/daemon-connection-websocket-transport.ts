@@ -39,6 +39,13 @@ export function nativeWebSocketFactory(
   return new (getGlobalWebSocket())(url, options?.protocols, { headers: options?.headers });
 }
 
+// A 125-byte close frame reserves two bytes for the status code.
+function closeReason(reason: string | undefined): string | undefined {
+  if (!reason) return reason;
+  const { read } = new TextEncoder().encodeInto(reason, new Uint8Array(123));
+  return reason.slice(0, read);
+}
+
 export function createWebSocketTransportFactory(factory: WebSocketFactory): DaemonTransportFactory {
   return ({ url, headers, protocols }) => {
     const ws = factory(url, { headers, protocols });
@@ -62,7 +69,14 @@ export function createWebSocketTransportFactory(factory: WebSocketFactory): Daem
         // connect timeouts does not crash the CLI with an unhandled error event.
         const suppressEarlyCloseError = bindTemporaryEarlyCloseErrorHandler(ws);
         try {
-          ws.close(code, reason);
+          // Browsers throw on reserved codes such as 1001, leaving the old socket open.
+          // Node's ws also exposes addEventListener, but accepts protocol close codes.
+          const isNative = factory === nativeWebSocketFactory || typeof ws.on === "function";
+          const isBrowserAllowed =
+            code === undefined || code === 1000 || (code >= 3000 && code <= 4999);
+          const outgoingCode = isNative || isBrowserAllowed ? code : 1000;
+          const outgoingReason = closeReason(reason);
+          ws.close(outgoingCode, outgoingReason);
         } finally {
           if (typeof ws.on !== "function" && typeof ws.addEventListener !== "function") {
             suppressEarlyCloseError();
