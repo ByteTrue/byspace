@@ -86,9 +86,7 @@ func TestPullRecoversDivergentCheckout(t *testing.T) {
 			if !strings.Contains(err.Error(), "Aborted the") {
 				t.Fatalf("pull failed without recovery: %v", err)
 			}
-			if got := mergeGateGit(t, f.source, "status", "--porcelain"); got != "" {
-				t.Fatalf("failed pull left %q", got)
-			}
+			assertPullRecovered(t, f.source)
 			if got := mergeGateHead(t, f.source); got != before {
 				t.Fatalf("HEAD = %s, want %s", got, before)
 			}
@@ -173,5 +171,42 @@ func TestPullCancellationLeavesBranchAndIndex(t *testing.T) {
 	assertPullFile(t, index, string(data))
 	if got := mergeGateHead(t, f.source); got != before {
 		t.Fatalf("HEAD changed to %s", got)
+	}
+}
+
+func TestPullRecoversRejectedMergeCommit(t *testing.T) {
+	f := divergentPull(t)
+	f.commit(t, f.source, "shared.txt", "base\n", "revert conflict")
+	f.commit(t, f.source, "other", "local work\n", "independent change")
+	mergeGateGit(t, f.source, "config", "pull.rebase", "false")
+	hook := filepath.Join(f.target, ".git", "hooks", "pre-merge-commit")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho rejected-by-hook >&2\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	before := mergeGateHead(t, f.source)
+	err := Pull(t.Context(), f.source)
+	if err == nil || !strings.Contains(err.Error(), "rejected-by-hook") {
+		t.Fatalf("hook did not reject merge: %v", err)
+	}
+	assertPullRecovered(t, f.source)
+	if got := mergeGateHead(t, f.source); got != before {
+		t.Fatalf("HEAD changed to %s", got)
+	}
+	assertPullFile(t, filepath.Join(f.source, "other"), "local work\n")
+}
+
+func assertPullRecovered(t *testing.T, cwd string) {
+	t.Helper()
+	dir, _, err := ResolveGitDirs(t.Context(), cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, marker := range []string{"MERGE_HEAD", "rebase-merge", "rebase-apply"} {
+		if _, err := os.Lstat(filepath.Join(dir, marker)); !os.IsNotExist(err) {
+			t.Fatalf("expected %s absent, got %v", marker, err)
+		}
+	}
+	if got := mergeGateGit(t, cwd, "status", "--porcelain"); got != "" {
+		t.Fatalf("failed pull left %q", got)
 	}
 }

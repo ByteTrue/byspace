@@ -1,11 +1,13 @@
 package workspace
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -255,10 +257,9 @@ func runGit(ctx context.Context, cwd string, args ...string) (string, error) {
 }
 
 type gitCommandError struct {
-	err          error
-	stderr       string
-	message      string
-	pullConflict bool
+	err     error
+	stderr  string
+	message string
 }
 
 func (e *gitCommandError) Error() string {
@@ -277,6 +278,10 @@ func runGitInput(ctx context.Context, cwd, input string, args ...string) (string
 }
 
 func runGitInputMode(ctx context.Context, cwd, input string, trimSpace bool, args ...string) (string, error) {
+	return runGitAttempt(ctx, cwd, input, trimSpace, nil, args...)
+}
+
+func runGitAttempt(ctx context.Context, cwd, input string, trimSpace bool, pull *pullAttempt, args ...string) (string, error) {
 	timeout := gitCommandTimeout(args)
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -293,6 +298,9 @@ func runGitInputMode(ctx context.Context, cwd, input string, trimSpace bool, arg
 	// GIT_TERMINAL_PROMPT=0: a fetch against a repository that needs credentials would
 	// otherwise sit waiting for a prompt nobody can answer, until the timeout fires.
 	cmd.Env = gitEnv(cmd.Environ())
+	if pull != nil {
+		cmd.Env = append(cmd.Env, "GIT_TRACE2_EVENT="+pull.trace)
+	}
 	if input != "" {
 		cmd.Stdin = strings.NewReader(input)
 	}
@@ -304,11 +312,11 @@ func runGitInputMode(ctx context.Context, cwd, input string, trimSpace bool, arg
 	err := cmd.Run()
 	if err != nil {
 		stderrMsg := strings.TrimSpace(stderr.String())
-		// Fetch can relay another process's diagnostics on stderr. Require
-		// local conflict output before considering automatic pull recovery.
-		pullConflict := len(args) > 0 && args[0] == "pull" && bytes.Contains(out.Bytes(), []byte("CONFLICT ("))
-		if pullConflict && stderrMsg == "" {
-			stderrMsg = strings.TrimSpace(out.String())
+		if pull != nil {
+			pull.conflict = bytes.Contains(out.Bytes(), []byte("CONFLICT ("))
+			if stderrMsg == "" {
+				stderrMsg = strings.TrimSpace(out.String())
+			}
 		}
 		if cctx.Err() != nil {
 			reason := "timed out"
@@ -316,9 +324,9 @@ func runGitInputMode(ctx context.Context, cwd, input string, trimSpace bool, arg
 				reason = "was canceled"
 			}
 			message := fmt.Sprintf("git %s %s after %s", strings.Join(args, " "), reason, time.Since(startedAt).Round(time.Millisecond))
-			err = &gitCommandError{err: cctx.Err(), stderr: stderrMsg, message: message, pullConflict: pullConflict}
+			err = &gitCommandError{err: cctx.Err(), stderr: stderrMsg, message: message}
 		} else if stderrMsg != "" {
-			err = &gitCommandError{err: err, stderr: stderrMsg, pullConflict: pullConflict}
+			err = &gitCommandError{err: err, stderr: stderrMsg}
 		}
 	}
 	traceGitCommand(cwd, args, startedAt, time.Since(startedAt), out.String(), err)
@@ -1566,7 +1574,21 @@ func Pull(ctx context.Context, cwd string) error {
 	if err != nil {
 		return err
 	}
-	_, err = runGit(ctx, cwd, "pull", "--no-edit")
+	// Keep Trace2 data private and scoped to this invocation.
+	file, err := os.CreateTemp("", "byspace-pull-*")
+	if err != nil {
+		return err
+	}
+	attempt := pullAttempt{dir: dir, branch: branch, head: head, trace: file.Name()}
+	defer func() {
+		if err := os.Remove(attempt.trace); err != nil {
+			slog.Warn("could not remove Git pull trace", "error", err)
+		}
+	}()
+	if err := file.Close(); err != nil {
+		return err
+	}
+	_, err = runGitAttempt(ctx, cwd, "", true, &attempt, "pull", "--no-edit")
 	if err == nil {
 		return nil
 	}
@@ -1582,51 +1604,119 @@ func Pull(ctx context.Context, cwd string) error {
 	if operation == "" {
 		return err
 	}
-	if !ownsPullConflict(recovery, cwd, dir, branch, head, operation, err) {
+	current, _, checkErr := ResolveGitDirs(recovery, cwd)
+	if checkErr != nil {
+		return fmt.Errorf("%w (cannot identify checkout: %v)", err, checkErr)
+	}
+	owned, checkErr := attempt.ownsOperation(operation)
+	if checkErr != nil {
+		return fmt.Errorf("%w (cannot verify %s: %v)", err, operation, checkErr)
+	}
+	if current != dir || !owned {
 		return fmt.Errorf("%w. Inspect the current %s before retrying", err, operation)
 	}
 	if _, abortErr := runGit(recovery, cwd, operation, "--abort"); abortErr != nil {
 		return fmt.Errorf("%w. Could not abort %s: %v", err, operation, abortErr)
 	}
-	return fmt.Errorf("Pull conflict. Aborted the %s. Resolve the divergence before retrying: %w", operation, err)
+	return fmt.Errorf("Pull failed. Aborted the %s. Check the cause before retrying: %w", operation, err)
 }
 
-// A new marker alone is insufficient. An external Git process can start its
-// own operation while pull is fetching. Require this command's conflict output
-// and match both ends of the operation in this exact worktree.
-func ownsPullConflict(ctx context.Context, cwd, dir, branch, head, operation string, pullErr error) bool {
-	var failure *gitCommandError
-	if !errors.As(pullErr, &failure) || !failure.pullConflict {
-		return false
+type pullAttempt struct {
+	dir, branch, head string
+	trace             string
+	conflict          bool
+}
+
+// Git prints conflicts on stdout, but a rejected merge commit only produces
+// stderr, which can also contain arbitrary remote messages. Git's Trace2 events
+// distinguish a hook in pull's merge from a nested command during fetch.
+func (p pullAttempt) mergeHookFailed() (bool, error) {
+	file, err := os.Open(p.trace)
+	if err != nil {
+		return false, err
 	}
-	current, _, err := ResolveGitDirs(ctx, cwd)
-	if err != nil || current != dir {
-		return false
+	defer file.Close()
+	var mergeSID string
+	hookID := -1
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		var event struct {
+			Event, SID, Hierarchy string
+			Hook                  string `json:"hook_name"`
+			ChildID               int    `json:"child_id"`
+			Code                  int
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
+			return false, err
+		}
+		if event.Event == "cmd_name" && event.Hierarchy == "pull/merge" {
+			mergeSID = event.SID
+		}
+		if mergeSID == "" || event.SID != mergeSID {
+			continue
+		}
+		if event.Event == "child_exit" && event.ChildID == hookID && event.Code != 0 {
+			return true, nil
+		}
+		if event.Event != "child_start" {
+			continue
+		}
+		switch event.Hook {
+		case "pre-merge-commit", "prepare-commit-msg", "commit-msg":
+			hookID = event.ChildID
+		}
 	}
-	read := func(path string) string {
-		data, err := os.ReadFile(filepath.Join(dir, path))
+	return false, scanner.Err()
+}
+
+func (p pullAttempt) ownsOperation(operation string) (bool, error) {
+	if operation != "merge" && operation != "rebase" {
+		return false, nil
+	}
+	if !p.conflict {
+		if operation != "merge" {
+			return false, nil
+		}
+		failed, err := p.mergeHookFailed()
+		if err != nil || !failed {
+			return false, err
+		}
+	}
+	read := func(path string) (string, error) {
+		data, err := os.ReadFile(filepath.Join(p.dir, path))
 		if err != nil {
-			return ""
+			return "", err
 		}
-		return strings.TrimSpace(string(data))
+		return strings.TrimSpace(string(data)), nil
 	}
-	fetched, rest, ok := strings.Cut(read("FETCH_HEAD"), "\t")
-	if !ok || fetched == "" || !strings.HasPrefix(rest, "\t") {
-		return false
+	fetch, err := read("FETCH_HEAD")
+	if err != nil {
+		return false, err
 	}
-	switch operation {
-	case "merge":
-		return read("HEAD") == "ref: "+branch && read("ORIG_HEAD") == head &&
-			read("MERGE_HEAD") == fetched
-	case "rebase":
-		for _, backend := range []string{"rebase-merge/", "rebase-apply/"} {
-			if read(backend+"orig-head") == head && read(backend+"head-name") == branch &&
-				read(backend+"onto") == fetched {
-				return true
-			}
+	incoming, rest, ok := strings.Cut(fetch, "\t")
+	if !ok || incoming == "" || !strings.HasPrefix(rest, "\t") {
+		return false, nil
+	}
+	expected := map[string]string{"HEAD": "ref: " + p.branch, "ORIG_HEAD": p.head, "MERGE_HEAD": incoming}
+	if operation == "rebase" {
+		backend := "rebase-merge/"
+		if _, err := os.Lstat(filepath.Join(p.dir, backend)); errors.Is(err, os.ErrNotExist) {
+			backend = "rebase-apply/"
+		} else if err != nil {
+			return false, err
+		}
+		expected = map[string]string{backend + "head-name": p.branch, backend + "orig-head": p.head, backend + "onto": incoming}
+	}
+	for path, want := range expected {
+		got, err := read(path)
+		if err != nil {
+			return false, err
+		}
+		if got != want {
+			return false, nil
 		}
 	}
-	return false
+	return true, nil
 }
 
 // Merge runs `git merge <ref>`.
