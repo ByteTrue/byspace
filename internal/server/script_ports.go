@@ -16,74 +16,70 @@ import (
 	"time"
 )
 
-// servicePortAllocator hands out stable local ports for `type: "service"` scripts.
-//
-// Ported in spirit from workspace-service-port-registry.ts. A dev server needs one stable port
-// per (workspace, script) so its URL keeps working across restarts, and it needs to be told which
-// port to bind via the environment rather than guessing.
-//
-// The port is allocated by asking the OS for a free one and remembering the assignment, so two
-// workspaces never collide and a restart reuses the same number.
+// A reservation spans one launch, including the gap before the child binds.
+// The previous script snapshot supplies a restart preference without holding
+// the port after exit. Only the exact launch that claimed a port may free it.
 type servicePortAllocator struct {
-	mu       sync.Mutex
-	assigned map[string]int
+	mu     sync.Mutex
+	owners map[int]*workspaceScript
 }
 
 func newServicePortAllocator() *servicePortAllocator {
-	return &servicePortAllocator{assigned: make(map[string]int)}
+	return &servicePortAllocator{owners: make(map[int]*workspaceScript)}
 }
 
-func (a *servicePortAllocator) key(workspaceID, scriptName string) string {
-	return workspaceID + "\x00" + scriptName
-}
-
-// Allocate returns the port for a (workspace, script) pair, allocating on first use.
-// A positive `requested` is honoured when it is free.
-func (a *servicePortAllocator) Allocate(workspaceID, scriptName string, requested int) (int, error) {
+func (a *servicePortAllocator) reserve(entry *workspaceScript, port int) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-
-	key := a.key(workspaceID, scriptName)
-	if port, ok := a.assigned[key]; ok {
-		return port, nil
+	if a.owners[port] != nil {
+		return false
 	}
+	a.owners[port] = entry
+	return true
+}
 
+func (a *servicePortAllocator) release(entry *workspaceScript) {
+	if entry.Port == 0 {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.owners[entry.Port] == entry {
+		delete(a.owners, entry.Port)
+	}
+}
+
+func (a *servicePortAllocator) reserveFree(entry *workspaceScript, port int) bool {
+	if !isPortFree(port) {
+		return false
+	}
+	return a.reserve(entry, port)
+}
+
+func (a *servicePortAllocator) Allocate(entry *workspaceScript, requested, preferred int) (int, error) {
 	if requested > 0 {
-		// Reject a port this allocator already handed out: the other script may not have bound
-		// it yet, so a bindability check alone would happily hand out a duplicate.
-		for otherKey, port := range a.assigned {
-			if port == requested && otherKey != key {
-				return 0, fmt.Errorf("port %d requested by script %q is already assigned to another script", requested, scriptName)
-			}
+		if !isPortFree(requested) {
+			return 0, fmt.Errorf("port %d requested by script %q is already in use", requested, entry.Name)
 		}
-		if isPortFree(requested) {
-			a.assigned[key] = requested
-			return requested, nil
+		if !a.reserve(entry, requested) {
+			return 0, fmt.Errorf("port %d requested by script %q is already assigned to another script", requested, entry.Name)
 		}
-		return 0, fmt.Errorf("port %d requested by script %q is already in use", requested, scriptName)
+		return requested, nil
 	}
-
-	port, err := pickFreePort()
-	if err != nil {
-		return 0, err
+	if preferred > 0 && a.reserveFree(entry, preferred) {
+		return preferred, nil
 	}
-	a.assigned[key] = port
-	return port, nil
-}
-
-// Release frees the assignment so the next start can take a different port.
-func (a *servicePortAllocator) Release(workspaceID, scriptName string) {
-	a.mu.Lock()
-	delete(a.assigned, a.key(workspaceID, scriptName))
-	a.mu.Unlock()
-}
-
-// Lookup reports the current assignment without allocating.
-func (a *servicePortAllocator) Lookup(workspaceID, scriptName string) (int, bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	port, ok := a.assigned[a.key(workspaceID, scriptName)]
-	return port, ok
+	// The OS cannot see reservations for services that have yet to bind.
+	for range 10 {
+		port, err := pickFreePort()
+		if err != nil {
+			return 0, err
+		}
+		if a.reserve(entry, port) {
+			return port, nil
+		}
+	}
+	return 0, fmt.Errorf("could not allocate a unique port for script %q after 10 attempts", entry.Name)
 }
 
 func pickFreePort() (int, error) {
@@ -143,27 +139,15 @@ func ParsePortRange(spec string) (PortRange, error) {
 	return PortRange{Start: start, End: end}, nil
 }
 
-// AllocateFromRange returns the first port in the window that is free and unassigned.
-func (a *servicePortAllocator) AllocateFromRange(r PortRange, reserved map[int]bool) (int, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	inUse := make(map[int]bool, len(a.assigned)+len(reserved))
-	for _, port := range a.assigned {
-		inUse[port] = true
+func (a *servicePortAllocator) AllocateFromRange(entry *workspaceScript, r PortRange, preferred int) (int, error) {
+	inRange := preferred >= r.Start && preferred <= r.End
+	if inRange && a.reserveFree(entry, preferred) {
+		return preferred, nil
 	}
-	for port := range reserved {
-		inUse[port] = true
-	}
-
 	for port := r.Start; port <= r.End; port++ {
-		if inUse[port] {
-			continue
+		if a.reserveFree(entry, port) {
+			return port, nil
 		}
-		if !isPortFree(port) {
-			continue
-		}
-		return port, nil
 	}
 	return 0, fmt.Errorf("no free port in range %d-%d", r.Start, r.End)
 }

@@ -1,61 +1,52 @@
 package server
 
 import (
+	"net"
 	"testing"
 )
 
-// A dev server needs one stable port per (workspace, script) so its URL keeps working across
-// restarts; two workspaces must never receive the same number.
 func TestServicePortAllocatorStableAndDistinct(t *testing.T) {
 	a := newServicePortAllocator()
-
-	first, err := a.Allocate("wks_1", "dev", 0)
+	first := &workspaceScript{WorkspaceID: "a", Name: "dev"}
+	next := &workspaceScript{WorkspaceID: "a", Name: "dev"}
+	sibling := &workspaceScript{WorkspaceID: "a", Name: "api"}
+	port, err := a.Allocate(first, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := a.Allocate("wks_1", "dev", 0)
-	if err != nil {
-		t.Fatal(err)
+	first.Port = port
+	other, err := a.Allocate(sibling, 0, port)
+	if err != nil || other == port {
+		t.Fatalf("sibling allocation: %d %v", other, err)
 	}
-	if first != again {
-		t.Fatalf("allocation must be stable: %d then %d", first, again)
+	a.release(first)
+	next.Port, err = a.Allocate(next, 0, port)
+	if err != nil || next.Port != port {
+		t.Fatalf("restart: %d %v", next.Port, err)
 	}
-
-	other, err := a.Allocate("wks_2", "dev", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if other == first {
-		t.Fatalf("two workspaces got the same port %d", first)
-	}
-
-	a.Release("wks_1", "dev")
-	if _, ok := a.Lookup("wks_1", "dev"); ok {
-		t.Fatal("release must drop the assignment")
+	a.release(first)
+	if _, err := a.Allocate(&workspaceScript{WorkspaceID: "b", Name: "dev"}, port, 0); err == nil {
+		t.Fatal("stale release dropped restart reservation")
 	}
 }
 
-// An explicit port in byspace.json is honoured; asking for one that is taken is an error rather
-// than a silent reassignment, so the user learns their config conflicts.
 func TestServicePortAllocatorHonoursRequested(t *testing.T) {
 	a := newServicePortAllocator()
-	assigned, err := a.Allocate("wks_1", "api", 0)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Asking for a port this allocator already handed out must fail: the other script may not
-	// have bound it yet, so a bindability check alone would hand out a duplicate.
-	got, err := a.Allocate("wks_2", "api", assigned)
-	if err == nil {
-		t.Fatalf("expected a conflict error when requesting an assigned port, got %d", got)
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	entry := &workspaceScript{WorkspaceID: "a", Name: "dev"}
+	if _, err := a.Allocate(entry, port, 0); err == nil {
+		t.Fatal("explicit port in use")
 	}
-	// A free explicit port is honoured.
-	explicit, err := a.Allocate("wks_3", "web", 0)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := a.AllocateFromRange(entry, PortRange{port, port}, port); err == nil {
+		t.Fatal("occupied single-port range")
 	}
-	again, err := a.Allocate("wks_4", "web", explicit)
-	if err == nil || again != 0 {
-		t.Fatalf("expected rejection for an assigned port, got %d err=%v", again, err)
+	other, err := a.Allocate(entry, 0, port)
+	if err != nil || other == port {
+		t.Fatalf("occupied preference: %d %v", other, err)
 	}
 }

@@ -23,37 +23,30 @@ func TestParsePortRange(t *testing.T) {
 	}
 }
 
-// The first free port in the window wins, and already-assigned ports are skipped even if they
-// are not bound yet.
-func TestAllocateFromRange(t *testing.T) {
-	a := newServicePortAllocator()
-	port, err := a.AllocateFromRange(PortRange{Start: 42000, End: 42010}, nil)
-	if err != nil {
-		t.Skip("no free port in the test range:", err)
-	}
-	// Reserve it, then ask again: the allocator must move on.
-	a.mu.Lock()
-	a.assigned["w1:web"] = port
-	a.mu.Unlock()
-
-	next, err := a.AllocateFromRange(PortRange{Start: 42000, End: 42010}, nil)
-	if err != nil {
-		t.Skip("no second free port:", err)
-	}
-	if next == port {
-		t.Fatalf("allocator returned the same port twice: %d", port)
-	}
-}
-
-// A one-port range that is taken must fail rather than return something outside the window: the
-// window exists because a firewall or port map only allows those ports.
 func TestAllocateFromRangeExhausted(t *testing.T) {
 	a := newServicePortAllocator()
-	a.mu.Lock()
-	a.assigned["w1:web"] = 42050
-	a.mu.Unlock()
-	if _, err := a.AllocateFromRange(PortRange{Start: 42050, End: 42050}, nil); err == nil {
-		t.Fatal("expected exhaustion error")
+	port, err := pickFreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := PortRange{Start: port, End: port}
+	first := &workspaceScript{WorkspaceID: "a", Name: "dev"}
+	second := &workspaceScript{WorkspaceID: "b", Name: "dev"}
+	first.Port, err = a.AllocateFromRange(first, window, 0)
+	if err != nil || first.Port != port {
+		t.Fatalf("first allocation: %d %v", first.Port, err)
+	}
+	if _, err := a.AllocateFromRange(second, window, 0); err == nil {
+		t.Fatal("expected exhaustion before bind")
+	}
+	a.release(first)
+	second.Port, err = a.AllocateFromRange(second, window, 0)
+	if err != nil || second.Port != port {
+		t.Fatalf("second allocation: %d %v", second.Port, err)
+	}
+	a.release(first)
+	if _, err := a.AllocateFromRange(first, window, 0); err == nil {
+		t.Fatal("stale release lost the new owner")
 	}
 }
 
