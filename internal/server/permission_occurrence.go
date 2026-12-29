@@ -80,6 +80,16 @@ func (o *permissionOccurrences) claim(raw, handle string) bool {
 	return true
 }
 
+// Resolution notifications close the public occurrence. Adapter metadata and
+// native error messages belong to the provider and are never echoed.
+func permissionResolution(value any) map[string]any {
+	response, _ := value.(map[string]any)
+	if response["behavior"] == "allow" {
+		return map[string]any{"behavior": "allow"}
+	}
+	return map[string]any{"behavior": "deny"}
+}
+
 func (o *permissionOccurrences) finish(raw, handle string, retry bool) string {
 	o.mu.Lock()
 	defer o.mu.Unlock()

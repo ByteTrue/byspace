@@ -30,7 +30,7 @@ func (s *Server) wsPermissionCaller(ctx context.Context, sink frameSink) permiss
 		actor = id
 	}
 	return permissionCaller{actor: actor, current: func(rec store.AgentRecord) bool {
-		if !captured.admitted || captured.revision == 0 {
+		if !captured.admitted || captured.revoked == nil {
 			return false
 		}
 		if checker := s.newScopeChecker(captured.principal.Scope()); checker != nil && !checker.allowsAgentRecord(rec) {
@@ -42,29 +42,22 @@ func (s *Server) wsPermissionCaller(ctx context.Context, sink frameSink) permiss
 		if !connected || (bound != "" && bound != actor) {
 			return false
 		}
-		return s.currentDecisionAccess(sink, captured, true)
+		return s.accessCurrent(captured) && captured.principal.Authorization().AllowsInbound(answerOperation)
 	}}
 }
 
-// An account mutation is committed before its effect reaches the registry.
-// Validate the same connection on either side of the committed-change check.
-func (s *Server) currentDecisionAccess(sink frameSink, captured SessionContext, protected bool) bool {
-	live, ok := s.connectionRegistry.snapshot(sink)
-	if !ok || !live.admitted || live.revision != captured.revision {
+// A registry update closes the old session's channel. Check it after reading
+// the outstanding commits so an effect applied concurrently cannot be missed.
+func (s *Server) accessCurrent(session SessionContext) bool {
+	if !session.admitted || session.revoked == nil || s.access.changingAccess(session.principal) {
 		return false
 	}
-	if s.access != nil && !s.access.changesApplied() {
+	select {
+	case <-session.revoked:
 		return false
+	default:
+		return true
 	}
-	latest, ok := s.connectionRegistry.snapshot(sink)
-	if !ok || latest.revision != live.revision {
-		return false
-	}
-	auth := live.principal.Authorization()
-	if protected {
-		return auth.AllowsInbound(answerOperation)
-	}
-	return auth.Has("workspace.write")
 }
 
 func mcpPermissionCaller(actor string, allowed func(string) bool) permissionCaller {

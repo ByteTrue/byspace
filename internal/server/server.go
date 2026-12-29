@@ -3742,15 +3742,16 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 				break
 			}
 			requestID := mp.permissions.finish(rawID, "", false)
+			resolution := permissionResolution(ev["resolution"])
 			if requestID != "" {
 				s.broadcastSessionMsg("agent_stream", map[string]any{
 					"agentId": rec.ID, "provider": rec.Provider, "timestamp": nowStr, "event": map[string]any{
 						"type": "permission_resolved", "provider": rec.Provider,
-						"requestId": requestID, "resolution": ev["resolution"],
+						"requestId": requestID, "resolution": resolution,
 					},
 				})
 				s.broadcastSessionMsg("agent_permission_resolved", map[string]any{
-					"agentId": rec.ID, "requestId": requestID, "resolution": ev["resolution"],
+					"agentId": rec.ID, "requestId": requestID, "resolution": resolution,
 				})
 				if len(sess.PendingPermissions()) == 0 {
 					s.clearAgentPermissionAttention(rec.ID)
@@ -4891,7 +4892,13 @@ func newAgentID() string {
 // decides what a connection may receive; scoped sinks additionally get events and directory
 // entries filtered to their session scope.
 func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType string, payload any) error {
-	if strings.HasPrefix(msgType, "agent.") || strings.HasPrefix(msgType, "agent_") {
+	// Only snapshots and prompt-bearing events need ordered delivery. A blocked
+	// subscription acknowledgement must not prevent its newly subscribed stream.
+	switch msgType {
+	case "agent.get.response", "agent.list.response", "agent.history.list.response", "agent.timeline.get.response",
+		"agent.wait_for_finish.response", "agent.create.response", "agent.cancel.response", "agent.resume.response",
+		"agent.import.response", "agent.clear_attention.response", "agent.permission.respond.response",
+		"agent_update", "agent_attention_required", "agent_stream", "agent.permission.requested", "agent_permission_resolved":
 		return s.sendAgentFrame(ctx, sink, msgType, payload)
 	}
 	if fields, ok := payload.(map[string]any); ok && msgType == "status" && fields["status"] == "server_info" {

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -268,33 +269,69 @@ func TestPermissionMCPCredentialRevoked(t *testing.T) {
 	}
 }
 
+func TestPermissionAdapterDetailsStayPrivate(t *testing.T) {
+	s, p, sink := newQuestionResponseFixture(t, "running", "private-native-id")
+	p.replyErr = errors.New("invalid choice private-native-id")
+	respondToAttentionQuestion(t, s, sink, "private-native-id", "deny")
+	if got := decodeLastSessionPayload(t, sink, "rpc_error"); got["error"] != "Permission response failed" {
+		t.Fatal("native failure reached client")
+	}
+	result := permissionResolution(map[string]any{"behavior": "allow", "metadata": map[string]any{"requirementId": "secret"}})
+	if len(result) != 1 || result["behavior"] != "allow" {
+		t.Fatal("private adapter fields escaped settlement")
+	}
+}
+
 func TestPermissionLateSnapshotRevoked(t *testing.T) {
-	s, ctx, url := openAuthorizationTestServer(t)
-	owner := dialOpenSession(t, ctx, url, "owner")
-	_, gate := seedPermission(t, s, "worker")
-	account, _, _, device := createAccessTestAccountAndDevice(t, ctx, owner, url, "reader", []string{"workspace.read", "workspace.write"})
-	release := sync.OnceFunc(func() { close(gate.release) })
-	defer release()
-	gate.armed.Store(true)
-	sendSessionFrame(t, ctx, device, map[string]any{"type": "agent.get.request", "agentId": "worker", "requestId": "late"})
-	awaitSignal(t, gate.entered, "snapshot read")
-	sendSessionFrame(t, ctx, owner, map[string]any{"type": "access.account.update.request", "requestId": "drop", "accountId": account, "permissions": []string{"workspace.write"}})
-	readSessionResponseForRequest(t, ctx, owner, "access.account.update.response", "drop")
-	release()
-	for {
-		_, data, err := device.Read(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, ok := matchSessionFrame(data, "agent.get.response", ""); ok {
-			t.Fatal("delivered a stale protected snapshot")
-		}
-		if payload, ok := matchSessionFrame(data, "rpc_error", ""); ok && payload["requestId"] == "late" {
-			if payload["code"] != "access_denied" || strings.Contains(string(data), "fixture-only") {
-				t.Fatal("expected redacted denial")
+	for _, stage := range []string{"committed", "applied"} {
+		t.Run(stage, func(t *testing.T) {
+			s, ctx, url := openAuthorizationTestServer(t)
+			owner := dialOpenSession(t, ctx, url, "owner")
+			_, gate := seedPermission(t, s, "worker")
+			account, _, _, device := createAccessTestAccountAndDevice(t, ctx, owner, url, "reader", []string{"workspace.read", "workspace.write"})
+			release := sync.OnceFunc(func() { close(gate.release) })
+			defer release()
+			gate.armed.Store(true)
+			sendSessionFrame(t, ctx, device, map[string]any{"type": "agent.get.request", "agentId": "worker", "requestId": "late"})
+			awaitSignal(t, gate.entered, "snapshot read")
+			committed, apply := make(chan struct{}), make(chan struct{})
+			finish := sync.OnceFunc(func() { close(apply) })
+			defer finish()
+			if stage == "committed" {
+				s.accessControl.beforeApply = func(change *accessChange) {
+					if effect, ok := change.effect.(accountUpdateEffect); ok && effect.permissionsChanged {
+						close(committed)
+						<-apply
+					}
+				}
 			}
-			break
-		}
+			sendSessionFrame(t, ctx, owner, map[string]any{"type": "access.account.update.request", "requestId": "drop", "accountId": account, "permissions": []string{"workspace.write"}})
+			if stage == "committed" {
+				awaitSignal(t, committed, "read revocation before apply")
+			} else {
+				readSessionResponseForRequest(t, ctx, owner, "access.account.update.response", "drop")
+			}
+			release()
+			for {
+				_, data, err := device.Read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := matchSessionFrame(data, "agent.get.response", ""); ok {
+					t.Fatal("delivered a stale protected snapshot")
+				}
+				if payload, ok := matchSessionFrame(data, "rpc_error", ""); ok && payload["requestId"] == "late" {
+					if payload["code"] != "access_denied" || strings.Contains(string(data), "fixture-only") {
+						t.Fatal("expected redacted denial")
+					}
+					break
+				}
+			}
+			finish()
+			if stage == "committed" {
+				readSessionResponseForRequest(t, ctx, owner, "access.account.update.response", "drop")
+			}
+		})
 	}
 }
 

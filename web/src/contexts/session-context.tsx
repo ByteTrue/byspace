@@ -14,6 +14,7 @@ import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { type Agent, daemonServerInfoFromPayload, useSessionStore } from "@/stores/session-store";
 import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
+import type { StreamItem } from "@/types/stream";
 import { buildWorkspaceAgentActivityIndex } from "@/utils/workspace-agent-activity";
 import { sendOsNotification } from "@/push-notifications/os-notifications";
 import { getIsAppActivelyVisible } from "@/platform/app-visibility";
@@ -54,6 +55,27 @@ function withoutPromptDetails(agents: Map<string, Agent>) {
   return next;
 }
 
+// Codex publishes a running plan tool alongside the permission card.
+// Remove that second copy while preserving settled history and stream order.
+function withoutPendingPlans(streams: Map<string, StreamItem[]>) {
+  let clean: Map<string, StreamItem[]> | undefined;
+  for (const [id, items] of streams) {
+    const remaining = items.filter(
+      (item) =>
+        !(
+          item.kind === "tool_call" &&
+          item.payload.source === "agent" &&
+          item.payload.data.status === "running" &&
+          item.payload.data.detail.type === "plan"
+        ),
+    );
+    if (remaining.length === items.length) continue;
+    clean ??= new Map(streams);
+    clean.set(id, remaining);
+  }
+  return clean ?? streams;
+}
+
 function forgetPrompts(serverId: string, connection: DaemonConnection) {
   useSessionStore.setState((state) => {
     const session = state.sessions[serverId];
@@ -70,6 +92,8 @@ function forgetPrompts(serverId: string, connection: DaemonConnection) {
             session.workspaceAgentActivity,
           ),
           agentDetails: withoutPromptDetails(session.agentDetails),
+          agentStreamHead: withoutPendingPlans(session.agentStreamHead),
+          agentStreamTail: withoutPendingPlans(session.agentStreamTail),
           pendingPermissions: new Map(),
         },
       },

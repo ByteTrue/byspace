@@ -366,7 +366,7 @@ func (c *commandPort) respondPermission(ctx context.Context, agentID, requestID 
 	delete(response, "metadata")
 	if err != nil {
 		mp.permissions.finish(rawID, requestID, true)
-		return err
+		return errors.New("Permission response failed")
 	}
 	input := store.AgentInput{ActorAgentID: actor, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), RequestID: requestID}
 	input.Kind = "response"

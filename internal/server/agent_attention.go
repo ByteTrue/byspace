@@ -97,12 +97,14 @@ func (s *Server) clearAttentionIf(agentID, reason string) (bool, error) {
 func (s *Server) clearClientAttention(ctx context.Context, sink frameSink, agentID string) (bool, error) {
 	captured := s.requestSessionContext(ctx, sink)
 	checker := s.newScopeChecker(captured.principal.Scope())
+	auth := captured.principal.Authorization()
+	canWrite, canDecide := auth.Has("workspace.write"), auth.AllowsInbound(answerOperation)
 	return s.clearAttentionWhen(agentID, func(rec *store.AgentRecord) bool {
 		if checker != nil && !checker.allowsAgentRecord(*rec) {
 			return false
 		}
 		protected := rec.AttentionReason != nil && *rec.AttentionReason == AttentionReasonPermission
-		return s.currentDecisionAccess(sink, captured, protected)
+		return canWrite && (!protected || canDecide) && s.accessCurrent(captured)
 	})
 }
 func (s *Server) clearAttentionWhen(agentID string, allowed func(*store.AgentRecord) bool) (bool, error) {

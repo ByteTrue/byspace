@@ -28,11 +28,21 @@ func (s *Server) sendAgentFrame(ctx context.Context, sink frameSink, kind string
 		}
 	}
 	live := s.sessionContextForSink(sink)
-	if captured, ok := requestSessionContextFrom(ctx); ok && captured.revision != live.revision && strings.HasSuffix(kind, ".response") {
+	captured, hasRequest := requestSessionContextFrom(ctx)
+	stale := func() bool {
+		return kind != "status" && ((entry != nil && !s.accessCurrent(live)) || hasRequest && captured.revoked != live.revoked && strings.HasSuffix(kind, ".response"))
+	}
+	deny := func() error {
+		if !strings.HasSuffix(kind, ".response") {
+			return nil
+		}
 		if fields, ok := scopePayloadMap(payload); ok && fields["requestId"] != nil && live.admitted {
 			return writeSessionMsg(ctx, sink, "rpc_error", map[string]any{"requestId": fields["requestId"], "requestType": strings.TrimSuffix(kind, ".response") + ".request", "code": "access_denied", "error": "Session access changed"})
 		}
 		return nil
+	}
+	if stale() {
+		return deny()
 	}
 	if kind == "status" {
 		if !live.admitted {
@@ -53,6 +63,9 @@ func (s *Server) sendAgentFrame(ctx context.Context, sink frameSink, kind string
 	filtered, ok := s.scopeOutboundMessageForScope(live.principal.Scope(), kind, payload)
 	if !ok {
 		return nil
+	}
+	if stale() {
+		return deny()
 	}
 	return writeSessionMsg(ctx, sink, kind, filtered)
 }
