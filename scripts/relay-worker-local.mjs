@@ -240,6 +240,60 @@ async function testClose() {
 
   await testDataRetirement("data-first");
   await testDataRetirement("client-first");
+  await testClientRetirement(1012, false);
+  await testClientRetirement(1013, false);
+  await testClientRetirement(1013, true);
+}
+
+async function testClientRetirement(code, keepSibling) {
+  const room = `local-client-${code}-${keepSibling}`;
+  const control = connect(room, "server");
+  await control.opened;
+  assert.equal(JSON.parse(await control.next()).type, "sync");
+  const old = await rawSocket(room, "client", "same");
+  const sockets = [old];
+  try {
+    assert.equal(JSON.parse(await control.next()).type, "connected");
+    async function openClient() {
+      const client = await rawSocket(room, "client", "same");
+      sockets.push(client);
+      assert.equal(JSON.parse(await control.next()).type, "connected");
+      return client;
+    }
+    let current;
+    if (keepSibling) current = await openClient();
+    if (code === 1013) {
+      for (let i = 0; i <= 200; i++) old.send(`A${i}`);
+    } else {
+      const failed = await rawSocket(room, "server", "same");
+      sockets.push(failed);
+      failed.close(1000, "done");
+    }
+    // Hold the old acknowledgement across registration and data delivery.
+    const close = await old.nextFrame();
+    assert.equal(close?.opcode, 8);
+    assert.equal(close.payload.readUInt16BE(), code);
+    if (!current) {
+      assert.equal(JSON.parse(await control.next()).type, "disconnected");
+      current = await openClient();
+    }
+    const data = await rawSocket(room, "server", "same");
+    sockets.push(data);
+    if (keepSibling) {
+      for (let i = 0; i < 200; i++) await data.expectText(`A${i}`);
+    }
+    current.send("C");
+    await data.expectText("C");
+    old.close(code, close.payload.subarray(2).toString());
+    current.send("D");
+    await data.expectText("D");
+    data.send("reply");
+    await current.expectText("reply");
+    console.log(`PASS delayed ${code} acknowledgement, open sibling ${keepSibling}`);
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    control.socket.close();
+  }
 }
 
 async function testDataRetirement(order) {

@@ -179,7 +179,11 @@ func (r *room) WebSocketClose(_ context.Context, socket *cfws.HibernatingConn, c
 		return nil
 	}
 	js.Global().Get("console").Call("warn", "relay socket close", conn.ServerID(), conn.Role(), conn.ConnectionID(), code, reason)
-	relay.Router{}.Disconnected(context.Background(), view, r.frames, conn)
+	if isData(conn) {
+		view.dataLost(conn)
+	} else {
+		relay.Router{}.Disconnected(context.Background(), view, r.frames, conn)
+	}
 	return nil
 }
 
@@ -394,6 +398,15 @@ func (v *roomView) activeConnection(socket js.Value) (relay.Connection, bool) {
 	if saved.Retired {
 		return relay.Connection{}, false
 	}
+	// A failed retirement write leaves the prior attachment readable
+	// during the close handshake. It cannot prove a live sibling. Keep
+	// the close trigger itself eligible to finish genuine teardown.
+	state := socket.Get("readyState")
+	closing := state.Type() == js.TypeNumber && state.Int() >= 2
+	if closing && !socket.Equal(v.closing) {
+		v.lookupFailed()
+		return relay.Connection{}, false
+	}
 	missingClientID := saved.Role == "client" && strings.TrimSpace(saved.ConnectionID) == ""
 	invalid := !ok || missingClientID
 	if invalid {
@@ -527,7 +540,7 @@ func (v *roomView) beforeRegister(conn relay.Connection) {
 		v.Peers("client")
 	} else {
 		clients := v.Peers("client:" + cid)
-		if conn.Role() == "client" {
+		if conn.Role() == "client" || len(clients) > 0 {
 			v.Peers("server-control")
 		}
 		if len(clients) == 0 && !v.failed {
@@ -548,6 +561,7 @@ func (v *roomView) messagePeers(conn relay.Connection) {
 			// A failed direct write must be able to notify every client
 			// before retiring the data socket takes away its close trigger.
 			v.Peers("client:" + cid)
+			v.Peers("server-control")
 		}
 	} else if isData(conn) {
 		v.Peers("client:" + conn.ConnectionID())
@@ -606,9 +620,29 @@ func (v *roomView) Peers(tag string) []relay.Peer {
 // A failed data write or admission really lost the server. Run its 1012
 // teardown now, since a retired socket's later close has no routing authority.
 func (v *roomView) dataLost(conn relay.Connection) {
-	if isData(conn) {
-		relay.Router{}.Disconnected(context.Background(), v, v.room.frames, conn)
+	if !isData(conn) {
+		return
 	}
+	cid := conn.ConnectionID()
+	clients := v.Peers("client:" + cid)
+	if len(clients) == 0 {
+		return
+	}
+	v.Peers("server-control")
+	if v.failed {
+		return
+	}
+	router := relay.Router{}
+	router.Disconnected(context.Background(), v, v.room.frames, conn)
+	if v.failed {
+		return
+	}
+	// Every client in this snapshot was just retired with 1012. Complete
+	// the last departure now, without closing the failed data peer twice.
+	v.snapshots["client:"+cid] = nil
+	v.snapshots["server:"+cid] = nil
+	last := clients[len(clients)-1].(*wsPeer)
+	router.Disconnected(context.Background(), v, v.room.frames, last.route)
 }
 
 func isData(conn relay.Connection) bool {
@@ -634,7 +668,15 @@ func (p *wsPeer) Send(_ context.Context, mt relay.MessageType, data []byte) erro
 
 func (p *wsPeer) Close(code relay.StatusCode, reason string) {
 	p.closeOnce.Do(func() {
-		retirementFailed := isData(p.route) && !writeAttachment(p.conn.JSValue(), p.route, true)
+		socket := p.conn.JSValue()
+		var overflow *roomView
+		if code == relay.StatusTryAgainLater {
+			// Only this sender leaves. An open sibling owns the FIFO until
+			// its own departure, even if the close reply never arrives.
+			overflow = &roomView{room: p.view.room, closing: socket}
+			overflow.canDisconnect(p.route)
+		}
+		retirementFailed := p.route.ConnectionID() != "" && !writeAttachment(socket, p.route, true)
 		if retirementFailed {
 			p.view.failed = true
 			_ = p.conn.Close(1011, "Relay retirement failed")
@@ -642,6 +684,9 @@ func (p *wsPeer) Close(code relay.StatusCode, reason string) {
 		}
 		if code == relay.StatusInternalError {
 			p.view.dataLost(p.route)
+		}
+		if overflow != nil && !overflow.failed {
+			relay.Router{}.Disconnected(context.Background(), overflow, overflow.room.frames, p.route)
 		}
 		_ = p.conn.Close(int(code), reason)
 	})
