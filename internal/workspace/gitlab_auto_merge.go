@@ -46,7 +46,7 @@ func (c gitLabCheckout) schedule(ctx context.Context, cwd string, iid int, metho
 	return valid && noErrors && accepted.MergeRequest.IID == number
 }
 
-func (c gitLabCheckout) setAutoMerge(ctx context.Context, cwd string, p gitLabProjects, mr gitLabMR, action prAction, method string) error {
+func (c gitLabCheckout) setAutoMerge(ctx context.Context, cwd string, p gitLabProjects, mr gitLabMergeRequest, action prAction, method string) error {
 	endpoint := fmt.Sprintf("projects/%d/merge_requests/%d", p.ID, mr.IID)
 	enable := action == scheduleMerge
 	var accepted bool
@@ -60,15 +60,47 @@ func (c gitLabCheckout) setAutoMerge(ctx context.Context, cwd string, p gitLabPr
 	}
 	// A lost response can follow a committed write. Reconcile once even on
 	// refusal, without treating a concurrent actor's change as our success.
-	var current gitLabMR
+	var current gitLabMergeRequest
 	err := c.api(ctx, cwd, &current, endpoint, "--method", "GET")
-	same := c.matches(p, current) && mr.sameTarget(current)
+	same := c.matches(p, current) && mr.sameIIDAndBase(current)
 	confirmed := current.MergeWhenPipelineSucceeds != nil && *current.MergeWhenPipelineSucceeds == enable
 	squash := current.SquashOnMerge
-	strategy := !enable || (squash != nil && *squash == (method == "squash"))
+	requestedSquash := method == "squash"
+	matchesMethod := squash != nil && *squash == requestedSquash
+	strategy := !enable || matchesMethod
 	verified := err == nil && same && confirmed && strategy
 	if !accepted || !verified {
 		return errors.New("GitLab auto-merge change unconfirmed; check MR status, permissions and server support before retrying")
 	}
 	return nil
+}
+
+// Verify project policy only for a current head that could actually be
+// scheduled or canceled. Dispatch rechecks these facts under the mutation gate.
+func gitLabAutoMergeOptions(ctx context.Context, cwd string, target PRLookupTarget, mr gitLabMergeRequest) ([]string, bool) {
+	methods := []string{}
+	sameHead := target.HeadSha != "" && mr.SHA == target.HeadSha && mr.SourceBranch == target.HeadRef
+	cancel := mr.ready(cancelMerge)
+	candidate := cancel || mr.ready(scheduleMerge)
+	if !sameHead || !candidate || mr.State != "opened" {
+		return methods, false
+	}
+	c, err := readGitLabCheckout(ctx, cwd, "")
+	if err != nil || c.sha != mr.SHA {
+		return methods, false
+	}
+	p, err := c.projects(ctx, cwd)
+	if err != nil || !c.matches(p, mr) {
+		return methods, false
+	}
+	if cancel {
+		return methods, true
+	}
+	// Rebase changes the reviewed commit before scheduling.
+	for _, method := range []string{"merge", "squash"} {
+		if p.checkMethod(method) == nil {
+			methods = append(methods, method)
+		}
+	}
+	return methods, false
 }

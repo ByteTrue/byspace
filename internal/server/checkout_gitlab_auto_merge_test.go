@@ -13,6 +13,9 @@ import (
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
+const glAutoList = glAPI + "projects/17/merge_requests?state=opened&source_branch=feature%2Fx&per_page=2"
+const glAutoDetail = glAPI + "projects/17/merge_requests/42"
+
 func TestCheckoutGitLabAutoMerge(t *testing.T) {
 	testutil.IsolateFileGit(t)
 	t.Setenv("BYSPACE_FIXTURE_CALL_LOG", "1")
@@ -31,9 +34,8 @@ func TestCheckoutGitLabAutoMerge(t *testing.T) {
 	sha := runGitOut(t, topic, "rev-parse", "HEAD")
 	ws := dialDiffSession(t, t.Context(), srv)
 	const op = "checkout.forge.set_auto_merge"
-	const list = glAPI + "projects/17/merge_requests?state=opened&source_branch=feature%2Fx&per_page=2"
-	const detail = glAPI + "projects/17/merge_requests/42"
-	const cancel = detail + "/cancel_merge_when_pipeline_succeeds --method POST"
+
+	const cancel = glAutoDetail + "/cancel_merge_when_pipeline_succeeds --method POST"
 	const schedule = glAPI + "graphql"
 	const accepted = `{"data":{"mergeRequestAccept":{"mergeRequest":{"iid":"42"},"errors":[]}}}`
 	active := `{"iid":42,"source_project_id":17,"target_project_id":17,"source_branch":"feature/x","target_branch":"main","web_url":"` + glURL + `","sha":"` + sha + `","state":"opened","squash_on_merge":false,"draft":false,"merge_when_pipeline_succeeds":false,"has_conflicts":false,"detailed_merge_status":"ci_still_running","head_pipeline":{"id":77,"sha":"` + sha + `","status":"running"}}`
@@ -44,10 +46,42 @@ func TestCheckoutGitLabAutoMerge(t *testing.T) {
  }
 }`
 	post := schedule + " --method POST -f query=" + query + " -f project=org/team/app -f iid=42 -f sha=" + sha + " -F squash="
-	const confirm = detail + " --method GET"
+	const confirm = glAutoDetail + " --method GET"
 	mergeCalls := []string{post + "false", confirm}
 	squashCalls := []string{post + "true", confirm}
 	cancelCalls := []string{cancel, confirm}
+	for _, tc := range []struct {
+		name, policy, mr string
+		methods          []string
+		cancel           bool
+	}{
+		{"squash required", "always", active, []string{"squash"}, false},
+		{"squash forbidden", "never", active, []string{"merge"}, false},
+		{"unknown policy", "unknown", active, nil, false},
+		{"remote moved", "default_on", strings.ReplaceAll(active, sha, "other"), nil, false},
+		{"cancel current", "always", queued, nil, true},
+		{"cancel moved", "always", strings.ReplaceAll(queued, sha, "other"), nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			project := strings.Replace(glProject, "default_off", tc.policy, 1)
+			forgefixture.Install(t, "glab", []forgefixture.Rule{
+				{Args: glAuth}, {Args: glLookup, Stdout: project},
+				{Args: "mr list ", Prefix: true, Stdout: "[" + tc.mr + "]"},
+				{Args: "mr view 42 -F json", Stdout: tc.mr},
+				{Args: "ci get ", Prefix: true, Stdout: `{"status":"running"}`},
+			})
+			status, err := workspace.GetPRStatus(t.Context(), topic)
+			if err != nil {
+				t.Fatal(err)
+			}
+			facts, ok := status["forgeSpecific"].(map[string]any)
+			methods, typed := facts["autoMergeMethods"].([]string)
+			correct := slices.Equal(methods, tc.methods) && facts["canCancelAutoMerge"] == tc.cancel
+			if !ok || !typed || !correct {
+				t.Fatalf("wrong GitLab options: %+v", status)
+			}
+		})
+	}
 	for _, tc := range []struct {
 		name, method, initial, recheck, readback, response string
 		exit                                               int
@@ -83,8 +117,8 @@ func TestCheckoutGitLabAutoMerge(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			enable := tc.method != ""
 			log := forgefixture.Install(t, "glab", []forgefixture.Rule{
-				{Args: glAuth}, {Args: glLookup, Stdout: glProject}, {Args: list, Stdout: "[" + tc.initial + "]"},
-				{Args: detail, Stdout: tc.initial, NextStdout: tc.recheck},
+				{Args: glAuth}, {Args: glLookup, Stdout: glProject}, {Args: glAutoList, Stdout: "[" + tc.initial + "]"},
+				{Args: glAutoDetail, Stdout: tc.initial, NextStdout: tc.recheck},
 				{Args: cancel, Stdout: tc.response, Exit: tc.exit, Stderr: "secret"},
 				{Args: schedule, Prefix: true, Stdout: tc.response, Exit: tc.exit, Stderr: "secret"},
 				{Args: confirm, Stdout: tc.readback},
@@ -104,18 +138,7 @@ func TestCheckoutGitLabAutoMerge(t *testing.T) {
 				t.Fatalf("%v\n%s", got, data)
 			}
 			// Exclude only known preflight reads. Every other invocation must match in order.
-			var calls []string
-			for line := range strings.Lines(string(data)) {
-				var call string
-				if err := json.Unmarshal([]byte(line), &call); err != nil {
-					t.Fatal(err)
-				}
-				switch call {
-				case glAuth, glLookup, list, detail:
-					continue
-				}
-				calls = append(calls, call)
-			}
+			calls := gitLabAutoMergeCalls(t, data)
 			if !slices.Equal(calls, tc.calls) {
 				t.Fatalf("want %q, got %q", tc.calls, calls)
 			}
@@ -128,4 +151,22 @@ func TestCheckoutGitLabAutoMerge(t *testing.T) {
 	if len(data) != 0 {
 		t.Fatal(string(data))
 	}
+}
+
+func gitLabAutoMergeCalls(t *testing.T, data []byte) []string {
+	t.Helper()
+
+	var calls []string
+	for line := range strings.Lines(string(data)) {
+		var call string
+		if err := json.Unmarshal([]byte(line), &call); err != nil {
+			t.Fatal(err)
+		}
+		switch call {
+		case glAuth, glLookup, glAutoList, glAutoDetail:
+			continue
+		}
+		calls = append(calls, call)
+	}
+	return calls
 }

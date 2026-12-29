@@ -603,6 +603,14 @@ export function useGitActions({ serverId, cwd, icons }: UseGitActionsInput): Use
     [cwd, forge, persistShipDefault, runMergePr, serverId, t, toastActionError, toastActionSuccess],
   );
 
+  const showAutoMergeError = useCallback(
+    (error: unknown, fallback: string) => {
+      const message = error instanceof Error ? error.message : fallback;
+      toast.show(message, { variant: "error", durationMs: null });
+    },
+    [toast],
+  );
+
   const handleEnablePrAutoMerge = useCallback(
     (method: CheckoutPrMergeMethod) => {
       void persistShipDefault("pr");
@@ -612,7 +620,7 @@ export function useGitActions({ serverId, cwd, icons }: UseGitActionsInput): Use
           return;
         })
         .catch((err) => {
-          toastActionError(err, t("workspace.git.actions.toasts.failedEnableAutoMerge"));
+          showAutoMergeError(err, t("workspace.git.actions.toasts.failedEnableAutoMerge"));
         });
     },
     [
@@ -621,7 +629,7 @@ export function useGitActions({ serverId, cwd, icons }: UseGitActionsInput): Use
       runEnablePrAutoMerge,
       serverId,
       t,
-      toastActionError,
+      showAutoMergeError,
       toastActionSuccess,
     ],
   );
@@ -633,9 +641,9 @@ export function useGitActions({ serverId, cwd, icons }: UseGitActionsInput): Use
         return;
       })
       .catch((err) => {
-        toastActionError(err, t("workspace.git.actions.toasts.failedDisableAutoMerge"));
+        showAutoMergeError(err, t("workspace.git.actions.toasts.failedDisableAutoMerge"));
       });
-  }, [cwd, runDisablePrAutoMerge, serverId, t, toastActionError, toastActionSuccess]);
+  }, [cwd, runDisablePrAutoMerge, serverId, t, showAutoMergeError, toastActionSuccess]);
 
   const handleMergeBranch = useCallback(() => {
     if (!baseRef) {
@@ -727,6 +735,13 @@ export function useGitActions({ serverId, cwd, icons }: UseGitActionsInput): Use
   // Build actions
   const gitActionsInput = useMemo<BuildGitActionsInput>(() => {
     const presentation = getForgePresentation(forge);
+    const scheduling = [
+      enablePrAutoMergeStatuses.merge,
+      enablePrAutoMergeStatuses.squash,
+      enablePrAutoMergeStatuses.rebase,
+    ].includes("pending");
+    const canceling = disablePrAutoMergeStatus === "pending";
+    const autoMergeDisabled = actionsDisabled || scheduling || canceling;
     return {
       isGit,
       githubFeaturesEnabled,
@@ -801,25 +816,25 @@ export function useGitActions({ serverId, cwd, icons }: UseGitActionsInput): Use
           handler: () => handleMergePr("rebase"),
         },
         "enable-pr-auto-merge-squash": {
-          disabled: isActionDisabled(actionsDisabled, enablePrAutoMergeStatuses.squash),
+          disabled: autoMergeDisabled,
           status: enablePrAutoMergeStatuses.squash,
           icon: prIcon,
           handler: () => handleEnablePrAutoMerge("squash"),
         },
         "enable-pr-auto-merge-merge": {
-          disabled: isActionDisabled(actionsDisabled, enablePrAutoMergeStatuses.merge),
+          disabled: autoMergeDisabled,
           status: enablePrAutoMergeStatuses.merge,
           icon: prIcon,
           handler: () => handleEnablePrAutoMerge("merge"),
         },
         "enable-pr-auto-merge-rebase": {
-          disabled: isActionDisabled(actionsDisabled, enablePrAutoMergeStatuses.rebase),
+          disabled: autoMergeDisabled,
           status: enablePrAutoMergeStatuses.rebase,
           icon: prIcon,
           handler: () => handleEnablePrAutoMerge("rebase"),
         },
         "disable-pr-auto-merge": {
-          disabled: isActionDisabled(actionsDisabled, disablePrAutoMergeStatus),
+          disabled: autoMergeDisabled,
           status: disablePrAutoMergeStatus,
           icon: prIcon,
           handler: handleDisablePrAutoMerge,

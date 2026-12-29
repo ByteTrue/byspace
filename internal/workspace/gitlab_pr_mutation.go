@@ -20,13 +20,6 @@ type gitLabProject struct {
 	Squash string           `json:"squash_option"`
 }
 
-type gitLabMR struct {
-	gitLabMergeRequest
-	SquashOnMerge *bool `json:"squash_on_merge"`
-	SourceID      int   `json:"source_project_id"`
-	TargetID      int   `json:"target_project_id"`
-}
-
 type gitLabCheckout struct {
 	host, path, branch, sha, base string
 	sourcePath, remote, head      string
@@ -213,7 +206,7 @@ func (c gitLabCheckout) project(ctx context.Context, cwd, path string) (gitLabPr
 	return p, nil
 }
 
-func (p gitLabProject) matches(m gitLabMR) bool {
+func (p gitLabProject) matches(m gitLabMergeRequest) bool {
 	return m.IID > 0 && m.TargetID == p.ID && m.WebURL == p.URL+"/-/merge_requests/"+strconv.Itoa(m.IID)
 }
 
@@ -272,7 +265,7 @@ func createGitLabMR(ctx context.Context, cwd string, opts CreatePROptions) (stri
 	if opts.Draft && !strings.HasPrefix(strings.ToLower(title), "draft:") {
 		title = "Draft: " + title
 	}
-	var mr gitLabMR
+	var mr gitLabMergeRequest
 	// Use the source project endpoint with an explicit target, including for
 	// same-project requests. A fork must never redirect creation by default.
 	err = c.api(ctx, cwd, &mr, prefix+"merge_requests", "--method", "POST",
@@ -282,7 +275,7 @@ func createGitLabMR(ctx context.Context, cwd string, opts CreatePROptions) (stri
 	if err != nil {
 		return "", err
 	}
-	lostDraft := opts.Draft && !gitLabDraft(mr.gitLabMergeRequest)
+	lostDraft := opts.Draft && !gitLabDraft(mr)
 	if !c.matches(p, mr) || lostDraft {
 		return "", errors.New("GitLab did not confirm the requested MR; check the project before retrying")
 	}
@@ -305,14 +298,14 @@ func (p gitLabProject) checkMethod(method string) error {
 	return errors.New("GitLab merge method unsupported or project policy unavailable")
 }
 
-func (c gitLabCheckout) matches(p gitLabProjects, m gitLabMR) bool {
+func (c gitLabCheckout) matches(p gitLabProjects, m gitLabMergeRequest) bool {
 	source := m.SourceID == p.sourceID && m.SourceBranch == c.head && m.SHA == c.sha
 	base := m.TargetBranch != "" && (c.base == "" || m.TargetBranch == c.base)
 	number := c.number == 0 || c.number == m.IID
 	return source && base && number && p.matches(m) && m.State == "opened"
 }
 
-func (m gitLabMR) sameTarget(other gitLabMR) bool {
+func (m gitLabMergeRequest) sameIIDAndBase(other gitLabMergeRequest) bool {
 	return m.IID == other.IID && m.TargetBranch == other.TargetBranch
 }
 
@@ -330,10 +323,10 @@ func (m gitLabMergeRequest) ready(action prAction) bool {
 	return eligible && gitLabMergeable(m) == "MERGEABLE"
 }
 
-func (c gitLabCheckout) readMR(ctx context.Context, cwd string, p gitLabProjects, action prAction) (gitLabMR, error) {
-	var mr gitLabMR
+func (c gitLabCheckout) readMR(ctx context.Context, cwd string, p gitLabProjects, action prAction) (gitLabMergeRequest, error) {
+	var mr gitLabMergeRequest
 	prefix := fmt.Sprintf("projects/%d/merge_requests", p.ID)
-	var candidates []gitLabMR
+	var candidates []gitLabMergeRequest
 	if err := c.api(ctx, cwd, &candidates, prefix+"?state=opened&source_branch="+url.QueryEscape(c.head)+"&per_page=2"); err != nil {
 		return mr, err
 	}
@@ -344,7 +337,7 @@ func (c gitLabCheckout) readMR(ctx context.Context, cwd string, p gitLabProjects
 	if err := c.api(ctx, cwd, &mr, prefix+"/"+strconv.Itoa(candidate.IID)); err != nil {
 		return mr, err
 	}
-	if !mr.sameTarget(candidate) || !c.matches(p, mr) {
+	if !mr.sameIIDAndBase(candidate) || !c.matches(p, mr) {
 		return mr, errors.New("GitLab MR identity changed")
 	}
 	if !mr.ready(action) {
@@ -381,7 +374,7 @@ func mutateGitLabMR(ctx context.Context, cwd string, action prAction, method str
 	if err != nil {
 		return err
 	}
-	if !mr.sameTarget(fresh) {
+	if !mr.sameIIDAndBase(fresh) {
 		return errors.New("GitLab MR identity changed")
 	}
 	if !c.unchanged(ctx, cwd, "") {

@@ -98,16 +98,18 @@ function deriveGitlabMergeCapability(gitlab: GitlabMergeFacts): MergeCapability 
   const hasActivePipeline =
     gitlab.pipelineStatus !== null && isPipelineActiveStatus(gitlab.pipelineStatus);
   const unblocked = !autoMergeEnabled && !gitlab.hasConflicts;
-  const canEnableAutoMerge = unblocked && hasActivePipeline && gitlab.autoMergeReady === true;
+  const autoMergeMethods = gitlab.autoMergeMethods ?? [];
+  const scheduledMethodsAvailable = autoMergeMethods.length > 0;
+  const canEnableAutoMerge = unblocked && hasActivePipeline && scheduledMethodsAvailable;
+  const canDisableAutoMerge = autoMergeEnabled && gitlab.canCancelAutoMerge;
   return {
     directMergeReady: isGitlabDirectMergeReady(gitlab),
     canEnableAutoMerge,
     autoMergeEnabled,
-    canDisableAutoMerge: autoMergeEnabled,
+    canDisableAutoMerge,
     mergeBlockedByQueue: false,
     allowedMethods: GITLAB_MERGE_METHODS,
-    // Rebase would change the head SHA before the schedule is submitted.
-    autoMergeMethods: ["merge", "squash"],
+    autoMergeMethods,
     preferredMethod: null,
   };
 }

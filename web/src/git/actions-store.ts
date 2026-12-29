@@ -185,8 +185,9 @@ function setAutoMerge({ serverId, cwd, input }: AutoMergeAction) {
       try {
         const connection = resolveConnection(serverId);
         const payload = await connection.checkoutForgeSetAutoMerge(cwd, input);
-        const confirmed = payload.success && !payload.error && payload.enabled === input.enabled;
-        if (!confirmed) throw new AutoMergeError(payload);
+        const accepted = payload.success && !payload.error;
+        const requestedState = payload.enabled === input.enabled;
+        if (!accepted || !requestedState) throw new AutoMergeError(payload);
       } catch (error) {
         // The write may have landed even if the response was lost.
         await invalidateCheckoutGitQueries(serverId, cwd);
