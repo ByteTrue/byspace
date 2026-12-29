@@ -12,6 +12,7 @@ import { Button } from "@/ui/button";
 import { Input } from "@/ui/input";
 import { AdaptiveModalSheet, type SheetHeader } from "@/widgets/adaptive-modal-sheet";
 import { TunnelProviderMenuItems, type TunnelProvidersLoad } from "@/tunnels/provider-picker";
+import { mcpMutationOptions } from "./host";
 import type { McpServerConfigPatch, McpServerModel } from "./model";
 import { McpMenuButton, type McpMenuItem } from "./menu-button";
 import { useCopy } from "./parts";
@@ -28,12 +29,15 @@ function serverBadge(enabled: boolean, t: TFunction): { label: string; className
 export function ServerSection({
   model,
   status,
+  readOnly = false,
 }: {
+  readOnly?: boolean;
   model: McpServerModel;
   status: McpServerStatus;
 }) {
   const { t } = useTranslation();
   const configure = useMutation({
+    ...mcpMutationOptions,
     mutationFn: (patch: McpServerConfigPatch) => model.configure(patch),
   });
   const { mutate } = configure;
@@ -61,7 +65,7 @@ export function ServerSection({
           hint={t("mcpServer.server.enableHint")}
           value={enabled}
           onValueChange={configure.isPending ? noop : setEnabled}
-          disabled={configure.isPending}
+          disabled={readOnly || configure.isPending}
           error={
             configure.error
               ? t("mcpServer.server.saveFailed", { message: configure.error.message })
@@ -216,6 +220,7 @@ function TunnelRow({
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
   const providers = useTunnelProviders(serverId, model);
   const choose = useMutation({
+    ...mcpMutationOptions,
     mutationFn: (tunnelProviderId: string | null) => model.configure({ tunnelProviderId }),
   });
   const { mutate } = choose;
@@ -361,6 +366,7 @@ function CustomUrlRow({
   const { t } = useTranslation();
   const copy = useCopy();
   const remove = useMutation({
+    ...mcpMutationOptions,
     mutationFn: () => model.configure({ publicUrl: null }),
   });
   const { mutate } = remove;
@@ -470,6 +476,7 @@ function CustomUrlForm({
   const { t } = useTranslation();
   const [url, setUrl] = useState(status.publicUrl ?? "");
   const save = useMutation({
+    ...mcpMutationOptions,
     mutationFn: (publicUrl: string | null) => model.configure({ publicUrl }),
     onSuccess: onDone,
   });

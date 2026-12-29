@@ -34,6 +34,7 @@ interface McpServerAccessWire {
 /** The part of the daemon client MCP Server settings use. */
 export interface McpServerClient {
   getLastServerInfoMessage(): {
+    currentAccount?: { id: string };
     /** What this device may do on the host. Absent from hosts that grant everything. */
     permissions?: readonly DaemonPermission[] | null;
   } | null;
@@ -62,9 +63,9 @@ export interface McpServerAccess {
   approvals: McpServerApproval[];
 }
 
-/** Where the model finds the host's client. The client changes as the host reconnects. */
+/** Null means removed or refused. A saved host can temporarily have no live client. */
 export interface McpServerHost {
-  getClient(): McpServerClient | null;
+  getConnection(): { client: McpServerClient | null; generation: number; epoch: number } | null;
   subscribe(listener: () => void): () => void;
 }
 
@@ -77,9 +78,11 @@ export type McpServerLoad<T> =
 export type McpServerAccessLoad = McpServerLoad<McpServerAccess> | { kind: "forbidden" };
 
 export type McpServerState =
-  | { host: "offline" }
+  | { host: "offline"; retained?: { enabled: boolean } }
   | {
       host: "online";
+      revision: number;
+      mayConfigure: boolean;
       status: McpServerLoad<McpServerStatus>;
       /** Fails on its own when this device may not manage access; status still shows. */
       access: McpServerAccessLoad;
@@ -94,13 +97,20 @@ export class McpServerUnavailableError extends Error {
   }
 }
 
-/**
- * Whether this device may read who can reach the server. A host that lists no permissions grants
- * everything. A device without `access.manage` would only be refused, so it never asks.
- */
-function mayReadAccess(client: McpServerClient): boolean {
-  const permissions = client.getLastServerInfoMessage()?.permissions;
-  return !permissions || permissions.includes("access.manage");
+function readSession(connection: ReturnType<McpServerHost["getConnection"]>) {
+  if (!connection) return null;
+  const { client, epoch, generation } = connection;
+  const info = client?.getLastServerInfoMessage();
+  if (!client || !info) return null;
+  const account = info.currentAccount?.id ?? null;
+  const permissions = info.permissions;
+  return {
+    client,
+    account,
+    key: JSON.stringify([generation, epoch, account, permissions]),
+    mayRead: !permissions || permissions.includes("access.manage"),
+    mayConfigure: !permissions || permissions.includes("tunnel.manage"),
+  };
 }
 
 function errorMessage(error: unknown): string {
@@ -113,6 +123,11 @@ function toAccess(wire: McpServerAccessWire): McpServerAccess {
 
 const OFFLINE: McpServerState = { host: "offline" };
 
+function interrupted(state: McpServerState): McpServerState {
+  if (state.host !== "online" || state.status.kind !== "ready") return OFFLINE;
+  return { host: "offline", retained: { enabled: state.status.value.enabled } };
+}
+
 /**
  * One host's MCP Server: its status, auth modes, the tokens and sign-ins that can reach it, and the
  * sign-ins waiting for approval. Settings and the approval prompt share one model per host, so the
@@ -120,7 +135,10 @@ const OFFLINE: McpServerState = { host: "offline" };
  */
 export function createMcpServerModel(host: McpServerHost) {
   let state: McpServerState = OFFLINE;
-  let client: McpServerClient | null = null;
+  let session: ReturnType<typeof readSession> = null;
+  let account: string | null = null;
+  let attempt = 0;
+
   let stopObserving: (() => void) | null = null;
   let stopHost: (() => void) | null = null;
   // Sign-ins the owner closed the prompt for. They stay waiting and listed in settings.
@@ -150,7 +168,7 @@ export function createMcpServerModel(host: McpServerHost) {
     if (state.host !== "online") return;
     const access = change.access ?? state.access;
     publish({
-      host: "online",
+      ...state,
       status: change.status ?? state.status,
       access,
       prompt: promptFor(access),
@@ -158,70 +176,106 @@ export function createMcpServerModel(host: McpServerHost) {
   };
 
   const observe = (observed: McpServerClient, mayRead: boolean): (() => void) => {
-    const current = () => client === observed;
-    const status = observed.observeMcpServerStatus();
-    const access = mayRead ? observed.observeMcpServerAccess() : null;
-    status.subscribe({
-      snapshot: (snapshot) => {
-        if (current()) update({ status: { kind: "ready", value: snapshot.status } });
-      },
-      update: (message) => {
-        if (current() && message.type === "mcp_server.status.changed") {
-          update({ status: { kind: "ready", value: message.payload.status } });
-        }
-      },
-      error: (error) => {
-        if (current()) update({ status: { kind: "error", message: errorMessage(error) } });
-      },
-    });
-    access?.subscribe({
-      snapshot: (snapshot) => {
-        if (current()) update({ access: { kind: "ready", value: toAccess(snapshot) } });
-      },
-      update: (message) => {
-        if (current() && message.type === "mcp_server.access.changed") {
-          update({ access: { kind: "ready", value: toAccess(message.payload) } });
-        }
-      },
-      error: (error) => {
-        if (current()) update({ access: { kind: "error", message: errorMessage(error) } });
-      },
-    });
-    return () => {
-      for (const observation of access ? [status, access] : [status]) {
-        void observation
+    const started = attempt;
+    // A new observer on the same client can see broadcasts before its own initial response.
+    const current = () => started === attempt;
+    const handles: { release(): Promise<void> }[] = [];
+    const unsubscribe: (() => void)[] = [];
+    const cleanup = () => {
+      for (const off of unsubscribe) off();
+      for (const handle of handles)
+        void handle
           .release()
           .catch((error: unknown) =>
             console.error("MCP Server subscription cleanup failed", error),
           );
-      }
     };
+    try {
+      const status = observed.observeMcpServerStatus();
+      handles.push(status);
+      const access = mayRead ? observed.observeMcpServerAccess() : null;
+      if (access) handles.push(access);
+      unsubscribe.push(
+        status.subscribe({
+          snapshot: (snapshot) => {
+            if (current()) update({ status: { kind: "ready", value: snapshot.status } });
+          },
+          update: (message) => {
+            if (
+              current() &&
+              state.host === "online" &&
+              state.status.kind === "ready" &&
+              message.type === "mcp_server.status.changed"
+            ) {
+              update({ status: { kind: "ready", value: message.payload.status } });
+            }
+          },
+          error: (error) => {
+            if (current()) update({ status: { kind: "error", message: errorMessage(error) } });
+          },
+        }),
+      );
+      if (access)
+        unsubscribe.push(
+          access.subscribe({
+            snapshot: (snapshot) => {
+              if (current()) update({ access: { kind: "ready", value: toAccess(snapshot) } });
+            },
+            update: (message) => {
+              if (
+                current() &&
+                state.host === "online" &&
+                state.access.kind === "ready" &&
+                message.type === "mcp_server.access.changed"
+              ) {
+                update({ access: { kind: "ready", value: toAccess(message.payload) } });
+              }
+            },
+            error: (error) => {
+              if (current()) update({ access: { kind: "error", message: errorMessage(error) } });
+            },
+          }),
+        );
+      return cleanup;
+    } catch (error) {
+      cleanup();
+      throw error;
+    }
   };
 
   const sync = () => {
-    const candidate = host.getClient();
-    // The runtime keeps a client across reconnects but clears server info until the handshake.
-    const next = candidate?.getLastServerInfoMessage() ? candidate : null;
-    if (next === client) return;
+    const connection = host.getConnection();
+    const next = readSession(connection);
+    const removed = !connection;
+    if (next && next.client === session?.client && next.key === session.key) return;
+    if (!next && state.host === "offline" && !removed) return;
+    attempt++;
     stopObserving?.();
     stopObserving = null;
-    client = next;
+    session = next;
+    reviewing = null;
+    if (removed || (next && (next.account !== account || !next.mayRead))) dismissed.clear();
     if (!next) {
-      publish(OFFLINE);
+      if (removed) account = null;
+      publish(removed ? OFFLINE : interrupted(state));
       return;
     }
-    const mayRead = mayReadAccess(next);
+    account = next.account;
+    const { mayRead } = next;
     publish({
       host: "online",
+      revision: attempt,
+      mayConfigure: next.mayConfigure,
       status: { kind: "loading" },
       access: mayRead ? { kind: "loading" } : { kind: "forbidden" },
       prompt: null,
     });
     try {
-      stopObserving = observe(next, mayRead);
+      stopObserving = observe(next.client, mayRead);
     } catch (error) {
-      // The client refuses to observe when its connection dropped after the handshake. The host
-      // runtime then reports the change, and the next sync starts over.
+      attempt++;
+      session = null;
+      // A partial setup must leave this handshake eligible for retry.
       const failed = { kind: "error" as const, message: errorMessage(error) };
       update({ status: failed, access: failed });
     }
@@ -233,20 +287,63 @@ export function createMcpServerModel(host: McpServerHost) {
   };
 
   const stop = () => {
+    attempt++;
     stopHost?.();
     stopHost = null;
     stopObserving?.();
     stopObserving = null;
-    client = null;
+    session = null;
+    account = null;
+    dismissed.clear();
+    reviewing = null;
     state = OFFLINE;
   };
 
-  const requireClient = (): McpServerClient => {
-    if (!client || state.host !== "online") throw new McpServerUnavailableError();
-    return client;
+  const run = async <T>(
+    permission: "network" | "access",
+    operation: (client: McpServerClient) => Promise<T>,
+  ): Promise<T> => {
+    const current = readSession(host.getConnection());
+    const started = attempt;
+    if (
+      !session ||
+      session.key !== current?.key ||
+      session.client !== current.client ||
+      state.host !== "online"
+    )
+      throw new McpServerUnavailableError();
+    const allowed =
+      permission === "network"
+        ? session.mayConfigure && state.status.kind === "ready"
+        : state.access.kind === "ready";
+    if (!allowed) throw new McpServerUnavailableError();
+    const result = await operation(session.client);
+    if (started !== attempt) throw new McpServerUnavailableError();
+    return result;
   };
 
+  const decide = (input: Parameters<McpServerClient["decideMcpServerApproval"]>[0]) =>
+    run("access", (client) => {
+      if (
+        state.host !== "online" ||
+        state.access.kind !== "ready" ||
+        !state.access.value.approvals.some((a) => a.id === input.approvalId)
+      )
+        throw new McpServerUnavailableError();
+      return client.decideMcpServerApproval(input);
+    });
+
   return {
+    retry() {
+      if (
+        !stopHost ||
+        state.host !== "online" ||
+        (state.status.kind !== "error" && state.access.kind !== "error")
+      )
+        return;
+      session = null;
+      sync();
+    },
     getSnapshot: (): McpServerState => state,
     subscribe(listener: () => void): () => void {
       listeners.add(listener);
@@ -257,33 +354,27 @@ export function createMcpServerModel(host: McpServerHost) {
       };
     },
     async configure(patch: McpServerConfigPatch): Promise<void> {
-      const status = await requireClient().configureMcpServer(patch);
-      update({ status: { kind: "ready", value: status } });
+      await run(patch.auth ? "access" : "network", (client) => client.configureMcpServer(patch));
     },
     async listTunnelProviders(): Promise<TunnelProviderInfo[]> {
-      return (await requireClient().listTunnelProviders()).providers;
+      return (await run("network", (client) => client.listTunnelProviders())).providers;
     },
     createToken(input: { label: string; permissions: readonly DaemonPermission[] }) {
-      return requireClient().createMcpServerToken({
-        label: input.label,
-        permissions: [...input.permissions],
-      });
+      return run("access", (client) =>
+        client.createMcpServerToken({ label: input.label, permissions: [...input.permissions] }),
+      );
     },
     async revoke(credentialId: string): Promise<void> {
-      await requireClient().revokeMcpServerCredential(credentialId);
+      await run("access", (client) => client.revokeMcpServerCredential(credentialId));
     },
     approve(approvalId: string, permissions: readonly DaemonPermission[]): Promise<void> {
-      return requireClient().decideMcpServerApproval({
-        approvalId,
-        decision: "approve",
-        permissions: [...permissions],
-      });
+      return decide({ approvalId, decision: "approve", permissions: [...permissions] });
     },
     deny(approvalId: string): Promise<void> {
-      return requireClient().decideMcpServerApproval({ approvalId, decision: "deny" });
+      return decide({ approvalId, decision: "deny" });
     },
     createApprovalCode(permissions: readonly DaemonPermission[]) {
-      return requireClient().createMcpServerApprovalCode([...permissions]);
+      return run("access", (client) => client.createMcpServerApprovalCode([...permissions]));
     },
     /** Stops prompting for a sign-in without deciding it. Settings still lists it. */
     dismissPrompt(approvalId: string): void {

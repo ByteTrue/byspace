@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useLayoutEffect, useRef, useCallback, useMemo, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -16,9 +16,10 @@ import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import { Switch } from "@/ui/switch";
 import { formatTimeAgo } from "@/lib/time";
-import { confirmDialog } from "@/utils/confirm-dialog";
+import { confirmDialog, getPendingConfirmDialog } from "@/utils/confirm-dialog";
 import { ApprovalCodeSheet, TokenSheet } from "./grant-sheets";
-import type { McpServerAccess, McpServerAccessLoad, McpServerLoad, McpServerModel } from "./model";
+import { mcpMutationOptions } from "./host";
+import type { McpServerAccess, McpServerAccessLoad, McpServerModel } from "./model";
 import {
   credentialAccess,
   defaultAccessSelection,
@@ -61,13 +62,27 @@ export function AccessSection({
   const stopCreating = useCallback(() => setCreating(null), []);
 
   if (access.kind === "forbidden") return null;
+  if (access.kind === "loading") return <AccessLoadingCard />;
+  if (access.kind === "error")
+    return (
+      <Alert variant="destructive">
+        <AlertDescription>
+          {t("mcpServer.access.loadFailed", { message: access.message })}
+        </AlertDescription>
+      </Alert>
+    );
 
   return (
     <>
       <SettingsSection title={t("mcpServer.auth.section")}>
         <AuthCard model={model} status={status} onCreateCode={createCode} />
         {isOpen(status) ? <UnauthenticatedAccess model={model} status={status} /> : null}
-        <AccessGrants model={model} status={status} access={access} onCreateToken={createToken} />
+        <AccessGrants
+          model={model}
+          status={status}
+          access={access.value}
+          onCreateToken={createToken}
+        />
       </SettingsSection>
       <TokenSheet model={model} visible={creating === "token"} onClose={stopCreating} />
       <ApprovalCodeSheet model={model} visible={creating === "code"} onClose={stopCreating} />
@@ -148,6 +163,7 @@ function AuthCard({
 }) {
   const { t } = useTranslation();
   const configureAuth = useMutation({
+    ...mcpMutationOptions,
     mutationFn: (auth: McpServerConfigureAuthPatch) => model.configure({ auth }),
   });
   const { mutate: mutateAuth } = configureAuth;
@@ -245,23 +261,11 @@ function AccessGrants({
 }: {
   model: McpServerModel;
   status: McpServerStatus;
-  access: McpServerLoad<McpServerAccess>;
+  access: McpServerAccess;
   onCreateToken(): void;
 }) {
   const { t } = useTranslation();
-  if (access.kind === "error") {
-    return (
-      <Alert variant="destructive">
-        <AlertDescription>
-          {t("mcpServer.access.loadFailed", { message: access.message })}
-        </AlertDescription>
-      </Alert>
-    );
-  }
-  if (access.kind === "loading") {
-    return <AccessLoadingCard />;
-  }
-  const { credentials, approvals } = access.value;
+  const { credentials, approvals } = access;
   const showCredentials = !isOpen(status) || credentials.length > 0;
   return (
     <>
@@ -353,6 +357,7 @@ function DefaultAccessRow({ model, status }: { model: McpServerModel; status: Mc
   const { t } = useTranslation();
   const selection = defaultAccessSelection(status.auth.defaultPermissions);
   const choose = useMutation({
+    ...mcpMutationOptions,
     mutationFn: (value: DefaultAccessSelection) => {
       if (value === "custom") return Promise.resolve(undefined);
       const defaultPermissions = value === "none" ? [] : [...MCP_SERVER_PERMISSION_PRESETS[value]];
@@ -438,16 +443,32 @@ function CredentialRow({
   credential: McpServerCredential;
 }) {
   const { t } = useTranslation();
-  const revoke = useMutation({ mutationFn: () => model.revoke(credential.id) });
+  const revoke = useMutation({
+    ...mcpMutationOptions,
+    mutationFn: () => model.revoke(credential.id),
+  });
   const { mutate } = revoke;
+  const pending = useRef<ReturnType<typeof getPendingConfirmDialog>>(null);
+  useLayoutEffect(
+    () => () => {
+      pending.current?.settle(false);
+      pending.current = null;
+    },
+    [],
+  );
   const confirmRevoke = useCallback(async () => {
-    const confirmed = await confirmDialog({
+    const confirmation = confirmDialog({
       title: t("mcpServer.access.revokeTitle", { label: credential.label }),
       message: t("mcpServer.access.revokeMessage", { label: credential.label }),
       confirmLabel: t("mcpServer.access.revoke"),
       cancelLabel: t("common.actions.cancel"),
       destructive: true,
     });
+    const dialog = getPendingConfirmDialog();
+    pending.current = dialog;
+    const confirmed = await confirmation;
+    if (dialog !== pending.current) return;
+    pending.current = null;
     if (confirmed) mutate();
   }, [credential.label, mutate, t]);
   const onRevoke = useCallback(() => {

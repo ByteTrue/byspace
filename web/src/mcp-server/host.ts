@@ -1,11 +1,10 @@
 import { useSyncExternalStore } from "react";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import {
-  createMcpServerModel,
-  type McpServerClient,
-  type McpServerModel,
-  type McpServerState,
-} from "./model";
+import { createMcpServerModel, type McpServerModel, type McpServerState } from "./model";
+
+// A local host can be reachable without Internet. Check its session at dispatch and never
+// let the browser's next online event replay work against a different handshake.
+export const mcpMutationOptions = { networkMode: "always", retry: false, gcTime: 0 } as const;
 
 const models = new Map<string, McpServerModel>();
 
@@ -15,8 +14,18 @@ export function mcpServerModelFor(serverId: string): McpServerModel {
   if (!model) {
     const runtime = getHostRuntimeStore();
     model = createMcpServerModel({
-      // The daemon client implements more than this; the model needs only MCP Server calls.
-      getClient: (): McpServerClient | null => runtime.getDaemonConnection(serverId)?.mcp ?? null,
+      getConnection: () => {
+        const snapshot = runtime.getSnapshot(serverId);
+        if (!snapshot || snapshot.helloRejection) return null;
+        return {
+          client:
+            snapshot.connectionStatus === "online"
+              ? (snapshot.daemonConnection?.mcp ?? null)
+              : null,
+          generation: snapshot.connectionGeneration,
+          epoch: snapshot.connectionEpoch,
+        };
+      },
       subscribe: (listener) => runtime.subscribe(serverId, listener),
     });
     models.set(serverId, model);
