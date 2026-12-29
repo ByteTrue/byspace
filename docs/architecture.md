@@ -384,7 +384,7 @@ Notes:
 
 ## Right-sidebar boundary: directory-backed vs workspace-owned
 
-Each checkout directory or Git branch has at most one active workspace per host (ADR-0001), while archived records in History, Chief, or separate worktree checkouts can still point at or succeed an earlier checkout. Model B keeps directory-backed facts strictly separate from workspace-owned UI state along **what each piece of state is keyed by**:
+Each checkout directory or Git branch has at most one active ordinary Workspace per host (ADR-0001). Each scheduled local run that creates an Agent gets a separate Workspace on the same checkout. Archived records in History, Chief, or separate worktree checkouts can still point at or succeed an earlier checkout. Model B keeps directory-backed facts strictly separate from workspace-owned UI state along **what each piece of state is keyed by**:
 
 **Directory-backed (shared by same-`cwd` workspaces) — keyed by `(serverId, cwd)`, never by `workspaceId`:**
 

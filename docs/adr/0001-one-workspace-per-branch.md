@@ -2,9 +2,9 @@
 
 Each Git Branch in a Project (or non-Git directory) has at most one active ordinary Workspace per Host. The Branch or directory names the ordinary Workspace. Agent sessions (tabs) and unpublished local worktree branches can receive generated titles. This keeps users from opening several indistinguishable views of the same checkout.
 
-## Scheduled local runs (accepted amendment, pending implementation)
+## Scheduled local runs
 
-The scheduler currently reuses the active local Workspace. Archiving it to clean up one run could archive unrelated Agent sessions. For [C47–C49](../audit/client.md#schedules-and-heartbeats), each local schedule run targeting a new Agent gets a distinct durable Workspace ID, even when another run or an ordinary Workspace already uses the directory. This exception belongs only to the scheduler. An Agent Heartbeat continues to target its existing Agent.
+Each [local schedule run](../audit/client.md#schedules-and-heartbeats) targeting a new Agent gets a distinct durable Workspace ID, even when another run or an ordinary Workspace already uses the directory. Reusing the ordinary Workspace would put unrelated Agent sessions at risk when a run is archived. This exception belongs only to the scheduler. An Agent Heartbeat continues to target its existing Agent.
 
 Persist the run ID and its owned Workspace ID together before creating the Agent. All siblings share one physical checkout, so edits and Git state are visible across runs. Opening a kept run selects its own Workspace and Agent by ID.
 

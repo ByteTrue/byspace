@@ -149,9 +149,7 @@ func (s *Server) refreshWorkspacePlacementAtCwd(ctx context.Context, cwd string)
 		if ctx.Err() != nil || s.trackerClosed() {
 			return
 		}
-		if prj, ok := s.workspaceUpdatePlacement(next); ok {
-			s.broadcastWorkspaceUpsertContext(s.trackerLifecycleContext(), next, prj, "")
-		}
+		s.broadcastWorkspaceRecord(s.trackerLifecycleContext(), next)
 	}
 }
 

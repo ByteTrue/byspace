@@ -13,7 +13,6 @@ import (
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	agenttitle "github.com/ByteTrue/byspace/internal/agent/title"
-	"github.com/ByteTrue/byspace/internal/pathutil"
 	"github.com/ByteTrue/byspace/internal/schedule"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/workspace"
@@ -91,7 +90,9 @@ func (s *Server) executeScheduledRun(ctx context.Context, sched schedule.StoredS
 	}()
 
 	if err := run.RecordWorkspace(ws.WorkspaceID, nil); err != nil {
-		return schedule.ExecutionResult{}, fmt.Errorf("record workspace %s for run %s: %w", ws.WorkspaceID, run.ID, err)
+		// Without a durable link, schedule history cannot check a Workspace grant.
+		slog.Error("failed to bind schedule workspace", "run", run.ID, "error", err)
+		return schedule.ExecutionResult{}, fmt.Errorf("could not record workspace for run %s", run.ID)
 	}
 
 	mp, err := s.startScheduledAgent(sched, run.ID, *config, ws)
@@ -207,19 +208,6 @@ func (s *Server) createScheduleRunWorkspace(ctx context.Context, config schedule
 	return ws, nil
 }
 
-func (s *Server) findActiveWorkspaceByDirectory(cwd string) (store.WorkspaceRecord, bool) {
-	workspaces, err := s.store.ListWorkspaces()
-	if err != nil {
-		return store.WorkspaceRecord{}, false
-	}
-	for _, ws := range workspaces {
-		if ws.IsActiveOrdinary() && pathutil.AreEquivalent(ws.Cwd, cwd) {
-			return ws, true
-		}
-	}
-	return store.WorkspaceRecord{}, false
-}
-
 // startScheduledAgent creates the run's agent with the schedule's config.
 //
 // Ported from the createAgent call in executeSchedule: the run is unattended (so with no mode named
@@ -277,7 +265,7 @@ func (s *Server) startScheduledAgent(sched schedule.StoredSchedule, runID string
 			FeatureValues:    config.FeatureValues,
 		},
 	}
-	mp, err := s.startNewAgent(rec)
+	mp, err := s.registerRunAgent(rec, ws)
 	if err != nil {
 		return nil, err
 	}
@@ -287,6 +275,28 @@ func (s *Server) startScheduledAgent(sched schedule.StoredSchedule, runID string
 		s.scheduleAgentAutoName(record, sched.Prompt)
 	}
 	return mp, nil
+}
+
+// A Workspace can be archived while its provider is starting. An archive
+// planned before the Agent write either commits first or sees changed targets.
+// Later archives wait for registration through the Agent lifecycle gate.
+func (s *Server) registerRunAgent(rec store.AgentRecord, ws store.WorkspaceRecord) (*managedAgent, error) {
+	if !ws.IsScheduledLocalRun() {
+		return s.startNewAgent(rec)
+	}
+	release := s.beginLifecycleMutation(rec.ID)
+	mp, err := s.startNewAgent(rec)
+	release()
+	if err != nil {
+		return nil, err
+	}
+	current, ok, err := s.queries().workspaceRecord(ws.WorkspaceID)
+	active := ok && current.ArchivedAt == nil && current.ScheduledRunID == ws.ScheduledRunID
+	if err == nil && active {
+		return mp, nil
+	}
+	shutdownErr := s.archiveAgentByID(context.Background(), rec.ID, "")
+	return nil, errors.Join(errors.New("scheduled workspace unavailable during Agent launch"), err, shutdownErr)
 }
 
 // runScheduledTurn submits a prompt the way a user message is submitted and waits for the turn to

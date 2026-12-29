@@ -32,76 +32,73 @@ func TestScheduledDirectoryRestart(t *testing.T) {
 	t.Setenv("BYSPACE_NODE_ENV", "development")
 	home := t.TempDir()
 	gitInit(t, home)
-	var source, first, second store.WorkspaceRecord
-	// Subtest cleanup stops the daemon and its sessions before reopening the same registry.
-	if !t.Run("keep", func(t *testing.T) {
-		srv := newIsolatedTestServer(t, home)
-		source = directorySourceCase{managed: true}.create(t, srv)
-		if err := os.WriteFile(filepath.Join(source.Cwd, "note"), []byte("dirty"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		first = runDirectorySchedule(t, srv, directoryRun{cwd: source.Cwd})
-		second = runDirectorySchedule(t, srv, directoryRun{cwd: source.Cwd})
-	}) {
-		return
+	srv := newIsolatedTestServer(t, home)
+	source := directorySourceCase{managed: true}.create(t, srv)
+	if err := os.WriteFile(filepath.Join(source.Cwd, "note"), []byte("dirty"), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if !t.Run("restart", func(t *testing.T) {
-		srv := newIsolatedTestServer(t, home)
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		defer cancel()
-		ts := httptest.NewServer(srv)
-		t.Cleanup(ts.Close)
-		endpoint := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
-		subscriber := dialOpenSession(t, ctx, endpoint, "observer")
-		srv.storeCheckoutGitRuntimeFromStatus(source.Cwd, workspace.GetCheckoutStatus(ctx, home, ""))
-		snapshot := fetchWorkspacesWithSubscription(t, ctx, subscriber, "restart", map[string]any{}, nil, "workspace.list.response")
-		for _, ws := range []store.WorkspaceRecord{source, first, second} {
-			entry := findWorkspaceEntry(t, snapshot, ws.WorkspaceID)
-			if entry == nil {
-				t.Fatalf("missing %s after restart", ws.WorkspaceID)
-			}
-			unexpectedProject := entry["projectId"] != "" || entry["project"] != nil || entry["projectKind"] != "directory"
-			if unexpectedProject {
-				t.Fatalf("unexpected project on %s: %+v", ws.WorkspaceID, entry)
-			}
-			inherited := entry["workspaceKind"] != "directory" || entry["gitRuntime"] != nil || entry["diffStat"] != nil
-			if inherited {
-				t.Fatalf("inherited parent repository on %s: %+v", ws.WorkspaceID, entry)
-			}
-		}
-		archiveScheduledDirectory(t, ctx, subscriber, first.WorkspaceID)
-	}) {
-		return
+	first := runDirectorySchedule(t, srv, directoryRun{cwd: source.Cwd})
+	second := runDirectorySchedule(t, srv, directoryRun{cwd: source.Cwd})
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
 	}
-	t.Run("reopen", func(t *testing.T) {
-		srv := newIsolatedTestServer(t, home)
-		if workspaceByID(t, srv, first.WorkspaceID).ArchivedAt == nil {
-			t.Fatal("archived run returned")
+
+	srv = newIsolatedTestServer(t, home)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	endpoint := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws"
+	subscriber := dialOpenSession(t, ctx, endpoint, "observer")
+	srv.storeCheckoutGitRuntimeFromStatus(source.Cwd, workspace.GetCheckoutStatus(ctx, home, ""))
+	snapshot := fetchWorkspacesWithSubscription(t, ctx, subscriber, "restart", map[string]any{}, nil, "workspace.list.response")
+	for _, ws := range []store.WorkspaceRecord{source, first, second} {
+		entry := findWorkspaceEntry(t, snapshot, ws.WorkspaceID)
+		if entry == nil {
+			t.Fatalf("missing %s after restart", ws.WorkspaceID)
 		}
-		for _, ws := range []store.WorkspaceRecord{source, second} {
-			if workspaceByID(t, srv, ws.WorkspaceID).ArchivedAt != nil {
-				t.Fatalf("unexpected archive: %s", ws.WorkspaceID)
-			}
+		unexpectedProject := entry["projectId"] != "" || entry["project"] != nil || entry["projectKind"] != "directory"
+		if unexpectedProject {
+			t.Fatalf("unexpected project on %s: %+v", ws.WorkspaceID, entry)
 		}
-		agents, err := srv.store.ListByWorkspace(second.WorkspaceID)
-		if err != nil {
-			t.Fatal(err)
+		inherited := entry["workspaceKind"] != "directory" || entry["gitRuntime"] != nil || entry["diffStat"] != nil
+		if inherited {
+			t.Fatalf("inherited parent repository on %s: %+v", ws.WorkspaceID, entry)
 		}
-		if len(agents) != 1 {
-			t.Fatalf("surviving Agents: %+v", agents)
+	}
+	archiveScheduledDirectory(t, ctx, subscriber, first.WorkspaceID)
+	ts.Close()
+	if err := srv.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	srv = newIsolatedTestServer(t, home)
+	if workspaceByID(t, srv, first.WorkspaceID).ArchivedAt == nil {
+		t.Fatal("archived run returned")
+	}
+	for _, ws := range []store.WorkspaceRecord{source, second} {
+		if workspaceByID(t, srv, ws.WorkspaceID).ArchivedAt != nil {
+			t.Fatalf("unexpected archive: %s", ws.WorkspaceID)
 		}
-		wrongSession := agents[0].ArchivedAt != nil || agents[0].Labels["byspace.schedule-run"] != second.ScheduledRunID
-		if wrongSession {
-			t.Fatalf("wrong surviving Agent %+v", agents[0])
-		}
-		data, err := os.ReadFile(filepath.Join(source.Cwd, "note"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(data) != "dirty" {
-			t.Fatal("shared file changed")
-		}
-	})
+	}
+	agents, err := srv.store.ListByWorkspace(second.WorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agents) != 1 {
+		t.Fatalf("surviving Agents: %+v", agents)
+	}
+	wrongSession := agents[0].ArchivedAt != nil || agents[0].Labels["byspace.schedule-run"] != second.ScheduledRunID
+	if wrongSession {
+		t.Fatalf("wrong surviving Agent %+v", agents[0])
+	}
+	data, err := os.ReadFile(filepath.Join(source.Cwd, "note"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "dirty" {
+		t.Fatal("shared file changed")
+	}
 }
 
 func TestScheduledDirectoryScopedUpdates(t *testing.T) {
@@ -245,5 +242,44 @@ func TestScheduledDirectoryScopedHistory(t *testing.T) {
 	visible, _ := request("logs", map[string]any{})["runs"].([]any)
 	if !reflect.DeepEqual(visible, runs) {
 		t.Fatal("explicit run grant lost its history")
+	}
+}
+
+func TestScheduledDirectoryLiveDiff(t *testing.T) {
+	t.Setenv("BYSPACE_NODE_ENV", "development")
+	srv := newIsolatedTestServer(t, t.TempDir())
+	source := directorySourceCase{managed: true}.create(t, srv)
+	gitInit(t, source.Cwd)
+	branch, err := workspace.Git(t.Context(), source.Cwd, "branch", "--show-current")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.Git(t.Context(), source.Cwd, "update-ref", "refs/remotes/origin/"+strings.TrimSpace(branch), "HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	first := runDirectorySchedule(t, srv, directoryRun{cwd: source.Cwd})
+	second := runDirectorySchedule(t, srv, directoryRun{cwd: source.Cwd})
+	srv.reconcileAllWorkspacePlacements(t.Context())
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	subscriber := dialOpenSession(t, ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", "diff")
+	fetchWorkspacesWithSubscription(t, ctx, subscriber, "diff", map[string]any{}, nil, "workspace.list.response")
+	if err := os.WriteFile(filepath.Join(source.Cwd, "f.txt"), []byte("shared edit\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv.refreshCheckoutDiffStat(ctx, source.Cwd)
+	if diff := srv.checkoutDiffStat(source.Cwd); diff == nil || diff.Additions != 1 {
+		t.Fatalf("checkout diff %+v", diff)
+	}
+	waiting := map[string]bool{source.WorkspaceID: true, first.WorkspaceID: true, second.WorkspaceID: true}
+	for len(waiting) != 0 {
+		msg := readUntilSessionType(t, ctx, subscriber, "workspace_update", "")
+		ws, _ := msg["workspace"].(map[string]any)
+		diff, _ := ws["diffStat"].(map[string]any)
+		if diff["additions"] == float64(1) && ws["projectId"] == "" {
+			delete(waiting, ws["id"].(string))
+		}
 	}
 }

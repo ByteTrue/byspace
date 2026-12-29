@@ -152,9 +152,7 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 	slices.Sort(result.archivedAgentIDs)
 	target := saved.Workspaces[0]
 	for _, rec := range saved.Workspaces {
-		if prj, ok := s.workspaceUpdatePlacement(rec); ok {
-			s.broadcastWorkspaceUpsert(rec, prj)
-		}
+		s.broadcastWorkspaceRecord(context.Background(), rec)
 		if err := s.releaseArchivedWorkspaceObservation(context.WithoutCancel(ctx), rec.WorkspaceID); err != nil {
 			slog.Warn("workspace archived with an active checkout observer", "workspaceId", rec.WorkspaceID, "error", err)
 			result.shutdownErr = errors.Join(result.shutdownErr, err)

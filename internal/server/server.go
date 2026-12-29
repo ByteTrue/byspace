@@ -5295,13 +5295,16 @@ func providerFetchedAt(entries []map[string]any, fallback string) map[string]str
 	return out
 }
 
-// Directory updates accept an empty Project only for a known projectless
-// placement. Other missing Projects still suppress the update.
-func (s *Server) workspaceUpdatePlacement(ws store.WorkspaceRecord) (store.ProjectRecord, bool) {
+// Publish an empty Project only for a known projectless placement.
+// Other missing Projects still suppress the update.
+func (s *Server) broadcastWorkspaceRecord(ctx context.Context, ws store.WorkspaceRecord) {
 	if ws.IsProjectlessDirectory() {
-		return store.ProjectRecord{}, true
+		s.broadcastWorkspaceUpsertContext(ctx, ws, store.ProjectRecord{}, "")
+		return
 	}
-	return s.projectForWorkspace(ws.ProjectID)
+	if prj, ok := s.projectForWorkspace(ws.ProjectID); ok {
+		s.broadcastWorkspaceUpsertContext(ctx, ws, prj, "")
+	}
 }
 
 // projectForWorkspace returns the project record that owns a workspace.

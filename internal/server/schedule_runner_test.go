@@ -222,7 +222,7 @@ func TestScheduledRunKeepsItsWorkspaceWhenAsked(t *testing.T) {
 			t.Fatalf("run %+v: %s", run, derefOr(run.Error, ""))
 		}
 		ws := workspaceByID(t, srv, *run.WorkspaceID)
-		wrongCheckout := ws.ProjectID != main.ProjectID || ws.Cwd != project
+		wrongCheckout := ws.ProjectID != main.ProjectID || workspace.CanonicalCwd(ws.Cwd) != workspace.CanonicalCwd(project)
 		ownsFiles := ws.IsBySpaceOwnedDirectory || ws.IsBySpaceOwnedWorktree
 		if sessions[ws.WorkspaceID] != "" || ws.ScheduledRunID != run.ID {
 			t.Fatalf("run %s reused workspace %+v", run.ID, ws)
@@ -408,6 +408,12 @@ func runWithLostBinding(t *testing.T, fault lostBinding) (schedule.Run, []store.
 	for _, ws := range records {
 		if ws.ScheduledRunID != run.ID {
 			continue
+		}
+		ordinaryScope := srv.newScopeChecker(&sessionAccessScope{WorkspaceIDs: []string{main.WorkspaceID}})
+		for _, visible := range ordinaryScope.visibleScheduleRuns(got.Runs) {
+			if strings.Contains(derefOr(visible.Error, ""), ws.WorkspaceID) {
+				t.Error("binding failure exposed its Workspace ID in scoped history")
+			}
 		}
 		if ws.ArchivedAt == nil {
 			t.Errorf("run workspace %s not archived for %s", ws.WorkspaceID, run.ID)
@@ -783,4 +789,59 @@ func runDirectorySchedule(t *testing.T, srv *Server, config directoryRun) store.
 		t.Fatalf("unexpected Agent archive %+v", agents[0])
 	}
 	return ws
+}
+
+func TestScheduledRunArchivedDuringLaunch(t *testing.T) {
+	srv, project, ordinary := newScheduleTestServer(t)
+	archiveOnFinish := false
+	created, err := srv.schedules.Create(schedule.CreateInput{
+		Prompt: "Do not prompt", Cadence: schedule.Cadence{Type: "cron", Expression: "0 9 1 1 *"},
+		Target: schedule.Target{Type: "new-agent", Config: &schedule.TargetConfig{
+			Cwd: project, Provider: "mock", Isolation: "local", ArchiveOnFinish: &archiveOnFinish,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	launched := newRecordingNativeSession()
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
+		pending, err := srv.store.GetSchedule(created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pending == nil || len(pending.Runs) != 1 || pending.Runs[0].WorkspaceID == nil {
+			t.Fatal("missing Workspace binding before provider launch")
+		}
+		id = *pending.Runs[0].WorkspaceID
+		if _, err := srv.archiveWorkspaces(t.Context(), []string{id}, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+			t.Fatal(err)
+		}
+		return launched, nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	got, err := srv.schedules.RunOnce(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := got.Runs[0]
+	if run.Status != "failed" || run.AgentID != nil {
+		t.Errorf("unexpected archived run: %+v", run)
+	}
+	if launched.closes() != 1 {
+		t.Errorf("provider closed %d times", launched.closes())
+	}
+	agents, err := srv.store.ListByWorkspace(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range agents {
+		if a.ArchivedAt == nil || a.LastUserMessageAt != nil {
+			t.Errorf("archived run prompted or retained a live Agent %s", a.ID)
+		}
+	}
+	if workspaceByID(t, srv, id).ArchivedAt == nil || !workspaceByID(t, srv, ordinary.WorkspaceID).IsActiveOrdinary() {
+		t.Fatal("archive changed the wrong Workspace")
+	}
 }
