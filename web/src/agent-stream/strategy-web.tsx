@@ -8,6 +8,7 @@ import React, {
   useState,
 } from "react";
 import { measureElement as measureVirtualElement, useVirtualizer } from "@tanstack/react-virtual";
+import { useIsFocused } from "@/platform/route-focus";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
 import { type AppSettings, useSettings } from "@/hooks/use-settings";
 import { Spinner } from "@/ui/spinner";
@@ -482,6 +483,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     const scrollContainer = scrollContainerRef.current;
     const contentNode = contentRef.current;
     if (!scrollContainer || !contentNode) return;
+    if (!isScrollContainerMeasurable(scrollContainer)) return;
     const anchorElement = findHistoryRowElement(contentNode, anchor.rowId);
     if (!anchorElement) {
       return;
@@ -681,6 +683,16 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   const contentWidth = useSettings((settings) => settings.contentWidth);
   const readingAnchor = useRef<ReadingAnchor | null>(null);
 
+  // Settings hides the retained workspace. Restore the row before the first
+  // visible paint, once wrapping at the new width can be measured.
+  const focused = useIsFocused();
+  useLayoutEffect(() => {
+    const anchor = readingAnchor.current;
+    const readingHistory = focused && isActive && !followOutputRef.current;
+    const widthChanged = anchor && anchor.width !== contentWidth;
+    if (readingHistory && widthChanged) restoreRowOffset(anchor);
+  }, [focused, isActive, contentWidth, restoreRowOffset]);
+
   // Rows are laid out in DOM order, virtualized block first, so the first row whose bottom
   // clears the reading line is the one the reader is looking at.
   const reportReadingPosition = useStableEvent(() => {
@@ -693,15 +705,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       onReadingPositionChange?.(null);
       return;
     }
-    // Settings hides the retained workspace. Keep the last visible row until it has
-    // geometry again, then compensate for wrapping above it at the new width.
     if (!isScrollContainerMeasurable(scrollContainer)) return;
-    const anchor = readingAnchor.current;
-    const shouldRestoreReading =
-      anchor && anchor.width !== contentWidth && !followOutputRef.current;
-    if (shouldRestoreReading) {
-      restoreRowOffset(anchor);
-    }
     readingAnchor.current = null;
     const top = scrollContainer.getBoundingClientRect().top;
     const readingLine = top + READING_POSITION_OFFSET_PX;
