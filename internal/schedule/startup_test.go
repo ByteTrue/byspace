@@ -161,7 +161,7 @@ func checkInterruptedRun(t *testing.T, agent *string) {
 		h.execute = nil
 		h.svc = NewService(h.homeDir, h.svc.hooks)
 		checkedOverlap := false
-		h.svc.hooks.ArchiveWorkspace = func(string) error {
+		h.svc.hooks.ArchiveWorkspace = func(InterruptedWorkspace) error {
 			checkManualOverlap(t, h.svc, created.ID)
 			checkedOverlap = true
 			return nil

@@ -36,21 +36,50 @@ func (s *Server) scheduleHooks() schedule.Hooks {
 			record, err := s.store.GetAgent(agentID)
 			return record != nil && record.ArchivedAt == nil, err
 		},
-		ArchiveWorkspace: func(workspaceID string) error {
-			// Interrupted runs on startup: only archive isolated worktree run workspaces automatically;
-			// a local run can share a checkout whose Git kind is also worktree.
-			ws, ok := s.workspaceRecord(workspaceID)
-			isolatedWorktree := ws.Kind == "worktree" && !ws.IsScheduledLocalRun()
-			if !ok || !isolatedWorktree {
-				return nil
-			}
-			_, err := s.archiveWorkspaces(context.Background(), []string{workspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
-			return err
+		ArchiveWorkspace: func(claim schedule.InterruptedWorkspace) error {
+			op := s.newWorkspaceOperation(archiveOperation, []string{claim.WorkspaceID}, false)
+			op.interrupted = &claim
+			result := s.queueWorkspaceOperation(context.Background(), op, "")()
+			return errors.Join(result.err, result.shutdownErr)
 		},
 		Logf: func(format string, args ...any) {
 			fmt.Fprintf(os.Stderr, format+"\n", args...)
 		},
 	}
+}
+
+// Local runs can share a managed worktree. Only the persisted run binding
+// authorizes a record-only archive, regardless of the checkout kind.
+func matchesInterruptedWorkspace(claim schedule.InterruptedWorkspace, ws store.WorkspaceRecord, records []store.WorkspaceRecord) bool {
+	if claim.Isolation == "worktree" {
+		return ws.Kind == "worktree" && !ws.IsScheduledLocalRun()
+	}
+	if !ws.IsScheduledLocalRun() || ws.ScheduledRunID != claim.RunID {
+		return false
+	}
+	for _, other := range records {
+		if other.WorkspaceID != ws.WorkspaceID && other.ScheduledRunID == claim.RunID {
+			return false
+		}
+	}
+	return true
+}
+
+// The Agent can be durable just before its ID reaches the receipt. Leave the
+// Workspace active if the archive plan would also affect another session.
+func matchesInterruptedAgents(claim schedule.InterruptedWorkspace, agents []store.AgentRecord) bool {
+	if len(agents) > 1 {
+		return false
+	}
+	for _, agent := range agents {
+		sameSchedule := agent.Labels["byspace.schedule-id"] == claim.ScheduleID
+		sameRun := agent.Labels["byspace.schedule-run"] == claim.RunID
+		sameAgent := claim.AgentID == nil || agent.ID == *claim.AgentID
+		if !sameSchedule || !sameRun || !sameAgent {
+			return false
+		}
+	}
+	return true
 }
 
 // noteAgentArchived ends the heartbeats that target an agent once it is archived: they can never
