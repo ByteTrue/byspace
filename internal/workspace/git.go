@@ -1616,10 +1616,39 @@ func Pull(ctx context.Context, cwd string) error {
 	if current != dir || !owned {
 		return fmt.Errorf("%w. Inspect the current %s before retrying", err, operation)
 	}
+	if checkErr := verifyPullEdits(recovery, cwd); checkErr != nil {
+		return fmt.Errorf("Left the %s in progress because %v. Run git status and review your changes before continuing or aborting. Pull failed: %w", operation, checkErr, err)
+	}
 	if _, abortErr := runGit(recovery, cwd, operation, "--abort"); abortErr != nil {
 		return fmt.Errorf("%w. Could not abort %s: %v", err, operation, abortErr)
 	}
 	return fmt.Errorf("Pull failed. Aborted the %s. Check the cause before retrying: %w", operation, err)
+}
+
+// The mutation gate cannot stop an external client from editing or staging
+// files during pull. Compare both copies with the tree Git recorded before
+// running hooks. Unmerged index stages are expected, but their working files
+// must still match Git's original conflict output.
+func verifyPullEdits(ctx context.Context, cwd string) error {
+	tree, err := runGit(ctx, cwd, "rev-parse", "--verify", "AUTO_MERGE^{tree}")
+	if err != nil {
+		return fmt.Errorf("Git's automatic merge result is unavailable: %w", err)
+	}
+	staged, err := GitRawOutput(ctx, cwd, "diff", "--cached", "--diff-filter=u", "--name-only", "-z", tree, "--")
+	if err != nil {
+		return fmt.Errorf("could not verify the index: %w", err)
+	}
+	if staged != "" {
+		return errors.New("staged changes differ from Git's automatic merge")
+	}
+	working, err := GitRawOutput(ctx, cwd, "diff", "--name-only", "-z", tree, "--")
+	if err != nil {
+		return fmt.Errorf("could not verify working files: %w", err)
+	}
+	if working != "" {
+		return errors.New("working files differ from Git's automatic merge")
+	}
+	return nil
 }
 
 type pullAttempt struct {
