@@ -90,11 +90,9 @@ so the version command is the whole release; `RELEASE_CI_WAIT_MS=0` restores the
 old fail-fast behaviour. A run that concludes anything but success stops the
 script without tagging — fix `main` and cut a new version rather than retrying.
 
-**One push, one CI run.** Each release command pushes once and CI therefore runs
-once on the tagged commit, provided the work going into the release is committed
-locally rather than pushed ahead of it. Pushing the work first to watch CI is
-fine, but it adds a second full run (about 13 minutes) because the version
-commit lands on top and needs its own.
+During [Windows-first development](testing.md#pull-request-test-routing),
+allow time for [full CI on the version commit](#fixing-a-failed-release-build)
+before tagging, publishing or deploying.
 
 Tag pushes start **Release Binaries**, **Deploy App**, and **Release Notes Sync**.
 Within **Release Binaries**, the native builds and the `docker` job run in parallel.
@@ -219,7 +217,7 @@ node scripts/sync-release-notes-from-changelog.mjs --repo ByteTrue/byspace --tag
 
 **NEVER bump the version to fix a build problem.** New versions are reserved for meaningful product changes (features, fixes, improvements). Build/CI failures are fixed on the current version.
 
-`release:push` needs a successful main push and one complete full-mode run on the same SHA. A daily run cannot authorize a tag even when all jobs pass. A lockfile bump selects full CI directly. After a daily push, the command waits for an existing full dispatch or requests one. Resolve any failed matching runs before retrying.
+`release:push` needs a successful main push and a complete `workflow_dispatch` run on the same SHA. Even when every [daily check](testing.md#pull-request-test-routing) passes, the command waits for an existing full dispatch or requests one. Resolve any failed matching runs before retrying.
 
 Before publishing or deploying, run `node scripts/verify-full-ci.mjs --sha <40hex>` with GitHub CLI read access to BySpace contents and Actions. It only reads evidence and returns zero for a successful main push plus complete native Apple Silicon CI on that commit. A daily push may show one skipped row for each matrix. Those rows can account for the daily route only. They never replace executed shards.
 

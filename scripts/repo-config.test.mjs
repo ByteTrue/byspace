@@ -200,6 +200,27 @@ test("Go sources checked by gofmt also route to vet and Go tests", () => {
   assert.deepEqual(missing, []);
 });
 
+function selectedContracts(filters, path) {
+  const matches = [];
+  for (const [key, patterns] of Object.entries(filters)) {
+    if (patterns.some((pattern) => matchesGlob(path, pattern))) matches.push(key);
+  }
+  return matches.sort();
+}
+
+test("daily paths keep workspace, daemon, web and documentation changes distinct", () => {
+  const filters = contracts(".github/ci-paths.yml");
+  for (const [path, expected] of [
+    [".github/workflows/ci.yml", ["workspace", "format"]],
+    ["package-lock.json", ["workspace", "format", "quality"]],
+    ["internal/server/server.go", ["format", "quality", "go", "browser"]],
+    ["web/src/editor.tsx", ["format", "quality", "app", "browser"]],
+    ["docs/testing.md", ["format"]],
+  ]) {
+    assert.deepEqual(selectedContracts(filters, path), expected.sort(), path);
+  }
+});
+
 test("vet reaches packages outside the default root module build", () => {
   const workflow = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
   const vet = workflow.split("- name: Vet Go")[1].split(/\n  \w/)[0];
@@ -229,7 +250,7 @@ test("every ci-paths contract is consumed by the CI workflow", () => {
   const filters = contracts(".github/ci-paths.yml");
   const workflow = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
   // A contract is consumed either by a downstream job's gate or inside `changes` itself, where the
-  // `full` output folds several contracts into one "run everything" signal.
+  // `all_paths` output enables all shared and Windows checks.
   const unused = Object.keys(filters).filter(
     (contract) =>
       !workflow.includes(`needs.changes.outputs.${contract}`) &&

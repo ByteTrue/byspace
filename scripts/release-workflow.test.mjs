@@ -55,7 +55,7 @@ test("test builds validate the same six files as publishing builds, without publ
   assert.match(pack, /name: Publish to GitHub Release\n +if: .*outputs.publish/);
   assert.doesNotMatch(pack.split("steps:")[0], /if: .*outputs.publish/);
 });
-test("release versions run the full suite directly, even with a green parent", () => {
+test("release versions have no shortcut through a green parent", () => {
   assert.doesNotMatch(ci, /release_fast/);
   assert.match(ci, /scripts\/release-workflow\.test\.mjs/);
   assert.doesNotMatch(ci, /macos_runner/);
@@ -935,13 +935,19 @@ test("check the live channel bundle version and relay health independently", asy
   await assert.rejects(verifyWeb(beta, read), /Unhealthy/);
 });
 
-test("CI records full and daily modes from the unchanged routing decision", () => {
+test("only manual and merge queue runs select full CI, even on workspace changes", () => {
   const changes = ci.split("  changes:\n")[1].split("\n  format:\n")[0];
-  const full = changes.match(/^      full: (.+)$/m)[1];
+  const full =
+    "${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' }}";
   assert.equal(
-    full,
-    "${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.workspace != 'false' }}",
+    changes.match(/^      full: (.+)$/m)[1],
+    "${{ steps.full_mode.outcome == 'success' }}",
   );
+  assert.equal(
+    changes.match(/^      all_paths: (.+)$/m)[1],
+    "${{ steps.full_mode.outcome != 'skipped' || steps.filter.outcome != 'success' || steps.filter.outputs.workspace != 'false' }}",
+  );
+  assert.doesNotMatch(changes, /continue-on-error/);
   assert.deepEqual(changes.match(/^      - name: CI evidence .+$/gm), [
     "      - name: CI evidence v1 full",
     "      - name: CI evidence v1 daily",
@@ -956,6 +962,49 @@ test("CI records full and daily modes from the unchanged routing decision", () =
   );
 });
 
+test("Windows-first daily runs keep shared checks and defer only the Linux and Mac jobs", () => {
+  const routes = {
+    format: ["format"],
+    lint: ["quality", "go"],
+    typecheck: ["quality"],
+    "go-tests-windows": ["go"],
+    "app-tests": ["app"],
+    "build-e2e": ["browser"],
+    playwright: ["browser"],
+  };
+  function condition(job) {
+    const block = ci.split(`\n  ${job}:\n`)[1].split(/\n  [\w-]+:\n/)[0];
+    return block.match(/^    if: (.+)$/m)[1];
+  }
+  for (const job of ["go-tests", "go-tests-linux-server", "go-tests-race", "go-tests-macos"]) {
+    assert.equal(
+      condition(job),
+      "${{ !cancelled() && needs.changes.outputs.full == 'true' }}",
+      job,
+    );
+  }
+  for (const [job, paths] of Object.entries(routes)) {
+    const gates = ["all_paths", ...paths].map((path) => `needs.changes.outputs.${path} != 'false'`);
+    assert.equal(condition(job), "${{ !cancelled() && (" + gates.join(" || ") + ") }}", job);
+    for (const path of paths) {
+      assert.ok(ci.includes(`      ${path}: \${{ steps.filter.outputs.${path} != 'false' }}`));
+    }
+  }
+  const lint = ci.split("\n  lint:\n")[1].split("\n  typecheck:\n")[0];
+  const goGate =
+    "if: needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.go != 'false'";
+  assert.ok(
+    lint.includes(
+      `${goGate}\n        run: GOOS=js GOARCH=wasm go build -o /dev/null ./workers/relay/`,
+    ),
+  );
+  assert.ok(
+    lint.includes(
+      `${goGate}\n        run: |\n          npm run build:daemon-web-ui\n          go test ./internal/cli -run TestTheDaemonServesTheInterfaceItEmbeds -count=1`,
+    ),
+  );
+});
+
 test("publication requires marked main evidence and a stable run attempt", async () => {
   const main = {
     ...runs[0],
@@ -964,6 +1013,7 @@ test("publication requires marked main evidence and a stable run attempt", async
     run_attempt: 1,
     run_started_at: start,
   };
+  const dispatch = { ...main, event: "workflow_dispatch", id: 43 };
   const selected = [main, ...runs.slice(1)];
   const names = releaseJobNames(ci);
   const jobs = names.map((name, i) => ({
@@ -982,11 +1032,19 @@ test("publication requires marked main evidence and a stable run attempt", async
     steps: [{ name: "Run tests", status: "completed", conclusion: "success" }],
   }));
   nativeExecution(jobs);
+  const full = structuredClone(jobs);
+  for (const job of full) {
+    job.run_id = 43;
+    job.id += 100;
+  }
   const api = (path) => {
     if (path === `contents/.github/workflows/ci.yml?ref=${sha}`) return armWorkflow;
     if (path.startsWith("actions/runs?"))
       return { workflow_runs: selected, total_count: selected.length };
     if (path === "actions/runs/42") return main;
+    if (path === "actions/runs/43") return dispatch;
+    if (path.startsWith("actions/runs/43/attempts/1/jobs?"))
+      return { jobs: full, total_count: full.length };
     if (path.startsWith("actions/runs/42/attempts/1/jobs?"))
       return { jobs, total_count: jobs.length };
     const steps = [
@@ -997,10 +1055,16 @@ test("publication requires marked main evidence and a stable run attempt", async
     return { jobs: [{ name: "deploy", conclusion: "success", steps }], total_count: 1 };
   };
   await assert.rejects(actions({ api, tag, sha }), /CI evidence/);
-  jobs[0].steps.push(
+  full[0].steps.push(
     { name: "CI evidence v1 full", status: "completed", conclusion: "success" },
     { name: "CI evidence v1 daily", status: "completed", conclusion: "skipped" },
   );
+  jobs[0].steps.push(
+    { name: "CI evidence v1 full", status: "completed", conclusion: "skipped" },
+    { name: "CI evidence v1 daily", status: "completed", conclusion: "success" },
+  );
+  await assert.rejects(actions({ api, tag, sha }), /No successful main CI/);
+  selected.push(dispatch);
   await actions({ api, tag, sha });
   function intel(path) {
     if (path.startsWith("contents/"))

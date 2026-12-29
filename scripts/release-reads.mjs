@@ -110,7 +110,7 @@ class ReleaseEvidenceError extends Error {
 
 // Pin the reviewed workflow, including ARM commands, routing and dispatch
 // concurrency. Review and rotate this pin alongside CI changes.
-const armWorkflow = "44b921d54befba92e8009d435da7169462fe616b";
+const armWorkflow = "c65ff09a733c0661c36c4965b64f162d48f2809a";
 
 export async function readEvidence({ api, run, sha, expectedJobs }) {
   const root = `actions/runs/${run.id}`;

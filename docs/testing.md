@@ -246,9 +246,11 @@ Keep the JSONL under `.dev/perf/` with the commit and machine details. Round zer
 
 ## Pull-request test routing
 
-PR checks are routed by the behavior each suite proves, using `.github/ci-paths.yml`. Static compatibility belongs to `typecheck`; full integration coverage runs after merge on `main` and in manual `workflow_dispatch` runs.
+**Temporary Windows-first CI.** Pull requests and pushes to `main` use `.github/ci-paths.yml`. Go changes run all five Windows shards. Web changes keep app tests and all 16 browser shards. Workspace changes, including lockfile and CI routing edits, run all 27 daily jobs. Shared checks still use Ubuntu runners.
 
-Required matrix legs are declared as statically named jobs. Job-level `if` conditions let GitHub skip an unaffected leg without allocating a runner or losing the required-check name. When verifying a CI run for a change, confirm that the relevant job (`go-tests`, `app-tests`, `playwright`) actually executed rather than being skipped by path filters or cancelled by a later push (`cancel-in-progress`).
+Manual `workflow_dispatch` and merge queue runs execute all 35 jobs. The eight jobs deferred from daily CI cover Linux Go tests, the race detector and native Apple Silicon tests. Before release, complete [full CI on the final commit](release.md#fixing-a-failed-release-build). When this exception ends, restore native coverage to the daily Go and workspace routes and review the workflow pin again.
+
+Required matrix legs are declared as statically named jobs. Job-level `if` conditions let GitHub skip an unaffected leg without allocating a runner or losing the required-check name. When verifying a CI run for a change, confirm that the relevant jobs (`go-tests-windows`, `app-tests`, `playwright`) actually executed. A skipped or cancelled check leaves that work unverified.
 
 Most small structural contract tests (`scripts/*.test.mjs`) run in the routing job without installing dependencies. Keep the two [protocol parity audit tests](go-parity-audit.md#协议模块解析) in a job that installs their dependencies.
 

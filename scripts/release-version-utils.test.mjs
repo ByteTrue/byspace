@@ -127,7 +127,6 @@ test("every job and each numbered shard must be present before tagging or reusin
 
 test("incomplete or unsuccessful dispatches never prove a release", () => {
   const sample = execution();
-  sample.run.event = "workflow_dispatch";
   assert.equal(verifyExecutionHistory(sample), "full");
   assert.equal(verifyExecutionHistory({ ...sample, jobs: null }), "indeterminate");
   for (const conclusion of ["failure", "cancelled", null]) {
@@ -284,6 +283,7 @@ test("CI health identifies marked complete runs offline and leaves old runs uncl
 
 function execution(attempt = 1) {
   const sample = evidence();
+  sample.run.event = "workflow_dispatch";
   sample.run.run_attempt = attempt;
   sample.run.run_started_at = "2026-01-01T00:00:00Z";
   sample.run.updated_at = "2026-01-01T00:00:11Z";
@@ -355,6 +355,7 @@ test("failed-only retries require an unbroken execution history for copied succe
 
 test("only explicit daily routing permits a skipped job to request full CI", () => {
   const sample = execution();
+  sample.run.event = "push";
   Object.assign(sample.jobs[1], {
     conclusion: "skipped",
     runner_id: null,
@@ -419,10 +420,11 @@ function pushAndDispatch({ sha, run, jobs }) {
 
 test("pre-tag decisions wait, dispatch once and require full evidence even with zero wait", async () => {
   const { sha, run, jobs } = execution();
+  run.event = "push";
   const { api, dispatch, dispatchJobs } = pushAndDispatch({ sha, run, jobs });
   const push = { sha, api, runs: [run] };
   assert.equal(await preTagDecision({ ...push, runs: [] }), "wait");
-  assert.equal(await preTagDecision(push), "tag");
+  await assert.rejects(preTagDecision(push), /Unverified CI evidence/);
   const active = { ...dispatch, status: "in_progress", conclusion: null };
   assert.equal(await preTagDecision({ ...push, runs: [run, active] }), "wait");
   const failed = { ...dispatch, conclusion: "cancelled" };
@@ -444,6 +446,7 @@ test("pre-tag decisions wait, dispatch once and require full evidence even with 
 // push the explicit daily markers that the historical run did not have.
 function dailyPush() {
   const sample = execution();
+  sample.run.event = "push";
   sample.jobs[0].steps[0].conclusion = "skipped";
   sample.jobs[0].steps[1].conclusion = "success";
   const templates = [
@@ -473,6 +476,37 @@ function dailyPush() {
   }
   return sample;
 }
+
+test("Windows-first pushes with real Windows and browser shards still need a full dispatch", async () => {
+  function deferred(job) {
+    return job.name.startsWith("go-tests") && !job.name.includes("windows-latest");
+  }
+  const skip = { conclusion: "skipped", runner_id: null, runner_name: null, steps: [] };
+  const skipped = dailyPush().jobs;
+  const expanded = execution();
+  expanded.run.event = "push";
+  expanded.jobs[0] = skipped[0];
+  for (const job of expanded.jobs.filter(deferred)) Object.assign(job, skip);
+  const collapsed = structuredClone(expanded);
+  collapsed.jobs = collapsed.jobs.filter((job) => !deferred(job));
+  for (const job of skipped.filter(deferred)) collapsed.jobs.push({ ...job, id: job.id + 500 });
+  assert.equal(expanded.jobs.length, 35);
+  assert.equal(collapsed.jobs.length, 31);
+  for (const push of [expanded, collapsed]) {
+    assert.equal(verifyExecutionHistory(push), "daily");
+    const { api, runs, dispatch } = pushAndDispatch(push);
+    const request = { sha: push.sha, api };
+    assert.equal(await preTagDecision({ ...request, runs }), "dispatch");
+    await assert.rejects(verifyFullCi(request), /No verified full CI/);
+    runs.push(dispatch);
+    await verifyFullCi(request);
+    const shard = push.jobs.find((job) => job.name.includes("windows-latest"));
+    Object.assign(shard, skip);
+    assert.equal(verifyExecutionHistory(push), "indeterminate");
+    push.jobs.splice(push.jobs.indexOf(shard), 1);
+    assert.equal(verifyExecutionHistory(push), "indeterminate");
+  }
+});
 
 test("only daily pushes can report whole skipped matrices as literal job names", () => {
   assert.equal(verifyExecutionHistory(dailyPush()), "daily");

@@ -2,7 +2,7 @@
 export const workflow = {
   path: ".github/workflows/ci.yml",
   type: "file",
-  sha: "44b921d54befba92e8009d435da7169462fe616b",
+  sha: "c65ff09a733c0661c36c4965b64f162d48f2809a",
 };
 
 export function nativeExecution(jobs) {

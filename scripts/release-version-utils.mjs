@@ -208,20 +208,25 @@ export function classifyCiState(state) {
 // The jobs a release tag must actually have run. A path-filtered run reports success with these
 // skipped, and that success tagged v0.25.0 on code no end-to-end suite had ever executed.
 // Keep each matrix entry distinct: a green shard cannot vouch for a missing sibling.
+const linuxShards = [
+  ...[1, 2].map((shard) => `go-tests (linux-server-${shard})`),
+  "go-tests (race)",
+  ...[1, 2, 3].map((shard) => `go-tests (race-server-${shard})`),
+];
+const windowsShards = [1, 2, 3, 4, "rest"].map((shard) => `go-tests (windows-latest, ${shard})`);
+const browserShards = Array.from({ length: 16 }, (_, i) => `playwright (shard ${i + 1}/16)`);
 const requiredJobs = [
   "changes",
   "format",
   "lint",
   "typecheck",
   "go-tests",
-  ...[1, 2].map((shard) => `go-tests (linux-server-${shard})`),
-  "go-tests (race)",
-  ...[1, 2, 3].map((shard) => `go-tests (race-server-${shard})`),
+  ...linuxShards,
   "go-tests (macOS)",
-  ...[1, 2, 3, 4, "rest"].map((shard) => `go-tests (windows-latest, ${shard})`),
+  ...windowsShards,
   "build-e2e",
   "app-tests",
-  ...Array.from({ length: 16 }, (_, i) => `playwright (shard ${i + 1}/16)`),
+  ...browserShards,
 ];
 
 export function verifyReleaseJobs(conclusions) {
@@ -245,47 +250,37 @@ function successful(record) {
 
 // GitHub skips a matrix before expansion. Its one literal record accounts
 // for the entire matrix on a daily route, never for a successful execution.
-const goTemplates = [
+const linuxTemplates = [
   "go-tests (linux-server-${{ matrix.shard }})",
   "go-tests (${{ matrix.shard }})",
-  "go-tests (windows-latest, ${{ matrix.shard }})",
 ];
+const windowsTemplate = "go-tests (windows-latest, ${{ matrix.shard }})";
 const browserTemplate = "playwright (shard ${{ matrix.shard }}/${{ strategy.job-total }})";
 
-function skippedMatrixRoute({ jobs, remaining, templates, peers, members }) {
-  const records = jobs.filter((job) => templates.includes(job?.name));
-  if (!records.length) return true;
-  function skipped(job) {
-    return job?.conclusion === "skipped";
-  }
-  if (!records.every(skipped)) return false;
-  for (const name of peers) {
-    const peer = jobs.find((job) => job?.name === name);
-    if (!skipped(peer)) return false;
-  }
-  for (const name of members) {
-    if (!remaining.delete(name)) return false;
-  }
-  for (const template of templates) remaining.add(template);
-  return true;
-}
+const dailyRoutes = [
+  { templates: linuxTemplates, peers: ["go-tests", "go-tests (macOS)"], members: linuxShards },
+  { templates: [windowsTemplate], peers: [], members: windowsShards },
+  { templates: [browserTemplate], peers: ["build-e2e"], members: browserShards },
+];
 
 function dailyInventory(jobs, remaining) {
-  const peers = ["go-tests", "go-tests (macOS)"];
-  function isGoShard(name) {
-    return name.startsWith("go-tests (") && !peers.includes(name);
+  for (const { templates, peers, members } of dailyRoutes) {
+    const collapsed = jobs.some((job) => templates.includes(job?.name));
+    const matrix = collapsed ? templates : members;
+    const names = [...peers, ...matrix];
+    const route = jobs.filter((job) => names.includes(job?.name));
+    const skipped = route.filter((job) => job.conclusion === "skipped");
+    // One job-level condition covers the entire matrix, including any peers.
+    const mustSkip = collapsed || skipped.length > 0;
+    const partialSkip = mustSkip && skipped.length !== names.length;
+    if (partialSkip) return false;
+    if (!collapsed) continue;
+    for (const name of members) {
+      if (!remaining.delete(name)) return false;
+    }
+    for (const template of templates) remaining.add(template);
   }
-  const go = requiredJobs.filter(isGoShard);
-  const browser = requiredJobs.filter((name) => name.startsWith("playwright ("));
-  if (!skippedMatrixRoute({ jobs, remaining, templates: goTemplates, peers, members: go }))
-    return false;
-  return skippedMatrixRoute({
-    jobs,
-    remaining,
-    templates: [browserTemplate],
-    peers: ["build-e2e"],
-    members: browser,
-  });
+  return true;
 }
 
 function completeAttempt({ run, jobs, expectedJobs, mode }) {
@@ -477,6 +472,9 @@ export function verifyExecutionHistory({
   if (!isDeepStrictEqual(inventory, reviewed)) return "indeterminate";
   const mode = classifyReleaseEvidence({ sha, run, jobs, expectedJobs, routed: true });
   if (mode === "indeterminate") return mode;
+  // Only a manual dispatch can supply full proof under Windows-first routing.
+  const unexpectedFull = mode === "full" && run.event !== "workflow_dispatch";
+  if (unexpectedFull) return "indeterminate";
   const ids = new Set();
   let previous = new Map();
   for (const [index, attempt] of history.entries()) {
