@@ -8,8 +8,10 @@ on:
   merge_group:
   workflow_dispatch:
 
+# Keep full dispatches separate from pushes. Callers must deduplicate the same
+# SHA because a newer dispatch can still replace a pending one in that group.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
@@ -63,6 +65,7 @@ jobs:
           scripts/is-main-module.test.mjs
           scripts/release-version-utils.test.mjs
           scripts/release-workflow.test.mjs
+          scripts/ci-concurrency.test.mjs
           scripts/go-server-shard.test.mjs
           scripts/ci-shards.test.mjs
           scripts/sync-release-notes-from-changelog.test.mjs
