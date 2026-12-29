@@ -164,7 +164,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	router := Router{}
 
 	router.BeforeRegister(room, conn)
-	if !room.add(peer, conn.Tags()) {
+	if !room.add(r.Context(), peer, conn.Tags()) {
+		if r.Context().Err() != nil {
+			_ = ws.CloseNow()
+			return
+		}
 		// One room's socket count is bounded; a full room asks the client to back off instead of
 		// spawning another read goroutine. Close after Accept so the client sees a real close code.
 		_ = ws.Close(websocket.StatusCode(StatusTryAgainLater), "relay room full")
@@ -245,7 +249,7 @@ func newSessionRoom() *sessionRoom {
 // add registers a peer unless the room is at its socket cap. The check and the increment share one
 // lock acquisition: checking first and adding later let concurrent handshakes all pass at conns-1
 // and overshoot the cap by the number in flight.
-func (r *sessionRoom) add(p Peer, tags []string) bool {
+func (r *sessionRoom) add(ctx context.Context, p Peer, tags []string) bool {
 	cid := p.ConnectionID()
 	r.frames.mu.Lock()
 	defer r.frames.mu.Unlock()
@@ -258,17 +262,21 @@ func (r *sessionRoom) add(p Peer, tags []string) bool {
 	if slices.Contains(tags, "client") {
 		for done := r.departing[cid]; done != nil; done = r.departing[cid] {
 			r.frames.mu.Unlock()
-			<-done
+			select {
+			case <-done:
+			case <-ctx.Done():
+			}
 			r.frames.mu.Lock()
+			if ctx.Err() != nil {
+				r.conns--
+				return false
+			}
 		}
 	}
 	for _, tag := range tags {
 		r.tagged[tag] = append(r.tagged[tag], p)
 		if tag == "server:"+cid {
-			r.frames.attaching[cid] = p
-			if q := r.frames.queues[cid]; q != nil {
-				q.target = nil
-			}
+			r.frames.registerLocked(cid, p)
 		}
 	}
 	return true
@@ -289,7 +297,8 @@ func (r *sessionRoom) remove(p Peer) {
 		}
 	}
 	clients := r.tagged["client:"+cid]
-	if isClient && len(clients) == 0 {
+	lastClient := isClient && len(clients) == 0
+	if lastClient {
 		r.frames.dropLocked(cid)
 		delete(r.frames.attaching, cid)
 		servers := r.tagged["server:"+cid]
@@ -305,18 +314,7 @@ func (r *sessionRoom) remove(p Peer) {
 		return
 	}
 	if isData {
-		if r.frames.attaching[cid] == p {
-			delete(r.frames.attaching, cid)
-		}
-		// A replacement may leave before the old write returns. Park the
-		// suffix unless another attachment has already claimed it.
-		if q := r.frames.queues[cid]; q != nil && q.target != nil {
-			peers := slices.Clone(q.target.peers)
-			q.target.peers = slices.DeleteFunc(peers, func(other Peer) bool { return other == p })
-			if len(q.target.peers) == 0 {
-				q.target = nil
-			}
-		}
+		r.frames.unregisterLocked(cid, p)
 		remaining := slices.Clone(clients)
 		r.frames.mu.Unlock()
 		serverGone(remaining)

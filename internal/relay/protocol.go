@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -322,12 +323,11 @@ func newFrameBuffer() *frameBuffer {
 // Reject excess input instead of silently removing part of an ordered stream.
 func (b *frameBuffer) retain(cid string, f *rawFrame) bool {
 	used, exists := b.held[cid]
-	if !exists && len(b.held) >= MaxBufferedConns {
-		return false
-	}
+	noSlot := !exists && len(b.held) >= MaxBufferedConns
 	size := len(f.data)
-	full := used.frames >= MaxBufferedFrames || used.bytes+size > MaxBufferedBytesPerConn
-	if full || b.total+size > MaxBufferedBytesTotal {
+	connectionFull := used.frames >= MaxBufferedFrames || used.bytes+size > MaxBufferedBytesPerConn
+	overBudget := noSlot || connectionFull || b.total+size > MaxBufferedBytesTotal
+	if overBudget {
 		return false
 	}
 	used.frames++
@@ -393,7 +393,8 @@ func (b *frameBuffer) ownHead(cid string, q *deliveryQueue) bool {
 func (b *frameBuffer) forward(ctx context.Context, room Room, cid string, client Peer, f rawFrame) {
 	b.mu.Lock()
 	if q := b.queues[cid]; q != nil {
-		ok := b.ownHead(cid, q) && b.retain(cid, &f)
+		// An empty queue fences an ambiguous write that could not fit.
+		ok := len(q.pending) != 0 && b.ownHead(cid, q) && b.retain(cid, &f)
 		if ok {
 			q.pending = append(q.pending, f)
 		}
@@ -405,16 +406,46 @@ func (b *frameBuffer) forward(ctx context.Context, room Room, cid string, client
 	}
 
 	// Elect before lookup so neither an arrival nor an attach can overtake f.
-	lookup := &destination{ctx: ctx}
-	q := &deliveryQueue{sending: true, pending: []rawFrame{f}, borrowedFrom: client, target: lookup}
+	q := &deliveryQueue{sending: true, pending: []rawFrame{f}, borrowedFrom: client}
 	b.queues[cid] = q
-	b.mu.Unlock()
-	peers := room.Peers("server:" + cid)
-	b.mu.Lock()
-	if q.target == lookup && b.attaching[cid] == nil {
-		lookup.peers = peers
+	// A concurrent removal invalidates the snapshot, but a surviving
+	// sibling can still carry the frame. An attach supplies its own target.
+	for b.queues[cid] == q && q.target == nil && b.attaching[cid] == nil {
+		lookup := &destination{ctx: ctx}
+		q.target = lookup
+		b.mu.Unlock()
+		peers := room.Peers("server:" + cid)
+		b.mu.Lock()
+		if q.target == lookup {
+			lookup.peers = peers
+		}
 	}
 	b.drainLocked(cid, q)
+}
+
+// The Go registry calls these transitions under the room lock. A delayed
+// Connected cannot take over a newer peer's drain.
+func (b *frameBuffer) registerLocked(cid string, peer Peer) {
+	b.attaching[cid] = peer
+	if q := b.queues[cid]; q != nil {
+		q.target = nil
+	}
+}
+
+func (b *frameBuffer) unregisterLocked(cid string, peer Peer) {
+	if b.attaching[cid] == peer {
+		delete(b.attaching, cid)
+	}
+	q := b.queues[cid]
+	noTarget := q == nil || q.target == nil
+	if noTarget {
+		return
+	}
+	peers := slices.Clone(q.target.peers)
+	q.target.peers = slices.DeleteFunc(peers, func(other Peer) bool { return other == peer })
+	if len(q.target.peers) == 0 {
+		q.target = nil
+	}
 }
 
 func (b *frameBuffer) attach(ctx context.Context, cid string, peer Peer) {
@@ -428,6 +459,11 @@ func (b *frameBuffer) attach(ctx context.Context, cid string, peer Peer) {
 	}
 	q := b.queues[cid]
 	if q == nil {
+		b.mu.Unlock()
+		return
+	}
+	if len(q.pending) == 0 {
+		delete(b.queues, cid)
 		b.mu.Unlock()
 		return
 	}
@@ -488,9 +524,18 @@ func (b *frameBuffer) drainLocked(cid string, q *deliveryQueue) {
 			continue
 		}
 		if !b.ownHead(cid, q) {
-			delete(b.queues, cid)
+			client := q.borrowedFrom
+			// A failed live write must still block followers when no copy
+			// can fit. Keep no bytes, and clear only on attach or departure.
+			newTarget := q.target != nil && q.target != target
+			canForget := len(dest.peers) == 0 || newTarget
+			if canForget {
+				delete(b.queues, cid)
+			} else {
+				*q = deliveryQueue{}
+			}
 			b.mu.Unlock()
-			q.borrowedFrom.Close(StatusTryAgainLater, "Relay buffer full")
+			client.Close(StatusTryAgainLater, "Relay buffer full")
 			dest.closeFailedPeers()
 			return
 		}
@@ -500,7 +545,8 @@ func (b *frameBuffer) drainLocked(cid string, q *deliveryQueue) {
 		b.mu.Unlock()
 		dest.closeFailedPeers()
 		b.mu.Lock()
-		if b.queues[cid] == q && q.target == nil {
+		waitForAttach := b.queues[cid] == q && q.target == nil
+		if waitForAttach {
 			q.sending = false
 			b.mu.Unlock()
 			return
