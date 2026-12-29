@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -109,4 +110,36 @@ func TestPositiveEnvIntFallsBack(t *testing.T) {
 	if got := positiveEnvInt("X_TEST_INT", 7); got != 12 {
 		t.Fatalf("got %d", got)
 	}
+}
+
+func TestPullRecoveryRequiresImmediateGitSlot(t *testing.T) {
+	t.Setenv("BYSPACE_GIT_MAX_PROCESS_CONCURRENCY", "1")
+	t.Setenv("BYSPACE_GIT_MAX_PROCESSES_PER_SECOND", "2")
+	gitSchedulerOnce = sync.Once{}
+	gitWindowCount = 0
+	t.Cleanup(func() {
+		gitWindowCount = 0
+		gitSchedulerOnce = sync.Once{}
+	})
+	release, err := acquireGitSlot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	checkBusy := func() {
+		t.Helper()
+		if _, err := runPullRecoveryGit(ctx, t.TempDir(), "--version"); err == nil || !strings.Contains(err.Error(), "scheduler is busy") {
+			t.Fatalf("expected scheduler refusal, got %v", err)
+		}
+	}
+	checkBusy() // process capacity
+	release()
+	if _, err := runPullRecoveryGit(ctx, t.TempDir(), "--version"); err != nil {
+		t.Fatal(err)
+	}
+	gitWindowStart = time.Now()
+	gitWindowCount = gitMaxPerSecond
+	checkBusy() // rate capacity
 }

@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -76,27 +78,37 @@ func (s *Server) resolveWorkspaceRecoveryWithContext(ctx context.Context, worksp
 			"This workspace is not archived, but it is unavailable from the host.")
 	}
 	prj, prjOK := s.projectForWorkspace(rec.ProjectID)
-	if !prjOK {
+	if !prjOK && !rec.IsManagedDirectory() {
 		return nil, unavailable("project_not_found",
 			"The project for this archived workspace no longer exists.")
 	}
 
+	// A replacement at the old path cannot identify a detached checkout.
+	missingBranch := rec.Branch == nil || strings.TrimSpace(*rec.Branch) == ""
+	if rec.Kind == "worktree" && !rec.IsManagedDirectory() && !rec.IsScheduledLocalRun() && missingBranch {
+		return nil, unavailable("worktree_branch_missing",
+			"The archived worktree has no branch recorded, so it cannot be restored.")
+	}
+	action := recoveryActionRestore
+	if rec.IsManagedDirectory() {
+		var err error
+		action, err = s.managedRecoveryAction(rec, false)
+		if err != nil {
+			return nil, unavailable("workspace_directory_missing", err.Error())
+		}
+	} else if isDirectory(rec.Cwd) {
+		action = recoveryActionUnarchive
+	}
 	if conflict, err := s.workspaceRecoveryConflict(ctx, rec, prj); err != nil {
 		return nil, unavailable("workspace_conflict_check_failed", err.Error())
 	} else if conflict != nil {
 		return nil, unavailableWithConflict(conflict)
 	}
 
-	action := recoveryActionRestore
-	if isDirectory(rec.Cwd) {
-		action = recoveryActionUnarchive
-	} else if rec.IsScheduledLocalRun() || rec.Kind != "worktree" {
-		return nil, unavailable("workspace_directory_missing",
-			"The archived workspace directory no longer exists and cannot be recreated.")
-	} else {
-		if rec.Branch == nil || strings.TrimSpace(*rec.Branch) == "" {
-			return nil, unavailable("worktree_branch_missing",
-				"The archived worktree has no branch recorded, so it cannot be restored.")
+	if action == recoveryActionRestore && !rec.IsManagedDirectory() {
+		if rec.IsScheduledLocalRun() || rec.Kind != "worktree" {
+			return nil, unavailable("workspace_directory_missing",
+				"The archived workspace directory no longer exists and cannot be recreated.")
 		}
 		// Records without a persisted main repository root fall back to the project root, which is
 		// correct for every checkout that is not itself the worktree.
@@ -113,6 +125,9 @@ func (s *Server) resolveWorkspaceRecoveryWithContext(ctx context.Context, worksp
 		}
 	}
 
+	if rec.IsManagedDirectory() && action == recoveryActionRestore {
+		rec.Branch = nil
+	}
 	return map[string]any{
 		"kind":          "recoverable",
 		"workspaceId":   rec.WorkspaceID,
@@ -122,6 +137,64 @@ func (s *Server) resolveWorkspaceRecoveryWithContext(ctx context.Context, worksp
 		// json.Marshal — the client would read an object and drop the whole state.
 		"branch": nullableStringValue(rec.Branch),
 	}, nil
+}
+
+var managedAllocationName = regexp.MustCompile(`^wks_[0-9a-f]{16}$`)
+
+// Only a standalone allocation can be recreated. Pin the real parent before
+// claiming a fresh leaf so replacement links cannot redirect creation.
+func (s *Server) managedRecoveryAction(rec store.WorkspaceRecord, create bool) (string, error) {
+	name := filepath.Base(rec.Cwd)
+	standalone := !rec.IsScheduledLocalRun() && !rec.IsBySpaceOwnedWorktree
+	matchesAllocation := managedAllocationName.MatchString(name) && name == rec.WorkspaceID
+	expected := filepath.Join(s.homeDir, "workspaces", name)
+	if !standalone || !matchesAllocation || rec.Cwd != expected {
+		return "", fmt.Errorf("Cannot verify the managed workspace directory.")
+	}
+	root, err := os.OpenRoot(s.homeDir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	parent, err := root.Lstat("workspaces")
+	if os.IsNotExist(err) {
+		if !create {
+			return recoveryActionRestore, nil
+		}
+		if err := root.Mkdir("workspaces", 0o700); err != nil {
+			return "", err
+		}
+		parent, err = root.Lstat("workspaces")
+	}
+	if err != nil || !parent.IsDir() {
+		return "", fmt.Errorf("Cannot verify the managed workspace root.")
+	}
+	dirs, err := root.OpenRoot("workspaces")
+	if err != nil {
+		return "", err
+	}
+	defer dirs.Close()
+	opened, err := dirs.Stat(".")
+	if err != nil || !os.SameFile(parent, opened) {
+		return "", fmt.Errorf("The managed workspace root changed.")
+	}
+	if create {
+		if err := dirs.Mkdir(name, 0o700); err != nil {
+			return "", err
+		}
+	}
+	leaf, err := dirs.Lstat(name)
+	if !create && os.IsNotExist(err) {
+		return recoveryActionRestore, nil
+	}
+	if err != nil || !leaf.IsDir() {
+		return "", fmt.Errorf("The managed workspace path is occupied.")
+	}
+	current, err := os.Lstat(rec.Cwd)
+	if err != nil || !os.SameFile(leaf, current) {
+		return "", fmt.Errorf("The managed workspace directory changed.")
+	}
+	return recoveryActionUnarchive, nil
 }
 
 // nullableStringValue renders an optional string for the wire: either the value or an explicit
@@ -146,7 +219,7 @@ func (s *Server) workspaceRecoveryConflict(ctx context.Context, rec store.Worksp
 	if rec.Branch != nil {
 		branch = strings.TrimSpace(*rec.Branch)
 	}
-	if isDirectory(rec.Cwd) {
+	if !rec.IsUnversionedManagedDirectory() && isDirectory(rec.Cwd) {
 		if current, err := workspace.BranchName(ctx, rec.Cwd); err == nil {
 			if trimmed := strings.TrimSpace(current); trimmed != "" && trimmed != "HEAD" {
 				branch = trimmed
@@ -160,12 +233,14 @@ func (s *Server) workspaceRecoveryConflict(ctx context.Context, rec store.Worksp
 	return s.store.FindActiveWorkspaceConflict(rec.Cwd, rec.ProjectID, prj.Kind, branch, repoRootFallback, rec.WorkspaceID)
 }
 
+var errRecoveryActionChanged = errors.New("The workspace directory changed. Review recovery again.")
+
 // restoreWorkspace brings an archived workspace back, recreating a deleted worktree first.
 func (s *Server) restoreWorkspace(ctx context.Context, workspaceID string) error {
-	return s.recoverArchivedWorkspace(ctx, workspaceID, "")
+	return s.recoverArchivedWorkspace(ctx, workspaceID, "", "")
 }
 
-func (s *Server) recoverArchivedWorkspace(ctx context.Context, workspaceID, archiveRequestID string) error {
+func (s *Server) recoverArchivedWorkspace(ctx context.Context, workspaceID, archiveRequestID, expectedAction string) error {
 	undo := archiveRequestID != ""
 	if undo {
 		if rec, ok := s.workspaceRecord(workspaceID); ok {
@@ -193,8 +268,16 @@ func (s *Server) recoverArchivedWorkspace(ctx context.Context, workspaceID, arch
 		return fmt.Errorf("Workspace not found: %s", workspaceID)
 	}
 	prj, prjOK := s.projectForWorkspace(rec.ProjectID)
-	if !prjOK {
+	if !prjOK && !rec.IsManagedDirectory() {
 		return fmt.Errorf("The project for this archived workspace no longer exists.")
+	}
+	// Unarchive never authorizes creating an empty replacement. Check the
+	// action shown to the user even when this request waited behind an archive.
+	if !undo && expectedAction != "" && state["action"] != expectedAction {
+		return errRecoveryActionChanged
+	}
+	if rec.IsManagedDirectory() && state["action"] == recoveryActionRestore && expectedAction != recoveryActionRestore {
+		return fmt.Errorf("Confirm Restore to recreate the missing workspace directory. Deleted files cannot be recovered.")
 	}
 	return s.withWorktreeLifecycle(rec.Cwd, func() error {
 		if conflict, err := s.workspaceRecoveryConflict(ctx, rec, prj); err != nil {
@@ -202,7 +285,18 @@ func (s *Server) recoverArchivedWorkspace(ctx context.Context, workspaceID, arch
 		} else if conflict != nil {
 			return conflict
 		}
-		if state["action"] == recoveryActionRestore {
+		if rec.IsManagedDirectory() {
+			action, err := s.managedRecoveryAction(rec, state["action"] == recoveryActionRestore)
+			if err != nil {
+				return err
+			}
+			if action != recoveryActionUnarchive {
+				return errRecoveryActionChanged
+			}
+			if state["action"] == recoveryActionRestore {
+				rec.Kind, rec.Branch, rec.WorktreeRoot, rec.MainRepoRoot = "directory", nil, nil, nil
+			}
+		} else if state["action"] == recoveryActionRestore {
 			if err := s.recreateArchivedWorktree(ctx, rec); err != nil {
 				return err
 			}

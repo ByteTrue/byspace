@@ -1,3 +1,4 @@
+import type { WorkspaceRestoreInput } from "@/daemon/daemon-connection";
 import type { WorkspaceRecoveryState as AuthoritativeWorkspaceRecoveryState } from "@/protocol/messages";
 
 type AuthoritativeRecoverableWorkspace = Extract<
@@ -5,7 +6,7 @@ type AuthoritativeRecoverableWorkspace = Extract<
   { kind: "recoverable" }
 >;
 
-export type SupportedWorkspaceRecoveryAction = "unarchive" | "restore";
+export type SupportedWorkspaceRecoveryAction = WorkspaceRestoreInput["expectedAction"];
 
 type SupportedRecoverableWorkspace = Omit<AuthoritativeRecoverableWorkspace, "action"> & {
   action: SupportedWorkspaceRecoveryAction;
@@ -35,7 +36,7 @@ export interface WorkspaceRecoveryController {
 
 export interface WorkspaceSelectionRecoveryConnection {
   workspaceGit: {
-    restoreWorkspace: (workspaceId: string) => Promise<unknown>;
+    restoreWorkspace: (input: WorkspaceRestoreInput) => Promise<unknown>;
   };
   agent: {
     refreshAgent: (agentId: string) => Promise<unknown>;
@@ -45,9 +46,13 @@ export interface WorkspaceSelectionRecoveryConnection {
 export async function recoverWorkspaceSelection(input: {
   connection: WorkspaceSelectionRecoveryConnection;
   workspaceId: string;
+  expectedAction: SupportedWorkspaceRecoveryAction;
   agentId?: string | null;
 }): Promise<void> {
-  await input.connection.workspaceGit.restoreWorkspace(input.workspaceId);
+  await input.connection.workspaceGit.restoreWorkspace({
+    workspaceId: input.workspaceId,
+    expectedAction: input.expectedAction,
+  });
   if (input.agentId) {
     await input.connection.agent.refreshAgent(input.agentId);
   }
@@ -91,6 +96,7 @@ export function resolveWorkspaceRecoveryModel(input: {
   restore: {
     pending: boolean;
     error: string | null;
+    attemptedAction?: SupportedWorkspaceRecoveryAction;
     conflictingWorkspaceId?: string | null;
   };
 }): WorkspaceRecoveryModel {
@@ -137,7 +143,10 @@ export function resolveWorkspaceRecoveryModel(input: {
     return {
       kind: "recoverable",
       recovery: supportedRecovery,
-      phase: resolveRecoveryPhase(input.restore),
+      phase:
+        input.restore.attemptedAction && input.restore.attemptedAction !== supportedRecovery.action
+          ? "ready"
+          : resolveRecoveryPhase(input.restore),
       error: input.restore.error,
     };
   }

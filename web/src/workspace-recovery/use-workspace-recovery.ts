@@ -1,5 +1,8 @@
 import { useCallback, useMemo } from "react";
-import { WorkspaceRecoveryConflictError } from "@/daemon/daemon-connection";
+import {
+  WorkspaceRecoveryActionChangedError,
+  WorkspaceRecoveryConflictError,
+} from "@/daemon/daemon-connection";
 import { useMutation } from "@tanstack/react-query";
 import { useFetchQuery } from "@/data/query";
 import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
@@ -9,6 +12,7 @@ import {
   recoverWorkspaceSelection,
   resolveWorkspaceRecoveryModel,
   type WorkspaceRecoveryController,
+  type SupportedWorkspaceRecoveryAction,
 } from "./model";
 
 export type { WorkspaceRecoveryController, WorkspaceRecoveryModel } from "./model";
@@ -55,17 +59,21 @@ export function useWorkspaceRecovery(input: {
   });
 
   const restoreMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (expectedAction: SupportedWorkspaceRecoveryAction) => {
       if (!connection || !isConnected) {
         throw new Error("The host disconnected before the workspace could be recovered.");
       }
       await waitForRecoveryLoadingPresentation();
       await waitForMinimumRecoveryLoadingTime();
       await recoverWorkspaceSelection({
+        expectedAction,
         connection,
         workspaceId: input.workspaceId,
         agentId: input.agentId,
       });
+    },
+    onError: async (error) => {
+      if (error instanceof WorkspaceRecoveryActionChangedError) await inspection.refetch();
     },
   });
 
@@ -83,6 +91,7 @@ export function useWorkspaceRecovery(input: {
         },
         restore: {
           pending: restoreMutation.isPending,
+          attemptedAction: restoreMutation.variables,
           error: restoreMutation.isError ? toErrorMessage(restoreMutation.error) : null,
           conflictingWorkspaceId:
             restoreMutation.error instanceof WorkspaceRecoveryConflictError
@@ -100,14 +109,15 @@ export function useWorkspaceRecovery(input: {
       isConnected,
       restoreMutation.error,
       restoreMutation.isError,
+      restoreMutation.variables,
       restoreMutation.isPending,
       serverInfo,
     ],
   );
 
   const restore = useCallback(() => {
-    restoreMutation.mutate();
-  }, [restoreMutation]);
+    if (state.kind === "recoverable") restoreMutation.mutate(state.recovery.action);
+  }, [restoreMutation, state]);
   const retryInspection = useCallback(() => {
     void inspection.refetch();
   }, [inspection]);
