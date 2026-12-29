@@ -131,6 +131,7 @@ import type {
   BySpaceConfigRevision,
   WorkspaceCreateRequest,
   WorkspaceRecoveryState,
+  WorkspaceRecoveryRestoreRequest,
   AgentSkillSelection,
   AgentSkillsStatus,
   AgentSkillsSaveResult,
@@ -1356,6 +1357,12 @@ export function getDaemonHelloRejection(error: unknown): DaemonHelloRejection | 
   return error instanceof DaemonHelloRejectedError ? error.rejection : null;
 }
 
+export type WorkspaceRestoreInput = Omit<WorkspaceRecoveryRestoreRequest, "type" | "requestId"> & {
+  requestId?: string;
+};
+
+export class WorkspaceRecoveryActionChangedError extends Error {}
+
 export class WorkspaceRecoveryConflictError extends Error {
   readonly conflictingWorkspaceId: string;
 
@@ -1655,7 +1662,7 @@ export interface WorkspaceGitClient {
     workspaceId: string,
     requestId?: string,
   ): Promise<WorkspaceRecoveryState>;
-  restoreWorkspace(workspaceId: string, requestId?: string): Promise<void>;
+  restoreWorkspace(input: WorkspaceRestoreInput): Promise<void>;
   createBySpaceWorktree(
     input: CreateBySpaceWorktreeInput,
     requestId?: string,
@@ -4466,18 +4473,24 @@ class DaemonConnectionImpl
     return payload.state;
   }
 
-  async restoreWorkspace(workspaceId: string, requestId?: string): Promise<void> {
+  async restoreWorkspace({
+    workspaceId,
+    expectedAction,
+    requestId,
+  }: WorkspaceRestoreInput): Promise<void> {
     const payload =
       await this.sendNamespacedCorrelatedSessionRequest<"workspace.recovery.restore.response">({
         requestId,
         message: {
           type: "workspace.recovery.restore.request",
+          expectedAction,
           workspaceId,
         },
         timeout: 150_000,
       });
     if (!payload.accepted) {
       const message = payload.error ?? "Workspace recovery was rejected by the host";
+      if (payload.actionChanged) throw new WorkspaceRecoveryActionChangedError(message);
       if (payload.conflictingWorkspaceId) {
         throw new WorkspaceRecoveryConflictError(message, payload.conflictingWorkspaceId);
       }

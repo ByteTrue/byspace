@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -82,6 +83,12 @@ func (s *Server) resolveWorkspaceRecoveryWithContext(ctx context.Context, worksp
 			"The project for this archived workspace no longer exists.")
 	}
 
+	// A replacement at the old path cannot identify a detached checkout.
+	missingBranch := rec.Branch == nil || strings.TrimSpace(*rec.Branch) == ""
+	if rec.Kind == "worktree" && !rec.IsManagedDirectory() && !rec.IsScheduledLocalRun() && missingBranch {
+		return nil, unavailable("worktree_branch_missing",
+			"The archived worktree has no branch recorded, so it cannot be restored.")
+	}
 	action := recoveryActionRestore
 	if rec.IsManagedDirectory() {
 		var err error
@@ -102,10 +109,6 @@ func (s *Server) resolveWorkspaceRecoveryWithContext(ctx context.Context, worksp
 		if rec.IsScheduledLocalRun() || rec.Kind != "worktree" {
 			return nil, unavailable("workspace_directory_missing",
 				"The archived workspace directory no longer exists and cannot be recreated.")
-		}
-		if rec.Branch == nil || strings.TrimSpace(*rec.Branch) == "" {
-			return nil, unavailable("worktree_branch_missing",
-				"The archived worktree has no branch recorded, so it cannot be restored.")
 		}
 		// Records without a persisted main repository root fall back to the project root, which is
 		// correct for every checkout that is not itself the worktree.
@@ -230,12 +233,14 @@ func (s *Server) workspaceRecoveryConflict(ctx context.Context, rec store.Worksp
 	return s.store.FindActiveWorkspaceConflict(rec.Cwd, rec.ProjectID, prj.Kind, branch, repoRootFallback, rec.WorkspaceID)
 }
 
+var errRecoveryActionChanged = errors.New("The workspace directory changed. Review recovery again.")
+
 // restoreWorkspace brings an archived workspace back, recreating a deleted worktree first.
 func (s *Server) restoreWorkspace(ctx context.Context, workspaceID string) error {
-	return s.recoverArchivedWorkspace(ctx, workspaceID, "")
+	return s.recoverArchivedWorkspace(ctx, workspaceID, "", "")
 }
 
-func (s *Server) recoverArchivedWorkspace(ctx context.Context, workspaceID, archiveRequestID string) error {
+func (s *Server) recoverArchivedWorkspace(ctx context.Context, workspaceID, archiveRequestID, expectedAction string) error {
 	undo := archiveRequestID != ""
 	if undo {
 		if rec, ok := s.workspaceRecord(workspaceID); ok {
@@ -266,6 +271,14 @@ func (s *Server) recoverArchivedWorkspace(ctx context.Context, workspaceID, arch
 	if !prjOK && !rec.IsManagedDirectory() {
 		return fmt.Errorf("The project for this archived workspace no longer exists.")
 	}
+	// Unarchive never authorizes creating an empty replacement. Check the
+	// action shown to the user even when this request waited behind an archive.
+	if !undo && expectedAction != "" && state["action"] != expectedAction {
+		return errRecoveryActionChanged
+	}
+	if rec.IsManagedDirectory() && state["action"] == recoveryActionRestore && expectedAction != recoveryActionRestore {
+		return fmt.Errorf("Confirm Restore to recreate the missing workspace directory. Deleted files cannot be recovered.")
+	}
 	return s.withWorktreeLifecycle(rec.Cwd, func() error {
 		if conflict, err := s.workspaceRecoveryConflict(ctx, rec, prj); err != nil {
 			return err
@@ -278,7 +291,7 @@ func (s *Server) recoverArchivedWorkspace(ctx context.Context, workspaceID, arch
 				return err
 			}
 			if action != recoveryActionUnarchive {
-				return fmt.Errorf("The managed workspace directory disappeared.")
+				return errRecoveryActionChanged
 			}
 			if state["action"] == recoveryActionRestore {
 				rec.Kind, rec.Branch, rec.WorktreeRoot, rec.MainRepoRoot = "directory", nil, nil, nil

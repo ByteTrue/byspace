@@ -1,4 +1,4 @@
-import { readFile, readdir, rmdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rmdir, unlink, writeFile } from "node:fs/promises";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { expect, test } from "../fixtures";
 import { submitNewWorkspaceEmpty } from "./new-workspace";
@@ -25,10 +25,23 @@ export async function expectManagedWorkspaceRecovery(page: Page, connection: See
     title: "Recovery",
   });
   expect((await workspaceGit.archiveWorkspace(id)).error).toBeNull();
-  await rmdir(workspaceDirectory);
   await page.goto(`${buildHostWorkspaceRoute(getServerId(), id)}?open=agent%3A${agent.id}`);
   const action = page.getByTestId("workspace-recovery-action");
+  await expect(action).toHaveText("Unarchive");
+  await rmdir(workspaceDirectory);
+  await action.click();
   await expect(action).toHaveText("Restore");
+  await expect(readdir(workspaceDirectory)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(page.getByText(/Deleted files cannot be recovered/)).toBeVisible();
+  await mkdir(workspaceDirectory);
+  await action.click();
+  await expect(action).toHaveText("Unarchive");
+  const changed = page.getByTestId("workspace-recovery-error");
+  await expect(changed).toContainText("workspace directory changed");
+  await rmdir(workspaceDirectory);
+  await action.click();
+  await expect(action).toHaveText("Restore");
+  await expect(changed).toContainText("workspace directory changed");
   await expect(page.getByText(/Deleted files cannot be recovered/)).toBeVisible();
   const path = test.info().outputPath("empty-workspace.png");
   await page.screenshot({ path });

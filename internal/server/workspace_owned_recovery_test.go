@@ -21,7 +21,7 @@ func TestManagedWorkspaceRecovery(t *testing.T) {
 	if state["action"] != "restore" {
 		t.Fatalf("inspect: %v", inspect)
 	}
-	if r := archiveResponse(t, sendArchiveOperation(t, srv, restoreOperation, ws.WorkspaceID)); r["accepted"] != true {
+	if r := restoreWithAction(t, srv, ws.WorkspaceID, state["action"].(string)); r["accepted"] != true {
 		t.Fatalf("restore: %v", r)
 	}
 	entries, err := os.ReadDir(ws.Cwd)
@@ -102,7 +102,7 @@ func TestManagedWorkspaceRecoveryInsideRepository(t *testing.T) {
 	if state["action"] != "unarchive" {
 		t.Fatalf("inspect: %v", state)
 	}
-	if r := archiveResponse(t, sendArchiveOperation(t, srv, restoreOperation, ws.WorkspaceID)); r["accepted"] != true {
+	if r := restoreWithAction(t, srv, ws.WorkspaceID, state["action"].(string)); r["accepted"] != true {
 		t.Fatalf("restore: %v", r)
 	}
 	if data, err := os.ReadFile(note); err != nil || string(data) != "keep" {
@@ -221,7 +221,7 @@ func TestManagedWorkspaceRecoveryRequiresFreeDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	restore := func() map[string]any {
-		return archiveResponse(t, sendArchiveOperation(t, srv, restoreOperation, ws.WorkspaceID))
+		return restoreWithAction(t, srv, ws.WorkspaceID, recoveryActionRestore)
 	}
 	if r := restore(); r["accepted"] != false || r["conflictingWorkspaceId"] != occupant.WorkspaceID {
 		t.Fatalf("occupied: %v", r)

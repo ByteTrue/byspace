@@ -120,6 +120,7 @@ export const WorkspaceRecoveryInspectRequestSchema = z.object({
 
 export const WorkspaceRecoveryRestoreRequestSchema = z.object({
   type: z.literal("workspace.recovery.restore.request"),
+  expectedAction: z.enum(["restore", "unarchive"]),
   workspaceId: z.string(),
   requestId: z.string(),
 });
@@ -261,6 +262,7 @@ export const WorkspaceRecoveryRestoreResponseSchema = z.object({
     accepted: z.boolean(),
     error: z.string().nullable(),
     conflictingWorkspaceId: z.string().optional(),
+    actionChanged: z.boolean().optional(),
   }),
 });
 

@@ -105,27 +105,6 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 		}
 		delete(byID, id)
 		rec.ArchiveRequestID = requestID
-		// Remember the backing checkout even for nested workspace directories.
-		owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)
-		managed := !rec.IsScheduledLocalRun() && owned.Owned && isDirectory(owned.Path)
-		knownCheckout := rec.MainRepoRoot != nil || rec.Branch != nil
-		verifyCheckout := managed && (knownCheckout || workspace.HasWorktreeGitEntry(owned.Path))
-		if verifyCheckout {
-			head, err := readArchiveHead(ctx, owned.Path)
-			if err != nil {
-				return workspaceOperationResult{err: errors.New("cannot verify worktree HEAD before archive")}
-			}
-			repo := workspace.WorktreeMainRepoRoot(ctx, owned.Path)
-			if repo == "" {
-				return workspaceOperationResult{err: errors.New("cannot identify worktree repository before archive")}
-			}
-			rec.WorktreeRoot, rec.MainRepoRoot = &owned.Path, &repo
-			rec.Kind, rec.IsBySpaceOwnedWorktree = "worktree", true
-			if err := head.record(ctx, &rec); err != nil {
-				return workspaceOperationResult{err: err}
-			}
-			heads[id] = head
-		}
 		targets = append(targets, rec)
 	}
 	if len(targets) == 0 {
@@ -138,17 +117,46 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 		}
 		return workspaceOperationResult{}
 	}
+	// A pull may detach HEAD temporarily. Reserve the checkout before reading
+	// its identity and keep it reserved until disposal finishes.
+	ownedCheckout := !targets[0].IsScheduledLocalRun() && workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), targets[0].Cwd).Owned
+	if op.review != "" || ownedCheckout {
+		release, err := s.reserveArchiveWriters(store.ArchivePlan{Workspaces: targets})
+		if err != nil {
+			return workspaceOperationResult{err: err}
+		}
+		defer release()
+	}
+	for i := range targets {
+		rec := &targets[i]
+		// Remember the backing checkout even for nested workspace directories.
+		owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)
+		managed := !rec.IsScheduledLocalRun() && owned.Owned && isDirectory(owned.Path)
+		knownCheckout := rec.MainRepoRoot != nil || rec.Branch != nil
+		verifyCheckout := managed && (knownCheckout || workspace.HasWorktreeGitEntry(owned.Path))
+		if verifyCheckout {
+			head, err := readArchiveHead(ctx, owned.Path)
+			if err != nil {
+				return workspaceOperationResult{err: fmt.Errorf("cannot verify worktree HEAD before archive: %w", err)}
+			}
+			repo := workspace.WorktreeMainRepoRoot(ctx, owned.Path)
+			if repo == "" {
+				return workspaceOperationResult{err: errors.New("cannot identify worktree repository before archive")}
+			}
+			rec.WorktreeRoot, rec.MainRepoRoot = &owned.Path, &repo
+			rec.Kind, rec.IsBySpaceOwnedWorktree = "worktree", true
+			if err := head.record(ctx, rec); err != nil {
+				return workspaceOperationResult{err: err}
+			}
+			heads[rec.WorkspaceID] = head
+		}
+	}
 	plan, err := s.store.PlanWorkspaceArchive(targets, nil)
 	if err != nil {
 		return workspaceOperationResult{err: err}
 	}
 	var review *archiveReview
 	if op.review != "" {
-		release, err := s.reserveArchiveWriters(plan)
-		if err != nil {
-			return workspaceOperationResult{err: err}
-		}
-		defer release()
 		review = &archiveReview{revision: op.review, discard: force, scope: s.newScopeChecker(op.scope)}
 	}
 	saved, err := s.commitReviewedArchive(ctx, plan, now, review)
@@ -331,6 +339,16 @@ func readArchiveHead(ctx context.Context, path string) (archiveHead, error) {
 	info, err := os.Lstat(filepath.Join(path, ".git"))
 	if err != nil || !info.Mode().IsRegular() {
 		return archiveHead{}, errReviewChanged
+	}
+	// A stopped rebase can have a clean index and a detached intermediate HEAD.
+	dir, _, err := workspace.ResolveGitDirs(ctx, path)
+	if err != nil {
+		return archiveHead{}, errReviewChanged
+	}
+	for _, marker := range []string{"rebase-merge", "rebase-apply"} {
+		if _, err := os.Lstat(filepath.Join(dir, marker)); !os.IsNotExist(err) {
+			return archiveHead{}, errors.New("finish or abort the current Git operation before archiving")
+		}
 	}
 	// Strip only Git's line endings. Trimming a legal ref can name a different branch.
 	out, err := workspace.GitRawOutput(ctx, path, "--git-dir=.git", "rev-parse", "HEAD^{commit}", "--symbolic-full-name", "HEAD")

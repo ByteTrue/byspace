@@ -732,6 +732,7 @@ export interface WorkspaceRecoveryRestoreResponsePayload {
   accepted: boolean;
   error: string | null;
   conflictingWorkspaceId?: string;
+  actionChanged?: boolean;
 }
 
 export interface DirectorySuggestionsResponse {
@@ -934,6 +935,7 @@ export interface WorkspaceRecoveryInspectRequest {
 
 export interface WorkspaceRecoveryRestoreRequest {
   type: "workspace.recovery.restore.request";
+  expectedAction: "restore" | "unarchive";
   workspaceId: string;
   requestId: string;
 }
@@ -5088,6 +5090,13 @@ const __contract: __ProtocolContract = {
           },
           "optional": true,
         },
+        {
+          "name": "actionChanged",
+          "type": {
+            "kind": "boolean",
+          },
+          "optional": true,
+        },
       ],
     },
     "DirectorySuggestionsResponse": {
@@ -6031,6 +6040,16 @@ const __contract: __ProtocolContract = {
           "type": {
             "kind": "literal",
             "value": "workspace.recovery.restore.request",
+          },
+        },
+        {
+          "name": "expectedAction",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "restore",
+              "unarchive",
+            ],
           },
         },
         {
