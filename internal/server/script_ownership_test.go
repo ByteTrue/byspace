@@ -59,6 +59,7 @@ func TestWorkspaceScriptChild(t *testing.T) {
 }
 
 type scriptRPCFixture struct {
+	ctx           context.Context
 	first, second *websocket.Conn
 	seed          func(string, bool) string
 	send          func(*websocket.Conn, string, string)
@@ -122,13 +123,7 @@ func newScriptRPCFixture(t *testing.T) scriptRPCFixture {
 	}
 	success := func(conn *websocket.Conn, action, want string) string {
 		t.Helper()
-		p := receive(conn, action)
-		script, _ := p["script"].(map[string]any)
-		id, _ := script["terminalId"].(string)
-		if p["error"] != nil || script["lifecycle"] != want || id == "" {
-			t.Fatalf("%s: %+v", action, p)
-		}
-		return id
+		return requireScriptSuccess(t, receive(conn, action), action, want)
 	}
 	pid := func(dir string) int {
 		t.Helper()
@@ -140,7 +135,68 @@ func newScriptRPCFixture(t *testing.T) scriptRPCFixture {
 		}, "live script child")
 		return n
 	}
-	return scriptRPCFixture{first, second, seed, send, receive, success, pid}
+	return scriptRPCFixture{ctx, first, second, seed, send, receive, success, pid}
+}
+
+func requireScriptSuccess(t *testing.T, p map[string]any, action, want string) string {
+	t.Helper()
+	script, _ := p["script"].(map[string]any)
+	id, _ := script["terminalId"].(string)
+	if p["error"] != nil || script["lifecycle"] != want || id == "" {
+		t.Fatalf("%s: %+v", action, p)
+	}
+	return id
+}
+
+// Read the owner's response once, either to report an early failure or to
+// verify the outcome after the contender acts. Only the test goroutine fails.
+func (f scriptRPCFixture) startGated(t *testing.T, id, dir string) (int, func() map[string]any) {
+	t.Helper()
+	f.send(f.first, id, "start")
+	ctx, cancel := context.WithCancel(f.ctx)
+	done := make(chan struct{})
+	var response map[string]any
+	var err error
+	go func() {
+		defer close(done)
+		for {
+			var data []byte
+			_, data, err = f.first.Read(ctx)
+			if err != nil {
+				return
+			}
+			if p, ok := matchSessionFrame(data, "workspace.script.start.response", ""); ok {
+				response = p
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	result := func() map[string]any {
+		t.Helper()
+		<-done
+		if err != nil {
+			t.Fatalf("read gated start: %v", err)
+		}
+		return response
+	}
+	// Bound shell startup separately from the child's release deadline.
+	var allocator int
+	waitForCondition(t, 8*time.Second, func() bool {
+		data, _ := os.ReadFile(filepath.Join(dir, "allocating"))
+		allocator, _ = strconv.Atoi(string(data))
+		ready := allocator > 0 && proc.ProcessAlive(allocator)
+		select {
+		case <-done:
+			t.Fatalf("start returned before allocator gate: %+v", result())
+		default:
+		}
+		return ready
+	}, "live allocator PID")
+	return allocator, result
 }
 
 func TestWorkspaceScriptOwnership(t *testing.T) {
@@ -156,13 +212,12 @@ func TestWorkspaceScriptOwnership(t *testing.T) {
 			t.Fatalf("duplicate start: %+v", p)
 		}
 	}
-	f.send(f.first, alpha, "start")
-	waitForFile(t, filepath.Join(a, "allocating"))
+	_, start := f.startGated(t, alpha, a)
 	duplicate()
 	if err := os.WriteFile(filepath.Join(a, "release"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	terminalID := f.success(f.first, "start", "running")
+	terminalID := requireScriptSuccess(t, start(), "start", "running")
 	owner := f.pid(a)
 	duplicate()
 	f.send(f.second, beta, "start")
@@ -206,18 +261,12 @@ func TestWorkspaceScriptOwnershipCancelAndRetry(t *testing.T) {
 	f := newScriptRPCFixture(t)
 	pendingDir := t.TempDir()
 	pending := f.seed(pendingDir, true)
-	f.send(f.first, pending, "start")
-	var allocator int
-	waitForCondition(t, 8*time.Second, func() bool {
-		data, _ := os.ReadFile(filepath.Join(pendingDir, "allocating"))
-		allocator, _ = strconv.Atoi(string(data))
-		return allocator > 0 && proc.ProcessAlive(allocator)
-	}, "allocator PID")
+	allocator, start := f.startGated(t, pending, pendingDir)
 	f.send(f.second, pending, "stop")
 	if p := f.receive(f.second, "stop"); p["error"] != nil {
 		t.Fatalf("cancel: %+v", p)
 	}
-	if p := f.receive(f.first, "start"); p["error"] != context.Canceled.Error() || p["terminalId"] != nil {
+	if p := start(); p["error"] != context.Canceled.Error() || p["terminalId"] != nil {
 		t.Fatalf("canceled start: %+v", p)
 	}
 	waitForCondition(t, 3*time.Second, func() bool { return !proc.ProcessAlive(allocator) }, "allocator exit")
