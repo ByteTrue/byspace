@@ -53,7 +53,7 @@ export function AccessSection({
 }: {
   model: McpServerModel;
   status: McpServerStatus;
-  access: McpServerAccessLoad;
+  access: Exclude<McpServerAccessLoad, { kind: "error" }>;
 }) {
   const { t } = useTranslation();
   const [creating, setCreating] = useState<Grant | null>(null);
@@ -63,15 +63,6 @@ export function AccessSection({
 
   if (access.kind === "forbidden") return null;
   if (access.kind === "loading") return <AccessLoadingCard />;
-  if (access.kind === "error")
-    return (
-      <Alert variant="destructive">
-        <AlertDescription>
-          {t("mcpServer.access.loadFailed", { message: access.message })}
-        </AlertDescription>
-      </Alert>
-    );
-
   return (
     <>
       <SettingsSection title={t("mcpServer.auth.section")}>

@@ -42,15 +42,16 @@ function unmount() {
 
 afterEach(unmount);
 
-function recordingModel(overrides: Partial<McpServerClient> = {}): {
+interface RecordingModel {
   model: McpServerModel;
   calls: unknown[];
   disconnect(): void;
-} {
+}
+function recordingModel(overrides: Partial<McpServerClient> = {}): RecordingModel {
   const calls: unknown[] = [];
   const observation = <T,>(snapshot: T) => ({
-    subscribe: (observer: { snapshot(value: T): void }) => {
-      observer.snapshot(snapshot);
+    subscribe: (observer: { snapshot(value: T, id: string): void }) => {
+      observer.snapshot(snapshot, "test");
       return () => {};
     },
     release: async () => {},
@@ -184,7 +185,7 @@ function AccessWithApprovalPrompt({
   status: McpServerStatus;
 }) {
   const state = useMcpServer(model);
-  if (state.host !== "online") return null;
+  if (state.host !== "online" || state.access.kind === "error") return null;
   return (
     <>
       <AccessSection model={model} status={status} access={state.access} />
@@ -297,7 +298,7 @@ describe("access", () => {
     const { model } = recordingModel({
       observeMcpServerAccess: () => ({
         subscribe: (observer) => {
-          emitAccess = observer.snapshot;
+          emitAccess = (value) => observer.snapshot(value, "test");
           return () => {};
         },
         release: async () => {},
@@ -451,7 +452,7 @@ describe("server settings", () => {
     const { model, disconnect } = recordingModel({
       observeMcpServerAccess: () => ({
         subscribe(observer) {
-          observer.snapshot(LISTED_ACCESS.value);
+          observer.snapshot(LISTED_ACCESS.value, "test");
           return () => {};
         },
         release: async () => {},
@@ -470,14 +471,14 @@ describe("server settings", () => {
       observeMcpServerStatus: () => ({
         subscribe(observer) {
           if (fail) observer.error?.(new Error("status unavailable"));
-          else observer.snapshot({ status: fakeStatus() });
+          else observer.snapshot({ status: fakeStatus() }, "test");
           return () => {};
         },
         release: async () => {},
       }),
       observeMcpServerAccess: () => ({
         subscribe(observer) {
-          observer.snapshot({ credentials: [fakeCredential()], approvals: [] });
+          observer.snapshot({ credentials: [fakeCredential()], approvals: [] }, "test");
           return () => {};
         },
         release: async () => {},

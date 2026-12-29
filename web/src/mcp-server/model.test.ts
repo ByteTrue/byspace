@@ -30,8 +30,8 @@ class FakeObservation<Snapshot> implements McpServerObservation<Snapshot> {
   async release() {
     this.released = true;
   }
-  snapshot(value: Snapshot) {
-    this.observer?.snapshot(value);
+  snapshot(value: Snapshot, subscriptionId = "sub-access") {
+    this.observer?.snapshot(value, subscriptionId);
   }
   update(message: SessionOutboundMessage) {
     this.observer?.update(message);
@@ -162,7 +162,7 @@ describe("MCP Server model", () => {
     });
     client.status.snapshot({ status: fakeStatus() });
     client.access.snapshot({ credentials: [], approvals: [] });
-    old?.snapshot({ credentials: [], approvals: [fakeApproval()] });
+    old?.snapshot({ credentials: [], approvals: [fakeApproval()] }, "sub-access");
     expect(model.getSnapshot()).toMatchObject({
       status: { value: { enabled: true } },
       access: { value: { approvals: [] } },
@@ -265,6 +265,36 @@ describe("MCP Server model", () => {
     stop();
   });
 
+  it("ignores a previous subscription broadcast delivered through a fresh observer", () => {
+    const client = new FakeClient();
+    const host = fakeHost(client);
+    const model = createMcpServerModel(host);
+    const stop = model.subscribe(() => {});
+    client.access.snapshot({ credentials: [], approvals: [fakeApproval()] });
+    host.reconnect();
+    client.access.observer?.snapshot({ credentials: [], approvals: [] }, "replacement");
+    client.access.update(accessChanged([fakeApproval()]));
+    expect(model.getSnapshot()).toMatchObject({
+      access: { value: { approvals: [] } },
+      prompt: null,
+    });
+    stop();
+  });
+
+  it("does not use access management to bypass network permissions or revoke a vanished credential", async () => {
+    const client = new FakeClient(["access.manage", "daemon.read"]);
+    const model = createMcpServerModel(fakeHost(client));
+    const stop = model.subscribe(() => {});
+    client.status.snapshot({ status: fakeStatus() });
+    client.access.snapshot({ credentials: [], approvals: [] });
+    await expect(model.configure({ enabled: true, auth: { oauth: true } })).rejects.toThrow(
+      McpServerUnavailableError,
+    );
+    await expect(model.revoke("gone")).rejects.toThrow(McpServerUnavailableError);
+    expect(client.configs).toEqual([]);
+    stop();
+  });
+
   it("reports offline until server info arrives, then opens the host online", () => {
     const host = fakeHost(null);
     const model = createMcpServerModel(host);
@@ -320,7 +350,7 @@ describe("MCP Server model", () => {
       access: { kind: "loading" },
     });
 
-    client.status.snapshot({ status: fakeStatus({ enabled: false }) });
+    client.status.snapshot({ status: fakeStatus({ enabled: false }) }, "sub-status");
     client.access.snapshot({ credentials: [], approvals: [] });
     client.status.update({
       type: "mcp_server.status.changed",

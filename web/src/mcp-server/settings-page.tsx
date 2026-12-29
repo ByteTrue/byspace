@@ -1,8 +1,9 @@
 import { useCallback, useMemo, useState } from "react";
+import { CircleAlert, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { McpServerStatus } from "@/protocol/messages";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
-import { Alert, AlertDescription } from "@/ui/alert";
+import { Alert, AlertTitle, AlertAction, AlertDescription } from "@/ui/alert";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import { AccessSection } from "./access-section";
@@ -27,9 +28,9 @@ export function McpServerSettings({
       return (
         <div>
           <Alert data-testid="mcp-server-offline">
-            <AlertDescription>
-              {t("common.connectionStatus.offline")} · {t("mcpServer.unavailable")}
-            </AlertDescription>
+            <TriangleAlert />
+            <AlertTitle>{t("common.connectionStatus.offline")}</AlertTitle>
+            <AlertDescription>{t("mcpServer.unavailable")}</AlertDescription>
           </Alert>
           <SettingsSection title={t("mcpServer.server.section")}>
             <SettingsCard>
@@ -60,6 +61,7 @@ export function McpServerSettings({
   if (state.status.kind === "error") {
     return (
       <LoadError
+        title={t("mcpServer.title")}
         message={t("mcpServer.loadFailed", { message: state.status.message })}
         retry={resolvedModel.retry}
       />
@@ -81,6 +83,7 @@ export function McpServerSettings({
       ) : null}
       {state.access.kind === "error" ? (
         <LoadError
+          title={t("mcpServer.presets.label")}
           message={t("mcpServer.access.loadFailed", { message: state.access.message })}
           retry={resolvedModel.retry}
         />
@@ -94,21 +97,32 @@ export function McpServerSettings({
   );
 }
 
-function LoadError({ message, retry }: { message: string; retry: () => void }) {
+function LoadError({
+  title,
+  message,
+  retry,
+}: {
+  title: string;
+  message: string;
+  retry: () => void;
+}) {
   const { t } = useTranslation();
   return (
     <Alert variant="destructive">
+      <CircleAlert />
+      <AlertTitle>{title}</AlertTitle>
       <AlertDescription className="wrap-anywhere">{message}</AlertDescription>
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        className="justify-self-start"
-        onClick={retry}
-        data-testid="mcp-server-retry"
-      >
-        {t("common.actions.retry")}
-      </Button>
+      <AlertAction>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={retry}
+          data-testid="mcp-server-retry"
+        >
+          {t("common.actions.retry")}
+        </Button>
+      </AlertAction>
     </Alert>
   );
 }
