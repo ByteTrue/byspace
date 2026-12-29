@@ -31,6 +31,20 @@ const (
 	AttentionReasonError      = "error"
 )
 
+// A provider can advance to a new approval stage under an existing badge.
+// Refresh the full pending set so clients drop the previous handle without
+// reporting a native settlement or sending a second notification.
+func (s *Server) publishPermissionAttention(mp *managedAgent, timestamp string) {
+	rec := mp.recordSnapshot()
+	if s.markAgentAttention(rec.ID, AttentionReasonPermission, timestamp) {
+		return
+	}
+	current := mp.recordSnapshot()
+	if current.AttentionReason != nil && *current.AttentionReason == AttentionReasonPermission && s.runtimeForRead(rec.ID) == mp {
+		s.broadcastAgentUpdate(current)
+	}
+}
+
 // markAgentAttention flags an agent as needing the user's attention and notifies the user.
 //
 // The caller holds no lock: this takes s.mu itself.

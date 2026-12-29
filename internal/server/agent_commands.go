@@ -339,7 +339,8 @@ func (c *commandPort) respondPermission(ctx context.Context, agentID, requestID 
 	}
 	rec, err := s.store.GetAgent(agentID)
 	owner := mp.recordSnapshot()
-	if err != nil || rec == nil || rec.Internal || isClientHiddenAgent(*rec) || !sameActiveSegment(rec, owner) || rec.WorkspaceID != owner.WorkspaceID || rec.Cwd != owner.Cwd {
+	unavailable := err != nil || rec == nil || rec.Internal || isClientHiddenAgent(*rec)
+	if unavailable || !sameActiveSegment(rec, owner) || rec.WorkspaceID != owner.WorkspaceID || rec.Cwd != owner.Cwd {
 		return errors.New("Request is no longer pending")
 	}
 	if actor != "" && !canAnswerQuestion(actor, *rec, pending, response) {
@@ -348,7 +349,8 @@ func (c *commandPort) respondPermission(ctx context.Context, agentID, requestID 
 	if !mp.permissions.claim(rawID, requestID) {
 		return errors.New("Request is no longer pending")
 	}
-	if ctx.Err() != nil || s.runtimeForRead(agentID) != mp || mp.closing.Load() || caller.current == nil || !caller.current(*rec) {
+	retired := ctx.Err() != nil || s.runtimeForRead(agentID) != mp || mp.closing.Load()
+	if retired || caller.current == nil || !caller.current(*rec) {
 		mp.permissions.finish(rawID, requestID, true)
 		return errors.New("Request is no longer pending")
 	}

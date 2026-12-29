@@ -278,7 +278,7 @@ func buildMCPServerForPermissions(r *mcpServerRuntime, permissions []string) *mc
 			}
 			result, output, err := executeMCPTool(ctx, r, definition, permissions, input)
 			switch definition.name {
-			case "list_pending_permissions", "get_agent_status", "list_agents":
+			case "list_pending_permissions", "get_agent_status", "get_agent_activity", "list_agents":
 				caller, _ := ctx.Value(permissionCallerKey{}).(permissionCaller)
 				if caller.canRead == nil || !caller.canRead() {
 					return nil, nil, fmt.Errorf("Session access changed")

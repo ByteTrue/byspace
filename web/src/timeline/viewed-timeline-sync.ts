@@ -34,22 +34,21 @@ export interface TimelineReplicaStorage {
   commitTimeline(serverId: string, agentId: string, timeline: CachedTimeline): void;
 }
 
-// A running plan duplicates a pending permission. Only live, authorized
-// delivery may supply it. A gap means the cache cannot claim continuity.
-export function isPendingPlan(item: StreamItem): boolean {
+// Tool inputs can duplicate pending permissions before an approval arrives.
+// Only cache settled calls. A gap means the cache cannot claim continuity.
+export function isRunningAgentTool(item: StreamItem): boolean {
   return (
     item.kind === "tool_call" &&
     item.payload.source === "agent" &&
-    item.payload.data.status === "running" &&
-    item.payload.data.detail.type === "plan"
+    item.payload.data.status === "running"
   );
 }
 
 function cacheableTimeline(timeline: CachedTimeline): CachedTimeline {
-  if (!timeline.items.some(isPendingPlan)) return timeline;
+  if (!timeline.items.some(isRunningAgentTool)) return timeline;
   return {
     ...timeline,
-    items: timeline.items.filter((item) => !isPendingPlan(item)),
+    items: timeline.items.filter((item) => !isRunningAgentTool(item)),
     range: null,
     hasOlder: false,
   };
@@ -382,7 +381,8 @@ export interface ViewedTimelineOwnerPorts extends Omit<
 export interface ViewedTimelineOwner extends ViewedTimelineSync {
   applyTimelineResponse(payload: TimelineResponsePayload): void;
   enqueueStreamEvent(agentId: string, event: AgentStreamReducerEvent): void;
-  flushStreamAgent(agentId?: string): void;
+  flushAllStreams(): void;
+  flushStreamAgent(agentId: string): void;
 }
 
 export function createViewedTimelineOwner(input: {
@@ -423,9 +423,11 @@ export function createViewedTimelineOwner(input: {
     enqueueStreamEvent(agentId, event) {
       streamQueue.enqueue(agentId, event);
     },
+    flushAllStreams() {
+      streamQueue.flush();
+    },
     flushStreamAgent(agentId) {
-      if (agentId === undefined) streamQueue.flush();
-      else streamQueue.flushAgent(agentId);
+      streamQueue.flushAgent(agentId);
     },
     dispose() {
       unsubscribe();

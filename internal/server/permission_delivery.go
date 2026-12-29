@@ -30,7 +30,11 @@ func (s *Server) sendAgentFrame(ctx context.Context, sink frameSink, kind string
 	live := s.sessionContextForSink(sink)
 	captured, hasRequest := requestSessionContextFrom(ctx)
 	stale := func() bool {
-		return kind != "status" && ((entry != nil && !s.accessCurrent(live)) || hasRequest && captured.revoked != live.revoked && strings.HasSuffix(kind, ".response"))
+		if kind == "status" {
+			return false
+		}
+		staleResponse := hasRequest && captured.revoked != live.revoked && strings.HasSuffix(kind, ".response")
+		return staleResponse || (entry != nil && !s.accessCurrent(live))
 	}
 	deny := func() error {
 		if !strings.HasSuffix(kind, ".response") {

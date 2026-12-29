@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/authz"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/coder/websocket"
@@ -121,7 +122,16 @@ func TestPermissionOccurrenceCannotBeReplayed(t *testing.T) {
 type blockedPermission struct {
 	*questionResponseSession
 	armed            atomic.Bool
+	timelineArmed    atomic.Bool
 	entered, release chan struct{}
+}
+
+func (p *blockedPermission) Timeline() []sdk.TimelineEntry {
+	if p.timelineArmed.CompareAndSwap(true, false) {
+		close(p.entered)
+		<-p.release
+	}
+	return p.questionResponseSession.Timeline()
 }
 
 func (p *blockedPermission) PendingPermissions() []map[string]any {
@@ -230,7 +240,7 @@ func TestAgentMCPCannotApproveOwnTool(t *testing.T) {
 }
 
 func TestPermissionMCPCredentialRevoked(t *testing.T) {
-	for _, name := range []string{"respond_to_permission", "list_pending_permissions", "get_agent_status"} {
+	for _, name := range []string{"respond_to_permission", "list_pending_permissions", "get_agent_status", "get_agent_activity"} {
 		t.Run(name, func(t *testing.T) {
 			s, ts, _, grants := newMCPToolTestServer(t, t.TempDir())
 			credential, token, err := s.mcpServer.createToken("Answer", []string{"workspace.read", "workspace.write"}, nil, grants)
@@ -243,7 +253,20 @@ func TestPermissionMCPCredentialRevoked(t *testing.T) {
 			handle := permissionTestHandle(s, "worker", "reused")
 			release := sync.OnceFunc(func() { close(gate.release) })
 			defer release()
-			gate.armed.Store(true)
+			if name == "get_agent_activity" {
+				gate.SeedTimeline([]sdk.TimelineEntry{{Seq: 1, Item: sdk.TimelineItem{
+					Type: "tool_call", Name: "Bash", CallID: "pending", Status: "running",
+					Detail: map[string]any{"type": "shell", "command": "echo pending-approval"},
+				}}})
+				_, visible := callMCPTool(t, client, name, map[string]any{"agentId": "worker"})
+				content, _ := visible["content"].(string)
+				if !strings.Contains(content, "pending-approval") {
+					t.Fatal("fixture must expose the pending command to an authorized reader")
+				}
+				gate.timelineArmed.Store(true)
+			} else {
+				gate.armed.Store(true)
+			}
 			args := map[string]any{}
 			if name != "list_pending_permissions" {
 				args["agentId"] = "worker"

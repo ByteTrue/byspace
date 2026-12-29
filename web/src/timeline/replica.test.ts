@@ -551,7 +551,11 @@ describe("viewed timeline persistence", () => {
     expect(replica.readCursor(AGENT_ID)).toEqual({ epoch: "epoch-1", endSeq: 4 });
   });
 
-  it("drains queued plans without persisting or rehydrating private contents or their coverage", async () => {
+  it.each([
+    { name: "plan_approval", detail: { type: "plan", text: "private plan" } },
+    { name: "AskUserQuestion", detail: { type: "unknown", input: { questions: ["private"] } } },
+    { name: "Bash", detail: { type: "shell", command: "echo private" } },
+  ])("excludes running $name inputs from replicas and coverage", async ({ name, detail }) => {
     const store = useSessionStore.getState();
     store.initializeSession(SERVER_ID, null);
     applySynced(AGENT_ID, 8);
@@ -566,18 +570,18 @@ describe("viewed timeline persistence", () => {
         provider: "codex",
         item: {
           type: "tool_call",
-          callId: "plan",
-          name: "plan_approval",
+          callId: "pending",
+          name,
           status: "running",
           error: null,
-          detail: { type: "plan", text: "private plan" },
+          detail,
         },
       } as AgentStreamEventPayload,
       seq: 9,
       epoch: "epoch-1",
       timestamp: new Date("2026-08-26T10:00:01.000Z"),
     });
-    owner.flushStreamAgent();
+    owner.flushAllStreams();
     const session = useSessionStore.getState().sessions[SERVER_ID];
     const rows = [
       ...(session.agentStreamTail.get(AGENT_ID) ?? []),

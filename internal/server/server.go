@@ -3560,7 +3560,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 					"agentId": rec.ID,
 					"request": perm,
 				})
-				s.markAgentAttention(rec.ID, AttentionReasonPermission, nowStr)
+				s.publishPermissionAttention(mp, nowStr)
 			}
 
 		case "session_info_updated":
@@ -3733,7 +3733,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 					"agentId": rec.ID,
 					"request": request,
 				})
-				s.markAgentAttention(rec.ID, AttentionReasonPermission, nowStr)
+				s.publishPermissionAttention(mp, nowStr)
 			}
 
 		case "permission_resolved":

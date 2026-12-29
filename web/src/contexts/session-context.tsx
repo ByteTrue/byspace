@@ -14,7 +14,7 @@ import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { type Agent, daemonServerInfoFromPayload, useSessionStore } from "@/stores/session-store";
 import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
-import { isPendingPlan } from "@/timeline/viewed-timeline-sync";
+import { isRunningAgentTool } from "@/timeline/viewed-timeline-sync";
 import type { StreamItem } from "@/types/stream";
 import { buildWorkspaceAgentActivityIndex } from "@/utils/workspace-agent-activity";
 import { sendOsNotification } from "@/push-notifications/os-notifications";
@@ -45,24 +45,22 @@ function withoutPromptDetails(agents: Map<string, Agent>) {
   const next = new Map(agents);
   for (const [id, agent] of agents) {
     if (!agent.pendingPermissions.length && agent.attentionReason !== "permission") continue;
-    next.set(id, {
-      ...agent,
-      pendingPermissions: [],
-      ...(agent.attentionReason === "permission"
+    const attention =
+      agent.attentionReason === "permission"
         ? { requiresAttention: false, attentionReason: null, attentionTimestamp: null }
-        : {}),
-    });
+        : {};
+    next.set(id, { ...agent, pendingPermissions: [], ...attention });
   }
   return next;
 }
 
-// Codex publishes a running plan tool alongside the permission card.
-// Remove that second copy while preserving settled history and stream order.
-function withoutPendingPlans(streams: Map<string, StreamItem[]>, invalidated: Set<string>) {
+// Running tools may mirror a pending question or command before the provider
+// sends its permission card. Settled history keeps its original order.
+function withoutRunningTools(streams: Map<string, StreamItem[]>, invalidated: Set<string>) {
   let clean: Map<string, StreamItem[]> | undefined;
   for (const [id, items] of streams) {
-    if (!items.some(isPendingPlan)) continue;
-    const remaining = items.filter((item) => !isPendingPlan(item));
+    if (!items.some(isRunningAgentTool)) continue;
+    const remaining = items.filter((item) => !isRunningAgentTool(item));
     invalidated.add(id);
     clean ??= new Map(streams);
     clean.set(id, remaining);
@@ -71,14 +69,14 @@ function withoutPendingPlans(streams: Map<string, StreamItem[]>, invalidated: Se
 }
 
 function forgetPrompts(serverId: string, connection: DaemonConnection) {
-  getHostRuntimeStore().flushAgentStream(serverId);
+  getHostRuntimeStore().flushAgentStreams(serverId);
   useSessionStore.setState((state) => {
     const session = state.sessions[serverId];
     if (!session || (session.connection && session.connection !== connection)) return state;
     const agents = withoutPromptDetails(session.agents);
     const invalidated = new Set<string>();
-    const agentStreamTail = withoutPendingPlans(session.agentStreamTail, invalidated);
-    const agentStreamHead = withoutPendingPlans(session.agentStreamHead, invalidated);
+    const agentStreamTail = withoutRunningTools(session.agentStreamTail, invalidated);
+    const agentStreamHead = withoutRunningTools(session.agentStreamHead, invalidated);
     const agentTimelineCursor = new Map(session.agentTimelineCursor);
     const agentAuthoritativeHistoryApplied = new Map(session.agentAuthoritativeHistoryApplied);
     for (const id of invalidated) {
@@ -101,6 +99,7 @@ function forgetPrompts(serverId: string, connection: DaemonConnection) {
           agentTimelineCursor,
           agentAuthoritativeHistoryApplied,
           pendingPermissions: new Map(),
+          promptAccessRevision: session.promptAccessRevision + 1,
         },
       },
     };

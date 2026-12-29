@@ -1249,7 +1249,9 @@ func (s *MuseSession) replyPending(ctx context.Context, id string, resp, expecte
 	s.mu.Lock()
 	question, isQuestion := s.pendingQuestions[id]
 	approval, isApproval := s.pendingPermissions[id]
-	if !isQuestion && !isApproval || expected != nil && !sdk.SamePermission(s.pendingCards[id], expected) {
+	missing := !isQuestion && !isApproval
+	replaced := expected != nil && !sdk.SamePermission(s.pendingCards[id], expected)
+	if missing || replaced {
 		s.mu.Unlock()
 		return errors.New("unknown Muse permission")
 	}

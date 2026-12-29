@@ -77,6 +77,8 @@ test("Muse MSP recovers questions and completion without duplicate deltas, accep
       page.getByRole("button", { name: "Approve final stage", exact: true }),
     ).toBeEnabled();
     await expect(page.getByText("Muse peer received Allow once", { exact: true })).toHaveCount(0);
+    await expect(page.getByTestId("permission-request-question")).toHaveCount(1);
+    await expect(page.getByTestId("permission-request-deny")).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("muse-second-stage.png") });
     await page.getByRole("button", { name: "Approve final stage", exact: true }).click();
     await expect(page.getByText("Muse peer received Allow once", { exact: true })).toBeVisible();

@@ -150,6 +150,17 @@ function BottomOverlayInset({ height }: { height: number }) {
   return <div style={style} />;
 }
 
+function usePromptAccess(serverId: string) {
+  const grants = useSessionStore((state) => state.sessions[serverId]?.serverInfo?.permissions);
+  // The compact tool drawer owns a snapshot outside the timeline rows.
+  const promptAccessRevision = useSessionStore(
+    (state) => state.sessions[serverId]?.promptAccessRevision,
+  );
+  const canReadPrompts = grants?.includes("workspace.read");
+  const canAnswerPrompts = canReadPrompts && grants?.includes("workspace.write");
+  return { canReadPrompts, canAnswerPrompts, promptAccessRevision };
+}
+
 function renderPendingPermissionsNode(input: {
   pendingPermissions: PendingPermission[];
   connection: Pick<AgentClient, "respondToPermissionAndWait"> | null;
@@ -466,11 +477,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const connection = useSessionStore(
       (state) => state.sessions[resolvedServerId]?.connection ?? null,
     );
-    const grants = useSessionStore(
-      (state) => state.sessions[resolvedServerId]?.serverInfo?.permissions,
-    );
-    const canReadPrompts = grants?.includes("workspace.read");
-    const canAnswerPrompts = canReadPrompts && grants?.includes("workspace.write");
+    const { canReadPrompts, canAnswerPrompts, promptAccessRevision } =
+      usePromptAccess(resolvedServerId);
     const sessionStreamHead = useSessionStore((state) =>
       state.sessions[resolvedServerId]?.agentStreamHead?.get(agentId),
     );
@@ -1178,13 +1186,14 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       [pendingPermissions, agentId],
     );
 
+    const promptConnection = canAnswerPrompts ? (connection?.agent ?? null) : null;
     const pendingPermissionsNode = useMemo(
       () =>
         renderPendingPermissionsNode({
           pendingPermissions: canReadPrompts ? pendingPermissionItems : [],
-          connection: canAnswerPrompts ? (connection?.agent ?? null) : null,
+          connection: promptConnection,
         }),
-      [canReadPrompts, canAnswerPrompts, connection, pendingPermissionItems],
+      [canReadPrompts, promptConnection, pendingPermissionItems],
     );
     const turnFooterNode = useMemo(
       () =>
@@ -1337,7 +1346,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
 
     return (
-      <ToolCallSheetProvider>
+      <ToolCallSheetProvider key={promptAccessRevision}>
         <AssistantSelectionCopySurface className="bg-background">
           <MessageOuterSpacingProvider disableOuterSpacing>
             {streamRenderStrategy.render({
