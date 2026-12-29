@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, matchesGlob, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { collect, report } from "./ci-health.mjs";
@@ -181,6 +181,61 @@ test("ci-paths routing globs name trees that exist", () => {
   );
 });
 
+test("Go sources checked by gofmt also route to vet and Go tests", () => {
+  const filters = contracts(".github/ci-paths.yml");
+  const missing = [];
+  for (const path of [
+    "main.go",
+    "internal/server/script_ownership_test.go",
+    "internal/relay/relay.go",
+    "workers/relay/main.go",
+    "workers/relay/probe/main.go",
+    "third_party/go-pty/pty_windows.go",
+  ]) {
+    for (const contract of ["format", "quality", "go"]) {
+      if (!filters[contract].some((pattern) => matchesGlob(path, pattern)))
+        missing.push([path, contract]);
+    }
+  }
+  assert.deepEqual(missing, []);
+});
+
+function selectedContracts(filters, path) {
+  const matches = [];
+  for (const [key, patterns] of Object.entries(filters)) {
+    if (patterns.some((pattern) => matchesGlob(path, pattern))) matches.push(key);
+  }
+  return matches.sort();
+}
+
+test("daily paths keep workspace, daemon, web and documentation changes distinct", () => {
+  const filters = contracts(".github/ci-paths.yml");
+  for (const [path, expected] of [
+    [".github/workflows/ci.yml", ["workspace", "format"]],
+    ["package-lock.json", ["workspace", "format", "quality"]],
+    ["internal/server/server.go", ["format", "quality", "go", "browser"]],
+    ["web/src/editor.tsx", ["format", "quality", "app", "browser"]],
+    ["docs/testing.md", ["format"]],
+  ]) {
+    assert.deepEqual(selectedContracts(filters, path), expected.sort(), path);
+  }
+});
+
+test("vet reaches packages outside the default root module build", () => {
+  const workflow = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
+  const vet = workflow.split("- name: Vet Go")[1].split(/\n  \w/)[0];
+  for (const command of [
+    "go vet ./...",
+    "GOOS=js GOARCH=wasm go vet ./workers/relay",
+    "go vet github.com/aymanbagabas/go-pty",
+  ]) {
+    assert.ok(
+      vet.split("\n").some((line) => line.trim().replace(/^run: /, "") === command),
+      command,
+    );
+  }
+});
+
 test("vendored Go runtime changes route to daemon and browser checks", () => {
   const filters = contracts(".github/ci-paths.yml");
   for (const contract of ["go", "browser"]) {
@@ -195,7 +250,7 @@ test("every ci-paths contract is consumed by the CI workflow", () => {
   const filters = contracts(".github/ci-paths.yml");
   const workflow = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
   // A contract is consumed either by a downstream job's gate or inside `changes` itself, where the
-  // `full` output folds several contracts into one "run everything" signal.
+  // `all_paths` output enables all shared and Windows checks.
   const unused = Object.keys(filters).filter(
     (contract) =>
       !workflow.includes(`needs.changes.outputs.${contract}`) &&
@@ -441,24 +496,55 @@ test("a successful rerun cannot make the first attempt green or change its timin
   const retry = { ...ciJob, run_attempt: 2, completed_at: at(2000) };
   const data = await collect(async (path) => {
     if (path.startsWith("workflows/ci.yml/runs?"))
-      return { workflow_runs: [{ ...ciRun, run_attempt: 2 }] };
+      return { workflow_runs: [{ ...ciRun, run_attempt: 3 }] };
     if (path === "runs/11/attempts/1") return { ...ciRun, conclusion: "failure" };
     assert.match(path, /runs\/11\/jobs\?filter=all/);
-    return { jobs: [failed, retry], total_count: 2 };
+    if (path.endsWith("page=1"))
+      return { jobs: [{ ...retry, run_attempt: 3 }, retry], total_count: 3 };
+    assert.match(path, /page=2$/);
+    return { jobs: [failed], total_count: 3 };
   });
   const output = report(data);
   assert.match(output, /First-attempt success: 0\/1/);
   assert.match(output, /Workflow \| 1 \| 48 \| 48 \| 10 \| 10/);
   assert.match(output, /macOS \| 1 \| 3 \| 3 \| 10 \| 10/);
-  assert.match(output, /runs\/11.*macOS.*Compile.*possible flake/);
+  assert.match(output, /Rerun workflows: 1; first failures later successful: 1/);
+  assert.match(output, /runs\/11.*macOS.*Compile.*passed attempt 2/);
+  assert.doesNotMatch(output, /flake|flaky/i);
+});
+
+test("attempt counts survive missing timing and unknown outcomes stay unclassified", () => {
+  const output = report([
+    {
+      first: { ...ciRun, conclusion: "failure" },
+      latest: { ...ciRun, run_attempt: 3, conclusion: "failure" },
+      jobs: [
+        { ...ciJob, started_at: null },
+        { ...ciJob, conclusion: "timed_out" },
+        { ...ciJob, conclusion: "skipped" },
+        { ...ciJob, conclusion: "cancelled" },
+        { ...ciJob, name: "linux", conclusion: "action_required" },
+        { ...ciJob, name: "other", run_attempt: 2 },
+      ],
+    },
+  ]);
+  assert.match(output, /Rerun workflows: 1; first failures later successful: 0/);
+  assert.match(
+    output,
+    /First-attempt jobs: 2 attempted, 1 passed, 1 skipped, 1 cancelled, 1 other/,
+  );
+  assert.match(output, /linux \[action_required\]/);
+  assert.doesNotMatch(output, /passed attempt/);
+  assert.match(output, /macOS \| 1 \| 3 \| 3 \| 10 \| 10/);
 });
 
 test("exclude cancelled, skipped and invalid timings; count cancellations separately", () => {
   const jobs = Array.from({ length: 20 }, (_, i) => ({ ...ciJob, completed_at: at(49 + i) }));
   jobs.push({ ...ciJob, conclusion: "skipped" }, { ...ciJob, started_at: null });
+  const cancelled = { ...ciRun, id: 12, conclusion: "cancelled" };
   const output = report([
-    { first: ciRun, jobs },
-    { first: { ...ciRun, id: 12, conclusion: "cancelled" }, jobs: [ciJob] },
+    { first: ciRun, latest: ciRun, jobs },
+    { first: cancelled, latest: cancelled, jobs: [ciJob] },
   ]);
   assert.match(output, /First-attempt success: 1\/2/);
   assert.match(output, /cancelled: 1/);

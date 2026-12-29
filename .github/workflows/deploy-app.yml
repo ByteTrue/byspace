@@ -20,6 +20,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: "npm"
+          registry-url: "https://npm.pkg.github.com"
+          scope: "@boudra"
       - name: Verify exact current-main CI SHA
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -32,11 +38,12 @@ jobs:
           test "$sha" = "$(git rev-parse origin/main)"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             test "$RELEASE_TAG" = "v$version"
-            test "$(git rev-list -n 1 "$RELEASE_TAG")" = "$sha"
+            test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$sha"
           else
             test "$GITHUB_REF" = refs/heads/main
           fi
           test -n "$(gh run list --repo "$GITHUB_REPOSITORY" --workflow CI --commit "$sha" --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          node scripts/verify-full-ci.mjs --sha "$sha"
           if [[ "$version" == *-* ]]; then
             echo "RELEASE_CHANNEL=beta" >> "$GITHUB_ENV"
           else
@@ -44,12 +51,6 @@ jobs:
           fi
           echo "EXPECTED_SHA=$sha" >> "$GITHUB_ENV"
           echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          cache: "npm"
-          registry-url: "https://npm.pkg.github.com"
-          scope: "@boudra"
       - name: Select project npm
         run: node scripts/project-npm.mjs --setup-ci
 
@@ -68,6 +69,21 @@ jobs:
 
       - name: Build Web app
         run: npm run build --workspace=@bytetrue/web
+
+      - name: Recheck full CI before deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$EXPECTED_SHA"
+          node scripts/verify-full-ci.mjs --sha "$EXPECTED_SHA"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            git fetch origin "$GITHUB_REF:$GITHUB_REF" --force
+            test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$EXPECTED_SHA"
+          fi
+          git fetch origin main --no-tags
+          test "$(git rev-parse FETCH_HEAD)" = "$EXPECTED_SHA"
 
       # Both channels deploy the Go Worker. This used to branch: beta went to workers/relay and
       # stable stayed on packages/relay's TypeScript worker. The split existed because the Go relay

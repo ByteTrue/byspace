@@ -25,6 +25,9 @@ func IsolateFileGit(t testing.TB) {
 	}
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// Git reads git/ignore and git/attributes under XDG_CONFIG_HOME even
+	// when GIT_CONFIG_GLOBAL points to an empty file.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
 	t.Setenv("GIT_TEMPLATE_DIR", t.TempDir())
 	t.Setenv("GIT_TERMINAL_PROMPT", "0")
