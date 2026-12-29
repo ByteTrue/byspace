@@ -14,7 +14,7 @@ export type ProjectRemoveOutcome =
   | { kind: "failed"; serverIds: string[]; removed: string[]; incomplete: string[] }
   | { kind: "incomplete"; serverIds: string[] };
 
-type ProjectRemoveConnection = Pick<WorkspaceGitClient, "removeProject">;
+type ProjectRemoveConnection = Pick<WorkspaceGitClient, "removeProject" | "previewProjectRemoval">;
 
 export async function removeProjectFromHosts(input: {
   targets: readonly ProjectRemoveTarget[];
@@ -35,8 +35,7 @@ export async function removeProjectFromHosts(input: {
     projectId,
     serverId,
   }: (typeof hosts)[number]): Promise<ProjectReview> {
-    const { impact } = await connection.removeProject(projectId, undefined, "preview");
-    if (!impact) throw new Error("Missing project removal preview");
+    const impact = await connection.previewProjectRemoval(projectId);
     return { serverId, projectId, impact };
   }
   let reviews: ProjectReview[];

@@ -29,9 +29,10 @@ export const ProjectIconSetRequestSchema = z.object({
   requestId: z.string(),
 });
 
-// "preview" requests inspection only. An execution echoes the returned revision.
+// Separate RPCs prevent a peer without review support from treating either
+// a preview or a revision-bound commit as an unconditional mutation.
 const ArchiveImpactSchema = z.object({
-  revision: z.string().min(1),
+  revision: z.string().regex(/^[a-f0-9]{64}$/),
   workspaces: z.array(
     z.object({
       workspaceId: z.string(),
@@ -48,7 +49,6 @@ const ArchiveImpactSchema = z.object({
 
 export const ProjectRemoveRequestSchema = z.object({
   type: z.literal("project.remove.request"),
-  review: z.string().min(1).optional(),
   projectId: z.string(),
   requestId: z.string(),
 });
@@ -202,7 +202,6 @@ export const ProjectIconSetResponseSchema = z.object({
 });
 
 export const ProjectRemoveResponsePayloadSchema = z.object({
-  impact: ArchiveImpactSchema.optional(),
   cleanupIncomplete: z.boolean().optional(),
   requestId: z.string(),
   projectId: z.string(),
@@ -405,7 +404,6 @@ export const WorkspaceArchiveUndoRequestSchema = z.object({
 
 export const ArchiveWorkspaceRequestSchema = z.object({
   type: z.literal("workspace.archive.request"),
-  review: z.string().min(1).optional(),
   force: z.boolean().optional(),
   workspaceId: z.string(),
   requestId: z.string(),
@@ -929,19 +927,64 @@ export const WorkspaceArchiveUndoResponseMessageSchema = z.object({
   }),
 });
 
+const WorkspaceArchiveResultSchema = z.object({
+  cleanupIncomplete: z.boolean().optional(),
+  requestId: z.string(),
+  workspaceId: z.string(),
+  archivedAt: z.string().nullable(),
+  error: z.string().nullable(),
+  requiresConfirmation: z.boolean(),
+  canceled: z.boolean().optional(),
+  directoryLeftBehind: DirectoryLeftBehindSchema.nullable(),
+});
 export const ArchiveWorkspaceResponseMessageSchema = z.object({
   type: z.literal("workspace.archive.response"),
-  payload: z.object({
-    impact: ArchiveImpactSchema.optional(),
-    cleanupIncomplete: z.boolean().optional(),
-    requestId: z.string(),
-    workspaceId: z.string(),
-    archivedAt: z.string().nullable(),
-    error: z.string().nullable(),
-    requiresConfirmation: z.boolean(),
-    canceled: z.boolean().optional(),
-    directoryLeftBehind: DirectoryLeftBehindSchema.nullable(),
-  }),
+  payload: WorkspaceArchiveResultSchema,
+});
+
+const ArchivePreviewPayloadSchema = z.object({
+  requestId: z.string(),
+  impact: ArchiveImpactSchema.optional(),
+  error: z.string().nullable(),
+});
+export const WorkspaceArchivePreviewRequestSchema = z.object({
+  type: z.literal("workspace.archive.preview.request"),
+  workspaceId: z.string(),
+  requestId: z.string(),
+});
+export const WorkspaceArchivePreviewResponseSchema = z.object({
+  type: z.literal("workspace.archive.preview.response"),
+  payload: ArchivePreviewPayloadSchema,
+});
+export const WorkspaceArchiveCommitRequestSchema = z.object({
+  type: z.literal("workspace.archive.commit.request"),
+  workspaceId: z.string(),
+  requestId: z.string(),
+  review: z.string().regex(/^[a-f0-9]{64}$/),
+  force: z.boolean().optional(),
+});
+export const WorkspaceArchiveCommitResponseSchema = z.object({
+  type: z.literal("workspace.archive.commit.response"),
+  payload: WorkspaceArchiveResultSchema,
+});
+export const ProjectRemovePreviewRequestSchema = z.object({
+  type: z.literal("project.remove.preview.request"),
+  projectId: z.string(),
+  requestId: z.string(),
+});
+export const ProjectRemovePreviewResponseSchema = z.object({
+  type: z.literal("project.remove.preview.response"),
+  payload: ArchivePreviewPayloadSchema,
+});
+export const ProjectRemoveCommitRequestSchema = z.object({
+  type: z.literal("project.remove.commit.request"),
+  projectId: z.string(),
+  requestId: z.string(),
+  review: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export const ProjectRemoveCommitResponseSchema = z.object({
+  type: z.literal("project.remove.commit.response"),
+  payload: ProjectRemoveResponsePayloadSchema,
 });
 
 export const WorkspaceCreateResponseSchema = z.object({

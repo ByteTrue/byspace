@@ -963,7 +963,8 @@ export const en = {
           discard: "Discard changes and archive",
           loss: "Archiving will permanently delete these changes.",
           incomplete: "Archived, but some processes may still be running. Check the host.",
-          inspectFailed: "Could not check the archive impact. Check the host and try again.",
+          inspectFailed:
+            "Could not check the archive impact. Check the connection and update BySpace on this host.",
           projectCounts: "This will archive {{workspaces}} and {{agents}}.",
           workspaceCount_one: "1 workspace",
           workspaceCount_other: "{{count}} workspaces",

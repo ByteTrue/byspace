@@ -228,74 +228,68 @@ func (s *Server) handleProjectRename(ctx context.Context, sink frameSink, raw js
 	})
 }
 
-func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw json.RawMessage) {
-	var dto protocoldto.ProjectRemoveRequest
-	decodeErr := json.Unmarshal(raw, &dto)
-	review, reviewErr := parseArchiveReview(raw, false)
-	if decodeErr != nil || reviewErr != nil {
-		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, errors.New("invalid project removal request"))
-		return
+func (s *Server) planProjectRemoval(projectID string, scope *scopeChecker, raw json.RawMessage) (store.ArchivePlan, error) {
+	// Project removal also requires access to every Workspace in the Project.
+	if ok, reason := s.scopeAllowsChecker(scope, "project.remove.request", raw); !ok {
+		return store.ArchivePlan{}, errors.New(reason)
 	}
-	if dto.Type != "" && dto.Type != "project.remove.request" {
-		return
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-
 	// Read both registries before touching native or local state so a corrupt store is
 	// reported without partially tearing down the project.
 	projects, err := s.store.ListProjects()
 	if err != nil {
-		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, fmt.Errorf("list projects: %w", err))
-		return
+		return store.ArchivePlan{}, fmt.Errorf("list projects: %w", err)
 	}
 	var project store.ProjectRecord
 	found := false
 	for _, p := range projects {
-		if p.ProjectID == dto.ProjectId {
+		if p.ProjectID == projectID {
 			project = p
 			found = true
 			break
 		}
 	}
 	if !found {
-		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, store.ErrProjectNotFound)
-		return
+		return store.ArchivePlan{}, store.ErrProjectNotFound
 	}
 	workspaces, err := s.store.ListWorkspaces()
 	if err != nil {
-		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, fmt.Errorf("list workspaces: %w", err))
-		return
+		return store.ArchivePlan{}, fmt.Errorf("list workspaces: %w", err)
 	}
 	removed := make([]store.WorkspaceRecord, 0)
 	for _, w := range workspaces {
-		if w.ProjectID == dto.ProjectId && w.ArchivedAt == nil {
+		if w.ProjectID == projectID && w.ArchivedAt == nil {
 			w.ArchiveRequestID = ""
 			removed = append(removed, w)
 		}
 	}
 
-	plan, err := s.store.PlanWorkspaceArchive(removed, &project)
+	return s.store.PlanWorkspaceArchive(removed, &project)
+}
+
+func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw json.RawMessage) {
+	var dto protocoldto.ProjectRemoveRequest
+	decodeErr := json.Unmarshal(raw, &dto)
+	review, reviewErr := parseArchiveReview(raw, dto.Type == "project.remove.commit.request")
+	if decodeErr != nil || reviewErr != nil {
+		s.rejectProjectRemove(ctx, sink, dto, errors.New("invalid project removal request"))
+		return
+	}
+	if dto.Type != "" && dto.Type != "project.remove.request" && dto.Type != "project.remove.commit.request" {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+
+	scope := s.scopeCheckerForRequest(ctx, sink)
+	plan, err := s.planProjectRemoval(dto.ProjectId, scope, raw)
 	if err != nil {
-		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, err)
+		s.rejectProjectRemove(ctx, sink, dto, err)
 		return
 	}
 	var guard *archiveReview
 	if review != "" {
-		scope := s.scopeCheckerForRequest(ctx, sink)
-		if review == previewArchive {
-			impact, err := s.inspectArchive(ctx, plan, scope)
-			if err != nil {
-				s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, err)
-				return
-			}
-			_ = s.sendSessionMsg(ctx, sink, "project.remove.response", map[string]any{
-				"requestId": dto.RequestId, "projectId": dto.ProjectId, "accepted": false, "removedWorkspaceIds": []string{}, "impact": impact, "error": nil,
-			})
-			return
-		}
 		release, err := s.reserveArchiveTerminals(plan)
 		if err != nil {
-			s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, err)
+			s.rejectProjectRemove(ctx, sink, dto, err)
 			return
 		}
 		defer release()
@@ -303,7 +297,7 @@ func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw js
 	}
 	saved, err := s.commitReviewedArchive(ctx, plan, now, guard)
 	if err != nil {
-		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, err)
+		s.rejectProjectRemove(ctx, sink, dto, err)
 		return
 	}
 	archivedWS := make([]string, 0, len(saved.Workspaces))
@@ -336,7 +330,7 @@ func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw js
 		s.broadcastProjectRemoved(dto.ProjectId, nil)
 	}
 
-	_ = s.sendSessionMsg(ctx, sink, "project.remove.response", map[string]any{
+	s.sendProjectRemoval(ctx, sink, dto.Type, map[string]any{
 		"requestId":           dto.RequestId,
 		"projectId":           dto.ProjectId,
 		"accepted":            true,
@@ -346,9 +340,18 @@ func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw js
 	})
 }
 
-func (s *Server) rejectProjectRemove(ctx context.Context, sink frameSink, requestID, projectID string, err error) {
+func (s *Server) sendProjectRemoval(ctx context.Context, sink frameSink, kind string, payload map[string]any) {
+	if kind == "project.remove.commit.request" {
+		_ = s.sendSessionMsg(ctx, sink, "project.remove.commit.response", payload)
+	} else {
+		_ = s.sendSessionMsg(ctx, sink, "project.remove.response", payload)
+	}
+}
+
+func (s *Server) rejectProjectRemove(ctx context.Context, sink frameSink, dto protocoldto.ProjectRemoveRequest, err error) {
+	requestID, projectID := dto.RequestId, dto.ProjectId
 	log.Printf("project remove: could not remove project %s: %v", projectID, err)
-	_ = s.sendSessionMsg(ctx, sink, "project.remove.response", map[string]any{
+	s.sendProjectRemoval(ctx, sink, dto.Type, map[string]any{
 		"requestId":           requestID,
 		"projectId":           projectID,
 		"accepted":            false,
@@ -618,36 +621,22 @@ func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, ms
 		archiveID = req.RequestID
 	}
 	var run func() workspaceOperationResult
-	if msgType == archiveOperation {
-		review, err := parseArchiveReview(raw, req.Force)
+	if msgType == archiveOperation || msgType == archiveCommitOperation {
+		review, err := parseArchiveReview(raw, msgType == archiveCommitOperation)
 		if decodeErr != nil {
 			err = errors.New("Invalid archive request")
 		}
-		if err != nil || review == previewArchive {
-			return func() {
-				var impact *archiveImpact
-				if err == nil {
-					impact, err = s.previewWorkspaceArchive(ctx, req.WorkspaceID, s.scopeCheckerForRequest(ctx, sink))
-				}
-				var failure *string
-				if err != nil {
-					message := err.Error()
-					failure = &message
-				}
-				payload := map[string]any{"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "archivedAt": nil, "requiresConfirmation": false, "directoryLeftBehind": nil, "error": failure}
-				if impact != nil {
-					payload["impact"] = impact
-				}
-				_ = s.sendSessionMsg(ctx, sink, "workspace.archive.response", payload)
-			}
+		if err != nil {
+			run = func() workspaceOperationResult { return workspaceOperationResult{err: err} }
+		} else {
+			run = s.commands().reserveWorkspaceArchive(ctx, workspaceArchiveRequest{
+				Review:      review,
+				Scope:       s.sinkScopeForRequest(ctx, sink),
+				WorkspaceID: req.WorkspaceID,
+				Force:       req.Force,
+				ArchiveID:   archiveID,
+			})
 		}
-		run = s.commands().reserveWorkspaceArchive(ctx, workspaceArchiveRequest{
-			Review:      review,
-			Scope:       s.sinkScopeForRequest(ctx, sink),
-			WorkspaceID: req.WorkspaceID,
-			Force:       req.Force,
-			ArchiveID:   archiveID,
-		})
 	} else {
 		run = s.reserveWorkspaceOperation(ctx, workspaceOperationKind(msgType), ids, req.Force, "", archiveID)
 	}
@@ -667,11 +656,16 @@ func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, ms
 			_ = s.sendSessionMsg(ctx, sink, "workspace.worktree.archive.response", map[string]any{
 				"requestId": req.RequestID, "success": result.err == nil, "removedAgents": make([]string, 0), "error": checkoutErr, "directoryLeftBehind": result.left,
 			})
-		case archiveOperation:
-			_ = s.sendSessionMsg(ctx, sink, "workspace.archive.response", map[string]any{
+		case archiveOperation, archiveCommitOperation:
+			payload := map[string]any{
 				"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "archivedAt": result.archivedAt, "canceled": result.canceled,
 				"cleanupIncomplete": result.shutdownErr != nil, "requiresConfirmation": errors.Is(result.err, errArchiveNeedsConfirmation), "directoryLeftBehind": result.left, "error": failure,
-			})
+			}
+			if msgType == archiveCommitOperation {
+				_ = s.sendSessionMsg(ctx, sink, "workspace.archive.commit.response", payload)
+			} else {
+				_ = s.sendSessionMsg(ctx, sink, "workspace.archive.response", payload)
+			}
 		default:
 			resp := map[string]any{"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "accepted": result.err == nil, "error": failure}
 			var conflict *store.WorkspaceConflictError

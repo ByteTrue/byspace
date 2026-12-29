@@ -8,10 +8,11 @@ function createProjectRemoveConnection() {
     state,
     removedProjectKeys,
     connection: {
-      async removeProject(projectKey: string, _requestId?: string, review?: string) {
+      async previewProjectRemoval() {
         if (state.unavailable) throw new Error("offline");
-        if (review === "preview")
-          return { removedWorkspaceIds: [], impact: { revision: state.revision, workspaces: [] } };
+        return { revision: state.revision, workspaces: [] };
+      },
+      async removeProject(projectKey: string) {
         if (state.fail) throw new Error("lost host");
         removedProjectKeys.push(projectKey);
         return { removedWorkspaceIds: [], cleanupIncomplete: state.incomplete };

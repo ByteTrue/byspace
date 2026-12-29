@@ -950,10 +950,11 @@ export type WorkspaceGithubSearchRepositoriesPayload =
   WorkspaceGithubSearchRepositoriesResponse["payload"];
 type ProjectGithubClonePayload = ProjectGithubCloneResponse["payload"];
 type ArchiveWorkspacePayload = ArchiveWorkspaceResponseMessage["payload"];
-export type ArchiveImpact = NonNullable<ArchiveWorkspacePayload["impact"]>;
+export type ArchiveImpact = NonNullable<
+  CorrelatedResponsePayload<"workspace.archive.preview.response">["impact"]
+>;
 interface ProjectRemoval {
   removedWorkspaceIds: string[];
-  impact?: ArchiveImpact;
   cleanupIncomplete?: boolean;
 }
 type WorkspaceSetupStatusPayload = WorkspaceSetupStatusResponseMessage["payload"];
@@ -1540,6 +1541,8 @@ export interface WorkspaceGitClient {
     requestId?: string,
   ): Promise<{ customName: string | null }>;
   setProjectIcon(projectId: string, source: ProjectIconSource, requestId?: string): Promise<void>;
+  previewProjectRemoval(projectId: string): Promise<ArchiveImpact>;
+  previewWorkspaceArchive(workspaceId: string): Promise<ArchiveImpact>;
   removeProject(projectId: string, requestId?: string, review?: string): Promise<ProjectRemoval>;
   getProjectIcon(projectId: string, requestId?: string): Promise<ProjectIconGetResponse["payload"]>;
   setWorkspacePinned(
@@ -3989,6 +3992,26 @@ class DaemonConnectionImpl
     return { script: payload.script ?? null, error: payload.error ?? null };
   }
 
+  async previewWorkspaceArchive(workspaceId: string): Promise<ArchiveImpact> {
+    const result =
+      await this.sendNamespacedCorrelatedSessionRequest<"workspace.archive.preview.response">({
+        message: { type: "workspace.archive.preview.request", workspaceId },
+        timeout: 10000,
+      });
+    if (!result.impact || result.error) throw new Error("Workspace inspection failed");
+    return result.impact;
+  }
+
+  async previewProjectRemoval(projectId: string): Promise<ArchiveImpact> {
+    const result =
+      await this.sendNamespacedCorrelatedSessionRequest<"project.remove.preview.response">({
+        message: { type: "project.remove.preview.request", projectId },
+        timeout: 10000,
+      });
+    if (!result.impact || result.error) throw new Error("Project inspection failed");
+    return result.impact;
+  }
+
   async archiveWorkspace(
     workspaceId: string,
     requestId?: string,
@@ -3997,12 +4020,18 @@ class DaemonConnectionImpl
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
-        type: "workspace.archive.request",
+        type:
+          options?.review === undefined
+            ? "workspace.archive.request"
+            : "workspace.archive.commit.request",
         workspaceId,
         ...(options?.review !== undefined ? { review: options.review } : {}),
         ...(options?.force ? { force: true } : {}),
       },
-      responseType: "workspace.archive.response",
+      responseType:
+        options?.review === undefined
+          ? "workspace.archive.response"
+          : "workspace.archive.commit.response",
       timeout: ARCHIVE_WORKSPACE_TIMEOUT_MS,
     });
   }
@@ -4374,21 +4403,21 @@ class DaemonConnectionImpl
     requestId?: string,
     review?: string,
   ): Promise<ProjectRemoval> {
-    const payload = await this.sendNamespacedCorrelatedSessionRequest<"project.remove.response">({
+    const payload = await this.sendNamespacedCorrelatedSessionRequest<
+      "project.remove.response" | "project.remove.commit.response"
+    >({
       requestId,
       message: {
-        type: "project.remove.request",
+        type: review === undefined ? "project.remove.request" : "project.remove.commit.request",
         projectId,
         ...(review !== undefined ? { review } : {}),
       },
     });
-    if (review === "preview" && payload.impact && !payload.error && !payload.accepted)
-      return { impact: payload.impact, removedWorkspaceIds: [] };
-    if (!payload.accepted || review === "preview") {
+    if (!payload.accepted) {
       throw new Error(payload.error ?? "removeProject rejected");
     }
     return {
-      removedWorkspaceIds: payload.removedWorkspaceIds,
+      removedWorkspaceIds: payload.removedWorkspaceIds ?? [],
       ...(payload.cleanupIncomplete ? { cleanupIncomplete: true } : {}),
     };
   }
@@ -8631,6 +8660,8 @@ function createWorkspaceGitClient(connection: DaemonConnectionImpl): WorkspaceGi
     cloneGithubProject: (...args) => connection.cloneGithubProject(...args),
     renameProject: (...args) => connection.renameProject(...args),
     setProjectIcon: (...args) => connection.setProjectIcon(...args),
+    previewWorkspaceArchive: (id) => connection.previewWorkspaceArchive(id),
+    previewProjectRemoval: (id) => connection.previewProjectRemoval(id),
     removeProject: (...args) => connection.removeProject(...args),
     getProjectIcon: (...args) => connection.getProjectIcon(...args),
     setWorkspacePinned: (...args) => connection.setWorkspacePinned(...args),

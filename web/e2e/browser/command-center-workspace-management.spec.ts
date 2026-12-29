@@ -211,8 +211,11 @@ test.describe("Command center workspace management", () => {
       await page.keyboard.press("ControlOrMeta+Shift+Y");
       await expect.poll(() => activeWorkspaceIds(first)).not.toContain(current.workspaceId);
       expect(await activeWorkspaceIds(first)).toContain(first.workspaceId);
-      expect(gate.getConnectionRequests("workspace.archive.request")).toMatchObject([
-        { workspaceId: current.workspaceId, review: "preview" },
+      expect(gate.getConnectionRequestCount("workspace.archive.request")).toBe(0);
+      expect(gate.getConnectionRequests("workspace.archive.preview.request")).toMatchObject([
+        { workspaceId: current.workspaceId },
+      ]);
+      expect(gate.getConnectionRequests("workspace.archive.commit.request")).toMatchObject([
         { workspaceId: current.workspaceId, review: expect.stringMatching(/^[a-f0-9]{64}$/) },
       ]);
     } finally {

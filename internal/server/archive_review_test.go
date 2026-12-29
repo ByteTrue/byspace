@@ -10,8 +10,16 @@ import (
 func reviewWorkspace(t *testing.T, s *Server, id string, review any, force bool) map[string]any {
 	t.Helper()
 	sink := &recordingSink{}
-	s.handleWorkspaceMutation(t.Context(), sink, archiveOperation, request(t, map[string]any{"workspaceId": id, "requestId": "check", "review": review, "force": force}))()
-	return decodeLastSessionPayload(t, sink, "workspace.archive.response")
+	if review == "preview" {
+		fields := map[string]any{"type": "workspace.archive.preview.request", "workspaceId": id, "requestId": "check"}
+		if force {
+			fields["force"] = true
+		}
+		s.handleSessionMessage(t.Context(), sink, request(t, fields))
+		return decodeLastSessionPayload(t, sink, "workspace.archive.preview.response")
+	}
+	s.handleWorkspaceMutation(t.Context(), sink, archiveCommitOperation, request(t, map[string]any{"workspaceId": id, "requestId": "check", "review": review, "force": force}))()
+	return decodeLastSessionPayload(t, sink, "workspace.archive.commit.response")
 }
 
 func TestArchiveReviewDoesNotCommit(t *testing.T) {
@@ -64,8 +72,12 @@ func TestProjectRemovalReviewKeepsDirtyWorktree(t *testing.T) {
 	}
 	remove := func(review any) map[string]any {
 		sink := &recordingSink{}
-		s.handleProjectRemove(t.Context(), sink, request(t, map[string]any{"projectId": project.ProjectID, "requestId": "remove", "review": review}))
-		return decodeLastSessionPayload(t, sink, "project.remove.response")
+		if review == "preview" {
+			s.handleSessionMessage(t.Context(), sink, request(t, map[string]any{"type": "project.remove.preview.request", "projectId": project.ProjectID, "requestId": "remove"}))
+			return decodeLastSessionPayload(t, sink, "project.remove.preview.response")
+		}
+		s.handleProjectRemove(t.Context(), sink, request(t, map[string]any{"type": "project.remove.commit.request", "projectId": project.ProjectID, "requestId": "remove", "review": review}))
+		return decodeLastSessionPayload(t, sink, "project.remove.commit.response")
 	}
 	file := filepath.Join(path, "new.txt")
 	if err := os.WriteFile(file, []byte("keep"), 0600); err != nil {
@@ -73,7 +85,7 @@ func TestProjectRemovalReviewKeepsDirtyWorktree(t *testing.T) {
 	}
 	reply := remove("preview")
 	impact, ok := reply["impact"].(map[string]any)
-	if !ok || reply["accepted"] != false {
+	if !ok || reply["accepted"] != nil {
 		t.Fatalf("project preview mutated or missing: %+v", reply)
 	}
 	row := impact["workspaces"].([]any)[0].(map[string]any)
@@ -97,17 +109,17 @@ func TestProjectRemovalReviewKeepsDirtyWorktree(t *testing.T) {
 
 func TestArchiveReviewScopeAndLateWriter(t *testing.T) {
 	f := newSessionScopeFixture(t)
-	expectScopedAccessDenied(t, f, map[string]any{"type": archiveOperation, "requestId": "deny_archive_review", "workspaceId": f.workspaceB.WorkspaceID, "review": "preview"})
-	expectScopedAccessDenied(t, f, map[string]any{"type": "project.remove.request", "requestId": "deny_remove_review", "projectId": f.projectB.ProjectID, "review": "preview"})
-	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": archiveOperation, "requestId": "inspect", "workspaceId": f.workspaceA.WorkspaceID, "review": "preview"})
-	reply := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "workspace.archive.response", "inspect")
+	expectScopedAccessDenied(t, f, map[string]any{"type": "workspace.archive.preview.request", "requestId": "deny_archive_review", "workspaceId": f.workspaceB.WorkspaceID})
+	expectScopedAccessDenied(t, f, map[string]any{"type": "project.remove.preview.request", "requestId": "deny_remove_review", "projectId": f.projectB.ProjectID})
+	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": "workspace.archive.preview.request", "requestId": "inspect", "workspaceId": f.workspaceA.WorkspaceID})
+	reply := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "workspace.archive.preview.response", "inspect")
 	impact, ok := reply["impact"].(map[string]any)
 	if !ok {
 		t.Fatalf("preview: %+v", reply)
 	}
 	f.createTerminal(t, f.dirA, f.workspaceA.WorkspaceID)
-	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": archiveOperation, "requestId": "late", "workspaceId": f.workspaceA.WorkspaceID, "review": impact["revision"]})
-	rejected := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "workspace.archive.response", "late")
+	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": archiveCommitOperation, "requestId": "late", "workspaceId": f.workspaceA.WorkspaceID, "review": impact["revision"]})
+	rejected := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "workspace.archive.commit.response", "late")
 	if rejected["error"] == nil || rejected["archivedAt"] != nil {
 		t.Fatalf("late writer was not rejected: %+v", rejected)
 	}
@@ -159,6 +171,40 @@ func TestArchiveReviewUnreadableRegistry(t *testing.T) {
 	reply := reviewWorkspace(t, s, "wks_any", "preview", false)
 	if msg, _ := reply["error"].(string); !strings.Contains(msg, "workspaces.json") || reply["impact"] != nil {
 		t.Fatalf("preview did not report registry failure: %+v", reply)
+	}
+}
+
+func TestArchiveReviewRejectsMissingRevisionAndLegacyPreview(t *testing.T) {
+	s := newWorktreeArchiveTestServer(t)
+	p, w, err := s.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reviewed := range []bool{true, false} {
+		archive, remove := "workspace.archive", "project.remove"
+		msg := map[string]any{"workspaceId": w.WorkspaceID, "requestId": "archive"}
+		project := map[string]any{"projectId": p.ProjectID, "requestId": "remove"}
+		if reviewed {
+			archive += ".commit"
+			remove += ".commit"
+		} else {
+			msg["review"] = "preview"
+			project["review"] = "preview"
+		}
+		msg["type"] = archive + ".request"
+		project["type"] = remove + ".request"
+		sink := &recordingSink{}
+		s.handleWorkspaceMutation(t.Context(), sink, archive+".request", request(t, msg))()
+		if result := decodeLastSessionPayload(t, sink, archive+".response"); result["error"] == nil || result["archivedAt"] != nil {
+			t.Fatalf("bad request archived: %+v", result)
+		}
+		s.handleSessionMessage(t.Context(), sink, request(t, project))
+		if result := decodeLastSessionPayload(t, sink, remove+".response"); result["error"] == nil || result["accepted"] != false {
+			t.Fatalf("bad request removed: %+v", result)
+		}
+	}
+	if current, ok := s.workspaceRecord(w.WorkspaceID); !ok || current.ArchivedAt != nil {
+		t.Fatal("invalid request changed Workspace")
 	}
 }
 

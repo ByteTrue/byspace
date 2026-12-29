@@ -1,3 +1,4 @@
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import {
   clearWorkspaceArchivePending,
@@ -50,31 +51,18 @@ export interface WorkspaceArchiveConnection {
   ) => Promise<
     Pick<
       ArchivePayload,
-      | "requiresConfirmation"
-      | "canceled"
-      | "error"
-      | "directoryLeftBehind"
-      | "impact"
-      | "cleanupIncomplete"
+      "requiresConfirmation" | "canceled" | "error" | "directoryLeftBehind" | "cleanupIncomplete"
     >
   >;
 }
 
 export async function inspectWorkspaceArchive(
-  connection: WorkspaceArchiveConnection,
+  connection: Pick<WorkspaceGitClient, "previewWorkspaceArchive">,
   workspaceId: string,
 ) {
-  const { impact, error } = await connection.archiveWorkspace(workspaceId, undefined, {
-    review: "preview",
-  });
+  const impact = await connection.previewWorkspaceArchive(workspaceId).catch(() => null);
   const item = impact?.workspaces[0];
-  if (
-    error ||
-    !impact ||
-    !item ||
-    item.workspaceId !== workspaceId ||
-    impact.workspaces.length !== 1
-  )
+  if (!impact || !item || item.workspaceId !== workspaceId || impact.workspaces.length !== 1)
     throw new Error(i18n.t("workspace.git.actions.archiveWarning.inspectFailed"));
   return { item, review: impact.revision, force: item.dispose && item.dirty };
 }

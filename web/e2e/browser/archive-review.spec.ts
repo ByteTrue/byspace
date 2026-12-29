@@ -1,5 +1,6 @@
 import { test, expect } from "../support/fixtures";
 import { seedWorkspace } from "../support/helpers/seed-connection";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { getServerId } from "../support/helpers/server-id";
 
 import { waitForConfirm } from "../support/helpers/confirm-dialog";
@@ -36,6 +37,7 @@ for (const width of [1440, 390])
         const id = getServerId() + ":" + w.workspaceId;
         const row = page.getByTestId("sidebar-workspace-row-" + id);
         await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        const gate = await installDaemonWebSocketGate(page);
         await page.goto(buildHostWorkspaceRoute(getServerId(), w.workspaceId));
         if (width === 390) await openMobileAgentSidebar(page);
         await expect(row).toBeVisible();
@@ -80,6 +82,13 @@ for (const width of [1440, 390])
           .info()
           .attach("archive-" + width, { body: await page.screenshot(), contentType: "image/png" });
         await warning.dismiss();
+        // An older host ignores unknown fields on its destructive requests.
+        // Neither preview may ever use a mutation RPC, even when canceled.
+        for (const operation of ["workspace.archive", "project.remove"]) {
+          expect(gate.getConnectionRequestCount(operation + ".preview.request")).toBe(1);
+          expect(gate.getConnectionRequestCount(operation + ".request")).toBe(0);
+          expect(gate.getConnectionRequestCount(operation + ".commit.request")).toBe(0);
+        }
         await expect(row).toBeVisible();
         await expect(page).toHaveURL(new RegExp(w.workspaceId));
         expect(await readAgent()).toMatchObject({ agent: { status: "running" } });

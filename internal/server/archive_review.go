@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -18,38 +19,81 @@ import (
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
-const previewArchive = "preview"
+const archiveCommitOperation = "workspace.archive.commit.request"
 
 var errReviewChanged = errors.New("Archive impact changed. Review it again before continuing.")
 
-// The same scoped RPC handles inspection and execution. A malformed review must
-// never fall through to the unreviewed command used by noninteractive callers.
-func parseArchiveReview(raw json.RawMessage, force bool) (string, error) {
+// An unknown revision or a missing field on a reviewed command must never
+// fall through to the unconditional command used by noninteractive callers.
+func parseArchiveReview(raw json.RawMessage, commit bool) (string, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return "", err
 	}
 	for key := range fields {
 		switch key {
-		case "type", "workspaceId", "projectId", "requestId", "archiveRequestId", "force", "review":
+		case "type", "requestId", "archiveRequestId", "workspaceId", "projectId", "force", "review":
 		default:
 			return "", errors.New("Unexpected archive request field")
 		}
 	}
 	data, ok := fields["review"]
-	if !ok {
+	if !commit && !ok {
 		return "", nil
 	}
 	var review string
-	if json.Unmarshal(data, &review) == nil {
-		if review == previewArchive && !force {
-			return review, nil
-		}
+	if commit && json.Unmarshal(data, &review) == nil {
 		if b, err := hex.DecodeString(review); err == nil && len(b) == sha256.Size {
 			return review, nil
 		}
 	}
 	return "", errors.New("Invalid archive review")
+}
+
+// Preview has no route into the mutation queue. Only its dedicated response
+// can supply the revision required by a reviewed commit.
+func (s *Server) handleArchivePreview(ctx context.Context, sink frameSink, kind string, raw json.RawMessage) {
+	var req struct {
+		Type        string `json:"type"`
+		RequestID   string `json:"requestId"`
+		WorkspaceID string `json:"workspaceId"`
+		ProjectID   string `json:"projectId"`
+	}
+	var impact *archiveImpact
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	err := decoder.Decode(&req)
+	isWorkspace := kind == "workspace.archive.preview.request"
+	validTarget := req.ProjectID != "" && req.WorkspaceID == ""
+	if isWorkspace {
+		validTarget = req.WorkspaceID != "" && req.ProjectID == ""
+	}
+	if err == nil && (req.Type != kind || req.RequestID == "" || !validTarget) {
+		err = errors.New("Invalid archive preview")
+	}
+	if err == nil {
+		scope := s.scopeCheckerForRequest(ctx, sink)
+		if isWorkspace {
+			impact, err = s.previewWorkspaceArchive(ctx, req.WorkspaceID, scope)
+		} else {
+			var plan store.ArchivePlan
+			plan, err = s.planProjectRemoval(req.ProjectID, scope, raw)
+			if err == nil {
+				impact, err = s.inspectArchive(ctx, plan, scope)
+			}
+		}
+	}
+	payload := map[string]any{"requestId": req.RequestID, "error": nil}
+	if err != nil {
+		payload["error"] = err.Error()
+	} else {
+		payload["impact"] = impact
+	}
+	if isWorkspace {
+		_ = s.sendSessionMsg(ctx, sink, "workspace.archive.preview.response", payload)
+	} else {
+		_ = s.sendSessionMsg(ctx, sink, "project.remove.preview.response", payload)
+	}
 }
 
 type archiveImpact struct {

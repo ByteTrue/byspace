@@ -519,11 +519,10 @@ export interface WorkspaceScriptTunnelCloseResponse {
 
 export interface ArchiveWorkspaceResponseMessage {
   type: "workspace.archive.response";
-  payload: ArchiveWorkspaceResponseMessagePayload;
+  payload: WorkspaceArchiveResult;
 }
 
-export interface ArchiveWorkspaceResponseMessagePayload {
-  impact?: ArchiveImpact;
+export interface WorkspaceArchiveResult {
   cleanupIncomplete?: boolean;
   requestId: string;
   workspaceId: string;
@@ -532,6 +531,22 @@ export interface ArchiveWorkspaceResponseMessagePayload {
   requiresConfirmation: boolean;
   canceled?: boolean;
   directoryLeftBehind: DirectoryLeftBehind | null;
+}
+
+export interface DirectoryLeftBehind {
+  path: string;
+  reason: string;
+}
+
+export interface WorkspaceArchivePreviewResponse {
+  type: "workspace.archive.preview.response";
+  payload: ArchivePreviewPayload;
+}
+
+export interface ArchivePreviewPayload {
+  requestId: string;
+  impact?: ArchiveImpact;
+  error: string | null;
 }
 
 export interface ArchiveImpact {
@@ -550,9 +565,9 @@ export interface ArchiveImpactWorkspacesItem {
   dispose: boolean;
 }
 
-export interface DirectoryLeftBehind {
-  path: string;
-  reason: string;
+export interface WorkspaceArchiveCommitResponse {
+  type: "workspace.archive.commit.response";
+  payload: WorkspaceArchiveResult;
 }
 
 export interface WorkspaceArchiveUndoResponseMessage {
@@ -647,13 +662,22 @@ export interface ProjectRemoveResponse {
 }
 
 export interface ProjectRemoveResponsePayload {
-  impact?: ArchiveImpact;
   cleanupIncomplete?: boolean;
   requestId: string;
   projectId: string;
   accepted: boolean;
   removedWorkspaceIds?: Array<string>;
   error: string | null;
+}
+
+export interface ProjectRemovePreviewResponse {
+  type: "project.remove.preview.response";
+  payload: ArchivePreviewPayload;
+}
+
+export interface ProjectRemoveCommitResponse {
+  type: "project.remove.commit.response";
+  payload: ProjectRemoveResponsePayload;
 }
 
 export interface WorkspacePinSetResponse {
@@ -834,9 +858,21 @@ export interface ProjectIconSourceUpload {
 
 export interface ProjectRemoveRequest {
   type: "project.remove.request";
-  review?: string;
   projectId: string;
   requestId: string;
+}
+
+export interface ProjectRemovePreviewRequest {
+  type: "project.remove.preview.request";
+  projectId: string;
+  requestId: string;
+}
+
+export interface ProjectRemoveCommitRequest {
+  type: "project.remove.commit.request";
+  projectId: string;
+  requestId: string;
+  review: string;
 }
 
 export interface WorkspacePinSetRequest {
@@ -1013,10 +1049,23 @@ export type ProjectGithubCloneProtocol = "https" | "ssh";
 
 export interface ArchiveWorkspaceRequest {
   type: "workspace.archive.request";
-  review?: string;
   force?: boolean;
   workspaceId: string;
   requestId: string;
+}
+
+export interface WorkspaceArchivePreviewRequest {
+  type: "workspace.archive.preview.request";
+  workspaceId: string;
+  requestId: string;
+}
+
+export interface WorkspaceArchiveCommitRequest {
+  type: "workspace.archive.commit.request";
+  workspaceId: string;
+  requestId: string;
+  review: string;
+  force?: boolean;
 }
 
 export interface WorkspaceArchiveUndoRequest {
@@ -4075,22 +4124,14 @@ const __contract: __ProtocolContract = {
           "name": "payload",
           "type": {
             "kind": "ref",
-            "name": "ArchiveWorkspaceResponseMessagePayload",
+            "name": "WorkspaceArchiveResult",
           },
         },
       ],
     },
-    "ArchiveWorkspaceResponseMessagePayload": {
+    "WorkspaceArchiveResult": {
       "kind": "object",
       "fields": [
-        {
-          "name": "impact",
-          "type": {
-            "kind": "ref",
-            "name": "ArchiveImpact",
-          },
-          "optional": true,
-        },
         {
           "name": "cleanupIncomplete",
           "type": {
@@ -4147,6 +4188,68 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "DirectoryLeftBehind": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "path",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "reason",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
+    "WorkspaceArchivePreviewResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "workspace.archive.preview.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "ArchivePreviewPayload",
+          },
+        },
+      ],
+    },
+    "ArchivePreviewPayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "impact",
+          "type": {
+            "kind": "ref",
+            "name": "ArchiveImpact",
+          },
+          "optional": true,
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+      ],
+    },
     "ArchiveImpact": {
       "kind": "object",
       "fields": [
@@ -4154,7 +4257,7 @@ const __contract: __ProtocolContract = {
           "name": "revision",
           "type": {
             "kind": "string",
-            "minLength": 1,
+            "pattern": "^[a-f0-9]{64}$",
           },
         },
         {
@@ -4228,19 +4331,21 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
-    "DirectoryLeftBehind": {
+    "WorkspaceArchiveCommitResponse": {
       "kind": "object",
       "fields": [
         {
-          "name": "path",
+          "name": "type",
           "type": {
-            "kind": "string",
+            "kind": "literal",
+            "value": "workspace.archive.commit.response",
           },
         },
         {
-          "name": "reason",
+          "name": "payload",
           "type": {
-            "kind": "string",
+            "kind": "ref",
+            "name": "WorkspaceArchiveResult",
           },
         },
       ],
@@ -4663,14 +4768,6 @@ const __contract: __ProtocolContract = {
       "kind": "object",
       "fields": [
         {
-          "name": "impact",
-          "type": {
-            "kind": "ref",
-            "name": "ArchiveImpact",
-          },
-          "optional": true,
-        },
-        {
           "name": "cleanupIncomplete",
           "type": {
             "kind": "boolean",
@@ -4711,6 +4808,44 @@ const __contract: __ProtocolContract = {
             "kind": "string",
           },
           "nullable": true,
+        },
+      ],
+    },
+    "ProjectRemovePreviewResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "project.remove.preview.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "ArchivePreviewPayload",
+          },
+        },
+      ],
+    },
+    "ProjectRemoveCommitResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "project.remove.commit.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "ProjectRemoveResponsePayload",
+          },
         },
       ],
     },
@@ -5578,12 +5713,28 @@ const __contract: __ProtocolContract = {
           },
         },
         {
-          "name": "review",
+          "name": "projectId",
           "type": {
             "kind": "string",
-            "minLength": 1,
           },
-          "optional": true,
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
+    "ProjectRemovePreviewRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "project.remove.preview.request",
+          },
         },
         {
           "name": "projectId",
@@ -5595,6 +5746,37 @@ const __contract: __ProtocolContract = {
           "name": "requestId",
           "type": {
             "kind": "string",
+          },
+        },
+      ],
+    },
+    "ProjectRemoveCommitRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "project.remove.commit.request",
+          },
+        },
+        {
+          "name": "projectId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "review",
+          "type": {
+            "kind": "string",
+            "pattern": "^[a-f0-9]{64}$",
           },
         },
       ],
@@ -6896,14 +7078,6 @@ const __contract: __ProtocolContract = {
           },
         },
         {
-          "name": "review",
-          "type": {
-            "kind": "string",
-            "minLength": 1,
-          },
-          "optional": true,
-        },
-        {
           "name": "force",
           "type": {
             "kind": "boolean",
@@ -6921,6 +7095,68 @@ const __contract: __ProtocolContract = {
           "type": {
             "kind": "string",
           },
+        },
+      ],
+    },
+    "WorkspaceArchivePreviewRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "workspace.archive.preview.request",
+          },
+        },
+        {
+          "name": "workspaceId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
+    "WorkspaceArchiveCommitRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "workspace.archive.commit.request",
+          },
+        },
+        {
+          "name": "workspaceId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "review",
+          "type": {
+            "kind": "string",
+            "pattern": "^[a-f0-9]{64}$",
+          },
+        },
+        {
+          "name": "force",
+          "type": {
+            "kind": "boolean",
+          },
+          "optional": true,
         },
       ],
     },
@@ -7240,6 +7476,8 @@ const __contract: __ProtocolContract = {
     "workspace.script.tunnel.open.response": "WorkspaceScriptTunnelOpenResponse",
     "workspace.script.tunnel.close.response": "WorkspaceScriptTunnelCloseResponse",
     "workspace.archive.response": "ArchiveWorkspaceResponseMessage",
+    "workspace.archive.preview.response": "WorkspaceArchivePreviewResponse",
+    "workspace.archive.commit.response": "WorkspaceArchiveCommitResponse",
     "workspace.archive.undo.response": "WorkspaceArchiveUndoResponseMessage",
     "workspace.create.response": "WorkspaceCreateResponse",
     "workspace.clear_attention.response": "WorkspaceClearAttentionResponse",
@@ -7247,6 +7485,8 @@ const __contract: __ProtocolContract = {
     "project.rename.response": "ProjectRenameResponse",
     "project.icon.set.response": "ProjectIconSetResponse",
     "project.remove.response": "ProjectRemoveResponse",
+    "project.remove.preview.response": "ProjectRemovePreviewResponse",
+    "project.remove.commit.response": "ProjectRemoveCommitResponse",
     "workspace.pin.set.response": "WorkspacePinSetResponse",
     "workspace.recovery.inspect.response": "WorkspaceRecoveryInspectResponse",
     "workspace.recovery.restore.response": "WorkspaceRecoveryRestoreResponse",
@@ -7259,6 +7499,8 @@ const __contract: __ProtocolContract = {
     "project.rename.request": "ProjectRenameRequest",
     "project.icon.set.request": "ProjectIconSetRequest",
     "project.remove.request": "ProjectRemoveRequest",
+    "project.remove.preview.request": "ProjectRemovePreviewRequest",
+    "project.remove.commit.request": "ProjectRemoveCommitRequest",
     "workspace.pin.set.request": "WorkspacePinSetRequest",
     "workspace.label.list.request": "WorkspaceLabelListRequest",
     "workspace.label.assignment.set.request": "WorkspaceLabelAssignmentSetRequest",
@@ -7280,6 +7522,8 @@ const __contract: __ProtocolContract = {
     "workspace.github.search_repositories.request": "WorkspaceGithubSearchRepositoriesRequest",
     "project.github.clone.request": "ProjectGithubCloneRequest",
     "workspace.archive.request": "ArchiveWorkspaceRequest",
+    "workspace.archive.preview.request": "WorkspaceArchivePreviewRequest",
+    "workspace.archive.commit.request": "WorkspaceArchiveCommitRequest",
     "workspace.archive.undo.request": "WorkspaceArchiveUndoRequest",
     "workspace.create.request": "WorkspaceCreateRequest",
     "workspace.clear_attention.request": "WorkspaceClearAttentionRequest",
@@ -7548,6 +7792,26 @@ export const protocolSchemas = {
       return result.data;
     },
   },
+  "workspace.archive.preview.response": {
+    safeParse(input: unknown): ValidationResult<WorkspaceArchivePreviewResponse> {
+      return __safeParse<WorkspaceArchivePreviewResponse>(__contract, "workspace.archive.preview.response", input);
+    },
+    parse(input: unknown): WorkspaceArchivePreviewResponse {
+      const result = __safeParse<WorkspaceArchivePreviewResponse>(__contract, "workspace.archive.preview.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "workspace.archive.commit.response": {
+    safeParse(input: unknown): ValidationResult<WorkspaceArchiveCommitResponse> {
+      return __safeParse<WorkspaceArchiveCommitResponse>(__contract, "workspace.archive.commit.response", input);
+    },
+    parse(input: unknown): WorkspaceArchiveCommitResponse {
+      const result = __safeParse<WorkspaceArchiveCommitResponse>(__contract, "workspace.archive.commit.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
   "workspace.archive.undo.response": {
     safeParse(input: unknown): ValidationResult<WorkspaceArchiveUndoResponseMessage> {
       return __safeParse<WorkspaceArchiveUndoResponseMessage>(__contract, "workspace.archive.undo.response", input);
@@ -7614,6 +7878,26 @@ export const protocolSchemas = {
     },
     parse(input: unknown): ProjectRemoveResponse {
       const result = __safeParse<ProjectRemoveResponse>(__contract, "project.remove.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "project.remove.preview.response": {
+    safeParse(input: unknown): ValidationResult<ProjectRemovePreviewResponse> {
+      return __safeParse<ProjectRemovePreviewResponse>(__contract, "project.remove.preview.response", input);
+    },
+    parse(input: unknown): ProjectRemovePreviewResponse {
+      const result = __safeParse<ProjectRemovePreviewResponse>(__contract, "project.remove.preview.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "project.remove.commit.response": {
+    safeParse(input: unknown): ValidationResult<ProjectRemoveCommitResponse> {
+      return __safeParse<ProjectRemoveCommitResponse>(__contract, "project.remove.commit.response", input);
+    },
+    parse(input: unknown): ProjectRemoveCommitResponse {
+      const result = __safeParse<ProjectRemoveCommitResponse>(__contract, "project.remove.commit.response", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },
@@ -7734,6 +8018,26 @@ export const protocolSchemas = {
     },
     parse(input: unknown): ProjectRemoveRequest {
       const result = __safeParse<ProjectRemoveRequest>(__contract, "project.remove.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "project.remove.preview.request": {
+    safeParse(input: unknown): ValidationResult<ProjectRemovePreviewRequest> {
+      return __safeParse<ProjectRemovePreviewRequest>(__contract, "project.remove.preview.request", input);
+    },
+    parse(input: unknown): ProjectRemovePreviewRequest {
+      const result = __safeParse<ProjectRemovePreviewRequest>(__contract, "project.remove.preview.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "project.remove.commit.request": {
+    safeParse(input: unknown): ValidationResult<ProjectRemoveCommitRequest> {
+      return __safeParse<ProjectRemoveCommitRequest>(__contract, "project.remove.commit.request", input);
+    },
+    parse(input: unknown): ProjectRemoveCommitRequest {
+      const result = __safeParse<ProjectRemoveCommitRequest>(__contract, "project.remove.commit.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },
@@ -7944,6 +8248,26 @@ export const protocolSchemas = {
     },
     parse(input: unknown): ArchiveWorkspaceRequest {
       const result = __safeParse<ArchiveWorkspaceRequest>(__contract, "workspace.archive.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "workspace.archive.preview.request": {
+    safeParse(input: unknown): ValidationResult<WorkspaceArchivePreviewRequest> {
+      return __safeParse<WorkspaceArchivePreviewRequest>(__contract, "workspace.archive.preview.request", input);
+    },
+    parse(input: unknown): WorkspaceArchivePreviewRequest {
+      const result = __safeParse<WorkspaceArchivePreviewRequest>(__contract, "workspace.archive.preview.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "workspace.archive.commit.request": {
+    safeParse(input: unknown): ValidationResult<WorkspaceArchiveCommitRequest> {
+      return __safeParse<WorkspaceArchiveCommitRequest>(__contract, "workspace.archive.commit.request", input);
+    },
+    parse(input: unknown): WorkspaceArchiveCommitRequest {
+      const result = __safeParse<WorkspaceArchiveCommitRequest>(__contract, "workspace.archive.commit.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },

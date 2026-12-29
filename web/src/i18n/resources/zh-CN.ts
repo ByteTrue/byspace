@@ -939,7 +939,7 @@ export const zhCN: TranslationResources = {
           discard: "丢弃更改并归档",
           loss: "归档将永久删除这些更改。",
           incomplete: "已归档，但部分进程可能仍在运行。请检查主机。",
-          inspectFailed: "无法检查归档影响。请检查主机后重试。",
+          inspectFailed: "无法检查归档的影响。请检查连接并更新此主机上的 BySpace。",
           projectCounts: "将归档 {{workspaces}} 和 {{agents}}。",
           workspaceCount_one: "1 个工作区",
           workspaceCount_other: "{{count}} 个工作区",

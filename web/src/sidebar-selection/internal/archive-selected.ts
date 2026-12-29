@@ -1,3 +1,4 @@
+import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import type { ToastApi } from "@/widgets/toast-host";
 import type { CheckoutStatusConnection } from "@/git/checkout-status-cache";
 import {
@@ -19,7 +20,9 @@ import {
   type WorkspaceArchiveTarget,
 } from "@/workspace/workspace-archive";
 
-export type BulkArchiveConnection = CheckoutStatusConnection & WorkspaceArchiveUndoConnection;
+export type BulkArchiveConnection = CheckoutStatusConnection &
+  WorkspaceArchiveUndoConnection &
+  Pick<WorkspaceGitClient, "previewWorkspaceArchive">;
 
 export interface BulkArchiveWorkspacesDeps {
   getDaemonConnection: (serverId: string) => BulkArchiveConnection | null;
