@@ -767,7 +767,8 @@ func (s *Server) workspaceScriptSnapshot(workspaceID, name string) map[string]an
 // A service probe may block. Render a copy after releasing the server lock.
 func (s *Server) renderWorkspaceScript(entry *workspaceScript) map[string]any {
 	payload := workspaceScriptPayload(entry)
-	if entry.Status == "running" && entry.IsService && entry.Port > 0 {
+	runningService := entry.Status == "running" && entry.IsService && entry.Port > 0
+	if runningService {
 		if tunnel := s.scriptTunnelSnapshot(entry.WorkspaceID, entry.Name); tunnel != nil {
 			payload["tunnel"] = tunnel
 		}

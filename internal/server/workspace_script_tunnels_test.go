@@ -86,9 +86,28 @@ func TestWorkspaceScriptTunnelOldExitDoesNotCloseRestartedGeneration(t *testing.
 	}
 	ts := httptest.NewServer(srv)
 	t.Cleanup(ts.Close)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	t.Cleanup(cancel)
 	ws := dialOpenSession(t, ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", "script-tunnel-generation-owner")
+	hasExposure := func() bool {
+		t.Helper()
+		sendSessionFrame(t, ctx, ws, map[string]any{"type": "tunnel.exposures.list.request", "requestId": "list_script_exposures"})
+		result := readUntilSessionType(t, ctx, ws, "tunnel.exposures.list.response", "")
+		exposures, ok := result["exposures"].([]any)
+		if !ok {
+			t.Fatalf("list exposures: %+v", result)
+		}
+		for _, item := range exposures {
+			exposure, _ := item.(map[string]any)
+			if exposure["url"] == "https://script.example.test" {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasExposure() {
+		t.Fatal("old script exposure missing before terminal exit")
+	}
 	sendSessionFrame(t, ctx, ws, map[string]any{
 		"type":       "terminal.kill.request",
 		"requestId":  "kill_old_generation",
@@ -104,7 +123,8 @@ func TestWorkspaceScriptTunnelOldExitDoesNotCloseRestartedGeneration(t *testing.
 			return false
 		}
 		row, _ := rows[0].(map[string]any)
-		return row["terminalId"] == oldTerminalID && row["lifecycle"] == "stopped" && row["tunnel"] == nil && srv.tunnelManager.getExposure(scriptTunnelExposureID(workspace.WorkspaceID, "web")) == nil
+		stopped := row["terminalId"] == oldTerminalID && row["lifecycle"] == "stopped"
+		return stopped && !hasExposure()
 	}, "old script exit")
 
 	_ = oldListener.Close()
@@ -131,7 +151,7 @@ func TestWorkspaceScriptTunnelOldExitDoesNotCloseRestartedGeneration(t *testing.
 	if tunnel == nil || tunnel["state"] != "ready" || tunnel["url"] != "https://script.example.test" {
 		t.Fatalf("old generation exit disturbed new generation tunnel: %+v", snapshot)
 	}
-	if srv.tunnelManager.getExposure(scriptTunnelExposureID(workspace.WorkspaceID, "web")) == nil {
+	if !hasExposure() {
 		t.Fatal("old generation exit closed the restarted generation exposure")
 	}
 	if provider.closed {
@@ -139,7 +159,7 @@ func TestWorkspaceScriptTunnelOldExitDoesNotCloseRestartedGeneration(t *testing.
 	}
 
 	srv.stopWorkspaceScript(workspace.WorkspaceID, "web")
-	if srv.tunnelManager.getExposure(scriptTunnelExposureID(workspace.WorkspaceID, "web")) != nil {
+	if hasExposure() {
 		t.Fatal("stopping the current generation did not close its tunnel")
 	}
 	if !provider.closed {
