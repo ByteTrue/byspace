@@ -194,6 +194,7 @@ func TestAgentAttentionWriteFailureDoesNotAdvanceStateOrBroadcast(t *testing.T) 
 				srv.mu.Unlock()
 			}
 			sink := attachRecordingSink(srv)
+			registerPermissionOwner(srv, sink)
 			restore := relocateAgentRecordForFailedWrite(t, home, id, cwd)
 
 			if changed, err := srv.clearAttentionIf(id, ""); err == nil || changed {

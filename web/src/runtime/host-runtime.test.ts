@@ -3465,8 +3465,30 @@ describe("HostRuntimeStore", () => {
         request: { direction: "tail", projection: "projected" },
       });
 
+      const key = "agent-1:pending";
+      const session = useSessionStore.getState();
+      session.setPendingPermissions(
+        host.serverId,
+        new Map([
+          [
+            key,
+            {
+              key,
+              agentId: "agent-1",
+              request: {
+                id: "pending",
+                kind: "tool",
+                provider: "codex",
+                name: "approval",
+                title: "Private",
+              },
+            },
+          ],
+        ]),
+      );
       fakeConnection.setConnectionState({ status: "disconnected", reason: "transport closed" });
       fakeConnection.setConnectionState({ status: "connected" });
+      expect(useSessionStore.getState().sessions[host.serverId]?.pendingPermissions.size).toBe(0);
       await vi.waitFor(() =>
         expect(fakeConnection.timelineSubscriptions).toEqual([["agent-1"], ["agent-1"]]),
       );

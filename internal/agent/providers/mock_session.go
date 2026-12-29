@@ -482,6 +482,10 @@ func (s *MockSession) PendingPermissions() []map[string]any {
 }
 
 func (s *MockSession) RespondToPermission(requestID string, resp map[string]any) error {
+	return s.RespondToPendingPermission(requestID, resp, nil)
+}
+
+func (s *MockSession) RespondToPendingPermission(requestID string, resp, expected map[string]any) error {
 	s.mu.Lock()
 	// Matched on `id`, which is what the request carries and what the client answers with. Comparing
 	// `requestId` (the RPC envelope's field) removed nothing, so a dismissed modal stayed pending.
@@ -489,6 +493,10 @@ func (s *MockSession) RespondToPermission(requestID string, resp map[string]any)
 	remaining := make([]map[string]any, 0, len(s.pendingPermissions))
 	for _, request := range s.pendingPermissions {
 		if id, _ := request["id"].(string); id == requestID {
+			if expected != nil && !sdk.SamePermission(expected, request) {
+				s.mu.Unlock()
+				return fmt.Errorf("permission changed")
+			}
 			answered = request
 			continue
 		}

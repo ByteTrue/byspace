@@ -627,7 +627,7 @@ func TestMCPProviderProfileAndPermissionTools(t *testing.T) {
 		t.Fatalf("pending entry = %+v", entry)
 	}
 	request := entry["request"].(map[string]any)
-	if request["id"] != "perm-1" || request["title"] != "Need input" {
+	if id, _ := request["id"].(string); id == "" || id == "perm-1" || request["title"] != "Need input" {
 		t.Fatalf("pending request = %+v", request)
 	}
 	if _, has := request["detail"]; has {

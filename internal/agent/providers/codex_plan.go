@@ -64,6 +64,11 @@ func (s *CodexSession) resolveCodexPlanApproval(requestID string, resp map[strin
 
 	s.emitMu.Lock()
 	s.mu.Lock()
+	if !sdk.SamePermission(s.pendingPermissions[requestID], pending) {
+		s.mu.Unlock()
+		s.emitMu.Unlock()
+		return fmt.Errorf("permission changed")
+	}
 	delete(s.pendingPermissions, requestID)
 	delete(s.permissionRPCIDs, requestID)
 	if index, ok := s.toolIndexByID[requestID]; ok {

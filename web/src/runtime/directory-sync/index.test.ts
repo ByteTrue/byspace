@@ -1,3 +1,7 @@
+import { extractTaskSnapshotFromStreamEvent, hydrateStreamState } from "@/timeline/stream";
+import { HostRuntimeStore } from "@/runtime/host-runtime";
+import { createInertHostRuntimeServices } from "@/runtime/host-runtime-services";
+import { providerSubagentKey, useProviderSubagentStore } from "@/subagents/provider-store";
 import { afterEach, describe, expect, it } from "vitest";
 import { createSqliteReplicaCacheFixture } from "@/test/sqlite-replica-row-store";
 import {
@@ -1580,6 +1584,151 @@ describe("DirectorySync session readiness", () => {
       });
     } finally {
       unsubscribe();
+      directory.dispose();
+    }
+  });
+
+  it("clears task projections of running tools while keeping completed tasks", () => {
+    const serverId = "task-access";
+    const { connection, directory } = createDirectory(serverId);
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, connection, 1);
+    try {
+      for (const status of ["running", "completed"] as const) {
+        const event = {
+          type: "timeline",
+          provider: "claude",
+          item: {
+            type: "tool_call",
+            name: "TodoWrite",
+            callId: status,
+            status,
+            error: null,
+            detail: {
+              type: "unknown",
+              input: { todos: [{ content: status, status: "pending" }] },
+              output: null,
+            },
+          },
+        } as const;
+        store.setAgentStreamState(serverId, status, {
+          tail: hydrateStreamState([{ event, timestamp: new Date(0) }]),
+          taskSnapshot: extractTaskSnapshotFromStreamEvent(event),
+        });
+      }
+      const session = () => useSessionStore.getState().sessions[serverId];
+      expect(session()?.agentTasks.get("running")?.[0]?.text).toBe("running");
+      expect(session()?.agentStreamTail.get("running")?.[0]?.kind).toBe("todo_list");
+      new HostRuntimeStore().invalidateAgentAccess(serverId, connection);
+      expect(session()?.agentTasks.has("running")).toBe(false);
+      expect(session()?.agentStreamTail.get("running")).toEqual([]);
+      expect(session()?.agentTasks.get("completed")?.[0]?.text).toBe("completed");
+      expect(session()?.agentStreamTail.get("completed")?.[0]?.kind).toBe("todo_list");
+    } finally {
+      directory.dispose();
+    }
+  });
+
+  it("removes running child inputs from stored and rendered history on access loss", () => {
+    const serverId = "child-access";
+    const { connection, directory } = createDirectory(serverId);
+    useSessionStore.getState().initializeSession(serverId, connection, 1);
+    const children = useProviderSubagentStore.getState();
+    const key = providerSubagentKey(serverId, "parent", "child");
+    try {
+      for (const [seq, status] of [
+        [1, "completed"],
+        [2, "running"],
+      ] as const) {
+        children.applyUpdate(serverId, {
+          kind: "timeline",
+          parentAgentId: "parent",
+          subagentId: "child",
+          provider: "claude",
+          epoch: "test",
+          seq,
+          timestamp: "2026-07-12T10:00:00.000Z",
+          item: {
+            type: "tool_call",
+            callId: String(seq),
+            name: "example",
+            status,
+            error: null,
+            detail: { type: "unknown", input: { text: status }, output: null },
+          },
+        });
+      }
+      children.applyUpdate(serverId, {
+        kind: "upsert",
+        subagent: {
+          id: "child",
+          parentAgentId: "parent",
+          provider: "claude",
+          status: "running",
+          title: "Private title",
+          description: "Private task",
+          toolCallId: "task",
+          createdAt: "2026-07-12T10:00:00.000Z",
+          updatedAt: "2026-07-12T10:00:00.000Z",
+        },
+      });
+      const history = () => useProviderSubagentStore.getState().timelines.get(key);
+      expect(history()?.rows.size).toBe(2);
+      const runtime = new HostRuntimeStore({
+        services: {
+          ...createInertHostRuntimeServices(),
+          forgetRunningChildTools: children.forgetRunningTools,
+        },
+      });
+      runtime.invalidateAgentAccess(serverId, connection);
+      const timeline = history();
+      expect(useProviderSubagentStore.getState().descriptors.has(key)).toBe(false);
+      expect(Array.from(timeline?.rows.keys() ?? [])).toEqual([1]);
+      expect(
+        [...(timeline?.head ?? []), ...(timeline?.tail ?? [])].map((item) => item.kind),
+      ).toEqual(["tool_call"]);
+    } finally {
+      children.replaceList(serverId, "parent", []);
+      directory.dispose();
+    }
+  });
+
+  it("discards buffered prompts when access changes during a failed refresh", async () => {
+    const serverId = "revoked-permission";
+    const { connection, directory } = createDirectory(serverId);
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, connection, 1);
+    store.updateSessionServerInfo(serverId, { serverId, hostname: null, version: "test" });
+    const held = holdRejectedAgentFetch(connection);
+    try {
+      const refresh = directory.refreshAgents({ subscribe: {} });
+      await held.started;
+      const agent = projectAgentSnapshot(createAgent(serverId, "agent-1"));
+      connection.emit({
+        type: "agent_update",
+        payload: {
+          kind: "upsert",
+          agent: {
+            ...agent,
+            pendingPermissions: [
+              {
+                id: "occurrence",
+                provider: "codex",
+                name: "approval",
+                title: "Private",
+                kind: "tool",
+              },
+            ],
+          },
+        },
+      });
+      directory.invalidateAgentAccess();
+      held.reject(new Error("access changed"));
+      await expect(refresh).rejects.toThrow("access changed");
+      const session = useSessionStore.getState().sessions[serverId];
+      expect(session?.pendingPermissions.size).toBe(0);
+      expect(session?.agents.has("agent-1")).toBe(false);
+    } finally {
       directory.dispose();
     }
   });

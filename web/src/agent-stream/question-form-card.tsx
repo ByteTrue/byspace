@@ -41,6 +41,7 @@ interface QuestionFormCardProps {
   permission: PendingPermission;
   onRespond: (response: AgentPermissionResponse) => void;
   isResponding: boolean;
+  readOnly?: boolean;
 }
 
 function getQuestionInputPlaceholder({
@@ -84,7 +85,12 @@ function readQuestionFormAnswers(
 }
 
 /** An agent's questions: shadcn's Questionnaire in a Card, with a host-owned Dismiss. */
-export function QuestionFormCard({ permission, onRespond, isResponding }: QuestionFormCardProps) {
+export function QuestionFormCard({
+  permission,
+  onRespond,
+  isResponding,
+  readOnly,
+}: QuestionFormCardProps) {
   const { t } = useTranslation();
   const allQuestions = useMemo(
     () => parseQuestionFormQuestions(permission.request.input),
@@ -174,6 +180,26 @@ export function QuestionFormCard({ permission, onRespond, isResponding }: Questi
   }, [onRespond, permission.request.input, questions]);
 
   if (!questions) return null;
+  if (readOnly) {
+    return (
+      <Card size="sm">
+        <CardContent className="space-y-3">
+          {questions.map((question, index) => (
+            <div key={question.id || questionName(index)}>
+              <p>{question.question}</p>
+              <ul className="text-muted-foreground">
+                {question.options.map((option) => (
+                  <li key={option.label}>
+                    {option.label} {option.description}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+    );
+  }
   const dismissLabel = resolveDismissLabel(questions, t("common.actions.dismiss"));
   return (
     <Card size="sm" data-testid="question-form-card">

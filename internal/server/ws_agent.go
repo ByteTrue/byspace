@@ -1119,8 +1119,8 @@ func (s *Server) handleAgentPermissionResponse(ctx context.Context, sink frameSi
 			"requestId": req.RequestID, "requestType": "agent.permission.respond.request", "error": problem,
 		})
 	}
-	actor, _ := s.verifiedChiefActor(sink, "", false)
-	if err := s.commands().respondPermission(ctx, req.AgentID, req.RequestID, req.Response, actor); err != nil {
+	caller := s.wsPermissionCaller(ctx, sink)
+	if err := s.commands().respondPermission(ctx, req.AgentID, req.RequestID, req.Response, caller); err != nil {
 		reject(err.Error())
 		return
 	}

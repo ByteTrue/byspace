@@ -1677,9 +1677,13 @@ func (s *Session) PendingPermissions() []map[string]any {
 
 // RespondToPermission resolves a pending extension_ui_request and writes extension_ui_response to Pi stdin.
 func (s *Session) RespondToPermission(requestID string, resp map[string]any) error {
+	return s.RespondToPendingPermission(requestID, resp, nil)
+}
+
+func (s *Session) RespondToPendingPermission(requestID string, resp, expected map[string]any) error {
 	s.mu.Lock()
 	req, ok := s.pendingPermissions[requestID]
-	if !ok {
+	if !ok || expected != nil && !sdk.SamePermission(expected, req) {
 		s.mu.Unlock()
 		return fmt.Errorf("no pending Pi question %q", requestID)
 	}

@@ -71,6 +71,7 @@ import {
 } from "@/stores/session-store";
 import type { TurnLivenessTransition } from "@/timeline/turn-liveness";
 import { DirectorySync, type RefreshAgentDirectoryResult } from "@/runtime/directory-sync";
+import { forgetPrompts } from "@/runtime/prompt-access";
 import { ReplicaCache } from "@/runtime/replica-cache";
 import type { ReplicaRowStore } from "@/runtime/replica-cache/row-store";
 import { createReplicaRowStore } from "@/runtime/replica-cache/row-store";
@@ -3243,10 +3244,18 @@ export class HostRuntimeStore {
   }
 
   private syncSessionReplica(serverId: string, snapshot: HostRuntimeSnapshot): void {
-    if (!snapshot.daemonConnection) {
-      return;
-    }
     const sessionStore = useSessionStore.getState();
+    const previous = sessionStore.sessions[serverId];
+    if (previous?.connection) {
+      const replaced =
+        previous.connection !== snapshot.daemonConnection ||
+        previous.connectionGeneration !== snapshot.connectionGeneration;
+      const disconnected =
+        this.lastConnectionStatusByServer.get(serverId) === "online" &&
+        snapshot.connectionStatus !== "online";
+      if (replaced || disconnected) this.invalidateAgentAccess(serverId, previous.connection);
+    }
+    if (!snapshot.daemonConnection) return;
     sessionStore.initializeSession(
       serverId,
       snapshot.daemonConnection,
@@ -3264,6 +3273,7 @@ export class HostRuntimeStore {
   }
 
   private clearHostReplica(serverId: string): void {
+    this.services.forgetRunningChildTools(serverId);
     useSessionStore.getState().clearSession(serverId);
     this.services.clearWorkspaceSetup(serverId);
   }
@@ -3507,6 +3517,14 @@ export class HostRuntimeStore {
     return Promise.all(
       Array.from(this.controllers.values(), (controller) => controller.runProbeCycleNow(options)),
     ).then(() => undefined);
+  }
+
+  invalidateAgentAccess(serverId: string, connection: DaemonConnection) {
+    if (useSessionStore.getState().sessions[serverId]?.connection !== connection) return;
+    this.directorySyncByServer.get(serverId)?.invalidateAgentAccess();
+    this.viewedTimelineOwnerByServer.get(serverId)?.flushAllStreams();
+    this.services.forgetRunningChildTools(serverId);
+    forgetPrompts(serverId, connection);
   }
 
   async refreshAgentDirectory(
