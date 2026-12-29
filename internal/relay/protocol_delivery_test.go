@@ -142,6 +142,35 @@ func TestForcedRestartRejectsPausedReaderAfterReuse(t *testing.T) {
 	}
 }
 
+func TestForcedRestartProtectsQueuedAndLiveSiblingTraffic(t *testing.T) {
+	router, room := Router{}, newSessionRoom()
+	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
+	old, data := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
+	connectPeer(t, room, old, client)
+	connectPeer(t, room, data, server)
+	room.remove(data)
+	old.checkClose(t, 1012)
+
+	first, second := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
+	connectPeer(t, room, first, client)
+	connectPeer(t, room, second, client)
+	send := func(p Peer, value string) {
+		router.Message(t.Context(), room, room.frames, p, client, MessageText, []byte(value))
+	}
+	send(first, "C")
+	send(old, "old queued")
+	send(second, "D")
+	var got []string
+	connectPeer(t, room, recordText("x", &got), server)
+	send(old, "old direct")
+	send(first, "E")
+	room.remove(old)
+	send(second, "F")
+	if !slices.Equal(got, []string{"C", "D", "E", "F"}) {
+		t.Fatalf("eligible siblings delivered %v", got)
+	}
+}
+
 type firstClosePeer struct {
 	*deliveryPeer
 	attempts []StatusCode

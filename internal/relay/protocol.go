@@ -407,6 +407,13 @@ func (b *frameBuffer) ownHead(cid string, q *deliveryQueue) bool {
 
 func (b *frameBuffer) forward(ctx context.Context, room Room, cid string, client Peer, f rawFrame) {
 	b.mu.Lock()
+	// A Go reader can pause after Read while 1012 retires its socket and
+	// a new client takes the ID. The registry shares this queue lock.
+	registry, concurrent := room.(interface{ activeClientLocked(string, Peer) bool })
+	if concurrent && !registry.activeClientLocked(cid, client) {
+		b.mu.Unlock()
+		return
+	}
 	if q := b.queues[cid]; q != nil {
 		// An empty queue fences an ambiguous write that could not fit.
 		ok := len(q.pending) != 0 && b.ownHead(cid, q) && b.retain(cid, &f)
