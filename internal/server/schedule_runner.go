@@ -39,8 +39,8 @@ func (s *Server) scheduleHooks() schedule.Hooks {
 		},
 		ArchiveWorkspace: func(workspaceID string) error {
 			// Interrupted runs on startup: only archive isolated worktree run workspaces automatically;
-			// local workspaces may be owned/reused by the user and must never be archived by restart cleanup.
-			if ws, ok := s.workspaceRecord(workspaceID); !ok || ws.Kind != "worktree" {
+			// a local run can share a checkout whose Git kind is also worktree.
+			if ws, ok := s.workspaceRecord(workspaceID); !ok || ws.IsScheduledLocalRun() || ws.Kind != "worktree" {
 				return nil
 			}
 			_, err := s.archiveWorkspaces(context.Background(), []string{workspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
@@ -77,39 +77,30 @@ func (s *Server) executeScheduledRun(ctx context.Context, sched schedule.StoredS
 		return schedule.ExecutionResult{}, err
 	}
 
-	var ws *store.WorkspaceRecord
-	var createdWorkspace bool
-	var agentID *string
-	defer func() {
-		if ws == nil || !schedule.ShouldArchiveRunWorkspace(agentID, config.ArchiveOnFinish) {
-			return
-		}
-		if createdWorkspace {
-			// The run's own workspace, never the project's: the run created it, and it goes once the run
-			// is over unless the schedule asked to keep it for inspection.
-			_, _ = s.archiveWorkspaces(context.Background(), []string{ws.WorkspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
-			return
-		}
-		if agentID != nil {
-			_ = s.archiveAgentByID(context.Background(), *agentID, "")
-		}
-	}()
-
-	created, ownedByRun, err := s.createScheduleRunWorkspace(ctx, *config, sched.Prompt)
+	ws, err := s.createScheduleRunWorkspace(ctx, *config, sched.Prompt, run.ID)
 	if err != nil {
 		return schedule.ExecutionResult{}, err
 	}
-	ws = &created
-	createdWorkspace = ownedByRun
-	run.RecordWorkspace(ws.WorkspaceID, nil)
+	var agentID *string
+	defer func() {
+		if schedule.ShouldArchiveRunWorkspace(agentID, config.ArchiveOnFinish) {
+			_, _ = s.archiveWorkspaces(context.Background(), []string{ws.WorkspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
+		}
+	}()
 
-	mp, err := s.startScheduledAgent(sched, run.ID, *config, *ws)
+	if err := run.RecordWorkspace(ws.WorkspaceID, nil); err != nil {
+		return schedule.ExecutionResult{}, fmt.Errorf("record workspace %s for run %s: %w", ws.WorkspaceID, run.ID, err)
+	}
+
+	mp, err := s.startScheduledAgent(sched, run.ID, *config, ws)
 	if err != nil {
 		return schedule.ExecutionResult{}, err
 	}
 	id := mp.recordSnapshot().ID
 	agentID = &id
-	run.RecordWorkspace(ws.WorkspaceID, agentID)
+	if err := run.RecordWorkspace(ws.WorkspaceID, agentID); err != nil {
+		return schedule.ExecutionResult{}, fmt.Errorf("record workspace %s for run %s: %w", ws.WorkspaceID, run.ID, err)
+	}
 
 	canceled, err := s.runScheduledTurn(ctx, mp, sched.Prompt)
 	if err != nil {
@@ -189,36 +180,26 @@ func assertScheduleCwdDirectory(cwd string) error {
 	return nil
 }
 
-// createScheduleRunWorkspace resolves or creates the workspace one run works in, reporting
-// whether this run created a fresh workspace (true) or reused an existing active one (false).
-func (s *Server) createScheduleRunWorkspace(ctx context.Context, config schedule.TargetConfig, prompt string) (store.WorkspaceRecord, bool, error) {
+func (s *Server) createScheduleRunWorkspace(ctx context.Context, config schedule.TargetConfig, prompt, runID string) (store.WorkspaceRecord, error) {
 	firstAgentContext := &workspaceFirstAgent{Prompt: prompt}
 	if config.Isolation == "worktree" {
 		ws, _, err := s.createWorktreeWorkspace(ctx, config.Cwd, workspace.WorktreeIntentInput{}, firstAgentContext)
-		if err != nil {
-			return store.WorkspaceRecord{}, false, err
-		}
-		return ws, true, nil
+		return ws, err
 	}
-	if existing, ok := s.findActiveWorkspaceByDirectory(config.Cwd); ok {
-		return existing, false, nil
-	}
-	prj, ws, err := s.createWorkspaceForDirectory(config.Cwd, "")
+	var ws store.WorkspaceRecord
+	err := s.withWorktreeLifecycle(config.Cwd, func() error {
+		var err error
+		ws, err = s.store.CreateScheduledLocalWorkspace(config.Cwd, runID)
+		return err
+	})
 	if err != nil {
-		var conflict *store.WorkspaceConflictError
-		if errors.As(err, &conflict) && conflict.ExistingWorkspaceID != "" {
-			if existing, ok := s.workspaceRecord(conflict.ExistingWorkspaceID); ok && existing.IsActiveOrdinary() {
-				return existing, false, nil
-			}
-		}
-		return store.WorkspaceRecord{}, false, err
+		return store.WorkspaceRecord{}, err
 	}
-	if err := s.adoptWorktreePlacement(ctx, &ws); err != nil {
-		return store.WorkspaceRecord{}, false, err
+	if project, ok := s.projectByID(ws.ProjectID); ok {
+		s.announceProject(project)
+		s.broadcastWorkspaceUpsertStatus(ws, project, createdWorkspaceStatusOverride(firstAgentContext))
 	}
-	s.announceProject(prj)
-	s.broadcastWorkspaceUpsertStatus(ws, prj, createdWorkspaceStatusOverride(firstAgentContext))
-	return ws, true, nil
+	return ws, nil
 }
 
 func (s *Server) findActiveWorkspaceByDirectory(cwd string) (store.WorkspaceRecord, bool) {

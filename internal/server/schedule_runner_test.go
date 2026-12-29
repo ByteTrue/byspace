@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/schedule"
 	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
@@ -37,9 +39,6 @@ func workspaceByID(t *testing.T, srv *Server, id string) store.WorkspaceRecord {
 	return record
 }
 
-// A local-isolation scheduled run reuses the project's active local workspace rather than
-// minting a duplicate, runs the scheduled agent inside it, and archives only the scheduled agent
-// on completion without archiving the workspace itself.
 func TestScheduledRunUsesItsOwnWorkspaceAndConfig(t *testing.T) {
 	srv, project, main := newScheduleTestServer(t)
 	title := "Nightly check"
@@ -75,8 +74,8 @@ func TestScheduledRunUsesItsOwnWorkspaceAndConfig(t *testing.T) {
 	if run.Output == nil || strings.TrimSpace(*run.Output) == "" {
 		t.Fatal("the run recorded no output")
 	}
-	if run.WorkspaceID == nil || *run.WorkspaceID != main.WorkspaceID {
-		t.Fatalf("run workspace = %v, want reused local workspace %s", run.WorkspaceID, main.WorkspaceID)
+	if run.WorkspaceID == nil || *run.WorkspaceID == main.WorkspaceID {
+		t.Fatalf("run workspace = %v, want distinct from %s", run.WorkspaceID, main.WorkspaceID)
 	}
 
 	agent, err := srv.store.GetAgent(*run.AgentID)
@@ -87,18 +86,21 @@ func TestScheduledRunUsesItsOwnWorkspaceAndConfig(t *testing.T) {
 		derefOr(agent.Config.ThinkingOptionID, "") != "high" || derefOr(agent.Config.ModeID, "") != "approval-test" {
 		t.Fatalf("agent config = provider %s %+v", agent.Provider, agent.Config)
 	}
-	if derefOr(agent.Title, "") != "Nightly check" || agent.WorkspaceID != main.WorkspaceID {
+	if derefOr(agent.Title, "") != "Nightly check" || agent.WorkspaceID != *run.WorkspaceID {
 		t.Fatalf("agent title %v workspace %s", agent.Title, agent.WorkspaceID)
 	}
 	if agent.Labels["byspace.schedule-id"] != created.ID || agent.Labels["byspace.schedule-run"] != run.ID {
 		t.Fatalf("agent labels = %v", agent.Labels)
+	}
+	if ws := workspaceByID(t, srv, *run.WorkspaceID); ws.ScheduledRunID != run.ID || ws.ArchivedAt == nil {
+		t.Fatalf("expected archived run workspace: %+v", ws)
 	}
 	if agent.ArchivedAt == nil {
 		t.Fatal("the scheduled agent was not archived when archiveOnFinish defaulted to true")
 	}
 
 	if mainAfter := workspaceByID(t, srv, main.WorkspaceID); mainAfter.ArchivedAt != nil {
-		t.Fatal("the reused local workspace was archived")
+		t.Fatal("the ordinary local workspace was archived")
 	}
 	if got.Status != "active" || *got.NextRunAt != *created.NextRunAt {
 		t.Fatalf("a manual run moved the schedule: %s %v", got.Status, got.NextRunAt)
@@ -149,38 +151,139 @@ func TestScheduledWorktreeRunUsesItsOwnWorkspaceAndArchivesIt(t *testing.T) {
 
 // archiveOnFinish false keeps the scheduled agent (and a newly created run workspace) unarchived.
 func TestScheduledRunKeepsItsWorkspaceWhenAsked(t *testing.T) {
-	srv, project, main := newScheduleTestServer(t)
-	keep := false
+	t.Setenv("BYSPACE_NODE_ENV", "development")
+	home, project := t.TempDir(), t.TempDir()
+	srv := newIsolatedTestServer(t, home)
+	gitInit(t, project)
+	_, main, err := srv.store.CreateWorkspaceForDirectory(project, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinary := store.AgentRecord{
+		ID: newAgentID(), WorkspaceID: main.WorkspaceID, Provider: "mock", Cwd: project,
+		CreatedAt: main.CreatedAt, UpdatedAt: main.CreatedAt, LastStatus: "idle",
+	}
+	if err := srv.store.UpsertAgent(ordinary); err != nil {
+		t.Fatal(err)
+	}
+	dirty := filepath.Join(project, "f.txt")
+	if err := os.WriteFile(dirty, []byte("unfinished edit"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := workspace.Git(t.Context(), project, "worktree", "list", "--porcelain")
+	if err != nil || strings.Count(before, "worktree ") != 1 {
+		t.Fatalf("initial checkout %q: %v", before, err)
+	}
+	archiveOnFinish := false
 	created, err := srv.schedules.Create(schedule.CreateInput{
 		Prompt:  "Summarize the repository",
 		Cadence: schedule.Cadence{Type: "cron", Expression: "0 9 * * *"},
 		Target: schedule.Target{Type: "new-agent", Config: &schedule.TargetConfig{
-			Provider: "mock", Cwd: project, Model: "e2e-fast-stream", ArchiveOnFinish: &keep,
+			Provider: "mock", Cwd: project, Model: "e2e-fast-stream", Isolation: "local", ArchiveOnFinish: &archiveOnFinish,
 		}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	db := store.New(home)
+	launch := srv.startProviderSession
+	srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+		pending, err := db.GetSchedule(created.ID)
+		if err != nil || pending == nil || len(pending.Runs) == 0 {
+			t.Fatalf("before launch: %+v, %v", pending, err)
+		}
+		run := pending.Runs[len(pending.Runs)-1]
+		if run.Status != "running" || run.AgentID != nil || run.WorkspaceID == nil || workspaceByID(t, srv, *run.WorkspaceID).ScheduledRunID != run.ID {
+			t.Fatalf("missing durable ownership before launch: %+v", run)
+		}
+		return launch(cfg)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	got, err := srv.schedules.RunOnce(ctx, created.ID)
+	for range 2 {
+		if _, err := srv.schedules.RunOnce(ctx, created.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved, err := db.GetSchedule(created.ID)
+	if err != nil || saved == nil || len(saved.Runs) != 2 {
+		t.Fatalf("schedule %+v: %v", saved, err)
+	}
+	sessions := map[string]string{main.WorkspaceID: ordinary.ID}
+	for _, run := range saved.Runs {
+		if run.Status != "succeeded" || run.WorkspaceID == nil || run.AgentID == nil {
+			t.Fatalf("run %+v: %s", run, derefOr(run.Error, ""))
+		}
+		ws := workspaceByID(t, srv, *run.WorkspaceID)
+		wrongCheckout := ws.ProjectID != main.ProjectID || ws.Cwd != project
+		ownsFiles := ws.IsBySpaceOwnedDirectory || ws.IsBySpaceOwnedWorktree
+		if sessions[ws.WorkspaceID] != "" || ws.ScheduledRunID != run.ID || wrongCheckout || ownsFiles {
+			t.Fatalf("run %s has wrong checkout or ownership: %+v", run.ID, ws)
+		}
+		sessions[ws.WorkspaceID] = *run.AgentID
+	}
+	for id, agentID := range sessions {
+		agents, err := db.ListByWorkspace(id)
+		if err != nil || len(agents) != 1 || agents[0].ID != agentID || agents[0].ArchivedAt != nil || workspaceByID(t, srv, id).ArchivedAt != nil {
+			t.Fatalf("workspace %s expected active agent %s, got %+v: %v", id, agentID, agents, err)
+		}
+	}
+	if data, err := os.ReadFile(dirty); err != nil || string(data) != "unfinished edit" {
+		t.Fatalf("dirty file %q: %v", data, err)
+	}
+	if after, err := workspace.Git(ctx, project, "worktree", "list", "--porcelain"); err != nil || after != before {
+		t.Fatalf("checkout changed %q: %v", after, err)
+	}
+}
+
+func TestScheduledRunRequiresDurableOwnershipBeforeLaunch(t *testing.T) {
+	t.Setenv("BYSPACE_NODE_ENV", "development")
+	home, project := t.TempDir(), t.TempDir()
+	srv := newIsolatedTestServer(t, home)
+	_, main, err := srv.store.CreateWorkspaceForDirectory(project, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := srv.scheduleHooks()
+	// Lose the admitted record during the ownership write, then restore it
+	// so RunOnce can persist the failure.
+	hooks.Execute = func(ctx context.Context, sched schedule.StoredSchedule, run schedule.RunHandle) (schedule.ExecutionResult, error) {
+		if err := srv.store.DeleteSchedule(sched.ID); err != nil {
+			t.Fatal(err)
+		}
+		result, err := srv.executeScheduledRun(ctx, sched, run)
+		if saveErr := srv.store.SaveSchedule(sched); saveErr != nil {
+			t.Fatal(saveErr)
+		}
+		return result, err
+	}
+	service := schedule.NewService(home, hooks)
+	defer service.Stop()
+	created, err := service.Create(schedule.CreateInput{
+		Prompt: "Do not launch", Cadence: schedule.Cadence{Type: "cron", Expression: "0 9 * * *"},
+		Target: schedule.Target{Type: "new-agent", Config: &schedule.TargetConfig{Cwd: project, Provider: "mock", Model: "e2e-fast-stream"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := service.RunOnce(t.Context(), created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	run := got.Runs[0]
-	if run.Status != "succeeded" || run.WorkspaceID == nil || *run.WorkspaceID != main.WorkspaceID {
-		t.Fatalf("run = %+v", run)
+	if agents, err := srv.store.ListAgentsStrict(); err != nil || len(agents) != 0 {
+		t.Fatalf("agents after lost ownership: %v, %v", agents, err)
 	}
-	if ws := workspaceByID(t, srv, *run.WorkspaceID); ws.ArchivedAt != nil {
-		t.Fatal("the reused workspace was archived although archiveOnFinish is false")
+	if run.Status != "failed" || run.AgentID != nil || !strings.Contains(derefOr(run.Error, ""), run.ID) {
+		t.Fatalf("run %+v: %s", run, derefOr(run.Error, ""))
 	}
-	if agent, err := srv.store.GetAgent(*run.AgentID); err != nil || agent == nil || agent.ArchivedAt != nil {
-		t.Fatalf("expected agent to remain unarchived, got %+v (err=%v)", agent, err)
+	if !workspaceByID(t, srv, main.WorkspaceID).IsActiveOrdinary() {
+		t.Fatal("ordinary workspace changed")
 	}
 }
 
 // A run whose directory is gone ends the schedule; one whose provider fails keeps it, and protects
-// an existing reused local workspace while archiving any newly created run workspace.
+// an existing ordinary local workspace while archiving any newly created run workspace.
 func TestScheduledRunFailures(t *testing.T) {
 	srv, project, main := newScheduleTestServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -215,11 +318,14 @@ func TestScheduledRunFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := got.Runs[0]
-	if got.Status != "active" || run.Status != "failed" || run.WorkspaceID == nil || *run.WorkspaceID != main.WorkspaceID {
+	if got.Status != "active" || run.Status != "failed" || run.WorkspaceID == nil || *run.WorkspaceID == main.WorkspaceID {
 		t.Fatalf("provider failure: %+v", run)
 	}
+	if ws := workspaceByID(t, srv, *run.WorkspaceID); ws.ScheduledRunID != run.ID || ws.ArchivedAt == nil {
+		t.Fatalf("failed launch workspace: %+v", ws)
+	}
 	if ws := workspaceByID(t, srv, main.WorkspaceID); ws.ArchivedAt != nil {
-		t.Fatal("a failed local run archived the reused project workspace")
+		t.Fatal("a failed local run archived the ordinary project workspace")
 	}
 
 	freshDir := t.TempDir()
@@ -239,7 +345,7 @@ func TestScheduledRunFailures(t *testing.T) {
 	if freshRun.WorkspaceID == nil {
 		t.Fatalf("fresh run missing workspace: %+v", freshRun)
 	}
-	if ws := workspaceByID(t, srv, *freshRun.WorkspaceID); ws.ArchivedAt == nil {
+	if ws := workspaceByID(t, srv, *freshRun.WorkspaceID); ws.ArchivedAt == nil || ws.ScheduledRunID != freshRun.ID {
 		t.Fatal("a failed run that created a fresh workspace without an agent should archive that workspace")
 	}
 }
