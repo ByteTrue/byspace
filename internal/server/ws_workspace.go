@@ -560,6 +560,19 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 	deny := func() { s.denyAgentTarget(ctx, sink, req.Type, req.RequestID) }
 	var archived *store.AgentRecord
 	if checker != nil {
+		// Pi uses a session file as its identity. Other providers may use opaque IDs.
+		if spec.Protocol == "pi-rpc" {
+			if !filepath.IsAbs(handle) {
+				deny()
+				return
+			}
+			handle = normalizeAccessScopePath(handle)
+			if handle == "" {
+				deny()
+				return
+			}
+			req.ProviderHandleID = handle
+		}
 		var ok bool
 		archived, ok = checker.importOwner(provider, handle, strings.TrimSpace(req.WorkspaceID))
 		if !ok {

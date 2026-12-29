@@ -222,6 +222,10 @@ func testScopedAgentMutations(t *testing.T, link func(*testing.T, string, string
 	archived("duplicate", run.WorkspaceID)
 	archived("ordinary", ordinary.WorkspaceID)
 	archived("missing", "")
+	relativeID := archived("relative", run.WorkspaceID)
+	if _, _, err := srv.store.UpdateAgent(relativeID, func(rec *store.AgentRecord) bool { rec.Cwd = "~/nested"; return true }); err != nil {
+		t.Fatal(err)
+	}
 	readOnlyID := archived("readonly", run.WorkspaceID)
 	_, pub, key, device := createAccessTestAccountAndDevice(t, ctx, manager, url, "limited", []string{"workspace.read", "workspace.write"})
 	sink := connectionSinkForClientID(t, srv, "limited")
@@ -268,8 +272,12 @@ func testScopedAgentMutations(t *testing.T, link func(*testing.T, string, string
 			t.Fatalf("%s: missing saved Agent: %v", name, err)
 		}
 		correctOwner := rec.WorkspaceID == wantWorkspace && snap["workspaceId"] == wantWorkspace
-		if !correctOwner || rec.ArchivedAt != nil || kind != "agent."+op+".response" {
-			t.Errorf("%s: expected original ownership, got %s", name, kind)
+		if kind != "agent."+op+".response" {
+			t.Errorf("%s: unexpected response %s", name, kind)
+		}
+		activeOwner := correctOwner && rec.ArchivedAt == nil
+		if !activeOwner {
+			t.Errorf("%s: expected active Agent in %s", name, wantWorkspace)
 		}
 		if wantID == "new" {
 			existed := slices.ContainsFunc(before, func(a store.AgentRecord) bool { return a.ID == id })
@@ -307,6 +315,7 @@ func testScopedAgentMutations(t *testing.T, link func(*testing.T, string, string
 	check("import", "other", message{"providerId": "mock", "providerHandleId": "ordinary", "workspaceId": run.WorkspaceID, "cwd": dir}, "")
 	check("resume", "implicit", resume("implicit"), implicit)
 	t.Setenv("HOME", dir)
+	check("resume", "relative", resume("relative"), "")
 	check("create", "create", message{"workspaceId": run.WorkspaceID, "config": message{"provider": "mock", "cwd": "~/nested"}}, "new")
 	// Seed the completed request without submitting a prompt.
 	srv.rememberIdempotentAgent("nested", implicit)
@@ -349,11 +358,17 @@ func testScopedAgentMutations(t *testing.T, link func(*testing.T, string, string
 		t.Errorf("read-only resume: %s %v", kind, err)
 	}
 
-	sendSessionFrame(t, ctx, manager, message{"type": "access.session.set_scope.request", "requestId": "empty", "sessionId": sessionID, "scope": message{"pathPrefixes": []string{}}})
-	if readSessionResponseForRequest(t, ctx, manager, "access.session.set_scope.response", "empty")["updated"] != true {
-		t.Fatal("empty restriction was not applied")
+	// Omission leaves a dimension unrestricted. An explicit empty list denies all.
+	for _, dimension := range []string{"projectIds", "workspaceIds", "pathPrefixes"} {
+		sendSessionFrame(t, ctx, manager, message{
+			"type": "access.session.set_scope.request", "requestId": dimension, "sessionId": sessionID,
+			"scope": message{dimension: []string{}},
+		})
+		if readSessionResponseForRequest(t, ctx, manager, "access.session.set_scope.response", dimension)["updated"] != true {
+			t.Fatalf("empty %s was not applied", dimension)
+		}
+		check("create", "empty-"+dimension, message{"workspaceId": run.WorkspaceID, "config": message{"provider": "mock", "cwd": nested}}, "")
 	}
-	check("create", "empty", message{"workspaceId": run.WorkspaceID, "config": message{"provider": "mock", "cwd": nested}}, "")
 	sink = connectionSinkForClientID(t, srv, "limited")
 	if err := device.Close(websocket.StatusNormalClosure, "reconnect"); err != nil {
 		t.Fatal(err)

@@ -490,7 +490,8 @@ func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool
 			}
 			hasTarget = true
 			// Scoped create binds its effective child directory in the typed handler.
-			if msgType == "agent.create.request" && nestedKey == "config" && key == "cwd" {
+			isCreateDirectory := msgType == "agent.create.request" && nestedKey == "config" && key == "cwd"
+			if isCreateDirectory {
 				continue
 			}
 			candidate := resolveScopePath(nestedCwd, value)
@@ -665,7 +666,7 @@ func (c *scopeChecker) importOwner(provider, handle, requested string) (*store.A
 		if !providerSessionHandleMatches(*rec, provider, handle) {
 			continue
 		}
-		invalid := owner != nil || rec.ArchivedAt == nil || strings.TrimSpace(rec.WorkspaceID) == "" || strings.TrimSpace(rec.Cwd) == ""
+		invalid := owner != nil || rec.ArchivedAt == nil || strings.TrimSpace(rec.WorkspaceID) == "" || !filepath.IsAbs(rec.Cwd)
 		different := requested != "" && requested != rec.WorkspaceID
 		current := nativeProviderHandleMatches(rec.Provider, rec.Persistence, provider, handle) && rec.Persistence.Provider == provider
 		if invalid || different || !current {
