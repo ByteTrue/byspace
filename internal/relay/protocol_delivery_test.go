@@ -315,7 +315,8 @@ func TestRemovedAttachmentCannotTakeOverFailedWrite(t *testing.T) {
 func TestEarlierRemovalKeepsActiveReplacement(t *testing.T) {
 	r, room := Router{}, newSessionRoom()
 	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
-	c, old := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
+	var replies []string
+	c, old := recordText("x", &replies), &deliveryPeer{id: "x"}
 	registerPeer(room, t.Context(), c, client)
 	connectPeer(t, room, old, server)
 	var got []string
@@ -328,12 +329,50 @@ func TestEarlierRemovalKeepsActiveReplacement(t *testing.T) {
 		return nil
 	}}
 	registerPeer(room, t.Context(), current, server)
+	r.Message(t.Context(), room, room.frames, old, server, MessageText, []byte("stale"))
 	r.Message(t.Context(), room, room.frames, c, client, MessageText, []byte("A"))
 	r.Connected(t.Context(), room, room.frames, current, server)
-	c.checkClose(t, 1012)
+	r.Message(t.Context(), room, room.frames, current, server, MessageText, []byte("reply"))
+	old.checkClose(t, 1008)
+	c.checkClose(t, 0)
+	if !slices.Equal(replies, []string{"reply"}) {
+		t.Fatalf("client received %v", replies)
+	}
 	if !slices.Equal(got, []string{"A", "B"}) {
 		t.Fatalf("close %d, replacement got %v", c.closed, got)
 	}
+	room.remove(current)
+	c.checkClose(t, 1012)
+}
+
+func TestDataUpgradeRequiresPublishedReplacementToAvoidRestart(t *testing.T) {
+	room := newSessionRoom()
+	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
+	c := &deliveryPeer{id: "x"}
+	connectPeer(t, room, c, client)
+	old := &replacedPeer{deliveryPeer: &deliveryPeer{id: "x"}}
+	connectPeer(t, room, old, server)
+	old.duringClose = func() { room.remove(old) }
+	connectPeer(t, room, &deliveryPeer{id: "x"}, server)
+	c.checkClose(t, 1012)
+}
+
+func TestDataUpgradeCancellationCannotRetireCurrentPeer(t *testing.T) {
+	room := newSessionRoom()
+	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
+	c := &deliveryPeer{id: "x"}
+	connectPeer(t, room, c, client)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	old := &replacedPeer{deliveryPeer: &deliveryPeer{id: "x"}, duringClose: cancel}
+	connectPeer(t, room, old, server)
+	replacement := &deliveryPeer{id: "x"}
+	if registerPeer(room, ctx, replacement, server) {
+		t.Error("published cancelled data socket")
+	}
+	replacement.checkClose(t, 1001)
+	room.remove(old)
+	c.checkClose(t, 1012)
 }
 
 func TestRetiredServerCannotSendToReusedID(t *testing.T) {

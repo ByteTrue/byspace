@@ -259,7 +259,7 @@ func (r *sessionRoom) add(ctx context.Context, p Peer, conn Connection, lifetime
 	cid := conn.ConnectionID()
 	r.frames.mu.Lock()
 	if conn.meta.ServerData() {
-		if code := r.replaceDataLocked(cid, lifetime); code != 0 {
+		if code := r.replaceDataLocked(ctx, cid, lifetime); code != 0 {
 			r.frames.mu.Unlock()
 			p.Close(code, "Data registration superseded")
 			return false
@@ -296,11 +296,15 @@ func (r *sessionRoom) add(ctx context.Context, p Peer, conn Connection, lifetime
 			}
 		}
 	}
+	if conn.meta.ServerData() {
+		// Retire the verified predecessors only when publishing their
+		// replacement under the same lock. Until then their removal must
+		// still force 1012. They count toward capacity until remove runs.
+		delete(r.tagged, "server:"+cid)
+		r.frames.registerLocked(ctx, cid, p)
+	}
 	for _, tag := range conn.Tags() {
 		r.tagged[tag] = append(r.tagged[tag], p)
-	}
-	if conn.meta.ServerData() {
-		r.frames.registerLocked(ctx, cid, p)
 	}
 	r.frames.mu.Unlock()
 	closeUnboundPeers(unbound)
@@ -322,10 +326,10 @@ func (r *sessionRoom) lifetime(cid string) <-chan struct{} {
 
 // Check before taking the replacement snapshot and again before publication.
 // The channel identifies the entire group of concurrent client sockets.
-func (r *sessionRoom) replaceDataLocked(cid string, lifetime <-chan struct{}) StatusCode {
+func (r *sessionRoom) replaceDataLocked(ctx context.Context, cid string, lifetime <-chan struct{}) StatusCode {
 	eligible := func() bool {
 		departing := lifetime != nil && len(r.tagged["client:"+cid]) == 0
-		return !departing && r.lifetimes[cid] == lifetime
+		return ctx.Err() == nil && !departing && r.lifetimes[cid] == lifetime
 	}
 	if !eligible() {
 		return StatusGoingAway
