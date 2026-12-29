@@ -57,6 +57,11 @@ func (c *commandPort) createTerminal(ctx context.Context, input terminalCreateIn
 		cwd = abs
 	}
 
+	release, err := s.reserveWorkspaceWriterStart(input.WorkspaceID, cwd)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	rows, cols := input.Rows, input.Cols
 	if rows == 0 {
 		rows = 24

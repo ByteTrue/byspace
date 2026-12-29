@@ -2115,7 +2115,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "project.rename.request":
 		s.handleProjectRename(ctx, sink, raw)
 
-	case "project.remove.request":
+	case "workspace.archive.preview.request", "project.remove.preview.request":
+		s.handleArchivePreview(ctx, sink, base.Type, raw)
+	case "project.remove.request", "project.remove.commit.request":
 		s.handleProjectRemove(ctx, sink, raw)
 
 	case "project.icon.set.request", "project.icon.get.request":
@@ -2127,7 +2129,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "project.directory.suggest.request":
 		s.handleDirectorySuggestions(ctx, sink, raw)
 
-	case "workspace.archive.request", "workspace.worktree.archive.request", "workspace.archive.undo.request", "workspace.recovery.restore.request":
+	case "workspace.archive.request", "workspace.archive.commit.request", "workspace.worktree.archive.request", "workspace.archive.undo.request", "workspace.recovery.restore.request":
 		if !s.registerBackgroundGoroutine() {
 			return
 		}

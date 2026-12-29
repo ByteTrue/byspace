@@ -126,7 +126,16 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 	if err != nil {
 		return workspaceOperationResult{err: err}
 	}
-	saved, err := s.commitArchive(ctx, plan, now)
+	var review *archiveReview
+	if op.review != "" {
+		release, err := s.reserveArchiveWriters(plan)
+		if err != nil {
+			return workspaceOperationResult{err: err}
+		}
+		defer release()
+		review = &archiveReview{revision: op.review, discard: force, scope: s.newScopeChecker(op.scope)}
+	}
+	saved, err := s.commitReviewedArchive(ctx, plan, now, review)
 	if err != nil {
 		return workspaceOperationResult{err: err}
 	}
@@ -171,7 +180,14 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 	if target.IsScheduledLocalRun() {
 		return result
 	}
-	result.left = s.removeArchivedWorktree(ctx, target, force)
+	var checkout string
+	if review != nil {
+		if !review.dispose {
+			return result
+		}
+		checkout = review.checkout
+	}
+	result.left = s.removeReviewedWorktree(ctx, target, force, checkout)
 	if target.IsBySpaceOwnedWorktree {
 		_, statErr := os.Stat(target.Cwd)
 		result.removedDirectory = os.IsNotExist(statErr)
@@ -290,6 +306,7 @@ type directoryLeftBehind struct {
 }
 
 type worktreeCleanupTarget struct {
+	checkout string
 	force    bool
 	path     string
 	repoRoot string
@@ -297,6 +314,10 @@ type worktreeCleanupTarget struct {
 
 // removeArchivedWorktree performs one-time archive preparation, then deletes an immutable target.
 func (s *Server) removeArchivedWorktree(ctx context.Context, rec store.WorkspaceRecord, force bool) *directoryLeftBehind {
+	return s.removeReviewedWorktree(ctx, rec, force, "")
+}
+
+func (s *Server) removeReviewedWorktree(ctx context.Context, rec store.WorkspaceRecord, force bool, checkout string) *directoryLeftBehind {
 	ownership := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)
 	if !ownership.Owned {
 		if !rec.IsBySpaceOwnedWorktree {
@@ -306,8 +327,9 @@ func (s *Server) removeArchivedWorktree(ctx context.Context, rec store.Workspace
 		return &directoryLeftBehind{Path: rec.Cwd, Reason: message}
 	}
 	target := worktreeCleanupTarget{
-		path:  filepath.Clean(ownership.Path),
-		force: force,
+		checkout: checkout,
+		path:     filepath.Clean(ownership.Path),
+		force:    force,
 	}
 	if err := s.checkWorktreeCleanupTarget(target); err != nil {
 		if errors.Is(err, errWorktreeStillReferenced) {
@@ -316,6 +338,9 @@ func (s *Server) removeArchivedWorktree(ctx context.Context, rec store.Workspace
 		return &directoryLeftBehind{Path: target.path, Reason: err.Error()}
 	}
 
+	if err := target.checkRevision(ctx); err != nil {
+		return &directoryLeftBehind{Path: target.path, Reason: err.Error()}
+	}
 	resume, err := s.pauseCheckoutProbes(ctx, target.path)
 	defer resume()
 	if err != nil {
@@ -396,24 +421,39 @@ func (s *Server) checkDirectoryWriters(path string) error {
 }
 
 func (s *Server) checkWriters(references func(string) bool) error {
+	return s.checkWritersExcept(references, "", nil)
+}
+
+// Before commit the reviewed sessions still own their checkout. Only those
+// exact sessions may be retired. Pending closes always block disposal.
+func (s *Server) checkWritersExcept(references func(string) bool, workspaceID string, agents map[string]bool) error {
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
 		return errors.New("server is shutting down")
 	}
 	paths := make([]string, 0, len(s.agents)+len(s.pendingArchiveCloses))
-	for _, mp := range s.agents {
-		if mp != nil && mp.session != nil {
+	for id, mp := range s.agents {
+		if !agents[id] && mp != nil && mp.session != nil {
 			paths = append(paths, mp.recordCwd())
 		}
 	}
 	for _, mp := range s.pendingArchiveCloses {
 		paths = append(paths, mp.recordCwd())
 	}
+	for _, term := range s.terminals {
+		if workspaceID != "" && term.WorkspaceID == workspaceID {
+			continue
+		}
+		paths = append(paths, term.Cwd)
+	}
+	for _, closing := range s.pendingTerminalCloses {
+		paths = append(paths, closing.session.Cwd)
+	}
 	s.mu.Unlock()
 	for _, cwd := range paths {
 		if cwd != "" && references(cwd) {
-			return errors.New("an agent is still using this directory")
+			return errors.New("an agent or terminal is still using this directory")
 		}
 	}
 	return nil
@@ -423,11 +463,19 @@ func (s *Server) deleteWorktreeCleanupTarget(ctx context.Context, target worktre
 	deleteWorktree := s.deleteOwnedWorktree
 	if deleteWorktree == nil {
 		deleteWorktree = workspace.RemoveCleanWorktree
+		if target.checkout != "" {
+			return workspace.RemoveReviewedWorktree(ctx, target.repoRoot, target.path, target.force,
+				func() error { return target.checkRevision(ctx) },
+				func() error { return s.checkWorktreeCleanupTarget(target) })
+		}
 		if target.force {
 			deleteWorktree = workspace.DeleteOwnedWorktreeWithGuard
 		}
 	}
 	return deleteWorktree(ctx, target.repoRoot, target.path, func() error {
+		if err := target.checkRevision(ctx); err != nil {
+			return err
+		}
 		return s.checkWorktreeCleanupTarget(target)
 	})
 }

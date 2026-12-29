@@ -577,11 +577,12 @@ type WorkspaceScriptTunnelCloseResponse struct {
 }
 
 type ArchiveWorkspaceResponseMessage struct {
-	Type    string                                 `json:"type"`
-	Payload ArchiveWorkspaceResponseMessagePayload `json:"payload"`
+	Type    string                 `json:"type"`
+	Payload WorkspaceArchiveResult `json:"payload"`
 }
 
-type ArchiveWorkspaceResponseMessagePayload struct {
+type WorkspaceArchiveResult struct {
+	CleanupIncomplete    *bool                         `json:"cleanupIncomplete,omitempty"`
 	RequestId            string                        `json:"requestId"`
 	WorkspaceId          string                        `json:"workspaceId"`
 	ArchivedAt           Nullable[string]              `json:"archivedAt"`
@@ -594,6 +595,38 @@ type ArchiveWorkspaceResponseMessagePayload struct {
 type DirectoryLeftBehind struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+}
+
+type WorkspaceArchivePreviewResponse struct {
+	Type    string                `json:"type"`
+	Payload ArchivePreviewPayload `json:"payload"`
+}
+
+type ArchivePreviewPayload struct {
+	RequestId string           `json:"requestId"`
+	Impact    *ArchiveImpact   `json:"impact,omitempty"`
+	Error     Nullable[string] `json:"error"`
+}
+
+type ArchiveImpact struct {
+	Revision   string                        `json:"revision"`
+	Workspaces []ArchiveImpactWorkspacesItem `json:"workspaces"`
+}
+
+type ArchiveImpactWorkspacesItem struct {
+	WorkspaceId string `json:"workspaceId"`
+	Name        string `json:"name"`
+	Agents      int    `json:"agents"`
+	Running     int    `json:"running"`
+	Terminals   int    `json:"terminals"`
+	Shared      bool   `json:"shared"`
+	Dirty       bool   `json:"dirty"`
+	Dispose     bool   `json:"dispose"`
+}
+
+type WorkspaceArchiveCommitResponse struct {
+	Type    string                 `json:"type"`
+	Payload WorkspaceArchiveResult `json:"payload"`
 }
 
 type WorkspaceArchiveUndoResponseMessage struct {
@@ -688,11 +721,22 @@ type ProjectRemoveResponse struct {
 }
 
 type ProjectRemoveResponsePayload struct {
+	CleanupIncomplete   *bool            `json:"cleanupIncomplete,omitempty"`
 	RequestId           string           `json:"requestId"`
 	ProjectId           string           `json:"projectId"`
 	Accepted            bool             `json:"accepted"`
 	RemovedWorkspaceIds *[]string        `json:"removedWorkspaceIds,omitempty"`
 	Error               Nullable[string] `json:"error"`
+}
+
+type ProjectRemovePreviewResponse struct {
+	Type    string                `json:"type"`
+	Payload ArchivePreviewPayload `json:"payload"`
+}
+
+type ProjectRemoveCommitResponse struct {
+	Type    string                       `json:"type"`
+	Payload ProjectRemoveResponsePayload `json:"payload"`
 }
 
 type WorkspacePinSetResponse struct {
@@ -891,6 +935,19 @@ type ProjectRemoveRequest struct {
 	RequestId string `json:"requestId"`
 }
 
+type ProjectRemovePreviewRequest struct {
+	Type      string `json:"type"`
+	ProjectId string `json:"projectId"`
+	RequestId string `json:"requestId"`
+}
+
+type ProjectRemoveCommitRequest struct {
+	Type      string `json:"type"`
+	ProjectId string `json:"projectId"`
+	RequestId string `json:"requestId"`
+	Review    string `json:"review"`
+}
+
 type WorkspacePinSetRequest struct {
 	Type        string `json:"type"`
 	WorkspaceId string `json:"workspaceId"`
@@ -1073,6 +1130,20 @@ type ArchiveWorkspaceRequest struct {
 	Force       *bool  `json:"force,omitempty"`
 	WorkspaceId string `json:"workspaceId"`
 	RequestId   string `json:"requestId"`
+}
+
+type WorkspaceArchivePreviewRequest struct {
+	Type        string `json:"type"`
+	WorkspaceId string `json:"workspaceId"`
+	RequestId   string `json:"requestId"`
+}
+
+type WorkspaceArchiveCommitRequest struct {
+	Type        string `json:"type"`
+	WorkspaceId string `json:"workspaceId"`
+	RequestId   string `json:"requestId"`
+	Review      string `json:"review"`
+	Force       *bool  `json:"force,omitempty"`
 }
 
 type WorkspaceArchiveUndoRequest struct {

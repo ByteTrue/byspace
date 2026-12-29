@@ -53,7 +53,7 @@ func classifyInbound(raw json.RawMessage) inboundRequest {
 		// Only a later change to the same pane depends on the initial Git read.
 		req.kind, req.diffID = inboundDiff, head.SubscriptionID
 	case "push.register.request", "push.unregister.request",
-		"workspace.archive.request", "workspace.worktree.archive.request", "workspace.archive.undo.request", "workspace.recovery.restore.request",
+		"workspace.archive.request", "workspace.archive.commit.request", "workspace.worktree.archive.request", "workspace.archive.undo.request", "workspace.recovery.restore.request",
 		"file.upload.request", "terminal.create.request", "terminal.subscribe.request", "terminal.list.subscribe.request",
 		"terminal.unsubscribe.request", "terminal.list.unsubscribe.request",
 		"fs.file.subscribe.request":

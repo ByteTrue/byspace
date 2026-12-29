@@ -29,6 +29,24 @@ export const ProjectIconSetRequestSchema = z.object({
   requestId: z.string(),
 });
 
+// Separate RPCs prevent a peer without review support from treating either
+// a preview or a revision-bound commit as an unconditional mutation.
+const ArchiveImpactSchema = z.object({
+  revision: z.string().regex(/^[a-f0-9]{64}$/),
+  workspaces: z.array(
+    z.object({
+      workspaceId: z.string(),
+      name: z.string(),
+      agents: z.number().int().nonnegative(),
+      running: z.number().int().nonnegative(),
+      terminals: z.number().int().nonnegative(),
+      shared: z.boolean(),
+      dirty: z.boolean(),
+      dispose: z.boolean(),
+    }),
+  ),
+});
+
 export const ProjectRemoveRequestSchema = z.object({
   type: z.literal("project.remove.request"),
   projectId: z.string(),
@@ -184,6 +202,7 @@ export const ProjectIconSetResponseSchema = z.object({
 });
 
 export const ProjectRemoveResponsePayloadSchema = z.object({
+  cleanupIncomplete: z.boolean().optional(),
   requestId: z.string(),
   projectId: z.string(),
   accepted: z.boolean(),
@@ -908,17 +927,64 @@ export const WorkspaceArchiveUndoResponseMessageSchema = z.object({
   }),
 });
 
+const WorkspaceArchiveResultSchema = z.object({
+  cleanupIncomplete: z.boolean().optional(),
+  requestId: z.string(),
+  workspaceId: z.string(),
+  archivedAt: z.string().nullable(),
+  error: z.string().nullable(),
+  requiresConfirmation: z.boolean(),
+  canceled: z.boolean().optional(),
+  directoryLeftBehind: DirectoryLeftBehindSchema.nullable(),
+});
 export const ArchiveWorkspaceResponseMessageSchema = z.object({
   type: z.literal("workspace.archive.response"),
-  payload: z.object({
-    requestId: z.string(),
-    workspaceId: z.string(),
-    archivedAt: z.string().nullable(),
-    error: z.string().nullable(),
-    requiresConfirmation: z.boolean(),
-    canceled: z.boolean().optional(),
-    directoryLeftBehind: DirectoryLeftBehindSchema.nullable(),
-  }),
+  payload: WorkspaceArchiveResultSchema,
+});
+
+const ArchivePreviewPayloadSchema = z.object({
+  requestId: z.string(),
+  impact: ArchiveImpactSchema.optional(),
+  error: z.string().nullable(),
+});
+export const WorkspaceArchivePreviewRequestSchema = z.object({
+  type: z.literal("workspace.archive.preview.request"),
+  workspaceId: z.string(),
+  requestId: z.string(),
+});
+export const WorkspaceArchivePreviewResponseSchema = z.object({
+  type: z.literal("workspace.archive.preview.response"),
+  payload: ArchivePreviewPayloadSchema,
+});
+export const WorkspaceArchiveCommitRequestSchema = z.object({
+  type: z.literal("workspace.archive.commit.request"),
+  workspaceId: z.string(),
+  requestId: z.string(),
+  review: z.string().regex(/^[a-f0-9]{64}$/),
+  force: z.boolean().optional(),
+});
+export const WorkspaceArchiveCommitResponseSchema = z.object({
+  type: z.literal("workspace.archive.commit.response"),
+  payload: WorkspaceArchiveResultSchema,
+});
+export const ProjectRemovePreviewRequestSchema = z.object({
+  type: z.literal("project.remove.preview.request"),
+  projectId: z.string(),
+  requestId: z.string(),
+});
+export const ProjectRemovePreviewResponseSchema = z.object({
+  type: z.literal("project.remove.preview.response"),
+  payload: ArchivePreviewPayloadSchema,
+});
+export const ProjectRemoveCommitRequestSchema = z.object({
+  type: z.literal("project.remove.commit.request"),
+  projectId: z.string(),
+  requestId: z.string(),
+  review: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export const ProjectRemoveCommitResponseSchema = z.object({
+  type: z.literal("project.remove.commit.response"),
+  payload: ProjectRemoveResponsePayloadSchema,
 });
 
 export const WorkspaceCreateResponseSchema = z.object({

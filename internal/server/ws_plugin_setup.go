@@ -224,6 +224,12 @@ func (s *Server) runWorkspaceSetup(workspaceID, cwd, branch string, commands []s
 }
 
 func (s *Server) reserveWorkspaceSetup(workspaceID string) (*workspaceSetupRun, error) {
+	// Bridge admission to setupRuns registration, which preview checks.
+	release, err := s.reserveWorkspaceWriterStart(workspaceID, "")
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.idleRestartCommitted {
@@ -487,6 +493,11 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 	if err != nil {
 		return nil, err
 	}
+	release, err := s.reserveWorkspaceWriterStart(workspaceID, cwd)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	configs := workspace.ReadScriptConfigs(cwd)
 	scriptCfg, ok := configs[name]
 	if !ok {
