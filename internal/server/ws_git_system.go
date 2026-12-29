@@ -413,11 +413,13 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 	case "checkout.pull.request":
 		var refreshBranches bool
 		err := workspace.WithCheckoutMutation(ctx, base.Cwd, func() error {
-			pullErr := workspace.Pull(ctx, base.Cwd)
+			if err := workspace.Pull(ctx, base.Cwd); err != nil {
+				return err
+			}
 			refs, nonRemote, fetchErr := workspace.FetchRemote(ctx, base.Cwd)
 			changed := len(refs) > 0 || nonRemote
 			refreshBranches = fetchErr == nil && changed
-			return pullErr
+			return nil
 		})
 		// A pull can move remote-tracking branches. Push the new set so an open branch picker
 		// does not keep offering a branch that was pruned. `checkout.pull.response` has no
@@ -430,7 +432,6 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 				"occupiedBranches": s.occupiedBranchesForCwd(ctx, base.Cwd),
 				"error":            nil,
 			})
-			s.broadcastCheckoutStatusUpdate(ctx, base.Cwd)
 		}
 		var errObj any
 		if err != nil {
@@ -442,6 +443,9 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			"error":     errObj,
 			"requestId": base.RequestID,
 		})
+		if err == nil {
+			s.broadcastCheckoutStatusUpdate(ctx, base.Cwd)
+		}
 
 	case "checkout.merge.request", "checkout.merge_from_base.request":
 		var req struct {

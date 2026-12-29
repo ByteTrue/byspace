@@ -255,9 +255,10 @@ func runGit(ctx context.Context, cwd string, args ...string) (string, error) {
 }
 
 type gitCommandError struct {
-	err     error
-	stderr  string
-	message string
+	err          error
+	stderr       string
+	message      string
+	pullConflict bool
 }
 
 func (e *gitCommandError) Error() string {
@@ -303,15 +304,21 @@ func runGitInputMode(ctx context.Context, cwd, input string, trimSpace bool, arg
 	err := cmd.Run()
 	if err != nil {
 		stderrMsg := strings.TrimSpace(stderr.String())
+		// Fetch can relay another process's diagnostics on stderr. Require
+		// local conflict output before considering automatic pull recovery.
+		pullConflict := len(args) > 0 && args[0] == "pull" && bytes.Contains(out.Bytes(), []byte("CONFLICT ("))
+		if pullConflict && stderrMsg == "" {
+			stderrMsg = strings.TrimSpace(out.String())
+		}
 		if cctx.Err() != nil {
 			reason := "timed out"
 			if errors.Is(cctx.Err(), context.Canceled) {
 				reason = "was canceled"
 			}
 			message := fmt.Sprintf("git %s %s after %s", strings.Join(args, " "), reason, time.Since(startedAt).Round(time.Millisecond))
-			err = &gitCommandError{err: cctx.Err(), stderr: stderrMsg, message: message}
+			err = &gitCommandError{err: cctx.Err(), stderr: stderrMsg, message: message, pullConflict: pullConflict}
 		} else if stderrMsg != "" {
-			err = &gitCommandError{err: err, stderr: stderrMsg}
+			err = &gitCommandError{err: err, stderr: stderrMsg, pullConflict: pullConflict}
 		}
 	}
 	traceGitCommand(cwd, args, startedAt, time.Since(startedAt), out.String(), err)
@@ -1519,10 +1526,107 @@ func maxInt64(left, right int64) int64 {
 	return right
 }
 
-// Pull runs `git pull`.
+// A rebase can itself be replaying a merge. Check the enclosing operation first.
+func pullOperation(dir string) (string, error) {
+	for _, marker := range []struct{ path, operation string }{
+		{"rebase-merge", "rebase"},
+		{"rebase-apply/applying", "git am"},
+		{"rebase-apply", "rebase"},
+		{"MERGE_HEAD", "merge"},
+	} {
+		_, err := os.Lstat(filepath.Join(dir, marker.path))
+		if err == nil {
+			return marker.operation, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+	}
+	return "", nil
+}
+
+// Pull runs inside the caller's repository mutation gate.
 func Pull(ctx context.Context, cwd string) error {
-	_, err := runGit(ctx, cwd, "pull", "--no-edit")
-	return err
+	dir, _, err := ResolveGitDirs(ctx, cwd)
+	if err != nil {
+		return err
+	}
+	pending, err := pullOperation(dir)
+	if err != nil {
+		return err
+	}
+	if pending != "" {
+		return fmt.Errorf("Finish or abort the current %s before pulling.", pending)
+	}
+	branch, err := runGit(ctx, cwd, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil {
+		return fmt.Errorf("Cannot pull without a current branch: %w", err)
+	}
+	head, err := runGit(ctx, cwd, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return err
+	}
+	_, err = runGit(ctx, cwd, "pull", "--no-edit")
+	if err == nil {
+		return nil
+	}
+
+	// Cancellation can arrive after Git has written the conflict. Keep the gate
+	// through bounded recovery, even if the requesting session has gone away.
+	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitMutationTimeout)
+	defer cancel()
+	operation, checkErr := pullOperation(dir)
+	if checkErr != nil {
+		return fmt.Errorf("%w (cannot check pull state: %v)", err, checkErr)
+	}
+	if operation == "" {
+		return err
+	}
+	if !ownsPullConflict(recovery, cwd, dir, branch, head, operation, err) {
+		return fmt.Errorf("%w. Inspect the current %s before retrying", err, operation)
+	}
+	if _, abortErr := runGit(recovery, cwd, operation, "--abort"); abortErr != nil {
+		return fmt.Errorf("%w. Could not abort %s: %v", err, operation, abortErr)
+	}
+	return fmt.Errorf("Pull conflict. Aborted the %s. Resolve the divergence before retrying: %w", operation, err)
+}
+
+// A new marker alone is insufficient. An external Git process can start its
+// own operation while pull is fetching. Require this command's conflict output
+// and match both ends of the operation in this exact worktree.
+func ownsPullConflict(ctx context.Context, cwd, dir, branch, head, operation string, pullErr error) bool {
+	var failure *gitCommandError
+	if !errors.As(pullErr, &failure) || !failure.pullConflict {
+		return false
+	}
+	current, _, err := ResolveGitDirs(ctx, cwd)
+	if err != nil || current != dir {
+		return false
+	}
+	read := func(path string) string {
+		data, err := os.ReadFile(filepath.Join(dir, path))
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(data))
+	}
+	fetched, rest, ok := strings.Cut(read("FETCH_HEAD"), "\t")
+	if !ok || fetched == "" || !strings.HasPrefix(rest, "\t") {
+		return false
+	}
+	switch operation {
+	case "merge":
+		return read("HEAD") == "ref: "+branch && read("ORIG_HEAD") == head &&
+			read("MERGE_HEAD") == fetched
+	case "rebase":
+		for _, backend := range []string{"rebase-merge/", "rebase-apply/"} {
+			if read(backend+"orig-head") == head && read(backend+"head-name") == branch &&
+				read(backend+"onto") == fetched {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Merge runs `git merge <ref>`.
