@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net"
 	"os"
 	"runtime"
 	"testing"
@@ -105,7 +106,18 @@ func TestAllocatePortFromScriptValidates(t *testing.T) {
 
 func TestAllocateFromRangeSkipsReservation(t *testing.T) {
 	a := newServicePortAllocator()
-	window := PortRange{Start: 42000, End: 42100}
+	// Hold one ephemeral port while finding a distinct second candidate.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := ln.Addr().(*net.TCPAddr).Port
+	right, err := pickFreePort()
+	ln.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := PortRange{Start: min(left, right), End: max(left, right)}
 	first, err := a.AllocateFromRange(&workspaceScript{Name: "api"}, window, 0)
 	if err != nil {
 		t.Fatal(err)

@@ -107,14 +107,20 @@ func assertServicePort(t *testing.T, p map[string]any, port int) {
 	}
 }
 
+func seedRangeAndPortScript(t *testing.T, f scriptRPCFixture, port int) (string, string) {
+	t.Helper()
+	alpha := seedPortService(t, f, t.TempDir(), map[string]any{"portRange": strconv.Itoa(port)})
+	beta := seedPortService(t, f, t.TempDir(), map[string]any{"portScript": portCommand(t, port)})
+	return alpha, beta
+}
+
 func TestWorkspaceScriptPortRangeOwnership(t *testing.T) {
 	f := newScriptRPCFixture(t)
 	port, err := pickFreePort()
 	if err != nil {
 		t.Fatal(err)
 	}
-	alpha := seedPortService(t, f, t.TempDir(), map[string]any{"portRange": strconv.Itoa(port)})
-	beta := seedPortService(t, f, t.TempDir(), map[string]any{"portScript": portCommand(t, port)})
+	alpha, beta := seedRangeAndPortScript(t, f, port)
 	f.send(f.first, alpha, "start")
 	assertServicePort(t, f.receive(f.first, "start"), port)
 	f.send(f.second, beta, "start")
@@ -175,8 +181,7 @@ func TestWorkspaceScriptPortExternalListener(t *testing.T) {
 	}
 	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
-	alpha := seedPortService(t, f, t.TempDir(), map[string]any{"portRange": strconv.Itoa(port)})
-	beta := seedPortService(t, f, t.TempDir(), map[string]any{"portScript": portCommand(t, port)})
+	alpha, beta := seedRangeAndPortScript(t, f, port)
 	f.send(f.first, alpha, "start")
 	p := f.receive(f.first, "start")
 	assertPortRejection(t, p, "no free port")
