@@ -16,7 +16,7 @@ import { removeProjectFromHosts } from "@/projects/project-remove";
 import { ProjectRemoveModal } from "@/projects/project-remove-modal";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import type { ActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
-import { confirmDialog } from "@/utils/confirm-dialog";
+import { confirmProjectRemoval, removalProblem } from "@/projects/project-removal-confirmation";
 import { NO_PROJECT_VIEW_KEY } from "@/projects/workspace-structure";
 import { buildNewWorkspaceRoute, buildProjectSettingsRoute } from "@/utils/host-routes";
 import { buildProjectRowPathLines } from "@/sidebar/project-row-cue";
@@ -359,26 +359,16 @@ export const ProjectBlock = memo(function ProjectBlock({
       return;
     }
     void (async () => {
-      const confirmed = await confirmDialog({
-        title: t("sidebar.project.confirmations.removeTitle"),
-        message: t("sidebar.project.confirmations.removeMessage", {
-          projectName: displayName,
-        }),
-        confirmLabel: t("sidebar.project.confirmations.removeConfirm"),
-        cancelLabel: t("sidebar.project.confirmations.cancel"),
-        destructive: true,
-      });
-      if (!confirmed) return;
       setIsRemoving(true);
       try {
         const outcome = await removeProjectFromHosts({
           targets: removeTargets,
+          confirm: confirmProjectRemoval(displayName),
           getDaemonConnection: (serverId) =>
             getHostRuntimeStore().getDaemonConnection(serverId)?.workspaceGit ?? null,
         });
-        if (outcome.kind === "host_disconnected")
-          toast.error(t("sidebar.project.toasts.hostDisconnected"));
-        else if (outcome.kind === "failed") toast.error(t("sidebar.project.toasts.removeFailed"));
+        const problem = removalProblem(outcome);
+        if (problem) toast.error(problem);
       } catch (error) {
         toast.error(
           error instanceof Error ? error.message : t("sidebar.project.toasts.removeFailed"),

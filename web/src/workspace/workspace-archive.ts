@@ -46,10 +46,37 @@ export interface WorkspaceArchiveConnection {
   archiveWorkspace: (
     workspaceId: string,
     requestId?: string,
-    options?: { force?: boolean },
+    options?: { force?: boolean; review?: string },
   ) => Promise<
-    Pick<ArchivePayload, "requiresConfirmation" | "canceled" | "error" | "directoryLeftBehind">
+    Pick<
+      ArchivePayload,
+      | "requiresConfirmation"
+      | "canceled"
+      | "error"
+      | "directoryLeftBehind"
+      | "impact"
+      | "cleanupIncomplete"
+    >
   >;
+}
+
+export async function inspectWorkspaceArchive(
+  connection: WorkspaceArchiveConnection,
+  workspaceId: string,
+) {
+  const { impact, error } = await connection.archiveWorkspace(workspaceId, undefined, {
+    review: "preview",
+  });
+  const item = impact?.workspaces[0];
+  if (
+    error ||
+    !impact ||
+    !item ||
+    item.workspaceId !== workspaceId ||
+    impact.workspaces.length !== 1
+  )
+    throw new Error(i18n.t("workspace.git.actions.archiveWarning.inspectFailed"));
+  return { item, review: impact.revision, force: item.dispose && item.dirty };
 }
 
 export interface WorkspaceArchiveUndoConnection {
@@ -71,7 +98,11 @@ export interface OptimisticWorkspaceArchiveSnapshot {
 }
 
 export type WorkspaceArchiveOutcome =
-  | { status: "archived"; directoryLeftBehind: WorkspaceDirectoryLeftBehind | null }
+  | {
+      status: "archived";
+      cleanupIncomplete?: boolean;
+      directoryLeftBehind: WorkspaceDirectoryLeftBehind | null;
+    }
   | { status: "unknown" }
   | { status: "canceled" };
 
@@ -193,6 +224,7 @@ export function beginOptimisticWorkspaceArchive(input: {
   connection: WorkspaceArchiveConnection;
   workspace: WorkspaceArchiveTarget;
   force?: boolean;
+  review?: string;
 }): OptimisticWorkspaceArchive {
   const snapshot = hideWorkspaceOptimistically(input.workspace);
   const isCurrent = () => revisions.get(archiveKey(input.workspace)) === snapshot.revision;
@@ -201,7 +233,7 @@ export function beginOptimisticWorkspaceArchive(input: {
       const payload = await input.connection.archiveWorkspace(
         input.workspace.workspaceId,
         snapshot.archiveRequestId,
-        { force: input.force },
+        { force: input.force, ...(input.review ? { review: input.review } : {}) },
       );
       if (!isCurrent()) return { status: "canceled" };
       if (payload.canceled) {
@@ -215,7 +247,11 @@ export function beginOptimisticWorkspaceArchive(input: {
         queryKey: agentHistoryQueryKey(input.workspace.serverId),
       });
       void queryClient.invalidateQueries({ queryKey: allAgentHistoryQueryRootKey() });
-      return { status: "archived", directoryLeftBehind: payload.directoryLeftBehind };
+      return {
+        status: "archived",
+        directoryLeftBehind: payload.directoryLeftBehind,
+        ...(payload.cleanupIncomplete ? { cleanupIncomplete: true } : {}),
+      };
     } catch (error) {
       if (!isCurrent()) return { status: "canceled" };
       if (error instanceof WorkspaceArchiveRejectedError) {

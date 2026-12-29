@@ -1,0 +1,278 @@
+package server
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/workspace"
+)
+
+const previewArchive = "preview"
+
+var errReviewChanged = errors.New("Archive impact changed. Review it again before continuing.")
+
+// The same scoped RPC handles inspection and execution. A malformed review must
+// never fall through to the unreviewed command used by noninteractive callers.
+func parseArchiveReview(raw json.RawMessage, force bool) (string, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return "", err
+	}
+	for key := range fields {
+		switch key {
+		case "type", "workspaceId", "projectId", "requestId", "force", "review":
+		default:
+			return "", errors.New("Unexpected archive request field")
+		}
+	}
+	data, ok := fields["review"]
+	if !ok {
+		return "", nil
+	}
+	var review string
+	if json.Unmarshal(data, &review) == nil {
+		if review == previewArchive && !force {
+			return review, nil
+		}
+		if b, err := hex.DecodeString(review); err == nil && len(b) == sha256.Size {
+			return review, nil
+		}
+	}
+	return "", errors.New("Invalid archive review")
+}
+
+type archiveImpact struct {
+	Revision   string            `json:"revision"`
+	Workspaces []workspaceImpact `json:"workspaces"`
+}
+
+type workspaceImpact struct {
+	WorkspaceID string `json:"workspaceId"`
+	Name        string `json:"name"`
+	Agents      int    `json:"agents"`
+	Running     int    `json:"running"`
+	Terminals   int    `json:"terminals"`
+	Dirty       bool   `json:"dirty"`
+	Shared      bool   `json:"shared"`
+	Dispose     bool   `json:"dispose"`
+	checkout    string
+}
+
+// Only expose the selected Workspaces and aggregate counts. Writer identities
+// and checkout details stay on the host and invalidate a stale confirmation.
+func (s *Server) inspectArchive(ctx context.Context, plan store.ArchivePlan, scope *scopeChecker) (*archiveImpact, error) {
+	records, err := s.store.ListWorkspaces()
+	if err != nil {
+		return nil, err
+	}
+	impact := &archiveImpact{Workspaces: make([]workspaceImpact, 0, len(plan.Workspaces))}
+	revision := sha256.New()
+	encode := json.NewEncoder(revision)
+	if plan.Project != nil {
+		_ = encode.Encode([]string{plan.Project.ProjectID, plan.Project.RootPath, plan.Project.DisplayName, plan.Project.CreatedAt})
+	}
+	targets := slices.Clone(plan.Workspaces)
+	slices.SortFunc(targets, func(a, b store.WorkspaceRecord) int { return strings.Compare(a.WorkspaceID, b.WorkspaceID) })
+	for _, w := range targets {
+		item := workspaceImpact{WorkspaceID: w.WorkspaceID, Name: w.DisplayName}
+		owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), w.Cwd)
+		root := w.Cwd
+		if owned.Owned {
+			root = owned.Path
+		}
+		if scope != nil && (!scope.allowsWorkspaceFields(w.WorkspaceID, w.ProjectID, w.Cwd) || !scope.allowsPath(root)) {
+			return nil, errors.New("Cannot inspect this Workspace")
+		}
+		others := slices.DeleteFunc(slices.Clone(records), func(r store.WorkspaceRecord) bool { return r.WorkspaceID == w.WorkspaceID })
+		item.Shared = worktreeStillReferenced(others, root)
+		if owned.Owned && workspace.IsWorktreeCheckoutPresent(root) && !w.IsScheduledLocalRun() {
+			item.Dispose = plan.Project == nil && !item.Shared
+			item.checkout, item.Dirty, err = inspectArchiveCheckout(ctx, root)
+			if err != nil {
+				return nil, errors.New("Cannot inspect Worktree changes. Check the checkout and retry.")
+			}
+		}
+		var writers []string
+		for _, a := range plan.Agents {
+			if a.WorkspaceID != w.WorkspaceID {
+				continue
+			}
+			item.Agents++
+			s.mu.Lock()
+			mp := s.agents[a.ID]
+			busy := mp != nil && (mp.admittedPrompts > 0 || mp.transition.Load() != nil)
+			s.mu.Unlock()
+			turnID := ""
+			if mp != nil {
+				latest, _ := mp.turns.lookup("")
+				if latest.state == turnRunning {
+					busy = true
+					turnID = latest.id
+				}
+			}
+			if busy {
+				item.Running++
+			}
+			writers = append(writers, fmt.Sprintf("agent:%s:%t:%s", a.ID, busy, turnID))
+		}
+		s.mu.Lock()
+		for _, term := range s.terminals {
+			if term.WorkspaceID == w.WorkspaceID {
+				item.Terminals++
+				writers = append(writers, "terminal:"+term.ID)
+			}
+		}
+		s.mu.Unlock()
+		slices.Sort(writers)
+		_ = encode.Encode([]any{w.ProjectID, w.Cwd, w.CreatedAt, w.ScheduledRunID, w.UntrustedSource, w.ApprovedSource, root, item.checkout, item, writers})
+		impact.Workspaces = append(impact.Workspaces, item)
+	}
+	impact.Revision = hex.EncodeToString(revision.Sum(nil))
+	return impact, nil
+}
+
+// Porcelain v2 includes HEAD and index object IDs. A second edit to the
+// same dirty file leaves its status unchanged, so include the worktree bytes.
+func inspectArchiveCheckout(ctx context.Context, path string) (string, bool, error) {
+	status, err := workspace.GitRawOutput(ctx, path, "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none")
+	if err != nil {
+		return "", false, err
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return "", false, err
+	}
+	defer root.Close()
+	digest := sha256.New()
+	io.WriteString(digest, status)
+	dirty := false
+	for line := range strings.SplitSeq(status, "\x00") {
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		dirty = true
+		if ctx.Err() != nil {
+			return "", false, ctx.Err()
+		}
+		fields := strings.SplitN(line, " ", 9)
+		var name string
+		switch {
+		case strings.HasPrefix(line, "? "):
+			name = line[2:]
+		case len(fields) == 9 && fields[0] == "1":
+			name = fields[8]
+		default:
+			return "", false, errors.New("unresolved worktree changes")
+		}
+		info, err := root.Lstat(name)
+		if errors.Is(err, os.ErrNotExist) && fields[0] == "1" && strings.Contains(fields[1], "D") {
+			continue
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if !info.Mode().IsRegular() {
+			return "", false, errors.New("cannot verify changed file")
+		}
+		f, err := root.Open(name)
+		if err != nil {
+			return "", false, err
+		}
+		sum := sha256.New()
+		_, err = io.Copy(sum, f)
+		f.Close()
+		if err != nil {
+			return "", false, err
+		}
+		digest.Write(sum.Sum(nil))
+	}
+	return hex.EncodeToString(digest.Sum(nil)), dirty, nil
+}
+
+func (s *Server) previewWorkspaceArchive(ctx context.Context, id string, scope *scopeChecker) (*archiveImpact, error) {
+	w, ok := s.workspaceRecord(id)
+	if !ok || w.ArchivedAt != nil {
+		return nil, errors.New("Workspace unavailable")
+	}
+	plan, err := s.store.PlanWorkspaceArchive([]store.WorkspaceRecord{w}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return s.inspectArchive(ctx, plan, scope)
+}
+
+// Set the cleanup decision only after the selected Agents are reserved. A
+// retained shared checkout cannot become disposable while shutdown runs.
+type archiveReview struct {
+	scope    *scopeChecker
+	revision string
+	discard  bool
+	dispose  bool
+	checkout string
+}
+
+func (s *Server) checkArchiveReview(ctx context.Context, plan store.ArchivePlan, review *archiveReview) error {
+	records, err := s.store.ListWorkspaces()
+	if err != nil {
+		return err
+	}
+	var current []store.WorkspaceRecord
+	for _, w := range records {
+		if w.ArchivedAt != nil {
+			continue
+		}
+		if plan.Project != nil {
+			if w.ProjectID == plan.Project.ProjectID {
+				current = append(current, w)
+			}
+		} else if w.WorkspaceID == plan.Workspaces[0].WorkspaceID {
+			current = append(current, w)
+		}
+	}
+	fresh, err := s.store.PlanWorkspaceArchive(current, plan.Project)
+	if err != nil {
+		return err
+	}
+	impact, err := s.inspectArchive(ctx, fresh, review.scope)
+	if err != nil {
+		return err
+	}
+	if impact.Revision != review.revision {
+		return errReviewChanged
+	}
+	if plan.Project == nil {
+		if len(impact.Workspaces) != 1 {
+			return errReviewChanged
+		}
+		item := impact.Workspaces[0]
+		if review.discard != (item.Dispose && item.Dirty) {
+			return errReviewChanged
+		}
+		review.dispose = item.Dispose
+		review.checkout = item.checkout
+	}
+	return nil
+}
+
+func (target worktreeCleanupTarget) checkRevision(ctx context.Context) error {
+	if target.checkout == "" {
+		return nil
+	}
+	if _, err := os.Stat(target.path); os.IsNotExist(err) {
+		return nil
+	}
+	current, _, err := inspectArchiveCheckout(ctx, target.path)
+	if err != nil || current != target.checkout {
+		return errReviewChanged
+	}
+	return nil
+}

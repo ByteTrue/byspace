@@ -430,6 +430,7 @@ test.describe("Sidebar project grouping", () => {
     );
     await expect(removeSecondaryBtn).toBeVisible();
     await removeSecondaryBtn.click();
+    await page.getByTestId("confirm-dialog-confirm").click();
     await expect(removeModal).not.toBeVisible();
 
     // After removing from secondary host, the project still exists with primary host's workspace.

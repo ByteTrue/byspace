@@ -582,6 +582,8 @@ type ArchiveWorkspaceResponseMessage struct {
 }
 
 type ArchiveWorkspaceResponseMessagePayload struct {
+	Impact               *ArchiveImpact                `json:"impact,omitempty"`
+	CleanupIncomplete    *bool                         `json:"cleanupIncomplete,omitempty"`
 	RequestId            string                        `json:"requestId"`
 	WorkspaceId          string                        `json:"workspaceId"`
 	ArchivedAt           Nullable[string]              `json:"archivedAt"`
@@ -589,6 +591,22 @@ type ArchiveWorkspaceResponseMessagePayload struct {
 	RequiresConfirmation bool                          `json:"requiresConfirmation"`
 	Canceled             *bool                         `json:"canceled,omitempty"`
 	DirectoryLeftBehind  Nullable[DirectoryLeftBehind] `json:"directoryLeftBehind"`
+}
+
+type ArchiveImpact struct {
+	Revision   string                        `json:"revision"`
+	Workspaces []ArchiveImpactWorkspacesItem `json:"workspaces"`
+}
+
+type ArchiveImpactWorkspacesItem struct {
+	WorkspaceId string `json:"workspaceId"`
+	Name        string `json:"name"`
+	Agents      int    `json:"agents"`
+	Running     int    `json:"running"`
+	Terminals   int    `json:"terminals"`
+	Shared      bool   `json:"shared"`
+	Dirty       bool   `json:"dirty"`
+	Dispose     bool   `json:"dispose"`
 }
 
 type DirectoryLeftBehind struct {
@@ -688,6 +706,8 @@ type ProjectRemoveResponse struct {
 }
 
 type ProjectRemoveResponsePayload struct {
+	Impact              *ArchiveImpact   `json:"impact,omitempty"`
+	CleanupIncomplete   *bool            `json:"cleanupIncomplete,omitempty"`
 	RequestId           string           `json:"requestId"`
 	ProjectId           string           `json:"projectId"`
 	Accepted            bool             `json:"accepted"`
@@ -886,9 +906,10 @@ type ProjectIconSourceUpload struct {
 }
 
 type ProjectRemoveRequest struct {
-	Type      string `json:"type"`
-	ProjectId string `json:"projectId"`
-	RequestId string `json:"requestId"`
+	Type      string  `json:"type"`
+	Review    *string `json:"review,omitempty"`
+	ProjectId string  `json:"projectId"`
+	RequestId string  `json:"requestId"`
 }
 
 type WorkspacePinSetRequest struct {
@@ -1069,10 +1090,11 @@ const (
 )
 
 type ArchiveWorkspaceRequest struct {
-	Type        string `json:"type"`
-	Force       *bool  `json:"force,omitempty"`
-	WorkspaceId string `json:"workspaceId"`
-	RequestId   string `json:"requestId"`
+	Type        string  `json:"type"`
+	Review      *string `json:"review,omitempty"`
+	Force       *bool   `json:"force,omitempty"`
+	WorkspaceId string  `json:"workspaceId"`
+	RequestId   string  `json:"requestId"`
 }
 
 type WorkspaceArchiveUndoRequest struct {

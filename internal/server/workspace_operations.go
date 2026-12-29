@@ -24,6 +24,8 @@ var errStaleArchiveUndo = errors.New("this Undo does not match the current archi
 
 type workspaceOperation struct {
 	archiveID string
+	review    string
+	scope     *sessionAccessScope
 	ids       []string
 	path      string
 	kind      workspaceOperationKind
@@ -164,7 +166,7 @@ func (s *Server) queueWorkspaceOperation(ctx context.Context, op *workspaceOpera
 			if kind == undoOperation && previous.archiveID != archiveID {
 				return stale
 			}
-			if previous.force != op.force || previous.directoryToRemove != op.directoryToRemove {
+			if previous.review != op.review || previous.force != op.force || previous.directoryToRemove != op.directoryToRemove {
 				return func() workspaceOperationResult {
 					return workspaceOperationResult{err: errors.New("archive with different confirmation settings already in progress")}
 				}

@@ -126,7 +126,11 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 	if err != nil {
 		return workspaceOperationResult{err: err}
 	}
-	saved, err := s.commitArchive(ctx, plan, now)
+	var review *archiveReview
+	if op.review != "" {
+		review = &archiveReview{revision: op.review, discard: force, scope: s.newScopeChecker(op.scope)}
+	}
+	saved, err := s.commitReviewedArchive(ctx, plan, now, review)
 	if err != nil {
 		return workspaceOperationResult{err: err}
 	}
@@ -171,7 +175,14 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 	if target.IsScheduledLocalRun() {
 		return result
 	}
-	result.left = s.removeArchivedWorktree(ctx, target, force)
+	var checkout string
+	if review != nil {
+		if !review.dispose {
+			return result
+		}
+		checkout = review.checkout
+	}
+	result.left = s.removeReviewedWorktree(ctx, target, force, checkout)
 	if target.IsBySpaceOwnedWorktree {
 		_, statErr := os.Stat(target.Cwd)
 		result.removedDirectory = os.IsNotExist(statErr)
@@ -290,6 +301,7 @@ type directoryLeftBehind struct {
 }
 
 type worktreeCleanupTarget struct {
+	checkout string
 	force    bool
 	path     string
 	repoRoot string
@@ -297,6 +309,10 @@ type worktreeCleanupTarget struct {
 
 // removeArchivedWorktree performs one-time archive preparation, then deletes an immutable target.
 func (s *Server) removeArchivedWorktree(ctx context.Context, rec store.WorkspaceRecord, force bool) *directoryLeftBehind {
+	return s.removeReviewedWorktree(ctx, rec, force, "")
+}
+
+func (s *Server) removeReviewedWorktree(ctx context.Context, rec store.WorkspaceRecord, force bool, checkout string) *directoryLeftBehind {
 	ownership := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)
 	if !ownership.Owned {
 		if !rec.IsBySpaceOwnedWorktree {
@@ -306,8 +322,9 @@ func (s *Server) removeArchivedWorktree(ctx context.Context, rec store.Workspace
 		return &directoryLeftBehind{Path: rec.Cwd, Reason: message}
 	}
 	target := worktreeCleanupTarget{
-		path:  filepath.Clean(ownership.Path),
-		force: force,
+		checkout: checkout,
+		path:     filepath.Clean(ownership.Path),
+		force:    force,
 	}
 	if err := s.checkWorktreeCleanupTarget(target); err != nil {
 		if errors.Is(err, errWorktreeStillReferenced) {
@@ -316,6 +333,9 @@ func (s *Server) removeArchivedWorktree(ctx context.Context, rec store.Workspace
 		return &directoryLeftBehind{Path: target.path, Reason: err.Error()}
 	}
 
+	if err := target.checkRevision(ctx); err != nil {
+		return &directoryLeftBehind{Path: target.path, Reason: err.Error()}
+	}
 	resume, err := s.pauseCheckoutProbes(ctx, target.path)
 	defer resume()
 	if err != nil {
@@ -428,6 +448,9 @@ func (s *Server) deleteWorktreeCleanupTarget(ctx context.Context, target worktre
 		}
 	}
 	return deleteWorktree(ctx, target.repoRoot, target.path, func() error {
+		if err := target.checkRevision(ctx); err != nil {
+			return err
+		}
 		return s.checkWorktreeCleanupTarget(target)
 	})
 }

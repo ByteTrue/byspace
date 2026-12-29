@@ -523,6 +523,8 @@ export interface ArchiveWorkspaceResponseMessage {
 }
 
 export interface ArchiveWorkspaceResponseMessagePayload {
+  impact?: ArchiveImpact;
+  cleanupIncomplete?: boolean;
   requestId: string;
   workspaceId: string;
   archivedAt: string | null;
@@ -530,6 +532,22 @@ export interface ArchiveWorkspaceResponseMessagePayload {
   requiresConfirmation: boolean;
   canceled?: boolean;
   directoryLeftBehind: DirectoryLeftBehind | null;
+}
+
+export interface ArchiveImpact {
+  revision: string;
+  workspaces: Array<ArchiveImpactWorkspacesItem>;
+}
+
+export interface ArchiveImpactWorkspacesItem {
+  workspaceId: string;
+  name: string;
+  agents: number;
+  running: number;
+  terminals: number;
+  shared: boolean;
+  dirty: boolean;
+  dispose: boolean;
 }
 
 export interface DirectoryLeftBehind {
@@ -629,6 +647,8 @@ export interface ProjectRemoveResponse {
 }
 
 export interface ProjectRemoveResponsePayload {
+  impact?: ArchiveImpact;
+  cleanupIncomplete?: boolean;
   requestId: string;
   projectId: string;
   accepted: boolean;
@@ -814,6 +834,7 @@ export interface ProjectIconSourceUpload {
 
 export interface ProjectRemoveRequest {
   type: "project.remove.request";
+  review?: string;
   projectId: string;
   requestId: string;
 }
@@ -992,6 +1013,7 @@ export type ProjectGithubCloneProtocol = "https" | "ssh";
 
 export interface ArchiveWorkspaceRequest {
   type: "workspace.archive.request";
+  review?: string;
   force?: boolean;
   workspaceId: string;
   requestId: string;
@@ -4062,6 +4084,21 @@ const __contract: __ProtocolContract = {
       "kind": "object",
       "fields": [
         {
+          "name": "impact",
+          "type": {
+            "kind": "ref",
+            "name": "ArchiveImpact",
+          },
+          "optional": true,
+        },
+        {
+          "name": "cleanupIncomplete",
+          "type": {
+            "kind": "boolean",
+          },
+          "optional": true,
+        },
+        {
           "name": "requestId",
           "type": {
             "kind": "string",
@@ -4107,6 +4144,87 @@ const __contract: __ProtocolContract = {
             "name": "DirectoryLeftBehind",
           },
           "nullable": true,
+        },
+      ],
+    },
+    "ArchiveImpact": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "revision",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "workspaces",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "ArchiveImpactWorkspacesItem",
+            },
+          },
+        },
+      ],
+    },
+    "ArchiveImpactWorkspacesItem": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "workspaceId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "name",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agents",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+        {
+          "name": "running",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+        {
+          "name": "terminals",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+        {
+          "name": "shared",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "dirty",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "dispose",
+          "type": {
+            "kind": "boolean",
+          },
         },
       ],
     },
@@ -4544,6 +4662,21 @@ const __contract: __ProtocolContract = {
     "ProjectRemoveResponsePayload": {
       "kind": "object",
       "fields": [
+        {
+          "name": "impact",
+          "type": {
+            "kind": "ref",
+            "name": "ArchiveImpact",
+          },
+          "optional": true,
+        },
+        {
+          "name": "cleanupIncomplete",
+          "type": {
+            "kind": "boolean",
+          },
+          "optional": true,
+        },
         {
           "name": "requestId",
           "type": {
@@ -5443,6 +5576,14 @@ const __contract: __ProtocolContract = {
             "kind": "literal",
             "value": "project.remove.request",
           },
+        },
+        {
+          "name": "review",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+          "optional": true,
         },
         {
           "name": "projectId",
@@ -6753,6 +6894,14 @@ const __contract: __ProtocolContract = {
             "kind": "literal",
             "value": "workspace.archive.request",
           },
+        },
+        {
+          "name": "review",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+          "optional": true,
         },
         {
           "name": "force",

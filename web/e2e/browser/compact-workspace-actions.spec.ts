@@ -134,7 +134,7 @@ test("risky archive can be cancelled and then confirmed from Workspace actions",
     await warning.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(archive).toBeVisible();
     await archive.click();
-    await warning.getByRole("button", { name: "Archive", exact: true }).click();
+    await warning.getByRole("button", { name: "Discard changes and archive", exact: true }).click();
     await expect(page).not.toHaveURL(new RegExp(id));
     // Navigation is optimistic. Don't remove the fixture project while its
     // confirmed archive is still stopping terminals or deleting the checkout.

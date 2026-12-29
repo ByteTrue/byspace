@@ -9,6 +9,7 @@ import { Spinner } from "@/ui/spinner";
 import { HostStatusDot } from "@/hosts/host-status-dot";
 import { useToast } from "@/contexts/toast-context";
 import { useHosts, getHostRuntimeStore } from "@/runtime/host-runtime";
+import { confirmProjectRemoval, removalProblem } from "@/projects/project-removal-confirmation";
 import { removeProjectFromHosts } from "@/projects/project-remove";
 
 export interface ProjectRemoveModalHostItem {
@@ -90,25 +91,20 @@ export function ProjectRemoveModal({
     return map;
   }, [allHosts]);
 
-  const handleRemoveSingleHost = useCallback(
-    async (host: ProjectRemoveModalHostItem) => {
-      setPendingServerId(host.serverId);
+  const remove = useCallback(
+    async (targets: readonly ProjectRemoveModalHostItem[], pending: string) => {
+      setPendingServerId(pending);
+      const hostName = (id: string) => hostMap.get(id) ?? id;
       try {
         const outcome = await removeProjectFromHosts({
-          targets: [{ serverId: host.serverId, projectId: host.projectId }],
-          getDaemonConnection: (serverId) =>
-            getHostRuntimeStore().getDaemonConnection(serverId)?.workspaceGit ?? null,
+          targets,
+          confirm: confirmProjectRemoval(projectName, hostName),
+          getDaemonConnection: (id) =>
+            getHostRuntimeStore().getDaemonConnection(id)?.workspaceGit ?? null,
         });
-
-        if (outcome.kind === "host_disconnected") {
-          toast.error(t("sidebar.project.toasts.hostDisconnected"));
-          return;
-        }
-        if (outcome.kind === "failed") {
-          toast.error(t("sidebar.project.toasts.removeFailed"));
-          return;
-        }
-        onClose();
+        const problem = removalProblem(outcome, hostName);
+        if (problem) toast.error(problem);
+        if (outcome.kind === "removed" || outcome.kind === "incomplete") onClose();
       } catch (error) {
         toast.error(
           error instanceof Error ? error.message : t("sidebar.project.toasts.removeFailed"),
@@ -117,35 +113,8 @@ export function ProjectRemoveModal({
         setPendingServerId(null);
       }
     },
-    [onClose, t, toast],
+    [hostMap, projectName, onClose, t, toast],
   );
-
-  const handleRemoveAllHosts = useCallback(async () => {
-    setPendingServerId("all");
-    try {
-      const outcome = await removeProjectFromHosts({
-        targets: hosts.map((host) => ({ serverId: host.serverId, projectId: host.projectId })),
-        getDaemonConnection: (serverId) =>
-          getHostRuntimeStore().getDaemonConnection(serverId)?.workspaceGit ?? null,
-      });
-
-      if (outcome.kind === "host_disconnected") {
-        toast.error(t("sidebar.project.toasts.hostDisconnected"));
-        return;
-      }
-      if (outcome.kind === "failed") {
-        toast.error(t("sidebar.project.toasts.removeFailed"));
-        return;
-      }
-      onClose();
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : t("sidebar.project.toasts.removeFailed"),
-      );
-    } finally {
-      setPendingServerId(null);
-    }
-  }, [hosts, onClose, t, toast]);
 
   const sheetHeader = useMemo<SheetHeader>(
     () => ({ title: t("sidebar.project.confirmations.removeMultiHostTitle") }),
@@ -162,14 +131,14 @@ export function ProjectRemoveModal({
 
   const handleRemoveSingleHostVoid = useCallback(
     (host: ProjectRemoveModalHostItem) => {
-      void handleRemoveSingleHost(host);
+      void remove([host], host.serverId);
     },
-    [handleRemoveSingleHost],
+    [remove],
   );
 
   const handleRemoveAllHostsVoid = useCallback(() => {
-    void handleRemoveAllHosts();
-  }, [handleRemoveAllHosts]);
+    void remove(hosts, "all");
+  }, [remove, hosts]);
 
   return (
     <AdaptiveModalSheet

@@ -65,9 +65,13 @@ type archiveCommit struct {
 	shutdownErr error
 }
 
+func (s *Server) commitArchive(ctx context.Context, plan store.ArchivePlan, stamp string) (archiveCommit, error) {
+	return s.commitReviewedArchive(ctx, plan, stamp, nil)
+}
+
 // Reserve in one order even when two operations start on opposite ends of
 // a cyclic parent chain. These are lifecycle reservations, not state locks.
-func (s *Server) commitArchive(ctx context.Context, plan store.ArchivePlan, stamp string) (archiveCommit, error) {
+func (s *Server) commitReviewedArchive(ctx context.Context, plan store.ArchivePlan, stamp string, review *archiveReview) (archiveCommit, error) {
 	// Server.Close must not snapshot the active/failed-close maps until
 	// this operation has transferred ownership of every retired runtime.
 	if !s.registerBackgroundGoroutine() {
@@ -102,6 +106,11 @@ func (s *Server) commitArchive(ctx context.Context, plan store.ArchivePlan, stam
 
 	if err := ctx.Err(); err != nil {
 		return archiveCommit{}, err
+	}
+	if review != nil {
+		if err := s.checkArchiveReview(ctx, plan, review); err != nil {
+			return archiveCommit{}, err
+		}
 	}
 	for _, id := range plan.ArchivedIDs {
 		if err := s.retryArchiveClose(id); err != nil {

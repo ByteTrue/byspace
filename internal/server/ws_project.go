@@ -230,7 +230,12 @@ func (s *Server) handleProjectRename(ctx context.Context, sink frameSink, raw js
 
 func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw json.RawMessage) {
 	var dto protocoldto.ProjectRemoveRequest
-	_ = json.Unmarshal(raw, &dto)
+	decodeErr := json.Unmarshal(raw, &dto)
+	review, reviewErr := parseArchiveReview(raw, false)
+	if decodeErr != nil || reviewErr != nil {
+		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, errors.New("invalid project removal request"))
+		return
+	}
 	if dto.Type != "" && dto.Type != "project.remove.request" {
 		return
 	}
@@ -274,7 +279,23 @@ func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw js
 		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, err)
 		return
 	}
-	saved, err := s.commitArchive(ctx, plan, now)
+	var guard *archiveReview
+	if review != "" {
+		scope := s.scopeCheckerForRequest(ctx, sink)
+		if review == previewArchive {
+			impact, err := s.inspectArchive(ctx, plan, scope)
+			if err != nil {
+				s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, err)
+				return
+			}
+			_ = s.sendSessionMsg(ctx, sink, "project.remove.response", map[string]any{
+				"requestId": dto.RequestId, "projectId": dto.ProjectId, "accepted": false, "removedWorkspaceIds": []string{}, "impact": impact, "error": nil,
+			})
+			return
+		}
+		guard = &archiveReview{revision: review, scope: scope}
+	}
+	saved, err := s.commitReviewedArchive(ctx, plan, now, guard)
 	if err != nil {
 		s.rejectProjectRemove(ctx, sink, dto.RequestId, dto.ProjectId, err)
 		return
@@ -314,6 +335,7 @@ func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw js
 		"projectId":           dto.ProjectId,
 		"accepted":            true,
 		"removedWorkspaceIds": archivedWS,
+		"cleanupIncomplete":   saved.shutdownErr != nil,
 		"error":               nil,
 	})
 }
@@ -579,7 +601,7 @@ func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, ms
 		RepoRoot         string `json:"repoRoot"`
 		BranchName       string `json:"branchName"`
 	}
-	_ = json.Unmarshal(raw, &req)
+	decodeErr := json.Unmarshal(raw, &req)
 	ids := make([]string, 1)
 	ids[0] = req.WorkspaceID
 	if msgType == "workspace.worktree.archive.request" {
@@ -591,7 +613,31 @@ func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, ms
 	}
 	var run func() workspaceOperationResult
 	if msgType == archiveOperation {
+		review, err := parseArchiveReview(raw, req.Force)
+		if decodeErr != nil {
+			err = errors.New("Invalid archive request")
+		}
+		if err != nil || review == previewArchive {
+			return func() {
+				var impact *archiveImpact
+				if err == nil {
+					impact, err = s.previewWorkspaceArchive(ctx, req.WorkspaceID, s.scopeCheckerForRequest(ctx, sink))
+				}
+				var failure *string
+				if err != nil {
+					message := err.Error()
+					failure = &message
+				}
+				payload := map[string]any{"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "archivedAt": nil, "requiresConfirmation": false, "directoryLeftBehind": nil, "error": failure}
+				if impact != nil {
+					payload["impact"] = impact
+				}
+				_ = s.sendSessionMsg(ctx, sink, "workspace.archive.response", payload)
+			}
+		}
 		run = s.commands().reserveWorkspaceArchive(ctx, workspaceArchiveRequest{
+			Review:      review,
+			Scope:       s.sinkScopeForRequest(ctx, sink),
 			WorkspaceID: req.WorkspaceID,
 			Force:       req.Force,
 			ArchiveID:   archiveID,
@@ -618,7 +664,7 @@ func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, ms
 		case archiveOperation:
 			_ = s.sendSessionMsg(ctx, sink, "workspace.archive.response", map[string]any{
 				"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "archivedAt": result.archivedAt, "canceled": result.canceled,
-				"requiresConfirmation": errors.Is(result.err, errArchiveNeedsConfirmation), "directoryLeftBehind": result.left, "error": failure,
+				"cleanupIncomplete": result.shutdownErr != nil, "requiresConfirmation": errors.Is(result.err, errArchiveNeedsConfirmation), "directoryLeftBehind": result.left, "error": failure,
 			})
 		default:
 			resp := map[string]any{"requestId": req.RequestID, "workspaceId": req.WorkspaceID, "accepted": result.err == nil, "error": failure}

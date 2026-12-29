@@ -1,0 +1,210 @@
+package server
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func reviewWorkspace(t *testing.T, s *Server, id string, review any, force bool) map[string]any {
+	t.Helper()
+	sink := &recordingSink{}
+	s.handleWorkspaceMutation(t.Context(), sink, archiveOperation, request(t, map[string]any{"workspaceId": id, "requestId": "check", "review": review, "force": force}))()
+	return decodeLastSessionPayload(t, sink, "workspace.archive.response")
+}
+
+func TestArchiveReviewDoesNotCommit(t *testing.T) {
+	s := newWorktreeArchiveTestServer(t)
+	path := createTestWorktree(t, s)
+	_, w, err := s.ensureWorkspaceForCwd(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := reviewWorkspace(t, s, w.WorkspaceID, "preview", false)
+	if reply["archivedAt"] != nil || reply["error"] != nil || reply["impact"] == nil {
+		t.Fatalf("preview mutated or missing: %+v", reply)
+	}
+	if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestArchiveReviewRejectsChangedDiscard(t *testing.T) {
+	s := newWorktreeArchiveTestServer(t)
+	path := createTestWorktree(t, s)
+	_, w, err := s.ensureWorkspaceForCwd(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(path, "new.txt")
+	if err := os.WriteFile(file, []byte("before"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reply := reviewWorkspace(t, s, w.WorkspaceID, "preview", false)
+	impact := reply["impact"].(map[string]any)
+	if err := os.WriteFile(file, []byte("edited"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := reviewWorkspace(t, s, w.WorkspaceID, impact["revision"], true)
+	if result["error"] == nil || result["archivedAt"] != nil {
+		t.Fatalf("changed discard accepted: %+v", result)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "edited" {
+		t.Fatalf("late edit lost %q %v", data, err)
+	}
+}
+
+func TestProjectRemovalReviewKeepsDirtyWorktree(t *testing.T) {
+	s := newWorktreeArchiveTestServer(t)
+	path := createTestWorktree(t, s)
+	project, w, err := s.ensureWorkspaceForCwd(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remove := func(review any) map[string]any {
+		sink := &recordingSink{}
+		s.handleProjectRemove(t.Context(), sink, request(t, map[string]any{"projectId": project.ProjectID, "requestId": "remove", "review": review}))
+		return decodeLastSessionPayload(t, sink, "project.remove.response")
+	}
+	file := filepath.Join(path, "new.txt")
+	if err := os.WriteFile(file, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reply := remove("preview")
+	impact, ok := reply["impact"].(map[string]any)
+	if !ok || reply["accepted"] != false {
+		t.Fatalf("project preview mutated or missing: %+v", reply)
+	}
+	row := impact["workspaces"].([]any)[0].(map[string]any)
+	if row["workspaceId"] != w.WorkspaceID || row["dirty"] != true || row["dispose"] != false {
+		t.Fatalf("wrong risk %+v", row)
+	}
+	if err := os.WriteFile(file, []byte("edited"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := remove(impact["revision"]); got["accepted"] != false {
+		t.Fatalf("stale removal %+v", got)
+	}
+	fresh := remove("preview")["impact"].(map[string]any)
+	if got := remove(fresh["revision"]); got["accepted"] != true {
+		t.Fatalf("confirmed removal %+v", got)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "edited" {
+		t.Fatalf("removed file %s %v", data, err)
+	}
+}
+
+func TestArchiveReviewScopeAndLateWriter(t *testing.T) {
+	f := newSessionScopeFixture(t)
+	expectScopedAccessDenied(t, f, map[string]any{"type": archiveOperation, "requestId": "deny_archive_review", "workspaceId": f.workspaceB.WorkspaceID, "review": "preview"})
+	expectScopedAccessDenied(t, f, map[string]any{"type": "project.remove.request", "requestId": "deny_remove_review", "projectId": f.projectB.ProjectID, "review": "preview"})
+	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": archiveOperation, "requestId": "inspect", "workspaceId": f.workspaceA.WorkspaceID, "review": "preview"})
+	reply := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "workspace.archive.response", "inspect")
+	impact, ok := reply["impact"].(map[string]any)
+	if !ok {
+		t.Fatalf("preview: %+v", reply)
+	}
+	f.createTerminal(t, f.dirA, f.workspaceA.WorkspaceID)
+	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": archiveOperation, "requestId": "late", "workspaceId": f.workspaceA.WorkspaceID, "review": impact["revision"]})
+	rejected := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "workspace.archive.response", "late")
+	if rejected["error"] == nil || rejected["archivedAt"] != nil {
+		t.Fatalf("late writer was not rejected: %+v", rejected)
+	}
+	if w, ok := f.srv.workspaceRecord(f.workspaceA.WorkspaceID); !ok || w.ArchivedAt != nil {
+		t.Fatalf("workspace changed: %+v", w)
+	}
+}
+
+func TestArchiveReviewScheduledRunHasNoDisposalRights(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	seedKeptLocalRuns(t, home, dir)
+	s := newIsolatedTestServer(t, home)
+	schedule, err := s.store.GetSchedule("synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := *schedule.Runs[0].WorkspaceID, *schedule.Runs[1].WorkspaceID
+	preview := reviewWorkspace(t, s, a, "preview", false)
+	impact := preview["impact"].(map[string]any)
+	rows := impact["workspaces"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("leaked siblings: %+v", rows)
+	}
+	row := rows[0].(map[string]any)
+	if row["agents"] != float64(1) || row["workspaceId"] != a || row["dispose"] != false || row["shared"] != true {
+		t.Fatalf("wrong preview %+v", row)
+	}
+	if got := reviewWorkspace(t, s, a, impact["revision"], true); got["error"] == nil {
+		t.Fatalf("forced run archive accepted: %+v", got)
+	}
+	if got := reviewWorkspace(t, s, a, impact["revision"], false); got["error"] != nil || got["archivedAt"] == nil {
+		t.Fatalf("archive: %+v", got)
+	}
+	if workspaceByID(t, s, b).ArchivedAt != nil {
+		t.Fatal("sibling archived")
+	}
+}
+
+func TestArchiveReviewMalformed(t *testing.T) {
+	s := newWorktreeArchiveTestServer(t)
+	_, w, err := s.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []any{nil, "", true, "preview ", "bad", 123} {
+		if reply := reviewWorkspace(t, s, w.WorkspaceID, value, false); reply["error"] == nil || reply["archivedAt"] != nil {
+			t.Fatalf("invalid review %v: %+v", value, reply)
+		}
+	}
+	if reply := reviewWorkspace(t, s, w.WorkspaceID, "preview", true); reply["error"] == nil {
+		t.Fatalf("force preview: %+v", reply)
+	}
+}
+
+func TestArchiveReviewCleanWorktree(t *testing.T) {
+	s := newWorktreeArchiveTestServer(t)
+	path := createTestWorktree(t, s)
+	_, w, err := s.ensureWorkspaceForCwd(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := reviewWorkspace(t, s, w.WorkspaceID, "preview", false)
+	revision := preview["impact"].(map[string]any)["revision"]
+	if got := reviewWorkspace(t, s, w.WorkspaceID, revision, true); got["error"] == nil {
+		t.Fatalf("clean preview authorized force: %+v", got)
+	}
+	reply := reviewWorkspace(t, s, w.WorkspaceID, revision, false)
+	if reply["archivedAt"] == nil || reply["directoryLeftBehind"] != nil || reply["error"] != nil {
+		t.Fatalf("clean archive: %+v", reply)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("checkout retained: %v", err)
+	}
+}
+
+func TestArchiveReviewRetainsChangesAfterCommit(t *testing.T) {
+	s := newWorktreeArchiveTestServer(t)
+	path := createTestWorktree(t, s)
+	_, w, err := s.ensureWorkspaceForCwd(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(path, "work.txt")
+	if err := os.WriteFile(file, []byte("before"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	preview := reviewWorkspace(t, s, w.WorkspaceID, "preview", false)
+	revision := preview["impact"].(map[string]any)["revision"]
+	onWorkspaceRemoval(t, s, w.WorkspaceID, func() {
+		if err := os.WriteFile(file, []byte("after"), 0600); err != nil {
+			t.Error(err)
+		}
+	})
+	reply := reviewWorkspace(t, s, w.WorkspaceID, revision, true)
+	if reply["archivedAt"] == nil || reply["directoryLeftBehind"] == nil || reply["error"] != nil {
+		t.Fatalf("must report committed with retained checkout: %+v", reply)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "after" {
+		t.Fatalf("lost late edit %q %v", data, err)
+	}
+}

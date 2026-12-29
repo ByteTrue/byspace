@@ -17,6 +17,7 @@ export interface WorkspaceArchiveUndoEntry {
   connection: WorkspaceArchiveUndoConnection;
   workspace: WorkspaceArchiveTarget;
   force?: boolean;
+  review?: string;
   name?: string;
   onArchiveCommitted: () => void;
 }
@@ -80,6 +81,15 @@ interface ArchiveWindow {
 
 function workspaceKey(workspace: WorkspaceArchiveTarget): string {
   return JSON.stringify([workspace.serverId, workspace.workspaceId]);
+}
+
+function cleanupWarning(outcome: WorkspaceArchiveOutcome): string | null {
+  if (outcome.status !== "archived") return null;
+  if (outcome.directoryLeftBehind)
+    return formatDirectoryLeftBehindMessage(outcome.directoryLeftBehind);
+  return outcome.cleanupIncomplete
+    ? i18n.t("workspace.git.actions.archiveWarning.incomplete")
+    : null;
 }
 
 export function createWorkspaceArchiveUndo(port: WorkspaceArchiveUndoPort) {
@@ -242,13 +252,8 @@ export function createWorkspaceArchiveUndo(port: WorkspaceArchiveUndoPort) {
         try {
           const outcome = await entry.task.done;
           entry.status = outcome.status;
-          if (outcome.status === "archived" && outcome.directoryLeftBehind) {
-            recordWarning({
-              window,
-              entry,
-              message: formatDirectoryLeftBehindMessage(outcome.directoryLeftBehind),
-            });
-          }
+          const message = cleanupWarning(outcome);
+          if (message) recordWarning({ window, entry, message });
         } catch (error) {
           entry.status = "failed";
           if (window.phase !== "undone") {

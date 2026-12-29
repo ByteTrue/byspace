@@ -29,8 +29,26 @@ export const ProjectIconSetRequestSchema = z.object({
   requestId: z.string(),
 });
 
+// "preview" requests inspection only. An execution echoes the returned revision.
+const ArchiveImpactSchema = z.object({
+  revision: z.string().min(1),
+  workspaces: z.array(
+    z.object({
+      workspaceId: z.string(),
+      name: z.string(),
+      agents: z.number().int().nonnegative(),
+      running: z.number().int().nonnegative(),
+      terminals: z.number().int().nonnegative(),
+      shared: z.boolean(),
+      dirty: z.boolean(),
+      dispose: z.boolean(),
+    }),
+  ),
+});
+
 export const ProjectRemoveRequestSchema = z.object({
   type: z.literal("project.remove.request"),
+  review: z.string().min(1).optional(),
   projectId: z.string(),
   requestId: z.string(),
 });
@@ -184,6 +202,8 @@ export const ProjectIconSetResponseSchema = z.object({
 });
 
 export const ProjectRemoveResponsePayloadSchema = z.object({
+  impact: ArchiveImpactSchema.optional(),
+  cleanupIncomplete: z.boolean().optional(),
   requestId: z.string(),
   projectId: z.string(),
   accepted: z.boolean(),
@@ -385,6 +405,7 @@ export const WorkspaceArchiveUndoRequestSchema = z.object({
 
 export const ArchiveWorkspaceRequestSchema = z.object({
   type: z.literal("workspace.archive.request"),
+  review: z.string().min(1).optional(),
   force: z.boolean().optional(),
   workspaceId: z.string(),
   requestId: z.string(),
@@ -911,6 +932,8 @@ export const WorkspaceArchiveUndoResponseMessageSchema = z.object({
 export const ArchiveWorkspaceResponseMessageSchema = z.object({
   type: z.literal("workspace.archive.response"),
   payload: z.object({
+    impact: ArchiveImpactSchema.optional(),
+    cleanupIncomplete: z.boolean().optional(),
     requestId: z.string(),
     workspaceId: z.string(),
     archivedAt: z.string().nullable(),

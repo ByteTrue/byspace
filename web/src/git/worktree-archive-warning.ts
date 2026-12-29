@@ -1,8 +1,10 @@
+import type { ArchiveImpact } from "@/daemon/daemon-connection";
 import type { CheckoutStatusConnection } from "@/git/checkout-status-cache";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { i18n } from "@/i18n/i18next";
 
 export interface WorktreeArchiveRisk {
+  impact?: ArchiveImpact["workspaces"][number];
   isDirty?: boolean | null;
   aheadOfOrigin?: number | null;
   diffStat?: { additions: number; deletions: number } | null;
@@ -108,11 +110,26 @@ function formatDiffStat(
   return parts.length > 0 ? parts.join(", ") : null;
 }
 
+export function archiveImpactWarnings(item: ArchiveImpact["workspaces"][number]): string[] {
+  const warnings: string[] = [];
+  if (item.running)
+    warnings.push(i18n.t("workspace.git.actions.archiveWarning.running", { count: item.running }));
+  if (item.terminals)
+    warnings.push(
+      i18n.t("workspace.git.actions.archiveWarning.terminals", { count: item.terminals }),
+    );
+  if (item.shared) warnings.push(i18n.t("workspace.git.actions.archiveWarning.shared"));
+  if (item.dirty && !item.dispose)
+    warnings.push(i18n.t("workspace.git.actions.archiveWarning.retained"));
+  return warnings;
+}
+
 export function buildWorktreeArchiveRiskReasons(
   input: WorktreeArchiveRisk,
   labels: WorktreeArchiveWarningLabels = DEFAULT_WORKTREE_ARCHIVE_WARNING_LABELS,
 ): string[] {
-  const reasons: string[] = [];
+  const reasons = input.impact ? archiveImpactWarnings(input.impact) : [];
+  if (input.impact && !input.impact.dispose) return reasons;
   const diffStat = input.diffStat;
   const hasDiffStatChanges = diffStat ? diffStat.additions > 0 || diffStat.deletions > 0 : false;
   const hasUncommittedChanges =
@@ -125,6 +142,7 @@ export function buildWorktreeArchiveRiskReasons(
     );
   }
 
+  if (input.impact?.dirty) reasons.push(i18n.t("workspace.git.actions.archiveWarning.loss"));
   if (input.aheadOfOrigin == null) {
     reasons.push(labels.unpushedUnknown);
   } else if (input.aheadOfOrigin > 0) {
@@ -158,7 +176,10 @@ export async function confirmRiskyWorktreeArchive(
   return await confirmDialog({
     title: labels.title(input.workspaceName),
     message,
-    confirmLabel: labels.confirm,
+    confirmLabel:
+      input.impact?.dirty && input.impact.dispose
+        ? i18n.t("workspace.git.actions.archiveWarning.discard")
+        : labels.confirm,
     cancelLabel: labels.cancel,
     destructive: true,
   });
@@ -196,7 +217,9 @@ export async function confirmRiskyBulkWorktreeArchive(
       count: input.totalCount,
     }),
     message: lines.join("\n"),
-    confirmLabel: labels.confirm,
+    confirmLabel: input.riskyWorkspaces.some((w) => w.impact?.dirty && w.impact.dispose)
+      ? i18n.t("workspace.git.actions.archiveWarning.discard")
+      : labels.confirm,
     cancelLabel: labels.cancel,
     destructive: true,
   });

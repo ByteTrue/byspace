@@ -394,6 +394,8 @@ func (c *commandPort) createWorkspace(ctx context.Context, input workspaceCreate
 }
 
 type workspaceArchiveRequest struct {
+	Scope                  *sessionAccessScope
+	Review                 string
 	WorkspaceID            string
 	Force                  bool
 	ArchiveID              string
@@ -404,6 +406,8 @@ func (c *commandPort) reserveWorkspaceArchive(ctx context.Context, request works
 	s := c.s
 	op := s.newWorkspaceOperation(archiveOperation, []string{request.WorkspaceID}, request.Force)
 	op.archiveID = request.ArchiveID
+	op.review = request.Review
+	op.scope = request.Scope
 	if request.DeleteManagedDirectory {
 		if ws, ok := s.workspaceRecord(request.WorkspaceID); ok && ws.IsBySpaceOwnedDirectory {
 			op.directoryToRemove = ws.Cwd
