@@ -1,6 +1,6 @@
 import { ChevronRight, Trash2 } from "lucide-react";
 import type { TFunction } from "i18next";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useThemeObject } from "@/app/theme-object";
@@ -11,6 +11,8 @@ import {
   SettingsRow,
   SettingsSection,
 } from "@/components/settings";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
+import { useFetchQuery } from "@/data/query";
 import { resolveHostIcon } from "@/hosts/appearance";
 import { resolveHostDisplayConnection } from "@/hosts/connection-display";
 import { normalizeEndpoint } from "@/protocol/daemon-endpoints";
@@ -34,6 +36,8 @@ import { ConnectionsSection, HostConnectionError } from "@/settings/host-page";
 import { useSessionStore } from "@/stores/session-store";
 import { ICON_SIZE } from "@/styles/theme";
 import { orderHostsLocalFirst, type HostProfile } from "@/types/host-connection";
+import { Avatar, AvatarFallback, AvatarImage } from "@/ui/avatar";
+import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
 import { resolveAppVersion } from "@/utils/app-version";
@@ -285,6 +289,82 @@ export function HostsSection({
   );
 }
 
+function SignedInAccountSection({ serverId }: { serverId: string }) {
+  const snapshot = useHostRuntimeSnapshot(serverId);
+  if (snapshot?.connectionStatus !== "online") return null;
+  if (!snapshot.daemonConnection) return null;
+  return (
+    <SignedInAccountCard
+      serverId={serverId}
+      connection={snapshot.daemonConnection}
+      epoch={snapshot.connectionEpoch}
+    />
+  );
+}
+
+interface SignedInAccountCardProps {
+  serverId: string;
+  connection: DaemonConnection;
+  epoch: number;
+}
+
+function SignedInAccountCard({ serverId, connection, epoch }: SignedInAccountCardProps) {
+  const { t } = useTranslation();
+  // The session summary omits currentAccount. Read the live handshake, which resets on reconnect.
+  const serverInfo = useSyncExternalStore(
+    useCallback((notify: () => void) => connection.host.on("status", notify), [connection]),
+    () => connection.mcp.getLastServerInfoMessage(),
+  );
+  const account = serverInfo?.serverId === serverId ? serverInfo.currentAccount : undefined;
+  const avatarKey = [
+    "signed-in-avatar",
+    serverId,
+    epoch,
+    account?.id,
+    account?.avatarRevision,
+  ] as const;
+  const avatar = useFetchQuery({
+    queryKey: avatarKey,
+    dataShape: "value",
+    enabled: Boolean(account?.avatarRevision),
+    staleTimeMs: 0,
+    gcTime: 0,
+    retry: false,
+    queryFn: async () => {
+      if (!account?.avatarRevision) return null;
+      const avatarResponse = await connection.getAccessAccountAvatar(account.id);
+      const isCurrentAvatar =
+        avatarResponse.accountId === account.id &&
+        avatarResponse.avatarRevision === account.avatarRevision;
+      return isCurrentAvatar ? avatarResponse.avatar : null;
+    },
+  });
+  const isOwner = account?.id === "owner" || serverInfo?.permissions?.includes("access.manage");
+  const roleKey = isOwner ? "devices.access.roleOwner" : "devices.access.roleCollaborator";
+  const roleBadge = useMemo(() => <Badge variant="secondary">{t(roleKey)}</Badge>, [roleKey, t]);
+  const avatarIdentity = JSON.stringify(avatarKey);
+  const leading = useMemo(
+    () => (
+      <Avatar key={avatarIdentity}>
+        {avatar.data && (
+          <AvatarImage alt="" src={`data:${avatar.data.mimeType};base64,${avatar.data.data}`} />
+        )}
+        <AvatarFallback>{account?.label.trim().slice(0, 1).toUpperCase() || "?"}</AvatarFallback>
+      </Avatar>
+    ),
+    [avatarIdentity, avatar.data, account?.label],
+  );
+  if (!account) return null;
+
+  return (
+    <SettingsSection title={t("devices.access.yourAccountTitle")}>
+      <SettingsCard testID="host-page-account-card">
+        <SettingsRow label={account.label} leading={leading} labelAccessory={roleBadge} />
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
 function RemoveHostSection({ host, onRemoved }: { host: HostProfile; onRemoved?: () => void }) {
   const { t } = useTranslation();
   const { removeHost } = useHostMutations();
@@ -403,6 +483,7 @@ export function HostDetailPage({
         backTestID="client-host-detail-back"
       />
       <HostConnectionError serverId={serverId} />
+      <SignedInAccountSection serverId={serverId} />
       <ConnectionsSection host={host} originLabelFor={originLabelFor} />
       <HostAppearanceSection host={host} />
       <RemoveHostSection host={host} onRemoved={onHostRemoved} />
