@@ -89,6 +89,7 @@ import { Shortcut } from "@/widgets/shortcut";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import { AutocompletePopover } from "@/widgets/autocomplete-popover";
 import type { AutocompleteOption } from "@/widgets/autocomplete";
+import { ComposerRecall, sentPrompts } from "./recall";
 import { useAgentAutocomplete } from "@/composer/use-agent-autocomplete";
 import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
@@ -1083,7 +1084,18 @@ function ComposerContentImpl({
   const isDesktopLayout = resolveIsDesktopWebBreakpoint(isCompactLayout);
   const messagePlaceholder = resolveMessagePlaceholder(inputMode, isDesktopLayout, t, placeholder);
   const userInput = value;
-  const setUserInput = onChangeText;
+  const recall = useMemo(
+    () =>
+      new ComposerRecall(() => sentPrompts(useSessionStore.getState().sessions[serverId], agentId)),
+    [serverId, agentId],
+  );
+  const setUserInput = useCallback(
+    (text: string) => {
+      recall.edited(text);
+      onChangeText(text);
+    },
+    [onChangeText, recall],
+  );
   const workspaceAttachments = useWorkspaceAttachmentsForScopes(attachmentScopeKeys);
   const {
     selectedAttachments,
@@ -1256,7 +1268,8 @@ function ComposerContentImpl({
   );
 
   const autocomplete = useAgentAutocomplete({
-    userInput,
+    // Recalling a slash command should not reopen its picker.
+    userInput: recall.showing(userInput) ? "" : userInput,
     cursorIndex,
     setUserInput: replaceUserInput,
     serverId,
@@ -1889,8 +1902,16 @@ function ComposerContentImpl({
 
   // Handle keyboard navigation for command autocomplete.
   const handleCommandKeyPress = useCallback(
-    (event: ComposerKeyPressEvent) => autocompleteOnKeyPressRef.current(event),
-    [],
+    (event: ComposerKeyPressEvent) => {
+      if (autocompleteOnKeyPressRef.current(event)) return true;
+      if (readOnly || onSubmitMessage || inputMode !== "chat") return false;
+      const text = recall.move(event);
+      if (text === null) return false;
+      event.preventDefault();
+      if (!event.replaceDraft(text)) replaceUserInput(text);
+      return true;
+    },
+    [readOnly, onSubmitMessage, inputMode, recall, replaceUserInput],
   );
 
   const activeActionContent = useMemo(

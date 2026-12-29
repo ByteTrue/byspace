@@ -82,6 +82,8 @@ export interface ComposerInputSnapshot {
 }
 
 export interface ComposerKeyPressEvent {
+  hasModifier: boolean;
+  replaceDraft: (text: string) => boolean;
   key: string;
   preventDefault: () => void;
   input: ComposerInputSnapshot;
@@ -315,6 +317,25 @@ interface DesktopKeyPressContext {
   handleDefaultSendAction: () => void;
 }
 
+function composerKeyPress(
+  event: WebTextInputKeyPressEvent,
+  input: ComposerInputSnapshot,
+): ComposerKeyPressEvent {
+  return {
+    key: event.nativeEvent.key,
+    hasModifier: event.shiftKey || event.altKey || event.metaKey || event.ctrlKey,
+    replaceDraft: (text) => {
+      // A native edit keeps history navigation undoable in the focused textarea.
+      const field = event.currentTarget;
+      if (field.ownerDocument.activeElement !== field) return false;
+      field.select();
+      return field.ownerDocument.execCommand?.("insertText", false, text) ?? false;
+    },
+    preventDefault: () => event.preventDefault(),
+    input,
+  };
+}
+
 function handleDesktopKeyPressImpl(
   event: WebTextInputKeyPressEvent,
   ctx: DesktopKeyPressContext,
@@ -322,11 +343,7 @@ function handleDesktopKeyPressImpl(
   if (isImeComposingKeyboardEvent(event.nativeEvent)) return;
 
   if (ctx.onKeyPressCallback) {
-    const handled = ctx.onKeyPressCallback({
-      key: event.nativeEvent.key,
-      preventDefault: () => event.preventDefault(),
-      input: ctx.input,
-    });
+    const handled = ctx.onKeyPressCallback(composerKeyPress(event, ctx.input));
     if (handled) return;
   }
 
