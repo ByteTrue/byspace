@@ -34,15 +34,13 @@ func (s *AgentStore) PlanAgentArchive(id string) (ArchivePlan, error) {
 	return s.planArchiveLocked(id, nil, nil)
 }
 
-// Until run-only teardown is available, reject the whole batch before
-// preparing Agents or inferring disposal rights from a shared directory.
-var errScheduledArchive = errors.New("scheduled local workspaces cannot be archived yet")
+var errScheduledArchive = errors.New("scheduled local workspaces require an individual archive")
 
 func (s *AgentStore) PlanWorkspaceArchive(workspaces []WorkspaceRecord, project *ProjectRecord) (ArchivePlan, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, ws := range workspaces {
-		if ws.IsScheduledLocalRun() {
+		if ws.IsScheduledLocalRun() && (project != nil || len(workspaces) != 1) {
 			return ArchivePlan{}, errScheduledArchive
 		}
 	}
@@ -69,12 +67,13 @@ func (s *AgentStore) planArchiveLocked(id string, workspaces []WorkspaceRecord, 
 			children[parent] = append(children[parent], *rec)
 		}
 	}
+	runOnly := len(workspaces) == 1 && workspaces[0].IsScheduledLocalRun()
 	visited := make(map[string]bool)
 	var visit func(AgentRecord)
 	visit = func(rec AgentRecord) {
 		visited[rec.ID] = true
 		for _, child := range children[rec.ID] {
-			if visited[child.ID] {
+			if visited[child.ID] || (runOnly && !selected[child.WorkspaceID]) {
 				continue
 			}
 			if !selected[child.WorkspaceID] && child.ArchivedAt == nil && detachOnArchive(rec, child) {
@@ -222,15 +221,25 @@ func (s *AgentStore) saveArchiveRegistriesLocked(plan *ArchivePlan, stamp string
 			}
 			continue
 		}
-		if ws.IsScheduledLocalRun() {
+		target := plan.Workspaces[index]
+		if ws.ScheduledRunID != target.ScheduledRunID {
+			return ErrArchiveChanged
+		}
+		if ws.IsScheduledLocalRun() && (plan.Project != nil || len(plan.Workspaces) != 1 || target.IsBySpaceOwnedWorktree || target.IsBySpaceOwnedDirectory) {
 			return errScheduledArchive
 		}
-		target := plan.Workspaces[index]
 		if ws.ArchivedAt != nil || ws.ProjectID != target.ProjectID || ws.Cwd != target.Cwd || ws.UpdatedAt != target.UpdatedAt {
 			return ErrArchiveChanged
 		}
 		ws.ArchivedAt, ws.UpdatedAt = &stamp, stamp
 		ws.ArchiveRequestID = target.ArchiveRequestID
+		if ws.IsScheduledLocalRun() {
+			// Timestamps alone cannot distinguish an independently archived session.
+			ws.RunArchiveAgentIDs = nil
+			for _, agent := range plan.Agents {
+				ws.RunArchiveAgentIDs = append(ws.RunArchiveAgentIDs, agent.ID)
+			}
+		}
 		ws.AutoArchivedChangeRequestURL = target.AutoArchivedChangeRequestURL
 		if target.IsBySpaceOwnedWorktree && target.WorktreeRoot != nil && target.MainRepoRoot != nil {
 			ws.Kind, ws.IsBySpaceOwnedWorktree = "worktree", true

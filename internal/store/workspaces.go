@@ -36,6 +36,7 @@ type WorkspaceRecord struct {
 	CreatedAt                    string           `json:"createdAt"`
 	UpdatedAt                    string           `json:"updatedAt"`
 	ArchivedAt                   *string          `json:"archivedAt"`
+	RunArchiveAgentIDs           []string         `json:"runArchiveAgentIds,omitempty"`
 	ArchiveRequestID             string           `json:"archiveRequestId,omitempty"`
 	AutoArchivedChangeRequestURL *string          `json:"autoArchivedChangeRequestUrl"`
 	PinnedAt                     *string          `json:"pinnedAt"`
@@ -598,7 +599,19 @@ func (s *ProjectStore) findActiveWorkspaceConflictLocked(workspaces []WorkspaceR
 		}
 	}
 
+	// Only recovery of an existing run may share the original active checkout.
+	recoveringRun := slices.ContainsFunc(workspaces, func(ws WorkspaceRecord) bool {
+		return ws.WorkspaceID == excludeWorkspaceID && ws.IsScheduledLocalRun() && ws.ArchivedAt != nil && ws.ProjectID == projectID && ws.Cwd == cwd
+	})
+	if recoveringRun && !slices.ContainsFunc(workspaces, func(ws WorkspaceRecord) bool {
+		return ws.IsActiveOrdinary() && ws.ProjectID == projectID && ws.Cwd == cwd
+	}) {
+		return nil, fmt.Errorf("scheduled workspace requires an active project checkout")
+	}
 	for _, ws := range workspaces {
+		if recoveringRun && ws.ProjectID == projectID && ws.Cwd == cwd {
+			continue
+		}
 		if ws.ArchivedAt != nil || ws.WorkspaceID == excludeWorkspaceID {
 			continue
 		}
@@ -839,6 +852,9 @@ func (s *ProjectStore) RestoreWorkspace(record WorkspaceRecord) (ProjectRecord, 
 		return ProjectRecord{}, WorkspaceRecord{}, fmt.Errorf("unknown project: %s", record.ProjectID)
 	}
 	current := workspaces[workspaceIndex]
+	if current.ScheduledRunID != record.ScheduledRunID || current.IsScheduledLocalRun() && (record.IsBySpaceOwnedWorktree || record.IsBySpaceOwnedDirectory) {
+		return ProjectRecord{}, WorkspaceRecord{}, fmt.Errorf("cannot change scheduled workspace identity or ownership")
+	}
 	if current.ProjectID != record.ProjectID || current.Cwd != record.Cwd || current.ArchivedAt == nil || record.ArchivedAt == nil || *current.ArchivedAt != *record.ArchivedAt || current.ArchiveRequestID != record.ArchiveRequestID {
 		return ProjectRecord{}, WorkspaceRecord{}, fmt.Errorf("workspace changed during recovery: %s", record.WorkspaceID)
 	}
@@ -857,6 +873,7 @@ func (s *ProjectStore) RestoreWorkspace(record WorkspaceRecord) (ProjectRecord, 
 	project := projects[projectIndex]
 	record.ArchivedAt = nil
 	record.ArchiveRequestID = ""
+	record.RunArchiveAgentIDs = nil
 	branch := ""
 	if record.Branch != nil {
 		branch = *record.Branch

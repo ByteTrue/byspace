@@ -240,3 +240,29 @@ func TestWorktreeArchiveTargetsScope(t *testing.T) {
 		t.Fatalf("explicit workspaceId = %v, want [ws_dir]", named)
 	}
 }
+
+func TestArchiveSkipsTeardownAfterCheckoutReplacement(t *testing.T) {
+	srv := newWorktreeArchiveTestServer(t)
+	dir := createTestWorktree(t, srv)
+	_, owner, err := srv.store.CreateWorkspaceForDirectory(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := store.UntrustedSource{Kind: "change_request", HeadRepository: "fork/project", CheckoutID: "before"}
+	owner.ApprovedSource = &previous
+	if err := srv.store.UpsertWorkspace(owner); err != nil {
+		t.Fatal(err)
+	}
+	current := previous
+	current.CheckoutID = "replacement"
+	if err := workspace.WriteWorktreeMetadata(dir, workspace.WorktreeMetadata{UntrustedSource: &current, BaseRefName: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "byspace.json"), []byte(`{"worktree":{"teardown":["exit 7"]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := srv.reserveWorkspaceOperation(t.Context(), archiveOperation, []string{owner.WorkspaceID}, true, "2026-12-01T00:00:00Z", "discard")()
+	if result.err != nil || result.left != nil || !result.removedDirectory {
+		t.Fatalf("replacement ran teardown or failed discard: %+v", result)
+	}
+}

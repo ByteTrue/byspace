@@ -69,7 +69,7 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 		return workspaceOperationResult{err: err}
 	}
 	if len(ids) > 0 && !force {
-		if rec, ok := s.workspaceRecord(ids[0]); ok && rec.ArchivedAt == nil {
+		if rec, ok := s.workspaceRecord(ids[0]); ok && rec.ArchivedAt == nil && !rec.IsScheduledLocalRun() {
 			if err := s.checkArchiveChanges(ctx, rec.Cwd, ids); err != nil {
 				if ctx.Err() != nil {
 					return workspaceOperationResult{err: ctx.Err()}
@@ -94,6 +94,9 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 		rec, ok := byID[id]
 		if !ok || rec.ArchivedAt != nil {
 			continue
+		}
+		if rec.IsScheduledLocalRun() && (force || op.directoryToRemove != "" || len(ids) != 1 || op.kind != archiveOperation) {
+			return workspaceOperationResult{err: errors.New("archive a scheduled workspace individually without removing its checkout")}
 		}
 		delete(byID, id)
 		rec.ArchiveRequestID = requestID
@@ -160,6 +163,10 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 		} else if target.IsBySpaceOwnedDirectory {
 			result.left = &directoryLeftBehind{Path: target.Cwd, Reason: reason}
 		}
+		return result
+	}
+	// A run owns its sessions only, even when it is the last reference.
+	if target.IsScheduledLocalRun() {
 		return result
 	}
 	result.left = s.removeArchivedWorktree(ctx, target, force)

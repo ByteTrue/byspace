@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -89,7 +90,7 @@ func (s *Server) resolveWorkspaceRecoveryWithContext(ctx context.Context, worksp
 	action := recoveryActionRestore
 	if isDirectory(rec.Cwd) {
 		action = recoveryActionUnarchive
-	} else if rec.Kind != "worktree" {
+	} else if rec.IsScheduledLocalRun() || rec.Kind != "worktree" {
 		return nil, unavailable("workspace_directory_missing",
 			"The archived workspace directory no longer exists and cannot be recreated.")
 	} else {
@@ -217,6 +218,9 @@ func (s *Server) recoverArchivedWorkspace(ctx context.Context, workspaceID, arch
 				if agent.ArchivedAt == nil || *agent.ArchivedAt != *rec.ArchivedAt {
 					continue
 				}
+				if rec.IsScheduledLocalRun() && !slices.Contains(rec.RunArchiveAgentIDs, agent.ID) {
+					continue
+				}
 				if _, err := s.unarchiveAgent(ctx, agent.ID); err != nil {
 					return err
 				}
@@ -293,7 +297,7 @@ func (s *Server) unarchiveWorkspaceRecord(ctx context.Context, rec store.Workspa
 	// The recreated worktree is BySpace's again: an archive that removed it also cleared the
 	// facts pointing at it, and the reconciliation above cannot recover them from a fresh clone.
 	ownership := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), next.Cwd)
-	if ownership.Owned {
+	if !next.IsScheduledLocalRun() && ownership.Owned {
 		next.Kind = "worktree"
 		next.IsBySpaceOwnedWorktree = true
 		next.WorktreeRoot = &ownership.Path
