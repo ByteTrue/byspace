@@ -461,6 +461,12 @@ func (s *Server) broadcastSetupProgress(snap *setupSnapshot) {
 	s.broadcastSessionMsg("workspace_setup_progress", payload)
 }
 
+type workspaceScriptSession interface {
+	Terminate() error
+	Exited() <-chan struct{}
+	ExitCode() *int
+}
+
 // workspaceScript is one running (or stopped) entry from byspace.json's `scripts` map.
 type workspaceScript struct {
 	WorkspaceID string
@@ -475,12 +481,12 @@ type workspaceScript struct {
 	// terminalID is the terminal the script runs in. The client attaches to this id to show
 	// the script's output, and WorkspaceScriptPayloadSchema carries it as `terminalId`.
 	terminalID string
-	// sess is the running PTY session. Kept so stop can terminate the whole process group and
-	// read the exit code: flipping the status alone leaves the script running and its port held.
-	sess        *terminal.Session
-	cancelStart context.CancelFunc
-	startDone   chan struct{}
-	stopping    chan struct{}
+	// Keep the PTY session so stop can terminate the whole process tree.
+	sess          workspaceScriptSession
+	cancelStart   context.CancelFunc
+	startDone     chan struct{}
+	stopping      chan struct{}
+	stopRequested bool
 }
 
 func (s *Server) scriptKey(workspaceID, name string) string {
@@ -675,35 +681,36 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 	s.mu.Unlock()
 	s.broadcastTerminalsChanged(cwd, workspaceID)
 
-	go func() {
-		<-sess.Exited()
-
-		code := sess.ExitCode()
-		finished := time.Now().UTC().Format(time.RFC3339Nano)
-		s.mu.Lock()
-		if entry.stopping == nil {
-			s.scriptPorts.release(entry, entry.Port)
-		}
-		entry.FinishedAt = &finished
-		entry.ExitCode = code
-		// A stop the user asked for is not a failure. Everything else that exits non-zero is,
-		// and reporting it as "stopped" hides a broken script.
-		unexpectedExit := entry.Status != "stopped" && entry.stopping == nil && code != nil && *code != 0
-		if unexpectedExit {
-			entry.Status = "failed"
-		} else {
-			entry.Status = "stopped"
-		}
-		s.mu.Unlock()
-		s.closeWorkspaceScriptTunnelForTerminal(workspaceID, name, termID)
-		s.broadcastScriptStatus(workspaceID)
-	}()
+	go s.waitForWorkspaceScriptExit(entry)
 
 	if canceled != nil {
 		s.terminateWorkspaceScript(entry)
 		return nil, canceled
 	}
 	return s.renderWorkspaceScript(&snapshot), nil
+}
+
+func (s *Server) waitForWorkspaceScriptExit(entry *workspaceScript) {
+	<-entry.sess.Exited()
+
+	code := entry.sess.ExitCode()
+	finished := time.Now().UTC().Format(time.RFC3339Nano)
+	s.mu.Lock()
+	entry.FinishedAt = &finished
+	entry.ExitCode = code
+	// The PTY reports only the root exit. Once stop is requested, only tree
+	// shutdown can release the port, even if a failed stop needs a retry.
+	if !entry.stopRequested {
+		s.scriptPorts.release(entry, entry.Port)
+		entry.Status = "stopped"
+		nonzeroExit := code != nil && *code != 0
+		if nonzeroExit {
+			entry.Status = "failed"
+		}
+	}
+	s.mu.Unlock()
+	s.closeWorkspaceScriptTunnelForTerminal(entry.WorkspaceID, entry.Name, entry.terminalID)
+	s.broadcastScriptStatus(entry.WorkspaceID)
 }
 
 // stopWorkspaceScript terminates a running script.
@@ -740,6 +747,7 @@ func (s *Server) terminateWorkspaceScript(entry *workspaceScript) {
 		s.mu.Unlock()
 		return
 	}
+	entry.stopRequested = true
 	entry.stopping = make(chan struct{})
 	sess := entry.sess
 	s.mu.Unlock()
@@ -750,14 +758,11 @@ func (s *Server) terminateWorkspaceScript(entry *workspaceScript) {
 	} else {
 		s.closeWorkspaceScriptTunnelForTerminal(entry.WorkspaceID, entry.Name, entry.terminalID)
 	}
-	exited := sess.Exited()
 	s.mu.Lock()
-	select {
-	case <-exited:
+	// Terminate can confirm tree shutdown before the PTY waiter publishes exit.
+	if err == nil {
 		s.scriptPorts.release(entry, entry.Port)
 		entry.Status = "stopped"
-	default:
-		// A failed termination keeps the live session available for another stop.
 	}
 	close(entry.stopping)
 	entry.stopping = nil
