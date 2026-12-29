@@ -99,10 +99,12 @@ func (s *Server) executeScheduledRun(ctx context.Context, sched schedule.StoredS
 		return schedule.ExecutionResult{}, err
 	}
 	id := mp.recordSnapshot().ID
-	agentID = &id
-	if err := run.RecordWorkspace(ws.WorkspaceID, agentID); err != nil {
+	if err := run.RecordWorkspace(ws.WorkspaceID, &id); err != nil {
 		return schedule.ExecutionResult{}, fmt.Errorf("record agent %s for run %s: %w", id, run.ID, err)
 	}
+
+	// Only a durably associated Agent is eligible to be kept after the run.
+	agentID = &id
 
 	canceled, err := s.runScheduledTurn(ctx, mp, sched.Prompt)
 	if err != nil {

@@ -250,6 +250,38 @@ func TestScheduledRunKeepsItsWorkspaceWhenAsked(t *testing.T) {
 }
 
 func TestScheduledRunRequiresDurableOwnershipBeforeLaunch(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		archive bool
+	}{
+		{name: "keep"}, {name: "archive", archive: true},
+	} {
+		t.Run("workspace/"+tc.name, func(t *testing.T) {
+			run, agents, _ := runWithLostBinding(t, tc.archive, false)
+			if run.WorkspaceID != nil || len(agents) != 0 {
+				t.Error("failed first binding left a workspace link or Agent")
+			}
+		})
+		t.Run("agent/"+tc.name, func(t *testing.T) {
+			run, agents, launched := runWithLostBinding(t, tc.archive, true)
+			if launched == nil || launched.closes() != 1 {
+				t.Error("unbound provider did not close exactly once")
+			}
+			if len(agents) != 1 || agents[0].ArchivedAt == nil {
+				t.Fatal("unbound Agent was not archived")
+			}
+			if derefOr(run.WorkspaceID, "") != agents[0].WorkspaceID {
+				t.Error("lost first binding")
+			}
+			if agents[0].LastUserMessageAt != nil {
+				t.Error("unbound Agent received the scheduled prompt")
+			}
+		})
+	}
+}
+
+func runWithLostBinding(t *testing.T, archiveOnFinish, failAgentBinding bool) (schedule.Run, []store.AgentRecord, *recordingNativeSession) {
+	t.Helper()
 	t.Setenv("BYSPACE_NODE_ENV", "development")
 	home, project := t.TempDir(), t.TempDir()
 	srv := newIsolatedTestServer(t, home)
@@ -257,15 +289,37 @@ func TestScheduledRunRequiresDurableOwnershipBeforeLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hooks := srv.scheduleHooks()
-	// Lose the admitted record during the ownership write, then restore it
-	// so RunOnce can persist the failure.
-	hooks.Execute = func(ctx context.Context, sched schedule.StoredSchedule, run schedule.RunHandle) (schedule.ExecutionResult, error) {
-		if err := srv.store.DeleteSchedule(sched.ID); err != nil {
+	ordinary := seedArchiveAgent(t, srv, store.AgentRecord{ID: newAgentID(), WorkspaceID: main.WorkspaceID, Cwd: project})
+	file := filepath.Join(project, "note")
+	if err := os.WriteFile(file, []byte("unfinished"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Remove the admission for exactly one binding, then restore its last
+	// durable state so RunOnce can record the failure.
+	var snapshot *schedule.StoredSchedule
+	loseSchedule := func(id string) {
+		t.Helper()
+		saved, err := srv.store.GetSchedule(id)
+		if err != nil || saved == nil {
+			t.Fatalf("read admission: %v", err)
+		}
+		snapshot = saved
+		if err := srv.store.DeleteSchedule(id); err != nil {
 			t.Fatal(err)
 		}
+	}
+	var launched *recordingNativeSession
+	hooks := srv.scheduleHooks()
+	hooks.Execute = func(ctx context.Context, sched schedule.StoredSchedule, run schedule.RunHandle) (schedule.ExecutionResult, error) {
+		if !failAgentBinding {
+			loseSchedule(sched.ID)
+		}
 		result, err := srv.executeScheduledRun(ctx, sched, run)
-		if saveErr := srv.store.SaveSchedule(sched); saveErr != nil {
+		if snapshot == nil {
+			t.Fatal("binding failure was not injected")
+		}
+		if saveErr := srv.store.SaveSchedule(*snapshot); saveErr != nil {
 			t.Fatal(saveErr)
 		}
 		return result, err
@@ -273,26 +327,62 @@ func TestScheduledRunRequiresDurableOwnershipBeforeLaunch(t *testing.T) {
 	service := schedule.NewService(home, hooks)
 	defer service.Stop()
 	created, err := service.Create(schedule.CreateInput{
-		Prompt: "Do not launch", Cadence: schedule.Cadence{Type: "cron", Expression: "0 9 * * *"},
-		Target: schedule.Target{Type: "new-agent", Config: &schedule.TargetConfig{Cwd: project, Provider: "mock", Model: "e2e-fast-stream"}},
+		Prompt: "Do not prompt", Cadence: schedule.Cadence{Type: "cron", Expression: "0 9 * * *"},
+		Target: schedule.Target{Type: "new-agent", Config: &schedule.TargetConfig{
+			Cwd: project, Provider: "mock", Model: "e2e-fast-stream", Isolation: "local", ArchiveOnFinish: &archiveOnFinish,
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
+		if !failAgentBinding {
+			t.Fatal("provider launched without durable workspace ownership")
+		}
+		loseSchedule(created.ID)
+		launched = newRecordingNativeSession()
+		return launched, nil
 	}
 	got, err := service.RunOnce(t.Context(), created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	run := got.Runs[0]
-	if agents, err := srv.store.ListAgentsStrict(); err != nil || len(agents) != 0 {
-		t.Fatalf("agents after lost ownership: %v, %v", agents, err)
+	if run.Status != "failed" || run.AgentID != nil {
+		t.Fatalf("unexpected run %+v", run)
 	}
-	if run.Status != "failed" || run.AgentID != nil || !strings.Contains(derefOr(run.Error, ""), run.ID) {
-		t.Fatalf("run %+v: %s", run, derefOr(run.Error, ""))
+	if !strings.Contains(derefOr(run.Error, ""), run.ID) {
+		t.Fatalf("missing run in error: %s", derefOr(run.Error, ""))
+	}
+	records, err := srv.store.ListWorkspaces()
+	if err != nil || len(records) != 2 {
+		t.Fatalf("workspaces %+v: %v", records, err)
 	}
 	if !workspaceByID(t, srv, main.WorkspaceID).IsActiveOrdinary() {
 		t.Fatal("ordinary workspace changed")
 	}
+	if a, err := srv.store.GetAgent(ordinary.ID); err != nil || a == nil || a.ArchivedAt != nil {
+		t.Fatalf("ordinary Agent %+v: %v", a, err)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "unfinished" {
+		t.Fatalf("shared file %q: %v", data, err)
+	}
+
+	for _, ws := range records {
+		if ws.ScheduledRunID != run.ID {
+			continue
+		}
+		if ws.ArchivedAt == nil {
+			t.Errorf("run workspace %s not archived for %s", ws.WorkspaceID, run.ID)
+		}
+		agents, err := srv.store.ListByWorkspace(ws.WorkspaceID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run, agents, launched
+	}
+	t.Fatalf("no workspace for run %s", run.ID)
+	return schedule.Run{}, nil, nil
 }
 
 // A run whose directory is gone ends the schedule; one whose provider fails keeps it, and protects
