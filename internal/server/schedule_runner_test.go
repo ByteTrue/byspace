@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/chief"
 	"github.com/ByteTrue/byspace/internal/schedule"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/workspace"
@@ -581,14 +583,31 @@ func TestUnreadableAgentDoesNotEndHeartbeat(t *testing.T) {
 	}
 }
 
+type directorySourceCase struct {
+	name        string
+	managed     bool
+	home        bool
+	legacy      bool
+	wantProject bool
+}
+
 func TestScheduledRunPreservesProjectlessPlacement(t *testing.T) {
-	for _, kind := range []string{"standalone", "home", "relabelled", "legacy"} {
-		t.Run(kind, func(t *testing.T) {
+	for _, tc := range []directorySourceCase{
+		{name: "standalone", managed: true},
+		{name: "home", home: true, wantProject: true},
+		{name: "relabelled", managed: true, home: true},
+		{name: "legacy", legacy: true, home: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("BYSPACE_NODE_ENV", "development")
 			home := t.TempDir()
 			srv := newIsolatedTestServer(t, home)
-			source := scheduleDirectorySource(t, srv, home, kind)
-			ordinary := seedArchiveAgent(t, srv, store.AgentRecord{ID: newAgentID(), WorkspaceID: source.WorkspaceID, Cwd: source.Cwd})
+			source := tc.create(t, srv)
+			agent := store.AgentRecord{ID: newAgentID(), WorkspaceID: source.WorkspaceID, Cwd: source.Cwd}
+			if tc.home {
+				agent.Labels = map[string]string{agentlabels.ChiefMainSessionLabel: "true", agentlabels.ChiefSessionKeyLabel: chief.MainSessionKey}
+			}
+			ordinary := seedArchiveAgent(t, srv, agent)
 			file := filepath.Join(source.Cwd, "unfinished")
 			if err := os.WriteFile(file, []byte("preserve"), 0600); err != nil {
 				t.Fatal(err)
@@ -617,17 +636,7 @@ func TestScheduledRunPreservesProjectlessPlacement(t *testing.T) {
 			if !reflect.DeepEqual(source, current) {
 				t.Fatalf("ordinary workspace changed from %+v to %+v", source, current)
 			}
-			agents, err := srv.store.ListByWorkspace(source.WorkspaceID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(agents) != 1 {
-				t.Fatalf("ordinary agents %+v", agents)
-			}
-			changed := agents[0].ID != ordinary.ID || agents[0].ArchivedAt != nil
-			if changed {
-				t.Fatalf("ordinary Agent changed %+v", agents[0])
-			}
+			assertDirectorySessions(t, srv, ordinary, kept)
 			data, err := os.ReadFile(file)
 			if err != nil {
 				t.Fatal(err)
@@ -639,24 +648,58 @@ func TestScheduledRunPreservesProjectlessPlacement(t *testing.T) {
 	}
 }
 
-func scheduleDirectorySource(t *testing.T, srv *Server, home, kind string) store.WorkspaceRecord {
+func assertDirectorySessions(t *testing.T, srv *Server, ordinary store.AgentRecord, kept store.WorkspaceRecord) {
 	t.Helper()
-	dir := filepath.Join(home, store.HomeWorkspaceDirName)
-	switch kind {
-	case "standalone", "relabelled":
+	agents, err := srv.store.ListAgentsStrict()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agents) != 3 {
+		t.Fatalf("unexpected Agent count %d", len(agents))
+	}
+	var foundSource, foundKept bool
+	for _, a := range agents {
+		original := a.ID == ordinary.ID
+		wantChief := original && agentlabels.IsChiefMainSession(ordinary.Labels)
+		if agentlabels.IsChiefMainSession(a.Labels) != wantChief {
+			t.Fatalf("Chief identity changed on %s", a.ID)
+		}
+		if a.ArchivedAt != nil {
+			continue
+		}
+		if original {
+			foundSource = a.WorkspaceID == ordinary.WorkspaceID
+		}
+		if a.WorkspaceID == kept.WorkspaceID {
+			foundKept = true
+		}
+	}
+	if !foundSource {
+		t.Fatal("ordinary session moved or archived")
+	}
+	if !foundKept {
+		t.Fatal("kept session moved or archived")
+	}
+}
+
+func (tc directorySourceCase) create(t *testing.T, srv *Server) store.WorkspaceRecord {
+	t.Helper()
+	dir := filepath.Join(srv.HomeDir(), store.HomeWorkspaceDirName)
+	switch {
+	case tc.managed:
 		result, err := srv.commands().createWorkspace(t.Context(), workspaceCreateInput{Isolation: "managed"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		dir = result.Workspace.Cwd
-	case "legacy":
+	case tc.legacy:
 		stamp := "2026-01-01T00:00:00Z"
 		legacy := store.WorkspaceRecord{WorkspaceID: store.NewWorkspaceID(), Kind: "directory", Cwd: dir, DisplayName: "legacy", CreatedAt: stamp, UpdatedAt: stamp}
 		if err := srv.store.UpsertWorkspace(legacy); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if kind != "standalone" {
+	if tc.home {
 		if err := srv.store.EnsureHomeWorkspaceAt("test", dir); err != nil {
 			t.Fatal(err)
 		}
@@ -669,16 +712,13 @@ func scheduleDirectorySource(t *testing.T, srv *Server, home, kind string) store
 		t.Fatalf("sources %+v", records)
 	}
 	source := records[0]
-	wantHome := kind != "standalone"
-	if isHomeWorkspaceRecord(source) != wantHome {
+	if isHomeWorkspaceRecord(source) != tc.home {
 		t.Fatalf("unexpected Home identity %+v", source)
 	}
-	wantProject := kind == "home"
-	if (source.ProjectID != "") != wantProject {
+	if (source.ProjectID != "") != tc.wantProject {
 		t.Fatalf("unexpected source project %+v", source)
 	}
-	managed := kind == "standalone" || kind == "relabelled"
-	if source.IsManagedDirectory() != managed {
+	if source.IsManagedDirectory() != tc.managed {
 		t.Fatalf("unexpected managed source %+v", source)
 	}
 	return source
@@ -712,7 +752,8 @@ func runDirectorySchedule(t *testing.T, srv *Server, config directoryRun) store.
 		t.Fatalf("run failed: %s", derefOr(run.Error, ""))
 	}
 	ws := workspaceByID(t, srv, derefOr(run.WorkspaceID, ""))
-	wrongPlacement := ws.ProjectID != "" || ws.Cwd != config.cwd || ws.ScheduledRunID != run.ID
+	sameDirectory := workspace.CanonicalCwd(ws.Cwd) == workspace.CanonicalCwd(config.cwd)
+	wrongPlacement := ws.ProjectID != "" || !sameDirectory || ws.ScheduledRunID != run.ID
 	ownsFiles := ws.IsBySpaceOwnedDirectory || ws.IsBySpaceOwnedWorktree
 	invalidRun := wrongPlacement || ownsFiles || len(ws.Labels) != 0
 	if invalidRun {

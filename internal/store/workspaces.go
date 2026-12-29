@@ -83,7 +83,10 @@ func (ws WorkspaceRecord) IsProjectlessDirectory() bool {
 	if ws.IsScheduledLocalRun() {
 		return !ws.ownsFiles()
 	}
-	return ws.IsManagedDirectory() || hasWorkspaceLabel(ws, HomeWorkspaceLabel)
+	if ws.IsManagedDirectory() {
+		return true
+	}
+	return hasWorkspaceLabel(ws, HomeWorkspaceLabel)
 }
 
 // A Home Project must contain only Home. Place its unlabelled runs alongside
