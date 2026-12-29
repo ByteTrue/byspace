@@ -21,6 +21,9 @@ import (
 type ProjectStore struct {
 	*storeCore
 	store *Store
+	// Only successful Home bootstrap establishes this binding. Labels are editable.
+	homeWorkspaceID  string
+	homeWorkspaceCwd string
 }
 
 // ProjectRecord is the persisted project shape documented in docs/data-model.md.
@@ -379,6 +382,9 @@ func (s *ProjectStore) EnsureHomeWorkspaceAt(serverID, homeCwd string) error {
 		homeCwd = filepath.Join(s.homeDir, HomeWorkspaceDirName)
 	}
 	homeCwd = filepath.Clean(homeCwd)
+	registerHome := func(ws WorkspaceRecord) {
+		s.homeWorkspaceID, s.homeWorkspaceCwd = ws.WorkspaceID, ws.Cwd
+	}
 	if err := os.MkdirAll(homeCwd, 0o700); err != nil {
 		return err
 	}
@@ -430,6 +436,7 @@ func (s *ProjectStore) EnsureHomeWorkspaceAt(serverID, homeCwd string) error {
 		if err := s.moveHomeAgentsLocked(txn, workspaces[homeIndex].WorkspaceID, homeCwd, now); err != nil {
 			return txn.rollback(err)
 		}
+		registerHome(workspaces[homeIndex])
 		return nil
 	}
 
@@ -456,6 +463,7 @@ func (s *ProjectStore) EnsureHomeWorkspaceAt(serverID, homeCwd string) error {
 			if err := txn.writeJSONArray(s.workspacesPath(), workspaces); err != nil {
 				return txn.rollback(err)
 			}
+			registerHome(workspaces[i])
 			return nil
 		}
 	}
@@ -506,6 +514,7 @@ func (s *ProjectStore) EnsureHomeWorkspaceAt(serverID, homeCwd string) error {
 		if err := s.moveHomeAgentsLocked(txn, workspaces[homeIndex].WorkspaceID, homeCwd, now); err != nil {
 			return txn.rollback(err)
 		}
+		registerHome(workspaces[homeIndex])
 		return nil
 	}
 
@@ -529,6 +538,7 @@ func (s *ProjectStore) EnsureHomeWorkspaceAt(serverID, homeCwd string) error {
 	if err := txn.writeJSONArray(s.workspacesPath(), workspaces); err != nil {
 		return txn.rollback(err)
 	}
+	registerHome(ws)
 	return nil
 }
 

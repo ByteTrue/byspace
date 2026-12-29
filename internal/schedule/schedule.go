@@ -79,16 +79,16 @@ type ExecutionResult struct {
 // RunHandle is the run an Execute call is performing.
 type RunHandle struct {
 	ID     string
-	record func(workspaceID string, agentID *string)
+	record func(workspaceID string, agentID *string) error
 }
 
-// RecordWorkspace stores the workspace (and, once it exists, the agent) a run created on the run
-// record. It has to happen as soon as they exist: a daemon that restarts mid-run finds the
-// workspace there and archives it, instead of leaving it in the sidebar forever.
-func (h RunHandle) RecordWorkspace(workspaceID string, agentID *string) {
-	if h.record != nil {
-		h.record(workspaceID, agentID)
+// RecordWorkspace persists the run's Workspace before launch and its Agent
+// before prompting. The runner must stop if either binding fails.
+func (h RunHandle) RecordWorkspace(workspaceID string, agentID *string) error {
+	if h.record == nil {
+		return errors.New("schedule run has no workspace recorder")
 	}
+	return h.record(workspaceID, agentID)
 }
 
 // Hooks connect the service to the daemon.
@@ -1239,8 +1239,8 @@ func (s *Service) runSchedule(ctx context.Context, sched StoredSchedule, now tim
 		return
 	}
 
-	handle := RunHandle{ID: runID, record: func(workspaceID string, agentID *string) {
-		s.recordRunWorkspace(sched.ID, runID, workspaceID, agentID)
+	handle := RunHandle{ID: runID, record: func(workspaceID string, agentID *string) error {
+		return s.recordRunWorkspace(sched.ID, runID, workspaceID, agentID)
 	}}
 	var result ExecutionResult
 	var execErr error
@@ -1259,22 +1259,21 @@ func (s *Service) runSchedule(ctx context.Context, sched StoredSchedule, now tim
 	s.finishRun(sched.ID, runID, "failed", nil, nil, &message, errors.As(execErr, &gone), manual)
 }
 
-func (s *Service) recordRunWorkspace(scheduleID, runID, workspaceID string, agentID *string) {
-	if _, err := s.update(scheduleID, func(current StoredSchedule) (StoredSchedule, bool, error) {
-		runs := append([]Run(nil), current.Runs...)
-		for index := range runs {
-			if runs[index].ID == runID && runs[index].Status == "running" {
-				ws := workspaceID
-				runs[index].WorkspaceID = &ws
-				runs[index].AgentID = agentID
-			}
+func (s *Service) recordRunWorkspace(scheduleID, runID, workspaceID string, agentID *string) error {
+	saved, err := s.update(scheduleID, func(current StoredSchedule) (StoredSchedule, bool, error) {
+		index := slices.IndexFunc(current.Runs, func(run Run) bool { return run.ID == runID && run.Status == "running" })
+		if index < 0 {
+			return current, false, errors.New("schedule run is no longer active")
 		}
-		current.Runs = runs
+		current.Runs[index].WorkspaceID = &workspaceID
+		current.Runs[index].AgentID = agentID
 		current.UpdatedAt = isoTime(s.now())
 		return current, true, nil
-	}); err != nil {
-		s.logf("schedule %s: failed to record run workspace: %v", scheduleID, err)
+	})
+	if err == nil && saved == nil {
+		return notFound(scheduleID)
 	}
+	return err
 }
 
 func (s *Service) finishRun(scheduleID, runID, status string, agentID, output, runErr *string, targetGone, manual bool) {

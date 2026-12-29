@@ -78,7 +78,8 @@ func (s *Server) resolveWorkspaceRecoveryWithContext(ctx context.Context, worksp
 			"This workspace is not archived, but it is unavailable from the host.")
 	}
 	prj, prjOK := s.projectForWorkspace(rec.ProjectID)
-	if !prjOK && !rec.IsManagedDirectory() {
+	sharedRun := rec.IsProjectlessScheduledRun()
+	if !prjOK && !rec.IsManagedDirectory() && !sharedRun {
 		return nil, unavailable("project_not_found",
 			"The project for this archived workspace no longer exists.")
 	}
@@ -90,7 +91,12 @@ func (s *Server) resolveWorkspaceRecoveryWithContext(ctx context.Context, worksp
 			"The archived worktree has no branch recorded, so it cannot be restored.")
 	}
 	action := recoveryActionRestore
-	if rec.IsManagedDirectory() {
+	if sharedRun {
+		if err := s.store.CheckSharedRunDirectory(rec); err != nil {
+			return nil, unavailable("workspace_directory_missing", err.Error())
+		}
+		action = recoveryActionUnarchive
+	} else if rec.IsManagedDirectory() {
 		var err error
 		action, err = s.managedRecoveryAction(rec, false)
 		if err != nil {
@@ -219,7 +225,7 @@ func (s *Server) workspaceRecoveryConflict(ctx context.Context, rec store.Worksp
 	if rec.Branch != nil {
 		branch = strings.TrimSpace(*rec.Branch)
 	}
-	if !rec.IsUnversionedManagedDirectory() && isDirectory(rec.Cwd) {
+	if !rec.IsUnversionedProjectlessDirectory() && isDirectory(rec.Cwd) {
 		if current, err := workspace.BranchName(ctx, rec.Cwd); err == nil {
 			if trimmed := strings.TrimSpace(current); trimmed != "" && trimmed != "HEAD" {
 				branch = trimmed
@@ -268,7 +274,8 @@ func (s *Server) recoverArchivedWorkspace(ctx context.Context, workspaceID, arch
 		return fmt.Errorf("Workspace not found: %s", workspaceID)
 	}
 	prj, prjOK := s.projectForWorkspace(rec.ProjectID)
-	if !prjOK && !rec.IsManagedDirectory() {
+	sharedRun := rec.IsProjectlessScheduledRun()
+	if !prjOK && !rec.IsManagedDirectory() && !sharedRun {
 		return fmt.Errorf("The project for this archived workspace no longer exists.")
 	}
 	// Unarchive never authorizes creating an empty replacement. Check the
@@ -285,7 +292,11 @@ func (s *Server) recoverArchivedWorkspace(ctx context.Context, workspaceID, arch
 		} else if conflict != nil {
 			return conflict
 		}
-		if rec.IsManagedDirectory() {
+		if sharedRun {
+			if err := s.store.CheckSharedRunDirectory(rec); err != nil {
+				return err
+			}
+		} else if rec.IsManagedDirectory() {
 			action, err := s.managedRecoveryAction(rec, state["action"] == recoveryActionRestore)
 			if err != nil {
 				return err
@@ -302,12 +313,65 @@ func (s *Server) recoverArchivedWorkspace(ctx context.Context, workspaceID, arch
 			}
 		}
 		if undo && rec.ArchivedAt != nil {
+			if sharedRun {
+				return s.undoSharedRun(ctx, rec)
+			}
 			if err := s.undoWorkspaceAgents(ctx, rec); err != nil {
 				return err
 			}
 		}
 		return s.unarchiveWorkspaceRecord(ctx, rec)
 	})
+}
+
+func (s *Server) undoSharedRun(ctx context.Context, rec store.WorkspaceRecord) (err error) {
+	// Take gates in archive order before reading native handles. A listing
+	// taken before the wait can be stale and silently omit unreadable records.
+	ids := slices.Clone(rec.RunArchiveAgentIDs)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	for _, id := range ids {
+		defer s.beginLifecycleMutation(id)()
+	}
+	if err := s.store.CheckSharedRunDirectory(rec); err != nil {
+		return err
+	}
+	prepared := make([]store.AgentRecord, 0, len(ids))
+	for _, id := range ids {
+		a, readErr := s.store.GetAgent(id)
+		if readErr != nil {
+			return readErr
+		}
+		if a == nil || !rec.ArchivedRunAgent(*a) {
+			continue
+		}
+		if err := s.retryArchiveClose(id); err != nil {
+			return err
+		}
+		revert, prepareErr := s.prepareAgentUnarchive(ctx, *a)
+		if prepareErr != nil {
+			return prepareErr
+		}
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, revert())
+			}
+		}()
+		prepared = append(prepared, *a)
+	}
+	next, err := s.workspaceForUnarchive(ctx, rec)
+	if err != nil {
+		return err
+	}
+	restored, active, err := s.store.UndoSharedRun(next, prepared)
+	if err != nil {
+		return err
+	}
+	s.broadcastWorkspaceRecord(context.WithoutCancel(ctx), restored)
+	for _, a := range active {
+		s.broadcastAgentUpdate(a)
+	}
+	return nil
 }
 
 func (s *Server) undoWorkspaceAgents(ctx context.Context, rec store.WorkspaceRecord) error {
@@ -393,6 +457,19 @@ func (s *Server) recreateArchivedWorktree(ctx context.Context, rec store.Workspa
 
 // unarchiveWorkspaceRecord clears the archive flag and re-reads the placement from disk.
 func (s *Server) unarchiveWorkspaceRecord(ctx context.Context, rec store.WorkspaceRecord) error {
+	next, err := s.workspaceForUnarchive(ctx, rec)
+	if err != nil {
+		return err
+	}
+	project, restored, err := s.store.RestoreWorkspace(next)
+	if err != nil {
+		return err
+	}
+	s.broadcastWorkspaceUpsert(restored, project)
+	return nil
+}
+
+func (s *Server) workspaceForUnarchive(ctx context.Context, rec store.WorkspaceRecord) (store.WorkspaceRecord, error) {
 	next, _ := reconcileWorkspacePlacement(ctx, rec)
 	next.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	// The recreated worktree is BySpace's again: an archive that removed it also cleared the
@@ -410,13 +487,8 @@ func (s *Server) unarchiveWorkspaceRecord(ctx context.Context, rec store.Workspa
 	}
 	source, err := checkoutBlock(next)
 	if err != nil {
-		return err
+		return store.WorkspaceRecord{}, err
 	}
 	next.UntrustedSource = source
-	project, restored, err := s.store.RestoreWorkspace(next)
-	if err != nil {
-		return err
-	}
-	s.broadcastWorkspaceUpsert(restored, project)
-	return nil
+	return next, nil
 }

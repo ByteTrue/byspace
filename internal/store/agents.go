@@ -341,6 +341,14 @@ func (s *AgentStore) UpsertAgent(record AgentRecord) error {
 }
 
 func (s *AgentStore) upsertUniqueAgentLocked(record AgentRecord) error {
+	txn := newFileTxn(s.storeCore)
+	if err := s.writeUniqueAgentLocked(txn, record); err != nil {
+		return txn.rollback(err)
+	}
+	return nil
+}
+
+func (s *AgentStore) writeUniqueAgentLocked(txn *fileTxn, record AgentRecord) error {
 	if !validAgentID(record.ID) {
 		return fmt.Errorf("invalid agent id: %q", record.ID)
 	}
@@ -350,7 +358,6 @@ func (s *AgentStore) upsertUniqueAgentLocked(record AgentRecord) error {
 	if err != nil {
 		return err
 	}
-	txn := newFileTxn(s.storeCore)
 	if err := txn.writeJSON(target, record, 0o600); err != nil {
 		return err
 	}
@@ -359,7 +366,7 @@ func (s *AgentStore) upsertUniqueAgentLocked(record AgentRecord) error {
 			continue
 		}
 		if err := txn.remove(path); err != nil {
-			return txn.rollback(err)
+			return err
 		}
 	}
 	return nil
@@ -501,14 +508,19 @@ func (s *AgentStore) UnarchiveAgent(agentID string) (*AgentRecord, error) {
 	if record == nil || record.ArchivedAt == nil {
 		return nil, nil
 	}
-	updated := record.Clone()
-	updated.ArchivedAt = nil
-	updated.LastStatus = "idle"
-	updated.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	updated := unarchivedAgent(*record)
 	if err := s.upsertUniqueAgentLocked(updated); err != nil {
 		return nil, err
 	}
 	return &updated, nil
+}
+
+func unarchivedAgent(record AgentRecord) AgentRecord {
+	updated := record.Clone()
+	updated.ArchivedAt = nil
+	updated.LastStatus = "idle"
+	updated.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	return updated
 }
 
 // ListByProviderSession finds agents sharing a provider session handle.
