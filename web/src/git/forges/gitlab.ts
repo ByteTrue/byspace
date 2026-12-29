@@ -97,13 +97,19 @@ function deriveGitlabMergeCapability(gitlab: GitlabMergeFacts): MergeCapability 
   const autoMergeEnabled = gitlab.mergeWhenPipelineSucceeds === true;
   const hasActivePipeline =
     gitlab.pipelineStatus !== null && isPipelineActiveStatus(gitlab.pipelineStatus);
+  const unblocked = !autoMergeEnabled && !gitlab.hasConflicts;
+  const autoMergeMethods = gitlab.autoMergeMethods ?? [];
+  const scheduledMethodsAvailable = autoMergeMethods.length > 0;
+  const canEnableAutoMerge = unblocked && hasActivePipeline && scheduledMethodsAvailable;
+  const canDisableAutoMerge = autoMergeEnabled && gitlab.canCancelAutoMerge;
   return {
     directMergeReady: isGitlabDirectMergeReady(gitlab),
-    canEnableAutoMerge: !autoMergeEnabled && hasActivePipeline,
+    canEnableAutoMerge,
     autoMergeEnabled,
-    canDisableAutoMerge: autoMergeEnabled,
+    canDisableAutoMerge,
     mergeBlockedByQueue: false,
     allowedMethods: GITLAB_MERGE_METHODS,
+    autoMergeMethods,
     preferredMethod: null,
   };
 }

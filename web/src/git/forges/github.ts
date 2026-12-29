@@ -76,6 +76,7 @@ function deriveGithubMergeCapability(github: GithubMergeFacts): MergeCapability 
     canDisableAutoMerge: github.viewerCanDisableAutoMerge === true,
     mergeBlockedByQueue: github.isMergeQueueEnabled || github.isInMergeQueue,
     allowedMethods,
+    autoMergeMethods: allowedMethods,
     preferredMethod: normalizeGithubMergeMethod(repository.viewerDefaultMergeMethod ?? null),
   };
 }

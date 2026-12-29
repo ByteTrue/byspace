@@ -22,6 +22,8 @@ function gitlabFacts(overrides: Partial<GitlabMergeFacts> = {}): GitlabMergeFact
     pipelineId: null,
     pipelineUrl: null,
     mergeWhenPipelineSucceeds: false,
+    autoMergeMethods: [],
+    canCancelAutoMerge: false,
     ...overrides,
   };
 }

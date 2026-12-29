@@ -19,12 +19,16 @@ import (
 // checks are the latest pipeline's jobs, and the aggregate is GitLab's own pipeline status.
 
 type gitLabPipelineRef struct {
+	SHA    string  `json:"sha"`
 	ID     *int64  `json:"id"`
 	Status *string `json:"status"`
 	WebURL *string `json:"web_url"`
 }
 
 type gitLabMergeRequest struct {
+	SourceID                    int                `json:"source_project_id"`
+	TargetID                    int                `json:"target_project_id"`
+	SquashOnMerge               *bool              `json:"squash_on_merge"`
 	IID                         int                `json:"iid"`
 	Title                       string             `json:"title"`
 	WebURL                      string             `json:"web_url"`
@@ -89,7 +93,9 @@ func currentGitLabMergeRequest(ctx context.Context, cwd string, target PRLookupT
 	}
 	approvals := fetchGitLabMergeRequestApprovals(ctx, cwd, *mr)
 	checks, pipelineStatus := fetchGitLabMergeRequestJobs(ctx, cwd, *mr)
-	return gitLabMergeRequestStatus(*mr, approvals, checks, pipelineStatus), nil
+	facts := gitLabStatusFacts(*mr, approvals)
+	facts["autoMergeMethods"], facts["canCancelAutoMerge"] = gitLabAutoMergeOptions(ctx, cwd, target, *mr)
+	return gitLabMergeRequestStatus(*mr, facts, checks, pipelineStatus), nil
 }
 
 func resolveCurrentGitLabMergeRequest(ctx context.Context, cwd string, target PRLookupTarget) (*gitLabMergeRequest, error) {
@@ -266,7 +272,7 @@ func gitLabFullReference(mr gitLabMergeRequest) string {
 	return mr.References.Full
 }
 
-func gitLabMergeRequestStatus(mr gitLabMergeRequest, approvals *gitLabApprovalsResponse, checks []map[string]any, pipelineStatus string) map[string]any {
+func gitLabMergeRequestStatus(mr gitLabMergeRequest, facts map[string]any, checks []map[string]any, pipelineStatus string) map[string]any {
 	projectPath := gitLabProjectPath(gitLabFullReference(mr))
 	status := map[string]any{
 		"number":         mr.IID,
@@ -280,7 +286,7 @@ func gitLabMergeRequestStatus(mr gitLabMergeRequest, approvals *gitLabApprovalsR
 		"mergeable":      gitLabMergeable(mr),
 		"checks":         checks,
 		"reviewDecision": nil,
-		"forgeSpecific":  gitLabStatusFacts(mr, approvals),
+		"forgeSpecific":  facts,
 	}
 	if pipelineStatus == "" && mr.HeadPipeline != nil && mr.HeadPipeline.Status != nil {
 		pipelineStatus = *mr.HeadPipeline.Status

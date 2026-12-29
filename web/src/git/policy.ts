@@ -43,6 +43,12 @@ export interface GitActions {
   menu: GitAction[];
 }
 
+export function getMenuOnlyGitActions({ primary, secondary, menu }: GitActions): GitAction[] {
+  const actions = [...secondary, ...menu];
+  if (!primary) return actions;
+  return [primary, ...actions.filter((action) => action.id !== primary.id)];
+}
+
 interface GitActionRuntimeState {
   disabled: boolean;
   status: ActionStatus;
@@ -790,8 +796,10 @@ function getAllowedDirectPullRequestMergeActionModels(
 function getAllowedAutoMergeEnableActionModels(
   input: BuildGitActionsInput,
 ): readonly PullRequestAutoMergeEnableActionModel[] {
+  const capability = input.mergeCapability;
+  if (!capability) return [];
   return PULL_REQUEST_AUTO_MERGE_ENABLE_ACTION_MODELS.filter((model) =>
-    isPullRequestMergeMethodAllowed(input, model.method),
+    capability.autoMergeMethods.includes(model.method),
   );
 }
 

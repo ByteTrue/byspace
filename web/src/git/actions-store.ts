@@ -1,4 +1,4 @@
-import type { CheckoutPrMergeMethod } from "@/protocol/messages";
+import type { CheckoutForgeSetAutoMergeResponse, CheckoutPrMergeMethod } from "@/protocol/messages";
 import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { create } from "zustand";
 import { queryClient as appQueryClient } from "@/data/query-client";
@@ -159,6 +159,44 @@ async function runCheckoutAction({
   await promise;
 }
 
+class AutoMergeError extends Error {
+  constructor(readonly response: CheckoutForgeSetAutoMergeResponse["payload"]) {
+    const enable = "workspace.git.actions.toasts.failedEnableAutoMerge";
+    const disable = "workspace.git.actions.toasts.failedDisableAutoMerge";
+    const label = response.enabled ? enable : disable;
+    super(response.error?.message ?? i18n.t(label));
+  }
+}
+
+interface AutoMergeAction {
+  serverId: string;
+  cwd: string;
+  input: Parameters<WorkspaceGitClient["checkoutForgeSetAutoMerge"]>[1];
+}
+
+function setAutoMerge({ serverId, cwd, input }: AutoMergeAction) {
+  let actionId: CheckoutGitAsyncActionId = "disable-pr-auto-merge";
+  if (input.enabled) actionId = `enable-pr-auto-merge-${input.method}`;
+  return runCheckoutAction({
+    serverId,
+    cwd,
+    actionId,
+    run: async () => {
+      try {
+        const connection = resolveConnection(serverId);
+        const payload = await connection.checkoutForgeSetAutoMerge(cwd, input);
+        const accepted = payload.success && !payload.error;
+        const requestedState = payload.enabled === input.enabled;
+        if (!accepted || !requestedState) throw new AutoMergeError(payload);
+      } catch (error) {
+        // The write may have landed even if the response was lost.
+        await invalidateCheckoutGitQueries(serverId, cwd);
+        throw error;
+      }
+    },
+  });
+}
+
 export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()((set, get) => ({
   statusByCheckout: {},
 
@@ -279,35 +317,11 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
     });
   },
 
-  enablePrAutoMerge: async ({ serverId, cwd, method }) => {
-    await runCheckoutAction({
-      serverId,
-      cwd,
-      actionId: `enable-pr-auto-merge-${method}`,
-      run: async () => {
-        const connection = resolveConnection(serverId);
-        const payload = await connection.checkoutForgeSetAutoMerge(cwd, { enabled: true, method });
-        if (payload.error) {
-          throw new Error(payload.error.message);
-        }
-      },
-    });
-  },
+  enablePrAutoMerge: ({ serverId, cwd, method }) =>
+    setAutoMerge({ serverId, cwd, input: { enabled: true, method } }),
 
-  disablePrAutoMerge: async ({ serverId, cwd }) => {
-    await runCheckoutAction({
-      serverId,
-      cwd,
-      actionId: "disable-pr-auto-merge",
-      run: async () => {
-        const connection = resolveConnection(serverId);
-        const payload = await connection.checkoutForgeSetAutoMerge(cwd, { enabled: false });
-        if (payload.error) {
-          throw new Error(payload.error.message);
-        }
-      },
-    });
-  },
+  disablePrAutoMerge: ({ serverId, cwd }) =>
+    setAutoMerge({ serverId, cwd, input: { enabled: false } }),
 
   mergeBranch: async ({ serverId, cwd, baseRef }) => {
     await runCheckoutAction({
