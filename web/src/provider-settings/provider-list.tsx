@@ -19,10 +19,12 @@ import type { ProviderSheetFrame } from "./internal/sheet-frame";
 export function ProviderList({
   serverId,
   onSelectProvider,
+  selectedProviderId,
   addSheetFrame,
 }: {
   serverId: string;
   onSelectProvider: (providerId: string) => void;
+  selectedProviderId?: string;
   addSheetFrame?: ProviderSheetFrame;
 }) {
   const { t } = useTranslation();
@@ -43,13 +45,22 @@ export function ProviderList({
       <div data-testid="host-page-providers-card">
         <SettingsCard testID="provider-list">
           {list.map((entry) => (
-            <ConfiguredProviderRow
+            <div
               key={entry.provider}
-              serverId={serverId}
-              entry={entry}
-              entries={entries}
-              onSelect={onSelectProvider}
-            />
+              role="listitem"
+              aria-current={entry.provider === selectedProviderId ? "page" : undefined}
+              className="relative"
+            >
+              {entry.provider === selectedProviderId && (
+                <span className="pointer-events-none absolute inset-y-2 start-0 w-0.5 bg-foreground" />
+              )}
+              <ConfiguredProviderRow
+                serverId={serverId}
+                entry={entry}
+                entries={entries}
+                onSelect={onSelectProvider}
+              />
+            </div>
           ))}
           <SettingsAddRow
             label={t("settings.providers.list.addProvider")}

@@ -91,12 +91,10 @@ export function AddProviderSheet({
   const { entries: catalog } = useAcpProviderCatalog();
   const { configuredIds, addingProviderId, add } = useProviderConfigActions(serverId);
   const [query, setQuery] = useState("");
-  const [searchResetKey, setSearchResetKey] = useState(0);
   const sessionRef = useRef(0);
 
   const endSession = useCallback(() => {
     setQuery("");
-    setSearchResetKey((key) => key + 1);
     sessionRef.current += 1;
   }, []);
 
@@ -148,12 +146,12 @@ export function AddProviderSheet({
       back: frame.returns ? { onPress: handleClose, label: t("common.actions.back") } : undefined,
       search: {
         onChange: setQuery,
-        resetKey: searchResetKey,
+        value: query,
         placeholder: t("settings.providers.catalog.searchPlaceholder"),
         testID: "add-provider-search",
       },
     }),
-    [frame.returns, handleClose, searchResetKey, t],
+    [frame.returns, handleClose, query, t],
   );
   const addedLabel = t("settings.providers.addSheet.added");
 
