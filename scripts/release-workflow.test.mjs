@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { readGh, remoteTagCommit } from "./release-reads.mjs";
 import {
   selectRuns,
+  releaseWorkflows,
   actions,
   verifyAssets,
   verifyNotes,
@@ -450,7 +451,17 @@ function fakeReleaseService() {
     return state.release;
   }
 
-  if (tool === "git") git();
+  if (tool === "docker") {
+    if (command === "buildx" && action === "imagetools" && args[0] === "inspect") {
+      if (args[1] !== process.env.IMAGE || args[2] !== "--raw") process.exit(2);
+      process.stdout.write(state.registry);
+    } else if (command === "run") {
+      if (args.at(-1) !== "ghcr.io/bytetrue/byspace@" + process.env.IMAGE_DIGEST) process.exit(2);
+    } else if (command === "port") console.log("127.0.0.1:12345");
+    else if (command !== "rm") process.exit(2);
+  } else if (tool === "curl" && command === "--fail") {
+    if (!args.at(-1).startsWith("http://127.0.0.1:12345/")) process.exit(2);
+  } else if (tool === "git") git();
   else if (tool === "curl") curl();
   else if (command === "release") legacyRelease();
   else if (command === "api" && action === "--method") mutateApi();
@@ -462,22 +473,32 @@ function stageRelease(t, releaseTag = "v1.2.3") {
   const cwd = mkdtempSync(join(tmpdir(), "byspace-release-workflow-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   mkdirSync(join(cwd, "dist"));
-  const manifest = [];
+  const checksums = [];
   for (const name of nativeFiles) {
     const contents = `fixture contents for ${name}\n`;
     writeFileSync(join(cwd, "dist", name), contents);
-    manifest.push(`${hash(contents)}  ${name}\n`);
+    checksums.push(`${hash(contents)}  ${name}\n`);
   }
-  writeFileSync(join(cwd, "dist", "SHA256SUMS"), manifest.join(""));
+  writeFileSync(join(cwd, "dist", "SHA256SUMS"), checksums.join(""));
   const env = {
     PATH: `${cwd}:/usr/bin:/bin`,
     TAG: releaseTag,
+    VERSION: releaseTag.slice(1),
+    SHA: "a".repeat(40),
+    IMAGE: "ghcr.io/bytetrue/byspace:" + releaseTag.slice(1),
+    IMAGE_DIGEST: digest,
+    BUILT_DIGEST: digest,
+    GITHUB_EVENT_NAME: "push",
+    GITHUB_RUN_ID: "1",
+    GITHUB_RUN_ATTEMPT: "1",
+    GITHUB_OUTPUT: join(cwd, "output"),
+    GITHUB_ENV: join(cwd, "variables"),
     GITHUB_REPOSITORY: "ByteTrue/byspace",
     GH_TOKEN: "fake-release-token",
     RUNNER_TEMP: cwd,
     NATIVE_ASSETS: release.match(/^      NATIVE_ASSETS: (.+)$/m)?.[1],
   };
-  for (const tool of ["gh", "git", "curl"]) {
+  for (const tool of ["gh", "git", "curl", "docker"]) {
     writeFileSync(join(cwd, tool), `#!${process.execPath}\n(${fakeReleaseService})();\n`, {
       mode: 0o700,
     });
@@ -485,17 +506,34 @@ function stageRelease(t, releaseTag = "v1.2.3") {
   const serviceFile = join(cwd, "service.json");
   const save = (state) => writeFileSync(serviceFile, JSON.stringify(state));
   const read = () => JSON.parse(readFileSync(serviceFile, "utf8"));
-  save({ head: "a".repeat(40), remote: "a".repeat(40), nextId: 30, publications: 0 });
-  const body = release
-    .split("      - name: Publish to GitHub Release\n")[1]
-    .split("        run: |\n")[1]
-    .split(/\n(?=\S| {0,9}\S)/)[0]
-    .replace(/^ {10}/gm, "");
+  save({
+    registry: manifest,
+    head: "a".repeat(40),
+    remote: "a".repeat(40),
+    nextId: 30,
+    publications: 0,
+  });
+  function step(name, overrides = {}, directory = cwd) {
+    const body = release
+      .split("      - name: " + name + "\n")[1]
+      .split("        run: |\n")[1]
+      .split(/\n(?=\S| {0,9}\S)/)[0]
+      .replace(/^ {10}/gm, "");
+    return spawnSync("bash", ["-e", "-c", body], {
+      cwd: directory,
+      env: { ...env, ...overrides },
+      encoding: "utf8",
+    });
+  }
   return {
     save,
     read,
+    step,
+    checkDownloads: () => step("Verify the full download set", {}, join(cwd, "dist")),
+    output: () => readFileSync(env.GITHUB_OUTPUT, "utf8"),
+    tags: () => readFileSync(env.GITHUB_ENV, "utf8"),
     removeFile: (name) => rmSync(join(cwd, "dist", name)),
-    run: () => spawnSync("bash", ["-e", "-c", body], { cwd, env, encoding: "utf8" }),
+    run: (overrides) => step("Publish to GitHub Release", overrides),
   };
 }
 
@@ -554,7 +592,13 @@ test(
     assert.equal(published.release.prerelease, true);
     assert.deepEqual(
       published.assetsAtPublication.map(({ name }) => name).sort(),
-      [...nativeFiles, "SHA256SUMS", unrelated.name].sort(),
+      [
+        ...nativeFiles,
+        "SHA256SUMS",
+        "BySpace-1.2.3-beta.1-container.txt",
+        "BySpace-1.2.3-beta.1-container.txt.sha256",
+        unrelated.name,
+      ].sort(),
     );
     assert.equal(
       published.assetsAtPublication.every((asset) => asset.state === "uploaded"),
@@ -577,7 +621,12 @@ test(
     assert.equal(published.release.prerelease, false);
     assert.deepEqual(
       published.assetsAtPublication.map(({ name }) => name).sort(),
-      [...nativeFiles, "SHA256SUMS"].sort(),
+      [
+        ...nativeFiles,
+        "SHA256SUMS",
+        "BySpace-1.2.3-container.txt",
+        "BySpace-1.2.3-container.txt.sha256",
+      ].sort(),
     );
     const result = fixture.run();
     assert.equal(result.status, 0, result.stderr);
@@ -600,7 +649,7 @@ test("an incomplete existing public release stops for explicit recovery", linuxO
   fixture.save(state);
   const result = fixture.run();
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Public release v1.2.3 has missing or different native assets/);
+  assert.match(result.stderr, /Public release v1.2.3 has missing or different assets/);
   assert.deepEqual(fixture.read().release, state.release);
 });
 
@@ -623,7 +672,7 @@ test("the staged digest must match even when the upload reports success", linuxO
   fixture.save({ ...fixture.read(), corruptOn: "SHA256SUMS" });
   const result = fixture.run();
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /does not have the verified native asset set/);
+  assert.match(result.stderr, /does not have the verified asset set/);
   assert.equal(fixture.read().publications, 0);
   assert.equal(fixture.read().release.draft, true);
 });
@@ -651,11 +700,114 @@ test("a failed release lookup cannot be mistaken for an absent release", linuxOn
 });
 
 const manifest = JSON.stringify({
+  annotations: { "org.opencontainers.image.revision": "a".repeat(40) },
   manifests: ["amd64", "arm64"].map((architecture) => ({
     platform: { os: "linux", architecture },
   })),
 });
 const digest = "sha256:" + hash(manifest);
+
+test("coordinated release verification requires successful Docker and publication jobs", async () => {
+  const workflows = releaseWorkflows(release);
+  const coordinated = runs.filter((run) => run.id !== "docker");
+  assert.deepEqual(selectRuns(coordinated, tag, sha, workflows).missing, []);
+  assert.deepEqual(
+    selectRuns(coordinated, tag, sha, releaseWorkflows("jobs:\n  publish:")).missing,
+    ["docker.yml"],
+  );
+  const jobs = ["docker", "publish"].map((name) => ({ name, conclusion: "success" }));
+  const api = (path) => {
+    if (path.startsWith("actions/runs?"))
+      return { workflow_runs: coordinated, total_count: coordinated.length };
+    if (path.startsWith("actions/runs/release/")) return { jobs, total_count: jobs.length };
+    if (path.startsWith("actions/runs/ci/"))
+      return { jobs: [{ name: "lint", conclusion: "success" }], total_count: 1 };
+    const steps = [
+      "Deploy the release channel",
+      "Verify the deployed relay preserves frame order",
+      "Pair a fresh browser through the deployed relay",
+    ].map((name) => ({ name, conclusion: "success" }));
+    return { jobs: [{ name: "deploy", conclusion: "success", steps }], total_count: 1 };
+  };
+  await actions(api, tag, sha, false, {}, ["lint"], workflows);
+  for (const job of jobs) {
+    job.conclusion = "skipped";
+    await assert.rejects(
+      actions(api, tag, sha, false, {}, ["lint"], workflows),
+      /Missing successful/,
+    );
+    job.conclusion = "success";
+  }
+});
+
+const smoke = "Verify multi-arch manifest and container smoke";
+
+for (const [releaseTag, order, latest] of [
+  ["v1.2.3", ["docker", "native"], true],
+  ["v1.2.3-beta.1", ["native", "docker"], false],
+]) {
+  test(`${order.join(" then ")} publishes one complete ${releaseTag} release`, linuxOnly, (t) => {
+    const fixture = stageRelease(t, releaseTag);
+    const resolved = fixture.step("Resolve publish tags");
+    assert.equal(resolved.status, 0, resolved.stderr);
+    const image = "ghcr.io/bytetrue/byspace:" + releaseTag.slice(1);
+    const expectedTags = latest ? [image, "ghcr.io/bytetrue/byspace:latest"] : [image];
+    assert.deepEqual(fixture.tags().split("TAGS<<EOF\n")[1].trim().split("\n"), [
+      ...expectedTags,
+      "EOF",
+    ]);
+    for (const producer of order) {
+      const result = producer === "docker" ? fixture.step(smoke) : fixture.checkDownloads();
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(fixture.read().release, undefined);
+    }
+    assert.equal(fixture.output(), "digest=" + digest + "\n");
+    const result = fixture.run({ IMAGE_DIGEST: fixture.output().trim().slice(7) });
+    assert.equal(result.status, 0, result.stderr);
+    const state = fixture.read();
+    assert.equal(state.publications, 1);
+    assert.equal(state.assetsAtPublication.length, 9);
+    const descriptor = "BySpace-" + releaseTag.slice(1) + "-container.txt";
+    const contents = `image=${image}\ndigest=${digest}\nplatforms=linux/amd64,linux/arm64\nsource=${"a".repeat(40)}\n`;
+    const byName = new Map(state.assetsAtPublication.map((asset) => [asset.name, asset.digest]));
+    assert.equal(byName.get(descriptor), "sha256:" + hash(contents));
+    assert.equal(
+      byName.get(descriptor + ".sha256"),
+      "sha256:" + hash(hash(contents) + "  " + descriptor + "\n"),
+    );
+  });
+}
+
+test("registry drift, wrong source and incomplete platforms fail closed", linuxOnly, (t) => {
+  const fixture = stageRelease(t);
+  const dispatch = { GITHUB_EVENT_NAME: "workflow_dispatch", BUILT_DIGEST: "" };
+  const retry = fixture.step(smoke, dispatch);
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.notEqual(fixture.step(smoke, { BUILT_DIGEST: "" }).status, 0);
+  assert.notEqual(fixture.step(smoke, { ...dispatch, SHA: "b".repeat(40) }).status, 0);
+  const index = JSON.parse(manifest);
+  index.manifests.pop();
+  fixture.save({ ...fixture.read(), registry: JSON.stringify(index) });
+  assert.notEqual(fixture.step(smoke, dispatch).status, 0);
+  assert.notEqual(fixture.run().status, 0);
+  assert.equal(fixture.read().publications, 0);
+  assert.equal(fixture.read().release.draft, true);
+});
+
+test("a failed container checksum upload resumes privately", linuxOnly, (t) => {
+  const fixture = stageRelease(t);
+  fixture.save({ ...fixture.read(), interruptOn: "BySpace-1.2.3-container.txt.sha256" });
+  assert.notEqual(fixture.run().status, 0);
+  const state = fixture.read();
+  assert.equal(state.publications, 0);
+  assert.equal(state.release.draft, true);
+  delete state.interruptOn;
+  fixture.save(state);
+  const retry = fixture.run();
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.equal(fixture.read().publications, 1);
+  assert.equal(fixture.read().assetsAtPublication.length, 9);
+});
 
 test("hash all six downloaded files and bind the container to the release commit", async () => {
   const names = nativeFiles;

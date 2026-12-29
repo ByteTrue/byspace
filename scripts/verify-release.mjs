@@ -8,7 +8,7 @@ import { jobConclusions, readGh, retryRead } from "./release-reads.mjs";
 import { releaseNotesForTag } from "./sync-release-notes-from-changelog.mjs";
 
 const repo = "ByteTrue/byspace";
-const workflows = ["release.yml", "docker.yml", "deploy-app.yml", "release-notes-sync.yml"];
+const legacyWorkflows = ["release.yml", "docker.yml", "deploy-app.yml", "release-notes-sync.yml"];
 const downloads = [
   "byspace-darwin-arm64.dmg",
   "byspace-darwin-arm64.zip",
@@ -71,7 +71,13 @@ async function verifyTag(api, tag, sha) {
   );
 }
 
-export function selectRuns(runs, tag, sha) {
+export function releaseWorkflows(source) {
+  return /^  docker:$/m.test(source)
+    ? legacyWorkflows.filter((file) => file !== "docker.yml")
+    : legacyWorkflows;
+}
+
+export function selectRuns(runs, tag, sha, workflows = legacyWorkflows) {
   const sameCommit = runs.filter((run) => run.head_sha === sha);
   const tagged = sameCommit.filter((run) => run.head_branch === tag && run.event === "push");
   const ci = sameCommit.filter(
@@ -157,12 +163,13 @@ export async function actions(
   watch,
   report = {},
   expectedJobs = verifyReleaseJobs(new Map()).missing,
+  workflows = legacyWorkflows,
 ) {
   const deadline = Date.now() + 45 * 60000;
   let selected;
   while (true) {
     const runs = await list(api, `actions/runs?head_sha=${sha}`, "workflow_runs");
-    const state = selectRuns(runs, tag, sha);
+    const state = selectRuns(runs, tag, sha, workflows);
     if (!state.missing.length) {
       selected = state.selected;
       break;
@@ -198,6 +205,14 @@ export async function actions(
         })
       )
         fullCI = true;
+    }
+    if (run.path === ".github/workflows/release.yml" && !workflows.includes("docker.yml")) {
+      for (const name of ["docker", "publish"]) {
+        check(
+          jobs.some((job) => job.name === name && job.conclusion === "success"),
+          `Missing successful ${name} job: ${run.html_url}`,
+        );
+      }
     }
     if (run.path === ".github/workflows/deploy-app.yml") {
       const deploy = jobs.find((job) => job.name === "deploy" && job.conclusion === "success");
@@ -348,7 +363,9 @@ async function main() {
   const report = { tag, sha, actions: {} };
   try {
     const expectedJobs = releaseJobNames(git("show", sha + ":.github/workflows/ci.yml"));
-    await actions(api, tag, sha, values.watch, report.actions, expectedJobs);
+    const releaseWorkflow = git("show", sha + ":.github/workflows/release.yml");
+    const workflows = releaseWorkflows(releaseWorkflow);
+    await actions(api, tag, sha, values.watch, report.actions, expectedJobs, workflows);
     if (!values["timings-only"]) {
       const release = await api("releases/tags/" + tag);
       verifyNotes(release, info, git("show", sha + ":CHANGELOG.md"));
