@@ -278,9 +278,11 @@ function completeAttempt(run, jobs) {
   for (const job of jobs) {
     if (!successful(job)) return false;
     if (!remaining.delete(job.name)) return false;
-    if (!positiveInteger(job.id) || ids.has(job.id)) return false;
+    const uniqueId = positiveInteger(job.id) && !ids.has(job.id);
+    if (!uniqueId) return false;
     const sameAttempt = job.run_id === run.id && job.run_attempt === run.run_attempt;
-    if (!sameAttempt || job.head_sha !== run.head_sha) return false;
+    if (!sameAttempt) return false;
+    if (job.head_sha !== run.head_sha) return false;
     ids.add(job.id);
   }
   return remaining.size === 0;
@@ -293,7 +295,8 @@ function recordedMode(changes, event) {
   if (markers.length !== 2) return "indeterminate";
   const full = markers.find((step) => step.name === "CI evidence v1 full");
   const daily = markers.find((step) => step.name === "CI evidence v1 daily");
-  if (full?.status !== "completed" || daily?.status !== "completed") return "indeterminate";
+  const markersComplete = full?.status === "completed" && daily?.status === "completed";
+  if (!markersComplete) return "indeterminate";
   const fullSelected = successful(full) && daily.conclusion === "skipped";
   if (fullSelected) return "full";
   const dailyPush = event === "push" && successful(daily) && full.conclusion === "skipped";
@@ -303,13 +306,16 @@ function recordedMode(changes, event) {
 
 // Shadow only. Existing tag and publication checks do not depend on these markers.
 export function classifyReleaseEvidence({ sha, run, jobs }) {
-  if (typeof sha !== "string" || !/^[a-f0-9]{40}$/.test(sha)) return "indeterminate";
+  const validSha = typeof sha === "string" && /^[a-f0-9]{40}$/.test(sha);
+  if (!validSha) return "indeterminate";
   const exactMain = run?.head_branch === "main" && run.head_sha === sha;
-  if (!exactMain || !successful(run)) return "indeterminate";
+  if (!exactMain) return "indeterminate";
+  if (!successful(run)) return "indeterminate";
   if (run.repository?.full_name !== "ByteTrue/byspace") return "indeterminate";
   if (run.path !== ".github/workflows/ci.yml") return "indeterminate";
   if (!["push", "workflow_dispatch"].includes(run.event)) return "indeterminate";
-  if (!positiveInteger(run.id) || !positiveInteger(run.run_attempt)) return "indeterminate";
+  const validAttempt = positiveInteger(run.id) && positiveInteger(run.run_attempt);
+  if (!validAttempt) return "indeterminate";
 
   if (!completeAttempt(run, jobs)) return "indeterminate";
   const changes = jobs.find((job) => job.name === "changes");
