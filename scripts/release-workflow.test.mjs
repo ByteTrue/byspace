@@ -461,7 +461,7 @@ function fakeReleaseService() {
   else throw new Error(`Unexpected ${tool} call: ${process.argv.slice(2).join(" ")}`);
 }
 
-function stageRelease(t, releaseTag = "v1.2.3") {
+function stageRelease({ t, releaseTag = "v1.2.3" }) {
   const cwd = mkdtempSync(join(tmpdir(), "byspace-release-workflow-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   mkdirSync(join(cwd, "dist"));
@@ -506,14 +506,14 @@ function stageRelease(t, releaseTag = "v1.2.3") {
     nextId: 30,
     publications: 0,
   });
-  function step(name, overrides = {}) {
+  function step({ name, overrides = {}, directory = cwd }) {
     const body = release
       .split("      - name: " + name + "\n")[1]
       .split("        run: |\n")[1]
       .split(/\n(?=\S| {0,9}\S)/)[0]
       .replace(/^ {10}/gm, "");
     return spawnSync("bash", ["-e", "-c", body], {
-      cwd: name === "Verify the full download set" ? join(cwd, "dist") : cwd,
+      cwd: directory,
       env: { ...env, ...overrides },
       encoding: "utf8",
     });
@@ -522,11 +522,12 @@ function stageRelease(t, releaseTag = "v1.2.3") {
     save,
     read,
     step,
-    checkDownloads: () => step("Verify the full download set"),
+    checkDownloads: () =>
+      step({ name: "Verify the full download set", directory: join(cwd, "dist") }),
     output: () => readFileSync(env.GITHUB_OUTPUT, "utf8"),
     tags: () => readFileSync(env.GITHUB_ENV, "utf8"),
     removeFile: (name) => rmSync(join(cwd, "dist", name)),
-    run: (overrides) => step("Publish to GitHub Release", overrides),
+    run: (overrides) => step({ name: "Publish to GitHub Release", overrides }),
   };
 }
 
@@ -534,7 +535,7 @@ test(
   "an interrupted native asset upload leaves no public release",
   { skip: process.platform !== "linux" },
   (t) => {
-    const fixture = stageRelease(t);
+    const fixture = stageRelease({ t });
     fixture.save({ ...fixture.read(), interruptOn: nativeFiles[1] });
     const result = fixture.run();
     assert.notEqual(result.status, 0, result.stderr);
@@ -554,7 +555,7 @@ test(
 const linuxOnly = { skip: process.platform !== "linux" };
 
 test("a tag moved during upload cannot publish the staged files", linuxOnly, (t) => {
-  const fixture = stageRelease(t);
+  const fixture = stageRelease({ t });
   fixture.save({ ...fixture.read(), moveTagOn: "SHA256SUMS" });
   const result = fixture.run();
   assert.equal(fixture.read().publications, 0);
@@ -567,7 +568,7 @@ test(
   "a prerelease retry completes the same draft and leaves unrelated assets alone",
   linuxOnly,
   (t) => {
-    const fixture = stageRelease(t, "v1.2.3-beta.1");
+    const fixture = stageRelease({ t, releaseTag: "v1.2.3-beta.1" });
     fixture.save({ ...fixture.read(), interruptOn: nativeFiles[1] });
     assert.notEqual(fixture.run().status, 0);
     const state = fixture.read();
@@ -605,7 +606,7 @@ test(
   "a stable publish with a lost response is recognized on retry without editing",
   linuxOnly,
   (t) => {
-    const fixture = stageRelease(t);
+    const fixture = stageRelease({ t });
     fixture.save({ ...fixture.read(), losePublishResponse: true });
     assert.notEqual(fixture.run().status, 0);
     const published = fixture.read();
@@ -624,7 +625,7 @@ test(
     const result = fixture.run();
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(fixture.read(), published);
-    const plan = fixture.step("Check whether the image may be pushed");
+    const plan = fixture.step({ name: "Check whether the image may be pushed" });
     assert.equal(plan.status, 0, plan.stderr);
     assert.equal(fixture.output(), "push=false\n");
     fixture.save({ ...published, registry: "drifted" });
@@ -634,7 +635,7 @@ test(
 );
 
 test("an incomplete existing public release stops for explicit recovery", linuxOnly, (t) => {
-  const fixture = stageRelease(t);
+  const fixture = stageRelease({ t });
   const state = fixture.read();
   state.release = {
     id: 1,
@@ -653,7 +654,7 @@ test("an incomplete existing public release stops for explicit recovery", linuxO
 });
 
 test("a draft bound to a different commit cannot be reused", linuxOnly, (t) => {
-  const fixture = stageRelease(t);
+  const fixture = stageRelease({ t });
   fixture.save({ ...fixture.read(), interruptOn: nativeFiles[1] });
   assert.notEqual(fixture.run().status, 0);
   const state = fixture.read();
@@ -667,7 +668,7 @@ test("a draft bound to a different commit cannot be reused", linuxOnly, (t) => {
 });
 
 test("the staged digest must match even when the upload reports success", linuxOnly, (t) => {
-  const fixture = stageRelease(t);
+  const fixture = stageRelease({ t });
   fixture.save({ ...fixture.read(), corruptOn: "SHA256SUMS" });
   const result = fixture.run();
   assert.notEqual(result.status, 0);
@@ -677,7 +678,7 @@ test("the staged digest must match even when the upload reports success", linuxO
 });
 
 test("an incomplete paginated asset read cannot authorize publication", linuxOnly, (t) => {
-  const fixture = stageRelease(t);
+  const fixture = stageRelease({ t });
   fixture.save({ ...fixture.read(), failFinalAssetPage: true });
   assert.notEqual(fixture.run().status, 0);
   assert.equal(fixture.read().publications, 0);
@@ -685,14 +686,14 @@ test("an incomplete paginated asset read cannot authorize publication", linuxOnl
 });
 
 test("a missing staged file stops before creating a draft", linuxOnly, (t) => {
-  const fixture = stageRelease(t);
+  const fixture = stageRelease({ t });
   fixture.removeFile(nativeFiles[0]);
   assert.notEqual(fixture.run().status, 0);
   assert.equal(fixture.read().release, undefined);
 });
 
 test("a failed release lookup cannot be mistaken for an absent release", linuxOnly, (t) => {
-  const fixture = stageRelease(t);
+  const fixture = stageRelease({ t });
   fixture.save({ ...fixture.read(), listUnavailable: true });
   assert.notEqual(fixture.run().status, 0);
   assert.equal(fixture.read().release, undefined);
@@ -747,8 +748,8 @@ for (const [releaseTag, order, latest] of [
   ["v1.2.3-beta.1", ["native", "docker"], false],
 ]) {
   test(`${order.join(" then ")} publishes one complete ${releaseTag} release`, linuxOnly, (t) => {
-    const fixture = stageRelease(t, releaseTag);
-    const resolved = fixture.step("Resolve publish tags");
+    const fixture = stageRelease({ t, releaseTag });
+    const resolved = fixture.step({ name: "Resolve publish tags" });
     assert.equal(resolved.status, 0, resolved.stderr);
     const image = "ghcr.io/bytetrue/byspace:" + releaseTag.slice(1);
     const expectedTags = latest ? [image, "ghcr.io/bytetrue/byspace:latest"] : [image];
@@ -757,7 +758,11 @@ for (const [releaseTag, order, latest] of [
       "EOF",
     ]);
     for (const producer of order) {
-      const result = producer === "docker" ? fixture.step(smoke) : fixture.checkDownloads();
+      const producers = {
+        docker: () => fixture.step({ name: smoke }),
+        native: fixture.checkDownloads,
+      };
+      const result = producers[producer]();
       assert.equal(result.status, 0, result.stderr);
       assert.equal(fixture.read().release, undefined);
     }
@@ -779,31 +784,34 @@ for (const [releaseTag, order, latest] of [
 }
 
 test("registry drift, wrong source and incomplete platforms fail closed", linuxOnly, (t) => {
-  const fixture = stageRelease(t);
+  const fixture = stageRelease({ t });
   const dispatch = {
     GITHUB_EVENT_NAME: "workflow_dispatch",
     PUSH_IMAGE: "false",
     BUILT_DIGEST: "",
   };
   const plan = "Check whether the image may be pushed";
-  assert.equal(fixture.step(plan).status, 0);
-  assert.equal(fixture.step(plan, dispatch).status, 0);
+  assert.equal(fixture.step({ name: plan }).status, 0);
+  assert.equal(fixture.step({ name: plan, overrides: dispatch }).status, 0);
   assert.equal(fixture.output(), "push=true\npush=false\n");
-  const retry = fixture.step(smoke, dispatch);
+  const retry = fixture.step({ name: smoke, overrides: dispatch });
   assert.equal(retry.status, 0, retry.stderr);
-  assert.notEqual(fixture.step(smoke, { BUILT_DIGEST: "" }).status, 0);
-  assert.notEqual(fixture.step(smoke, { ...dispatch, SHA: "b".repeat(40) }).status, 0);
+  assert.notEqual(fixture.step({ name: smoke, overrides: { BUILT_DIGEST: "" } }).status, 0);
+  assert.notEqual(
+    fixture.step({ name: smoke, overrides: { ...dispatch, SHA: "b".repeat(40) } }).status,
+    0,
+  );
   const index = JSON.parse(manifest);
   index.manifests.pop();
   fixture.save({ ...fixture.read(), registry: JSON.stringify(index) });
-  assert.notEqual(fixture.step(smoke, dispatch).status, 0);
+  assert.notEqual(fixture.step({ name: smoke, overrides: dispatch }).status, 0);
   assert.notEqual(fixture.run().status, 0);
   assert.equal(fixture.read().publications, 0);
   assert.equal(fixture.read().release.draft, true);
 });
 
 test("a failed container checksum upload resumes privately", linuxOnly, (t) => {
-  const fixture = stageRelease(t);
+  const fixture = stageRelease({ t });
   fixture.save({ ...fixture.read(), interruptOn: "BySpace-1.2.3-container.txt.sha256" });
   assert.notEqual(fixture.run().status, 0);
   const state = fixture.read();
