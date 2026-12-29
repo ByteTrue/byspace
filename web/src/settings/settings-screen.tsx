@@ -13,7 +13,7 @@ import {
 import type { ComponentType, ReactNode } from "react";
 import { Switch } from "@/ui/switch";
 import { useRouter } from "@/platform/navigation";
-import { useFocusEffect } from "@/platform/route-focus";
+import { useSettingsHostSelection } from "@/app/settings/visit";
 import { cn } from "cn";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -127,7 +127,6 @@ import {
   type HostSectionSlug,
   type SettingsSectionSlug,
 } from "@/utils/host-routes";
-import { useLastWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import {
   openDeviceHostSettings,
   returnFromSettings,
@@ -175,14 +174,14 @@ const HOST_SECTION_ITEMS: HostSectionItem[] = [
   { id: "agent-profiles", labelKey: "settings.hostSections.agentProfiles", icon: Bot },
   { id: "tools", labelKey: "settings.hostSections.tools", icon: Sparkles },
   { id: "mcp-hub", labelKey: "settings.hostSections.mcpHub", icon: Plug },
-  { id: "mcp-server", labelKey: "settings.hostSections.mcpServer", icon: Cable },
   { id: "chief", labelKey: "settings.hostSections.chief", icon: Crown },
   { id: "projects", labelKey: "settings.hostSections.projects", icon: FolderGit2 },
   { id: "workspaces", labelKey: "settings.hostSections.workspaces", icon: GitBranch },
   { id: "terminals", labelKey: "settings.hostSections.terminals", icon: SquareTerminal },
   { id: "devices", labelKey: "settings.hostSections.devices", icon: Smartphone },
-  { id: "relay", labelKey: "settings.hostSections.relay", icon: Globe },
+  { id: "mcp-server", labelKey: "settings.hostSections.mcpServer", icon: Cable },
   { id: "daemon", labelKey: "settings.hostSections.daemon", icon: Server },
+  { id: "relay", labelKey: "settings.hostSections.relay", icon: Globe },
 ];
 
 function renderHostSettingsContent(view: Extract<SettingsView, { kind: "host" }>): ReactNode {
@@ -1039,21 +1038,8 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
   const hosts = useHosts();
   const localServerId = useLocalDaemonServerId();
   const sortedHosts = useSortedHosts(hosts, localServerId);
-  const lastWorkspaceSelection = useLastWorkspaceSelection();
-  const routedSettingsHostServerId =
-    activeView.kind === "host" || activeView.kind === "project" || activeView.kind === "provider"
-      ? activeView.serverId
-      : null;
-  const [selectedSettingsHostServerId, setSelectedSettingsHostServerId] = useState<string | null>(
-    routedSettingsHostServerId ?? lastWorkspaceSelection?.serverId ?? null,
-  );
-  useFocusEffect(
-    useCallback(() => {
-      setSelectedSettingsHostServerId(
-        routedSettingsHostServerId ?? lastWorkspaceSelection?.serverId ?? null,
-      );
-    }, [lastWorkspaceSelection?.serverId, routedSettingsHostServerId]),
-  );
+  const [selectedSettingsHostServerId, setSelectedSettingsHostServerId] =
+    useSettingsHostSelection();
 
   const activeHostServerId = useMemo(() => {
     if (
@@ -1145,10 +1131,13 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
     setIsPasteLinkVisible(true);
   }, []);
 
-  const handleHostAdded = useCallback(({ serverId }: { serverId: string }) => {
-    setSelectedSettingsHostServerId(serverId);
-    openDeviceHostSettings(serverId);
-  }, []);
+  const handleHostAdded = useCallback(
+    ({ serverId }: { serverId: string }) => {
+      setSelectedSettingsHostServerId(serverId);
+      openDeviceHostSettings(serverId);
+    },
+    [setSelectedSettingsHostServerId],
+  );
 
   const handleOpenDeviceHostSettings = useCallback((serverId: string) => {
     openDeviceHostSettings(serverId);
@@ -1201,7 +1190,7 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
         }
       });
     },
-    [activeView, isCompactLayout, router, runWhenAllowed],
+    [activeView, isCompactLayout, router, runWhenAllowed, setSelectedSettingsHostServerId],
   );
 
   const handleSelectHostSection = useCallback(
