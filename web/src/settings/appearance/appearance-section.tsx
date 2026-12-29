@@ -1,6 +1,8 @@
 // Port of archive/expo-app:packages/app/src/screens/settings/appearance/appearance-section.tsx: theme, terminal scheme, detail level, fonts, syntax theme. Same logic, DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/appearance-section.py; edit it directly.
-import { CONTENT_WIDTHS } from "@/hooks/use-settings/storage";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Alert, AlertTitle } from "@/ui/alert";
+import { APP_SETTINGS_QUERY_KEY, CONTENT_WIDTHS } from "@/hooks/use-settings/storage";
 import { ToggleGroup, ToggleGroupItem } from "@/ui/toggle-group";
 import { Button } from "@/ui/button";
 import {
@@ -329,6 +331,55 @@ function TimelineDetailMenuItem({ value, selected, onChange }: TimelineDetailMen
   );
 }
 
+function ContentWidthRow() {
+  const { t } = useTranslation();
+  const { settings, updateSettings } = useAppSettings();
+  const queryClient = useQueryClient();
+  const { mutate, isPending, isError } = useMutation({
+    mutationFn: (contentWidth: AppSettings["contentWidth"]) => updateSettings({ contentWidth }),
+    onError: () => queryClient.invalidateQueries({ queryKey: APP_SETTINGS_QUERY_KEY }),
+  });
+  const changeWidth = useCallback(
+    (value: string) => {
+      const contentWidth = CONTENT_WIDTHS.find((width) => width === value);
+      if (contentWidth) mutate(contentWidth);
+    },
+    [mutate],
+  );
+  const options = CONTENT_WIDTHS.map((width) => (
+    <ToggleGroupItem key={width} value={width}>
+      {t(`settings.appearance.layout.${width}`)}
+    </ToggleGroupItem>
+  ));
+  const label = t("settings.appearance.layout.contentWidth");
+  return (
+    <Item variant="outline">
+      <ItemContent className="min-w-40">
+        <ItemTitle>{label}</ItemTitle>
+        <ItemDescription>{t("settings.appearance.layout.hint")}</ItemDescription>
+      </ItemContent>
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        size="sm"
+        spacing={0}
+        aria-label={label}
+        aria-busy={isPending}
+        disabled={isPending}
+        value={settings.contentWidth}
+        onValueChange={changeWidth}
+      >
+        {options}
+      </ToggleGroup>
+      {isError && (
+        <Alert variant="destructive">
+          <AlertTitle>{t("settings.appearance.layout.saveFailed")}</AlertTitle>
+        </Alert>
+      )}
+    </Item>
+  );
+}
+
 interface TimelineDetailRowProps {
   value: TimelineDetailLevel;
   onChange: (value: TimelineDetailLevel) => void;
@@ -637,14 +688,6 @@ export function AppearanceSection() {
     [updateSettings],
   );
 
-  const handleContentWidthChange = useCallback(
-    (value: string) => {
-      const contentWidth = CONTENT_WIDTHS.find((width) => width === value);
-      if (contentWidth) void updateSettings({ contentWidth });
-    },
-    [updateSettings],
-  );
-
   const handleSyntaxThemeChange = useCallback(
     (syntaxTheme: SyntaxThemeId) => {
       void updateSettings({ syntaxTheme });
@@ -804,27 +847,7 @@ export function AppearanceSection() {
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.layout.title")}>
         <ItemGroup>
-          <Item variant="outline">
-            <ItemContent className="min-w-40">
-              <ItemTitle>{t("settings.appearance.layout.contentWidth")}</ItemTitle>
-              <ItemDescription>{t("settings.appearance.layout.hint")}</ItemDescription>
-            </ItemContent>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              spacing={0}
-              aria-label={t("settings.appearance.layout.contentWidth")}
-              value={settings.contentWidth}
-              onValueChange={handleContentWidthChange}
-            >
-              {CONTENT_WIDTHS.map((width) => (
-                <ToggleGroupItem key={width} value={width}>
-                  {t(`settings.appearance.layout.${width}`)}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          </Item>
+          <ContentWidthRow />
         </ItemGroup>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.syntax.title")}>

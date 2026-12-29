@@ -1,3 +1,4 @@
+import type { Locator } from "@playwright/test";
 import { expect, test } from "../support/fixtures";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { composerLocator } from "../support/helpers/composer";
@@ -24,6 +25,41 @@ test("Appearance saves the conversation width", async ({ page }, testInfo) => {
     await option.scrollIntoViewIfNeeded();
     await page.screenshot({ path: testInfo.outputPath(name + ".png") });
   }
+});
+
+test("a failed width save restores the previous choice and allows retry", async ({ page }) => {
+  await page.goto("/settings/appearance");
+  const group = page.getByRole("radiogroup", { name: "Content width" });
+  const wide = group.getByRole("radio", { name: "Wide" });
+  await expect(wide).toBeVisible();
+  // Exhaust only this test origin's real quota.
+  const keys = await page.evaluate(() => {
+    const added: string[] = [];
+    for (let size = 2 ** 23; size >= 1; size /= 2) {
+      const key = `quota-${size}`;
+      try {
+        localStorage.setItem(key, "x".repeat(size));
+        added.push(key);
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
+      }
+    }
+    return added;
+  });
+  const alert = page.getByRole("alert").filter({ hasText: "Could not save content width" });
+  try {
+    await wide.click();
+    await expect(alert).toBeVisible();
+    await expect(group.getByRole("radio", { name: "Default" })).toBeChecked();
+  } finally {
+    await page.evaluate((added) => {
+      for (const key of added) localStorage.removeItem(key);
+    }, keys);
+  }
+  await wide.click();
+  await expect(alert).toBeHidden();
+  await page.reload();
+  await expect(wide).toBeChecked();
 });
 
 test("resizes the conversation and composer without losing a draft or place in history", async ({
@@ -68,7 +104,10 @@ test("resizes the conversation and composer without losing a draft or place in h
       await page.keyboard.press("ControlOrMeta+Comma");
       await openSettingsSection(page, "appearance");
       await group.getByRole("radio", { name, exact: true }).click();
+      const firstOffset = await observeFirstVisibleOffset(chat, reading.rowId);
       await page.keyboard.press("ControlOrMeta+Comma");
+      const offset = await firstOffset.evaluate((sample) => sample.offset);
+      expect(Math.abs(offset - reading.viewportOffset)).toBeLessThanOrEqual(2);
       await expect(composerLocator(page)).toHaveValue("Keep this draft");
       await expect(composer).toHaveCSS("width", `${width}px`);
       await expect(message).toHaveCSS("width", `${width - 16}px`);
@@ -80,3 +119,19 @@ test("resizes the conversation and composer without losing a draft or place in h
     await agent.cleanup();
   }
 });
+
+// Capture layout on the first visible frame, before waiting for any settled UI.
+function observeFirstVisibleOffset(chat: Locator, rowId: string) {
+  return chat.evaluateHandle((root, id) => {
+    function watch(resolve: (value: number) => void) {
+      const observer = new ResizeObserver(() => {
+        if (!root.clientHeight) return;
+        observer.disconnect();
+        const row = root.querySelector(`[data-history-row-id="${CSS.escape(id)}"]`);
+        resolve((row?.getBoundingClientRect().top ?? NaN) - root.getBoundingClientRect().top);
+      });
+      observer.observe(root);
+    }
+    return { offset: new Promise<number>(watch) };
+  }, rowId);
+}

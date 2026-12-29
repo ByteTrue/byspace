@@ -2907,6 +2907,7 @@ export const zhCN: TranslationResources = {
       },
       layout: {
         title: "布局",
+        saveFailed: "无法保存内容宽度。请释放浏览器存储空间后重试。",
         contentWidth: "内容宽度",
         hint: "Agent 对话和消息输入框的宽度",
         default: "默认",

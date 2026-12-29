@@ -697,7 +697,9 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     // geometry again, then compensate for wrapping above it at the new width.
     if (!isScrollContainerMeasurable(scrollContainer)) return;
     const anchor = readingAnchor.current;
-    if (anchor && anchor.width !== contentWidth && !followOutputRef.current) {
+    const shouldRestoreReading =
+      anchor && anchor.width !== contentWidth && !followOutputRef.current;
+    if (shouldRestoreReading) {
       restoreRowOffset(anchor);
     }
     readingAnchor.current = null;
