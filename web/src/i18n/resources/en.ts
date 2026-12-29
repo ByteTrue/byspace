@@ -2966,7 +2966,7 @@ export const en = {
       },
       layout: {
         title: "Layout",
-        saveFailed: "Could not save content width. Free up browser storage and try again.",
+        saveFailed: "Could not save content width — try again.",
         contentWidth: "Content width",
         hint: "Width of the Agent conversation and composer",
         default: "Default",

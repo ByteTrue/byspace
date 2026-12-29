@@ -13,13 +13,17 @@ import {
   scrollTimelineToNewestLoadedEdge,
 } from "../support/helpers/timeline-pagination";
 
-test("Appearance saves the conversation width", async ({ page }, testInfo) => {
+test("Appearance saves the conversation width offline", async ({ page }, testInfo) => {
   await page.goto("/settings/appearance");
   const group = page.getByRole("radiogroup", { name: "Content width" });
   await expect(group.getByRole("radio", { name: "Default" })).toBeChecked();
   for (const name of ["Wide", "Full", "Default"]) {
     const option = group.getByRole("radio", { name });
+    await page.context().setOffline(true);
     await option.click();
+    await expect(option).toBeChecked();
+    await expect(option).toBeEnabled();
+    await page.context().setOffline(false);
     await page.reload();
     await expect(option).toBeChecked();
     await option.scrollIntoViewIfNeeded();
@@ -27,11 +31,27 @@ test("Appearance saves the conversation width", async ({ page }, testInfo) => {
   }
 });
 
-test("a failed width save restores the previous choice and allows retry", async ({ page }) => {
+test("an offline save failure restores the previous width in place and allows retry", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 1100 });
+  await page.addInitScript(() => {
+    const key = "@byspace:app-settings";
+    if (!localStorage.getItem(key)) {
+      localStorage.setItem(key, JSON.stringify({ theme: "dark", contentWidth: "full" }));
+    }
+  });
   await page.goto("/settings/appearance");
   const group = page.getByRole("radiogroup", { name: "Content width" });
   const wide = group.getByRole("radio", { name: "Wide" });
-  await expect(wide).toBeVisible();
+  const full = group.getByRole("radio", { name: "Full" });
+  const syntax = page.getByText("Syntax", { exact: true });
+  const theme = page.getByLabel("Theme: Dark", { exact: true });
+  await expect(full).toBeChecked();
+  await expect(theme).toBeVisible();
+  await group.scrollIntoViewIfNeeded();
+  const before = await syntax.boundingBox();
+  await page.context().setOffline(true);
   // Exhaust only this test origin's real quota.
   const keys = await page.evaluate(() => {
     const added: string[] = [];
@@ -50,7 +70,10 @@ test("a failed width save restores the previous choice and allows retry", async 
   try {
     await wide.click();
     await expect(alert).toBeVisible();
-    await expect(group.getByRole("radio", { name: "Default" })).toBeChecked();
+    await expect(full).toBeChecked();
+    await expect(theme).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("offline-error.png") });
+    expect(await syntax.boundingBox()).toEqual(before);
   } finally {
     await page.evaluate((added) => {
       for (const key of added) localStorage.removeItem(key);
@@ -58,8 +81,12 @@ test("a failed width save restores the previous choice and allows retry", async 
   }
   await wide.click();
   await expect(alert).toBeHidden();
+  await expect(wide).toBeChecked();
+  await expect(wide).toBeEnabled();
+  await page.context().setOffline(false);
   await page.reload();
   await expect(wide).toBeChecked();
+  await expect(theme).toBeVisible();
 });
 
 test("resizes the conversation and composer without losing a draft or place in history", async ({

@@ -1,7 +1,7 @@
 // Port of archive/expo-app:packages/app/src/screens/settings/appearance/appearance-section.tsx: theme, terminal scheme, detail level, fonts, syntax theme. Same logic, DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/appearance-section.py; edit it directly.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Alert, AlertTitle } from "@/ui/alert";
+import { cn } from "cn";
 import { APP_SETTINGS_QUERY_KEY, CONTENT_WIDTHS } from "@/hooks/use-settings/storage";
 import { ToggleGroup, ToggleGroupItem } from "@/ui/toggle-group";
 import { Button } from "@/ui/button";
@@ -20,7 +20,7 @@ import { useTranslation } from "react-i18next";
 import { ChevronDown, Monitor, Moon, Sun } from "lucide-react";
 import { SYNTAX_THEME_OPTIONS } from "@/highlight/themes";
 import type { SyntaxThemeId, SyntaxThemeOption } from "@/highlight/themes";
-import { SettingsCard, SettingsSwitch } from "@/components/settings";
+import { SettingsCard, SettingsRow, SettingsSwitch } from "@/components/settings";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import {
   MAX_CODE_FONT_SIZE,
@@ -336,6 +336,7 @@ function ContentWidthRow() {
   const { settings, updateSettings } = useAppSettings();
   const queryClient = useQueryClient();
   const { mutate, isPending, isError } = useMutation({
+    networkMode: "always",
     mutationFn: (contentWidth: AppSettings["contentWidth"]) => updateSettings({ contentWidth }),
     onError: () => queryClient.invalidateQueries({ queryKey: APP_SETTINGS_QUERY_KEY }),
   });
@@ -352,12 +353,25 @@ function ContentWidthRow() {
     </ToggleGroupItem>
   ));
   const label = t("settings.appearance.layout.contentWidth");
+  // Both messages share a grid cell so switching to the error cannot move the controls.
+  const hint = useMemo(
+    () => (
+      <div className="grid text-sm">
+        <span className={cn("col-start-1 row-start-1", isError && "invisible")}>
+          {t("settings.appearance.layout.hint")}
+        </span>
+        <span
+          role="alert"
+          className={cn("col-start-1 row-start-1 text-destructive", !isError && "invisible")}
+        >
+          {t("settings.appearance.layout.saveFailed")}
+        </span>
+      </div>
+    ),
+    [isError, t],
+  );
   return (
-    <Item variant="outline">
-      <ItemContent className="min-w-40">
-        <ItemTitle>{label}</ItemTitle>
-        <ItemDescription>{t("settings.appearance.layout.hint")}</ItemDescription>
-      </ItemContent>
+    <SettingsRow label={label} hint={hint}>
       <ToggleGroup
         type="single"
         variant="outline"
@@ -371,12 +385,7 @@ function ContentWidthRow() {
       >
         {options}
       </ToggleGroup>
-      {isError && (
-        <Alert variant="destructive">
-          <AlertTitle>{t("settings.appearance.layout.saveFailed")}</AlertTitle>
-        </Alert>
-      )}
-    </Item>
+    </SettingsRow>
   );
 }
 
@@ -846,9 +855,9 @@ export function AppearanceSection() {
         </ItemGroup>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.layout.title")}>
-        <ItemGroup>
+        <SettingsCard>
           <ContentWidthRow />
-        </ItemGroup>
+        </SettingsCard>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.syntax.title")}>
         <ItemGroup>

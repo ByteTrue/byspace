@@ -112,9 +112,10 @@ function isScrollContainerAtBottom(
 }
 
 function isScrollContainerMeasurable(
-  scrollContainer: Pick<HTMLElement, "clientHeight" | "scrollHeight">,
+  scrollContainer: Pick<HTMLElement, "clientWidth" | "clientHeight" | "scrollHeight">,
 ): boolean {
-  return scrollContainer.clientHeight > 0 && scrollContainer.scrollHeight > 0;
+  const hasViewport = scrollContainer.clientWidth > 0 && scrollContainer.clientHeight > 0;
+  return hasViewport && scrollContainer.scrollHeight > 0;
 }
 
 function isEditableEventTarget(target: EventTarget | null): boolean {
