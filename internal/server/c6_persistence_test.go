@@ -568,7 +568,7 @@ func TestAssignChiefSessionKeyWriteFailureDoesNotAdvanceState(t *testing.T) {
 
 func TestArchiveWriteFailureKeepsRuntimeAndEmitsNothing(t *testing.T) {
 	home := t.TempDir()
-	srv := newTestServer(t, home)
+	srv := newAttentionTestServer(t, home)
 	cwd := t.TempDir()
 	id := "archive-failure"
 	rec := store.AgentRecord{
@@ -701,7 +701,7 @@ func TestSendAgentMessageTimestampWriteFailureDoesNotPrompt(t *testing.T) {
 
 func TestTurnCompletionWriteFailureDoesNotAdvanceOrBroadcast(t *testing.T) {
 	home := t.TempDir()
-	srv := newTestServer(t, home)
+	srv := newAttentionTestServer(t, home)
 	cwd := t.TempDir()
 	id := "turn-completion-failure"
 	session := providers.StartMockSession(providers.MockLaunchOptions{Cwd: cwd})
