@@ -17,11 +17,12 @@ import (
 
 // WorkspaceRecord is the persisted workspace shape documented in docs/data-model.md.
 type WorkspaceRecord struct {
-	WorkspaceID    string `json:"workspaceId"`
-	ScheduledRunID string `json:"scheduledRunId,omitempty"`
-	ProjectID      string `json:"projectId"`
-	Cwd            string `json:"cwd"`
-	Kind           string `json:"kind"` // "local_checkout" | "worktree" | "directory"
+	WorkspaceID       string `json:"workspaceId"`
+	ScheduledRunID    string `json:"scheduledRunId,omitempty"`
+	SharedDirectoryID string `json:"sharedDirectoryId,omitempty"`
+	ProjectID         string `json:"projectId"`
+	Cwd               string `json:"cwd"`
+	Kind              string `json:"kind"` // "local_checkout" | "worktree" | "directory"
 	// UntrustedSource marks a workspace checked out from someone else's change request. Its
 	// byspace.json belongs to that author, so setup and scripts stay blocked until the user
 	// explicitly allows them (`workspace.setup` clears it).
@@ -60,6 +61,10 @@ type WorkspaceRecord struct {
 // IsScheduledLocalRun identifies records that must be addressed by ID.
 // A directory lookup cannot grant access to a run or ownership of its files.
 func (ws WorkspaceRecord) IsScheduledLocalRun() bool { return ws.ScheduledRunID != "" }
+
+func (ws WorkspaceRecord) IsProjectlessScheduledRun() bool {
+	return ws.IsScheduledLocalRun() && ws.IsProjectlessDirectory()
+}
 
 func (ws WorkspaceRecord) ownsFiles() bool {
 	return ws.IsBySpaceOwnedWorktree || ws.IsBySpaceOwnedDirectory
@@ -256,7 +261,7 @@ func (s *ProjectStore) validateWorkspaceUpdateLocked(projects []ProjectRecord, r
 	}
 	moved := before.Cwd != next.Cwd || before.ProjectID != next.ProjectID
 	if before.IsScheduledLocalRun() {
-		if moved || next.ownsFiles() {
+		if moved || next.ownsFiles() || before.SharedDirectoryID != next.SharedDirectoryID {
 			return fmt.Errorf("scheduled workspace cannot move or own its checkout")
 		}
 		// A placement refresh can still carry the active copy read before archive.
@@ -402,6 +407,12 @@ func (s *ProjectStore) CreateScheduledLocalWorkspaceWithProject(cwd, runID strin
 		DisplayName: source.DisplayName, Branch: source.Branch, BaseBranch: source.BaseBranch,
 		WorktreeRoot: source.WorktreeRoot, MainRepoRoot: source.MainRepoRoot,
 		UntrustedSource: source.UntrustedSource, CreatedAt: now, UpdatedAt: now,
+	}
+	if record.IsProjectlessScheduledRun() {
+		record.SharedDirectoryID, err = source.sharedDirectoryID()
+		if err != nil {
+			return ProjectRecord{}, WorkspaceRecord{}, err
+		}
 	}
 	if err := s.writeJSONValue(s.workspacesPath(), append(records, record), 0600); err != nil {
 		return ProjectRecord{}, WorkspaceRecord{}, err
@@ -627,6 +638,9 @@ func (e *WorkspaceConflictError) Error() string {
 
 func managedDirectoryConflict(workspaces []WorkspaceRecord, record WorkspaceRecord) *WorkspaceConflictError {
 	for _, ws := range workspaces {
+		if record.IsProjectlessScheduledRun() && ws.Cwd == record.Cwd && ws.scheduledProjectID() == "" {
+			continue
+		}
 		if ws.WorkspaceID != record.WorkspaceID && ws.ArchivedAt == nil {
 			if conflict := activeDirectoryConflict(ws, record.Cwd, ""); conflict != nil {
 				return conflict
@@ -654,7 +668,8 @@ func (s *ProjectStore) findActiveWorkspaceConflictLocked(workspaces []WorkspaceR
 	if projectID == "" && excludeWorkspaceID != "" {
 		if i := findWorkspaceIndex(workspaces, excludeWorkspaceID); i >= 0 {
 			rec := workspaces[i]
-			if rec.ArchivedAt != nil && rec.Cwd == cwd && rec.IsUnversionedManagedDirectory() {
+			standalone := rec.IsManagedDirectory() || rec.IsProjectlessScheduledRun()
+			if rec.ArchivedAt != nil && rec.Cwd == cwd && standalone && rec.IsUnversionedProjectlessDirectory() {
 				return managedDirectoryConflict(workspaces, rec), nil
 			}
 		}
@@ -697,7 +712,7 @@ func (s *ProjectStore) findActiveWorkspaceConflictLocked(workspaces []WorkspaceR
 		return sameRecord && sameCheckout && ws.IsScheduledLocalRun()
 	})
 	for _, ws := range workspaces {
-		if recoveringRun && ws.ProjectID == projectID && ws.Cwd == cwd {
+		if recoveringRun && ws.Cwd == cwd && ws.scheduledProjectID() == projectID {
 			continue
 		}
 		if ws.ArchivedAt != nil || ws.WorkspaceID == excludeWorkspaceID {
@@ -922,7 +937,15 @@ func (s *ProjectStore) createWorkspaceForDirectoryLocked(cwd, projectID, schedul
 func (s *ProjectStore) RestoreWorkspace(record WorkspaceRecord) (ProjectRecord, WorkspaceRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	txn := newFileTxn(s.storeCore)
+	project, restored, err := s.restoreWorkspaceLocked(txn, record)
+	if err != nil {
+		return ProjectRecord{}, WorkspaceRecord{}, txn.rollback(err)
+	}
+	return project, restored, nil
+}
 
+func (s *ProjectStore) restoreWorkspaceLocked(txn *fileTxn, record WorkspaceRecord) (ProjectRecord, WorkspaceRecord, error) {
 	projects, err := s.listProjectsLocked()
 	if err != nil {
 		return ProjectRecord{}, WorkspaceRecord{}, err
@@ -940,6 +963,13 @@ func (s *ProjectStore) RestoreWorkspace(record WorkspaceRecord) (ProjectRecord, 
 	var project ProjectRecord
 	if projectIndex >= 0 {
 		project = projects[projectIndex]
+	} else if current.IsProjectlessScheduledRun() {
+		if !slices.Equal(current.RunArchiveAgentIDs, record.RunArchiveAgentIDs) || current.SharedDirectoryID != record.SharedDirectoryID {
+			return ProjectRecord{}, WorkspaceRecord{}, ErrArchiveChanged
+		}
+		if !s.sharedDirectoryMatches(workspaces, current) {
+			return ProjectRecord{}, WorkspaceRecord{}, errSharedDirectoryChanged
+		}
 	} else if !current.IsManagedDirectory() || !record.IsManagedDirectory() {
 		return ProjectRecord{}, WorkspaceRecord{}, fmt.Errorf("unknown project: %s", record.ProjectID)
 	}
@@ -980,7 +1010,6 @@ func (s *ProjectStore) RestoreWorkspace(record WorkspaceRecord) (ProjectRecord, 
 		return ProjectRecord{}, WorkspaceRecord{}, conflict
 	}
 
-	txn := newFileTxn(s.storeCore)
 	if project.ArchivedAt != nil {
 		project.ArchivedAt = nil
 		if record.UpdatedAt != "" {
@@ -995,7 +1024,10 @@ func (s *ProjectStore) RestoreWorkspace(record WorkspaceRecord) (ProjectRecord, 
 	}
 	workspaces[workspaceIndex] = record
 	if err := txn.writeJSONArray(s.workspacesPath(), workspaces); err != nil {
-		return ProjectRecord{}, WorkspaceRecord{}, txn.rollback(err)
+		return ProjectRecord{}, WorkspaceRecord{}, err
+	}
+	if current.IsProjectlessScheduledRun() && !s.sharedDirectoryMatches(workspaces, current) {
+		return ProjectRecord{}, WorkspaceRecord{}, errSharedDirectoryChanged
 	}
 	return project, record, nil
 }

@@ -108,6 +108,7 @@ func TestScheduledDirectoryScopedUpdates(t *testing.T) {
 	manager := dialOpenSession(t, ctx, url, "manager")
 	source := directorySourceCase{home: true, wantProject: true}.create(t, srv)
 	run := runDirectorySchedule(t, srv, directoryRun{cwd: source.Cwd})
+	sibling := runDirectorySchedule(t, srv, directoryRun{cwd: source.Cwd})
 	_, pub, key, device := createAccessTestAccountAndDevice(t, ctx, manager, url, "limited", []string{"workspace.read"})
 	sink := connectionSinkForClientID(t, srv, "limited")
 	sessionID := srv.clientSessionID(sink)
@@ -178,6 +179,30 @@ func TestScheduledDirectoryScopedUpdates(t *testing.T) {
 	}
 	if removed["emptyProject"] != nil {
 		t.Fatal("archive invented a Project")
+	}
+	sendSessionFrame(t, ctx, manager, map[string]any{
+		"type": "workspace.archive.undo.request", "requestId": "undo-run",
+		"archiveRequestId": "archive-run", "workspaceId": run.WorkspaceID,
+	})
+	undo := readSessionResponseForRequest(t, ctx, manager, "workspace.archive.undo.response", "undo-run")
+	if undo["accepted"] != true {
+		t.Fatalf("Home run undo: %+v", undo)
+	}
+	// Closing the archived Agent can also publish the run's removal.
+	for {
+		update := readUntilSessionType(t, ctx, observer, "workspace_update", "")
+		if update["kind"] == "remove" && update["id"] == run.WorkspaceID {
+			continue
+		}
+		restored, _ := update["workspace"].(map[string]any)
+		if restored["id"] != run.WorkspaceID || restored["project"] != nil || restored["projectId"] != "" {
+			t.Fatalf("unexpected recovery update: %+v", update)
+		}
+		break
+	}
+	visible := fetchWorkspacesWithSubscription(t, ctx, observer, "restored", nil, nil, "workspace.list.response")
+	if !workspaceResponseContains(visible, run.WorkspaceID) || workspaceResponseContains(visible, sibling.WorkspaceID) || workspaceResponseContains(visible, source.WorkspaceID) {
+		t.Fatal("Undo changed the run grant")
 	}
 }
 

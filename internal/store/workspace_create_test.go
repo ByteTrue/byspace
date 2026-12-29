@@ -363,8 +363,13 @@ func TestScheduledDirectoryPlacementSurvivesOrdinaryOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	const stamp = "2026-01-01T00:00:00Z"
-	if _, err := s.CommitArchive(plan, stamp); err != nil {
+	archived, err := s.CommitArchive(plan, stamp)
+	if err != nil {
 		t.Fatal(err)
+	}
+	// A managed flag at an arbitrary external path does not prove an allocation.
+	if _, _, err := s.RestoreWorkspace(archived.Workspaces[0]); !errors.Is(err, errSharedDirectoryChanged) {
+		t.Fatalf("unverified shared directory: %v", err)
 	}
 	if _, err := s.ArchiveWorkspace(source.WorkspaceID, stamp); err != nil {
 		t.Fatal(err)
@@ -426,5 +431,33 @@ func TestScheduledDirectoryFreshPathCreatesProject(t *testing.T) {
 	}
 	if ws.IsProjectlessDirectory() {
 		t.Fatal("fresh project classified as standalone")
+	}
+}
+
+func TestScheduledDirectoryRejectsLabelOnlyHome(t *testing.T) {
+	s := New(t.TempDir())
+	dir := t.TempDir()
+	_, owner, err := s.CreateWorkspaceForDirectory(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner.Labels = []string{HomeWorkspaceLabel}
+	if err := s.UpsertWorkspace(owner); err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.CreateScheduledLocalWorkspace(dir, "label-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.PlanWorkspaceArchive([]WorkspaceRecord{run}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, err := s.CommitArchive(plan, "2026-01-01T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.RestoreWorkspace(archived.Workspaces[0]); !errors.Is(err, errSharedDirectoryChanged) {
+		t.Fatalf("label-only owner recovery: %v", err)
 	}
 }

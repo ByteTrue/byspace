@@ -143,3 +143,11 @@ func TestNewAgentWorktreeWithUnresolvedSibling(t *testing.T) {
 
 func TestScheduledWorkspaceJunction(t *testing.T) { testScheduledWorkspaceAlias(t, checkoutJunction) }
 func TestCheckoutAutomationAlias(t *testing.T)    { testCheckoutAutomationAlias(t, checkoutJunction) }
+
+func TestScheduledDirectoryRecoveryRefusesJunction(t *testing.T) {
+	testSharedRunReplacement(t, func(t *testing.T, path string) string {
+		target := t.TempDir()
+		checkoutJunction(t, path, target)
+		return target
+	})
+}
