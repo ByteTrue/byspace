@@ -77,6 +77,8 @@ export interface MergeCapability {
   mergeBlockedByQueue: boolean;
   /** Merge methods the forge permits for this change request. */
   allowedMethods: CheckoutPrMergeMethod[];
+  /** Optional additional method restriction when scheduling a merge. */
+  autoMergeMethods?: CheckoutPrMergeMethod[];
   /** The forge's preferred/default merge method, if it reports one. */
   preferredMethod: CheckoutPrMergeMethod | null;
 }

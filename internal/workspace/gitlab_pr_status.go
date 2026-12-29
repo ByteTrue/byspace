@@ -19,6 +19,7 @@ import (
 // checks are the latest pipeline's jobs, and the aggregate is GitLab's own pipeline status.
 
 type gitLabPipelineRef struct {
+	SHA    string  `json:"sha"`
 	ID     *int64  `json:"id"`
 	Status *string `json:"status"`
 	WebURL *string `json:"web_url"`

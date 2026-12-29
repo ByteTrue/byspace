@@ -40,10 +40,7 @@ func mutatePR(ctx context.Context, cwd string, action prAction, method string) e
 			}
 		}
 		if DetectForge(ctx, cwd) == "gitlab" {
-			if action != mergeNow {
-				return errors.New("GitLab auto-merge is unavailable")
-			}
-			return mergeGitLabMR(ctx, cwd, method)
+			return mutateGitLabMR(ctx, cwd, action, method)
 		}
 		target, err := readMutationTarget(ctx, cwd)
 		if err != nil {

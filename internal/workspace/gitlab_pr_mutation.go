@@ -311,14 +311,20 @@ func (c gitLabCheckout) matches(p gitLabProjects, m gitLabMR) bool {
 	return source && base && number && p.matches(m) && m.State == "opened"
 }
 
-func (m gitLabMR) ready() bool {
+func (m gitLabMR) ready(action prAction) bool {
+	if action == cancelMerge {
+		return boolOrFalse(m.MergeWhenPipelineSucceeds)
+	}
 	published := m.Draft != nil && !*m.Draft && !boolOrFalse(m.WorkInProgress)
 	unscheduled := m.MergeWhenPipelineSucceeds != nil && !*m.MergeWhenPipelineSucceeds
+	if action == scheduleMerge {
+		return published && unscheduled && m.HasConflicts != nil && !*m.HasConflicts && m.activeHeadPipeline()
+	}
 	mergeable := m.HasConflicts != nil && gitLabMergeable(m.gitLabMergeRequest) == "MERGEABLE"
 	return published && unscheduled && mergeable
 }
 
-func (c gitLabCheckout) readMR(ctx context.Context, cwd string, p gitLabProjects) (gitLabMR, error) {
+func (c gitLabCheckout) readMR(ctx context.Context, cwd string, p gitLabProjects, action prAction) (gitLabMR, error) {
 	var mr gitLabMR
 	prefix := fmt.Sprintf("projects/%d/merge_requests", p.ID)
 	var candidates []gitLabMR
@@ -336,13 +342,16 @@ func (c gitLabCheckout) readMR(ctx context.Context, cwd string, p gitLabProjects
 	if !sameMR || !c.matches(p, mr) {
 		return mr, errors.New("GitLab MR identity changed")
 	}
-	if !mr.ready() {
-		return mr, errors.New("GitLab MR not ready for direct merge")
+	if !mr.ready(action) {
+		return mr, errors.New("GitLab MR not ready for the requested action")
 	}
 	return mr, nil
 }
 
-func mergeGitLabMR(ctx context.Context, cwd, method string) error {
+func mutateGitLabMR(ctx context.Context, cwd string, action prAction, method string) error {
+	if action == scheduleMerge && method == "rebase" {
+		return errors.New("GitLab cannot schedule a rebase at the reviewed SHA; rebase first and refresh the MR")
+	}
 	c, err := readGitLabCheckout(ctx, cwd, "")
 	if err != nil {
 		return err
@@ -351,17 +360,19 @@ func mergeGitLabMR(ctx context.Context, cwd, method string) error {
 	if err != nil {
 		return err
 	}
-	if err := p.checkMethod(method); err != nil {
-		return err
+	if action != cancelMerge {
+		if err := p.checkMethod(method); err != nil {
+			return err
+		}
 	}
-	mr, err := c.readMR(ctx, cwd, p)
+	mr, err := c.readMR(ctx, cwd, p, action)
 	if err != nil {
 		return err
 	}
 	if err := c.recheckProjects(ctx, cwd, p); err != nil {
 		return err
 	}
-	fresh, err := c.readMR(ctx, cwd, p)
+	fresh, err := c.readMR(ctx, cwd, p, action)
 	if err != nil {
 		return err
 	}
@@ -370,6 +381,12 @@ func mergeGitLabMR(ctx context.Context, cwd, method string) error {
 	}
 	if !c.unchanged(ctx, cwd, "") {
 		return errors.New("checkout changed before GitLab merge")
+	}
+	if action != mergeNow {
+		if action == scheduleMerge && *mr.HeadPipeline.ID != *fresh.HeadPipeline.ID {
+			return errors.New("GitLab pipeline changed before scheduling")
+		}
+		return c.setAutoMerge(ctx, cwd, p, fresh, action, method)
 	}
 	// glab schedules by default during a running pipeline. Pin the reviewed head
 	// at the write as well as checking the checkout and readiness above.

@@ -159,6 +159,33 @@ async function runCheckoutAction({
   await promise;
 }
 
+function setAutoMerge(
+  serverId: string,
+  cwd: string,
+  input: Parameters<WorkspaceGitClient["checkoutForgeSetAutoMerge"]>[1],
+) {
+  return runCheckoutAction({
+    serverId,
+    cwd,
+    actionId: input.enabled ? `enable-pr-auto-merge-${input.method}` : "disable-pr-auto-merge",
+    run: async () => {
+      try {
+        const payload = await resolveConnection(serverId).checkoutForgeSetAutoMerge(cwd, input);
+        if (payload.error || !payload.success || payload.enabled !== input.enabled) {
+          const fallback = input.enabled
+            ? i18n.t("workspace.git.actions.toasts.failedEnableAutoMerge")
+            : i18n.t("workspace.git.actions.toasts.failedDisableAutoMerge");
+          throw new Error(payload.error?.message ?? fallback);
+        }
+      } catch (error) {
+        // The write may have landed even if the response was lost.
+        await invalidateCheckoutGitQueries(serverId, cwd);
+        throw error;
+      }
+    },
+  });
+}
+
 export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()((set, get) => ({
   statusByCheckout: {},
 
@@ -279,35 +306,10 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
     });
   },
 
-  enablePrAutoMerge: async ({ serverId, cwd, method }) => {
-    await runCheckoutAction({
-      serverId,
-      cwd,
-      actionId: `enable-pr-auto-merge-${method}`,
-      run: async () => {
-        const connection = resolveConnection(serverId);
-        const payload = await connection.checkoutForgeSetAutoMerge(cwd, { enabled: true, method });
-        if (payload.error) {
-          throw new Error(payload.error.message);
-        }
-      },
-    });
-  },
+  enablePrAutoMerge: ({ serverId, cwd, method }) =>
+    setAutoMerge(serverId, cwd, { enabled: true, method }),
 
-  disablePrAutoMerge: async ({ serverId, cwd }) => {
-    await runCheckoutAction({
-      serverId,
-      cwd,
-      actionId: "disable-pr-auto-merge",
-      run: async () => {
-        const connection = resolveConnection(serverId);
-        const payload = await connection.checkoutForgeSetAutoMerge(cwd, { enabled: false });
-        if (payload.error) {
-          throw new Error(payload.error.message);
-        }
-      },
-    });
-  },
+  disablePrAutoMerge: ({ serverId, cwd }) => setAutoMerge(serverId, cwd, { enabled: false }),
 
   mergeBranch: async ({ serverId, cwd, baseRef }) => {
     await runCheckoutAction({

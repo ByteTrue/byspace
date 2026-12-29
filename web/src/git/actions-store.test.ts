@@ -238,6 +238,24 @@ describe("checkout-git-actions-store", () => {
     ).toBe("success");
   });
 
+  it("refreshes checkout state when an auto-merge response is lost", async () => {
+    const connection = new FakeWorkspaceGitConnection({
+      checkoutForgeSetAutoMerge: async () => {
+        throw new Error("lost response");
+      },
+    });
+    useSessionStore.getState().initializeSession(serverId, connection);
+    const invalidate = vi.spyOn(appQueryClient, "invalidateQueries");
+    try {
+      await expect(
+        useCheckoutGitActionsStore.getState().disablePrAutoMerge({ serverId, cwd }),
+      ).rejects.toThrow("lost response");
+      expect(invalidate).toHaveBeenCalled();
+    } finally {
+      invalidate.mockRestore();
+    }
+  });
+
   // The daemon ships with the app, so auto-merge is one unconditional forge RPC. The legacy GitHub
   // RPC and the feature-flag gate were removed with the version-drift compat layer.
   for (const method of ["squash", "merge"] as const) {

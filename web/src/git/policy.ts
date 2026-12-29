@@ -790,8 +790,11 @@ function getAllowedDirectPullRequestMergeActionModels(
 function getAllowedAutoMergeEnableActionModels(
   input: BuildGitActionsInput,
 ): readonly PullRequestAutoMergeEnableActionModel[] {
-  return PULL_REQUEST_AUTO_MERGE_ENABLE_ACTION_MODELS.filter((model) =>
-    isPullRequestMergeMethodAllowed(input, model.method),
+  const methods = input.mergeCapability?.autoMergeMethods;
+  return PULL_REQUEST_AUTO_MERGE_ENABLE_ACTION_MODELS.filter(
+    (model) =>
+      isPullRequestMergeMethodAllowed(input, model.method) &&
+      (!methods || methods.includes(model.method)),
   );
 }
 

@@ -104,6 +104,8 @@ function deriveGitlabMergeCapability(gitlab: GitlabMergeFacts): MergeCapability 
     canDisableAutoMerge: autoMergeEnabled,
     mergeBlockedByQueue: false,
     allowedMethods: GITLAB_MERGE_METHODS,
+    // Rebase would change the head SHA before the schedule is submitted.
+    autoMergeMethods: ["merge", "squash"],
     preferredMethod: null,
   };
 }
