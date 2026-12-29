@@ -258,7 +258,7 @@ export class FileEditorModel {
       modifiedAt: result.modifiedAt,
       revision: result.revision,
     };
-    const pending = this.takeObservedWhileSaving();
+    const pending = this.takeObservedWhileSaving(expectedVersion.revision);
     this.persistedContent = content;
     if (pending && !observationMatchesWrite(pending, content, hasBom)) {
       const pendingVersion = observationVersion(pending);
@@ -304,9 +304,17 @@ export class FileEditorModel {
     });
   }
 
-  private takeObservedWhileSaving(): FileEditorObservation | null {
+  private takeObservedWhileSaving(expectedRevision?: string): FileEditorObservation | null {
     const observation = this.observedWhileSaving;
     this.observedWhileSaving = null;
+    // A successful conditional write supersedes a read of its exact pre-write revision.
+    if (
+      expectedRevision &&
+      observation?.status === "ready" &&
+      observation.file.version.revision === expectedRevision
+    ) {
+      return null;
+    }
     return observation;
   }
 
