@@ -7831,6 +7831,10 @@ class DaemonConnectionImpl
     }
   }
 
+  get hasScheduledReconnect(): boolean {
+    return this.reconnectTimeout !== null;
+  }
+
   setReconnectEnabled(enabled: boolean): void {
     this.config = { ...this.config, reconnect: { ...this.config.reconnect, enabled } };
     if (!enabled && this.reconnectTimeout) {
@@ -8617,6 +8621,9 @@ export class DaemonConnection {
   }
   async triggerChief(options: ChiefTriggerOptions): Promise<ChiefTriggerPayload> {
     return this.connection.triggerChief(options);
+  }
+  get hasScheduledReconnect(): boolean {
+    return this.connection.hasScheduledReconnect;
   }
   setReconnectEnabled(enabled: boolean): void {
     this.connection.setReconnectEnabled(enabled);

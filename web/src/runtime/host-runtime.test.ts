@@ -45,6 +45,10 @@ class FakeDaemonConnection extends DaemonConnection {
   public connectCalls = 0;
   public ensureConnectedCalls = 0;
   public reconnectEnabledChanges: boolean[] = [];
+  public retryScheduled = false;
+  override get hasScheduledReconnect(): boolean {
+    return this.retryScheduled;
+  }
   public fetchAgentsCalls: FetchAgentsOptions[] = [];
   public fetchAgentsResponses: Array<
     Awaited<ReturnType<AgentClient["fetchAgents"]>> | ReturnType<AgentClient["fetchAgents"]>
@@ -1762,6 +1766,55 @@ describe("HostRuntimeController", () => {
     expect(probeAttempts).toEqual([direct.id, relay.id]);
     expect(controller.getSnapshot().activeConnectionId).toBe(direct.id);
     expect(controller.getSnapshot().connectionStatus).toBe("online");
+  });
+
+  it("leaves a held reconnect to its transport while still probing alternate routes", async () => {
+    useHostRuntimeClock();
+    const host = makeHost();
+    const [direct, relay] = host.connections;
+    if (!direct || !relay) throw new Error("missing test connections");
+    const active = makeConnectedProbeConnection(12);
+    const attempts: string[] = [];
+    let relayReady = false;
+    const controller = new HostRuntimeController({
+      host,
+      deps: {
+        ...makeDeps({}, []),
+        connectToDaemon: async ({ connection }) => {
+          attempts.push(connection.id);
+          if (connection.id !== relay.id || !relayReady) throw new Error("unavailable");
+          return {
+            connection: makeConnectedProbeConnection(20),
+            serverId: host.serverId,
+            hostname: host.label,
+          };
+        },
+      },
+    });
+    await controller.start({
+      initialConnection: { connectionId: direct.id, existingConnection: active },
+    });
+    active.setConnectionState({ status: "disconnected", reason: "network lost" });
+    active.setConnectionState({ status: "connecting", attempt: 1 });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(attempts).toEqual([relay.id]);
+    expect(controller.getSnapshot().daemonConnection).toBe(active);
+
+    active.setConnectionState({ status: "disconnected", reason: "handshake failed" });
+    active.retryScheduled = true;
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(attempts).toEqual([relay.id, relay.id]);
+    expect(controller.getSnapshot().daemonConnection).toBe(active);
+
+    relayReady = true;
+    active.retryScheduled = false;
+    active.setConnectionState({ status: "connecting", attempt: 2 });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(attempts).toEqual([relay.id, relay.id, relay.id]);
+    expect(controller.getSnapshot().activeConnectionId).toBe(relay.id);
+    active.setConnectionState({ status: "connected" });
+    expect(controller.getSnapshot().activeConnectionId).toBe(relay.id);
+    await controller.stop();
   });
 
   it("refreshes the active route latency on reconnect without probing other routes", async () => {
