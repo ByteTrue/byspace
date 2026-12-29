@@ -560,7 +560,8 @@ func CreatePR(ctx context.Context, cwd string, opts CreatePROptions) (string, *i
 		}
 		if DetectForge(ctx, cwd) == "gitlab" {
 			var err error
-			out, err = createGitLabMR(ctx, cwd, opts.BaseRef, title, body, opts.Draft)
+			opts.Title, opts.Body = title, body
+			out, err = createGitLabMR(ctx, cwd, opts)
 			return err
 		}
 		repo, head, baseBranch, err := preparePRPublication(ctx, cwd, opts.BaseRef)

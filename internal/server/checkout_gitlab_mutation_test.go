@@ -119,6 +119,15 @@ func TestCheckoutGitLabMutation(t *testing.T) {
 			t.Fatalf("published to unrelated destination: %s", refs)
 		}
 	})
+	t.Run("multiple origin URLs", func(t *testing.T) {
+		runGitOut(t, root, "config", "--add", "remote.origin.url", glRepo+".git")
+		t.Cleanup(func() { runGitOut(t, root, "config", "--replace-all", "remote.origin.url", glRepo+".git") })
+		forgefixture.Install(t, "glab", nil)
+		got := request(t, "merge", map[string]any{"mergeMethod": "merge"})
+		if !strings.Contains(fmt.Sprint(got["error"]), "same project") {
+			t.Fatalf("accepted ambiguous origin: %+v", got)
+		}
+	})
 	t.Run("draft", func(t *testing.T) {
 		log := forgefixture.Install(t, "glab", []forgefixture.Rule{
 			{Args: glAuth},
@@ -169,7 +178,9 @@ func TestCheckoutGitLabMutation(t *testing.T) {
 			}
 			wantSuccess := tc.refusal == ""
 			dispatched := strings.Contains(string(calls), "mr merge")
-			wrongResponse := got["success"] != wantSuccess || !strings.Contains(fmt.Sprint(got["error"]), tc.refusal)
+			matchedError := got["error"] == nil && wantSuccess
+			matchedRefusal := !wantSuccess && strings.Contains(fmt.Sprint(got["error"]), tc.refusal)
+			wrongResponse := got["success"] != wantSuccess || !(matchedError || matchedRefusal)
 			if wrongResponse || dispatched != wantSuccess {
 				t.Fatalf("merge: %+v calls=%s", got, calls)
 			}
@@ -214,6 +225,16 @@ func TestCheckoutGitLabMutation(t *testing.T) {
 			{Args: detail, Stdout: forkMR},
 			{Args: merge},
 		})
+		rewrite := "url.https://gitlab.example.test/other/app.git.insteadOf"
+		runGitOut(t, root, "config", rewrite, glRepo+".git")
+		blocked := request(t, "create", map[string]any{"title": "Fork", "body": "Details"})
+		if !strings.Contains(fmt.Sprint(blocked["error"]), "same project") {
+			t.Fatalf("accepted mismatched target: %+v", blocked)
+		}
+		if refs := runGitOut(t, fork, "for-each-ref"); refs != "" {
+			t.Fatalf("published before target validation: %s", refs)
+		}
+		runGitOut(t, root, "config", "--unset", rewrite)
 		created := request(t, "create", map[string]any{"baseRef": "origin/feature/x", "title": "Fork", "body": "Details"})
 		if created["url"] != glURL || created["error"] != nil {
 			calls, _ := os.ReadFile(log)

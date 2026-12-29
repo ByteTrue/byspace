@@ -36,7 +36,8 @@ var gitLabPathPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-
 
 func gitLabLocation(ctx context.Context, remote string) (string, string, error) {
 	loc, ok := parseRemoteLocation(remote)
-	if !ok || !gitLabPathPattern.MatchString(loc.path) || strings.ContainsAny(remote, "\r\n") {
+	validPath := gitLabPathPattern.MatchString(loc.path) && !strings.ContainsAny(remote, "\r\n")
+	if !ok || !validPath {
 		return "", "", errors.New("invalid GitLab project")
 	}
 	host := resolvedRemoteHost(ctx, loc)
@@ -45,7 +46,11 @@ func gitLabLocation(ctx context.Context, remote string) (string, string, error) 
 	}
 	if loc.transport != "scp" {
 		u, err := url.Parse(remote)
-		if err != nil || u.RawQuery != "" || u.Fragment != "" {
+		if err != nil {
+			return "", "", errors.New("invalid GitLab remote URL")
+		}
+		hasSuffix := u.RawQuery != "" || u.Fragment != ""
+		if hasSuffix {
 			return "", "", errors.New("invalid GitLab remote URL")
 		}
 		if loc.transport != "ssh" && u.Port() != "" {
@@ -55,8 +60,26 @@ func gitLabLocation(ctx context.Context, remote string) (string, string, error) 
 	return host, loc.path, nil
 }
 
+// The configured URL names the project. Git can select a different first
+// URL or rewrite it entirely, including when pushing to a separate fork.
+func (c gitLabCheckout) checkEndpoint(ctx context.Context, cwd, expected string, flags ...string) error {
+	endpoint, err := runGit(ctx, cwd, append([]string{"remote", "get-url"}, flags...)...)
+	if err != nil {
+		return err
+	}
+	host, path, err := gitLabLocation(ctx, endpoint)
+	sameProject := host == c.host && path == expected
+	if err != nil || !sameProject {
+		return errors.New("configured and effective GitLab URLs must identify the same project")
+	}
+	return nil
+}
+
 func readGitLabCheckout(ctx context.Context, cwd, requested string) (c gitLabCheckout, err error) {
 	if c.host, c.path, err = gitLabLocation(ctx, OriginRemoteURL(ctx, cwd)); err != nil {
+		return c, err
+	}
+	if err := c.checkEndpoint(ctx, cwd, c.path, "--all", "--", "origin"); err != nil {
 		return c, err
 	}
 	if c.branch, err = publicationHead(ctx, cwd); err != nil {
@@ -101,6 +124,11 @@ func readGitLabCheckout(ctx context.Context, cwd, requested string) (c gitLabChe
 	host, path, err := gitLabLocation(ctx, gitConfigValue(ctx, cwd, "remote."+c.remote+".url"))
 	if err != nil || host != c.host {
 		return c, errors.New("GitLab source project is missing or on another host")
+	}
+	if c.remote != "origin" {
+		if err := c.checkEndpoint(ctx, cwd, path, "--all", "--", c.remote); err != nil {
+			return c, err
+		}
 	}
 	c.sourcePath = path
 	return c, nil
@@ -161,6 +189,17 @@ func (c gitLabCheckout) projects(ctx context.Context, cwd string) (gitLabProject
 	return pair, nil
 }
 
+func (c gitLabCheckout) recheckProjects(ctx context.Context, cwd string, p gitLabProjects) error {
+	latest, err := c.projects(ctx, cwd)
+	if err != nil {
+		return err
+	}
+	if latest != p {
+		return errors.New("GitLab project or merge policy changed")
+	}
+	return nil
+}
+
 func (c gitLabCheckout) project(ctx context.Context, cwd, path string) (gitLabProject, error) {
 	var p gitLabProject
 	if err := c.api(ctx, cwd, &p, "projects/"+url.PathEscape(path)); err != nil {
@@ -177,14 +216,16 @@ func (p gitLabProject) matches(m gitLabMR) bool {
 	return m.IID > 0 && m.TargetID == p.ID && m.WebURL == p.URL+"/-/merge_requests/"+strconv.Itoa(m.IID)
 }
 
-func createGitLabMR(ctx context.Context, cwd, requested, title, body string, draft bool) (string, error) {
+func createGitLabMR(ctx context.Context, cwd string, opts CreatePROptions) (string, error) {
+	requested, title := opts.BaseRef, opts.Title
 	ctx, cancel := context.WithTimeout(ctx, forgeCommandTimeout)
 	defer cancel()
 	c, err := readGitLabCheckout(ctx, cwd, requested)
 	if err != nil {
 		return "", err
 	}
-	if c.base == "" || (c.base == c.branch && c.sourcePath == c.path) {
+	sameBranch := c.base == c.branch && c.sourcePath == c.path
+	if c.base == "" || sameBranch {
 		return "", errors.New("choose a distinct GitLab target branch")
 	}
 	target, err := resolvePushTarget(ctx, cwd, c.branch)
@@ -201,20 +242,8 @@ func createGitLabMR(ctx context.Context, cwd, requested, title, body string, dra
 	if err != nil {
 		return "", err
 	}
-	fetch, err := runGit(ctx, cwd, "remote", "get-url", "--all", "--", c.remote)
-	if err != nil {
+	if err := c.checkEndpoint(ctx, cwd, c.sourcePath, "--push", "--all", "--", c.remote); err != nil {
 		return "", err
-	}
-	push, err := runGit(ctx, cwd, "remote", "get-url", "--push", "--all", "--", c.remote)
-	if err != nil {
-		return "", err
-	}
-	for _, endpoint := range []string{fetch, push} {
-		host, path, err := gitLabLocation(ctx, endpoint)
-		sameSource := host == c.host && path == c.sourcePath
-		if err != nil || !sameSource {
-			return "", errors.New("GitLab push and fetch must identify the same project")
-		}
 	}
 	if !c.unchanged(ctx, cwd, requested) {
 		return "", errors.New("checkout changed before GitLab push")
@@ -230,12 +259,8 @@ func createGitLabMR(ctx context.Context, cwd, requested, title, body string, dra
 	if err := c.api(ctx, cwd, &branch, prefix+"repository/branches/"+url.PathEscape(c.branch)); err != nil {
 		return "", err
 	}
-	latest, err := c.projects(ctx, cwd)
-	if err != nil {
+	if err := c.recheckProjects(ctx, cwd, p); err != nil {
 		return "", err
-	}
-	if latest != p {
-		return "", errors.New("GitLab project changed before creation")
 	}
 	if branch.Name != c.branch || branch.Commit.ID != c.sha {
 		return "", errors.New("GitLab branch differs from published commit")
@@ -243,7 +268,7 @@ func createGitLabMR(ctx context.Context, cwd, requested, title, body string, dra
 	if !c.unchanged(ctx, cwd, requested) {
 		return "", errors.New("checkout changed before GitLab creation")
 	}
-	if draft && !strings.HasPrefix(strings.ToLower(title), "draft:") {
+	if opts.Draft && !strings.HasPrefix(strings.ToLower(title), "draft:") {
 		title = "Draft: " + title
 	}
 	var mr gitLabMR
@@ -252,11 +277,11 @@ func createGitLabMR(ctx context.Context, cwd, requested, title, body string, dra
 	err = c.api(ctx, cwd, &mr, prefix+"merge_requests", "--method", "POST",
 		"-f", "source_branch="+c.branch, "-f", "target_branch="+c.base,
 		"-F", "target_project_id="+strconv.Itoa(p.ID),
-		"-f", "title="+title, "-f", "description="+body)
+		"-f", "title="+title, "-f", "description="+opts.Body)
 	if err != nil {
 		return "", err
 	}
-	lostDraft := draft && !gitLabDraft(mr.gitLabMergeRequest)
+	lostDraft := opts.Draft && !gitLabDraft(mr.gitLabMergeRequest)
 	if !c.matches(p, mr) || lostDraft {
 		return "", errors.New("GitLab did not confirm the requested MR; check the project before retrying")
 	}
@@ -333,12 +358,8 @@ func mergeGitLabMR(ctx context.Context, cwd, method string) error {
 	if err != nil {
 		return err
 	}
-	latest, err := c.projects(ctx, cwd)
-	if err != nil {
+	if err := c.recheckProjects(ctx, cwd, p); err != nil {
 		return err
-	}
-	if latest != p {
-		return errors.New("GitLab project or merge policy changed")
 	}
 	fresh, err := c.readMR(ctx, cwd, p)
 	if err != nil {
