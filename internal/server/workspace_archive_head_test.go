@@ -116,3 +116,21 @@ func TestArchiveRecordsDetachedHeadAfterExternalSwitch(t *testing.T) {
 		t.Fatalf("expected explicit unavailability: %v", state)
 	}
 }
+
+func TestArchiveRetainsWorktreeWhenBranchCannotRoundTrip(t *testing.T) {
+	srv, ws := newArchiveHeadFixture(t)
+	// Git permits a nonbreaking space, but recovery trims the branch name.
+	// Trimming would silently select the other branch at a different commit.
+	const branch = "topic\u00a0"
+	runServerGit(t, ws.Cwd, "branch", "topic")
+	runServerGit(t, ws.Cwd, "checkout", "-b", branch)
+	runServerGit(t, ws.Cwd, "commit", "--allow-empty", "-m", "distinct checkout")
+	if runGitOut(t, ws.Cwd, "rev-parse", "HEAD") == runGitOut(t, ws.Cwd, "rev-parse", "topic") {
+		t.Fatal("expected different commits on the two branches")
+	}
+	result := forceArchiveRetainingFiles(t, srv, ws)
+	refused := result["error"] != nil && result["archivedAt"] == nil
+	if !refused {
+		t.Fatalf("expected refusal before losing the exact branch name: %v", result)
+	}
+}

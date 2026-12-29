@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/pathutil"
@@ -320,7 +321,7 @@ type directoryLeftBehind struct {
 
 type archiveHead struct {
 	commit string
-	ref    string
+	branch string
 }
 
 func readArchiveHead(ctx context.Context, path string) (archiveHead, error) {
@@ -329,20 +330,31 @@ func readArchiveHead(ctx context.Context, path string) (archiveHead, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return archiveHead{}, errReviewChanged
 	}
-	out, err := workspace.Git(ctx, path, "--git-dir=.git", "rev-parse", "HEAD^{commit}", "--symbolic-full-name", "HEAD")
+	// Strip only Git's line endings. Trimming a legal ref can name a different branch.
+	out, err := workspace.GitRawOutput(ctx, path, "--git-dir=.git", "rev-parse", "HEAD^{commit}", "--symbolic-full-name", "HEAD")
 	commit, ref, ok := strings.Cut(out, "\n")
-	validRef := ref == "HEAD" || strings.HasPrefix(ref, "refs/heads/")
-	verified := err == nil && ok && validRef
+	commit = strings.TrimSuffix(commit, "\r")
+	ref = strings.TrimRight(ref, "\r\n")
+	verified := err == nil && ok && commit != ""
 	if !verified {
 		return archiveHead{}, errReviewChanged
 	}
-	return archiveHead{commit: commit, ref: ref}, nil
+	if ref == "HEAD" {
+		return archiveHead{commit: commit}, nil
+	}
+	branch, attached := strings.CutPrefix(ref, "refs/heads/")
+	// The JSON registry and recovery must agree on the exact name.
+	roundTrips := attached && branch != "" && utf8.ValidString(branch) && branch == strings.TrimSpace(branch)
+	if !roundTrips {
+		return archiveHead{}, errReviewChanged
+	}
+	return archiveHead{commit: commit, branch: branch}, nil
 }
 
 // Only a live branch authorizes recovery. A detached commit supplies a label only.
 func (head archiveHead) record(ctx context.Context, rec *store.WorkspaceRecord) error {
-	name, attached := strings.CutPrefix(head.ref, "refs/heads/")
-	if attached {
+	name := head.branch
+	if name != "" {
 		rec.Branch = &name
 	} else {
 		rec.Branch = nil
