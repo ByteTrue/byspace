@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"path/filepath"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -106,8 +106,24 @@ func readGitLabCheckout(ctx context.Context, cwd, requested string) (c gitLabChe
 	return c, nil
 }
 
+func (c gitLabCheckout) unchanged(ctx context.Context, cwd, requested string) bool {
+	current, err := readGitLabCheckout(ctx, cwd, requested)
+	return err == nil && current == c
+}
+
+// Remote-derived hosts must use their own glab login. An ambient access
+// token has no host binding and must not be forwarded to a self-host.
+func (c gitLabCheckout) glab(ctx context.Context, cwd string, args ...string) (string, error) {
+	env := append(os.Environ(), "GITLAB_HOST="+c.host, "GIT_TERMINAL_PROMPT=0", "GLAB_CHECK_UPDATE=0", "GLAB_ENABLE_CI_AUTOLOGIN=false")
+	if forgeCloudHosts[c.host] != "gitlab" {
+		env = append(env, "GITLAB_TOKEN=", "GITLAB_ACCESS_TOKEN=", "OAUTH_TOKEN=", "CI_JOB_TOKEN=")
+	}
+	out, _, err := runForgeCommand(ctx, forgeCommandTimeout, "glab", cwd, env, args...)
+	return out, err
+}
+
 func (c gitLabCheckout) api(ctx context.Context, cwd string, dest any, args ...string) error {
-	out, err := runForgeCLI(ctx, "glab", cwd, append([]string{"api", "--hostname", c.host}, args...)...)
+	out, err := c.glab(ctx, cwd, append([]string{"api", "--hostname", c.host}, args...)...)
 	if err != nil {
 		return errors.New("GitLab request failed; check glab installation, authentication and project access")
 	}
@@ -124,12 +140,8 @@ type gitLabProjects struct {
 
 func (c gitLabCheckout) projects(ctx context.Context, cwd string) (gitLabProjects, error) {
 	var pair gitLabProjects
-	var user struct{ ID int }
-	if err := c.api(ctx, cwd, &user, "user"); err != nil {
-		return pair, err
-	}
-	if user.ID <= 0 {
-		return pair, errors.New("GitLab authentication unavailable")
+	if _, err := c.glab(ctx, cwd, "auth", "status", "--hostname", c.host); err != nil {
+		return pair, errors.New("check glab installation and authentication for " + c.host)
 	}
 	p, err := c.project(ctx, cwd, c.path)
 	if err != nil {
@@ -172,7 +184,7 @@ func createGitLabMR(ctx context.Context, cwd, requested, title, body string, dra
 	if err != nil {
 		return "", err
 	}
-	if c.base == "" || c.base == c.branch {
+	if c.base == "" || (c.base == c.branch && c.sourcePath == c.path) {
 		return "", errors.New("choose a distinct GitLab target branch")
 	}
 	target, err := resolvePushTarget(ctx, cwd, c.branch)
@@ -197,16 +209,14 @@ func createGitLabMR(ctx context.Context, cwd, requested, title, body string, dra
 	if err != nil {
 		return "", err
 	}
-	localMirror := fetch == push && (filepath.IsAbs(fetch) || strings.HasPrefix(fetch, "file://"))
-	if !localMirror {
-		for _, endpoint := range []string{fetch, push} {
-			host, path, err := gitLabLocation(ctx, endpoint)
-			if err != nil || host != c.host || path != c.sourcePath {
-				return "", errors.New("GitLab push and fetch must identify the same project")
-			}
+	for _, endpoint := range []string{fetch, push} {
+		host, path, err := gitLabLocation(ctx, endpoint)
+		sameSource := host == c.host && path == c.sourcePath
+		if err != nil || !sameSource {
+			return "", errors.New("GitLab push and fetch must identify the same project")
 		}
 	}
-	if current, err := readGitLabCheckout(ctx, cwd, requested); err != nil || current != c {
+	if !c.unchanged(ctx, cwd, requested) {
 		return "", errors.New("checkout changed before GitLab push")
 	}
 	if err := pushBranch(ctx, cwd, c.branch, target); err != nil {
@@ -230,7 +240,7 @@ func createGitLabMR(ctx context.Context, cwd, requested, title, body string, dra
 	if branch.Name != c.branch || branch.Commit.ID != c.sha {
 		return "", errors.New("GitLab branch differs from published commit")
 	}
-	if current, err := readGitLabCheckout(ctx, cwd, requested); err != nil || current != c {
+	if !c.unchanged(ctx, cwd, requested) {
 		return "", errors.New("checkout changed before GitLab creation")
 	}
 	if draft && !strings.HasPrefix(strings.ToLower(title), "draft:") {
@@ -337,7 +347,7 @@ func mergeGitLabMR(ctx context.Context, cwd, method string) error {
 	if mr.IID != fresh.IID || mr.TargetBranch != fresh.TargetBranch {
 		return errors.New("GitLab MR identity changed")
 	}
-	if current, err := readGitLabCheckout(ctx, cwd, ""); err != nil || current != c {
+	if !c.unchanged(ctx, cwd, "") {
 		return errors.New("checkout changed before GitLab merge")
 	}
 	// glab schedules by default during a running pipeline. Pin the reviewed head
@@ -349,7 +359,7 @@ func mergeGitLabMR(ctx context.Context, cwd, method string) error {
 	case "rebase":
 		args = append(args, "--rebase")
 	}
-	if _, err := runForgeCLI(ctx, "glab", cwd, args...); err != nil {
+	if _, err := c.glab(ctx, cwd, args...); err != nil {
 		return errors.New("GitLab direct merge failed; refresh the MR and check glab permissions")
 	}
 	return nil
