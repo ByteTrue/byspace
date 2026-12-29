@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -19,6 +28,31 @@ import {
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const GENERATED_INDEX = resolve(ROOT, "web/src/protocol/generated/domains/index.gen.ts");
+
+test("AOT compilation only writes generated output with a shared installed compiler", (t) => {
+  // A child checkout resolves dependencies through its parent without installing or copying them.
+  mkdirSync(join(ROOT, ".tmp"), { recursive: true });
+  const root = mkdtempSync(join(ROOT, ".tmp/aot-test-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const script = "scripts/generate-validation-aot.mjs";
+  const protocol = "web/src/protocol";
+  const output = join(root, protocol, "generated/validation");
+  mkdirSync(join(root, "scripts"));
+  for (const file of [script, "scripts/compile-validation-aot.mjs"])
+    copyFileSync(join(ROOT, file), join(root, file));
+  mkdirSync(join(root, protocol, "codegen"), { recursive: true });
+  writeFileSync(
+    join(root, protocol, "codegen/ws-outbound.compile.ts"),
+    'import { compile } from "zod-aot"; import { z } from "zod"; export const Example = compile(z.string());',
+  );
+  mkdirSync(output, { recursive: true });
+  execFileSync(
+    process.execPath,
+    ["--permission", "--allow-fs-read=*", "--allow-fs-write=" + output, script],
+    { cwd: root },
+  );
+  assert.match(readFileSync(join(output, "ws-outbound.aot.ts"), "utf8"), /Example/);
+});
 
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);

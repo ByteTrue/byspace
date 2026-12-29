@@ -13,7 +13,12 @@ import (
 )
 
 func TestServerStatsTracksConnectionsAndBytes(t *testing.T) {
-	srv := NewServer(Options{})
+	processed := make(chan struct{}, 1)
+	srv := NewServer(Options{ObserveFrame: func(conn Connection) {
+		if conn.Role() == "client" {
+			processed <- struct{}{}
+		}
+	}})
 	httpSrv := httptest.NewServer(srv)
 	defer httpSrv.Close()
 	metricsSrv := httptest.NewServer(srv.StatsHandler())
@@ -27,10 +32,13 @@ func TestServerStatsTracksConnectionsAndBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer serverWS.CloseNow()
 	clientWS, _, err := websocket.Dial(ctx, wsBase+"&role=client", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	defer clientWS.CloseNow()
 
 	// Drain the server control frame emitted on client connect so bytesOut is observed.
 	if _, _, err := serverWS.Read(ctx); err != nil {
@@ -41,7 +49,17 @@ func TestServerStatsTracksConnectionsAndBytes(t *testing.T) {
 	if err := clientWS.Write(ctx, websocket.MessageText, []byte(payload)); err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.Get(metricsSrv.URL + "/metrics")
+	// The relay reports frame receipt after updating the input counters.
+	select {
+	case <-processed:
+	case <-ctx.Done():
+		t.Fatalf("relay did not process the client frame: %v", ctx.Err())
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, metricsSrv.URL+"/metrics", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}

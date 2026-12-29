@@ -3,6 +3,7 @@ package testutil
 
 import (
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -16,10 +17,11 @@ var ambientEnv = isolatedEnvSnapshot()
 
 func isIsolatedEnvKey(key string) bool {
 	switch key {
-	case "BYSPACE_AGENT_CREDENTIAL", "BYSPACE_AGENT_ID", "BYSPACE_HOME", "BYSPACE_HOST", "BYSPACE_PASSWORD":
+	case "BYSPACE_AGENT_CREDENTIAL", "BYSPACE_AGENT_ID", "BYSPACE_HOME", "BYSPACE_HOST", "BYSPACE_PASSWORD", "OPENAI_API_KEY":
 		return true
 	}
-	return strings.HasPrefix(strings.ToUpper(key), "PI_")
+	isWindowsOpenAIKey := runtime.GOOS == "windows" && strings.EqualFold(key, "OPENAI_API_KEY")
+	return isWindowsOpenAIKey || strings.HasPrefix(strings.ToUpper(key), "PI_")
 }
 
 func isolatedEnvSnapshot() map[string]envValue {
@@ -55,9 +57,9 @@ func clearIsolatedEnv(shouldClear func(key, value string) bool) map[string]envVa
 	return cleared
 }
 
-// IsolateEnv clears BySpace identity/connection variables and every PI_*
-// variable for the duration of t. Explicit t.Setenv calls made afterwards
-// remain test-owned overrides.
+// IsolateEnv clears BySpace identity and connection variables, OPENAI_API_KEY,
+// and every PI_* variable for the duration of t. Explicit t.Setenv calls
+// made afterwards remain test-owned overrides.
 func IsolateEnv(t testing.TB) {
 	t.Helper()
 	cleared := clearIsolatedEnv(func(string, string) bool { return true })

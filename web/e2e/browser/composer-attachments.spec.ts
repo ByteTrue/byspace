@@ -1,5 +1,7 @@
+import { execFileSync } from "node:child_process";
+import path from "node:path";
 import { expect, test } from "../support/fixtures";
-import { clickNewChat } from "../support/helpers/launcher";
+import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
 import { expectComposerVisible } from "../support/helpers/composer";
 import { expectAgentIdle } from "../support/helpers/agent-stream";
 import {
@@ -33,10 +35,12 @@ import {
   waitForSidebarHydration,
   switchWorkspaceViaSidebar,
 } from "../support/helpers/workspace-ui";
-import { seedWorkspace } from "../support/helpers/seed-connection";
+import { connectSeedConnection, seedWorkspace } from "../support/helpers/seed-connection";
+import { createTempGitRepo } from "../support/helpers/workspace";
 import { canCreateGithubFixtures, createTempGithubRepo } from "../support/helpers/github-fixtures";
 import { getServerId } from "../support/helpers/server-id";
 import { openFileExplorer } from "../support/helpers/file-explorer";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 
 const MINIMAL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -82,6 +86,69 @@ test.describe("Composer attachments", () => {
     await expect(
       page.getByTestId("combobox-empty-text").or(page.getByText("Searching...")),
     ).toBeVisible({ timeout: 10_000 });
+  });
+
+  test("forge picker waits for the latest search before allowing attachment", async ({ page }) => {
+    const originUrl = "https://github.com/byspace-e2e/composer-search-fixture.git";
+    const repo = await createTempGitRepo("attach-forge-pending-", { withRemote: true, originUrl });
+    let connection: Awaited<ReturnType<typeof connectSeedConnection>> | undefined;
+    let projectId: string | undefined;
+    try {
+      const bareRemote = path.join(repo.path, "remote.git");
+      execFileSync("git", ["config", "--local", `url.${bareRemote}.insteadOf`, originUrl], {
+        cwd: repo.path,
+      });
+      connection = await connectSeedConnection();
+      const { workspace, error } = await connection.workspaceGit.createWorkspace({
+        source: { kind: "directory", path: repo.path },
+      });
+      if (!workspace) throw new Error(error ?? "Could not register the forge search workspace");
+      projectId = workspace.projectId;
+      const gate = await installDaemonWebSocketGate(page);
+      const responseType = "forge.search.response";
+      await gotoWorkspace(page, workspace.id);
+      const draft = "Keep this draft while searching";
+      await fillComposerDraft(page, draft);
+      await openAttachmentMenu(page);
+      await page.getByTestId("message-input-attachment-menu-item-github").click();
+      const search = page.getByPlaceholder("Search issues and PRs...");
+      const previousOption = page.getByTestId("composer-github-option-issue:7");
+      const latestOption = page.getByTestId("composer-github-option-change_request:7");
+      const options = page.getByRole("listbox").getByRole("option");
+      const attachments = page.getByTestId("composer-github-attachment-pill");
+      await expect(previousOption).toBeVisible();
+
+      gate.holdNextServerMessage(responseType);
+      await search.fill("previous");
+      await gate.waitForHeldServerMessage(responseType);
+      const pendingReplies = gate.deferServerReplies(responseType);
+      await search.fill("latest");
+      await expect.poll(pendingReplies.count).toBe(1);
+      await search.press("Enter");
+      await expect(search).toBeVisible();
+      await expect(attachments).toHaveCount(0);
+      await expect(options).toHaveCount(0);
+
+      gate.releaseHeldServerMessage(responseType);
+      await search.press("Enter");
+      await expect(search).toBeVisible();
+      await expect(attachments).toHaveCount(0);
+      await expect(options).toHaveCount(0);
+
+      pendingReplies.release();
+      await expect(latestOption).toBeVisible();
+      await expect(previousOption).toHaveCount(0);
+      await search.press("ArrowDown");
+      await search.press("Enter");
+      await expect(search).toBeHidden();
+      await expect(attachments).toHaveCount(1);
+      await expect(attachments).toContainText("Latest change request");
+      await expectComposerDraft(page, draft);
+    } finally {
+      if (projectId) await connection?.workspaceGit.removeProject(projectId).catch(() => undefined);
+      await connection?.close().catch(() => undefined);
+      await repo.cleanup();
+    }
   });
 
   test("GitHub issue attachment pill visible after search and selection", async ({ page }) => {

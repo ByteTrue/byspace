@@ -535,6 +535,7 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 	defer func() {
 		s.mu.Lock()
 		if entry.sess == nil && s.workspaceScripts[key] == entry {
+			s.scriptPorts.release(entry, entry.Port)
 			if previous == nil {
 				delete(s.workspaceScripts, key)
 			} else {
@@ -550,6 +551,10 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 	// WORKSPACE_SCRIPT_PORT is the explicit name.
 	port := 0
 	if scriptCfg.IsService() {
+		preferred := 0
+		if previous != nil {
+			preferred = previous.Port
+		}
 		// Three strategies, in the order the project asked for them: a script that knows the
 		// port, a constrained window, then any free port.
 		switch {
@@ -570,19 +575,24 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 			if allocErr != nil {
 				return nil, allocErr
 			}
+			// A project allocator may advertise an external listener. Only
+			// another launch's reservation conflicts with its answer.
+			if !s.scriptPorts.reserve(entry, allocated) {
+				return nil, fmt.Errorf("port %d is already assigned to another script", allocated)
+			}
 			port = allocated
 		case strings.TrimSpace(scriptCfg.PortRange) != "":
 			window, rangeErr := ParsePortRange(scriptCfg.PortRange)
 			if rangeErr != nil {
 				return nil, rangeErr
 			}
-			allocated, allocErr := s.scriptPorts.AllocateFromRange(window, nil)
+			allocated, allocErr := s.scriptPorts.AllocateFromRange(entry, window, preferred)
 			if allocErr != nil {
 				return nil, allocErr
 			}
 			port = allocated
 		default:
-			allocated, allocErr := s.scriptPorts.Allocate(workspaceID, name, scriptCfg.Port)
+			allocated, allocErr := s.scriptPorts.Allocate(entry, scriptCfg.Port, preferred)
 			if allocErr != nil {
 				return nil, allocErr
 			}
@@ -671,6 +681,9 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 		code := sess.ExitCode()
 		finished := time.Now().UTC().Format(time.RFC3339Nano)
 		s.mu.Lock()
+		if entry.stopping == nil {
+			s.scriptPorts.release(entry, entry.Port)
+		}
 		entry.FinishedAt = &finished
 		entry.ExitCode = code
 		// A stop the user asked for is not a failure. Everything else that exits non-zero is,
@@ -741,6 +754,7 @@ func (s *Server) terminateWorkspaceScript(entry *workspaceScript) {
 	s.mu.Lock()
 	select {
 	case <-exited:
+		s.scriptPorts.release(entry, entry.Port)
 		entry.Status = "stopped"
 	default:
 		// A failed termination keeps the live session available for another stop.
