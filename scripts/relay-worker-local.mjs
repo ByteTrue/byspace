@@ -247,8 +247,9 @@ async function testDataRetirement(order) {
   const control = connect(room, "server");
   await control.opened;
   assert.equal(JSON.parse(await control.next()).type, "sync");
-  const original = order === "client-first" ? connect(room, "client", "same") : null;
-  if (original) {
+  let original;
+  if (order === "client-first") {
+    original = connect(room, "client", "same");
     await original.opened;
     assert.equal(JSON.parse(await control.next()).type, "connected");
   }
@@ -376,16 +377,15 @@ async function rawSocket(serverId, role, connectionId) {
 }
 
 async function testConcurrentStreams() {
-  const streams = await Promise.all(
-    Array.from({ length: 6 }, async (_, index) => {
-      const id = `stream-${index}`;
-      const client = connect("local-concurrent-streams", "client", id);
-      await client.opened;
-      const daemon = connect("local-concurrent-streams", "server", id);
-      await daemon.opened;
-      return { client, daemon };
-    }),
-  );
+  const connections = Array.from({ length: 6 }, async (_, index) => {
+    const id = `stream-${index}`;
+    const client = connect("local-concurrent-streams", "client", id);
+    await client.opened;
+    const daemon = connect("local-concurrent-streams", "server", id);
+    await daemon.opened;
+    return { client, daemon };
+  });
+  const streams = await Promise.all(connections);
   const expected =
     Array.from({ length: 250 }, (_, index) => `data: ${index}\n\n`).join("") + "data: [DONE]\n\n";
 

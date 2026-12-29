@@ -543,7 +543,12 @@ func (v *roomView) messagePeers(conn relay.Connection) {
 	// In particular, do not strand a frame in the offline queue on a
 	// transient lookup failure while the data socket is actually live.
 	if conn.Role() == "client" {
-		v.Peers("server:" + conn.ConnectionID())
+		cid := conn.ConnectionID()
+		if len(v.Peers("server:"+cid)) > 0 {
+			// A failed direct write must be able to notify every client
+			// before retiring the data socket takes away its close trigger.
+			v.Peers("client:" + cid)
+		}
 	} else if isData(conn) {
 		v.Peers("client:" + conn.ConnectionID())
 	}
