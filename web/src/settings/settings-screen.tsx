@@ -87,6 +87,8 @@ import { WebPushSection } from "@/settings/web-push-section";
 import { NotificationsSection } from "@/settings/notifications-section";
 import { KeyboardShortcutsSection } from "@/settings/keyboard-shortcuts-section";
 import { HostDetailPage, HostsSection } from "@/settings/device-hosts-page";
+import { RetainedPanel } from "@/widgets/retained-panel";
+import { useWindowDimensions } from "@/platform/use-window-dimensions";
 import { ProviderDetailPage } from "@/provider-settings/provider-detail-page";
 import { WebAppActions } from "@/app/web-app";
 import { resolveAppVersion } from "@/utils/app-version";
@@ -891,27 +893,7 @@ function renderSettingsContent({
   }
   if (activeView.kind === "provider") {
     return (
-      <>
-        <div
-          className="hidden w-[360px] shrink-0 overflow-y-auto pt-6 min-[1240px]:block"
-          data-testid="provider-list-pane"
-        >
-          <HostProvidersPage
-            serverId={activeView.serverId}
-            selectedProviderId={activeView.providerId}
-          />
-        </div>
-        <div className="min-w-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-[720px] p-4 pt-6">
-            <ProviderDetailPage
-              key={activeView.providerId}
-              serverId={activeView.serverId}
-              providerId={activeView.providerId}
-              onBack={onBackFromDetail}
-            />
-          </div>
-        </div>
-      </>
+      <ProviderSettingsPane key={activeView.serverId} view={activeView} onBack={onBackFromDetail} />
     );
   }
   if (activeView.kind === "deviceHost") {
@@ -964,23 +946,55 @@ function renderSettingsContent({
   return null;
 }
 
-function renderDetailPane(activeView: SettingsView, content: ReactNode) {
-  const isWideDetail = activeView.kind === "host" && activeView.section === "agent-profiles";
-  const detailContainerClass =
-    activeView.kind === "provider"
-      ? "mx-auto flex h-full max-w-[1112px] gap-4 min-[1240px]:pl-4"
-      : cn(
-          "mx-auto flex w-full flex-col p-4 pt-6",
-          isWideDetail ? "max-w-[1040px]" : "max-w-[720px]",
-        );
+interface ProviderSettingsPaneProps {
+  view: Extract<SettingsView, { kind: "provider" }>;
+  onBack: () => void;
+}
 
-  // The desktop sidebar changes the pane's sibling index. Keep the provider
-  // inputs and both scroll containers mounted across that breakpoint.
+function ProviderSettingsPane({ view, onBack }: ProviderSettingsPaneProps) {
+  const { width } = useWindowDimensions();
+  const showList = width >= 1240;
+  const editor = (
+    <ProviderDetailPage
+      key={view.providerId}
+      serverId={view.serverId}
+      providerId={view.providerId}
+      onBack={onBack}
+    />
+  );
   return (
-    <div
-      key={activeView.kind === "provider" ? "provider" : undefined}
-      className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]"
-    >
+    <div className={cn("mx-auto flex h-full max-w-[1112px] gap-4", showList && "pl-4")}>
+      <RetainedPanel
+        active={showList}
+        className="w-[360px] flex-none overflow-y-auto pt-6"
+        testID="provider-list-pane"
+      >
+        <HostProvidersPage serverId={view.serverId} selectedProviderId={view.providerId} />
+      </RetainedPanel>
+      <div className="min-w-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-[720px] p-4 pt-6">{editor}</div>
+      </div>
+    </div>
+  );
+}
+
+// The sidebar changes the sibling index on compact screens. Return the keyed
+// provider pane directly so its inputs and scroll positions survive the resize.
+function renderDetailPane(view: SettingsView, content: ReactNode) {
+  if (view.kind === "provider") {
+    return (
+      <div key="provider" className="min-h-0 flex-1 pb-[env(safe-area-inset-bottom)]">
+        {content}
+      </div>
+    );
+  }
+  const isWideDetail = view.kind === "host" && view.section === "agent-profiles";
+  const detailContainerClass = cn(
+    "mx-auto flex w-full flex-col p-4 pt-6",
+    isWideDetail ? "max-w-[1040px]" : "max-w-[720px]",
+  );
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
       <div className={detailContainerClass}>{content}</div>
     </div>
   );
@@ -1270,8 +1284,6 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
       </>
     ) : null;
 
-  const detailPane = renderDetailPane(activeView, content);
-
   const addHostModals = (
     <>
       <AddHostMethodModal
@@ -1325,7 +1337,7 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
           titleAccessory={detailHeader?.titleAccessory}
           onBack={handleBackFromDetail}
         />
-        {detailPane}
+        {renderDetailPane(activeView, content)}
         {addHostModals}
       </div>
     );
@@ -1350,7 +1362,7 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
         left={desktopDetailHeaderLeft}
         leftClassName="gap-2"
       />
-      {detailPane}
+      {renderDetailPane(activeView, content)}
       {addHostModals}
     </div>
   );

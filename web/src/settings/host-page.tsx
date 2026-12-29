@@ -437,13 +437,12 @@ export function HostWorkspacesPage({ serverId }: { serverId: string }) {
   );
 }
 
-export function HostProvidersPage({
-  serverId,
-  selectedProviderId,
-}: {
+interface HostProvidersPageProps {
   serverId: string;
   selectedProviderId?: string;
-}) {
+}
+
+export function HostProvidersPage({ serverId, selectedProviderId }: HostProvidersPageProps) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
   const refresh = useProviderListRefresh(serverId);
