@@ -13,6 +13,7 @@ func isolatedKeys() []string {
 		"BYSPACE_HOME",
 		"BYSPACE_HOST",
 		"BYSPACE_PASSWORD",
+		"OPENAI_API_KEY",
 		"PI_COMMAND",
 		"PI_CODING_AGENT_DIR",
 		"PI_CODING_AGENT_SESSION_DIR",
