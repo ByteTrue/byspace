@@ -37,6 +37,7 @@ export interface TimelineReplicaStorage {
 // Tool inputs can duplicate pending permissions before an approval arrives.
 // Only cache settled calls. A gap means the cache cannot claim continuity.
 export function isRunningAgentTool(item: StreamItem): boolean {
+  if (item.kind === "todo_list") return item.items.some((task) => task.runningToolInput);
   return (
     item.kind === "tool_call" &&
     item.payload.source === "agent" &&

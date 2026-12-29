@@ -95,26 +95,33 @@ func TestPermissionAgentCredentialRevokedBeforeSocketEviction(t *testing.T) {
 }
 
 func TestPermissionStaleSubagentTimeline(t *testing.T) {
-	s, _, sink := newQuestionResponseFixture(t, "running", "ask")
-	ctx := withRequestSessionContext(t.Context(), s.sessionContextForSink(sink))
-	s.connectionRegistry.update(sink, newAdmittedSessionContext(newPrincipal("device", "", "", "", "device", []string{"workspace.write"}, nil)))
-	payload := map[string]any{"requestId": "child", "parentAgentId": questionResponseAgentID, "rows": []string{"private-input"}}
-	if err := s.sendSessionMsg(ctx, sink, "agent.provider_subagents.timeline.get.response", payload); err != nil {
-		t.Fatal(err)
-	}
-	sink.mu.Lock()
-	defer sink.mu.Unlock()
-	denied := false
-	for _, frame := range sink.texts {
-		if strings.Contains(frame, "private-input") {
-			t.Fatal("stale child timeline delivered after read loss")
-		}
-		if result, ok := matchSessionFrame([]byte(frame), "rpc_error", ""); ok && result["requestId"] == "child" && result["code"] == "access_denied" {
-			denied = true
-		}
-	}
-	if !denied {
-		t.Fatal("expected access denial for stale child timeline")
+	for kind, field := range map[string]string{
+		"agent.provider_subagents.timeline.get.response": "rows",
+		"agent.provider_subagents.list.response":         "subagents",
+	} {
+		t.Run(kind, func(t *testing.T) {
+			s, _, sink := newQuestionResponseFixture(t, "running", "ask")
+			ctx := withRequestSessionContext(t.Context(), s.sessionContextForSink(sink))
+			s.connectionRegistry.update(sink, newAdmittedSessionContext(newPrincipal("device", "", "", "", "device", []string{"workspace.write"}, nil)))
+			payload := map[string]any{"requestId": "child", "parentAgentId": questionResponseAgentID, field: []string{"private-input"}}
+			if err := s.sendSessionMsg(ctx, sink, kind, payload); err != nil {
+				t.Fatal(err)
+			}
+			sink.mu.Lock()
+			defer sink.mu.Unlock()
+			denied := false
+			for _, frame := range sink.texts {
+				if strings.Contains(frame, "private-input") {
+					t.Fatal("stale child timeline delivered after read loss")
+				}
+				if result, ok := matchSessionFrame([]byte(frame), "rpc_error", ""); ok && result["requestId"] == "child" && result["code"] == "access_denied" {
+					denied = true
+				}
+			}
+			if !denied {
+				t.Fatal("expected access denial for stale child timeline")
+			}
+		})
 	}
 }
 

@@ -5,6 +5,7 @@ import type {
 } from "@/protocol/messages";
 import type { AgentClient } from "@/daemon/daemon-connection";
 import { create } from "zustand";
+import { useSessionStore } from "@/stores/session-store";
 import { applyStreamEvent } from "@/timeline/stream";
 import type { StreamItem } from "@/types/stream";
 import type { AgentLifecycleStatus } from "@/protocol/agent-lifecycle";
@@ -83,8 +84,10 @@ export function refreshProviderSubagents(
   connection: ProviderSubagentListConnection,
   serverId: string,
   parentAgentId: string,
+  revision: number | undefined,
 ): Promise<void> {
-  const requestKey = `${serverId}\0${parentAgentId}`;
+  const current = () => useSessionStore.getState().sessions[serverId];
+  const requestKey = `${serverId}\0${parentAgentId}\0${revision}`;
   let connectionRequests = pendingListRequests.get(connection);
   if (!connectionRequests) {
     connectionRequests = new Map();
@@ -96,6 +99,9 @@ export function refreshProviderSubagents(
   const request = connection
     .listProviderSubagents(parentAgentId)
     .then((payload) => {
+      const session = current();
+      if (session?.connection?.agent !== connection || session.promptAccessRevision !== revision)
+        return;
       useProviderSubagentStore.getState().replaceList(serverId, parentAgentId, payload.subagents);
       return undefined;
     })
@@ -202,6 +208,12 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
   hiddenFromTrack: new Set(),
   forgetRunningTools(serverId) {
     set((state) => {
+      // A provider can use the full Task prompt as the running child's tab label.
+      const descriptors = new Map(state.descriptors);
+      for (const [key, descriptor] of state.descriptors) {
+        if (key.startsWith(`${serverId}\0`) && descriptor.status === "running")
+          descriptors.delete(key);
+      }
       const timelines = new Map(state.timelines);
       for (const [key, timeline] of state.timelines) {
         if (!key.startsWith(`${serverId}\0`)) continue;
@@ -217,7 +229,7 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
           );
         }
       }
-      return { timelines };
+      return { timelines, descriptors };
     });
   },
   hideFromTrack(serverId, parentAgentId, subagentIds) {

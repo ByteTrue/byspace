@@ -3273,6 +3273,7 @@ export class HostRuntimeStore {
   }
 
   private clearHostReplica(serverId: string): void {
+    this.services.forgetRunningChildTools(serverId);
     useSessionStore.getState().clearSession(serverId);
     this.services.clearWorkspaceSetup(serverId);
   }

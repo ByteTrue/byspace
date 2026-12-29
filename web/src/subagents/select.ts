@@ -178,6 +178,17 @@ export function useProviderSubagentsByToolCallId(params: {
   );
 }
 
+export function useProviderSubagentAccess(serverId: string) {
+  const connection = useSessionStore((state) => {
+    const session = state.sessions[serverId];
+    return session?.serverInfo?.permissions?.includes("workspace.read")
+      ? (session.connection?.agent ?? null)
+      : null;
+  });
+  const revision = useSessionStore((state) => state.sessions[serverId]?.promptAccessRevision);
+  return { connection, revision };
+}
+
 export function useSubagentsForParent(params: SelectSubagentsParams): SubagentRow[] {
   const pendingArchiveIds = usePendingArchiveAgentIds(params.serverId);
   const byspaceRows = useStoreWithEqualityFn(
@@ -190,19 +201,20 @@ export function useSubagentsForParent(params: SelectSubagentsParams): SubagentRo
     (state) => selectProviderSubagentsForParent(state, params),
     equal,
   );
-  const connection = useSessionStore(
-    (state) => state.sessions[params.serverId]?.connection?.agent ?? null,
-  );
+  const { connection, revision } = useProviderSubagentAccess(params.serverId);
   const parentStatus = useSessionStore(
     (state) => state.sessions[params.serverId]?.agents.get(params.parentAgentId)?.status,
   );
 
   useEffect(() => {
     if (!connection) return;
-    void refreshProviderSubagents(connection, params.serverId, params.parentAgentId).catch(
-      () => undefined,
-    );
-  }, [connection, params.parentAgentId, params.serverId, parentStatus]);
+    void refreshProviderSubagents(
+      connection,
+      params.serverId,
+      params.parentAgentId,
+      revision,
+    ).catch(() => undefined);
+  }, [connection, params.parentAgentId, params.serverId, parentStatus, revision]);
 
   return useMemo(() => {
     if (params.providerParentSubagentId) return providerRows;

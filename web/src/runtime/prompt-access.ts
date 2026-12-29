@@ -41,6 +41,12 @@ export function forgetPrompts(serverId: string, connection: DaemonConnection) {
     const invalidated = new Set<string>();
     const agentStreamTail = withoutRunningTools(session.agentStreamTail, invalidated);
     const agentStreamHead = withoutRunningTools(session.agentStreamHead, invalidated);
+    const agentTasks = new Map(session.agentTasks);
+    for (const [id, tasks] of agentTasks) {
+      if (!tasks.some((task) => task.runningToolInput)) continue;
+      agentTasks.delete(id);
+      invalidated.add(id);
+    }
     const agentTimelineCursor = new Map(session.agentTimelineCursor);
     const agentAuthoritativeHistoryApplied = new Map(session.agentAuthoritativeHistoryApplied);
     for (const id of invalidated) {
@@ -58,6 +64,7 @@ export function forgetPrompts(serverId: string, connection: DaemonConnection) {
             session.workspaceAgentActivity,
           ),
           agentDetails: withoutPromptDetails(session.agentDetails),
+          agentTasks,
           agentStreamTail,
           agentStreamHead,
           agentTimelineCursor,

@@ -1106,10 +1106,16 @@ function appendTodoList(
     ...(item.id ? { id: item.id } : {}),
     ...(item.status ? { status: item.status } : {}),
     ...(item.activeForm ? { activeForm: item.activeForm } : {}),
+    ...(item.runningToolInput ? { runningToolInput: true as const } : {}),
   }));
 
+  // A running projection must not replace the settled task row needed after access loss.
+  const running = items.some((task) => task.runningToolInput);
   const previousIndex = state.findLastIndex(
-    (item) => item.kind === "todo_list" && item.provider === provider,
+    (item) =>
+      item.kind === "todo_list" &&
+      item.provider === provider &&
+      (!running || item.items.some((task) => task.runningToolInput)),
   );
   const previous = state[previousIndex];
   const previousItems = previous?.kind === "todo_list" ? previous.items : [];
@@ -1134,6 +1140,7 @@ function appendTodoList(
     lastItem?.kind === "todo_list" &&
     lastItem.provider === provider &&
     lastItem.activity.type === "created" &&
+    lastItem.items.some((task) => task.runningToolInput) === running &&
     normalizedItems.every((item) => taskStatus(item) === "pending")
   ) {
     const next = [...state];
@@ -1220,24 +1227,6 @@ function reduceTimelineToolCall(
     return state;
   }
 
-  if (normalizedToolName === "todowrite" || normalizedToolName === "todo_write") {
-    const tasks = extractTaskEntriesFromToolCall(item.name, inputFromUnknownDetail(item.detail));
-    if (!tasks) {
-      return state;
-    }
-    return appendTodoList(
-      state,
-      event.provider,
-      tasks.map((entry) => ({
-        text: entry.text,
-        completed: entry.completed,
-        status: entry.status,
-      })),
-      timestamp,
-      timelineCursor,
-    );
-  }
-
   if (
     normalizedToolName === "taskcreate" ||
     normalizedToolName === "taskupdate" ||
@@ -1246,20 +1235,9 @@ function reduceTimelineToolCall(
     return state;
   }
 
-  const tasks = extractTaskEntriesFromToolCall(item.name, inputFromUnknownDetail(item.detail));
-  if (tasks) {
-    return appendTodoList(
-      state,
-      event.provider,
-      tasks.map((entry) => ({
-        text: entry.text,
-        completed: entry.completed,
-        status: entry.status,
-      })),
-      timestamp,
-      timelineCursor,
-    );
-  }
+  const tasks = extractTaskSnapshotFromStreamEvent(event);
+  if (tasks) return appendTodoList(state, event.provider, tasks, timestamp, timelineCursor);
+  if (normalizedToolName === "todowrite" || normalizedToolName === "todo_write") return state;
 
   return appendAgentToolCall({
     state,
@@ -2078,11 +2056,16 @@ export function extractTaskSnapshotFromStreamEvent(
     if (!tasks) {
       return undefined;
     }
-    return tasks.map((entry) => ({
-      text: entry.text,
-      completed: entry.completed,
-      status: entry.status,
-    }));
+    const running = event.item.status === "running";
+    return tasks.map((entry) => {
+      const task: TodoEntry = {
+        text: entry.text,
+        completed: entry.completed,
+        status: entry.status,
+      };
+      if (running) task.runningToolInput = true;
+      return task;
+    });
   }
   return undefined;
 }

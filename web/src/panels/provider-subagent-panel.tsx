@@ -16,12 +16,11 @@ import { usePaneContext } from "@/panels/pane-context";
 import { definePanel, type PanelDescriptor } from "@/panels/panel-registry";
 import { useSessionStore } from "@/stores/session-store";
 import type { ProviderSubagentTimelinePayload } from "@/daemon/daemon-connection";
-import { useSubagentsForParent } from "@/subagents/select";
+import { useSubagentsForParent, useProviderSubagentAccess } from "@/subagents/select";
 import { SubagentsTrack } from "@/subagents/track";
 import {
   providerSubagentKey,
   providerSubagentLifecycleStatus,
-  refreshProviderSubagents,
   useProviderSubagentStore,
 } from "@/subagents/provider-store";
 import type { PendingPermission } from "@/types/shared";
@@ -129,13 +128,7 @@ function ProviderSubagentPanel() {
       state.sessions[serverId]?.agentDetails.get(target.parentAgentId) ??
       null,
   );
-  const connection = useSessionStore((state) => {
-    const session = state.sessions[serverId];
-    return session?.serverInfo?.permissions?.includes("workspace.read")
-      ? (session.connection?.agent ?? null)
-      : null;
-  });
-  const revision = useSessionStore((state) => state.sessions[serverId]?.promptAccessRevision);
+  const { connection, revision } = useProviderSubagentAccess(serverId);
   const acceptTimeline = useCallback(
     (payload: ProviderSubagentTimelinePayload) => {
       const session = useSessionStore.getState().sessions[serverId];
@@ -163,13 +156,6 @@ function ProviderSubagentPanel() {
     },
     [openTab],
   );
-
-  useEffect(() => {
-    if (!connection) return;
-    void refreshProviderSubagents(connection, serverId, target.parentAgentId).catch(
-      () => undefined,
-    );
-  }, [connection, serverId, target.parentAgentId]);
 
   const descriptorUpdatedAt = descriptor?.updatedAt;
   useEffect(() => {
