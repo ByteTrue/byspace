@@ -165,13 +165,6 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 
 	router.BeforeRegister(room, conn)
 	if !room.add(r.Context(), peer, conn.Tags()) {
-		if r.Context().Err() != nil {
-			_ = ws.CloseNow()
-			return
-		}
-		// One room's socket count is bounded; a full room asks the client to back off instead of
-		// spawning another read goroutine. Close after Accept so the client sees a real close code.
-		_ = ws.Close(websocket.StatusCode(StatusTryAgainLater), "relay room full")
 		return
 	}
 	s.activeConns.Add(1)
@@ -252,8 +245,15 @@ func newSessionRoom() *sessionRoom {
 func (r *sessionRoom) add(ctx context.Context, p Peer, tags []string) bool {
 	cid := p.ConnectionID()
 	r.frames.mu.Lock()
-	defer r.frames.mu.Unlock()
+	departed := r.departing[cid] != nil && slices.Contains(tags, "server")
+	if departed {
+		r.frames.mu.Unlock()
+		p.Close(StatusGoingAway, "Client disconnected")
+		return false
+	}
 	if r.conns >= MaxRoomConns {
+		r.frames.mu.Unlock()
+		p.Close(StatusTryAgainLater, "relay room full")
 		return false
 	}
 	r.conns++
@@ -269,6 +269,8 @@ func (r *sessionRoom) add(ctx context.Context, p Peer, tags []string) bool {
 			r.frames.mu.Lock()
 			if ctx.Err() != nil {
 				r.conns--
+				r.frames.mu.Unlock()
+				p.Close(StatusGoingAway, "Registration cancelled")
 				return false
 			}
 		}
@@ -279,6 +281,7 @@ func (r *sessionRoom) add(ctx context.Context, p Peer, tags []string) bool {
 			r.frames.registerLocked(ctx, cid, p)
 		}
 	}
+	r.frames.mu.Unlock()
 	return true
 }
 
