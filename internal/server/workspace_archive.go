@@ -98,6 +98,9 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 		if !ok || rec.ArchivedAt != nil {
 			continue
 		}
+		if op.interrupted != nil && !matchesInterruptedWorkspace(*op.interrupted, rec, records) {
+			return workspaceOperationResult{}
+		}
 		individualArchive := len(ids) == 1 && op.kind == archiveOperation
 		discard := force || op.directoryToRemove != ""
 		if rec.IsScheduledLocalRun() && (!individualArchive || discard) {
@@ -154,6 +157,9 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 	plan, err := s.store.PlanWorkspaceArchive(targets, nil)
 	if err != nil {
 		return workspaceOperationResult{err: err}
+	}
+	if claim := op.interrupted; claim != nil && targets[0].IsScheduledLocalRun() && !matchesInterruptedAgents(*claim, plan.Agents) {
+		return workspaceOperationResult{}
 	}
 	var review *archiveReview
 	if op.review != "" {
