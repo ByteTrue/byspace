@@ -333,7 +333,19 @@ exit 1
 }
 
 func TestPullPreservesMovedRebaseBranch(t *testing.T) {
+	t.Run("plain", func(t *testing.T) { checkMovedRebaseBranch(t, "feature") })
+	t.Run("trailing NBSP", func(t *testing.T) { checkMovedRebaseBranch(t, "feature\u00a0") })
+}
+
+func checkMovedRebaseBranch(t *testing.T, branch string) {
+	t.Helper()
 	f := divergentPull(t)
+	if branch != "feature" {
+		mergeGateGit(t, f.source, "checkout", "-b", branch)
+		mergeGateGit(t, f.source, "branch", "--set-upstream-to=upstream/main")
+	}
+	ref := "refs/heads/" + branch
+	t.Setenv("PULL_REF", ref)
 	mergeGateGit(t, f.source, "config", "pull.rebase", "true")
 	before, moved := mergeGateHead(t, f.source), mergeGateHead(t, f.target)
 	hooks := t.TempDir()
@@ -344,8 +356,8 @@ func TestPullPreservesMovedRebaseBranch(t *testing.T) {
 	// Model an external writer once rebase has detached HEAD.
 	hook := `#!/bin/sh
 if ! git symbolic-ref -q HEAD >/dev/null; then
-    git update-ref refs/heads/feature "$PULL_MOVED" "$PULL_BEFORE" || exit 1
-    git rev-parse refs/heads/feature >"$PULL_RECORD"
+    git update-ref "$PULL_REF" "$PULL_MOVED" "$PULL_BEFORE" || exit 1
+    git rev-parse "$PULL_REF" >"$PULL_RECORD"
 fi
 `
 	if err := os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte(hook), 0755); err != nil {
@@ -353,14 +365,23 @@ fi
 	}
 	err := Pull(t.Context(), f.source)
 	assertPullFile(t, filepath.Join(hooks, "record"), moved+"\n")
-	got := mergeGateGit(t, f.source, "rev-parse", "refs/heads/feature")
-	t.Logf("before=%s external=%s after=%s pull=%v", before, moved, got, err)
+	got := mergeGateGit(t, f.source, "rev-parse", ref)
+	plain := mergeGateGit(t, f.source, "rev-parse", "refs/heads/feature")
+	t.Logf("ref=%q before=%s external=%s after=%s plain=%s pull=%v", ref, before, moved, got, plain, err)
+	wantPlain := moved
+	if branch != "feature" {
+		wantPlain = before
+	}
+	if plain != wantPlain {
+		t.Fatalf("plain feature tip = %s, want %s", plain, wantPlain)
+	}
 	preserved := got == moved
 	refused := err != nil && strings.Contains(err.Error(), "original branch moved") && strings.Contains(err.Error(), "git status")
 	if !preserved || !refused {
 		t.Fatal("expected refusal with the moved branch intact")
 	}
 	dir := mergeGateGit(t, f.source, "rev-parse", "--absolute-git-dir")
+	assertPullFile(t, filepath.Join(dir, "rebase-merge", "head-name"), ref+"\n")
 	assertPullFile(t, filepath.Join(dir, "rebase-merge", "orig-head"), before+"\n")
 	if mergeGateGit(t, f.source, "ls-files", "-u") == "" {
 		t.Fatal("expected pending conflicts")
