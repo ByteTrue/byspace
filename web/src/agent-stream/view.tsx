@@ -1346,7 +1346,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
 
     return (
-      <ToolCallSheetProvider key={promptAccessRevision}>
+      <ToolCallSheetProvider accessRevision={promptAccessRevision}>
         <AssistantSelectionCopySurface className="bg-background">
           <MessageOuterSpacingProvider disableOuterSpacing>
             {streamRenderStrategy.render({
