@@ -437,7 +437,12 @@ export function HostWorkspacesPage({ serverId }: { serverId: string }) {
   );
 }
 
-export function HostProvidersPage({ serverId }: { serverId: string }) {
+interface HostProvidersPageProps {
+  serverId: string;
+  selectedProviderId?: string;
+}
+
+export function HostProvidersPage({ serverId, selectedProviderId }: HostProvidersPageProps) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
   const refresh = useProviderListRefresh(serverId);
@@ -462,9 +467,13 @@ export function HostProvidersPage({ serverId }: { serverId: string }) {
         trailing={trailing}
         testID="providers-section"
       >
-        <ProviderList serverId={serverId} onSelectProvider={openProvider} />
+        <ProviderList
+          serverId={serverId}
+          selectedProviderId={selectedProviderId}
+          onSelectProvider={openProvider}
+        />
       </SettingsSection>
-      <ProviderAccountUsage serverId={serverId} />
+      {!selectedProviderId && <ProviderAccountUsage serverId={serverId} />}
     </div>
   );
 }

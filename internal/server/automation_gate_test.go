@@ -175,16 +175,37 @@ func testCheckoutAutomationAlias(t *testing.T, link func(*testing.T, string, str
 		}
 	}
 	sink := &recordingSink{}
+	t.Cleanup(func() {
+		if err := srv.stopWorkspaceSetup(id); err != nil {
+			t.Errorf("stop approved setup: %v", err)
+		}
+	})
 	srv.handleWorkspaceSetupProject(t.Context(), sink, "workspace.setup.run.request", request(t, map[string]any{"requestId": "approve", "workspaceId": id, "approveSource": snapshot["blockedSource"]}))
 	if response := decodeLastSessionPayload(t, sink, "workspace.setup.run.response"); response["started"] != true {
 		t.Fatalf("approval: %v", response)
 	}
-	waitForCondition(t, 10*time.Second, func() bool {
-		poll := &recordingSink{}
-		srv.handleWorkspaceSetupProject(t.Context(), poll, "workspace.setup.get_status.request", request(t, map[string]any{"workspaceId": id, "requestId": "poll"}))
-		result, _ := decodeLastSessionPayload(t, poll, "workspace.setup.get_status.response")["snapshot"].(map[string]any)
-		return result["status"] == "completed"
-	}, "approved setup")
+	// The request registers the run synchronously. A fast run may already have
+	// finished and removed itself before we look it up.
+	srv.setupRunsMu.Lock()
+	run := srv.setupRuns[id]
+	srv.setupRunsMu.Unlock()
+	timedOut := false
+	if run != nil {
+		select {
+		case <-run.done:
+		case <-time.After(10 * time.Second):
+			timedOut = true
+		}
+	}
+	poll := &recordingSink{}
+	srv.handleWorkspaceSetupProject(t.Context(), poll, "workspace.setup.get_status.request", request(t, map[string]any{"workspaceId": id, "requestId": "poll"}))
+	result, _ := decodeLastSessionPayload(t, poll, "workspace.setup.get_status.response")["snapshot"].(map[string]any)
+	if timedOut {
+		t.Fatalf("timed out waiting for approved setup after 10s, last snapshot: %v", result)
+	}
+	if result["status"] != "completed" {
+		t.Fatalf("approved setup did not complete, last snapshot: %v", result)
+	}
 	if _, err := os.Stat(filepath.Join(repo, "setup-ran")); err != nil {
 		t.Fatal(err)
 	}
