@@ -174,6 +174,8 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	var peer Peer = &peerConn{ws: ws, conn: conn, bytesOut: &s.bytesOut}
 	if conn.Role() == "client" {
 		peer = &clientPeer{Peer: peer, room: room}
+	} else if conn.meta.ServerControl() {
+		peer = &controlPeer{Peer: peer, synced: make(chan struct{})}
 	}
 	router := Router{}
 
@@ -249,6 +251,22 @@ func (p *clientPeer) Close(code StatusCode, reason string) {
 		p.room.retire(p)
 	}
 	p.Peer.Close(code, reason)
+}
+
+// The registry publishes a control before its first sync. A forced
+// departure and a new client must not overtake that initial snapshot.
+type controlPeer struct {
+	Peer
+	synced chan struct{}
+}
+
+func (p *controlPeer) Send(ctx context.Context, kind MessageType, data []byte) error {
+	select {
+	case <-p.synced:
+		return p.Peer.Send(ctx, kind, data)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 type clientLifetime struct {
@@ -339,6 +357,10 @@ func (r *sessionRoom) activeClientLocked(cid string, p Peer) bool {
 }
 
 func (r *sessionRoom) connected(ctx context.Context, p Peer, conn Connection) {
+	if control, ok := p.(*controlPeer); ok {
+		defer close(control.synced)
+		p = control.Peer
+	}
 	if conn.Role() == "client" {
 		// Closing an unbound data peer may have outlived this client.
 		// Once a notification starts, order it before the last departure.
@@ -357,9 +379,17 @@ func (r *sessionRoom) connected(ctx context.Context, p Peer, conn Connection) {
 }
 
 func (r *sessionRoom) detachDataLocked(cid string) []Peer {
+	// An empty queue fences a failed direct write that could not fit.
+	// Its sender already owns the 1011 close. A replacement waiting for
+	// Connected has a separate registration and still needs normal 1001.
+	q := r.frames.queues[cid]
+	failed := q != nil && len(q.pending) == 0 && r.frames.attaching[cid] == nil
 	r.frames.dropLocked(cid)
 	servers := r.tagged["server:"+cid]
 	delete(r.tagged, "server:"+cid)
+	if failed {
+		return nil
+	}
 	return servers
 }
 

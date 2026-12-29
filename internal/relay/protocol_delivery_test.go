@@ -142,6 +142,34 @@ func TestForcedRestartRejectsPausedReaderAfterReuse(t *testing.T) {
 	}
 }
 
+type firstClosePeer struct {
+	*deliveryPeer
+	attempts []StatusCode
+}
+
+func (p *firstClosePeer) Close(code StatusCode, _ string) {
+	p.attempts = append(p.attempts, code)
+	if p.closed == 0 {
+		p.closed = code
+	}
+}
+
+func TestForcedOverflowAfterDataFailure(t *testing.T) {
+	room := newSessionRoom()
+	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
+	transport := &deliveryPeer{id: "x"}
+	sender := &clientPeer{Peer: transport, room: room}
+	write := func(context.Context, MessageType, []byte) error { return errors.New("transport failed") }
+	failed := &firstClosePeer{deliveryPeer: &deliveryPeer{id: "x", write: write}}
+	connectPeer(t, room, sender, client)
+	connectPeer(t, room, failed, server)
+	Router{}.Message(t.Context(), room, room.frames, sender, client, MessageBinary, make([]byte, 4<<20+1))
+	transport.checkClose(t, 1013)
+	if !slices.Equal(failed.attempts, []StatusCode{1011}) {
+		t.Fatalf("failed destination close attempts %v", failed.attempts)
+	}
+}
+
 func TestForcedOverflowRetiresOnlyClosingClient(t *testing.T) {
 	for _, sibling := range []bool{false, true} {
 		r, room := Router{}, newSessionRoom()
@@ -519,6 +547,44 @@ func TestControlFinishesAnnouncementBeforeForcedRestart(t *testing.T) {
 		synctest.Wait()
 		old.checkClose(t, 1012)
 		if !slices.Equal(events, []string{"connected", "disconnected"}) {
+			t.Fatalf("control events %v", events)
+		}
+	})
+}
+
+func TestControlSyncPrecedesForcedDeparture(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		room := newSessionRoom()
+		client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
+		old, data := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
+		connectPeer(t, room, old, client)
+		connectPeer(t, room, data, server)
+		started, release := make(chan struct{}), make(chan struct{})
+		var events []string
+		transport := &deliveryPeer{write: func(_ context.Context, _ MessageType, data []byte) error {
+			var event struct{ Type string }
+			if err := json.Unmarshal(data, &event); err != nil {
+				t.Error(err)
+			}
+			if event.Type == "sync" {
+				close(started)
+				<-release
+			}
+			events = append(events, event.Type)
+			return nil
+		}}
+		control := deliveryConn(t, "server", "")
+		peer := &controlPeer{Peer: transport, synced: make(chan struct{})}
+		go connectPeer(t, room, peer, control)
+		<-started
+		go room.remove(data)
+		synctest.Wait()
+		go connectPeer(t, room, &deliveryPeer{id: "x"}, client)
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		old.checkClose(t, 1012)
+		if !slices.Equal(events, []string{"sync", "disconnected", "connected"}) {
 			t.Fatalf("control events %v", events)
 		}
 	})

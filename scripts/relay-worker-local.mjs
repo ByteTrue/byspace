@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -240,9 +241,9 @@ async function testClose() {
 
   await testDataRetirement("data-first");
   await testDataRetirement("client-first");
-  await testClientRetirement(1012, false);
-  await testClientRetirement(1013, false);
-  await testClientRetirement(1013, true);
+  await testClientRetirement({ code: 1012, keepSibling: false });
+  await testClientRetirement({ code: 1013, keepSibling: false });
+  await testClientRetirement({ code: 1013, keepSibling: true });
   await testControlRetirement();
 }
 
@@ -273,7 +274,7 @@ async function testControlRetirement() {
       type: "connected",
       connectionId: "y",
     });
-    old.close(1008, "done");
+    await old.acknowledge(close);
     client.send("Z");
     await data.expectText("Z");
     console.log("PASS control replacement preserves traffic and new admissions");
@@ -282,7 +283,7 @@ async function testControlRetirement() {
   }
 }
 
-async function testClientRetirement(code, keepSibling) {
+async function testClientRetirement({ code, keepSibling }) {
   const room = `local-client-${code}-${keepSibling}`;
   const control = connect(room, "server");
   await control.opened;
@@ -321,7 +322,7 @@ async function testClientRetirement(code, keepSibling) {
     }
     current.send("C");
     await data.expectText("C");
-    old.close(code, close.payload.subarray(2).toString());
+    await old.acknowledge(close);
     current.send("D");
     await data.expectText("D");
     data.send("reply");
@@ -356,12 +357,15 @@ async function testDataRetirement(order) {
     sockets.push(client);
     assert.equal(JSON.parse(await control.next()).type, "connected");
     client.send("C");
-    await old.expectClose(1001);
+    const close = await old.nextFrame();
+    assert.equal(close?.opcode, 8);
+    assert.equal(close.payload.readUInt16BE(), 1001);
 
     const current = await rawSocket(room, "server", "same");
     sockets.push(current);
-    client.send("D");
     await current.expectText("C");
+    await old.acknowledge(close);
+    client.send("D");
     await current.expectText("D");
     const replacement = connect(room, "server", "same");
     await replacement.opened;
@@ -446,7 +450,13 @@ async function rawSocket(serverId, role, connectionId) {
       const frame = await this.nextFrame();
       assert.equal(frame?.opcode, 8);
       assert.equal(frame.payload.readUInt16BE(), code);
+      await this.acknowledge(frame);
+    },
+    async acknowledge(frame) {
+      assert.equal(socket.readableEnded, false);
+      const ended = once(socket, "end", { signal: AbortSignal.timeout(20000) });
       sendFrame(8, frame.payload);
+      await ended;
     },
     close(code, reason) {
       const payload = Buffer.alloc(2 + Buffer.byteLength(reason));
