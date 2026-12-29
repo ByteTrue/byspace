@@ -9,10 +9,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/testutil"
 )
 
 func divergentPull(t *testing.T) mergeGateFixture {
 	t.Helper()
+	testutil.IsolateFileGit(t)
 	f := newMergeGateFixture(t)
 	remote := filepath.Join(f.root, "remote.git")
 	mergeGateGit(t, f.target, "init", "--bare", remote)
@@ -180,6 +183,9 @@ func TestPullRecoversRejectedMergeCommit(t *testing.T) {
 	f.commit(t, f.source, "other", "local work\n", "independent change")
 	mergeGateGit(t, f.source, "config", "pull.rebase", "false")
 	hook := filepath.Join(f.target, ".git", "hooks", "pre-merge-commit")
+	if err := os.MkdirAll(filepath.Dir(hook), 0755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho rejected-by-hook >&2\nexit 1\n"), 0755); err != nil {
 		t.Fatal(err)
 	}

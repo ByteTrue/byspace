@@ -10,10 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/testutil"
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
 func TestCheckoutPullRefusesPendingMergeBeforeFetch(t *testing.T) {
+	testutil.IsolateFileGit(t)
 	srv := newWorktreeArchiveTestServer(t)
 	topic := createTestWorktree(t, srv)
 	base := workspace.WorktreeMainRepoRoot(t.Context(), topic)
