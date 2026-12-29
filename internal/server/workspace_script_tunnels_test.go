@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestWorkspaceScriptTunnelOldExitDoesNotCloseRestartedGeneration(t *testing.T) {
@@ -81,7 +84,29 @@ func TestWorkspaceScriptTunnelOldExitDoesNotCloseRestartedGeneration(t *testing.
 	if _, err := srv.openWorkspaceScriptTunnel(context.Background(), workspace.WorkspaceID, "web", "script-test"); err != nil {
 		t.Fatalf("open old generation tunnel: %v", err)
 	}
-	srv.stopWorkspaceScript(workspace.WorkspaceID, "web")
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	ws := dialOpenSession(t, ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws", "script-tunnel-generation-owner")
+	sendSessionFrame(t, ctx, ws, map[string]any{
+		"type":       "terminal.kill.request",
+		"requestId":  "kill_old_generation",
+		"terminalId": oldTerminalID,
+	})
+	if killed := readUntilSessionType(t, ctx, ws, "terminal.kill.response", ""); killed["success"] != true {
+		t.Fatalf("kill old generation: %+v", killed)
+	}
+	waitForCondition(t, 5*time.Second, func() bool {
+		sendSessionFrame(t, ctx, ws, map[string]any{"type": "workspace.script.list.request", "requestId": "list_after_exit", "workspaceId": workspace.WorkspaceID})
+		rows, _ := readUntilSessionType(t, ctx, ws, "workspace.script.list.response", "")["scripts"].([]any)
+		if len(rows) != 1 {
+			return false
+		}
+		row, _ := rows[0].(map[string]any)
+		return row["terminalId"] == oldTerminalID && row["lifecycle"] == "stopped" && row["tunnel"] == nil && srv.tunnelManager.getExposure(scriptTunnelExposureID(workspace.WorkspaceID, "web")) == nil
+	}, "old script exit")
+
 	_ = oldListener.Close()
 
 	newScript, _ := startGeneration()

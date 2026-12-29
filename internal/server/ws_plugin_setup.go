@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/proc"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -521,7 +522,8 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 	// A port script can itself do work. Claim the name before running it.
 	s.mu.Lock()
 	previous := s.workspaceScripts[key]
-	if previous != nil && (previous.Status == "starting" || previous.Status == "running" || previous.stopping != nil) {
+	reserved := previous != nil && (previous.Status == "starting" || previous.Status == "running" || previous.stopping != nil)
+	if reserved {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("script %q is already running", name)
 	}
@@ -555,7 +557,13 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 			// The branch is part of the published contract (a port script may want to keep a
 			// per-branch port). Ask the checkout rather than leaving the argument empty.
 			branch, _ := workspace.BranchName(ctx, cwd)
-			allocated, allocErr := AllocatePortFromScript(ctx, scriptCfg.PortScript, cwd, name, workspaceID, branch)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			// Let the bounded allocator finish before releasing ownership. Canceling
+			// its shell alone can strand a child on Unix. A canceled launch never
+			// consumes the result or starts a terminal.
+			allocated, allocErr := AllocatePortFromScript(context.WithoutCancel(ctx), scriptCfg.PortScript, cwd, name, workspaceID, branch)
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -667,7 +675,8 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 		entry.ExitCode = code
 		// A stop the user asked for is not a failure. Everything else that exits non-zero is,
 		// and reporting it as "stopped" hides a broken script.
-		if entry.Status != "stopped" && entry.stopping == nil && code != nil && *code != 0 {
+		unexpectedExit := entry.Status != "stopped" && entry.stopping == nil && code != nil && *code != 0
+		if unexpectedExit {
 			entry.Status = "failed"
 		} else {
 			entry.Status = "stopped"
@@ -723,14 +732,17 @@ func (s *Server) terminateWorkspaceScript(entry *workspaceScript) {
 	s.mu.Unlock()
 
 	err := sess.Terminate()
-	s.closeWorkspaceScriptTunnelForTerminal(entry.WorkspaceID, entry.Name, entry.terminalID)
+	if err != nil {
+		slog.Warn("could not stop workspace script", "workspaceId", entry.WorkspaceID, "terminalId", entry.terminalID, "error", err)
+	} else {
+		s.closeWorkspaceScriptTunnelForTerminal(entry.WorkspaceID, entry.Name, entry.terminalID)
+	}
 	s.mu.Lock()
-	if err == nil {
-		select {
-		case <-sess.Exited():
-			entry.Status = "stopped"
-		default:
-		}
+	select {
+	case <-sess.Exited():
+		entry.Status = "stopped"
+	default:
+		// A failed termination keeps the live session available for another stop.
 	}
 	close(entry.stopping)
 	entry.stopping = nil

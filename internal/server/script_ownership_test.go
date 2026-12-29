@@ -28,7 +28,12 @@ func TestWorkspaceScriptChild(t *testing.T) {
 		if err != nil {
 			os.Exit(2)
 		}
-		f.Close()
+		if _, err := fmt.Fprint(f, os.Getpid()); err != nil {
+			os.Exit(2)
+		}
+		if err := f.Close(); err != nil {
+			os.Exit(2)
+		}
 		for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 			if _, err := os.Stat("release"); err == nil {
 				ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -53,7 +58,17 @@ func TestWorkspaceScriptChild(t *testing.T) {
 	os.Exit(6)
 }
 
-func TestWorkspaceScriptOwnership(t *testing.T) {
+type scriptRPCFixture struct {
+	first, second *websocket.Conn
+	seed          func(string, bool) string
+	send          func(*websocket.Conn, string, string)
+	receive       func(*websocket.Conn, string) map[string]any
+	success       func(*websocket.Conn, string, string) string
+	pid           func(string) int
+}
+
+func newScriptRPCFixture(t *testing.T) scriptRPCFixture {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -125,31 +140,36 @@ func TestWorkspaceScriptOwnership(t *testing.T) {
 		}, "live script child")
 		return n
 	}
+	return scriptRPCFixture{first, second, seed, send, receive, success, pid}
+}
+
+func TestWorkspaceScriptOwnership(t *testing.T) {
+	f := newScriptRPCFixture(t)
 	a, b := t.TempDir(), t.TempDir()
-	alpha, beta := seed(a, true), seed(b, false)
+	alpha, beta := f.seed(a, true), f.seed(b, false)
 	duplicate := func() {
 		t.Helper()
-		send(second, alpha, "start")
-		p := receive(second, "start")
+		f.send(f.second, alpha, "start")
+		p := f.receive(f.second, "start")
 		msg, _ := p["error"].(string)
 		if !strings.Contains(msg, "already running") || p["terminalId"] != nil {
 			t.Fatalf("duplicate start: %+v", p)
 		}
 	}
-	send(first, alpha, "start")
+	f.send(f.first, alpha, "start")
 	waitForFile(t, filepath.Join(a, "allocating"))
 	duplicate()
 	if err := os.WriteFile(filepath.Join(a, "release"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	terminalID := success(first, "start", "running")
-	owner := pid(a)
+	terminalID := f.success(f.first, "start", "running")
+	owner := f.pid(a)
 	duplicate()
-	send(second, beta, "start")
-	siblingID := success(second, "start", "running")
-	sibling := pid(b)
-	send(second, alpha, "stop")
-	if success(second, "stop", "stopped") != terminalID {
+	f.send(f.second, beta, "start")
+	siblingID := f.success(f.second, "start", "running")
+	sibling := f.pid(b)
+	f.send(f.second, alpha, "stop")
+	if f.success(f.second, "stop", "stopped") != terminalID {
 		t.Fatal("stopped the wrong terminal")
 	}
 	waitForCondition(t, 5*time.Second, func() bool { return !proc.ProcessAlive(owner) }, "owner exit")
@@ -160,8 +180,8 @@ func TestWorkspaceScriptOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForCondition(t, 10*time.Second, func() bool {
-		send(second, beta, "list")
-		rows, _ := receive(second, "list")["scripts"].([]any)
+		f.send(f.second, beta, "list")
+		rows, _ := f.receive(f.second, "list")["scripts"].([]any)
 		if len(rows) != 1 {
 			return false
 		}
@@ -171,31 +191,40 @@ func TestWorkspaceScriptOwnership(t *testing.T) {
 	if err := os.Remove(filepath.Join(b, "finish")); err != nil {
 		t.Fatal(err)
 	}
-	send(second, beta, "start")
-	if success(second, "start", "running") == siblingID {
+	f.send(f.second, beta, "start")
+	if f.success(f.second, "start", "running") == siblingID {
 		t.Fatal("retry reused exited terminal")
 	}
-	retry := pid(b)
-	send(second, beta, "stop")
-	success(second, "stop", "stopped")
+	retry := f.pid(b)
+	f.send(f.second, beta, "stop")
+	f.success(f.second, "stop", "stopped")
 	waitForCondition(t, 5*time.Second, func() bool { return !proc.ProcessAlive(retry) }, "retry exit")
 
-	// Stop during allocation must cancel the pending launch and release its key.
+}
+
+func TestWorkspaceScriptOwnershipCancelAndRetry(t *testing.T) {
+	f := newScriptRPCFixture(t)
 	pendingDir := t.TempDir()
-	pending := seed(pendingDir, true)
-	send(first, pending, "start")
-	waitForFile(t, filepath.Join(pendingDir, "allocating"))
-	send(second, pending, "stop")
-	if p := receive(second, "stop"); p["error"] != nil {
+	pending := f.seed(pendingDir, true)
+	f.send(f.first, pending, "start")
+	var allocator int
+	waitForCondition(t, 8*time.Second, func() bool {
+		data, _ := os.ReadFile(filepath.Join(pendingDir, "allocating"))
+		allocator, _ = strconv.Atoi(string(data))
+		return allocator > 0 && proc.ProcessAlive(allocator)
+	}, "allocator PID")
+	f.send(f.second, pending, "stop")
+	if p := f.receive(f.second, "stop"); p["error"] != nil {
 		t.Fatalf("cancel: %+v", p)
 	}
-	if p := receive(first, "start"); p["error"] != context.Canceled.Error() || p["terminalId"] != nil {
+	if p := f.receive(f.first, "start"); p["error"] != context.Canceled.Error() || p["terminalId"] != nil {
 		t.Fatalf("canceled start: %+v", p)
 	}
+	waitForCondition(t, 3*time.Second, func() bool { return !proc.ProcessAlive(allocator) }, "allocator exit")
 	// A second allocator invocation fails on the exclusive marker. Its
 	// launch must also release the reservation so the next attempt can run.
-	send(first, pending, "start")
-	failed := receive(first, "start")
+	f.send(f.first, pending, "start")
+	failed := f.receive(f.first, "start")
 	if msg, _ := failed["error"].(string); !strings.Contains(msg, "port script failed") || failed["terminalId"] != nil {
 		t.Fatalf("allocator failure: %+v", failed)
 	}
@@ -205,10 +234,10 @@ func TestWorkspaceScriptOwnership(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(pendingDir, "release"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	send(first, pending, "start")
-	success(first, "start", "running")
-	child := pid(pendingDir)
-	send(first, pending, "stop")
-	success(first, "stop", "stopped")
+	f.send(f.first, pending, "start")
+	f.success(f.first, "start", "running")
+	child := f.pid(pendingDir)
+	f.send(f.first, pending, "stop")
+	f.success(f.first, "stop", "stopped")
 	waitForCondition(t, 5*time.Second, func() bool { return !proc.ProcessAlive(child) }, "canceled launch retry exit")
 }
