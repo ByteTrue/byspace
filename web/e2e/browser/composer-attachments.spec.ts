@@ -1,5 +1,6 @@
+import type { Page, WebSocketRoute } from "@playwright/test";
 import { expect, test } from "../support/fixtures";
-import { clickNewChat } from "../support/helpers/launcher";
+import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
 import { expectComposerVisible } from "../support/helpers/composer";
 import { expectAgentIdle } from "../support/helpers/agent-stream";
 import {
@@ -37,6 +38,8 @@ import { seedWorkspace } from "../support/helpers/seed-connection";
 import { canCreateGithubFixtures, createTempGithubRepo } from "../support/helpers/github-fixtures";
 import { getServerId } from "../support/helpers/server-id";
 import { openFileExplorer } from "../support/helpers/file-explorer";
+import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
+import type { ForgeSearchItem, ForgeSearchRequest, ForgeSearchResponse } from "@/protocol/messages";
 
 const MINIMAL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -49,6 +52,37 @@ const TEST_JSON = {
   mimeType: "application/json",
   buffer: Buffer.from(JSON.stringify({ composer: "drop" })),
 };
+
+async function interceptForgeSearch(page: Page) {
+  const searches = new Map<string, { socket: WebSocketRoute; requestId: string }>();
+  await page.routeWebSocket(daemonWsRoutePattern(), (socket) => {
+    const daemon = socket.connectToServer();
+    socket.onMessage((frame) => {
+      if (typeof frame === "string") {
+        const { message } = JSON.parse(frame) as { message?: ForgeSearchRequest };
+        if (message?.type === "forge.search.request") {
+          searches.set(message.query, { socket, requestId: message.requestId });
+          return;
+        }
+      }
+      daemon.send(frame);
+    });
+  });
+
+  return async function waitForSearch(query: string) {
+    await expect.poll(() => searches.has(query)).toBe(true);
+    const search = searches.get(query);
+    if (!search) throw new Error(`Missing forge search request for "${query}"`);
+
+    return (items: ForgeSearchItem[]) => {
+      const response: ForgeSearchResponse = {
+        type: "forge.search.response",
+        payload: { requestId: search.requestId, items, authState: "authenticated", error: null },
+      };
+      search.socket.send(JSON.stringify({ type: "session", message: response }));
+    };
+  };
+}
 
 test.describe("Composer attachments", () => {
   test("Plus menu shows image and GitHub options", async ({ page, withWorkspace }) => {
@@ -82,6 +116,68 @@ test.describe("Composer attachments", () => {
     await expect(
       page.getByTestId("combobox-empty-text").or(page.getByText("Searching...")),
     ).toBeVisible({ timeout: 10_000 });
+  });
+
+  test("forge picker waits for the latest search before allowing attachment", async ({
+    page,
+    withWorkspace,
+  }) => {
+    const workspace = await withWorkspace({ prefix: "attach-forge-pending-" });
+    const issue: ForgeSearchItem = {
+      kind: "issue",
+      number: 7,
+      title: "Previous issue",
+      url: "https://github.com/byspace-e2e/synthetic/issues/7",
+      state: "open",
+      body: null,
+      labels: [],
+    };
+    const changeRequest: ForgeSearchItem = {
+      ...issue,
+      kind: "change_request",
+      title: "Latest change request",
+      url: "https://github.com/byspace-e2e/synthetic/pull/7",
+    };
+    const waitForSearch = await interceptForgeSearch(page);
+
+    await gotoWorkspace(page, workspace.workspaceId);
+    const draft = "Keep this draft while searching";
+    await fillComposerDraft(page, draft);
+    await openAttachmentMenu(page);
+    await page.getByTestId("message-input-attachment-menu-item-github").click();
+    const search = page.getByPlaceholder("Search issues and PRs...");
+    const previousOption = page.getByTestId("composer-github-option-issue:7");
+    const latestOption = page.getByTestId("composer-github-option-change_request:7");
+    const attachments = page.getByTestId("composer-github-attachment-pill");
+    const initialReply = await waitForSearch("");
+    initialReply([issue]);
+    await expect(previousOption).toBeVisible();
+
+    await search.fill("previous");
+    const olderReply = await waitForSearch("previous");
+    await search.fill("latest");
+    const latestReply = await waitForSearch("latest");
+    await search.press("Enter");
+    await expect(search).toBeVisible();
+    await expect(attachments).toHaveCount(0);
+    await expect(page.getByRole("option")).toHaveCount(0);
+
+    olderReply([issue]);
+    // Keep the newer query pending after the older reply reaches the app.
+    await search.press("Enter");
+    await expect(search).toBeVisible();
+    await expect(attachments).toHaveCount(0);
+    await expect(page.getByRole("option")).toHaveCount(0);
+
+    latestReply([changeRequest]);
+    await expect(latestOption).toBeVisible();
+    await expect(previousOption).toHaveCount(0);
+    await search.press("ArrowDown");
+    await search.press("Enter");
+    await expect(search).toBeHidden();
+    await expect(attachments).toHaveCount(1);
+    await expect(attachments).toContainText("Latest change request");
+    await expectComposerDraft(page, draft);
   });
 
   test("GitHub issue attachment pill visible after search and selection", async ({ page }) => {
