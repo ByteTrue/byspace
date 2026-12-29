@@ -50,6 +50,16 @@ jobs:
         with:
           filters: .github/ci-paths.yml
 
+      # These step names expose the routing decision to read-only job consumers.
+      - name: CI evidence v1 full
+        id: full_mode
+        if: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.workspace != 'false' }}
+        run: echo "Full CI selected"
+
+      - name: CI evidence v1 daily
+        if: ${{ steps.full_mode.outcome == 'skipped' }}
+        run: echo "Path-filtered CI selected"
+
       - name: Validate CI contracts
         run: >-
           node --test

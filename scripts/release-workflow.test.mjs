@@ -887,3 +887,24 @@ test("check the live channel bundle version and relay health independently", asy
   files.set(origin + "/health", '{"status":"down"}');
   await assert.rejects(verifyWeb(beta, read), /Unhealthy/);
 });
+
+test("CI records full and daily modes from the unchanged routing decision", () => {
+  const changes = ci.split("  changes:\n")[1].split("\n  format:\n")[0];
+  const full = changes.match(/^      full: (.+)$/m)[1];
+  assert.equal(
+    full,
+    "${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.workspace != 'false' }}",
+  );
+  assert.deepEqual(changes.match(/^      - name: CI evidence .+$/gm), [
+    "      - name: CI evidence v1 full",
+    "      - name: CI evidence v1 daily",
+  ]);
+  assert.ok(
+    changes.includes(`- name: CI evidence v1 full\n        id: full_mode\n        if: ${full}\n`),
+  );
+  assert.ok(
+    changes.includes(
+      "- name: CI evidence v1 daily\n        if: ${{ steps.full_mode.outcome == 'skipped' }}\n",
+    ),
+  );
+});
