@@ -1570,7 +1570,8 @@ func Pull(ctx context.Context, cwd string) error {
 	if err != nil {
 		return fmt.Errorf("Cannot pull without a current branch: %w", err)
 	}
-	head, err := runGit(ctx, cwd, "rev-parse", "--verify", "HEAD")
+	// An unborn branch can receive its first commit, but has no abort target.
+	head, err := runGit(ctx, cwd, "rev-parse", "--revs-only", "HEAD")
 	if err != nil {
 		return err
 	}
@@ -1655,7 +1656,8 @@ func (p pullAttempt) mergeHookFailed() (bool, error) {
 		if mergeSID == "" || event.SID != mergeSID {
 			continue
 		}
-		if event.Event == "child_exit" && event.ChildID == hookID && event.Code != 0 {
+		hookFailed := event.Event == "child_exit" && event.ChildID == hookID && event.Code != 0
+		if hookFailed {
 			return true, nil
 		}
 		if event.Event != "child_start" {
@@ -1670,6 +1672,9 @@ func (p pullAttempt) mergeHookFailed() (bool, error) {
 }
 
 func (p pullAttempt) ownsOperation(operation string) (bool, error) {
+	if p.head == "" {
+		return false, nil
+	}
 	if operation != "merge" && operation != "rebase" {
 		return false, nil
 	}
@@ -1694,7 +1699,8 @@ func (p pullAttempt) ownsOperation(operation string) (bool, error) {
 		return false, err
 	}
 	incoming, rest, ok := strings.Cut(fetch, "\t")
-	if !ok || incoming == "" || !strings.HasPrefix(rest, "\t") {
+	validMergeCandidate := ok && incoming != "" && strings.HasPrefix(rest, "\t")
+	if !validMergeCandidate {
 		return false, nil
 	}
 	expected := map[string]string{"HEAD": "ref: " + p.branch, "ORIG_HEAD": p.head, "MERGE_HEAD": incoming}

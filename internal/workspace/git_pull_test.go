@@ -210,3 +210,18 @@ func assertPullRecovered(t *testing.T, cwd string) {
 		t.Fatalf("failed pull left %q", got)
 	}
 }
+
+func TestPullFirstCommitOnNamedBranch(t *testing.T) {
+	f := divergentPull(t)
+	empty := t.TempDir()
+	mergeGateGit(t, empty, "init", "-b", "main")
+	mergeGateGit(t, empty, "remote", "add", "upstream", filepath.Join(f.root, "remote.git"))
+	mergeGateGit(t, empty, "config", "branch.main.remote", "upstream")
+	mergeGateGit(t, empty, "config", "branch.main.merge", "refs/heads/main")
+	if err := Pull(t.Context(), empty); err != nil {
+		t.Fatal(err)
+	}
+	if got := mergeGateHead(t, empty); got != mergeGateHead(t, f.target) {
+		t.Fatalf("first pull got %s", got)
+	}
+}
