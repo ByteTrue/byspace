@@ -33,18 +33,24 @@ func TestAllocateFromRangeExhausted(t *testing.T) {
 	first := &workspaceScript{WorkspaceID: "a", Name: "dev"}
 	second := &workspaceScript{WorkspaceID: "b", Name: "dev"}
 	first.Port, err = a.AllocateFromRange(first, window, 0)
-	if err != nil || first.Port != port {
-		t.Fatalf("first allocation: %d %v", first.Port, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Port != port {
+		t.Fatalf("first allocation: %d", first.Port)
 	}
 	if _, err := a.AllocateFromRange(second, window, 0); err == nil {
 		t.Fatal("expected exhaustion before bind")
 	}
-	a.release(first)
+	a.release(first, first.Port)
 	second.Port, err = a.AllocateFromRange(second, window, 0)
-	if err != nil || second.Port != port {
-		t.Fatalf("second allocation: %d %v", second.Port, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	a.release(first)
+	if second.Port != port {
+		t.Fatalf("second allocation: %d", second.Port)
+	}
+	a.release(first, first.Port)
 	if _, err := a.AllocateFromRange(first, window, 0); err == nil {
 		t.Fatal("stale release lost the new owner")
 	}
@@ -94,5 +100,22 @@ func TestAllocatePortFromScriptValidates(t *testing.T) {
 	}
 	if _, err := AllocatePortFromScript(t.Context(), portScriptHelperCommand("fail"), scratch, "web", "w1", "main"); err == nil {
 		t.Fatal("a failing script must be reported")
+	}
+}
+
+func TestAllocateFromRangeSkipsReservation(t *testing.T) {
+	a := newServicePortAllocator()
+	window := PortRange{Start: 42000, End: 42100}
+	first, err := a.AllocateFromRange(&workspaceScript{Name: "api"}, window, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := a.AllocateFromRange(&workspaceScript{Name: "web"}, window, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanced := second > first && second <= window.End
+	if !advanced {
+		t.Fatalf("range failed to advance past %d: got %d", first, second)
 	}
 }

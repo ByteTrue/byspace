@@ -38,36 +38,41 @@ func (a *servicePortAllocator) reserve(entry *workspaceScript, port int) bool {
 	return true
 }
 
-func (a *servicePortAllocator) release(entry *workspaceScript) {
-	if entry.Port == 0 {
+func (a *servicePortAllocator) release(entry *workspaceScript, port int) {
+	if port == 0 {
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.owners[entry.Port] == entry {
-		delete(a.owners, entry.Port)
+	if a.owners[port] == entry {
+		delete(a.owners, port)
 	}
 }
 
-func (a *servicePortAllocator) reserveFree(entry *workspaceScript, port int) bool {
-	if !isPortFree(port) {
-		return false
+// Claim before probing. A temporary listener on another launch's port
+// could prevent the real service from binding it.
+func (a *servicePortAllocator) reserveFree(entry *workspaceScript, port int) error {
+	if !a.reserve(entry, port) {
+		return fmt.Errorf("port %d requested by script %q is already assigned to another script", port, entry.Name)
 	}
-	return a.reserve(entry, port)
+	if !isPortFree(port) {
+		a.release(entry, port)
+		return fmt.Errorf("port %d requested by script %q is already in use", port, entry.Name)
+	}
+	return nil
 }
 
 func (a *servicePortAllocator) Allocate(entry *workspaceScript, requested, preferred int) (int, error) {
 	if requested > 0 {
-		if !isPortFree(requested) {
-			return 0, fmt.Errorf("port %d requested by script %q is already in use", requested, entry.Name)
-		}
-		if !a.reserve(entry, requested) {
-			return 0, fmt.Errorf("port %d requested by script %q is already assigned to another script", requested, entry.Name)
+		if err := a.reserveFree(entry, requested); err != nil {
+			return 0, err
 		}
 		return requested, nil
 	}
-	if preferred > 0 && a.reserveFree(entry, preferred) {
-		return preferred, nil
+	if preferred > 0 {
+		if a.reserveFree(entry, preferred) == nil {
+			return preferred, nil
+		}
 	}
 	// The OS cannot see reservations for services that have yet to bind.
 	for range 10 {
@@ -141,11 +146,13 @@ func ParsePortRange(spec string) (PortRange, error) {
 
 func (a *servicePortAllocator) AllocateFromRange(entry *workspaceScript, r PortRange, preferred int) (int, error) {
 	inRange := preferred >= r.Start && preferred <= r.End
-	if inRange && a.reserveFree(entry, preferred) {
-		return preferred, nil
+	if inRange {
+		if a.reserveFree(entry, preferred) == nil {
+			return preferred, nil
+		}
 	}
 	for port := r.Start; port <= r.End; port++ {
-		if a.reserveFree(entry, port) {
+		if a.reserveFree(entry, port) == nil {
 			return port, nil
 		}
 	}

@@ -73,6 +73,11 @@ func TestWorkspaceScriptPortCollision(t *testing.T) {
 		t.Fatalf("both children live (%d, %d) before bind: %+v %+v", f.pid(a), f.pid(b), one, two)
 	}
 	assertPortRejection(t, two, "already assigned")
+	assertPortHandoff(t, f, alpha, beta, port)
+}
+
+func assertPortHandoff(t *testing.T, f scriptRPCFixture, alpha, beta string, port int) {
+	t.Helper()
 	f.send(f.first, alpha, "stop")
 	f.success(f.first, "stop", "stopped")
 	f.send(f.second, beta, "start")
@@ -94,7 +99,10 @@ func assertServicePort(t *testing.T, p map[string]any, port int) {
 	t.Helper()
 	script, _ := p["script"].(map[string]any)
 	running := p["error"] == nil && script["lifecycle"] == "running"
-	if !running || script["port"] != float64(port) {
+	if !running {
+		t.Fatalf("expected service to start: %+v", p)
+	}
+	if script["port"] != float64(port) {
 		t.Fatalf("want running on %d: %+v", port, p)
 	}
 }
@@ -112,10 +120,7 @@ func TestWorkspaceScriptPortRangeOwnership(t *testing.T) {
 	f.send(f.second, beta, "start")
 	p := f.receive(f.second, "start")
 	assertPortRejection(t, p, "already assigned")
-	f.send(f.first, alpha, "stop")
-	f.success(f.first, "stop", "stopped")
-	f.send(f.second, beta, "start")
-	assertServicePort(t, f.receive(f.second, "start"), port)
+	assertPortHandoff(t, f, alpha, beta, port)
 	f.send(f.first, alpha, "start")
 	p = f.receive(f.first, "start")
 	assertPortRejection(t, p, "no free port")
@@ -130,7 +135,10 @@ func TestWorkspaceScriptPortDefaultRestart(t *testing.T) {
 		p := f.receive(f.first, "start")
 		script, _ := p["script"].(map[string]any)
 		port, _ := script["port"].(float64)
-		if port <= 0 || p["error"] != nil {
+		if p["error"] != nil {
+			t.Fatal(p["error"])
+		}
+		if port <= 0 {
 			t.Fatalf("expected default port: %+v", p)
 		}
 		return int(port)
@@ -174,6 +182,9 @@ func TestWorkspaceScriptPortExternalListener(t *testing.T) {
 	assertPortRejection(t, p, "no free port")
 	f.send(f.second, beta, "start")
 	assertServicePort(t, f.receive(f.second, "start"), port)
+	contender := seedPortService(t, f, t.TempDir(), map[string]any{"port": port})
+	f.send(f.first, contender, "start")
+	assertPortRejection(t, f.receive(f.first, "start"), "already assigned")
 }
 
 func TestWorkspaceScriptPortFailedLaunch(t *testing.T) {

@@ -535,7 +535,7 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 	defer func() {
 		s.mu.Lock()
 		if entry.sess == nil && s.workspaceScripts[key] == entry {
-			s.scriptPorts.release(entry)
+			s.scriptPorts.release(entry, entry.Port)
 			if previous == nil {
 				delete(s.workspaceScripts, key)
 			} else {
@@ -682,7 +682,7 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 		finished := time.Now().UTC().Format(time.RFC3339Nano)
 		s.mu.Lock()
 		if entry.stopping == nil {
-			s.scriptPorts.release(entry)
+			s.scriptPorts.release(entry, entry.Port)
 		}
 		entry.FinishedAt = &finished
 		entry.ExitCode = code
@@ -754,7 +754,7 @@ func (s *Server) terminateWorkspaceScript(entry *workspaceScript) {
 	s.mu.Lock()
 	select {
 	case <-exited:
-		s.scriptPorts.release(entry)
+		s.scriptPorts.release(entry, entry.Port)
 		entry.Status = "stopped"
 	default:
 		// A failed termination keeps the live session available for another stop.
