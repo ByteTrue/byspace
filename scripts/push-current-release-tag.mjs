@@ -1,8 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { readGh, jobConclusions, remoteTagCommit, retryRead } from "./release-reads.mjs";
+import {
+  readGh,
+  list,
+  mainCiRuns,
+  confirmRuns,
+  preTagDecision,
+  remoteTagCommit,
+  retryRead,
+} from "./release-reads.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { releaseGateAction, reuseFullRun, verifyReleaseJobs } from "./release-version-utils.mjs";
+
 import { fileURLToPath } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -12,7 +20,7 @@ function usageAndExit(code = 0) {
   process.exit(code);
 }
 
-function run(cmd, args) {
+function execute(cmd, args) {
   execFileSync(cmd, args, { cwd: rootDir, stdio: "inherit" });
 }
 
@@ -75,7 +83,11 @@ if (remoteCommit && remoteCommit !== headCommit) {
   throw new Error(`Remote tag ${tag} points to ${remoteCommit}, but HEAD is ${headCommit}.`);
 }
 
-run("git", ["push", "origin", "HEAD:main"]);
+const repository = "ByteTrue/byspace";
+const wrongRepository =
+  process.env.GITHUB_REPOSITORY && process.env.GITHUB_REPOSITORY !== repository;
+if (wrongRepository) throw new Error("Unexpected release repository");
+execute("git", ["push", "origin", "HEAD:main"]);
 async function verifyMain() {
   const remoteMainCommit = await retryRead(
     "origin/main",
@@ -92,144 +104,58 @@ async function verifyMain() {
 }
 await verifyMain();
 
-const repository = process.env.GITHUB_REPOSITORY || "ByteTrue/byspace";
+const shortSha = headCommit.slice(0, 9);
 const waitMs = Number(process.env.RELEASE_CI_WAIT_MS ?? 45 * 60_000);
 const pollMs = 20_000;
 const noWait = !Number.isFinite(waitMs) || waitMs <= 0;
 
-// A run routed by path filters is not evidence about the commit it reports on. A docs-only or
-// version-only change goes green with go/app/browser/relay skipped, and that "success" was enough
-// to tag v0.25.0 — which then shipped a pairing flow no suite had ever run.
-async function ciJobs(runId) {
-  const out = await readGh([
-    "api",
-    `repos/${repository}/actions/runs/${runId}/jobs`,
-    "--paginate",
-    "--slurp",
-  ]);
-  const jobs = JSON.parse(out).flatMap((page) => page.jobs);
-  if (!jobs.length)
-    throw new Error(`No jobs returned for CI ${runId}; refusing to infer skipped jobs.`);
-  return jobConclusions(jobs);
+async function api(endpoint) {
+  return JSON.parse(await readGh(["api", `repos/${repository}/${endpoint}`]));
 }
 
-async function ciRunState(commit, event) {
-  const out = await readGh([
-    "run",
-    "list",
-    "--repo",
-    repository,
-    "--workflow",
-    "CI",
-    "--branch",
-    branchRef,
-    "--commit",
-    commit,
-    "--event",
-    event,
-    "--limit",
-    "1",
-    "--json",
-    "databaseId,status,conclusion",
-  ]);
-  const [first] = JSON.parse(out);
-  return {
-    id: String(first?.databaseId ?? ""),
-    status: String(first?.status ?? ""),
-    conclusion: String(first?.conclusion ?? ""),
-  };
-}
-
-async function waitForCi(commit, event, label, previousId = "") {
-  const deadline = Date.now() + waitMs;
-  console.log(`Waiting for ${label} on ${commit.slice(0, 9)}`);
-  let lastReported = "";
-  let runState = { id: "", status: "", conclusion: "" };
-  while (Date.now() < deadline) {
-    runState = await ciRunState(commit, event);
-    if (runState.id && runState.status && runState.status !== lastReported) {
-      lastReported = runState.status;
-      console.log(`  CI ${runState.status}`);
-    }
-    if (runState.id !== previousId && runState.conclusion) return runState;
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
-  }
-  if (!runState.id) {
-    throw new Error(
-      `${label} never appeared for ${commit} within ${Math.round(waitMs / 60_000)}m.`,
-    );
-  }
-  throw new Error(`${label} on ${commit} did not finish within ${Math.round(waitMs / 60_000)}m.`);
-}
-
-const shortSha = headCommit.slice(0, 9);
-
-async function ensureFullRun() {
-  const current = await ciRunState(headCommit, "workflow_dispatch");
-  const jobs = current.conclusion === "success" ? await ciJobs(current.id) : null;
-  if (reuseFullRun(current, jobs)) {
-    console.log(`  reusing CI dispatch ${current.id} on ${shortSha}`);
-    return "";
-  }
+async function requestFull() {
   await verifyMain();
-  run("gh", ["workflow", "run", "CI", "--repo", repository, "--ref", branchRef]);
-  return current.id;
+  execute("gh", ["workflow", "run", "CI", "--repo", repository, "--ref", branchRef]);
 }
 
-if (noWait) {
-  await ensureFullRun();
-  throw new Error(
-    `Full CI requested for ${headCommit}; rerun npm run release:push once that run is green.`,
-  );
+// Keep the successful push mandatory even if a full dispatch finishes first.
+async function verifyCi() {
+  const deadline = Date.now() + waitMs;
+  let requested = false;
+  const seen = new Set();
+  do {
+    const all = await list(api, `actions/runs?head_sha=${headCommit}`, "workflow_runs");
+    const runs = mainCiRuns(all, headCommit);
+    const runIds = runs.map((run) => run.id);
+    const ids = new Set(runIds);
+    const consistent = ids.size === runs.length && [...seen].every((id) => ids.has(id));
+    if (!consistent) throw new Error("Inconsistent CI run listing");
+    for (const id of ids) seen.add(id);
+    const decision = await preTagDecision({ api, sha: headCommit, runs, noWait, requested });
+    if (decision === "dispatch") {
+      await requestFull();
+      requested = true;
+    }
+    if (noWait)
+      throw new Error(
+        `Full CI requested for ${headCommit}; rerun npm run release:push once that run is green.`,
+      );
+    if (decision === "tag") {
+      await confirmRuns({ api, sha: headCommit, runs });
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  } while (Date.now() < deadline);
+  throw new Error(`Timed out waiting for full CI on ${headCommit}`);
 }
-
-const pushRun = await waitForCi(headCommit, "push", "the push CI");
-if (pushRun.conclusion !== "success") {
-  throw new Error(
-    `Push CI on ${headCommit} concluded ${pushRun.conclusion}; refusing to tag. Inspect the failed jobs before retrying release:push.`,
-  );
-}
-
-const gate = releaseGateAction(pushRun, await ciJobs(pushRun.id));
-if (gate.action === "fail" || gate.action === "wait") {
-  throw new Error(`Push CI on ${headCommit} failed; refusing to tag.`);
-}
-if (gate.action === "dispatch") {
-  console.log(`  push CI did not run the full set (${gate.detail}); checking for full CI`);
-  const previousId = await ensureFullRun();
-  const dispatched = await waitForCi(
-    headCommit,
-    "workflow_dispatch",
-    "the dispatched full CI",
-    previousId,
-  );
-  if (dispatched.conclusion !== "success") {
-    throw new Error(
-      `Full CI on ${headCommit} concluded ${dispatched.conclusion}; refusing to tag. Inspect the failed jobs before retrying release:push.`,
-    );
-  }
-  const { missing, failed } = verifyReleaseJobs(await ciJobs(dispatched.id));
-  if (missing.length > 0 || failed.length > 0) {
-    const detail = [
-      missing.length > 0 ? `did not run: ${missing.join(", ")}` : "",
-      failed.length > 0 ? `did not pass: ${failed.join(", ")}` : "",
-    ]
-      .filter(Boolean)
-      .join("; ");
-    throw new Error(
-      `Full CI on ${headCommit} went green without proving anything (${detail}); refusing to tag.`,
-    );
-  }
-} else {
-  console.log(`  full push CI green on ${shortSha}; reusing it for the tag`);
-}
+await verifyCi();
 console.log(`  full CI green on ${shortSha}`);
 
 await verifyMain();
-if (!localTagCommit) run("git", ["tag", "-a", tag, headCommit, "-m", tag]);
+if (!localTagCommit) execute("git", ["tag", "-a", tag, headCommit, "-m", tag]);
 if (remoteCommit) {
   console.log(`Tag ${tag} already exists on origin`);
 } else {
-  run("git", ["push", "origin", tag]);
+  execute("git", ["push", "origin", tag]);
 }
 console.log(`Release tag published after exact-SHA CI: ${tag} (${headCommit})`);

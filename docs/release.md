@@ -44,7 +44,7 @@ GitHub Release assets include one container descriptor with its `.sha256` siblin
 
 Run `gh workflow run release.yml --ref <workflow-branch> -f ref=<full-source-sha> -f publish=false` to exercise the six downloads and checksum checks without changing a Release. The workflow branch selects the packaging logic; the input ref selects the code being built. Keep those two refs explicit when rehearsing a workflow change.
 
-macOS jobs use the Intel pool by default after repeated ARM64 capacity cancellations. Both pools package Apple Silicon builds. The workflow verifies the architecture and version inside both the ZIP and the mounted DMG. A cross-build does not launch the app on Apple Silicon. For native ARM64 checks or an Intel queue outage, choose `macos-latest` in the manual CI or Release Binaries runner input. For a [packaging retry](#fixing-a-failed-release-build), keep the original release tag.
+Native macOS CI runs on Apple Silicon (`macos-15`), including manual runs. Release Binaries still defaults to the Intel pool after earlier ARM64 capacity cancellations. Both release pools package Apple Silicon builds. The workflow verifies the architecture and version inside both the ZIP and the mounted DMG. A cross-build does not launch the app on Apple Silicon. For native ARM64 checks or an Intel queue outage, choose `macos-latest` in the manual Release Binaries runner input. For a [packaging retry](#fixing-a-failed-release-build), keep the original release tag.
 
 Before tagging, the Docker workflow can be dry-run with `workflow_dispatch` on the current `main` SHA (`byspace_version=<version>`); it builds without publishing.
 
@@ -90,11 +90,9 @@ so the version command is the whole release; `RELEASE_CI_WAIT_MS=0` restores the
 old fail-fast behaviour. A run that concludes anything but success stops the
 script without tagging — fix `main` and cut a new version rather than retrying.
 
-**One push, one CI run.** Each release command pushes once and CI therefore runs
-once on the tagged commit, provided the work going into the release is committed
-locally rather than pushed ahead of it. Pushing the work first to watch CI is
-fine, but it adds a second full run (about 13 minutes) because the version
-commit lands on top and needs its own.
+During [Windows-first development](testing.md#pull-request-test-routing),
+allow time for [full CI on the version commit](#fixing-a-failed-release-build)
+before tagging, publishing or deploying.
 
 Tag pushes start **Release Binaries**, **Deploy App**, and **Release Notes Sync**.
 Within **Release Binaries**, the native builds and the `docker` job run in parallel.
@@ -219,11 +217,15 @@ node scripts/sync-release-notes-from-changelog.mjs --repo ByteTrue/byspace --tag
 
 **NEVER bump the version to fix a build problem.** New versions are reserved for meaningful product changes (features, fixes, improvements). Build/CI failures are fixed on the current version.
 
-`release:push` checks the actual jobs on the exact release SHA, including the browser shards. A lockfile version bump runs the full suite directly. If a filtered push skipped any required suite, the gate reuses an active or fully verified manual CI run on the same branch and commit, or dispatches one. A failed check blocks tagging.
+`release:push` needs a successful main push and a complete `workflow_dispatch` run on the same SHA. Even when every [daily check](testing.md#pull-request-test-routing) passes, the command waits for an existing full dispatch or requests one. Resolve any failed matching runs before retrying.
 
-If CI fails on unchanged test files, check whether the failure is a known flake (seed-timeout
-E2E specs, windows vitest timing assertions) and rerun only the failed jobs with
-`gh run rerun <run-id> --failed`. A run must be completed before `--failed` reruns are accepted.
+Before publishing or deploying, run `node scripts/verify-full-ci.mjs --sha <40hex>` with GitHub CLI read access to BySpace contents and Actions. It only reads evidence and returns zero for a successful main push plus complete native Apple Silicon CI on that commit. A daily push may show one skipped row for each matrix. Those rows can account for the daily route only. They never replace executed shards.
+
+The verifier trusts reviewed CI workflow blobs. When changing `ci.yml`, review the native commands, routing and job inventory before updating the blob pin in `scripts/release-reads.mjs`. Never refresh it automatically from the candidate under test.
+
+For a failed job on unchanged code, investigate the failure before using `gh run rerun <run-id> --failed`. GitHub can copy earlier successes into a later attempt with new job IDs. The release checks verify the execution history of those jobs within the same run. If the history is incomplete or contradictory, inspect the run and use `gh run rerun <run-id>` for a complete rerun. The gate never requests that recovery automatically.
+
+For historical verification only, tags at or before main commit `551984cefef005b67658face1a4f9c57ded6b9e3` use their original job inventory without the v1 execution markers introduced in #500. Use a checkout with that history available.
 
 For a failed tag-push run, use the same command on the original run. This includes
 Docker failures in **Release Binaries**.
