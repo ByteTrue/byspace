@@ -8,7 +8,7 @@ import { jobConclusions, readGh, retryRead } from "./release-reads.mjs";
 import { releaseNotesForTag } from "./sync-release-notes-from-changelog.mjs";
 
 const repo = "ByteTrue/byspace";
-const workflows = ["release.yml", "docker.yml", "deploy-app.yml", "release-notes-sync.yml"];
+const legacyWorkflows = ["release.yml", "docker.yml", "deploy-app.yml", "release-notes-sync.yml"];
 const downloads = [
   "byspace-darwin-arm64.dmg",
   "byspace-darwin-arm64.zip",
@@ -71,7 +71,12 @@ async function verifyTag(api, tag, sha) {
   );
 }
 
-export function selectRuns(runs, tag, sha) {
+export function releaseWorkflows(source) {
+  if (!/^  docker:$/m.test(source)) return legacyWorkflows;
+  return legacyWorkflows.filter((file) => file !== "docker.yml");
+}
+
+export function selectRuns({ runs, tag, sha, workflows = legacyWorkflows }) {
   const sameCommit = runs.filter((run) => run.head_sha === sha);
   const tagged = sameCommit.filter((run) => run.head_branch === tag && run.event === "push");
   const ci = sameCommit.filter(
@@ -150,19 +155,20 @@ export function releaseJobNames(ci) {
   return [...results];
 }
 
-export async function actions(
+export async function actions({
   api,
   tag,
   sha,
-  watch,
+  watch = false,
   report = {},
   expectedJobs = verifyReleaseJobs(new Map()).missing,
-) {
+  workflows = legacyWorkflows,
+}) {
   const deadline = Date.now() + 45 * 60000;
   let selected;
   while (true) {
     const runs = await list(api, `actions/runs?head_sha=${sha}`, "workflow_runs");
-    const state = selectRuns(runs, tag, sha);
+    const state = selectRuns({ runs, tag, sha, workflows });
     if (!state.missing.length) {
       selected = state.selected;
       break;
@@ -198,6 +204,14 @@ export async function actions(
         })
       )
         fullCI = true;
+    }
+    if (run.path === ".github/workflows/release.yml" && !workflows.includes("docker.yml")) {
+      for (const name of ["docker", "publish"]) {
+        check(
+          jobs.some((job) => job.name === name && job.conclusion === "success"),
+          `Missing successful ${name} job: ${run.html_url}`,
+        );
+      }
     }
     if (run.path === ".github/workflows/deploy-app.yml") {
       const deploy = jobs.find((job) => job.name === "deploy" && job.conclusion === "success");
@@ -254,11 +268,10 @@ export async function verifyAssets(info, sha, assets, read = get) {
   const descriptor = `BySpace-${info.version}-container.txt`;
   const base = `https://github.com/${repo}/releases/download/${info.releaseTag}/`;
   for (const name of [...downloads, "SHA256SUMS", descriptor, descriptor + ".sha256"]) {
-    check(
-      assets.filter((asset) => asset.name === name && asset.state === "uploaded" && asset.size > 0)
-        .length === 1,
-      `Missing or invalid asset ${name}`,
-    );
+    const [asset, duplicate] = assets.filter((entry) => entry.name === name);
+    const uploaded = asset?.state === "uploaded";
+    const nonempty = Number.isSafeInteger(asset?.size) && asset.size > 0;
+    check(uploaded && nonempty && !duplicate, `Missing or invalid asset ${name}`);
   }
   const sums = checksums(await read(base + "SHA256SUMS"), downloads);
   const expected = checksums(await read(base + descriptor + ".sha256"), [descriptor]).get(
@@ -349,7 +362,17 @@ async function main() {
   const report = { tag, sha, actions: {} };
   try {
     const expectedJobs = releaseJobNames(git("show", sha + ":.github/workflows/ci.yml"));
-    await actions(api, tag, sha, values.watch, report.actions, expectedJobs);
+    const releaseWorkflow = git("show", sha + ":.github/workflows/release.yml");
+    const workflows = releaseWorkflows(releaseWorkflow);
+    await actions({
+      api,
+      tag,
+      sha,
+      watch: values.watch,
+      report: report.actions,
+      expectedJobs,
+      workflows,
+    });
     if (!values["timings-only"]) {
       const release = await api("releases/tags/" + tag);
       verifyNotes(release, info, git("show", sha + ":CHANGELOG.md"));
