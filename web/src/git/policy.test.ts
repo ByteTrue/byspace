@@ -926,6 +926,7 @@ describe("git-actions-policy", () => {
           pipelineId: 77,
           pipelineUrl: null,
           mergeWhenPipelineSucceeds: false,
+          autoMergeReady: true,
         },
       }),
     );

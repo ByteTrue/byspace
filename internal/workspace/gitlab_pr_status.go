@@ -349,6 +349,7 @@ func gitLabStatusFacts(mr gitLabMergeRequest, approvals *gitLabApprovalsResponse
 		"pipelineStatus":              nil,
 		"pipelineId":                  nil,
 		"pipelineUrl":                 nil,
+		"autoMergeReady":              mr.ready(scheduleMerge),
 		"mergeWhenPipelineSucceeds":   mr.MergeWhenPipelineSucceeds != nil && *mr.MergeWhenPipelineSucceeds,
 	}
 	if pipeline := mr.HeadPipeline; pipeline != nil {

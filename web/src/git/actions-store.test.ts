@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DaemonConnection, type WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { queryClient as appQueryClient } from "@/data/query-client";
+import { checkoutPrStatusQueryKey } from "@/git/query-keys";
 import { useSessionStore } from "@/stores/session-store";
 import {
   __resetCheckoutGitActionsStoreForTests,
@@ -245,15 +246,12 @@ describe("checkout-git-actions-store", () => {
       },
     });
     useSessionStore.getState().initializeSession(serverId, connection);
-    const invalidate = vi.spyOn(appQueryClient, "invalidateQueries");
-    try {
-      await expect(
-        useCheckoutGitActionsStore.getState().disablePrAutoMerge({ serverId, cwd }),
-      ).rejects.toThrow("lost response");
-      expect(invalidate).toHaveBeenCalled();
-    } finally {
-      invalidate.mockRestore();
-    }
+    const status = checkoutPrStatusQueryKey(serverId, cwd);
+    appQueryClient.setQueryData(status, { mergeWhenPipelineSucceeds: true });
+    await expect(
+      useCheckoutGitActionsStore.getState().disablePrAutoMerge({ serverId, cwd }),
+    ).rejects.toThrow("lost response");
+    expect(appQueryClient.getQueryState(status)?.isInvalidated).toBe(true);
   });
 
   // The daemon ships with the app, so auto-merge is one unconditional forge RPC. The legacy GitHub

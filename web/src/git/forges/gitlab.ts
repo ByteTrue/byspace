@@ -97,9 +97,11 @@ function deriveGitlabMergeCapability(gitlab: GitlabMergeFacts): MergeCapability 
   const autoMergeEnabled = gitlab.mergeWhenPipelineSucceeds === true;
   const hasActivePipeline =
     gitlab.pipelineStatus !== null && isPipelineActiveStatus(gitlab.pipelineStatus);
+  const unblocked = !autoMergeEnabled && !gitlab.hasConflicts;
+  const canEnableAutoMerge = unblocked && hasActivePipeline && gitlab.autoMergeReady === true;
   return {
     directMergeReady: isGitlabDirectMergeReady(gitlab),
-    canEnableAutoMerge: !autoMergeEnabled && hasActivePipeline,
+    canEnableAutoMerge,
     autoMergeEnabled,
     canDisableAutoMerge: autoMergeEnabled,
     mergeBlockedByQueue: false,

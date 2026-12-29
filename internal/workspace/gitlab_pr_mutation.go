@@ -22,8 +22,9 @@ type gitLabProject struct {
 
 type gitLabMR struct {
 	gitLabMergeRequest
-	SourceID int `json:"source_project_id"`
-	TargetID int `json:"target_project_id"`
+	SquashOnMerge *bool `json:"squash_on_merge"`
+	SourceID      int   `json:"source_project_id"`
+	TargetID      int   `json:"target_project_id"`
 }
 
 type gitLabCheckout struct {
@@ -311,17 +312,22 @@ func (c gitLabCheckout) matches(p gitLabProjects, m gitLabMR) bool {
 	return source && base && number && p.matches(m) && m.State == "opened"
 }
 
-func (m gitLabMR) ready(action prAction) bool {
+func (m gitLabMR) sameTarget(other gitLabMR) bool {
+	return m.IID == other.IID && m.TargetBranch == other.TargetBranch
+}
+
+func (m gitLabMergeRequest) ready(action prAction) bool {
 	if action == cancelMerge {
 		return boolOrFalse(m.MergeWhenPipelineSucceeds)
 	}
 	published := m.Draft != nil && !*m.Draft && !boolOrFalse(m.WorkInProgress)
 	unscheduled := m.MergeWhenPipelineSucceeds != nil && !*m.MergeWhenPipelineSucceeds
+	clear := m.HasConflicts != nil && !*m.HasConflicts
+	eligible := published && unscheduled && clear
 	if action == scheduleMerge {
-		return published && unscheduled && m.HasConflicts != nil && !*m.HasConflicts && m.activeHeadPipeline()
+		return eligible && m.activeHeadPipeline()
 	}
-	mergeable := m.HasConflicts != nil && gitLabMergeable(m.gitLabMergeRequest) == "MERGEABLE"
-	return published && unscheduled && mergeable
+	return eligible && gitLabMergeable(m) == "MERGEABLE"
 }
 
 func (c gitLabCheckout) readMR(ctx context.Context, cwd string, p gitLabProjects, action prAction) (gitLabMR, error) {
@@ -338,8 +344,7 @@ func (c gitLabCheckout) readMR(ctx context.Context, cwd string, p gitLabProjects
 	if err := c.api(ctx, cwd, &mr, prefix+"/"+strconv.Itoa(candidate.IID)); err != nil {
 		return mr, err
 	}
-	sameMR := mr.IID == candidate.IID && mr.TargetBranch == candidate.TargetBranch
-	if !sameMR || !c.matches(p, mr) {
+	if !mr.sameTarget(candidate) || !c.matches(p, mr) {
 		return mr, errors.New("GitLab MR identity changed")
 	}
 	if !mr.ready(action) {
@@ -376,7 +381,7 @@ func mutateGitLabMR(ctx context.Context, cwd string, action prAction, method str
 	if err != nil {
 		return err
 	}
-	if mr.IID != fresh.IID || mr.TargetBranch != fresh.TargetBranch {
+	if !mr.sameTarget(fresh) {
 		return errors.New("GitLab MR identity changed")
 	}
 	if !c.unchanged(ctx, cwd, "") {

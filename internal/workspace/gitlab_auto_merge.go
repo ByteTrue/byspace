@@ -8,12 +8,14 @@ import (
 	"strconv"
 )
 
-func (m gitLabMR) activeHeadPipeline() bool {
+func (m gitLabMergeRequest) activeHeadPipeline() bool {
 	p := m.HeadPipeline
-	if p == nil || p.ID == nil || *p.ID <= 0 || p.SHA != m.SHA || p.Status == nil {
+	if p == nil || p.ID == nil || p.Status == nil {
 		return false
 	}
-	return gitLabActivePipelineStatuses[*p.Status]
+	sameHead := m.SHA != "" && p.SHA == m.SHA
+	active := *p.ID > 0 && gitLabActivePipelineStatuses[*p.Status]
+	return sameHead && active
 }
 
 // REST auto_merge=true can fall through to an immediate merge if CI ends
@@ -39,7 +41,9 @@ func (c gitLabCheckout) schedule(ctx context.Context, cwd string, iid int, metho
 	err := c.api(ctx, cwd, &result, "graphql", "--method", "POST", "-f", "query="+gitLabScheduleMutation,
 		"-f", "project="+c.path, "-f", "iid="+number, "-f", "sha="+c.sha, "-F", "squash="+strconv.FormatBool(method == "squash"))
 	accepted := result.Data.MergeRequestAccept
-	return err == nil && len(result.Errors) == 0 && accepted.Errors != nil && len(accepted.Errors) == 0 && accepted.MergeRequest.IID == number
+	valid := err == nil && len(result.Errors) == 0
+	noErrors := accepted.Errors != nil && len(accepted.Errors) == 0
+	return valid && noErrors && accepted.MergeRequest.IID == number
 }
 
 func (c gitLabCheckout) setAutoMerge(ctx context.Context, cwd string, p gitLabProjects, mr gitLabMR, action prAction, method string) error {
@@ -58,8 +62,12 @@ func (c gitLabCheckout) setAutoMerge(ctx context.Context, cwd string, p gitLabPr
 	// refusal, without treating a concurrent actor's change as our success.
 	var current gitLabMR
 	err := c.api(ctx, cwd, &current, endpoint, "--method", "GET")
-	same := c.matches(p, current) && current.IID == mr.IID && current.TargetBranch == mr.TargetBranch
-	if err != nil || !same || current.MergeWhenPipelineSucceeds == nil || *current.MergeWhenPipelineSucceeds != enable || !accepted {
+	same := c.matches(p, current) && mr.sameTarget(current)
+	confirmed := current.MergeWhenPipelineSucceeds != nil && *current.MergeWhenPipelineSucceeds == enable
+	squash := current.SquashOnMerge
+	strategy := !enable || (squash != nil && *squash == (method == "squash"))
+	verified := err == nil && same && confirmed && strategy
+	if !accepted || !verified {
 		return errors.New("GitLab auto-merge change unconfirmed; check MR status, permissions and server support before retrying")
 	}
 	return nil

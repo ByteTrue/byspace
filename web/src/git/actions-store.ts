@@ -1,4 +1,4 @@
-import type { CheckoutPrMergeMethod } from "@/protocol/messages";
+import type { CheckoutForgeSetAutoMergeResponse, CheckoutPrMergeMethod } from "@/protocol/messages";
 import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { create } from "zustand";
 import { queryClient as appQueryClient } from "@/data/query-client";
@@ -159,24 +159,34 @@ async function runCheckoutAction({
   await promise;
 }
 
-function setAutoMerge(
-  serverId: string,
-  cwd: string,
-  input: Parameters<WorkspaceGitClient["checkoutForgeSetAutoMerge"]>[1],
-) {
+class AutoMergeError extends Error {
+  constructor(readonly response: CheckoutForgeSetAutoMergeResponse["payload"]) {
+    const enable = "workspace.git.actions.toasts.failedEnableAutoMerge";
+    const disable = "workspace.git.actions.toasts.failedDisableAutoMerge";
+    const label = response.enabled ? enable : disable;
+    super(response.error?.message ?? i18n.t(label));
+  }
+}
+
+interface AutoMergeAction {
+  serverId: string;
+  cwd: string;
+  input: Parameters<WorkspaceGitClient["checkoutForgeSetAutoMerge"]>[1];
+}
+
+function setAutoMerge({ serverId, cwd, input }: AutoMergeAction) {
+  let actionId: CheckoutGitAsyncActionId = "disable-pr-auto-merge";
+  if (input.enabled) actionId = `enable-pr-auto-merge-${input.method}`;
   return runCheckoutAction({
     serverId,
     cwd,
-    actionId: input.enabled ? `enable-pr-auto-merge-${input.method}` : "disable-pr-auto-merge",
+    actionId,
     run: async () => {
       try {
-        const payload = await resolveConnection(serverId).checkoutForgeSetAutoMerge(cwd, input);
-        if (payload.error || !payload.success || payload.enabled !== input.enabled) {
-          const fallback = input.enabled
-            ? i18n.t("workspace.git.actions.toasts.failedEnableAutoMerge")
-            : i18n.t("workspace.git.actions.toasts.failedDisableAutoMerge");
-          throw new Error(payload.error?.message ?? fallback);
-        }
+        const connection = resolveConnection(serverId);
+        const payload = await connection.checkoutForgeSetAutoMerge(cwd, input);
+        const confirmed = payload.success && !payload.error && payload.enabled === input.enabled;
+        if (!confirmed) throw new AutoMergeError(payload);
       } catch (error) {
         // The write may have landed even if the response was lost.
         await invalidateCheckoutGitQueries(serverId, cwd);
@@ -307,9 +317,10 @@ export const useCheckoutGitActionsStore = create<CheckoutGitActionsStoreState>()
   },
 
   enablePrAutoMerge: ({ serverId, cwd, method }) =>
-    setAutoMerge(serverId, cwd, { enabled: true, method }),
+    setAutoMerge({ serverId, cwd, input: { enabled: true, method } }),
 
-  disablePrAutoMerge: ({ serverId, cwd }) => setAutoMerge(serverId, cwd, { enabled: false }),
+  disablePrAutoMerge: ({ serverId, cwd }) =>
+    setAutoMerge({ serverId, cwd, input: { enabled: false } }),
 
   mergeBranch: async ({ serverId, cwd, baseRef }) => {
     await runCheckoutAction({
