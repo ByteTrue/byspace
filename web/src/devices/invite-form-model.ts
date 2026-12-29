@@ -1,4 +1,4 @@
-import type { AccessAccountEntry } from "@/daemon/daemon-connection";
+import type { AccessAccountsPayload, DaemonConnection } from "@/daemon/daemon-connection";
 import type {
   AccessInvitationSummary,
   AccessInvitationCreateRequest,
@@ -75,7 +75,7 @@ export type InviteCreateRequest = Omit<AccessInvitationCreateRequest, "type" | "
 export interface InviteFormDeps {
   createInvitation(
     request: InviteCreateRequest,
-  ): Promise<{ token: string; invitation: AccessInvitationSummary }>;
+  ): ReturnType<DaemonConnection["createAccessInvitation"]>;
   now?(): number;
 }
 
@@ -99,20 +99,34 @@ interface InviteFormFields {
   canSubmit: boolean;
 }
 
-interface InviteDirectory {
-  accounts: readonly AccessAccountEntry[];
-  invitations?: readonly AccessInvitationSummary[];
+type InviteDirectory = Pick<AccessAccountsPayload, "accounts" | "invitations">;
+interface InvitationChange {
+  invite: AccessInvitationSummary;
+  before: InviteDirectory;
+  after: InviteDirectory;
+}
+
+function canStillGrant(invite: AccessInvitationSummary, directory: InviteDirectory) {
+  const issuer = directory.accounts.find((account) => account.id === invite.createdByAccountId);
+  const permissions = issuer?.permissions;
+  if (!permissions?.includes("access.manage")) return false;
+  const target = directory.accounts.find((account) => account.id === invite.targetAccountId);
+  const grants =
+    invite.targetKind === "existing_account" ? target?.permissions : invite.targetPermissions;
+  if (!grants || grants.length === 0) return false;
+  return grants.every((grant) => permissions.includes(grant));
 }
 
 type Outcome = "checking" | "pending" | "joined" | "inactive" | "expired";
 
+function isWaiting(outcome: Outcome) {
+  return outcome === "pending" || outcome === "checking";
+}
+
 // The directory carries no redemption ID. Require a unique new credential on
 // the intended account and reject competing invites for the same recipient.
-function recipientAccount(
-  invite: AccessInvitationSummary,
-  before: InviteDirectory,
-  after: InviteDirectory,
-) {
+function recipientAccount(change: InvitationChange) {
+  const { invite, before, after } = change;
   const id = invite.targetAccountId;
   if (
     before.invitations?.some(
@@ -145,14 +159,12 @@ function recipientAccount(
   return account;
 }
 
-function joinedDevice(
-  invite: AccessInvitationSummary,
-  before: InviteDirectory,
-  after: InviteDirectory,
-) {
-  const account = recipientAccount(invite, before, after);
+function joinedDevice(change: InvitationChange) {
+  const { invite, before } = change;
+  const account = recipientAccount(change);
   if (!account) return null;
-  const known = new Set(before.accounts.flatMap((a) => a.credentials?.map((c) => c.id) ?? []));
+  const previous = before.accounts.flatMap((a) => a.credentials ?? []);
+  const known = new Set(previous.map((credential) => credential.id));
   const added = account.credentials?.filter((c) => !known.has(c.id));
   const device = added?.[0];
   if (
@@ -495,12 +507,13 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
     const { phase } = current;
     if (phase.step !== "share") return { ...fields, step: phase.step };
     const timeLeftMs = phase.expiresAtMs - now();
+    const showLink = phase.outcome === "pending" && timeLeftMs > 0;
     return {
       ...fields,
       step: "share",
       outcome: phase.outcome,
       deviceLabel: phase.deviceLabel,
-      link: phase.outcome === "pending" && timeLeftMs > 0 ? phase.link.url : "",
+      link: showLink ? phase.link.url : "",
       linkKind: phase.link.kind,
       expiry: describeInviteExpiry(timeLeftMs),
       expired: phase.outcome === "expired",
@@ -520,11 +533,7 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
   function publish(next: Partial<Inputs>): void {
     inputs = { ...inputs, ...next };
     const phase = inputs.phase;
-    if (
-      phase.step === "share" &&
-      (phase.outcome === "checking" || phase.outcome === "pending") &&
-      now() >= phase.expiresAtMs
-    ) {
+    if (phase.step === "share" && isWaiting(phase.outcome) && now() >= phase.expiresAtMs) {
       inputs = {
         ...inputs,
         phase: {
@@ -637,18 +646,40 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
   function reconcile(phase: Sharing, directory: InviteDirectory | null): Sharing {
     if (phase.outcome === "joined" || phase.outcome === "inactive") return phase;
     const expired = phase.outcome === "expired" || now() >= phase.expiresAtMs;
-    if (!directory) return expired ? phase : { ...phase, outcome: "checking" };
+    if (!directory) {
+      if (expired) return phase;
+      return { ...phase, outcome: "checking" };
+    }
     if (directory.invitations?.some((invitation) => invitation.id === phase.invitation.id)) {
-      return expired ? phase : { ...phase, pending: directory, outcome: "pending" };
+      if (expired) return phase;
+      if (!canStillGrant(phase.invitation, directory))
+        return retire({ phase, outcome: "inactive", deviceLabel: null });
+      return { ...phase, pending: directory, outcome: "pending" };
     }
     if (!phase.pending) return phase;
     const unused = expired ? "expired" : "inactive";
-    const device = joinedDevice(phase.invitation, phase.pending, directory);
+    const device = joinedDevice({
+      invite: phase.invitation,
+      before: phase.pending,
+      after: directory,
+    });
+    const outcome = device ? "joined" : unused;
+    return retire({ phase, outcome, deviceLabel: device?.label.trim() || null });
+  }
+  function retire({
+    phase,
+    outcome,
+    deviceLabel,
+  }: {
+    phase: Sharing;
+    outcome: Outcome;
+    deviceLabel: string | null;
+  }): Sharing {
     return {
       ...phase,
       pending: null,
-      outcome: device ? "joined" : unused,
-      deviceLabel: device?.label.trim() || null,
+      outcome,
+      deviceLabel,
       link: { ...phase.link, url: "" },
     };
   }
@@ -697,18 +728,13 @@ export function openInviteForm(seed: InviteFormSeed, deps: InviteFormDeps): Invi
     submit,
     refresh() {
       if (inputs.phase.step !== "share" || state.step !== "share") return;
-      if (state.outcome !== "pending" && state.outcome !== "checking") return;
+      if (!isWaiting(state.outcome)) return;
       const remaining = inputs.phase.expiresAtMs - now();
       if (remaining > 0 && sameExpiry(describeInviteExpiry(remaining), state.expiry)) return;
       publish({});
     },
     startOver() {
-      if (
-        inputs.phase.step !== "share" ||
-        inputs.phase.outcome === "pending" ||
-        inputs.phase.outcome === "checking"
-      )
-        return;
+      if (inputs.phase.step !== "share" || isWaiting(inputs.phase.outcome)) return;
       publish({
         phase: { step: "form" },
         name: inputs.phase.outcome === "joined" ? "" : inputs.name,

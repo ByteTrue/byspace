@@ -177,13 +177,14 @@ function useInviteEndpoints(serverId: string) {
     statusQuery.isFetching,
   ]);
 
-  const currentAccountId =
+  const account = accessQuery.data?.currentAccount;
+  const authorized =
     isConnected &&
     !accessQuery.isError &&
     canManageAccess(serverInfo?.permissions) &&
-    accessQuery.data?.currentAccount.permissions.includes("access.manage")
-      ? accessQuery.data.currentAccount.id
-      : null;
+    account !== undefined &&
+    account.permissions.includes("access.manage");
+  const currentAccountId = authorized ? account.id : null;
   return {
     endpoints,
     currentAccountId,

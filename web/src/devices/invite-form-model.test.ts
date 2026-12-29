@@ -391,20 +391,39 @@ const alice = {
 };
 
 test.each([
-  ["matched", [owner], [owner, alice], "joined"],
-  ["existing namesake", [owner, { ...alice, credentials: [] }], [owner, alice], "inactive"],
-  ["unrelated device", [owner], [{ ...owner, credentials: [device("owner")] }], "inactive"],
-  ["different grants", [owner], [owner, { ...alice, permissions: owner.permissions }], "inactive"],
+  ["matched", [owner], [owner, alice], "joined", ""],
+  [
+    "existing namesake",
+    [owner, { ...alice, credentials: [] }],
+    [owner, alice],
+    "inactive",
+    "Alice",
+  ],
+  [
+    "unrelated device",
+    [owner],
+    [{ ...owner, credentials: [device("owner")] }],
+    "inactive",
+    "Alice",
+  ],
+  [
+    "different grants",
+    [owner],
+    [owner, { ...alice, permissions: owner.permissions }],
+    "inactive",
+    "Alice",
+  ],
   [
     "two namesakes",
     [owner],
     [owner, alice, { ...alice, id: "other", credentials: [device("other", "phone")] }],
     "inactive",
+    "Alice",
   ],
-  ["revoked", [owner], [owner], "inactive"],
-] satisfies [string, AccessAccountEntry[], AccessAccountEntry[], string][])(
+  ["revoked", [owner], [owner], "inactive", "Alice"],
+] satisfies [string, AccessAccountEntry[], AccessAccountEntry[], string, string][])(
   "new collaborator outcome — %s",
-  async (_, before, after, outcome) => {
+  async (_, before, after, outcome, name) => {
     const createInvitation = vi.fn().mockResolvedValue({ ...created(), invitation: aliceInvite });
     const model = openInviteForm(seed(), { createInvitation });
     model.setAudience("other");
@@ -416,7 +435,7 @@ test.each([
     expect(model.getState()).toMatchObject({ outcome, link: "" });
     model.startOver();
     expect(model.getState()).toMatchObject({
-      name: outcome === "joined" ? "" : "Alice",
+      name,
       step: "form",
     });
     expect(createInvitation).toHaveBeenCalledTimes(1);
@@ -502,5 +521,35 @@ test("a pending push and removal ahead of the create response never expose the r
   model.applyDirectory(pending);
   model.applyDirectory({ accounts: [owner], invitations: [] });
   await submit;
+  expect(model.getState()).toMatchObject({ outcome: "inactive", link: "" });
+});
+
+test("retires a listed invitation when its issuer can no longer grant the invited access", async () => {
+  const invitation = { ...aliceInvite, createdByAccountId: "manager" };
+  const manager = { ...owner, id: "manager" };
+  const model = openInviteForm(seed({ currentAccountId: "manager" }), {
+    createInvitation: async () => ({ ...created(), invitation }),
+  });
+  model.setAudience("other");
+  model.setName("Alice");
+  await model.submit();
+  const live = { accounts: [manager], invitations: [invitation] };
+  model.applyDirectory(live);
+  expect(model.getState()).toMatchObject({ outcome: "pending" });
+  model.applyDirectory({ ...live, accounts: [{ ...manager, permissions: ["access.manage"] }] });
+  model.applyDirectory(live);
+  expect(model.getState()).toMatchObject({ outcome: "inactive", link: "" });
+});
+
+test("retires a listed device invitation when its target account disappears", async () => {
+  const invitation = { ...created().invitation, targetAccountId: "alice" };
+  const model = openInviteForm(
+    seed({ targetAccount: { id: "alice", label: "Alice", role: "collaborator" } }),
+    { createInvitation: async () => ({ ...created(), invitation }) },
+  );
+  await model.submit();
+  model.applyDirectory({ accounts: [owner, alice], invitations: [invitation] });
+  expect(model.getState()).toMatchObject({ outcome: "pending" });
+  model.applyDirectory({ accounts: [owner], invitations: [invitation] });
   expect(model.getState()).toMatchObject({ outcome: "inactive", link: "" });
 });
