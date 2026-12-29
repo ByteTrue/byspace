@@ -1093,6 +1093,16 @@ function appendByIdentity(
   return [...state, entry];
 }
 
+export function hasRunningTaskInput(items: readonly TodoEntry[]): boolean {
+  return items.some((task) => task.runningToolInput);
+}
+
+function withoutTaskPreview(state: StreamItem[], provider: AgentProvider): StreamItem[] {
+  const isPreview = (row: StreamItem) =>
+    row.kind === "todo_list" && row.provider === provider && hasRunningTaskInput(row.items);
+  return state.some(isPreview) ? state.filter((row) => !isPreview(row)) : state;
+}
+
 function appendTodoList(
   state: StreamItem[],
   provider: AgentProvider,
@@ -1109,20 +1119,19 @@ function appendTodoList(
     ...(item.runningToolInput ? { runningToolInput: true as const } : {}),
   }));
 
-  // A running projection must not replace the settled task row needed after access loss.
-  const running = items.some((task) => task.runningToolInput);
+  // A preview never replaces the settled baseline. Compare the next snapshot
+  // against the last settled list, even when a running call rendered first.
+  const running = hasRunningTaskInput(items);
+  state = withoutTaskPreview(state, provider);
   const previousIndex = state.findLastIndex(
-    (item) =>
-      item.kind === "todo_list" &&
-      item.provider === provider &&
-      (!running || item.items.some((task) => task.runningToolInput)),
+    (item) => item.kind === "todo_list" && item.provider === provider,
   );
   const previous = state[previousIndex];
   const previousItems = previous?.kind === "todo_list" ? previous.items : [];
   const activities = deriveTaskActivities(previousItems, normalizedItems);
 
   if (activities.length === 0) {
-    if (!previous || previous.kind !== "todo_list") return state;
+    if (running || !previous || previous.kind !== "todo_list") return state;
     const next = [...state];
     next[previousIndex] = {
       ...previous,
@@ -1140,7 +1149,7 @@ function appendTodoList(
     lastItem?.kind === "todo_list" &&
     lastItem.provider === provider &&
     lastItem.activity.type === "created" &&
-    lastItem.items.some((task) => task.runningToolInput) === running &&
+    !running &&
     normalizedItems.every((item) => taskStatus(item) === "pending")
   ) {
     const next = [...state];

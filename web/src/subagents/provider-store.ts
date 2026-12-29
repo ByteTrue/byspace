@@ -80,13 +80,19 @@ const pendingListRequests = new WeakMap<
   Map<string, Promise<void>>
 >();
 
-export function refreshProviderSubagents(
-  connection: ProviderSubagentListConnection,
-  serverId: string,
-  parentAgentId: string,
-  revision: number | undefined,
-): Promise<void> {
-  const current = () => useSessionStore.getState().sessions[serverId];
+interface ProviderSubagentListRequest {
+  connection: ProviderSubagentListConnection;
+  serverId: string;
+  parentAgentId: string;
+  revision: number | undefined;
+}
+
+export function refreshProviderSubagents({
+  connection,
+  serverId,
+  parentAgentId,
+  revision,
+}: ProviderSubagentListRequest): Promise<void> {
   const requestKey = `${serverId}\0${parentAgentId}\0${revision}`;
   let connectionRequests = pendingListRequests.get(connection);
   if (!connectionRequests) {
@@ -99,7 +105,7 @@ export function refreshProviderSubagents(
   const request = connection
     .listProviderSubagents(parentAgentId)
     .then((payload) => {
-      const session = current();
+      const session = useSessionStore.getState().sessions[serverId];
       if (session?.connection?.agent !== connection || session.promptAccessRevision !== revision)
         return;
       useProviderSubagentStore.getState().replaceList(serverId, parentAgentId, payload.subagents);

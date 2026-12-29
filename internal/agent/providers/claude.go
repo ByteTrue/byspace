@@ -560,11 +560,10 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 							})
 							s.addToolFrameLocked(idx)
 						}
-						// Claude's task-list tools update the plan panel. Observed here because TodoWrite
-						// carries the whole list in its input, so the panel can move before the tool
-						// finishes; the Task* family reports in its result instead.
-						if snapshot := s.taskState.ObserveCall(callID, name, toArgMap(input)); snapshot != nil {
-							extraEvents = append(extraEvents, s.todoTimelineEvent(snapshot)...)
+						// The running tool already previews TodoWrite. A separate todo row
+						// would turn a pending input into settled history before approval.
+						if !strings.EqualFold(name, "TodoWrite") {
+							s.taskState.ObserveCall(callID, name, toArgMap(input))
 						}
 						if callID != "" {
 							s.toolIndexByID[callID] = idx
@@ -661,7 +660,14 @@ func (s *ClaudeSession) handleRawEvent(ev map[string]any) {
 						status = "failed"
 					}
 					if idx, ok := s.toolIndexByID[callID]; ok && idx >= 0 && idx < len(s.timeline) {
-						applyClaudeToolResult(&s.timeline[idx].Item, s.toolArgsByID[callID], block)
+						item := &s.timeline[idx].Item
+						commitTodo := !isErr && item.Status == "running" && strings.EqualFold(item.Name, "TodoWrite")
+						applyClaudeToolResult(item, s.toolArgsByID[callID], block)
+						if commitTodo {
+							if snapshot := s.taskState.ObserveCall(callID, item.Name, toArgMap(s.toolArgsByID[callID])); snapshot != nil {
+								extraEvents = append(extraEvents, s.todoTimelineEvent(snapshot)...)
+							}
+						}
 					}
 					// The Task* family reports the resulting state in a structured field, not in the
 					// text content. Applied after the call's own bookkeeping so a failed call leaves

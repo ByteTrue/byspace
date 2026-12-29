@@ -1,5 +1,6 @@
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { type Agent, useSessionStore } from "@/stores/session-store";
+import { hasRunningTaskInput } from "@/timeline/stream";
 import { isRunningAgentTool } from "@/timeline/viewed-timeline-sync";
 import type { StreamItem } from "@/types/stream";
 import { buildWorkspaceAgentActivityIndex } from "@/utils/workspace-agent-activity";
@@ -43,7 +44,7 @@ export function forgetPrompts(serverId: string, connection: DaemonConnection) {
     const agentStreamHead = withoutRunningTools(session.agentStreamHead, invalidated);
     const agentTasks = new Map(session.agentTasks);
     for (const [id, tasks] of agentTasks) {
-      if (!tasks.some((task) => task.runningToolInput)) continue;
+      if (!hasRunningTaskInput(tasks)) continue;
       agentTasks.delete(id);
       invalidated.add(id);
     }

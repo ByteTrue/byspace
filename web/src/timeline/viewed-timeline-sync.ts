@@ -27,7 +27,7 @@ import {
   processTimelineResponse,
 } from "./session-stream-reducers";
 import { isTimelineResumeSnapshotAuthoritative } from "./timeline-sync-plan";
-import { replaceWithCanonicalStream } from "@/timeline/stream";
+import { hasRunningTaskInput, replaceWithCanonicalStream } from "@/timeline/stream";
 
 export interface TimelineReplicaStorage {
   readTimeline(serverId: string, agentId: string): Promise<CachedTimeline | undefined>;
@@ -37,7 +37,7 @@ export interface TimelineReplicaStorage {
 // Tool inputs can duplicate pending permissions before an approval arrives.
 // Only cache settled calls. A gap means the cache cannot claim continuity.
 export function isRunningAgentTool(item: StreamItem): boolean {
-  if (item.kind === "todo_list") return item.items.some((task) => task.runningToolInput);
+  if (item.kind === "todo_list") return hasRunningTaskInput(item.items);
   return (
     item.kind === "tool_call" &&
     item.payload.source === "agent" &&

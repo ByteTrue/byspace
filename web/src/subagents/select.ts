@@ -208,12 +208,12 @@ export function useSubagentsForParent(params: SelectSubagentsParams): SubagentRo
 
   useEffect(() => {
     if (!connection) return;
-    void refreshProviderSubagents(
+    void refreshProviderSubagents({
       connection,
-      params.serverId,
-      params.parentAgentId,
+      serverId: params.serverId,
+      parentAgentId: params.parentAgentId,
       revision,
-    ).catch(() => undefined);
+    }).catch(() => undefined);
   }, [connection, params.parentAgentId, params.serverId, parentStatus, revision]);
 
   return useMemo(() => {

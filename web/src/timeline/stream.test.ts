@@ -1308,6 +1308,24 @@ describe("stream reducer canonical tool calls", () => {
     );
   });
 
+  it("reconciles a running task update against its settled history", () => {
+    const rows = hydrateStreamState(
+      (["completed", "running", "completed"] as const).map((status, index) => ({
+        event: canonicalToolTimeline({
+          provider: "claude",
+          callId: index ? "next" : "first",
+          name: "TodoWrite",
+          status,
+          input: { todos: [{ content: "Task", status: index ? "in_progress" : "pending" }] },
+        }),
+        timestamp: new Date(index),
+      })),
+    );
+    expect(rows.flatMap((item) => (item.kind === "todo_list" ? [item.activity.type] : []))).toEqual(
+      ["created", "started"],
+    );
+  });
+
   it("renders Claude TodoWrite as todo_list and suppresses tool call badge", () => {
     const state = hydrateStreamState([
       {
