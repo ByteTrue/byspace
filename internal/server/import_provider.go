@@ -121,7 +121,16 @@ func (s *Server) reopenArchivedImport(ctx context.Context, original store.AgentR
 		return nil, errors.New("archived agent changed before import")
 	}
 	rec := original.Clone()
-	// The archived record owns the session. A shared checkout cannot identify it.
+	// Scoped imports require an existing owner before reaching this point.
+	// Only an unassigned, unrestricted import needs ordinary Workspace inference.
+	needsWorkspace := rec.WorkspaceID == "" && strings.TrimSpace(rec.Cwd) != ""
+	if needsWorkspace {
+		_, ws, err := s.ensureWorkspaceForCwd(rec.Cwd)
+		if err != nil {
+			return nil, err
+		}
+		rec.WorkspaceID = ws.WorkspaceID
+	}
 	cfg, err := s.nativeArchiveLaunchConfig(rec)
 	if err != nil {
 		return nil, err
