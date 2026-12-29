@@ -737,9 +737,10 @@ func (s *Server) terminateWorkspaceScript(entry *workspaceScript) {
 	} else {
 		s.closeWorkspaceScriptTunnelForTerminal(entry.WorkspaceID, entry.Name, entry.terminalID)
 	}
+	exited := sess.Exited()
 	s.mu.Lock()
 	select {
-	case <-sess.Exited():
+	case <-exited:
 		entry.Status = "stopped"
 	default:
 		// A failed termination keeps the live session available for another stop.
