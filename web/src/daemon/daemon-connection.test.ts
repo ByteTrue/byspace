@@ -1070,7 +1070,9 @@ test("ensureConnected reconnects immediately without leaving the scheduled retry
     first.triggerClose({ code: 1001, reason: "app resumed" });
     expect(connection.getConnectionState().status).toBe("disconnected");
 
+    expect(connection.hasScheduledReconnect).toBe(true);
     connection.ensureConnected();
+    expect(connection.hasScheduledReconnect).toBe(false);
     expect(connection.getConnectionState().status).toBe("connecting");
     expect(transportIndex).toBe(2);
 
@@ -1111,7 +1113,9 @@ test("disabling reconnect cancels a pending retry until explicitly resumed", asy
     await initialConnect;
     first.triggerClose({ code: 1001, reason: "app backgrounded" });
 
+    expect(connection.hasScheduledReconnect).toBe(true);
     connection.setReconnectEnabled(false);
+    expect(connection.hasScheduledReconnect).toBe(false);
     await vi.advanceTimersByTimeAsync(1_500);
     expect(connection.getConnectionState().status).toBe("disconnected");
     expect(transportIndex).toBe(1);

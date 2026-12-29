@@ -1539,9 +1539,17 @@ export class HostRuntimeController {
     activeConnectionId: string | null,
     manualOnlineProbe: boolean,
   ): Promise<void>[] {
+    // The active transport owns its retry timer and handshake. Keep probing other routes for failover.
+    const active = this.snapshot.daemonConnection;
+    const recovering =
+      !ctx.forceProbe &&
+      active !== null &&
+      equal(findConnectionById(this.host, activeConnectionId), this.activeHostConnection) &&
+      (active.getConnectionState().status === "connecting" || active.hasScheduledReconnect);
     const tasks: Promise<void>[] = [];
     for (const candidate of ctx.candidates) {
-      if (manualOnlineProbe && candidate.connectionId === activeConnectionId) continue;
+      if ((manualOnlineProbe || recovering) && candidate.connectionId === activeConnectionId)
+        continue;
       if (!this.shouldProbeConnection(ctx, candidate.connectionId)) continue;
       tasks.push(this.probeConnection(ctx, candidate));
     }
