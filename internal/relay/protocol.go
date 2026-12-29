@@ -228,7 +228,7 @@ func (Router) disconnected(ctx context.Context, room Room, buf *frameBuffer, met
 			// Another socket is still carrying this connection.
 			return
 		}
-		buf.drop(meta.ConnectionID)
+		buf.Drop(meta.ConnectionID)
 		clientGone(ctx, room, meta.ConnectionID, room.Peers("server:"+meta.ConnectionID))
 		return
 	}
@@ -364,7 +364,9 @@ func (b *frameBuffer) release(cid string, f rawFrame) {
 	}
 }
 
-func (b *frameBuffer) drop(cid string) {
+// Drop retires all queued frames when the registry confirms the last client
+// has left. A hibernating host can also observe that boundary on admission.
+func (b *frameBuffer) Drop(cid string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.dropLocked(cid)

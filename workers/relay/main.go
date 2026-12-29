@@ -106,7 +106,7 @@ func (r *room) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	// registry, so accepting first would make a connection find and close
 	// itself. The TypeScript worker orders it the same way
 	// (closeExistingServerSockets, then acceptWebSocket).
-	router.BeforeRegister(view, conn)
+	view.beforeRegister(conn)
 
 	// Hibernating, not Upgrade: acceptWebSocket lets the object be evicted while the socket idles,
 	// and every later message arrives as a trigger instead of on a goroutine that keeps the object
@@ -143,6 +143,9 @@ func (r *room) WebSocketMessage(_ context.Context, socket *cfws.HibernatingConn,
 	view := &roomView{room: r}
 	conn, ok := view.activeConnection(socket.JSValue())
 	if !ok {
+		if view.registrationFailed {
+			_ = socket.Close(1011, "Relay attachment unavailable")
+		}
 		return nil
 	}
 	kind := relay.MessageText
@@ -390,7 +393,7 @@ func (v *roomView) activeConnection(socket js.Value) (relay.Connection, bool) {
 	missingClientID := saved.Role == "client" && strings.TrimSpace(saved.ConnectionID) == ""
 	invalid := !ok || missingClientID
 	if invalid {
-		v.registrationFailed = true
+		v.lookupFailed()
 		return relay.Connection{}, false
 	}
 	values := url.Values{}
@@ -402,7 +405,7 @@ func (v *roomView) activeConnection(socket js.Value) (relay.Connection, bool) {
 	}
 	conn, problem := relay.NewConnection(values)
 	if problem != "" {
-		v.registrationFailed = true
+		v.lookupFailed()
 		return relay.Connection{}, false
 	}
 	return conn, true
@@ -504,10 +507,34 @@ type roomView struct {
 	closing js.Value
 }
 
+func (v *roomView) lookupFailed() {
+	v.registrationFailed = true
+	js.Global().Get("console").Call("warn", "relay socket identity unavailable")
+}
+
+func (v *roomView) beforeRegister(conn relay.Connection) {
+	// If a closing client's attachment was unreadable, its callback could
+	// not identify the queue. Recheck the runtime registry before either
+	// a new client or a data-first socket can inherit those frames.
+	if cid := conn.ConnectionID(); cid != "" {
+		clients := v.Peers("client:" + cid)
+		if v.registrationFailed {
+			return
+		}
+		if len(clients) == 0 {
+			v.room.frames.Drop(cid)
+		}
+	}
+	relay.Router{}.BeforeRegister(v, conn)
+}
+
 func (v *roomView) Peers(tag string) []relay.Peer {
+	if v.registrationFailed {
+		return nil
+	}
 	sockets, err := v.room.state.GetWebSockets(tag)
 	if err != nil {
-		v.registrationFailed = true
+		v.lookupFailed()
 		return nil
 	}
 	peers := make([]relay.Peer, 0, len(sockets))
@@ -517,6 +544,9 @@ func (v *roomView) Peers(tag string) []relay.Peer {
 			continue
 		}
 		conn, ok := v.activeConnection(socket)
+		if v.registrationFailed {
+			return nil
+		}
 		if !ok {
 			continue
 		}
