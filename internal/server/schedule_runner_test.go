@@ -664,6 +664,13 @@ func assertDirectorySessions(t *testing.T, srv *Server, ordinary store.AgentReco
 		if agentlabels.IsChiefMainSession(a.Labels) != wantChief {
 			t.Fatalf("Chief identity changed on %s", a.ID)
 		}
+		wantKey := ""
+		if wantChief {
+			wantKey = chief.MainSessionKey
+		}
+		if a.Labels[agentlabels.ChiefSessionKeyLabel] != wantKey {
+			t.Fatalf("Chief session key changed on %s", a.ID)
+		}
 		if a.ArchivedAt != nil {
 			continue
 		}
