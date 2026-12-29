@@ -117,7 +117,7 @@ func TestMCPAllToolsPreciseSchemasAndPermissionFiltering(t *testing.T) {
 	}{
 		{"daemon.read", []string{"inspect_provider", "list_hosts", "list_models", "list_profiles", "list_providers"}},
 		{"workspace.read", []string{"capture_terminal", "get_agent_activity", "get_agent_status", "inspect_workspace", "list_agents", "list_pending_permissions", "list_terminals", "list_workspace_scripts", "list_workspaces"}},
-		{"workspace.write", []string{"archive_agent", "cancel_agent", "create_agent", "create_terminal", "kill_agent", "kill_terminal", "respond_to_permission", "send_agent_prompt", "send_terminal_keys", "set_agent_mode", "start_workspace_script", "stop_workspace_script", "update_agent"}},
+		{"workspace.write", []string{"archive_agent", "cancel_agent", "create_agent", "create_terminal", "kill_agent", "kill_terminal", "send_agent_prompt", "send_terminal_keys", "set_agent_mode", "start_workspace_script", "stop_workspace_script", "update_agent"}},
 		{"workspace.manage", []string{"archive_workspace", "create_workspace", "rename_workspace", "update_workspace"}},
 		{"automation.manage", []string{"create_schedule", "delete_schedule", "inspect_schedule", "list_schedules", "pause_schedule", "resume_schedule", "run_schedule_once", "schedule_logs", "update_schedule"}},
 	}

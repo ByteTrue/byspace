@@ -3,6 +3,7 @@ import {
   planTimelineResumeFetch,
   type ProjectedTimelineForwardFetchPlan,
 } from "./timeline-sync-plan";
+import type { StreamItem } from "@/types/stream";
 import type { CachedTimeline } from "@/runtime/replica-cache";
 import {
   selectAgentTimelineState,
@@ -26,11 +27,32 @@ import {
   processTimelineResponse,
 } from "./session-stream-reducers";
 import { isTimelineResumeSnapshotAuthoritative } from "./timeline-sync-plan";
-import { replaceWithCanonicalStream } from "@/timeline/stream";
+import { hasRunningTaskInput, replaceWithCanonicalStream } from "@/timeline/stream";
 
 export interface TimelineReplicaStorage {
   readTimeline(serverId: string, agentId: string): Promise<CachedTimeline | undefined>;
   commitTimeline(serverId: string, agentId: string, timeline: CachedTimeline): void;
+}
+
+// Tool inputs can duplicate pending permissions before an approval arrives.
+// Only cache settled calls. A gap means the cache cannot claim continuity.
+export function isRunningAgentTool(item: StreamItem): boolean {
+  if (item.kind === "todo_list") return hasRunningTaskInput(item.items);
+  return (
+    item.kind === "tool_call" &&
+    item.payload.source === "agent" &&
+    item.payload.data.status === "running"
+  );
+}
+
+function cacheableTimeline(timeline: CachedTimeline): CachedTimeline {
+  if (!timeline.items.some(isRunningAgentTool)) return timeline;
+  return {
+    ...timeline,
+    items: timeline.items.filter((item) => !isRunningAgentTool(item)),
+    range: null,
+    hasOlder: false,
+  };
 }
 
 async function prepareCachedTimeline(input: {
@@ -42,11 +64,12 @@ async function prepareCachedTimeline(input: {
   const before = useSessionStore.getState().sessions[input.serverId];
   const beforeTimeline = selectAgentTimelineState(before, input.agentId);
   if (beforeTimeline.status === "synced") return undefined;
-  const [stored] = await Promise.all([
+  const [cached] = await Promise.all([
     input.storage.readTimeline(input.serverId, input.agentId),
     input.prepareAgent(input.agentId),
   ]);
-  if (!stored) return undefined;
+  if (!cached) return undefined;
+  const stored = cacheableTimeline(cached);
   const session = useSessionStore.getState().sessions[input.serverId];
   const currentTimeline = selectAgentTimelineState(session, input.agentId);
   const currentHead = session?.agentStreamHead.get(input.agentId);
@@ -145,12 +168,16 @@ class TimelineReplicaOwner implements TimelineReplica {
     const timeline = selectAgentTimelineState(session, agentId);
     if (timeline.status === "cold") return;
     if (timeline.status === "synced") this.cachedRanges.delete(agentId);
-    this.storage.commitTimeline(this.serverId, agentId, {
+    this.storage.commitTimeline(
+      this.serverId,
       agentId,
-      items: [...timeline.items, ...(session?.agentStreamHead.get(agentId) ?? [])],
-      range: timeline.status === "synced" ? timeline.range : null,
-      hasOlder: timeline.status === "synced" && timeline.older === "available",
-    });
+      cacheableTimeline({
+        agentId,
+        items: [...timeline.items, ...(session?.agentStreamHead.get(agentId) ?? [])],
+        range: timeline.status === "synced" ? timeline.range : null,
+        hasOlder: timeline.status === "synced" && timeline.older === "available",
+      }),
+    );
   }
 }
 
@@ -355,6 +382,7 @@ export interface ViewedTimelineOwnerPorts extends Omit<
 export interface ViewedTimelineOwner extends ViewedTimelineSync {
   applyTimelineResponse(payload: TimelineResponsePayload): void;
   enqueueStreamEvent(agentId: string, event: AgentStreamReducerEvent): void;
+  flushAllStreams(): void;
   flushStreamAgent(agentId: string): void;
 }
 
@@ -395,6 +423,9 @@ export function createViewedTimelineOwner(input: {
     },
     enqueueStreamEvent(agentId, event) {
       streamQueue.enqueue(agentId, event);
+    },
+    flushAllStreams() {
+      streamQueue.flush();
     },
     flushStreamAgent(agentId) {
       streamQueue.flushAgent(agentId);

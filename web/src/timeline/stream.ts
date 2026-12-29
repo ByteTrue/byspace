@@ -1093,6 +1093,16 @@ function appendByIdentity(
   return [...state, entry];
 }
 
+export function hasRunningTaskInput(items: readonly TodoEntry[]): boolean {
+  return items.some((task) => task.runningToolInput);
+}
+
+function withoutTaskPreview(state: StreamItem[], provider: AgentProvider): StreamItem[] {
+  const isPreview = (row: StreamItem) =>
+    row.kind === "todo_list" && row.provider === provider && hasRunningTaskInput(row.items);
+  return state.some(isPreview) ? state.filter((row) => !isPreview(row)) : state;
+}
+
 function appendTodoList(
   state: StreamItem[],
   provider: AgentProvider,
@@ -1106,8 +1116,13 @@ function appendTodoList(
     ...(item.id ? { id: item.id } : {}),
     ...(item.status ? { status: item.status } : {}),
     ...(item.activeForm ? { activeForm: item.activeForm } : {}),
+    ...(item.runningToolInput ? { runningToolInput: true as const } : {}),
   }));
 
+  // A preview never replaces the settled baseline. Compare the next snapshot
+  // against the last settled list, even when a running call rendered first.
+  const running = hasRunningTaskInput(items);
+  state = withoutTaskPreview(state, provider);
   const previousIndex = state.findLastIndex(
     (item) => item.kind === "todo_list" && item.provider === provider,
   );
@@ -1116,7 +1131,7 @@ function appendTodoList(
   const activities = deriveTaskActivities(previousItems, normalizedItems);
 
   if (activities.length === 0) {
-    if (!previous || previous.kind !== "todo_list") return state;
+    if (running || !previous || previous.kind !== "todo_list") return state;
     const next = [...state];
     next[previousIndex] = {
       ...previous,
@@ -1134,6 +1149,7 @@ function appendTodoList(
     lastItem?.kind === "todo_list" &&
     lastItem.provider === provider &&
     lastItem.activity.type === "created" &&
+    !running &&
     normalizedItems.every((item) => taskStatus(item) === "pending")
   ) {
     const next = [...state];
@@ -1220,24 +1236,6 @@ function reduceTimelineToolCall(
     return state;
   }
 
-  if (normalizedToolName === "todowrite" || normalizedToolName === "todo_write") {
-    const tasks = extractTaskEntriesFromToolCall(item.name, inputFromUnknownDetail(item.detail));
-    if (!tasks) {
-      return state;
-    }
-    return appendTodoList(
-      state,
-      event.provider,
-      tasks.map((entry) => ({
-        text: entry.text,
-        completed: entry.completed,
-        status: entry.status,
-      })),
-      timestamp,
-      timelineCursor,
-    );
-  }
-
   if (
     normalizedToolName === "taskcreate" ||
     normalizedToolName === "taskupdate" ||
@@ -1246,20 +1244,9 @@ function reduceTimelineToolCall(
     return state;
   }
 
-  const tasks = extractTaskEntriesFromToolCall(item.name, inputFromUnknownDetail(item.detail));
-  if (tasks) {
-    return appendTodoList(
-      state,
-      event.provider,
-      tasks.map((entry) => ({
-        text: entry.text,
-        completed: entry.completed,
-        status: entry.status,
-      })),
-      timestamp,
-      timelineCursor,
-    );
-  }
+  const tasks = extractTaskSnapshotFromStreamEvent(event);
+  if (tasks) return appendTodoList(state, event.provider, tasks, timestamp, timelineCursor);
+  if (normalizedToolName === "todowrite" || normalizedToolName === "todo_write") return state;
 
   return appendAgentToolCall({
     state,
@@ -2078,11 +2065,16 @@ export function extractTaskSnapshotFromStreamEvent(
     if (!tasks) {
       return undefined;
     }
-    return tasks.map((entry) => ({
-      text: entry.text,
-      completed: entry.completed,
-      status: entry.status,
-    }));
+    const running = event.item.status === "running";
+    return tasks.map((entry) => {
+      const task: TodoEntry = {
+        text: entry.text,
+        completed: entry.completed,
+        status: entry.status,
+      };
+      if (running) task.runningToolInput = true;
+      return task;
+    });
   }
   return undefined;
 }

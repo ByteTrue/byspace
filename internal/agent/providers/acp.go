@@ -2185,10 +2185,14 @@ func (s *ACPSession) PendingPermissions() []map[string]any {
 }
 
 func (s *ACPSession) RespondToPermission(requestID string, resp map[string]any) error {
+	return s.RespondToPendingPermission(requestID, resp, nil)
+}
+
+func (s *ACPSession) RespondToPendingPermission(requestID string, resp, expected map[string]any) error {
 	s.mu.Lock()
 	rpcID, ok := s.permissionRPCIDs[requestID]
 	request := s.pendingPermissions[requestID]
-	if !ok || request == nil {
+	if !ok || request == nil || expected != nil && !sdk.SamePermission(expected, request) {
 		s.mu.Unlock()
 		return fmt.Errorf("unknown ACP permission request %q", requestID)
 	}

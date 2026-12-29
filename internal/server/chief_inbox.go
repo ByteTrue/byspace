@@ -91,7 +91,7 @@ func (b *chiefBridge) inactiveInboxEvents(items []inboxEvent) (map[string]bool, 
 			continue
 		}
 		mp := b.loadedAgent(item.AgentID)
-		if mp == nil || !slices.ContainsFunc(mp.session.PendingPermissions(), func(p map[string]any) bool { return p["id"] == item.RequestID }) {
+		if mp == nil || !slices.ContainsFunc(mp.visiblePermissions(), func(p map[string]any) bool { return p["id"] == item.RequestID }) {
 			stale[item.EventID] = true
 		}
 	}

@@ -150,6 +150,17 @@ function BottomOverlayInset({ height }: { height: number }) {
   return <div style={style} />;
 }
 
+function usePromptAccess(serverId: string) {
+  const grants = useSessionStore((state) => state.sessions[serverId]?.serverInfo?.permissions);
+  // The compact tool drawer owns a snapshot outside the timeline rows.
+  const promptAccessRevision = useSessionStore(
+    (state) => state.sessions[serverId]?.promptAccessRevision,
+  );
+  const canReadPrompts = grants?.includes("workspace.read");
+  const canAnswerPrompts = canReadPrompts && grants?.includes("workspace.write");
+  return { canReadPrompts, canAnswerPrompts, promptAccessRevision };
+}
+
 function renderPendingPermissionsNode(input: {
   pendingPermissions: PendingPermission[];
   connection: Pick<AgentClient, "respondToPermissionAndWait"> | null;
@@ -161,7 +172,7 @@ function renderPendingPermissionsNode(input: {
     <div className="flex flex-col gap-2">
       {input.pendingPermissions.map((permission) => (
         <PermissionRequestCard
-          key={`${permission.key}:${JSON.stringify(permission.request.metadata?.requirementId)}`}
+          key={`${permission.key}:${input.connection !== null}:${JSON.stringify(permission.request.metadata?.requirementId)}`}
           permission={permission}
           connection={input.connection}
         />
@@ -466,6 +477,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const connection = useSessionStore(
       (state) => state.sessions[resolvedServerId]?.connection ?? null,
     );
+    const { canReadPrompts, canAnswerPrompts, promptAccessRevision } =
+      usePromptAccess(resolvedServerId);
     const sessionStreamHead = useSessionStore((state) =>
       state.sessions[resolvedServerId]?.agentStreamHead?.get(agentId),
     );
@@ -1168,18 +1181,19 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       [handleForkAssistantTurn, readOnly, renderStreamItemContent, streamRenderStrategy],
     );
 
-    const pendingPermissionItems = useMemo(
-      () => Array.from(pendingPermissions.values()).filter((perm) => perm.agentId === agentId),
-      [pendingPermissions, agentId],
-    );
+    const pendingPermissionItems = useMemo(() => {
+      if (!canReadPrompts) return [];
+      return Array.from(pendingPermissions.values()).filter((perm) => perm.agentId === agentId);
+    }, [canReadPrompts, pendingPermissions, agentId]);
 
+    const promptConnection = canAnswerPrompts ? (connection?.agent ?? null) : null;
     const pendingPermissionsNode = useMemo(
       () =>
         renderPendingPermissionsNode({
           pendingPermissions: pendingPermissionItems,
-          connection: connection?.agent ?? null,
+          connection: promptConnection,
         }),
-      [connection, pendingPermissionItems],
+      [promptConnection, pendingPermissionItems],
     );
     const turnFooterNode = useMemo(
       () =>
@@ -1332,7 +1346,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
 
     return (
-      <ToolCallSheetProvider>
+      <ToolCallSheetProvider accessRevision={promptAccessRevision}>
         <AssistantSelectionCopySurface className="bg-background">
           <MessageOuterSpacingProvider disableOuterSpacing>
             {streamRenderStrategy.render({
@@ -1677,6 +1691,8 @@ function PermissionRequestCard({
   }, [request]);
 
   const permissionMutation = useMutation({
+    gcTime: 0,
+    retry: false,
     mutationFn: async (input: {
       agentId: string;
       requestId: string;
@@ -1712,12 +1728,12 @@ function PermissionRequestCard({
       respondToPermission({
         agentId: permission.agentId,
         requestId: permission.request.id,
-        response: { ...response, metadata: permission.request.metadata },
+        response,
       }).catch((error) => {
         console.error("[PermissionRequestCard] Failed to respond to permission:", error);
       });
     },
-    [permission.agentId, permission.request.id, permission.request.metadata, respondToPermission],
+    [permission.agentId, permission.request.id, respondToPermission],
   );
   const handleActionPress = useCallback(
     (action: AgentPermissionAction) => {
@@ -1759,6 +1775,7 @@ function PermissionRequestCard({
         {responseError}
         <QuestionFormCard
           permission={permission}
+          readOnly={!connection}
           onRespond={handleResponse}
           isResponding={isResponding}
         />
@@ -1766,7 +1783,7 @@ function PermissionRequestCard({
     );
   }
 
-  const footer = (
+  const footer = connection && (
     <>
       {responseError}
       <span

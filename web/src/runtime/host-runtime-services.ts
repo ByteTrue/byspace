@@ -37,6 +37,7 @@ export interface HostRuntimeServices {
     serverId: string;
   }): Promise<void>;
   clearOutbox(serverId: string): void;
+  forgetRunningChildTools(serverId: string): void;
   clearWorkspaceSetup(serverId: string): void;
   invalidateAfterReconnect(serverId: string): void;
   projectIcons: HostRuntimeProjectIconsPort;
@@ -59,6 +60,7 @@ export function createInertHostRuntimeServices(): HostRuntimeServices {
     mountServerPushRouter: () => () => undefined,
     revokePushNotifications: async () => undefined,
     clearOutbox: () => undefined,
+    forgetRunningChildTools: () => undefined,
     clearWorkspaceSetup: () => undefined,
     invalidateAfterReconnect: () => undefined,
     projectIcons: {

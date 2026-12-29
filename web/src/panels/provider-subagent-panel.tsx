@@ -15,12 +15,12 @@ import type { AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
 import { usePaneContext } from "@/panels/pane-context";
 import { definePanel, type PanelDescriptor } from "@/panels/panel-registry";
 import { useSessionStore } from "@/stores/session-store";
-import { useSubagentsForParent } from "@/subagents/select";
+import type { ProviderSubagentTimelinePayload } from "@/daemon/daemon-connection";
+import { useSubagentsForParent, useProviderSubagentAccess } from "@/subagents/select";
 import { SubagentsTrack } from "@/subagents/track";
 import {
   providerSubagentKey,
   providerSubagentLifecycleStatus,
-  refreshProviderSubagents,
   useProviderSubagentStore,
 } from "@/subagents/provider-store";
 import type { PendingPermission } from "@/types/shared";
@@ -128,8 +128,19 @@ function ProviderSubagentPanel() {
       state.sessions[serverId]?.agentDetails.get(target.parentAgentId) ??
       null,
   );
-  const connection = useSessionStore(
-    (state) => state.sessions[serverId]?.connection?.agent ?? null,
+  const { connection, revision } = useProviderSubagentAccess(serverId);
+  const acceptTimeline = useCallback(
+    (payload: ProviderSubagentTimelinePayload) => {
+      const session = useSessionStore.getState().sessions[serverId];
+      if (
+        !connection ||
+        session?.connection?.agent !== connection ||
+        session.promptAccessRevision !== revision
+      )
+        return;
+      useProviderSubagentStore.getState().replaceTimeline(serverId, payload);
+    },
+    [connection, revision, serverId],
   );
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const isCompact = useIsCompactFormFactor();
@@ -146,13 +157,6 @@ function ProviderSubagentPanel() {
     [openTab],
   );
 
-  useEffect(() => {
-    if (!connection) return;
-    void refreshProviderSubagents(connection, serverId, target.parentAgentId).catch(
-      () => undefined,
-    );
-  }, [connection, serverId, target.parentAgentId]);
-
   const descriptorUpdatedAt = descriptor?.updatedAt;
   useEffect(() => {
     if (!connection) return;
@@ -161,12 +165,9 @@ function ProviderSubagentPanel() {
         direction: "tail",
         limit: TIMELINE_FETCH_PAGE_SIZE,
       })
-      .then((payload) => {
-        useProviderSubagentStore.getState().replaceTimeline(serverId, payload);
-        return undefined;
-      })
+      .then(acceptTimeline)
       .catch(() => undefined);
-  }, [connection, descriptorUpdatedAt, serverId, target.parentAgentId, target.subagentId]);
+  }, [acceptTimeline, connection, descriptorUpdatedAt, target.parentAgentId, target.subagentId]);
 
   const loadOlder = useCallback((): boolean => {
     if (!connection || isLoadingOlder || !timeline?.hasOlder || !timeline.epoch) {
@@ -181,14 +182,18 @@ function ProviderSubagentPanel() {
         cursor: { epoch: timeline.epoch, seq: firstSeq },
         limit: TIMELINE_FETCH_PAGE_SIZE,
       })
-      .then((payload) => {
-        useProviderSubagentStore.getState().replaceTimeline(serverId, payload);
-        return undefined;
-      })
+      .then(acceptTimeline)
       .catch(() => undefined)
       .finally(() => setIsLoadingOlder(false));
     return true;
-  }, [connection, isLoadingOlder, serverId, target.parentAgentId, target.subagentId, timeline]);
+  }, [
+    acceptTimeline,
+    connection,
+    isLoadingOlder,
+    target.parentAgentId,
+    target.subagentId,
+    timeline,
+  ]);
   const firstTimelineSeq = timeline?.rows.size ? Math.min(...timeline.rows.keys()) : null;
   const progressKey =
     timeline?.epoch && firstTimelineSeq !== null ? `${timeline.epoch}:${firstTimelineSeq}` : null;

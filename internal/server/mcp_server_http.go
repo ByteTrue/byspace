@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -134,11 +135,11 @@ func (h *mcpServerHTTPHandler) serveMCP(w http.ResponseWriter, rq *http.Request)
 	}
 	kinds := mcpAcceptedKinds(auth)
 	var permissions []string
+	var credential *mcpStoredCredential
 	if len(kinds) == 0 {
 		permissions = append([]string(nil), auth.DefaultPermissions...)
 	} else {
 		token, hasToken := mcpBearerToken(rq)
-		var credential *mcpStoredCredential
 		if hasToken {
 			credential = r.credentials.authenticate(token, kinds)
 		}
@@ -164,6 +165,7 @@ func (h *mcpServerHTTPHandler) serveMCP(w http.ResponseWriter, rq *http.Request)
 		return
 	}
 	ctx := withMCPPermissions(rq.Context(), permissions)
+	ctx = context.WithValue(ctx, permissionCallerKey{}, r.externalPermissionCaller(credential))
 	r.serveStreamableMCP(w, rq.WithContext(ctx))
 }
 
