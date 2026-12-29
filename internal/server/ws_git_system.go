@@ -413,6 +413,11 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 	case "checkout.pull.request":
 		var refreshBranches bool
 		err := workspace.WithCheckoutMutation(ctx, base.Cwd, func() error {
+			release, err := s.reserveWorkspaceWriterStart("", base.Cwd)
+			if err != nil {
+				return errors.New("Cannot pull while the checkout is being archived.")
+			}
+			defer release()
 			pullErr := workspace.Pull(ctx, base.Cwd)
 			refs, nonRemote, fetchErr := workspace.FetchRemote(ctx, base.Cwd)
 			changed := len(refs) > 0 || nonRemote

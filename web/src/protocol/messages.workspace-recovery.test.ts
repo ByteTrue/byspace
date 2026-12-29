@@ -35,6 +35,7 @@ describe("workspace recovery protocol", () => {
       SessionInboundMessageSchema.parse({
         type: "workspace.recovery.restore.request",
         requestId: "restore-1",
+        expectedAction: "restore",
         workspaceId: "wks_15a1b5630ebaab33",
       }),
     ).toMatchObject({ type: "workspace.recovery.restore.request" });

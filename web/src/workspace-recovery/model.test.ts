@@ -72,10 +72,11 @@ describe("recoverWorkspaceSelection", () => {
     await recoverWorkspaceSelection({
       workspaceId: "workspace-1",
       agentId: "agent-1",
+      expectedAction: "unarchive",
       connection: {
         workspaceGit: {
-          restoreWorkspace: async (workspaceId) => {
-            operations.push(`workspace:${workspaceId}`);
+          restoreWorkspace: async ({ workspaceId, expectedAction: action }) => {
+            operations.push(`workspace:${workspaceId}:${action}`);
           },
         },
         agent: {
@@ -86,7 +87,7 @@ describe("recoverWorkspaceSelection", () => {
       },
     });
 
-    expect(operations).toEqual(["workspace:workspace-1", "agent:agent-1"]);
+    expect(operations).toEqual(["workspace:workspace-1:unarchive", "agent:agent-1"]);
   });
 
   it("propagates a restore failure without refreshing the agent", async () => {
@@ -96,10 +97,11 @@ describe("recoverWorkspaceSelection", () => {
       recoverWorkspaceSelection({
         workspaceId: "workspace-1",
         agentId: "agent-1",
+        expectedAction: "unarchive",
         connection: {
           workspaceGit: {
-            restoreWorkspace: async (workspaceId) => {
-              operations.push(`workspace:${workspaceId}`);
+            restoreWorkspace: async ({ workspaceId, expectedAction: action }) => {
+              operations.push(`workspace:${workspaceId}:${action}`);
               throw new Error("restore rejected");
             },
           },
@@ -111,6 +113,6 @@ describe("recoverWorkspaceSelection", () => {
         },
       }),
     ).rejects.toThrow("restore rejected");
-    expect(operations).toEqual(["workspace:workspace-1"]);
+    expect(operations).toEqual(["workspace:workspace-1:unarchive"]);
   });
 });

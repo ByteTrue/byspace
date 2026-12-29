@@ -349,10 +349,16 @@ func (s *Server) checkArchiveReview(ctx context.Context, plan store.ArchivePlan,
 }
 
 func (target worktreeCleanupTarget) checkRevision(ctx context.Context) error {
-	if target.checkout == "" {
+	if _, err := os.Stat(target.path); os.IsNotExist(err) {
 		return nil
 	}
-	if _, err := os.Stat(target.path); os.IsNotExist(err) {
+	if target.head.commit != "" {
+		head, err := readArchiveHead(ctx, target.path)
+		if err != nil || head != target.head {
+			return errReviewChanged
+		}
+	}
+	if target.checkout == "" {
 		return nil
 	}
 	current, _, err := inspectArchiveCheckout(ctx, target.path, true)

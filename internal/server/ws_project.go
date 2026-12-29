@@ -601,6 +601,7 @@ func (s *Server) handleDirectorySuggestions(ctx context.Context, sink frameSink,
 // operations, does teardown/recovery, or sends a response.
 func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) func() {
 	var req struct {
+		ExpectedAction   string `json:"expectedAction"`
 		ArchiveRequestID string `json:"archiveRequestId"`
 		Force            bool   `json:"force"`
 		RequestID        string `json:"requestId"`
@@ -637,6 +638,10 @@ func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, ms
 				ArchiveID:   archiveID,
 			})
 		}
+	} else if msgType == restoreOperation {
+		op := s.newWorkspaceOperation(restoreOperation, ids, false)
+		op.expectedAction = req.ExpectedAction
+		run = s.queueWorkspaceOperation(ctx, op, "")
 	} else {
 		run = s.reserveWorkspaceOperation(ctx, workspaceOperationKind(msgType), ids, req.Force, "", archiveID)
 	}
@@ -675,6 +680,9 @@ func (s *Server) handleWorkspaceMutation(ctx context.Context, sink frameSink, ms
 			if msgType == undoOperation {
 				_ = s.sendSessionMsg(ctx, sink, "workspace.archive.undo.response", resp)
 			} else {
+				if errors.Is(result.err, errRecoveryActionChanged) {
+					resp["actionChanged"] = true
+				}
 				_ = s.sendSessionMsg(ctx, sink, "workspace.recovery.restore.response", resp)
 			}
 		}
