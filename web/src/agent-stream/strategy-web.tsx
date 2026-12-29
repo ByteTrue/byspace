@@ -10,7 +10,6 @@ import React, {
 import { measureElement as measureVirtualElement, useVirtualizer } from "@tanstack/react-virtual";
 import { useIsFocused } from "@/platform/route-focus";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
-import { type AppSettings, useSettings } from "@/hooks/use-settings";
 import { Spinner } from "@/ui/spinner";
 import { useStableEvent } from "@/lib/use-stable-event";
 import { shouldAdjustScrollForVirtualRowResize } from "./web-virtualization";
@@ -48,7 +47,7 @@ interface HistoryStartPrependAnchor extends RowAnchor {
 }
 
 interface ReadingAnchor extends RowAnchor {
-  width: AppSettings["contentWidth"];
+  width: StreamRenderInput["contentWidth"];
 }
 
 type ScrollBehaviorLike = "auto" | "smooth";
@@ -278,6 +277,7 @@ function isScrollContainerOverscrolledPastBottom(
 function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: boolean }) {
   const {
     segments: inputSegments,
+    contentWidth,
     historyRowRevision,
     liveHeadRowRevision,
     boundary,
@@ -681,7 +681,6 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     scheduleStickToBottom();
   }, [cancelPendingStickToBottom, scheduleStickToBottom, scrollMessagesToBottom]);
 
-  const contentWidth = useSettings((settings) => settings.contentWidth);
   const readingAnchor = useRef<ReadingAnchor | null>(null);
 
   // Settings hides the retained workspace. Restore the row before the first
