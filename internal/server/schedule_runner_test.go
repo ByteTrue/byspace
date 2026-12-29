@@ -193,7 +193,11 @@ func TestScheduledRunKeepsItsWorkspaceWhenAsked(t *testing.T) {
 			t.Fatalf("before launch: %+v, %v", pending, err)
 		}
 		run := pending.Runs[len(pending.Runs)-1]
-		if run.Status != "running" || run.AgentID != nil || run.WorkspaceID == nil || workspaceByID(t, srv, *run.WorkspaceID).ScheduledRunID != run.ID {
+		awaitingAgent := run.Status == "running" && run.AgentID == nil
+		if !awaitingAgent || run.WorkspaceID == nil {
+			t.Fatalf("unexpected pending run: %+v", run)
+		}
+		if workspaceByID(t, srv, *run.WorkspaceID).ScheduledRunID != run.ID {
 			t.Fatalf("missing durable ownership before launch: %+v", run)
 		}
 		return launch(cfg)
@@ -217,14 +221,23 @@ func TestScheduledRunKeepsItsWorkspaceWhenAsked(t *testing.T) {
 		ws := workspaceByID(t, srv, *run.WorkspaceID)
 		wrongCheckout := ws.ProjectID != main.ProjectID || ws.Cwd != project
 		ownsFiles := ws.IsBySpaceOwnedDirectory || ws.IsBySpaceOwnedWorktree
-		if sessions[ws.WorkspaceID] != "" || ws.ScheduledRunID != run.ID || wrongCheckout || ownsFiles {
+		if sessions[ws.WorkspaceID] != "" || ws.ScheduledRunID != run.ID {
+			t.Fatalf("run %s reused workspace %+v", run.ID, ws)
+		}
+		if wrongCheckout || ownsFiles {
 			t.Fatalf("run %s has wrong checkout or ownership: %+v", run.ID, ws)
 		}
 		sessions[ws.WorkspaceID] = *run.AgentID
 	}
 	for id, agentID := range sessions {
 		agents, err := db.ListByWorkspace(id)
-		if err != nil || len(agents) != 1 || agents[0].ID != agentID || agents[0].ArchivedAt != nil || workspaceByID(t, srv, id).ArchivedAt != nil {
+		if err != nil || len(agents) != 1 {
+			t.Fatalf("workspace %s agents: %v, %v", id, agents, err)
+		}
+		if workspaceByID(t, srv, id).ArchivedAt != nil {
+			t.Fatalf("workspace %s archived", id)
+		}
+		if agents[0].ID != agentID || agents[0].ArchivedAt != nil {
 			t.Fatalf("workspace %s expected active agent %s, got %+v: %v", id, agentID, agents, err)
 		}
 	}
@@ -329,6 +342,14 @@ func TestScheduledRunFailures(t *testing.T) {
 	}
 
 	freshDir := t.TempDir()
+	stamp := "2026-01-01T00:00:00Z"
+	historical := store.WorkspaceRecord{
+		WorkspaceID: store.NewWorkspaceID(), Cwd: freshDir, Kind: "directory", IsBySpaceOwnedDirectory: true,
+		CreatedAt: stamp, UpdatedAt: stamp, ArchivedAt: &stamp,
+	}
+	if err := srv.store.UpsertWorkspace(historical); err != nil {
+		t.Fatal(err)
+	}
 	failingFresh, err := srv.schedules.Create(schedule.CreateInput{
 		Prompt:  "p",
 		Cadence: schedule.Cadence{Type: "cron", Expression: "0 9 * * *"},
@@ -340,6 +361,9 @@ func TestScheduledRunFailures(t *testing.T) {
 	gotFresh, err := srv.schedules.RunOnce(ctx, failingFresh.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if prior := workspaceByID(t, srv, historical.WorkspaceID); !prior.IsManagedDirectory() || prior.ArchivedAt == nil {
+		t.Fatalf("scheduled creation reassigned archived workspace: %+v", prior)
 	}
 	freshRun := gotFresh.Runs[0]
 	if freshRun.WorkspaceID == nil {

@@ -40,7 +40,9 @@ func (s *Server) scheduleHooks() schedule.Hooks {
 		ArchiveWorkspace: func(workspaceID string) error {
 			// Interrupted runs on startup: only archive isolated worktree run workspaces automatically;
 			// a local run can share a checkout whose Git kind is also worktree.
-			if ws, ok := s.workspaceRecord(workspaceID); !ok || ws.IsScheduledLocalRun() || ws.Kind != "worktree" {
+			ws, ok := s.workspaceRecord(workspaceID)
+			isolatedWorktree := ws.Kind == "worktree" && !ws.IsScheduledLocalRun()
+			if !ok || !isolatedWorktree {
 				return nil
 			}
 			_, err := s.archiveWorkspaces(context.Background(), []string{workspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
@@ -99,7 +101,7 @@ func (s *Server) executeScheduledRun(ctx context.Context, sched schedule.StoredS
 	id := mp.recordSnapshot().ID
 	agentID = &id
 	if err := run.RecordWorkspace(ws.WorkspaceID, agentID); err != nil {
-		return schedule.ExecutionResult{}, fmt.Errorf("record workspace %s for run %s: %w", ws.WorkspaceID, run.ID, err)
+		return schedule.ExecutionResult{}, fmt.Errorf("record agent %s for run %s: %w", id, run.ID, err)
 	}
 
 	canceled, err := s.runScheduledTurn(ctx, mp, sched.Prompt)
@@ -186,19 +188,18 @@ func (s *Server) createScheduleRunWorkspace(ctx context.Context, config schedule
 		ws, _, err := s.createWorktreeWorkspace(ctx, config.Cwd, workspace.WorktreeIntentInput{}, firstAgentContext)
 		return ws, err
 	}
+	var project store.ProjectRecord
 	var ws store.WorkspaceRecord
 	err := s.withWorktreeLifecycle(config.Cwd, func() error {
 		var err error
-		ws, err = s.store.CreateScheduledLocalWorkspace(config.Cwd, runID)
+		project, ws, err = s.store.CreateScheduledLocalWorkspaceWithProject(config.Cwd, runID)
 		return err
 	})
 	if err != nil {
 		return store.WorkspaceRecord{}, err
 	}
-	if project, ok := s.projectByID(ws.ProjectID); ok {
-		s.announceProject(project)
-		s.broadcastWorkspaceUpsertStatus(ws, project, createdWorkspaceStatusOverride(firstAgentContext))
-	}
+	s.announceProject(project)
+	s.broadcastWorkspaceUpsertStatus(ws, project, createdWorkspaceStatusOverride(firstAgentContext))
 	return ws, nil
 }
 
