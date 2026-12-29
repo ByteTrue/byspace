@@ -1584,6 +1584,46 @@ describe("DirectorySync session readiness", () => {
     }
   });
 
+  it("discards buffered prompts when access changes during a failed refresh", async () => {
+    const serverId = "revoked-permission";
+    const { connection, directory } = createDirectory(serverId);
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, connection, 1);
+    store.updateSessionServerInfo(serverId, { serverId, hostname: null, version: "test" });
+    const held = holdRejectedAgentFetch(connection);
+    try {
+      const refresh = directory.refreshAgents({ subscribe: {} });
+      await held.started;
+      const agent = projectAgentSnapshot(createAgent(serverId, "agent-1"));
+      connection.emit({
+        type: "agent_update",
+        payload: {
+          kind: "upsert",
+          agent: {
+            ...agent,
+            pendingPermissions: [
+              {
+                id: "occurrence",
+                provider: "codex",
+                name: "approval",
+                title: "Private",
+                kind: "tool",
+              },
+            ],
+          },
+        },
+      });
+      directory.invalidateAgentAccess();
+      held.reject(new Error("access changed"));
+      await expect(refresh).rejects.toThrow("access changed");
+      const session = useSessionStore.getState().sessions[serverId];
+      expect(session?.pendingPermissions.size).toBe(0);
+      expect(session?.agents.has("agent-1")).toBe(false);
+    } finally {
+      directory.dispose();
+    }
+  });
+
   it("replays buffered agent activity when a refresh fails in one session projection", async () => {
     const serverId = "refresh-failure-agent-activity-atomic";
     const { connection, directory } = createDirectory(serverId);

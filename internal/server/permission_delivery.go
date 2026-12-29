@@ -8,11 +8,24 @@ import (
 
 // Serialize protected delivery with the access-change notification on this
 // connection only. A snapshot blocked before delivery must not overtake it.
-func (s *Server) sendAgentFrame(ctx context.Context, sink frameSink, kind string, payload any) error {
+func (s *Server) sendAgentFrame(ctx context.Context, sink frameSink, kind string, payload any) (err error) {
+	if kind == "status" {
+		defer func() {
+			if err != nil {
+				_ = sink.Close(wsCloseServerShutdown, "Refresh session access")
+			}
+		}()
+	}
 	entry := s.connectionRegistry.record(sink)
 	if entry != nil {
-		entry.delivery.Lock()
-		defer entry.delivery.Unlock()
+		select {
+		case entry.delivery <- struct{}{}:
+			defer func() { <-entry.delivery }()
+		case <-entry.detached:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	live := s.sessionContextForSink(sink)
 	if captured, ok := requestSessionContextFrom(ctx); ok && captured.revision != live.revision && strings.HasSuffix(kind, ".response") {
@@ -27,7 +40,7 @@ func (s *Server) sendAgentFrame(ctx context.Context, sink frameSink, kind string
 		}
 		fields := maps.Clone(payload.(map[string]any))
 		fields["permissions"] = live.principal.Authorization().List()
-		fields["accessRevision"] = live.revision
+
 		return writeSessionMsg(ctx, sink, kind, fields)
 	}
 	authorizer := live.principal.Authorization()
@@ -60,7 +73,8 @@ func withoutPendingPermissions(kind string, payload any) any {
 			result := maps.Clone(fields)
 			snapshot := maps.Clone(agent)
 			snapshot["pendingPermissions"] = []any{}
-			if snapshot["attentionReason"] == AttentionReasonPermission {
+			reason, _ := snapshot["attentionReason"].(*string)
+			if reason != nil && *reason == AttentionReasonPermission || snapshot["attentionReason"] == AttentionReasonPermission {
 				snapshot["attentionReason"] = nil
 				snapshot["attentionTimestamp"] = nil
 				snapshot["requiresAttention"] = false

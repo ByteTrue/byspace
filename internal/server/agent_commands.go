@@ -328,7 +328,7 @@ func (c *commandPort) respondPermission(ctx context.Context, agentID, requestID 
 	var pending map[string]any
 	var rawID string
 	for _, p := range mp.session.PendingPermissions() {
-		if view := mp.permissions.project(p, false); view != nil && view["id"] == requestID {
+		if view := mp.permissions.project(p); view != nil && view["id"] == requestID {
 			pending = p
 			rawID, _ = p["id"].(string)
 			break
@@ -339,19 +339,32 @@ func (c *commandPort) respondPermission(ctx context.Context, agentID, requestID 
 	}
 	rec, err := s.store.GetAgent(agentID)
 	owner := mp.recordSnapshot()
-	if err != nil || rec == nil || !sameActiveSegment(rec, owner) || rec.WorkspaceID != owner.WorkspaceID || rec.Cwd != owner.Cwd {
+	if err != nil || rec == nil || rec.Internal || isClientHiddenAgent(*rec) || !sameActiveSegment(rec, owner) || rec.WorkspaceID != owner.WorkspaceID || rec.Cwd != owner.Cwd {
 		return errors.New("Request is no longer pending")
 	}
 	if actor != "" && !canAnswerQuestion(actor, *rec, pending, response) {
 		return errors.New("Only the user can decide this permission request")
 	}
-	if !mp.permissions.claim(rawID, requestID, func() bool {
-		return ctx.Err() == nil && caller.current != nil && caller.current(*rec) && s.runtimeForRead(agentID) == mp && !mp.closing.Load()
-	}) {
+	if !mp.permissions.claim(rawID, requestID) {
+		return errors.New("Request is no longer pending")
+	}
+	if ctx.Err() != nil || s.runtimeForRead(agentID) != mp || mp.closing.Load() || caller.current == nil || !caller.current(*rec) {
+		mp.permissions.finish(rawID, requestID, true)
 		return errors.New("Request is no longer pending")
 	}
 	delete(response, "metadata")
-	if err := mp.session.RespondToPermission(rawID, response); err != nil {
+	if metadata, ok := pending["metadata"].(map[string]any); ok && metadata["requirementId"] != nil {
+		response["metadata"] = map[string]any{"requirementId": metadata["requirementId"]}
+	}
+	if adapter, ok := mp.session.(interface {
+		RespondToPendingPermission(string, map[string]any, map[string]any) error
+	}); ok {
+		err = adapter.RespondToPendingPermission(rawID, response, pending)
+	} else {
+		err = mp.session.RespondToPermission(rawID, response)
+	}
+	delete(response, "metadata")
+	if err != nil {
 		mp.permissions.finish(rawID, requestID, true)
 		return err
 	}

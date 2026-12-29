@@ -3540,7 +3540,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 
 		case "extension_ui_request":
 			mp.turns.notify()
-			if perm := mp.permissions.project(pi.MapExtensionUIRequestToPermission(ev), true); perm != nil {
+			if perm := mp.extensionPermission(pi.MapExtensionUIRequestToPermission(ev)); perm != nil {
 				s.chief.receivePermission(mp, perm, nowStr)
 				// Two consumers: the timeline renders an inline card from the agent_stream
 				// event, and the permission modal listens for the dedicated
@@ -3717,7 +3717,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			// timeline renders an inline card from agent_stream, and the modal listens for the dedicated
 			// agent.permission.requested. Handling only pi's shape left every other provider's modal empty.
 			request, _ := ev["request"].(map[string]any)
-			if request = mp.permissions.project(request, true); request != nil {
+			if request = mp.permissions.project(request); request != nil {
 				s.chief.receivePermission(mp, request, nowStr)
 				s.broadcastSessionMsg("agent_stream", map[string]any{
 					"agentId":   rec.ID,
@@ -3738,6 +3738,9 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 
 		case "permission_resolved":
 			rawID, _ := ev["requestId"].(string)
+			if mp.pendingCard(rawID) != nil {
+				break
+			}
 			requestID := mp.permissions.finish(rawID, "", false)
 			if requestID != "" {
 				s.broadcastSessionMsg("agent_stream", map[string]any{

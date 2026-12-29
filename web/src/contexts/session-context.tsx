@@ -14,6 +14,7 @@ import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { type Agent, daemonServerInfoFromPayload, useSessionStore } from "@/stores/session-store";
 import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
+import { buildWorkspaceAgentActivityIndex } from "@/utils/workspace-agent-activity";
 import { sendOsNotification } from "@/push-notifications/os-notifications";
 import { getIsAppActivelyVisible } from "@/platform/app-visibility";
 import { derivePendingPermissionKey } from "@/utils/agent-snapshots";
@@ -57,12 +58,17 @@ function forgetPrompts(serverId: string, connection: DaemonConnection) {
   useSessionStore.setState((state) => {
     const session = state.sessions[serverId];
     if (!session || (session.connection && session.connection !== connection)) return state;
+    const agents = withoutPromptDetails(session.agents);
     return {
       sessions: {
         ...state.sessions,
         [serverId]: {
           ...session,
-          agents: withoutPromptDetails(session.agents),
+          agents,
+          workspaceAgentActivity: buildWorkspaceAgentActivityIndex(
+            agents,
+            session.workspaceAgentActivity,
+          ),
           agentDetails: withoutPromptDetails(session.agentDetails),
           pendingPermissions: new Map(),
         },
@@ -280,7 +286,10 @@ function SessionProviderInternal({
       const serverInfo = parseServerInfoStatusPayload(message.payload);
       if (serverInfo) {
         const canRead = serverInfo.permissions?.includes("workspace.read") ?? false;
-        if (!canRead || serverInfo.scopeChanged) forgetPrompts(serverId, connection);
+        if (!canRead || serverInfo.scopeChanged || !hadRead) {
+          runtime.invalidateAgentAccess(serverId);
+          forgetPrompts(serverId, connection);
+        }
         if (canRead && (serverInfo.scopeChanged || !hadRead)) {
           void runtime.refreshAgentDirectory({ serverId }).catch(() => {
             /* Keep inaccessible prompts cleared until a fresh directory arrives. */

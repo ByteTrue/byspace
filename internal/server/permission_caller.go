@@ -2,7 +2,7 @@ package server
 
 import (
 	"context"
-	"time"
+	"strings"
 
 	"github.com/ByteTrue/byspace/internal/authz"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -22,6 +22,13 @@ type permissionCallerKey struct{}
 func (s *Server) wsPermissionCaller(ctx context.Context, sink frameSink) permissionCaller {
 	captured := s.requestSessionContext(ctx, sink)
 	actor, _ := s.verifiedChiefActor(sink, "", false)
+	if captured.principal.AuthMethod() == "agent_credential" {
+		id, valid := strings.CutPrefix(captured.principal.ID(), "agent:")
+		if !valid || id == "" || (actor != "" && actor != id) {
+			return permissionCaller{}
+		}
+		actor = id
+	}
 	return permissionCaller{actor: actor, current: func(rec store.AgentRecord) bool {
 		if !captured.admitted || captured.revision == 0 {
 			return false
@@ -30,13 +37,34 @@ func (s *Server) wsPermissionCaller(ctx context.Context, sink frameSink) permiss
 			return false
 		}
 		s.mu.Lock()
-		defer s.mu.Unlock()
-		if !s.connections[sink] || s.sinkAgentIDs[sink] != actor {
+		connected, bound := s.connections[sink], s.sinkAgentIDs[sink]
+		s.mu.Unlock()
+		if !connected || (bound != "" && bound != actor) {
 			return false
 		}
-		live, ok := s.connectionRegistry.snapshot(sink)
-		return ok && live.admitted && live.revision == captured.revision && live.principal.Authorization().AllowsInbound(answerOperation)
+		return s.currentDecisionAccess(sink, captured, true)
 	}}
+}
+
+// An account mutation is committed before its effect reaches the registry.
+// Validate the same connection on either side of the committed-change check.
+func (s *Server) currentDecisionAccess(sink frameSink, captured SessionContext, protected bool) bool {
+	live, ok := s.connectionRegistry.snapshot(sink)
+	if !ok || !live.admitted || live.revision != captured.revision {
+		return false
+	}
+	if s.access != nil && !s.access.changesApplied() {
+		return false
+	}
+	latest, ok := s.connectionRegistry.snapshot(sink)
+	if !ok || latest.revision != live.revision {
+		return false
+	}
+	auth := live.principal.Authorization()
+	if protected {
+		return auth.AllowsInbound(answerOperation)
+	}
+	return auth.Has("workspace.write")
 }
 
 func mcpPermissionCaller(actor string, allowed func(string) bool) permissionCaller {
@@ -81,25 +109,7 @@ func (r *mcpServerRuntime) externalPermissionCaller(credential *mcpStoredCredent
 		if credential == nil {
 			return len(kinds) == 0 && authz.New(auth.DefaultPermissions).AllowsInbound(operation)
 		}
-		if _, ok := kinds[credential.AuthKind]; !ok {
-			return false
-		}
-		credentials := r.credentials
-		credentials.mu.Lock()
-		defer credentials.mu.Unlock()
-		for _, entry := range credentials.raw {
-			stored := parseStoredMCPCredential(entry)
-			if stored == nil || stored.ID != credential.ID || stored.SecretHash != credential.SecretHash || stored.AuthKind != credential.AuthKind {
-				continue
-			}
-			if stored.ExpiresAt != nil {
-				expiry, err := time.Parse(time.RFC3339Nano, *stored.ExpiresAt)
-				if err != nil || !expiry.After(credentials.now()) {
-					return false
-				}
-			}
-			return authz.New(stored.Permissions).AllowsInbound(operation)
-		}
-		return false
+		stored := r.credentials.current(credential, kinds)
+		return stored != nil && authz.New(stored.Permissions).AllowsInbound(operation)
 	})
 }

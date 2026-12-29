@@ -837,6 +837,11 @@ func (r *mcpServerRuntime) mcpRespondToPermission(ctx context.Context, permissio
 	if behavior != "allow" && behavior != "deny" {
 		return nil, errors.New("Invalid permission response")
 	}
+	resolved, rec, err := r.mcpResolveAgentID(agentID)
+	if err != nil || rec == nil || !strings.HasPrefix(strings.ToLower(resolved), strings.ToLower(agentID)) {
+		return nil, errors.New("Request is no longer pending")
+	}
+	agentID = resolved
 	timeoutCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	caller, _ := ctx.Value(permissionCallerKey{}).(permissionCaller)

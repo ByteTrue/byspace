@@ -1494,8 +1494,16 @@ func (s *CodexSession) PendingPermissions() []map[string]any {
 }
 
 func (s *CodexSession) RespondToPermission(requestID string, resp map[string]any) error {
+	return s.RespondToPendingPermission(requestID, resp, nil)
+}
+
+func (s *CodexSession) RespondToPendingPermission(requestID string, resp, expected map[string]any) error {
 	s.mu.Lock()
 	pending := s.pendingPermissions[requestID]
+	if expected != nil && !sdk.SamePermission(expected, pending) {
+		s.mu.Unlock()
+		return fmt.Errorf("permission changed")
+	}
 	if pending["kind"] == "plan" {
 		s.mu.Unlock()
 		return s.resolveCodexPlanApproval(requestID, resp, pending)

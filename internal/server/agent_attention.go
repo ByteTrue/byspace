@@ -101,15 +101,8 @@ func (s *Server) clearClientAttention(ctx context.Context, sink frameSink, agent
 		if checker != nil && !checker.allowsAgentRecord(*rec) {
 			return false
 		}
-		live, ok := s.connectionRegistry.snapshot(sink)
-		if !ok || !live.admitted || live.revision != captured.revision {
-			return false
-		}
-		auth := live.principal.Authorization()
-		if rec.AttentionReason != nil && *rec.AttentionReason == AttentionReasonPermission {
-			return auth.AllowsInbound(answerOperation)
-		}
-		return auth.Has("workspace.write")
+		protected := rec.AttentionReason != nil && *rec.AttentionReason == AttentionReasonPermission
+		return s.currentDecisionAccess(sink, captured, protected)
 	})
 }
 func (s *Server) clearAttentionWhen(agentID string, allowed func(*store.AgentRecord) bool) (bool, error) {

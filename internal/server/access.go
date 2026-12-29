@@ -197,6 +197,12 @@ func (a *accessService) recordChangeLocked(effect accessEffect) *accessChange {
 	return change
 }
 
+func (a *accessService) changesApplied() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.commits) == 0
+}
+
 func (a *accessService) currentRevision() uint64 {
 	a.mu.Lock()
 	defer a.mu.Unlock()

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/authz"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/coder/websocket"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -52,6 +53,48 @@ func visiblePermission(t *testing.T, ctx context.Context, ws *websocket.Conn, id
 func answerTestPermission(id, handle string) map[string]any {
 	return map[string]any{"type": "agent.permission.respond.request", "requestId": handle, "agentId": id, "response": map[string]any{"behavior": "allow"}}
 }
+func TestPermissionReplacementBeforeAnnouncement(t *testing.T) {
+	s, ctx, url := openAuthorizationTestServer(t)
+	owner := dialOpenSession(t, ctx, url, "owner")
+	_, p := seedPermission(t, s, "worker")
+	first := visiblePermission(t, ctx, owner, "worker")
+	p.mu.Lock()
+	p.perms = []map[string]any{{"id": "reused", "kind": "tool", "provider": "codex", "name": "example", "title": "fixture-only"}}
+	p.mu.Unlock()
+	sendSessionFrame(t, ctx, owner, answerTestPermission("worker", first))
+	readSessionResponseForRequest(t, ctx, owner, "rpc_error", first)
+	second := visiblePermission(t, ctx, owner, "worker")
+	p.emit(map[string]any{"type": "permission_resolved", "requestId": "reused"})
+	if second == first || visiblePermission(t, ctx, owner, "worker") != second {
+		t.Fatal("late settlement superseded a new occurrence")
+	}
+}
+
+func TestPermissionRoutedActorCannotApproveTool(t *testing.T) {
+	s, _, sink := newQuestionResponseFixture(t, "running", "ask")
+	principal := newPrincipal("agent:other", "", "", "", "agent_credential", agentCredentialPermissions, nil).withPermissionCeiling(agentCredentialPermissions)
+	s.connectionRegistry.update(sink, newAdmittedSessionContext(principal))
+	handle := permissionTestHandle(s, questionResponseAgentID, "ask")
+	s.handleAgentPermissionResponse(t.Context(), sink, request(t, answerTestPermission(questionResponseAgentID, handle)))
+	if len(s.runtimeForRead(questionResponseAgentID).session.PendingPermissions()) != 1 {
+		t.Fatal("routed principal became owner")
+	}
+}
+
+func TestPermissionBadgeRedactedFromWriteSnapshots(t *testing.T) {
+	reason := AttentionReasonPermission
+	snapshot := map[string]any{"attentionReason": &reason, "requiresAttention": true, "attentionTimestamp": "now", "pendingPermissions": []any{"private"}}
+	for _, kind := range []string{"agent.resume.response", "agent.import.response", "agent.create.response", "agent.cancel.response"} {
+		if !authz.New([]string{"workspace.write"}).AllowsOutbound(kind) {
+			t.Fatalf("missing write acknowledgement %s", kind)
+		}
+		result := withoutPendingPermissions(kind, map[string]any{"agent": snapshot}).(map[string]any)["agent"].(map[string]any)
+		if result["requiresAttention"] != false || result["attentionReason"] != nil || result["attentionTimestamp"] != nil || len(result["pendingPermissions"].([]any)) != 0 {
+			t.Fatal(kind)
+		}
+	}
+}
+
 func TestPermissionOccurrenceCannotBeReplayed(t *testing.T) {
 	s, ctx, url := openAuthorizationTestServer(t)
 	owner := dialOpenSession(t, ctx, url, "owner")
@@ -89,7 +132,7 @@ func (p *blockedPermission) PendingPermissions() []map[string]any {
 }
 
 func TestPermissionRevocationBeforeAdmission(t *testing.T) {
-	for _, drop := range []string{"read", "write", "scope"} {
+	for _, drop := range []string{"read", "write", "scope", "committed"} {
 		t.Run(drop, func(t *testing.T) {
 			s, ctx, url := openAuthorizationTestServer(t)
 			owner := dialOpenSession(t, ctx, url, "owner")
@@ -111,6 +154,17 @@ func TestPermissionRevocationBeforeAdmission(t *testing.T) {
 			gate := p
 			release := sync.OnceFunc(func() { close(gate.release) })
 			defer release()
+			committed, apply := make(chan struct{}), make(chan struct{})
+			finish := sync.OnceFunc(func() { close(apply) })
+			defer finish()
+			if drop == "committed" {
+				s.accessControl.beforeApply = func(change *accessChange) {
+					if effect, ok := change.effect.(accountUpdateEffect); ok && effect.permissionsChanged {
+						close(committed)
+						<-apply
+					}
+				}
+			}
 			gate.armed.Store(true)
 			sendSessionFrame(t, ctx, device, answerTestPermission("worker", handle))
 			awaitSignal(t, gate.entered, "permission check")
@@ -122,7 +176,11 @@ func TestPermissionRevocationBeforeAdmission(t *testing.T) {
 					keep = "workspace.read"
 				}
 				sendSessionFrame(t, ctx, owner, map[string]any{"type": "access.account.update.request", "requestId": "edit", "accountId": account, "permissions": []string{"daemon.read", keep}})
-				readSessionResponseForRequest(t, ctx, owner, "access.account.update.response", "edit")
+				if drop == "committed" {
+					awaitSignal(t, committed, "committed revocation")
+				} else {
+					readSessionResponseForRequest(t, ctx, owner, "access.account.update.response", "edit")
+				}
 			}
 			release()
 			for {
@@ -136,6 +194,10 @@ func TestPermissionRevocationBeforeAdmission(t *testing.T) {
 				if result, ok := matchSessionFrame(data, "rpc_error", ""); ok && result["requestId"] == handle {
 					break
 				}
+			}
+			if drop == "committed" {
+				finish()
+				readSessionResponseForRequest(t, ctx, owner, "access.account.update.response", "edit")
 			}
 			if len(p.PendingPermissions()) != 1 || len(other.PendingPermissions()) != 1 {
 				t.Fatal("stale client affected a pending request")

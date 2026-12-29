@@ -165,7 +165,8 @@ func requestSessionContextFrom(ctx context.Context) (SessionContext, bool) {
 }
 
 type connectionRecord struct {
-	delivery sync.Mutex
+	delivery chan struct{}
+	detached chan struct{}
 	context  SessionContext
 	cleanups []func()
 }
@@ -218,7 +219,7 @@ func (r *connectionRegistry) register(sink frameSink, context *SessionContext) b
 	snapshot := context.Snapshot()
 	r.revision++
 	snapshot.revision = r.revision
-	r.entries[sink] = &connectionRecord{context: snapshot}
+	r.entries[sink] = &connectionRecord{context: snapshot, delivery: make(chan struct{}, 1), detached: make(chan struct{})}
 	return true
 }
 
@@ -295,6 +296,7 @@ func (r *connectionRegistry) detach(sink frameSink) []func() {
 		return nil
 	}
 	delete(r.entries, sink)
+	close(entry.detached)
 	callbacks := append([]func(){}, entry.cleanups...)
 	r.mu.Unlock()
 	return callbacks

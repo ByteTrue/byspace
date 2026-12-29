@@ -72,6 +72,7 @@ type MuseSession struct {
 	nextSub             int
 	finish              chan struct{}
 	closed              bool
+	pendingCards        map[string]map[string]any
 	pendingQuestions    map[string]map[string]any
 	pendingPermissions  map[string]map[string]any
 	pendingResponses    map[string]*musePermissionResponse
@@ -399,6 +400,7 @@ func (s *MuseSession) processMuseNotification(method string, raw any) {
 			request := normalizeMuseQuestion(params)
 			s.mu.Lock()
 			s.pendingQuestions[id] = params
+			s.keepPendingCard(id, request)
 			callbacks := s.subsValues()
 			s.mu.Unlock()
 			for _, fn := range callbacks {
@@ -427,6 +429,7 @@ func (s *MuseSession) processMuseNotification(method string, raw any) {
 			}
 			request := normalizeMuseApproval(params)
 			s.pendingPermissions[id] = params
+			s.keepPendingCard(id, request)
 			callbacks := s.subsValues()
 			s.mu.Unlock()
 			for _, fn := range callbacks {
@@ -1190,15 +1193,28 @@ func (s *MuseSession) GetCommands(ctx context.Context) ([]sdk.SlashCommand, erro
 	s.mu.Unlock()
 	return append([]sdk.SlashCommand(nil), commands...), nil
 }
+func (s *MuseSession) keepPendingCard(id string, card map[string]any) {
+	if s.pendingCards == nil {
+		s.pendingCards = make(map[string]map[string]any)
+	}
+	s.pendingCards[id] = card
+}
+
 func (s *MuseSession) PendingPermissions() []map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]map[string]any, 0, len(s.pendingPermissions)+len(s.pendingQuestions))
-	for _, p := range s.pendingPermissions {
-		out = append(out, normalizeMuseApproval(p))
+	for id, p := range s.pendingPermissions {
+		if s.pendingCards[id] == nil {
+			s.keepPendingCard(id, normalizeMuseApproval(p))
+		}
+		out = append(out, s.pendingCards[id])
 	}
-	for _, p := range s.pendingQuestions {
-		out = append(out, normalizeMuseQuestion(p))
+	for id, p := range s.pendingQuestions {
+		if s.pendingCards[id] == nil {
+			s.keepPendingCard(id, normalizeMuseQuestion(p))
+		}
+		out = append(out, s.pendingCards[id])
 	}
 	return out
 }
@@ -1213,6 +1229,14 @@ func (s *MuseSession) RespondToPermission(id string, resp map[string]any) error 
 }
 
 func (s *MuseSession) respondToPermission(ctx context.Context, id string, resp map[string]any) error {
+	return s.replyPending(ctx, id, resp, nil)
+}
+func (s *MuseSession) RespondToPendingPermission(id string, resp, expected map[string]any) error {
+	ctx, cancel := context.WithTimeout(context.Background(), musePermissionAdmissionTimeout)
+	defer cancel()
+	return s.replyPending(ctx, id, resp, expected)
+}
+func (s *MuseSession) replyPending(ctx context.Context, id string, resp, expected map[string]any) error {
 	encoded, err := json.Marshal(resp)
 	if err != nil {
 		return fmt.Errorf("invalid Muse permission response: %w", err)
@@ -1225,7 +1249,7 @@ func (s *MuseSession) respondToPermission(ctx context.Context, id string, resp m
 	s.mu.Lock()
 	question, isQuestion := s.pendingQuestions[id]
 	approval, isApproval := s.pendingPermissions[id]
-	if !isQuestion && !isApproval {
+	if !isQuestion && !isApproval || expected != nil && !sdk.SamePermission(s.pendingCards[id], expected) {
 		s.mu.Unlock()
 		return errors.New("unknown Muse permission")
 	}
@@ -1337,6 +1361,7 @@ func (s *MuseSession) resolveMusePermission(id string, question bool) {
 		return
 	}
 	delete(pending, id)
+	delete(s.pendingCards, id)
 	// Native settlement may race the command acknowledgement on the reader.
 	// Preserve the user's actual decision while it is in flight.
 	var resolution map[string]any

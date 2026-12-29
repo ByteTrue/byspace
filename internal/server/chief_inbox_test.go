@@ -22,7 +22,7 @@ type inboxSession struct {
 	providers.ManagedSession
 	emit        func(map[string]any)
 	prompts     chan string
-	permission  atomic.Pointer[string]
+	permission  atomic.Pointer[map[string]any]
 	onFinalText func()
 	onTimeout   func() string
 }
@@ -151,13 +151,14 @@ func TestChiefInboxHandlesNextBatchSeparately(t *testing.T) {
 
 func (s *inboxSession) PendingPermissions() []map[string]any {
 	if id := s.permission.Load(); id != nil {
-		return []map[string]any{{"id": *id}}
+		return []map[string]any{*id}
 	}
 	return nil
 }
 func (s *inboxSession) request(id string) {
-	s.permission.Store(&id)
-	s.emit(map[string]any{"type": "permission_requested", "request": map[string]any{"id": id, "kind": "approval"}})
+	card := map[string]any{"id": id, "kind": "approval"}
+	s.permission.Store(&card)
+	s.emit(map[string]any{"type": "permission_requested", "request": card})
 }
 func (s *inboxSession) RespondToPermission(id string, _ map[string]any) error {
 	s.permission.Store(nil)

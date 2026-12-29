@@ -1066,9 +1066,15 @@ func (s *OpenCodeSession) respondToOpenCodePermission(requestID string, response
 }
 
 func (s *OpenCodeSession) respondToOpenCodePermissionContext(ctx context.Context, requestID string, response map[string]any) error {
+	return s.replyPending(ctx, requestID, response, nil)
+}
+func (s *OpenCodeSession) RespondToPendingPermission(requestID string, response, expected map[string]any) error {
+	return s.replyPending(context.Background(), requestID, response, expected)
+}
+func (s *OpenCodeSession) replyPending(ctx context.Context, requestID string, response, expected map[string]any) error {
 	s.mu.Lock()
 	pending := s.pendingPermissions[requestID]
-	if pending == nil || s.closed || pending.replying {
+	if pending == nil || s.closed || pending.replying || expected != nil && !sdk.SamePermission(expected, pending.card) {
 		s.mu.Unlock()
 		return fmt.Errorf("no available OpenCode permission %q", requestID)
 	}

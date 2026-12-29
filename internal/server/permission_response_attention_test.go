@@ -68,7 +68,7 @@ func permissionTestHandle(srv *Server, id, raw string) string {
 	mp := srv.runtimeForRead(id)
 	for _, p := range mp.session.PendingPermissions() {
 		if p["id"] == raw {
-			return mp.permissions.project(p, false)["id"].(string)
+			return mp.permissions.project(p)["id"].(string)
 		}
 	}
 	return raw

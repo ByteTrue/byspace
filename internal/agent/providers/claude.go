@@ -1257,10 +1257,14 @@ func (s *ClaudeSession) PendingPermissions() []map[string]any {
 }
 
 func (s *ClaudeSession) RespondToPermission(requestID string, resp map[string]any) error {
+	return s.RespondToPendingPermission(requestID, resp, nil)
+}
+
+func (s *ClaudeSession) RespondToPendingPermission(requestID string, resp, expected map[string]any) error {
 	s.mu.Lock()
 	pending := s.pendingPermissions[requestID]
 	s.mu.Unlock()
-	if pending == nil {
+	if pending == nil || expected != nil && !sdk.SamePermission(expected, pending) {
 		return fmt.Errorf("no pending Claude permission request with id %q", requestID)
 	}
 	if err := s.proc.SendRaw(map[string]any{
@@ -1273,7 +1277,9 @@ func (s *ClaudeSession) RespondToPermission(requestID string, resp map[string]an
 		return err
 	}
 	s.mu.Lock()
-	delete(s.pendingPermissions, requestID)
+	if sdk.SamePermission(s.pendingPermissions[requestID], pending) {
+		delete(s.pendingPermissions, requestID)
+	}
 	s.mu.Unlock()
 	s.emitClaudePermissionResolved(requestID, pending, resp)
 	return nil

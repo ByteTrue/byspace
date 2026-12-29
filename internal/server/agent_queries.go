@@ -256,7 +256,7 @@ func (q *queryPort) pendingPermissions() map[string]any {
 			continue
 		}
 		rec := mp.recordSnapshot()
-		if rec.ArchivedAt != nil {
+		if rec.ArchivedAt != nil || rec.Internal || isClientHiddenAgent(rec) {
 			continue
 		}
 		payload := s.buildAgentSnapshotPayload(rec)

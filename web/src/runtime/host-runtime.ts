@@ -3509,6 +3509,10 @@ export class HostRuntimeStore {
     ).then(() => undefined);
   }
 
+  invalidateAgentAccess(serverId: string) {
+    this.directorySyncByServer.get(serverId)?.invalidateAgentAccess();
+  }
+
   async refreshAgentDirectory(
     input: AgentDirectoryRefreshInput,
   ): Promise<RefreshAgentDirectoryResult> {
