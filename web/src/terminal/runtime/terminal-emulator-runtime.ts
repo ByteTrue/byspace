@@ -1,7 +1,8 @@
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { FitAddon } from "@xterm/addon-fit";
 import { ImageAddon } from "@xterm/addon-image";
-import { SearchAddon } from "@xterm/addon-search";
+import { darkTheme } from "@/styles/theme";
+import { SearchAddon, type ISearchResultChangeEvent } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
@@ -275,6 +276,16 @@ function withOverviewRulerBorderHidden(theme: ITheme): ITheme {
   };
 }
 
+export type TerminalFindDirection = "next" | "previous" | "incremental";
+
+interface TerminalFindRequest {
+  query: string;
+  direction: TerminalFindDirection;
+  onResult: (result: ISearchResultChangeEvent) => void;
+}
+
+export const TERMINAL_FIND_LIMIT = 20_000;
+
 export class TerminalEmulatorRuntime {
   private callbacks: TerminalEmulatorRuntimeCallbacks = {};
   private pendingModifiers: PendingTerminalModifiers = {
@@ -283,6 +294,8 @@ export class TerminalEmulatorRuntime {
     alt: false,
   };
   private terminal: Terminal | null = null;
+  private searchAddon: SearchAddon | null = null;
+  private movingFindFocus = false;
   private fitAddon: FitAddon | null = null;
   private fitAndEmitResize: ((input?: TerminalResizeRequest) => void) | null = null;
   private lastSize: { rows: number; cols: number } | null = null;
@@ -514,7 +527,6 @@ export class TerminalEmulatorRuntime {
         },
       }),
     );
-    terminal.loadAddon(new SearchAddon({ highlightLimit: 20_000 }));
     terminal.loadAddon(new ClipboardAddon());
     try {
       terminal.loadAddon(new LigaturesAddon());
@@ -658,6 +670,10 @@ export class TerminalEmulatorRuntime {
     fitAndEmitResize({ forceRefresh: true, shouldClaim: false });
 
     const inputDisposable = terminal.onData((data) => {
+      // DECSET 1004 reports DOM focus transfers as input. Find stays inside this pane.
+      const focusReport = data === "\x1b[I" || data === "\x1b[O";
+      const localTransfer = this.movingFindFocus && focusReport;
+      if (localTransfer) return;
       if (this.outputPipeline.inputSuppressed) {
         return;
       }
@@ -1013,6 +1029,49 @@ export class TerminalEmulatorRuntime {
     this.refreshVisibleRows();
   }
 
+  focusFind(field: HTMLInputElement | null): void {
+    this.movingFindFocus = true;
+    try {
+      if (field) field.focus();
+      else this.focus();
+    } finally {
+      this.movingFindFocus = false;
+    }
+  }
+
+  find({ query, direction, onResult }: TerminalFindRequest): void {
+    const terminal = this.terminal;
+    if (!terminal) return;
+    if (!this.searchAddon) {
+      this.searchAddon = new SearchAddon({ highlightLimit: TERMINAL_FIND_LIMIT });
+      terminal.loadAddon(this.searchAddon);
+      this.searchAddon.onDidChangeResults(onResult);
+    }
+    const theme = terminal.options.theme;
+    const match = theme?.yellow ?? darkTheme.colors.terminal.yellow;
+    const active = theme?.blue ?? darkTheme.colors.terminal.blue;
+    const incremental = direction === "incremental";
+    const options = {
+      incremental,
+      decorations: {
+        matchBorder: match,
+        matchOverviewRuler: match,
+        activeMatchBorder: active,
+        activeMatchColorOverviewRuler: active,
+      },
+    };
+    if (direction === "next") this.searchAddon.findNext(query, options);
+    else this.searchAddon.findPrevious(query, options);
+  }
+
+  clearFind(): void {
+    if (!this.searchAddon) return;
+    // Disposal also cancels pending highlight refreshes after output or resize.
+    this.searchAddon.dispose();
+    this.searchAddon = null;
+    this.terminal?.clearSelection();
+  }
+
   focus(input?: { forceRefocus?: boolean }): void {
     const terminal = this.terminal;
     if (!terminal) {
@@ -1073,6 +1132,7 @@ export class TerminalEmulatorRuntime {
     if (window.__byspaceTerminal === this.terminal) {
       window.__byspaceTerminal = undefined;
     }
+    this.searchAddon = null;
     this.terminal = null;
     this.fitAddon = null;
     this.fitAndEmitResize = null;

@@ -629,6 +629,10 @@ export const en = {
       },
     },
     terminal: {
+      find: "Find in terminal",
+      findPrevious: "Previous match",
+      findNext: "Next match",
+      findClose: "Close Find",
       hostDisconnected: "Host is not connected",
       unableToSubscribe: "Unable to subscribe to terminal",
       clipboardImageTooLarge: "Clipboard image is too large (max 50 MiB)",

@@ -2,6 +2,7 @@
 // (stream attach and replay, size claims, focus, keys and modifiers, paste, copy, local file links,
 // the phone's key rows); the view is DOM and Tailwind.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/terminal-pane.py; edit it directly.
+import { TerminalFind } from "./terminal-find";
 import { Toggle } from "@/ui/toggle";
 import { Button } from "@/ui/button";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
@@ -268,6 +269,7 @@ export function TerminalPane({
   const [isKeyboardToggleVisible, setIsKeyboardToggleVisible] = useState(false);
   const [focusRequestToken, setFocusRequestToken] = useState(0);
   const [resizeRequestToken, setResizeRequestToken] = useState(0);
+  const findRef = useRef<HTMLDivElement>(null);
   const emulatorRef = useRef<TerminalEmulatorHandle>(null);
   const terminalIdRef = useRef<string>(terminalId);
   const resumeAnchorRef = useRef<{
@@ -378,7 +380,8 @@ export function TerminalPane({
     const focusKey = `${scopeKey}:${terminalId}`;
     if (lastAutoFocusKeyRef.current !== focusKey) {
       lastAutoFocusKeyRef.current = focusKey;
-      requestTerminalFocus();
+      // Clicking an open Find field can itself activate this split.
+      if (!findRef.current?.contains(document.activeElement)) requestTerminalFocus();
     }
   }, [isMobile, isPaneFocused, isWorkspaceFocused, requestTerminalFocus, scopeKey, terminalId]);
 
@@ -1079,6 +1082,9 @@ export function TerminalPane({
     terminalStreamKey,
   });
 
+  const ready = !streamError && !showLoadingOverlay && isTerminalRendererReady;
+  const canFind = isTerminalPresented && isPaneFocused && ready;
+
   if (!connection || !isConnected) {
     return (
       <div className="flex flex-1 items-center justify-center px-4">
@@ -1091,7 +1097,11 @@ export function TerminalPane({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" style={containerStyle}>
-      <div className="relative flex min-h-0 flex-1 flex-col" style={outputStyle}>
+      <div
+        data-testid="terminal-output"
+        className="relative flex min-h-0 flex-1 flex-col"
+        style={outputStyle}
+      >
         <div className="flex min-h-0 flex-1 flex-col">
           <TerminalEmulator
             ref={emulatorRef}
@@ -1124,6 +1134,13 @@ export function TerminalPane({
             resizeRequestToken={resizeRequestToken}
           />
         </div>
+
+        <TerminalFind
+          ref={findRef}
+          key={terminalStreamKey}
+          terminal={emulatorRef}
+          active={canFind}
+        />
 
         {showLoadingOverlay ? (
           <div
