@@ -13,7 +13,8 @@ export function SettingsVisit() {
 
   // A restored page still displays its own Host, but Back must not replay an old choice.
   useLayoutEffect(() => {
-    if (routedHost && action !== "POP") selectHost(routedHost);
+    const isNewHostNavigation = routedHost && action !== "POP";
+    if (isNewHostNavigation) selectHost(routedHost);
   }, [action, key, routedHost, selectHost]);
 
   return <Outlet context={selection} />;
