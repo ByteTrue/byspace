@@ -321,9 +321,10 @@ function composerKeyPress(
   event: WebTextInputKeyPressEvent,
   input: ComposerInputSnapshot,
 ): ComposerKeyPressEvent {
+  const hasModifier = event.shiftKey || event.altKey || event.metaKey || event.ctrlKey;
   return {
     key: event.nativeEvent.key,
-    hasModifier: event.shiftKey || event.altKey || event.metaKey || event.ctrlKey,
+    hasModifier,
     replaceDraft: (text) => {
       // A native edit keeps history navigation undoable in the focused textarea.
       const field = event.currentTarget;

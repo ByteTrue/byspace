@@ -1267,9 +1267,10 @@ function ComposerContentImpl({
     ],
   );
 
+  // Recalling a slash command should not reopen its picker.
+  const autocompleteInput = recall.showing(userInput) ? "" : userInput;
   const autocomplete = useAgentAutocomplete({
-    // Recalling a slash command should not reopen its picker.
-    userInput: recall.showing(userInput) ? "" : userInput,
+    userInput: autocompleteInput,
     cursorIndex,
     setUserInput: replaceUserInput,
     serverId,
@@ -1900,18 +1901,18 @@ function ComposerContentImpl({
     [attachments, buildOutgoingAttachments, queueMessage, runAppSlashCommand],
   );
 
-  // Handle keyboard navigation for command autocomplete.
+  const canRecall = !readOnly && !onSubmitMessage && inputMode === "chat";
   const handleCommandKeyPress = useCallback(
     (event: ComposerKeyPressEvent) => {
       if (autocompleteOnKeyPressRef.current(event)) return true;
-      if (readOnly || onSubmitMessage || inputMode !== "chat") return false;
+      if (!canRecall) return false;
       const text = recall.move(event);
       if (text === null) return false;
       event.preventDefault();
       if (!event.replaceDraft(text)) replaceUserInput(text);
       return true;
     },
-    [readOnly, onSubmitMessage, inputMode, recall, replaceUserInput],
+    [canRecall, recall, replaceUserInput],
   );
 
   const activeActionContent = useMemo(

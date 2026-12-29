@@ -18,7 +18,8 @@ export async function checkComposerRecall(page: Page) {
     await api.waitForFinish(agent.agentId, 30_000);
     await openAgentRoute(page, agent);
     await expectComposerVisible(page);
-    await expect(page.getByText(newer, { exact: true }).first()).toBeVisible();
+    const prompts = page.getByTestId("user-message");
+    await expect(prompts.filter({ hasText: newer })).toBeVisible();
     const input = composerLocator(page);
     await input.focus();
     await input.dispatchEvent("keydown", { key: "ArrowUp", isComposing: true });
@@ -35,14 +36,14 @@ export async function checkComposerRecall(page: Page) {
     await input.press("ArrowDown");
     await expect(input).toHaveValue("");
     await input.press("ArrowUp");
-    await input.press("Control+z");
+    await input.press("ControlOrMeta+z");
     await expect(input).toHaveValue("");
     await input.press("ArrowUp");
     await input.press("End");
     await input.press("!");
     await input.press("ArrowUp");
     await expect(input).toHaveValue(newer + "!");
-    await expect(page.getByTestId("user-message")).toHaveCount(2);
+    await expect(prompts).toHaveCount(2);
     const other = await api.createAgent({
       provider: "mock",
       cwd: agent.cwd,

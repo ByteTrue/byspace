@@ -11,7 +11,8 @@ export function sentPrompts(session: History | undefined, agentId: string): stri
     if (!items) continue;
     for (let i = items.length - 1; i >= 0; i--) {
       const item = items[i];
-      if (item.kind !== "user_message" || !item.text.trim()) continue;
+      if (item.kind !== "user_message") continue;
+      if (!item.text.trim()) continue;
       if (messages.at(-1) !== item.text) messages.push(item.text);
     }
   }
@@ -20,8 +21,13 @@ export function sentPrompts(session: History | undefined, agentId: string): stri
 
 type RecallKey = Pick<ComposerKeyPressEvent, "key" | "hasModifier" | "input">;
 
+interface RecalledPrompt {
+  text: string;
+  index: number;
+}
+
 export class ComposerRecall {
-  private current: { text: string; index: number } | null = null;
+  private current: RecalledPrompt | null = null;
   private readonly read: () => readonly string[];
 
   constructor(read: () => readonly string[]) {
@@ -37,15 +43,21 @@ export class ComposerRecall {
   }
 
   move({ key, hasModifier, input }: RecallKey): string | null {
-    if (hasModifier || (key !== "ArrowUp" && key !== "ArrowDown")) return null;
+    if (hasModifier) return null;
+    const up = key === "ArrowUp";
+    const isVerticalArrow = up || key === "ArrowDown";
+    if (!isVerticalArrow) return null;
     const { text, selection } = input;
     if (selection.start !== selection.end) return null;
     this.edited(text);
-    const up = key === "ArrowUp";
-    if (!this.current && (text || !up)) return null;
+    const startsRecall = up && text === "";
+    const browsing = this.current !== null || startsRecall;
+    if (!browsing) return null;
     // Leave movement between lines to the textarea.
-    const remaining = up ? text.slice(0, selection.start) : text.slice(selection.end);
-    if (remaining.includes("\n")) return null;
+    const canMoveUp = up && text.slice(0, selection.start).includes("\n");
+    const canMoveDown = !up && text.includes("\n", selection.end);
+    const movesBetweenLines = canMoveUp || canMoveDown;
+    if (movesBetweenLines) return null;
     const index = (this.current?.index ?? -1) + (up ? 1 : -1);
     if (index < 0) {
       this.current = null;
