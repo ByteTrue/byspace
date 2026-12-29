@@ -1,11 +1,11 @@
-import { readEvidence } from "./release-reads.mjs";
+import { preTagDecision, readEvidence } from "./release-reads.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { collect, report } from "./ci-health.mjs";
 import {
   classifyCiState,
   classifyReleaseEvidence,
-  releaseEvidence,
+  verifyExecutionHistory,
   computeNextReleaseVersion,
   getReleaseInfoFromSourceTag,
   parseReleaseVersion,
@@ -120,18 +120,18 @@ test("every job and each numbered shard must be present before tagging or reusin
     assert.deepEqual(verifyReleaseJobs(partial).missing, [name]);
     const sample = execution();
     sample.jobs = sample.jobs.filter((job) => job.name !== name);
-    assert.equal(releaseEvidence(sample), "indeterminate", name);
+    assert.equal(verifyExecutionHistory(sample), "indeterminate", name);
   }
 });
 
 test("incomplete or unsuccessful dispatches never prove a release", () => {
   const sample = execution();
   sample.run.event = "workflow_dispatch";
-  assert.equal(releaseEvidence(sample), "full");
-  assert.equal(releaseEvidence({ ...sample, jobs: null }), "indeterminate");
+  assert.equal(verifyExecutionHistory(sample), "full");
+  assert.equal(verifyExecutionHistory({ ...sample, jobs: null }), "indeterminate");
   for (const conclusion of ["failure", "cancelled", null]) {
     const run = { ...sample.run, conclusion };
-    assert.equal(releaseEvidence({ ...sample, run }), "indeterminate");
+    assert.equal(verifyExecutionHistory({ ...sample, run }), "indeterminate");
   }
 });
 
@@ -303,9 +303,9 @@ function execution(attempt = 1) {
 
 test("a green inventory with a queue-only runner cannot authorize a tag", () => {
   const sample = execution();
-  assert.equal(releaseEvidence(sample), "full");
+  assert.equal(verifyExecutionHistory(sample), "full");
   sample.jobs[1].runner_id = 0;
-  assert.equal(releaseEvidence(sample), "indeterminate");
+  assert.equal(verifyExecutionHistory(sample), "indeterminate");
 });
 
 // #501 returned a complete second snapshot with new IDs even for inherited
@@ -327,9 +327,13 @@ function retrySample() {
 }
 
 test("failed-only retries require an unbroken execution history for copied successes", () => {
-  assert.equal(releaseEvidence(retrySample()), "full");
+  assert.equal(verifyExecutionHistory(retrySample()), "full");
   for (const mutate of [
     (s) => s.history.pop(),
+    (s) => (s.jobs[1].id = s.history[0].jobs[1].id),
+    (s) => (s.jobs[2].id = s.history[0].jobs[3].id),
+    (s) => (s.history[0].jobs[1].completed_at = "2026-02-01T00:00:00Z"),
+    (s) => (s.history[0].run.run_started_at = "2025-12-01T00:00:00Z"),
     (s) => s.history[0].run.id++,
     (s) => (s.history[0].run.event = "pull_request"),
     (s) => s.history[0].jobs.pop(),
@@ -343,20 +347,20 @@ test("failed-only retries require an unbroken execution history for copied succe
   ]) {
     const sample = retrySample();
     mutate(sample);
-    assert.equal(releaseEvidence(sample), "indeterminate", String(mutate));
+    assert.equal(verifyExecutionHistory(sample), "indeterminate", String(mutate));
   }
 });
 
 test("only explicit daily routing permits a skipped job to request full CI", () => {
   const sample = execution();
   sample.jobs[1].conclusion = "skipped";
-  assert.equal(releaseEvidence(sample), "indeterminate");
+  assert.equal(verifyExecutionHistory(sample), "indeterminate");
   const markers = sample.jobs[0].steps;
   markers[0].conclusion = "skipped";
   markers[1].conclusion = "success";
-  assert.equal(releaseEvidence(sample), "daily");
+  assert.equal(verifyExecutionHistory(sample), "daily");
   sample.run.event = "workflow_dispatch";
-  assert.equal(releaseEvidence(sample), "indeterminate");
+  assert.equal(verifyExecutionHistory(sample), "indeterminate");
 });
 
 test("attempt reads require the same run and verified original execution", async () => {
@@ -376,4 +380,42 @@ test("attempt reads require the same run and verified original execution", async
   assert.equal(result.mode, "full");
   first.jobs[0].runner_id = 0;
   await assert.rejects(readEvidence({ api, sha, run }), /Require a full rerun/);
+});
+
+test("pre-tag decisions wait, dispatch once and require full evidence even with zero wait", async () => {
+  const { sha, run, jobs } = execution();
+  const dispatch = { ...run, id: 43, event: "workflow_dispatch" };
+  const copy = structuredClone(jobs);
+  for (const job of copy) {
+    job.id += 100;
+    job.run_id = 43;
+  }
+  const responses = new Map([
+    ["actions/runs/42/attempts/1/jobs?per_page=100&page=1", { jobs, total_count: jobs.length }],
+    [
+      "actions/runs/43/attempts/1/jobs?per_page=100&page=1",
+      { jobs: copy, total_count: copy.length },
+    ],
+    ["actions/runs/42", run],
+    ["actions/runs/43", dispatch],
+  ]);
+  const api = (path) => responses.get(path);
+  const push = { sha, api, runs: [run] };
+  assert.equal(await preTagDecision({ ...push, runs: [] }), "wait");
+  assert.equal(await preTagDecision(push), "tag");
+  const active = { ...dispatch, status: "in_progress", conclusion: null };
+  assert.equal(await preTagDecision({ ...push, runs: [run, active] }), "wait");
+  const failed = { ...dispatch, conclusion: "cancelled" };
+  await assert.rejects(preTagDecision({ ...push, runs: [run, failed] }), /cancelled/);
+  jobs[0].steps[0].conclusion = "skipped";
+  jobs[0].steps[1].conclusion = "success";
+  jobs[2].conclusion = "skipped";
+  assert.equal(await preTagDecision(push), "dispatch");
+  assert.equal(await preTagDecision({ ...push, requested: true }), "wait");
+  assert.equal(await preTagDecision({ ...push, noWait: true }), "dispatch");
+  const both = { ...push, runs: [run, dispatch] };
+  assert.equal(await preTagDecision(both), "tag");
+  assert.equal(await preTagDecision({ ...both, noWait: true }), "wait");
+  copy[2].runner_id = 0;
+  await assert.rejects(preTagDecision(both), /Require a full rerun/);
 });

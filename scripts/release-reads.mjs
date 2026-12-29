@@ -1,4 +1,4 @@
-import { releaseEvidence } from "./release-version-utils.mjs";
+import { classifyCiState, verifyExecutionHistory } from "./release-version-utils.mjs";
 import { execFileSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -116,7 +116,7 @@ export async function readEvidence({ api, run, sha, expectedJobs }) {
       history.push({ run: previous, jobs: priorJobs });
     }
   }
-  const mode = releaseEvidence({ sha, run, jobs, history, expectedJobs });
+  const mode = verifyExecutionHistory({ sha, run, jobs, history, expectedJobs });
   if (mode === "indeterminate") throw ambiguous;
   const current = await api(root);
   if (!sameRun(current, run)) throw ambiguous;
@@ -145,7 +145,8 @@ function sameRun(current, run) {
 export async function confirmRuns({ api, sha, runs }) {
   const latest = await list(api, `actions/runs?head_sha=${sha}`, "workflow_runs");
   const current = mainCiRuns(latest, sha);
-  const byId = new Map(current.map((run) => [run.id, run]));
+  const entries = current.map((run) => [run.id, run]);
+  const byId = new Map(entries);
   const changedCount = current.length !== runs.length || byId.size !== runs.length;
   if (changedCount) throw new Error("CI run set changed");
   for (const run of runs) {
@@ -154,4 +155,26 @@ export async function confirmRuns({ api, sha, runs }) {
     if (changedRun) throw new Error("CI changed while checking evidence");
     byId.delete(run.id);
   }
+}
+
+export async function preTagDecision({ api, sha, runs, noWait, requested }) {
+  const failed = runs.find((run) => classifyCiState(run) === "failed");
+  if (failed) throw new Error(`CI ${failed.id} concluded ${failed.conclusion}. Refusing to tag.`);
+  const pending =
+    runs.some((run) => run.status !== "completed") || !runs.some((run) => run.event === "push");
+  const shouldWait = pending && !noWait;
+  if (shouldWait) return "wait";
+  let full = false;
+  for (const run of runs) {
+    if (run.status !== "completed") continue;
+    const evidence = await readEvidence({ api, sha, run });
+    if (evidence.mode === "full") full = true;
+  }
+  if (noWait) {
+    if (runs.some((run) => run.event === "workflow_dispatch")) return "wait";
+    return "dispatch";
+  }
+  if (full) return "tag";
+  if (requested) return "wait";
+  return "dispatch";
 }

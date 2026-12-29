@@ -243,7 +243,7 @@ function successful(record) {
   return record?.status === "completed" && record.conclusion === "success";
 }
 
-function completeAttempt(run, jobs, expectedJobs) {
+function completeAttempt({ run, jobs, expectedJobs }) {
   if (!Array.isArray(jobs)) return false;
   const remaining = new Set(expectedJobs);
   const invalidInventory = !remaining.has("changes") || remaining.size !== expectedJobs.length;
@@ -297,7 +297,7 @@ export function classifyReleaseEvidence({
   const validAttempt = positiveInteger(run.id) && positiveInteger(run.run_attempt);
   if (!validAttempt) return "indeterminate";
 
-  if (!completeAttempt(run, jobs, expectedJobs)) return "indeterminate";
+  if (!completeAttempt({ run, jobs, expectedJobs })) return "indeterminate";
   const changes = jobs.find((job) => job.name === "changes");
   if (!successful(changes)) return "indeterminate";
   const mode = recordedMode(changes, run.event);
@@ -325,7 +325,7 @@ function executed(job, run) {
 
 // A failed-only rerun can mint new IDs for old executions. Follow each copy
 // back to a completed execution, never to a different run with the same SHA.
-function copiedSuccess(job, previous, run) {
+function copiedSuccess({ job, previous, run }) {
   const invalidSource = !successful(previous) || previous.id === job.id;
   if (invalidSource) return false;
   const created = Date.parse(job.created_at);
@@ -336,7 +336,7 @@ function copiedSuccess(job, previous, run) {
   return fields.every((key) => isDeepStrictEqual(job[key], previous[key]));
 }
 
-function priorAttempt(previous, current, expectedJobs, mode) {
+function priorAttempt({ previous, current, expectedJobs, mode }) {
   const { run, jobs } = previous;
   const keys = ["id", "event", "path", "head_branch", "head_sha", "created_at"];
   if (!keys.every((key) => run[key] === current[key])) return false;
@@ -345,30 +345,53 @@ function priorAttempt(previous, current, expectedJobs, mode) {
   if (notFailed) return false;
   if (run.run_attempt !== current.run_attempt - 1) return false;
   if (!(Date.parse(run.updated_at) <= Date.parse(current.run_started_at))) return false;
-  if (!completeAttempt(run, jobs, expectedJobs)) return false;
+  if (!completeAttempt({ run, jobs, expectedJobs })) return false;
   if (!jobs.some((job) => job.conclusion === "failure")) return false;
   const changes = jobs.find((job) => job.name === "changes");
   return successful(changes) && recordedMode(changes, run.event) === mode;
 }
 
-export function releaseEvidence({ sha, run, jobs, history = [], expectedJobs = requiredJobs }) {
+function verifiedSnapshot({ run, jobs, previous, ids, mode }) {
+  const created = Date.parse(run.created_at);
+  const started = Date.parse(run.run_started_at);
+  const ordered = created <= started && started <= Date.parse(run.updated_at);
+  if (!ordered) return false;
+  let fresh = false;
+  for (const job of jobs) {
+    if (ids.has(job.id)) return false;
+    ids.add(job.id);
+    const routedSkip = mode === "daily" && job.conclusion === "skipped";
+    if (routedSkip) continue;
+    if (!["success", "failure"].includes(job.conclusion)) return false;
+    if (executed(job, run)) {
+      fresh = true;
+      continue;
+    }
+    if (!successful(job)) return false;
+    if (!copiedSuccess({ job, previous: previous.get(job.name), run })) return false;
+  }
+  return fresh;
+}
+
+export function verifyExecutionHistory({
+  sha,
+  run,
+  jobs,
+  history = [],
+  expectedJobs = requiredJobs,
+}) {
   const mode = classifyReleaseEvidence({ sha, run, jobs, expectedJobs, routed: true });
   if (mode === "indeterminate") return mode;
-  let inherited = jobs.filter(successful);
-  for (let i = history.length; i >= 0; i--) {
-    inherited = inherited.filter((job) => !executed(job, run));
-    if (!inherited.length) return mode;
-    if (!jobs.some((job) => executed(job, run))) return "indeterminate";
-    const missingHistory = !i || run.run_attempt <= 1;
-    if (missingHistory) return "indeterminate";
-    const previous = history[i - 1];
-    if (!priorAttempt(previous, run, expectedJobs, mode)) return "indeterminate";
-    const byName = new Map(previous.jobs.map((job) => [job.name, job]));
-    if (!inherited.every((job) => copiedSuccess(job, byName.get(job.name), run)))
-      return "indeterminate";
-    inherited = inherited.map((job) => byName.get(job.name));
-    run = previous.run;
-    jobs = previous.jobs;
+  const ids = new Set();
+  let previous = new Map();
+  for (const [index, attempt] of history.entries()) {
+    if (attempt.run.run_attempt !== index + 1) return "indeterminate";
+    const current = history[index + 1]?.run ?? run;
+    if (!priorAttempt({ previous: attempt, current, expectedJobs, mode })) return "indeterminate";
+    if (!verifiedSnapshot({ ...attempt, previous, ids, mode })) return "indeterminate";
+    const entries = attempt.jobs.map((job) => [job.name, job]);
+    previous = new Map(entries);
   }
-  return "indeterminate";
+  if (!verifiedSnapshot({ run, jobs, previous, ids, mode })) return "indeterminate";
+  return mode;
 }
