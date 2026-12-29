@@ -23,7 +23,7 @@ func SetAutoMerge(ctx context.Context, cwd string, enabled bool, method string) 
 	if enabled {
 		return mutatePR(ctx, cwd, scheduleMerge, method)
 	}
-	return mutatePR(ctx, cwd, cancelMerge, "")
+	return mutatePR(ctx, cwd, cancelMerge, method)
 }
 
 // Keep lookup, readiness and dispatch inside the same gate as publication.

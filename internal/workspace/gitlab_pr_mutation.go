@@ -347,6 +347,9 @@ func (c gitLabCheckout) readMR(ctx context.Context, cwd string, p gitLabProjects
 }
 
 func mutateGitLabMR(ctx context.Context, cwd string, action prAction, method string) error {
+	if action == cancelMerge && method != "" {
+		return errors.New("mergeMethod is not allowed when disabling auto-merge")
+	}
 	if action == scheduleMerge && method == "rebase" {
 		return errors.New("GitLab cannot schedule a rebase at the reviewed SHA; rebase first and refresh the MR")
 	}

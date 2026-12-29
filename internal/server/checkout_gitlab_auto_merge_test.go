@@ -83,39 +83,41 @@ func TestCheckoutGitLabAutoMerge(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct {
-		name, method, initial, recheck, readback, response string
-		exit                                               int
-		success                                            bool
-		calls                                              []string
+		name                                         string
+		enabled                                      bool
+		method, initial, recheck, readback, response string
+		exit                                         int
+		success                                      bool
+		calls                                        []string
 	}{
-		{"schedule", "merge", active, "", queued, accepted, 0, true, mergeCalls},
-		{"squash", "squash", active, "", strings.Replace(queued, `"squash_on_merge":false`, `"squash_on_merge":true`, 1), accepted, 0, true, squashCalls},
-		{"wrong strategy", "squash", active, "", queued, accepted, 0, false, squashCalls},
-		{"cancel", "", queued, "", active, `{"status":"success"}`, 0, true, cancelCalls},
-		{"permission", "merge", active, "", active, "", 1, false, mergeCalls},
-		{"cancel refused", "", queued, "", queued, "", 1, false, cancelCalls},
-		{"lost response", "merge", active, "", queued, "", 1, false, mergeCalls},
-		{"stale read", "merge", active, "", active, accepted, 0, false, mergeCalls},
-		{"graphql error", "merge", active, "", queued, `{"data":{"mergeRequestAccept":{"errors":["denied"]}}}`, 0, false, mergeCalls},
-		{"changed head after cancel", "", queued, "", strings.Replace(active, sha, "other", 1), `{"status":"success"}`, 0, false, cancelCalls},
-		{"rebase", "rebase", active, "", "", "", 0, false, nil},
-		{"already queued", "merge", queued, "", "", "", 0, false, nil},
-		{"not queued", "", active, "", "", "", 0, false, nil},
-		{"pipeline finished", "merge", active, strings.Replace(active, "running\"}", "success\"}", 1), "", "", 0, false, nil},
-		{"wrong pipeline head", "merge", active, strings.Replace(active, sha+`","status"`, `other","status"`, 1), "", "", 0, false, nil},
-		{"conflict", "merge", active, strings.Replace(active, `"has_conflicts":false`, `"has_conflicts":true`, 1), "", "", 0, false, nil},
-		{"pipeline replaced", "merge", active, strings.Replace(active, `"id":77`, `"id":78`, 1), "", "", 0, false, nil},
-		{"missing pipeline", "merge", active, strings.Replace(active, "head_pipeline", "missing", 1), "", "", 0, false, nil},
-		{"draft", "merge", active, strings.Replace(active, "draft\":false", "draft\":true", 1), "", "", 0, false, nil},
-		{"fork", "merge", active, strings.Replace(active, "source_project_id\":17", "source_project_id\":9", 1), "", "", 0, false, nil},
-		{"host", "", queued, strings.Replace(queued, glURL, "https://other.test/42", 1), "", "", 0, false, nil},
-		{"branch", "", queued, strings.Replace(queued, "feature/x", "main", 1), "", "", 0, false, nil},
-		{"base", "merge", active, strings.Replace(active, "main", "other", 1), "", "", 0, false, nil},
-		{"project", "merge", active, strings.Replace(active, "target_project_id\":17", "target_project_id\":2", 1), "", "", 0, false, nil},
-		{"sha", "", queued, strings.Replace(queued, sha, "other", 1), "", "", 0, false, nil},
+		{"schedule", true, "merge", active, "", queued, accepted, 0, true, mergeCalls},
+		{"squash", true, "squash", active, "", strings.Replace(queued, `"squash_on_merge":false`, `"squash_on_merge":true`, 1), accepted, 0, true, squashCalls},
+		{"wrong strategy", true, "squash", active, "", queued, accepted, 0, false, squashCalls},
+		{"cancel with method", false, "squash", queued, "", active, `{"status":"success"}`, 0, false, nil},
+		{"cancel", false, "", queued, "", active, `{"status":"success"}`, 0, true, cancelCalls},
+		{"permission", true, "merge", active, "", active, "", 1, false, mergeCalls},
+		{"cancel refused", false, "", queued, "", queued, "", 1, false, cancelCalls},
+		{"lost response", true, "merge", active, "", queued, "", 1, false, mergeCalls},
+		{"stale read", true, "merge", active, "", active, accepted, 0, false, mergeCalls},
+		{"graphql error", true, "merge", active, "", queued, `{"data":{"mergeRequestAccept":{"errors":["denied"]}}}`, 0, false, mergeCalls},
+		{"changed head after cancel", false, "", queued, "", strings.Replace(active, sha, "other", 1), `{"status":"success"}`, 0, false, cancelCalls},
+		{"rebase", true, "rebase", active, "", "", "", 0, false, nil},
+		{"already queued", true, "merge", queued, "", "", "", 0, false, nil},
+		{"not queued", false, "", active, "", "", "", 0, false, nil},
+		{"pipeline finished", true, "merge", active, strings.Replace(active, "running\"}", "success\"}", 1), "", "", 0, false, nil},
+		{"wrong pipeline head", true, "merge", active, strings.Replace(active, sha+`","status"`, `other","status"`, 1), "", "", 0, false, nil},
+		{"conflict", true, "merge", active, strings.Replace(active, `"has_conflicts":false`, `"has_conflicts":true`, 1), "", "", 0, false, nil},
+		{"pipeline replaced", true, "merge", active, strings.Replace(active, `"id":77`, `"id":78`, 1), "", "", 0, false, nil},
+		{"missing pipeline", true, "merge", active, strings.Replace(active, "head_pipeline", "missing", 1), "", "", 0, false, nil},
+		{"draft", true, "merge", active, strings.Replace(active, "draft\":false", "draft\":true", 1), "", "", 0, false, nil},
+		{"fork", true, "merge", active, strings.Replace(active, "source_project_id\":17", "source_project_id\":9", 1), "", "", 0, false, nil},
+		{"host", false, "", queued, strings.Replace(queued, glURL, "https://other.test/42", 1), "", "", 0, false, nil},
+		{"branch", false, "", queued, strings.Replace(queued, "feature/x", "main", 1), "", "", 0, false, nil},
+		{"base", true, "merge", active, strings.Replace(active, "main", "other", 1), "", "", 0, false, nil},
+		{"project", true, "merge", active, strings.Replace(active, "target_project_id\":17", "target_project_id\":2", 1), "", "", 0, false, nil},
+		{"sha", false, "", queued, strings.Replace(queued, sha, "other", 1), "", "", 0, false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			enable := tc.method != ""
 			log := forgefixture.Install(t, "glab", []forgefixture.Rule{
 				{Args: glAuth}, {Args: glLookup, Stdout: glProject}, {Args: glAutoList, Stdout: "[" + tc.initial + "]"},
 				{Args: glAutoDetail, Stdout: tc.initial, NextStdout: tc.recheck},
@@ -126,13 +128,13 @@ func TestCheckoutGitLabAutoMerge(t *testing.T) {
 			if err := os.WriteFile(log, nil, 0600); err != nil {
 				t.Fatal(err)
 			}
-			sendSessionFrame(t, t.Context(), ws, map[string]any{"type": op + ".request", "requestId": t.Name(), "cwd": topic, "enabled": enable, "mergeMethod": tc.method})
+			sendSessionFrame(t, t.Context(), ws, map[string]any{"type": op + ".request", "requestId": t.Name(), "cwd": topic, "enabled": tc.enabled, "mergeMethod": tc.method})
 			got := readUntilSessionType(t, t.Context(), ws, op+".response", "")
 			data, err := os.ReadFile(log)
 			if err != nil {
 				t.Fatal(err)
 			}
-			identity := got["enabled"] == enable && got["requestId"] == t.Name()
+			identity := got["enabled"] == tc.enabled && got["requestId"] == t.Name()
 			correct := got["success"] == tc.success && (got["error"] == nil) == tc.success
 			if !identity || !correct || strings.Contains(fmt.Sprint(got), "secret") {
 				t.Fatalf("%v\n%s", got, data)
