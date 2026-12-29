@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -29,6 +30,20 @@ const (
 	AttentionReasonPermission = "permission"
 	AttentionReasonError      = "error"
 )
+
+// A provider can advance to a new approval stage under an existing badge.
+// Refresh the full pending set so clients drop the previous handle without
+// reporting a native settlement or sending a second notification.
+func (s *Server) publishPermissionAttention(mp *managedAgent, timestamp string) {
+	rec := mp.recordSnapshot()
+	if s.markAgentAttention(rec.ID, AttentionReasonPermission, timestamp) {
+		return
+	}
+	current := mp.recordSnapshot()
+	if current.AttentionReason != nil && *current.AttentionReason == AttentionReasonPermission && s.runtimeForRead(rec.ID) == mp {
+		s.broadcastAgentUpdate(current)
+	}
+}
 
 // markAgentAttention flags an agent as needing the user's attention and notifies the user.
 //
@@ -86,8 +101,29 @@ func (s *Server) clearAgentPermissionAttention(agentID string) {
 }
 
 func (s *Server) clearAttentionIf(agentID, reason string) (bool, error) {
+	return s.clearAttentionWhen(agentID, func(rec *store.AgentRecord) bool {
+		return reason == "" || rec.AttentionReason != nil && *rec.AttentionReason == reason
+	})
+}
+
+// A write-only caller may clear ordinary badges, but a live permission
+// belongs to the same visibility boundary as the answer itself.
+func (s *Server) clearClientAttention(ctx context.Context, sink frameSink, agentID string) (bool, error) {
+	captured := s.requestSessionContext(ctx, sink)
+	checker := s.newScopeChecker(captured.principal.Scope())
+	auth := captured.principal.Authorization()
+	canWrite, canDecide := auth.Has("workspace.write"), auth.AllowsInbound(answerOperation)
+	return s.clearAttentionWhen(agentID, func(rec *store.AgentRecord) bool {
+		if checker != nil && !checker.allowsAgentRecord(*rec) {
+			return false
+		}
+		protected := rec.AttentionReason != nil && *rec.AttentionReason == AttentionReasonPermission
+		return canWrite && (!protected || canDecide) && s.accessCurrent(captured)
+	})
+}
+func (s *Server) clearAttentionWhen(agentID string, allowed func(*store.AgentRecord) bool) (bool, error) {
 	saved, _, err := s.commitAgentAttention(agentID, func(rec *store.AgentRecord, _ bool) bool {
-		if !rec.RequiresAttention || (reason != "" && (rec.AttentionReason == nil || *rec.AttentionReason != reason)) {
+		if !rec.RequiresAttention || !allowed(rec) {
 			return false
 		}
 		rec.RequiresAttention = false

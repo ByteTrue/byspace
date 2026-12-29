@@ -272,35 +272,11 @@ func (s *mcpCredentialStore) authenticate(token string, accepted map[string]stru
 	}
 	id, secret := match[1], match[2]
 	s.mu.Lock()
-	var stored *mcpStoredCredential
-	for _, entry := range s.raw {
-		parsed := parseStoredMCPCredential(entry)
-		if parsed != nil && parsed.ID == id {
-			stored = parsed
-			break
-		}
-	}
+	now := s.now()
+	stored := s.lookupLocked(id, hashMCPSecret(secret), accepted, now)
 	if stored == nil {
 		s.mu.Unlock()
 		return nil
-	}
-	presented := []byte(hashMCPSecret(secret))
-	expected := []byte(stored.SecretHash)
-	if len(presented) != len(expected) || subtle.ConstantTimeCompare(presented, expected) != 1 {
-		s.mu.Unlock()
-		return nil
-	}
-	if _, ok := accepted[stored.AuthKind]; !ok {
-		s.mu.Unlock()
-		return nil
-	}
-	now := s.now()
-	if stored.ExpiresAt != nil {
-		expires, err := time.Parse(time.RFC3339Nano, *stored.ExpiresAt)
-		if err != nil || !expires.After(now) {
-			s.mu.Unlock()
-			return nil
-		}
 	}
 	usedAt := now.UTC().Format(time.RFC3339Nano)
 	changed := s.recordUseLocked(stored.ID, now, usedAt)
@@ -418,4 +394,45 @@ func osIsNotExist(err error) bool {
 
 func writeMCPFile(path string, data []byte) error {
 	return home.WriteAtomic(path, data, 0o600)
+}
+
+func (s *mcpCredentialStore) lookupLocked(id, secretHash string, accepted map[string]struct{}, now time.Time) *mcpStoredCredential {
+	var stored *mcpStoredCredential
+	for _, entry := range s.raw {
+		parsed := parseStoredMCPCredential(entry)
+		if parsed != nil && parsed.ID == id {
+			stored = parsed
+			break
+		}
+	}
+	if stored == nil {
+		return nil
+	}
+	presented := []byte(secretHash)
+	expected := []byte(stored.SecretHash)
+	if len(presented) != len(expected) || subtle.ConstantTimeCompare(presented, expected) != 1 {
+		return nil
+	}
+	if _, ok := accepted[stored.AuthKind]; !ok {
+		return nil
+	}
+
+	if stored.ExpiresAt != nil {
+		expires, err := time.Parse(time.RFC3339Nano, *stored.ExpiresAt)
+		if err != nil || !expires.After(now) {
+			return nil
+		}
+	}
+
+	return stored
+}
+
+func (s *mcpCredentialStore) current(credential *mcpStoredCredential, accepted map[string]struct{}) *mcpStoredCredential {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stored := s.lookupLocked(credential.ID, credential.SecretHash, accepted, s.now())
+	if stored == nil || stored.AuthKind != credential.AuthKind {
+		return nil
+	}
+	return stored
 }

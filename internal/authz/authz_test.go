@@ -155,7 +155,7 @@ func TestParsePermissions(t *testing.T) {
 	}
 }
 
-func TestPermissionAdmissionUsesWorkspaceWriteForBothDirections(t *testing.T) {
+func TestPermissionAdmissionRequiresReadAndWrite(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		permissions []string
@@ -164,7 +164,7 @@ func TestPermissionAdmissionUsesWorkspaceWriteForBothDirections(t *testing.T) {
 	}{
 		{name: "none"},
 		{name: "reader", permissions: []string{"workspace.read"}, canList: true},
-		{name: "writer-only CLI", permissions: []string{"workspace.write"}, canRespond: true},
+		{name: "writer-only CLI", permissions: []string{"workspace.write"}},
 		{name: "agent CLI", permissions: []string{"workspace.read", "workspace.write"}, canRespond: true, canList: true},
 		{name: "daemon manager", permissions: []string{"daemon.manage"}},
 		{name: "owner CLI", permissions: OwnerPermissions(), canRespond: true, canList: true},

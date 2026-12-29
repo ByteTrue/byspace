@@ -149,7 +149,7 @@ function SessionProviderInternal({
       flushAgentLastActivity();
       setInitializingAgents(serverId, new Map());
     }
-  }, [flushAgentLastActivity, serverId, isConnected, setInitializingAgents]);
+  }, [connection, flushAgentLastActivity, serverId, isConnected, setInitializingAgents]);
 
   const applyWorkspaceSetupProgress = useCallback(
     (payload: WorkspaceSetupProgressPayload) => {
@@ -161,9 +161,15 @@ function SessionProviderInternal({
   // Daemon message handlers - directly update Zustand store
   useEffect(() => {
     const runtime = getHostRuntimeStore();
+    // A route switch can replace the socket before React removes its listeners.
+    const isCurrent = () =>
+      useSessionStore.getState().sessions[serverId]?.connection === connection;
+
+    let hadRead =
+      connection.mcp.getLastServerInfoMessage()?.permissions?.includes("workspace.read") ?? false;
 
     const unsubAgentStream = connection.host.on("agent_stream", (message) => {
-      if (message.type !== "agent_stream") return;
+      if (message.type !== "agent_stream" || !isCurrent()) return;
       const { agentId, event, timestamp, seq, epoch } = message.payload;
       const parsedTimestamp = new Date(timestamp);
       const turnLiveness = deriveAgentStreamTurnLiveness([
@@ -185,11 +191,11 @@ function SessionProviderInternal({
     });
 
     const unsubAgentAttention = connection.agent.onAgentAttentionRequired((notification) => {
-      notifications.agent(notification);
+      if (isCurrent()) notifications.agent(notification);
     });
 
     const unsubAgentTimeline = connection.host.on("agent.timeline.get.response", (message) => {
-      if (message.type !== "agent.timeline.get.response") return;
+      if (message.type !== "agent.timeline.get.response" || !isCurrent()) return;
       runtime.flushAgentStream(serverId, message.payload.agentId);
       runtime.applyAgentTimelineResponse(serverId, message.payload);
     });
@@ -210,7 +216,7 @@ function SessionProviderInternal({
     const unsubProviderSubagentUpdate = connection.host.on(
       "agent.provider_subagents.update",
       (message) => {
-        if (message.type !== "agent.provider_subagents.update") return;
+        if (message.type !== "agent.provider_subagents.update" || !isCurrent() || !hadRead) return;
         useProviderSubagentStore.getState().applyUpdate(serverId, message.payload);
       },
     );
@@ -240,16 +246,26 @@ function SessionProviderInternal({
     );
 
     const unsubStatus = connection.host.on("status", (message) => {
-      if (message.type !== "status") return;
+      if (message.type !== "status" || !isCurrent()) return;
       const serverInfo = parseServerInfoStatusPayload(message.payload);
       if (serverInfo) {
+        const canRead = serverInfo.permissions?.includes("workspace.read") ?? false;
+        if (!canRead || serverInfo.scopeChanged || !hadRead) {
+          runtime.invalidateAgentAccess(serverId, connection);
+        }
+        if (canRead && (serverInfo.scopeChanged || !hadRead)) {
+          void runtime.refreshAgentDirectory({ serverId }).catch(() => {
+            /* Keep inaccessible prompts cleared until a fresh directory arrives. */
+          });
+        }
+        hadRead = canRead;
         updateSessionServerInfo(serverId, daemonServerInfoFromPayload(serverInfo));
         return;
       }
     });
 
     const unsubPermissionRequest = connection.host.on("agent.permission.requested", (message) => {
-      if (message.type !== "agent.permission.requested") return;
+      if (message.type !== "agent.permission.requested" || !hadRead || !isCurrent()) return;
       const { agentId, request } = message.payload;
 
       setPendingPermissions(serverId, (prev) => {

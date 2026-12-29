@@ -437,6 +437,7 @@ export interface SessionState {
 
   // Permissions
   pendingPermissions: Map<string, PendingPermission>;
+  promptAccessRevision: number;
 
   // File explorer
   fileExplorer: Map<string, AgentFileExplorerState>;
@@ -681,6 +682,7 @@ function createInitialSessionState(
     projects: new Map(),
     restoringWorkspaces: new Map(),
     pendingPermissions: new Map(),
+    promptAccessRevision: 0,
     fileExplorer: new Map(),
     ...readOutbox(serverId),
   };

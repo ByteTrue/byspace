@@ -22,7 +22,7 @@ type inboxSession struct {
 	providers.ManagedSession
 	emit        func(map[string]any)
 	prompts     chan string
-	permission  atomic.Pointer[string]
+	permission  atomic.Pointer[map[string]any]
 	onFinalText func()
 	onTimeout   func() string
 }
@@ -151,17 +151,25 @@ func TestChiefInboxHandlesNextBatchSeparately(t *testing.T) {
 
 func (s *inboxSession) PendingPermissions() []map[string]any {
 	if id := s.permission.Load(); id != nil {
-		return []map[string]any{{"id": *id}}
+		return []map[string]any{*id}
 	}
 	return nil
 }
 func (s *inboxSession) request(id string) {
-	s.permission.Store(&id)
-	s.emit(map[string]any{"type": "permission_requested", "request": map[string]any{"id": id, "kind": "approval"}})
+	card := map[string]any{"id": id, "kind": "approval"}
+	s.permission.Store(&card)
+	s.emit(map[string]any{"type": "permission_requested", "request": card})
 }
 func (s *inboxSession) RespondToPermission(id string, _ map[string]any) error {
 	s.permission.Store(nil)
 	return nil
+}
+func denyInboxRequest(t *testing.T, s *Server, handle string) {
+	t.Helper()
+	caller := permissionCaller{current: func(store.AgentRecord) bool { return true }}
+	if err := s.commands().respondPermission(t.Context(), "worker", handle, map[string]any{"behavior": "deny"}, caller); err != nil {
+		t.Fatal(err)
+	}
 }
 func TestChiefInboxRechecksRequestsAndAssociations(t *testing.T) {
 	srv, chief, worker, parent := inboxFixture(t)
@@ -170,18 +178,19 @@ func TestChiefInboxRechecksRequestsAndAssociations(t *testing.T) {
 	chief.event("started", "chat")
 	worker.event("started", "build")
 	worker.request("ask-1")
+	askHandle := permissionTestHandle(srv, "worker", "ask-1")
 	detached.event("completed", "old")
-	if items := inboxList(t, srv); len(items) != 2 || items[0]["requestId"] != "ask-1" || items[0]["turnId"] != "build" {
+	if items := inboxList(t, srv); len(items) != 2 || items[0]["requestId"] != permissionTestHandle(srv, "worker", "ask-1") || items[0]["turnId"] != "build" {
 		t.Fatalf("pending: %v", items)
 	}
-	srv.handleSessionMessage(context.Background(), &recordingSink{}, json.RawMessage(`{"type":"agent.permission.respond.request","agentId":"worker","requestId":"ask-1","response":{"behavior":"deny"}}`))
+	denyInboxRequest(t, srv, permissionTestHandle(srv, "worker", "ask-1"))
 	srv.handleSessionMessage(context.Background(), &recordingSink{}, json.RawMessage(`{"type":"agent.detach.request","agentId":"detached","requestId":"unlink"}`))
 	second.event("failed", "macos")
 	if items := inboxList(t, srv); len(items) != 1 || items[0]["agentId"] != "second" {
 		t.Fatalf("stale: %v", items)
 	}
 	chief.event("completed", "chat")
-	if p := nextInboxPrompt(t, chief); strings.Contains(p, "ask-1") || strings.Contains(p, `"agentId":"detached"`) || !strings.Contains(p, "macos") {
+	if p := nextInboxPrompt(t, chief); strings.Contains(p, askHandle) || strings.Contains(p, `"agentId":"detached"`) || !strings.Contains(p, "macos") {
 		t.Fatalf("wrong source: %s", p)
 	}
 	chief.event("completed", "review")
@@ -340,11 +349,11 @@ func TestChiefInboxLateAnswerSuppressesStaleDelivery(t *testing.T) {
 	second := inboxWorker(t, srv, parent, "second")
 	worker.event("started", "build")
 	worker.request("question")
-	if p := nextInboxPrompt(t, chief); !strings.Contains(p, "question") {
+	if p := nextInboxPrompt(t, chief); !strings.Contains(p, permissionTestHandle(srv, "worker", "question")) {
 		t.Fatal(p)
 	}
 	worker.message("correction")
-	srv.handleSessionMessage(context.Background(), &recordingSink{}, json.RawMessage(`{"type":"agent.permission.respond.request","agentId":"worker","requestId":"question","response":{"behavior":"deny"}}`))
+	denyInboxRequest(t, srv, permissionTestHandle(srv, "worker", "question"))
 	second.event("completed", "independent")
 	chief.event("completed", "approval")
 	if p := nextInboxPrompt(t, chief); !strings.Contains(p, "independent") || strings.Contains(p, `"messageId":"correction"`) {
@@ -369,11 +378,11 @@ func TestChiefInboxResolvedPermissionInvalidatesMixedDraft(t *testing.T) {
 	worker.event("completed", "build")
 	worker.request("approval")
 	chief.event("completed", "chat")
-	if p := nextInboxPrompt(t, chief); !strings.Contains(p, "build") || !strings.Contains(p, "approval") {
+	if p := nextInboxPrompt(t, chief); !strings.Contains(p, "build") || !strings.Contains(p, permissionTestHandle(srv, "worker", "approval")) {
 		t.Fatalf("expected a mixed batch: %s", p)
 	}
 	chief.event("started", "review")
-	srv.handleSessionMessage(t.Context(), &recordingSink{}, json.RawMessage(`{"type":"agent.permission.respond.request","agentId":"worker","requestId":"approval","response":{"behavior":"deny"}}`))
+	denyInboxRequest(t, srv, permissionTestHandle(srv, "worker", "approval"))
 	if items := inboxList(t, srv); len(items) != 1 || items[0]["turnId"] != "build" {
 		t.Fatalf("answered request still active: %v", items)
 	}

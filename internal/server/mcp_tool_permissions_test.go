@@ -52,7 +52,7 @@ func TestMCPToolPermissionsMatchAuthorizationTable(t *testing.T) {
 		closePermission()
 		want := make([]string, 0)
 		for _, def := range mcpToolDefs() {
-			if def.permission == permission {
+			if def.permission == permission && def.name != "respond_to_permission" {
 				want = append(want, def.name)
 			}
 		}

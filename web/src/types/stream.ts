@@ -180,6 +180,8 @@ export interface CompactionItem {
 }
 
 export interface TodoEntry {
+  /** In-memory projection of a tool input that may still require approval. */
+  runningToolInput?: true;
   text: string;
   completed: boolean;
   id?: string;

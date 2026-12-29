@@ -1,5 +1,5 @@
 // On a phone a tool call opens in a shadcn bottom Drawer instead of expanding inline.
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useReducer, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ToolCallDetail } from "@/protocol/agent-types";
 import { ToolCallDetailsContent } from "@/tool-calls/tool-call-details";
@@ -31,27 +31,60 @@ export function useToolCallSheet(): ToolCallSheetContextValue {
   return context;
 }
 
-export function ToolCallSheetProvider({ children }: { children: ReactNode }) {
-  const [sheetData, setSheetData] = useState<ToolCallSheetData | null>(null);
-  const [isSheetOpen, setIsSheetOpen] = useState(false);
-  const openToolCall = useCallback((data: ToolCallSheetData) => {
-    setSheetData(data);
-    setIsSheetOpen(true);
-  }, []);
-  const closeToolCall = useCallback(() => setIsSheetOpen(false), []);
-  const handleAnimationEnd = useCallback((open: boolean) => {
-    if (!open) setSheetData(null);
-  }, []);
-  const contextValue = useMemo(
-    () => ({ openToolCall, closeToolCall }),
-    [openToolCall, closeToolCall],
+type Sheet = { revision: number | undefined; data: ToolCallSheetData; open: boolean } | null;
+type SheetAction =
+  | { type: "open"; revision: number | undefined; data: ToolCallSheetData }
+  | { type: "close" }
+  | { type: "closed" }
+  | { type: "invalidate" };
+
+function reduceSheet(sheet: Sheet, action: SheetAction): Sheet {
+  switch (action.type) {
+    case "open":
+      return { revision: action.revision, data: action.data, open: true };
+    case "close":
+      return sheet ? { ...sheet, open: false } : null;
+    case "closed":
+      return sheet?.open ? sheet : null;
+    case "invalidate":
+      return null;
+  }
+}
+
+export function ToolCallSheetProvider({
+  children,
+  accessRevision,
+}: {
+  children: ReactNode;
+  accessRevision: number | undefined;
+}) {
+  const [sheet, dispatch] = useReducer(reduceSheet, null);
+  // Discard protected details before commit without remounting the conversation viewport.
+  if (sheet && sheet.revision !== accessRevision) dispatch({ type: "invalidate" });
+  const contextValue = useMemo<ToolCallSheetContextValue>(
+    () => ({
+      openToolCall: (data) => dispatch({ type: "open", revision: accessRevision, data }),
+      closeToolCall: () => dispatch({ type: "close" }),
+    }),
+    [accessRevision],
   );
+  const handleOpenChange = useCallback((open: boolean) => {
+    if (!open) dispatch({ type: "close" });
+  }, []);
+  const handleAnimationEnd = useCallback((open: boolean) => {
+    if (!open) dispatch({ type: "closed" });
+  }, []);
   return (
     <ToolCallSheetContext value={contextValue}>
       {children}
-      <Drawer open={isSheetOpen} onOpenChange={setIsSheetOpen} onAnimationEnd={handleAnimationEnd}>
+      <Drawer
+        key={accessRevision}
+        open={sheet?.open ?? false}
+        onOpenChange={handleOpenChange}
+        onAnimationEnd={handleAnimationEnd}
+      >
         <DrawerContent aria-describedby={undefined}>
-          {sheetData ? <ToolCallSheetContent data={sheetData} /> : null}
+          {sheet ? <ToolCallSheetContent data={sheet.data} /> : null}
         </DrawerContent>
       </Drawer>
     </ToolCallSheetContext>

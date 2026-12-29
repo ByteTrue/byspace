@@ -481,6 +481,15 @@ export class DirectorySync {
     }
   }
 
+  invalidateAgentAccess() {
+    this.agentTransactions.abort();
+    this.revision += 1;
+    this.satisfiedDemandSource = null;
+    this.cacheAccepted = true;
+    delete this.cursors.agents;
+    this.persistCheckpoint();
+  }
+
   async refreshAgents(
     input: RefreshAgentDirectoryInput = {},
   ): Promise<RefreshAgentDirectoryResult> {
