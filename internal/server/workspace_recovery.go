@@ -136,14 +136,16 @@ func (s *Server) resolveWorkspaceRecoveryWithContext(ctx context.Context, worksp
 	}, nil
 }
 
-var managedWorkspaceID = regexp.MustCompile(`^wks_[0-9a-f]{16}$`)
+var managedAllocationName = regexp.MustCompile(`^wks_[0-9a-f]{16}$`)
 
 // Only a standalone allocation can be recreated. Pin the real parent before
 // claiming a fresh leaf so replacement links cannot redirect creation.
 func (s *Server) managedRecoveryAction(rec store.WorkspaceRecord, create bool) (string, error) {
-	id := rec.WorkspaceID
-	if rec.IsScheduledLocalRun() || rec.IsBySpaceOwnedWorktree || !managedWorkspaceID.MatchString(id) ||
-		rec.Cwd != filepath.Join(s.homeDir, "workspaces", id) {
+	name := filepath.Base(rec.Cwd)
+	standalone := !rec.IsScheduledLocalRun() && !rec.IsBySpaceOwnedWorktree
+	matchesAllocation := managedAllocationName.MatchString(name) && name == rec.WorkspaceID
+	expected := filepath.Join(s.homeDir, "workspaces", name)
+	if !standalone || !matchesAllocation || rec.Cwd != expected {
 		return "", fmt.Errorf("Cannot verify the managed workspace directory.")
 	}
 	root, err := os.OpenRoot(s.homeDir)
@@ -156,7 +158,7 @@ func (s *Server) managedRecoveryAction(rec store.WorkspaceRecord, create bool) (
 		if !create {
 			return recoveryActionRestore, nil
 		}
-		if err := root.Mkdir("workspaces", 0700); err != nil {
+		if err := root.Mkdir("workspaces", 0o700); err != nil {
 			return "", err
 		}
 		parent, err = root.Lstat("workspaces")
@@ -174,11 +176,11 @@ func (s *Server) managedRecoveryAction(rec store.WorkspaceRecord, create bool) (
 		return "", fmt.Errorf("The managed workspace root changed.")
 	}
 	if create {
-		if err := dirs.Mkdir(id, 0700); err != nil {
+		if err := dirs.Mkdir(name, 0o700); err != nil {
 			return "", err
 		}
 	}
-	leaf, err := dirs.Lstat(id)
+	leaf, err := dirs.Lstat(name)
 	if !create && os.IsNotExist(err) {
 		return recoveryActionRestore, nil
 	}
