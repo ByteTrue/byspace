@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 func reviewWorkspace(t *testing.T, s *Server, id string, review any, force bool) map[string]any {
@@ -161,7 +163,7 @@ func TestArchiveReviewScheduledRunHasNoDisposalRights(t *testing.T) {
 func TestArchiveReviewUnreadableRegistry(t *testing.T) {
 	s := newWorktreeArchiveTestServer(t)
 	writeCorruptHomeJSON(t, s.homeDir, filepath.Join("projects", "workspaces.json"))
-	release, err := s.reserveTerminalStart("wks_any", t.TempDir())
+	release, err := s.reserveWorkspaceWriterStart("wks_any", t.TempDir())
 	if release != nil {
 		release()
 	}
@@ -337,5 +339,95 @@ func TestArchiveReviewBlocksTerminalDuringRetirement(t *testing.T) {
 	reply := reviewWorkspace(t, s, w.WorkspaceID, revision, false)
 	if reply["error"] != nil || reply["archivedAt"] == nil || startErr != errReviewChanged {
 		t.Fatalf("archive: %+v terminal start: %v", reply, startErr)
+	}
+}
+
+func TestArchiveReviewReplacementTurn(t *testing.T) {
+	s := newWorktreeArchiveTestServer(t)
+	_, w, err := s.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := store.AgentRecord{ID: "writer", WorkspaceID: w.WorkspaceID, Cwd: w.Cwd}
+	plan := store.ArchivePlan{Agents: []store.AgentRecord{a}, Workspaces: []store.WorkspaceRecord{w}}
+	revision := func(runtime string) string {
+		mp := &managedAgent{runtimeID: runtime}
+		mp.turns.record("turn_1", turnRunning, "")
+		s.mu.Lock()
+		s.agents[a.ID] = mp
+		s.mu.Unlock()
+		impact, err := s.inspectArchive(t.Context(), plan, nil)
+		s.mu.Lock()
+		delete(s.agents, a.ID)
+		s.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return impact.Revision
+	}
+	if revision("first") == revision("second") {
+		t.Fatal("restarted turn reused approval")
+	}
+}
+
+func TestArchiveReviewExternalTerminal(t *testing.T) {
+	s := newWorktreeArchiveTestServer(t)
+	path := createTestWorktree(t, s)
+	_, w, err := s.ensureWorkspaceForCwd(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision := reviewWorkspace(t, s, w.WorkspaceID, "preview", false)["impact"].(map[string]any)["revision"]
+	term, err := s.commands().createTerminal(t.Context(), terminalCreateInput{Cwd: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.commands().killTerminal(term["id"].(string))
+	reply := reviewWorkspace(t, s, w.WorkspaceID, revision, false)
+	if reply["archivedAt"] != nil || reply["error"] == nil {
+		t.Fatalf("archived checkout with new external terminal: %+v", reply)
+	}
+}
+
+func TestArchiveReviewSetupOverlap(t *testing.T) {
+	s := newWorktreeArchiveTestServer(t)
+	_, w, err := s.ensureWorkspaceForCwd(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := store.ArchivePlan{Workspaces: []store.WorkspaceRecord{w}}
+	release, err := s.reserveArchiveWriters(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.reserveWorkspaceSetup(w.WorkspaceID)
+	release()
+	if err == nil || run != nil {
+		t.Error("setup admitted during retirement")
+	}
+	if run == nil {
+		run, err = s.reserveWorkspaceSetup(w.WorkspaceID)
+		if err != nil || run == nil {
+			t.Fatal("setup failed after releasing reservation", err)
+		}
+	}
+	defer func() {
+		s.setupRunsMu.Lock()
+		delete(s.setupRuns, w.WorkspaceID)
+		close(run.done)
+		s.setupRunsMu.Unlock()
+	}()
+	if impact, err := s.inspectArchive(t.Context(), plan, nil); err == nil || impact != nil {
+		t.Fatal("permitted active setup")
+	}
+}
+
+func TestArchiveReviewOutOfScopeTerminal(t *testing.T) {
+	f := newSessionScopeFixture(t)
+	f.createTerminal(t, f.dirB, f.workspaceA.WorkspaceID)
+	sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": "workspace.archive.preview.request", "requestId": "outside", "workspaceId": f.workspaceA.WorkspaceID})
+	reply := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "workspace.archive.preview.response", "outside")
+	if reply["impact"] != nil || reply["error"] == nil {
+		t.Fatalf("scoped preview exposed another directory: %+v", reply)
 	}
 }

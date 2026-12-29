@@ -1343,6 +1343,30 @@ test("correlates workspace Undo without letting a stale response settle it", asy
   });
 });
 
+test("never queues reviewed commits while the host is connecting", async () => {
+  const mock = createMockTransport();
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "clsk_unit_test",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  connections.push(connection);
+  const connecting = connection.connect();
+  const review = "a".repeat(64);
+  const git = connection.workspaceGit;
+  const commits = Promise.allSettled([
+    git.archiveWorkspace("workspace-1", "archive-1", { review }),
+    git.removeProject("project-1", "remove-1", review),
+  ]);
+  mock.triggerOpen();
+  await connecting;
+  expect(
+    mock.sent.map(parseSentFrame).filter((frame) => String(frame.type).endsWith(".commit.request")),
+  ).toEqual([]);
+  expect((await commits).map((result) => result.status)).toEqual(["rejected", "rejected"]);
+});
 test("waits five minutes for an archive, which outlives the default session RPC timeout", async () => {
   useHeartbeatClock();
   const logger = createMockLogger();

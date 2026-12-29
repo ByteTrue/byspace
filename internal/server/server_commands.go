@@ -57,7 +57,7 @@ func (c *commandPort) createTerminal(ctx context.Context, input terminalCreateIn
 		cwd = abs
 	}
 
-	release, err := s.reserveTerminalStart(input.WorkspaceID, cwd)
+	release, err := s.reserveWorkspaceWriterStart(input.WorkspaceID, cwd)
 	if err != nil {
 		return nil, err
 	}

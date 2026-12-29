@@ -9,17 +9,21 @@ import (
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
-// Terminal starts span process creation and registration. Neither a live
+// Setup and terminal starts span admission and registration. Neither a live
 // terminal snapshot nor an Agent lifecycle reservation covers that interval.
 // Fail on overlap instead of waiting while teardown may call the daemon.
-type terminalReservation struct {
+type writerReservation struct {
 	ids     []string
 	path    string
 	archive bool
 }
 
-func (s *Server) reserveTerminalStart(id, cwd string) (func(), error) {
-	release, err := s.workspaceOperations.reserveTerminal(&terminalReservation{ids: []string{id}, path: worktreeLifecycleKey(cwd)})
+func (s *Server) reserveWorkspaceWriterStart(id, cwd string) (func(), error) {
+	r := &writerReservation{ids: []string{id}}
+	if cwd != "" {
+		r.path = worktreeLifecycleKey(cwd)
+	}
+	release, err := s.workspaceOperations.reserveWriter(r)
 	if err != nil {
 		return nil, err
 	}
@@ -37,8 +41,8 @@ func (s *Server) reserveTerminalStart(id, cwd string) (func(), error) {
 	return release, nil
 }
 
-func (s *Server) reserveArchiveTerminals(plan store.ArchivePlan) (func(), error) {
-	r := &terminalReservation{archive: true}
+func (s *Server) reserveArchiveWriters(plan store.ArchivePlan) (func(), error) {
+	r := &writerReservation{archive: true}
 	for _, w := range plan.Workspaces {
 		r.ids = append(r.ids, w.WorkspaceID)
 		if plan.Project == nil && !w.IsScheduledLocalRun() {
@@ -47,13 +51,13 @@ func (s *Server) reserveArchiveTerminals(plan store.ArchivePlan) (func(), error)
 			}
 		}
 	}
-	return s.workspaceOperations.reserveTerminal(r)
+	return s.workspaceOperations.reserveWriter(r)
 }
 
-func (ops *workspaceOperations) reserveTerminal(r *terminalReservation) (func(), error) {
+func (ops *workspaceOperations) reserveWriter(r *writerReservation) (func(), error) {
 	ops.mu.Lock()
 	defer ops.mu.Unlock()
-	for _, active := range ops.terminalReservations {
+	for _, active := range ops.writerReservations {
 		if !r.archive && !active.archive {
 			continue
 		}
@@ -66,10 +70,10 @@ func (ops *workspaceOperations) reserveTerminal(r *terminalReservation) (func(),
 			return nil, errReviewChanged
 		}
 	}
-	ops.terminalReservations = append(ops.terminalReservations, r)
+	ops.writerReservations = append(ops.writerReservations, r)
 	return func() {
 		ops.mu.Lock()
 		defer ops.mu.Unlock()
-		ops.terminalReservations = slices.DeleteFunc(ops.terminalReservations, func(active *terminalReservation) bool { return active == r })
+		ops.writerReservations = slices.DeleteFunc(ops.writerReservations, func(active *writerReservation) bool { return active == r })
 	}, nil
 }

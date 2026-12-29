@@ -3992,7 +3992,13 @@ class DaemonConnectionImpl
     return { script: payload.script ?? null, error: payload.error ?? null };
   }
 
+  // Ordinary RPCs may queue on reconnect. A reviewed action must fail immediately.
+  private requireArchiveConnection(): void {
+    if (!this.isConnected || !this.transport) throw new Error("Archive host disconnected");
+  }
+
   async previewWorkspaceArchive(workspaceId: string): Promise<ArchiveImpact> {
+    this.requireArchiveConnection();
     const result =
       await this.sendNamespacedCorrelatedSessionRequest<"workspace.archive.preview.response">({
         message: { type: "workspace.archive.preview.request", workspaceId },
@@ -4003,6 +4009,7 @@ class DaemonConnectionImpl
   }
 
   async previewProjectRemoval(projectId: string): Promise<ArchiveImpact> {
+    this.requireArchiveConnection();
     const result =
       await this.sendNamespacedCorrelatedSessionRequest<"project.remove.preview.response">({
         message: { type: "project.remove.preview.request", projectId },
@@ -4017,6 +4024,7 @@ class DaemonConnectionImpl
     requestId?: string,
     options?: { force?: boolean; review?: string },
   ): Promise<ArchiveWorkspacePayload> {
+    if (options?.review !== undefined) this.requireArchiveConnection();
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
@@ -4403,6 +4411,7 @@ class DaemonConnectionImpl
     requestId?: string,
     review?: string,
   ): Promise<ProjectRemoval> {
+    if (review !== undefined) this.requireArchiveConnection();
     const payload = await this.sendNamespacedCorrelatedSessionRequest<
       "project.remove.response" | "project.remove.commit.response"
     >({

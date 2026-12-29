@@ -8,13 +8,13 @@ import {
 } from "@/git/worktree-archive-warning";
 import type { SidebarWorkspaceEntry } from "@/sidebar/use-sidebar-workspaces-list";
 import { i18n } from "@/i18n/i18next";
-import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import type { ActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { redirectIfArchivingActiveWorkspace } from "@/sidebar/workspace-archive-redirect";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { workspaceArchiveUndo, type WorkspaceArchiveUndoEntry } from "@/workspace/archive-undo";
 import {
+  getConnectedArchiveClient,
   inspectWorkspaceArchive,
   type WorkspaceArchiveUndoConnection,
   type WorkspaceArchiveTarget,
@@ -44,8 +44,7 @@ export function createDefaultBulkArchiveDeps(
   getActiveWorkspaceSelection: () => ActiveWorkspaceSelection | null,
 ): BulkArchiveWorkspacesDeps {
   return {
-    getDaemonConnection: (serverId) =>
-      getHostRuntimeStore().getDaemonConnection(serverId)?.workspaceGit ?? null,
+    getDaemonConnection: getConnectedArchiveClient,
     readWorktreeRisk: readWorktreeArchiveRisk,
     confirmRiskyBulkArchive: confirmRiskyBulkWorktreeArchive,
     archiveWithUndo: workspaceArchiveUndo.archive,
@@ -130,6 +129,14 @@ export async function archiveSelectedWorkspaces(input: {
     return false;
   }
 
+  if (
+    resolved.some(
+      ({ entry, connection }) => deps.getDaemonConnection(entry.serverId) !== connection,
+    )
+  ) {
+    toast.error(i18n.t("sidebar.workspace.toasts.hostDisconnected"));
+    return false;
+  }
   for (const { entry } of resolved) {
     deps.redirectActiveWorkspace({ serverId: entry.serverId, workspaceId: entry.workspaceId });
   }

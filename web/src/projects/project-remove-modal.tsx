@@ -99,8 +99,7 @@ export function ProjectRemoveModal({
         const outcome = await removeProjectFromHosts({
           targets,
           confirm: confirmProjectRemoval(projectName, hostName),
-          getDaemonConnection: (id) =>
-            getHostRuntimeStore().getDaemonConnection(id)?.workspaceGit ?? null,
+          getDaemonConnection: (id) => getHostRuntimeStore().getDaemonConnection(id),
         });
         const problem = removalProblem(outcome, hostName);
         if (problem) toast.error(problem);

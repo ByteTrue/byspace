@@ -3,19 +3,30 @@ import { removeProjectFromHosts } from "./project-remove";
 
 function createProjectRemoveConnection() {
   const removedProjectKeys: string[] = [];
-  const state = { revision: "initial", unavailable: false, fail: false, incomplete: false };
+  const state = {
+    revision: "initial",
+    connected: true,
+    unavailable: false,
+    fail: false,
+    incomplete: false,
+  };
   return {
     state,
     removedProjectKeys,
     connection: {
-      async previewProjectRemoval() {
-        if (state.unavailable) throw new Error("offline");
-        return { revision: state.revision, workspaces: [] };
+      get isConnected() {
+        return state.connected;
       },
-      async removeProject(projectKey: string) {
-        if (state.fail) throw new Error("lost host");
-        removedProjectKeys.push(projectKey);
-        return { removedWorkspaceIds: [], cleanupIncomplete: state.incomplete };
+      workspaceGit: {
+        async previewProjectRemoval() {
+          if (state.unavailable) throw new Error("offline");
+          return { revision: state.revision, workspaces: [] };
+        },
+        async removeProject(projectKey: string) {
+          if (state.fail) throw new Error("lost host");
+          removedProjectKeys.push(projectKey);
+          return { removedWorkspaceIds: [], cleanupIncomplete: state.incomplete };
+        },
       },
     },
   };
@@ -111,6 +122,25 @@ describe("multi-host Project review", () => {
       },
     });
     expect(result.kind).toBe("inspection_failed");
+    expect([...a.removedProjectKeys, ...b.removedProjectKeys]).toEqual([]);
+  });
+  it("does not remove from either host if the first disconnects while the second is rechecking", async () => {
+    const a = createProjectRemoveConnection();
+    const b = createProjectRemoveConnection();
+    const firstPreview = b.connection.workspaceGit.previewProjectRemoval;
+    const result = await removeProjectFromHosts({
+      targets,
+      getDaemonConnection: (id) => (id === "a" ? a.connection : b.connection),
+      confirm: async () => {
+        b.connection.workspaceGit.previewProjectRemoval = async () => {
+          const review = await firstPreview();
+          a.state.connected = false;
+          return review;
+        };
+        return true;
+      },
+    });
+    expect(result).toEqual({ kind: "host_disconnected", serverIds: ["a"] });
     expect([...a.removedProjectKeys, ...b.removedProjectKeys]).toEqual([]);
   });
   it("cancels all hosts together", async () => {

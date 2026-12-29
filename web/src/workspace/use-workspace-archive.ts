@@ -1,6 +1,5 @@
 import { useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useToast } from "@/contexts/toast-context";
 import {
   confirmRiskyWorktreeArchive,
@@ -11,7 +10,7 @@ import type { WorkspaceDescriptor } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { workspaceArchiveUndo } from "@/workspace/archive-undo";
-import { inspectWorkspaceArchive } from "@/workspace/workspace-archive";
+import { getConnectedArchiveClient, inspectWorkspaceArchive } from "@/workspace/workspace-archive";
 
 function purgeArchivedWorkspaceState(input: { serverId: string; workspaceId: string }): void {
   const workspaceKey = buildWorkspaceTabPersistenceKey(input);
@@ -55,7 +54,7 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
   const checking = useRef(false);
   const archive = useCallback(() => {
     if (checking.current) return;
-    const connection = getHostRuntimeStore().getDaemonConnection(serverId)?.workspaceGit;
+    const connection = getConnectedArchiveClient(serverId);
     if (!connection) {
       toast.error(t("sidebar.workspace.toasts.hostDisconnected"));
       return;
@@ -70,7 +69,7 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
           warningLabels,
         );
         if (!confirmed) return;
-        if (getHostRuntimeStore().getDaemonConnection(serverId)?.workspaceGit !== connection)
+        if (getConnectedArchiveClient(serverId) !== connection)
           throw new Error(t("sidebar.workspace.toasts.hostDisconnected"));
         onArchiveStarted();
         const workspace = { serverId, workspaceId };

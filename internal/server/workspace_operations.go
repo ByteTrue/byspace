@@ -14,9 +14,9 @@ import (
 // immediate Undo can see an active workspace and return before archive starts.
 // No lifecycle lock is held over project teardown: hooks can call the daemon.
 type workspaceOperations struct {
-	mu                   sync.Mutex
-	active               []*workspaceOperation
-	terminalReservations []*terminalReservation
+	mu                 sync.Mutex
+	active             []*workspaceOperation
+	writerReservations []*writerReservation
 }
 
 type workspaceOperationKind string

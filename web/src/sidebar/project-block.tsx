@@ -364,8 +364,7 @@ export const ProjectBlock = memo(function ProjectBlock({
         const outcome = await removeProjectFromHosts({
           targets: removeTargets,
           confirm: confirmProjectRemoval(displayName),
-          getDaemonConnection: (serverId) =>
-            getHostRuntimeStore().getDaemonConnection(serverId)?.workspaceGit ?? null,
+          getDaemonConnection: (serverId) => getHostRuntimeStore().getDaemonConnection(serverId),
         });
         const problem = removalProblem(outcome);
         if (problem) toast.error(problem);

@@ -14,7 +14,10 @@ export type ProjectRemoveOutcome =
   | { kind: "failed"; serverIds: string[]; removed: string[]; incomplete: string[] }
   | { kind: "incomplete"; serverIds: string[] };
 
-type ProjectRemoveConnection = Pick<WorkspaceGitClient, "removeProject" | "previewProjectRemoval">;
+interface ProjectRemoveConnection {
+  readonly isConnected: boolean;
+  readonly workspaceGit: Pick<WorkspaceGitClient, "removeProject" | "previewProjectRemoval">;
+}
 
 export async function removeProjectFromHosts(input: {
   targets: readonly ProjectRemoveTarget[];
@@ -25,7 +28,7 @@ export async function removeProjectFromHosts(input: {
   const disconnected: string[] = [];
   for (const target of input.targets) {
     const connection = input.getDaemonConnection(target.serverId);
-    if (connection) hosts.push({ ...target, connection });
+    if (connection?.isConnected) hosts.push({ ...target, connection });
     else disconnected.push(target.serverId);
   }
   if (disconnected.length) return { kind: "host_disconnected", serverIds: disconnected };
@@ -35,7 +38,7 @@ export async function removeProjectFromHosts(input: {
     projectId,
     serverId,
   }: (typeof hosts)[number]): Promise<ProjectReview> {
-    const impact = await connection.previewProjectRemoval(projectId);
+    const impact = await connection.workspaceGit.previewProjectRemoval(projectId);
     return { serverId, projectId, impact };
   }
   let reviews: ProjectReview[];
@@ -57,13 +60,19 @@ export async function removeProjectFromHosts(input: {
   } catch {
     return { kind: "inspection_failed", serverIds: [] };
   }
-  const lost = hosts.filter((h) => input.getDaemonConnection(h.serverId) !== h.connection);
+  const lost = hosts.filter(
+    (h) => !h.connection.isConnected || input.getDaemonConnection(h.serverId) !== h.connection,
+  );
   if (lost.length) return { kind: "host_disconnected", serverIds: lost.map((h) => h.serverId) };
   const results = await Promise.allSettled(
     hosts.map(async (h, i) => {
       const review = reviews[i];
       if (!review) throw new Error("Missing project removal preview");
-      return h.connection.removeProject(h.projectId, undefined, review.impact.revision);
+      return h.connection.workspaceGit.removeProject(
+        h.projectId,
+        undefined,
+        review.impact.revision,
+      );
     }),
   );
   const removed: string[] = [],

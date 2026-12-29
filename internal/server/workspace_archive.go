@@ -128,7 +128,7 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 	}
 	var review *archiveReview
 	if op.review != "" {
-		release, err := s.reserveArchiveTerminals(plan)
+		release, err := s.reserveArchiveWriters(plan)
 		if err != nil {
 			return workspaceOperationResult{err: err}
 		}
@@ -421,14 +421,20 @@ func (s *Server) checkDirectoryWriters(path string) error {
 }
 
 func (s *Server) checkWriters(references func(string) bool) error {
+	return s.checkWritersExcept(references, "", nil)
+}
+
+// Before commit the reviewed sessions still own their checkout. Only those
+// exact sessions may be retired. Pending closes always block disposal.
+func (s *Server) checkWritersExcept(references func(string) bool, workspaceID string, agents map[string]bool) error {
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
 		return errors.New("server is shutting down")
 	}
 	paths := make([]string, 0, len(s.agents)+len(s.pendingArchiveCloses))
-	for _, mp := range s.agents {
-		if mp != nil && mp.session != nil {
+	for id, mp := range s.agents {
+		if !agents[id] && mp != nil && mp.session != nil {
 			paths = append(paths, mp.recordCwd())
 		}
 	}
@@ -436,6 +442,9 @@ func (s *Server) checkWriters(references func(string) bool) error {
 		paths = append(paths, mp.recordCwd())
 	}
 	for _, term := range s.terminals {
+		if workspaceID != "" && term.WorkspaceID == workspaceID {
+			continue
+		}
 		paths = append(paths, term.Cwd)
 	}
 	for _, closing := range s.pendingTerminalCloses {

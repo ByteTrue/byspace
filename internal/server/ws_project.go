@@ -287,7 +287,7 @@ func (s *Server) handleProjectRemove(ctx context.Context, sink frameSink, raw js
 	}
 	var guard *archiveReview
 	if review != "" {
-		release, err := s.reserveArchiveTerminals(plan)
+		release, err := s.reserveArchiveWriters(plan)
 		if err != nil {
 			s.rejectProjectRemove(ctx, sink, dto, err)
 			return

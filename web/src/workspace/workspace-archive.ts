@@ -56,14 +56,31 @@ export interface WorkspaceArchiveConnection {
   >;
 }
 
+export function getConnectedArchiveClient(serverId: string): WorkspaceGitClient | null {
+  const host = getHostRuntimeStore().getDaemonConnection(serverId);
+  return host?.isConnected ? host.workspaceGit : null;
+}
+
+class ArchiveInspectionError extends Error {
+  constructor(
+    readonly workspaceId: string,
+    cause?: unknown,
+  ) {
+    super(i18n.t("workspace.git.actions.archiveWarning.inspectFailed"), { cause });
+    this.name = "ArchiveInspectionError";
+  }
+}
+
 export async function inspectWorkspaceArchive(
   connection: Pick<WorkspaceGitClient, "previewWorkspaceArchive">,
   workspaceId: string,
 ) {
-  const impact = await connection.previewWorkspaceArchive(workspaceId).catch(() => null);
-  const item = impact?.workspaces[0];
-  if (!impact || !item || item.workspaceId !== workspaceId || impact.workspaces.length !== 1)
-    throw new Error(i18n.t("workspace.git.actions.archiveWarning.inspectFailed"));
+  const impact = await connection.previewWorkspaceArchive(workspaceId).catch((cause: unknown) => {
+    throw new ArchiveInspectionError(workspaceId, cause);
+  });
+  const item = impact.workspaces[0];
+  if (!item || item.workspaceId !== workspaceId || impact.workspaces.length !== 1)
+    throw new ArchiveInspectionError(workspaceId);
   return { item, review: impact.revision, force: item.dispose && item.dirty };
 }
 

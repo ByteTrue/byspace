@@ -126,6 +126,13 @@ func (s *Server) inspectArchive(ctx context.Context, plan store.ArchivePlan, sco
 	if plan.Project != nil {
 		_ = encode.Encode([]string{plan.Project.ProjectID, plan.Project.RootPath, plan.Project.DisplayName, plan.Project.CreatedAt})
 	}
+	selected := make(map[string]bool, len(plan.Agents))
+	for _, a := range plan.Agents {
+		if scope != nil && !scope.allowsAgentRecord(a) {
+			return nil, errors.New("Cannot inspect this Workspace")
+		}
+		selected[a.ID] = true
+	}
 	targets := slices.Clone(plan.Workspaces)
 	slices.SortFunc(targets, func(a, b store.WorkspaceRecord) int { return strings.Compare(a.WorkspaceID, b.WorkspaceID) })
 	for _, w := range targets {
@@ -138,10 +145,21 @@ func (s *Server) inspectArchive(ctx context.Context, plan store.ArchivePlan, sco
 		if scope != nil && (!scope.allowsWorkspaceFields(w.WorkspaceID, w.ProjectID, w.Cwd) || !scope.allowsPath(root)) {
 			return nil, errors.New("Cannot inspect this Workspace")
 		}
+		s.setupRunsMu.Lock()
+		settingUp := s.setupRuns[w.WorkspaceID] != nil
+		s.setupRunsMu.Unlock()
+		if settingUp {
+			return nil, errors.New("Workspace setup is running. Try again when it finishes.")
+		}
 		others := slices.DeleteFunc(slices.Clone(records), func(r store.WorkspaceRecord) bool { return r.WorkspaceID == w.WorkspaceID })
 		item.Shared = worktreeStillReferenced(others, root)
 		if owned.Owned && workspace.IsWorktreeCheckoutPresent(root) && !w.IsScheduledLocalRun() {
 			item.Dispose = plan.Project == nil && !item.Shared
+			if item.Dispose {
+				if err := s.checkWritersExcept(checkoutReferences(root, removeWorktreeTarget), w.WorkspaceID, selected); err != nil {
+					return nil, errReviewChanged
+				}
+			}
 			item.checkout, item.Dirty, err = inspectArchiveCheckout(ctx, root, item.Dispose)
 			if err != nil {
 				return nil, errors.New("Cannot inspect Worktree changes. Check the checkout and retry.")
@@ -157,8 +175,9 @@ func (s *Server) inspectArchive(ctx context.Context, plan store.ArchivePlan, sco
 			mp := s.agents[a.ID]
 			busy := mp != nil && (mp.admittedPrompts > 0 || mp.transition.Load() != nil)
 			s.mu.Unlock()
-			turnID := ""
+			runtimeID, turnID := "", ""
 			if mp != nil {
+				runtimeID = mp.runtimeID
 				latest, _ := mp.turns.lookup("")
 				if latest.state == turnRunning {
 					busy = true
@@ -168,16 +187,24 @@ func (s *Server) inspectArchive(ctx context.Context, plan store.ArchivePlan, sco
 			if busy {
 				item.Running++
 			}
-			writers = append(writers, fmt.Sprintf("agent:%s:%t:%s", a.ID, busy, turnID))
+			writers = append(writers, fmt.Sprintf("agent:%s:%s:%t:%s", a.ID, runtimeID, busy, turnID))
 		}
+		type terminalLocation struct{ id, cwd string }
+		var terminals []terminalLocation
 		s.mu.Lock()
 		for _, term := range s.terminals {
 			if term.WorkspaceID == w.WorkspaceID {
-				item.Terminals++
-				writers = append(writers, "terminal:"+term.ID)
+				terminals = append(terminals, terminalLocation{term.ID, term.Cwd})
 			}
 		}
 		s.mu.Unlock()
+		for _, term := range terminals {
+			if scope != nil && !scope.allowsTerminalFields(term.id, w.WorkspaceID, term.cwd) {
+				return nil, errors.New("Cannot inspect this Workspace")
+			}
+			item.Terminals++
+			writers = append(writers, "terminal:"+term.id)
+		}
 		slices.Sort(writers)
 		_ = encode.Encode([]any{w.ProjectID, w.Cwd, w.CreatedAt, w.ScheduledRunID, w.UntrustedSource, w.ApprovedSource, root, item.checkout, item, writers})
 		impact.Workspaces = append(impact.Workspaces, item)
