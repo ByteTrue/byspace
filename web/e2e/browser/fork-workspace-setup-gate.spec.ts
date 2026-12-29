@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "../support/fixtures";
 import { createTempGitRepo } from "../support/helpers/workspace";
 import {
   connectWorkspaceSetupConnection,
+  findWorktreeWorkspaceForProject,
   openHomeWithProject,
   openWorkspaceScriptsMenu,
   seedProjectForWorkspaceSetup,
@@ -14,9 +15,10 @@ import { waitForWorkspaceTabsVisible } from "../support/helpers/workspace-tabs";
 import { getServerId } from "../support/helpers/server-id";
 import { buildHostWorkspaceRoute } from "../../src/utils/host-routes";
 
-const evidenceDir = "/tmp/fork-setup-gate";
+test.use({ viewport: { width: 1440, height: 900 } });
 
-test("fork workspace setup stays blocked until the user runs it", async ({ page }) => {
+test("fork workspace setup stays blocked until the user runs it", async ({ page }, testInfo) => {
+  const evidenceDir = testInfo.outputPath("fork-setup");
   test.setTimeout(90_000);
   mkdirSync(evidenceDir, { recursive: true });
   const connection = await connectWorkspaceSetupConnection();
@@ -26,7 +28,7 @@ test("fork workspace setup stays blocked until the user runs it", async ({ page 
     branches: ["pr-branch-2"],
     byspaceConfig: {
       worktree: {
-        setup: ["node -e \"setTimeout(() => console.log('setup complete'), 1500)\""],
+        setup: ["echo fixture-failure; exit 7"],
       },
       scripts: { dev: { command: 'node -e "setTimeout(() => {}, 30000)"' } },
     },
@@ -69,7 +71,9 @@ test("fork workspace setup stays blocked until the user runs it", async ({ page 
     await page.goto(buildHostWorkspaceRoute(getServerId(), result.workspace.id));
     await waitForWorkspaceTabsVisible(page);
 
-    await test.step("the blocked setup tab opens with the fork warning", async () => {
+    await test.step("the setup tab explains the fork warning", async () => {
+      await page.getByTestId("workspace-header-menu-trigger").click();
+      await page.getByTestId("workspace-header-show-setup").click();
       await expect(page.getByTestId("workspace-setup-panel")).toBeVisible({ timeout: 30_000 });
       await expect(page.getByRole("alert")).toContainText("fork-owner/local-fixture");
       await expect(page.getByRole("button", { name: "Run setup" })).toBeVisible();
@@ -92,18 +96,28 @@ test("fork workspace setup stays blocked until the user runs it", async ({ page 
       await expect(page.getByRole("button", { name: "Run setup" })).toBeVisible();
     });
 
-    await test.step("running setup replaces the warning with normal progress", async () => {
+    await test.step("approval runs setup and a failed command can be retried", async () => {
       await page.getByRole("button", { name: "Run setup" }).click();
-      await expect(page.getByTestId("workspace-setup-status")).toContainText(/Running|Completed/, {
-        timeout: 30_000,
-      });
-      await page.screenshot({
-        path: path.join(evidenceDir, "fork-setup-running.png"),
-        fullPage: true,
-      });
-      await expect(page.getByTestId("workspace-setup-status")).toContainText("Completed", {
-        timeout: 30_000,
-      });
+      const panel = page.getByTestId("workspace-setup-panel");
+      await expect(panel.getByTestId("workspace-setup-status")).toHaveText("Failed");
+      await expect(panel.getByTestId("workspace-setup-log")).toContainText("fixture-failure");
+      await expect(panel.getByText("exit 7", { exact: true })).toBeVisible();
+      await page.screenshot({ path: path.join(evidenceDir, "failed.png") });
+      const worktree = await findWorktreeWorkspaceForProject(connection, repo.path);
+      const configPath = path.join(worktree.workspaceDirectory, "byspace.json");
+      const retry = panel.getByRole("button", { name: "Retry" });
+      writeFileSync(configPath, "{}");
+      await retry.click();
+      await expect(panel.getByText("no setup commands configured in byspace.json")).toBeVisible();
+      await expect(retry).toBeEnabled();
+      writeFileSync(
+        configPath,
+        JSON.stringify({ worktree: { setup: ["echo fixture-recovered"] } }),
+      );
+      await retry.click();
+      await expect(panel.getByTestId("workspace-setup-status")).toHaveText("Completed");
+      await expect(panel.getByTestId("workspace-setup-log")).toContainText("fixture-recovered");
+      await page.screenshot({ path: path.join(evidenceDir, "recovered.png") });
     });
   } finally {
     await connection.close();

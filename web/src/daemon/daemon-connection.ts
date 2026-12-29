@@ -1639,6 +1639,7 @@ export interface WorkspaceGitClient {
   ): Promise<WorkspaceSetupStatusPayload>;
   runWorkspaceSetup(
     workspaceId: string,
+    approveSource?: NonNullable<WorkspaceSetupStatusPayload["snapshot"]>["blockedSource"],
     requestId?: string,
   ): Promise<Extract<SessionOutboundMessage, { type: "workspace.setup.run.response" }>["payload"]>;
   inspectWorkspaceRecovery(
@@ -4030,11 +4031,12 @@ class DaemonConnectionImpl
 
   async runWorkspaceSetup(
     workspaceId: string,
+    approveSource?: NonNullable<WorkspaceSetupStatusPayload["snapshot"]>["blockedSource"],
     requestId?: string,
   ): Promise<Extract<SessionOutboundMessage, { type: "workspace.setup.run.response" }>["payload"]> {
     return this.sendNamespacedCorrelatedSessionRequest<"workspace.setup.run.response">({
       requestId,
-      message: { type: "workspace.setup.run.request", workspaceId },
+      message: { type: "workspace.setup.run.request", workspaceId, approveSource },
     });
   }
 

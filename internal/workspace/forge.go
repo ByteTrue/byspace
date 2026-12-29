@@ -1185,6 +1185,7 @@ func ResolveChangeRequestCheckoutTarget(ctx context.Context, forge, repoCwd stri
 		return ChangeRequestCheckoutTarget{
 			HeadRef:           mr.SourceBranch,
 			BaseRefName:       mr.TargetBranch,
+			UnverifiedHead:    mr.SourceProjectID <= 0 || mr.TargetProjectID <= 0,
 			IsCrossRepository: mr.SourceProjectID != 0 && mr.TargetProjectID != 0 && mr.SourceProjectID != mr.TargetProjectID,
 		}, nil
 
@@ -1196,18 +1197,7 @@ func ResolveChangeRequestCheckoutTarget(ctx context.Context, forge, repoCwd stri
 		if err != nil {
 			return ChangeRequestCheckoutTarget{}, err
 		}
-		var pr struct {
-			Head struct {
-				Ref string `json:"ref"`
-			} `json:"head"`
-			Base struct {
-				Ref string `json:"ref"`
-			} `json:"base"`
-		}
-		if json.Unmarshal([]byte(raw), &pr) != nil {
-			return ChangeRequestCheckoutTarget{}, fmt.Errorf("could not read pull request %d", number)
-		}
-		return ChangeRequestCheckoutTarget{HeadRef: pr.Head.Ref, BaseRefName: pr.Base.Ref}, nil
+		return parseGiteaCheckoutTarget(raw, number)
 
 	default:
 		if _, err := exec.LookPath("gh"); err != nil {
@@ -1230,7 +1220,7 @@ func ResolveChangeRequestCheckoutTarget(ctx context.Context, forge, repoCwd stri
 			return ChangeRequestCheckoutTarget{}, fmt.Errorf("unable to resolve repository for pull request checkout")
 		}
 		raw, err := runGH(ctx, repoCwd, "api", "graphql",
-			"-f", "query="+pullRequestCheckoutTargetQuery,
+			"-f", "query="+strings.Join(strings.Fields(pullRequestCheckoutTargetQuery), " "),
 			"-F", "owner="+repoView.Owner.Login,
 			"-F", "name="+repoView.Name,
 			"-F", "number="+numberArg)
@@ -1243,7 +1233,7 @@ func ResolveChangeRequestCheckoutTarget(ctx context.Context, forge, repoCwd stri
 					PullRequest struct {
 						BaseRefName         string `json:"baseRefName"`
 						HeadRefName         string `json:"headRefName"`
-						IsCrossRepository   bool   `json:"isCrossRepository"`
+						IsCrossRepository   *bool  `json:"isCrossRepository"`
 						HeadRepositoryOwner struct {
 							Login string `json:"login"`
 						} `json:"headRepositoryOwner"`
@@ -1263,7 +1253,8 @@ func ResolveChangeRequestCheckoutTarget(ctx context.Context, forge, repoCwd stri
 		return ChangeRequestCheckoutTarget{
 			HeadRef:           pull.HeadRefName,
 			BaseRefName:       pull.BaseRefName,
-			IsCrossRepository: pull.IsCrossRepository,
+			UnverifiedHead:    pull.IsCrossRepository == nil,
+			IsCrossRepository: pull.IsCrossRepository != nil && *pull.IsCrossRepository,
 			HeadRepository:    headRepositoryName(owner, pull.HeadRepository.URL, pull.HeadRepository.SSHURL),
 		}, nil
 	}
@@ -1714,4 +1705,20 @@ func gitLabCheckStatus(status string) string {
 	default:
 		return "pending"
 	}
+}
+
+func parseGiteaCheckoutTarget(raw string, number int) (ChangeRequestCheckoutTarget, error) {
+	type side struct {
+		Ref  string `json:"ref"`
+		Repo struct {
+			ID       int64  `json:"id"`
+			FullName string `json:"full_name"`
+		} `json:"repo"`
+	}
+	var pr struct{ Head, Base side }
+	if json.Unmarshal([]byte(raw), &pr) != nil || strings.TrimSpace(pr.Head.Ref) == "" {
+		return ChangeRequestCheckoutTarget{}, fmt.Errorf("could not read pull request %d", number)
+	}
+	verified := pr.Head.Repo.ID > 0 && pr.Base.Repo.ID > 0
+	return ChangeRequestCheckoutTarget{HeadRef: pr.Head.Ref, BaseRefName: pr.Base.Ref, UnverifiedHead: !verified, IsCrossRepository: verified && pr.Head.Repo.ID != pr.Base.Repo.ID, HeadRepository: pr.Head.Repo.FullName}, nil
 }

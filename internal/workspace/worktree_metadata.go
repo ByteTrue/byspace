@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/home"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 // Worktree metadata, ported from utils/worktree-metadata.ts.
@@ -35,6 +36,7 @@ type ChangeRequestLookupTarget struct {
 // optional because the reader can fall back to the name, and refusing to read a partially
 // written file would lose the base entirely.
 type WorktreeMetadata struct {
+	UntrustedSource           *store.UntrustedSource     `json:"untrustedSource,omitempty"`
 	Version                   int                        `json:"version"`
 	BaseRefName               string                     `json:"baseRefName"`
 	BaseRef                   string                     `json:"baseRef,omitempty"`
@@ -104,6 +106,26 @@ func WriteWorktreeMetadata(worktreePath string, meta WorktreeMetadata) error {
 		return err
 	}
 	return home.WriteAtomic(path, append(raw, '\n'), 0o600)
+}
+
+// ReadAutomationSource distinguishes missing metadata from a damaged trust record.
+// Display hints may be discarded on parse failure, execution permission may not.
+func ReadAutomationSource(cwd string) (*store.UntrustedSource, error) {
+	gitDir, err := runGit(context.Background(), cwd, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		if _, statErr := os.Lstat(filepath.Join(cwd, ".git")); os.IsNotExist(statErr) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	meta, err := readWorktreeMetadata(gitDir)
+	if err != nil || meta == nil {
+		return nil, err
+	}
+	if meta.UntrustedSource != nil && !meta.UntrustedSource.IsBlocked() {
+		return nil, fmt.Errorf("invalid worktree automation source")
+	}
+	return meta.UntrustedSource, nil
 }
 
 // ReadWorktreeMetadata loads the metadata, returning nil when there is none.

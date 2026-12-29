@@ -110,54 +110,65 @@ type SetupCommand = WorkspaceSetupSnapshot["detail"]["commands"][number];
 
 const EMPTY_COMMANDS: SetupCommand[] = [];
 
-function BlockedSetupNotice({
-  serverId,
-  workspaceId,
-  source,
-}: {
+interface SetupActionProps {
   serverId: string;
   workspaceId: string;
-  source: NonNullable<WorkspaceSetupSnapshot["blockedSource"]>;
-}) {
+  source?: WorkspaceSetupSnapshot["blockedSource"];
+}
+
+type SetupActionState = { status: "idle" | "pending" } | { status: "failed"; message: string };
+
+function SetupAction({ serverId, workspaceId, source }: SetupActionProps) {
   const { t } = useTranslation();
   const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
-  const [runError, setRunError] = useState<string | null>(null);
-  const [isRunningSetup, setIsRunningSetup] = useState(false);
+  const [state, setState] = useState<SetupActionState>({ status: "idle" });
+  const isRunningSetup = state.status === "pending";
   const runSetup = useCallback(async () => {
     if (!connection) return;
-    setRunError(null);
-    setIsRunningSetup(true);
+    setState({ status: "pending" });
     try {
-      const response = await connection.runWorkspaceSetup(workspaceId);
-      if (response.error) throw new Error(response.error);
+      const response = await connection.runWorkspaceSetup(workspaceId, source);
+      if (response.error || !response.started)
+        throw new Error(response.error || t("workspace.setup.blocked.runFailed"));
+      setState({ status: "idle" });
     } catch (error) {
-      setRunError(error instanceof Error ? error.message : t("workspace.setup.blocked.runFailed"));
-    } finally {
-      setIsRunningSetup(false);
+      const message =
+        error instanceof Error ? error.message : t("workspace.setup.blocked.runFailed");
+      setState({ status: "failed", message });
     }
-  }, [connection, t, workspaceId]);
+  }, [connection, source, t, workspaceId]);
 
+  const action = (
+    <Button
+      variant="secondary"
+      onClick={runSetup}
+      size="sm"
+      disabled={!connection || isRunningSetup}
+    >
+      {isRunningSetup ? <Spinner data-icon="inline-start" /> : null}
+      {source ? t("workspace.setup.blocked.run") : t("common.actions.retry")}
+    </Button>
+  );
   return (
     <>
-      <Alert data-testid="workspace-setup-blocked">
-        <TriangleAlert />
-        <AlertTitle>{t("workspace.setup.blocked.title")}</AlertTitle>
-        <AlertDescription>
-          {t("workspace.setup.blocked.description", {
-            repository: source.headRepository,
-          })}
-        </AlertDescription>
-        <AlertAction>
-          <Button variant="secondary" onClick={runSetup} size="sm" disabled={isRunningSetup}>
-            {isRunningSetup ? <Spinner data-icon="inline-start" /> : null}
-            {t("workspace.setup.blocked.run")}
-          </Button>
-        </AlertAction>
-      </Alert>
-      {runError ? (
+      {source ? (
+        <Alert data-testid="workspace-setup-blocked">
+          <TriangleAlert />
+          <AlertTitle>{t("workspace.setup.blocked.title")}</AlertTitle>
+          <AlertDescription>
+            {t("workspace.setup.blocked.description", {
+              repository: source.headRepository,
+            })}
+          </AlertDescription>
+          <AlertAction>{action}</AlertAction>
+        </Alert>
+      ) : (
+        <div>{action}</div>
+      )}
+      {state.status === "failed" ? (
         <Alert variant="destructive">
           <CircleAlert />
-          <AlertDescription>{runError}</AlertDescription>
+          <AlertDescription>{state.message}</AlertDescription>
         </Alert>
       ) : null}
     </>
@@ -341,7 +352,7 @@ function SetupPanelBody(props: SetupPanelBodyProps) {
   const { snapshot, commands, log } = props;
   if (snapshot?.status === "blocked" && snapshot.blockedSource) {
     return (
-      <BlockedSetupNotice
+      <SetupAction
         serverId={props.serverId}
         workspaceId={props.workspaceId}
         source={snapshot.blockedSource}
@@ -391,6 +402,9 @@ function SetupPanelBody(props: SetupPanelBodyProps) {
       })}
       <StandaloneLogView commands={commands} log={log} />
       <TopLevelSetupError snapshotError={snapshot?.error ?? null} commands={commands} />
+      {snapshot?.status === "failed" && commands.length > 0 ? (
+        <SetupAction serverId={props.serverId} workspaceId={props.workspaceId} />
+      ) : null}
     </div>
   );
 }
@@ -438,6 +452,11 @@ function SetupCommandRow({
             <CommandStatusIcon status={command.status} />
           </span>
           <span className="min-w-0 flex-1 truncate text-sm text-foreground">{command.command}</span>
+          {command.status === "failed" && command.exitCode != null ? (
+            <span className="shrink-0 text-xs text-destructive">
+              {t("workspace.scripts.states.exitCode", { code: command.exitCode })}
+            </span>
+          ) : null}
           {command.durationMs != null ? (
             <span className="shrink-0 text-xs text-muted-foreground">
               {formatDuration(command.durationMs)}

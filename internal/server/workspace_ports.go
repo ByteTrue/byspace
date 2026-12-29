@@ -227,6 +227,9 @@ func (c *commandPort) createWorkspace(ctx context.Context, input workspaceCreate
 		if strings.TrimSpace(cwd) == "" {
 			return workspaceCreateResult{}, errors.New("workspace.create needs a directory")
 		}
+		if _, err := workspace.ReadAutomationSource(expandUserPath(cwd)); err != nil {
+			return workspaceCreateResult{}, err
+		}
 		prj, ws, err := s.createWorkspaceForDirectory(cwd, input.ProjectID)
 		if err != nil {
 			return workspaceCreateResult{}, err
@@ -235,6 +238,14 @@ func (c *commandPort) createWorkspace(ctx context.Context, input workspaceCreate
 			return workspaceCreateResult{}, err
 		}
 		changed := false
+		source, err := checkoutBlock(ws)
+		if err != nil {
+			return workspaceCreateResult{}, err
+		}
+		if !sameSource(source, ws.UntrustedSource) {
+			ws.UntrustedSource = source
+			changed = true
+		}
 		if title != nil {
 			ws.Title = title
 			changed = true

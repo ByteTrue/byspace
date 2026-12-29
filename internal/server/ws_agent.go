@@ -1580,7 +1580,7 @@ func (s *Server) broadcastTurnCanceled(rec store.AgentRecord, turnID, reason str
 	})
 }
 
-func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, prj store.ProjectRecord, wtPath, verifiedBranch string) (store.WorkspaceRecord, error) {
+func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, prj store.ProjectRecord, wtPath, verifiedBranch string, source *store.UntrustedSource) (store.WorkspaceRecord, error) {
 	absWt, err := filepath.Abs(wtPath)
 	if err == nil {
 		wtPath = absWt
@@ -1605,6 +1605,7 @@ func (s *Server) registerAgentWorktreeWorkspace(ctx context.Context, prj store.P
 	repoRoot := prj.RootPath
 	wsRec := store.WorkspaceRecord{
 		WorkspaceID:            store.NewWorkspaceID(),
+		UntrustedSource:        source,
 		ProjectID:              prj.ProjectID,
 		Cwd:                    wtPath,
 		Kind:                   "worktree",

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -811,154 +812,162 @@ func (s *Server) handleWorkspaceRecoveryInspect(ctx context.Context, sink frameS
 	_ = s.sendSessionMsg(ctx, sink, "workspace.recovery.inspect.response", payload)
 }
 
+type projectConfigRevision struct {
+	MtimeMs int64 `json:"mtimeMs"`
+	Size    int64 `json:"size"`
+}
+
+func configRevision(info os.FileInfo) *projectConfigRevision {
+	return &projectConfigRevision{MtimeMs: info.ModTime().UnixMilli(), Size: info.Size()}
+}
+
+// Read the revision from the same open file as the bytes. An atomic replacement
+// during the read must not give old contents the new file's revision.
+func readProjectConfig(path string) (map[string]any, *projectConfigRevision, error) {
+	file, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return nil, nil, err
+	}
+	var config map[string]any
+	if err := json.Unmarshal(data, &config); err != nil {
+		return nil, nil, err
+	}
+	if config == nil {
+		return nil, nil, errors.New("expected a project config object")
+	}
+	return config, configRevision(info), validateEditorConfig(config)
+}
+
+// The script runner also accepts shorthand strings. The project editor wire
+// schema requires script objects so it can round-trip unknown entry fields.
+func validateEditorConfig(config map[string]any) error {
+	if err := workspace.ValidateProjectConfig(config); err != nil {
+		return err
+	}
+	if raw, present := config["metadataGeneration"]; present {
+		if _, ok := raw.(map[string]any); !ok {
+			return errors.New("metadataGeneration must be an object")
+		}
+	}
+	raw, present := config["scripts"]
+	if !present {
+		return nil
+	}
+	scripts, ok := raw.(map[string]any)
+	if !ok {
+		return errors.New("scripts must be an object")
+	}
+	for name, entry := range scripts {
+		if _, ok := entry.(map[string]any); !ok {
+			return fmt.Errorf("scripts.%s must be an object", name)
+		}
+	}
+	return nil
+}
+
+// Compare and replace as one operation across daemon editors. Keep Git probes
+// and response delivery outside this file transaction.
+func (s *Server) saveProjectConfig(path string, expected *projectConfigRevision, data []byte) (*projectConfigRevision, error) {
+	unlock := s.lockWorktreeLifecycle(filepath.Dir(path))
+	defer unlock()
+	info, err := os.Stat(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	var current *projectConfigRevision
+	if err == nil {
+		current = configRevision(info)
+	}
+	existenceChanged := (current == nil) != (expected == nil)
+	if existenceChanged || (current != nil && *current != *expected) {
+		return current, errStaleProjectConfig
+	}
+	if err := home.WriteAtomic(path, append(data, '\n'), 0644); err != nil {
+		return nil, err
+	}
+	info, err = os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	return configRevision(info), nil
+}
+
+var errStaleProjectConfig = errors.New("project config changed")
+
 func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
 	var req struct {
-		RequestID string         `json:"requestId"`
-		RepoRoot  string         `json:"repoRoot"`
-		Config    map[string]any `json:"config"`
-		// expectedRevision is the optimistic lock the editor holds. Comparing it before the
-		// write is what stops two open editors from silently overwriting each other — the
-		// second save would otherwise discard the first with no indication.
-		ExpectedRevision *struct {
-			MtimeMs int64 `json:"mtimeMs"`
-			Size    int   `json:"size"`
-		} `json:"expectedRevision"`
+		RequestID        string                 `json:"requestId"`
+		RepoRoot         string                 `json:"repoRoot"`
+		Config           map[string]any         `json:"config"`
+		ExpectedRevision *projectConfigRevision `json:"expectedRevision"`
 	}
-	_ = json.Unmarshal(raw, &req)
-	cfgPath := filepath.Join(req.RepoRoot, "byspace.json")
-
+	decodeErr := json.Unmarshal(raw, &req)
+	path := filepath.Join(req.RepoRoot, "byspace.json")
+	payload := map[string]any{"requestId": req.RequestID, "repoRoot": req.RepoRoot, "ok": false}
+	send := func() {
+		if msgType == "project.config.read.request" {
+			_ = s.sendSessionMsg(ctx, sink, "project.config.read.response", payload)
+			return
+		}
+		_ = s.sendSessionMsg(ctx, sink, "project.config.write.response", payload)
+	}
+	fail := func(code string, current *projectConfigRevision) {
+		detail := map[string]any{"code": code}
+		if code == workspace.ConfigErrRevisionConflict {
+			detail["currentRevision"] = current
+		}
+		payload["error"] = detail
+		send()
+	}
+	if decodeErr != nil {
+		fail(workspace.ConfigErrInvalidConfig, nil)
+		return
+	}
+	var revision *projectConfigRevision
+	var err error
 	if msgType == "project.config.read.request" {
-		b, err := os.ReadFile(cfgPath)
+		req.Config, revision, err = readProjectConfig(path)
 		if err != nil {
-			missing := map[string]any{
-				"requestId": req.RequestID,
-				"repoRoot":  req.RepoRoot,
-				"ok":        true,
-				"config":    nil,
-				"revision":  nil,
-			}
-			addUncommittedSetupFlag(missing, ctx, req.RepoRoot)
-			_ = s.sendSessionMsg(ctx, sink, "project.config.read.response", missing)
+			fail(workspace.ConfigErrInvalidConfig, nil)
 			return
 		}
-		var parsed map[string]any
-		if unmarshalErr := json.Unmarshal(b, &parsed); unmarshalErr != nil {
-			// A broken byspace.json is a state the editor has to show, not one to paper over: answering `ok: true` with
-			// a null config told the client the project simply had no config, so the form opened empty and the user's
-			// next save overwrote the file they were trying to fix. The error union is keyed on `code`, and
-			// `invalid_project_config` is what renders the read-error callout.
-			_ = s.sendSessionMsg(ctx, sink, "project.config.read.response", map[string]any{
-				"requestId": req.RequestID,
-				"repoRoot":  req.RepoRoot,
-				"ok":        false,
-				"error": map[string]any{
-					"code":    "invalid_project_config",
-					"message": unmarshalErr.Error(),
-				},
-			})
-			return
-		}
-		info, _ := os.Stat(cfgPath)
-		var mtimeMs int64
-		if info != nil {
-			mtimeMs = info.ModTime().UnixMilli()
-		}
-		present := map[string]any{
-			"requestId": req.RequestID,
-			"repoRoot":  req.RepoRoot,
-			"ok":        true,
-			"config":    parsed,
-			"revision": map[string]any{
-				"mtimeMs": mtimeMs,
-				"size":    len(b),
-			},
-		}
-		addUncommittedSetupFlag(present, ctx, req.RepoRoot)
-		_ = s.sendSessionMsg(ctx, sink, "project.config.read.response", present)
-		return
-	}
-
-	// Optimistic lock: refuse the write when the file moved since the client read it.
-	if req.ExpectedRevision != nil {
-		if info, statErr := os.Stat(cfgPath); statErr == nil {
-			if info.ModTime().UnixMilli() != req.ExpectedRevision.MtimeMs || int(info.Size()) != req.ExpectedRevision.Size {
-				// The error shape is a discriminated union keyed on `code`, and the client uses
-				// `currentRevision` to offer "reload and retry" without a second fetch.
-				_ = s.sendSessionMsg(ctx, sink, "project.config.write.response", map[string]any{
-					"requestId": req.RequestID,
-					"repoRoot":  req.RepoRoot,
-					"ok":        false,
-					"error": map[string]any{
-						"code": "stale_project_config",
-						"currentRevision": map[string]any{
-							"mtimeMs": info.ModTime().UnixMilli(),
-							"size":    int(info.Size()),
-						},
-					},
-				})
-				return
-			}
-		} else if !os.IsNotExist(statErr) {
-			// A stat failure other than "no file yet" means we cannot verify the lock.
-			_ = s.sendSessionMsg(ctx, sink, "project.config.write.response", map[string]any{
-				"requestId": req.RequestID,
-				"repoRoot":  req.RepoRoot,
-				"ok":        false,
-				"error":     map[string]any{"code": "write_failed"},
-			})
-			return
-		}
-	}
-
-	// Validate before writing: the daemon reads this file to run setup and scripts, so a wrong
-	// shape silently disables them long after the edit that caused it.
-	if validationErr := workspace.ValidateProjectConfig(req.Config); validationErr != nil {
-		fmt.Fprintf(os.Stderr, "project config rejected for %s: %v\n", req.RepoRoot, validationErr)
-		_ = s.sendSessionMsg(ctx, sink, "project.config.write.response", map[string]any{
-			"requestId": req.RequestID,
-			"repoRoot":  req.RepoRoot,
-			"ok":        false,
-			// The protocol's error union has no message field for this code, so the detail is
-			// logged rather than invented on the wire.
-			"error": map[string]any{"code": workspace.ConfigErrInvalidConfig},
-		})
-		return
-	}
-
-	b, _ := json.MarshalIndent(req.Config, "", "  ")
-	if err := home.WriteAtomic(cfgPath, append(b, '\n'), 0o644); err != nil {
-		_ = s.sendSessionMsg(ctx, sink, "project.config.write.response", map[string]any{
-			"requestId": req.RequestID,
-			"repoRoot":  req.RepoRoot,
-			"ok":        false,
-			"error":     map[string]any{"code": "write_failed"},
-		})
-		return
-	}
-	// Report the revision the file actually has now, so the editor's next save is locked to
-	// the content it just wrote.
-	var mtimeMs int64
-	var size int
-	if info, statErr := os.Stat(cfgPath); statErr == nil {
-		mtimeMs = info.ModTime().UnixMilli()
-		size = int(info.Size())
 	} else {
-		mtimeMs = time.Now().UnixMilli()
-		size = len(b) + 1
+		if req.Config == nil || validateEditorConfig(req.Config) != nil {
+			fail(workspace.ConfigErrInvalidConfig, nil)
+			return
+		}
+		data, marshalErr := json.MarshalIndent(req.Config, "", "  ")
+		if marshalErr != nil {
+			fail(workspace.ConfigErrInvalidConfig, nil)
+			return
+		}
+		revision, err = s.saveProjectConfig(path, req.ExpectedRevision, data)
+		if errors.Is(err, errStaleProjectConfig) {
+			fail(workspace.ConfigErrRevisionConflict, revision)
+			return
+		}
+		if err != nil {
+			fail(workspace.ConfigErrWriteFailed, nil)
+			return
+		}
 	}
-	written := map[string]any{
-		"requestId": req.RequestID,
-		"repoRoot":  req.RepoRoot,
-		"ok":        true,
-		"config":    req.Config,
-		"revision": map[string]any{
-			"mtimeMs": mtimeMs,
-			"size":    size,
-		},
-	}
-	// Reported after the write, so the warning clears the moment the user commits rather than needing a reload.
-	addUncommittedSetupFlag(written, ctx, req.RepoRoot)
-	_ = s.sendSessionMsg(ctx, sink, "project.config.write.response", written)
+	payload["ok"] = true
+	payload["config"] = req.Config
+	payload["revision"] = revision
+	addUncommittedSetupFlag(payload, ctx, req.RepoRoot)
+	send()
 }
 
 func (s *Server) handleWorkspaceScripts(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
@@ -1682,7 +1691,7 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 		return store.WorkspaceRecord{}, store.ProjectRecord{}, err
 	}
 	rollback := func() error {
-		if intent.Kind != workspace.IntentCheckoutBranch {
+		if intent.Kind != workspace.IntentCheckoutBranch && intent.ChangeRequestNumber == 0 {
 			return workspace.RemoveWorktreeFromDisk(ctx, wtPath)
 		}
 		// The lifecycle lock is held through registration. Roll back a clean,
@@ -1739,16 +1748,11 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 		CreatedAt:              now,
 		UpdatedAt:              now,
 	}
-	// A worktree checked out from someone else's change request carries that author's
-	// byspace.json. Remember where it came from so setup and scripts stay blocked until the user
-	// explicitly allows them; both create paths have to record it, or the gate never arms.
-	if (intent.Kind == workspace.IntentCheckoutChangeRequest || intent.ChangeRequestNumber > 0) && intent.HeadRepository != "" {
-		wsRec.UntrustedSource = &store.UntrustedSource{
-			Kind:           "change_request",
-			Forge:          intent.Forge,
-			Number:         intent.ChangeRequestNumber,
-			HeadRepository: intent.HeadRepository,
-		}
+	wsRec.UntrustedSource = changeRequestSource(intent, wsRec.WorkspaceID)
+	// Publish the gate before registration so another opener cannot see a trusted checkout.
+	intent.BaseRef = intent.MetadataBaseRef(ctx, wtPath)
+	if err := s.writeCreatedWorktreeMetadata(wtPath, intent, branch, wsRec.WorkspaceID); err != nil && wsRec.UntrustedSource != nil {
+		return store.WorkspaceRecord{}, prj, errors.Join(err, rollback())
 	}
 	if s.beforeWorktreeWorkspaceRegister != nil {
 		s.beforeWorktreeWorkspaceRegister(wtPath)
@@ -1781,10 +1785,6 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	}
 	unlock()
 	locked = false
-	// Record what the worktree was cut from before reading checkout status so gitRuntime includes
-	// baseRef/defaultBranch/upstreamRef immediately on the initial workspace broadcast.
-	intent.BaseRef = intent.MetadataBaseRef(ctx, wtPath)
-	s.writeCreatedWorktreeMetadata(wtPath, intent, branch)
 	s.broadcastCheckoutStatusUpdate(ctx, wsRec.Cwd)
 	s.broadcastWorkspaceUpsertStatus(wsRec, prj, statusOverride)
 	if firstAgentContext != nil {
@@ -1820,7 +1820,7 @@ func (s *Server) startWorkspaceSetup(wsRec store.WorkspaceRecord) {
 //
 // A checkout-branch worktree has no distinct base — Node records null there — so only the
 // change-request hint is written.
-func (s *Server) writeCreatedWorktreeMetadata(worktreePath string, intent workspace.WorktreeIntent, branch string) {
+func (s *Server) writeCreatedWorktreeMetadata(worktreePath string, intent workspace.WorktreeIntent, branch, checkoutID string) error {
 	baseRefName := workspace.NormalizeBaseRefName(intent.BaseBranch)
 	switch intent.Kind {
 	case workspace.IntentCheckoutBranch:
@@ -1832,12 +1832,13 @@ func (s *Server) writeCreatedWorktreeMetadata(worktreePath string, intent worksp
 		baseRefName = workspace.NormalizeBaseRefName(intent.BaseRefName)
 	}
 	if baseRefName == "" {
-		return
+		return errors.New("missing worktree base")
 	}
 	meta := workspace.WorktreeMetadata{
-		Version:     2,
-		BaseRefName: baseRefName,
-		BaseRef:     intent.BaseRef,
+		UntrustedSource: changeRequestSource(intent, checkoutID),
+		Version:         2,
+		BaseRefName:     baseRefName,
+		BaseRef:         intent.BaseRef,
 	}
 	if intent.Kind == workspace.IntentCheckoutChangeRequest {
 		// The head's owner login, and only for a fork's PR: HeadRepository is "owner/name", and a
@@ -1853,5 +1854,5 @@ func (s *Server) writeCreatedWorktreeMetadata(worktreePath string, intent worksp
 			LocalBranchName:     branch,
 		}
 	}
-	_ = workspace.WriteWorktreeMetadata(worktreePath, meta)
+	return workspace.WriteWorktreeMetadata(worktreePath, meta)
 }
