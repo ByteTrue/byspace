@@ -208,26 +208,33 @@ func (s *Server) recoverArchivedWorkspace(ctx context.Context, workspaceID, arch
 			}
 		}
 		if undo && rec.ArchivedAt != nil {
-			// All sessions archived by this operation share its exact stamp. A
-			// History restore intentionally leaves independently archived sessions alone.
-			agents, err := s.store.ListByWorkspace(workspaceID)
-			if err != nil {
+			if err := s.undoWorkspaceAgents(ctx, rec); err != nil {
 				return err
-			}
-			for _, agent := range agents {
-				if agent.ArchivedAt == nil || *agent.ArchivedAt != *rec.ArchivedAt {
-					continue
-				}
-				if rec.IsScheduledLocalRun() && !slices.Contains(rec.RunArchiveAgentIDs, agent.ID) {
-					continue
-				}
-				if _, err := s.unarchiveAgent(ctx, agent.ID); err != nil {
-					return err
-				}
 			}
 		}
 		return s.unarchiveWorkspaceRecord(ctx, rec)
 	})
+}
+
+func (s *Server) undoWorkspaceAgents(ctx context.Context, rec store.WorkspaceRecord) error {
+	// All sessions archived by this operation share its exact stamp. A
+	// History restore intentionally leaves independently archived sessions alone.
+	agents, err := s.store.ListByWorkspace(rec.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	for _, agent := range agents {
+		if agent.ArchivedAt == nil || *agent.ArchivedAt != *rec.ArchivedAt {
+			continue
+		}
+		if rec.IsScheduledLocalRun() && !slices.Contains(rec.RunArchiveAgentIDs, agent.ID) {
+			continue
+		}
+		if _, err := s.unarchiveAgent(ctx, agent.ID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // recreateArchivedWorktree rebuilds the checkout for an archived worktree from its branch.

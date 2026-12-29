@@ -125,6 +125,8 @@ Agents can launch other agents with `byspace run`. The CLI reports the caller as
 - **Subagents** — exist as part of the creating agent's work, appear in that agent's subagent track, and are archived with it.
 - **Detached agents** — stand on their own after an explicit detach transition, do not appear in the former parent's subagent track, and are not archived with it.
 
+Archiving a scheduled local Workspace preserves Agent relationships in other Workspaces, even on the same checkout. Undo uses the archive request for that Workspace and the saved Agent IDs because an independently archived Agent can share the same timestamp.
+
 Parent archive detaches a subagent instead of archiving it when either condition holds:
 
 - The child belongs to another workspace.

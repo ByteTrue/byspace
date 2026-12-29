@@ -225,7 +225,8 @@ func (s *AgentStore) saveArchiveRegistriesLocked(plan *ArchivePlan, stamp string
 		if ws.ScheduledRunID != target.ScheduledRunID {
 			return ErrArchiveChanged
 		}
-		if ws.IsScheduledLocalRun() && (plan.Project != nil || len(plan.Workspaces) != 1 || target.IsBySpaceOwnedWorktree || target.IsBySpaceOwnedDirectory) {
+		individualArchive := plan.Project == nil && len(plan.Workspaces) == 1
+		if ws.IsScheduledLocalRun() && (!individualArchive || target.ownsFiles()) {
 			return errScheduledArchive
 		}
 		if ws.ArchivedAt != nil || ws.ProjectID != target.ProjectID || ws.Cwd != target.Cwd || ws.UpdatedAt != target.UpdatedAt {

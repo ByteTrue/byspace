@@ -95,7 +95,9 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 		if !ok || rec.ArchivedAt != nil {
 			continue
 		}
-		if rec.IsScheduledLocalRun() && (force || op.directoryToRemove != "" || len(ids) != 1 || op.kind != archiveOperation) {
+		individualArchive := len(ids) == 1 && op.kind == archiveOperation
+		discard := force || op.directoryToRemove != ""
+		if rec.IsScheduledLocalRun() && (!individualArchive || discard) {
 			return workspaceOperationResult{err: errors.New("archive a scheduled workspace individually without removing its checkout")}
 		}
 		delete(byID, id)

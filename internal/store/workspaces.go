@@ -61,6 +61,10 @@ type WorkspaceRecord struct {
 // A directory lookup cannot grant access to a run or ownership of its files.
 func (ws WorkspaceRecord) IsScheduledLocalRun() bool { return ws.ScheduledRunID != "" }
 
+func (ws WorkspaceRecord) ownsFiles() bool {
+	return ws.IsBySpaceOwnedWorktree || ws.IsBySpaceOwnedDirectory
+}
+
 func (ws WorkspaceRecord) IsActiveOrdinary() bool {
 	return !ws.IsScheduledLocalRun() && ws.ArchivedAt == nil
 }
@@ -214,11 +218,11 @@ func (s *ProjectStore) validateWorkspaceUpdateLocked(projects []ProjectRecord, r
 	}
 	moved := before.Cwd != next.Cwd || before.ProjectID != next.ProjectID
 	if before.IsScheduledLocalRun() {
-		ownsFiles := next.IsBySpaceOwnedDirectory || next.IsBySpaceOwnedWorktree
-		if moved || ownsFiles {
+		if moved || next.ownsFiles() {
 			return fmt.Errorf("scheduled workspace cannot move or own its checkout")
 		}
-		if next.ArchivedAt != nil {
+		// A placement refresh can still carry the active copy read before archive.
+		if before.ArchivedAt != nil || next.ArchivedAt != nil {
 			return errScheduledArchive
 		}
 	}
@@ -599,15 +603,13 @@ func (s *ProjectStore) findActiveWorkspaceConflictLocked(workspaces []WorkspaceR
 		}
 	}
 
-	// Only recovery of an existing run may share the original active checkout.
+	// The ordinary workspace can be archived independently. Only the existing
+	// run being recovered may share its original project and directory.
 	recoveringRun := slices.ContainsFunc(workspaces, func(ws WorkspaceRecord) bool {
-		return ws.WorkspaceID == excludeWorkspaceID && ws.IsScheduledLocalRun() && ws.ArchivedAt != nil && ws.ProjectID == projectID && ws.Cwd == cwd
+		sameRecord := ws.WorkspaceID == excludeWorkspaceID && ws.ArchivedAt != nil
+		sameCheckout := ws.ProjectID == projectID && ws.Cwd == cwd
+		return sameRecord && sameCheckout && ws.IsScheduledLocalRun()
 	})
-	if recoveringRun && !slices.ContainsFunc(workspaces, func(ws WorkspaceRecord) bool {
-		return ws.IsActiveOrdinary() && ws.ProjectID == projectID && ws.Cwd == cwd
-	}) {
-		return nil, fmt.Errorf("scheduled workspace requires an active project checkout")
-	}
 	for _, ws := range workspaces {
 		if recoveringRun && ws.ProjectID == projectID && ws.Cwd == cwd {
 			continue
@@ -852,7 +854,9 @@ func (s *ProjectStore) RestoreWorkspace(record WorkspaceRecord) (ProjectRecord, 
 		return ProjectRecord{}, WorkspaceRecord{}, fmt.Errorf("unknown project: %s", record.ProjectID)
 	}
 	current := workspaces[workspaceIndex]
-	if current.ScheduledRunID != record.ScheduledRunID || current.IsScheduledLocalRun() && (record.IsBySpaceOwnedWorktree || record.IsBySpaceOwnedDirectory) {
+	identityChanged := current.ScheduledRunID != record.ScheduledRunID
+	claimsCheckout := current.IsScheduledLocalRun() && record.ownsFiles()
+	if identityChanged || claimsCheckout {
 		return ProjectRecord{}, WorkspaceRecord{}, fmt.Errorf("cannot change scheduled workspace identity or ownership")
 	}
 	if current.ProjectID != record.ProjectID || current.Cwd != record.Cwd || current.ArchivedAt == nil || record.ArchivedAt == nil || *current.ArchivedAt != *record.ArchivedAt || current.ArchiveRequestID != record.ArchiveRequestID {
