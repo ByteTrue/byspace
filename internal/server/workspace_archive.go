@@ -105,8 +105,9 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 		rec.ArchiveRequestID = requestID
 		// Remember the backing checkout even for nested workspace directories.
 		owned := workspace.ResolveWorktreeOwnership(s.worktreesBaseDir(), rec.Cwd)
+		managed := !rec.IsScheduledLocalRun() && owned.Owned && isDirectory(owned.Path)
 		knownCheckout := rec.MainRepoRoot != nil || rec.Branch != nil
-		if !rec.IsScheduledLocalRun() && owned.Owned && isDirectory(owned.Path) && (knownCheckout || workspace.HasWorktreeGitEntry(owned.Path)) {
+		if managed && (knownCheckout || workspace.HasWorktreeGitEntry(owned.Path)) {
 			head, err := readArchiveHead(ctx, owned.Path)
 			if err != nil {
 				return workspaceOperationResult{err: errors.New("cannot verify worktree HEAD before archive")}
@@ -117,7 +118,9 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 			}
 			rec.WorktreeRoot, rec.MainRepoRoot = &owned.Path, &repo
 			rec.Kind, rec.IsBySpaceOwnedWorktree = "worktree", true
-			rec.Branch = head.branch()
+			if err := head.record(ctx, &rec); err != nil {
+				return workspaceOperationResult{err: err}
+			}
 			heads[id] = head
 		}
 		targets = append(targets, rec)
@@ -328,19 +331,31 @@ func readArchiveHead(ctx context.Context, path string) (archiveHead, error) {
 	}
 	out, err := workspace.Git(ctx, path, "--git-dir=.git", "rev-parse", "HEAD^{commit}", "--symbolic-full-name", "HEAD")
 	commit, ref, ok := strings.Cut(out, "\n")
-	if err != nil || !ok || (ref != "HEAD" && !strings.HasPrefix(ref, "refs/heads/")) {
+	validRef := ref == "HEAD" || strings.HasPrefix(ref, "refs/heads/")
+	verified := err == nil && ok && validRef
+	if !verified {
 		return archiveHead{}, errReviewChanged
 	}
 	return archiveHead{commit: commit, ref: ref}, nil
 }
 
-// Recovery only persists a branch. A detached HEAD must clear any stale branch.
-func (head archiveHead) branch() *string {
-	branch, attached := strings.CutPrefix(head.ref, "refs/heads/")
-	if !attached {
-		return nil
+// Only a live branch authorizes recovery. A detached commit supplies a label only.
+func (head archiveHead) record(ctx context.Context, rec *store.WorkspaceRecord) error {
+	name, attached := strings.CutPrefix(head.ref, "refs/heads/")
+	if attached {
+		rec.Branch = &name
+	} else {
+		rec.Branch = nil
+		short, err := workspace.Git(ctx, *rec.WorktreeRoot, "--git-dir=.git", "rev-parse", "--short", head.commit)
+		if err != nil {
+			return fmt.Errorf("cannot abbreviate archived worktree HEAD: %w", err)
+		}
+		name = short
 	}
-	return &branch
+	if !isHomeWorkspaceRecord(*rec) {
+		rec.DisplayName = name
+	}
+	return nil
 }
 
 type worktreeCleanupTarget struct {
@@ -374,7 +389,8 @@ func (s *Server) removeReviewedWorktree(ctx context.Context, rec store.Workspace
 	}
 
 	// A force flag does not turn an unverified directory into a checkout.
-	if target.force && target.head.commit == "" && isDirectory(target.path) {
+	unverifiedDiscard := target.force && target.head.commit == "" && isDirectory(target.path)
+	if unverifiedDiscard {
 		return &directoryLeftBehind{Path: target.path, Reason: "cannot verify worktree HEAD before removal"}
 	}
 	if err := target.checkRevision(ctx); err != nil {

@@ -245,6 +245,7 @@ func (s *AgentStore) saveArchiveRegistriesLocked(plan *ArchivePlan, stamp string
 		if target.IsBySpaceOwnedWorktree && target.WorktreeRoot != nil && target.MainRepoRoot != nil {
 			ws.Kind, ws.IsBySpaceOwnedWorktree = "worktree", true
 			ws.WorktreeRoot, ws.MainRepoRoot = target.WorktreeRoot, target.MainRepoRoot
+			ws.DisplayName = target.DisplayName
 			if !reflect.DeepEqual(ws.Branch, target.Branch) {
 				ws.Branch = target.Branch
 				ws.BranchAutoNameEligible = false
