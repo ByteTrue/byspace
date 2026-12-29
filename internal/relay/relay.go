@@ -271,12 +271,14 @@ func (r *sessionRoom) add(ctx context.Context, p Peer, conn Connection, lifetime
 		return false
 	}
 	r.conns++
+	var unbound []Peer
 	// Reserve capacity, but don't publish a reused ID to connected or sync
 	// until the previous disconnected notification has left the room.
 	if conn.Role() == "client" {
 		for len(r.tagged["client:"+cid]) == 0 {
 			done := r.lifetimes[cid]
 			if done == nil {
+				unbound = r.detachDataLocked(cid)
 				r.lifetimes[cid] = make(chan struct{})
 				break
 			}
@@ -301,7 +303,15 @@ func (r *sessionRoom) add(ctx context.Context, p Peer, conn Connection, lifetime
 		r.frames.registerLocked(ctx, cid, p)
 	}
 	r.frames.mu.Unlock()
+	closeUnboundPeers(unbound)
 	return true
+}
+
+func (r *sessionRoom) detachDataLocked(cid string) []Peer {
+	r.frames.dropLocked(cid)
+	servers := r.tagged["server:"+cid]
+	delete(r.tagged, "server:"+cid)
+	return servers
 }
 
 func (r *sessionRoom) lifetime(cid string) <-chan struct{} {
@@ -314,8 +324,8 @@ func (r *sessionRoom) lifetime(cid string) <-chan struct{} {
 // The channel identifies the entire group of concurrent client sockets.
 func (r *sessionRoom) replaceDataLocked(cid string, lifetime <-chan struct{}) StatusCode {
 	eligible := func() bool {
-		live := len(r.tagged["client:"+cid]) > 0
-		return live && r.lifetimes[cid] == lifetime
+		departing := lifetime != nil && len(r.tagged["client:"+cid]) == 0
+		return !departing && r.lifetimes[cid] == lifetime
 	}
 	if !eligible() {
 		return StatusGoingAway
@@ -357,10 +367,7 @@ func (r *sessionRoom) remove(p Peer) {
 	clients := r.tagged["client:"+cid]
 	lastClient := isClient && len(clients) == 0
 	if lastClient {
-		r.frames.dropLocked(cid)
-		delete(r.frames.attaching, cid)
-		servers := r.tagged["server:"+cid]
-		delete(r.tagged, "server:"+cid)
+		servers := r.detachDataLocked(cid)
 		r.frames.mu.Unlock()
 		clientGone(context.Background(), r, cid, servers)
 		r.frames.mu.Lock()

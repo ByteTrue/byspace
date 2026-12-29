@@ -140,6 +140,14 @@ func parseWSQuery(q url.Values) (connMeta, string) {
 // closeReplaced closes whichever connection this new one supersedes. It must
 // run before the new peer is registered, or it would close itself.
 func (Router) closeReplaced(room Room, meta connMeta) {
+	if meta.Role == "client" {
+		// A data socket can precede its client, including a late dial from a
+		// previous lifetime. It cannot stand in for the new client's handshake.
+		if len(room.Peers("client:"+meta.ConnectionID)) == 0 {
+			closeUnboundPeers(room.Peers("server:" + meta.ConnectionID))
+		}
+		return
+	}
 	if meta.ServerControl() {
 		closeReplacedPeers(room.Peers("server-control"))
 		return
@@ -229,6 +237,10 @@ func (Router) disconnected(ctx context.Context, room Room, buf *frameBuffer, met
 
 func clientGone(ctx context.Context, room Room, cid string, servers []Peer) {
 	notifyControls(ctx, room, map[string]any{"type": "disconnected", "connectionId": cid})
+	closeUnboundPeers(servers)
+}
+
+func closeUnboundPeers(servers []Peer) {
 	for _, srv := range servers {
 		srv.Close(StatusGoingAway, "Client disconnected")
 	}
@@ -359,6 +371,7 @@ func (b *frameBuffer) drop(cid string) {
 }
 
 func (b *frameBuffer) dropLocked(cid string) {
+	delete(b.attaching, cid)
 	q := b.queues[cid]
 	if q == nil {
 		return

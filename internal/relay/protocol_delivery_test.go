@@ -502,7 +502,18 @@ func TestDataUpgradeCannotPublishOverConcurrentReplacement(t *testing.T) {
 	current.checkClose(t, 0)
 }
 
-func TestDataUpgradeRequiresALiveClient(t *testing.T) {
+func TestRouterClosesUnboundDataOnlyOnFirstClient(t *testing.T) {
+	client := deliveryConn(t, "client", "x")
+	data := &deliveryPeer{id: "x"}
+	room := testRoom{"server:x": {data}, "client:x": {&deliveryPeer{id: "x"}}}
+	Router{}.BeforeRegister(room, client)
+	data.checkClose(t, 0)
+	delete(room, "client:x")
+	Router{}.BeforeRegister(room, client)
+	data.checkClose(t, 1001)
+}
+
+func TestDataUpgradeWithoutClientCannotCarryNextLifetime(t *testing.T) {
 	room := newSessionRoom()
 	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
 	old, fresh := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
@@ -510,15 +521,19 @@ func TestDataUpgradeRequiresALiveClient(t *testing.T) {
 	room.remove(old)
 	var got []string
 	stale := recordText("x", &got)
-	accepted := registerPeer(room, t.Context(), stale, server)
+	connectPeer(t, room, stale, server)
 	connectPeer(t, room, fresh, client)
 	Router{}.Message(t.Context(), room, room.frames, fresh, client, MessageText, []byte("C"))
-	if accepted {
-		room.remove(stale)
-		t.Fatalf("unbound data socket received %v, fresh client closed %d", got, fresh.closed)
+	room.remove(stale)
+	if len(got) != 0 {
+		t.Fatalf("unbound data socket received %v", got)
 	}
 	stale.checkClose(t, 1001)
 	fresh.checkClose(t, 0)
+	connectPeer(t, room, recordText("x", &got), server)
+	if !slices.Equal(got, []string{"C"}) {
+		t.Fatalf("replacement received %v", got)
+	}
 }
 
 func TestDataUpgradeCannotCrossClientLifetimes(t *testing.T) {
