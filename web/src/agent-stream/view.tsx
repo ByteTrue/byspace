@@ -1861,8 +1861,7 @@ function PermissionRequestCard({
   );
 }
 
-// One column of the conversation: 820px wide at most, centred, 8px gutters.
-const CONTENT_COLUMN = "mx-auto w-full max-w-[820px] px-2";
+const CONTENT_COLUMN = "mx-auto w-full max-w-(--conversation-max-width) px-2";
 const EMPTY_STATE = cn("flex flex-1 flex-col items-center justify-center py-12", CONTENT_COLUMN);
 
 interface StreamItemWrapperProps {

@@ -2964,6 +2964,14 @@ export const en = {
         codeSizeHint: "Used for code, diffs, and terminal output",
         codeSizeAccessibility: "Code font size",
       },
+      layout: {
+        title: "Layout",
+        contentWidth: "Content width",
+        hint: "Width of the Agent conversation and composer",
+        default: "Default",
+        wide: "Wide",
+        full: "Full",
+      },
       syntax: {
         title: "Syntax",
         highlightTheme: "Highlight theme",

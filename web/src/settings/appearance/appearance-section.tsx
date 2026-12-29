@@ -1,5 +1,7 @@
 // Port of archive/expo-app:packages/app/src/screens/settings/appearance/appearance-section.tsx: theme, terminal scheme, detail level, fonts, syntax theme. Same logic, DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/appearance-section.py; edit it directly.
+import { CONTENT_WIDTHS } from "@/hooks/use-settings/storage";
+import { ToggleGroup, ToggleGroupItem } from "@/ui/toggle-group";
 import { Button } from "@/ui/button";
 import {
   Fragment,
@@ -635,6 +637,14 @@ export function AppearanceSection() {
     [updateSettings],
   );
 
+  const handleContentWidthChange = useCallback(
+    (value: string) => {
+      const contentWidth = CONTENT_WIDTHS.find((width) => width === value);
+      if (contentWidth) void updateSettings({ contentWidth });
+    },
+    [updateSettings],
+  );
+
   const handleSyntaxThemeChange = useCallback(
     (syntaxTheme: SyntaxThemeId) => {
       void updateSettings({ syntaxTheme });
@@ -790,6 +800,31 @@ export function AppearanceSection() {
             onChangeDraft={handleCodeSizeChange}
             onCommit={commitCodeSize}
           />
+        </ItemGroup>
+      </SettingsSection>
+      <SettingsSection title={t("settings.appearance.layout.title")}>
+        <ItemGroup>
+          <Item variant="outline">
+            <ItemContent className="min-w-40">
+              <ItemTitle>{t("settings.appearance.layout.contentWidth")}</ItemTitle>
+              <ItemDescription>{t("settings.appearance.layout.hint")}</ItemDescription>
+            </ItemContent>
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              spacing={0}
+              aria-label={t("settings.appearance.layout.contentWidth")}
+              value={settings.contentWidth}
+              onValueChange={handleContentWidthChange}
+            >
+              {CONTENT_WIDTHS.map((width) => (
+                <ToggleGroupItem key={width} value={width}>
+                  {t(`settings.appearance.layout.${width}`)}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          </Item>
         </ItemGroup>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.syntax.title")}>

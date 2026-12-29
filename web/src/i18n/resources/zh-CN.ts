@@ -2905,6 +2905,14 @@ export const zhCN: TranslationResources = {
         codeSizeHint: "用于代码、差异和终端输出",
         codeSizeAccessibility: "代码字号",
       },
+      layout: {
+        title: "布局",
+        contentWidth: "内容宽度",
+        hint: "Agent 对话和消息输入框的宽度",
+        default: "默认",
+        wide: "宽版",
+        full: "全宽",
+      },
       syntax: {
         title: "语法",
         highlightTheme: "高亮主题",
