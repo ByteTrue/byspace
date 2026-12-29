@@ -61,9 +61,9 @@ func newHarness(t *testing.T) *harness {
 			return ExecutionResult{Output: &out}, nil
 		},
 		AgentLive: func(agentID string) (bool, error) { return h.live[agentID], nil },
-		ArchiveWorkspace: func(workspaceID string) error {
+		ArchiveWorkspace: func(claim InterruptedWorkspace) error {
 			h.mu.Lock()
-			h.archived = append(h.archived, workspaceID)
+			h.archived = append(h.archived, claim.WorkspaceID)
 			h.mu.Unlock()
 			return nil
 		},

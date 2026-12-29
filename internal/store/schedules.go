@@ -43,16 +43,24 @@ type Target struct {
 	Config  *TargetConfig `json:"config,omitempty"`
 }
 
+// RunWorkspacePolicy is retained only while a run is unresolved. Editing the
+// schedule must not change the disposition of an already launched Workspace.
+type RunWorkspacePolicy struct {
+	Isolation       string `json:"isolation"`
+	ArchiveOnFinish *bool  `json:"archiveOnFinish,omitempty"`
+}
+
 type Run struct {
-	ID           string  `json:"id"`
-	ScheduledFor string  `json:"scheduledFor"`
-	StartedAt    string  `json:"startedAt"`
-	EndedAt      *string `json:"endedAt"`
-	Status       string  `json:"status"` // "running" | "succeeded" | "failed"
-	AgentID      *string `json:"agentId"`
-	WorkspaceID  *string `json:"workspaceId,omitempty"`
-	Output       *string `json:"output"`
-	Error        *string `json:"error"`
+	WorkspacePolicy *RunWorkspacePolicy `json:"workspacePolicy,omitempty"`
+	ID              string              `json:"id"`
+	ScheduledFor    string              `json:"scheduledFor"`
+	StartedAt       string              `json:"startedAt"`
+	EndedAt         *string             `json:"endedAt"`
+	Status          string              `json:"status"` // "running" | "succeeded" | "failed"
+	AgentID         *string             `json:"agentId"`
+	WorkspaceID     *string             `json:"workspaceId,omitempty"`
+	Output          *string             `json:"output"`
+	Error           *string             `json:"error"`
 }
 
 type StoredSchedule struct {

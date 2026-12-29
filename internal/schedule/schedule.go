@@ -91,6 +91,13 @@ func (h RunHandle) RecordWorkspace(workspaceID string, agentID *string) error {
 	return h.record(workspaceID, agentID)
 }
 
+// InterruptedWorkspace carries the durable claim across the recovery boundary.
+type InterruptedWorkspace struct {
+	ScheduleID, RunID, WorkspaceID string
+	AgentID                        *string
+	Isolation                      string
+}
+
 // Hooks connect the service to the daemon.
 type Hooks struct {
 	// Execute performs one run of a schedule.
@@ -98,7 +105,7 @@ type Hooks struct {
 	// AgentLive reports whether an agent exists and is not archived.
 	AgentLive func(agentID string) (bool, error)
 	// ArchiveWorkspace archives the workspace of a run the daemon restart interrupted.
-	ArchiveWorkspace func(workspaceID string) error
+	ArchiveWorkspace func(InterruptedWorkspace) error
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 	// Logf reports failures the tick cannot return to anyone. Nil discards them.
@@ -1016,7 +1023,7 @@ func (s *Service) recoverInterruptedSchedule(id string, now time.Time) {
 	}
 	defer s.unmarkRunning(id)
 
-	var interruptedWorkspace *string
+	var interruptedWorkspace *InterruptedWorkspace
 	var advanceErr error
 	_, err := s.update(id, func(current StoredSchedule) (StoredSchedule, bool, error) {
 		priorRuns := current.Runs
@@ -1055,7 +1062,7 @@ func (s *Service) recoverInterruptedSchedule(id string, now time.Time) {
 	}
 	if interruptedWorkspace != nil && s.hooks.ArchiveWorkspace != nil {
 		if err := s.hooks.ArchiveWorkspace(*interruptedWorkspace); err != nil {
-			s.logf("schedule %s: failed to archive interrupted run workspace %s: %v", id, *interruptedWorkspace, err)
+			s.logf("schedule %s: failed to archive interrupted run workspace %s: %v", id, interruptedWorkspace.WorkspaceID, err)
 		}
 	}
 }
@@ -1081,9 +1088,9 @@ func recoverySlot(next *string, runs []Run, now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func settleInterruptedRuns(sched StoredSchedule, now time.Time) ([]Run, *string) {
+func settleInterruptedRuns(sched StoredSchedule, now time.Time) ([]Run, *InterruptedWorkspace) {
 	var runs []Run
-	var workspace *string
+	var workspace *InterruptedWorkspace
 	ended := isoTime(now)
 	message := "Daemon restarted before the scheduled run outcome was recorded"
 	for i, run := range sched.Runs {
@@ -1093,27 +1100,32 @@ func settleInterruptedRuns(sched StoredSchedule, now time.Time) ([]Run, *string)
 		if runs == nil {
 			runs = append([]Run(nil), sched.Runs...)
 			// Preserve the existing cleanup decision for the first interrupted run.
-			workspace = interruptedRunWorkspace(sched.Target, run)
+			workspace = interruptedRunWorkspace(sched, run)
 		}
 		runs[i].Status = "failed"
+		runs[i].WorkspacePolicy = nil
 		runs[i].EndedAt = &ended
 		runs[i].Error = &message
 	}
 	return runs, workspace
 }
 
-func interruptedRunWorkspace(target Target, run Run) *string {
-	if target.Type != "new-agent" || run.WorkspaceID == nil {
+func interruptedRunWorkspace(sched StoredSchedule, run Run) *InterruptedWorkspace {
+	config := sched.Target.Config
+	if sched.Target.Type != "new-agent" || config == nil || run.WorkspaceID == nil || run.ID == "" {
 		return nil
 	}
-	var archiveOnFinish *bool
-	if config := target.Config; config != nil {
-		archiveOnFinish = config.ArchiveOnFinish
+	isolation, archive := config.Isolation, config.ArchiveOnFinish
+	if policy := run.WorkspacePolicy; policy != nil {
+		isolation, archive = policy.Isolation, policy.ArchiveOnFinish
 	}
-	if ShouldArchiveRunWorkspace(run.AgentID, archiveOnFinish) {
-		return run.WorkspaceID
+	if !ShouldArchiveRunWorkspace(run.AgentID, archive) {
+		return nil
 	}
-	return nil
+	return &InterruptedWorkspace{
+		ScheduleID: sched.ID, RunID: run.ID, WorkspaceID: *run.WorkspaceID,
+		AgentID: run.AgentID, Isolation: isolation,
+	}
 }
 
 // sweepOrphanedSchedules completes heartbeats whose agent was deleted or archived while the daemon
@@ -1224,6 +1236,11 @@ func (s *Service) runSchedule(ctx context.Context, sched StoredSchedule, now tim
 		// Persist the successor and the running receipt together. A failed
 		// terminal write cannot make the old slot due a second time.
 		claimed = true
+		if config := current.Target.Config; current.Target.Type == "new-agent" && config != nil {
+			running.WorkspacePolicy = &store.RunWorkspacePolicy{
+				Isolation: config.Isolation, ArchiveOnFinish: config.ArchiveOnFinish,
+			}
+		}
 		current.Runs = append(append([]Run(nil), current.Runs...), running)
 		current.UpdatedAt = started
 		return current, true, nil
@@ -1287,6 +1304,7 @@ func (s *Service) finishRun(scheduleID, runID, status string, agentID, output, r
 		}
 		runs := append([]Run(nil), current.Runs...)
 		runs[index].Status = status
+		runs[index].WorkspacePolicy = nil
 		runs[index].EndedAt = &ended
 		if agentID != nil {
 			runs[index].AgentID = agentID
