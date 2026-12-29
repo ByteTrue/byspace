@@ -177,7 +177,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	if conn.meta.ServerControl() {
 		router.BeforeRegister(room, conn)
 	}
-	if !room.add(r.Context(), peer, conn.Tags(), lifetime) {
+	if !room.add(r.Context(), peer, conn, lifetime) {
 		return
 	}
 	s.activeConns.Add(1)
@@ -255,13 +255,15 @@ func newSessionRoom() *sessionRoom {
 // add registers a peer unless the room is at its socket cap. The check and the increment share one
 // lock acquisition: checking first and adding later let concurrent handshakes all pass at conns-1
 // and overshoot the cap by the number in flight.
-func (r *sessionRoom) add(ctx context.Context, p Peer, tags []string, lifetime <-chan struct{}) bool {
-	cid := p.ConnectionID()
+func (r *sessionRoom) add(ctx context.Context, p Peer, conn Connection, lifetime <-chan struct{}) bool {
+	cid := conn.ConnectionID()
 	r.frames.mu.Lock()
-	if slices.Contains(tags, "server") && !r.replaceDataLocked(cid, lifetime) {
-		r.frames.mu.Unlock()
-		p.Close(StatusGoingAway, "Client disconnected")
-		return false
+	if conn.meta.ServerData() {
+		if code := r.replaceDataLocked(cid, lifetime); code != 0 {
+			r.frames.mu.Unlock()
+			p.Close(code, "Data registration superseded")
+			return false
+		}
 	}
 	if r.conns >= MaxRoomConns {
 		r.frames.mu.Unlock()
@@ -271,7 +273,7 @@ func (r *sessionRoom) add(ctx context.Context, p Peer, tags []string, lifetime <
 	r.conns++
 	// Reserve capacity, but don't publish a reused ID to connected or sync
 	// until the previous disconnected notification has left the room.
-	if slices.Contains(tags, "client") {
+	if conn.Role() == "client" {
 		for len(r.tagged["client:"+cid]) == 0 {
 			done := r.lifetimes[cid]
 			if done == nil {
@@ -292,11 +294,11 @@ func (r *sessionRoom) add(ctx context.Context, p Peer, tags []string, lifetime <
 			}
 		}
 	}
-	for _, tag := range tags {
+	for _, tag := range conn.Tags() {
 		r.tagged[tag] = append(r.tagged[tag], p)
-		if tag == "server:"+cid {
-			r.frames.registerLocked(ctx, cid, p)
-		}
+	}
+	if conn.meta.ServerData() {
+		r.frames.registerLocked(ctx, cid, p)
 	}
 	r.frames.mu.Unlock()
 	return true
@@ -310,22 +312,32 @@ func (r *sessionRoom) lifetime(cid string) <-chan struct{} {
 
 // Check before taking the replacement snapshot and again before publication.
 // The channel identifies the entire group of concurrent client sockets.
-func (r *sessionRoom) replaceDataLocked(cid string, lifetime <-chan struct{}) bool {
+func (r *sessionRoom) replaceDataLocked(cid string, lifetime <-chan struct{}) StatusCode {
 	eligible := func() bool {
-		departing := lifetime != nil && len(r.tagged["client:"+cid]) == 0
-		return !departing && r.lifetimes[cid] == lifetime
+		live := len(r.tagged["client:"+cid]) > 0
+		return live && r.lifetimes[cid] == lifetime
 	}
 	if !eligible() {
-		return false
+		return StatusGoingAway
 	}
 	old := slices.Clone(r.tagged["server:"+cid])
 	if len(old) == 0 {
-		return true
+		return 0
 	}
 	r.frames.mu.Unlock()
 	closeReplacedPeers(old)
 	r.frames.mu.Lock()
-	return eligible()
+	if !eligible() {
+		return StatusGoingAway
+	}
+	// Another upgrade can finish while we close the same predecessor.
+	// Only publish if every remaining peer was included in our close.
+	for _, peer := range r.tagged["server:"+cid] {
+		if !slices.Contains(old, peer) {
+			return StatusPolicyViolation
+		}
+	}
+	return 0
 }
 
 func (r *sessionRoom) remove(p Peer) {

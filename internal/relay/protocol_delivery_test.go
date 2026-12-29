@@ -55,13 +55,13 @@ func (p *deliveryPeer) checkClose(t *testing.T, want StatusCode) {
 	}
 }
 
-func registerPeer(room *sessionRoom, ctx context.Context, p Peer, tags []string) bool {
-	return room.add(ctx, p, tags, room.lifetime(p.ConnectionID()))
+func registerPeer(room *sessionRoom, ctx context.Context, p Peer, conn Connection) bool {
+	return room.add(ctx, p, conn, room.lifetime(p.ConnectionID()))
 }
 
 func connectPeer(t *testing.T, room *sessionRoom, p Peer, c Connection) {
 	t.Helper()
-	if !registerPeer(room, t.Context(), p, c.Tags()) {
+	if !registerPeer(room, t.Context(), p, c) {
 		t.Errorf("registration refused for %s", c.ConnectionID())
 		return
 	}
@@ -105,10 +105,10 @@ func TestLastClientRemovalRetiresQueueBeforeCallbacks(t *testing.T) {
 	r, room := Router{}, newSessionRoom()
 	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
 	old, fresh := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
-	registerPeer(room, t.Context(), old, client.Tags())
+	registerPeer(room, t.Context(), old, client)
 	r.Message(t.Context(), room, room.frames, old, client, MessageText, []byte("A"))
 	room.remove(old)
-	registerPeer(room, t.Context(), fresh, client.Tags())
+	registerPeer(room, t.Context(), fresh, client)
 	r.Message(t.Context(), room, room.frames, fresh, client, MessageText, []byte("C"))
 	var got []string
 	data := recordText("x", &got)
@@ -122,7 +122,7 @@ func TestRouterDelayedRegistrationCannotDrainNewerBacklog(t *testing.T) {
 	r, room := Router{}, newSessionRoom()
 	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
 	c := &deliveryPeer{id: "x"}
-	registerPeer(room, t.Context(), c, client.Tags())
+	registerPeer(room, t.Context(), c, client)
 	var attempts []string
 	peer := func(name string) *deliveryPeer {
 		return &deliveryPeer{id: "x", write: func(_ context.Context, _ MessageType, data []byte) error {
@@ -131,8 +131,8 @@ func TestRouterDelayedRegistrationCannotDrainNewerBacklog(t *testing.T) {
 		}}
 	}
 	old, current := peer("old"), peer("new")
-	registerPeer(room, t.Context(), old, server.Tags())
-	registerPeer(room, t.Context(), current, server.Tags())
+	registerPeer(room, t.Context(), old, server)
+	registerPeer(room, t.Context(), current, server)
 	r.Message(t.Context(), room, room.frames, c, client, MessageText, []byte("A"))
 	r.Connected(t.Context(), room, room.frames, current, server)
 	r.Connected(t.Context(), room, room.frames, old, server)
@@ -180,7 +180,7 @@ func blockFirstWrite(t *testing.T, ctx context.Context, room *sessionRoom, serve
 		}
 		return result
 	}}
-	if !registerPeer(room, ctx, p, server.Tags()) {
+	if !registerPeer(room, ctx, p, server) {
 		t.Fatal("blocked writer refused")
 	}
 	go func() { defer close(done); Router{}.Connected(ctx, room, room.frames, p, server) }()
@@ -201,7 +201,7 @@ func checkWriteTransfer(t *testing.T, result error, want []string) {
 	r, room := Router{}, newSessionRoom()
 	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
 	c := &deliveryPeer{id: "x"}
-	registerPeer(room, t.Context(), c, client.Tags())
+	registerPeer(room, t.Context(), c, client)
 	send := func(v string) { r.Message(t.Context(), room, room.frames, c, client, MessageText, []byte(v)) }
 	send("A")
 	send("B")
@@ -225,8 +225,11 @@ func checkWriteTransfer(t *testing.T, result error, want []string) {
 	progress := false
 	other := &deliveryPeer{id: "y", write: func(context.Context, MessageType, []byte) error { progress = true; return nil }}
 	anotherServer := deliveryConn(t, "server", "y")
+	anotherClient := deliveryConn(t, "client", "y")
+	sender := &deliveryPeer{id: "y"}
+	connectPeer(t, room, sender, anotherClient)
 	connectPeer(t, room, other, anotherServer)
-	r.Message(t.Context(), room, room.frames, &deliveryPeer{id: "y"}, deliveryConn(t, "client", "y"), MessageText, []byte("independent"))
+	r.Message(t.Context(), room, room.frames, sender, anotherClient, MessageText, []byte("independent"))
 	finish()
 	if !progress {
 		t.Error("unrelated delivery blocked")
@@ -240,12 +243,12 @@ func TestRouterLateFailureCannotReviveRetiredClient(t *testing.T) {
 	r, room := Router{}, newSessionRoom()
 	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
 	c, fresh := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
-	registerPeer(room, t.Context(), c, client.Tags())
+	registerPeer(room, t.Context(), c, client)
 	r.Message(t.Context(), room, room.frames, c, client, MessageText, []byte("A"))
 	r.Message(t.Context(), room, room.frames, c, client, MessageText, []byte("B"))
 	old, finish := blockFirstWrite(t, t.Context(), room, server, errors.New("A may already have been written"))
 	room.remove(c)
-	registerPeer(room, t.Context(), fresh, client.Tags())
+	registerPeer(room, t.Context(), fresh, client)
 	r.Message(t.Context(), room, room.frames, fresh, client, MessageText, []byte("C"))
 	finish()
 	room.remove(old)
@@ -292,7 +295,7 @@ func TestRemovedAttachmentCannotTakeOverFailedWrite(t *testing.T) {
 	r, room := Router{}, newSessionRoom()
 	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
 	c := &deliveryPeer{id: "x"}
-	registerPeer(room, t.Context(), c, client.Tags())
+	registerPeer(room, t.Context(), c, client)
 	removed := &deliveryPeer{id: "x", write: func(context.Context, MessageType, []byte) error {
 		t.Error("handed a frame to a removed socket")
 		return nil
@@ -313,7 +316,7 @@ func TestEarlierRemovalKeepsActiveReplacement(t *testing.T) {
 	r, room := Router{}, newSessionRoom()
 	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
 	c, old := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
-	registerPeer(room, t.Context(), c, client.Tags())
+	registerPeer(room, t.Context(), c, client)
 	connectPeer(t, room, old, server)
 	var got []string
 	current := &deliveryPeer{id: "x", write: func(_ context.Context, _ MessageType, d []byte) error {
@@ -324,7 +327,7 @@ func TestEarlierRemovalKeepsActiveReplacement(t *testing.T) {
 		}
 		return nil
 	}}
-	registerPeer(room, t.Context(), current, server.Tags())
+	registerPeer(room, t.Context(), current, server)
 	r.Message(t.Context(), room, room.frames, c, client, MessageText, []byte("A"))
 	r.Connected(t.Context(), room, room.frames, current, server)
 	c.checkClose(t, 1012)
@@ -337,12 +340,12 @@ func TestRetiredServerCannotSendToReusedID(t *testing.T) {
 	r, room := Router{}, newSessionRoom()
 	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
 	old, data := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
-	registerPeer(room, t.Context(), old, client.Tags())
+	registerPeer(room, t.Context(), old, client)
 	connectPeer(t, room, data, server)
 	room.remove(old)
 	var got []string
 	fresh := recordText("x", &got)
-	registerPeer(room, t.Context(), fresh, client.Tags())
+	registerPeer(room, t.Context(), fresh, client)
 	r.Message(t.Context(), room, room.frames, data, server, MessageText, []byte("stale"))
 	current := &deliveryPeer{id: "x"}
 	connectPeer(t, room, current, server)
@@ -357,7 +360,7 @@ func TestControlDisconnectPrecedesReusedID(t *testing.T) {
 		room := newSessionRoom()
 		client := deliveryConn(t, "client", "x")
 		old, fresh := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
-		registerPeer(room, t.Context(), old, client.Tags())
+		registerPeer(room, t.Context(), old, client)
 		start, release := make(chan struct{}), make(chan struct{})
 		var got []string
 		ctrl := &deliveryPeer{write: func(_ context.Context, _ MessageType, d []byte) error {
@@ -372,18 +375,18 @@ func TestControlDisconnectPrecedesReusedID(t *testing.T) {
 			got = append(got, evt.Type+" "+evt.ConnectionID)
 			return nil
 		}}
-		registerPeer(room, t.Context(), ctrl, deliveryConn(t, "server", "").Tags())
+		registerPeer(room, t.Context(), ctrl, deliveryConn(t, "server", ""))
 		go room.remove(old)
 		<-start
 		stale := &deliveryPeer{id: "x"}
 		server := deliveryConn(t, "server", "x")
-		if registerPeer(room, t.Context(), stale, server.Tags()) {
+		if registerPeer(room, t.Context(), stale, server) {
 			t.Error("registered a data socket for a departing client")
 		}
 		stale.checkClose(t, 1001)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancelled := make(chan bool, 1)
-		go func() { cancelled <- registerPeer(room, ctx, &deliveryPeer{id: "x"}, client.Tags()) }()
+		go func() { cancelled <- registerPeer(room, ctx, &deliveryPeer{id: "x"}, client) }()
 		synctest.Wait()
 		cancel()
 		synctest.Wait()
@@ -442,7 +445,7 @@ func TestRegisteredDataPeerCanTakeLargeDirectFrameBeforeCallback(t *testing.T) {
 	r, room := Router{}, newSessionRoom()
 	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
 	c := &deliveryPeer{id: "x"}
-	registerPeer(room, t.Context(), c, client.Tags())
+	registerPeer(room, t.Context(), c, client)
 	var sizes []int
 	data := &deliveryPeer{id: "x", write: func(ctx context.Context, _ MessageType, d []byte) error {
 		if ctx.Err() != nil {
@@ -451,7 +454,7 @@ func TestRegisteredDataPeerCanTakeLargeDirectFrameBeforeCallback(t *testing.T) {
 		sizes = append(sizes, len(d))
 		return nil
 	}}
-	registerPeer(room, t.Context(), data, server.Tags())
+	registerPeer(room, t.Context(), data, server)
 	old, cancel := context.WithCancel(t.Context())
 	cancel()
 	r.Message(old, room, room.frames, c, client, MessageBinary, make([]byte, 4<<20+1))
@@ -460,6 +463,62 @@ func TestRegisteredDataPeerCanTakeLargeDirectFrameBeforeCallback(t *testing.T) {
 	if !slices.Equal(sizes, []int{4<<20 + 1}) {
 		t.Fatalf("delivered frame lengths %v", sizes)
 	}
+}
+
+type replacedPeer struct {
+	*deliveryPeer
+	duringClose func()
+}
+
+func (p *replacedPeer) Close(code StatusCode, reason string) {
+	p.deliveryPeer.Close(code, reason)
+	if f := p.duringClose; f != nil {
+		p.duringClose = nil
+		f()
+	}
+}
+
+func TestDataUpgradeCannotPublishOverConcurrentReplacement(t *testing.T) {
+	room := newSessionRoom()
+	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
+	c := &deliveryPeer{id: "x"}
+	connectPeer(t, room, c, client)
+	old := &replacedPeer{deliveryPeer: &deliveryPeer{id: "x"}}
+	connectPeer(t, room, old, server)
+	var got []string
+	current, delayed := recordText("x", &got), recordText("x", &got)
+	old.duringClose = func() {
+		connectPeer(t, room, current, server)
+		room.remove(old)
+	}
+	if registerPeer(room, t.Context(), delayed, server) {
+		Router{}.Connected(t.Context(), room, room.frames, delayed, server)
+	}
+	Router{}.Message(t.Context(), room, room.frames, c, client, MessageText, []byte("A"))
+	if !slices.Equal(got, []string{"A"}) {
+		t.Fatalf("delivery through competing replacements %v", got)
+	}
+	delayed.checkClose(t, 1008)
+	current.checkClose(t, 0)
+}
+
+func TestDataUpgradeRequiresALiveClient(t *testing.T) {
+	room := newSessionRoom()
+	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
+	old, fresh := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
+	connectPeer(t, room, old, client)
+	room.remove(old)
+	var got []string
+	stale := recordText("x", &got)
+	accepted := registerPeer(room, t.Context(), stale, server)
+	connectPeer(t, room, fresh, client)
+	Router{}.Message(t.Context(), room, room.frames, fresh, client, MessageText, []byte("C"))
+	if accepted {
+		room.remove(stale)
+		t.Fatalf("unbound data socket received %v, fresh client closed %d", got, fresh.closed)
+	}
+	stale.checkClose(t, 1001)
+	fresh.checkClose(t, 0)
 }
 
 func TestDataUpgradeCannotCrossClientLifetimes(t *testing.T) {
