@@ -43,6 +43,12 @@ export interface GitActions {
   menu: GitAction[];
 }
 
+export function getMenuOnlyGitActions({ primary, secondary, menu }: GitActions): GitAction[] {
+  const actions = [...secondary, ...menu];
+  if (!primary) return actions;
+  return [primary, ...actions.filter((action) => action.id !== primary.id)];
+}
+
 interface GitActionRuntimeState {
   disabled: boolean;
   status: ActionStatus;

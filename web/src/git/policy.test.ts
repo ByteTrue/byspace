@@ -3,7 +3,7 @@ import { normalizeCheckoutPrStatus } from "@/protocol/normalize";
 import { CheckoutPrStatusSchema } from "@/protocol/messages";
 import { i18n } from "@/i18n/i18next";
 
-import { buildGitActions, type BuildGitActionsInput } from "./policy";
+import { buildGitActions, getMenuOnlyGitActions, type BuildGitActionsInput } from "./policy";
 import { deriveMergeCapability, type ForgeSpecificStatusFacts } from "./merge-capability";
 
 type GithubMergeFactsFixture = ForgeSpecificStatusFacts & {
@@ -930,6 +930,12 @@ describe("git-actions-policy", () => {
         },
       }),
     );
+    const compact = getMenuOnlyGitActions(actions).map((action) => action.id);
+    expect(compact[0]).toBe("enable-pr-auto-merge-squash");
+    expect(compact.filter((id) => id.startsWith("enable-pr-auto-merge-"))).toEqual([
+      "enable-pr-auto-merge-squash",
+      "enable-pr-auto-merge-merge",
+    ]);
     const ids = actions.secondary.map((action) => action.id);
     expect(ids).toContain("enable-pr-auto-merge-squash");
     expect(ids).toContain("enable-pr-auto-merge-merge");
