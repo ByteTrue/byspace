@@ -113,8 +113,16 @@ func TestWorkerPiConfirmationRequiresUser(t *testing.T) {
 	if got := c.json(t, 1, "wait", "--timeout", "3000"); got["state"] != "waiting_approval" {
 		t.Fatalf("Pi confirmation: %v", got["state"])
 	}
-	c.asParent(t, 1, "permit allow "+c.id+" release Yes")
-	placementCLI(t, "permit", "allow", c.id, "release", "No")
+	pending := c.json(t, 0, "inspect")["pendingPermissions"].([]any)
+	id := pending[0].(map[string]any)["id"].(string)
+	if id == "" || id == "release" {
+		t.Fatal("expected an opaque confirmation handle")
+	}
+	denied := c.asParent(t, 1, "permit allow "+c.id+" "+id+" Yes")
+	if !strings.Contains(denied, "user") {
+		t.Fatal("parent did not reach the user-only confirmation check")
+	}
+	placementCLI(t, "permit", "allow", c.id, id, "No")
 	c.run(t, 0, "wait", "--timeout", "3000", c.id)
 	info := c.json(t, 0, "inspect")
 	inputs := info["recentInputs"].([]any)
