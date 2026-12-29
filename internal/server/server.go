@@ -5295,7 +5295,6 @@ func providerFetchedAt(entries []map[string]any, fallback string) map[string]str
 	return out
 }
 
-// projectForWorkspace returns the project record that owns a workspace.
 // Directory updates accept an empty Project only for a known projectless
 // placement. Other missing Projects still suppress the update.
 func (s *Server) workspaceUpdatePlacement(ws store.WorkspaceRecord) (store.ProjectRecord, bool) {
@@ -5305,6 +5304,7 @@ func (s *Server) workspaceUpdatePlacement(ws store.WorkspaceRecord) (store.Proje
 	return s.projectForWorkspace(ws.ProjectID)
 }
 
+// projectForWorkspace returns the project record that owns a workspace.
 func (s *Server) projectForWorkspace(projectID string) (store.ProjectRecord, bool) {
 	projects, _ := s.store.ListProjects()
 	for _, prj := range projects {
