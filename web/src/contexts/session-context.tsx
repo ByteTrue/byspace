@@ -165,6 +165,9 @@ function SessionProviderInternal({
     const isCurrent = () =>
       useSessionStore.getState().sessions[serverId]?.connection === connection;
 
+    let hadRead =
+      connection.mcp.getLastServerInfoMessage()?.permissions?.includes("workspace.read") ?? false;
+
     const unsubAgentStream = connection.host.on("agent_stream", (message) => {
       if (message.type !== "agent_stream" || !isCurrent()) return;
       const { agentId, event, timestamp, seq, epoch } = message.payload;
@@ -213,7 +216,7 @@ function SessionProviderInternal({
     const unsubProviderSubagentUpdate = connection.host.on(
       "agent.provider_subagents.update",
       (message) => {
-        if (message.type !== "agent.provider_subagents.update") return;
+        if (message.type !== "agent.provider_subagents.update" || !isCurrent() || !hadRead) return;
         useProviderSubagentStore.getState().applyUpdate(serverId, message.payload);
       },
     );
@@ -242,8 +245,6 @@ function SessionProviderInternal({
       },
     );
 
-    let hadRead =
-      connection.mcp.getLastServerInfoMessage()?.permissions?.includes("workspace.read") ?? false;
     const unsubStatus = connection.host.on("status", (message) => {
       if (message.type !== "status" || !isCurrent()) return;
       const serverInfo = parseServerInfoStatusPayload(message.payload);

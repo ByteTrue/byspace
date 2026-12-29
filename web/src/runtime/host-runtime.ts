@@ -3522,6 +3522,7 @@ export class HostRuntimeStore {
     if (useSessionStore.getState().sessions[serverId]?.connection !== connection) return;
     this.directorySyncByServer.get(serverId)?.invalidateAgentAccess();
     this.viewedTimelineOwnerByServer.get(serverId)?.flushAllStreams();
+    this.services.forgetRunningChildTools(serverId);
     forgetPrompts(serverId, connection);
   }
 

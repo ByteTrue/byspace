@@ -4895,7 +4895,8 @@ func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType str
 	// Only snapshots and prompt-bearing events need ordered delivery. A blocked
 	// subscription acknowledgement must not prevent its newly subscribed stream.
 	switch msgType {
-	case "agent.get.response", "agent.list.response", "agent.history.list.response", "agent.timeline.get.response",
+	case "agent.provider_subagents.timeline.get.response", "agent.provider_subagents.update",
+		"agent.get.response", "agent.list.response", "agent.history.list.response", "agent.timeline.get.response",
 		"agent.wait_for_finish.response", "agent.create.response", "agent.cancel.response", "agent.resume.response",
 		"agent.import.response", "agent.clear_attention.response", "agent.permission.respond.response",
 		"agent_update", "agent_attention_required", "agent_stream", "agent.permission.requested", "agent_permission_resolved":

@@ -33,6 +33,7 @@ export interface ProviderSubagentState {
   descriptors: Map<string, ProviderSubagentDescriptorPayload>;
   timelines: Map<string, ProviderSubagentTimelineState>;
   hiddenFromTrack: Set<string>;
+  forgetRunningTools(serverId: string): void;
   hideFromTrack(serverId: string, parentAgentId: string, subagentIds: readonly string[]): void;
   replaceList(
     serverId: string,
@@ -199,6 +200,26 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
   descriptors: new Map(),
   timelines: new Map(),
   hiddenFromTrack: new Set(),
+  forgetRunningTools(serverId) {
+    set((state) => {
+      const timelines = new Map(state.timelines);
+      for (const [key, timeline] of state.timelines) {
+        if (!key.startsWith(`${serverId}\0`)) continue;
+        // Rebuild from sanitized rows so pagination and descriptor updates cannot restore inputs.
+        const rows = new Map(timeline.rows);
+        for (const [seq, { item }] of timeline.rows) {
+          if (item.type === "tool_call" && item.status === "running") rows.delete(seq);
+        }
+        if (rows.size !== timeline.rows.size) {
+          timelines.set(
+            key,
+            buildTimelineState(rows, timeline.epoch, state.descriptors.get(key), timeline.hasOlder),
+          );
+        }
+      }
+      return { timelines };
+    });
+  },
   hideFromTrack(serverId, parentAgentId, subagentIds) {
     set((state) => {
       const hiddenFromTrack = new Set(state.hiddenFromTrack);

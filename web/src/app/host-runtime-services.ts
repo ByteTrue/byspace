@@ -1,3 +1,4 @@
+import { useProviderSubagentStore } from "@/subagents/provider-store";
 import { encodeImages } from "@/attachments/encode-images";
 import { clearOutbox, saveOutbox } from "@/composer/outbox";
 import { dispatchComposerAgentMessage, sendQueuedComposerMessageNow } from "@/composer/actions";
@@ -88,6 +89,8 @@ export function createAppHostRuntimeServices(): HostRuntimeServices {
       await revokePushNotifications({ connection, serverId });
     },
     clearOutbox: (serverId) => clearOutbox(serverId),
+    forgetRunningChildTools: (serverId) =>
+      useProviderSubagentStore.getState().forgetRunningTools(serverId),
     clearWorkspaceSetup: (serverId) => {
       useWorkspaceSetupStore.getState().clearServer(serverId);
     },

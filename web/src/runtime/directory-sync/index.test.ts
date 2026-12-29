@@ -1,3 +1,6 @@
+import { HostRuntimeStore } from "@/runtime/host-runtime";
+import { createInertHostRuntimeServices } from "@/runtime/host-runtime-services";
+import { providerSubagentKey, useProviderSubagentStore } from "@/subagents/provider-store";
 import { afterEach, describe, expect, it } from "vitest";
 import { createSqliteReplicaCacheFixture } from "@/test/sqlite-replica-row-store";
 import {
@@ -1580,6 +1583,55 @@ describe("DirectorySync session readiness", () => {
       });
     } finally {
       unsubscribe();
+      directory.dispose();
+    }
+  });
+
+  it("removes running child inputs from stored and rendered history on access loss", () => {
+    const serverId = "child-access";
+    const { connection, directory } = createDirectory(serverId);
+    useSessionStore.getState().initializeSession(serverId, connection, 1);
+    const children = useProviderSubagentStore.getState();
+    const key = providerSubagentKey(serverId, "parent", "child");
+    try {
+      for (const [seq, status] of [
+        [1, "completed"],
+        [2, "running"],
+      ] as const) {
+        children.applyUpdate(serverId, {
+          kind: "timeline",
+          parentAgentId: "parent",
+          subagentId: "child",
+          provider: "claude",
+          epoch: "test",
+          seq,
+          timestamp: "2026-07-12T10:00:00.000Z",
+          item: {
+            type: "tool_call",
+            callId: String(seq),
+            name: "example",
+            status,
+            error: null,
+            detail: { type: "unknown", input: { text: status }, output: null },
+          },
+        });
+      }
+      const history = () => useProviderSubagentStore.getState().timelines.get(key);
+      expect(history()?.rows.size).toBe(2);
+      const runtime = new HostRuntimeStore({
+        services: {
+          ...createInertHostRuntimeServices(),
+          forgetRunningChildTools: children.forgetRunningTools,
+        },
+      });
+      runtime.invalidateAgentAccess(serverId, connection);
+      const timeline = history();
+      expect(Array.from(timeline?.rows.keys() ?? [])).toEqual([1]);
+      expect(
+        [...(timeline?.head ?? []), ...(timeline?.tail ?? [])].map((item) => item.kind),
+      ).toEqual(["tool_call"]);
+    } finally {
+      children.replaceList(serverId, "parent", []);
       directory.dispose();
     }
   });
