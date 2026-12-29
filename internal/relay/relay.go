@@ -226,17 +226,19 @@ func (p *peerConn) ConnectionID() string {
 // The registry and queue share frames.mu so a zero-client interval cannot
 // disappear between removing a socket and running its teardown.
 type sessionRoom struct {
-	tagged map[string][]Peer
-	frames *frameBuffer
-	conns  int
+	tagged    map[string][]Peer
+	frames    *frameBuffer
+	conns     int
+	departing map[string]chan struct{}
 }
 
 func newSessionRoom() *sessionRoom {
 	frames := newFrameBuffer()
 	frames.attaching = make(map[string]Peer)
 	return &sessionRoom{
-		tagged: make(map[string][]Peer),
-		frames: frames,
+		tagged:    make(map[string][]Peer),
+		frames:    frames,
+		departing: make(map[string]chan struct{}),
 	}
 }
 
@@ -244,18 +246,28 @@ func newSessionRoom() *sessionRoom {
 // lock acquisition: checking first and adding later let concurrent handshakes all pass at conns-1
 // and overshoot the cap by the number in flight.
 func (r *sessionRoom) add(p Peer, tags []string) bool {
+	cid := p.ConnectionID()
 	r.frames.mu.Lock()
 	defer r.frames.mu.Unlock()
 	if r.conns >= MaxRoomConns {
 		return false
 	}
 	r.conns++
+	// Reserve capacity, but don't publish a reused ID to connected or sync
+	// until the previous disconnected notification has left the room.
+	if slices.Contains(tags, "client") {
+		for done := r.departing[cid]; done != nil; done = r.departing[cid] {
+			r.frames.mu.Unlock()
+			<-done
+			r.frames.mu.Lock()
+		}
+	}
 	for _, tag := range tags {
 		r.tagged[tag] = append(r.tagged[tag], p)
-		if cid, ok := strings.CutPrefix(tag, "server:"); ok {
+		if tag == "server:"+cid {
 			r.frames.attaching[cid] = p
 			if q := r.frames.queues[cid]; q != nil {
-				q.next = nil
+				q.target = nil
 			}
 		}
 	}
@@ -282,8 +294,14 @@ func (r *sessionRoom) remove(p Peer) {
 		delete(r.frames.attaching, cid)
 		servers := r.tagged["server:"+cid]
 		delete(r.tagged, "server:"+cid)
+		done := make(chan struct{})
+		r.departing[cid] = done
 		r.frames.mu.Unlock()
 		clientGone(context.Background(), r, cid, servers)
+		r.frames.mu.Lock()
+		delete(r.departing, cid)
+		close(done)
+		r.frames.mu.Unlock()
 		return
 	}
 	if isData {
@@ -292,9 +310,12 @@ func (r *sessionRoom) remove(p Peer) {
 		}
 		// A replacement may leave before the old write returns. Park the
 		// suffix unless another attachment has already claimed it.
-		q := r.frames.queues[cid]
-		if q != nil && q.sending && (q.next == nil || slices.Contains(q.next.peers, p)) {
-			q.next = &destination{}
+		if q := r.frames.queues[cid]; q != nil && q.target != nil {
+			peers := slices.Clone(q.target.peers)
+			q.target.peers = slices.DeleteFunc(peers, func(other Peer) bool { return other == p })
+			if len(q.target.peers) == 0 {
+				q.target = nil
+			}
 		}
 		remaining := slices.Clone(clients)
 		r.frames.mu.Unlock()
@@ -307,10 +328,16 @@ func (r *sessionRoom) remove(p Peer) {
 func (r *sessionRoom) Peers(tag string) []Peer {
 	r.frames.mu.Lock()
 	defer r.frames.mu.Unlock()
-	src := r.tagged[tag]
-	out := make([]Peer, len(src))
-	copy(out, src)
-	return out
+	return slices.Clone(r.tagged[tag])
+}
+
+func (r *sessionRoom) clientsForData(cid string, self Peer) []Peer {
+	r.frames.mu.Lock()
+	defer r.frames.mu.Unlock()
+	if !slices.Contains(r.tagged["server:"+cid], self) {
+		return nil
+	}
+	return slices.Clone(r.tagged["client:"+cid])
 }
 
 func toWebsocketType(mt MessageType) websocket.MessageType {

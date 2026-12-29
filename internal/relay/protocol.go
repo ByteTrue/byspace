@@ -195,9 +195,18 @@ func (Router) frame(ctx context.Context, room Room, buf *frameBuffer, self Peer,
 		return
 	}
 
-	for _, cli := range room.Peers("client:" + meta.ConnectionID) {
+	for _, cli := range clientsForData(room, meta.ConnectionID, self) {
 		_ = cli.Send(ctx, mt, data)
 	}
+}
+
+// Concurrent registries must validate the sender and snapshot its clients
+// together. The Worker resolves its tags synchronously within one trigger.
+func clientsForData(room Room, cid string, self Peer) []Peer {
+	if registry, ok := room.(interface{ clientsForData(string, Peer) []Peer }); ok {
+		return registry.clientsForData(cid, self)
+	}
+	return room.Peers("client:" + cid)
 }
 
 // disconnected runs the teardown a dropped peer needs.
@@ -282,7 +291,7 @@ type deliveryQueue struct {
 	pending      []rawFrame
 	borrowedFrom Peer
 	sending      bool
-	next         *destination
+	target       *destination
 }
 
 type destination struct {
@@ -317,7 +326,8 @@ func (b *frameBuffer) retain(cid string, f *rawFrame) bool {
 		return false
 	}
 	size := len(f.data)
-	if used.frames >= MaxBufferedFrames || used.bytes+size > MaxBufferedBytesPerConn || b.total+size > MaxBufferedBytesTotal {
+	full := used.frames >= MaxBufferedFrames || used.bytes+size > MaxBufferedBytesPerConn
+	if full || b.total+size > MaxBufferedBytesTotal {
 		return false
 	}
 	used.frames++
@@ -354,7 +364,7 @@ func (b *frameBuffer) dropLocked(cid string) {
 		return
 	}
 	delete(b.queues, cid)
-	q.next = nil
+	q.target = nil
 	// The returning sender owns the in-flight head's charge.
 	pending := q.pending
 	if q.sending {
@@ -395,12 +405,16 @@ func (b *frameBuffer) forward(ctx context.Context, room Room, cid string, client
 	}
 
 	// Elect before lookup so neither an arrival nor an attach can overtake f.
-	q := &deliveryQueue{sending: true, pending: []rawFrame{f}, borrowedFrom: client}
+	lookup := &destination{ctx: ctx}
+	q := &deliveryQueue{sending: true, pending: []rawFrame{f}, borrowedFrom: client, target: lookup}
 	b.queues[cid] = q
 	b.mu.Unlock()
-	dest := destination{ctx, room.Peers("server:" + cid)}
+	peers := room.Peers("server:" + cid)
 	b.mu.Lock()
-	b.drainLocked(cid, q, dest)
+	if q.target == lookup && b.attaching[cid] == nil {
+		lookup.peers = peers
+	}
+	b.drainLocked(cid, q)
 }
 
 func (b *frameBuffer) attach(ctx context.Context, cid string, peer Peer) {
@@ -417,14 +431,13 @@ func (b *frameBuffer) attach(ctx context.Context, cid string, peer Peer) {
 		b.mu.Unlock()
 		return
 	}
-	dest := destination{ctx, []Peer{peer}}
+	q.target = &destination{ctx, []Peer{peer}}
 	if q.sending {
-		q.next = &dest
 		b.mu.Unlock()
 		return
 	}
 	q.sending = true
-	b.drainLocked(cid, q, dest)
+	b.drainLocked(cid, q)
 }
 
 func (d destination) send(f rawFrame) bool {
@@ -449,13 +462,14 @@ func (b *frameBuffer) pop(cid string, q *deliveryQueue) {
 // drainLocked consumes the lock. A write error leaves delivery unknown.
 // Retry the same head before the unattempted suffix only on another attach
 // in this lifetime. A successful sibling settles the head.
-func (b *frameBuffer) drainLocked(cid string, q *deliveryQueue, dest destination) {
+func (b *frameBuffer) drainLocked(cid string, q *deliveryQueue) {
 	for b.queues[cid] == q {
-		if q.next != nil {
-			dest, q.next = *q.next, nil
-		}
-		if b.attaching[cid] != nil {
-			dest.peers = nil
+		target := q.target
+		// Removal may replace the peer list during a write. Take a stable
+		// snapshot while keeping the attachment identity for completion.
+		var dest destination
+		if target != nil {
+			dest = *target
 		}
 		head := q.pending[0]
 		b.mu.Unlock()
@@ -477,13 +491,16 @@ func (b *frameBuffer) drainLocked(cid string, q *deliveryQueue, dest destination
 			delete(b.queues, cid)
 			b.mu.Unlock()
 			q.borrowedFrom.Close(StatusTryAgainLater, "Relay buffer full")
-			dest.restart()
+			dest.closeFailedPeers()
 			return
 		}
+		if q.target == target {
+			q.target = nil
+		}
 		b.mu.Unlock()
-		dest.restart()
+		dest.closeFailedPeers()
 		b.mu.Lock()
-		if b.queues[cid] == q && q.next == nil {
+		if b.queues[cid] == q && q.target == nil {
 			q.sending = false
 			b.mu.Unlock()
 			return
@@ -493,7 +510,7 @@ func (b *frameBuffer) drainLocked(cid string, q *deliveryQueue, dest destination
 	b.mu.Unlock()
 }
 
-func (d destination) restart() {
+func (d destination) closeFailedPeers() {
 	for _, peer := range d.peers {
 		peer.Close(StatusInternalError, "Send failed")
 	}

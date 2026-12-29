@@ -2,10 +2,13 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"slices"
+	"sync"
 	"testing"
+	"testing/synctest"
 )
 
 type testRoom map[string][]Peer
@@ -131,6 +134,25 @@ func TestLiveFailureKeepsHeadWhenFollowerWouldExceedBudget(t *testing.T) {
 	}
 }
 
+func blockFirstWrite(t *testing.T, ctx context.Context, room *sessionRoom, server Connection, result error) (*deliveryPeer, func()) {
+	t.Helper()
+	start, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	p := &deliveryPeer{id: server.ConnectionID(), write: func(_ context.Context, _ MessageType, d []byte) error {
+		if string(d) != "A" {
+			t.Errorf("unexpected attempt %q", d)
+		}
+		close(start)
+		<-release
+		return result
+	}}
+	room.add(p, server.Tags())
+	go func() { defer close(done); Router{}.Connected(ctx, room, room.frames, p, server) }()
+	finish := sync.OnceFunc(func() { close(release); <-done })
+	t.Cleanup(finish)
+	<-start
+	return p, finish
+}
+
 func TestRouterTransfersBlockedWriteToLatestAttachment(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -149,19 +171,10 @@ func TestRouterTransfersBlockedWriteToLatestAttachment(t *testing.T) {
 			send("A")
 			send("B")
 			send("C")
-			start, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-			var first, second []string
+			var second []string
 			oldCtx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			old := &deliveryPeer{id: "x", write: func(_ context.Context, _ MessageType, d []byte) error {
-				first = append(first, string(d))
-				close(start)
-				<-release
-				return tc.result
-			}}
-			room.add(old, server.Tags())
-			go func() { defer close(done); r.Connected(oldCtx, room, room.frames, old, server) }()
-			<-start
+			_, finish := blockFirstWrite(t, oldCtx, room, server, tc.result)
 			send("D")
 			cancel()
 			for _, name := range []string{"superseded", ""} {
@@ -181,10 +194,9 @@ func TestRouterTransfersBlockedWriteToLatestAttachment(t *testing.T) {
 			room.add(other, anotherServer.Tags())
 			r.Connected(t.Context(), room, room.frames, other, anotherServer)
 			r.Message(t.Context(), room, room.frames, &deliveryPeer{id: "y"}, deliveryConn(t, "client", "y"), MessageText, []byte("independent"))
-			close(release)
-			<-done
-			if !progress || !slices.Equal(first, []string{"A"}) || !slices.Equal(second, tc.want) {
-				t.Fatalf("unrelated progress %v, first %v, replacement %v", progress, first, second)
+			finish()
+			if !progress || !slices.Equal(second, tc.want) {
+				t.Fatalf("unrelated progress %v, replacement %v", progress, second)
 			}
 		})
 	}
@@ -197,23 +209,11 @@ func TestRouterLateFailureCannotReviveRetiredClient(t *testing.T) {
 	room.add(c, client.Tags())
 	r.Message(t.Context(), room, room.frames, c, client, MessageText, []byte("A"))
 	r.Message(t.Context(), room, room.frames, c, client, MessageText, []byte("B"))
-	start, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	old := &deliveryPeer{id: "x", write: func(_ context.Context, _ MessageType, d []byte) error {
-		if string(d) != "A" {
-			t.Errorf("unexpected attempt %q", d)
-		}
-		close(start)
-		<-release
-		return errors.New("A may already have been written")
-	}}
-	room.add(old, server.Tags())
-	go func() { defer close(done); r.Connected(t.Context(), room, room.frames, old, server) }()
-	<-start
+	old, finish := blockFirstWrite(t, t.Context(), room, server, errors.New("A may already have been written"))
 	room.remove(c)
 	room.add(fresh, client.Tags())
 	r.Message(t.Context(), room, room.frames, fresh, client, MessageText, []byte("C"))
-	close(release)
-	<-done
+	finish()
 	room.remove(old)
 	var got []string
 	p := &deliveryPeer{id: "x", write: func(_ context.Context, _ MessageType, d []byte) error {
@@ -275,4 +275,93 @@ func TestRemovedAttachmentCannotTakeOverFailedWrite(t *testing.T) {
 	if c.closed != 1012 {
 		t.Fatalf("client close %d", c.closed)
 	}
+}
+
+func TestEarlierRemovalKeepsActiveReplacement(t *testing.T) {
+	r, room := Router{}, newSessionRoom()
+	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
+	c, old := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
+	room.add(c, client.Tags())
+	room.add(old, server.Tags())
+	r.Connected(t.Context(), room, room.frames, old, server)
+	var got []string
+	current := &deliveryPeer{id: "x", write: func(_ context.Context, _ MessageType, d []byte) error {
+		got = append(got, string(d))
+		if string(d) == "A" {
+			room.remove(old)
+		}
+		return nil
+	}}
+	room.add(current, server.Tags())
+	for _, v := range []string{"A", "B"} {
+		r.Message(t.Context(), room, room.frames, c, client, MessageText, []byte(v))
+	}
+	r.Connected(t.Context(), room, room.frames, current, server)
+	if c.closed != 1012 || !slices.Equal(got, []string{"A", "B"}) {
+		t.Fatalf("close %d, replacement got %v", c.closed, got)
+	}
+}
+
+func TestRetiredServerCannotSendToReusedID(t *testing.T) {
+	r, room := Router{}, newSessionRoom()
+	client, server := deliveryConn(t, "client", "x"), deliveryConn(t, "server", "x")
+	old, data := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
+	room.add(old, client.Tags())
+	room.add(data, server.Tags())
+	r.Connected(t.Context(), room, room.frames, data, server)
+	room.remove(old)
+	var got []string
+	fresh := &deliveryPeer{id: "x", write: func(_ context.Context, _ MessageType, d []byte) error {
+		got = append(got, string(d))
+		return nil
+	}}
+	room.add(fresh, client.Tags())
+	r.Message(t.Context(), room, room.frames, data, server, MessageText, []byte("stale"))
+	current := &deliveryPeer{id: "x"}
+	room.add(current, server.Tags())
+	r.Connected(t.Context(), room, room.frames, current, server)
+	r.Message(t.Context(), room, room.frames, current, server, MessageText, []byte("current"))
+	if !slices.Equal(got, []string{"current"}) {
+		t.Fatalf("reused ID received %v", got)
+	}
+}
+
+func TestControlDisconnectPrecedesReusedID(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, room := Router{}, newSessionRoom()
+		client := deliveryConn(t, "client", "x")
+		old, fresh := &deliveryPeer{id: "x"}, &deliveryPeer{id: "x"}
+		room.add(old, client.Tags())
+		start, release := make(chan struct{}), make(chan struct{})
+		var got []string
+		ctrl := &deliveryPeer{write: func(_ context.Context, _ MessageType, d []byte) error {
+			var evt struct{ Type, ConnectionID string }
+			if err := json.Unmarshal(d, &evt); err != nil {
+				t.Error(err)
+			}
+			if evt.Type == "disconnected" {
+				close(start)
+				<-release
+			}
+			got = append(got, evt.Type+" "+evt.ConnectionID)
+			return nil
+		}}
+		room.add(ctrl, deliveryConn(t, "server", "").Tags())
+		go room.remove(old)
+		<-start
+		go func() {
+			room.add(fresh, client.Tags())
+			r.Connected(t.Context(), room, room.frames, fresh, client)
+		}()
+		synctest.Wait()
+		y := deliveryConn(t, "client", "y")
+		sibling := &deliveryPeer{id: "y"}
+		room.add(sibling, y.Tags())
+		r.Connected(t.Context(), room, room.frames, sibling, y)
+		close(release)
+		synctest.Wait()
+		if !slices.Equal(got, []string{"connected y", "disconnected x", "connected x"}) {
+			t.Fatalf("events %v", got)
+		}
+	})
 }
