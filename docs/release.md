@@ -219,11 +219,11 @@ node scripts/sync-release-notes-from-changelog.mjs --repo ByteTrue/byspace --tag
 
 **NEVER bump the version to fix a build problem.** New versions are reserved for meaningful product changes (features, fixes, improvements). Build/CI failures are fixed on the current version.
 
-`release:push` checks the actual jobs on the exact release SHA, including the browser shards. A lockfile version bump runs the full suite directly. If a filtered push skipped any required suite, the gate reuses an active or fully verified manual CI run on the same branch and commit, or dispatches one. A failed check blocks tagging.
+`release:push` needs a successful main push and one complete full-mode run on the same SHA. A daily run cannot authorize a tag even when all jobs pass. A lockfile bump selects full CI directly. After a daily push, the command waits for an existing full dispatch or requests one. Resolve any failed matching runs before retrying.
 
-If CI fails on unchanged test files, check whether the failure is a known flake (seed-timeout
-E2E specs, windows vitest timing assertions) and rerun only the failed jobs with
-`gh run rerun <run-id> --failed`. A run must be completed before `--failed` reruns are accepted.
+For a failed job on unchanged code, investigate the failure before using `gh run rerun <run-id> --failed`. GitHub can copy earlier successes into a later attempt with new job IDs. Both release commands check the execution history of those jobs within the same run. If the history is incomplete or contradictory, inspect the run and use `gh run rerun <run-id>` for a complete rerun. The gate never requests that recovery automatically.
+
+For historical verification only, tags at or before main commit `551984cefef005b67658face1a4f9c57ded6b9e3` use their original job inventory without the v1 execution markers introduced in #500. Use a checkout with that history available.
 
 For a failed tag-push run, use the same command on the original run. This includes
 Docker failures in **Release Binaries**.

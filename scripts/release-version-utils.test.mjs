@@ -1,15 +1,15 @@
+import { readEvidence } from "./release-reads.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { collect, report } from "./ci-health.mjs";
 import {
   classifyCiState,
   classifyReleaseEvidence,
+  releaseEvidence,
   computeNextReleaseVersion,
   getReleaseInfoFromSourceTag,
   parseReleaseVersion,
   verifyReleaseJobs,
-  releaseGateAction,
-  reuseFullRun,
 } from "./release-version-utils.mjs";
 
 test("computes the next beta patch from a stable version", () => {
@@ -112,82 +112,27 @@ test("verifyReleaseJobs rejects a missing job, skipped matrix entry or duplicate
 });
 
 test("every job and each numbered shard must be present before tagging or reusing a run", () => {
-  const state = { id: "42", status: "completed", conclusion: "success" };
   const all = fullRun();
   assert.deepEqual(verifyReleaseJobs(all), { missing: [], failed: [] });
   for (const name of all.keys()) {
     const partial = fullRun();
     partial.delete(name);
     assert.deepEqual(verifyReleaseJobs(partial).missing, [name]);
-    assert.equal(releaseGateAction(state, partial).action, "dispatch");
-    assert.equal(reuseFullRun(state, partial), false);
+    const sample = execution();
+    sample.jobs = sample.jobs.filter((job) => job.name !== name);
+    assert.equal(releaseEvidence(sample), "indeterminate", name);
   }
 });
 
-test("releaseGateAction waits for a run that has not appeared yet", () => {
-  assert.equal(releaseGateAction(null, null).action, "wait");
-  assert.equal(releaseGateAction({ status: "in_progress" }, null).action, "wait");
-});
-
-test("releaseGateAction fails a concluded push run that did not pass", () => {
-  assert.equal(
-    releaseGateAction({ status: "completed", conclusion: "failure" }, null).action,
-    "fail",
-  );
-  assert.equal(
-    releaseGateAction({ status: "completed", conclusion: "cancelled" }, null).action,
-    "fail",
-  );
-});
-
-test("releaseGateAction tags on a full green push run", () => {
-  const green = fullRun();
-  assert.deepEqual(releaseGateAction({ status: "completed", conclusion: "success" }, green), {
-    action: "tag",
-    detail: "",
-  });
-});
-
-test("releaseGateAction dispatches when the push run skipped required suites", () => {
-  // A version-only push reports success with go, app, browser and relay skipped; it is not
-  // evidence that the tagged code passed any of them.
-  const skipped = new Map([
-    ["format", ["success"]],
-    ["lint", ["success"]],
-    ["typecheck", ["success"]],
-    ["go-tests", ["skipped"]],
-    ["app-tests", ["skipped"]],
-    ["playwright", ["skipped"]],
-  ]);
-  const { action, detail } = releaseGateAction(
-    { status: "completed", conclusion: "success" },
-    skipped,
-  );
-  assert.equal(action, "dispatch");
-  assert.match(detail, /go-tests/);
-  assert.match(detail, /playwright/);
-});
-
-test("releaseGateAction dispatches when the job list is unavailable", () => {
-  assert.equal(
-    releaseGateAction({ status: "completed", conclusion: "success" }, null).action,
-    "dispatch",
-  );
-});
-
-test("reuse an active or fully verified dispatch, never a stale failed or partial one", () => {
-  const active = { id: "27", status: "in_progress", conclusion: "" };
-  assert.equal(reuseFullRun(active, null), true);
-  assert.equal(reuseFullRun({ id: "", status: "", conclusion: "" }, null), false);
-  assert.equal(
-    reuseFullRun({ ...active, status: "completed", conclusion: "failure" }, null),
-    false,
-  );
-  const green = { ...active, status: "completed", conclusion: "success" };
-  const jobs = fullRun();
-  assert.equal(reuseFullRun(green, jobs), true);
-  jobs.set("playwright (shard 9/16)", ["skipped"]);
-  assert.equal(reuseFullRun(green, jobs), false);
+test("incomplete or unsuccessful dispatches never prove a release", () => {
+  const sample = execution();
+  sample.run.event = "workflow_dispatch";
+  assert.equal(releaseEvidence(sample), "full");
+  assert.equal(releaseEvidence({ ...sample, jobs: null }), "indeterminate");
+  for (const conclusion of ["failure", "cancelled", null]) {
+    const run = { ...sample.run, conclusion };
+    assert.equal(releaseEvidence({ ...sample, run }), "indeterminate");
+  }
 });
 
 function evidence() {
@@ -229,7 +174,7 @@ test("shadow evidence distinguishes full and daily with identical green jobs", (
   markers[0].conclusion = "skipped";
   markers[1].conclusion = "success";
   assert.equal(classifyReleaseEvidence(sample), "daily");
-  assert.equal(releaseGateAction(sample.run, fullRun()).action, "tag");
+  assert.deepEqual(verifyReleaseJobs(fullRun()), { missing: [], failed: [] });
 });
 
 test("shadow evidence requires one exact successful main run", () => {
@@ -334,4 +279,101 @@ test("CI health identifies marked complete runs offline and leaves old runs uncl
     "workflows/ci.yml/runs?status=completed&per_page=30",
     "runs/42/jobs?filter=all&per_page=100&page=1",
   ]);
+});
+
+function execution(attempt = 1) {
+  const sample = evidence();
+  sample.run.run_attempt = attempt;
+  sample.run.run_started_at = "2026-01-01T00:00:00Z";
+  sample.run.updated_at = "2026-01-01T00:00:11Z";
+  for (const job of sample.jobs) {
+    if (!job.steps.length)
+      job.steps.push({ name: "Run tests", status: "completed", conclusion: "success" });
+    Object.assign(job, {
+      run_attempt: attempt,
+      runner_id: 9,
+      runner_name: "fixture",
+      created_at: "2026-01-01T00:00:01Z",
+      started_at: "2026-01-01T00:00:02Z",
+      completed_at: "2026-01-01T00:00:10Z",
+    });
+  }
+  return sample;
+}
+
+test("a green inventory with a queue-only runner cannot authorize a tag", () => {
+  const sample = execution();
+  assert.equal(releaseEvidence(sample), "full");
+  sample.jobs[1].runner_id = 0;
+  assert.equal(releaseEvidence(sample), "indeterminate");
+});
+
+// #501 returned a complete second snapshot with new IDs even for inherited
+// successes. Use synthetic main identities here, never evidence from the PR.
+function retrySample() {
+  const first = execution();
+  first.run.conclusion = "failure";
+  first.jobs[1].conclusion = "failure";
+  const retry = execution(2);
+  retry.run.run_started_at = "2026-01-01T00:01:00Z";
+  retry.run.updated_at = "2026-01-01T00:01:11Z";
+  for (const job of retry.jobs) {
+    job.id += 100;
+    job.created_at = "2026-01-01T00:01:01Z";
+  }
+  retry.jobs[1].started_at = "2026-01-01T00:01:02Z";
+  retry.jobs[1].completed_at = "2026-01-01T00:01:10Z";
+  return { ...retry, history: [first] };
+}
+
+test("failed-only retries require an unbroken execution history for copied successes", () => {
+  assert.equal(releaseEvidence(retrySample()), "full");
+  for (const mutate of [
+    (s) => s.history.pop(),
+    (s) => s.history[0].run.id++,
+    (s) => (s.history[0].run.event = "pull_request"),
+    (s) => s.history[0].jobs.pop(),
+    (s) => s.history[0].jobs[0].steps.pop(),
+    (s) => s.history[0].jobs[2].runner_id++,
+    (s) => (s.history[0].jobs[2].conclusion = "failure"),
+    (s) => (s.jobs[2].conclusion = "cancelled"),
+    (s) => (s.jobs[2].conclusion = "skipped"),
+    (s) => (s.jobs[2].started_at = s.jobs[2].completed_at),
+    (s) => (s.jobs[1].created_at = s.jobs[1].completed_at),
+  ]) {
+    const sample = retrySample();
+    mutate(sample);
+    assert.equal(releaseEvidence(sample), "indeterminate", String(mutate));
+  }
+});
+
+test("only explicit daily routing permits a skipped job to request full CI", () => {
+  const sample = execution();
+  sample.jobs[1].conclusion = "skipped";
+  assert.equal(releaseEvidence(sample), "indeterminate");
+  const markers = sample.jobs[0].steps;
+  markers[0].conclusion = "skipped";
+  markers[1].conclusion = "success";
+  assert.equal(releaseEvidence(sample), "daily");
+  sample.run.event = "workflow_dispatch";
+  assert.equal(releaseEvidence(sample), "indeterminate");
+});
+
+test("attempt reads require the same run and verified original execution", async () => {
+  const { sha, run, jobs, history } = retrySample();
+  const [first] = history;
+  const responses = new Map([
+    ["actions/runs/42/attempts/2/jobs?per_page=100&page=1", { jobs, total_count: jobs.length }],
+    ["actions/runs/42/attempts/1", first.run],
+    [
+      "actions/runs/42/attempts/1/jobs?per_page=100&page=1",
+      { jobs: first.jobs, total_count: first.jobs.length },
+    ],
+    ["actions/runs/42", run],
+  ]);
+  const api = (path) => responses.get(path);
+  const result = await readEvidence({ api, sha, run });
+  assert.equal(result.mode, "full");
+  first.jobs[0].runner_id = 0;
+  await assert.rejects(readEvidence({ api, sha, run }), /Require a full rerun/);
 });

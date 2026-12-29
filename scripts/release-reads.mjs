@@ -1,3 +1,4 @@
+import { releaseEvidence } from "./release-version-utils.mjs";
 import { execFileSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -72,4 +73,85 @@ export function remoteTagCommit(output, tag) {
   if (output.trim() && !/^[a-f0-9]{40}$/.test(sha))
     throw new Error(`Unexpected ls-remote result for ${tag}`);
   return sha ?? "";
+}
+
+export async function list(api, path, key) {
+  const rows = [];
+  let total;
+  for (let page = 1; page <= 10; page++) {
+    const result = await api(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+    total ??= result.total_count;
+    if (result.total_count !== total) throw new Error(`Changed ${path} listing`);
+    rows.push(...result[key]);
+    if (rows.length === result.total_count) return rows;
+    const incomplete = !result[key].length || rows.length > result.total_count;
+    if (incomplete) throw new Error(`Incomplete ${path} listing`);
+  }
+  throw new Error(`Too many pages: ${path}`);
+}
+
+export function mainCiRuns(runs, sha) {
+  return runs.filter(
+    (run) =>
+      run.head_sha === sha &&
+      run.head_branch === "main" &&
+      run.path === ".github/workflows/ci.yml" &&
+      ["push", "workflow_dispatch"].includes(run.event),
+  );
+}
+
+export async function readEvidence({ api, run, sha, expectedJobs }) {
+  const root = `actions/runs/${run.id}`;
+  const ambiguous = new Error(`Unverified CI evidence for run ${run.id}. Require a full rerun.`);
+  const invalidAttempt = !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1;
+  if (invalidAttempt) throw ambiguous;
+  const jobs = await list(api, `${root}/attempts/${run.run_attempt}/jobs`, "jobs");
+  const history = [];
+  const inherited = jobs.some((job) => Date.parse(job.created_at) > Date.parse(job.completed_at));
+  if (inherited) {
+    for (let n = 1; n < run.run_attempt; n++) {
+      const path = `${root}/attempts/${n}`;
+      const previous = await api(path);
+      const priorJobs = await list(api, `${path}/jobs`, "jobs");
+      history.push({ run: previous, jobs: priorJobs });
+    }
+  }
+  const mode = releaseEvidence({ sha, run, jobs, history, expectedJobs });
+  if (mode === "indeterminate") throw ambiguous;
+  const current = await api(root);
+  if (!sameRun(current, run)) throw ambiguous;
+  return { mode, jobs };
+}
+
+function sameRun(current, run) {
+  const fields = [
+    "id",
+    "run_attempt",
+    "head_sha",
+    "head_branch",
+    "path",
+    "event",
+    "status",
+    "conclusion",
+    "updated_at",
+    "created_at",
+    "run_started_at",
+  ];
+  if (current.repository?.full_name !== run.repository?.full_name) return false;
+  return fields.every((key) => current[key] === run[key]);
+}
+
+// A second same-SHA run may have appeared while another run's jobs were read.
+export async function confirmRuns({ api, sha, runs }) {
+  const latest = await list(api, `actions/runs?head_sha=${sha}`, "workflow_runs");
+  const current = mainCiRuns(latest, sha);
+  const byId = new Map(current.map((run) => [run.id, run]));
+  const changedCount = current.length !== runs.length || byId.size !== runs.length;
+  if (changedCount) throw new Error("CI run set changed");
+  for (const run of runs) {
+    const match = byId.get(run.id);
+    const changedRun = !match || !sameRun(match, run);
+    if (changedRun) throw new Error("CI changed while checking evidence");
+    byId.delete(run.id);
+  }
 }

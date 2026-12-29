@@ -4,7 +4,15 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { isMainModule } from "./is-main-module.mjs";
 import { getReleaseInfoFromSourceTag, verifyReleaseJobs } from "./release-version-utils.mjs";
-import { jobConclusions, readGh, retryRead } from "./release-reads.mjs";
+import {
+  list,
+  mainCiRuns,
+  confirmRuns,
+  readEvidence,
+  jobConclusions,
+  readGh,
+  retryRead,
+} from "./release-reads.mjs";
 import { releaseNotesForTag } from "./sync-release-notes-from-changelog.mjs";
 
 const repo = "ByteTrue/byspace";
@@ -51,17 +59,6 @@ function github(useGh) {
   };
 }
 
-async function list(api, path, key) {
-  const rows = [];
-  for (let page = 1; page <= 10; page++) {
-    const result = await api(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
-    rows.push(...result[key]);
-    if (rows.length === result.total_count) return rows;
-    check(result[key].length > 0 && rows.length < result.total_count, `Incomplete ${path} listing`);
-  }
-  throw new Error(`Too many pages: ${path}`);
-}
-
 async function verifyTag(api, tag, sha) {
   let { object } = await api(`git/ref/tags/${tag}`);
   if (object.type === "tag") ({ object } = await api(`git/tags/${object.sha}`));
@@ -79,12 +76,7 @@ export function releaseWorkflows(source) {
 export function selectRuns({ runs, tag, sha, workflows = legacyWorkflows }) {
   const sameCommit = runs.filter((run) => run.head_sha === sha);
   const tagged = sameCommit.filter((run) => run.head_branch === tag && run.event === "push");
-  const ci = sameCommit.filter(
-    (run) =>
-      run.head_branch === "main" &&
-      run.path === ".github/workflows/ci.yml" &&
-      ["push", "workflow_dispatch"].includes(run.event),
-  );
+  const ci = mainCiRuns(runs, sha);
   const missing = workflows.filter(
     (file) => !tagged.some((run) => run.path === ".github/workflows/" + file),
   );
@@ -155,12 +147,29 @@ export function releaseJobNames(ci) {
   return [...results];
 }
 
+async function workflowEvidence({ api, run, sha, expectedJobs, legacy }) {
+  const onMain = run.head_branch === "main";
+  const requireMarkers = onMain && !legacy;
+  if (requireMarkers) return readEvidence({ api, run, sha, expectedJobs });
+  const jobs = await list(api, `actions/runs/${run.id}/jobs`, "jobs");
+  const noInventory = !onMain || !expectedJobs.length;
+  if (noInventory) return { jobs };
+  const results = jobConclusions(jobs);
+  const complete = expectedJobs.every((name) => {
+    const values = results.get(name);
+    return values?.length === 1 && values[0] === "success";
+  });
+  if (complete) return { jobs, mode: "full" };
+  return { jobs };
+}
+
 export async function actions({
   api,
   tag,
   sha,
   watch = false,
   report = {},
+  legacy = false,
   expectedJobs = verifyReleaseJobs(new Map()).missing,
   workflows = legacyWorkflows,
 }) {
@@ -192,19 +201,9 @@ export async function actions({
   let fullCI = false;
   const relaySteps = [];
   for (const [index, run] of selected.entries()) {
-    const jobs = await list(api, `actions/runs/${run.id}/jobs`, "jobs");
+    const { jobs, mode } = await workflowEvidence({ api, run, sha, expectedJobs, legacy });
     check(jobs.length > 0, `Missing jobs: ${run.html_url}`);
-    if (run.head_branch === "main") {
-      const results = jobConclusions(jobs);
-      if (
-        expectedJobs.length &&
-        expectedJobs.every((name) => {
-          const values = results.get(name);
-          return values?.length === 1 && values[0] === "success";
-        })
-      )
-        fullCI = true;
-    }
+    if (mode === "full") fullCI = true;
     if (run.path === ".github/workflows/release.yml" && !workflows.includes("docker.yml")) {
       for (const name of ["docker", "publish"]) {
         check(
@@ -230,6 +229,7 @@ export async function actions({
     runs[index] = timings(run, jobs);
   }
   check(fullCI, "No successful main CI covering all required jobs and shards");
+  if (!legacy) await confirmRuns({ api, sha, runs: mainCiRuns(selected, sha) });
   report.relaySteps = relaySteps;
   return report;
 }
@@ -361,6 +361,9 @@ async function main() {
   await verifyTag(api, tag, sha);
   const report = { tag, sha, actions: {} };
   try {
+    // Last main before the v1 markers in #500. Missing markers never opt a newer tag out.
+    const boundary = "551984cefef005b67658face1a4f9c57ded6b9e3";
+    const legacy = git("merge-base", sha, boundary) === sha;
     const expectedJobs = releaseJobNames(git("show", sha + ":.github/workflows/ci.yml"));
     const releaseWorkflow = git("show", sha + ":.github/workflows/release.yml");
     const workflows = releaseWorkflows(releaseWorkflow);
@@ -371,6 +374,7 @@ async function main() {
       watch: values.watch,
       report: report.actions,
       expectedJobs,
+      legacy,
       workflows,
     });
     if (!values["timings-only"]) {

@@ -232,15 +232,22 @@ test("time overlapping runs once and require exact CI shards and relay checks", 
     path.startsWith("actions/runs/ci/")
       ? { jobs: archived, total_count: archived.length }
       : api(path);
-  await assert.rejects(actions({ api: historical, tag, sha }), /all required jobs/);
-  await actions({ api: historical, tag, sha, expectedJobs: archived.map((job) => job.name) });
-  const report = await actions({ api, tag, sha });
+  await assert.rejects(actions({ legacy: true, api: historical, tag, sha }), /all required jobs/);
+  await actions({
+    legacy: true,
+    api: historical,
+    tag,
+    sha,
+    expectedJobs: archived.map((job) => job.name),
+  });
+  const report = await actions({ legacy: true, api, tag, sha });
   assert.equal(report.tagWorkflowsSeconds, 120);
   assert.equal(report.ciThroughPublishSeconds, 180);
   assert.equal(report.runs[0].jobs[0].durationSeconds, 60);
   const partial = {};
   await assert.rejects(
     actions({
+      legacy: true,
       api: (path) => {
         if (path.includes("/jobs")) throw new Error("HTTP 403");
         return api(path);
@@ -253,10 +260,10 @@ test("time overlapping runs once and require exact CI shards and relay checks", 
   );
   assert.equal(partial.tagWorkflowsSeconds, 120);
   jobs.push(jobs[0]);
-  await assert.rejects(actions({ api, tag, sha }), /all required jobs/);
+  await assert.rejects(actions({ legacy: true, api, tag, sha }), /all required jobs/);
   jobs.pop();
   steps[2].conclusion = "skipped";
-  await assert.rejects(actions({ api, tag, sha }), /Pair a fresh browser/);
+  await assert.rejects(actions({ legacy: true, api, tag, sha }), /Pair a fresh browser/);
 });
 
 test("only a published body from the tagged changelog passes, including GitHub mentions", () => {
@@ -731,11 +738,11 @@ test("coordinated release verification requires successful Docker and publicatio
     ].map((name) => ({ name, conclusion: "success" }));
     return { jobs: [{ name: "deploy", conclusion: "success", steps }], total_count: 1 };
   };
-  await actions({ api, tag, sha, expectedJobs: ["lint"], workflows });
+  await actions({ legacy: true, api, tag, sha, expectedJobs: ["lint"], workflows });
   for (const job of jobs) {
     job.conclusion = "skipped";
     await assert.rejects(
-      actions({ api, tag, sha, expectedJobs: ["lint"], workflows }),
+      actions({ legacy: true, api, tag, sha, expectedJobs: ["lint"], workflows }),
       /Missing successful/,
     );
     job.conclusion = "success";
@@ -908,4 +915,52 @@ test("CI records full and daily modes from the unchanged routing decision", () =
       "- name: CI evidence v1 daily\n        if: ${{ steps.full_mode.outcome == 'skipped' }}\n",
     ),
   );
+});
+
+test("publication requires marked main evidence and a stable run attempt", async () => {
+  const main = {
+    ...runs[0],
+    id: 42,
+    repository: { full_name: "ByteTrue/byspace" },
+    run_attempt: 1,
+    run_started_at: start,
+  };
+  const selected = [main, ...runs.slice(1)];
+  const names = releaseJobNames(ci);
+  const jobs = names.map((name, i) => ({
+    name,
+    id: 100 + i,
+    run_attempt: 1,
+    run_id: 42,
+    head_sha: sha,
+    status: "completed",
+    conclusion: "success",
+    runner_id: 7,
+    runner_name: "fixture",
+    created_at: start,
+    started_at: start,
+    completed_at: finish,
+    steps: [{ name: "Run tests", status: "completed", conclusion: "success" }],
+  }));
+  const api = (path) => {
+    if (path.startsWith("actions/runs?"))
+      return { workflow_runs: selected, total_count: selected.length };
+    if (path === "actions/runs/42") return main;
+    if (path.startsWith("actions/runs/42/attempts/1/jobs?"))
+      return { jobs, total_count: jobs.length };
+    const steps = [
+      "Deploy the release channel",
+      "Verify the deployed relay preserves frame order",
+      "Pair a fresh browser through the deployed relay",
+    ].map((name) => ({ name, conclusion: "success" }));
+    return { jobs: [{ name: "deploy", conclusion: "success", steps }], total_count: 1 };
+  };
+  await assert.rejects(actions({ api, tag, sha }), /CI evidence/);
+  jobs[0].steps.push(
+    { name: "CI evidence v1 full", status: "completed", conclusion: "success" },
+    { name: "CI evidence v1 daily", status: "completed", conclusion: "skipped" },
+  );
+  await actions({ api, tag, sha });
+  const changed = (path) => (path === "actions/runs/42" ? { ...main, run_attempt: 2 } : api(path));
+  await assert.rejects(actions({ api: changed, tag, sha }), /CI evidence/);
 });
