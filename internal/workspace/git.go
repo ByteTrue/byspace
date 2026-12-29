@@ -1557,6 +1557,14 @@ func pullOperation(dir string) (string, error) {
 	return "", nil
 }
 
+// Git allows Unicode whitespace in ref names. Only remove the record terminator.
+func trimPullLineEnding(value string) string {
+	if line, ok := strings.CutSuffix(value, "\r\n"); ok {
+		return line
+	}
+	return strings.TrimSuffix(value, "\n")
+}
+
 // Pull runs inside the caller's repository mutation gate.
 func Pull(ctx context.Context, cwd string) error {
 	dir, _, err := ResolveGitDirs(ctx, cwd)
@@ -1570,10 +1578,11 @@ func Pull(ctx context.Context, cwd string) error {
 	if pending != "" {
 		return fmt.Errorf("Finish or abort the current %s before pulling.", pending)
 	}
-	branch, err := runGit(ctx, cwd, "symbolic-ref", "--quiet", "HEAD")
+	branch, err := GitRawOutput(ctx, cwd, "symbolic-ref", "--quiet", "HEAD")
 	if err != nil {
 		return fmt.Errorf("Cannot pull without a current branch: %w", err)
 	}
+	branch = trimPullLineEnding(branch)
 	// An unborn branch can receive its first commit, but has no abort target.
 	head, err := runGit(ctx, cwd, "rev-parse", "--revs-only", "HEAD")
 	if err != nil {
@@ -1748,7 +1757,7 @@ func (p pullAttempt) ownsOperation(operation string) (bool, error) {
 		if err != nil {
 			return "", err
 		}
-		return strings.TrimSpace(string(data)), nil
+		return trimPullLineEnding(string(data)), nil
 	}
 	fetch, err := read("FETCH_HEAD")
 	if err != nil {
