@@ -1,6 +1,9 @@
 package providers
 
-import "testing"
+import (
+	"sync"
+	"testing"
+)
 
 func TestCodexInterruptTerminatesOnlyRootTurnProcesses(t *testing.T) {
 	c := newCodexTurnScript(t)
@@ -16,17 +19,25 @@ func TestCodexInterruptTerminatesOnlyRootTurnProcesses(t *testing.T) {
 		"item": map[string]any{"id": "command-A", "type": "commandExecution", "processId": "process-A"},
 	}})
 
-	params, reply := c.call("turn/interrupt", func() error { return c.Abort(c.ctx) })
-	if params["turnId"] != "native-A" {
+	// Abort waits for terminal cleanup, so answer both requests before joining it.
+	var abort sync.WaitGroup
+	var abortErr error
+	abort.Go(func() { abortErr = c.Abort(c.ctx) })
+	t.Cleanup(abort.Wait)
+	params := nativeJobReply(t, c, "turn/interrupt", map[string]any{})
+	rootTurn := params["threadId"] == "root" && params["turnId"] == "native-A"
+	if !rootTurn {
 		t.Fatalf("interrupt target = %v", params)
 	}
-	reply(map[string]any{})
-
-	terminateParams, terminateReply := c.call("thread/backgroundTerminals/terminate", func() error { return nil })
-	if terminateParams["threadId"] != "root" || terminateParams["processId"] != "process-A" {
+	terminateParams := nativeJobReply(t, c, "thread/backgroundTerminals/terminate", map[string]any{"terminated": true})
+	rootProcess := terminateParams["threadId"] == "root" && terminateParams["processId"] == "process-A"
+	if !rootProcess {
 		t.Fatalf("termination target = %v", terminateParams)
 	}
-	terminateReply(map[string]any{"terminated": true})
+	abort.Wait()
+	if abortErr != nil {
+		t.Fatal(abortErr)
+	}
 
 	c.start("B")(map[string]any{"turnId": "native-B"})
 	c.handleNotificationOrRequest("item/started", nil, map[string]any{"params": map[string]any{
@@ -41,16 +52,10 @@ func TestCodexInterruptTerminatesOnlyRootTurnProcesses(t *testing.T) {
 		"threadId": "root", "turnId": "native-A",
 		"item": map[string]any{"id": "late-command-A", "type": "commandExecution", "processId": "process-A-late"},
 	}})
-	select {
-	case request := <-c.wire:
-		if request["method"] != "thread/backgroundTerminals/terminate" || request["params"].(map[string]any)["processId"] != "process-A-late" {
-			t.Fatalf("late termination target = %v", request)
-		}
-		if err := c.replies.Encode(map[string]any{"id": request["id"], "result": map[string]any{"terminated": true}}); err != nil {
-			t.Fatal(err)
-		}
-	case <-c.ctx.Done():
-		t.Fatal(c.ctx.Err())
+	lateParams := nativeJobReply(t, c, "thread/backgroundTerminals/terminate", map[string]any{"terminated": true})
+	lateRootProcess := lateParams["threadId"] == "root" && lateParams["processId"] == "process-A-late"
+	if !lateRootProcess {
+		t.Fatalf("late termination target = %v", lateParams)
 	}
 	if id, _ := c.ActiveTurn(); id != "turn_3" {
 		t.Fatalf("late A notification changed active turn: %q", id)
