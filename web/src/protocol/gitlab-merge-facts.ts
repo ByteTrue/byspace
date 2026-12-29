@@ -12,6 +12,8 @@ export const GitlabMergeFactsSchema = z
     pipelineStatus: z.string().nullable().optional().default(null),
     pipelineId: z.number().nullable().optional().default(null),
     pipelineUrl: z.string().nullable().optional().default(null),
+    autoMergeMethods: z.array(z.enum(["merge", "squash"])).optional(),
+    canCancelAutoMerge: z.boolean().optional().default(false),
     mergeWhenPipelineSucceeds: z.boolean().optional().default(false),
   })
   .passthrough();

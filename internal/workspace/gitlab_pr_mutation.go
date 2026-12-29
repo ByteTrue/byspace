@@ -20,12 +20,6 @@ type gitLabProject struct {
 	Squash string           `json:"squash_option"`
 }
 
-type gitLabMR struct {
-	gitLabMergeRequest
-	SourceID int `json:"source_project_id"`
-	TargetID int `json:"target_project_id"`
-}
-
 type gitLabCheckout struct {
 	host, path, branch, sha, base string
 	sourcePath, remote, head      string
@@ -212,7 +206,7 @@ func (c gitLabCheckout) project(ctx context.Context, cwd, path string) (gitLabPr
 	return p, nil
 }
 
-func (p gitLabProject) matches(m gitLabMR) bool {
+func (p gitLabProject) matches(m gitLabMergeRequest) bool {
 	return m.IID > 0 && m.TargetID == p.ID && m.WebURL == p.URL+"/-/merge_requests/"+strconv.Itoa(m.IID)
 }
 
@@ -271,7 +265,7 @@ func createGitLabMR(ctx context.Context, cwd string, opts CreatePROptions) (stri
 	if opts.Draft && !strings.HasPrefix(strings.ToLower(title), "draft:") {
 		title = "Draft: " + title
 	}
-	var mr gitLabMR
+	var mr gitLabMergeRequest
 	// Use the source project endpoint with an explicit target, including for
 	// same-project requests. A fork must never redirect creation by default.
 	err = c.api(ctx, cwd, &mr, prefix+"merge_requests", "--method", "POST",
@@ -281,7 +275,7 @@ func createGitLabMR(ctx context.Context, cwd string, opts CreatePROptions) (stri
 	if err != nil {
 		return "", err
 	}
-	lostDraft := opts.Draft && !gitLabDraft(mr.gitLabMergeRequest)
+	lostDraft := opts.Draft && !gitLabDraft(mr)
 	if !c.matches(p, mr) || lostDraft {
 		return "", errors.New("GitLab did not confirm the requested MR; check the project before retrying")
 	}
@@ -304,24 +298,35 @@ func (p gitLabProject) checkMethod(method string) error {
 	return errors.New("GitLab merge method unsupported or project policy unavailable")
 }
 
-func (c gitLabCheckout) matches(p gitLabProjects, m gitLabMR) bool {
+func (c gitLabCheckout) matches(p gitLabProjects, m gitLabMergeRequest) bool {
 	source := m.SourceID == p.sourceID && m.SourceBranch == c.head && m.SHA == c.sha
 	base := m.TargetBranch != "" && (c.base == "" || m.TargetBranch == c.base)
 	number := c.number == 0 || c.number == m.IID
 	return source && base && number && p.matches(m) && m.State == "opened"
 }
 
-func (m gitLabMR) ready() bool {
-	published := m.Draft != nil && !*m.Draft && !boolOrFalse(m.WorkInProgress)
-	unscheduled := m.MergeWhenPipelineSucceeds != nil && !*m.MergeWhenPipelineSucceeds
-	mergeable := m.HasConflicts != nil && gitLabMergeable(m.gitLabMergeRequest) == "MERGEABLE"
-	return published && unscheduled && mergeable
+func (m gitLabMergeRequest) sameIIDAndBase(other gitLabMergeRequest) bool {
+	return m.IID == other.IID && m.TargetBranch == other.TargetBranch
 }
 
-func (c gitLabCheckout) readMR(ctx context.Context, cwd string, p gitLabProjects) (gitLabMR, error) {
-	var mr gitLabMR
+func (m gitLabMergeRequest) ready(action prAction) bool {
+	if action == cancelMerge {
+		return boolOrFalse(m.MergeWhenPipelineSucceeds)
+	}
+	published := m.Draft != nil && !*m.Draft && !boolOrFalse(m.WorkInProgress)
+	unscheduled := m.MergeWhenPipelineSucceeds != nil && !*m.MergeWhenPipelineSucceeds
+	clear := m.HasConflicts != nil && !*m.HasConflicts
+	eligible := published && unscheduled && clear
+	if action == scheduleMerge {
+		return eligible && m.activeHeadPipelineID() > 0
+	}
+	return eligible && gitLabMergeable(m) == "MERGEABLE"
+}
+
+func (c gitLabCheckout) readMR(ctx context.Context, cwd string, p gitLabProjects, action prAction) (gitLabMergeRequest, error) {
+	var mr gitLabMergeRequest
 	prefix := fmt.Sprintf("projects/%d/merge_requests", p.ID)
-	var candidates []gitLabMR
+	var candidates []gitLabMergeRequest
 	if err := c.api(ctx, cwd, &candidates, prefix+"?state=opened&source_branch="+url.QueryEscape(c.head)+"&per_page=2"); err != nil {
 		return mr, err
 	}
@@ -332,17 +337,22 @@ func (c gitLabCheckout) readMR(ctx context.Context, cwd string, p gitLabProjects
 	if err := c.api(ctx, cwd, &mr, prefix+"/"+strconv.Itoa(candidate.IID)); err != nil {
 		return mr, err
 	}
-	sameMR := mr.IID == candidate.IID && mr.TargetBranch == candidate.TargetBranch
-	if !sameMR || !c.matches(p, mr) {
+	if !mr.sameIIDAndBase(candidate) || !c.matches(p, mr) {
 		return mr, errors.New("GitLab MR identity changed")
 	}
-	if !mr.ready() {
-		return mr, errors.New("GitLab MR not ready for direct merge")
+	if !mr.ready(action) {
+		return mr, errors.New("GitLab MR not ready for the requested action")
 	}
 	return mr, nil
 }
 
-func mergeGitLabMR(ctx context.Context, cwd, method string) error {
+func mutateGitLabMR(ctx context.Context, cwd string, action prAction, method string) error {
+	if action == cancelMerge && method != "" {
+		return errors.New("mergeMethod is not allowed when disabling auto-merge")
+	}
+	if action == scheduleMerge && method == "rebase" {
+		return errors.New("GitLab cannot schedule a rebase at the reviewed SHA; rebase first and refresh the MR")
+	}
 	c, err := readGitLabCheckout(ctx, cwd, "")
 	if err != nil {
 		return err
@@ -351,25 +361,35 @@ func mergeGitLabMR(ctx context.Context, cwd, method string) error {
 	if err != nil {
 		return err
 	}
-	if err := p.checkMethod(method); err != nil {
-		return err
+	if action != cancelMerge {
+		if err := p.checkMethod(method); err != nil {
+			return err
+		}
 	}
-	mr, err := c.readMR(ctx, cwd, p)
+	mr, err := c.readMR(ctx, cwd, p, action)
 	if err != nil {
 		return err
 	}
 	if err := c.recheckProjects(ctx, cwd, p); err != nil {
 		return err
 	}
-	fresh, err := c.readMR(ctx, cwd, p)
+	fresh, err := c.readMR(ctx, cwd, p, action)
 	if err != nil {
 		return err
 	}
-	if mr.IID != fresh.IID || mr.TargetBranch != fresh.TargetBranch {
+	if !mr.sameIIDAndBase(fresh) {
 		return errors.New("GitLab MR identity changed")
 	}
 	if !c.unchanged(ctx, cwd, "") {
 		return errors.New("checkout changed before GitLab merge")
+	}
+	if action == scheduleMerge {
+		if mr.activeHeadPipelineID() != fresh.activeHeadPipelineID() {
+			return errors.New("GitLab pipeline changed before scheduling")
+		}
+	}
+	if action != mergeNow {
+		return c.setAutoMerge(ctx, cwd, p, fresh, action, method)
 	}
 	// glab schedules by default during a running pipeline. Pin the reviewed head
 	// at the write as well as checking the checkout and readiness above.

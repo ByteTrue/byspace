@@ -908,6 +908,34 @@ describe("git-actions-policy", () => {
     ).toBe(false);
   });
 
+  it("offers only SHA-preserving GitLab scheduling methods", () => {
+    const actions = buildGitActions(
+      createInput({
+        hasRemote: true,
+        isOnBaseBranch: false,
+        hasPullRequest: true,
+        pullRequestState: "open",
+        pullRequestGithub: {
+          forge: "gitlab",
+          detailedMergeStatus: "ci_still_running",
+          hasConflicts: false,
+          blockingDiscussionsResolved: true,
+          approvalsRequired: 0,
+          approvalsGiven: 0,
+          pipelineStatus: "running",
+          pipelineId: 77,
+          pipelineUrl: null,
+          mergeWhenPipelineSucceeds: false,
+          autoMergeMethods: ["merge", "squash"],
+        },
+      }),
+    );
+    const ids = actions.secondary.map((action) => action.id);
+    expect(ids).toContain("enable-pr-auto-merge-squash");
+    expect(ids).toContain("enable-pr-auto-merge-merge");
+    expect(ids).not.toContain("enable-pr-auto-merge-rebase");
+  });
+
   it.each([
     ["SQUASH", "enable-pr-auto-merge-squash", "Auto merge (squash)"],
     ["MERGE", "enable-pr-auto-merge-merge", "Auto merge (merge)"],
