@@ -3,6 +3,7 @@ package server
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -142,6 +143,22 @@ func TestArchiveReviewScheduledRunHasNoDisposalRights(t *testing.T) {
 	}
 	if workspaceByID(t, s, b).ArchivedAt != nil {
 		t.Fatal("sibling archived")
+	}
+}
+
+func TestArchiveReviewUnreadableRegistry(t *testing.T) {
+	s := newWorktreeArchiveTestServer(t)
+	writeCorruptHomeJSON(t, s.homeDir, filepath.Join("projects", "workspaces.json"))
+	release, err := s.reserveTerminalStart("wks_any", t.TempDir())
+	if release != nil {
+		release()
+	}
+	if err == nil || !strings.Contains(err.Error(), "workspaces.json") {
+		t.Errorf("terminal start ignored registry failure: %v", err)
+	}
+	reply := reviewWorkspace(t, s, "wks_any", "preview", false)
+	if msg, _ := reply["error"].(string); !strings.Contains(msg, "workspaces.json") || reply["impact"] != nil {
+		t.Fatalf("preview did not report registry failure: %+v", reply)
 	}
 }
 

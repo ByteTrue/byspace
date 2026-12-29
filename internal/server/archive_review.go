@@ -210,7 +210,10 @@ func inspectArchiveCheckout(ctx context.Context, path string, dispose bool) (str
 }
 
 func (s *Server) previewWorkspaceArchive(ctx context.Context, id string, scope *scopeChecker) (*archiveImpact, error) {
-	w, ok := s.workspaceRecord(id)
+	w, ok, err := s.queries().workspaceRecord(id)
+	if err != nil {
+		return nil, err
+	}
 	if !ok || w.ArchivedAt != nil {
 		return nil, errors.New("Workspace unavailable")
 	}

@@ -24,7 +24,12 @@ func (s *Server) reserveTerminalStart(id, cwd string) (func(), error) {
 		return nil, err
 	}
 	if id != "" {
-		if w, ok := s.workspaceRecord(id); ok && w.ArchivedAt != nil {
+		w, ok, err := s.queries().workspaceRecord(id)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		if ok && w.ArchivedAt != nil {
 			release()
 			return nil, errors.New("Workspace is archived")
 		}
