@@ -272,6 +272,23 @@ func (c *scopeChecker) allowsTerminal(id string) bool {
 	return c.allowsWorkspaceLocation(workspaceID, cwd)
 }
 
+// A local schedule is addressed by path, but its runs can belong to
+// different Workspaces. Filter the response without editing the run ledger.
+func (c *scopeChecker) visibleScheduleRuns(runs []schedule.Run) []schedule.Run {
+	if c == nil {
+		return runs
+	}
+	visible := make([]schedule.Run, 0, len(runs))
+	for _, run := range runs {
+		outsideScope := run.WorkspaceID != nil && !c.allowsWorkspace(*run.WorkspaceID)
+		if outsideScope {
+			continue
+		}
+		visible = append(visible, run)
+	}
+	return visible
+}
+
 func (c *scopeChecker) allowsScheduleTarget(target schedule.Target) bool {
 	switch target.Type {
 	case "agent", "self":
