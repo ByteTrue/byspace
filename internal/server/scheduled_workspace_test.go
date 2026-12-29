@@ -119,8 +119,8 @@ func TestKeptLocalRunWorkspaces(t *testing.T) {
 				t.Errorf("row %v placement %v, want %s", desc["name"], placement["workspaceName"], want)
 			}
 		}
-		if _, err := srv.store.PlanWorkspaceArchive([]store.WorkspaceRecord{ws}, nil); err == nil {
-			t.Error("scheduled workspace eligible for checkout teardown")
+		if _, err := srv.store.PlanWorkspaceArchive([]store.WorkspaceRecord{ws, ordinary}, nil); err == nil {
+			t.Error("mixed batch eligible for checkout teardown")
 		}
 		agents, err := srv.store.ListByWorkspace(ws.WorkspaceID)
 		if err != nil {
@@ -151,6 +151,89 @@ func TestKeptLocalRunWorkspaces(t *testing.T) {
 	}
 	if _, ok := srv.findActiveWorkspaceByDirectory(dir); ok {
 		t.Error("legacy lookup selected a run")
+	}
+}
+
+func TestKeptLocalRunWorkspacesArchiveUndo(t *testing.T) {
+	t.Setenv("BYSPACE_NODE_ENV", "development")
+	home, dir := t.TempDir(), t.TempDir()
+	_, main := seedKeptLocalRuns(t, home, dir)
+	srv := newIsolatedTestServer(t, home)
+	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	log, err := srv.store.GetSchedule("synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := *log.Runs[0].WorkspaceID, *log.Runs[1].WorkspaceID
+	check := func(id string, archived bool) {
+		t.Helper()
+		ws := workspaceByID(t, srv, id)
+		agents, err := store.New(home).ListByWorkspace(id)
+		if err != nil || (ws.ArchivedAt != nil) != archived || len(agents) != 1 || (agents[0].ArchivedAt != nil) != archived || agents[0].ID != "agent-"+ws.ScheduledRunID {
+			t.Fatalf("workspace %+v agents %+v: %v", ws, agents, err)
+		}
+	}
+	archive := func(id, request string) {
+		t.Helper()
+		result := srv.reserveWorkspaceOperation(t.Context(), archiveOperation, []string{id}, false, "2026-12-01T00:00:00Z", request)()
+		if result.err != nil || result.shutdownErr != nil || result.left != nil || result.removedDirectory {
+			t.Fatalf("archive %+v", result)
+		}
+		check(id, true)
+	}
+	undo := func(request string) error {
+		return srv.reserveWorkspaceOperation(t.Context(), undoOperation, []string{a}, false, "", request)().err
+	}
+	stale := workspaceByID(t, srv, a)
+	archive(a, "first")
+	if err := srv.store.UpsertWorkspace(stale); err == nil {
+		t.Fatal("stale placement refresh revived archived run")
+	}
+	check(a, true)
+	check(b, false)
+	if err := undo("first"); err != nil {
+		t.Fatal(err)
+	}
+	check(a, false)
+	check(b, false)
+	archive(a, "second")
+	if !errors.Is(undo("first"), errStaleArchiveUndo) {
+		t.Fatal("accepted stale undo")
+	}
+	check(a, true)
+	archive(b, "third")
+	if data, err := os.ReadFile(filepath.Join(dir, "f.txt")); err != nil || string(data) != "keep" || workspaceByID(t, srv, main.WorkspaceID).ArchivedAt != nil {
+		t.Fatalf("main checkout changed %q %v", data, err)
+	}
+	trees, err := workspace.Git(t.Context(), dir, "worktree", "list", "--porcelain")
+	if err != nil || strings.Count(trees, "worktree ") != 1 {
+		t.Fatalf("checkouts %q: %v", trees, err)
+	}
+}
+
+func TestScheduledWorkspaceUndoWithArchivedOwner(t *testing.T) {
+	t.Setenv("BYSPACE_NODE_ENV", "development")
+	home, dir := t.TempDir(), t.TempDir()
+	_, main := seedKeptLocalRuns(t, home, dir)
+	srv := newIsolatedTestServer(t, home)
+	a, err := srv.store.GetAgent("agent-run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{main.WorkspaceID, a.WorkspaceID} {
+		result := srv.reserveWorkspaceOperation(t.Context(), archiveOperation, []string{id}, false, "2026-12-01T00:00:00Z", "archive-"+id)()
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+	}
+	undo := srv.reserveWorkspaceOperation(t.Context(), undoOperation, []string{a.WorkspaceID}, false, "", "archive-"+a.WorkspaceID)()
+	if undo.err != nil {
+		t.Fatal(undo.err)
+	}
+	if workspaceByID(t, srv, main.WorkspaceID).ArchivedAt == nil || workspaceByID(t, srv, a.WorkspaceID).ArchivedAt != nil {
+		t.Fatal("wrong workspace restored")
 	}
 }
 
@@ -226,5 +309,100 @@ func testScheduledWorkspaceAlias(t *testing.T, link func(*testing.T, string, str
 	}
 	if _, err := srv.store.UpdateWorkspace(run.WorkspaceID, func(ws *store.WorkspaceRecord) error { ws.ScheduledRunID = ""; return nil }); err == nil {
 		t.Error("lost binding")
+	}
+	if _, err := srv.archiveWorkspaces(t.Context(), []string{run.WorkspaceID}, "2026-12-01T00:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.store.ResolveWorkspaceIDForPath(alias); got != main.WorkspaceID {
+		t.Fatalf("alias after archive: %s", got)
+	}
+}
+
+func TestScheduledRunArchiveDoesNotChangeSiblingOrHistoricalAgents(t *testing.T) {
+	t.Setenv("BYSPACE_NODE_ENV", "development")
+	home, dir := t.TempDir(), t.TempDir()
+	seedKeptLocalRuns(t, home, dir)
+	srv := newIsolatedTestServer(t, home)
+	a, err := srv.store.GetAgent("agent-run-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := srv.store.GetAgent("agent-run-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Labels = map[string]string{store.ParentAgentIDLabel: a.ID}
+	if err := srv.store.UpsertAgent(*b); err != nil {
+		t.Fatal(err)
+	}
+	stamp := "2026-12-01T00:00:00Z"
+	old := store.AgentRecord{ID: "history", Provider: "mock", WorkspaceID: a.WorkspaceID, Cwd: dir, ArchivedAt: &stamp, LastStatus: "idle"}
+	if err := srv.store.UpsertAgent(old); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []workspaceOperationKind{archiveOperation, undoOperation} {
+		result := srv.reserveWorkspaceOperation(t.Context(), kind, []string{a.WorkspaceID}, false, stamp, "request")()
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		sibling, err := srv.store.GetAgent(b.ID)
+		if err != nil || sibling.Labels[store.ParentAgentIDLabel] != a.ID || sibling.ArchivedAt != nil {
+			t.Errorf("sibling changed after %s: %+v %v", kind, sibling, err)
+		}
+		history, err := srv.store.GetAgent(old.ID)
+		if err != nil || history.ArchivedAt == nil {
+			t.Errorf("historical session revived after %s: %v", kind, err)
+		}
+	}
+}
+
+func TestScheduledWorkspaceLastReferenceKeepsManagedCheckout(t *testing.T) {
+	srv := newAgentCreateTestServer(t)
+	dir := createTestWorktree(t, srv)
+	_, owner, err := srv.store.CreateWorkspaceForDirectory(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.adoptWorktreePlacement(t.Context(), &owner); err != nil {
+		t.Fatal(err)
+	}
+	run, err := srv.store.CreateScheduledLocalWorkspace(dir, "last")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibling, err := srv.store.CreateScheduledLocalWorkspace(dir, "sibling")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := seedArchiveAgent(t, srv, store.AgentRecord{ID: "writer", WorkspaceID: run.WorkspaceID, Cwd: dir})
+	peer := &retryWorkspaceCloseSession{recordingNativeSession: newRecordingNativeSession()}
+	if _, err := srv.registerAgentSession(writer, peer); err != nil {
+		t.Fatal(err)
+	}
+	other := seedArchiveAgent(t, srv, store.AgentRecord{ID: "other", WorkspaceID: sibling.WorkspaceID, Cwd: dir})
+	live := newRecordingNativeSession()
+	if _, err := srv.registerAgentSession(other, live); err != nil {
+		t.Fatal(err)
+	}
+	ack := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, run.WorkspaceID))
+	if ack["directoryLeftBehind"] == nil || peer.attempts != 1 || live.closes() != 0 {
+		t.Fatalf("shutdown failure: %+v", ack)
+	}
+	undo := archiveResponse(t, sendArchiveOperation(t, srv, undoOperation, run.WorkspaceID))
+	if undo["accepted"] != true || peer.attempts != 2 || live.closes() != 0 {
+		t.Fatalf("retry: %+v", undo)
+	}
+	for _, id := range []string{owner.WorkspaceID, sibling.WorkspaceID, run.WorkspaceID} {
+		ack := archiveResponse(t, sendArchiveOperation(t, srv, archiveOperation, id))
+		if ack["archivedAt"] == nil || ack["directoryLeftBehind"] != nil {
+			t.Fatalf("archive %s: %+v", id, ack)
+		}
+	}
+	if !workspace.IsWorktreeCheckoutPresent(dir) {
+		t.Fatal("last run disposed the managed worktree")
+	}
+	trees, err := workspace.Git(t.Context(), dir, "worktree", "list", "--porcelain")
+	if err != nil || strings.Count(trees, "worktree ") != 2 {
+		t.Fatalf("registrations %q: %v", trees, err)
 	}
 }
