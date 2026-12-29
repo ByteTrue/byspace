@@ -201,10 +201,10 @@ test("a different ref, event or commit cannot stand in for missing runs", () => 
     { head_branch: "main" },
   ]) {
     const changed = [...runs.slice(0, -1), { ...runs.at(-1), ...replacement }];
-    assert.deepEqual(selectRuns(changed, tag, sha).missing, ["docker.yml"]);
+    assert.deepEqual(selectRuns({ runs: changed, tag, sha }).missing, ["docker.yml"]);
   }
   assert.throws(
-    () => selectRuns([...runs, { ...runs[1], conclusion: "cancelled" }], tag, sha),
+    () => selectRuns({ runs: [...runs, { ...runs[1], conclusion: "cancelled" }], tag, sha }),
     /cancelled/,
   );
 });
@@ -231,39 +231,31 @@ test("time overlapping runs once and require exact CI shards and relay checks", 
     path.startsWith("actions/runs/ci/")
       ? { jobs: archived, total_count: archived.length }
       : api(path);
-  await assert.rejects(actions(historical, tag, sha, false), /all required jobs/);
-  await actions(
-    historical,
-    tag,
-    sha,
-    false,
-    {},
-    archived.map((job) => job.name),
-  );
-  const report = await actions(api, tag, sha, false);
+  await assert.rejects(actions({ api: historical, tag, sha }), /all required jobs/);
+  await actions({ api: historical, tag, sha, expectedJobs: archived.map((job) => job.name) });
+  const report = await actions({ api, tag, sha });
   assert.equal(report.tagWorkflowsSeconds, 120);
   assert.equal(report.ciThroughPublishSeconds, 180);
   assert.equal(report.runs[0].jobs[0].durationSeconds, 60);
   const partial = {};
   await assert.rejects(
-    actions(
-      (path) => {
+    actions({
+      api: (path) => {
         if (path.includes("/jobs")) throw new Error("HTTP 403");
         return api(path);
       },
       tag,
       sha,
-      false,
-      partial,
-    ),
+      report: partial,
+    }),
     /HTTP 403/,
   );
   assert.equal(partial.tagWorkflowsSeconds, 120);
   jobs.push(jobs[0]);
-  await assert.rejects(actions(api, tag, sha, false), /all required jobs/);
+  await assert.rejects(actions({ api, tag, sha }), /all required jobs/);
   jobs.pop();
   steps[2].conclusion = "skipped";
-  await assert.rejects(actions(api, tag, sha, false), /Pair a fresh browser/);
+  await assert.rejects(actions({ api, tag, sha }), /Pair a fresh browser/);
 });
 
 test("only a published body from the tagged changelog passes, including GitHub mentions", () => {
@@ -487,6 +479,7 @@ function stageRelease(t, releaseTag = "v1.2.3") {
     SHA: "a".repeat(40),
     IMAGE: "ghcr.io/bytetrue/byspace:" + releaseTag.slice(1),
     IMAGE_DIGEST: digest,
+    PUSH_IMAGE: "true",
     BUILT_DIGEST: digest,
     GITHUB_EVENT_NAME: "push",
     GITHUB_RUN_ID: "1",
@@ -513,14 +506,14 @@ function stageRelease(t, releaseTag = "v1.2.3") {
     nextId: 30,
     publications: 0,
   });
-  function step(name, overrides = {}, directory = cwd) {
+  function step(name, overrides = {}) {
     const body = release
       .split("      - name: " + name + "\n")[1]
       .split("        run: |\n")[1]
       .split(/\n(?=\S| {0,9}\S)/)[0]
       .replace(/^ {10}/gm, "");
     return spawnSync("bash", ["-e", "-c", body], {
-      cwd: directory,
+      cwd: name === "Verify the full download set" ? join(cwd, "dist") : cwd,
       env: { ...env, ...overrides },
       encoding: "utf8",
     });
@@ -529,7 +522,7 @@ function stageRelease(t, releaseTag = "v1.2.3") {
     save,
     read,
     step,
-    checkDownloads: () => step("Verify the full download set", {}, join(cwd, "dist")),
+    checkDownloads: () => step("Verify the full download set"),
     output: () => readFileSync(env.GITHUB_OUTPUT, "utf8"),
     tags: () => readFileSync(env.GITHUB_ENV, "utf8"),
     removeFile: (name) => rmSync(join(cwd, "dist", name)),
@@ -631,6 +624,12 @@ test(
     const result = fixture.run();
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(fixture.read(), published);
+    const plan = fixture.step("Check whether the image may be pushed");
+    assert.equal(plan.status, 0, plan.stderr);
+    assert.equal(fixture.output(), "push=false\n");
+    fixture.save({ ...published, registry: "drifted" });
+    assert.notEqual(fixture.run().status, 0);
+    assert.equal(fixture.read().publications, 1);
   },
 );
 
@@ -710,9 +709,10 @@ const digest = "sha256:" + hash(manifest);
 test("coordinated release verification requires successful Docker and publication jobs", async () => {
   const workflows = releaseWorkflows(release);
   const coordinated = runs.filter((run) => run.id !== "docker");
-  assert.deepEqual(selectRuns(coordinated, tag, sha, workflows).missing, []);
+  assert.deepEqual(selectRuns({ runs: coordinated, tag, sha, workflows }).missing, []);
   assert.deepEqual(
-    selectRuns(coordinated, tag, sha, releaseWorkflows("jobs:\n  publish:")).missing,
+    selectRuns({ runs: coordinated, tag, sha, workflows: releaseWorkflows("jobs:\n  publish:") })
+      .missing,
     ["docker.yml"],
   );
   const jobs = ["docker", "publish"].map((name) => ({ name, conclusion: "success" }));
@@ -729,11 +729,11 @@ test("coordinated release verification requires successful Docker and publicatio
     ].map((name) => ({ name, conclusion: "success" }));
     return { jobs: [{ name: "deploy", conclusion: "success", steps }], total_count: 1 };
   };
-  await actions(api, tag, sha, false, {}, ["lint"], workflows);
+  await actions({ api, tag, sha, expectedJobs: ["lint"], workflows });
   for (const job of jobs) {
     job.conclusion = "skipped";
     await assert.rejects(
-      actions(api, tag, sha, false, {}, ["lint"], workflows),
+      actions({ api, tag, sha, expectedJobs: ["lint"], workflows }),
       /Missing successful/,
     );
     job.conclusion = "success";
@@ -780,7 +780,15 @@ for (const [releaseTag, order, latest] of [
 
 test("registry drift, wrong source and incomplete platforms fail closed", linuxOnly, (t) => {
   const fixture = stageRelease(t);
-  const dispatch = { GITHUB_EVENT_NAME: "workflow_dispatch", BUILT_DIGEST: "" };
+  const dispatch = {
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    PUSH_IMAGE: "false",
+    BUILT_DIGEST: "",
+  };
+  const plan = "Check whether the image may be pushed";
+  assert.equal(fixture.step(plan).status, 0);
+  assert.equal(fixture.step(plan, dispatch).status, 0);
+  assert.equal(fixture.output(), "push=true\npush=false\n");
   const retry = fixture.step(smoke, dispatch);
   assert.equal(retry.status, 0, retry.stderr);
   assert.notEqual(fixture.step(smoke, { BUILT_DIGEST: "" }).status, 0);

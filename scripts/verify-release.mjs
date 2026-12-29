@@ -72,12 +72,11 @@ async function verifyTag(api, tag, sha) {
 }
 
 export function releaseWorkflows(source) {
-  return /^  docker:$/m.test(source)
-    ? legacyWorkflows.filter((file) => file !== "docker.yml")
-    : legacyWorkflows;
+  if (!/^  docker:$/m.test(source)) return legacyWorkflows;
+  return legacyWorkflows.filter((file) => file !== "docker.yml");
 }
 
-export function selectRuns(runs, tag, sha, workflows = legacyWorkflows) {
+export function selectRuns({ runs, tag, sha, workflows = legacyWorkflows }) {
   const sameCommit = runs.filter((run) => run.head_sha === sha);
   const tagged = sameCommit.filter((run) => run.head_branch === tag && run.event === "push");
   const ci = sameCommit.filter(
@@ -156,20 +155,20 @@ export function releaseJobNames(ci) {
   return [...results];
 }
 
-export async function actions(
+export async function actions({
   api,
   tag,
   sha,
-  watch,
+  watch = false,
   report = {},
   expectedJobs = verifyReleaseJobs(new Map()).missing,
   workflows = legacyWorkflows,
-) {
+}) {
   const deadline = Date.now() + 45 * 60000;
   let selected;
   while (true) {
     const runs = await list(api, `actions/runs?head_sha=${sha}`, "workflow_runs");
-    const state = selectRuns(runs, tag, sha, workflows);
+    const state = selectRuns({ runs, tag, sha, workflows });
     if (!state.missing.length) {
       selected = state.selected;
       break;
@@ -365,7 +364,15 @@ async function main() {
     const expectedJobs = releaseJobNames(git("show", sha + ":.github/workflows/ci.yml"));
     const releaseWorkflow = git("show", sha + ":.github/workflows/release.yml");
     const workflows = releaseWorkflows(releaseWorkflow);
-    await actions(api, tag, sha, values.watch, report.actions, expectedJobs, workflows);
+    await actions({
+      api,
+      tag,
+      sha,
+      watch: values.watch,
+      report: report.actions,
+      expectedJobs,
+      workflows,
+    });
     if (!values["timings-only"]) {
       const release = await api("releases/tags/" + tag);
       verifyNotes(release, info, git("show", sha + ":CHANGELOG.md"));
