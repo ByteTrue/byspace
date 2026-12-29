@@ -26,12 +26,11 @@ func TestChiefPiImportDoesNotAdopt(t *testing.T) {
 }
 
 func TestChiefAdoptedQuestion(t *testing.T) {
-	srv, _, _ := newQuestionResponseFixture(t, "running", "target")
+	srv, _, sink := newQuestionResponseFixture(t, "running", "target")
 	main, err := srv.chief.EnsureMainAgent()
 	if err != nil {
 		t.Fatal(err)
 	}
-	sink := &recordingSink{}
 	srv.bindSinkAgentIdentity(sink, main.ID)
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
 		"type": "agent.update.request", "requestId": "follow", "agentId": questionResponseAgentID,
@@ -41,7 +40,7 @@ func TestChiefAdoptedQuestion(t *testing.T) {
 		t.Fatal(got)
 	}
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{
-		"type": "agent.permission.respond.request", "requestId": "target", "agentId": questionResponseAgentID,
+		"type": "agent.permission.respond.request", "requestId": permissionTestHandle(srv, questionResponseAgentID, "target"), "agentId": questionResponseAgentID,
 		"response": map[string]any{"behavior": "allow", "updatedInput": map[string]any{"answers": map[string]string{"Answer": "arm64 per build file"}}},
 	}))
 	srv.handleSessionMessage(t.Context(), sink, request(t, map[string]any{

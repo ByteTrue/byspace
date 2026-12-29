@@ -821,9 +821,9 @@ func (r *mcpServerRuntime) mcpSetAgentMode(ctx context.Context, permissions []st
 }
 
 func (r *mcpServerRuntime) mcpRespondToPermission(ctx context.Context, permissions []string, input map[string]any) (map[string]any, error) {
-	agentID, _, err := r.mcpResolveAgentID(mcpStringField(input, "agentId"))
-	if err != nil {
-		return nil, err
+	agentID := mcpStringField(input, "agentId")
+	if agentID == "" {
+		return nil, errors.New("agentId is required")
 	}
 	requestID, _ := input["requestId"].(string)
 	if strings.TrimSpace(requestID) == "" {
@@ -837,9 +837,15 @@ func (r *mcpServerRuntime) mcpRespondToPermission(ctx context.Context, permissio
 	if behavior != "allow" && behavior != "deny" {
 		return nil, errors.New("Invalid permission response")
 	}
+	resolved, rec, err := r.mcpResolveAgentID(agentID)
+	if err != nil || rec == nil || !strings.HasPrefix(strings.ToLower(resolved), strings.ToLower(agentID)) {
+		return nil, errors.New("Request is no longer pending")
+	}
+	agentID = resolved
 	timeoutCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := r.s.commands().respondPermission(timeoutCtx, agentID, requestID, response, ""); err != nil {
+	caller, _ := ctx.Value(permissionCallerKey{}).(permissionCaller)
+	if err := r.s.commands().respondPermission(timeoutCtx, agentID, requestID, response, caller); err != nil {
 		return nil, err
 	}
 	return map[string]any{"success": true}, nil

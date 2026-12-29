@@ -972,11 +972,15 @@ func (s *OMPManagedSession) PendingPermissions() []map[string]any {
 }
 
 func (s *OMPManagedSession) RespondToPermission(requestID string, response map[string]any) error {
+	return s.RespondToPendingPermission(requestID, response, nil)
+}
+
+func (s *OMPManagedSession) RespondToPendingPermission(requestID string, response, expected map[string]any) error {
 	done := s.idleActivity.begin()
 	defer done()
 	s.mu.Lock()
 	request, ok := s.pendingPermissions[requestID]
-	if !ok {
+	if !ok || expected != nil && !sdk.SamePermission(expected, request) {
 		s.mu.Unlock()
 		return fmt.Errorf("unknown OMP permission request %q", requestID)
 	}
@@ -1131,7 +1135,9 @@ func (s *OMPManagedSession) RespondToPermission(requestID string, response map[s
 		return err
 	}
 	s.mu.Lock()
-	delete(s.pendingPermissions, requestID)
+	if sdk.SamePermission(s.pendingPermissions[requestID], request) {
+		delete(s.pendingPermissions, requestID)
+	}
 	s.mu.Unlock()
 	return nil
 }

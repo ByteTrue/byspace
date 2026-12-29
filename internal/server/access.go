@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/authz"
@@ -103,6 +104,7 @@ type accessService struct {
 	passwordStatus func() daemonPasswordStatus
 	revision       uint64
 	commits        []*accessChange
+	unapplied      atomic.Pointer[[]accessEffect]
 }
 
 func newAccessService(homeDir string, passwordStatus func() daemonPasswordStatus) (*accessService, error) {
@@ -194,7 +196,53 @@ func (a *accessService) recordChangeLocked(effect accessEffect) *accessChange {
 	a.revision++
 	change := newAccessChange(a.revision, effect)
 	a.commits = append(a.commits, change)
+	a.publishPendingLocked()
 	return change
+}
+
+// Permission decisions inside a store transaction cannot take another service's
+// lock. Publish just the immutable effects between commit and application.
+func (a *accessService) publishPendingLocked() {
+	if len(a.commits) == 0 {
+		a.unapplied.Store(nil)
+		return
+	}
+	effects := make([]accessEffect, len(a.commits))
+	for i, change := range a.commits {
+		effects[i] = change.effect
+	}
+	a.unapplied.Store(&effects)
+}
+
+func (a *accessService) changingAccess(p Principal) bool {
+	if a == nil {
+		return false
+	}
+	effects := a.unapplied.Load()
+	if effects == nil {
+		return false
+	}
+	for _, e := range *effects {
+		switch change := e.(type) {
+		case accountUpdateEffect:
+			if change.permissionsChanged && change.accountID == p.AccountID() {
+				return true
+			}
+		case accountRevokeEffect:
+			if change.accountID == p.AccountID() {
+				return true
+			}
+		case credentialRevokeEffect:
+			if change.credentialID == p.CredentialID() {
+				return true
+			}
+		case policySetEffect:
+			if p.AuthMethod() == "unprotected" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (a *accessService) currentRevision() uint64 {
@@ -229,6 +277,7 @@ func (a *accessService) pruneChangesThrough(version uint64) {
 		a.commits[i] = nil
 	}
 	a.commits = remaining
+	a.publishPendingLocked()
 }
 
 func cloneAccessAccountForRollback(account accessAccount) accessAccount {

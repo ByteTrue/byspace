@@ -115,6 +115,7 @@ func (p Principal) withProvenDevice(device *provenDeviceIdentity) Principal {
 // Snapshot before doing work, so policy changes replace the connection context without racing an
 // in-flight request or exposing mutable slices to it.
 type SessionContext struct {
+	revoked   chan struct{}
 	principal Principal
 	admitted  bool
 }
@@ -131,7 +132,7 @@ func (c *SessionContext) Snapshot() SessionContext {
 	if c == nil {
 		return SessionContext{}
 	}
-	return SessionContext{principal: c.principal.Snapshot(), admitted: c.admitted}
+	return SessionContext{principal: c.principal.Snapshot(), admitted: c.admitted, revoked: c.revoked}
 }
 
 func (c *SessionContext) Principal() Principal {
@@ -164,6 +165,8 @@ func requestSessionContextFrom(ctx context.Context) (SessionContext, bool) {
 }
 
 type connectionRecord struct {
+	delivery chan struct{}
+	detached chan struct{}
 	context  SessionContext
 	cleanups []func()
 }
@@ -190,6 +193,15 @@ func (r *connectionRegistry) hasRegistered() bool {
 	return r.initialized
 }
 
+func (r *connectionRegistry) record(sink frameSink) *connectionRecord {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.entries[sink]
+}
+
 func (r *connectionRegistry) register(sink frameSink, context *SessionContext) bool {
 	if r == nil || sink == nil || context == nil {
 		return false
@@ -204,7 +216,8 @@ func (r *connectionRegistry) register(sink frameSink, context *SessionContext) b
 		return false
 	}
 	snapshot := context.Snapshot()
-	r.entries[sink] = &connectionRecord{context: snapshot}
+	snapshot.revoked = make(chan struct{})
+	r.entries[sink] = &connectionRecord{context: snapshot, delivery: make(chan struct{}, 1), detached: make(chan struct{})}
 	return true
 }
 
@@ -218,7 +231,9 @@ func (r *connectionRegistry) update(sink frameSink, context *SessionContext) boo
 	if entry == nil {
 		return false
 	}
+	close(entry.context.revoked)
 	entry.context = context.Snapshot()
+	entry.context.revoked = make(chan struct{})
 	return true
 }
 
@@ -233,6 +248,8 @@ func (r *connectionRegistry) updatePrincipal(sink frameSink, mutate func(Princip
 		return Principal{}, false
 	}
 	principal := mutate(entry.context.principal.Snapshot()).Snapshot()
+	close(entry.context.revoked)
+	entry.context.revoked = make(chan struct{})
 	entry.context.principal = principal
 	return principal, true
 }
@@ -277,6 +294,8 @@ func (r *connectionRegistry) detach(sink frameSink) []func() {
 		return nil
 	}
 	delete(r.entries, sink)
+	close(entry.context.revoked)
+	close(entry.detached)
 	callbacks := append([]func(){}, entry.cleanups...)
 	r.mu.Unlock()
 	return callbacks

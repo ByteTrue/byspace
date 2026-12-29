@@ -61,9 +61,9 @@ test("Muse MSP recovers questions and completion without duplicate deltas, accep
     await chooseQuestionOption(page, "Blue");
     await chooseQuestionOption(page, "Green");
     await page.getByTestId("question-form-primary-action").filter({ visible: true }).click();
-    await expect(
-      page.getByRole("alert").filter({ hasText: "Muse rejected this answer" }),
-    ).toBeVisible();
+    const failure = page.getByRole("alert").filter({ hasText: "Permission response failed" });
+    await expect(failure).toBeVisible();
+    await expect(failure).not.toContainText("Muse rejected this answer");
     await expect(page.getByTestId("question-form-card")).toBeVisible();
     await expect(page.getByRole("checkbox", { name: "Blue", exact: true })).toBeChecked();
     await expect(page.getByRole("checkbox", { name: "Green", exact: true })).toBeChecked();
@@ -77,6 +77,8 @@ test("Muse MSP recovers questions and completion without duplicate deltas, accep
       page.getByRole("button", { name: "Approve final stage", exact: true }),
     ).toBeEnabled();
     await expect(page.getByText("Muse peer received Allow once", { exact: true })).toHaveCount(0);
+    await expect(page.getByTestId("permission-request-question")).toHaveCount(1);
+    await expect(page.getByTestId("permission-request-deny")).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("muse-second-stage.png") });
     await page.getByRole("button", { name: "Approve final stage", exact: true }).click();
     await expect(page.getByText("Muse peer received Allow once", { exact: true })).toBeVisible();
@@ -112,11 +114,22 @@ test("Muse MSP recovers questions and completion without duplicate deltas, accep
     );
     expect(decisions[0]).toEqual(decisions[1]);
     expect(decisions[1].commandId).not.toBe(decisions[2].commandId);
-    const resolutions = frames.filter((frame) =>
-      frame.includes('"type":"agent_permission_resolved"'),
-    );
-    expect(resolutions.filter((frame) => frame.includes("muse-question"))).toHaveLength(1);
-    expect(resolutions.filter((frame) => frame.includes("muse-approval"))).toHaveLength(1);
+    const messages = frames.map((frame) => JSON.parse(frame).message);
+    const handles = messages
+      .filter((message) => message?.type === "agent.permission.respond.request")
+      .map((message) => message.requestId);
+    expect(handles).toHaveLength(4);
+    const [question, retry, , finalStage] = handles;
+    expect(retry).toBe(question);
+    expect(new Set(handles).size).toBe(3);
+    for (const handle of handles) {
+      expect(handle).toMatch(/\S/);
+      expect(handle).not.toMatch(/muse-question|muse-approval/);
+    }
+    const resolutions = messages
+      .filter((message) => message?.type === "agent_permission_resolved")
+      .map((message) => message.payload.requestId);
+    expect(resolutions).toEqual([question, finalStage]);
     expect(
       requests.filter((request) => request.method === "view/page").map((request) => request.params),
     ).toEqual([

@@ -5,6 +5,7 @@ import type {
 } from "@/protocol/messages";
 import type { AgentClient } from "@/daemon/daemon-connection";
 import { create } from "zustand";
+import { useSessionStore } from "@/stores/session-store";
 import { applyStreamEvent } from "@/timeline/stream";
 import type { StreamItem } from "@/types/stream";
 import type { AgentLifecycleStatus } from "@/protocol/agent-lifecycle";
@@ -33,6 +34,7 @@ export interface ProviderSubagentState {
   descriptors: Map<string, ProviderSubagentDescriptorPayload>;
   timelines: Map<string, ProviderSubagentTimelineState>;
   hiddenFromTrack: Set<string>;
+  forgetRunningTools(serverId: string): void;
   hideFromTrack(serverId: string, parentAgentId: string, subagentIds: readonly string[]): void;
   replaceList(
     serverId: string,
@@ -78,12 +80,20 @@ const pendingListRequests = new WeakMap<
   Map<string, Promise<void>>
 >();
 
-export function refreshProviderSubagents(
-  connection: ProviderSubagentListConnection,
-  serverId: string,
-  parentAgentId: string,
-): Promise<void> {
-  const requestKey = `${serverId}\0${parentAgentId}`;
+interface ProviderSubagentListRequest {
+  connection: ProviderSubagentListConnection;
+  serverId: string;
+  parentAgentId: string;
+  revision: number | undefined;
+}
+
+export function refreshProviderSubagents({
+  connection,
+  serverId,
+  parentAgentId,
+  revision,
+}: ProviderSubagentListRequest): Promise<void> {
+  const requestKey = `${serverId}\0${parentAgentId}\0${revision}`;
   let connectionRequests = pendingListRequests.get(connection);
   if (!connectionRequests) {
     connectionRequests = new Map();
@@ -95,6 +105,9 @@ export function refreshProviderSubagents(
   const request = connection
     .listProviderSubagents(parentAgentId)
     .then((payload) => {
+      const session = useSessionStore.getState().sessions[serverId];
+      if (session?.connection?.agent !== connection || session.promptAccessRevision !== revision)
+        return;
       useProviderSubagentStore.getState().replaceList(serverId, parentAgentId, payload.subagents);
       return undefined;
     })
@@ -199,6 +212,32 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
   descriptors: new Map(),
   timelines: new Map(),
   hiddenFromTrack: new Set(),
+  forgetRunningTools(serverId) {
+    set((state) => {
+      // A provider can use the full Task prompt as the running child's tab label.
+      const descriptors = new Map(state.descriptors);
+      for (const [key, descriptor] of state.descriptors) {
+        if (key.startsWith(`${serverId}\0`) && descriptor.status === "running")
+          descriptors.delete(key);
+      }
+      const timelines = new Map(state.timelines);
+      for (const [key, timeline] of state.timelines) {
+        if (!key.startsWith(`${serverId}\0`)) continue;
+        // Rebuild from sanitized rows so pagination and descriptor updates cannot restore inputs.
+        const rows = new Map(timeline.rows);
+        for (const [seq, { item }] of timeline.rows) {
+          if (item.type === "tool_call" && item.status === "running") rows.delete(seq);
+        }
+        if (rows.size !== timeline.rows.size) {
+          timelines.set(
+            key,
+            buildTimelineState(rows, timeline.epoch, state.descriptors.get(key), timeline.hasOlder),
+          );
+        }
+      }
+      return { timelines, descriptors };
+    });
+  },
   hideFromTrack(serverId, parentAgentId, subagentIds) {
     set((state) => {
       const hiddenFromTrack = new Set(state.hiddenFromTrack);

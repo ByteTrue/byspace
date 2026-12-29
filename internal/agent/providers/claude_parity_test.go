@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/agent/taskstate"
 )
 
 func captureClaudeRawEvent(s *ClaudeSession, event map[string]any) []map[string]any {
@@ -77,6 +78,26 @@ func TestClaudePromptStreamsSubmittedUserMessage(t *testing.T) {
 	}
 	if userEvents != 1 {
 		t.Fatalf("streamed user events = %d, want exactly one; events=%#v", userEvents, events)
+	}
+}
+
+func TestClaudePendingTodoStaysOnRunningTool(t *testing.T) {
+	s := &ClaudeSession{taskState: taskstate.New(), toolIndexByID: make(map[string]int), toolArgsByID: make(map[string]any)}
+	s.handleRawEvent(map[string]any{"type": "assistant", "message": map[string]any{"content": []any{
+		map[string]any{"type": "tool_use", "id": "pending", "name": "TodoWrite", "input": map[string]any{
+			"todos": []any{map[string]any{"content": "synthetic task", "status": "pending"}},
+		}},
+	}}})
+	before := s.Timeline()
+	if len(before) != 1 || before[0].Item.Type != "tool_call" || before[0].Item.Status != "running" {
+		t.Fatal("pending input appeared as settled history")
+	}
+	s.handleRawEvent(map[string]any{"type": "user", "message": map[string]any{"content": []any{
+		map[string]any{"type": "tool_result", "tool_use_id": "pending", "content": "ok"},
+	}}})
+	after := s.Timeline()
+	if len(after) != 2 || after[0].Item.Status != "completed" || after[1].Item.Type != "todo" || len(after[1].Item.Items) != 1 || after[1].Item.Items[0].Text != "synthetic task" {
+		t.Fatal("completed task history was lost")
 	}
 }
 

@@ -551,6 +551,67 @@ describe("viewed timeline persistence", () => {
     expect(replica.readCursor(AGENT_ID)).toEqual({ epoch: "epoch-1", endSeq: 4 });
   });
 
+  it.each([
+    { name: "plan_approval", detail: { type: "plan" as const, text: "private plan" } },
+    {
+      name: "AskUserQuestion",
+      detail: { type: "unknown" as const, input: { questions: ["private"] }, output: null },
+    },
+    { name: "Bash", detail: { type: "shell" as const, command: "echo private" } },
+  ])("excludes running $name inputs from replicas and coverage", async ({ name, detail }) => {
+    const store = useSessionStore.getState();
+    store.initializeSession(SERVER_ID, null);
+    applySynced(AGENT_ID, 8);
+    const commits: CachedTimeline[] = [];
+    const owner = createOwner({
+      readTimeline: async () => undefined,
+      commitTimeline: (_host, _id, value) => commits.push(value),
+    });
+    owner.enqueueStreamEvent(AGENT_ID, {
+      event: {
+        type: "timeline",
+        provider: "codex",
+        item: {
+          type: "tool_call",
+          callId: "pending",
+          name,
+          status: "running",
+          error: null,
+          detail,
+        },
+      },
+      seq: 9,
+      epoch: "epoch-1",
+      timestamp: new Date("2026-08-26T10:00:01.000Z"),
+    });
+    owner.flushAllStreams();
+    const session = useSessionStore.getState().sessions[SERVER_ID];
+    const rows = [
+      ...(session.agentStreamTail.get(AGENT_ID) ?? []),
+      ...(session.agentStreamHead.get(AGENT_ID) ?? []),
+    ];
+    expect(rows.at(-1)).toMatchObject({ kind: "tool_call" });
+    expect(commits.at(-1)).toMatchObject({
+      items: [{ kind: "assistant_message" }],
+      range: null,
+      hasOlder: false,
+    });
+    owner.dispose();
+    const replica = createTimelineReplica({
+      serverId: SERVER_ID,
+      prepareAgent: async () => undefined,
+      storage: {
+        readTimeline: async () => ({ ...cachedTimeline(), agentId: "restored", items: rows }),
+        commitTimeline: () => undefined,
+      },
+    });
+    await replica.prepare("restored");
+    expect(replica.readCursor("restored")).toBeUndefined();
+    expect(
+      useSessionStore.getState().sessions[SERVER_ID].agentStreamTail.get("restored"),
+    ).toMatchObject([{ kind: "assistant_message" }]);
+  });
+
   it("persists accepted live stream commits through the owner", () => {
     useSessionStore.getState().initializeSession(SERVER_ID, null);
     applySynced(AGENT_ID, 8);

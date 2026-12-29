@@ -815,7 +815,7 @@ func (s *Server) handleWorkspaceAttention(ctx context.Context, sink frameSink, m
 		clearedHere := make([]string, 0, 4)
 		candidates, wsErr := s.workspaceAttentionCandidates(wsID)
 		for _, rec := range candidates {
-			changed, err := s.clearAttentionIf(rec.ID, "")
+			changed, err := s.clearClientAttention(ctx, sink, rec.ID)
 			if err != nil {
 				wsErr = errors.Join(wsErr, err)
 			}
