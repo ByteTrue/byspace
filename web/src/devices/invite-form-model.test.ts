@@ -1,3 +1,4 @@
+import type { AccessAccountEntry } from "@/daemon/daemon-connection";
 import { describe, expect, test, vi } from "vitest";
 import { ACCESS_PERMISSION_PRESETS } from "@/protocol/messages";
 import { parseConnectionOfferFromUrl } from "@/protocol/connection-offer";
@@ -60,6 +61,12 @@ function created(expiresAtMs = 600_000) {
   return {
     token: "byspace_inv_tok",
     invitation: {
+      id: "inv_1",
+      targetAccountId: "owner",
+      targetKind: "existing_account" as const,
+      targetLabel: null,
+      targetPermissions: null,
+      createdByAccountId: "owner",
       createdAt: new Date(base).toISOString(),
       expiresAt: new Date(base + expiresAtMs).toISOString(),
     },
@@ -80,6 +87,7 @@ describe("invite form model", () => {
       canSubmit: true,
     });
     await model.submit();
+    model.applyDirectory({ accounts: [owner], invitations: [created().invitation] });
     expect(createInvitation).toHaveBeenCalledWith({
       targetKind: "existing_account",
       targetAccountId: "owner",
@@ -124,6 +132,7 @@ describe("invite form model", () => {
     const model = openInviteForm(seed(), { createInvitation });
     model.setConnection("direct");
     await model.submit();
+    model.applyDirectory({ accounts: [owner], invitations: [created().invitation] });
     const state = model.getState();
     expect(state.step).toBe("share");
     if (state.step !== "share") throw new Error("expected share");
@@ -251,6 +260,7 @@ describe("invite form model", () => {
 
     model.setConnection("relay:relay_work");
     await model.submit();
+    model.applyDirectory({ accounts: [owner], invitations: [created().invitation] });
     expect(createInvitation).toHaveBeenCalledTimes(1);
     const state = model.getState();
     expect(state.step).toBe("share");
@@ -322,4 +332,175 @@ describe("invite form model", () => {
       canSubmit: false,
     });
   });
+});
+
+const owner = {
+  id: "owner",
+  label: "Owner",
+  avatarRevision: null,
+  service: false,
+  credentials: [],
+  permissions: [...ACCESS_PERMISSION_PRESETS.owner],
+};
+function device(accountId: string, id = "tablet") {
+  return {
+    accountId,
+    id,
+    alg: "ed25519" as const,
+    label: "Tablet",
+    clientType: "browser",
+    publicKeyB64: "synthetic",
+    createdAt: new Date(1_700_000_010_000).toISOString(),
+    lastUsedAt: new Date(1_700_000_010_000).toISOString(),
+    revokedAt: null,
+  };
+}
+
+test("waits for this pending invite, then retires it when a new device joins its account", async () => {
+  const result = created();
+  const model = openInviteForm(seed(), { createInvitation: async () => result });
+  await model.submit();
+  model.applyDirectory({ accounts: [owner], invitations: [] });
+  expect(model.getState()).toMatchObject({ outcome: "checking", link: "" });
+  model.applyDirectory({ accounts: [owner], invitations: [result.invitation] });
+  expect(model.getState()).toMatchObject({
+    outcome: "pending",
+    link: expect.stringContaining("#offer"),
+  });
+  model.applyDirectory({
+    accounts: [{ ...owner, credentials: [device("owner")] }],
+    invitations: [],
+  });
+  expect(model.getState()).toMatchObject({ outcome: "joined", deviceLabel: "Tablet", link: "" });
+});
+
+const aliceInvite = {
+  ...created().invitation,
+  targetKind: "new_account" as const,
+  targetAccountId: null,
+  targetLabel: "Alice",
+  targetPermissions: [...ACCESS_PERMISSION_PRESETS.collaborator],
+};
+const alice = {
+  ...owner,
+  id: "alice",
+  label: "Alice",
+  permissions: aliceInvite.targetPermissions,
+  createdAt: device("alice").createdAt,
+  credentials: [device("alice")],
+};
+
+test.each([
+  ["matched", [owner], [owner, alice], "joined"],
+  ["existing namesake", [owner, { ...alice, credentials: [] }], [owner, alice], "inactive"],
+  ["unrelated device", [owner], [{ ...owner, credentials: [device("owner")] }], "inactive"],
+  ["different grants", [owner], [owner, { ...alice, permissions: owner.permissions }], "inactive"],
+  [
+    "two namesakes",
+    [owner],
+    [owner, alice, { ...alice, id: "other", credentials: [device("other", "phone")] }],
+    "inactive",
+  ],
+  ["revoked", [owner], [owner], "inactive"],
+] satisfies [string, AccessAccountEntry[], AccessAccountEntry[], string][])(
+  "new collaborator outcome — %s",
+  async (_, before, after, outcome) => {
+    const createInvitation = vi.fn().mockResolvedValue({ ...created(), invitation: aliceInvite });
+    const model = openInviteForm(seed(), { createInvitation });
+    model.setAudience("other");
+    model.setName("Alice");
+    await model.submit();
+    model.applyDirectory({ accounts: before, invitations: [aliceInvite] });
+    model.applyDirectory({ accounts: after, invitations: [] });
+    model.applyDirectory({ accounts: before, invitations: [aliceInvite] });
+    expect(model.getState()).toMatchObject({ outcome, link: "" });
+    model.startOver();
+    expect(model.getState()).toMatchObject({
+      name: outcome === "joined" ? "" : "Alice",
+      step: "form",
+    });
+    expect(createInvitation).toHaveBeenCalledTimes(1);
+  },
+);
+
+const pending = { accounts: [owner], invitations: [created().invitation] };
+test("omission clears sharing and identity loss invalidates late creation", async () => {
+  const createInvitation = vi.fn().mockResolvedValue(created());
+  const model = openInviteForm(seed(), { createInvitation });
+  await model.submit();
+  model.applyDirectory(pending);
+  model.applyDirectory({ accounts: [owner] });
+  expect(model.getState()).toMatchObject({ step: "form", canSubmit: false });
+  model.applyCurrentAccount("owner");
+  const creating = model.submit();
+  model.applyCurrentAccount("someone-else");
+  await creating;
+  model.applyDirectory(pending);
+  expect(model.getState()).toMatchObject({ step: "form", name: "" });
+});
+
+test("counts from submit, handles early pending, clock skew, late evidence and a fresh attempt", async () => {
+  let now = 0;
+  const createInvitation = vi
+    .fn()
+    .mockResolvedValueOnce(created())
+    .mockResolvedValueOnce({ ...created(), invitation: { ...created().invitation, id: "second" } });
+  const model = openInviteForm(seed(), { createInvitation, now: () => now });
+  const submitted = model.submit();
+  void model.submit();
+  model.applyDirectory(pending);
+  now = 500000;
+  await submitted;
+  expect(model.getState()).toMatchObject({ outcome: "pending", expiry: { count: 2 } });
+  now = 600001;
+  model.refresh();
+  expect(model.getState()).toMatchObject({ outcome: "expired", link: "" });
+  now = 1;
+  model.refresh();
+  expect(model.getState()).toMatchObject({ outcome: "expired", link: "" });
+  model.applyDirectory({
+    accounts: [{ ...owner, credentials: [device("owner")] }],
+    invitations: [],
+  });
+  expect(model.getState()).toMatchObject({ outcome: "joined", deviceLabel: "Tablet", link: "" });
+  model.startOver();
+  await model.submit();
+  model.applyDirectory(pending);
+  expect(model.getState()).toMatchObject({ outcome: "checking", deviceLabel: null, link: "" });
+  expect(createInvitation).toHaveBeenCalledTimes(2);
+});
+
+test("a gap hides sharing until a fresh directory resolves it, without replay", async () => {
+  const createInvitation = vi.fn().mockResolvedValue(created());
+  const model = openInviteForm(seed(), { createInvitation });
+  await model.submit();
+  model.applyDirectory(pending);
+  model.applyDirectory(null);
+  expect(model.getState()).toMatchObject({ outcome: "checking", link: "", canSubmit: false });
+  model.applyDirectory({ accounts: [owner, alice], invitations: [] });
+  expect(model.getState()).toMatchObject({ outcome: "inactive", link: "", deviceLabel: null });
+  model.applyDirectory({
+    accounts: [{ ...owner, credentials: [device("owner")] }],
+    invitations: [],
+  });
+  expect(model.getState()).toMatchObject({ outcome: "inactive" });
+  expect(createInvitation).toHaveBeenCalledTimes(1);
+});
+
+test("a changed viewer grant retires the link even if an older list still contains it", async () => {
+  const model = openInviteForm(seed(), { createInvitation: async () => created() });
+  await model.submit();
+  model.applyDirectory(pending);
+  model.applyDirectory({ ...pending, accounts: [{ ...owner, permissions: alice.permissions }] });
+  model.applyDirectory(pending);
+  expect(model.getState()).toMatchObject({ step: "form", canSubmit: false });
+});
+
+test("a pending push and removal ahead of the create response never expose the retired link", async () => {
+  const model = openInviteForm(seed(), { createInvitation: async () => created() });
+  const submit = model.submit();
+  model.applyDirectory(pending);
+  model.applyDirectory({ accounts: [owner], invitations: [] });
+  await submit;
+  expect(model.getState()).toMatchObject({ outcome: "inactive", link: "" });
 });

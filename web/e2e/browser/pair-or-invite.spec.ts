@@ -1,3 +1,11 @@
+import { DaemonConnection } from "@/daemon/daemon-connection";
+import { createMemoryDeviceKeyStore } from "@/daemon/device-auth";
+import { buildRelayWebSocketUrl } from "@/protocol/daemon-endpoints";
+import { ACCESS_PERMISSION_PRESETS } from "@/protocol/messages";
+import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
+import { startLocalGoRelay } from "../support/helpers/local-go-relay";
+import { createNodeWebSocketFactory } from "../support/helpers/node-ws-factory";
+
 import { expect, test } from "../support/fixtures";
 import { parseConnectionOfferFromUrl } from "@/protocol/connection-offer";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
@@ -93,3 +101,109 @@ test("creates a single-use invite from the pair-or-invite flow and revokes it fr
     await daemon.close();
   }
 });
+
+test("the open invitation follows remote revocation, deliberate retry and redemption", async ({
+  page,
+}) => {
+  const relay = await startLocalGoRelay();
+  try {
+    const host = await startIsolatedHostDaemon("invite-observer", {
+      mutableRelay: { enabled: true, endpoint: relay.endpoint },
+    });
+    try {
+      const manager = await connectToDaemon<DaemonConnection>({
+        port: host.port,
+        connectionIdPrefix: "manager",
+      });
+      try {
+        await preparePairingHost(page, host);
+        const pair = page.getByTestId("devices-pair-button");
+        const link = page.getByTestId("pair-or-invite-link");
+        const create = page.getByTestId("pair-or-invite-create");
+        const name = page.getByTestId("pair-or-invite-name");
+        const expectRetired = async () => {
+          await expect(link).toHaveCount(0);
+          await expect(page.getByTestId("pair-or-invite-copy")).toHaveCount(0);
+          await expect(page.getByRole("img", { name: /QR code/i })).toHaveCount(0);
+        };
+        await pair.click();
+        await page.getByTestId("pair-or-invite-audience-other").click();
+        await name.fill("Alice");
+        await create.click();
+        await expect(link).toBeVisible();
+        const [pending] = (await manager.listAccessInvitations()).invitations;
+        await manager.revokeAccessInvitation(pending.id);
+        await expect(page.getByTestId("pair-or-invite-inactive")).toBeVisible();
+        await expectRetired();
+        await page.getByTestId("pair-or-invite-create-new").click();
+        await expect(name).toHaveValue("Alice");
+        expect((await manager.listAccessInvitations()).invitations).toHaveLength(0);
+        await create.click();
+        const redeem = async (label: string) => {
+          const account = await signIn(
+            await link.inputValue(),
+            host.serverId,
+            relay.endpoint,
+            label,
+          );
+          await expect(page.getByTestId("pair-or-invite-joined")).toContainText(label);
+          await expectRetired();
+          await page.keyboard.press("Escape");
+          await expect(page.getByTestId("pair-or-invite-sheet")).toHaveCount(0);
+          expect((await manager.listAccessInvitations()).invitations).toHaveLength(0);
+          return account;
+        };
+        const account = await redeem("Test tablet");
+        expect(account.label).toBe("Alice");
+        expect([...account.permissions].sort()).toEqual(
+          [...ACCESS_PERMISSION_PRESETS.collaborator].sort(),
+        );
+
+        await expect(page.getByTestId("devices-account-" + account.id)).toContainText("Alice");
+        await expect(page.locator('[data-testid^="devices-invitation-"]')).toHaveCount(0);
+        await page.getByTestId("devices-account-" + account.id).click();
+        await page.getByTestId("devices-add-device-" + account.id).click();
+        await expect(name).toHaveCount(0);
+        await create.click();
+        const phone = await redeem("Test phone");
+        expect(phone.id).toBe(account.id);
+        expect(phone.permissions).toEqual(account.permissions);
+        await pair.click();
+        await expect(create).toBeVisible();
+        await expectRetired();
+      } finally {
+        await manager.close();
+      }
+    } finally {
+      await host.close();
+    }
+  } finally {
+    await relay.close();
+  }
+});
+
+async function signIn(link: string, serverId: string, relayEndpoint: string, deviceLabel: string) {
+  const offer = parseConnectionOfferFromUrl(link);
+  if (!offer?.invite || offer.relay.endpoint !== relayEndpoint || offer.serverId !== serverId)
+    throw new Error("Unexpected invitation route");
+  const guest = new DaemonConnection({
+    url: buildRelayWebSocketUrl({
+      ...offer.relay,
+      useTls: offer.relay.useTls ?? false,
+      serverId,
+      role: "client",
+    }),
+    connectionId: deviceLabel,
+    invite: offer.invite,
+    deviceLabel,
+    e2ee: { enabled: true, daemonPublicKeyB64: offer.daemonPublicKeyB64 },
+    deviceKeyStore: createMemoryDeviceKeyStore(),
+    webSocketFactory: createNodeWebSocketFactory(),
+  });
+  try {
+    await guest.connect();
+    return (await guest.getAccessStatus()).currentAccount;
+  } finally {
+    await guest.close();
+  }
+}

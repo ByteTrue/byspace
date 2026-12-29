@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -19,7 +20,7 @@ import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host
 import { useDaemonPairingOffers, useEnableOfficialRelay } from "@/hosts/use-daemon-pairing-offers";
 import { PairingLinkField } from "@/hosts/pairing-link-field";
 import { PairingQrTile, usePairingQr } from "@/hosts/pairing-qr";
-import { canManageDaemon } from "@/devices/access-model";
+import { canManageAccess, canManageDaemon } from "@/devices/access-model";
 import { useSessionStore } from "@/stores/session-store";
 import type { DirectEndpoint } from "@/protocol/invite-links";
 import {
@@ -61,10 +62,11 @@ export function PairOrInviteModal({
   onClose,
   targetAccount = null,
 }: PairOrInviteModalProps) {
-  if (!visible) return null;
+  const runtime = useHostRuntimeSnapshot(serverId);
+  if (!visible || runtime?.connectionStatus !== "online") return null;
   return (
     <PairOrInviteSheet
-      key={`${serverId}:${targetAccount?.id ?? "self"}`}
+      key={JSON.stringify([serverId, runtime.connectionEpoch, targetAccount?.id])}
       serverId={serverId}
       targetAccount={targetAccount}
       onClose={onClose}
@@ -176,7 +178,12 @@ function useInviteEndpoints(serverId: string) {
   ]);
 
   const currentAccountId =
-    isConnected && !accessQuery.isError ? (accessQuery.data?.currentAccount?.id ?? null) : null;
+    isConnected &&
+    !accessQuery.isError &&
+    canManageAccess(serverInfo?.permissions) &&
+    accessQuery.data?.currentAccount.permissions.includes("access.manage")
+      ? accessQuery.data.currentAccount.id
+      : null;
   return {
     endpoints,
     currentAccountId,
@@ -219,9 +226,17 @@ function PairOrInviteSheet({
       },
     ),
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     model.applyCurrentAccount(currentAccountId);
-  }, [model, currentAccountId]);
+    if (!connection || !currentAccountId) return;
+    // Devices owns the Host's single subscription. Only consume its ordered
+    // pushes here. A concurrent list request would replace or release it.
+    const unsubscribe = connection.on("access.accounts.changed", ({ payload }) => {
+      model.applyDirectory(payload);
+      if (payload.invitations === undefined) onClose();
+    });
+    return unsubscribe;
+  }, [model, currentAccountId, connection, onClose]);
   useEffect(() => {
     model.applyEndpoints(endpoints);
   }, [model, endpoints]);
@@ -582,20 +597,32 @@ function ShareStep({
   const { link, linkKind, expiry, expired, recipient } = state;
   const qrState = usePairingQr({ url: link, enabled: Boolean(link) && !expired });
   const handleStartOver = useCallback(() => model.startOver(), [model]);
-  if (expired) {
+  const { outcome, deviceLabel } = state;
+  if (outcome !== "pending") {
+    const message = {
+      joined: t(["devices.invite.joined", "devices.details.connected"]),
+      inactive: t(["devices.invite.inactive", "hostRefusal.invalidInvite.title"]),
+      expired: t("devices.invite.expired"),
+      checking: t("devices.access.loading"),
+    }[outcome];
     return (
-      <div className="flex flex-col gap-3" data-testid="pair-or-invite-expired">
-        <Alert>
-          <AlertDescription>{t("devices.invite.expired")}</AlertDescription>
+      <div className="flex flex-col gap-3" data-testid={`pair-or-invite-${outcome}`}>
+        <Alert role="status">
+          <AlertDescription className="wrap-anywhere">
+            {message}
+            {deviceLabel && <bdi className="block font-medium">{deviceLabel}</bdi>}
+          </AlertDescription>
         </Alert>
-        <Button
-          size="sm"
-          variant="outline"
-          data-testid="pair-or-invite-create-new"
-          onClick={handleStartOver}
-        >
-          {t("devices.invite.createNew")}
-        </Button>
+        {outcome === "expired" || outcome === "inactive" ? (
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="pair-or-invite-create-new"
+            onClick={handleStartOver}
+          >
+            {t("devices.invite.createNew")}
+          </Button>
+        ) : null}
         <div className="flex justify-end">
           <Button variant="secondary" data-testid="pair-or-invite-done" onClick={onClose}>
             {t("devices.invite.done")}
