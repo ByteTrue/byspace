@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -23,20 +24,27 @@ const wsOrigin = `ws://127.0.0.1:${port}`;
 const wrangler = spawn(
   process.execPath,
   [
-    resolvePath(ROOT, "node_modules/wrangler/bin/wrangler.js"),
+    // Own the CLI directly. Killing its launcher alone leaves the Worker running on Windows.
+    resolvePath(ROOT, "node_modules/wrangler/wrangler-dist/cli.js"),
     "dev",
     "--local",
     `--persist-to=${stateDirectory}`,
     "--ip=127.0.0.1",
     `--port=${port}`,
     "--log-level=log",
-    "--config=workers/relay/wrangler.jsonc",
+    "--config=wrangler.jsonc",
     `--var=RELAY_DAILY_REQUEST_BUDGET:${DAILY_BUDGET}`,
   ],
   {
-    cwd: ROOT,
+    // Wrangler runs the configured npm build in its working directory.
+    cwd: resolvePath(ROOT, "workers/relay"),
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, CI: "1" },
+    env: {
+      ...process.env,
+      CI: "1",
+      CLOUDFLARE_CF_FETCH_ENABLED: "false",
+      WRANGLER_SEND_METRICS: "false",
+    },
   },
 );
 let workerLog = "";
@@ -63,7 +71,7 @@ try {
     new Promise((resolve) => wrangler.once("exit", resolve)),
     new Promise((resolve) => setTimeout(resolve, 10_000)),
   ]);
-  rmSync(stateDirectory, { recursive: true, force: true });
+  rmSync(stateDirectory, { recursive: true, force: true, maxRetries: 5 });
 }
 
 async function freePort() {
@@ -230,6 +238,149 @@ async function testClose() {
   secondClient.destroy();
   secondDaemon.destroy();
   console.log("PASS close handshakes and raw peer departure close frames");
+
+  await testDataRetirement("data-first");
+  await testDataRetirement("client-first");
+  await testClientRetirement({ code: 1012, keepSibling: false });
+  await testClientRetirement({ code: 1013, keepSibling: false });
+  await testClientRetirement({ code: 1013, keepSibling: true });
+  await testControlRetirement();
+}
+
+async function testControlRetirement() {
+  const room = "local-control-replacement";
+  const old = await rawSocket(room, "server", "");
+  const sockets = [old];
+  try {
+    assert.equal(JSON.parse((await old.nextFrame()).payload.toString()).type, "sync");
+    const client = await rawSocket(room, "client", "x");
+    sockets.push(client);
+    assert.equal(JSON.parse((await old.nextFrame()).payload.toString()).type, "connected");
+    const data = await rawSocket(room, "server", "x");
+    sockets.push(data);
+    const control = await rawSocket(room, "server", "");
+    sockets.push(control);
+    const sync = await control.nextFrame();
+    assert.deepEqual(JSON.parse(sync.payload.toString()).connectionIds, ["x"]);
+    const close = await old.nextFrame();
+    assert.equal(close?.opcode, 8);
+    assert.equal(close.payload.readUInt16BE(), 1008);
+    client.send("X");
+    await data.expectText("X");
+    const other = await rawSocket(room, "client", "y");
+    sockets.push(other);
+    const event = await control.nextFrame();
+    assert.deepEqual(JSON.parse(event.payload.toString()), {
+      type: "connected",
+      connectionId: "y",
+    });
+    await old.acknowledge(close);
+    client.send("Z");
+    await data.expectText("Z");
+    console.log("PASS control replacement preserves traffic and new admissions");
+  } finally {
+    for (const socket of sockets) socket.destroy();
+  }
+}
+
+async function testClientRetirement({ code, keepSibling }) {
+  const room = `local-client-${code}-${keepSibling}`;
+  const control = connect(room, "server");
+  await control.opened;
+  assert.equal(JSON.parse(await control.next()).type, "sync");
+  const old = await rawSocket(room, "client", "same");
+  const sockets = [old];
+  try {
+    assert.equal(JSON.parse(await control.next()).type, "connected");
+    async function openClient() {
+      const client = await rawSocket(room, "client", "same");
+      sockets.push(client);
+      assert.equal(JSON.parse(await control.next()).type, "connected");
+      return client;
+    }
+    let current;
+    if (keepSibling) current = await openClient();
+    if (code === 1013) {
+      for (let i = 0; i <= 200; i++) old.send(`A${i}`);
+    } else {
+      const failed = await rawSocket(room, "server", "same");
+      sockets.push(failed);
+      failed.close(1000, "done");
+    }
+    // Hold the old acknowledgement across registration and data delivery.
+    const close = await old.nextFrame();
+    assert.equal(close?.opcode, 8);
+    assert.equal(close.payload.readUInt16BE(), code);
+    if (!current) {
+      assert.equal(JSON.parse(await control.next()).type, "disconnected");
+      current = await openClient();
+    }
+    const data = await rawSocket(room, "server", "same");
+    sockets.push(data);
+    if (keepSibling) {
+      for (let i = 0; i < 200; i++) await data.expectText(`A${i}`);
+    }
+    current.send("C");
+    await data.expectText("C");
+    await old.acknowledge(close);
+    current.send("D");
+    await data.expectText("D");
+    data.send("reply");
+    await current.expectText("reply");
+    console.log(`PASS delayed ${code} acknowledgement, open sibling ${keepSibling}`);
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    control.socket.close();
+  }
+}
+
+async function testDataRetirement(order) {
+  const room = `local-retirement-${order}`;
+  const control = connect(room, "server");
+  await control.opened;
+  assert.equal(JSON.parse(await control.next()).type, "sync");
+  let original;
+  if (order === "client-first") {
+    original = connect(room, "client", "same");
+    await original.opened;
+    assert.equal(JSON.parse(await control.next()).type, "connected");
+  }
+  // Hold the close acknowledgement until the reused ID has a new client.
+  const old = await rawSocket(room, "server", "same");
+  const sockets = [old];
+  try {
+    if (original) {
+      original.socket.close();
+      assert.equal(JSON.parse(await control.next()).type, "disconnected");
+    }
+    const client = await rawSocket(room, "client", "same");
+    sockets.push(client);
+    assert.equal(JSON.parse(await control.next()).type, "connected");
+    client.send("C");
+    const close = await old.nextFrame();
+    assert.equal(close?.opcode, 8);
+    assert.equal(close.payload.readUInt16BE(), 1001);
+
+    const current = await rawSocket(room, "server", "same");
+    sockets.push(current);
+    await current.expectText("C");
+    await old.acknowledge(close);
+    client.send("D");
+    await current.expectText("D");
+    const replacement = connect(room, "server", "same");
+    await replacement.opened;
+    await current.expectClose(1008);
+    replacement.socket.send("reply");
+    await client.expectText("reply");
+    client.send("E");
+    assert.equal(await replacement.next(), "E");
+    replacement.socket.close();
+    await client.expectClose(1012);
+    console.log(`PASS ${order} retirement, replacement and genuine data loss`);
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    control.socket.close();
+  }
 }
 
 async function rawSocket(serverId, role, connectionId) {
@@ -278,14 +429,40 @@ async function rawSocket(serverId, role, connectionId) {
     waits.push(resolve);
     setTimeout(() => reject(new Error(`raw ${role} upgrade timed out`)), 3000).unref();
   });
+  function sendFrame(opcode, payload) {
+    assert.ok(payload.length < 126);
+    const mask = randomBytes(4);
+    const masked = payload.map((byte, index) => byte ^ mask[index % 4]);
+    socket.write(
+      Buffer.concat([Buffer.from([0x80 | opcode, 0x80 | payload.length]), mask, masked]),
+    );
+  }
   return {
+    send(text) {
+      sendFrame(1, Buffer.from(text));
+    },
+    async expectText(text) {
+      const frame = await this.nextFrame();
+      assert.equal(frame?.opcode, 1);
+      assert.equal(frame.payload.toString(), text);
+    },
+    async expectClose(code) {
+      const frame = await this.nextFrame();
+      assert.equal(frame?.opcode, 8);
+      assert.equal(frame.payload.readUInt16BE(), code);
+      await this.acknowledge(frame);
+    },
+    async acknowledge(frame) {
+      assert.equal(socket.readableEnded, false);
+      const ended = once(socket, "end", { signal: AbortSignal.timeout(20000) });
+      sendFrame(8, frame.payload);
+      await ended;
+    },
     close(code, reason) {
       const payload = Buffer.alloc(2 + Buffer.byteLength(reason));
       payload.writeUInt16BE(code);
       payload.write(reason, 2);
-      const mask = randomBytes(4);
-      const masked = payload.map((byte, index) => byte ^ mask[index % 4]);
-      socket.write(Buffer.concat([Buffer.from([0x88, 0x80 | payload.length]), mask, masked]));
+      sendFrame(8, payload);
     },
     async nextFrame() {
       const deadline = Date.now() + 3000;
@@ -301,12 +478,15 @@ async function rawSocket(serverId, role, connectionId) {
 }
 
 async function testConcurrentStreams() {
-  const streams = Array.from({ length: 6 }, (_, index) => ({
-    id: `stream-${index}`,
-    client: connect("local-concurrent-streams", "client", `stream-${index}`),
-    daemon: connect("local-concurrent-streams", "server", `stream-${index}`),
-  }));
-  await Promise.all(streams.flatMap(({ client, daemon }) => [client.opened, daemon.opened]));
+  const connections = Array.from({ length: 6 }, async (_, index) => {
+    const id = `stream-${index}`;
+    const client = connect("local-concurrent-streams", "client", id);
+    await client.opened;
+    const daemon = connect("local-concurrent-streams", "server", id);
+    await daemon.opened;
+    return { client, daemon };
+  });
+  const streams = await Promise.all(connections);
   const expected =
     Array.from({ length: 250 }, (_, index) => `data: ${index}\n\n`).join("") + "data: [DONE]\n\n";
 
@@ -330,13 +510,17 @@ async function testConcurrentStreams() {
 
 // Crossing the daily observation threshold must not cut a live response.
 async function testLiveBudget() {
-  const daemon = connect("local-live-budget", "server", "local-one");
-  await daemon.opened;
   const client = connect("local-live-budget", "client", "local-one");
   await client.opened;
+  const daemon = connect("local-live-budget", "server", "local-one");
+  await daemon.opened;
+  // Each upgrade costs two requests. The third crosses the limit of four.
+  const control = connect("local-live-budget", "server");
+  await control.opened;
+  assert.deepEqual(JSON.parse(await control.next()).connectionIds, ["local-one"]);
   client.socket.send("must-still-route");
   assert.equal(await daemon.next(), "must-still-route");
   assert.match(await workerWarnings(), /relay daily request observation threshold exceeded/);
   console.log("PASS live message forwarding continues after the observation threshold");
-  daemon.socket.close();
+  for (const peer of [daemon, client, control]) peer.socket.close();
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,10 +21,8 @@ const (
 	CurrentVersion = "2"
 	// MaxBufferedFrames caps the frames held for a daemon that is not connected.
 	MaxBufferedFrames = 200
-	// MaxBufferedBytesPerConn caps the bytes held for one offline connection. The frame count cap
-	// alone does not bound memory: a frame can be up to the 64MiB read limit, so 200 of them is
-	// gigabytes. Frames are evicted oldest-first to stay under this, and a single frame larger than
-	// the whole budget is dropped (the offline buffer is best effort).
+	// MaxBufferedBytesPerConn bounds retained copies. A direct write can still
+	// carry a frame up to the 64 MiB read limit.
 	MaxBufferedBytesPerConn = 4 << 20
 	// MaxBufferedBytesTotal is the hard ceiling for one room's offline buffer. The hosted relay runs
 	// in a 128MiB Durable Object, so the buffer must leave room for sockets and heap; one client
@@ -141,12 +140,20 @@ func parseWSQuery(q url.Values) (connMeta, string) {
 // closeReplaced closes whichever connection this new one supersedes. It must
 // run before the new peer is registered, or it would close itself.
 func (Router) closeReplaced(room Room, meta connMeta) {
+	if meta.Role == "client" {
+		// A data socket can precede its client, including a late dial from a
+		// previous lifetime. It cannot stand in for the new client's handshake.
+		if len(room.Peers("client:"+meta.ConnectionID)) == 0 {
+			closeUnboundPeers(room.Peers("server:" + meta.ConnectionID))
+		}
+		return
+	}
 	if meta.ServerControl() {
-		closeTagged(room, "server-control", StatusPolicyViolation, "Replaced by new connection")
+		closeReplacedPeers(room.Peers("server-control"))
 		return
 	}
 	if meta.ServerData() {
-		closeTagged(room, "server:"+meta.ConnectionID, StatusPolicyViolation, "Replaced by new connection")
+		closeReplacedPeers(room.Peers("server:" + meta.ConnectionID))
 	}
 }
 
@@ -167,7 +174,7 @@ func (Router) connected(ctx context.Context, room Room, buf *frameBuffer, self P
 		})
 	}
 	if meta.ServerData() {
-		flushFrames(ctx, room, buf, meta.ConnectionID, self)
+		buf.attach(ctx, meta.ConnectionID, self)
 	}
 }
 
@@ -193,20 +200,22 @@ func (Router) frame(ctx context.Context, room Room, buf *frameBuffer, self Peer,
 	}
 
 	if meta.Role == "client" {
-		servers := room.Peers("server:" + meta.ConnectionID)
-		if len(servers) == 0 {
-			buf.add(meta.ConnectionID, mt, data)
-			return
-		}
-		for _, srv := range servers {
-			_ = srv.Send(ctx, mt, data)
-		}
+		buf.forward(ctx, room, meta.ConnectionID, self, rawFrame{mt, data})
 		return
 	}
 
-	for _, cli := range room.Peers("client:" + meta.ConnectionID) {
+	for _, cli := range clientsForData(room, meta.ConnectionID, self) {
 		_ = cli.Send(ctx, mt, data)
 	}
+}
+
+// Concurrent registries must validate the sender and snapshot its clients
+// together. The Worker resolves its tags synchronously within one trigger.
+func clientsForData(room Room, cid string, self Peer) []Peer {
+	if registry, ok := room.(interface{ clientsForData(string, Peer) []Peer }); ok {
+		return registry.clientsForData(cid, self)
+	}
+	return room.Peers("client:" + cid)
 }
 
 // disconnected runs the teardown a dropped peer needs.
@@ -219,26 +228,33 @@ func (Router) disconnected(ctx context.Context, room Room, buf *frameBuffer, met
 			// Another socket is still carrying this connection.
 			return
 		}
-		buf.drop(meta.ConnectionID)
-		for _, srv := range room.Peers("server:" + meta.ConnectionID) {
-			srv.Close(StatusGoingAway, "Client disconnected")
-		}
-		notifyControls(ctx, room, map[string]any{
-			"type":         "disconnected",
-			"connectionId": meta.ConnectionID,
-		})
+		buf.Drop(meta.ConnectionID)
+		clientGone(ctx, room, meta.ConnectionID, room.Peers("server:"+meta.ConnectionID))
 		return
 	}
-	if meta.Role == "server" {
-		for _, cli := range room.Peers("client:" + meta.ConnectionID) {
-			cli.Close(StatusServiceRestart, "Server disconnected")
-		}
+	serverGone(room.Peers("client:" + meta.ConnectionID))
+}
+
+func clientGone(ctx context.Context, room Room, cid string, servers []Peer) {
+	notifyControls(ctx, room, map[string]any{"type": "disconnected", "connectionId": cid})
+	closeUnboundPeers(servers)
+}
+
+func closeUnboundPeers(servers []Peer) {
+	for _, srv := range servers {
+		srv.Close(StatusGoingAway, "Client disconnected")
 	}
 }
 
-func closeTagged(room Room, tag string, code StatusCode, reason string) {
-	for _, peer := range room.Peers(tag) {
-		peer.Close(code, reason)
+func serverGone(clients []Peer) {
+	for _, cli := range clients {
+		cli.Close(StatusServiceRestart, "Server disconnected")
+	}
+}
+
+func closeReplacedPeers(peers []Peer) {
+	for _, peer := range peers {
+		peer.Close(StatusPolicyViolation, "Replaced by new connection")
 	}
 }
 
@@ -281,104 +297,312 @@ type rawFrame struct {
 	data []byte
 }
 
-// frameBuffer holds frames a client sent while its daemon was disconnected,
-// so the daemon can replay them once it reconnects. It is deliberately
-// in-memory only: the hosted relay has always treated it as best effort, and
-// persisting it would change nothing a client can observe beyond surviving
-// an eviction.
+// Each queue belongs to one uninterrupted client lifetime. Only its elected
+// caller drains it. A new attachment can hand that caller a new destination
+// while a write is blocked, without starting another writer.
+type deliveryQueue struct {
+	pending      []rawFrame
+	borrowedFrom Peer
+	sending      bool
+	target       *destination
+}
+
+type destination struct {
+	ctx   context.Context
+	peers []Peer
+}
+
+type bufferUsage struct {
+	frames, bytes int
+}
+
+// Retained heads stay charged while outside the lock, even if their client
+// leaves and the same ID is reused before Send returns.
 type frameBuffer struct {
 	mu     sync.Mutex
-	frames map[string][]rawFrame
-	bytes  map[string]int
+	queues map[string]*deliveryQueue
+	held   map[string]bufferUsage
 	total  int
+	// The concurrent Go registry records a socket before Connected can run.
+	// Worker registration is synchronous and has no stable Peer wrappers.
+	attaching map[string]*destination
 }
 
 func newFrameBuffer() *frameBuffer {
-	return &frameBuffer{
-		frames: make(map[string][]rawFrame),
-		bytes:  make(map[string]int),
+	return &frameBuffer{queues: make(map[string]*deliveryQueue), held: make(map[string]bufferUsage)}
+}
+
+// Reject excess input instead of silently removing part of an ordered stream.
+func (b *frameBuffer) retain(cid string, f *rawFrame) bool {
+	used, exists := b.held[cid]
+	noSlot := !exists && len(b.held) >= MaxBufferedConns
+	size := len(f.data)
+	connectionFull := used.frames >= MaxBufferedFrames || used.bytes+size > MaxBufferedBytesPerConn
+	overBudget := noSlot || connectionFull || b.total+size > MaxBufferedBytesTotal
+	if overBudget {
+		return false
+	}
+	used.frames++
+	used.bytes += size
+	b.held[cid] = used
+	b.total += size
+	owned := make([]byte, size)
+	copy(owned, f.data)
+	f.data = owned
+	return true
+}
+
+func (b *frameBuffer) release(cid string, f rawFrame) {
+	used := b.held[cid]
+	used.frames--
+	used.bytes -= len(f.data)
+	b.total -= len(f.data)
+	if used.frames == 0 {
+		delete(b.held, cid)
+	} else {
+		b.held[cid] = used
 	}
 }
 
-func (b *frameBuffer) add(cid string, mt MessageType, data []byte) {
+// Drop retires all queued frames when the registry confirms the last client
+// has left. A hibernating host can also observe that boundary on admission.
+func (b *frameBuffer) Drop(cid string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.dropLocked(cid)
+}
 
-	size := len(data)
-	if size > MaxBufferedBytesPerConn {
-		// One frame bigger than a whole connection's budget can never be held.
+func (b *frameBuffer) dropLocked(cid string) {
+	delete(b.attaching, cid)
+	q := b.queues[cid]
+	if q == nil {
 		return
 	}
-	if _, ok := b.frames[cid]; !ok && len(b.frames) >= MaxBufferedConns {
-		// The map is full. Evict one connection to make room rather than grow without bound.
-		for victim := range b.frames {
-			b.dropLocked(victim)
-			break
-		}
+	delete(b.queues, cid)
+	q.target = nil
+	// The returning sender owns the in-flight head's charge.
+	pending := q.pending
+	if q.sending {
+		pending = pending[1:]
+		q.pending = q.pending[:1]
 	}
-
-	// Append, then evict oldest-first until this connection fits its frame and byte budgets. The
-	// new frame alone is within budget, so at least it survives. Survivors are copied to a fresh
-	// slice: re-slicing the tail would keep the evicted frames alive in the backing array and the
-	// byte budget would not bound real memory.
-	list := append(b.frames[cid], rawFrame{mt: mt, data: append([]byte(nil), data...)})
-	connBytes := b.bytes[cid] + size
-	if len(list) > MaxBufferedFrames || connBytes > MaxBufferedBytesPerConn {
-		start := 0
-		for len(list)-start > MaxBufferedFrames || connBytes > MaxBufferedBytesPerConn {
-			connBytes -= len(list[start].data)
-			start++
-		}
-		kept := make([]rawFrame, len(list)-start)
-		copy(kept, list[start:])
-		list = kept
+	for _, f := range pending {
+		b.release(cid, f)
 	}
-	b.total += connBytes - b.bytes[cid]
-	b.frames[cid] = list
-	b.bytes[cid] = connBytes
-
-	// Room ceiling: drop whole connections until the total fits. Best effort — the buffer only
-	// smooths a brief daemon blip, so under memory pressure any connection may be dropped. A single
-	// connection never exceeds the ceiling (its budget is smaller), so this always terminates.
-	for b.total > MaxBufferedBytesTotal && len(b.frames) > 0 {
-		for victim := range b.frames {
-			b.dropLocked(victim)
-			break
-		}
-	}
+	clear(pending)
 }
 
-func (b *frameBuffer) take(cid string) []rawFrame {
+// An idle live send borrows the input slice, even above the offline limit.
+// Before admitting a follower reserve the head first, in case its write fails.
+func (b *frameBuffer) ownHead(cid string, q *deliveryQueue) bool {
+	if q.borrowedFrom == nil {
+		return true
+	}
+	if !b.retain(cid, &q.pending[0]) {
+		return false
+	}
+	q.borrowedFrom = nil
+	return true
+}
+
+func (b *frameBuffer) forward(ctx context.Context, room Room, cid string, client Peer, f rawFrame) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	frames := b.frames[cid]
-	b.dropLocked(cid)
-	return frames
-}
+	// A Go reader can pause after Read while 1012 retires its socket and
+	// a new client takes the ID. The registry shares this queue lock.
+	registry, concurrent := room.(interface{ activeClientLocked(string, Peer) bool })
+	if concurrent && !registry.activeClientLocked(cid, client) {
+		b.mu.Unlock()
+		return
+	}
+	if q := b.queues[cid]; q != nil {
+		// An empty queue fences an ambiguous write that could not fit.
+		ok := len(q.pending) != 0 && b.ownHead(cid, q) && b.retain(cid, &f)
+		if ok {
+			q.pending = append(q.pending, f)
+		}
+		b.mu.Unlock()
+		if !ok {
+			client.Close(StatusTryAgainLater, "Relay buffer full")
+		}
+		return
+	}
 
-func (b *frameBuffer) drop(cid string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.dropLocked(cid)
-}
-
-// dropLocked removes a connection's buffered frames. The caller holds b.mu.
-func (b *frameBuffer) dropLocked(cid string) {
-	b.total -= b.bytes[cid]
-	delete(b.bytes, cid)
-	delete(b.frames, cid)
-}
-
-// flushFrames hands a connection's buffered frames to the server socket that just attached.
-// Best-effort: take() removes the whole snapshot, so a Send failure re-buffers only the frame that
-// failed and the rest are lost. The socket is already dying at that point, and tunnel streams
-// recover across a reconnect through DataDownstreamSeq replay rather than through this buffer.
-func flushFrames(ctx context.Context, room Room, buf *frameBuffer, cid string, serverPeer Peer) {
-	for _, f := range buf.take(cid) {
-		if err := serverPeer.Send(ctx, f.mt, f.data); err != nil {
-			buf.add(cid, f.mt, f.data)
+	// Elect before lookup so neither an arrival nor an attach can overtake f.
+	q := &deliveryQueue{sending: true, pending: []rawFrame{f}, borrowedFrom: client}
+	b.queues[cid] = q
+	// Registration makes the socket eligible immediately. Claim it once,
+	// so its delayed Connected cannot retry its own failed direct write.
+	if target := b.attaching[cid]; target != nil {
+		q.target = target
+		delete(b.attaching, cid)
+	}
+	// A concurrent removal invalidates the snapshot, but a surviving
+	// sibling can still carry the frame. An attach supplies its own target.
+	for {
+		needsLookup := b.queues[cid] == q && q.target == nil
+		if !needsLookup {
 			break
 		}
+		lookup := &destination{ctx: ctx}
+		q.target = lookup
+		b.mu.Unlock()
+		peers := room.Peers("server:" + cid)
+		b.mu.Lock()
+		if q.target == lookup {
+			lookup.peers = peers
+		}
+	}
+	b.drainLocked(cid, q)
+}
+
+// The Go registry calls these transitions under the room lock. A delayed
+// Connected cannot take over a newer peer's drain.
+func (b *frameBuffer) registerLocked(ctx context.Context, cid string, peer Peer) {
+	target := &destination{ctx, []Peer{peer}}
+	q := b.queues[cid]
+	active := q != nil && q.sending
+	if active {
+		q.target = target
+		delete(b.attaching, cid)
+		return
+	}
+	b.attaching[cid] = target
+}
+
+func (b *frameBuffer) unregisterLocked(cid string, peer Peer) {
+	registration := b.attaching[cid]
+	stillRegistering := registration != nil && registration.peers[0] == peer
+	if stillRegistering {
+		delete(b.attaching, cid)
+	}
+	q := b.queues[cid]
+	noTarget := q == nil || q.target == nil
+	if noTarget {
+		return
+	}
+	peers := slices.Clone(q.target.peers)
+	q.target.peers = slices.DeleteFunc(peers, func(other Peer) bool { return other == peer })
+	if len(q.target.peers) == 0 {
+		q.target = nil
+	}
+}
+
+func (b *frameBuffer) attach(ctx context.Context, cid string, peer Peer) {
+	b.mu.Lock()
+	target := b.attaching[cid]
+	if b.attaching != nil {
+		stale := target == nil || target.peers[0] != peer
+		if stale {
+			b.mu.Unlock()
+			return
+		}
+		delete(b.attaching, cid)
+	}
+	q := b.queues[cid]
+	if q == nil {
+		b.mu.Unlock()
+		return
+	}
+	if len(q.pending) == 0 {
+		delete(b.queues, cid)
+		b.mu.Unlock()
+		return
+	}
+	if target == nil {
+		target = &destination{ctx, []Peer{peer}}
+	}
+	q.target = target
+	if q.sending {
+		b.mu.Unlock()
+		return
+	}
+	q.sending = true
+	b.drainLocked(cid, q)
+}
+
+func (d destination) send(f rawFrame) bool {
+	delivered := false
+	for _, peer := range d.peers {
+		if peer.Send(d.ctx, f.mt, f.data) == nil {
+			delivered = true
+		}
+	}
+	return delivered
+}
+
+func (b *frameBuffer) pop(cid string, q *deliveryQueue) {
+	if q.borrowedFrom == nil {
+		b.release(cid, q.pending[0])
+	}
+	q.borrowedFrom = nil
+	q.pending[0] = rawFrame{}
+	q.pending = q.pending[1:]
+}
+
+// drainLocked consumes the lock. A write error leaves delivery unknown.
+// Retry the same head before the unattempted suffix only on another attach
+// in this lifetime. A successful sibling settles the head.
+func (b *frameBuffer) drainLocked(cid string, q *deliveryQueue) {
+	for b.queues[cid] == q {
+		target := q.target
+		// Removal may replace the peer list during a write. Take a stable
+		// snapshot while keeping the attachment identity for completion.
+		var dest destination
+		if target != nil {
+			dest = *target
+		}
+		head := q.pending[0]
+		b.mu.Unlock()
+		delivered := dest.send(head)
+		b.mu.Lock()
+		if b.queues[cid] != q {
+			break
+		}
+		if delivered {
+			b.pop(cid, q)
+			if len(q.pending) == 0 {
+				delete(b.queues, cid)
+				b.mu.Unlock()
+				return
+			}
+			continue
+		}
+		if !b.ownHead(cid, q) {
+			client := q.borrowedFrom
+			// A failed live write must still block followers when no copy
+			// can fit. Keep no bytes, and clear only on attach or departure.
+			newTarget := q.target != nil && q.target != target
+			canForget := len(dest.peers) == 0 || newTarget
+			if canForget {
+				delete(b.queues, cid)
+			} else {
+				*q = deliveryQueue{}
+			}
+			b.mu.Unlock()
+			client.Close(StatusTryAgainLater, "Relay buffer full")
+			dest.closeFailedPeers()
+			return
+		}
+		if q.target == target {
+			q.target = nil
+		}
+		b.mu.Unlock()
+		dest.closeFailedPeers()
+		b.mu.Lock()
+		waitForAttach := b.queues[cid] == q && q.target == nil
+		if waitForAttach {
+			q.sending = false
+			b.mu.Unlock()
+			return
+		}
+	}
+	b.pop(cid, q)
+	b.mu.Unlock()
+}
+
+func (d destination) closeFailedPeers() {
+	for _, peer := range d.peers {
+		peer.Close(StatusInternalError, "Send failed")
 	}
 }
 
