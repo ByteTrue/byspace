@@ -254,14 +254,10 @@ export async function verifyAssets(info, sha, assets, read = get) {
   const descriptor = `BySpace-${info.version}-container.txt`;
   const base = `https://github.com/${repo}/releases/download/${info.releaseTag}/`;
   for (const name of [...downloads, "SHA256SUMS", descriptor, descriptor + ".sha256"]) {
-    const matches = assets.filter((asset) => asset.name === name);
-    check(
-      matches.length === 1 &&
-        matches[0].state === "uploaded" &&
-        Number.isSafeInteger(matches[0].size) &&
-        matches[0].size > 0,
-      `Missing or invalid asset ${name}`,
-    );
+    const [asset, duplicate] = assets.filter((entry) => entry.name === name);
+    const uploaded = asset?.state === "uploaded";
+    const nonempty = Number.isSafeInteger(asset?.size) && asset.size > 0;
+    check(uploaded && nonempty && !duplicate, `Missing or invalid asset ${name}`);
   }
   const sums = checksums(await read(base + "SHA256SUMS"), downloads);
   const expected = checksums(await read(base + descriptor + ".sha256"), [descriptor]).get(

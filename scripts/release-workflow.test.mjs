@@ -333,7 +333,7 @@ function fakeReleaseService() {
     }
   }
 
-  function create(draft, prerelease, releaseTag, target) {
+  function create({ draft, prerelease, releaseTag, target }) {
     state.release = {
       id: 1,
       tag_name: releaseTag,
@@ -366,7 +366,12 @@ function fakeReleaseService() {
         if (!state.release) process.exitCode = 1;
         break;
       case "create":
-        create(args.includes("--draft"), args.includes("--prerelease"), args[0], state.head);
+        create({
+          draft: args.includes("--draft"),
+          prerelease: args.includes("--prerelease"),
+          releaseTag: args[0],
+          target: state.head,
+        });
         break;
       case "upload":
         for (const path of args.filter((arg) => arg.startsWith("dist/"))) upload(path);
@@ -383,7 +388,11 @@ function fakeReleaseService() {
       if (state.listUnavailable) process.exit(1);
       output(state.release ? [state.release] : []);
     } else if (action === "--paginate" && args[0] === endpoint + "/assets?per_page=100") {
-      output(existingRelease().assets);
+      const { assets } = existingRelease();
+      output(assets);
+      if (state.failFinalAssetPage && assets.some((asset) => asset.name === "SHA256SUMS")) {
+        process.exit(1);
+      }
     } else {
       throw new Error("Unexpected collection " + args[0]);
     }
@@ -396,12 +405,12 @@ function fakeReleaseService() {
     }
     if (method === "POST" && path === releases) {
       if (state.release) throw new Error("Duplicate release");
-      create(
-        field("draft") === "true",
-        field("prerelease") === "true",
-        field("tag_name"),
-        field("target_commitish"),
-      );
+      create({
+        draft: field("draft") === "true",
+        prerelease: field("prerelease") === "true",
+        releaseTag: field("tag_name"),
+        target: field("target_commitish"),
+      });
       output(state.release);
     } else if (method === "DELETE" && path.startsWith(releases + "/assets/")) {
       const draft = existingRelease();
@@ -466,6 +475,7 @@ function stageRelease(t, releaseTag = "v1.2.3") {
     GITHUB_REPOSITORY: "ByteTrue/byspace",
     GH_TOKEN: "fake-release-token",
     RUNNER_TEMP: cwd,
+    NATIVE_ASSETS: release.match(/^      NATIVE_ASSETS: (.+)$/m)?.[1],
   };
   for (const tool of ["gh", "git", "curl"]) {
     writeFileSync(join(cwd, tool), `#!${process.execPath}\n(${fakeReleaseService})();\n`, {
@@ -484,6 +494,7 @@ function stageRelease(t, releaseTag = "v1.2.3") {
   return {
     save,
     read,
+    removeFile: (name) => rmSync(join(cwd, "dist", name)),
     run: () => spawnSync("bash", ["-e", "-c", body], { cwd, env, encoding: "utf8" }),
   };
 }
@@ -615,6 +626,21 @@ test("the staged digest must match even when the upload reports success", linuxO
   assert.match(result.stderr, /does not have the verified native asset set/);
   assert.equal(fixture.read().publications, 0);
   assert.equal(fixture.read().release.draft, true);
+});
+
+test("an incomplete paginated asset read cannot authorize publication", linuxOnly, (t) => {
+  const fixture = stageRelease(t);
+  fixture.save({ ...fixture.read(), failFinalAssetPage: true });
+  assert.notEqual(fixture.run().status, 0);
+  assert.equal(fixture.read().publications, 0);
+  assert.equal(fixture.read().release.draft, true);
+});
+
+test("a missing staged file stops before creating a draft", linuxOnly, (t) => {
+  const fixture = stageRelease(t);
+  fixture.removeFile(nativeFiles[0]);
+  assert.notEqual(fixture.run().status, 0);
+  assert.equal(fixture.read().release, undefined);
 });
 
 test("a failed release lookup cannot be mistaken for an absent release", linuxOnly, (t) => {

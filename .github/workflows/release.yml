@@ -212,6 +212,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      NATIVE_ASSETS: byspace-darwin-arm64.dmg byspace-darwin-arm64.zip byspace-linux-amd64 byspace-linux-arm64 byspace-windows-amd64.exe byspace-windows-arm64.exe
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -226,7 +228,7 @@ jobs:
         working-directory: dist
         run: |
           set -euo pipefail
-          expected=(byspace-darwin-arm64.{dmg,zip} byspace-linux-{amd64,arm64} byspace-windows-{amd64,arm64}.exe)
+          read -r -a expected <<< "$NATIVE_ASSETS"
           actual=(byspace-*)
           test "${#actual[@]}" -eq "${#expected[@]}"
           for file in "${expected[@]}"; do test -s "$file" || { echo "Missing $file"; exit 1; }; done
@@ -259,6 +261,18 @@ jobs:
             gh api --paginate "$releases?per_page=100" |
               jq -s --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)]'
           }
+
+          read -r -a files <<< "$NATIVE_ASSETS"
+          files+=(SHA256SUMS)
+          entries=()
+          for file in "${files[@]}"; do
+            hash="$(sha256sum "dist/$file")"
+            size="$(stat -c %s "dist/$file")"
+            entry="$(jq -nc --arg name "$file" --arg digest "sha256:${hash%% *}" --argjson size "$size" \
+              '{ name: $name, digest: $digest, size: $size }')"
+            entries+=("$entry")
+          done
+          manifest="$(printf '%s\n' "${entries[@]}" | jq -s '.')"
 
           verify_tag
           matches="$(find_releases)"
@@ -294,14 +308,6 @@ jobs:
           }
           verify_identity
           draft="$(jq -r '.draft' <<< "$release")"
-
-          files=(byspace-darwin-arm64.{dmg,zip} byspace-linux-{amd64,arm64} byspace-windows-{amd64,arm64}.exe SHA256SUMS)
-          manifest="$(for file in "${files[@]}"; do
-            hash="$(sha256sum "dist/$file")"
-            size="$(stat -c %s "dist/$file")"
-            jq -nc --arg name "$file" --arg digest "sha256:${hash%% *}" --argjson size "$size" \
-              '{ name: $name, digest: $digest, size: $size }'
-          done | jq -s '.')"
 
           pending_assets() {
             gh api --paginate "$endpoint/assets?per_page=100" |
@@ -347,7 +353,8 @@ jobs:
           done
 
           assert_draft
-          test "$(pending_assets)" = '[]' || {
+          pending="$(pending_assets)"
+          test "$pending" = '[]' || {
             echo "Draft release $TAG does not have the verified native asset set" >&2
             exit 1
           }
