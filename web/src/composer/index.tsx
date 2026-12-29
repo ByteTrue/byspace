@@ -1965,7 +1965,11 @@ function ComposerContentImpl({
     enabled: resolveGithubSearchEnabled(isGithubPickerOpen, isConnected, cwd),
   });
 
-  const githubSearchItemsRaw = githubSearchResultsQuery.data?.items;
+  const githubSearchPending =
+    githubSearchResultsQuery.isPlaceholderData || githubSearchResultsQuery.isFetching;
+  const githubSearchItemsRaw = githubSearchResultsQuery.isPlaceholderData
+    ? undefined
+    : githubSearchResultsQuery.data?.items;
   const githubSearchItems = useMemo(() => githubSearchItemsRaw ?? [], [githubSearchItemsRaw]);
   const githubSearchOptions: ComboboxOption[] = useMemo(
     () =>
@@ -2188,7 +2192,7 @@ function ComposerContentImpl({
 
   const messageInputAutoFocus = autoFocus && isDesktopWebBreakpoint;
   const submitLoadingPressHandler = isAgentRunning ? handleCancelAgent : undefined;
-  const githubEmptyText = githubSearchResultsQuery.isFetching
+  const githubEmptyText = githubSearchPending
     ? t("composer.github.searching")
     : t("composer.github.noResults");
   const autocompleteVisible = autocomplete.isVisible && mode.showAutocomplete;
@@ -2305,6 +2309,8 @@ function ComposerContentImpl({
                 onSelect={handleSelectGithubOption}
                 keepOpenOnSelect
                 searchable
+                remoteSearch
+                remoteSearchPending={githubSearchPending}
                 searchPlaceholder={t("composer.github.searchPlaceholder", {
                   context: forgePresentation.changeRequestContext,
                 })}

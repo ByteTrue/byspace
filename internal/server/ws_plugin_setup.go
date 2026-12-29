@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/proc"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -465,7 +466,7 @@ type workspaceScript struct {
 	WorkspaceID string
 	Name        string
 	Command     string
-	Status      string // "running" | "stopped" | "failed"
+	Status      string // "starting" | "running" | "stopped" | "failed"
 	IsService   bool
 	Port        int
 	StartedAt   string
@@ -476,8 +477,10 @@ type workspaceScript struct {
 	terminalID string
 	// sess is the running PTY session. Kept so stop can terminate the whole process group and
 	// read the exit code: flipping the status alone leaves the script running and its port held.
-	sess          *terminal.Session
-	stopRequested bool
+	sess        *terminal.Session
+	cancelStart context.CancelFunc
+	startDone   chan struct{}
+	stopping    chan struct{}
 }
 
 func (s *Server) scriptKey(workspaceID, name string) string {
@@ -504,6 +507,43 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 		return nil, fmt.Errorf("script %q is not defined in byspace.json", name)
 	}
 	command := scriptCfg.Command
+	key := s.scriptKey(workspaceID, name)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	entry := &workspaceScript{
+		WorkspaceID: workspaceID,
+		Name:        name,
+		Command:     command,
+		IsService:   scriptCfg.IsService(),
+		Status:      "starting",
+		cancelStart: cancel,
+		startDone:   make(chan struct{}),
+	}
+	// A port script can itself do work. Claim the name before running it.
+	s.mu.Lock()
+	previous := s.workspaceScripts[key]
+	reserved := previous != nil && (previous.Status == "starting" || previous.Status == "running" || previous.stopping != nil)
+	if reserved {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("script %q is already running", name)
+	}
+	if s.workspaceScripts == nil {
+		s.workspaceScripts = make(map[string]*workspaceScript)
+	}
+	s.workspaceScripts[key] = entry
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		if entry.sess == nil && s.workspaceScripts[key] == entry {
+			if previous == nil {
+				delete(s.workspaceScripts, key)
+			} else {
+				s.workspaceScripts[key] = previous
+			}
+		}
+		close(entry.startDone)
+		s.mu.Unlock()
+	}()
 
 	// A service script is told which port to bind. Without this the dev server picks its own
 	// and there is no stable URL to open. PORT is the framework convention;
@@ -517,7 +557,16 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 			// The branch is part of the published contract (a port script may want to keep a
 			// per-branch port). Ask the checkout rather than leaving the argument empty.
 			branch, _ := workspace.BranchName(ctx, cwd)
-			allocated, allocErr := AllocatePortFromScript(ctx, scriptCfg.PortScript, cwd, name, workspaceID, branch)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			// Let the bounded allocator finish before releasing ownership. Canceling
+			// its shell alone can strand a child on Unix. A canceled launch never
+			// consumes the result or starts a terminal.
+			allocated, allocErr := AllocatePortFromScript(context.WithoutCancel(ctx), scriptCfg.PortScript, cwd, name, workspaceID, branch)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if allocErr != nil {
 				return nil, allocErr
 			}
@@ -541,22 +590,8 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 		}
 	}
 
-	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
-	entry := &workspaceScript{
-		WorkspaceID: workspaceID,
-		Name:        name,
-		Command:     command,
-		Status:      "running",
-		StartedAt:   nowStr,
-		IsService:   scriptCfg.IsService(),
-		Port:        port,
-	}
-
 	s.mu.Lock()
-	if s.workspaceScripts == nil {
-		s.workspaceScripts = make(map[string]*workspaceScript)
-	}
-	s.workspaceScripts[s.scriptKey(workspaceID, name)] = entry
+	entry.Port = port
 	s.mu.Unlock()
 
 	// The session is started synchronously: the start response carries `terminalId` and the
@@ -590,6 +625,9 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 	// and attaches by terminalId, and a script the user cannot watch is a script they cannot
 	// debug. The tab also survives the script exiting, so a failure is still readable afterwards.
 	// ConPTY resolves a bare executable against Cwd instead of PATH.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	scriptShell, startErr := exec.LookPath(invocation.Shell)
 	var sess *terminal.Session
 	if startErr == nil {
@@ -610,13 +648,6 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 		})
 	}
 	if startErr != nil {
-		s.mu.Lock()
-		entry.Status = "failed"
-		finished := time.Now().UTC().Format(time.RFC3339Nano)
-		entry.FinishedAt = &finished
-		delete(s.workspaceScripts, s.scriptKey(workspaceID, name))
-		s.mu.Unlock()
-		s.broadcastScriptStatus(workspaceID)
 		return nil, startErr
 	}
 
@@ -624,6 +655,13 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 	s.mu.Lock()
 	entry.sess = sess
 	entry.terminalID = termID
+	entry.Status = "running"
+	entry.StartedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	// A stop that raced PTY creation cancels this launch. From here on
+	// the registered session is directly stoppable by its owner.
+	canceled := ctx.Err()
+	entry.cancelStart = nil
+	snapshot := *entry
 	s.mu.Unlock()
 	s.broadcastTerminalsChanged(cwd, workspaceID)
 
@@ -637,19 +675,22 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 		entry.ExitCode = code
 		// A stop the user asked for is not a failure. Everything else that exits non-zero is,
 		// and reporting it as "stopped" hides a broken script.
-		if !entry.stopRequested {
-			if code != nil && *code != 0 {
-				entry.Status = "failed"
-			} else {
-				entry.Status = "stopped"
-			}
+		unexpectedExit := entry.Status != "stopped" && entry.stopping == nil && code != nil && *code != 0
+		if unexpectedExit {
+			entry.Status = "failed"
+		} else {
+			entry.Status = "stopped"
 		}
 		s.mu.Unlock()
 		s.closeWorkspaceScriptTunnelForTerminal(workspaceID, name, termID)
 		s.broadcastScriptStatus(workspaceID)
 	}()
 
-	return s.workspaceScriptSnapshot(workspaceID, name), nil
+	if canceled != nil {
+		s.terminateWorkspaceScript(entry)
+		return nil, canceled
+	}
+	return s.renderWorkspaceScript(&snapshot), nil
 }
 
 // stopWorkspaceScript terminates a running script.
@@ -659,26 +700,54 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 // fails on a port that is already bound.
 func (s *Server) stopWorkspaceScript(workspaceID, name string) {
 	s.mu.Lock()
-	entry, ok := s.workspaceScripts[s.scriptKey(workspaceID, name)]
-	if !ok {
+	entry := s.workspaceScripts[s.scriptKey(workspaceID, name)]
+	if entry == nil {
 		s.mu.Unlock()
 		return
 	}
-	sess := entry.sess
-	terminalID := entry.terminalID
-	wasRunning := entry.Status == "running"
-	if wasRunning {
-		entry.Status = "stopped"
-		entry.stopRequested = true
-		finished := time.Now().UTC().Format(time.RFC3339Nano)
-		entry.FinishedAt = &finished
+	if entry.cancelStart != nil {
+		entry.cancelStart()
+		s.mu.Unlock()
+		<-entry.startDone
+		return
 	}
 	s.mu.Unlock()
+	s.terminateWorkspaceScript(entry)
+}
 
-	if sess != nil && wasRunning {
-		sess.Terminate()
+// Keep the exact generation reserved while Terminate drains its process tree.
+func (s *Server) terminateWorkspaceScript(entry *workspaceScript) {
+	s.mu.Lock()
+	if done := entry.stopping; done != nil {
+		s.mu.Unlock()
+		<-done
+		return
 	}
-	s.closeWorkspaceScriptTunnelForTerminal(workspaceID, name, terminalID)
+	if entry.Status != "running" || entry.sess == nil {
+		s.mu.Unlock()
+		return
+	}
+	entry.stopping = make(chan struct{})
+	sess := entry.sess
+	s.mu.Unlock()
+
+	err := sess.Terminate()
+	if err != nil {
+		slog.Warn("could not stop workspace script", "workspaceId", entry.WorkspaceID, "terminalId", entry.terminalID, "error", err)
+	} else {
+		s.closeWorkspaceScriptTunnelForTerminal(entry.WorkspaceID, entry.Name, entry.terminalID)
+	}
+	exited := sess.Exited()
+	s.mu.Lock()
+	select {
+	case <-exited:
+		entry.Status = "stopped"
+	default:
+		// A failed termination keeps the live session available for another stop.
+	}
+	close(entry.stopping)
+	entry.stopping = nil
+	s.mu.Unlock()
 }
 
 // workspaceScriptSnapshot renders one script in the shape WorkspaceScriptPayloadSchema
@@ -691,11 +760,17 @@ func (s *Server) workspaceScriptSnapshot(workspaceID, name string) map[string]an
 		s.mu.Unlock()
 		return nil
 	}
+	snapshot := *entry
+	s.mu.Unlock()
+	return s.renderWorkspaceScript(&snapshot)
+}
+
+// A service probe may block. Render a copy after releasing the server lock.
+func (s *Server) renderWorkspaceScript(entry *workspaceScript) map[string]any {
 	payload := workspaceScriptPayload(entry)
 	runningService := entry.Status == "running" && entry.IsService && entry.Port > 0
-	s.mu.Unlock()
 	if runningService {
-		if tunnel := s.scriptTunnelSnapshot(workspaceID, name); tunnel != nil {
+		if tunnel := s.scriptTunnelSnapshot(entry.WorkspaceID, entry.Name); tunnel != nil {
 			payload["tunnel"] = tunnel
 		}
 	}
@@ -751,30 +826,19 @@ func workspaceScriptPayload(entry *workspaceScript) map[string]any {
 func (s *Server) workspaceScriptsPayload(workspaceID, cwd string) []map[string]any {
 	defined := workspace.ReadScriptConfigs(cwd)
 
+	snapshots := make([]workspaceScript, 0, len(defined))
 	s.mu.Lock()
-	scripts := make([]map[string]any, 0, len(defined))
 	for name, cfg := range defined {
-		entry, ok := s.workspaceScripts[s.scriptKey(workspaceID, name)]
-		row := workspaceScriptPayload(&workspaceScript{
-			WorkspaceID: workspaceID,
-			Name:        name,
-			Command:     cfg.Command,
-			Status:      "stopped",
-			IsService:   cfg.IsService(),
-		})
-		if ok {
-			row = workspaceScriptPayload(entry)
+		entry := s.workspaceScripts[s.scriptKey(workspaceID, name)]
+		if entry == nil {
+			entry = &workspaceScript{WorkspaceID: workspaceID, Name: name, Command: cfg.Command, Status: "stopped", IsService: cfg.IsService()}
 		}
-		scripts = append(scripts, row)
+		snapshots = append(snapshots, *entry)
 	}
 	s.mu.Unlock()
-	for _, row := range scripts {
-		name, _ := row["scriptName"].(string)
-		if row["lifecycle"] == "running" && row["port"] != nil {
-			if tunnel := s.scriptTunnelSnapshot(workspaceID, name); tunnel != nil {
-				row["tunnel"] = tunnel
-			}
-		}
+	scripts := make([]map[string]any, 0, len(snapshots))
+	for i := range snapshots {
+		scripts = append(scripts, s.renderWorkspaceScript(&snapshots[i]))
 	}
 
 	// Sort by the wire field name: the payload carries `scriptName`, so sorting on `name`

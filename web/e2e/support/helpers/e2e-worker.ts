@@ -76,6 +76,34 @@ const origin = spawnSync("git", ["config", "--get", "remote.origin.url"], {
   stdio: ["ignore", "pipe", "ignore"]
 }).stdout?.trim();
 
+const composerSearchRemote = "https://github.com/byspace-e2e/composer-search-fixture.git";
+if (origin === composerSearchRemote) {
+  const command = args.slice(0, 2).join(" ");
+  if (command === "auth status") process.exit(0);
+  if (command === "issue list" || command === "pr list") {
+    const query = args.includes("--search") ? args[args.indexOf("--search") + 1] : "";
+    const matchingCommand = query === "latest" ? "pr list" : "issue list";
+    if (!["", "previous", "latest"].includes(query) || command !== matchingCommand) {
+      process.stdout.write("[]");
+      process.exit(0);
+    }
+    const issue = command === "issue list";
+    const itemPath = issue ? "/issues/7" : "/pull/7";
+    const item = {
+      number: 7,
+      title: issue ? "Previous issue" : "Latest change request",
+      url: composerSearchRemote.slice(0, -4) + itemPath,
+      state: "OPEN",
+      body: null,
+      labels: [],
+    };
+    process.stdout.write(JSON.stringify([item]));
+    process.exit(0);
+  }
+  process.stderr.write("Unsupported composer search fixture command: " + args.join(" ") + "\\n");
+  process.exit(1);
+}
+
 if (origin === fixtureRemote) {
   const command = args.slice(0, 2).join(" ");
   if (command === "auth status") process.exit(0);
