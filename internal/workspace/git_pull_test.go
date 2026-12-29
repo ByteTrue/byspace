@@ -368,8 +368,12 @@ fi
 	got := mergeGateGit(t, f.source, "rev-parse", ref)
 	plain := mergeGateGit(t, f.source, "rev-parse", "refs/heads/feature")
 	t.Logf("ref=%q before=%s external=%s after=%s plain=%s pull=%v", ref, before, moved, got, plain, err)
-	if branch != "feature" && plain != before {
-		t.Fatal("neighbor branch changed")
+	wantPlain := moved
+	if branch != "feature" {
+		wantPlain = before
+	}
+	if plain != wantPlain {
+		t.Fatalf("plain feature tip = %s, want %s", plain, wantPlain)
 	}
 	preserved := got == moved
 	refused := err != nil && strings.Contains(err.Error(), "original branch moved") && strings.Contains(err.Error(), "git status")
