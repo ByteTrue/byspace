@@ -275,12 +275,8 @@ func (s *ProjectStore) validateWorkspaceWritableLocked(projects []ProjectRecord,
 		branch = strings.TrimSpace(*record.Branch)
 	}
 	if record.IsUnversionedManagedDirectory() {
-		for _, ws := range workspaces {
-			if ws.WorkspaceID != record.WorkspaceID && ws.ArchivedAt == nil {
-				if conflict := activeDirectoryConflict(ws, record.Cwd, ""); conflict != nil {
-					return conflict
-				}
-			}
+		if conflict := managedDirectoryConflict(workspaces, record); conflict != nil {
+			return conflict
 		}
 		return nil
 	}
@@ -560,6 +556,17 @@ func (e *WorkspaceConflictError) Error() string {
 	return e.Message
 }
 
+func managedDirectoryConflict(workspaces []WorkspaceRecord, record WorkspaceRecord) *WorkspaceConflictError {
+	for _, ws := range workspaces {
+		if ws.WorkspaceID != record.WorkspaceID && ws.ArchivedAt == nil {
+			if conflict := activeDirectoryConflict(ws, record.Cwd, ""); conflict != nil {
+				return conflict
+			}
+		}
+	}
+	return nil
+}
+
 // FindActiveWorkspaceConflict checks whether an unarchived workspace already occupies cwd,
 // the non-Git project, or the target Git branch in the same repository.
 func (s *ProjectStore) FindActiveWorkspaceConflict(cwd, projectID, projectKind, branch, repoRootFallback, excludeWorkspaceID string) (*WorkspaceConflictError, error) {
@@ -573,6 +580,16 @@ func (s *ProjectStore) FindActiveWorkspaceConflict(cwd, projectID, projectKind, 
 }
 
 func (s *ProjectStore) findActiveWorkspaceConflictLocked(workspaces []WorkspaceRecord, cwd, projectID, projectKind, branch, repoRootFallback, excludeWorkspaceID string) (*WorkspaceConflictError, error) {
+	// A standalone directory under a development checkout must not inherit
+	// its enclosing branch during either inspection or the restore transaction.
+	if projectID == "" && excludeWorkspaceID != "" {
+		if i := findWorkspaceIndex(workspaces, excludeWorkspaceID); i >= 0 {
+			rec := workspaces[i]
+			if rec.ArchivedAt != nil && rec.Cwd == cwd && rec.IsUnversionedManagedDirectory() {
+				return managedDirectoryConflict(workspaces, rec), nil
+			}
+		}
+	}
 	absCwd := strings.TrimSpace(cwd)
 	if absCwd != "" {
 		if abs, err := filepath.Abs(absCwd); err == nil {
@@ -849,11 +866,14 @@ func (s *ProjectStore) RestoreWorkspace(record WorkspaceRecord) (ProjectRecord, 
 	if workspaceIndex < 0 {
 		return ProjectRecord{}, WorkspaceRecord{}, fmt.Errorf("unknown workspace: %s", record.WorkspaceID)
 	}
+	current := workspaces[workspaceIndex]
 	projectIndex := findProjectIndex(projects, record.ProjectID)
-	if projectIndex < 0 {
+	var project ProjectRecord
+	if projectIndex >= 0 {
+		project = projects[projectIndex]
+	} else if !current.IsManagedDirectory() || !record.IsManagedDirectory() {
 		return ProjectRecord{}, WorkspaceRecord{}, fmt.Errorf("unknown project: %s", record.ProjectID)
 	}
-	current := workspaces[workspaceIndex]
 	identityChanged := current.ScheduledRunID != record.ScheduledRunID
 	claimsCheckout := current.IsScheduledLocalRun() && record.ownsFiles()
 	if identityChanged || claimsCheckout {
@@ -874,7 +894,6 @@ func (s *ProjectStore) RestoreWorkspace(record WorkspaceRecord) (ProjectRecord, 
 	current.UpdatedAt = record.UpdatedAt
 	current.AutoArchivedChangeRequestURL = nil
 	record = current
-	project := projects[projectIndex]
 	record.ArchivedAt = nil
 	record.ArchiveRequestID = ""
 	record.RunArchiveAgentIDs = nil

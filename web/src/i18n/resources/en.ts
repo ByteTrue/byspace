@@ -492,6 +492,8 @@ export const en = {
         archivedTitle: "Workspace archived",
         restoreDescription:
           "{{workspaceName}} was archived and its worktree was removed. Restore branch {{branch}} to open it again.",
+        restoreEmptyDescription:
+          "Restore {{workspaceName}} as an empty workspace. Deleted files cannot be recovered.",
         unarchiveDescription: "{{workspaceName}} is archived. Unarchive it to open it again.",
         restoreAction: "Restore",
         unarchiveAction: "Unarchive",
