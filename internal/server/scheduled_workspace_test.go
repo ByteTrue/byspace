@@ -149,8 +149,8 @@ func TestKeptLocalRunWorkspaces(t *testing.T) {
 	if _, _, err := srv.store.EnsureWorkspaceForCwd(dir); !errors.As(err, &conflict) {
 		t.Errorf("cwd adopted a run: %v", err)
 	}
-	if _, ok := srv.findActiveWorkspaceByDirectory(dir); ok {
-		t.Error("legacy lookup selected a run")
+	if _, _, err := srv.createWorkspaceForDirectory(dir, ""); !errors.As(err, &conflict) {
+		t.Errorf("ordinary creation adopted a run: %v", err)
 	}
 }
 

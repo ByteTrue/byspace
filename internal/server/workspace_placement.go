@@ -28,7 +28,7 @@ func isWorktreeCheckoutMissing(rec store.WorkspaceRecord) bool {
 }
 
 func reconcileWorkspacePlacement(ctx context.Context, rec store.WorkspaceRecord) (store.WorkspaceRecord, bool) {
-	if rec.IsUnversionedManagedDirectory() {
+	if rec.IsUnversionedProjectlessDirectory() {
 		return rec, false
 	}
 	if isWorktreeCheckoutMissing(rec) {
@@ -149,9 +149,7 @@ func (s *Server) refreshWorkspacePlacementAtCwd(ctx context.Context, cwd string)
 		if ctx.Err() != nil || s.trackerClosed() {
 			return
 		}
-		if prj, ok := s.projectForWorkspace(next.ProjectID); ok {
-			s.broadcastWorkspaceUpsertContext(s.trackerLifecycleContext(), next, prj, "")
-		}
+		s.broadcastWorkspaceRecord(s.trackerLifecycleContext(), next)
 	}
 }
 
@@ -207,7 +205,9 @@ func (s *Server) reconcileAllWorkspacePlacements(ctx context.Context) int {
 		if ctx.Err() != nil || s.trackerClosed() {
 			return updated
 		}
-		if prj, ok := prjByID[next.ProjectID]; ok {
+		prj, found := prjByID[next.ProjectID]
+		visible := found || next.IsProjectlessDirectory()
+		if visible {
 			s.broadcastWorkspaceUpsertContext(s.trackerLifecycleContext(), next, prj, "")
 		}
 	}

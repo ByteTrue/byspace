@@ -96,7 +96,8 @@ func (t *checkoutTracker) broadcastWorkspaceForCwd(cwd string) {
 			if ws.ArchivedAt != nil || workspace.CanonicalCwd(ws.Cwd) != target {
 				continue
 			}
-			if project, ok := projectByID[ws.ProjectID]; ok {
+			project, found := projectByID[ws.ProjectID]
+			if found || ws.IsProjectlessDirectory() {
 				s.broadcastWorkspaceUpsertContext(t.ctx, ws, project, "")
 			}
 		}

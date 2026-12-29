@@ -42,18 +42,8 @@ func (s *Server) unarchiveAgent(ctx context.Context, agentID string) (*store.Age
 	if rec.ArchivedAt == nil {
 		return rec, nil
 	}
-	// Restoring publishes a runnable agent, even without a native handle.
-	selection, err := selectProvider(rec.Provider, s.store.LoadDaemonConfig())
+	revert, err := s.prepareAgentUnarchive(ctx, *rec)
 	if err != nil {
-		return nil, err
-	}
-	launch, err := s.nativeArchiveLaunch(*rec, nativeSessionHandle(*rec), selection)
-	if err != nil {
-		return nil, err
-	}
-	applied, err := providers.UnarchiveNativeSession(ctx, launch)
-	if err != nil {
-		s.revokeAgentCredentialQuietly(agentID)
 		return nil, err
 	}
 	unarchived, err := s.store.UnarchiveAgent(agentID)
@@ -61,15 +51,36 @@ func (s *Server) unarchiveAgent(ctx context.Context, agentID string) (*store.Age
 		if err == nil {
 			err = errSessionChanged
 		}
+		return nil, errors.Join(err, revert())
+	}
+	s.broadcastAgentUpdate(*unarchived)
+	return unarchived, nil
+}
+
+// Prepare native state without publishing a runnable Agent until local commit.
+func (s *Server) prepareAgentUnarchive(ctx context.Context, rec store.AgentRecord) (func() error, error) {
+	selection, err := selectProvider(rec.Provider, s.store.LoadDaemonConfig())
+	if err != nil {
+		return nil, err
+	}
+	launch, err := s.nativeArchiveLaunch(rec, nativeSessionHandle(rec), selection)
+	if err != nil {
+		return nil, err
+	}
+	applied, err := providers.UnarchiveNativeSession(ctx, launch)
+	if err != nil {
+		s.revokeAgentCredentialQuietly(rec.ID)
+		return nil, err
+	}
+	return func() error {
+		var err error
 		if applied {
 			rollback, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeArchiveTimeout)
 			defer cancel()
 			if _, revertErr := providers.ArchiveNativeSession(rollback, launch); revertErr != nil {
-				err = errors.Join(err, fmt.Errorf("restore native archive: %w", revertErr))
+				err = fmt.Errorf("restore native archive: %w", revertErr)
 			}
 		}
-		return nil, errors.Join(err, s.revokeAgentCredential(agentID))
-	}
-	s.broadcastAgentUpdate(*unarchived)
-	return unarchived, nil
+		return errors.Join(err, s.revokeAgentCredential(rec.ID))
+	}, nil
 }
