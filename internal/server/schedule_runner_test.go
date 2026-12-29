@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -578,4 +579,160 @@ func TestUnreadableAgentDoesNotEndHeartbeat(t *testing.T) {
 	if err != nil || got.Status != "completed" {
 		t.Fatalf("missing target: %+v, %v", got, err)
 	}
+}
+
+func TestScheduledRunPreservesProjectlessPlacement(t *testing.T) {
+	for _, kind := range []string{"standalone", "home", "relabelled", "legacy"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Setenv("BYSPACE_NODE_ENV", "development")
+			home := t.TempDir()
+			srv := newIsolatedTestServer(t, home)
+			source := scheduleDirectorySource(t, srv, home, kind)
+			ordinary := seedArchiveAgent(t, srv, store.AgentRecord{ID: newAgentID(), WorkspaceID: source.WorkspaceID, Cwd: source.Cwd})
+			file := filepath.Join(source.Cwd, "unfinished")
+			if err := os.WriteFile(file, []byte("preserve"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			before, err := srv.store.ListProjects()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			kept := runDirectorySchedule(t, srv, directoryRun{cwd: source.Cwd})
+			archived := runDirectorySchedule(t, srv, directoryRun{cwd: source.Cwd, archiveOnFinish: true})
+			if kept.WorkspaceID == archived.WorkspaceID {
+				t.Fatal("run workspace reused")
+			}
+			if workspaceByID(t, srv, kept.WorkspaceID).ArchivedAt != nil {
+				t.Fatal("kept workspace archived")
+			}
+			after, err := srv.store.ListProjects()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, after) {
+				t.Fatalf("projects changed from %+v to %+v", before, after)
+			}
+			current := workspaceByID(t, srv, source.WorkspaceID)
+			if !reflect.DeepEqual(source, current) {
+				t.Fatalf("ordinary workspace changed from %+v to %+v", source, current)
+			}
+			agents, err := srv.store.ListByWorkspace(source.WorkspaceID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(agents) != 1 {
+				t.Fatalf("ordinary agents %+v", agents)
+			}
+			changed := agents[0].ID != ordinary.ID || agents[0].ArchivedAt != nil
+			if changed {
+				t.Fatalf("ordinary Agent changed %+v", agents[0])
+			}
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != "preserve" {
+				t.Fatalf("shared file changed %q", data)
+			}
+		})
+	}
+}
+
+func scheduleDirectorySource(t *testing.T, srv *Server, home, kind string) store.WorkspaceRecord {
+	t.Helper()
+	dir := filepath.Join(home, store.HomeWorkspaceDirName)
+	switch kind {
+	case "standalone", "relabelled":
+		result, err := srv.commands().createWorkspace(t.Context(), workspaceCreateInput{Isolation: "managed"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir = result.Workspace.Cwd
+	case "legacy":
+		stamp := "2026-01-01T00:00:00Z"
+		legacy := store.WorkspaceRecord{WorkspaceID: store.NewWorkspaceID(), Kind: "directory", Cwd: dir, DisplayName: "legacy", CreatedAt: stamp, UpdatedAt: stamp}
+		if err := srv.store.UpsertWorkspace(legacy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if kind != "standalone" {
+		if err := srv.store.EnsureHomeWorkspaceAt("test", dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	records, err := srv.store.ListWorkspaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("sources %+v", records)
+	}
+	source := records[0]
+	wantHome := kind != "standalone"
+	if isHomeWorkspaceRecord(source) != wantHome {
+		t.Fatalf("unexpected Home identity %+v", source)
+	}
+	wantProject := kind == "home"
+	if (source.ProjectID != "") != wantProject {
+		t.Fatalf("unexpected source project %+v", source)
+	}
+	managed := kind == "standalone" || kind == "relabelled"
+	if source.IsManagedDirectory() != managed {
+		t.Fatalf("unexpected managed source %+v", source)
+	}
+	return source
+}
+
+type directoryRun struct {
+	cwd             string
+	archiveOnFinish bool
+}
+
+func runDirectorySchedule(t *testing.T, srv *Server, config directoryRun) store.WorkspaceRecord {
+	t.Helper()
+	created, err := srv.schedules.Create(schedule.CreateInput{
+		Prompt: "Review notes", Cadence: schedule.Cadence{Type: "cron", Expression: "0 9 * * *"},
+		Target: schedule.Target{Type: "new-agent", Config: &schedule.TargetConfig{
+			Cwd: config.cwd, Provider: "mock", Model: "e2e-fast-stream", Isolation: "local", ArchiveOnFinish: &config.archiveOnFinish,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := srv.schedules.RunOnce(t.Context(), created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Runs) != 1 {
+		t.Fatalf("runs %+v", got.Runs)
+	}
+	run := got.Runs[0]
+	if run.Status != "succeeded" {
+		t.Fatalf("run failed: %s", derefOr(run.Error, ""))
+	}
+	ws := workspaceByID(t, srv, derefOr(run.WorkspaceID, ""))
+	wrongPlacement := ws.ProjectID != "" || ws.Cwd != config.cwd || ws.ScheduledRunID != run.ID
+	ownsFiles := ws.IsBySpaceOwnedDirectory || ws.IsBySpaceOwnedWorktree
+	invalidRun := wrongPlacement || ownsFiles || len(ws.Labels) != 0
+	if invalidRun {
+		t.Fatalf("invalid scheduled directory %+v", ws)
+	}
+	if (ws.ArchivedAt != nil) != config.archiveOnFinish {
+		t.Fatalf("unexpected archive %+v", ws)
+	}
+	agents, err := srv.store.ListByWorkspace(ws.WorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agents) != 1 {
+		t.Fatalf("run agents %+v", agents)
+	}
+	if agents[0].ID != derefOr(run.AgentID, "") {
+		t.Fatal("wrong run Agent")
+	}
+	if (agents[0].ArchivedAt != nil) != config.archiveOnFinish {
+		t.Fatalf("unexpected Agent archive %+v", agents[0])
+	}
+	return ws
 }

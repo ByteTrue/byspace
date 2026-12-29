@@ -333,3 +333,98 @@ func TestCreateWorkspaceForDirectoryDoesNotCreateOrphanProjectOnConflict(t *test
 		t.Fatalf("projects = %+v, want only original %q", projects, prj.ProjectID)
 	}
 }
+
+func TestScheduledDirectoryPlacementSurvivesOrdinaryOpen(t *testing.T) {
+	s := New(t.TempDir())
+	dir := t.TempDir()
+	source := WorkspaceRecord{WorkspaceID: NewWorkspaceID(), Cwd: dir, Kind: "directory", IsBySpaceOwnedDirectory: true}
+	if err := s.UpsertWorkspace(source); err != nil {
+		t.Fatal(err)
+	}
+	project, run, err := s.CreateScheduledLocalWorkspaceWithProject(dir, "kept")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if project.ProjectID != "" {
+		t.Fatalf("unexpected project %+v", project)
+	}
+	if !run.IsProjectlessDirectory() {
+		t.Fatalf("missing standalone placement %+v", run)
+	}
+	claimsFiles := run.IsManagedDirectory() || run.ownsFiles()
+	if claimsFiles {
+		t.Fatal("scheduled sibling acquired file ownership")
+	}
+	if _, _, err := s.CreateWorkspaceForDirectory(dir, ""); err == nil {
+		t.Fatal("duplicate ordinary directory allowed")
+	}
+	plan, err := s.PlanWorkspaceArchive([]WorkspaceRecord{run}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const stamp = "2026-01-01T00:00:00Z"
+	if _, err := s.CommitArchive(plan, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ArchiveWorkspace(source.WorkspaceID, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateWorkspaceForDirectory(dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	records, err := s.ListWorkspaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ws := range records {
+		if ws.WorkspaceID != run.WorkspaceID {
+			continue
+		}
+		if ws.ProjectID != "" {
+			t.Errorf("ordinary open moved archived run into %s", ws.ProjectID)
+		}
+		if ws.ArchivedAt == nil {
+			t.Error("ordinary open revived archived run")
+		}
+		return
+	}
+	t.Fatal("archived run missing")
+}
+
+func TestScheduledDirectoryRejectsUnknownSource(t *testing.T) {
+	s := New(t.TempDir())
+	dir := t.TempDir()
+	orphan := WorkspaceRecord{WorkspaceID: NewWorkspaceID(), Cwd: dir, Kind: "directory"}
+	if err := s.UpsertWorkspace(orphan); err != nil {
+		t.Fatal(err)
+	}
+	if orphan.IsProjectlessDirectory() {
+		t.Fatal("orphan classified as standalone")
+	}
+	if _, err := s.CreateScheduledLocalWorkspace(dir, "orphan"); err == nil {
+		t.Fatal("accepted orphan")
+	}
+	orphan.ProjectID = NewProjectID()
+	orphan.Labels = []string{HomeWorkspaceLabel}
+	if err := s.UpsertWorkspace(orphan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateScheduledLocalWorkspace(dir, "home"); err == nil {
+		t.Fatal("accepted unavailable Home project")
+	}
+}
+
+func TestScheduledDirectoryFreshPathCreatesProject(t *testing.T) {
+	s := New(t.TempDir())
+	project, ws, err := s.CreateScheduledLocalWorkspaceWithProject(t.TempDir(), "fresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mismatch := project.ProjectID == "" || ws.ProjectID != project.ProjectID
+	if mismatch {
+		t.Fatalf("unexpected fresh placement %+v %+v", project, ws)
+	}
+	if ws.IsProjectlessDirectory() {
+		t.Fatal("fresh project classified as standalone")
+	}
+}

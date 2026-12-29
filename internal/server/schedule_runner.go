@@ -200,7 +200,9 @@ func (s *Server) createScheduleRunWorkspace(ctx context.Context, config schedule
 	if err != nil {
 		return store.WorkspaceRecord{}, err
 	}
-	s.announceProject(project)
+	if project.ProjectID != "" {
+		s.announceProject(project)
+	}
 	s.broadcastWorkspaceUpsertStatus(ws, project, createdWorkspaceStatusOverride(firstAgentContext))
 	return ws, nil
 }
