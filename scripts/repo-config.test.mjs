@@ -475,16 +475,46 @@ test("a successful rerun cannot make the first attempt green or change its timin
   const retry = { ...ciJob, run_attempt: 2, completed_at: at(2000) };
   const data = await collect(async (path) => {
     if (path.startsWith("workflows/ci.yml/runs?"))
-      return { workflow_runs: [{ ...ciRun, run_attempt: 2 }] };
+      return { workflow_runs: [{ ...ciRun, run_attempt: 3 }] };
     if (path === "runs/11/attempts/1") return { ...ciRun, conclusion: "failure" };
     assert.match(path, /runs\/11\/jobs\?filter=all/);
-    return { jobs: [failed, retry], total_count: 2 };
+    if (path.endsWith("page=1"))
+      return { jobs: [{ ...retry, run_attempt: 3 }, retry], total_count: 3 };
+    assert.match(path, /page=2$/);
+    return { jobs: [failed], total_count: 3 };
   });
   const output = report(data);
   assert.match(output, /First-attempt success: 0\/1/);
   assert.match(output, /Workflow \| 1 \| 48 \| 48 \| 10 \| 10/);
   assert.match(output, /macOS \| 1 \| 3 \| 3 \| 10 \| 10/);
-  assert.match(output, /runs\/11.*macOS.*Compile.*possible flake/);
+  assert.match(output, /Rerun workflows: 1; first failures later successful: 1/);
+  assert.match(output, /runs\/11.*macOS.*Compile.*passed attempt 2/);
+  assert.doesNotMatch(output, /flake|flaky/i);
+});
+
+test("attempt counts survive missing timing and unknown outcomes stay unclassified", () => {
+  const output = report([
+    {
+      first: { ...ciRun, conclusion: "failure" },
+      latest: { ...ciRun, run_attempt: 3, conclusion: "failure" },
+      jobs: [
+        { ...ciJob, started_at: null },
+        { ...ciJob, conclusion: "timed_out" },
+        { ...ciJob, conclusion: "skipped" },
+        { ...ciJob, conclusion: "cancelled" },
+        { ...ciJob, name: "linux", conclusion: "action_required" },
+        { ...ciJob, name: "other", run_attempt: 2 },
+      ],
+    },
+  ]);
+  assert.match(output, /Rerun workflows: 1; first failures later successful: 0/);
+  assert.match(
+    output,
+    /First-attempt jobs: 2 attempted, 1 passed, 1 skipped, 1 cancelled, 1 other/,
+  );
+  assert.match(output, /linux \[action_required\]/);
+  assert.doesNotMatch(output, /passed attempt/);
+  assert.match(output, /macOS \| 1 \| 3 \| 3 \| 10 \| 10/);
 });
 
 test("exclude cancelled, skipped and invalid timings; count cancellations separately", () => {
