@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net"
 	"os"
 	"runtime"
 	"testing"
@@ -23,37 +24,36 @@ func TestParsePortRange(t *testing.T) {
 	}
 }
 
-// The first free port in the window wins, and already-assigned ports are skipped even if they
-// are not bound yet.
-func TestAllocateFromRange(t *testing.T) {
-	a := newServicePortAllocator()
-	port, err := a.AllocateFromRange(PortRange{Start: 42000, End: 42010}, nil)
-	if err != nil {
-		t.Skip("no free port in the test range:", err)
-	}
-	// Reserve it, then ask again: the allocator must move on.
-	a.mu.Lock()
-	a.assigned["w1:web"] = port
-	a.mu.Unlock()
-
-	next, err := a.AllocateFromRange(PortRange{Start: 42000, End: 42010}, nil)
-	if err != nil {
-		t.Skip("no second free port:", err)
-	}
-	if next == port {
-		t.Fatalf("allocator returned the same port twice: %d", port)
-	}
-}
-
-// A one-port range that is taken must fail rather than return something outside the window: the
-// window exists because a firewall or port map only allows those ports.
 func TestAllocateFromRangeExhausted(t *testing.T) {
 	a := newServicePortAllocator()
-	a.mu.Lock()
-	a.assigned["w1:web"] = 42050
-	a.mu.Unlock()
-	if _, err := a.AllocateFromRange(PortRange{Start: 42050, End: 42050}, nil); err == nil {
-		t.Fatal("expected exhaustion error")
+	port, err := pickFreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := PortRange{Start: port, End: port}
+	first := &workspaceScript{WorkspaceID: "a", Name: "dev"}
+	second := &workspaceScript{WorkspaceID: "b", Name: "dev"}
+	first.Port, err = a.AllocateFromRange(first, window, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Port != port {
+		t.Fatalf("first allocation: %d", first.Port)
+	}
+	if _, err := a.AllocateFromRange(second, window, 0); err == nil {
+		t.Fatal("expected exhaustion before bind")
+	}
+	a.release(first, first.Port)
+	second.Port, err = a.AllocateFromRange(second, window, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Port != port {
+		t.Fatalf("second allocation: %d", second.Port)
+	}
+	a.release(first, first.Port)
+	if _, err := a.AllocateFromRange(first, window, 0); err == nil {
+		t.Fatal("stale release lost the new owner")
 	}
 }
 
@@ -101,5 +101,33 @@ func TestAllocatePortFromScriptValidates(t *testing.T) {
 	}
 	if _, err := AllocatePortFromScript(t.Context(), portScriptHelperCommand("fail"), scratch, "web", "w1", "main"); err == nil {
 		t.Fatal("a failing script must be reported")
+	}
+}
+
+func TestAllocateFromRangeSkipsReservation(t *testing.T) {
+	a := newServicePortAllocator()
+	// Hold one ephemeral port while finding a distinct second candidate.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := ln.Addr().(*net.TCPAddr).Port
+	right, err := pickFreePort()
+	ln.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := PortRange{Start: min(left, right), End: max(left, right)}
+	first, err := a.AllocateFromRange(&workspaceScript{Name: "api"}, window, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := a.AllocateFromRange(&workspaceScript{Name: "web"}, window, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	advanced := second > first && second <= window.End
+	if !advanced {
+		t.Fatalf("range failed to advance past %d: got %d", first, second)
 	}
 }
