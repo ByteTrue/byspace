@@ -71,9 +71,12 @@ export function createWebSocketTransportFactory(factory: WebSocketFactory): Daem
         try {
           // Browsers throw on reserved codes such as 1001, leaving the old socket open.
           // Node's ws also exposes addEventListener, but accepts protocol close codes.
-          const native = factory === nativeWebSocketFactory || typeof ws.on === "function";
-          const sendable = code === undefined || code === 1000 || (code >= 3000 && code <= 4999);
-          ws.close(native || sendable ? code : 1000, closeReason(reason));
+          const isNative = factory === nativeWebSocketFactory || typeof ws.on === "function";
+          const isBrowserAllowed =
+            code === undefined || code === 1000 || (code >= 3000 && code <= 4999);
+          const outgoingCode = isNative || isBrowserAllowed ? code : 1000;
+          const outgoingReason = closeReason(reason);
+          ws.close(outgoingCode, outgoingReason);
         } finally {
           if (typeof ws.on !== "function" && typeof ws.addEventListener !== "function") {
             suppressEarlyCloseError();
