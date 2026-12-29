@@ -13,7 +13,12 @@ import (
 )
 
 func TestServerStatsTracksConnectionsAndBytes(t *testing.T) {
-	srv := NewServer(Options{})
+	received := make(chan struct{}, 1)
+	srv := NewServer(Options{ObserveFrame: func(conn Connection) {
+		if conn.Role() == "client" {
+			received <- struct{}{}
+		}
+	}})
 	httpSrv := httptest.NewServer(srv)
 	defer httpSrv.Close()
 	metricsSrv := httptest.NewServer(srv.StatsHandler())
@@ -27,12 +32,16 @@ func TestServerStatsTracksConnectionsAndBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Read the initial sync before connecting the client. The subsequent
+	// connected frame then proves that the sync write has been counted.
+	if _, _, err := serverWS.Read(ctx); err != nil {
+		t.Fatal(err)
+	}
 	clientWS, _, err := websocket.Dial(ctx, wsBase+"&role=client", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Drain the server control frame emitted on client connect so bytesOut is observed.
 	if _, _, err := serverWS.Read(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +49,11 @@ func TestServerStatsTracksConnectionsAndBytes(t *testing.T) {
 	const payload = "ping-stats"
 	if err := clientWS.Write(ctx, websocket.MessageText, []byte(payload)); err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case <-received:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 	resp, err := http.Get(metricsSrv.URL + "/metrics")
 	if err != nil {

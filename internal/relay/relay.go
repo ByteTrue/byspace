@@ -148,6 +148,17 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The upgrade and closing a replaced peer can both block across ID reuse.
+	// Bind the incoming data handler before either can yield to a new client.
+	var lifetime <-chan struct{}
+	if conn.meta.ServerData() {
+		s.mu.Lock()
+		existing := s.rooms[conn.RoomKey()]
+		s.mu.Unlock()
+		if existing != nil {
+			lifetime = existing.lifetime(conn.ConnectionID())
+		}
+	}
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true,
 	})
@@ -163,8 +174,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	peer := &peerConn{ws: ws, conn: conn, bytesOut: &s.bytesOut}
 	router := Router{}
 
-	router.BeforeRegister(room, conn)
-	if !room.add(r.Context(), peer, conn.Tags()) {
+	if conn.meta.ServerControl() {
+		router.BeforeRegister(room, conn)
+	}
+	if !room.add(r.Context(), peer, conn.Tags(), lifetime) {
 		return
 	}
 	s.activeConns.Add(1)
@@ -226,7 +239,7 @@ type sessionRoom struct {
 	tagged    map[string][]Peer
 	frames    *frameBuffer
 	conns     int
-	departing map[string]chan struct{}
+	lifetimes map[string]chan struct{}
 }
 
 func newSessionRoom() *sessionRoom {
@@ -235,18 +248,17 @@ func newSessionRoom() *sessionRoom {
 	return &sessionRoom{
 		tagged:    make(map[string][]Peer),
 		frames:    frames,
-		departing: make(map[string]chan struct{}),
+		lifetimes: make(map[string]chan struct{}),
 	}
 }
 
 // add registers a peer unless the room is at its socket cap. The check and the increment share one
 // lock acquisition: checking first and adding later let concurrent handshakes all pass at conns-1
 // and overshoot the cap by the number in flight.
-func (r *sessionRoom) add(ctx context.Context, p Peer, tags []string) bool {
+func (r *sessionRoom) add(ctx context.Context, p Peer, tags []string, lifetime <-chan struct{}) bool {
 	cid := p.ConnectionID()
 	r.frames.mu.Lock()
-	departed := r.departing[cid] != nil && slices.Contains(tags, "server")
-	if departed {
+	if slices.Contains(tags, "server") && !r.replaceDataLocked(cid, lifetime) {
 		r.frames.mu.Unlock()
 		p.Close(StatusGoingAway, "Client disconnected")
 		return false
@@ -260,7 +272,12 @@ func (r *sessionRoom) add(ctx context.Context, p Peer, tags []string) bool {
 	// Reserve capacity, but don't publish a reused ID to connected or sync
 	// until the previous disconnected notification has left the room.
 	if slices.Contains(tags, "client") {
-		for done := r.departing[cid]; done != nil; done = r.departing[cid] {
+		for len(r.tagged["client:"+cid]) == 0 {
+			done := r.lifetimes[cid]
+			if done == nil {
+				r.lifetimes[cid] = make(chan struct{})
+				break
+			}
 			r.frames.mu.Unlock()
 			select {
 			case <-done:
@@ -285,6 +302,32 @@ func (r *sessionRoom) add(ctx context.Context, p Peer, tags []string) bool {
 	return true
 }
 
+func (r *sessionRoom) lifetime(cid string) <-chan struct{} {
+	r.frames.mu.Lock()
+	defer r.frames.mu.Unlock()
+	return r.lifetimes[cid]
+}
+
+// Check before taking the replacement snapshot and again before publication.
+// The channel identifies the entire group of concurrent client sockets.
+func (r *sessionRoom) replaceDataLocked(cid string, lifetime <-chan struct{}) bool {
+	eligible := func() bool {
+		departing := lifetime != nil && len(r.tagged["client:"+cid]) == 0
+		return !departing && r.lifetimes[cid] == lifetime
+	}
+	if !eligible() {
+		return false
+	}
+	old := slices.Clone(r.tagged["server:"+cid])
+	if len(old) == 0 {
+		return true
+	}
+	r.frames.mu.Unlock()
+	closeReplacedPeers(old)
+	r.frames.mu.Lock()
+	return eligible()
+}
+
 func (r *sessionRoom) remove(p Peer) {
 	cid := p.ConnectionID()
 	r.frames.mu.Lock()
@@ -306,13 +349,11 @@ func (r *sessionRoom) remove(p Peer) {
 		delete(r.frames.attaching, cid)
 		servers := r.tagged["server:"+cid]
 		delete(r.tagged, "server:"+cid)
-		done := make(chan struct{})
-		r.departing[cid] = done
 		r.frames.mu.Unlock()
 		clientGone(context.Background(), r, cid, servers)
 		r.frames.mu.Lock()
-		delete(r.departing, cid)
-		close(done)
+		close(r.lifetimes[cid])
+		delete(r.lifetimes, cid)
 		r.frames.mu.Unlock()
 		return
 	}

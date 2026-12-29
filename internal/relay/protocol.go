@@ -141,11 +141,11 @@ func parseWSQuery(q url.Values) (connMeta, string) {
 // run before the new peer is registered, or it would close itself.
 func (Router) closeReplaced(room Room, meta connMeta) {
 	if meta.ServerControl() {
-		closeTagged(room, "server-control", StatusPolicyViolation, "Replaced by new connection")
+		closeReplacedPeers(room.Peers("server-control"))
 		return
 	}
 	if meta.ServerData() {
-		closeTagged(room, "server:"+meta.ConnectionID, StatusPolicyViolation, "Replaced by new connection")
+		closeReplacedPeers(room.Peers("server:" + meta.ConnectionID))
 	}
 }
 
@@ -240,9 +240,9 @@ func serverGone(clients []Peer) {
 	}
 }
 
-func closeTagged(room Room, tag string, code StatusCode, reason string) {
-	for _, peer := range room.Peers(tag) {
-		peer.Close(code, reason)
+func closeReplacedPeers(peers []Peer) {
+	for _, peer := range peers {
+		peer.Close(StatusPolicyViolation, "Replaced by new connection")
 	}
 }
 
