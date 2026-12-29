@@ -366,7 +366,8 @@ describe("selectPrPaneState", () => {
       pipelineStatus: null,
       pipelineId: null,
       pipelineUrl: null,
-      mergeWhenPipelineSucceeds: false,
+      mergeWhenPipelineSucceeds: true,
+      canCancelAutoMerge: true,
     };
     const state = selectPrPaneState({
       ...baseSelectInput,

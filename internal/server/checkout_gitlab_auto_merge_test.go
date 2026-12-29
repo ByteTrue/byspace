@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -24,6 +25,8 @@ func TestCheckoutGitLabAutoMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := newWorktreeArchiveTestServer(t)
+	// Keep background MR status polls out of the per-request forge call log.
+	srv.resolvePRTarget = func(context.Context, string) *workspace.PRPollTarget { return nil }
 	topic := createTestWorktree(t, srv)
 	root := workspace.WorktreeMainRepoRoot(t.Context(), topic)
 	runGitOut(t, root, "remote", "add", "origin", glRepo+".git")
