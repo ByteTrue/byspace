@@ -238,7 +238,7 @@ type sessionRoom struct {
 
 func newSessionRoom() *sessionRoom {
 	frames := newFrameBuffer()
-	frames.attaching = make(map[string]Peer)
+	frames.attaching = make(map[string]*destination)
 	return &sessionRoom{
 		tagged:    make(map[string][]Peer),
 		frames:    frames,
@@ -276,7 +276,7 @@ func (r *sessionRoom) add(ctx context.Context, p Peer, tags []string) bool {
 	for _, tag := range tags {
 		r.tagged[tag] = append(r.tagged[tag], p)
 		if tag == "server:"+cid {
-			r.frames.registerLocked(cid, p)
+			r.frames.registerLocked(ctx, cid, p)
 		}
 	}
 	return true

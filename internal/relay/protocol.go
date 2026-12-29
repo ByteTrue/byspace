@@ -313,7 +313,7 @@ type frameBuffer struct {
 	total  int
 	// The concurrent Go registry records a socket before Connected can run.
 	// Worker registration is synchronous and has no stable Peer wrappers.
-	attaching map[string]Peer
+	attaching map[string]*destination
 }
 
 func newFrameBuffer() *frameBuffer {
@@ -408,9 +408,19 @@ func (b *frameBuffer) forward(ctx context.Context, room Room, cid string, client
 	// Elect before lookup so neither an arrival nor an attach can overtake f.
 	q := &deliveryQueue{sending: true, pending: []rawFrame{f}, borrowedFrom: client}
 	b.queues[cid] = q
+	// Registration makes the socket eligible immediately. Claim it once,
+	// so its delayed Connected cannot retry its own failed direct write.
+	if target := b.attaching[cid]; target != nil {
+		q.target = target
+		delete(b.attaching, cid)
+	}
 	// A concurrent removal invalidates the snapshot, but a surviving
 	// sibling can still carry the frame. An attach supplies its own target.
-	for b.queues[cid] == q && q.target == nil && b.attaching[cid] == nil {
+	for {
+		needsLookup := b.queues[cid] == q && q.target == nil
+		if !needsLookup {
+			break
+		}
 		lookup := &destination{ctx: ctx}
 		q.target = lookup
 		b.mu.Unlock()
@@ -425,15 +435,22 @@ func (b *frameBuffer) forward(ctx context.Context, room Room, cid string, client
 
 // The Go registry calls these transitions under the room lock. A delayed
 // Connected cannot take over a newer peer's drain.
-func (b *frameBuffer) registerLocked(cid string, peer Peer) {
-	b.attaching[cid] = peer
-	if q := b.queues[cid]; q != nil {
-		q.target = nil
+func (b *frameBuffer) registerLocked(ctx context.Context, cid string, peer Peer) {
+	target := &destination{ctx, []Peer{peer}}
+	q := b.queues[cid]
+	active := q != nil && q.sending
+	if active {
+		q.target = target
+		delete(b.attaching, cid)
+		return
 	}
+	b.attaching[cid] = target
 }
 
 func (b *frameBuffer) unregisterLocked(cid string, peer Peer) {
-	if b.attaching[cid] == peer {
+	registration := b.attaching[cid]
+	stillRegistering := registration != nil && registration.peers[0] == peer
+	if stillRegistering {
 		delete(b.attaching, cid)
 	}
 	q := b.queues[cid]
@@ -450,8 +467,10 @@ func (b *frameBuffer) unregisterLocked(cid string, peer Peer) {
 
 func (b *frameBuffer) attach(ctx context.Context, cid string, peer Peer) {
 	b.mu.Lock()
+	target := b.attaching[cid]
 	if b.attaching != nil {
-		if b.attaching[cid] != peer {
+		stale := target == nil || target.peers[0] != peer
+		if stale {
 			b.mu.Unlock()
 			return
 		}
@@ -467,7 +486,10 @@ func (b *frameBuffer) attach(ctx context.Context, cid string, peer Peer) {
 		b.mu.Unlock()
 		return
 	}
-	q.target = &destination{ctx, []Peer{peer}}
+	if target == nil {
+		target = &destination{ctx, []Peer{peer}}
+	}
+	q.target = target
 	if q.sending {
 		b.mu.Unlock()
 		return
