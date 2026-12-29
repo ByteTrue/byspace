@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import type { Locator } from "@playwright/test";
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { expect, test, type Page } from "../fixtures";
@@ -23,15 +24,12 @@ async function observeAccountChanges(page: Page) {
       if (!card) return;
       const text = card.textContent ?? "";
       const path = location.pathname;
-      if (
-        path.endsWith("/account-south") &&
-        (!text.includes("Birch South") || card.querySelector("img"))
-      ) {
-        mismatches.add(`South: ${text}`);
-      }
-      if (path.endsWith("/account-north") && !text.includes("Aster North")) {
-        mismatches.add(`North: ${text}`);
-      }
+      const hasSouthIdentity = text.includes("Birch South") && !card.querySelector("img");
+      const hasNorthIdentity = text.includes("Aster North") && !text.includes("Birch South");
+      const isWrongSouth = path.endsWith("/account-south") && !hasSouthIdentity;
+      const isWrongNorth = path.endsWith("/account-north") && !hasNorthIdentity;
+      if (isWrongSouth) mismatches.add(`South: ${text}`);
+      if (isWrongNorth) mismatches.add(`North: ${text}`);
     });
     observer.observe(document.body, {
       childList: true,
@@ -116,7 +114,7 @@ export async function checkSavedHostAccount(page: Page, back: Locator) {
       await expect(card).toContainText("Aster North");
       await expect(card.locator("img")).toBeVisible();
       const previousCard = await card.elementHandle();
-      if (!previousCard) throw new Error("Expected the Owner card before restarting North");
+      assert.ok(previousCard, "Expected the Owner card before restarting North");
       await Promise.all([host.restart(), previousCard.waitForElementState("hidden")]);
       await expect(card).toContainText("Aster North", { timeout: 30000 });
       await expect(card.locator("img")).toHaveAttribute(

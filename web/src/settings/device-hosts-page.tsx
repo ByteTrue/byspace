@@ -291,7 +291,8 @@ export function HostsSection({
 
 function SignedInAccountSection({ serverId }: { serverId: string }) {
   const snapshot = useHostRuntimeSnapshot(serverId);
-  if (snapshot?.connectionStatus !== "online" || !snapshot.daemonConnection) return null;
+  if (snapshot?.connectionStatus !== "online") return null;
+  if (!snapshot.daemonConnection) return null;
   return (
     <SignedInAccountCard
       serverId={serverId}
@@ -301,22 +302,20 @@ function SignedInAccountSection({ serverId }: { serverId: string }) {
   );
 }
 
-function SignedInAccountCard({
-  serverId,
-  connection,
-  epoch,
-}: {
+interface SignedInAccountCardProps {
   serverId: string;
   connection: DaemonConnection;
   epoch: number;
-}) {
+}
+
+function SignedInAccountCard({ serverId, connection, epoch }: SignedInAccountCardProps) {
   const { t } = useTranslation();
   // The session summary omits currentAccount. Read the live handshake, which resets on reconnect.
-  const info = useSyncExternalStore(
+  const serverInfo = useSyncExternalStore(
     useCallback((notify: () => void) => connection.host.on("status", notify), [connection]),
     () => connection.mcp.getLastServerInfoMessage(),
   );
-  const account = info?.serverId === serverId ? info.currentAccount : undefined;
+  const account = serverInfo?.serverId === serverId ? serverInfo.currentAccount : undefined;
   const avatarKey = [
     "signed-in-avatar",
     serverId,
@@ -333,21 +332,16 @@ function SignedInAccountCard({
     retry: false,
     queryFn: async () => {
       if (!account?.avatarRevision) return null;
-      const result = await connection.getAccessAccountAvatar(account.id);
-      if (result.accountId !== account.id || result.avatarRevision !== account.avatarRevision)
-        return null;
-      return result.avatar;
+      const avatarResponse = await connection.getAccessAccountAvatar(account.id);
+      const isCurrentAvatar =
+        avatarResponse.accountId === account.id &&
+        avatarResponse.avatarRevision === account.avatarRevision;
+      return isCurrentAvatar ? avatarResponse.avatar : null;
     },
   });
-  const owner = account?.id === "owner" || info?.permissions?.includes("access.manage");
-  const roleBadge = useMemo(
-    () => (
-      <Badge variant="secondary">
-        {owner ? t("devices.access.roleOwner") : t("devices.access.roleCollaborator")}
-      </Badge>
-    ),
-    [owner, t],
-  );
+  const isOwner = account?.id === "owner" || serverInfo?.permissions?.includes("access.manage");
+  const roleKey = isOwner ? "devices.access.roleOwner" : "devices.access.roleCollaborator";
+  const roleBadge = useMemo(() => <Badge variant="secondary">{t(roleKey)}</Badge>, [roleKey, t]);
   const avatarIdentity = JSON.stringify(avatarKey);
   const leading = useMemo(
     () => (
