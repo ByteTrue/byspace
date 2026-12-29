@@ -448,6 +448,44 @@ function tunnelRowText(): string {
 }
 
 describe("server settings", () => {
+  it("shows the stopped server and empty access when changes beat both snapshots", () => {
+    const { model } = recordingModel({
+      observeMcpServerStatus: () => ({
+        subscribe(observer) {
+          observer.update({
+            type: "mcp_server.status.changed",
+            payload: {
+              subscriptionId: "status",
+              status: fakeStatus({ enabled: false, mcpUrls: [] }),
+            },
+          });
+          observer.snapshot({ status: fakeStatus() }, "status");
+          return () => {};
+        },
+        release: async () => {},
+      }),
+      observeMcpServerAccess: () => ({
+        subscribe(observer) {
+          observer.update({
+            type: "mcp_server.access.changed",
+            payload: { subscriptionId: "access", credentials: [], approvals: [] },
+          });
+          observer.snapshot(
+            { credentials: [fakeCredential()], approvals: [fakeApproval()] },
+            "access",
+          );
+          return () => {};
+        },
+        release: async () => {},
+      }),
+    });
+    mount(<McpServerSettings serverId="srv" model={model} />);
+    expect(byTestId("mcp-server-status").textContent).toContain("Stopped");
+    expect(byTestId("mcp-server-urls").textContent).toContain("Turn on MCP Server to get a URL");
+    expect(byTestId("mcp-server-credentials").textContent).toBe("No tokens or sign-ins yet.");
+    expect(model.getSnapshot()).toMatchObject({ prompt: null });
+  });
+
   it("withdraws the credential confirmation when the host goes offline", async () => {
     const { model, disconnect } = recordingModel({
       observeMcpServerAccess: () => ({

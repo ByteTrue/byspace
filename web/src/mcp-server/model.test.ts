@@ -249,14 +249,100 @@ describe("MCP Server model", () => {
     stop();
   });
 
+  it("never publishes a resolved approval or revoked credential from a late access snapshot", async () => {
+    const client = new FakeClient();
+    const model = createMcpServerModel(fakeHost(client));
+    const prompts: string[] = [];
+    const stop = model.subscribe(() => {
+      const state = model.getSnapshot();
+      if (state.host === "online" && state.prompt) prompts.push(state.prompt.id);
+    });
+    client.access.update(accessChanged([fakeApproval()]));
+    client.access.update(accessChanged([]));
+    client.access.update({
+      type: "mcp_server.access.changed",
+      payload: {
+        subscriptionId: "old",
+        credentials: [fakeCredential()],
+        approvals: [fakeApproval()],
+      },
+    });
+    expect(model.getSnapshot()).toMatchObject({ access: { kind: "loading" }, prompt: null });
+    client.access.snapshot({ credentials: [fakeCredential()], approvals: [fakeApproval()] });
+    expect(prompts).toEqual([]);
+    expect(model.getSnapshot()).toMatchObject({
+      access: { kind: "ready", value: { credentials: [], approvals: [] } },
+    });
+    await expect(model.deny("approval-1")).rejects.toThrow(McpServerUnavailableError);
+    await expect(model.revoke("cred-1")).rejects.toThrow(McpServerUnavailableError);
+    expect(client.decisions).toEqual([]);
+    client.access.update(accessChanged([fakeApproval("new")]));
+    expect(model.getSnapshot()).toMatchObject({ prompt: { id: "new" } });
+    stop();
+  });
+
+  it("keeps an early disabled status over a late URL and ignores retired callbacks", () => {
+    const client = new FakeClient();
+    const host = fakeHost(client);
+    const model = createMcpServerModel(host);
+    const urls: string[] = [];
+    const stop = model.subscribe(() => {
+      const state = model.getSnapshot();
+      if (state.host === "online" && state.status.kind === "ready")
+        urls.push(...state.status.value.mcpUrls);
+    });
+    const retired = client.status.observer;
+    const changed = (subscriptionId: string, status: McpServerStatus): SessionOutboundMessage => ({
+      type: "mcp_server.status.changed",
+      payload: { subscriptionId, status },
+    });
+    host.reconnect();
+    const disabled = fakeStatus({ enabled: false, mcpUrls: [] });
+    client.status.update(changed("current", disabled));
+    client.status.update(changed("old", fakeStatus()));
+    retired?.update(changed("current", fakeStatus()));
+    expect(model.getSnapshot()).toMatchObject({ status: { kind: "loading" } });
+    client.status.snapshot({ status: fakeStatus() }, "current");
+    retired?.snapshot({ status: fakeStatus() }, "current");
+    client.status.update(changed("old", fakeStatus()));
+    expect(urls).toEqual([]);
+    expect(model.getSnapshot()).toMatchObject({ status: { kind: "ready", value: disabled } });
+    client.status.update(changed("current", fakeStatus()));
+    expect(urls).toEqual(fakeStatus().mcpUrls);
+    stop();
+  });
+
+  it("withholds ambiguous access after too many early IDs and accepts a clean retry", async () => {
+    const client = new FakeClient();
+    const model = createMcpServerModel(fakeHost(client));
+    const stop = model.subscribe(() => {});
+    for (let i = 0; i < 9; i++) {
+      client.access.update({
+        type: "mcp_server.access.changed",
+        payload: { subscriptionId: String(i), credentials: [], approvals: [] },
+      });
+    }
+    client.access.snapshot({ credentials: [], approvals: [fakeApproval()] }, "0");
+    expect(model.getSnapshot()).toMatchObject({ access: { kind: "error" }, prompt: null });
+    await expect(model.deny("approval-1")).rejects.toThrow(McpServerUnavailableError);
+    model.retry();
+    client.access.snapshot({ credentials: [], approvals: [fakeApproval("fresh")] }, "replacement");
+    expect(model.getSnapshot()).toMatchObject({ prompt: { id: "fresh" } });
+    expect(client.decisions).toEqual([]);
+    stop();
+  });
+
   it("waits for the new access snapshot before accepting broadcasts on the replacement observer", () => {
     const client = new FakeClient();
     const host = fakeHost(client);
     const model = createMcpServerModel(host);
     const stop = model.subscribe(() => {});
-    client.access.snapshot({ credentials: [], approvals: [fakeApproval()] });
+    client.access.snapshot({ credentials: [], approvals: [fakeApproval()] }, "previous");
     host.reconnect();
-    client.access.update(accessChanged([fakeApproval()]));
+    client.access.update({
+      type: "mcp_server.access.changed",
+      payload: { subscriptionId: "previous", credentials: [], approvals: [fakeApproval()] },
+    });
     expect(model.getSnapshot()).toMatchObject({ access: { kind: "loading" }, prompt: null });
     client.access.snapshot({ credentials: [], approvals: [] });
     expect(model.getSnapshot()).toMatchObject({ access: { kind: "ready" }, prompt: null });

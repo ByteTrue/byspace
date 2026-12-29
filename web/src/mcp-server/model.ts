@@ -8,7 +8,7 @@ import type {
 } from "@/protocol/messages";
 import type { TunnelProviderInfo } from "@/protocol/tunnels";
 
-/** A daemon subscription as the client hands it out: a snapshot, then change messages. */
+/** The initial snapshot and subscription changes can arrive in either order. */
 export interface McpServerObservation<Snapshot> {
   subscribe(observer: {
     snapshot(snapshot: Snapshot, subscriptionId: string): void;
@@ -176,50 +176,53 @@ export function createMcpServerModel(host: McpServerHost) {
     });
   };
 
-  // A replacement listener may receive an old broadcast even after its own snapshot.
-  // The attempt rejects callbacks from released listeners. The ID rejects stale broadcasts.
-  function watchStatus(status: McpServerObservation<{ status: McpServerStatus }>) {
+  // The daemon captures the snapshot before sending it. A full replacement can arrive
+  // first, but only the response tells us which subscription belongs to this attempt.
+  function watch<T, Value>(
+    observation: McpServerObservation<T>,
+    change: (message: SessionOutboundMessage) => (T & { subscriptionId: string }) | null,
+    select: (snapshot: T) => Value,
+    publishLoad: (load: McpServerLoad<Value>) => void,
+  ) {
     const started = attempt;
     let id: string | null = null;
-    return status.subscribe({
+    const early = new Map<string, T>();
+    let failed = false;
+    function error(reason: unknown) {
+      if (started !== attempt || failed) return;
+      failed = true;
+      early.clear();
+      publishLoad({ kind: "error", message: errorMessage(reason) });
+    }
+    const off = observation.subscribe({
       snapshot(snapshot, subscriptionId) {
-        if (started !== attempt) return;
+        if (started !== attempt || failed) return;
         id = subscriptionId;
-        update({ status: { kind: "ready", value: snapshot.status } });
+        const value = early.get(id) ?? snapshot;
+        early.clear();
+        publishLoad({ kind: "ready", value: select(value) });
       },
       update(message) {
-        if (started !== attempt || message.type !== "mcp_server.status.changed") return;
-        if (message.payload.subscriptionId === id)
-          update({ status: { kind: "ready", value: message.payload.status } });
+        if (started !== attempt || failed) return;
+        const payload = change(message);
+        if (!payload) return;
+        if (id === null) {
+          // Fail closed on excessive competing IDs instead of evicting a possible current update.
+          if (!early.has(payload.subscriptionId) && early.size >= 8) {
+            error(new McpServerUnavailableError());
+            return;
+          }
+          early.set(payload.subscriptionId, payload);
+        } else if (payload.subscriptionId === id) {
+          publishLoad({ kind: "ready", value: select(payload) });
+        }
       },
-      error(error) {
-        id = null;
-        if (started === attempt)
-          update({ status: { kind: "error", message: errorMessage(error) } });
-      },
+      error,
     });
-  }
-
-  function watchAccess(access: McpServerObservation<McpServerAccess>) {
-    const started = attempt;
-    let id: string | null = null;
-    return access.subscribe({
-      snapshot(snapshot, subscriptionId) {
-        if (started !== attempt) return;
-        id = subscriptionId;
-        update({ access: { kind: "ready", value: toAccess(snapshot) } });
-      },
-      update(message) {
-        if (started !== attempt || message.type !== "mcp_server.access.changed") return;
-        if (message.payload.subscriptionId === id)
-          update({ access: { kind: "ready", value: toAccess(message.payload) } });
-      },
-      error(error) {
-        id = null;
-        if (started === attempt)
-          update({ access: { kind: "error", message: errorMessage(error) } });
-      },
-    });
+    return () => {
+      early.clear();
+      off();
+    };
   }
 
   function observe({ client: observed, mayRead }: NonNullable<typeof session>): () => void {
@@ -239,8 +242,23 @@ export function createMcpServerModel(host: McpServerHost) {
       handles.push(status);
       const access = mayRead ? observed.observeMcpServerAccess() : null;
       if (access) handles.push(access);
-      unsubscribe.push(watchStatus(status));
-      if (access) unsubscribe.push(watchAccess(access));
+      unsubscribe.push(
+        watch(
+          status,
+          (message) => (message.type === "mcp_server.status.changed" ? message.payload : null),
+          (snapshot) => snapshot.status,
+          (load) => update({ status: load }),
+        ),
+      );
+      if (access)
+        unsubscribe.push(
+          watch(
+            access,
+            (message) => (message.type === "mcp_server.access.changed" ? message.payload : null),
+            toAccess,
+            (load) => update({ access: load }),
+          ),
+        );
       return cleanup;
     } catch (error) {
       cleanup();
