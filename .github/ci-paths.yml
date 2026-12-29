@@ -3,9 +3,8 @@
 # entries execute every contract regardless of these paths, while main pushes
 # route exactly like pull requests.
 #
-# Release pushes include the lockfile. Run the full suite immediately so the tag
-# gate can reuse that one run, even when the only changes are version numbers.
-# CI workflow changes also need to prove every matrix job before merging.
+# During Windows-first development these changes run every daily check.
+# Release candidates still need a separate full dispatch on the same SHA.
 workspace:
   - "package-lock.json"
   - ".github/workflows/ci.yml"

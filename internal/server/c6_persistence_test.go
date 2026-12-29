@@ -254,7 +254,8 @@ func TestRetiredAgentCannotOverwriteDurableTransition(t *testing.T) {
 	for _, retirement := range []string{"delete", "archive", "switch"} {
 		for _, event := range []string{"sync", "byspace_turn_completed", "byspace_turn_canceled"} {
 			t.Run(retirement+"/"+event, func(t *testing.T) {
-				srv := newTestServer(t, t.TempDir())
+				// Keep the zero-frame assertion independent of provider catalog warmup broadcasts.
+				srv := newFactoryTestServer(t, t.TempDir())
 				rec := store.AgentRecord{
 					ID: "retiring", Provider: "mock", Cwd: t.TempDir(), LastStatus: "running",
 					Persistence: &store.AgentPersistenceHandle{Provider: "mock", SessionID: "before", NativeHandle: "before"},
@@ -567,7 +568,7 @@ func TestAssignChiefSessionKeyWriteFailureDoesNotAdvanceState(t *testing.T) {
 
 func TestArchiveWriteFailureKeepsRuntimeAndEmitsNothing(t *testing.T) {
 	home := t.TempDir()
-	srv := newTestServer(t, home)
+	srv := newAttentionTestServer(t, home)
 	cwd := t.TempDir()
 	id := "archive-failure"
 	rec := store.AgentRecord{
@@ -700,7 +701,7 @@ func TestSendAgentMessageTimestampWriteFailureDoesNotPrompt(t *testing.T) {
 
 func TestTurnCompletionWriteFailureDoesNotAdvanceOrBroadcast(t *testing.T) {
 	home := t.TempDir()
-	srv := newTestServer(t, home)
+	srv := newAttentionTestServer(t, home)
 	cwd := t.TempDir()
 	id := "turn-completion-failure"
 	session := providers.StartMockSession(providers.MockLaunchOptions{Cwd: cwd})

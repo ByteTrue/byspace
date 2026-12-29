@@ -7,15 +7,11 @@ on:
     branches: [main]
   merge_group:
   workflow_dispatch:
-    inputs:
-      macos_runner:
-        description: macOS runner pool for native tests
-        type: choice
-        default: macos-15-intel
-        options: [macos-15-intel, macos-latest]
 
+# Keep full dispatches separate from pushes. Callers must deduplicate the same
+# SHA because a newer dispatch can still replace a pending one in that group.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
@@ -26,7 +22,8 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      full: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.workspace != 'false' }}
+      full: ${{ steps.full_mode.outcome == 'success' }}
+      all_paths: ${{ steps.full_mode.outcome != 'skipped' || steps.filter.outcome != 'success' || steps.filter.outputs.workspace != 'false' }}
       format: ${{ steps.filter.outputs.format != 'false' }}
       quality: ${{ steps.filter.outputs.quality != 'false' }}
       go: ${{ steps.filter.outputs.go != 'false' }}
@@ -50,15 +47,16 @@ jobs:
         with:
           filters: .github/ci-paths.yml
 
-      # These step names expose the routing decision to read-only job consumers.
+      # Temporary Windows-first daily CI. Workspace changes select every path
+      # but only dispatch and merge queue restore the Linux and Mac suites.
       - name: CI evidence v1 full
         id: full_mode
-        if: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.workspace != 'false' }}
+        if: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' }}
         run: echo "Full CI selected"
 
       - name: CI evidence v1 daily
         if: ${{ steps.full_mode.outcome == 'skipped' }}
-        run: echo "Path-filtered CI selected"
+        run: echo "Windows-first daily CI selected. Linux native, race and Mac tests deferred to full CI."
 
       - name: Validate CI contracts
         run: >-
@@ -69,6 +67,7 @@ jobs:
           scripts/is-main-module.test.mjs
           scripts/release-version-utils.test.mjs
           scripts/release-workflow.test.mjs
+          scripts/ci-concurrency.test.mjs
           scripts/go-server-shard.test.mjs
           scripts/ci-shards.test.mjs
           scripts/sync-release-notes-from-changelog.test.mjs
@@ -77,6 +76,7 @@ jobs:
           scripts/parity-surface.test.mjs
           scripts/mcp-hub-web-vendors.test.mjs
           scripts/relay-worker.test.mjs
+          scripts/publication-gate.test.mjs
           scripts/repo-config.test.mjs
           scripts/run-repo-guards.test.mjs
           scripts/commit-msg-guard.test.mjs
@@ -98,7 +98,7 @@ jobs:
   format:
     name: format
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.format != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.format != 'false') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -134,7 +134,7 @@ jobs:
   lint:
     name: lint
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.quality != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.quality != 'false' || needs.changes.outputs.go != 'false') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -171,10 +171,21 @@ jobs:
           GOOS=js GOARCH=wasm go vet ./workers/relay
           go vet github.com/aymanbagabas/go-pty
 
+      # Keep the shared build checks on Go changes even when Linux suites are deferred.
+      - name: Check the daemon serves the interface it embeds
+        if: needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.go != 'false'
+        run: |
+          npm run build:daemon-web-ui
+          go test ./internal/cli -run TestTheDaemonServesTheInterfaceItEmbeds -count=1
+
+      - name: Compile the relay Worker
+        if: needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.go != 'false'
+        run: GOOS=js GOARCH=wasm go build -o /dev/null ./workers/relay/
+
   typecheck:
     name: typecheck
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.quality != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.quality != 'false') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -204,7 +215,7 @@ jobs:
   go-tests:
     name: go-tests
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.go != 'false') }}
+    if: ${{ !cancelled() && needs.changes.outputs.full == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -243,20 +254,6 @@ jobs:
           other=$(grep -vxF 'github.com/ByteTrue/byspace/internal/server' <<< "$packages")
           go test $other
 
-      # The suite above runs against a binary that embeds no interface, so the test proving the
-      # daemon serves what it embeds has nothing to assert there. This exports the bundle into the
-      # binary and runs that one test for real.
-      - name: Check the daemon serves the interface it embeds
-        run: |
-          npm run build:daemon-web-ui
-          go test ./internal/cli -run TestTheDaemonServesTheInterfaceItEmbeds -count=1
-
-      # workers/relay is behind a js/wasm build tag, so go test ./... never sees
-      # it. Compiling it here is what keeps a broken Worker from reaching main:
-      # the failure would otherwise only show up on the next wrangler deploy.
-      - name: Compile the relay Worker
-        run: GOOS=js GOARCH=wasm go build -o /dev/null ./workers/relay/
-
   go-tests-linux-server:
     name: go-tests (linux-server-${{ matrix.shard }})
     strategy:
@@ -264,7 +261,7 @@ jobs:
       matrix:
         shard: [1, 2]
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.go != 'false') }}
+    if: ${{ !cancelled() && needs.changes.outputs.full == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -307,7 +304,7 @@ jobs:
         # is zero; the server jobs use the one-based indices that follow.
         shard: [race, race-server-1, race-server-2, race-server-3]
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.go != 'false') }}
+    if: ${{ !cancelled() && needs.changes.outputs.full == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -345,9 +342,12 @@ jobs:
   go-tests-macos:
     name: go-tests (macOS)
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.go != 'false') }}
-    runs-on: ${{ inputs.macos_runner == 'macos-latest' && 'macos-latest' || 'macos-15-intel' }}
+    if: ${{ !cancelled() && needs.changes.outputs.full == 'true' }}
+    runs-on: macos-15
     steps:
+      - name: Verify Apple Silicon runner
+        run: test "$(uname -m)" = arm64
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -373,7 +373,7 @@ jobs:
   go-tests-windows:
     name: go-tests (windows-latest, ${{ matrix.shard }})
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.go != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.go != 'false') }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -420,7 +420,7 @@ jobs:
   app-tests:
     name: app-tests
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.app != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.app != 'false') }}
     # Playwright 1.58 has no Chromium build for Ubuntu 26.04, which ubuntu-latest now is.
     runs-on: ubuntu-24.04
     steps:
@@ -448,7 +448,7 @@ jobs:
   build-e2e:
     name: build-e2e
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.browser != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.browser != 'false') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -495,7 +495,7 @@ jobs:
     # surfaces as an instant failure with no jobs and the file path shown instead of the name.
     name: playwright (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [changes, build-e2e]
-    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.browser != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.browser != 'false') }}
     # Playwright 1.58 has no Chromium build for Ubuntu 26.04, which ubuntu-latest now is.
     runs-on: ubuntu-24.04
     strategy:

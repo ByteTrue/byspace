@@ -1,6 +1,7 @@
+import { nativeExecution, workflow as armWorkflow } from "./native-ci.fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,12 +27,25 @@ const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url),
   "",
 );
 
-test("tag builds and native CI avoid the saturated runner pool and expose an alternate runner", () => {
-  for (const workflow of [ci, release]) {
-    assert.match(workflow, /macos-15-intel/);
-    assert.match(workflow, /macos-latest/);
-    assert.match(workflow, /inputs\.macos_runner/);
-  }
+test("the reviewed CI fixture matches the checked-in workflow blob", () => {
+  const blob = createHash("sha1")
+    .update(`blob ${Buffer.byteLength(ci)}\0`)
+    .update(ci)
+    .digest("hex");
+  assert.equal(
+    blob,
+    armWorkflow.sha,
+    "Review CI routing, native commands and jobs before rotating the pin",
+  );
+});
+
+test("native CI runs on Apple Silicon while release builds retain both runner pools", () => {
+  const mac = ci.split("  go-tests-macos:\n")[1].split("\n  go-tests-windows:")[0];
+  assert.match(mac, /^    runs-on: macos-15$/m);
+  assert.ok(mac.includes('test "$(uname -m)" = arm64'));
+  assert.match(release, /macos-15-intel/);
+  assert.match(release, /macos-latest/);
+  assert.match(release, /inputs\.macos_runner/);
 });
 
 test("test builds validate the same six files as publishing builds, without publishing", () => {
@@ -41,10 +55,10 @@ test("test builds validate the same six files as publishing builds, without publ
   assert.match(pack, /name: Publish to GitHub Release\n +if: .*outputs.publish/);
   assert.doesNotMatch(pack.split("steps:")[0], /if: .*outputs.publish/);
 });
-test("release versions run the full suite directly, even with a green parent", () => {
+test("release versions have no shortcut through a green parent", () => {
   assert.doesNotMatch(ci, /release_fast/);
   assert.match(ci, /scripts\/release-workflow\.test\.mjs/);
-  assert.match(ci, /macos_runner/);
+  assert.doesNotMatch(ci, /macos_runner/);
 });
 
 test("the Mac package check uses the version being built for stable and beta", () => {
@@ -231,15 +245,22 @@ test("time overlapping runs once and require exact CI shards and relay checks", 
     path.startsWith("actions/runs/ci/")
       ? { jobs: archived, total_count: archived.length }
       : api(path);
-  await assert.rejects(actions({ api: historical, tag, sha }), /all required jobs/);
-  await actions({ api: historical, tag, sha, expectedJobs: archived.map((job) => job.name) });
-  const report = await actions({ api, tag, sha });
+  await assert.rejects(actions({ legacy: true, api: historical, tag, sha }), /all required jobs/);
+  await actions({
+    legacy: true,
+    api: historical,
+    tag,
+    sha,
+    expectedJobs: archived.map((job) => job.name),
+  });
+  const report = await actions({ legacy: true, api, tag, sha });
   assert.equal(report.tagWorkflowsSeconds, 120);
   assert.equal(report.ciThroughPublishSeconds, 180);
   assert.equal(report.runs[0].jobs[0].durationSeconds, 60);
   const partial = {};
   await assert.rejects(
     actions({
+      legacy: true,
       api: (path) => {
         if (path.includes("/jobs")) throw new Error("HTTP 403");
         return api(path);
@@ -252,10 +273,10 @@ test("time overlapping runs once and require exact CI shards and relay checks", 
   );
   assert.equal(partial.tagWorkflowsSeconds, 120);
   jobs.push(jobs[0]);
-  await assert.rejects(actions({ api, tag, sha }), /all required jobs/);
+  await assert.rejects(actions({ legacy: true, api, tag, sha }), /all required jobs/);
   jobs.pop();
   steps[2].conclusion = "skipped";
-  await assert.rejects(actions({ api, tag, sha }), /Pair a fresh browser/);
+  await assert.rejects(actions({ legacy: true, api, tag, sha }), /Pair a fresh browser/);
 });
 
 test("only a published body from the tagged changelog passes, including GitHub mentions", () => {
@@ -496,6 +517,19 @@ function stageRelease({ t, releaseTag = "v1.2.3" }) {
       mode: 0o700,
     });
   }
+  symlinkSync(process.execPath, join(cwd, "node"));
+  mkdirSync(join(cwd, "scripts"));
+  writeFileSync(
+    join(cwd, "scripts", "verify-full-ci.mjs"),
+    `
+    import {readFileSync} from "node:fs";
+    const state = JSON.parse(readFileSync("service.json", "utf8"));
+    const [flag, sha, ...extra] = process.argv.slice(2);
+    if (flag !== "--sha" || sha !== state.head || extra.length) throw new Error("Invalid CI request");
+    if (state.rejectAfterUpload && state.release?.assets.length === 9)
+      throw new Error("Full CI rejected after upload");
+  `,
+  );
   const serviceFile = join(cwd, "service.json");
   const save = (state) => writeFileSync(serviceFile, JSON.stringify(state));
   const read = () => JSON.parse(readFileSync(serviceFile, "utf8"));
@@ -553,6 +587,19 @@ test(
 );
 
 const linuxOnly = { skip: process.platform !== "linux" };
+
+test("a full CI rejection after all nine uploads leaves the release private", linuxOnly, (t) => {
+  const fixture = stageRelease({ t });
+  fixture.save({ ...fixture.read(), rejectAfterUpload: true });
+  const result = fixture.run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Full CI rejected after upload/);
+  const state = fixture.read();
+  assert.equal(state.release.assets.length, 9);
+  assert.ok(state.release.assets.every((asset) => asset.state === "uploaded"));
+  assert.equal(state.release.draft, true);
+  assert.equal(state.publications, 0);
+});
 
 test("a tag moved during upload cannot publish the staged files", linuxOnly, (t) => {
   const fixture = stageRelease({ t });
@@ -730,11 +777,11 @@ test("coordinated release verification requires successful Docker and publicatio
     ].map((name) => ({ name, conclusion: "success" }));
     return { jobs: [{ name: "deploy", conclusion: "success", steps }], total_count: 1 };
   };
-  await actions({ api, tag, sha, expectedJobs: ["lint"], workflows });
+  await actions({ legacy: true, api, tag, sha, expectedJobs: ["lint"], workflows });
   for (const job of jobs) {
     job.conclusion = "skipped";
     await assert.rejects(
-      actions({ api, tag, sha, expectedJobs: ["lint"], workflows }),
+      actions({ legacy: true, api, tag, sha, expectedJobs: ["lint"], workflows }),
       /Missing successful/,
     );
     job.conclusion = "success";
@@ -888,13 +935,19 @@ test("check the live channel bundle version and relay health independently", asy
   await assert.rejects(verifyWeb(beta, read), /Unhealthy/);
 });
 
-test("CI records full and daily modes from the unchanged routing decision", () => {
+test("only manual and merge queue runs select full CI, even on workspace changes", () => {
   const changes = ci.split("  changes:\n")[1].split("\n  format:\n")[0];
-  const full = changes.match(/^      full: (.+)$/m)[1];
+  const full =
+    "${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' }}";
   assert.equal(
-    full,
-    "${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || steps.filter.outputs.workspace != 'false' }}",
+    changes.match(/^      full: (.+)$/m)[1],
+    "${{ steps.full_mode.outcome == 'success' }}",
   );
+  assert.equal(
+    changes.match(/^      all_paths: (.+)$/m)[1],
+    "${{ steps.full_mode.outcome != 'skipped' || steps.filter.outcome != 'success' || steps.filter.outputs.workspace != 'false' }}",
+  );
+  assert.doesNotMatch(changes, /continue-on-error/);
   assert.deepEqual(changes.match(/^      - name: CI evidence .+$/gm), [
     "      - name: CI evidence v1 full",
     "      - name: CI evidence v1 daily",
@@ -907,4 +960,121 @@ test("CI records full and daily modes from the unchanged routing decision", () =
       "- name: CI evidence v1 daily\n        if: ${{ steps.full_mode.outcome == 'skipped' }}\n",
     ),
   );
+});
+
+test("Windows-first daily runs keep shared checks and defer only the Linux and Mac jobs", () => {
+  const routes = {
+    format: ["format"],
+    lint: ["quality", "go"],
+    typecheck: ["quality"],
+    "go-tests-windows": ["go"],
+    "app-tests": ["app"],
+    "build-e2e": ["browser"],
+    playwright: ["browser"],
+  };
+  function condition(job) {
+    const block = ci.split(`\n  ${job}:\n`)[1].split(/\n  [\w-]+:\n/)[0];
+    return block.match(/^    if: (.+)$/m)[1];
+  }
+  for (const job of ["go-tests", "go-tests-linux-server", "go-tests-race", "go-tests-macos"]) {
+    assert.equal(
+      condition(job),
+      "${{ !cancelled() && needs.changes.outputs.full == 'true' }}",
+      job,
+    );
+  }
+  for (const [job, paths] of Object.entries(routes)) {
+    const gates = ["all_paths", ...paths].map((path) => `needs.changes.outputs.${path} != 'false'`);
+    assert.equal(condition(job), "${{ !cancelled() && (" + gates.join(" || ") + ") }}", job);
+    for (const path of paths) {
+      assert.ok(ci.includes(`      ${path}: \${{ steps.filter.outputs.${path} != 'false' }}`));
+    }
+  }
+  const lint = ci.split("\n  lint:\n")[1].split("\n  typecheck:\n")[0];
+  const goGate =
+    "if: needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.go != 'false'";
+  assert.ok(
+    lint.includes(
+      `${goGate}\n        run: GOOS=js GOARCH=wasm go build -o /dev/null ./workers/relay/`,
+    ),
+  );
+  assert.ok(
+    lint.includes(
+      `${goGate}\n        run: |\n          npm run build:daemon-web-ui\n          go test ./internal/cli -run TestTheDaemonServesTheInterfaceItEmbeds -count=1`,
+    ),
+  );
+});
+
+test("publication requires marked main evidence and a stable run attempt", async () => {
+  const main = {
+    ...runs[0],
+    id: 42,
+    repository: { full_name: "ByteTrue/byspace" },
+    run_attempt: 1,
+    run_started_at: start,
+  };
+  const dispatch = { ...main, event: "workflow_dispatch", id: 43 };
+  const selected = [main, ...runs.slice(1)];
+  const names = releaseJobNames(ci);
+  const jobs = names.map((name, i) => ({
+    name,
+    id: 100 + i,
+    run_attempt: 1,
+    run_id: 42,
+    head_sha: sha,
+    status: "completed",
+    conclusion: "success",
+    runner_id: 7,
+    runner_name: "fixture",
+    created_at: start,
+    started_at: start,
+    completed_at: finish,
+    steps: [{ name: "Run tests", status: "completed", conclusion: "success" }],
+  }));
+  nativeExecution(jobs);
+  const full = structuredClone(jobs);
+  for (const job of full) {
+    job.run_id = 43;
+    job.id += 100;
+  }
+  const api = (path) => {
+    if (path === `contents/.github/workflows/ci.yml?ref=${sha}`) return armWorkflow;
+    if (path.startsWith("actions/runs?"))
+      return { workflow_runs: selected, total_count: selected.length };
+    if (path === "actions/runs/42") return main;
+    if (path === "actions/runs/43") return dispatch;
+    if (path.startsWith("actions/runs/43/attempts/1/jobs?"))
+      return { jobs: full, total_count: full.length };
+    if (path.startsWith("actions/runs/42/attempts/1/jobs?"))
+      return { jobs, total_count: jobs.length };
+    const steps = [
+      "Deploy the release channel",
+      "Verify the deployed relay preserves frame order",
+      "Pair a fresh browser through the deployed relay",
+    ].map((name) => ({ name, conclusion: "success" }));
+    return { jobs: [{ name: "deploy", conclusion: "success", steps }], total_count: 1 };
+  };
+  await assert.rejects(actions({ api, tag, sha }), /CI evidence/);
+  full[0].steps.push(
+    { name: "CI evidence v1 full", status: "completed", conclusion: "success" },
+    { name: "CI evidence v1 daily", status: "completed", conclusion: "skipped" },
+  );
+  jobs[0].steps.push(
+    { name: "CI evidence v1 full", status: "completed", conclusion: "skipped" },
+    { name: "CI evidence v1 daily", status: "completed", conclusion: "success" },
+  );
+  await assert.rejects(actions({ api, tag, sha }), /No successful main CI/);
+  selected.push(dispatch);
+  await actions({ api, tag, sha });
+  function intel(path) {
+    if (path.startsWith("contents/"))
+      return { ...armWorkflow, sha: "52e30a0016bc148838183afe15a24fc9ae597fa5" };
+    return api(path);
+  }
+  await assert.rejects(actions({ api: intel, tag, sha }), {
+    sha,
+    reason: "Unreviewed CI workflow",
+  });
+  const changed = (path) => (path === "actions/runs/42" ? { ...main, run_attempt: 2 } : api(path));
+  await assert.rejects(actions({ api: changed, tag, sha }), /CI evidence/);
 });

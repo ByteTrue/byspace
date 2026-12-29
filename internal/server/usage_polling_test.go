@@ -175,7 +175,7 @@ func TestProviderSwitchJoinsFinalUsageDelivery(t *testing.T) {
 func TestTerminalWriteFailureCancelsProviderUsage(t *testing.T) {
 	for _, kind := range []string{"byspace_turn_completed", "byspace_turn_canceled", "byspace_turn_failed"} {
 		t.Run(kind, func(t *testing.T) {
-			srv := newIsolatedTestServer(t, t.TempDir())
+			srv := newFactoryTestServer(t, t.TempDir())
 			peer := &gatedUsageSession{
 				entered: make(chan context.Context, 1), release: make(chan struct{}),
 				exited: make(chan struct{}), closed: make(chan struct{}),
