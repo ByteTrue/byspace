@@ -80,6 +80,32 @@ func acquireGitSlot(ctx context.Context) (func(), error) {
 	}
 }
 
+// tryAcquireGitSlot admits a process only if it can start immediately.
+// Pull recovery must not queue a destructive command behind other Git work
+// after verifying that the checkout still belongs to the failed pull.
+func tryAcquireGitSlot() (func(), bool) {
+	gitSchedulerOnce.Do(configureGitScheduler)
+	if !gitRateMu.TryLock() {
+		return nil, false
+	}
+	defer gitRateMu.Unlock()
+	now := time.Now()
+	if now.Sub(gitWindowStart) >= time.Second {
+		gitWindowStart = now
+		gitWindowCount = 0
+	}
+	if gitWindowCount >= gitMaxPerSecond {
+		return nil, false
+	}
+	select {
+	case gitSlots <- struct{}{}:
+		gitWindowCount++
+		return sync.OnceFunc(func() { <-gitSlots }), true
+	default:
+		return nil, false
+	}
+}
+
 // positiveEnvInt parses a positive integer from the environment, or returns fallback.
 //
 // A malformed value falls back rather than failing: a typo in an optional tuning variable must
