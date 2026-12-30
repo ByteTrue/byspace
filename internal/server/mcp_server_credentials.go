@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -58,6 +59,8 @@ type mcpCredentialStore struct {
 	homeDir    string
 	now        func() time.Time
 	raw        []json.RawMessage
+	source     []byte
+	loadErr    error
 	lastUsedAt map[string]time.Time
 	listeners  map[int]func()
 	nextSubID  int
@@ -80,13 +83,17 @@ func (s *mcpCredentialStore) path() string {
 
 func (s *mcpCredentialStore) load() {
 	data, err := os.ReadFile(s.path())
-	if err != nil {
-		return
+	if os.IsNotExist(err) {
+		if _, linkErr := os.Lstat(s.path()); os.IsNotExist(linkErr) {
+			return
+		}
 	}
 	var file mcpCredentialFile
-	if err := json.Unmarshal(data, &file); err != nil {
+	if err != nil || json.Unmarshal(data, &file) != nil || file.Version != 1 || file.Credentials == nil {
+		s.loadErr = newMCPServerError("invalid_config", "Cannot read mcp-server-credentials.json. Check permissions, repair the file without restoring revoked credentials and restart the Host.")
 		return
 	}
+	s.source = data
 	s.raw = file.Credentials
 }
 
@@ -176,11 +183,30 @@ func (s *mcpCredentialStore) list() []mcpStoredCredential {
 }
 
 func (s *mcpCredentialStore) saveLocked() error {
+	// Issuance, revocation and last-used updates share this writer. A failed
+	// load or an intervening edit must never become a new credential file.
+	if s.loadErr != nil {
+		return s.loadErr
+	}
+	current, readErr := os.ReadFile(s.path())
+	if s.source == nil && os.IsNotExist(readErr) {
+		if _, err := os.Lstat(s.path()); os.IsNotExist(err) {
+			readErr = nil
+		}
+	}
+	if readErr != nil || (s.source == nil) != (current == nil) || !bytes.Equal(current, s.source) {
+		return newMCPServerError("invalid_config", "mcp-server-credentials.json changed or is unreadable. Check the file and restart the Host.")
+	}
 	data, err := json.MarshalIndent(mcpCredentialFile{Version: 1, Credentials: s.raw}, "", "  ")
 	if err != nil {
 		return err
 	}
-	return home.WriteAtomic(s.path(), append(data, '\n'), 0o600)
+	data = append(data, '\n')
+	if err := home.WriteAtomic(s.path(), data, 0600); err != nil {
+		return err
+	}
+	s.source = data
+	return nil
 }
 
 func hashMCPSecret(secret string) string {

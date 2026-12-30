@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -195,6 +196,14 @@ func (s *Server) loadProviderCatalogCache() {
 		return
 	}
 	gooseFingerprint := gooseCatalogFingerprint(providersFromConfig(cfg))
+	var fallback *providerCatalog
+	var declared []string
+	if len(s.providerCredentials) > 0 {
+		fallback = s.buildCatalog(cfg, nil)
+		for id := range s.providerCredentials {
+			declared = append(declared, id)
+		}
+	}
 	loaded := make(map[string]providerCatalogCacheEntry, len(snapshot.Catalogs))
 	for key, entry := range snapshot.Catalogs {
 		entries, err := decodeProviderCatalogCacheEntries(entry.Entries)
@@ -217,6 +226,18 @@ func (s *Server) loadProviderCatalogCache() {
 				entries = filtered
 			}
 			entry.GooseFingerprint = valid
+		}
+		if fallback != nil {
+			entries = slices.DeleteFunc(entries, func(e map[string]any) bool {
+				id, _ := e["provider"].(string)
+				_, ok := s.providerCredentials[id]
+				return ok
+			})
+			clean := providerCatalogFromEntries(entries, entry.GeneratedAt, entry.MetadataModeProviders)
+			refreshed := mergeProviderCatalogEntries(clean, fallback, declared)
+			entry.Hash, entry.FetchedAt, entry.Compact = refreshed.hash, refreshed.fetchedAt, refreshed.compact
+			entry.MetadataModeProviders = refreshed.metadataModeProviders
+			entries = refreshed.entries
 		}
 		entry.Entries = entries
 		loaded[key] = entry
@@ -393,6 +414,20 @@ func (s *Server) providerCatalogCacheDataLocked(configHash string) ([]byte, bool
 	for key, catalog := range s.providerCatalogs {
 		if catalog == nil || !s.providerCatalogDiscovered[key] {
 			continue
+		}
+		// A private setting can change independently of the saved command.
+		// Never restore a declared provider's observations across generations.
+		if len(s.providerCredentials) > 0 {
+			filtered := slices.DeleteFunc(slices.Clone(catalog.entries), func(entry map[string]any) bool {
+				id, _ := entry["provider"].(string)
+				_, declared := s.providerCredentials[id]
+				return declared
+			})
+			if len(filtered) != len(catalog.entries) {
+				clean := providerCatalogFromEntries(filtered, catalog.generatedAt, cloneMetadataModeProviders(catalog.metadataModeProviders))
+				clean.gooseFingerprint = catalog.gooseFingerprint
+				catalog = clean
+			}
 		}
 		entries, err := encodeProviderCatalogCacheEntries(catalog.entries)
 		if err != nil {

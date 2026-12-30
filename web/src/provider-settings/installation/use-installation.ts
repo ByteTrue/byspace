@@ -1,188 +1,161 @@
-import { useEffect } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useFetchQuery } from "@/data/query";
-import { useHostRuntimeConnection } from "@/runtime/host-runtime";
+import type { DaemonConnection } from "@/daemon/daemon-connection";
+import type { ProviderInstallationOperation } from "@/protocol/generated/domains/agent-payloads.gen";
 
-export type ProviderInstallationOperationKind =
-  | "inspect"
-  | "check"
-  | "get-update"
-  | "update"
-  | "cancel";
-export type ProviderInstallationFailureReason =
-  | "host-disconnected"
-  | "daemon-error"
-  | "missing-response"
-  | "no-operation";
-
-export class ProviderInstallationError extends Error {
-  constructor(
-    readonly operation: ProviderInstallationOperationKind,
-    readonly provider: string,
-    readonly reason: ProviderInstallationFailureReason,
-    message: string,
-    cause?: unknown,
-  ) {
-    super(message, { cause });
-    this.name = "ProviderInstallationError";
-  }
-}
-
-export function useInstallation({
-  serverId,
-  provider,
-  enabled,
-}: {
+export interface InstallationTarget {
   serverId: string;
   provider: string;
-  enabled: boolean;
-}) {
-  const connection = useHostRuntimeConnection(serverId);
+  connection: DaemonConnection;
+  canManage: boolean;
+}
+
+function completedUpdate(operation: ProviderInstallationOperation | null | undefined) {
+  return operation?.status === "succeeded" ? operation.id : null;
+}
+
+// The section remounts this observer when its saved launch or access changes.
+export function useInstallation({ serverId, provider, connection, canManage }: InstallationTarget) {
+  const observer = useId();
   const client = useQueryClient();
-  const key = ["provider-installation", serverId, provider];
-  const inspectionKey = [...key, "inspection"];
-  const checkKey = [...key, "check"];
+  const key = ["provider-installation", serverId, provider, observer];
   const operationKey = [...key, "operation"];
-  const active = enabled && connection !== null;
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      void client.cancelQueries({
+        queryKey: ["provider-installation", serverId, provider, observer],
+      });
+    };
+  }, [client, serverId, provider, observer]);
+
+  const operation = useFetchQuery({
+    queryKey: operationKey,
+    queryFn: async ({ signal }) => {
+      signal.throwIfAborted();
+      const result = await connection.getProviderInstallationUpdate(provider);
+      if (result.error) throw new Error(result.error);
+      return result.operation ?? null;
+    },
+    gcTime: 0,
+    dataShape: "value",
+    staleTimeMs: 0,
+    retry: false,
+    refetchInterval: (query) => (query.state.data?.status === "running" ? 500 : 3000),
+  });
+  // Success invalidates the daemon caches. Read in a fresh query so a pre-update
+  // reply in flight cannot satisfy the new inspection or check.
+  const success = completedUpdate(operation.data);
+  const [completed, setCompleted] = useState<string | null>(null);
+  if (success && success !== completed) setCompleted(success);
+  const inspectionKey = [...key, "inspection", completed];
+  const checkKey = [...key, "check", completed];
+
   async function inspect(refresh: boolean) {
-    if (!connection)
-      throw new ProviderInstallationError(
-        "inspect",
-        provider,
-        "host-disconnected",
-        "Host connection is unavailable",
-      );
     const result = await connection.inspectProviderInstallation({ provider, refresh });
-    if (result.error)
-      throw new ProviderInstallationError("inspect", provider, "daemon-error", result.error);
-    if (!result.installation)
-      throw new ProviderInstallationError(
-        "inspect",
-        provider,
-        "missing-response",
-        "Missing installation response",
-      );
+    if (result.error) throw new Error(result.error);
+    if (!result.installation) throw new Error("Missing installation response");
     return result.installation;
   }
   async function check(refresh: boolean) {
-    if (!connection)
-      throw new ProviderInstallationError(
-        "check",
-        provider,
-        "host-disconnected",
-        "Host connection is unavailable",
-      );
     const result = await connection.checkProviderInstallation({ provider, refresh });
-    if (result.error)
-      throw new ProviderInstallationError("check", provider, "daemon-error", result.error);
-    if (!result.check)
-      throw new ProviderInstallationError(
-        "check",
-        provider,
-        "missing-response",
-        "Missing update check response",
-      );
+    if (result.error) throw new Error(result.error);
+    if (!result.check) throw new Error("Missing update check response");
     return result.check;
   }
+
   const inspection = useFetchQuery({
     queryKey: inspectionKey,
-    queryFn: () => inspect(false),
-    enabled: active,
+    queryFn: ({ signal }) => {
+      signal.throwIfAborted();
+      return inspect(false);
+    },
+    gcTime: 0,
     dataShape: "value",
     staleTimeMs: 0,
     retry: false,
   });
   const checks = useFetchQuery({
     queryKey: checkKey,
-    queryFn: () => check(false),
-    enabled: active && inspection.data?.status === "installed",
-    dataShape: "value",
-    staleTimeMs: 0,
-    retry: false,
-  });
-  const operation = useFetchQuery({
-    queryKey: operationKey,
-    queryFn: async () => {
-      if (!connection)
-        throw new ProviderInstallationError(
-          "get-update",
-          provider,
-          "host-disconnected",
-          "Host connection is unavailable",
-        );
-      const result = await connection.getProviderInstallationUpdate(provider);
-      if (result.error)
-        throw new ProviderInstallationError("get-update", provider, "daemon-error", result.error);
-      return result.operation ?? null;
+    queryFn: ({ signal }) => {
+      signal.throwIfAborted();
+      return check(false);
     },
-    enabled: active,
+    enabled: inspection.data?.status === "installed",
+    gcTime: 0,
     dataShape: "value",
     staleTimeMs: 0,
     retry: false,
-    refetchInterval: (query) => (query.state.data?.status === "running" ? 500 : 3000),
   });
-  const operationId = operation.data?.id;
-  const status = operation.data?.status;
-  useEffect(() => {
-    if (status !== "succeeded") return;
-    void client.invalidateQueries(
-      {
-        queryKey: ["provider-installation", serverId, provider, "inspection"],
-      },
-      { cancelRefetch: false },
+
+  function canRefresh() {
+    const latest = completedUpdate(
+      client.getQueryData<ProviderInstallationOperation | null>(operationKey),
     );
-    void client.invalidateQueries(
-      {
-        queryKey: ["provider-installation", serverId, provider, "check"],
-      },
-      { cancelRefetch: false },
-    );
-  }, [client, operationId, status, serverId, provider]);
+    return mounted.current && (!latest || latest === completed);
+  }
   const refresh = useMutation({
+    retry: false,
     mutationFn: async () => {
-      // fetchQuery otherwise joins an ordinary in-flight read and discards refresh=true.
+      // fetchQuery would otherwise join an ordinary read and discard refresh=true.
       await client.cancelQueries({ queryKey: inspectionKey, exact: true });
-      const installed = await client.fetchQuery({
-        queryKey: inspectionKey,
-        queryFn: () => inspect(true),
-        staleTime: 0,
-      });
-      if (installed.status === "installed") {
+      if (!canRefresh()) return;
+      try {
+        const installed = await client.fetchQuery({
+          queryKey: inspectionKey,
+          queryFn: ({ signal }) => {
+            signal.throwIfAborted();
+            return inspect(true);
+          },
+          staleTime: 0,
+          retry: false,
+        });
+        if (installed.status !== "installed" || !canRefresh()) return;
         await client.cancelQueries({ queryKey: checkKey, exact: true });
-        await client.fetchQuery({ queryKey: checkKey, queryFn: () => check(true), staleTime: 0 });
+        if (!canRefresh()) return;
+        await client.fetchQuery({
+          queryKey: checkKey,
+          queryFn: ({ signal }) => {
+            signal.throwIfAborted();
+            return check(true);
+          },
+          staleTime: 0,
+          retry: false,
+        });
+      } catch (error) {
+        if (canRefresh()) throw error;
       }
     },
   });
+
+  async function observeAfterAction() {
+    if (!mounted.current) return;
+    // A held observation may predate the mutation. Even after a lost reply,
+    // wait for a fresh observation before allowing another explicit attempt.
+    await client.cancelQueries({ queryKey: operationKey, exact: true });
+    if (!mounted.current) return;
+    await client.invalidateQueries({ queryKey: operationKey, exact: true });
+  }
   const update = useMutation({
+    retry: false,
     mutationFn: async () => {
-      if (!connection)
-        throw new ProviderInstallationError(
-          "update",
-          provider,
-          "host-disconnected",
-          "Host connection is unavailable",
-        );
+      if (!mounted.current || !canManage) return;
       const result = await connection.updateProviderInstallation(provider);
-      if (result.error)
-        throw new ProviderInstallationError("update", provider, "daemon-error", result.error);
-      return result.operation ?? null;
+      if (result.error) throw new Error(result.error);
     },
-    onSuccess: (value) => client.setQueryData(operationKey, value),
+    onSettled: observeAfterAction,
   });
   const cancel = useMutation({
-    mutationFn: async () => {
-      if (!connection || !operation.data)
-        throw new ProviderInstallationError(
-          "cancel",
-          provider,
-          connection ? "no-operation" : "host-disconnected",
-          "No update to cancel",
-        );
-      const result = await connection.cancelProviderInstallationUpdate(provider, operation.data.id);
-      if (result.error)
-        throw new ProviderInstallationError("cancel", provider, "daemon-error", result.error);
+    retry: false,
+    mutationFn: async (operationId: string) => {
+      if (!mounted.current || !canManage) return;
+      const result = await connection.cancelProviderInstallationUpdate(provider, operationId);
+      if (result.error) throw new Error(result.error);
     },
-    onSuccess: () => client.invalidateQueries({ queryKey: operationKey }),
+    onSettled: observeAfterAction,
   });
   return { inspection, checks, operation, refresh, update, cancel };
 }

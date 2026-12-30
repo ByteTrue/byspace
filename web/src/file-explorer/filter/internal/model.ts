@@ -35,9 +35,10 @@ export function resolveFileFilterView(input: {
     return { status: "error", message: input.error };
   }
 
-  const matches = input.response
-    ? toFilterMatches(input.response.entries, input.showHiddenFiles)
-    : [];
+  const matches =
+    input.response?.query === input.query
+      ? toFilterMatches(input.response.entries, input.showHiddenFiles)
+      : [];
 
   if (matches.length > 0) {
     return { status: "results", matches };
@@ -56,7 +57,7 @@ function toFilterMatches(
 ): FileFilterMatch[] {
   const matches: FileFilterMatch[] = [];
   for (const entry of entries) {
-    if (!showHiddenFiles && !isExplorerPathVisible(entry.path, showHiddenFiles)) {
+    if (!isExplorerPathVisible(entry.path, showHiddenFiles)) {
       continue;
     }
     const { name, directory } = describeWorkspaceFilePath(entry.path);

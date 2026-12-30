@@ -109,3 +109,32 @@ func TestScopedExplorerDeletesOnlyNestedCopy(t *testing.T) {
 	requireScopedFileBytes(t, filepath.Join(f.dirA, source), "saved")
 	requireScopedFileBytes(t, outside, "private")
 }
+
+func TestScopedExplorerLiteralEntry(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("requires distinct trailing spaces")
+	}
+	f := newSessionScopeFixture(t)
+	const plain = "雪.txt"
+	for _, name := range []string{" 雪.txt ", "   "} {
+		for path, data := range map[string]string{plain: "plain", name: "selected"} {
+			if err := os.WriteFile(filepath.Join(f.dirA, path), []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": "file.explorer.request", "requestId": "read", "mode": "file", "cwd": f.dirA, "path": name})
+		read := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "file.explorer.response", "read")
+		file, _ := read["file"].(map[string]any)
+		if file["path"] != name || file["content"] != "selected" {
+			t.Fatalf("read %q: %+v", name, read)
+		}
+		sendSessionFrame(t, f.ctx, f.scopedWS, map[string]any{"type": "fs.file.write.request", "requestId": "save", "cwd": f.dirA, "path": name, "expectedModifiedAt": file["modifiedAt"], "expectedRevision": file["revision"], "content": "changed"})
+		write := readSessionResponseForRequest(t, f.ctx, f.scopedWS, "fs.file.write.response", "save")
+		result, _ := write["result"].(map[string]any)
+		if result["status"] != "written" {
+			t.Fatalf("save %q: %+v", name, write)
+		}
+		requireScopedFileBytes(t, filepath.Join(f.dirA, name), "changed")
+		requireScopedFileBytes(t, filepath.Join(f.dirA, plain), "plain")
+	}
+}

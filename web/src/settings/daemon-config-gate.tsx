@@ -2,9 +2,27 @@ import { CircleAlert, RotateCw } from "lucide-react";
 import { useCallback, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
+import { DaemonRpcError } from "@/rpc/error";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/ui/alert";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
+
+const recoveryHints = {
+  daemon_config_missing: "settings.host.configRead.missing",
+  daemon_config_empty: "settings.host.configRead.empty",
+  daemon_config_unreadable: "settings.host.configRead.unreadable",
+  daemon_config_malformed: "settings.host.configRead.malformed",
+  daemon_config_auth: "settings.host.configRead.auth",
+  daemon_config_version: "settings.host.configRead.version",
+} as const;
+
+function recoveryHint(error: Error) {
+  const code = error instanceof DaemonRpcError ? error.code : undefined;
+  if (code && Object.hasOwn(recoveryHints, code)) {
+    return recoveryHints[code as keyof typeof recoveryHints];
+  }
+  return "settings.host.configRead.loadErrorHint";
+}
 
 // One read and recovery state per group. Keep mounted forms and their drafts on a failed refresh.
 export function DaemonConfigGate({
@@ -26,7 +44,7 @@ export function DaemonConfigGate({
     <Alert variant="destructive" data-testid="daemon-config-load-error">
       <CircleAlert />
       <AlertTitle>{t("settings.host.configRead.loadErrorTitle")}</AlertTitle>
-      <AlertDescription>{t("settings.host.configRead.loadErrorHint")}</AlertDescription>
+      <AlertDescription>{t(recoveryHint(readError))}</AlertDescription>
       <AlertAction>
         <Button
           variant="outline"

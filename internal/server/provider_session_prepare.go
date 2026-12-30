@@ -86,7 +86,7 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 	if rec.ProviderHistory != nil && rec.ProviderHistory.ContextPending {
 		handoff = rec.ProviderHistory.Context
 	}
-	sess, err := s.startProviderSession(providers.LaunchConfig{
+	launch := providers.LaunchConfig{
 		Provider:         rec.Provider,
 		ProviderConfig:   providerConfig,
 		PiCommand:        s.piCommand,
@@ -107,7 +107,8 @@ func (s *Server) prepareAgentSession(rec store.AgentRecord) (providers.ManagedSe
 		DisableTools:     disableTools,
 		ProtectedPaths:   s.chiefProtectedPaths(rec),
 		ToolPolicy:       chiefDreamToolPolicy(rec, spec.Protocol),
-	})
+	}
+	sess, err := s.startCheckedProviderSession(launch, s.startProviderSession)
 	if err != nil {
 		return nil, rec, err
 	}

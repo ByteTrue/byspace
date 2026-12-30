@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -96,6 +97,11 @@ func TestScopedPiProcess(t *testing.T) {
 	if err != nil {
 		os.Exit(30)
 	}
+	if dir := os.Getenv("BYSPACE_SCOPED_PI_SESSIONS"); dir != "" && !slices.Contains(os.Args, "--no-session") {
+		if err := os.WriteFile(filepath.Join(dir, "blank.jsonl"), nil, 0600); err != nil {
+			os.Exit(32)
+		}
+	}
 	_, _ = fmt.Fprintln(file, "pi")
 	_ = file.Close()
 	scanner := bufio.NewScanner(os.Stdin)
@@ -110,6 +116,10 @@ func TestScopedPiProcess(t *testing.T) {
 		data := map[string]any{}
 		switch req.Type {
 		case "get_available_models":
+			if os.Getenv("BYSPACE_SCOPED_PI_DENIED") == "1" {
+				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"type": "response", "id": req.ID, "command": req.Type, "success": false, "error": "authentication required"})
+				continue
+			}
 			data["models"] = []any{map[string]any{"id": os.Getenv("SCOPED_PI_MODEL"), "provider": "fixture", "name": "Fixture"}}
 		case "get_commands":
 			data["commands"] = []any{}
@@ -294,5 +304,34 @@ func TestScopedCatalogCacheTracksResolvedEnvironment(t *testing.T) {
 	t.Setenv("SCOPED_CATALOG_ACCOUNT", "third")
 	if first != providerCatalogConfigHash(config, "") {
 		t.Fatal("removed ambient key still changed catalog identity")
+	}
+}
+
+func TestScopedDraftModelLookupLeavesNoPiSession(t *testing.T) {
+	for _, denied := range []string{"0", "1"} {
+		t.Run("denied="+denied, func(t *testing.T) {
+			config, log := scopedPiConfig(t)
+			dir := t.TempDir()
+			env := config["env"].(map[string]any)
+			env["BYSPACE_SCOPED_PI_SESSIONS"] = dir
+			env["BYSPACE_SCOPED_PI_DENIED"] = denied
+			s := newProviderCatalogCacheServer(t.TempDir())
+			s.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"pi": config}})
+			if _, err := os.Stat(log); !os.IsNotExist(err) {
+				t.Fatal("unexpected launch before lookup")
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+				t.Fatal("unexpected session before lookup")
+			}
+			if _, err := s.queries().providerModels(t.Context(), "pi", t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+			if data, err := os.ReadFile(log); err != nil || string(data) != "pi\n" {
+				t.Fatal("expected exactly one disposable probe")
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+				t.Fatal("draft lookup created a session")
+			}
+		})
 	}
 }

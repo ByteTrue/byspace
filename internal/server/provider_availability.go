@@ -124,7 +124,9 @@ func (s *Server) getProviderAvailability(ctx context.Context, id string, config 
 		defer state.wg.Done()
 		defer cancel()
 		result := providerAvailability{Provider: id}
-		err := providers.CheckLaunchAvailability(probeCtx, launch)
+		err := s.runProviderProcess(launch, func(checked providers.LaunchConfig) error {
+			return providers.CheckLaunchAvailability(probeCtx, checked)
+		})
 		ttl := providerAvailabilityTTL
 		if err != nil {
 			result.Error = err.Error()

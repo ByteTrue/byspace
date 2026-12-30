@@ -14,16 +14,28 @@ import { ProviderTerminalIntegration } from "@/app/provider-terminal-integration
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { TERMINAL_AGENT_HOOK_PROVIDERS } from "@/settings/terminal-agent-hooks-config";
 import { getAcpProviderCatalog } from "@/settings/use-acp-provider-catalog";
+import { useProviderAccess } from "./use-provider-access";
+import { useToast } from "@/contexts/toast-context";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { resolveProviderDefinition, resolveProviderLabel } from "@/utils/provider-definitions";
 import { readDetailSections } from "./detail-sections";
 import { DiagnosticSheet } from "./diagnostic-sheet";
 import { useProviderConfigActions, type ProviderEntry } from "./provider-config";
+import { ProviderControls, ProviderCredentialControl } from "./provider-controls";
 import { ProviderModels } from "./provider-models";
 import { ProviderInstallationSection } from "../installation/section";
 import { ProviderAccountUsage } from "../account-usage";
 import { ProviderNotice } from "./provider-notice";
 import { ProviderRefreshButton, useCheckedLabel, type ProviderRefresh } from "./provider-refresh";
+
+function useDetailSnapshot(serverId: string) {
+  const { connected, readable, denied } = useProviderAccess(serverId);
+  const snapshot = useProvidersSnapshot(readable ? serverId : null);
+  let problem: string | null = null;
+  if (!connected) problem = "workspace.terminal.hostDisconnected";
+  else if (denied || snapshot.error) problem = "settings.providers.unableToLoad";
+  return { ...snapshot, entries: problem ? undefined : snapshot.entries, problem };
+}
 
 /** Everything on a provider's detail view. Used by the Settings page and the picker sheet. */
 export function useProviderDetail({
@@ -36,15 +48,17 @@ export function useProviderDetail({
   onRemoved: () => void;
 }) {
   const { t } = useTranslation();
-  const { entries, isLoading, isRefreshing, refresh } = useProvidersSnapshot(serverId);
+  const toast = useToast();
+  const { entries, isLoading, isRefreshing, refresh, problem } = useDetailSnapshot(serverId);
   const actions = useProviderConfigActions(serverId);
   const { config } = useDaemonConfig(serverId);
 
   const entry = useMemo(() => {
+    if (problem) return null;
     const live = entries?.find((item) => item.provider === providerId);
     if (live) return live;
     return actions.removing?.provider === providerId ? actions.removing : null;
-  }, [actions.removing, entries, providerId]);
+  }, [actions.removing, entries, providerId, problem]);
   const targetProviderId = entry ? entry.provider : providerId;
 
   const label = resolveProviderLabel(targetProviderId, entries);
@@ -54,8 +68,10 @@ export function useProviderDetail({
   const [refreshingThis, setRefreshingThis] = useState(false);
   const runRefresh = useCallback(() => {
     setRefreshingThis(true);
-    void refresh([providerId]).finally(() => setRefreshingThis(false));
-  }, [providerId, refresh]);
+    void refresh([providerId])
+      .catch(() => toast.error(t("settings.providers.unableToLoad")))
+      .finally(() => setRefreshingThis(false));
+  }, [providerId, refresh, t, toast]);
   const refreshBusy = refreshingThis || isRefreshing || entry?.status === "loading";
   const providerRefresh = useMemo<ProviderRefresh>(
     () => ({ checkedAt: entry?.fetchedAt, busy: refreshBusy, run: runRefresh }),
@@ -81,10 +97,13 @@ export function useProviderDetail({
         onToggleEnabled={actions.setEnabled}
         canRemove={actions.canRemove(entry)}
         removing={actions.removing?.provider === entry.provider}
+        onRemoved={onRemoved}
         onRemove={handleRemoveEntry}
         hasCustomModels={customModelCount > 0}
       />
     );
+  } else if (problem) {
+    body = <ProviderNotice message={t(problem)} />;
   } else if (isLoading && !entries) {
     body = <ProviderNotice message={t("settings.providers.loading")} />;
   } else {
@@ -99,6 +118,39 @@ export function useProviderDetail({
   return { label, subtitle, body };
 }
 
+function useDetailSections(
+  serverId: string,
+  entry: ProviderEntry,
+  hasCustomModels: boolean,
+  canRemove: boolean,
+) {
+  const { manageable } = useProviderAccess(serverId);
+  const { config, readError } = useDaemonConfig(serverId);
+  const field = config?.providerCredentials?.[entry.provider];
+
+  const catalogEntry = useMemo(
+    () => getAcpProviderCatalog().find((catalogItem) => catalogItem.id === entry.provider) ?? null,
+    [entry.provider],
+  );
+  const sections = readDetailSections({
+    status: entry.status,
+    hasRetainedModels: Boolean(entry.models?.length),
+    enabled: entry.enabled,
+    hasInstallGuide: Boolean(catalogEntry?.install),
+    hasCustomModels,
+    canRemove: canRemove && manageable && !readError,
+  });
+
+  const missing = field?.required && !field.present;
+  return {
+    sections: { ...sections, diagnostics: sections.diagnostics && !field },
+    catalogEntry,
+    canManage: manageable && !readError && !!config,
+    canInspect: entry.enabled && !missing,
+    showError: entry.status === "error" && entry.error && !entry.models?.length && !missing,
+  };
+}
+
 function ProviderDetailContent({
   serverId,
   entry,
@@ -108,6 +160,7 @@ function ProviderDetailContent({
   onToggleEnabled,
   canRemove,
   removing,
+  onRemoved,
   onRemove,
   hasCustomModels,
 }: {
@@ -119,24 +172,18 @@ function ProviderDetailContent({
   onToggleEnabled: (providerId: string, enabled: boolean) => void;
   canRemove: boolean;
   removing: boolean;
+  onRemoved: () => void;
   onRemove: () => Promise<void>;
   hasCustomModels: boolean;
 }) {
   const { t } = useTranslation();
   const [diagnosticOpen, setDiagnosticOpen] = useState(false);
-
-  const catalogEntry = useMemo(
-    () => getAcpProviderCatalog().find((catalogItem) => catalogItem.id === entry.provider) ?? null,
-    [entry.provider],
-  );
-  const sections = readDetailSections({
-    status: entry.status,
-    enabled: entry.enabled,
-    hasInstallGuide: Boolean(catalogEntry?.install),
+  const { sections, catalogEntry, showError, canManage, canInspect } = useDetailSections(
+    serverId,
+    entry,
     hasCustomModels,
     canRemove,
-  });
-
+  );
   const handleToggle = useCallback(
     (checked: boolean) => onToggleEnabled(entry.provider, checked),
     [entry.provider, onToggleEnabled],
@@ -149,7 +196,7 @@ function ProviderDetailContent({
 
   return (
     <div className="flex flex-col gap-5">
-      {entry.status === "error" && entry.error ? (
+      {showError ? (
         <div
           className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5"
           data-testid="provider-error-banner"
@@ -160,12 +207,20 @@ function ProviderDetailContent({
 
       <SettingsCard>
         <SettingsRow label={t("settings.providers.detail.enabled")}>
-          <Switch
-            size="sm"
-            checked={entry.enabled}
-            disabled={toggling || removing}
-            onCheckedChange={handleToggle}
-          />
+          <div className="flex items-center gap-2">
+            <ProviderControls
+              serverId={serverId}
+              entry={entry}
+              label={providerLabel}
+              onRemoved={onRemoved}
+            />
+            <Switch
+              size="sm"
+              checked={entry.enabled}
+              disabled={toggling || removing || !canManage}
+              onCheckedChange={handleToggle}
+            />
+          </div>
         </SettingsRow>
         {sections.statusCheck ? <StatusCheckRow entry={entry} refresh={refresh} /> : null}
       </SettingsCard>
@@ -188,10 +243,11 @@ function ProviderDetailContent({
         </SettingsSection>
       ) : null}
 
+      <ProviderCredentialControl serverId={serverId} provider={entry.provider} />
       <ProviderInstallationSection
         serverId={serverId}
         provider={entry.provider}
-        enabled={entry.enabled}
+        enabled={canInspect}
       />
       <ProviderAccountUsage serverId={serverId} provider={entry.provider} />
 

@@ -63,6 +63,9 @@ func resolveProvider(id string, configured map[string]any, visiting map[string]b
 	}
 	config := mergeProviderOptions(nil, entry)
 	extends := configStringField(config, "extends")
+	if raw, present := config["extends"]; present && (extends == "" || raw != extends) {
+		return ResolvedProvider{}, fmt.Errorf("provider %q has an invalid base", id)
+	}
 	var spec ProviderSpec
 	baseID := id
 	switch extends {
@@ -124,7 +127,34 @@ func resolvedEntry(id, baseID string, spec ProviderSpec, config map[string]any) 
 	if err != nil {
 		return p, fmt.Errorf("providers.%s.%w", id, err)
 	}
+	if err := validateCommandEnvironment(id, spec.Protocol, config); err != nil {
+		return p, err
+	}
 	return p, nil
+}
+
+func validateCommandEnvironment(id string, protocol sdk.Protocol, config map[string]any) error {
+	env, _ := config["env"].(map[string]any)
+	override := providerCommandKey(id)
+	for key, raw := range env {
+		name := providerEnvironmentKey(key)
+		if name != override && !(protocol == sdk.ProtocolPiRPC && (name == "PI_COMMAND" || name == "PI_ACP_PI_COMMAND")) {
+			continue
+		}
+		value, ok := raw.(string)
+		if !ok || value != "" && invalidExecutable(value) {
+			return fmt.Errorf("providers.%s.command: invalid environment override", id)
+		}
+	}
+	return nil
+}
+
+func invalidExecutable(command string) bool {
+	return strings.TrimSpace(command) == "" || strings.ContainsRune(command, 0)
+}
+
+func providerCommandKey(id string) string {
+	return strings.ToUpper(strings.ReplaceAll(id, "-", "_")) + "_COMMAND"
 }
 
 // Only a resolved sibling can supply an ACP preset. A raw extends string
@@ -141,7 +171,11 @@ func resolveLaunchEntry(id string, config map[string]any) (ResolvedProvider, err
 		base := string(inherited)
 		return resolvedEntry(id, base, acpSpecForPreset(id, base), mergeProviderOptions(nil, config))
 	}
-	return ResolveProvider(id, map[string]any{id: config})
+	resolved, err := ResolveProvider(id, map[string]any{id: config})
+	if err == nil && config["extends"] == "acp" && !resolved.HasCommand() {
+		return resolved, fmt.Errorf("provider %q needs a configured command", id)
+	}
+	return resolved, err
 }
 
 func ProviderSpecForLaunch(id string, config map[string]any) (ProviderSpec, []string, error) {
@@ -160,17 +194,17 @@ func (p ResolvedProvider) launchSpec() (ProviderSpec, []string) {
 }
 
 func (p ResolvedProvider) command(cfg LaunchConfig) string {
-	if cmd := strings.TrimSpace(cfg.CommandOverride); cmd != "" {
+	if cmd := cfg.CommandOverride; cmd != "" {
 		return cmd
 	}
 	if p.spec.ID == "pi" && p.spec.Protocol == sdk.ProtocolPiRPC {
-		if cmd := strings.TrimSpace(cfg.PiCommand); cmd != "" {
+		if cmd := cfg.PiCommand; cmd != "" {
 			return cmd
 		}
 	}
 	env := launchEnvironment(cfg)
-	lookup := func(key string) string { return strings.TrimSpace(providerEnvironmentValue(env, key)) }
-	key := strings.ToUpper(strings.ReplaceAll(p.spec.ID, "-", "_")) + "_COMMAND"
+	lookup := func(key string) string { return providerEnvironmentValue(env, key) }
+	key := providerCommandKey(p.spec.ID)
 	if cmd := lookup(key); cmd != "" {
 		return cmd
 	}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -95,4 +96,34 @@ func TestCatalogAvailabilityUsesConfiguredLauncher(t *testing.T) {
 		}
 	}
 	t.Fatal("missing Codex entry")
+}
+
+func TestOptionalProviderExecutablesDoNotEnableDiscovery(t *testing.T) {
+	dir, marker, config := catalogAvailabilityFixture(t)
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".cmd"
+	}
+	fixture, err := os.ReadFile(filepath.Join(dir, "pi"+suffix))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"agy", "copilot", "vibe-acp", "muse"} {
+		if err := os.WriteFile(filepath.Join(dir, name+suffix), fixture, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ids []string
+	for _, entry := range BuildSnapshotEntries(func(string) ProviderCatalog { t.Fatal("unexpected discovery"); return ProviderCatalog{} }, "", config) {
+		id := entry["provider"].(string)
+		if id != MockProviderID && id != MockSlowProviderID {
+			ids = append(ids, id)
+		}
+	}
+	if !slices.Equal(ids, []string{"claude", "codex", "opencode", "pi"}) {
+		t.Fatalf("provider IDs = %v", ids)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("unexpected provider launch")
+	}
 }

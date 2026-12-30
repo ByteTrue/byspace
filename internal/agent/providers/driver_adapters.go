@@ -147,7 +147,7 @@ func init() {
 				return session, nil
 			},
 			probeCatalog: func(ctx context.Context, req DriverProbe) (ProviderCatalog, error) {
-				return FetchACPProviderCatalog(ctx, req.Launch.Provider, req.Launch.ProviderConfig, req.Launch.Cwd)
+				return fetchACPCatalog(ctx, req.Launch)
 			},
 			listHistory:          listACPHistory,
 			resolveModelIdentity: newModelIdentityHook(nil, selectionDefaultModelProvider),

@@ -82,3 +82,44 @@ func TestSetDaemonPasswordHashKeepsOtherSettings(t *testing.T) {
 		t.Fatal("SaveDaemonConfig dropped the stored password hash")
 	}
 }
+
+func TestStaleConfigRefusesWrites(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	const stale = `{"version":2,"daemon":{}}`
+	if err := os.WriteFile(path, []byte(stale), 0600); err != nil {
+		t.Fatal(err)
+	}
+	st := New(dir)
+	if _, err := st.LoadDaemonConfigChecked(); err == nil || !strings.Contains(err.Error(), "version") {
+		t.Error("unsupported version accepted")
+	}
+	if err := st.SaveDaemonConfig(map[string]any{"appendSystemPrompt": "unsafe"}); err == nil {
+		t.Error("patched unknown format")
+	}
+	if err := st.SetDaemonPasswordHash(""); err == nil {
+		t.Error("cleared unknown format")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != stale {
+		t.Fatal("changed unknown format")
+	}
+}
+
+func TestClearingDaemonPasswordDoesNotRestoreRootFallback(t *testing.T) {
+	dir := t.TempDir()
+	st := New(dir)
+	hash, err := HashDaemonPassword("fixture-old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"auth":{"password":"` + hash + `"},"daemon":{"auth":{"password":"` + hash + `"}}}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetDaemonPasswordHash(""); err != nil {
+		t.Fatal(err)
+	}
+	if got := New(dir).DaemonPasswordHash(); got != "" {
+		t.Fatal("cleared password returned on restart")
+	}
+}

@@ -1,10 +1,13 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { useRetainedPanelActive } from "@/widgets/retained-panel";
 import { getLanguageForFile } from "@/highlight/parsers";
 import { getCM, vim } from "@replit/codemirror-vim";
 import { isRenderedMarkdownFile } from "@/file-pane/render-mode";
 import type { WorkspaceFileLocation } from "@/workspace/file-open";
+import { SourceFindModel } from "../source/find/model";
+import { SourceFind } from "../source/find/view";
 import type { FileEditorModel } from "./model";
 import { editorBaseExtensions, editorTheme, type EditorVisualTheme } from "./extensions";
 
@@ -19,6 +22,7 @@ interface FileEditorViewProps {
   onVimModeChange(mode: string | null): void;
 }
 
+const activityCompartment = new Compartment();
 const languageCompartment = new Compartment();
 const wrappingCompartment = new Compartment();
 const themeCompartment = new Compartment();
@@ -38,8 +42,10 @@ export function FileEditorView({
   onCursorChange,
   onVimModeChange,
 }: FileEditorViewProps) {
+  const active = useRetainedPanelActive();
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const [find] = useState(() => new SourceFindModel());
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
   const initial = useRef({ filename, model, theme, vimEnabled, content: snapshot.content });
   const onCursorChangeRef = useRef(onCursorChange);
@@ -53,7 +59,9 @@ export function FileEditorView({
       state: EditorState.create({
         doc: values.content,
         extensions: [
+          activityCompartment.of([]),
           vimCompartment.of(values.vimEnabled ? vim() : []),
+          find.extension,
           ...editorBaseExtensions(() => void values.model.save()),
           languageCompartment.of(getLanguageForFile(values.filename)?.extension ?? []),
           wrappingCompartment.of(wrappingForFile(values.filename)),
@@ -81,7 +89,25 @@ export function FileEditorView({
       view.destroy();
       viewRef.current = null;
     };
-  }, []);
+  }, [find]);
+
+  // Native undo can reach a previously focused contenteditable even when inert.
+  // Keep the history and accept only model updates until Source is visible.
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: activityCompartment.reconfigure(
+        active
+          ? []
+          : [
+              EditorView.editable.of(false),
+              EditorState.readOnly.of(true),
+              EditorState.transactionFilter.of((tr) =>
+                tr.docChanged && !tr.annotation(remoteUpdate) ? [] : tr,
+              ),
+            ],
+      ),
+    });
+  }, [active]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -147,7 +173,9 @@ export function FileEditorView({
       data-testid="file-source-editor"
       aria-label={`Source editor for ${filename}`}
       style={HOST_STYLE}
-    />
+    >
+      <SourceFind editor={viewRef} model={find} />
+    </div>
   );
 }
 

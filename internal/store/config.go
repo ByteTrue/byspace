@@ -1,11 +1,15 @@
 package store
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync/atomic"
 
 	"github.com/ByteTrue/byspace/internal/home"
 )
@@ -15,6 +19,8 @@ import (
 type ConfigStore struct {
 	*storeCore
 	store *Store
+	// Once a config exists, losing it must not look like first launch.
+	configSeen atomic.Bool
 }
 
 // daemonPasswordHashKey is the config field that holds the bcrypt hash.
@@ -45,19 +51,23 @@ func publicDaemonConfig(cfg map[string]any) map[string]any {
 // LoadDaemonConfigChecked distinguishes a failed reload read from a valid
 // configuration with no overrides. Keep authentication material private.
 func (s *ConfigStore) LoadDaemonConfigChecked() (map[string]any, error) {
+	cfg, _, err := s.LoadDaemonConfigWithPassword()
+	return cfg, err
+}
+
+// LoadDaemonConfigWithPassword reads one generation for startup and reload.
+// The hash must stay separate from every public view.
+func (s *ConfigStore) LoadDaemonConfigWithPassword() (map[string]any, string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	disk, err := readDaemonConfigDisk(s.homeDir)
+	disk, err := s.readDaemonConfigDisk()
 	if err != nil {
-		return nil, err
-	}
-	if raw, found := disk["daemon"]; found {
-		if _, ok := raw.(map[string]any); !ok {
-			return nil, errors.New("daemon must be an object")
-		}
+		return nil, "", err
 	}
 	cfg := daemonConfigFromDisk(disk)
-	return publicDaemonConfig(cfg), nil
+	auth, _ := cfg["auth"].(map[string]any)
+	hash, _ := auth[daemonPasswordHashKey].(string)
+	return publicDaemonConfig(cfg), hash, nil
 }
 
 // PersistedListenAddr returns the saved `daemon.listen`, or "" when the home carries none.
@@ -76,25 +86,61 @@ func (s *ConfigStore) PersistedListenAddr() string {
 func (s *ConfigStore) loadDaemonConfigRaw() map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	disk, err := readDaemonConfigDisk(s.homeDir)
+	disk, err := s.readDaemonConfigDisk()
 	if err != nil {
 		return daemonConfigDefaults()
 	}
 	return daemonConfigFromDisk(disk)
 }
 
-// readDaemonConfigDisk distinguishes an absent config from a damaged one. Read-only callers can
-// keep their historical defaults fallback, but a write must never replace malformed JSON with them.
-func readDaemonConfigDisk(homeDir string) (map[string]any, error) {
+// ConfigReadError carries a fixed, safe reason for the Settings recovery prompt.
+type ConfigReadError string
+
+func (e ConfigReadError) Error() string {
+	reason := string(e)
+	switch e {
+	case "auth":
+		reason = "invalid authentication settings"
+	case "version":
+		reason = "unsupported version"
+	}
+	return "config.json: " + reason + ". Check file permissions and repair the configuration on the Host before retrying."
+}
+
+// Check the same file under the writer lock before merging any edits. Never
+// recover authentication from a backup, which may predate a revocation.
+func (s *ConfigStore) readDaemonConfigDisk() (map[string]any, error) {
+	path := filepath.Join(s.homeDir, home.ConfigFilename)
 	var disk map[string]any
-	if err := home.ReadJSONFile(filepath.Join(homeDir, home.ConfigFilename), &disk); err != nil {
+	if err := home.ReadJSONFile(path, &disk); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if _, statErr := os.Lstat(path); !errors.Is(statErr, os.ErrNotExist) {
+				return nil, ConfigReadError("unreadable")
+			}
+			if s.configSeen.Load() {
+				return nil, ConfigReadError("missing")
+			}
 			return map[string]any{}, nil
 		}
-		return nil, err
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
+			return nil, ConfigReadError("unreadable")
+		}
+		if info, statErr := os.Stat(path); statErr == nil && info.Size() == 0 {
+			return nil, ConfigReadError("empty")
+		}
+		return nil, ConfigReadError("malformed")
 	}
-	if disk == nil {
-		return nil, fmt.Errorf("parse %s: expected a JSON object", home.ConfigFilename)
+	s.configSeen.Store(true)
+	if version, present := disk["version"]; present && version != float64(1) {
+		return nil, ConfigReadError("version")
+	}
+	daemon, ok := disk["daemon"].(map[string]any)
+	if _, present := disk["daemon"]; disk == nil || present && !ok {
+		return nil, ConfigReadError("malformed")
+	}
+	if !validDaemonAuth(disk) || !validDaemonAuth(daemon) {
+		return nil, ConfigReadError("auth")
 	}
 	return disk, nil
 }
@@ -104,7 +150,7 @@ func daemonConfigFromDisk(disk map[string]any) map[string]any {
 	// `daemon` is where every real setting lives. A root-level key is honoured only when
 	// `daemon` does not carry the same one, which keeps hand-written configs working.
 	for k, v := range disk {
-		if k == "version" || k == "daemon" {
+		if k == "version" || k == "daemon" || k == "providerOwners" || k == "providerRevision" {
 			continue
 		}
 		cfg[k] = v
@@ -117,6 +163,12 @@ func daemonConfigFromDisk(disk map[string]any) map[string]any {
 	liftAgentSettings(cfg, disk["agents"])
 	if daemon, ok := disk["daemon"].(map[string]any); ok {
 		liftAgentSettings(cfg, daemon["agents"])
+	}
+	// The editor token is read from the same checked disk generation as
+	// the provider map. A nested user setting cannot supply the revision.
+	delete(cfg, "providerRevision")
+	if revision, ok := disk["providerRevision"]; ok {
+		cfg["providerRevision"] = revision
 	}
 	cfg["metadataGeneration"] = normalizeMetadataGenerationEntry(cfg["metadataGeneration"])
 	return cfg
@@ -230,6 +282,19 @@ func (s *ConfigStore) SaveDaemonConfig(patch map[string]any) error {
 
 // SaveDaemonConfigChecked returns the flattened configuration only after persistence.
 func (s *ConfigStore) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, error) {
+	return s.saveDaemonConfig(patch, nil, nil)
+}
+
+// SaveAgentProfiles compares the roster under the same home lock that commits it.
+func (s *ConfigStore) SaveAgentProfiles(previous, next []any) error {
+	if previous == nil || next == nil {
+		return errors.New("invalid profile list")
+	}
+	_, err := s.saveDaemonConfig(map[string]any{"agentProfiles": next}, nil, previous)
+	return err
+}
+
+func (s *ConfigStore) saveDaemonConfig(patch map[string]any, guard *providerGuard, previousProfiles []any) (map[string]any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	unlock, err := lockDaemonConfig(s.homeDir)
@@ -237,11 +302,33 @@ func (s *ConfigStore) SaveDaemonConfigChecked(patch map[string]any) (map[string]
 		return nil, fmt.Errorf("lock daemon config: %w", err)
 	}
 	defer unlock()
-	disk, err := readDaemonConfigDisk(s.homeDir)
+	disk, err := s.readDaemonConfigDisk()
 	if err != nil {
 		return nil, err
 	}
 	cur := daemonConfigFromDisk(disk)
+	if previousProfiles != nil {
+		current := cur["agentProfiles"]
+		if current == nil {
+			current = []any{}
+		}
+		if !reflect.DeepEqual(current, previousProfiles) {
+			return nil, errors.New("agent profiles changed")
+		}
+	}
+	if guard != nil {
+		if err := guard.check(disk, cur); err != nil {
+			return nil, err
+		}
+	}
+	_, edited := patch["providers"]
+	_, removed := patch["removeProviders"]
+	var previousProviders map[string]any
+	if edited || removed {
+		disk["providerRevision"] = rand.Text()
+		previous, _ := cur["providers"].(map[string]any)
+		previousProviders = maps.Clone(previous)
+	}
 	// The removed single-relay config and flat appBaseUrl are never read back; drop them here so
 	// a save leaves no stale legacy shape behind on disk. Auth is never part of the returned view.
 	delete(cur, "relay")
@@ -272,7 +359,6 @@ func (s *ConfigStore) SaveDaemonConfigChecked(patch map[string]any) (map[string]
 		cur["app"] = map[string]any{"baseUrl": appBaseURL}
 	}
 
-	cfgPath := filepath.Join(s.homeDir, home.ConfigFilename)
 	if _, ok := disk["version"]; !ok {
 		disk["version"] = 1
 	}
@@ -365,14 +451,33 @@ func (s *ConfigStore) SaveDaemonConfigChecked(patch map[string]any) (map[string]
 		disk["agents"] = agents
 	}
 
-	if err := writeDaemonConfigDisk(cfgPath, disk); err != nil {
+	retired := map[string]map[string]any{}
+	owners, _ := disk["providerOwners"].(map[string]any)
+	if edited || removed {
+		for id, raw := range owners {
+			owner, _ := raw.(map[string]any)
+			base := instanceBase(cur, id)
+			if base == "" || owner["base"] != base {
+				delete(owners, id)
+				retired[id] = owner
+			}
+		}
+	}
+	if err := s.writeDaemonConfigDisk(disk); err != nil {
 		return nil, err
+	}
+	for id, owner := range retired {
+		s.retireDirectory(id, owner, previousProviders, cur["providers"])
 	}
 	return cur, nil
 }
 
-func writeDaemonConfigDisk(path string, disk map[string]any) error {
-	return home.WriteJSONFile(path, disk, 0o600)
+func (s *ConfigStore) writeDaemonConfigDisk(disk map[string]any) error {
+	if err := s.writeJSONValue(filepath.Join(s.homeDir, home.ConfigFilename), disk, 0600); err != nil {
+		return err
+	}
+	s.configSeen.Store(true)
+	return nil
 }
 
 // SaveChiefPreference returns a compensating write for a rejected live change.
@@ -409,7 +514,7 @@ func (s *ConfigStore) editChiefConfig(edit func(map[string]any)) error {
 		return err
 	}
 	defer unlock()
-	disk, err := readDaemonConfigDisk(s.homeDir)
+	disk, err := s.readDaemonConfigDisk()
 	if err != nil {
 		return err
 	}
@@ -427,7 +532,7 @@ func (s *ConfigStore) editChiefConfig(edit func(map[string]any)) error {
 	if _, ok := disk["version"]; !ok {
 		disk["version"] = 1
 	}
-	return writeDaemonConfigDisk(filepath.Join(s.homeDir, home.ConfigFilename), disk)
+	return s.writeDaemonConfigDisk(disk)
 }
 
 func normalizeAppBaseURL(raw string) string {

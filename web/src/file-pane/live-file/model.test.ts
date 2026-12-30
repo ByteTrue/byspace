@@ -342,3 +342,21 @@ describe("LiveFileModel", () => {
     });
   });
 });
+
+it("releases an in-flight read when a pane retargets or closes", () => {
+  const model = new LiveFileModel();
+  const signals: AbortSignal[] = [];
+  const session: LiveFileSession = {
+    subscribe: vi.fn(),
+    read: (_target, signal) => {
+      signals.push(signal);
+      return deferred<FileReadResult>().promise;
+    },
+  };
+  for (const path of ["one", "two"])
+    model.open({ session, target: { cwd: "/workspace", path }, liveUpdates: false });
+  expect(signals[0]?.aborted).toBe(true);
+  expect(signals[1]?.aborted).toBe(false);
+  model.close();
+  expect(signals[1]?.aborted).toBe(true);
+});

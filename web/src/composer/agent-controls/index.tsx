@@ -390,15 +390,6 @@ function resolveSnapshotSelectedEntry(
   return snapshotEntries.find((e) => e.provider === agentProvider) ?? null;
 }
 
-function resolveSnapshotModeIds(
-  entry: ReturnType<typeof resolveSnapshotSelectedEntry>,
-): string[] | null {
-  if (entry?.status !== "ready" || !entry.modes) {
-    return null;
-  }
-  return entry.modes.map((mode) => mode.id);
-}
-
 function buildAgentProviderDefinitions(
   agentProvider: string | undefined,
   snapshotEntries: ReturnType<typeof useProvidersSnapshot>["entries"],
@@ -1583,13 +1574,9 @@ export const AgentControls = memo(function AgentControls({
   // A running agent is one provider's process, so only that provider's profiles
   // can apply to it.
   const profileProviders = useMemo(() => (agentProvider ? [agentProvider] : []), [agentProvider]);
-  const profileModeIds = useMemo(
-    () => resolveSnapshotModeIds(snapshotSelectedEntry),
-    [snapshotSelectedEntry],
-  );
   const profileTarget = useMemo<AgentProfileApplyTarget>(
-    () => ({ kind: "agent", agentId, availableModeIds: profileModeIds }),
-    [agentId, profileModeIds],
+    () => ({ kind: "agent", agentId }),
+    [agentId],
   );
   const agentProfiles = useAgentProfilePicker({
     serverId,
@@ -1850,11 +1837,12 @@ export function DraftAgentControls({
   const profileTarget = useMemo<AgentProfileApplyTarget>(
     () => ({
       kind: "draft",
+      providers: modelSelectorProviders,
       controls: {
         applyProfile: onApplyAgentProfile,
       },
     }),
-    [onApplyAgentProfile],
+    [onApplyAgentProfile, modelSelectorProviders],
   );
   const agentProfiles = useAgentProfilePicker({
     serverId: modelSelectorServerId,

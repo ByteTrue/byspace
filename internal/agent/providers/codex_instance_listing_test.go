@@ -72,3 +72,17 @@ func TestCodexDerivedIdentityListing(t *testing.T) {
 	}
 	t.Fatal("missing native list")
 }
+
+func TestCodexDerivedIdentityRenameCannotClaimDisplayNamesake(t *testing.T) {
+	peer := codexfixture.New(t, "", []map[string]any{
+		{"id": "own", "modelProvider": "byspace:work-codex"},
+		{"id": "foreign", "modelProvider": "byspace:renamed"},
+		{"id": "foreign-legacy", "modelProvider": "renamed"},
+	})
+	config := peer.Config("work-codex")
+	config["label"] = "renamed"
+	rows, err := providers.ListCodexSessions(t.Context(), providers.LaunchConfig{Provider: "work-codex", ProviderConfig: config, Cwd: peer.Home, Env: []string{"CODEX_HOME=" + peer.Home}}, 10)
+	if err != nil || len(rows) != 1 || rows[0].ProviderHandleID != "own" || rows[0].Provider != "work-codex" || rows[0].ProviderLabel != "renamed" {
+		t.Fatal("a display rename retargeted history")
+	}
+}

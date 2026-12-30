@@ -1,3 +1,5 @@
+import { rememberFilePreview } from "@/attachments/file-preview-cache";
+import { previewKey } from "../live-file/image";
 import type { FileReadResult } from "@/daemon/daemon-connection";
 
 import { persistAttachmentFromBytes } from "@/attachments/service";
@@ -30,13 +32,15 @@ export async function createFilePanePreview(file: FileReadResult): Promise<FileP
   }
 
   const imageAttachment = await persistAttachmentFromBytes({
-    id: createPreviewAttachmentId({
-      mimeType: file.mime,
-      path: file.path,
-      size: file.size,
-      modifiedAt: file.modifiedAt,
-      contentLength: file.bytes.byteLength,
-    }),
+    id: file.imageDigest
+      ? `preview_${file.imageDigest}`
+      : createPreviewAttachmentId({
+          mimeType: file.mime,
+          path: file.path,
+          size: file.size,
+          modifiedAt: file.modifiedAt,
+          contentLength: file.bytes.byteLength,
+        }),
     bytes: file.bytes,
     mimeType: file.mime,
     fileName: getFileNameFromPath(file.path),
@@ -55,6 +59,7 @@ export class FilePreviewLifecycleModel {
 
   constructor(
     private readonly prepare: (file: FileReadResult) => Promise<FilePanePreview | null>,
+    private readonly serverId?: string,
   ) {}
 
   subscribe = (listener: () => void): (() => void) => {
@@ -64,9 +69,19 @@ export class FilePreviewLifecycleModel {
 
   getSnapshot = (): FilePreviewLifecycleSnapshot => this.snapshot;
 
+  // Attachment persistence may outlive the document that requested it.
+  // Retire this generation before it can publish a URL or replace a cache entry.
+  close(): void {
+    this.generation++;
+    this.targetKey = null;
+    this.preparedSourceKey = null;
+    this.setSnapshot(initialSnapshot);
+  }
+
   setSource(input: { targetKey: string | null; liveFileSnapshot: LiveFileSnapshot }): void {
     const targetChanged = input.targetKey !== this.targetKey;
-    const retainedPreview = targetChanged ? undefined : filePreviewFromLifecycle(this.snapshot);
+    const previous = targetChanged ? undefined : filePreviewFromLifecycle(this.snapshot);
+    const retainedPreview = previous?.file.kind === "image" ? undefined : previous;
     if (targetChanged) {
       this.targetKey = input.targetKey;
       this.preparedSourceKey = null;
@@ -84,7 +99,12 @@ export class FilePreviewLifecycleModel {
         status: "preparing",
         ...(retainedPreview ? { preview: retainedPreview } : {}),
       });
-      void this.prepareSource({ file: source.file, generation, retainedPreview });
+      void this.prepareSource({
+        file: source.file,
+        version: source.version,
+        generation,
+        retainedPreview,
+      });
       return;
     }
 
@@ -110,12 +130,20 @@ export class FilePreviewLifecycleModel {
 
   private async prepareSource(input: {
     file: FileReadResult;
+    version: { cwd: string; path: string };
     generation: number;
     retainedPreview?: FilePanePreview;
   }): Promise<void> {
     try {
       const preview = await this.prepare(input.file);
       if (input.generation !== this.generation) return;
+      if (this.serverId && preview?.imageAttachment && input.file.imageDigest) {
+        rememberFilePreview({
+          key: previewKey(this.serverId, input.version),
+          digest: input.file.imageDigest,
+          attachment: preview.imageAttachment,
+        });
+      }
       this.setSnapshot(preview ? { status: "ready", preview } : { status: "unsupported" });
     } catch (error) {
       if (input.generation !== this.generation) return;
@@ -145,7 +173,7 @@ export function resolveFilePreviewLifecycle(snapshot: FilePreviewLifecycleSnapsh
 function getReadySource(input: {
   targetKey: string | null;
   liveFileSnapshot: LiveFileSnapshot;
-}): { key: string; file: FileReadResult } | null {
+}): { key: string; version: { cwd: string; path: string }; file: FileReadResult } | null {
   const observation = input.liveFileSnapshot.observation;
   if (!input.targetKey || observation?.status !== "ready") {
     return null;
@@ -157,6 +185,7 @@ function getReadySource(input: {
   return {
     key: `${input.targetKey}:${version.revision ?? version.modifiedAt}:${version.size}`,
     file: observation.file,
+    version,
   };
 }
 

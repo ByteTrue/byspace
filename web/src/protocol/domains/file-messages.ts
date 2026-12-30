@@ -69,6 +69,7 @@ export const FileExplorerRequestSchema = z.object({
   mode: z.enum(["list", "file"]),
   requestId: z.string(),
   acceptBinary: z.boolean().optional(),
+  readWindow: z.boolean().optional(),
   ifImageDigest: z
     .string()
     .regex(/^[0-9a-f]{64}$/)

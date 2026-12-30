@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useImperativeHandle, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { useBlocker, type BlockerFunction } from "react-router";
-import { confirmDialog } from "@/utils/confirm-dialog";
+import {
+  confirmDialog,
+  getPendingConfirmDialog,
+  type ConfirmDialogInput,
+} from "@/utils/confirm-dialog";
 import type { AgentProfileFormModel } from "../internal/profile-form-model";
 
 export type ProfileModelRef = RefObject<AgentProfileFormModel | null>;
@@ -24,13 +28,25 @@ export function useProfileTransition(modelRef: ProfileModelRef) {
   );
 }
 
+export async function confirmProfileAction(input: ConfirmDialogInput): Promise<boolean> {
+  if (getPendingConfirmDialog()) return false;
+  const previous = document.activeElement;
+  const confirmed = await confirmDialog(input);
+  if (!confirmed && previous instanceof HTMLElement) {
+    window.requestAnimationFrame(() => {
+      if (previous.isConnected) previous.focus({ preventScroll: true });
+    });
+  }
+  return confirmed;
+}
+
 async function confirmProfileDiscard(
   model: AgentProfileFormModel,
   t: ReturnType<typeof useTranslation>["t"],
 ) {
   const { name, isDirty, isSubmitting } = model.getState();
   if (isSubmitting || !isDirty) return !isSubmitting;
-  return confirmDialog({
+  return confirmProfileAction({
     title: t("workspace.fileActions.confirmRevert.title"),
     message: t("workspace.fileActions.confirmRevert.message", {
       name: name.trim() || t("settings.host.agentProfiles.untitledTitle"),

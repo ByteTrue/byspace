@@ -586,6 +586,10 @@ type daemonPasswordReload struct {
 func (s *daemonPasswordStore) reloadFromPersisted(persistedHash string) daemonPasswordReload {
 	s.mutationMu.Lock()
 	defer s.mutationMu.Unlock()
+	return s.reloadFromPersistedLocked(persistedHash)
+}
+
+func (s *daemonPasswordStore) reloadFromPersistedLocked(persistedHash string) daemonPasswordReload {
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
 	previousConfigured := s.hash != ""
@@ -604,6 +608,10 @@ func (s *daemonPasswordStore) reloadFromPersisted(persistedHash string) daemonPa
 
 // initialDaemonPassword resolves the startup hash from the environment or the persisted store.
 func initialDaemonPassword(st *store.Store) (hash string, managedByEnv bool, err error) {
+	_, persisted, readErr := st.LoadDaemonConfigWithPassword()
+	if readErr != nil {
+		return "", false, readErr
+	}
 	if raw, present := os.LookupEnv("BYSPACE_PASSWORD"); present && raw != "" {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" {
@@ -618,5 +626,5 @@ func initialDaemonPassword(st *store.Store) (hash string, managedByEnv bool, err
 		}
 		return hashed, true, nil
 	}
-	return normalizeDaemonPasswordHash(st.DaemonPasswordHash()), false, nil
+	return persisted, false, nil
 }
