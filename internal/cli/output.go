@@ -34,6 +34,9 @@ const usage = `BySpace
     Usage is opt-in. Set daemon.usage.sources to a JSON array of source IDs
     and reload. Installed codex, omp, muse and agy use isolated BySpace profiles
     (IDs codex, omp, muse, antigravity). Remove an ID and reload to revoke.
+  byspace schedule create <prompt> --provider <provider/model> --cron <expr> [--timezone <iana>] [--cwd <dir>] [--run-now] [--no-archive-on-finish]
+  byspace heartbeat create <prompt> --cron <expr> [--timezone <iana>]  (current agent only)
+  byspace schedule | heartbeat  ls | inspect | logs | pause | resume | update | run-once | delete
   byspace agent ls                          List active agents
   byspace agent inspect <id>                Show agent status and usage
   byspace agent send <id> <prompt> [--behavior interrupt|queue|steer] [--no-wait]

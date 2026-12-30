@@ -78,7 +78,7 @@ func (a *access) serverInfo(p *peer) result {
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,
 		"features": result{
-			"backgroundAgents": true, "providerSubagents": true, "providerSubagentArchive": true, "agentDetach": true, "daemonToolsConfig": true, "skillManagement": true, "agentProfiles": true, "metadataGenerationInstructions": true, "defaultSystemPrompt": true,
+			"liveHeartbeats": true, "backgroundAgents": true, "providerSubagents": true, "providerSubagentArchive": true, "agentDetach": true, "daemonToolsConfig": true, "skillManagement": true, "agentProfiles": true, "metadataGenerationInstructions": true, "defaultSystemPrompt": true,
 			"workspaceScriptTunnels": true, "tunnelProviders": true, "workspaceSetupRun": true, "workspaceSetupObservation": true, "workspaceScriptManagement": true,
 			"agentBackgroundWork": true, "agentBackgroundWorkStop": true, "agentConfigApply": true, "rewind": true, "timelineRewindOperations": true, "providerSwitching": true, "imperativeProviderSwitch": true, "agentHistorySearch": true, "archivedAgentsFilter": true, "unarchiveAgent": true,
 			"timelineFreshnessCheck": true, "agentTimelinePromptIndex": true, "agentForkContext": true, "agentForkContextCursor": true,
@@ -142,6 +142,7 @@ func (a *access) settings(next result) {
 		return
 	}
 	a.clientSettings = next
+	a.revokeSchedules()
 	for p := range a.peers {
 		if p.wants("status.daemon_config_changed") && a.caller(p).can("daemon.read") {
 			p.emit("status", result{"status": "daemon_config_changed", "config": next})
@@ -150,6 +151,7 @@ func (a *access) settings(next result) {
 }
 
 func (a *access) changed() {
+	a.revokeSchedules()
 	for p := range a.peers {
 		ok := p.private || p.credential == "" && a.password != ""
 		for _, c := range a.data.Credentials {
@@ -279,7 +281,7 @@ func (a *access) serve(p *peer) {
 			case "ping":
 				p.offer(outbound{frame: result{"type": "pong"}})
 			case "session":
-				if !a.checkoutFrame(p, in.Message) && !a.fileFrame(p, in.Message) && !a.scriptFrame(p, in.Message) && !a.terminalFrame(p, in.Message) && !a.agentFrame(p, in.Message) && !a.skillFrame(p, in.Message) && !a.childFrame(p, in.Message) && !a.createFrame(p, in.Message) && !a.providerFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
+				if !a.checkoutFrame(p, in.Message) && !a.fileFrame(p, in.Message) && !a.scriptFrame(p, in.Message) && !a.terminalFrame(p, in.Message) && !a.scheduleFrame(p, in.Message) && !a.agentFrame(p, in.Message) && !a.skillFrame(p, in.Message) && !a.childFrame(p, in.Message) && !a.createFrame(p, in.Message) && !a.providerFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
 					var r AccessRequest
 					if json.Unmarshal(in.Message, &r) == nil {
 						a.dispatch(p, r)

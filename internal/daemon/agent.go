@@ -22,6 +22,10 @@ type agentSessions struct {
 	group     sync.WaitGroup
 }
 type agentRun struct {
+	scheduled       bool
+	heartbeat       string
+	onExit          func()
+	interrupted     bool
 	delegated       bool
 	authorized      func() bool
 	allowed         map[string]bool
@@ -97,6 +101,9 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 				delete(a.sessions.running, id)
 				a.settleWatches()
 			}
+			if run.onExit != nil {
+				run.onExit()
+			}
 			a.mu.Unlock()
 		}()
 		done := func(err error) {
@@ -167,7 +174,13 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			a.mu.Unlock()
 			return
 		}
-		if register {
+		if run.heartbeat != "" {
+			if err = run.heartbeatPrompt(); err != nil {
+				done(err)
+				a.mu.Unlock()
+				return
+			}
+		} else if register {
 			if err = run.prompt(); err != nil {
 				done(err)
 				a.mu.Unlock()
@@ -220,6 +233,9 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		} else {
 			turn := str(object(out["turn"])["id"])
 			s["activeTurn"] = result{"turnId": turn, "startedAt": nowISO()}
+			if run.scheduled {
+				object(s["activeTurn"])["scheduled"] = true
+			}
 			if _, e = a.db.Exec("INSERT INTO prompt_turns VALUES(?,?,?)", id, run.messageID, turn); e == nil {
 				e = a.commitAgent(s, nil, false)
 			}

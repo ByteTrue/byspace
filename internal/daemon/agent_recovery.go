@@ -48,6 +48,9 @@ func (a *access) recoverAgents(enabled bool, text string) error {
 			return e
 		}
 		resume := enabled && text != "" && !q.Held && s["archivedAt"] == nil && s["activeTurn"] != nil && len(array(s["pendingPermissions"])) == 0
+		// A scheduled slot is consumed before launch, even if its schedule
+		// has since been deleted. Never replay it as an ordinary user turn.
+		resume = resume && object(s["activeTurn"])["scheduled"] != true
 		delete(s, "waitingOn")
 		delete(s, "backgroundWork")
 		s["status"], s["activeTurn"], s["pendingPermissions"] = "closed", nil, []result{}
@@ -87,6 +90,7 @@ func (d *directoryTx) suspendAgents(w result) error {
 }
 
 func (a *access) suspendRuntimes(workspace string) {
+	a.finishHeartbeats("", workspace)
 	defer a.settleWatches()
 	for id, run := range a.sessions.running {
 		if run.agent["workspaceId"] != workspace {
