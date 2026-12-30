@@ -62,6 +62,8 @@ byspace run --output-schema '{"type":"object","properties":{"summary":{"type":"s
 
 From a human shell, a bare `byspace run` creates a new local workspace for the current directory. Use `--workspace <id>` to add the agent to an existing workspace, or `--new-workspace local|worktree` to explicitly create a separate workspace for the run.
 
+For `run`, `terminal create`, `terminal ls`, and `schedule create`, a relative `--cwd` starts from the CLI's current directory. For a Host with a different directory layout, pass an absolute path on that Host.
+
 Worktree creation accepts `--worktree-mode branch-off|checkout-branch|checkout-pr` plus the matching `--new-branch`/`--base`, `--branch`, or `--pr-number`/`--forge` options. Use `--worktree-slug` to choose the managed directory slug.
 
 When an existing BySpace agent runs the same command, BySpace recognizes it through `BYSPACE_AGENT_ID`. Without explicit placement, the new agent becomes its subagent in the same workspace. `--workspace` can place that subagent elsewhere without changing its parent.

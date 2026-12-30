@@ -1,3 +1,4 @@
+import type { CheckoutDiffCompare } from "@/protocol/generated/domains/checkout-messages.gen";
 import type { NotificationPreferences } from "@/protocol/notification-preferences";
 import type { SupportedLocale } from "@/protocol/locale";
 import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
@@ -1728,12 +1729,12 @@ export interface WorkspaceGitClient {
   getCheckoutStatus(cwd: string, options?: { requestId?: string }): Promise<CheckoutStatusPayload>;
   getCheckoutDiff(
     cwd: string,
-    compare: { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean },
+    compare: CheckoutDiffCompare,
     requestId?: string,
   ): Promise<CheckoutDiffPayload>;
   subscribeCheckoutDiff(
     cwd: string,
-    compare: { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean },
+    compare: CheckoutDiffCompare,
     options?: { subscriptionId?: string; requestId?: string },
   ): Promise<SubscribeCheckoutDiffPayload>;
   unsubscribeCheckoutDiff(subscriptionId: string): void;
@@ -2130,7 +2131,7 @@ class DaemonConnectionImpl
     string,
     {
       cwd: string;
-      compare: { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean };
+      compare: CheckoutDiffCompare;
     }
   >();
   private terminalDirectorySubscriptions = new Map<string, { cwd: string; workspaceId?: string }>();
@@ -5465,30 +5466,24 @@ class DaemonConnectionImpl
     return responsePromise;
   }
 
-  private normalizeCheckoutDiffCompare(compare: {
-    mode: "uncommitted" | "base";
-    baseRef?: string;
-    ignoreWhitespace?: boolean;
-  }): { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean } {
+  private normalizeCheckoutDiffCompare(compare: CheckoutDiffCompare): CheckoutDiffCompare {
+    const ignoreWhitespace = compare.ignoreWhitespace === true;
     if (compare.mode === "uncommitted") {
-      return compare.ignoreWhitespace === true
-        ? { mode: "uncommitted", ignoreWhitespace: true }
-        : { mode: "uncommitted" };
+      return { mode: compare.mode, ...(ignoreWhitespace ? { ignoreWhitespace } : {}) };
     }
-    const trimmedBaseRef = compare.baseRef?.trim();
-    if (!trimmedBaseRef) {
-      return compare.ignoreWhitespace === true
-        ? { mode: "base", ignoreWhitespace: true }
-        : { mode: "base" };
-    }
-    return compare.ignoreWhitespace === true
-      ? { mode: "base", baseRef: trimmedBaseRef, ignoreWhitespace: true }
-      : { mode: "base", baseRef: trimmedBaseRef };
+    const ref = compare.baseRef;
+    const baseRef =
+      ref?.startsWith("refs/heads/") || ref?.startsWith("refs/remotes/") ? ref : ref?.trim();
+    return {
+      mode: compare.mode,
+      ...(baseRef ? { baseRef } : {}),
+      ...(ignoreWhitespace ? { ignoreWhitespace } : {}),
+    };
   }
 
   async getCheckoutDiff(
     cwd: string,
-    compare: { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean },
+    compare: CheckoutDiffCompare,
     requestId?: string,
   ): Promise<CheckoutDiffPayload> {
     const oneShotSubscriptionId = `oneshot-checkout-diff:${crypto.randomUUID()}`;
@@ -5515,7 +5510,7 @@ class DaemonConnectionImpl
 
   async subscribeCheckoutDiff(
     cwd: string,
-    compare: { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean },
+    compare: CheckoutDiffCompare,
     options?: { subscriptionId?: string; requestId?: string },
   ): Promise<SubscribeCheckoutDiffPayload> {
     const subscriptionId = options?.subscriptionId ?? crypto.randomUUID();

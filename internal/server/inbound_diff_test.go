@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ByteTrue/byspace/internal/workspace"
+	"github.com/ByteTrue/byspace/internal/gitdiff"
 	"github.com/coder/websocket"
 )
 
@@ -38,7 +38,7 @@ func blockInitialDiff(t *testing.T, srv *Server) (started, canceled <-chan struc
 	entered, stopped, unblock := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { close(unblock) })
 	var first sync.Once
-	srv.initialDiff = func(ctx context.Context, _ string, _ map[string]any) []workspace.ParsedDiffFile {
+	srv.initialDiff = func(ctx context.Context, _ string, _ map[string]any) gitdiff.Result {
 		startedHere := false
 		first.Do(func() {
 			startedHere = true
@@ -46,14 +46,14 @@ func blockInitialDiff(t *testing.T, srv *Server) (started, canceled <-chan struc
 		})
 		if !startedHere {
 			t.Error("another initial diff started while the first occupied this pane")
-			return nil
+			return gitdiff.Result{}
 		}
 		select {
 		case <-ctx.Done():
 			close(stopped)
 		case <-unblock:
 		}
-		return nil
+		return gitdiff.Result{}
 	}
 	return entered, stopped
 }
@@ -83,7 +83,7 @@ func TestDiffChangesAreOrderedPerPaneWithoutBlockingAnotherPane(t *testing.T) {
 	release := sync.OnceFunc(func() { close(unblock) })
 	defer release()
 	beforeReplacement := make(chan map[string]any, 1)
-	srv.initialDiff = func(ctx context.Context, cwd string, _ map[string]any) []workspace.ParsedDiffFile {
+	srv.initialDiff = func(ctx context.Context, cwd string, _ map[string]any) gitdiff.Result {
 		switch cwd {
 		case first:
 			close(started)
@@ -95,7 +95,7 @@ func TestDiffChangesAreOrderedPerPaneWithoutBlockingAnotherPane(t *testing.T) {
 			counts, _ := srv.runtimeCounts()
 			beforeReplacement <- counts
 		}
-		return []workspace.ParsedDiffFile{}
+		return gitdiff.Result{}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()

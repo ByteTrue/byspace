@@ -9925,6 +9925,7 @@ const __contract: __ProtocolContract = {
             "values": [
               "uncommitted",
               "base",
+              "all",
             ],
           },
         },

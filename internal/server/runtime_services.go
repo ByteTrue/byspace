@@ -58,12 +58,27 @@ func diffKey(cwd string, compare map[string]any) gitdiff.Key {
 	mode, _ := compare["mode"].(string)
 	baseRef, _ := compare["baseRef"].(string)
 	ignoreWhitespace, _ := compare["ignoreWhitespace"].(bool)
-	return gitdiff.Key{
+	key := gitdiff.Key{
 		Cwd:              workspace.CanonicalCwd(cwd),
-		Base:             baseRef,
-		Committed:        strings.TrimSpace(mode) == "base",
 		IgnoreWhitespace: ignoreWhitespace,
 	}
+	switch strings.TrimSpace(mode) {
+	case "base":
+		key.Mode = gitdiff.Committed
+	case "all":
+		key.Mode = gitdiff.All
+	default:
+		return key
+	}
+	key.Base = workspace.NormalizeDiffBaseRef(baseRef)
+	return key
+}
+
+func checkoutDiffError(err error) *gitdiff.Error {
+	if err == nil {
+		return nil
+	}
+	return &gitdiff.Error{Code: "UNKNOWN", Message: err.Error()}
 }
 
 func isLoopbackAddr(remoteAddr string) bool {
@@ -501,10 +516,7 @@ func (t *checkoutTracker) processDiffJob(sender *diffSender, job diffDeliveryJob
 	}
 
 	res := job.res
-	var diffErr *gitdiff.Error
-	if res.Err != nil {
-		diffErr = &gitdiff.Error{Code: "UNKNOWN", Message: res.Err.Error()}
-	}
+	diffErr := checkoutDiffError(res.Err)
 	// Changed only describes what moved since the immediately previous engine revision. Whenever
 	// this pane skipped a revision (coalesced pending, failed delivery, or a late join), sending all
 	// current bodies is the only way to know no changed file or delete/re-add was missed.

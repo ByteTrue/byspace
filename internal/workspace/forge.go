@@ -558,9 +558,14 @@ func CreatePR(ctx context.Context, cwd string, opts CreatePROptions) (string, *i
 				body = strings.TrimSpace(description)
 			}
 		}
-		if DetectForge(ctx, cwd) == "gitlab" {
+		opts.Title, opts.Body = title, body
+		switch DetectForge(ctx, cwd) {
+		case "gitea":
 			var err error
-			opts.Title, opts.Body = title, body
+			out, err = createGiteaPR(ctx, cwd, opts)
+			return err
+		case "gitlab":
+			var err error
 			out, err = createGitLabMR(ctx, cwd, opts)
 			return err
 		}

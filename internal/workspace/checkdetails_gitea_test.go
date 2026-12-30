@@ -111,7 +111,7 @@ func TestGiteaCheckDetailsRejectsInvalidAndStaleReferences(t *testing.T) {
 
 	t.Run("stale workflow run on another head", func(t *testing.T) {
 		forgefixture.Install(t, "tea", []forgefixture.Rule{
-			{Args: "pr 8 -o json", Stdout: `{"index":8,"url":"u","headSha":"pr-head-sha"}`},
+			{Args: "pr 8 -o json", Stdout: `{"index":8,"url":"https://gitea.example.com/acme/app/pulls/8","headSha":"pr-head-sha"}`},
 			{Args: "api repos/acme/app/commits/pr-head-sha/status", Stdout: `{"state":"success","statuses":[],"total_count":0}`},
 			{Args: "api repos/acme/app/actions/tasks?", Prefix: true, Stdout: `{"total_count":1,"workflow_runs":[{"id":7001,"name":"e2e","head_sha":"different-head","run_number":3,"status":"failure","workflow_id":"e2e.yml"}]}`},
 		})
@@ -125,7 +125,7 @@ func TestGiteaCheckDetailsRejectsInvalidAndStaleReferences(t *testing.T) {
 
 	t.Run("a workflow with the same number cannot replace a missing commit status", func(t *testing.T) {
 		forgefixture.Install(t, "tea", []forgefixture.Rule{
-			{Args: "pr 8 -o json", Stdout: `{"index":8,"headSha":"head"}`},
+			{Args: "pr 8 -o json", Stdout: `{"index":8,"url":"https://gitea.example.com/acme/app/pulls/8","headSha":"head"}`},
 			{Args: "api repos/acme/app/commits/head/status", Stdout: `{"statuses":[]}`},
 			{Args: "api repos/acme/app/actions/tasks?", Prefix: true, Stdout: `{"total_count":1,"workflow_runs":[{"id":2,"name":"different check","head_sha":"head","status":"success"}]}`},
 		})
@@ -139,7 +139,7 @@ func TestGiteaCheckDetailsRejectsInvalidAndStaleReferences(t *testing.T) {
 
 	t.Run("pull request without head sha", func(t *testing.T) {
 		forgefixture.Install(t, "tea", []forgefixture.Rule{
-			{Args: "pr 8 -o json", Stdout: `{"index":8,"url":"u"}`},
+			{Args: "pr 8 -o json", Stdout: `{"index":8,"url":"https://gitea.example.com/acme/app/pulls/8"}`},
 		})
 		_, err := GetCheckDetails(t.Context(), "gitea", repo, CheckDetailsOptions{
 			RepoOwner: "acme", RepoName: "app", CheckRunID: 2, ChangeRequestNumber: 8,
@@ -148,4 +148,16 @@ func TestGiteaCheckDetailsRejectsInvalidAndStaleReferences(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+}
+
+func TestGiteaCheckDetailsRejectsWrongPR(t *testing.T) {
+	repo := forgefixture.Repo(t, "https://gitea.example.com/acme/app.git", "feature")
+	forgefixture.Install(t, "tea", []forgefixture.Rule{
+		{Args: "pr 8 -o json", Stdout: `{"index":9,"url":"https://gitea.example.com/acme/app/pulls/9","headSha":"other"}`},
+		{Args: "api repos/acme/app/commits/other/status", Stdout: `{"statuses":[{"id":2,"status":"success","context":"wrong"}]}`},
+	})
+	got, err := GetCheckDetails(t.Context(), "gitea", repo, CheckDetailsOptions{RepoOwner: "acme", RepoName: "app", ChangeRequestNumber: 8, CheckRunID: 2})
+	if err == nil || got != nil {
+		t.Fatalf("wrong PR checks: %+v %v", got, err)
+	}
 }

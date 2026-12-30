@@ -60,10 +60,21 @@ func isPathLikeArg(arg string) bool {
 		return true
 	}
 	// A Windows drive prefix (C:\ or C:/).
-	if len(arg) >= 3 && isASCIILetter(arg[0]) && arg[1] == ':' && (arg[2] == '\\' || arg[2] == '/') {
-		return true
+	return isWindowsDrivePath(arg)
+}
+
+func isWindowsDrivePath(path string) bool {
+	return len(path) >= 3 && isASCIILetter(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/')
+}
+
+// resolveCallerPath resolves a relative CLI operand without probing the filesystem.
+// Absolute paths and home shorthands can refer to a Host on a different platform.
+func resolveCallerPath(path string) (string, error) {
+	if filepath.IsAbs(path) || strings.HasPrefix(path, "/") || isWindowsDrivePath(path) ||
+		strings.HasPrefix(path, `\\`) || path == "~" || strings.HasPrefix(path, "~/") {
+		return path, nil
 	}
-	return false
+	return filepath.Abs(path)
 }
 
 // resolveExistingDirectory returns the absolute path when the argument names a directory.

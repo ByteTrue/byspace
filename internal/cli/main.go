@@ -649,11 +649,14 @@ func runAgentPrompt(args []string, stdout io.Writer) (err error) {
 	}
 	workDir := *cwd
 	if workDir == "" && strings.TrimSpace(*workspaceID) == "" {
-		var err error
-		workDir, err = os.Getwd()
-		if err != nil {
-			return err
+		workDir = "."
+	}
+	if workDir != "" {
+		resolvedCwd, cwdErr := resolveCallerPath(workDir)
+		if cwdErr != nil {
+			return cwdErr
 		}
+		workDir = resolvedCwd
 	}
 
 	// The context must outlive the wait, or a caller asking for a 30-minute timeout gets cancelled

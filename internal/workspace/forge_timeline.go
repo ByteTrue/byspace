@@ -376,11 +376,9 @@ func giteaPullRequestTimeline(ctx context.Context, cwd, owner, name string, numb
 	if err != nil {
 		return forgeTimelineResult{}, err
 	}
-	var pr struct {
-		URL string `json:"url"`
-	}
-	if err := json.Unmarshal([]byte(raw), &pr); err != nil {
-		return forgeTimelineResult{}, &TimelineError{Kind: "unknown", Message: err.Error()}
+	var pr giteaPRView
+	if json.Unmarshal([]byte(raw), &pr) != nil || !pr.matches(ctx, OriginRemoteURL(ctx, cwd), owner+"/"+name, number) {
+		return forgeTimelineResult{}, &TimelineError{Kind: "unknown", Message: "Gitea timeline pull request identity changed"}
 	}
 	repoPath := fmt.Sprintf("repos/%s/%s", url.PathEscape(owner), url.PathEscape(name))
 

@@ -13,11 +13,11 @@ import (
 )
 
 type Rule struct {
-	Args           string
-	Prefix         bool
-	Stdout, Stderr string
-	NextStdout     string
-	Exit           int
+	Args                    string
+	Prefix                  bool
+	Stdout, Stderr          string
+	NextStdout, ThirdStdout string
+	Exit                    int
 }
 
 func Install(t *testing.T, name string, rules []Rule) string {

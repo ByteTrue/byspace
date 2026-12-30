@@ -18,17 +18,17 @@ func main() {
 		panic(err)
 	}
 	var rules []struct {
-		Args           string
-		Prefix         bool
-		Stdout, Stderr string
-		NextStdout     string
-		Exit           int
+		Args                    string
+		Prefix                  bool
+		Stdout, Stderr          string
+		NextStdout, ThirdStdout string
+		Exit                    int
 	}
 	if err := json.Unmarshal(data, &rules); err != nil {
 		panic(err)
 	}
 	args := strings.Join(os.Args[1:], " ")
-	repeat := false
+	previousCalls := 0
 	// Optional recording for sequential read/recheck/write tests.
 	if os.Getenv("BYSPACE_FIXTURE_CALL_LOG") == "1" {
 		path := filepath.Join(filepath.Dir(exe), "calls.jsonl")
@@ -55,11 +55,15 @@ func main() {
 		if closeErr != nil {
 			panic(closeErr)
 		}
-		repeat = strings.Contains(string(previous), string(line))
+		previousCalls = strings.Count(string(previous), string(line))
 	}
 	for _, rule := range rules {
 		if args == rule.Args || (rule.Prefix && strings.HasPrefix(args, rule.Args)) {
-			if repeat && rule.NextStdout != "" {
+			if previousCalls >= 2 && rule.ThirdStdout != "" {
+				fmt.Print(rule.ThirdStdout)
+				return
+			}
+			if previousCalls > 0 && rule.NextStdout != "" {
 				fmt.Print(rule.NextStdout)
 				return
 			}
