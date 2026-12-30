@@ -366,6 +366,11 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 		}
 	}
 
+	reporter := chiefActor
+	if reporter == "" {
+		reporter = mcpCallerAgentIDFromContext(ctx)
+	}
+	report := s.directReport(reporter, req.AgentID)
 	s.reloadExternallyModifiedPiRuntime(ctx, req.AgentID)
 	var mp *managedAgent
 	var err error
@@ -471,6 +476,9 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 			req.queued.attempted = false
 		}
 		return false, promptErr
+	}
+	if report != nil {
+		report()
 	}
 	if req.queued != nil {
 		if err := s.store.CompleteQueuedPrompt(ownerID, req.queued.seq, s.epoch); err != nil {

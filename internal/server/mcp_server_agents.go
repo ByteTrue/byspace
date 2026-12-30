@@ -376,6 +376,10 @@ func (r *mcpServerRuntime) mcpGetAgentStatus(ctx context.Context, permissions []
 	if err != nil {
 		return nil, err
 	}
+	if graph, err := r.s.currentFinishGraph(); err == nil {
+		count := graph.inspect(agentID, "").count
+		snap["waitingOn"], snap["localWaitingOn"] = count, count
+	}
 	return map[string]any{
 		"status":   mcpAgentSnapshotStatus(snap),
 		"snapshot": snap,
@@ -649,7 +653,13 @@ func (r *mcpServerRuntime) mcpListAgents(input map[string]any) (map[string]any, 
 	total := len(matched)
 	hasMore := total > limit
 	agents := make([]any, 0, min(total, limit))
+	graph, _ := r.s.currentFinishGraph()
 	for i := 0; i < total && i < limit; i++ {
+		if graph != nil {
+			if count := graph.inspect(matched[i].id, "").count; count > 0 {
+				matched[i].item["waitingOn"] = count
+			}
+		}
 		agents = append(agents, matched[i].item)
 	}
 	return map[string]any{

@@ -3273,57 +3273,34 @@ func (s *Server) handleWaitForFinish(ctx context.Context, sink frameSink, raw js
 		defer cancel()
 	}
 
-	if err := mp.session.WaitForFinish(wctx); err != nil {
-		status := waitForFinishFailureStatus(err)
-		_ = s.sendSessionMsg(ctx, sink, "agent.wait_for_finish.response", map[string]any{
-			"requestId":   req.RequestID,
-			"status":      status,
-			"final":       nil,
-			"error":       err.Error(),
-			"lastMessage": mp.session.LastAssistantText(),
-		})
-		return
-	}
-
-	// The event goroutine writes the same record when the turn completes, which is what this
-	// request was waiting for. Persist the final status before advancing the live record.
-	waitRecord := mp.recordSnapshot()
-	waitProvider := waitRecord.Provider
-	waitStatus := resolveAgentStatus(waitRecord.LastStatus, mp.session.Status())
-	waitNow := time.Now().UTC().Format(time.RFC3339Nano)
-	_, updatedWait, waitPersistErr := s.store.UpdateAgent(waitRecord.ID, func(rec *store.AgentRecord) bool {
-		if rec.Provider != waitProvider || rec.ArchivedAt != nil {
-			return false
-		}
-		rec.LastStatus = waitStatus
-		rec.UpdatedAt = waitNow
-		return true
-	})
-	if waitPersistErr != nil || !updatedWait {
-		if waitPersistErr == nil {
-			waitPersistErr = errors.New("agent record changed before saving final status")
-		}
-		slog.Warn("could not save wait_for_finish status", "agentId", waitRecord.ID, "error", waitPersistErr)
-		_ = s.sendSessionMsg(ctx, sink, "agent.wait_for_finish.response", map[string]any{
-			"requestId":   req.RequestID,
-			"status":      "error",
-			"final":       nil,
-			"error":       waitPersistErr.Error(),
-			"lastMessage": mp.session.LastAssistantText(),
-		})
-		return
+	err = mp.session.WaitForFinish(wctx)
+	providerFailed := err != nil
+	var seq int64
+	if err == nil {
+		seq, err = s.waitForAgentWork(wctx, mp, req.AgentID)
 	}
 	var finalRecord store.AgentRecord
-	s.mu.Lock()
-	if s.agents[waitRecord.ID] == mp {
-		finalRecord = mp.mutateRecord(func(rec *store.AgentRecord) {
-			rec.LastStatus = waitStatus
-			rec.UpdatedAt = waitNow
-		})
-	} else {
-		finalRecord = mp.recordSnapshot()
+	if err == nil {
+		// A dependency can settle after the original runtime was replaced.
+		// Use the same admission and segment checks as terminal callbacks.
+		owner := mp.recordSnapshot()
+		status := resolveAgentStatus(owner.LastStatus, mp.session.Status())
+		finalRecord, err = s.projectSettledStatus(mp, owner, seq, status, time.Now().UTC().Format(time.RFC3339Nano))
 	}
-	s.mu.Unlock()
+	if err != nil {
+		var last any
+		if providerFailed {
+			last = mp.session.LastAssistantText()
+		}
+		_ = s.sendSessionMsg(ctx, sink, "agent.wait_for_finish.response", map[string]any{
+			"requestId":   req.RequestID,
+			"status":      waitForFinishFailureStatus(err),
+			"final":       nil,
+			"error":       err.Error(),
+			"lastMessage": last,
+		})
+		return
+	}
 
 	// The schema's enum is idle | error | permission | timeout. A finished turn is "idle", not
 	// "completed" — an invented value made the client reject the response and reject its promise, so
