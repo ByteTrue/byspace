@@ -225,3 +225,17 @@ func TestIsolatedUpdateSourceDoesNotRedirect(t *testing.T) {
 		t.Fatal(string(b))
 	}
 }
+
+func TestWindowsPreservesUpstreamBadgeAndMuteGates(t *testing.T) {
+	h, err := desktop.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const app = "http://wails.localhost/"
+	w := h.Window(func(any) { t.Fatal("unexpected native callback") })
+	for _, command := range []string{"set_output_mute_desired", "setBadgeCount"} {
+		if _, err := w.Invoke(t.Context(), app, app, command, json.RawMessage(`{"muted":true,"count":12}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

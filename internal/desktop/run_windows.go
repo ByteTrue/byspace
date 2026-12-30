@@ -89,7 +89,7 @@ func post(win application.Window, msg fields) {
 }
 
 func (s *shell) open(project string, target fields) {
-	opts := application.WebviewWindowOptions{Title: "BySpace", URL: "/", Width: 1280, Height: 820, MinWidth: 480, MinHeight: 380, Frameless: true, UseApplicationMenu: true}
+	opts := application.WebviewWindowOptions{Title: "BySpace", URL: "/", Width: 1280, Height: 820, MinWidth: 480, MinHeight: 380, Frameless: true, UseApplicationMenu: true, EnableFileDrop: true}
 	var bounds application.Rect
 	b, _ := os.ReadFile(filepath.Join(s.host.home, "window.json"))
 	if json.Unmarshal(b, &bounds) == nil && bounds.Width >= 480 && bounds.Height >= 380 {
@@ -101,6 +101,9 @@ func (s *shell) open(project string, target fields) {
 	win := s.app.Window.NewWithOptions(opts)
 	v := &view{pending: project, navigation: target}
 	v.session = s.host.Window(func(data any) { post(win, fields{"event": "local-daemon-transport-event", "value": data}) })
+	v.session.ConfirmUpdate = func(version string) bool {
+		return s.confirm(win, "BySpace", "Install BySpace "+version+" and restart?", "Install", "Cancel")
+	}
 	v.session.ConfirmFile = func(name string) bool {
 		if !localPath(name) {
 			return false
@@ -110,6 +113,23 @@ func (s *shell) open(project string, target fields) {
 	}
 	v.session.ConfirmSSH = func(endpoint string) bool { return s.confirm(win, "BySpace SSH", endpoint, "Connect", "Cancel") }
 	s.windows.Store(win.ID(), v)
+	win.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
+		details := e.Context().DropTargetDetails()
+		if details == nil {
+			return
+		}
+		token := details.Attributes["data-byspace-drop"]
+		if token == "" {
+			return
+		}
+		paths := e.Context().DroppedFiles()
+		for _, path := range paths {
+			if !localPath(path) {
+				return
+			}
+		}
+		post(win, fields{"event": "drop", "value": fields{"token": token, "paths": paths}})
+	})
 	win.OnWindowEvent(events.Common.WindowDidResize, func(*application.WindowEvent) { post(win, fields{"event": "resized"}) })
 	win.RegisterHook(events.Common.WindowClosing, func(*application.WindowEvent) {
 		s.windows.Delete(win.ID())
@@ -153,7 +173,6 @@ func (s *shell) invoke(win application.Window, v *view, origin *application.Orig
 	var a struct {
 		PendingOpenProjectPath, Title, DefaultPath, Message, OkLabel, CancelLabel, CheckboxLabel, URL, BackgroundColor string
 		Enabled, Directory, Multiple, CreateDirectory                                                                  bool
-		Count                                                                                                          int
 		Filters                                                                                                        []struct {
 			Name       string
 			Extensions []string
@@ -205,12 +224,6 @@ func (s *shell) invoke(win application.Window, v *view, origin *application.Orig
 		if c, err := strconv.ParseUint(strings.TrimPrefix(a.BackgroundColor, "#"), 16, 32); err == nil && len(a.BackgroundColor) == 7 {
 			win.SetBackgroundColour(application.NewRGB(uint8(c>>16), uint8(c>>8), uint8(c)))
 		}
-	case "setBadgeCount":
-		title := "BySpace"
-		if a.Count > 0 {
-			title = fmt.Sprintf("(%d) BySpace", a.Count)
-		}
-		win.SetTitle(title)
 	case "openDialog":
 		d := s.app.Dialog.OpenFile().AttachToWindow(win).SetTitle(a.Title).CanChooseFiles(!a.Directory).CanChooseDirectories(a.Directory).CanCreateDirectories(a.CreateDirectory)
 		if a.DefaultPath != "" {

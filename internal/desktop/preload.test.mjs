@@ -59,3 +59,31 @@ test("transport sends are ordered despite asynchronous WebView2 replies", async 
   window.__byspaceReply({ id: messages[1].id });
   await b;
 });
+
+test("native drops resolve only the matching files and preserve the DOM drop zone", async () => {
+  const { window } = render("http://wails.localhost", true);
+  const utils = window.paseoDesktop.webUtils;
+  const file = { name: "notes.txt" };
+  const attrs = new Map();
+  const zone = {
+    setAttribute: (key, value) => attrs.set(key, value),
+    getAttribute: (key) => attrs.get(key),
+    removeAttribute: (key) => attrs.delete(key),
+  };
+  const event = { currentTarget: zone, clientX: 42, clientY: 12, isTrusted: true };
+  window.setTimeout = setTimeout;
+  window.clearTimeout = clearTimeout;
+  window.crypto = crypto;
+  window.chrome.webview.postMessageWithAdditionalObjects = (message, files) => {
+    assert.equal(message, "file:drop:42:12");
+    assert.equal(files[0], file);
+    window.__byspaceReply({
+      event: "drop",
+      value: { token: attrs.get("data-byspace-drop"), paths: ["C:\\project\\notes.txt"] },
+    });
+  };
+  await utils.prepareDrop(event, [file]);
+  assert.equal(utils.getPathForFile(file), "C:\\project\\notes.txt");
+  assert.equal(utils.getPathForFile({ name: "notes.txt" }), "");
+  assert.equal(attrs.size, 0);
+});

@@ -35,6 +35,7 @@ type settings struct {
 }
 
 type Host struct {
+	Offline  OfflineUpdate
 	windows  map[*Window]bool
 	mu       sync.Mutex
 	home     string
@@ -43,13 +44,14 @@ type Host struct {
 }
 
 type Window struct {
-	refs        map[string]bool
-	ConfirmFile func(string) bool
-	ConfirmSSH  func(string) bool
-	host        *Host
-	emit        func(any)
-	mu          sync.Mutex
-	sessions    map[string]*websocket.Conn
+	ConfirmUpdate func(string) bool
+	refs          map[string]bool
+	ConfirmFile   func(string) bool
+	ConfirmSSH    func(string) bool
+	host          *Host
+	emit          func(any)
+	mu            sync.Mutex
+	sessions      map[string]*websocket.Conn
 }
 
 func New(home string) (*Host, error) {
@@ -123,7 +125,7 @@ func (w *Window) Invoke(ctx context.Context, source, top, command string, args j
 	case "start_desktop_daemon", "stop_desktop_daemon", "restart_desktop_daemon", "desktop_daemon_status", "cli_daemon_status":
 		return h.lifecycle(ctx, command, args)
 	case "check_app_update", "desktop_update_diagnostics", "install_app_update", "run_local_daemon_update":
-		return h.updates(ctx, command, args)
+		return h.updates(ctx, command, args, w.ConfirmUpdate)
 	case "get_local_daemon_version":
 		return fields{"version": Version}, nil
 	case "write_attachment_bytes", "write_attachment_base64", "garbage_collect_attachment_files", "copy_attachment_file", "delete_attachment_file", "find_attachment_file", "read_file_base64":
@@ -140,6 +142,10 @@ func (w *Window) Invoke(ctx context.Context, source, top, command string, args j
 		return fields{"enabled": true, "reason": "WebView2 process isolation"}, nil
 	case "read_legacy_skill_selection", "migrate_legacy_desktop_settings", "delete_legacy_skill_selection":
 		// There is no legacy installation under this product identity.
+		return nil, nil
+	case "set_output_mute_desired", "setBadgeCount":
+		// Upstream delegates these requests only on macOS and Linux.
+		// Do not change the Windows taskbar, title or system volume.
 		return nil, nil
 	case "get_desktop_settings":
 		return h.settings, nil

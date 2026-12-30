@@ -19,11 +19,12 @@ import (
 var UpdateOrigin string
 
 type release struct {
-	Product string `json:"product"`
-	Channel string `json:"channel"`
-	Version string `json:"version"`
-	Body    string `json:"body"`
-	Date    string `json:"date"`
+	Platform, Arch, SHA256 string
+	Product                string `json:"product"`
+	Channel                string `json:"channel"`
+	Version                string `json:"version"`
+	Body                   string `json:"body"`
+	Date                   string `json:"date"`
 }
 
 type updateState struct {
@@ -60,7 +61,7 @@ func checkRelease(ctx context.Context, channel string) (release, error) {
 	return r, nil
 }
 
-func (h *Host) updates(ctx context.Context, command string, args json.RawMessage) (fields, error) {
+func (h *Host) updates(ctx context.Context, command string, args json.RawMessage, confirm func(string) bool) (fields, error) {
 	path := filepath.Join(h.home, "desktop-update.json")
 	var state updateState
 	if command == "desktop_update_diagnostics" {
@@ -74,7 +75,7 @@ func (h *Host) updates(ctx context.Context, command string, args json.RawMessage
 		}
 		return fields{"platform": "win32", "currentVersion": Version, "targetVersion": state.Version, "targetVersionError": state.Error}, nil
 	}
-	if command == "install_app_update" || command == "run_local_daemon_update" {
+	if command == "run_local_daemon_update" {
 		const msg = "No verified BySpace update is staged"
 		return fields{"installed": false, "errorMessage": msg, "exitCode": 1, "stderr": msg}, nil
 	}
@@ -85,11 +86,33 @@ func (h *Host) updates(ctx context.Context, command string, args json.RawMessage
 	if request.ReleaseChannel != "stable" && request.ReleaseChannel != "nightly" {
 		return nil, errors.New("Invalid release channel")
 	}
+	dir := filepath.Join(h.home, "updates", request.ReleaseChannel)
+	if command == "install_app_update" {
+		version, err := h.Offline.install(dir, request.ReleaseChannel, confirm)
+		if err != nil {
+			message := err.Error()
+			state.Error = &message
+			return fields{"installed": false, "errorMessage": message}, save(h.home, "desktop-update.json", state)
+		}
+		return fields{"installed": true, "version": version}, save(h.home, "desktop-update.json", state)
+	}
 	response := fields{"currentVersion": Version, "hasUpdate": false, "downloading": false, "readyToInstall": false}
-	if request.Intent == "automatic" && (h.settings.Updates.Mode == "off" || UpdateOrigin == "") {
+	if request.Intent == "automatic" && h.settings.Updates.Mode == "off" {
 		return response, nil
 	}
-	r, err := checkRelease(ctx, request.ReleaseChannel)
+	var r release
+	var err error
+	if _, statErr := os.Lstat(filepath.Join(dir, "manifest.json")); !os.IsNotExist(statErr) {
+		r, err = h.Offline.verify(dir, request.ReleaseChannel, io.Discard)
+		if err == nil {
+			response["hasUpdate"] = true
+			response["readyToInstall"] = true
+		}
+	} else if request.Intent == "automatic" && UpdateOrigin == "" {
+		return response, nil
+	} else {
+		r, err = checkRelease(ctx, request.ReleaseChannel)
+	}
 	if err != nil {
 		msg := err.Error()
 		state.Error = &msg
@@ -99,7 +122,7 @@ func (h *Host) updates(ctx context.Context, command string, args json.RawMessage
 		response["latestVersion"] = r.Version
 		response["date"] = r.Date
 		response["body"] = r.Body
-		if r.Version != Version {
+		if r.Version != Version && response["readyToInstall"] != true {
 			response["errorMessage"] = "No verified BySpace update is staged"
 		}
 	}

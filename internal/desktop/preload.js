@@ -86,7 +86,52 @@
     if (e.detail === 2) void current.toggleMaximize();
     else sendNative("wails:drag");
   });
+  const droppedPaths = new WeakMap();
+  function prepareDrop(event, files) {
+    const zone = event.currentTarget;
+    const webview = window.chrome.webview;
+    if (!event.isTrusted || !zone || !files.length || !webview.postMessageWithAdditionalObjects)
+      return;
+    const token = crypto.randomUUID();
+    zone.setAttribute("data-file-drop-target", "");
+    zone.setAttribute("data-byspace-drop", token);
+    let complete;
+    const resolved = new Promise((resolve) => {
+      complete = resolve;
+    });
+    // On systems without a native File path use the existing byte upload.
+    const finish = () => {
+      clearTimeout(timer);
+      remove();
+      if (zone.getAttribute("data-byspace-drop") === token) {
+        zone.removeAttribute("data-file-drop-target");
+        zone.removeAttribute("data-byspace-drop");
+      }
+      complete();
+    };
+    const timer = setTimeout(finish, 1500);
+    const remove = on("drop", (data) => {
+      if (data.token !== token) return;
+      if (data.paths.length === files.length) {
+        files.forEach((file, i) => {
+          const path = data.paths[i];
+          if (path.split("\\").at(-1) === file.name) droppedPaths.set(file, path);
+        });
+      }
+      finish();
+    });
+    try {
+      webview.postMessageWithAdditionalObjects(
+        `file:drop:${Math.round(event.clientX)}:${Math.round(event.clientY)}`,
+        files,
+      );
+    } catch {
+      finish();
+    }
+    return resolved;
+  }
   window.paseoDesktop = {
+    webUtils: { prepareDrop, getPathForFile: (file) => droppedPaths.get(file) ?? "" },
     platform: "win32",
     windowChromeMode: "custom-windows",
     invoke,
