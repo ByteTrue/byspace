@@ -53,6 +53,14 @@ func (a *access) checkoutFrame(p *peer, raw []byte) bool {
 		return true
 	}
 	root, err := a.fileRoot(r.Cwd)
+	// Branch selection precedes creation of the first workspace. A registered
+	// project may supply suggestions, never file contents or mutation rights.
+	if err != nil && (r.Type == "branch_suggestions_request" || r.Type == "validate_branch_request") {
+		var active bool
+		if a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM projects WHERE root=?)", r.Cwd).Scan(&active) == nil && active {
+			root, err = a.openWorkspaceRoot(r.Cwd)
+		}
+	}
 	if err == nil {
 		root.Close()
 	}
@@ -82,13 +90,8 @@ func (a *access) checkoutFrame(p *peer, raw []byte) bool {
 		a.mu.Lock()
 	}
 	if a.peers[p] && a.caller(p).can("workspace.read") {
-		sha := str(data["archiveHead"])
-		delete(data, "archiveHead")
 		data["cwd"], data["requestId"] = r.Cwd, r.RequestID
 		p.emit(strings.TrimSuffix(r.Type, "request")+"response", data)
-		if sha != "" {
-			a.archiveMerged(p, r.Cwd, sha, object(data["status"]))
-		}
 		if write && data["success"] == true {
 			for other := range a.peers {
 				if other.wants("checkout_status_update") && a.caller(other).can("workspace.read") {
@@ -102,6 +105,9 @@ func (a *access) checkoutFrame(p *peer, raw []byte) bool {
 func (a *access) readCheckout(r checkoutRequest, err error) result {
 	if r.Type == "checkout.diff.get.request" {
 		d := reviewDiff(r, err)
+		if d.Error != nil && d.Error["code"] != "NOT_GIT_REPO" {
+			d.Error = checkoutError("UNKNOWN", str(d.Error["message"]))
+		}
 		return d.payload()
 	} else if r.Type != "checkout_status_request" {
 		return checkoutHistory(r, err)
@@ -201,6 +207,9 @@ func (a *access) checkoutStatus(dir, cwd string, data result) {
 		if hasTreeStamp(a.db, dir) {
 			var saved string
 			a.db.QueryRow("SELECT json_extract(descriptor,'$.baseBranch') FROM workspaces WHERE cwd=? AND archived IS NULL AND json_extract(descriptor,'$.baseBranch') IS NOT NULL ORDER BY seq LIMIT 1", cwd).Scan(&saved)
+			if saved == "HEAD" && trees[0].branch != "" {
+				saved = "refs/heads/" + trees[0].branch
+			}
 			if saved != "" {
 				base = saved
 			}

@@ -402,3 +402,18 @@ func TestReviewBoundaries(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+func TestReviewProjectBase(t *testing.T) {
+	f := newWorktreeFixture(t)
+	rpc(t, f.c, record{"type": "project.add.request", "cwd": f.root}, "project.add.response")
+	refs := f.checkout("branch_suggestions_request", f.root, record{"refMode": "exact"})
+	if fmt.Sprint(refs["branches"]) != "[refs/heads/trunk]" {
+		t.Fatal(refs)
+	}
+	w := f.create(record{"kind": "worktree", "cwd": f.root, "action": "branch-off", "branchName": "topic", "worktreeSlug": "base"})
+	dir := w["workspaceDirectory"].(string)
+	f.git("-C", dir, "commit", "--allow-empty", "-m", "topic")
+	got := f.checkout("checkout_status_request", dir, nil)
+	if got["comparisonBaseRef"] != "refs/heads/trunk" || got["aheadBehind"].(record)["ahead"] != float64(1) {
+		t.Fatal(got)
+	}
+}
