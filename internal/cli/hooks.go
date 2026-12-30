@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/agent/hooks"
+	"github.com/ByteTrue/byspace/internal/netguard"
 	"golang.org/x/term"
 )
 
@@ -143,7 +144,7 @@ func runHooks(args []string, stdout io.Writer) error {
 	req.Header.Set("Authorization", "Bearer "+target.token)
 
 	// No proxy: the hook always talks to its own daemon over loopback.
-	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: nil}}
+	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DialContext: netguard.Wrap(nil), Proxy: nil}}
 	resp, err := client.Do(req)
 	if err != nil {
 		// The daemon may be restarting; a failed hook must never fail the agent's turn.

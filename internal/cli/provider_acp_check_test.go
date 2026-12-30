@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	testutil.Offline()
 	if len(os.Args) == 2 && os.Args[1] == terminal.WorkerRole {
 		os.Exit(terminal.WorkerMain("dev"))
 	}
@@ -34,6 +36,15 @@ func TestMain(m *testing.M) {
 	}
 	if os.Getenv("BYSPACE_PROVIDER_HELPER") == "acp-conformance" {
 		os.Exit(runCLIACPConformanceHelper())
+	}
+	// Re-executed fixtures already receive a test-owned environment. They
+	// can be killed or call os.Exit, so only the parent owns cleanup.
+	if testutil.HelperInvocation(
+		"TestCLIProcessStandIn",
+		"TestTerminalSentinel",
+		"TestUsageQuotaProcess",
+	) {
+		os.Exit(m.Run())
 	}
 	restoreEnv := testutil.IsolateProcessEnv()
 	code := m.Run()
@@ -215,5 +226,11 @@ func runCLIACPConformanceHelper() int {
 		if err := encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result}); err != nil {
 			return 2
 		}
+	}
+}
+
+func TestCLIDaemonRefusesExternal(t *testing.T) {
+	if _, err := probeHealthPath("http://192.0.2.1:99999", "/health"); !errors.Is(err, testutil.ErrOffline) {
+		t.Fatalf("health bypassed offline boundary: %v", err)
 	}
 }

@@ -15,6 +15,9 @@ func isolatedKeys() []string {
 		"BYSPACE_HOST",
 		"BYSPACE_PASSWORD",
 		"OPENAI_API_KEY",
+		"CODEX_HOME", "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+		"OPENCODE_CONFIG_DIR", "OPENCODE_SERVER_PASSWORD", "OMP_HOME", "GEMINI_API_KEY",
+		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "HOMEDRIVE", "HOMEPATH",
 		"PI_COMMAND",
 		"PI_CODING_AGENT_DIR",
 		"PI_CODING_AGENT_SESSION_DIR",
@@ -103,5 +106,45 @@ func TestIsolateEnvRespectsOpenAIKeyCaseOnHost(t *testing.T) {
 	})
 	if os.Getenv(mixed) != "synthetic-mixed-case" {
 		t.Fatal("mixed-case variable was not restored")
+	}
+}
+
+func TestDisposableRootsAndRestoration(t *testing.T) {
+	host := t.TempDir()
+	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "APPDATA", "LOCALAPPDATA", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "BYSPACE_HOME", "PI_CODING_AGENT_DIR"} {
+		t.Setenv(key, host)
+	}
+	sentinel := filepath.Join(host, "sentinel")
+	if err := os.WriteFile(sentinel, []byte("owned"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	seesFile := func() bool {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal("missing home")
+		}
+		_, err = os.Stat(filepath.Join(home, "sentinel"))
+		return err == nil
+	}
+	if !seesFile() {
+		t.Fatal("insensitive file control")
+	}
+	t.Run("isolated", func(t *testing.T) {
+		IsolateEnv(t)
+		if seesFile() {
+			t.Fatal("saw inherited file")
+		}
+		for key := range folders {
+			dir := os.Getenv(key)
+			if dir == host || dir == "" {
+				t.Fatalf("%s not isolated", key)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "sentinel"), []byte("fixture"), 0600); err != nil {
+				t.Fatal("unwritable fixture")
+			}
+		}
+	})
+	if data, err := os.ReadFile(sentinel); err != nil || string(data) != "owned" || !seesFile() {
+		t.Fatal("inherited file changed or home not restored")
 	}
 }

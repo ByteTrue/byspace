@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/testutil"
 )
@@ -42,7 +43,7 @@ func TestColdStartDamagedConfig(t *testing.T) {
 				writeFixtureConfig(t, path, tc.body)
 				writeFixtureConfig(t, path+".bak", `{"daemon":{}}`)
 			}
-			srv, err := New(Options{HomeDir: dir, SkipProviderCatalogWarmup: true, PiCommand: filepath.Join(dir, "missing-pi")})
+			srv, err := New(isolatedStartupOptions(t, dir))
 			if srv != nil {
 				defer srv.Close()
 			}
@@ -183,7 +184,7 @@ func TestRepairedConfigKeepsRevocationAcrossStarts(t *testing.T) {
 	clearAdmissionOverrides(t)
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	dir := t.TempDir()
-	opts := isolatedServerOptions(t, Options{HomeDir: dir, SkipProviderCatalogWarmup: true})
+	isolatedServerOptions(t, Options{HomeDir: dir, SkipProviderCatalogWarmup: true})
 	st := store.New(dir)
 	hash, err := fastDaemonPasswordHash("fixture-secret")
 	if err != nil {
@@ -220,13 +221,13 @@ func TestRepairedConfigKeepsRevocationAcrossStarts(t *testing.T) {
 	}
 	writeFixtureConfig(t, path+".bak", `{"daemon":{}}`)
 	writeFixtureConfig(t, path, `{"daemon":`)
-	if srv, err := New(opts); err == nil {
+	if srv, err := New(isolatedStartupOptions(t, dir)); err == nil {
 		srv.Close()
 		t.Fatal("started from stale backup")
 	}
 	writeFixtureConfig(t, path, string(original))
 	for range 2 {
-		srv, err := New(opts)
+		srv, err := New(isolatedStartupOptions(t, dir))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -242,4 +243,15 @@ func TestRepairedConfigKeepsRevocationAcrossStarts(t *testing.T) {
 			t.Fatal("restart changed provider settings or password")
 		}
 	}
+}
+
+// The ordinary adapter writes config.json. Cold start must see the original
+// bytes (including absence), so disable warmup and pin launchers without
+// loading or persisting anything in the home.
+func isolatedStartupOptions(t *testing.T, dir string) Options {
+	t.Helper()
+	for _, spec := range providers.BuiltinProviders() {
+		t.Setenv(strings.ToUpper(strings.ReplaceAll(spec.ID, "-", "_"))+"_COMMAND", filepath.Join(dir, "uninstalled-providers", spec.ID))
+	}
+	return Options{HomeDir: dir, SkipProviderCatalogWarmup: true, PiCommand: filepath.Join(dir, "missing-pi")}
 }

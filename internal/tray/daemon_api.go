@@ -16,6 +16,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/daemonapi"
+	"github.com/ByteTrue/byspace/internal/netguard"
 )
 
 // The tray is a door: each menu action asks the daemon, over the same RPCs the CLI and the web
@@ -161,7 +162,7 @@ func (c *daemonConnection) dial(ctx context.Context) (*websocket.Conn, error) {
 	dialAddr := daemon.DialAddress(addr)
 	wsURL := "ws://" + dialAddr + "/ws"
 	// The daemon is on this machine: an environment proxy must never stand between the tray and it.
-	transport := &http.Transport{Proxy: nil}
+	transport := &http.Transport{DialContext: netguard.Wrap(nil), Proxy: nil}
 	if socketPath, ok := daemonSocketPath(dialAddr); ok {
 		// A unix socket or named pipe has no host to dial, and the daemon's allowed-hosts rule
 		// always accepts loopback as the Host.

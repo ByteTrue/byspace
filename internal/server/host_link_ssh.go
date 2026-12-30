@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/proc"
+
+	"github.com/ByteTrue/byspace/internal/netguard"
 )
 
 const sshStderrLimit = 8192
@@ -87,7 +89,7 @@ func buildSSHHostArgs(target *hostTarget) []string {
 
 func (t *hostSSHTunnel) dial(ctx context.Context) (net.Conn, error) {
 	var dialer net.Dialer
-	return dialer.DialContext(ctx, "tcp", t.endpoint)
+	return netguard.Wrap(dialer.DialContext)(ctx, "tcp", t.endpoint)
 }
 
 func (t *hostSSHTunnel) setFailure(message string) {

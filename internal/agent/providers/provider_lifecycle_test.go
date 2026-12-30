@@ -13,9 +13,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ByteTrue/byspace/internal/testutil"
 )
 
 func TestMain(m *testing.M) {
+	testutil.Offline()
 	if os.Getenv("BYSPACE_TEST_STRICT_ACP") == "1" {
 		os.Exit(runOpenCodeExplicitACPFixture())
 	}
@@ -36,6 +39,11 @@ func TestMain(m *testing.M) {
 		return
 	}
 	switch os.Getenv("BYSPACE_PROVIDER_HELPER") {
+	case "offline":
+		if !ordinaryBoundaryOK() || os.Getenv("CODEX_TEST_OVERRIDE") != "owned" || !refusesExternal(newOpenCodeHTTPClient("")) {
+			os.Exit(2)
+		}
+		os.Exit(0)
 	case "scoped-launch":
 		os.Exit(runScopedLaunchHelper())
 	case "shutdown-tree", "shutdown-leaf":
@@ -51,7 +59,50 @@ func TestMain(m *testing.M) {
 	case "acp-conformance":
 		os.Exit(runACPConformanceHelper())
 	}
-	os.Exit(m.Run())
+	// Re-executed fixtures already receive a test-owned environment. They
+	// can be killed or call os.Exit, so only the parent owns cleanup.
+	if testutil.HelperInvocation(
+		"TestACPDetailsPeer",
+		"TestACPDetailsTerminalCommand",
+		"TestACPRecoveryPeer",
+		"TestAGYFixtureProcess",
+		"TestAGYReplayProcess",
+		"TestAGYVersionCommandProcess",
+		"TestAntigravityPeer",
+		"TestAntigravityUsageArgvFixture",
+		"TestAntigravityUsageHelper",
+		"TestAttachedMuseQuotaPeer",
+		"TestClaudeExtraArgsPeer",
+		"TestClaudeWithdrawalEcho",
+		"TestCodexListSessionsHelperProcess",
+		"TestGooseACPFixture",
+		"TestIdleNativePeer",
+		"TestMuseUsageFailureFixture",
+		"TestNativeJobsPeer",
+		"TestNativeQuotaPeer",
+		"TestNativeUsageAliasFixture",
+		"TestOMPImageInputHelperProcess",
+		"TestOMPTimeoutPeer",
+		"TestOMPUsageCommandFixture",
+		"TestOpenCodeExplicitACPFixture",
+		"TestOpenCodeNativeStartupFixture",
+		"TestOpenCodeScopedProcessFixture",
+		"TestOpenCodeTreeHelper",
+		"TestPiTimeoutPeer",
+		"TestPresetVersionProcess",
+		"TestProcessExitSubprocessHelper",
+		"TestProviderCommandArgvProcess",
+		"TestProviderEnvironmentACPPeer",
+		"TestScopedEmptyEnvironmentProcess",
+		"TestUnsupportedUsageFixture",
+		"TestUsageHelper",
+	) {
+		os.Exit(m.Run())
+	}
+	restore := testutil.IsolateProcessEnv()
+	code := m.Run()
+	restore()
+	os.Exit(code)
 }
 
 func runJSONRPCErrorHelper() {
