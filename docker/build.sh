@@ -16,7 +16,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir -m 700 "$stage/home"
 mkdir "$stage/notices"
-cp LICENSE third_party/*.LICENSE "$stage/notices/"
+cp LICENSE third_party/*.LICENSE third_party/*.NOTICE "$stage/notices/"
 cat /usr/share/ca-certificates/mozilla/*.crt > "$stage/ca-certificates.crt"
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "$stage/byspace" ./cmd/byspace
 docker build --network=none --platform "linux/$arch" -f docker/base/Dockerfile -t "${BYSPACE_IMAGE:-byspace:local}" "$stage"

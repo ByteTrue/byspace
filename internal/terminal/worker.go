@@ -313,10 +313,12 @@ func serve(dir string) error {
 		case <-screen.drained:
 		case <-time.After(500 * time.Millisecond):
 		}
+		// A successful kill can finish the PTY before the control goroutine
+		// writes its acknowledgement. Do not exit the worker mid-reply.
+		infoMu.Lock()
+		defer infoMu.Unlock()
 		if l.Info.IsScript {
-			infoMu.Lock()
 			screen.finish(dir, l.Info, code)
-			infoMu.Unlock()
 		}
 		ln.Close()
 	}()
@@ -351,7 +353,9 @@ func serve(dir string) error {
 				infoMu.Unlock()
 				screen.watch(c, info)
 			case "kill":
+				infoMu.Lock()
 				enc.Encode(d.kill() == nil)
+				infoMu.Unlock()
 			default:
 				if stamp, ok := strings.CutPrefix(action, "acknowledge:"); ok {
 					screen.mu.Lock()

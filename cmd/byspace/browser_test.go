@@ -59,15 +59,16 @@ func TestBrowserToolApproval(t *testing.T) {
 	}
 }
 
-type visibleTestPage struct{}
+type visibleTestPage struct{ requests chan context.Context }
 
 func (visibleTestPage) Open(context.Context, string, int) error { return nil }
-func (visibleTestPage) Do(_ context.Context, id int, cmd string, _ desktop.GuestAction) (string, error) {
+func (page visibleTestPage) Do(ctx context.Context, id int, cmd string, _ desktop.GuestAction) (string, error) {
 	switch cmd {
 	case "inspect":
 		return "http://127.0.0.1:3412/test", nil
 	case "browser_snapshot":
 		if id == 3 {
+			page.requests <- ctx
 			return "title text input", nil
 		}
 	}
@@ -86,7 +87,8 @@ func TestBrowserWorkspaceIPC(t *testing.T) {
 	events := make(chan any, 16)
 	w := h.Window(func(e any) { events <- e })
 	defer w.Close()
-	w.Browser = visibleTestPage{}
+	requests := make(chan context.Context, 1)
+	w.Browser = visibleTestPage{requests: requests}
 	w.ConfirmBrowser = func(string) bool { return true }
 	call := func(cmd string, args record) any {
 		raw, _ := json.Marshal(args)
@@ -131,5 +133,11 @@ func TestBrowserWorkspaceIPC(t *testing.T) {
 	sendLocal(record{"type": "session", "message": record{"type": "agent_permission_response", "requestId": pending["id"], "agentId": id, "response": record{"behavior": "allow"}}})
 	if got := settledToolResult(t, remote, id); got["snapshot"] != "title text input" {
 		t.Fatal(got)
+	}
+	request := <-requests // the snapshot above has already returned
+	select {
+	case <-request.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("completed browser request is still active while its window remains open")
 	}
 }
