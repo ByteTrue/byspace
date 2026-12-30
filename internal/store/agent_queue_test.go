@@ -105,3 +105,48 @@ func TestAgentQueueInterruptedDispatch(t *testing.T) {
 		t.Fatal(q, err)
 	}
 }
+
+func TestAgentQueuePromotedSenderAndWithdrawalRestart(t *testing.T) {
+	dir := t.TempDir()
+	st := New(dir)
+	if err := st.UpsertAgent(AgentRecord{ID: "target", Cwd: t.TempDir(), Provider: "mock"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"first", "middle", "last"} {
+		if _, err := st.AdmitQueuedPrompt(t.Context(), "target", id, id, []byte(`{"text":"identical"}`), []byte(fmt.Sprintf(`{"AccountID":%q}`, id))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.PromoteQueuedPrompt("target", "middle", "steer"); err != nil {
+		t.Fatal(err)
+	}
+	st = New(dir)
+	q, err := st.ReadAgentQueue("target")
+	if err != nil || len(q.Items) != 3 || q.Items[0].Seq != 2 || q.Items[0].Promotion != "steer" || q.Items[1].ID != "first" || q.Items[2].ID != "last" {
+		t.Fatal(q, err)
+	}
+	var sender struct{ AccountID string }
+	if json.Unmarshal(q.Items[0].Sender, &sender) != nil || sender.AccountID != "middle" {
+		t.Fatal(sender)
+	}
+	if err := st.ClaimQueuedPrompt("target", 1, "epoch"); !errors.Is(err, ErrQueueChanged) {
+		t.Fatal("stale drain", err)
+	}
+	if err := st.ClaimQueuedPrompt("target", 2, "epoch"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"first", "last"} {
+		if _, err := st.WithdrawQueuedPrompt("target", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st = New(dir)
+	for _, id := range []string{"first", "last"} {
+		if status, _, err := st.MessageReceipt("target", id); err != nil || status != "accepted" {
+			t.Fatal(id, status, err)
+		}
+		if _, err := st.ReserveDelivery("target", id, "different"); err == nil {
+			t.Fatal("withdrawn message ID reused")
+		}
+	}
+}

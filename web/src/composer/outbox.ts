@@ -89,6 +89,7 @@ const Queued = z.strictObject({
   attachments: z.array(Attachment),
 });
 const Failed = z.strictObject({
+  queueAdmission: z.boolean().optional(),
   providerSwitch: ProviderSwitchSchema.optional(),
   id: z.string().min(1),
   message: z.string(),

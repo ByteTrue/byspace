@@ -211,6 +211,21 @@ export const ListAgentQueueRequestSchema = z.object({
   agentId: z.string().min(1),
 });
 
+export const WithdrawAgentQueueRequestSchema = z.object({
+  type: z.literal("agent.queue.withdraw.request"),
+  requestId: z.string(),
+  agentId: z.string().min(1),
+  messageId: z.string().min(1),
+});
+
+export const PromoteAgentQueueRequestSchema = z.object({
+  type: z.literal("agent.queue.promote.request"),
+  requestId: z.string(),
+  agentId: z.string().min(1),
+  messageId: z.string().min(1),
+  activeTurnBehavior: ActiveTurnBehaviorSchema,
+});
+
 export const ReopenAgentQueueRequestSchema = z.object({
   type: z.literal("agent.queue.reopen.request"),
   requestId: z.string(),
@@ -1202,9 +1217,34 @@ export const ListAgentQueueResponseSchema = z.object({
         text: z.string(),
         accountId: z.string(),
         author: z.string(),
+        attachmentCount: z.number().int().nonnegative(),
+        editable: z.boolean(),
         state: z.enum(["queued", "dispatching", "unknown"]),
       }),
     ),
+    error: z.string().nullable(),
+  }),
+});
+
+export const WithdrawAgentQueueResponseSchema = z.object({
+  type: z.literal("agent.queue.withdraw.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string().min(1),
+    messageId: z.string().min(1),
+    text: z.string(),
+    images: z.array(ImageAttachmentSchema).optional(),
+    attachments: AgentAttachmentsSchema.optional(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const PromoteAgentQueueResponseSchema = z.object({
+  type: z.literal("agent.queue.promote.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string().min(1),
+    messageId: z.string().min(1),
     error: z.string().nullable(),
   }),
 });

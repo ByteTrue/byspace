@@ -351,14 +351,16 @@ function handleDesktopKeyPressImpl(
   const { shiftKey, metaKey, ctrlKey } = event.nativeEvent;
 
   if (event.nativeEvent.key !== "Enter") return;
-  if (!ctx.submitOnEnter) return;
   if (shiftKey) return;
 
   if (ctx.disabled) return;
   const canQueue = ctx.isAgentRunning && Boolean(ctx.onQueue);
   const alternate = (metaKey || ctrlKey) && canQueue;
+  // On compact layouts plain Enter inserts a newline. Keep the alternate
+  // action reachable from a hardware keyboard while a turn is running.
+  if (!ctx.submitOnEnter && !alternate) return;
   // A running turn can appear before the previous send is acknowledged. Only
-  // the local queue action is safe during that window, never a second dispatch.
+  // the queue action is safe during that window, never a second dispatch.
   if (ctx.isSubmitDisabled || ctx.isSubmitLoading) {
     const queues = alternate
       ? ctx.defaultSendBehavior !== "queue"

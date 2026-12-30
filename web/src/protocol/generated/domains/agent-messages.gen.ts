@@ -1046,7 +1046,41 @@ export interface ListAgentQueueResponsePayloadItemsItem {
   text: string;
   accountId: string;
   author: string;
+  attachmentCount: number;
+  editable: boolean;
   state: "queued" | "dispatching" | "unknown";
+}
+
+export interface WithdrawAgentQueueResponse {
+  type: "agent.queue.withdraw.response";
+  payload: WithdrawAgentQueueResponsePayload;
+}
+
+export interface WithdrawAgentQueueResponsePayload {
+  requestId: string;
+  agentId: string;
+  messageId: string;
+  text: string;
+  images?: Array<ImageAttachment>;
+  attachments?: Array<AgentAttachment>;
+  error: string | null;
+}
+
+export interface ImageAttachment {
+  data: string;
+  mimeType: string;
+}
+
+export interface PromoteAgentQueueResponse {
+  type: "agent.queue.promote.response";
+  payload: PromoteAgentQueueResponsePayload;
+}
+
+export interface PromoteAgentQueueResponsePayload {
+  requestId: string;
+  agentId: string;
+  messageId: string;
+  error: string | null;
 }
 
 export interface ReopenAgentQueueResponse {
@@ -1378,16 +1412,28 @@ export interface AdmitAgentQueueRequest {
   attachments?: Array<AgentAttachment>;
 }
 
-export interface ImageAttachment {
-  data: string;
-  mimeType: string;
-}
-
 export interface ListAgentQueueRequest {
   type: "agent.queue.list.request";
   requestId: string;
   agentId: string;
 }
+
+export interface WithdrawAgentQueueRequest {
+  type: "agent.queue.withdraw.request";
+  requestId: string;
+  agentId: string;
+  messageId: string;
+}
+
+export interface PromoteAgentQueueRequest {
+  type: "agent.queue.promote.request";
+  requestId: string;
+  agentId: string;
+  messageId: string;
+  activeTurnBehavior: ActiveTurnBehavior;
+}
+
+export type ActiveTurnBehavior = "interrupt" | "steer";
 
 export interface ReopenAgentQueueRequest {
   type: "agent.queue.reopen.request";
@@ -1423,8 +1469,6 @@ export interface ProviderSwitch {
   featureValues?: Record<string, JsonValue>;
   providerOptions?: Record<string, JsonValue>;
 }
-
-export type ActiveTurnBehavior = "interrupt" | "steer";
 
 export interface WaitForFinishRequest {
   turn?: WaitForFinishRequestTurn;
@@ -8163,6 +8207,20 @@ const __contract: __ProtocolContract = {
           },
         },
         {
+          "name": "attachmentCount",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+        {
+          "name": "editable",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
           "name": "state",
           "type": {
             "kind": "enum",
@@ -8172,6 +8230,536 @@ const __contract: __ProtocolContract = {
               "unknown",
             ],
           },
+        },
+      ],
+    },
+    "WithdrawAgentQueueResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.queue.withdraw.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "WithdrawAgentQueueResponsePayload",
+          },
+        },
+      ],
+    },
+    "WithdrawAgentQueueResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "messageId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "text",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "images",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "ImageAttachment",
+            },
+          },
+          "optional": true,
+        },
+        {
+          "name": "attachments",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "AgentAttachment",
+            },
+          },
+          "optional": true,
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+      ],
+    },
+    "ImageAttachment": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "data",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "mimeType",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
+    "AgentAttachment": {
+      "kind": "discriminatedUnion",
+      "discriminator": "type",
+      "variants": [
+        {
+          "name": "ForgeChangeRequestAttachment",
+          "tags": [
+            "forge_change_request",
+          ],
+        },
+        {
+          "name": "ForgeIssueAttachment",
+          "tags": [
+            "forge_issue",
+          ],
+        },
+        {
+          "name": "TextAttachment",
+          "tags": [
+            "text",
+          ],
+        },
+        {
+          "name": "ReviewAttachment",
+          "tags": [
+            "review",
+          ],
+        },
+        {
+          "name": "UploadedFileAttachment",
+          "tags": [
+            "uploaded_file",
+          ],
+        },
+      ],
+    },
+    "ForgeChangeRequestAttachment": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "forge_change_request",
+          },
+        },
+        {
+          "name": "mimeType",
+          "type": {
+            "kind": "literal",
+            "value": "application/byspace-forge-change-request",
+          },
+        },
+        {
+          "name": "forge",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "default": "github",
+        },
+        {
+          "name": "number",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 1,
+          },
+        },
+        {
+          "name": "title",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "url",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "body",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "nullable": true,
+        },
+        {
+          "name": "projectPath",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+        },
+        {
+          "name": "baseRefName",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "nullable": true,
+        },
+        {
+          "name": "headRefName",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "nullable": true,
+        },
+      ],
+    },
+    "ForgeIssueAttachment": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "forge_issue",
+          },
+        },
+        {
+          "name": "mimeType",
+          "type": {
+            "kind": "literal",
+            "value": "application/byspace-forge-issue",
+          },
+        },
+        {
+          "name": "forge",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "default": "github",
+        },
+        {
+          "name": "number",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 1,
+          },
+        },
+        {
+          "name": "title",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "url",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "body",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "nullable": true,
+        },
+        {
+          "name": "projectPath",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+        },
+      ],
+    },
+    "ReviewAttachment": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "review",
+          },
+        },
+        {
+          "name": "mimeType",
+          "type": {
+            "kind": "literal",
+            "value": "application/byspace-review",
+          },
+        },
+        {
+          "name": "cwd",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "mode",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "uncommitted",
+              "base",
+            ],
+          },
+        },
+        {
+          "name": "baseRef",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "nullable": true,
+        },
+        {
+          "name": "comments",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "ReviewAttachmentComment",
+            },
+          },
+        },
+      ],
+    },
+    "ReviewAttachmentComment": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "filePath",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "side",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "old",
+              "new",
+            ],
+          },
+        },
+        {
+          "name": "lineNumber",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 1,
+          },
+        },
+        {
+          "name": "body",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "context",
+          "type": {
+            "kind": "ref",
+            "name": "ReviewAttachmentCommentContext",
+          },
+        },
+      ],
+    },
+    "ReviewAttachmentCommentContext": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "hunkHeader",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "targetLine",
+          "type": {
+            "kind": "ref",
+            "name": "ReviewAttachmentContextLine",
+          },
+        },
+        {
+          "name": "lines",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "ReviewAttachmentContextLine",
+            },
+          },
+        },
+      ],
+    },
+    "ReviewAttachmentContextLine": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "oldLineNumber",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 1,
+          },
+          "nullable": true,
+        },
+        {
+          "name": "newLineNumber",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 1,
+          },
+          "nullable": true,
+        },
+        {
+          "name": "type",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "add",
+              "remove",
+              "context",
+            ],
+          },
+        },
+        {
+          "name": "content",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
+    "UploadedFileAttachment": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "uploaded_file",
+          },
+        },
+        {
+          "name": "id",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "fileName",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "mimeType",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "size",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+        {
+          "name": "path",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
+    "PromoteAgentQueueResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.queue.promote.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "PromoteAgentQueueResponsePayload",
+          },
+        },
+      ],
+    },
+    "PromoteAgentQueueResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "messageId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
         },
       ],
     },
@@ -9702,406 +10290,6 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
-    "ImageAttachment": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "data",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "mimeType",
-          "type": {
-            "kind": "string",
-          },
-        },
-      ],
-    },
-    "AgentAttachment": {
-      "kind": "discriminatedUnion",
-      "discriminator": "type",
-      "variants": [
-        {
-          "name": "ForgeChangeRequestAttachment",
-          "tags": [
-            "forge_change_request",
-          ],
-        },
-        {
-          "name": "ForgeIssueAttachment",
-          "tags": [
-            "forge_issue",
-          ],
-        },
-        {
-          "name": "TextAttachment",
-          "tags": [
-            "text",
-          ],
-        },
-        {
-          "name": "ReviewAttachment",
-          "tags": [
-            "review",
-          ],
-        },
-        {
-          "name": "UploadedFileAttachment",
-          "tags": [
-            "uploaded_file",
-          ],
-        },
-      ],
-    },
-    "ForgeChangeRequestAttachment": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "type",
-          "type": {
-            "kind": "literal",
-            "value": "forge_change_request",
-          },
-        },
-        {
-          "name": "mimeType",
-          "type": {
-            "kind": "literal",
-            "value": "application/byspace-forge-change-request",
-          },
-        },
-        {
-          "name": "forge",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "default": "github",
-        },
-        {
-          "name": "number",
-          "type": {
-            "kind": "number",
-            "integer": true,
-            "minimum": 1,
-          },
-        },
-        {
-          "name": "title",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "url",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "body",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "nullable": true,
-        },
-        {
-          "name": "projectPath",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-        },
-        {
-          "name": "baseRefName",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "nullable": true,
-        },
-        {
-          "name": "headRefName",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "nullable": true,
-        },
-      ],
-    },
-    "ForgeIssueAttachment": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "type",
-          "type": {
-            "kind": "literal",
-            "value": "forge_issue",
-          },
-        },
-        {
-          "name": "mimeType",
-          "type": {
-            "kind": "literal",
-            "value": "application/byspace-forge-issue",
-          },
-        },
-        {
-          "name": "forge",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "default": "github",
-        },
-        {
-          "name": "number",
-          "type": {
-            "kind": "number",
-            "integer": true,
-            "minimum": 1,
-          },
-        },
-        {
-          "name": "title",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "url",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "body",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "nullable": true,
-        },
-        {
-          "name": "projectPath",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-        },
-      ],
-    },
-    "ReviewAttachment": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "type",
-          "type": {
-            "kind": "literal",
-            "value": "review",
-          },
-        },
-        {
-          "name": "mimeType",
-          "type": {
-            "kind": "literal",
-            "value": "application/byspace-review",
-          },
-        },
-        {
-          "name": "cwd",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "mode",
-          "type": {
-            "kind": "enum",
-            "values": [
-              "uncommitted",
-              "base",
-            ],
-          },
-        },
-        {
-          "name": "baseRef",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "nullable": true,
-        },
-        {
-          "name": "comments",
-          "type": {
-            "kind": "array",
-            "items": {
-              "kind": "ref",
-              "name": "ReviewAttachmentComment",
-            },
-          },
-        },
-      ],
-    },
-    "ReviewAttachmentComment": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "filePath",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "side",
-          "type": {
-            "kind": "enum",
-            "values": [
-              "old",
-              "new",
-            ],
-          },
-        },
-        {
-          "name": "lineNumber",
-          "type": {
-            "kind": "number",
-            "integer": true,
-            "minimum": 1,
-          },
-        },
-        {
-          "name": "body",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "context",
-          "type": {
-            "kind": "ref",
-            "name": "ReviewAttachmentCommentContext",
-          },
-        },
-      ],
-    },
-    "ReviewAttachmentCommentContext": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "hunkHeader",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "targetLine",
-          "type": {
-            "kind": "ref",
-            "name": "ReviewAttachmentContextLine",
-          },
-        },
-        {
-          "name": "lines",
-          "type": {
-            "kind": "array",
-            "items": {
-              "kind": "ref",
-              "name": "ReviewAttachmentContextLine",
-            },
-          },
-        },
-      ],
-    },
-    "ReviewAttachmentContextLine": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "oldLineNumber",
-          "type": {
-            "kind": "number",
-            "integer": true,
-            "minimum": 1,
-          },
-          "nullable": true,
-        },
-        {
-          "name": "newLineNumber",
-          "type": {
-            "kind": "number",
-            "integer": true,
-            "minimum": 1,
-          },
-          "nullable": true,
-        },
-        {
-          "name": "type",
-          "type": {
-            "kind": "enum",
-            "values": [
-              "add",
-              "remove",
-              "context",
-            ],
-          },
-        },
-        {
-          "name": "content",
-          "type": {
-            "kind": "string",
-          },
-        },
-      ],
-    },
-    "UploadedFileAttachment": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "type",
-          "type": {
-            "kind": "literal",
-            "value": "uploaded_file",
-          },
-        },
-        {
-          "name": "id",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "fileName",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "mimeType",
-          "type": {
-            "kind": "string",
-          },
-        },
-        {
-          "name": "size",
-          "type": {
-            "kind": "number",
-            "integer": true,
-            "minimum": 0,
-          },
-        },
-        {
-          "name": "path",
-          "type": {
-            "kind": "string",
-          },
-        },
-      ],
-    },
     "ListAgentQueueRequest": {
       "kind": "object",
       "fields": [
@@ -10125,6 +10313,84 @@ const __contract: __ProtocolContract = {
             "minLength": 1,
           },
         },
+      ],
+    },
+    "WithdrawAgentQueueRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.queue.withdraw.request",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "messageId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+      ],
+    },
+    "PromoteAgentQueueRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.queue.promote.request",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "messageId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "activeTurnBehavior",
+          "type": {
+            "kind": "ref",
+            "name": "ActiveTurnBehavior",
+          },
+        },
+      ],
+    },
+    "ActiveTurnBehavior": {
+      "kind": "enum",
+      "values": [
+        "interrupt",
+        "steer",
       ],
     },
     "ReopenAgentQueueRequest": {
@@ -10326,13 +10592,6 @@ const __contract: __ProtocolContract = {
           },
           "optional": true,
         },
-      ],
-    },
-    "ActiveTurnBehavior": {
-      "kind": "enum",
-      "values": [
-        "interrupt",
-        "steer",
       ],
     },
     "WaitForFinishRequest": {
@@ -12450,6 +12709,8 @@ const __contract: __ProtocolContract = {
     "agent.clear_attention.response": "ClearAgentAttentionResponseMessage",
     "agent.queue.admit.response": "AdmitAgentQueueResponse",
     "agent.queue.list.response": "ListAgentQueueResponse",
+    "agent.queue.withdraw.response": "WithdrawAgentQueueResponse",
+    "agent.queue.promote.response": "PromoteAgentQueueResponse",
     "agent.queue.reopen.response": "ReopenAgentQueueResponse",
     "agent.message.get_delivery.response": "GetMessageDeliveryResponse",
     "agent.message.send.response": "SendAgentMessageResponseMessage",
@@ -12481,6 +12742,8 @@ const __contract: __ProtocolContract = {
     "agent.update.request": "UpdateAgentRequestMessage",
     "agent.queue.admit.request": "AdmitAgentQueueRequest",
     "agent.queue.list.request": "ListAgentQueueRequest",
+    "agent.queue.withdraw.request": "WithdrawAgentQueueRequest",
+    "agent.queue.promote.request": "PromoteAgentQueueRequest",
     "agent.queue.reopen.request": "ReopenAgentQueueRequest",
     "agent.message.get_delivery.request": "GetMessageDeliveryRequest",
     "agent.message.send.request": "SendAgentMessageRequest",
@@ -12839,6 +13102,26 @@ export const protocolSchemas = {
       return result.data;
     },
   },
+  "agent.queue.withdraw.response": {
+    safeParse(input: unknown): ValidationResult<WithdrawAgentQueueResponse> {
+      return __safeParse<WithdrawAgentQueueResponse>(__contract, "agent.queue.withdraw.response", input);
+    },
+    parse(input: unknown): WithdrawAgentQueueResponse {
+      const result = __safeParse<WithdrawAgentQueueResponse>(__contract, "agent.queue.withdraw.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.queue.promote.response": {
+    safeParse(input: unknown): ValidationResult<PromoteAgentQueueResponse> {
+      return __safeParse<PromoteAgentQueueResponse>(__contract, "agent.queue.promote.response", input);
+    },
+    parse(input: unknown): PromoteAgentQueueResponse {
+      const result = __safeParse<PromoteAgentQueueResponse>(__contract, "agent.queue.promote.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
   "agent.queue.reopen.response": {
     safeParse(input: unknown): ValidationResult<ReopenAgentQueueResponse> {
       return __safeParse<ReopenAgentQueueResponse>(__contract, "agent.queue.reopen.response", input);
@@ -13145,6 +13428,26 @@ export const protocolSchemas = {
     },
     parse(input: unknown): ListAgentQueueRequest {
       const result = __safeParse<ListAgentQueueRequest>(__contract, "agent.queue.list.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.queue.withdraw.request": {
+    safeParse(input: unknown): ValidationResult<WithdrawAgentQueueRequest> {
+      return __safeParse<WithdrawAgentQueueRequest>(__contract, "agent.queue.withdraw.request", input);
+    },
+    parse(input: unknown): WithdrawAgentQueueRequest {
+      const result = __safeParse<WithdrawAgentQueueRequest>(__contract, "agent.queue.withdraw.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.queue.promote.request": {
+    safeParse(input: unknown): ValidationResult<PromoteAgentQueueRequest> {
+      return __safeParse<PromoteAgentQueueRequest>(__contract, "agent.queue.promote.request", input);
+    },
+    parse(input: unknown): PromoteAgentQueueRequest {
+      const result = __safeParse<PromoteAgentQueueRequest>(__contract, "agent.queue.promote.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },

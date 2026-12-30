@@ -1480,6 +1480,15 @@ export interface AgentClient {
     options?: Pick<SendMessageOptions, "images" | "attachments">,
   ): Promise<number>;
   listAgentQueue(agentId: string): Promise<CorrelatedResponsePayload<"agent.queue.list.response">>;
+  withdrawQueuedMessage(
+    agentId: string,
+    messageId: string,
+  ): Promise<CorrelatedResponsePayload<"agent.queue.withdraw.response">>;
+  promoteQueuedMessage(
+    agentId: string,
+    messageId: string,
+    activeTurnBehavior: "steer" | "interrupt",
+  ): Promise<CorrelatedResponsePayload<"agent.queue.promote.response">>;
   reopenAgentQueue(agentId: string, revision: number): Promise<void>;
   getMessageDelivery(
     agentId: string,
@@ -5003,6 +5012,30 @@ class DaemonConnectionImpl
     });
     if (payload.error || payload.agentId !== agentId)
       throw new Error(payload.error ?? "Unexpected queue");
+    return payload;
+  }
+
+  async withdrawQueuedMessage(agentId: string, messageId: string) {
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: { type: "agent.queue.withdraw.request", agentId, messageId },
+      responseType: "agent.queue.withdraw.response",
+    });
+    if (payload.agentId !== agentId || payload.messageId !== messageId || payload.error)
+      throw new Error(payload.error ?? "Unexpected queue response");
+    return payload;
+  }
+
+  async promoteQueuedMessage(
+    agentId: string,
+    messageId: string,
+    activeTurnBehavior: "steer" | "interrupt",
+  ) {
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: { type: "agent.queue.promote.request", agentId, messageId, activeTurnBehavior },
+      responseType: "agent.queue.promote.response",
+    });
+    if (payload.agentId !== agentId || payload.messageId !== messageId || payload.error)
+      throw new Error(payload.error ?? "Unexpected queue response");
     return payload;
   }
 
@@ -8820,6 +8853,8 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
     getMessageReceipt: (...args) => connection.getMessageReceipt(...args),
     admitQueuedMessage: (...args) => connection.admitQueuedMessage(...args),
     listAgentQueue: (...args) => connection.listAgentQueue(...args),
+    withdrawQueuedMessage: (...args) => connection.withdrawQueuedMessage(...args),
+    promoteQueuedMessage: (...args) => connection.promoteQueuedMessage(...args),
     reopenAgentQueue: (...args) => connection.reopenAgentQueue(...args),
     getMessageDelivery: (...args) => connection.getMessageDelivery(...args),
     sendAgentMessage: (...args) => connection.sendAgentMessage(...args),
