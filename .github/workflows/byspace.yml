@@ -1,0 +1,90 @@
+name: BySpace integration checks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  EXPO_OFFLINE: "1"
+  EXPO_NO_TELEMETRY: "1"
+  ONNXRUNTIME_NODE_INSTALL: skip
+  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+  LEFTHOOK: "0"
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target: windows/amd64
+          - runner: windows-11-arm
+            target: windows/arm64
+          - runner: macos-15
+            target: darwin/arm64
+          - runner: ubuntu-24.04
+            target: linux/amd64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - run: test "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = "${{ matrix.target }}"
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev libxss-dev
+      - run: npm ci --no-audit --no-fund
+      - run: go generate ./internal/web
+      - run: node export.mjs
+        working-directory: internal/desktop
+      - run: node scripts/check-byspace-notices.mjs
+      - run: go build -tags desktop,production -trimpath -ldflags="-s -w" -o byspace.exe ./cmd/byspace
+      - run: node --test internal/desktop/{guest,preload}.test.mjs
+      - run: go test -tags desktop,production -count=1 -timeout=25m ./internal/... ./cmd/byspace
+      - if: runner.os == 'Linux'
+        run: |
+          ./node_modules/.bin/playwright install --with-deps chromium
+          node internal/web/journey.mjs ./byspace.exe "$RUNNER_TEMP/byspace-web"
+
+  # Check the native JS bundles separately from device and OS acceptance.
+  mobile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            fdroid: "0"
+          - platform: android
+            fdroid: "1"
+          - platform: ios
+            fdroid: "0"
+    env:
+      BYSPACE_FDROID_BUILD: ${{ matrix.fdroid }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build:app-deps
+      - run: ../../node_modules/.bin/expo export --platform ${{ matrix.platform }} --max-workers 2
+        working-directory: packages/app

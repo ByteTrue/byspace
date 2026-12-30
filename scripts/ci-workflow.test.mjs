@@ -1690,3 +1690,15 @@ test("Nightly iOS passes nightly.json via workflow artifact under least-privileg
     }
   }
 });
+
+test("BySpace acceptance is manual, read-only and checks target architectures", () => {
+  const source = readFileSync(new URL(".github/workflows/byspace.yml", repoRoot), "utf8");
+  assert.match(source, /^on:\s+workflow_dispatch:\s+permissions:\s+contents: read\s+env:/m);
+  assert.doesNotMatch(source, /\bwrite\b|secrets\.|publish|upload-artifact|codesign|docker push/);
+  for (const target of ["windows/amd64", "windows/arm64", "linux/amd64", "darwin/arm64"]) {
+    assert.ok(source.includes(target), target);
+  }
+  assert.doesNotMatch(source, /darwin\/amd64/);
+  assert.match(source, /internal\/web\/journey.mjs/);
+  assert.match(source, /BYSPACE_FDROID_BUILD/);
+});
