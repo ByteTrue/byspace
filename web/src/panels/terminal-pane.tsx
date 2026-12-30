@@ -56,7 +56,10 @@ import {
   TERMINAL_VIRTUAL_KEYBOARD_ROWS,
   type TerminalVirtualKeyboardControl,
 } from "@/terminal/runtime/terminal-virtual-keyboard";
-import { pasteTerminalClipboard } from "@/terminal/runtime/terminal-paste";
+import type {
+  TerminalFilePasteProgress,
+  TerminalPasteFile,
+} from "@/terminal/runtime/terminal-file-paste";
 import { getWorkspaceTerminalSession } from "@/terminal/runtime/workspace-terminal-session";
 import {
   EMPTY_FOCUS_CLAIM_STATE,
@@ -87,11 +90,8 @@ import {
   type TerminalRendererReadyChange,
 } from "@/panels/terminal-renderer-readiness";
 import { useAppSettings } from "@/hooks/use-settings";
-import { classifyForResolution, fetchDaemonResolution } from "@/assistant-file-links/resolver";
-import type {
-  TerminalClipboardImage,
-  TerminalPasteErrorReason,
-} from "@/terminal/runtime/terminal-emulator-runtime";
+import { resolveTerminalWorkspaceLink } from "./resolve-terminal-workspace-link";
+import type { TerminalPasteErrorReason } from "@/terminal/runtime/terminal-emulator-runtime";
 import type {
   TerminalLocalFileLinkSource,
   TerminalLocalFileLinkTarget,
@@ -113,6 +113,7 @@ interface TerminalPaneProps {
   isPaneFocused: boolean;
   onOpenFileExplorer: () => void;
   onOpenWorkspaceFile: (request: WorkspaceFileOpenRequest) => void;
+  onRevealTerminalDirectory: (path: string, attempt: LiveTerminalInputAttempt) => Promise<void>;
 }
 
 // Trailing window that collapses one burst of passive refits into a single PTY resize.
@@ -292,6 +293,7 @@ export function TerminalPane({
   isPaneFocused,
   onOpenFileExplorer,
   onOpenWorkspaceFile,
+  onRevealTerminalDirectory,
 }: TerminalPaneProps) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -368,7 +370,9 @@ export function TerminalPane({
     isTerminalStreamActive && isTerminalRendererReady && !readDenied;
   const [modifiers, setModifiers] = useState<ModifierState>(EMPTY_MODIFIERS);
   const [hasSelection, setHasSelection] = useState(false);
-  const [hasClipboardText, setHasClipboardText] = useState(false);
+  const [filePasteProgress, setFilePasteProgress] = useState<TerminalFilePasteProgress | null>(
+    null,
+  );
   const [isKeyboardToggleVisible, setIsKeyboardToggleVisible] = useState(false);
   const [focusRequestToken, setFocusRequestToken] = useState(0);
   const [resizeRequestToken, setResizeRequestToken] = useState(0);
@@ -408,27 +412,6 @@ export function TerminalPane({
     inputModeRef.current = DEFAULT_TERMINAL_INPUT_MODE_STATE;
     setHasSelection(false);
   }, [terminalId]);
-
-  const refreshClipboardAvailability = useCallback(async () => {
-    if (!showTouchKeyboard) {
-      setHasClipboardText(false);
-      return;
-    }
-    try {
-      const hasText = await Clipboard.hasText();
-      setHasClipboardText(hasText);
-    } catch {
-      setHasClipboardText(false);
-    }
-  }, [showTouchKeyboard]);
-
-  useEffect(() => {
-    void refreshClipboardAvailability();
-  }, [refreshClipboardAvailability, isAppActivelyVisible]);
-
-  useEffect(() => {
-    void refreshClipboardAvailability();
-  }, [keyboardInset, refreshClipboardAvailability]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -994,32 +977,17 @@ export function TerminalPane({
   }, [clearPendingModifiers]);
 
   const handleTerminalPaste = useStableEvent(() => {
-    const attempt = captureLiveTerminalInputAttempt();
-    if (!attempt) return;
+    emulatorRef.current?.pasteFromClipboard();
     requestTerminalReflow();
-    void pasteTerminalClipboard({
-      clipboard: { readText: () => Clipboard.readText() },
-      terminal: {
-        paste: (text) => {
-          if (attempt.isCurrent()) emulatorRef.current?.paste(text);
-        },
-      },
-    })
-      .then(refreshClipboardAvailability)
-      .catch(() => {
-        if (attempt.isCurrent()) toast.error(t("workspace.terminal.clipboardReadFailed"));
-      });
   });
 
   const handleTerminalCopy = useCallback(() => {
-    void emulatorRef.current
-      ?.copySelection({
-        writeText: async (text: string) => {
-          await Clipboard.writeText(text);
-        },
-      })
-      .then(() => refreshClipboardAvailability());
-  }, [refreshClipboardAvailability]);
+    void emulatorRef.current?.copySelection({
+      writeText: async (text) => {
+        await Clipboard.writeText(text);
+      },
+    });
+  }, []);
 
   const handleKeyboardToggle = useCallback(() => {
     if (isKeyboardToggleVisible) {
@@ -1037,85 +1005,64 @@ export function TerminalPane({
   const handleInputModeChange = useCallback((state: TerminalInputModeState) => {
     inputModeRef.current = state;
   }, []);
-  const handleTerminalPasteImage = useCallback(
-    async (image: TerminalClipboardImage): Promise<string | null> => {
-      if (!connection || !isConnected) {
-        toast.error(t("workspace.terminal.hostDisconnected"));
-        return null;
+  const handleUploadPasteFile = useStableEvent(
+    async (file: TerminalPasteFile, attempt: LiveTerminalInputAttempt): Promise<string> => {
+      if (
+        !connection ||
+        !attempt.isCurrent() ||
+        attempt.terminalId !== terminalId ||
+        attempt.workspaceId !== workspaceId ||
+        attempt.serverId !== serverId
+      ) {
+        throw new Error("Terminal input attempt changed");
       }
-
-      try {
-        const result = await connection.workspaceGit.uploadFile({
-          fileName: `clipboard-image.${image.fileExtension}`,
-          mimeType: image.mimeType,
-          bytes: image.bytes,
-        });
-        if (result.error) {
-          throw new Error(result.error);
-        }
-        if (!result.file) {
-          throw new Error(t("composer.errors.uploadFailed"));
-        }
-        return result.file.path;
-      } catch (error) {
-        toast.error(
-          error instanceof Error && error.message.length > 0
-            ? error.message
-            : t("composer.errors.uploadFailed"),
-        );
-        return null;
+      const result = await connection.workspaceGit.uploadFile({
+        ...file,
+        // An explicit request ID disables automatic replay across connections.
+        requestId: crypto.randomUUID(),
+      });
+      if (!attempt.isCurrent() || result.error || !result.file) {
+        throw new Error("Terminal file upload did not complete");
       }
+      return result.file.path;
     },
-    [connection, isConnected, t, toast],
   );
-  const handleTerminalPasteError = useCallback(
-    (reason: TerminalPasteErrorReason) => {
-      toast.error(
-        t(
-          reason === "image-too-large"
-            ? "workspace.terminal.clipboardImageTooLarge"
-            : "workspace.terminal.clipboardReadFailed",
-        ),
-      );
+  const handleTerminalPasteError = useStableEvent((reason: TerminalPasteErrorReason) => {
+    const message = {
+      "file-too-large": "workspace.terminal.pasteFileTooLarge",
+      "file-paste-failed": "workspace.terminal.pasteFileFailed",
+      "clipboard-read-failed": "workspace.terminal.clipboardReadFailed",
+    } as const;
+    toast.error(t(message[reason]));
+  });
+  const handleFilePasteComplete = useStableEvent(() => {
+    toast.show(t("workspace.terminal.pasteFilesComplete"), { variant: "success" });
+  });
+  const handleResolveLocalFileLink = useStableEvent(
+    (source: TerminalLocalFileLinkSource, attempt?: LiveTerminalInputAttempt) => {
+      if (!connection) return null;
+      return resolveTerminalWorkspaceLink({
+        source,
+        cwd,
+        connection: connection.workspaceGit,
+        isCurrent: attempt?.isCurrent,
+      });
     },
-    [t, toast],
   );
-  const handleResolveLocalFileLink = useCallback(
-    async (source: TerminalLocalFileLinkSource): Promise<TerminalLocalFileLinkTarget | null> => {
-      const resolution = classifyForResolution(
-        { href: source.text, text: source.text, sourceType: "inline-code" },
-        { workspaceRoot: cwd },
-      );
-      if (resolution.kind === "resolved") {
-        return resolution.value.kind === "file" ? resolution.value.target : null;
-      }
-      if (!connection) {
-        return null;
-      }
-      try {
-        return await fetchDaemonResolution({
-          ambiguousQuery: resolution.ambiguousQuery,
-          token: resolution.token,
-          target: resolution.target,
-          workspaceRoot: cwd,
-          getDirectorySuggestions: (input) =>
-            connection.workspaceGit.getDirectorySuggestions(input),
-        });
-      } catch {
-        return null;
-      }
-    },
-    [connection, cwd],
-  );
-  const handleOpenLocalFileLink = useCallback(
-    (target: TerminalLocalFileLinkTarget, disposition: OpenFileDisposition) => {
-      const location = normalizeWorkspaceFileLocation(target);
-      if (!location) {
+  const handleOpenLocalFileLink = useStableEvent(
+    async (
+      target: TerminalLocalFileLinkTarget,
+      disposition: OpenFileDisposition,
+      attempt: LiveTerminalInputAttempt,
+    ) => {
+      if (!attempt.isCurrent()) return;
+      if (target.kind === "directory") {
+        await onRevealTerminalDirectory(target.path, attempt);
         return;
       }
-      onOpenWorkspaceFile({ location, disposition });
+      const location = normalizeWorkspaceFileLocation(target);
+      if (location) onOpenWorkspaceFile({ location, disposition });
     },
-    [onOpenWorkspaceFile],
   );
 
   const toggleModifier = useCallback(
@@ -1224,7 +1171,7 @@ export function TerminalPane({
         return (
           <TerminalPasteAction
             key={controlId}
-            hasClipboardText={hasClipboardText}
+            enabled={inputDisposition === "live"}
             onPaste={handleTerminalPaste}
           />
         );
@@ -1291,7 +1238,9 @@ export function TerminalPane({
               onResize={handleTerminalResize}
               onTerminalKey={handleTerminalKey}
               onInputModeChange={handleInputModeChange}
-              onPasteImage={handleTerminalPasteImage}
+              onUploadPasteFile={handleUploadPasteFile}
+              onFilePasteProgress={setFilePasteProgress}
+              onFilePasteComplete={handleFilePasteComplete}
               onPasteError={handleTerminalPasteError}
               onSelectionChange={handleSelectionChange}
               onResolveLocalFileLink={handleResolveLocalFileLink}
@@ -1326,6 +1275,23 @@ export function TerminalPane({
         onRetry={retryAttach}
         onLaunch={onLaunchTerminal}
       />
+
+      {filePasteProgress ? (
+        <div
+          className="flex items-center gap-2 border-t px-3 py-1"
+          onPointerDown={preserveTerminalFocus}
+        >
+          <span role="status">
+            {t("workspace.terminal.pasteFilesProgress", {
+              uploaded: filePasteProgress.uploaded,
+              total: filePasteProgress.total,
+            })}
+          </span>
+          <Button type="button" size="sm" variant="ghost" onClick={filePasteProgress.cancel}>
+            {t("workspace.terminal.cancelPasteFiles")}
+          </Button>
+        </div>
+      ) : null}
 
       {showTouchKeyboard ? (
         <div

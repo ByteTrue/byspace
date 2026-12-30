@@ -1,3 +1,11 @@
+import {
+  pasteTerminalFiles,
+  type TerminalFilePasteError,
+  type TerminalFilePasteProgress,
+  type TerminalPasteFile,
+  type TerminalPasteSource,
+} from "./terminal-file-paste";
+import { encodeTerminalPaste } from "./terminal-paste";
 import type { LiveTerminalInputAttempt } from "./terminal-input-attempt";
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { FitAddon } from "@xterm/addon-fit";
@@ -61,13 +69,7 @@ export interface TerminalEmulatorRuntimeAdapters {
   createWebglAddon?: () => TerminalEmulatorWebglAddon;
 }
 
-export interface TerminalClipboardImage {
-  bytes: Uint8Array;
-  mimeType: string;
-  fileExtension: string;
-}
-
-export type TerminalPasteErrorReason = "clipboard-read-failed" | "image-too-large";
+export type TerminalPasteErrorReason = "clipboard-read-failed" | TerminalFilePasteError;
 
 export interface TerminalEmulatorRuntimeMountInput {
   root: HTMLDivElement;
@@ -94,14 +96,21 @@ export interface TerminalEmulatorRuntimeCallbacks {
   onOpenExternalUrl?: (url: string) => Promise<void> | void;
   onResolveLocalFileLink?: (
     source: TerminalLocalFileLinkSource,
+    attempt?: LiveTerminalInputAttempt,
   ) => Promise<TerminalLocalFileLinkTarget | null> | TerminalLocalFileLinkTarget | null;
   onOpenLocalFileLink?: (
     target: TerminalLocalFileLinkTarget,
     disposition: "main" | "side",
+    attempt: LiveTerminalInputAttempt,
   ) => Promise<void> | void;
   onInputModeChange?: (state: TerminalInputModeState) => Promise<void> | void;
   captureInputAttempt?: () => LiveTerminalInputAttempt | null;
-  onPasteImage?: (image: TerminalClipboardImage) => Promise<string | null>;
+  onUploadPasteFile?: (
+    file: TerminalPasteFile,
+    attempt: LiveTerminalInputAttempt,
+  ) => Promise<string>;
+  onFilePasteProgress?: (progress: TerminalFilePasteProgress | null) => void;
+  onFilePasteComplete?: () => void;
   onPasteError?: (reason: TerminalPasteErrorReason) => Promise<void> | void;
   onSelectionChange?: (hasSelection: boolean) => void;
 }
@@ -176,7 +185,6 @@ const isAppleHandheld =
 const DEFAULT_TOUCH_SCROLL_LINE_HEIGHT_PX = 18;
 const TOUCH_SELECTION_LONG_PRESS_MS = 500;
 const FIT_TIMEOUT_DELAYS_MS = [0, 16, 48, 120, 250, 500, 1_000, 2_000];
-const MAX_TERMINAL_CLIPBOARD_IMAGE_BYTES = 50 * 1024 * 1024;
 const TERMINAL_CLIPBOARD_IMAGE_EXTENSIONS: Readonly<Record<string, string>> = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -184,47 +192,46 @@ const TERMINAL_CLIPBOARD_IMAGE_EXTENSIONS: Readonly<Record<string, string>> = {
   "image/webp": "webp",
 };
 const TERMINAL_LINE_BREAK_RE = /[\r\n]/;
-const BRACKETED_PASTE_START = "\x1b[200~";
-const BRACKETED_PASTE_END = "\x1b[201~";
 const terminalOutputEncoder = new TextEncoder();
 
-interface TerminalClipboardImageSelection {
-  readBlob: () => Promise<Blob>;
-  mimeType: string;
-  fileExtension: string;
-}
-
-function findTerminalClipboardImageFile(
-  items: DataTransferItemList,
-): TerminalClipboardImageSelection | null {
-  for (let index = 0; index < items.length; index += 1) {
-    const item = items[index];
-    if (!item) {
-      continue;
-    }
-    const fileExtension = TERMINAL_CLIPBOARD_IMAGE_EXTENSIONS[item.type];
-    if (!fileExtension) {
-      continue;
-    }
-    const blob = item.getAsFile();
-    if (blob) {
-      return { readBlob: async () => blob, mimeType: item.type, fileExtension };
-    }
-  }
-  return null;
-}
-
-function findTerminalClipboardImage(
+async function readTerminalClipboard(
   items: readonly ClipboardItem[],
-): TerminalClipboardImageSelection | null {
+  isCurrent: () => boolean,
+): Promise<{ files: TerminalPasteSource[]; text: string }> {
+  const files: TerminalPasteSource[] = [];
   for (const item of items) {
     const mimeType = item.types.find((type) => TERMINAL_CLIPBOARD_IMAGE_EXTENSIONS[type]);
-    const fileExtension = mimeType ? TERMINAL_CLIPBOARD_IMAGE_EXTENSIONS[mimeType] : undefined;
-    if (mimeType && fileExtension) {
-      return { readBlob: () => item.getType(mimeType), mimeType, fileExtension };
-    }
+    if (!mimeType) continue;
+    if (!isCurrent()) return { files: [], text: "" };
+    const blob = await item.getType(mimeType);
+    if (!isCurrent()) return { files: [], text: "" };
+    files.push({
+      name: `clipboard-image.${TERMINAL_CLIPBOARD_IMAGE_EXTENSIONS[mimeType]}`,
+      type: mimeType,
+      size: blob.size,
+      arrayBuffer: () => blob.arrayBuffer(),
+    });
   }
-  return null;
+  if (files.length || !isCurrent()) return { files, text: "" };
+
+  const textItem = items.find((item) => item.types.includes("text/plain"));
+  if (!textItem) return { files, text: "" };
+  const blob = await textItem.getType("text/plain");
+  if (!isCurrent()) return { files, text: "" };
+  const text = await blob.text();
+  return { files, text: isCurrent() ? text : "" };
+}
+
+function getClipboardEventFiles(data: DataTransfer | null): File[] {
+  const files = Array.from(data?.files ?? []);
+  if (files.length) return files;
+  // Some clipboard implementations expose File objects only through their items list.
+  for (const item of data?.items ?? []) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (file) files.push(file);
+  }
+  return files;
 }
 
 function isTerminalPasteShortcut(event: KeyboardEvent): boolean {
@@ -251,20 +258,6 @@ function isWindowsPlatform(): boolean {
   if (typeof navigator === "undefined") return false;
   const platform = (navigator as Navigator & { platform?: string }).platform;
   return platform ? /^Win/i.test(platform) : /Windows/i.test(navigator.userAgent ?? "");
-}
-
-function pasteTerminalText(
-  terminal: Terminal,
-  text: string,
-  input?: { forceBracketed?: boolean },
-): void {
-  if (!input?.forceBracketed) {
-    terminal.paste(text);
-    return;
-  }
-
-  const normalized = text.replace(/\r?\n/g, "\r").replaceAll("\x1b", "\u241b");
-  terminal.input(`${BRACKETED_PASTE_START}${normalized}${BRACKETED_PASTE_END}`, true);
 }
 
 export function encodeTerminalOutput(text: string): TerminalOutputData {
@@ -340,92 +333,140 @@ export class TerminalEmulatorRuntime {
     this.touchSelectionEnabled = input.enabled;
   }
 
-  private capturePasteEligibility(): (() => boolean) | null {
+  private standalonePasteController = new AbortController();
+  private pasteQueueSignal: AbortSignal | null = null;
+
+  private capturePasteAttempt(terminal: Terminal): LiveTerminalInputAttempt | null {
     const capture = this.callbacks.captureInputAttempt;
-    if (!capture) return () => true;
-    return capture()?.isCurrent ?? null;
+    if (capture) return capture();
+    const signal = this.standalonePasteController.signal;
+    const isCurrent = () => !signal.aborted && terminal === this.terminal;
+    return {
+      serverId: "",
+      workspaceId: "",
+      terminalId: "",
+      signal,
+      isCurrent,
+      send: (data) => {
+        if (!isCurrent()) return false;
+        terminal.input(data, true);
+        return true;
+      },
+    };
   }
 
-  private queueClipboardPaste(operation: () => Promise<void>): void {
-    const queued = this.clipboardPasteQueue.then(operation);
-    this.clipboardPasteQueue = queued.catch(() => {});
+  private queuePaste(
+    attempt: LiveTerminalInputAttempt,
+    operation: () => Promise<void> | void,
+  ): void {
+    if (this.pasteQueueSignal !== attempt.signal) {
+      this.pasteQueueSignal = attempt.signal;
+      this.clipboardPasteQueue = Promise.resolve();
+    }
+    const queued = this.clipboardPasteQueue.then(() =>
+      attempt.isCurrent() ? operation() : undefined,
+    );
+    this.clipboardPasteQueue = queued.catch(() => {
+      if (attempt.isCurrent()) this.callbacks.onPasteError?.("clipboard-read-failed");
+    });
   }
 
-  private async pasteTerminalClipboardImage(
+  private pasteFilesForAttempt(
     terminal: Terminal,
-    image: TerminalClipboardImageSelection,
-    isCurrent: () => boolean,
+    files: TerminalPasteSource[],
+    attempt: LiveTerminalInputAttempt,
   ): Promise<void> {
-    if (!isCurrent() || this.terminal !== terminal) {
-      return;
-    }
-
-    try {
-      const blob = await image.readBlob();
-      if (!isCurrent() || this.terminal !== terminal) {
-        return;
-      }
-      if (blob.size > MAX_TERMINAL_CLIPBOARD_IMAGE_BYTES) {
-        this.callbacks.onPasteError?.("image-too-large");
-        return;
-      }
-
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      if (!isCurrent() || this.terminal !== terminal) {
-        return;
-      }
-
-      const path = await this.callbacks.onPasteImage?.({
-        bytes,
-        mimeType: image.mimeType,
-        fileExtension: image.fileExtension,
-      });
-      if (!isCurrent() || this.terminal !== terminal) {
-        return;
-      }
-      if (path) {
-        pasteTerminalText(terminal, path, { forceBracketed: true });
-      }
-    } catch {
-      if (isCurrent() && this.terminal === terminal) {
-        this.callbacks.onPasteError?.("clipboard-read-failed");
-      }
-    }
+    const upload = this.callbacks.onUploadPasteFile;
+    if (!upload) return Promise.resolve();
+    const onProgress = this.callbacks.onFilePasteProgress;
+    const onComplete = this.callbacks.onFilePasteComplete;
+    const onError = this.callbacks.onPasteError;
+    const clearProgress = () => onProgress?.(null);
+    attempt.signal.addEventListener("abort", clearProgress, { once: true });
+    return pasteTerminalFiles({
+      files,
+      attempt,
+      upload,
+      isBracketedPaste: () => terminal.modes.bracketedPasteMode,
+      progress: (value) => {
+        if (attempt.isCurrent()) onProgress?.(value);
+      },
+      complete: () => onComplete?.(),
+      fail: (error) => void onError?.(error),
+    }).finally(() => attempt.signal.removeEventListener("abort", clearProgress));
   }
 
-  private async pasteWindowsClipboardImage(
+  pasteFiles(files: File[]): void {
+    const terminal = this.terminal;
+    if (!terminal || !this.callbacks.onUploadPasteFile) return;
+    const attempt = this.capturePasteAttempt(terminal);
+    if (attempt)
+      this.queuePaste(attempt, () => this.pasteFilesForAttempt(terminal, files, attempt));
+  }
+
+  private sendPastedText(
     terminal: Terminal,
-    isCurrent: () => boolean,
-  ): Promise<void> {
-    if (!isCurrent() || this.terminal !== terminal) {
-      return;
-    }
+    text: string,
+    attempt: LiveTerminalInputAttempt,
+  ): void {
+    if (!text || !attempt.isCurrent()) return;
+    const forceBracketed = isWindowsPlatform() && TERMINAL_LINE_BREAK_RE.test(text);
+    const normalized = text.replace(/\r?\n/g, "\r");
+    attempt.send(
+      encodeTerminalPaste({
+        text: forceBracketed ? normalized.replaceAll("\x1b", "\u241b") : normalized,
+        bracketedPaste: forceBracketed || terminal.modes.bracketedPasteMode,
+      }),
+    );
+  }
 
-    const read = navigator.clipboard?.read;
-    if (typeof read !== "function") {
-      this.forwardWindowsImagePasteShortcut(terminal);
-      return;
-    }
+  pasteFromClipboard(windowsImageShortcut = false): void {
+    const terminal = this.terminal;
+    if (!terminal) return;
+    const attempt = this.capturePasteAttempt(terminal);
+    if (!attempt) return;
 
-    let items: ClipboardItem[];
-    try {
-      items = await read.call(navigator.clipboard);
-    } catch {
-      if (isCurrent() && this.terminal === terminal) {
-        this.callbacks.onPasteError?.("clipboard-read-failed");
+    // Ask the browser during the initiating gesture. Commit in order once the read is available.
+    const clipboard = navigator.clipboard;
+    const read = async () => {
+      if (typeof clipboard?.read === "function") {
+        const items = await clipboard.read();
+        if (!attempt.isCurrent()) return null;
+        return readTerminalClipboard(items, attempt.isCurrent);
       }
-      return;
-    }
+      if (windowsImageShortcut) return { files: [], text: "" };
+      const text = await clipboard.readText();
+      return attempt.isCurrent() ? { files: [], text } : null;
+    };
+    const result = read().then(
+      (payload) => ({ payload }),
+      () => ({ payload: null, failed: true }),
+    );
+    this.queuePaste(attempt, async () => {
+      const outcome = await result;
+      if (!attempt.isCurrent()) return;
+      if ("failed" in outcome) {
+        this.callbacks.onPasteError?.("clipboard-read-failed");
+      } else if (outcome.payload?.files.length && this.callbacks.onUploadPasteFile) {
+        await this.pasteFilesForAttempt(terminal, outcome.payload.files, attempt);
+      } else if (windowsImageShortcut) {
+        this.forwardWindowsImagePasteShortcut(terminal);
+      } else if (outcome.payload?.text) {
+        this.sendPastedText(terminal, outcome.payload.text, attempt);
+      }
+    });
+  }
 
-    if (!isCurrent() || this.terminal !== terminal) {
+  private async activateLocalLink(
+    source: TerminalLocalFileLinkSource,
+    target: TerminalLocalFileLinkTarget,
+    disposition: "main" | "side",
+    attempt: LiveTerminalInputAttempt,
+  ): Promise<void> {
+    const current = await this.callbacks.onResolveLocalFileLink?.(source, attempt);
+    if (!attempt.isCurrent() || current?.path !== target.path || current.kind !== target.kind)
       return;
-    }
-    const image = findTerminalClipboardImage(items);
-    if (image) {
-      await this.pasteTerminalClipboardImage(terminal, image, isCurrent);
-      return;
-    }
-    this.forwardWindowsImagePasteShortcut(terminal);
+    await this.callbacks.onOpenLocalFileLink?.(current, disposition, attempt);
   }
 
   private forwardWindowsImagePasteShortcut(terminal: Terminal): void {
@@ -451,13 +492,11 @@ export class TerminalEmulatorRuntime {
     }
 
     if (isTerminalWindowsImagePasteShortcut(event)) {
-      if (!this.callbacks.onPasteImage || typeof navigator.clipboard?.read !== "function") {
+      if (!this.callbacks.onUploadPasteFile || typeof navigator.clipboard?.read !== "function") {
         return true;
       }
       event.preventDefault();
-      const isCurrent = this.capturePasteEligibility();
-      if (isCurrent)
-        this.queueClipboardPaste(() => this.pasteWindowsClipboardImage(terminal, isCurrent));
+      this.pasteFromClipboard(true);
       return false;
     }
 
@@ -544,8 +583,10 @@ export class TerminalEmulatorRuntime {
           const target = await this.callbacks.onResolveLocalFileLink?.(source);
           return target ?? null;
         },
-        openLink: (target, disposition) => {
-          void this.callbacks.onOpenLocalFileLink?.(target, disposition);
+        openLink: (target, disposition, _event, source) => {
+          const attempt = this.capturePasteAttempt(terminal);
+          if (!attempt) return;
+          void this.activateLocalLink(source, target, disposition, attempt);
         },
       }),
     );
@@ -706,32 +747,18 @@ export class TerminalEmulatorRuntime {
     });
 
     const pasteEventHandler = (event: ClipboardEvent): void => {
-      const isCurrent = this.capturePasteEligibility();
-      if (!isCurrent) {
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
-      const image = event.clipboardData
-        ? findTerminalClipboardImageFile(event.clipboardData.items)
-        : null;
-      if (image && this.callbacks.onPasteImage) {
-        event.preventDefault();
-        event.stopPropagation();
-        this.queueClipboardPaste(() =>
-          this.pasteTerminalClipboardImage(terminal, image, isCurrent),
-        );
-        return;
-      }
-
-      const text = event.clipboardData?.getData("text/plain") ?? "";
-      if (!isWindowsPlatform() || !TERMINAL_LINE_BREAK_RE.test(text)) {
-        return;
-      }
-
       event.preventDefault();
       event.stopPropagation();
-      pasteTerminalText(terminal, text, { forceBracketed: true });
+      const attempt = this.capturePasteAttempt(terminal);
+      if (!attempt) return;
+
+      const files = getClipboardEventFiles(event.clipboardData);
+      if (files.length && this.callbacks.onUploadPasteFile) {
+        this.queuePaste(attempt, () => this.pasteFilesForAttempt(terminal, files, attempt));
+        return;
+      }
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      this.queuePaste(attempt, () => this.sendPastedText(terminal, text, attempt));
     };
     input.host.addEventListener("paste", pasteEventHandler, true);
 
@@ -934,15 +961,13 @@ export class TerminalEmulatorRuntime {
   }
 
   paste(text: string): void {
-    if (!this.capturePasteEligibility()) return;
     const terminal = this.terminal;
     if (!terminal) {
       return;
     }
 
-    pasteTerminalText(terminal, text, {
-      forceBracketed: isWindowsPlatform() && TERMINAL_LINE_BREAK_RE.test(text),
-    });
+    const attempt = this.capturePasteAttempt(terminal);
+    if (attempt) this.queuePaste(attempt, () => this.sendPastedText(terminal, text, attempt));
   }
 
   hasSelection(): boolean {
@@ -1152,6 +1177,9 @@ export class TerminalEmulatorRuntime {
   }
 
   unmount(): void {
+    this.standalonePasteController.abort();
+    this.standalonePasteController = new AbortController();
+    this.pasteQueueSignal = null;
     this.clipboardPasteQueue = Promise.resolve();
     this.outputPipeline.flushForUnmount();
 

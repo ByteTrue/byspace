@@ -18,23 +18,17 @@ import type { TerminalInputModeState } from "@/protocol/terminal-input-mode";
 import type { PendingTerminalModifiers } from "../terminal/keys";
 import {
   TerminalEmulatorRuntime,
-  type TerminalClipboardImage,
+  type TerminalEmulatorRuntimeCallbacks,
   type TerminalOutputData,
   type TerminalPasteErrorReason,
 } from "../terminal/runtime/terminal-emulator-runtime";
-import type {
-  TerminalLocalFileLinkSource,
-  TerminalLocalFileLinkTarget,
-} from "../terminal/local-links/terminal-local-link-provider";
 import type { TerminalClipboardWriter } from "../terminal/runtime/terminal-clipboard-writer";
 import type { TerminalRendererReadyChange } from "./terminal-renderer-readiness";
 import { openExternalUrl } from "../platform/open-external-url";
 import { focusWithRetries } from "../platform/web-focus";
 import {
-  extractTerminalDropPaths,
   isTerminalDragLeaveOutside,
   isTerminalFileDrag,
-  prepareDroppedPathsForTerminal,
 } from "../terminal/drop/terminal-file-drop";
 
 export interface TerminalEmulatorHandle extends Pick<
@@ -44,7 +38,7 @@ export interface TerminalEmulatorHandle extends Pick<
   writeOutput: (data: TerminalOutputData, onCommitted?: () => void) => void;
   restoreOutput: (data: TerminalOutputData, onCommitted?: () => void) => void;
   renderSnapshot: (state: TerminalState | null, onCommitted?: () => void) => void;
-  paste: (text: string) => void;
+  pasteFromClipboard: () => void;
   copySelection: (clipboard: TerminalClipboardWriter) => Promise<string>;
   clear: () => void;
   claimSize: () => void;
@@ -126,16 +120,13 @@ interface TerminalEmulatorProps {
   onPendingModifiersConsumed?: () => Promise<void> | void;
   onInputModeChange?: (state: TerminalInputModeState) => Promise<void> | void;
   captureInputAttempt?: () => LiveTerminalInputAttempt | null;
-  onPasteImage?: (image: TerminalClipboardImage) => Promise<string | null>;
+  onUploadPasteFile?: TerminalEmulatorRuntimeCallbacks["onUploadPasteFile"];
+  onFilePasteProgress?: TerminalEmulatorRuntimeCallbacks["onFilePasteProgress"];
+  onFilePasteComplete?: TerminalEmulatorRuntimeCallbacks["onFilePasteComplete"];
   onPasteError?: (reason: TerminalPasteErrorReason) => Promise<void> | void;
   onSelectionChange?: (hasSelection: boolean) => void;
-  onResolveLocalFileLink?: (
-    source: TerminalLocalFileLinkSource,
-  ) => Promise<TerminalLocalFileLinkTarget | null> | TerminalLocalFileLinkTarget | null;
-  onOpenLocalFileLink?: (
-    target: TerminalLocalFileLinkTarget,
-    disposition: "main" | "side",
-  ) => Promise<void> | void;
+  onResolveLocalFileLink?: TerminalEmulatorRuntimeCallbacks["onResolveLocalFileLink"];
+  onOpenLocalFileLink?: TerminalEmulatorRuntimeCallbacks["onOpenLocalFileLink"];
   onRendererReadyChange?: (change: TerminalRendererReadyChange) => void;
   pendingModifiers?: PendingTerminalModifiers;
   focusRequestToken?: number;
@@ -166,7 +157,9 @@ export default function TerminalEmulator({
   onPendingModifiersConsumed,
   onInputModeChange,
   captureInputAttempt,
-  onPasteImage,
+  onUploadPasteFile,
+  onFilePasteProgress,
+  onFilePasteComplete,
   onPasteError,
   onSelectionChange,
   onResolveLocalFileLink,
@@ -200,7 +193,9 @@ export default function TerminalEmulator({
     onPendingModifiersConsumed,
     onInputModeChange,
     captureInputAttempt,
-    onPasteImage,
+    onUploadPasteFile,
+    onFilePasteProgress,
+    onFilePasteComplete,
     onPasteError,
     onSelectionChange,
     onResolveLocalFileLink,
@@ -213,7 +208,9 @@ export default function TerminalEmulator({
     onPendingModifiersConsumed,
     onInputModeChange,
     captureInputAttempt,
-    onPasteImage,
+    onUploadPasteFile,
+    onFilePasteProgress,
+    onFilePasteComplete,
     onPasteError,
     onSelectionChange,
     onResolveLocalFileLink,
@@ -225,13 +222,6 @@ export default function TerminalEmulator({
   pendingModifiersRef.current = pendingModifiers;
   const [isDropActive, setIsDropActive] = useState(false);
   const dropActiveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const pasteText = useCallback((text: string) => {
-    if (text.length === 0) {
-      return;
-    }
-    runtimeRef.current?.paste(text);
-  }, []);
 
   useImperativeHandle(
     ref,
@@ -248,9 +238,7 @@ export default function TerminalEmulator({
       renderSnapshot: (state, onCommitted) => {
         runtimeRef.current?.renderSnapshot({ state, onCommitted });
       },
-      paste: (text: string) => {
-        pasteText(text);
-      },
+      pasteFromClipboard: () => runtimeRef.current?.pasteFromClipboard(),
       copySelection: (clipboard: TerminalClipboardWriter) =>
         runtimeRef.current?.copySelection(clipboard) ?? Promise.resolve(""),
       clear: () => {
@@ -267,7 +255,7 @@ export default function TerminalEmulator({
         runtimeRef.current?.blur();
       },
     }),
-    [pasteText],
+    [],
   );
 
   useEffect(() => {
@@ -452,7 +440,9 @@ export default function TerminalEmulator({
         onPendingModifiersConsumed,
         onInputModeChange,
         captureInputAttempt,
-        onPasteImage,
+        onUploadPasteFile,
+        onFilePasteProgress,
+        onFilePasteComplete,
         onPasteError,
         onSelectionChange,
         onResolveLocalFileLink,
@@ -464,7 +454,9 @@ export default function TerminalEmulator({
     onInput,
     onInputModeChange,
     captureInputAttempt,
-    onPasteImage,
+    onUploadPasteFile,
+    onFilePasteProgress,
+    onFilePasteComplete,
     onPasteError,
     onOpenLocalFileLink,
     onPendingModifiersConsumed,
@@ -589,15 +581,7 @@ export default function TerminalEmulator({
       event.stopPropagation();
       clearTerminalDropActive();
 
-      const capture = mountCallbacksRef.current.captureInputAttempt;
-      if (capture && !capture()) return;
-      const paths = extractTerminalDropPaths(event.dataTransfer);
-      if (paths.length === 0) {
-        return;
-      }
-
-      runtimeRef.current?.focus();
-      mountCallbacksRef.current.onInput?.(prepareDroppedPathsForTerminal(paths));
+      runtimeRef.current?.pasteFiles(Array.from(event.dataTransfer?.files ?? []));
     };
 
     root.addEventListener("dragenter", handleDragEnter, { capture: true });

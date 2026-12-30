@@ -243,6 +243,57 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
     [expandPaths, requestDirectoryListing, showEntry, showHiddenFiles, workspaceStateKey],
   );
 
+  const revealDirectoryIfCurrent = useCallback(
+    async (directoryPath: string, isCurrent: () => boolean): Promise<boolean> => {
+      if (!workspaceStateKey || !normalizedWorkspaceRoot || !connection || !isCurrent()) {
+        return false;
+      }
+      const listings = new Map<string, ExplorerDirectory>();
+      let showHidden = false;
+      let expanded: string[] = [];
+      try {
+        const listed = await revealExplorerDirectory({
+          directoryPath,
+          showHiddenFiles: () => {
+            showHidden = true;
+          },
+          expandPaths: (paths) => {
+            expanded = paths;
+          },
+          requestDirectoryListing: async (path) => {
+            if (!isCurrent()) return null;
+            const directory = await connection.listDirectory(normalizedWorkspaceRoot, path);
+            if (!isCurrent() || directory.path !== path) return null;
+            listings.set(path, directory);
+            return directory;
+          },
+        });
+        if (!listed || !isCurrent()) return false;
+      } catch {
+        return false;
+      }
+
+      updateExplorerState((state) => ({
+        ...state,
+        directories: new Map([...state.directories, ...listings]),
+      }));
+      if (showHidden) showHiddenFiles();
+      expandPaths(expanded);
+      clearFileFilter(workspaceStateKey);
+      showEntry(directoryPath);
+      return true;
+    },
+    [
+      connection,
+      expandPaths,
+      normalizedWorkspaceRoot,
+      showEntry,
+      showHiddenFiles,
+      updateExplorerState,
+      workspaceStateKey,
+    ],
+  );
+
   const revealEntry = useCallback(
     async (entryPath: string): Promise<boolean> => {
       if (!workspaceStateKey) {
@@ -422,6 +473,7 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
   return {
     workspaceStateKey,
     revealDirectory,
+    revealDirectoryIfCurrent,
     revealEntry,
     requestDirectoryListing,
     requestFilePreview,

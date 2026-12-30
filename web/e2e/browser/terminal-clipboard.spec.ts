@@ -1,9 +1,14 @@
+import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { test } from "../support/fixtures";
 import { TerminalE2EHarness } from "../support/helpers/terminal-dsl";
-import { waitForTerminalContent } from "../support/helpers/terminal-perf";
+import { setupDeterministicPrompt, waitForTerminalContent } from "../support/helpers/terminal-perf";
+import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
+import { seedWorkspace } from "../support/helpers/seed-connection";
+import { seedSavedSettingsHosts } from "../support/helpers/settings";
+import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 
 const CAPTURE_SCRIPT = `
 const fs = require("node:fs");
@@ -11,7 +16,7 @@ let captured = Buffer.alloc(0);
 
 function finish() {
   fs.writeFileSync(
-    "clipboard-capture.json",
+    process.argv[3] ?? "clipboard-capture.json",
     JSON.stringify({ captured: captured.toString("base64") }),
   );
   process.stdout.write("\\x1b[?2004l\\r\\nBYSPACE_CLIPBOARD_CAPTURED\\r\\n");
@@ -32,7 +37,7 @@ process.stdin.on("data", (chunk) => {
     finish();
   }
 });
-setTimeout(finish, 10_000);
+setTimeout(finish, Number(process.argv[4] ?? 10_000));
 `;
 
 const IMAGE_BYTES = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -72,11 +77,43 @@ async function dispatchTerminalPaste(
   }, clipboard);
 }
 
-async function readCapturedInput(harness: TerminalE2EHarness): Promise<string> {
-  const capture = JSON.parse(
-    await readFile(path.join(harness.tempRepo.path, "clipboard-capture.json"), "utf8"),
-  ) as { captured: string };
+async function readCapturedInput(
+  repoPath: string,
+  captureName = "clipboard-capture.json",
+): Promise<string> {
+  const capture = JSON.parse(await readFile(path.join(repoPath, captureName), "utf8")) as {
+    captured: string;
+  };
   return Buffer.from(capture.captured, "base64").toString("utf8");
+}
+
+async function expectCapturedInput(repoPath: string, captureName: string, input: string) {
+  await expect
+    .poll(async () => {
+      try {
+        return await readCapturedInput(repoPath, captureName);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+        throw error;
+      }
+    })
+    .toBe(input);
+}
+
+function sha256(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+async function expectUploadedBytes(
+  uploadedPath: string,
+  bytes: number[],
+  hostHome = process.env.E2E_BYSPACE_HOME,
+) {
+  expect(hostHome).toBeTruthy();
+  expect(path.relative(path.join(hostHome!, "uploads"), uploadedPath)).toMatch(
+    /^up_[0-9a-f]{16}\/[^/]+$/,
+  );
+  expect(sha256(await readFile(uploadedPath))).toBe(sha256(Uint8Array.from(bytes)));
 }
 
 async function installWindowsPlatform(page: Page): Promise<void> {
@@ -153,14 +190,14 @@ test.describe("Terminal clipboard", () => {
         await harness.openTerminal(page, { terminalId: terminalInstance.id });
         await harness.setupPrompt(page);
         const terminal = harness.terminalSurface(page);
-        await terminal.pressSequentially("node clipboard-capture.cjs no-mode\n", { delay: 0 });
+        await terminal.pressSequentially("node clipboard-capture.cjs\n", { delay: 0 });
         await waitForTerminalContent(
           page,
           (text) => text.includes("BYSPACE_CLIPBOARD_READY"),
           10_000,
         );
         await page.waitForFunction(
-          () => window.__byspaceTerminal?.modes.bracketedPasteMode === false,
+          () => window.__byspaceTerminal?.modes.bracketedPasteMode === true,
         );
 
         if (trigger === "paste-event") {
@@ -172,12 +209,13 @@ test.describe("Terminal clipboard", () => {
         }
         await waitForCapture(page);
 
-        const input = await readCapturedInput(harness);
+        const input = await readCapturedInput(harness.tempRepo.path);
         expect(input.startsWith("\x1b[200~")).toBe(true);
         expect(input.endsWith("\x1b[201~")).toBe(true);
-        const uploadedPath = input.slice("\x1b[200~".length, -"\x1b[201~".length);
+        const uploadedPath = input.slice("\x1b[200~'".length, -"'\x1b[201~".length);
+        expect(input).toBe(`\x1b[200~'${uploadedPath}'\x1b[201~`);
         expect(uploadedPath).toContain(`${path.sep}uploads${path.sep}`);
-        expect([...(await readFile(uploadedPath))]).toEqual(IMAGE_BYTES);
+        await expectUploadedBytes(uploadedPath, IMAGE_BYTES);
       } finally {
         await harness.killTerminal(terminalInstance.id);
       }
@@ -191,7 +229,7 @@ test.describe("Terminal clipboard", () => {
       await harness.openTerminal(page, { terminalId: terminalInstance.id });
       await harness.setupPrompt(page);
       const terminal = harness.terminalSurface(page);
-      await terminal.pressSequentially("node clipboard-capture.cjs no-mode\n", { delay: 0 });
+      await terminal.pressSequentially("node clipboard-capture.cjs\n", { delay: 0 });
       await waitForTerminalContent(
         page,
         (text) => text.includes("BYSPACE_CLIPBOARD_READY"),
@@ -204,14 +242,174 @@ test.describe("Terminal clipboard", () => {
       });
       await waitForCapture(page);
 
-      const input = await readCapturedInput(harness);
-      const uploadedPath = input.slice("\x1b[200~".length, -"\x1b[201~".length);
-      expect(input).toBe(`\x1b[200~${uploadedPath}\x1b[201~`);
+      const input = await readCapturedInput(harness.tempRepo.path);
+      const uploadedPath = input.slice("\x1b[200~'".length, -"'\x1b[201~".length);
+      expect(input).toBe(`\x1b[200~'${uploadedPath}'\x1b[201~`);
       expect(uploadedPath).not.toBe(clipboardText);
       expect(uploadedPath).toContain(`${path.sep}uploads${path.sep}`);
-      expect([...(await readFile(uploadedPath))]).toEqual(IMAGE_BYTES);
+      await expectUploadedBytes(uploadedPath, IMAGE_BYTES);
     } finally {
       await harness.killTerminal(terminalInstance.id);
+    }
+  });
+
+  test("drops mixed browser files as one ordered path sequence on a separate Host", async ({
+    page,
+  }) => {
+    const files = [
+      { name: "a space ' 雪.txt", type: "text/plain", bytes: [65, 10] },
+      { name: "small image.png", type: "image/png", bytes: IMAGE_BYTES },
+    ];
+    const clientPath = "/untrusted-client-only/a space ' 雪.txt";
+    const host = await startIsolatedHostDaemon("terminal-file-paste-secondary");
+    try {
+      const remote = await seedWorkspace({ repoPrefix: "terminal-file-paste-", port: host.port });
+      try {
+        await writeFile(path.join(remote.repoPath, "capture.cjs"), CAPTURE_SCRIPT);
+        const { terminal, error } = await remote.connection.terminal.createTerminal(
+          remote.repoPath,
+          "mixed-drop",
+          undefined,
+          {
+            workspaceId: remote.workspaceId,
+          },
+        );
+        if (!terminal) throw new Error(error ?? "Could not start remote clipboard capture");
+        await seedSavedSettingsHosts(page, [
+          {
+            serverId: host.serverId,
+            label: "Secondary Terminal Host",
+            endpoint: `127.0.0.1:${host.port}`,
+          },
+        ]);
+        const route = buildHostWorkspaceRoute(host.serverId, remote.workspaceId);
+        await page.goto(`${route}?open=${encodeURIComponent(`terminal:${terminal.id}`)}`);
+        const tab = page.getByTestId(`workspace-tab-terminal_${terminal.id}`);
+        await tab.click({ timeout: 30_000 });
+        const surface = harness.terminalSurface(page);
+        await surface.click({ timeout: 30_000 });
+        await setupDeterministicPrompt(page);
+        await surface.pressSequentially("node capture.cjs\n", { delay: 0 });
+        await waitForTerminalContent(
+          page,
+          (text) => text.includes("BYSPACE_CLIPBOARD_READY"),
+          10_000,
+        );
+        await page.waitForFunction(
+          () => window.__byspaceTerminal?.modes.bracketedPasteMode === true,
+        );
+
+        await surface.evaluate(
+          (element, { fixtures, mockedPath }) => {
+            const dataTransfer = new DataTransfer();
+            for (const { name, type, bytes } of fixtures) {
+              const file = new File([Uint8Array.from(bytes)], name, { type });
+              Object.defineProperty(file, "path", { value: mockedPath });
+              dataTransfer.items.add(file);
+            }
+            element.dispatchEvent(
+              new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }),
+            );
+          },
+          { fixtures: files, mockedPath: clientPath },
+        );
+        await expect(page.getByText("File paths sent to Terminal", { exact: true })).toBeVisible();
+        await expect(surface.locator("textarea")).toBeFocused();
+        await waitForCapture(page);
+
+        const input = await readCapturedInput(remote.repoPath);
+        const words = input.slice("\x1b[200~".length, -"\x1b[201~".length).split("' '");
+        expect(words).toHaveLength(2);
+        const uploadedPaths = [words[0]!.slice(1), words[1]!.slice(0, -1)].map((word) =>
+          word.replaceAll("'\\''", "'"),
+        );
+        const quoted = uploadedPaths.map((file) => `'${file.replaceAll("'", "'\\''")}'`).join(" ");
+        expect(input).toBe(`\x1b[200~${quoted}\x1b[201~`);
+        expect(input).not.toContain(clientPath);
+        for (const [index, file] of files.entries()) {
+          expect(path.basename(uploadedPaths[index]!)).toBe(file.name);
+          await expectUploadedBytes(uploadedPaths[index]!, file.bytes, host.byspaceHome);
+        }
+      } finally {
+        await remote.cleanup();
+      }
+    } finally {
+      await host.close();
+    }
+  });
+
+  test("drops a delayed clipboard read after switching live Terminal tabs", async ({ page }) => {
+    await page.addInitScript(() => {
+      const getType = async () => new Blob([Uint8Array.from([1, 2])], { type: "image/png" });
+      Object.defineProperty(navigator, "platform", { configurable: true, value: "Win32" });
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          read: async () => {
+            const release = Promise.withResolvers<Event>();
+            window.addEventListener("resolve-clipboard-fixture", release.resolve, { once: true });
+            document.documentElement.dataset.clipboardReadStarted = "true";
+            await release.promise;
+            return [{ types: ["image/png"], getType }];
+          },
+        },
+      });
+    });
+    const origin = await harness.createTerminal({
+      name: "stale-clipboard-origin",
+      command: process.execPath,
+      args: ["clipboard-capture.cjs", "bracketed", "origin-capture.json", "180000"],
+    });
+    const destination = await harness.createTerminal({
+      name: "stale-clipboard-destination",
+      command: process.execPath,
+      args: ["clipboard-capture.cjs", "bracketed", "destination-capture.json", "180000"],
+    });
+
+    try {
+      await harness.openTerminal(page, { terminalId: origin.id });
+      await waitForTerminalContent(
+        page,
+        (text) => text.includes("BYSPACE_CLIPBOARD_READY"),
+        10_000,
+      );
+      const terminal = harness.terminalSurface(page).filter({ visible: true });
+      await terminal.press("Alt+v");
+      await expect(page.locator("html")).toHaveAttribute("data-clipboard-read-started", "true");
+
+      await page.getByTestId(`workspace-tab-terminal_${destination.id}`).click();
+      await waitForTerminalContent(
+        page,
+        (text) => text.includes("BYSPACE_CLIPBOARD_READY"),
+        10_000,
+      );
+      await expect(
+        page.getByTestId("terminal-attach-loading").filter({ visible: true }),
+      ).toHaveCount(0);
+      await terminal.locator("textarea").focus();
+      await page.evaluate(() => window.dispatchEvent(new Event("resolve-clipboard-fixture")));
+      await dispatchTerminalPaste(terminal, { text: "CURRENT" });
+      await expectCapturedInput(
+        harness.tempRepo.path,
+        "destination-capture.json",
+        "\x1b[200~CURRENT\x1b[201~",
+      );
+      await expect(page.getByText("File paths sent to Terminal")).toHaveCount(0);
+
+      await page.getByTestId(`workspace-tab-terminal_${origin.id}`).click();
+      await expect(
+        page.getByTestId("terminal-attach-loading").filter({ visible: true }),
+      ).toHaveCount(0);
+      await terminal.locator("textarea").focus();
+      await dispatchTerminalPaste(terminal, { text: "ORIGIN" });
+      await expectCapturedInput(
+        harness.tempRepo.path,
+        "origin-capture.json",
+        "\x1b[200~ORIGIN\x1b[201~",
+      );
+    } finally {
+      await harness.killTerminal(origin.id);
+      await harness.killTerminal(destination.id);
     }
   });
 
@@ -238,7 +436,9 @@ test.describe("Terminal clipboard", () => {
       await dispatchTerminalPaste(terminal, { text: MULTILINE_CLIPBOARD_TEXT });
       await waitForCapture(page);
 
-      await expect.poll(() => readCapturedInput(harness)).toBe(MULTILINE_CLIPBOARD_INPUT);
+      await expect
+        .poll(() => readCapturedInput(harness.tempRepo.path))
+        .toBe(MULTILINE_CLIPBOARD_INPUT);
     } finally {
       await harness.killTerminal(terminalInstance.id);
     }
@@ -272,7 +472,9 @@ test.describe("Terminal clipboard", () => {
       await dispatchTerminalPaste(terminal, { text: PLAIN_MULTILINE_CLIPBOARD_TEXT });
       await waitForCapture(page);
 
-      await expect.poll(() => readCapturedInput(harness)).toBe(PLAIN_MULTILINE_CLIPBOARD_INPUT);
+      await expect
+        .poll(() => readCapturedInput(harness.tempRepo.path))
+        .toBe(PLAIN_MULTILINE_CLIPBOARD_INPUT);
     } finally {
       await harness.killTerminal(terminalInstance.id);
     }

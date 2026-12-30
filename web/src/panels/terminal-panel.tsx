@@ -16,7 +16,11 @@ import { usePanelStore } from "@/stores/panel-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceDirectory, useWorkspaceFields } from "@/stores/session-store-hooks";
 import { useTerminalTabLauncher } from "@/workspace-tabs/launcher";
-import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
+import { buildWorkspaceTabPersistenceKey, type WorkspaceTabTarget } from "@/workspace-tabs/model";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { useFileExplorerActions } from "@/file-explorer/use-file-explorer-actions";
+import { openExplorerSidebarView } from "@/workspace-tabs/explorer-sidebar";
+import type { LiveTerminalInputAttempt } from "@/terminal/runtime/terminal-input-attempt";
 
 type ListTerminalsPayload = ListTerminalsResponse["payload"];
 
@@ -90,6 +94,32 @@ function TerminalPanel() {
   }));
   const workspaceDirectory = workspaceFields?.workspaceDirectory || null;
   const isGitCheckout = workspaceFields?.isGitCheckout ?? false;
+  const isCompact = useIsCompactFormFactor();
+  const { revealDirectoryIfCurrent } = useFileExplorerActions({
+    serverId,
+    workspaceId,
+    workspaceRoot: workspaceDirectory,
+  });
+  const handleRevealTerminalDirectory = useCallback(
+    async (path: string, attempt: LiveTerminalInputAttempt) => {
+      if (
+        !workspaceDirectory ||
+        attempt.serverId !== serverId ||
+        attempt.workspaceId !== workspaceId ||
+        !attempt.isCurrent()
+      )
+        return;
+      const found = await revealDirectoryIfCurrent(path, attempt.isCurrent);
+      if (!found || !attempt.isCurrent()) return;
+      openExplorerSidebarView({
+        isCompact,
+        workspaceKey: buildWorkspaceTabPersistenceKey({ serverId, workspaceId }),
+        checkout: { serverId, cwd: workspaceDirectory, isGit: isGitCheckout },
+        view: "files",
+      });
+    },
+    [isCompact, isGitCheckout, revealDirectoryIfCurrent, serverId, workspaceDirectory, workspaceId],
+  );
   const openCompactFileExplorer = usePanelStore((state) => state.openCompactFileExplorer);
   const handleOpenFileExplorer = useCallback(() => {
     if (!workspaceDirectory) {
@@ -119,6 +149,7 @@ function TerminalPanel() {
       isPaneFocused={isPaneFocused}
       onOpenFileExplorer={handleOpenFileExplorer}
       onOpenWorkspaceFile={openFileInWorkspace}
+      onRevealTerminalDirectory={handleRevealTerminalDirectory}
     />
   );
 }

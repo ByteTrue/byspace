@@ -3,11 +3,11 @@
 import { Button } from "@/ui/button";
 
 export interface TerminalPasteActionProps {
-  hasClipboardText: boolean;
+  enabled: boolean;
   onPaste: () => void;
 }
 
-export function TerminalPasteAction({ hasClipboardText, onPaste }: TerminalPasteActionProps) {
+export function TerminalPasteAction({ enabled, onPaste }: TerminalPasteActionProps) {
   return (
     <Button
       type="button"
@@ -15,7 +15,7 @@ export function TerminalPasteAction({ hasClipboardText, onPaste }: TerminalPaste
       className="min-w-0 flex-1 px-1"
       aria-label="Paste"
       data-testid="terminal-paste"
-      disabled={!hasClipboardText}
+      disabled={!enabled}
       onClick={onPaste}
     >
       Paste
