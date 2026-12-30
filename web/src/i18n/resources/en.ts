@@ -1510,6 +1510,21 @@ export const en = {
     },
   },
   openProject: {
+    recent: {
+      host: "Projects on {{host}}",
+      switchHost: "Switch host",
+      title: "Recent folders",
+      loading: "Looking for recent folders…",
+      partial: "Some recent folders could not be loaded.",
+      empty: "No more recent folders.",
+      activity: "{{count}} sessions · {{date}}",
+      retryFolder: "Retry {{name}}",
+      retry: "Retry",
+      pending: "Adding…",
+      add: "Add selected ({{count}})",
+      skip: "Skip",
+      refresh: "Refresh folders",
+    },
     tiles: {
       addProject: {
         title: "Add a project",

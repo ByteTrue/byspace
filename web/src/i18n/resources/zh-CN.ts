@@ -1479,6 +1479,21 @@ export const zhCN: TranslationResources = {
     },
   },
   openProject: {
+    recent: {
+      host: "{{host}} 上的项目",
+      switchHost: "切换主机",
+      title: "最近使用的文件夹",
+      loading: "正在查找最近使用的文件夹…",
+      partial: "部分最近使用的文件夹未能加载。",
+      empty: "没有更多最近使用的文件夹。",
+      activity: "{{count}} 次会话 · {{date}}",
+      retryFolder: "重试 {{name}}",
+      retry: "重试",
+      pending: "正在添加…",
+      add: "添加所选项目（{{count}}）",
+      skip: "跳过",
+      refresh: "刷新文件夹",
+    },
     tiles: {
       addProject: {
         title: "添加 project",

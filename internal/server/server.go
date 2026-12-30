@@ -1489,7 +1489,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			s.sendDaemonPasswordRPCError(ctx, sink, base.RequestID, "Permission denied", "access_denied")
 			return
 		}
-		if base.Type == "network.tunnel.create_ticket.request" {
+		if base.Type == "network.tunnel.create_ticket.request" || base.Type == "workspace.metadata.patch.request" {
 			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 				"requestId": base.RequestID, "requestType": base.Type,
 				"error": "Session is not authorized for " + base.Type, "code": "access_denied",
@@ -1915,6 +1915,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		}
 		_ = s.sendSessionMsg(ctx, sink, "terminal.shell.detect.response", shellDetectPayload)
 
+	case "project.discover.request":
+		s.handleProjectDiscover(ctx, sink, raw)
+
 	case "project.list.request":
 		s.handleProjectList(ctx, sink, raw)
 
@@ -2147,6 +2150,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 			}()
 			run()
 		}()
+
+	case "workspace.metadata.patch.request":
+		s.handleWorkspaceMetadataPatch(ctx, sink, base.RequestID, raw)
 
 	case "workspace.pin.set.request":
 		s.handleWorkspacePinSet(ctx, sink, raw)
@@ -4739,6 +4745,7 @@ func buildWorkspaceDescriptorWithMissing(ws store.WorkspaceRecord, prj store.Pro
 		"workspaceKind":             workspaceKind,
 		"name":                      name,
 		"pinnedAt":                  ws.PinnedAt,
+		"metadata":                  cloneWorkspaceMetadata(ws.Metadata),
 		"archivingAt":               nil,
 		// Overwritten by workspaceDescriptor with the aggregate of this workspace's agents; a
 		// bare descriptor (one that no agent lookup has run for) is correctly idle.

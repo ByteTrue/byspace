@@ -53,6 +53,25 @@ export const ProjectRemoveRequestSchema = z.object({
   requestId: z.string(),
 });
 
+export const WorkspaceMetadataPatchRequestSchema = z
+  .object({
+    type: z.literal("workspace.metadata.patch.request"),
+    workspaceId: z.string().min(1),
+    patch: z.record(z.string(), z.unknown()),
+    requestId: z.string().min(1),
+  })
+  .strict();
+
+export const WorkspaceMetadataPatchResponseSchema = z.object({
+  type: z.literal("workspace.metadata.patch.response"),
+  payload: z.object({
+    requestId: z.string(),
+    workspaceId: z.string(),
+    metadata: z.record(z.string(), z.unknown()).nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const WorkspacePinSetRequestSchema = z.object({
   type: z.literal("workspace.pin.set.request"),
   workspaceId: z.string(),
@@ -170,6 +189,28 @@ export const FetchWorkspacesRequestMessageSchema = z.object({
     .optional(),
   // Optional incremental-sync cursor; absent means a full snapshot.
   sync: DirectorySyncRequestSchema.optional(),
+});
+
+// Each provider completion replaces the snapshot until done is true.
+export const ProjectDiscoverRequestSchema = z.object({
+  type: z.literal("project.discover.request"),
+  requestId: z.string(),
+});
+export const ProjectDiscoverResponseSchema = z.object({
+  type: z.literal("project.discover.response"),
+  payload: z.object({
+    requestId: z.string(),
+    suggestions: z.array(
+      z.object({
+        rootPath: z.string(),
+        name: z.string(),
+        sessionCount: z.number().int(),
+        lastActivityAt: z.string(),
+      }),
+    ),
+    partial: z.boolean(),
+    done: z.boolean(),
+  }),
 });
 
 export const ProjectListRequestMessageSchema = z.object({
@@ -558,6 +599,7 @@ export const WorkspaceDescriptorPayloadSchema = z.object({
   workspaceKind: z.enum(["directory", "local_checkout", "worktree"]),
   name: z.string(),
   pinnedAt: z.string().nullable().optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
   labels: z.array(z.string()).optional(),
   archivingAt: z.string().nullable().optional().default(null),
   status: WorkspaceStateBucketSchema,

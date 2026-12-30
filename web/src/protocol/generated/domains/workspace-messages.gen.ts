@@ -33,6 +33,7 @@ export interface WorkspaceDescriptorPayload {
   workspaceKind: "directory" | "local_checkout" | "worktree";
   name: string;
   pinnedAt?: string | null;
+  metadata?: Record<string, unknown>;
   labels?: Array<string>;
   archivingAt: string | null;
   status: WorkspaceStateBucket;
@@ -267,6 +268,25 @@ export interface ProjectUpdateMessagePayloadRemove {
   projectId: string;
   generation?: string;
   seq?: number;
+}
+
+export interface ProjectDiscoverResponse {
+  type: "project.discover.response";
+  payload: ProjectDiscoverResponsePayload;
+}
+
+export interface ProjectDiscoverResponsePayload {
+  requestId: string;
+  suggestions: Array<ProjectDiscoverResponsePayloadSuggestionsItem>;
+  partial: boolean;
+  done: boolean;
+}
+
+export interface ProjectDiscoverResponsePayloadSuggestionsItem {
+  rootPath: string;
+  name: string;
+  sessionCount: number;
+  lastActivityAt: string;
 }
 
 export interface ProjectListResponseMessage {
@@ -705,6 +725,18 @@ export interface ProjectRemoveCommitResponse {
   payload: ProjectRemoveResponsePayload;
 }
 
+export interface WorkspaceMetadataPatchResponse {
+  type: "workspace.metadata.patch.response";
+  payload: WorkspaceMetadataPatchResponsePayload;
+}
+
+export interface WorkspaceMetadataPatchResponsePayload {
+  requestId: string;
+  workspaceId: string;
+  metadata: Record<string, unknown> | null;
+  error: string | null;
+}
+
 export interface WorkspacePinSetResponse {
   type: "workspace.pin.set.response";
   payload: WorkspacePinSetResponsePayload;
@@ -851,6 +883,11 @@ export interface FetchWorkspacesRequestMessageSubscribe {
   subscriptionId?: string;
 }
 
+export interface ProjectDiscoverRequest {
+  type: "project.discover.request";
+  requestId: string;
+}
+
 export interface ProjectListRequestMessage {
   type: "project.list.request";
   requestId: string;
@@ -899,6 +936,13 @@ export interface ProjectRemoveCommitRequest {
   projectId: string;
   requestId: string;
   review: string;
+}
+
+export interface WorkspaceMetadataPatchRequest {
+  type: "workspace.metadata.patch.request";
+  workspaceId: string;
+  patch: Record<string, unknown>;
+  requestId: string;
 }
 
 export interface WorkspacePinSetRequest {
@@ -1327,6 +1371,19 @@ const __contract: __ProtocolContract = {
           },
           "optional": true,
           "nullable": true,
+        },
+        {
+          "name": "metadata",
+          "type": {
+            "kind": "record",
+            "keys": {
+              "kind": "string",
+            },
+            "values": {
+              "kind": "unknown",
+            },
+          },
+          "optional": true,
         },
         {
           "name": "labels",
@@ -2790,6 +2847,88 @@ const __contract: __ProtocolContract = {
             "minimum": 1,
           },
           "optional": true,
+        },
+      ],
+    },
+    "ProjectDiscoverResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "project.discover.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "ProjectDiscoverResponsePayload",
+          },
+        },
+      ],
+    },
+    "ProjectDiscoverResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "suggestions",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "ProjectDiscoverResponsePayloadSuggestionsItem",
+            },
+          },
+        },
+        {
+          "name": "partial",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "done",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+      ],
+    },
+    "ProjectDiscoverResponsePayloadSuggestionsItem": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "rootPath",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "name",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "sessionCount",
+          "type": {
+            "kind": "number",
+            "integer": true,
+          },
+        },
+        {
+          "name": "lastActivityAt",
+          "type": {
+            "kind": "string",
+          },
         },
       ],
     },
@@ -5002,6 +5141,62 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "WorkspaceMetadataPatchResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "workspace.metadata.patch.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "WorkspaceMetadataPatchResponsePayload",
+          },
+        },
+      ],
+    },
+    "WorkspaceMetadataPatchResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "workspaceId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "metadata",
+          "type": {
+            "kind": "record",
+            "keys": {
+              "kind": "string",
+            },
+            "values": {
+              "kind": "unknown",
+            },
+          },
+          "nullable": true,
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+      ],
+    },
     "WorkspacePinSetResponse": {
       "kind": "object",
       "fields": [
@@ -5726,6 +5921,24 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "ProjectDiscoverRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "project.discover.request",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
     "ProjectListRequestMessage": {
       "kind": "object",
       "fields": [
@@ -5937,6 +6150,45 @@ const __contract: __ProtocolContract = {
           "type": {
             "kind": "string",
             "pattern": "^[a-f0-9]{64}$",
+          },
+        },
+      ],
+    },
+    "WorkspaceMetadataPatchRequest": {
+      "kind": "object",
+      "unknownKeys": "strict",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "workspace.metadata.patch.request",
+          },
+        },
+        {
+          "name": "workspaceId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "patch",
+          "type": {
+            "kind": "record",
+            "keys": {
+              "kind": "string",
+            },
+            "values": {
+              "kind": "unknown",
+            },
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
           },
         },
       ],
@@ -7688,6 +7940,7 @@ const __contract: __ProtocolContract = {
     "workspace.label.delete.response": "WorkspaceLabelDeleteResponse",
     "workspace.label.delete.inspect.response": "WorkspaceLabelDeleteInspectResponse",
     "project.update": "ProjectUpdateMessage",
+    "project.discover.response": "ProjectDiscoverResponse",
     "project.list.response": "ProjectListResponseMessage",
     "script_status_update": "ScriptStatusUpdateMessage",
     "workspace_setup_progress": "WorkspaceSetupProgressMessage",
@@ -7719,6 +7972,7 @@ const __contract: __ProtocolContract = {
     "project.remove.response": "ProjectRemoveResponse",
     "project.remove.preview.response": "ProjectRemovePreviewResponse",
     "project.remove.commit.response": "ProjectRemoveCommitResponse",
+    "workspace.metadata.patch.response": "WorkspaceMetadataPatchResponse",
     "workspace.pin.set.response": "WorkspacePinSetResponse",
     "workspace.recovery.inspect.response": "WorkspaceRecoveryInspectResponse",
     "workspace.recovery.restore.response": "WorkspaceRecoveryRestoreResponse",
@@ -7727,12 +7981,14 @@ const __contract: __ProtocolContract = {
     "workspace.worktree.archive.response": "BySpaceWorktreeArchiveResponse",
     "workspace.worktree.create.response": "CreateBySpaceWorktreeResponse",
     "workspace.list.request": "FetchWorkspacesRequestMessage",
+    "project.discover.request": "ProjectDiscoverRequest",
     "project.list.request": "ProjectListRequestMessage",
     "project.rename.request": "ProjectRenameRequest",
     "project.icon.set.request": "ProjectIconSetRequest",
     "project.remove.request": "ProjectRemoveRequest",
     "project.remove.preview.request": "ProjectRemovePreviewRequest",
     "project.remove.commit.request": "ProjectRemoveCommitRequest",
+    "workspace.metadata.patch.request": "WorkspaceMetadataPatchRequest",
     "workspace.pin.set.request": "WorkspacePinSetRequest",
     "workspace.label.list.request": "WorkspaceLabelListRequest",
     "workspace.label.assignment.set.request": "WorkspaceLabelAssignmentSetRequest",
@@ -7842,6 +8098,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): ProjectUpdateMessage {
       const result = __safeParse<ProjectUpdateMessage>(__contract, "project.update", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "project.discover.response": {
+    safeParse(input: unknown): ValidationResult<ProjectDiscoverResponse> {
+      return __safeParse<ProjectDiscoverResponse>(__contract, "project.discover.response", input);
+    },
+    parse(input: unknown): ProjectDiscoverResponse {
+      const result = __safeParse<ProjectDiscoverResponse>(__contract, "project.discover.response", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },
@@ -8156,6 +8422,16 @@ export const protocolSchemas = {
       return result.data;
     },
   },
+  "workspace.metadata.patch.response": {
+    safeParse(input: unknown): ValidationResult<WorkspaceMetadataPatchResponse> {
+      return __safeParse<WorkspaceMetadataPatchResponse>(__contract, "workspace.metadata.patch.response", input);
+    },
+    parse(input: unknown): WorkspaceMetadataPatchResponse {
+      const result = __safeParse<WorkspaceMetadataPatchResponse>(__contract, "workspace.metadata.patch.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
   "workspace.pin.set.response": {
     safeParse(input: unknown): ValidationResult<WorkspacePinSetResponse> {
       return __safeParse<WorkspacePinSetResponse>(__contract, "workspace.pin.set.response", input);
@@ -8236,6 +8512,16 @@ export const protocolSchemas = {
       return result.data;
     },
   },
+  "project.discover.request": {
+    safeParse(input: unknown): ValidationResult<ProjectDiscoverRequest> {
+      return __safeParse<ProjectDiscoverRequest>(__contract, "project.discover.request", input);
+    },
+    parse(input: unknown): ProjectDiscoverRequest {
+      const result = __safeParse<ProjectDiscoverRequest>(__contract, "project.discover.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
   "project.list.request": {
     safeParse(input: unknown): ValidationResult<ProjectListRequestMessage> {
       return __safeParse<ProjectListRequestMessage>(__contract, "project.list.request", input);
@@ -8292,6 +8578,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): ProjectRemoveCommitRequest {
       const result = __safeParse<ProjectRemoveCommitRequest>(__contract, "project.remove.commit.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "workspace.metadata.patch.request": {
+    safeParse(input: unknown): ValidationResult<WorkspaceMetadataPatchRequest> {
+      return __safeParse<WorkspaceMetadataPatchRequest>(__contract, "workspace.metadata.patch.request", input);
+    },
+    parse(input: unknown): WorkspaceMetadataPatchRequest {
+      const result = __safeParse<WorkspaceMetadataPatchRequest>(__contract, "workspace.metadata.patch.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },

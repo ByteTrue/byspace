@@ -845,6 +845,7 @@ export type WorkspaceLabelDeleteInspectPayload = Extract<
   SessionOutboundMessage,
   { type: "workspace.label.delete.inspect.response" }
 >["payload"];
+export type ProjectDiscoveryPayload = CorrelatedResponsePayload<"project.discover.response">;
 export type ProjectListPayload = Extract<
   SessionOutboundMessage,
   { type: "project.list.response" }
@@ -1529,6 +1530,9 @@ export interface WorkspaceGitClient {
   ): Promise<
     Extract<SessionOutboundMessage, { type: "project.directory.list.response" }>["payload"]
   >;
+  discoverProjects(
+    onProgress: (snapshot: ProjectDiscoveryPayload) => void,
+  ): Promise<ProjectDiscoveryPayload>;
   addProject(cwd: string, requestId?: string): Promise<ProjectAddPayload>;
   createProjectDirectory(
     input: { parentPath: string; name: string },
@@ -1552,6 +1556,11 @@ export interface WorkspaceGitClient {
   previewWorkspaceArchive(workspaceId: string): Promise<ArchiveImpact>;
   removeProject(projectId: string, requestId?: string, review?: string): Promise<ProjectRemoval>;
   getProjectIcon(projectId: string, requestId?: string): Promise<ProjectIconGetResponse["payload"]>;
+  patchWorkspaceMetadata(
+    workspaceId: string,
+    patch: Record<string, unknown>,
+    requestId?: string,
+  ): Promise<Record<string, unknown>>;
   setWorkspacePinned(
     workspaceId: string,
     pinned: boolean,
@@ -3846,6 +3855,20 @@ class DaemonConnectionImpl
     });
   }
 
+  async discoverProjects(
+    onProgress: (snapshot: ProjectDiscoveryPayload) => void,
+  ): Promise<ProjectDiscoveryPayload> {
+    return this.sendNamespacedCorrelatedSessionRequest<"project.discover.response">({
+      message: { type: "project.discover.request" },
+      timeout: 25000,
+      selectPayload: (snapshot) => {
+        if (snapshot.done) return snapshot;
+        onProgress(snapshot);
+        return null;
+      },
+    });
+  }
+
   async addProject(cwd: string, requestId?: string): Promise<ProjectAddPayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
@@ -4445,6 +4468,22 @@ class DaemonConnectionImpl
       removedWorkspaceIds: payload.removedWorkspaceIds ?? [],
       ...(payload.cleanupIncomplete ? { cleanupIncomplete: true } : {}),
     };
+  }
+
+  async patchWorkspaceMetadata(
+    workspaceId: string,
+    patch: Record<string, unknown>,
+    requestId?: string,
+  ): Promise<Record<string, unknown>> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"workspace.metadata.patch.response">({
+        requestId,
+        message: { type: "workspace.metadata.patch.request", workspaceId, patch },
+      });
+    if (payload.error || payload.metadata === null || payload.workspaceId !== workspaceId) {
+      throw new Error(payload.error ?? "Invalid workspace metadata response");
+    }
+    return payload.metadata;
   }
 
   async setWorkspacePinned(
@@ -8707,6 +8746,7 @@ function createWorkspaceGitClient(connection: DaemonConnectionImpl): WorkspaceGi
     listProjects: (...args) => connection.listProjects(...args),
     openProject: (...args) => connection.openProject(...args),
     listProjectDirectories: (...args) => connection.listProjectDirectories(...args),
+    discoverProjects: (...args) => connection.discoverProjects(...args),
     addProject: (...args) => connection.addProject(...args),
     createProjectDirectory: (...args) => connection.createProjectDirectory(...args),
     searchGithubRepositories: (...args) => connection.searchGithubRepositories(...args),
@@ -8717,6 +8757,7 @@ function createWorkspaceGitClient(connection: DaemonConnectionImpl): WorkspaceGi
     previewProjectRemoval: (id) => connection.previewProjectRemoval(id),
     removeProject: (...args) => connection.removeProject(...args),
     getProjectIcon: (...args) => connection.getProjectIcon(...args),
+    patchWorkspaceMetadata: (...args) => connection.patchWorkspaceMetadata(...args),
     setWorkspacePinned: (...args) => connection.setWorkspacePinned(...args),
     markWorkspaceUnread: (...args) => connection.markWorkspaceUnread(...args),
     clearWorkspaceAttention: (...args) => connection.clearWorkspaceAttention(...args),
