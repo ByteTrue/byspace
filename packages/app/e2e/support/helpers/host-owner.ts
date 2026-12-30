@@ -1,4 +1,4 @@
-import { createHostClient } from "@byspace/client/node";
+import { createHostClient } from "@getpaseo/client/node";
 import { ACCESS_PERMISSION_PRESETS } from "@getpaseo/protocol/access";
 import { readOwnerEndpointFromHome } from "../../../../server/src/server/test-utils/owner-request";
 import type { IsolatedHostDaemon } from "./isolated-host-daemon";

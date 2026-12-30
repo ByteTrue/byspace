@@ -1387,6 +1387,8 @@ test.describe("Settings — compact master-detail", () => {
 
     await expect(page).toHaveURL(/\/welcome$/);
     await expect(page.getByTestId("welcome-direct-connection")).toBeVisible();
+    await expect(page.getByTestId("welcome-install-methods")).toContainText("CLI");
+    await expect(page.getByText("byspace daemon start", { exact: true })).toBeVisible();
   });
 });
 

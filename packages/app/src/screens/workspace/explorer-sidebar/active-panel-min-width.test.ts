@@ -13,16 +13,16 @@ function createTestPlugin(): InstalledPlugin {
     workspacePanels: [
       {
         id: "wide-workspace",
+        context: "workspace",
         title: "Wide Workspace",
         icon: "PanelsTopLeft",
         locations: ["explorer"],
         minWidth: 480,
         Component,
       },
-    ],
-    agentPanels: [
       {
         id: "wide-agent",
+        context: "agent",
         title: "Wide Agent",
         icon: "Scan",
         locations: ["explorer"],

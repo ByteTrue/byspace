@@ -43,6 +43,7 @@ function installProbe(
                   detail: item.detail,
                   ...(item.metadata ? { metadata: item.metadata } : {}),
                   error: item.error,
+                  phase,
                 }
               : { text: item.text, phase };
           return {
@@ -54,7 +55,7 @@ function installProbe(
             })),
           };
         },
-      },
+      } as InstalledPlugin["timelineTransformers"][number],
     ],
   };
 }
