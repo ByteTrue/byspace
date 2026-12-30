@@ -67,7 +67,7 @@ func normalizedControl(value *string) *string {
 	return &trimmed
 }
 
-func (s *Server) applyModelControl(ctx context.Context, mp *managedAgent, value *string) (*string, bool, error) {
+func (s *Server) applyModelControl(ctx context.Context, mp *managedAgent, value *string, queued *queueAttempt) (*string, bool, error) {
 	value = normalizedControl(value)
 	model := ""
 	if value != nil {
@@ -76,6 +76,9 @@ func (s *Server) applyModelControl(ctx context.Context, mp *managedAgent, value 
 	rec := mp.recordSnapshot()
 	provider, nativeModel, err := s.resolveAgentModel(rec, model)
 	if err != nil {
+		return nil, false, err
+	}
+	if err := s.checkProviderControlAccess(ctx, mp, queued); err != nil {
 		return nil, false, err
 	}
 	selected, err := mp.session.SetModel(ctx, provider, nativeModel)
@@ -355,22 +358,30 @@ type agentControlConfig struct {
 
 // applyAgentControls runs under the caller's lifecycle reservation. Both live
 // settings and a queued turn keep the acknowledged prefix on partial failure.
-func (s *Server) applyAgentControls(ctx context.Context, mp *managedAgent, config agentControlConfig) error {
+func (s *Server) applyAgentControls(ctx context.Context, mp *managedAgent, config agentControlConfig, queued *queueAttempt) error {
 	if err := s.checkAgentControl(mp); err != nil {
 		return err
 	}
 	owner := mp.recordSnapshot()
 	// Preserve each acknowledged step even if a later step in the bundle fails.
 	var applyErr error
+	// A previous native acknowledgement can take long enough for the caller
+	// to lose access. Keep its acknowledged prefix but stop the bundle.
+	canApply := func() bool {
+		if applyErr == nil {
+			applyErr = s.checkProviderControlAccess(ctx, mp, queued)
+		}
+		return applyErr == nil
+	}
 	var modelApplied, thinkingApplied, modeApplied, featuresApplied bool
 	if config.ModelRequested {
 		var selectedModel *string
-		selectedModel, modelApplied, applyErr = s.applyModelControl(ctx, mp, config.ModelID)
+		selectedModel, modelApplied, applyErr = s.applyModelControl(ctx, mp, config.ModelID, queued)
 		if modelApplied {
 			config.ModelID = selectedModel
 		}
 	}
-	if applyErr == nil && config.ThinkingRequested {
+	if config.ThinkingRequested && canApply() {
 		config.ThinkingOptionID = normalizedControl(config.ThinkingOptionID)
 		level := ""
 		if config.ThinkingOptionID != nil {
@@ -382,7 +393,7 @@ func (s *Server) applyAgentControls(ctx context.Context, mp *managedAgent, confi
 			thinkingApplied = true
 		}
 	}
-	if applyErr == nil && config.ModeID != nil && (strings.TrimSpace(*config.ModeID) != "" || s.recordProtocol(mp.recordSnapshot()) == sdk.ProtocolClaudeStream) {
+	if config.ModeID != nil && canApply() && (strings.TrimSpace(*config.ModeID) != "" || s.recordProtocol(mp.recordSnapshot()) == sdk.ProtocolClaudeStream) {
 		if setter, ok := mp.session.(providers.ModeSetter); ok {
 			if err := setter.SetMode(ctx, *config.ModeID); err != nil {
 				applyErr = err
@@ -394,17 +405,24 @@ func (s *Server) applyAgentControls(ctx context.Context, mp *managedAgent, confi
 		}
 	}
 	featureValues := config.FeatureValues
-	if applyErr == nil && len(featureValues) > 0 {
+	if len(featureValues) > 0 && canApply() {
 		applyErr = applyFeatureControl(ctx, mp, featureValues)
 		featuresApplied = applyErr == nil
 	}
 
-	selectedState, selectionErr := s.agentControlState(ctx, mp)
-	if applyErr == nil {
-		applyErr = selectionErr
+	var selectedState *sdk.SessionState
+	accessErr := s.checkProviderControlAccess(ctx, mp, queued)
+	if accessErr == nil {
+		var selectionErr error
+		selectedState, selectionErr = s.agentControlState(ctx, mp)
+		if applyErr == nil {
+			applyErr = selectionErr
+		}
+	} else {
+		applyErr = accessErr
 	}
 	if !modelApplied && !thinkingApplied && !modeApplied && !featuresApplied {
-		if applyErr != nil {
+		if applyErr != nil && accessErr == nil {
 			s.syncACPSelection(ctx, mp)
 		}
 		return applyErr

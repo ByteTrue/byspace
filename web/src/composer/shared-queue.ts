@@ -1,3 +1,4 @@
+import type { ProviderSwitch } from "@/protocol/messages";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { persistAttachmentFromDataUrl } from "@/attachments/service";
 import type { ComposerAttachment, UserComposerAttachment } from "@/attachments/types";
@@ -83,7 +84,7 @@ export function useSharedQueue(serverId: string, agentId: string, client: AgentC
   const queue = view?.client === client && view?.agentId === agentId ? view.queue : undefined;
   const admissions = useRef(Promise.resolve());
   const admit = useCallback(
-    (message: string, attachments: ComposerAttachment[]) => {
+    (message: string, attachments: ComposerAttachment[], providerSwitch?: ProviderSwitch) => {
       const id = generateMessageId();
       // Preserve the order in which frames leave this device. A missing ACK
       // must not prevent the next draft from reaching the Host.
@@ -96,7 +97,7 @@ export function useSharedQueue(serverId: string, agentId: string, client: AgentC
           throw new Error(i18n.t("composer.errors.missingImages"));
         if (!generation || generation !== session.current)
           throw new Error(i18n.t("workspace.terminal.hostDisconnected"));
-        return { images, attachments: wire.attachments };
+        return { images, attachments: wire.attachments, providerSwitch };
       });
       admissions.current = prepared.then(
         () => undefined,
@@ -113,7 +114,7 @@ export function useSharedQueue(serverId: string, agentId: string, client: AgentC
           if (!client) throw new Error(i18n.t("workspace.terminal.hostDisconnected"));
           await client.admitQueuedMessage(agentId, id, message, payload);
         },
-        undefined,
+        providerSwitch,
         true,
       )
         .catch((error: unknown) => {
@@ -123,6 +124,7 @@ export function useSharedQueue(serverId: string, agentId: string, client: AgentC
             {
               id,
               message,
+              providerSwitch,
               attachments,
               error:
                 error instanceof Error ? error.message : i18n.t("composer.errors.failedToSend"),

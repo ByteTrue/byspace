@@ -2033,6 +2033,8 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		s.handleReopenAgentQueue(ctx, sink, raw)
 	case "agent.message.get_delivery.request":
 		s.handleMessageDelivery(ctx, sink, raw)
+	case "agent.provider.switch.request":
+		s.handleSwitchAgentProvider(ctx, sink, raw)
 	case "agent.message.send.request":
 		s.handleSendAgentMessage(ctx, sink, raw)
 
@@ -3468,7 +3470,13 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 		// runtime after the ownership check while its callback is still writing.
 		mp.settlingTurns++
 		s.mu.Unlock()
-		defer s.releaseAgentSettlement(mp)
+		wakeQueue := false
+		defer func() {
+			s.releaseAgentSettlement(mp)
+			if wakeQueue {
+				s.wakeAgentQueue(rec.ID)
+			}
+		}()
 
 		// Custom Pi providers also emit raw agent_end before the settled BySpace event.
 		_, isPi := sess.(*pi.Session)
@@ -3478,7 +3486,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			if !s.acceptsTurnEnd(mp, ev) {
 				return
 			}
-			defer s.wakeAgentQueue(rec.ID)
+			wakeQueue = true
 		}
 
 		// Provider-local prompt admission events update the UI, but do not prove that a model
@@ -4997,7 +5005,7 @@ func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType str
 		if session, ok := requestSessionContextFrom(ctx); ok && session.revoked != nil {
 			return s.sendAgentFrame(ctx, sink, msgType, payload)
 		}
-	case "agent.subscription.read.response", "agent.subscription.update.response", "agent.rewind.response", "agent.rewind.resolve.response", "agent.metadata.update.response", "agent.change_watch.set.response", "agent.queue.admit.response", "agent.queue.list.response", "agent.queue.withdraw.response", "agent.queue.promote.response", "agent.queue.reopen.response", "agent.message.get_delivery.response",
+	case "agent.subscription.read.response", "agent.subscription.update.response", "agent.rewind.response", "agent.rewind.resolve.response", "agent.metadata.update.response", "agent.change_watch.set.response", "agent.queue.admit.response", "agent.queue.list.response", "agent.queue.withdraw.response", "agent.queue.promote.response", "agent.queue.reopen.response", "agent.message.get_delivery.response", "agent.provider.switch.response",
 		"agent.provider_subagents.list.response", "agent.provider_subagents.timeline.get.response", "agent.provider_subagents.update",
 		"agent.get.response", "agent.list.response", "agent.history.list.response", "agent.timeline.get.response",
 		"agent.timeline.search_text.list.response",

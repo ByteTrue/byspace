@@ -1459,14 +1459,24 @@ type ListAgentQueueResponsePayload struct {
 }
 
 type ListAgentQueueResponsePayloadItemsItem struct {
-	MessageId       string `json:"messageId"`
-	Seq             int    `json:"seq"`
-	Text            string `json:"text"`
-	AccountId       string `json:"accountId"`
-	Author          string `json:"author"`
-	AttachmentCount int    `json:"attachmentCount"`
-	Editable        bool   `json:"editable"`
-	State           string `json:"state"`
+	MessageId       string          `json:"messageId"`
+	Seq             int             `json:"seq"`
+	ProviderSwitch  *ProviderSwitch `json:"providerSwitch,omitempty"`
+	Text            string          `json:"text"`
+	AccountId       string          `json:"accountId"`
+	Author          string          `json:"author"`
+	AttachmentCount int             `json:"attachmentCount"`
+	Editable        bool            `json:"editable"`
+	State           string          `json:"state"`
+}
+
+type ProviderSwitch struct {
+	Provider         string           `json:"provider"`
+	Model            Nullable[string] `json:"model,omitzero"`
+	ModeId           Nullable[string] `json:"modeId,omitzero"`
+	ThinkingOptionId Nullable[string] `json:"thinkingOptionId,omitzero"`
+	FeatureValues    *map[string]any  `json:"featureValues,omitempty"`
+	ProviderOptions  *map[string]any  `json:"providerOptions,omitempty"`
 }
 
 type WithdrawAgentQueueResponse struct {
@@ -1475,13 +1485,14 @@ type WithdrawAgentQueueResponse struct {
 }
 
 type WithdrawAgentQueueResponsePayload struct {
-	RequestId   string             `json:"requestId"`
-	AgentId     string             `json:"agentId"`
-	MessageId   string             `json:"messageId"`
-	Text        string             `json:"text"`
-	Images      *[]ImageAttachment `json:"images,omitempty"`
-	Attachments *[]AgentAttachment `json:"attachments,omitempty"`
-	Error       Nullable[string]   `json:"error"`
+	RequestId      string             `json:"requestId"`
+	AgentId        string             `json:"agentId"`
+	MessageId      string             `json:"messageId"`
+	ProviderSwitch *ProviderSwitch    `json:"providerSwitch,omitempty"`
+	Text           string             `json:"text"`
+	Images         *[]ImageAttachment `json:"images,omitempty"`
+	Attachments    *[]AgentAttachment `json:"attachments,omitempty"`
+	Error          Nullable[string]   `json:"error"`
 }
 
 type ImageAttachment struct {
@@ -1597,6 +1608,18 @@ type ReopenAgentQueueResponse struct {
 type ReopenAgentQueueResponsePayload struct {
 	RequestId string           `json:"requestId"`
 	AgentId   string           `json:"agentId"`
+	Error     Nullable[string] `json:"error"`
+}
+
+type SwitchAgentProviderResponse struct {
+	Type    string                             `json:"type"`
+	Payload SwitchAgentProviderResponsePayload `json:"payload"`
+}
+
+type SwitchAgentProviderResponsePayload struct {
+	RequestId string           `json:"requestId"`
+	AgentId   string           `json:"agentId"`
+	MessageId string           `json:"messageId"`
 	Error     Nullable[string] `json:"error"`
 }
 
@@ -1948,13 +1971,14 @@ type ReadAgentSubscriptionRequest struct {
 }
 
 type AdmitAgentQueueRequest struct {
-	Type        string             `json:"type"`
-	RequestId   string             `json:"requestId"`
-	AgentId     string             `json:"agentId"`
-	MessageId   string             `json:"messageId"`
-	Text        string             `json:"text"`
-	Images      *[]ImageAttachment `json:"images,omitempty"`
-	Attachments *[]AgentAttachment `json:"attachments,omitempty"`
+	Type           string             `json:"type"`
+	RequestId      string             `json:"requestId"`
+	AgentId        string             `json:"agentId"`
+	MessageId      string             `json:"messageId"`
+	ProviderSwitch *ProviderSwitch    `json:"providerSwitch,omitempty"`
+	Text           string             `json:"text"`
+	Images         *[]ImageAttachment `json:"images,omitempty"`
+	Attachments    *[]AgentAttachment `json:"attachments,omitempty"`
 }
 
 type ListAgentQueueRequest struct {
@@ -1992,6 +2016,15 @@ type ReopenAgentQueueRequest struct {
 	Revision  int    `json:"revision"`
 }
 
+type SwitchAgentProviderRequest struct {
+	Type           string         `json:"type"`
+	RequestId      string         `json:"requestId"`
+	AgentId        string         `json:"agentId"`
+	MessageId      string         `json:"messageId"`
+	ProviderSwitch ProviderSwitch `json:"providerSwitch"`
+	Interrupt      bool           `json:"interrupt"`
+}
+
 type GetMessageDeliveryRequest struct {
 	Type      string `json:"type"`
 	RequestId string `json:"requestId"`
@@ -2009,15 +2042,6 @@ type SendAgentMessageRequest struct {
 	ActiveTurnBehavior *ActiveTurnBehavior `json:"activeTurnBehavior,omitempty"`
 	Images             *[]ImageAttachment  `json:"images,omitempty"`
 	Attachments        *[]AgentAttachment  `json:"attachments,omitempty"`
-}
-
-type ProviderSwitch struct {
-	Provider         string           `json:"provider"`
-	Model            Nullable[string] `json:"model,omitzero"`
-	ModeId           Nullable[string] `json:"modeId,omitzero"`
-	ThinkingOptionId Nullable[string] `json:"thinkingOptionId,omitzero"`
-	FeatureValues    *map[string]any  `json:"featureValues,omitempty"`
-	ProviderOptions  *map[string]any  `json:"providerOptions,omitempty"`
 }
 
 type WaitForFinishRequest struct {

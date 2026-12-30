@@ -236,6 +236,38 @@ export const UpdateAgentSubscriptionResponseSchema = z.object({
   }),
 });
 
+export const ProviderSwitchSchema = z.object({
+  provider: z.string().min(1),
+  model: z.string().nullable().optional(),
+  modeId: z.string().nullable().optional(),
+  thinkingOptionId: z.string().nullable().optional(),
+  featureValues: z.record(z.string(), z.json()).optional(),
+  providerOptions: ProviderOptionsSchema.optional(),
+});
+
+export type { ProviderSwitch };
+
+export const SwitchAgentProviderRequestSchema = z
+  .object({
+    type: z.literal("agent.provider.switch.request"),
+    requestId: z.string(),
+    agentId: z.string().min(1),
+    messageId: z.string().min(1),
+    providerSwitch: ProviderSwitchSchema,
+    interrupt: z.boolean(),
+  })
+  .strict();
+
+export const SwitchAgentProviderResponseSchema = z.object({
+  type: z.literal("agent.provider.switch.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    messageId: z.string(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const ReadAgentSubscriptionRequestSchema = z
   .object({
     type: z.literal("agent.subscription.read.request"),
@@ -265,6 +297,7 @@ export const AdmitAgentQueueRequestSchema = z
     requestId: z.string(),
     agentId: z.string().min(1),
     messageId: z.string().min(1),
+    providerSwitch: ProviderSwitchSchema.optional(),
     text: z.string(),
     images: z.array(ImageAttachmentSchema).optional(),
     attachments: AgentAttachmentsSchema.optional(),
@@ -305,17 +338,6 @@ export const GetMessageDeliveryRequestSchema = z.object({
   agentId: z.string(),
   messageId: z.string().min(1),
 });
-
-export const ProviderSwitchSchema = z.object({
-  provider: z.string().min(1),
-  model: z.string().nullable().optional(),
-  modeId: z.string().nullable().optional(),
-  thinkingOptionId: z.string().nullable().optional(),
-  featureValues: z.record(z.string(), z.json()).optional(),
-  providerOptions: ProviderOptionsSchema.optional(),
-});
-
-export type { ProviderSwitch };
 
 export const SendAgentMessageRequestSchema = z.object({
   type: z.literal("agent.message.send.request"),
@@ -1325,6 +1347,7 @@ export const ListAgentQueueResponseSchema = z.object({
       z.object({
         messageId: z.string(),
         seq: z.number().int().positive(),
+        providerSwitch: ProviderSwitchSchema.optional(),
         text: z.string(),
         accountId: z.string(),
         author: z.string(),
@@ -1343,6 +1366,7 @@ export const WithdrawAgentQueueResponseSchema = z.object({
     requestId: z.string(),
     agentId: z.string().min(1),
     messageId: z.string().min(1),
+    providerSwitch: ProviderSwitchSchema.optional(),
     text: z.string(),
     images: z.array(ImageAttachmentSchema).optional(),
     attachments: AgentAttachmentsSchema.optional(),

@@ -1,3 +1,4 @@
+import { openAgentRoute } from "../support/helpers/mock-agent";
 import path from "node:path";
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { sendDraftToQueue } from "../support/helpers/composer";
@@ -153,10 +154,84 @@ test("edits during switch startup apply before the next turn", async ({ page }) 
   }
 });
 
+test("immediate switch reconciles a lost response on desktop and compact without a prompt", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(300_000);
+  const workspace = await seedWorkspace({ repoPrefix: "provider-now-" });
+  const gate = await installDaemonWebSocketGate(page);
+  try {
+    await gotoWorkspace(page, workspace.workspaceId);
+    await clickNewChat(page);
+    await waitForDraftComposer(page);
+    await choose(page, "switch-source", "base");
+    await submitDraftAgent(page, "prior history");
+    await expect(
+      page.getByText("source: prior history; model base; thinking low", { exact: true }),
+    ).toBeVisible();
+    const agents = await workspace.connection.agent.fetchAgents({ scope: "active" });
+    const agent = agents.entries.find((entry) => entry.agent.provider === "switch-source")?.agent;
+    if (!agent) throw new Error("Missing source");
+    const phone = await browser.newPage({
+      baseURL,
+      storageState: await page.context().storageState(),
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+    });
+    try {
+      await openAgentRoute(phone, { workspaceId: workspace.workspaceId, agentId: agent.id });
+      await expect(
+        phone.getByText("source: prior history; model base; thinking low", { exact: true }),
+      ).toBeVisible();
+      const count = targetPrompts();
+      await choose(page, "switch-target", "alt");
+      gate.holdNextServerMessage("agent.provider.switch.response");
+      await page.getByRole("button", { name: "Switch now", exact: true }).press("Enter");
+      await gate.waitForHeldServerMessage("agent.provider.switch.response");
+      await page.reload();
+      for (const device of [phone, page]) {
+        await expect(device.getByTestId("provider-switch-marker")).toHaveCount(1, {
+          timeout: 45000,
+        });
+        await expect(device.getByTestId("provider-switch-draft")).toHaveCount(0);
+        await expect(
+          device.getByTestId("combined-model-selector").filter({ visible: true }),
+        ).toContainText(/Alternative|alt/i);
+        await expect(
+          device.getByText("source: prior history; model base; thinking low", { exact: true }),
+        ).toBeVisible();
+      }
+      expect(targetPrompts()).toBe(count);
+      await send(page, "/hold");
+      await expect(phone.getByText("target waiting", { exact: true })).toBeVisible({
+        timeout: 45000,
+      });
+      await phone.getByTestId("combined-model-selector").filter({ visible: true }).click();
+      await phone.getByTestId("agent-controls-model").click();
+      await phone.getByTestId("model-provider-switch-source").click();
+      await phone.getByTestId("model-row-switch-source-base").click();
+      await expect(
+        phone.getByRole("button", { name: "Interrupt and switch", exact: true }),
+      ).toBeInViewport();
+      await phone.getByRole("button", { name: "Interrupt and switch", exact: true }).click();
+      await expect(page.getByTestId("provider-switch-marker")).toHaveCount(2, { timeout: 45000 });
+      expect(targetPrompts()).toBe(count + 1);
+    } finally {
+      await phone.close();
+    }
+  } finally {
+    await workspace.cleanup();
+  }
+});
+
 test("queued switch holds on startup failure and survives reload for explicit retry", async ({
   page,
 }, testInfo) => {
   const workspace = await seedWorkspace({ repoPrefix: "provider-switch-queue-" });
+  test.setTimeout(300_000);
+  const gate = await installDaemonWebSocketGate(page);
   const fail = path.join(peers, "target.gate");
   try {
     await gotoWorkspace(page, workspace.workspaceId);
@@ -165,41 +240,47 @@ test("queued switch holds on startup failure and survives reload for explicit re
     await choose(page, "switch-source", "base");
     await submitDraftAgent(page, "/hold");
     await expect(page.getByText("source waiting", { exact: true })).toBeVisible();
-    await choose(page, "switch-target", "alt");
-    writeFileSync(fail, "fail");
     const composer = page
       .getByRole("textbox", { name: "Message agent...", exact: true })
       .filter({ visible: true });
+    await composer.fill("queued before boundary");
+    await sendDraftToQueue(page);
+    await expect(page.getByText("queued before boundary", { exact: true })).toBeVisible();
+    await choose(page, "switch-target", "alt");
+    writeFileSync(fail, "fail");
+    gate.holdNextServerMessage("agent.queue.admit.response");
     await composer.fill("queued target request");
     await sendDraftToQueue(page);
+    await gate.waitForHeldServerMessage("agent.queue.admit.response");
     await composer.fill("queued follow-up");
     await sendDraftToQueue(page);
     await expect(
-      page.getByRole("button", { name: "Send queued message now", exact: true }),
-    ).toHaveCount(2);
+      page.getByRole("button", {
+        name: /Send queued message now|Interrupt and send queued switch now/,
+      }),
+    ).toHaveCount(3);
     await expect(page.getByTestId("provider-switch-draft")).toHaveCount(0);
     const count = targetPrompts();
     await page.getByRole("button", { name: "Stop agent", exact: true }).click();
+    const resume = page.getByRole("button", { name: "Resume queue", exact: true });
+    await resume.click();
     await expect(
-      page.getByText("Switch to switch-target failed. Edit or send now to retry.", { exact: true }),
+      page.getByText("source: queued before boundary; model base; thinking low", { exact: true }),
     ).toBeVisible();
+    await expect(resume).toBeVisible();
     expect(targetPrompts()).toBe(count);
-    await page.screenshot({ path: testInfo.outputPath("queued-switch-failure.png") });
     await page.reload();
-    await expect(
-      page.getByText("Switch to switch-target failed. Edit or send now to retry.", { exact: true }),
-    ).toBeVisible();
+    await expect(resume).toBeVisible();
+    await expect(page.getByText("queued follow-up", { exact: true })).toBeVisible();
     rmSync(fail);
-    await page
-      .getByRole("button", { name: "Send queued message now", exact: true })
-      .first()
-      .click();
+    await resume.click();
     await expect(
       page.getByText("target: queued target request; model alt; thinking low", { exact: true }),
     ).toBeVisible();
     await expect(
       page.getByText("target: queued follow-up; model alt; thinking low", { exact: true }),
     ).toBeVisible();
+    await expect(page.getByTestId("provider-switch-marker")).toHaveCount(1, { timeout: 45000 });
     expect(targetPrompts()).toBe(count + 2);
     await page.screenshot({ path: testInfo.outputPath("queued-switch-recovered.png") });
   } finally {

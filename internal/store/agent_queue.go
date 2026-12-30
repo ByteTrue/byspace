@@ -405,6 +405,16 @@ func (s *AgentStore) PromoteQueuedPrompt(id, messageID, behavior string) error {
 		return ErrQueueChanged
 	}
 	for i, row := range q.Items {
+		// Promotion must not move a turn across a provider boundary.
+		var content struct {
+			ProviderSwitch json.RawMessage `json:"providerSwitch"`
+		}
+		if json.Unmarshal(row.Content, &content) != nil {
+			return ErrQueueStorage
+		}
+		if len(content.ProviderSwitch) > 0 && (i != 0 || row.ID != messageID || behavior != "interrupt") {
+			return ErrQueueChanged
+		}
 		if row.ID == messageID && !row.Revoked {
 			copy(q.Items[1:i+1], q.Items[:i])
 			row.Promotion = behavior

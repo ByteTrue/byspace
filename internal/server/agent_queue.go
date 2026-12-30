@@ -26,9 +26,10 @@ type queueSender struct {
 }
 
 type queueContent struct {
-	Text        string                         `json:"text"`
-	Images      *[]protocoldto.ImageAttachment `json:"images,omitempty"`
-	Attachments *[]protocoldto.AgentAttachment `json:"attachments,omitempty"`
+	ProviderSwitch *protocoldto.ProviderSwitch    `json:"providerSwitch,omitempty"`
+	Text           string                         `json:"text"`
+	Images         *[]protocoldto.ImageAttachment `json:"images,omitempty"`
+	Attachments    *[]protocoldto.AgentAttachment `json:"attachments,omitempty"`
 }
 
 // Background dispatch requires a usable session. A fenced queue remains
@@ -66,7 +67,7 @@ func (s *Server) handleAdmitAgentQueue(ctx context.Context, sink frameSink, raw 
 	if rec == nil {
 		return
 	}
-	content := queueContent{Text: req.Text, Images: req.Images, Attachments: req.Attachments}
+	content := queueContent{ProviderSwitch: req.ProviderSwitch, Text: req.Text, Images: req.Images, Attachments: req.Attachments}
 	seq, err := s.admitQueue(ctx, s.requestSessionContext(ctx, sink), s.clientSessionID(sink), *rec, req.MessageId, content)
 	var sequence any
 	if err == nil {
@@ -136,7 +137,11 @@ func (s *Server) handleListAgentQueue(ctx context.Context, sink frameSink, raw j
 				}
 			}
 		}
-		rows = append(rows, map[string]any{"editable": editable, "attachmentCount": count, "messageId": row.ID, "seq": row.Seq, "text": content.Text, "accountId": sender.AccountID, "author": sender.Label, "state": state})
+		item := map[string]any{"editable": editable, "attachmentCount": count, "messageId": row.ID, "seq": row.Seq, "text": content.Text, "accountId": sender.AccountID, "author": sender.Label, "state": state}
+		if content.ProviderSwitch != nil {
+			item["providerSwitch"] = content.ProviderSwitch
+		}
+		rows = append(rows, item)
 	}
 	_ = s.sendSessionMsg(ctx, sink, "agent.queue.list.response", map[string]any{
 		"requestId": req.RequestId, "agentId": req.AgentId, "revision": q.Revision, "held": held, "items": rows, "error": errorText(err),
@@ -144,6 +149,9 @@ func (s *Server) handleListAgentQueue(ctx context.Context, sink frameSink, raw j
 }
 
 func (s *Server) admitQueue(ctx context.Context, session SessionContext, sessionID string, rec store.AgentRecord, messageID string, input queueContent) (int64, error) {
+	if input.ProviderSwitch != nil && input.ProviderSwitch.ProviderOptions != nil {
+		return 0, errors.New("provider launch options cannot be shared in a queue")
+	}
 	var prompt sendAgentMessageRequest
 	content, err := json.Marshal(input)
 	if err != nil || json.Unmarshal(content, &prompt) != nil || strings.TrimSpace(prompt.Text) == "" && len(prompt.Images) == 0 && len(prompt.Attachments) == 0 {
@@ -224,6 +232,9 @@ func (s *Server) handleWithdrawAgentQueue(ctx context.Context, sink frameSink, r
 		s.wakeAgentQueue(req.AgentId)
 	}
 	reply := map[string]any{"requestId": req.RequestId, "agentId": req.AgentId, "messageId": req.MessageId, "text": content.Text, "error": errorText(err)}
+	if content.ProviderSwitch != nil {
+		reply["providerSwitch"] = content.ProviderSwitch
+	}
 	if content.Images != nil {
 		reply["images"] = content.Images
 	}

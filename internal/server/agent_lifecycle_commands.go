@@ -409,7 +409,7 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 	var err error
 	if req.ProviderSwitch != nil {
 		var release func()
-		mp, release, err = s.switchProviderForTurn(ctx, req.AgentID, *req.ProviderSwitch, req.ActiveTurnBehavior == "interrupt", chiefActor)
+		mp, release, err = s.switchProvider(ctx, req.AgentID, *req.ProviderSwitch, req.ActiveTurnBehavior == "interrupt", chiefActor, req.queued)
 		if release != nil {
 			defer release()
 		}
@@ -438,7 +438,7 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 		}
 		if req.recovery {
 			err = s.claimRestart(mp, req)
-		} else {
+		} else if !req.queued.claimed {
 			err = s.store.ClaimQueuedPrompt(req.AgentID, req.queued.seq, s.epoch)
 		}
 		if err != nil {
