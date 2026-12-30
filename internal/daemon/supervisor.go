@@ -13,10 +13,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/local"
+	"github.com/ByteTrue/byspace/internal/terminal"
 )
 
 type result = map[string]any
@@ -75,6 +77,7 @@ func (w *worker) call(command request) (result, error) {
 }
 
 type request struct {
+	Terminal  *TerminalCommand
 	PID       int
 	StartedAt string
 	Home      string
@@ -175,6 +178,7 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 				c.Close()
 				continue
 			}
+			desktopStop := runtime.GOOS == "windows" && req.Action == "desktop-stop"
 			if req.Action == "desktop-stop" || req.Action == "desktop-restart" {
 				if req.PID != os.Getpid() || req.StartedAt != started.Format(time.RFC3339Nano) {
 					json.NewEncoder(c).Encode(result{"error": "DAEMON_CHANGED: instance ownership changed"})
@@ -200,6 +204,15 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 					w.cmd.Process.Kill()
 					<-w.done
 				}
+				if desktopStop {
+					for _, h := range terminal.Discover(home) {
+						if err := h.Stop(); err != nil {
+							json.NewEncoder(c).Encode(result{"error": "STOP_NOT_CONFIRMED: terminal cleanup incomplete"})
+							c.Close()
+							return err
+						}
+					}
+				}
 				data = result{"action": "stopped", "forced": forced, "usedLifecycleRpc": true}
 			case "restart":
 				previous := w.cmd.Process.Pid
@@ -215,7 +228,7 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 				data["previousWorkerPid"] = previous
 				data["supervisorPid"] = os.Getpid()
 				fmt.Fprintf(ready, "Restarted worker PID %d on %s\n", w.cmd.Process.Pid, data["listen"])
-			case "status", "reload", "access":
+			case "status", "reload", "access", "terminal":
 				data, err = w.call(req)
 				if err != nil {
 					// The worker may have crashed while the request was in flight. Do
