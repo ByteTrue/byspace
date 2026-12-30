@@ -270,6 +270,73 @@ func (s *Server) importHandleOnlyRecord(provider, handle, requestedCwd string) (
 	}, nil
 }
 
+// Pi launches the session file itself. Provider names select a launcher, but
+// cannot split ownership of one file. Reserve it until commit or failure so a
+// second import cannot pass the disk scan while the first is still launching.
+func (s *Server) reservePiImport(path string, file os.FileInfo) func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for pending, info := range s.piImports {
+		if pending == path || os.SameFile(file, info) {
+			return nil
+		}
+	}
+	if s.piImports == nil {
+		s.piImports = make(map[string]os.FileInfo)
+	}
+	s.piImports[path] = file
+	return func() {
+		s.mu.Lock()
+		delete(s.piImports, path)
+		s.mu.Unlock()
+	}
+}
+
+// Older records may store the file in SessionID. Ignore opaque provider
+// IDs, including identical IDs from distinct native session directories.
+func ownsPiFile(p *store.AgentPersistenceHandle, path string, file os.FileInfo) bool {
+	if p == nil {
+		return false
+	}
+	for _, candidate := range []string{stringifyHandle(p.NativeHandle), p.SessionID} {
+		if candidate == path {
+			return true
+		}
+		if !filepath.IsAbs(candidate) && !strings.HasSuffix(candidate, ".jsonl") {
+			continue
+		}
+		if info, err := os.Stat(candidate); err == nil && os.SameFile(file, info) {
+			return true
+		}
+	}
+	return false
+}
+
+// Only the original provider can reopen a single archived current segment.
+// Compare persisted file identities even if the original alias was removed.
+func (s *Server) piImportOwner(provider, path string, file os.FileInfo) (*store.AgentRecord, bool) {
+	records, err := s.store.ListAgentsStrict()
+	if err != nil {
+		return nil, false
+	}
+	var owner *store.AgentRecord
+	for i := range records {
+		rec := &records[i]
+		for segment, session := range ownedProviderSessions(*rec) {
+			p := session.Persistence
+			if !ownsPiFile(p, path, file) {
+				continue
+			}
+			if owner != nil || segment != 0 || rec.ArchivedAt == nil || rec.Rewind != nil ||
+				rec.Provider != provider || p.Provider != provider {
+				return nil, false
+			}
+			owner = rec
+		}
+	}
+	return owner, true
+}
+
 func providerSessionHandleMatches(rec store.AgentRecord, provider, handle string) bool {
 	for _, session := range ownedProviderSessions(rec) {
 		if nativeProviderHandleMatches(session.Provider, session.Persistence, provider, handle) {

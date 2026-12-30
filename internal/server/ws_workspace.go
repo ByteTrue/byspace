@@ -6,7 +6,9 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sort"
 	"strings"
@@ -567,26 +569,44 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 	checker := s.scopeCheckerForRequest(ctx, sink)
 	deny := func() { s.denyAgentTarget(ctx, sink, req.Type, req.RequestID) }
 	var archived *store.AgentRecord
-	if checker != nil {
-		// Pi uses a session file as its identity. Other providers may use opaque IDs.
-		if spec.Protocol == "pi-rpc" {
-			if !filepath.IsAbs(handle) {
-				deny()
-				return
-			}
-			handle = normalizeAccessScopePath(handle)
-			if handle == "" {
-				deny()
-				return
-			}
-			req.ProviderHandleID = handle
-		}
-		var ok bool
-		archived, ok = checker.importOwner(provider, handle, strings.TrimSpace(req.WorkspaceID))
-		if !ok {
+	if spec.Protocol == "pi-rpc" {
+		if checker != nil && !filepath.IsAbs(handle) {
 			deny()
 			return
 		}
+		handle = normalizeAccessScopePath(handle)
+		file, statErr := os.Stat(handle)
+		if statErr != nil || !file.Mode().IsRegular() {
+			if checker != nil {
+				deny()
+			} else {
+				failImport("invalid or missing Pi session file")
+			}
+			return
+		}
+		release := s.reservePiImport(handle, file)
+		var ok bool
+		if release != nil {
+			defer release()
+			archived, ok = s.piImportOwner(provider, handle, file)
+		}
+		if !ok {
+			if checker != nil {
+				deny()
+			} else {
+				failImport("Pi session is already imported or ownership cannot be verified")
+			}
+			return
+		}
+		req.ProviderHandleID = handle
+	}
+	if checker != nil {
+		scoped, ok := checker.importOwner(provider, handle, strings.TrimSpace(req.WorkspaceID))
+		if !ok || (spec.Protocol == "pi-rpc" && !reflect.DeepEqual(scoped, archived)) {
+			deny()
+			return
+		}
+		archived = scoped
 		if req.Type == "agent.resume.request" {
 			matches := archived != nil && req.Handle != nil && req.Handle.Provider == provider && archived.Persistence.SessionID == req.Handle.SessionID
 			if !matches {
@@ -602,7 +622,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 			}
 			req.WorkspaceID, req.Cwd = target.workspaceID, target.cwd
 		}
-	} else {
+	} else if spec.Protocol != "pi-rpc" {
 		if s.providerSessionAlreadyImported(provider, handle) {
 			failImport(fmt.Sprintf("Provider session is already imported: %s", handle))
 			return
