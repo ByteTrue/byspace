@@ -64,6 +64,7 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 	if err := acl.identity(); err != nil {
 		return err
 	}
+	acl.restoreTerminals()
 	relayCtx, stopRelay := context.WithCancel(ctx)
 	defer stopRelay()
 	acl.relay.ctx = relayCtx
@@ -136,6 +137,13 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 			}
 			var data result
 			switch command.Action {
+			case "terminal":
+				acl.mu.Lock()
+				data, err = acl.terminalCLI(command.Terminal)
+				acl.mu.Unlock()
+				if err != nil {
+					data = result{"error": err.Error()}
+				}
 			case "access":
 				if command.Access.Type == "usage.list_reports.request" {
 					data = acl.ownerUsage(command.Access)

@@ -20,6 +20,8 @@ type sessionSocket struct {
 	send, receive *noise.CipherState
 	binary        bool
 	codec, chunks bool
+	replay        bool
+	terminalFrame []byte
 	hello, ready  []byte
 }
 
