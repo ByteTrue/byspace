@@ -10,21 +10,27 @@ import {
   waitForWorkspaceTabsVisible,
 } from "../support/helpers/workspace-tabs";
 
+function runGit(repoPath: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd: repoPath, encoding: "utf8" }).trim();
+}
+
 for (const layout of ["desktop", "compact"] as const) {
   test(`Changes lets the user retry a stash read and explains a retained pop conflict (${layout})`, async ({
     page,
     withWorkspace,
   }, testInfo) => {
-    const { repoPath, workspaceId } = await withWorkspace({ prefix: "stash-failure-" });
-    const git = (...args: string[]) =>
-      execFileSync("git", args, { cwd: repoPath, encoding: "utf8" }).trim();
-    const file = path.join(repoPath, "README.md");
-    writeFileSync(file, "# Stashed change\n");
-    git("stash", "push", "-m", "byspace-auto-stash: main");
-    const stash = git("rev-parse", "refs/stash");
-    writeFileSync(file, "# Current change\n");
-    git("commit", "-am", "Current change");
-    git("switch", "-c", "away");
+    const { repoPath, workspaceId } = await withWorkspace({
+      prefix: "stash-failure-",
+      prepareRepo(fixturePath) {
+        const file = path.join(fixturePath, "README.md");
+        writeFileSync(file, "# Stashed change\n");
+        runGit(fixturePath, "stash", "push", "-m", "byspace-auto-stash: main");
+        writeFileSync(file, "# Current change\n");
+        runGit(fixturePath, "commit", "-am", "Current change");
+        runGit(fixturePath, "switch", "-c", "away");
+      },
+    });
+    const stash = runGit(repoPath, "rev-parse", "refs/stash");
 
     const config = path.join(repoPath, ".git", "config");
     const healthy = readFileSync(config, "utf8");
@@ -35,7 +41,7 @@ for (const layout of ["desktop", "compact"] as const) {
       browser.onMessage((frame) => {
         if (typeof frame === "string") {
           const { message } = JSON.parse(frame);
-          if (message?.cwd === repoPath) {
+          if (typeof message?.cwd === "string" && path.normalize(message.cwd) === repoPath) {
             if (message.type === "checkout.stash.list.request" && ++listingAttempts === 1) {
               // Break the real fixture after checkout succeeds, just before Git lists stashes.
               writeFileSync(config, healthy + "\n[invalid fixture config\n");
@@ -60,8 +66,13 @@ for (const layout of ["desktop", "compact"] as const) {
     }
     const switcher = page.getByTestId("changes-branch-switcher").filter({ visible: true });
     try {
+      await expect(switcher).toHaveAccessibleName("Current branch: away. Press to switch branch.");
       await switcher.click();
-      await page.getByText("main", { exact: true }).click();
+      await page
+        .getByRole("listbox")
+        .getByRole("option", { name: "main, Local", exact: true })
+        .click();
+      await expect.poll(() => listingAttempts, { timeout: 30_000 }).toBe(1);
       await expect(page.getByText("Could not list stashes", { exact: true })).toBeVisible();
       await expect(switcher).toBeHidden();
       await page.screenshot({ path: testInfo.outputPath("stash-list-failure.png") });
@@ -86,9 +97,9 @@ for (const layout of ["desktop", "compact"] as const) {
       );
       await expect(changes.getByText("README.md", { exact: true }).first()).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("stash-pop-conflict.png") });
-      expect(git("branch", "--show-current")).toBe("main");
-      expect(git("status", "--porcelain")).toBe("UU README.md");
-      expect(git("rev-parse", "refs/stash")).toBe(stash);
+      expect(runGit(repoPath, "branch", "--show-current")).toBe("main");
+      expect(runGit(repoPath, "status", "--porcelain")).toBe("UU README.md");
+      expect(runGit(repoPath, "rev-parse", "refs/stash")).toBe(stash);
       expect(pops).toBe(1);
     } finally {
       writeFileSync(config, healthy);

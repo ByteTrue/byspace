@@ -19,6 +19,8 @@ test("Direct connection has a full-width keyboard-operable Form and URI selector
   const connect = modal.getByRole("button", { name: "Connect", exact: true });
   const host = modal.getByRole("textbox", { name: "Host", exact: true });
   const port = modal.getByRole("textbox", { name: "Port", exact: true });
+  // Wait for the opening zoom to settle before reading viewport coordinates.
+  await modal.scrollIntoViewIfNeeded();
   const selector = await modal.getByRole("tablist").boundingBox();
   const hostBox = await host.boundingBox();
   const portBox = await port.boundingBox();

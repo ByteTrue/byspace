@@ -19,6 +19,7 @@ export interface CreatedWorkspace {
 export interface WithWorkspaceOptions {
   worktree?: boolean;
   prefix?: string;
+  prepareRepo?: (repoPath: string) => void;
 }
 
 export type WithWorkspace = (options?: WithWorkspaceOptions) => Promise<CreatedWorkspace>;
@@ -46,6 +47,7 @@ export function createWithWorkspace(page: Page): WithWorkspaceHandle {
     const prefix = options?.prefix ?? (options?.worktree ? "wt-" : "ws-");
     const repo = await createTempGitRepo(prefix);
     repos.push(repo);
+    options?.prepareRepo?.(repo.path);
 
     let workspacePath = repo.path;
     let projectId: string | undefined;
