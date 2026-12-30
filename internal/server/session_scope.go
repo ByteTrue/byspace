@@ -1075,6 +1075,22 @@ func (s *Server) scopeOutboundMessageForScope(scope *sessionAccessScope, msgType
 		}
 		return payload, true
 
+	case "terminal_stream_exit":
+		// The live index has already been retired. The pending close keeps
+		// the exact location until all exit notifications have drained.
+		m, ok := scopePayloadMap(payload)
+		if !ok {
+			return nil, false
+		}
+		id := firstScopeString(m, "terminalId")
+		s.mu.Lock()
+		pending := s.pendingTerminalCloses[id]
+		s.mu.Unlock()
+		if pending == nil || !s.newScopeChecker(scope).allowsTerminalFields(id, pending.session.WorkspaceID, pending.session.Cwd) {
+			return nil, false
+		}
+		return payload, true
+
 	case "terminals_changed":
 		m, ok := scopePayloadMap(payload)
 		if !ok {

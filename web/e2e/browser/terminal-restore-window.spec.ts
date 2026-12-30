@@ -106,6 +106,42 @@ test.describe("terminal restore window", () => {
     await harness.cleanup();
   });
 
+  test("renders the same restored rows as capture and sends only typed bytes", async ({ page }) => {
+    const terminal = await harness.createTerminal({
+      name: "byte-restore",
+      command: process.execPath,
+      args: [
+        "-e",
+        `
+ process.stdin.setRawMode(true);
+ let input=Buffer.alloc(0);
+ process.stdin.on("data",b=>{input=Buffer.concat([input,b]);process.stdout.write("\\r\\nINPUT:"+input.toString("hex"))});
+ process.stdout.write("FIRST\\r\\n中🙂\\r\\n\\x1b[6nREADY");
+ `,
+      ],
+    });
+    try {
+      const capture = async () =>
+        (await harness.connection.terminal.captureTerminal(terminal.id, { start: -4 })).lines;
+      await expect.poll(capture).toEqual(["FIRST", "中🙂", "READY"]);
+      await harness.openTerminal(page, { terminalId: terminal.id });
+      await waitForTerminalContent(page, (text) => text.includes("READY"), 10000);
+      await page.getByTestId("terminal-surface").first().click();
+      await page.keyboard.press("x");
+      await waitForTerminalContent(page, (text) => text.includes("INPUT:78"), 10000);
+      const text = await getTerminalBufferText(page);
+      expect(text.match(/FIRST|中🙂|READY|INPUT:[0-9a-f]+/g)).toEqual([
+        "FIRST",
+        "中🙂",
+        "READY",
+        "INPUT:78",
+      ]);
+      expect(await capture()).toEqual(["FIRST", "中🙂", "READY", "INPUT:78"]);
+    } finally {
+      await harness.killTerminal(terminal.id);
+    }
+  });
+
   test("keeps app history and applies hidden output after a workspace switch", async ({ page }) => {
     test.setTimeout(120_000);
     await installTerminalRetentionProbe(page);

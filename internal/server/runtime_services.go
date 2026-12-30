@@ -132,6 +132,7 @@ func (s *Server) handleHTTPTerminalActivity(w http.ResponseWriter, r *http.Reque
 func (s *Server) broadcastTerminalsChanged(cwd, workspaceID string) {
 	nowMs := time.Now().UnixMilli()
 	type terminalDirectoryTarget struct {
+		cwd    string
 		sink   frameSink
 		scopes []terminalDirectorySubscription
 	}
@@ -151,14 +152,26 @@ func (s *Server) broadcastTerminalsChanged(cwd, workspaceID string) {
 		if len(scopes) == 0 {
 			continue
 		}
-		matching := make([]terminalDirectorySubscription, 0, len(scopes))
+		// The web query key uses the subscribed cwd (forward slashes on
+		// Windows), not the PTY's native path. A push replaces every watched
+		// workspace at that key, so include its subscribed siblings together.
+		byDirectory := make(map[string][]terminalDirectorySubscription)
 		for _, scope := range scopes {
 			if terminalDirectoryScopeMatchesEvent(scope, cwd, workspaceID) {
-				matching = append(matching, scope)
+				key := scope.cwd
+				if key == "" {
+					key = cwd
+				}
+				byDirectory[key] = append(byDirectory[key], scope)
 			}
 		}
-		if len(matching) > 0 {
-			targets = append(targets, terminalDirectoryTarget{sink: sink, scopes: matching})
+		for _, scope := range scopes {
+			if _, watched := byDirectory[scope.cwd]; watched && scope.cwd != "" && scope.workspaceID != "" && workspaceID != "" && scope.workspaceID != workspaceID {
+				byDirectory[scope.cwd] = append(byDirectory[scope.cwd], scope)
+			}
+		}
+		for key, matching := range byDirectory {
+			targets = append(targets, terminalDirectoryTarget{cwd: key, sink: sink, scopes: matching})
 		}
 	}
 	s.mu.Unlock()
@@ -170,12 +183,12 @@ func (s *Server) broadcastTerminalsChanged(cwd, workspaceID string) {
 		}
 		entries := make([]terminalEntry, 0, len(terminals))
 		for _, t := range terminals {
-			if workspaceID != "" && t.WorkspaceID != "" && t.WorkspaceID != workspaceID {
-				continue
-			}
 			entries = append(entries, terminalEntry{session: t, payload: terminalInfoPayload(t, nowMs)})
 		}
 		for _, target := range targets {
+			if checker := s.scopeCheckerForSink(target.sink); checker != nil && !checker.allowsWorkspaceLocation(workspaceID, cwd) {
+				continue
+			}
 			list := make([]map[string]any, 0, len(entries))
 			for _, entry := range entries {
 				if terminalMatchesAnyDirectoryScope(entry.session, target.scopes) {
@@ -183,8 +196,8 @@ func (s *Server) broadcastTerminalsChanged(cwd, workspaceID string) {
 				}
 			}
 			payload := map[string]any{"terminals": list}
-			if cwd != "" {
-				payload["cwd"] = cwd
+			if target.cwd != "" {
+				payload["cwd"] = target.cwd
 			}
 			_ = s.sendSessionMsg(context.Background(), target.sink, "terminals_changed", payload)
 		}
@@ -1022,6 +1035,8 @@ func (s *Server) startWorkspacePlacementPoller() {
 // Only metadata: a shell process cannot be brought back, and restoring a previous run's pid would
 // attach the UI to a process that is not there.
 func (s *Server) persistTerminalSessions() {
+	s.terminalDirectoryMu.Lock()
+	defer s.terminalDirectoryMu.Unlock()
 	s.mu.Lock()
 	sessions := make([]terminal.PersistedTerminalSession, 0, len(s.terminals))
 	for _, t := range s.terminals {
@@ -1058,6 +1073,7 @@ func (s *Server) restorePersistedTerminals() {
 		return
 	}
 
+	var running []*terminal.Session
 	restored := make([]terminal.PersistedTerminalSession, 0, len(sessions))
 	for _, record := range sessions {
 		// A directory that no longer exists cannot host a shell; keeping the tab would give the
@@ -1065,7 +1081,7 @@ func (s *Server) restorePersistedTerminals() {
 		if info, err := os.Stat(record.Cwd); err != nil || !info.IsDir() {
 			continue
 		}
-		created, err := terminal.StartSession(terminal.StartOptions{
+		created, err := s.startTerminalSession(terminal.StartOptions{
 			ID:          record.ID,
 			Name:        record.Name,
 			Cwd:         record.Cwd,
@@ -1076,47 +1092,23 @@ func (s *Server) restorePersistedTerminals() {
 			OnActivityChange: func(_state, reason string) {
 				s.terminalActivityChanged(record.ID, record.Cwd, record.WorkspaceID, reason)
 			},
-		})
+		}, nil)
 		if err != nil {
 			continue
 		}
-		s.registerTerminalSession(created)
+		running = append(running, created)
 		restored = append(restored, record)
 	}
 
 	// Rewrite the file with what actually came back, so a terminal that failed to start is not
 	// retried on every restart forever.
 	_ = terminal.SavePersistedTerminals(s.homeDir, restored)
+	for _, sess := range running {
+		s.watchTerminal(sess)
+	}
 	if len(restored) > 0 {
 		fmt.Fprintf(os.Stderr, "restored %d terminal tab(s)\n", len(restored))
 	}
-}
-
-// registerTerminalSession inserts a session and its id under one lock.
-//
-// Every path that allocates a slot must use this (ensureTerminalSlot honors a slot the client
-// chose and registers its id itself). Restore used to pick slots from 1 while create used
-// len(s.terminals), so the first tab created after a restart overwrote the last restored session
-// — and with the id map in place, input for that restored tab then reached the new shell. One
-// allocator for every allocated slot makes the slot and the id agree by construction.
-func (s *Server) registerTerminalSession(sess *terminal.Session) uint8 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	slot := s.freeTerminalSlotLocked()
-	s.terminals[slot] = sess
-	s.terminalSlotsByID[sess.ID] = slot
-	return slot
-}
-
-// freeTerminalSlotLocked returns the first free slot. The caller must hold s.mu.
-func (s *Server) freeTerminalSlotLocked() uint8 {
-	for slot := 0; slot < 256; slot++ {
-		if _, taken := s.terminals[uint8(slot)]; !taken {
-			return uint8(slot)
-		}
-	}
-	// Slots are a single byte; a 257th simultaneous terminal reuses 0 rather than vanishing.
-	return 0
 }
 
 // runPollTick runs one subscription poll, surviving a panic.

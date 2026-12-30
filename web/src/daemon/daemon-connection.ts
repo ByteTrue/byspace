@@ -118,6 +118,7 @@ import type {
   AgentRewindResponseMessage,
   ListTerminalsResponse,
   CreateTerminalResponse,
+  CreateTerminalRequest,
   SubscribeTerminalResponse,
   SubscribeTerminalRequest,
   CloseItemsResponse,
@@ -1900,6 +1901,7 @@ export interface TerminalClient {
       args?: string[];
       workspaceId?: string;
       size?: { rows: number; cols: number };
+      defaultColors?: CreateTerminalRequest["defaultColors"];
     },
   ): Promise<CreateTerminalPayload>;
   renameTerminal(input: RenameTerminalInput): Promise<RenameTerminalResult>;
@@ -7046,6 +7048,7 @@ class DaemonConnectionImpl
       args?: string[];
       workspaceId?: string;
       size?: { rows: number; cols: number };
+      defaultColors?: CreateTerminalRequest["defaultColors"];
     },
   ): Promise<CreateTerminalPayload> {
     const resolvedRequestId = this.createRequestId(requestId);
@@ -7058,6 +7061,7 @@ class DaemonConnectionImpl
       args: options?.args,
       ...(options?.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
       ...(options?.size !== undefined ? { size: options.size } : {}),
+      ...(options?.defaultColors ? { defaultColors: options.defaultColors } : {}),
       requestId: resolvedRequestId,
     });
     return this.sendCorrelatedRequest({

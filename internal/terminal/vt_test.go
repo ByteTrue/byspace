@@ -84,3 +84,32 @@ func TestVTGridTracksAndReplaysWin32AndKittyInputModes(t *testing.T) {
 		t.Fatalf("expected kitty flags cleared after =0;0u, got %q", got)
 	}
 }
+
+func TestSplitTerminalRows(t *testing.T) {
+	v := NewVTGrid(2, 5)
+	for _, b := range []byte("old\r\n\x1b]0;title\x1b\\\x1b[?2004h中🙂aB\r\n\r\n\x1b[2;2H!") {
+		v.Write([]byte{b})
+	}
+	_, frame := v.SnapshotWithScrollback(1, 2)
+	var s StateSnapshot
+	if err := json.Unmarshal(frame[2:], &s); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Scrollback) != 2 || len(s.Scrollback[0]) != 5 || s.Scrollback[0][0].Char != "中" || s.Scrollback[0][1].Char != "" || s.Scrollback[0][2].Char != "🙂" || s.Scrollback[0][4].Char != "a" || s.Scrollback[1][0].Char != "B" || s.Grid[0][0].Char != " " || s.Grid[1][1].Char != "!" || s.Cursor.Col != 2 || v.ReplayPreamble() != "\x1b[?2004h" {
+		t.Fatalf("snapshot %s modes %q", frame[2:], v.ReplayPreamble())
+	}
+}
+
+func TestAlternateScreenRestoresNormalCursor(t *testing.T) {
+	v := NewVTGrid(2, 10)
+	v.Write([]byte("shell\x1b[?1049hother"))
+	snap, _ := v.Snapshot(1)
+	if !snap.AlternateScreen || snap.Grid[0][0].Char != "o" {
+		t.Fatalf("alternate %+v", snap)
+	}
+	v.Write([]byte("\x1b[?1049l!"))
+	snap, _ = v.Snapshot(1)
+	if snap.AlternateScreen || snap.Grid[0][0].Char != "s" || snap.Grid[0][5].Char != "!" || snap.Cursor.Col != 6 {
+		t.Fatalf("normal %+v", snap)
+	}
+}

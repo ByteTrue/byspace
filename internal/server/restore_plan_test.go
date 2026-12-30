@@ -2,16 +2,6 @@ package server
 
 import "testing"
 
-type restoreIn = struct {
-	Mode            string `json:"mode"`
-	Resume          *bool  `json:"resume"`
-	ScrollbackLines *int   `json:"scrollbackLines"`
-	Size            *struct {
-		Rows int `json:"rows"`
-		Cols int `json:"cols"`
-	} `json:"size"`
-}
-
 func intPtr(v int) *int { return &v }
 
 // The three modes exist because catching up is a trade: replaying bytes is exact but unbounded,
@@ -20,38 +10,38 @@ func intPtr(v int) *int { return &v }
 func TestPlanTerminalRestoreModes(t *testing.T) {
 	cases := []struct {
 		name string
-		in   *restoreIn
+		in   *terminalRestoreOptions
 		want terminalRestorePlan
 	}{
 		{
-			name: "no restore keeps the historical snapshot+replay",
+			name: "no restore sends one retained screen",
 			in:   nil,
-			want: terminalRestorePlan{sendSnapshot: true, sendReplay: true},
+			want: terminalRestorePlan{scrollbackLines: 1000},
 		},
 		{
 			name: "live replays only",
-			in:   &restoreIn{Mode: "live"},
-			want: terminalRestorePlan{sendReplay: true},
+			in:   &terminalRestoreOptions{Mode: "live"},
+			want: terminalRestorePlan{live: true, scrollbackLines: 1000},
 		},
 		{
 			name: "visible-snapshot bounds scrollback",
-			in:   &restoreIn{Mode: "visible-snapshot", ScrollbackLines: intPtr(50)},
-			want: terminalRestorePlan{sendSnapshot: true, scrollbackLines: 50, sendReplay: true},
+			in:   &terminalRestoreOptions{Mode: "visible-snapshot", ScrollbackLines: intPtr(50)},
+			want: terminalRestorePlan{scrollbackLines: 50},
 		},
 		{
 			name: "visible-snapshot defaults to 200 lines",
-			in:   &restoreIn{Mode: "visible-snapshot"},
-			want: terminalRestorePlan{sendSnapshot: true, scrollbackLines: 200, sendReplay: true},
+			in:   &terminalRestoreOptions{Mode: "visible-snapshot"},
+			want: terminalRestorePlan{scrollbackLines: 200},
 		},
 		{
 			name: "visible-snapshot clamps to 1000",
-			in:   &restoreIn{Mode: "visible-snapshot", ScrollbackLines: intPtr(99999)},
-			want: terminalRestorePlan{sendSnapshot: true, scrollbackLines: 1000, sendReplay: true},
+			in:   &terminalRestoreOptions{Mode: "visible-snapshot", ScrollbackLines: intPtr(99999)},
+			want: terminalRestorePlan{scrollbackLines: 1000},
 		},
 		{
-			name: "full-snapshot is unbounded",
-			in:   &restoreIn{Mode: "full-snapshot"},
-			want: terminalRestorePlan{sendSnapshot: true, sendReplay: true},
+			name: "full-snapshot includes all retained rows",
+			in:   &terminalRestoreOptions{Mode: "full-snapshot"},
+			want: terminalRestorePlan{scrollbackLines: 1000},
 		},
 	}
 	for _, tc := range cases {

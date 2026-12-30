@@ -60,3 +60,14 @@ describe("terminal restore options", () => {
     });
   });
 });
+
+it("attaches the active palette independently of measured size and omits it in background", () => {
+  const defaultColors = { foreground: "#101010", background: "#ffffff", cursor: "#121212" };
+  const options = { canResume: false, size: null, defaultColors };
+  expect(resolveTerminalRestoreOptions({ ...options, canClaimSize: true })?.defaultColors).toEqual(
+    defaultColors,
+  );
+  expect(resolveTerminalRestoreOptions({ ...options, canClaimSize: false })).not.toHaveProperty(
+    "defaultColors",
+  );
+});

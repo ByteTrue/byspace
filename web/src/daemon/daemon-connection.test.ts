@@ -5699,6 +5699,18 @@ test("sends input and resize frames for the subscribed terminal slot", async () 
     intent: "update",
   });
 
+  const palette = {
+    type: "palette",
+    intent: "update",
+    defaultColors: { foreground: "#112233", background: "#445566", cursor: "#abcdef" },
+  } as const;
+  connection.terminal.sendTerminalInput("term-1", palette);
+  expect(parseSentFrame(mock.sent[2])).toMatchObject({
+    type: "terminal.input.request",
+    terminalId: "term-1",
+    message: palette,
+  });
+
   const inputFrame = decodeTerminalStreamFrame(asUint8Array(mock.sent[0])!);
   const resizeFrame = decodeTerminalStreamFrame(asUint8Array(mock.sent[1])!);
 

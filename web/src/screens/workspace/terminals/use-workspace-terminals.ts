@@ -1,3 +1,6 @@
+import { useThemeObject } from "@/app/theme-object";
+import { resolveTerminalTheme, terminalDefaultColors } from "@/appearance/terminal-theme";
+import { useSettings } from "@/hooks/use-settings";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { TerminalClient } from "@/daemon/daemon-connection";
@@ -61,6 +64,8 @@ export function useWorkspaceTerminals(input: UseWorkspaceTerminalsInput) {
   } = input;
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const theme = useThemeObject();
+  const appearance = useSettings((settings) => settings.terminalAppearance);
   const [pendingCreateInput, setPendingCreateInput] = useState<PendingTerminalCreateInput | null>(
     null,
   );
@@ -132,6 +137,7 @@ export function useWorkspaceTerminals(input: UseWorkspaceTerminalsInput) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
       const payload = await connection.createTerminal(workspaceDirectory, undefined, undefined, {
+        defaultColors: terminalDefaultColors(resolveTerminalTheme(theme, appearance)),
         workspaceId: normalizedWorkspaceId || undefined,
       });
       if (!payload.terminal && payload.error) {

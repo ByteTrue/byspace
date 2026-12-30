@@ -231,8 +231,15 @@ export interface CreateTerminalRequest {
   agentId?: string;
   command?: string;
   args?: Array<string>;
+  defaultColors?: TerminalDefaultColors;
   size?: CreateTerminalRequestSize;
   requestId: string;
+}
+
+export interface TerminalDefaultColors {
+  foreground: string;
+  background: string;
+  cursor: string;
 }
 
 export interface CreateTerminalRequestSize {
@@ -297,6 +304,7 @@ export interface SubscribeTerminalRequest {
 export interface SubscribeTerminalRequestRestore {
   mode: "live" | "visible-snapshot" | "full-snapshot";
   resume?: boolean;
+  defaultColors?: TerminalDefaultColors;
   scrollbackLines?: number;
   size?: SubscribeTerminalRequestRestoreSize;
 }
@@ -319,11 +327,17 @@ export interface TerminalInput {
   requestId: string;
 }
 
-export type TerminalAppMessage = TerminalAppMessageInput | TerminalAppMessageResize | TerminalAppMessageMouse;
+export type TerminalAppMessage = TerminalAppMessageInput | TerminalAppMessagePalette | TerminalAppMessageResize | TerminalAppMessageMouse;
 
 export interface TerminalAppMessageInput {
   type: "input";
   data: string;
+}
+
+export interface TerminalAppMessagePalette {
+  type: "palette";
+  defaultColors: TerminalDefaultColors;
+  intent: "claim" | "update";
 }
 
 export interface TerminalAppMessageResize {
@@ -1343,6 +1357,14 @@ const __contract: __ProtocolContract = {
           "optional": true,
         },
         {
+          "name": "defaultColors",
+          "type": {
+            "kind": "ref",
+            "name": "TerminalDefaultColors",
+          },
+          "optional": true,
+        },
+        {
           "name": "size",
           "type": {
             "kind": "ref",
@@ -1358,6 +1380,32 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "TerminalDefaultColors": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "foreground",
+          "type": {
+            "kind": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+          },
+        },
+        {
+          "name": "background",
+          "type": {
+            "kind": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+          },
+        },
+        {
+          "name": "cursor",
+          "type": {
+            "kind": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+          },
+        },
+      ],
+    },
     "CreateTerminalRequestSize": {
       "kind": "object",
       "fields": [
@@ -1367,6 +1415,7 @@ const __contract: __ProtocolContract = {
             "kind": "number",
             "integer": true,
             "minimum": 1,
+            "maximum": 4096,
           },
         },
         {
@@ -1375,6 +1424,7 @@ const __contract: __ProtocolContract = {
             "kind": "number",
             "integer": true,
             "minimum": 1,
+            "maximum": 4096,
           },
         },
       ],
@@ -1633,6 +1683,14 @@ const __contract: __ProtocolContract = {
           "optional": true,
         },
         {
+          "name": "defaultColors",
+          "type": {
+            "kind": "ref",
+            "name": "TerminalDefaultColors",
+          },
+          "optional": true,
+        },
+        {
           "name": "scrollbackLines",
           "type": {
             "kind": "number",
@@ -1660,6 +1718,7 @@ const __contract: __ProtocolContract = {
             "kind": "number",
             "integer": true,
             "minimum": 1,
+            "maximum": 4096,
           },
         },
         {
@@ -1668,6 +1727,7 @@ const __contract: __ProtocolContract = {
             "kind": "number",
             "integer": true,
             "minimum": 1,
+            "maximum": 4096,
           },
         },
       ],
@@ -1738,6 +1798,12 @@ const __contract: __ProtocolContract = {
           ],
         },
         {
+          "name": "TerminalAppMessagePalette",
+          "tags": [
+            "palette",
+          ],
+        },
+        {
           "name": "TerminalAppMessageResize",
           "tags": [
             "resize",
@@ -1769,6 +1835,35 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "TerminalAppMessagePalette": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "palette",
+          },
+        },
+        {
+          "name": "defaultColors",
+          "type": {
+            "kind": "ref",
+            "name": "TerminalDefaultColors",
+          },
+        },
+        {
+          "name": "intent",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "claim",
+              "update",
+            ],
+          },
+        },
+      ],
+    },
     "TerminalAppMessageResize": {
       "kind": "object",
       "fields": [
@@ -1783,12 +1878,18 @@ const __contract: __ProtocolContract = {
           "name": "rows",
           "type": {
             "kind": "number",
+            "integer": true,
+            "minimum": 1,
+            "maximum": 4096,
           },
         },
         {
           "name": "cols",
           "type": {
             "kind": "number",
+            "integer": true,
+            "minimum": 1,
+            "maximum": 4096,
           },
         },
         {
