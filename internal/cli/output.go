@@ -18,6 +18,11 @@ const usage = `BySpace
   byspace daemon config set <path> <value> [--string]
   byspace daemon config unset <path>
   byspace daemon set-password [--stdin | --remove]
+  byspace script ls | start <name> | stop <name> [--workspace id | --cwd dir]
+  byspace script review <name> | approve <name> <revision> | revoke <name> [--cwd dir]
+  byspace script status @setup|@teardown --workspace id
+    Use @port for an executable in the project that allocates service ports.
+    Use @setup and @teardown for worktree lifecycle commands at their source checkout.
   byspace terminal create [--workspace id | --cwd dir] [--profile id] [--name name]
   byspace terminal ls [--workspace id | --cwd dir | --all]
   byspace terminal capture <id> [--start n] [--end n] [--ansi]

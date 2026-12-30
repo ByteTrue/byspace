@@ -93,7 +93,7 @@ func parse(args []string) (options, error) {
 		args = args[1:]
 		switch a {
 		case "--cwd", "--workspace", "--profile", "--name", "--start", "--end":
-			if len(o.args) == 0 || o.args[0] != "terminal" || len(args) == 0 {
+			if len(o.args) == 0 || (o.args[0] != "terminal" && o.args[0] != "script") || len(args) == 0 {
 				return o, errors.New("INVALID_OPTIONS: invalid terminal option")
 			}
 			o.args = append(o.args, a, args[0])
@@ -238,6 +238,9 @@ func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
+	if o.cmd == "script" {
+		return runScript(ctx, o)
+	}
 	if o.cmd == "terminal" {
 		return runTerminal(ctx, o)
 	}

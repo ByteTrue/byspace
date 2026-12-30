@@ -39,6 +39,9 @@ type Snapshot struct {
 }
 
 func (h *Handle) Attach(limit int, plain bool) (net.Conn, Snapshot, error) {
+	if h.done != nil {
+		return h.done.attach(limit, plain)
+	}
 	action := "attach"
 	if h.parsed {
 		switch {

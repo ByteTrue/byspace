@@ -50,12 +50,23 @@ func (a *access) restoreTerminals() {
 func (a *access) track(h *terminal.Handle) {
 	id := h.Info.ID
 	a.terminals[id] = h
+	if h.Info.ExitCode != nil {
+		return
+	}
 	go func() {
 		h.Wait()
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.terminals[id] == h {
+			a.releaseService(id)
+			delete(a.scriptRevision, id)
 			delete(a.terminals, id)
+			if h.Info.IsScript {
+				if done, e := h.Completed(); e == nil {
+					a.terminals[id] = done
+				}
+				a.scriptsChanged(h.Info.WorkspaceID)
+			}
 			a.terminalsChanged()
 		}
 	}()
@@ -234,6 +245,8 @@ func (a *access) terminalFrame(p *peer, b []byte) bool {
 		h := a.terminals[r.TerminalID]
 		ok := h != nil && h.Kill() == nil
 		if ok {
+			a.releaseService(r.TerminalID)
+			delete(a.scriptRevision, r.TerminalID)
 			delete(a.terminals, r.TerminalID)
 		}
 		out["terminalId"], out["success"] = r.TerminalID, ok
@@ -260,6 +273,8 @@ func (a *access) archiveTerminals(workspaceID string) {
 			}
 		}
 		h.Kill()
+		a.releaseService(id)
+		delete(a.scriptRevision, id)
 		delete(a.terminals, id)
 		changed = true
 	}

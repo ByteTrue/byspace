@@ -1,0 +1,269 @@
+package main_test
+
+import (
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestScriptDiscovery(t *testing.T) {
+	f := newWorktreeFixture(t)
+	f.write("paseo.json", `{"scripts":{"legacy":{"command":"echo old"}}}`)
+	f.write("byspace.json", `{"scripts":{"web":{"type":"service","command":"echo hello","port":8181},"missing":{},"build":{"command":"echo build"}}}`)
+	w := f.create(record{"kind": "directory", "path": f.root})
+	got := rpc(t, f.c, record{"type": "workspace.script.list.request", "workspaceId": w["id"]}, "workspace.script.list.response")
+	rows := got["scripts"].([]any)
+	if len(rows) != 2 || rows[0].(record)["type"] != "script" || rows[1].(record)["port"] != float64(8181) || rows[1].(record)["lifecycle"] != "stopped" {
+		t.Fatal(got)
+	}
+	config := rpc(t, f.c, record{"type": "read_project_config_request", "repoRoot": f.root}, "read_project_config_response")
+	if config["ok"] != true || config["revision"] == nil {
+		t.Fatal(config)
+	}
+	if other := rpc(t, f.c, record{"type": "read_project_config_request", "repoRoot": t.TempDir()}, "read_project_config_response"); other["ok"] != false {
+		t.Fatal(other)
+	}
+}
+
+func (f *worktreeFixture) approve(name string) {
+	f.Helper()
+	review := f.ok("script", "review", name, "--cwd", f.root)
+	f.ok("script", "approve", name, review["revision"].(string), "--cwd", f.root)
+}
+func TestScriptRun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX command fixture")
+	}
+	f := newWorktreeFixture(t)
+	f.write("byspace.json", `{"scripts":{"hello":{"command":"echo work-$BYSPACE_SCRIPTNAME; exit 7"}}}`)
+	w := f.create(record{"kind": "directory", "path": f.root})
+	req := record{"type": "workspace.script.start.request", "workspaceId": w["id"], "scriptName": "hello"}
+	if v := rpc(t, f.c, req, "workspace.script.start.response"); v["error"] == nil {
+		t.Fatal(v)
+	}
+	f.approve("hello")
+	started := rpc(t, f.c, req, "workspace.script.start.response")
+	if started["error"] != nil {
+		t.Fatal(started)
+	}
+	id := started["script"].(record)["terminalId"].(string)
+	for deadline := time.Now().Add(6 * time.Second); ; {
+		row := f.ok("script", "ls", "--workspace", w["id"].(string))["scripts"].([]any)[0].(record)
+		if row["lifecycle"] == "stopped" && row["exitCode"] == float64(7) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(row)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if v := f.ok("terminal", "capture", id); !strings.Contains(v["lines"].([]any)[0].(string), "work-hello") {
+		t.Fatal(v)
+	}
+	f.write("byspace.json", `{"scripts":{"hello":{"command":"echo changed"}}}`)
+	if e := f.cmd("script", "start", "hello", "--cwd", f.root).Run(); e == nil {
+		t.Fatal("changed script ran")
+	}
+	f.addr = f.ok("restart")["listen"].(string)
+	if v := f.ok("terminal", "capture", id); !strings.Contains(v["lines"].([]any)[0].(string), "work-hello") {
+		t.Fatal(v)
+	}
+}
+
+func TestScriptService(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	f := newWorktreeFixture(t)
+	held, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer held.Close()
+	port := held.Addr().(*net.TCPAddr).Port
+	f.write("byspace.json", fmt.Sprintf(`{"worktree":{"servicePorts":{"range":"%d-%d"}},"scripts":{"web":{"type":"service","command":"echo $HOST/$BYSPACE_PORT/$BYSPACE_SERVICE_WEB_PORT; read input"}}}`, port, port))
+	w := f.create(record{"kind": "directory", "path": f.root})
+	f.approve("web")
+	if e := f.cmd("script", "start", "web", "--cwd", f.root).Run(); e == nil {
+		t.Fatal("port conflict ignored")
+	}
+	held.Close()
+	r := f.ok("script", "start", "web", "--cwd", f.root)
+	if r["lifecycle"] != "running" || r["port"] != float64(port) {
+		t.Fatal(r)
+	}
+	id := r["terminalId"].(string)
+	if output := f.ok("terminal", "capture", id); output["lines"].([]any)[0] != fmt.Sprintf("127.0.0.1/%d/%d", port, port) {
+		t.Fatal(output)
+	}
+	t.Log(r)
+	if v := rpc(t, f.c, record{"type": "workspace.script.stop.request", "workspaceId": w["id"], "scriptName": "web"}, "workspace.script.stop.response"); v["error"] != nil || v["script"].(record)["lifecycle"] != "stopped" {
+		t.Fatal(v)
+	}
+	again := f.ok("script", "start", "web", "--cwd", f.root)
+	if again["terminalId"] == id {
+		t.Fatal(again)
+	}
+	f.ok("script", "stop", "web", "--cwd", f.root)
+	f.ok("script", "revoke", "web", "--cwd", f.root)
+	if e := f.cmd("script", "start", "web", "--cwd", f.root).Run(); e == nil {
+		t.Fatal("revoked grant reused")
+	}
+}
+
+func TestScriptWorktreeLifecycle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	f := newWorktreeFixture(t)
+	f.write("byspace.json", `{"worktree":{"setup":["echo first; echo ready > prepared","read value < prepared && echo $value-$BYSPACE_WORKTREE_PORT"],"teardown":"echo clean; exit 9"}}`)
+	f.git("add", "byspace.json")
+	f.git("commit", "-m", "fixture")
+	w := f.create(record{"kind": "worktree", "cwd": f.root, "worktreeSlug": "setup"})
+	status := func() record {
+		v := rpc(t, f.c, record{"type": "workspace_setup_status_request", "workspaceId": w["id"]}, "workspace_setup_status_response")
+		return v["snapshot"].(record)
+	}
+	if got := status(); got["status"] != "blocked" {
+		t.Fatal(got)
+	}
+	f.approve("@setup")
+	f.approve("@teardown")
+	req := record{"type": "workspace.setup.run.request", "workspaceId": w["id"]}
+	if got := rpc(t, f.c, req, "workspace.setup.run.response"); got["started"] != true {
+		t.Fatal(got)
+	}
+	for deadline := time.Now().Add(4 * time.Second); ; {
+		v := status()
+		if v["status"] == "completed" {
+			t.Log(v)
+			if !strings.Contains(v["detail"].(record)["commands"].([]any)[1].(record)["log"].(string), "ready-") || len(v["detail"].(record)["commands"].([]any)) != 2 {
+				t.Fatal(v)
+			}
+			break
+		}
+		if v["status"] != "running" || time.Now().After(deadline) {
+			t.Fatal(v)
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if got := rpc(t, f.c, req, "workspace.setup.run.response"); got["started"] != false {
+		t.Fatal(got)
+	}
+	f.addr = f.ok("restart")["listen"].(string)
+	f.c = f.connect()
+	if got := status(); got["status"] != "completed" {
+		t.Fatal(got)
+	}
+	got := f.archive(w["id"], true)
+	t.Log(got)
+	if got["directoryLeftBehind"] == nil || got["removedDirectory"] == true {
+		t.Fatal(got)
+	}
+	if b, e := os.ReadFile(filepath.Join(w["workspaceDirectory"].(string), "prepared")); e != nil || string(b) != "ready\n" {
+		t.Fatal(e)
+	}
+}
+
+func TestScriptSetupApprovedAtCreation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	f := newWorktreeFixture(t)
+	f.write("byspace.json", `{"worktree":{"setup":["echo boot","exit 4","echo skipped"],"teardown":"echo cleaned"}}`)
+	f.git("add", "byspace.json")
+	f.git("commit", "-m", "fixture")
+	f.approve("@setup")
+	f.approve("@teardown")
+	w := f.create(record{"kind": "worktree", "cwd": f.root, "worktreeSlug": "setup"})
+	id := w["id"].(string)
+	for deadline := time.Now().Add(6 * time.Second); ; {
+		state := f.ok("script", "status", "@setup", "--workspace", id)["snapshot"].(record)
+		if state["status"] == "failed" {
+			commands := state["detail"].(record)["commands"].([]any)
+			if len(commands) != 2 || commands[1].(record)["exitCode"] != float64(4) {
+				t.Fatal(state)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(state)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if v := f.archive(id, true); v["removedDirectory"] != true {
+		t.Fatal(v)
+	}
+	clean := f.ok("script", "status", "@teardown", "--workspace", id)["snapshot"].(record)
+	if clean["status"] != "completed" || clean["detail"].(record)["commands"].([]any)[0].(record)["log"] != "cleaned\n" {
+		t.Fatal(clean)
+	}
+	t.Log(clean)
+}
+
+func TestScriptPeerPlan(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	f := newWorktreeFixture(t)
+	f.write("byspace.json", `{"scripts":{"api":{"type":"service","command":"echo $BYSPACE_SERVICE_UI_PORT; read x"},"ui":{"type":"service","command":"echo $BYSPACE_SERVICE_API_PORT; read x"}}}`)
+	f.create(record{"kind": "directory", "path": f.root})
+	f.approve("api")
+	f.approve("ui")
+	start := func(name string) record {
+		r := f.ok("script", "start", name, "--cwd", f.root)
+		t.Cleanup(func() { f.cmd("terminal", "kill", r["terminalId"].(string)).Run() })
+		return r
+	}
+	api := start("api")
+	ui := start("ui")
+	for _, pair := range [][2]record{{api, ui}, {ui, api}} {
+		got := f.ok("terminal", "capture", pair[0]["terminalId"].(string))
+		if got["lines"].([]any)[0] != fmt.Sprint(pair[1]["port"]) {
+			t.Fatal(got, pair)
+		}
+	}
+	f.write("byspace.json", "{")
+	if r := f.ok("script", "stop", "api", "--cwd", f.root); r["lifecycle"] != "stopped" {
+		t.Fatal(r)
+	}
+}
+
+func TestScriptPortHelper(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	f := newWorktreeFixture(t)
+	held, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	port := held.Addr().(*net.TCPAddr).Port
+	held.Close()
+	helper := filepath.Join(f.root, "allocate")
+	f.write("allocate", fmt.Sprintf("#!/bin/sh\n[ \"$1/$2/$3/$4\" = \"web/$BYSPACE_WORKSPACE_ID/$BYSPACE_BRANCH_NAME/$BYSPACE_WORKTREE_PATH\" ] && echo %d\n", port))
+	if e := os.Chmod(helper, 0700); e != nil {
+		t.Fatal(e)
+	}
+	f.write("byspace.json", fmt.Sprintf(`{"worktree":{"servicePorts":{"portScript":%q}},"scripts":{"web":{"type":"service","command":"echo ready; read x"}}}`, helper))
+	f.create(record{"kind": "directory", "path": f.root})
+	f.approve("web")
+	if e := f.cmd("script", "start", "web", "--cwd", f.root).Run(); e == nil {
+		t.Fatal("unapproved allocator ran")
+	}
+	f.approve("@port")
+	v := f.ok("script", "start", "web", "--cwd", f.root)
+	if v["port"] != float64(port) {
+		t.Fatal(v)
+	}
+	f.ok("script", "stop", "web", "--cwd", f.root)
+	f.write("allocate", fmt.Sprintf("#!/bin/sh\necho %d\n", port))
+	if e := f.cmd("script", "start", "web", "--cwd", f.root).Run(); e == nil {
+		t.Fatal("changed allocator ran")
+	}
+}
