@@ -98,6 +98,13 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 	if err := acl.startSchedules(); err != nil {
 		return err
 	}
+	acl.mu.Lock()
+	err = acl.loadMCP()
+	acl.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	defer func() { acl.mu.Lock(); acl.mcp.stop(); acl.mu.Unlock() }()
 	closeDesktop, err := acl.listenDesktop()
 	if err != nil {
 		return err
@@ -179,6 +186,9 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 				data, err = live.Reload()
 				if err == nil {
 					err = acl.loadPassword(live, false)
+					if err == nil {
+						err = acl.loadMCP()
+					}
 				}
 				updatePolicy()
 				addresses = live.Addresses()
