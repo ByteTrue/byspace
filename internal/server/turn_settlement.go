@@ -3,7 +3,6 @@ package server
 import (
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -199,17 +198,15 @@ func (s *Server) settleTurn(mp *managedAgent, id string, end turnEnd) (turnSettl
 	if end.outcome == turnFailed {
 		end.problem = derefOr(settled.snapshot.LastError, "Agent failed")
 	}
-	// Capture the result before releasing waiters or letting a later turn
-	// overwrite the last assistant message. Notification-only turns must
-	// not bounce between mutual subscribers.
-	turn, _ := mp.turns.lookup(end.id)
-	if end.outcome != turnCanceled && !strings.HasPrefix(turn.messageID, "notification:") {
-		reason := finishReasonFinished
-		if end.outcome == turnFailed {
-			reason = finishReasonErrored
-		}
-		s.startFinishNotification(settled.snapshot, fmt.Sprintf("%s:%d", mp.runtimeID, end.seq), reason)
+	// Record before releasing waiters so a later turn cannot replace the result.
+	reason := finishReasonFinished
+	switch end.outcome {
+	case turnFailed:
+		reason = finishReasonErrored
+	case turnCanceled:
+		reason = finishReasonInterrupted
 	}
+	s.sendTurnReports(settled.snapshot, fmt.Sprintf("%s:%d", mp.runtimeID, end.seq), reason, mp.finishOrigins(end.id))
 	mp.turns.record(end.id, end.outcome, end.problem)
 	return settled, true, nil
 }
