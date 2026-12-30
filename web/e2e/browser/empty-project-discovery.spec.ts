@@ -66,7 +66,10 @@ async function seedFolder(name: string, age: number) {
   return cwd;
 }
 
-test("review recent folders on an empty Host and retry just the missing one", async ({
+// The retired Open Project tile screen hosted this BySpace-only bulk review. PASEO v0.23.0
+// redirects to the canonical composer; keep the old behavior tests pending a product decision
+// on a future discovery surface. Ordinary Add Project remains available in the composer.
+test.fixme("review recent folders on an empty Host and retry just the missing one", async ({
   page,
   e2eWorkerConnection,
 }) => {
@@ -142,7 +145,7 @@ test("review recent folders on an empty Host and retry just the missing one", as
   for (const project of projects) await client.removeProject(project.projectId);
 });
 
-test("switching Hosts while a Project add is pending stops the batch", async ({
+test.fixme("switching Hosts while a Project add is pending stops the batch", async ({
   page,
   e2eWorkerConnection,
 }) => {

@@ -311,13 +311,13 @@ describe("resolveKnownHostRoute", () => {
     ).toEqual({ kind: "render" });
   });
 
-  it("sends removed host routes to the host-agnostic open project screen", () => {
+  it("sends removed host routes to the fallback Host composer", () => {
     expect(
       resolveKnownHostRoute({
         routeServerId: "srv-removed",
         hosts: [{ serverId: "srv-next" }],
       }),
-    ).toEqual({ kind: "redirect", href: buildOpenProjectRoute() });
+    ).toEqual({ kind: "redirect", href: "/new?serverId=srv-next" });
   });
 
   it("sends host routes to welcome when no hosts are saved", () => {
@@ -327,5 +327,12 @@ describe("resolveKnownHostRoute", () => {
         hosts: [],
       }),
     ).toEqual({ kind: "redirect", href: "/welcome" });
+  });
+});
+
+describe("legacy open-project intent", () => {
+  it("resolves to the canonical composer without losing a scoped Host", () => {
+    expect(buildOpenProjectRoute()).toBe("/new");
+    expect(buildOpenProjectRoute("host a")).toBe("/new?serverId=host+a");
   });
 });

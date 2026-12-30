@@ -1,4 +1,14 @@
+import { isHomeProjectViewKey } from "@/chief/home-workspace";
 import type { ArchiveImpact, WorkspaceGitClient } from "@/daemon/daemon-connection";
+import type { DaemonPermission } from "@/protocol/daemon-permissions";
+
+export function canRemoveProjectInSettings(
+  projectViewKey: string,
+  permissions: readonly DaemonPermission[] | undefined,
+): boolean {
+  if (isHomeProjectViewKey(projectViewKey)) return false;
+  return permissions === undefined || permissions.includes("workspace.manage");
+}
 
 export interface ProjectRemoveTarget {
   serverId: string;

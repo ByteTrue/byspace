@@ -7,7 +7,7 @@ import { SettingsSection } from "@/components/settings/headings/settings-section
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import type { DetectedShell } from "@/protocol/messages";
-import { ItemGroup } from "@/ui/item";
+import { SettingsCard } from "@/components/settings";
 
 const AUTO_SHELL_VALUE = "__auto__";
 
@@ -123,7 +123,7 @@ export function DefaultShellSection({ serverId }: DefaultShellSectionProps) {
       title={t("settings.host.terminalDefaultShell.sectionTitle")}
       testID="terminal-default-shell-section"
     >
-      <ItemGroup data-testid="terminal-default-shell-card">
+      <SettingsCard testID="terminal-default-shell-card">
         <div className="flex flex-col gap-2 p-4">
           <SelectField<ShellSelectValue>
             label={t("settings.host.terminalDefaultShell.label")}
@@ -153,7 +153,7 @@ export function DefaultShellSection({ serverId }: DefaultShellSectionProps) {
             </span>
           ) : null}
         </div>
-      </ItemGroup>
+      </SettingsCard>
     </SettingsSection>
   );
 }

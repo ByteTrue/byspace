@@ -10,6 +10,7 @@ import {
 } from "./settings";
 import { expectAppRoute } from "./route-assertions";
 import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
+import { getServerId } from "./server-id";
 
 interface PairingHostInput {
   serverId: string;
@@ -167,9 +168,9 @@ export async function openPairDeviceFromHome(page: Page): Promise<void> {
     if (!nonce) throw new Error("Expected e2e seed nonce");
     localStorage.setItem("@byspace:e2e-disable-default-seed-once", nonce);
   });
-  await page.goto("/open-project");
-  await page.getByTestId("open-project-pair-device").click();
-  await expect(page.getByTestId("open-project-pair-device-modal")).toBeVisible();
+  await page.goto(buildSettingsHostSectionRoute(getServerId(), "devices"));
+  await page.getByTestId("devices-pair-button").click();
+  await expect(page.getByTestId("devices-pair-sheet")).toBeVisible();
 }
 
 export async function expectRelayUpdateRequired(page: Page): Promise<void> {

@@ -1,6 +1,3 @@
-import { isHomeProjectViewKey } from "@/chief/home-workspace";
-import { useEffect, useMemo, useState } from "react";
-import { useHostProjects } from "@/projects/host-projects";
 import { HostRouteBootstrapBoundary } from "@/app/host-route-bootstrap-boundary";
 import { Redirect } from "@/platform/navigation";
 import { useHostRouteServerId } from "@/navigation/host-route-context";
@@ -32,16 +29,6 @@ function HostIndex() {
   const hasHydratedWorkspaces = useHasHydratedWorkspaces(serverId);
   const workspaceSelectionExists = useWorkspaceExists(serverId, workspaceSelectionWorkspaceId);
 
-  const serverIds = useMemo(() => (serverId ? [serverId] : []), [serverId]);
-  const projects = useHostProjects(serverIds);
-  // A different Host can already be online. Bound the wait for this Host's own directory.
-  const [timedOutHost, setTimedOutHost] = useState<string | null>(null);
-  useEffect(() => {
-    if (!serverId || hasHydratedWorkspaces) return;
-    const timeout = setTimeout(() => setTimedOutHost(serverId), 5000);
-    return () => clearTimeout(timeout);
-  }, [serverId, hasHydratedWorkspaces]);
-
   if (!serverId || !isWorkspaceSelectionLoaded) {
     return <StartupSplashScreen />;
   }
@@ -53,17 +40,6 @@ function HostIndex() {
       hasHydratedWorkspaces,
       workspaceExists: workspaceSelectionExists,
     }),
-    projectStatus: resolveStartupProjects(
-      projects.some((project) => !isHomeProjectViewKey(project.viewKey)),
-      hasHydratedWorkspaces,
-      timedOutHost === serverId,
-    ),
   });
-  return href ? <Redirect href={href} /> : <StartupSplashScreen />;
-}
-
-function resolveStartupProjects(hasProjects: boolean, hydrated: boolean, timedOut: boolean) {
-  if (hasProjects) return "available";
-  if (hydrated) return "empty";
-  return timedOut ? "unavailable" : "loading";
+  return <Redirect href={href} />;
 }

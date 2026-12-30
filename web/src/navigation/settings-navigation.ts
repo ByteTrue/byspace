@@ -2,7 +2,7 @@ import { router, type Href } from "@/platform/navigation";
 import { navigateToLastWorkspace } from "@/stores/navigation-active-workspace-store";
 import {
   buildDeviceHostSettingsRoute,
-  buildOpenProjectRoute,
+  buildNewWorkspaceRoute,
   buildProjectSettingsRoute,
   buildProjectsSettingsRoute,
   buildProviderSettingsRoute,
@@ -40,7 +40,7 @@ export function openProviderSettings(serverId: string, providerId: string): void
 export function returnFromSettings(view: SettingsView): void {
   if (view.kind === "root") {
     if (!navigateToLastWorkspace()) {
-      router.replace(buildOpenProjectRoute());
+      router.replace(buildNewWorkspaceRoute());
     }
     return;
   }

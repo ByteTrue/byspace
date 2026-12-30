@@ -47,6 +47,9 @@ export interface SettingsActionProps extends SettingsRowProps {
   disabled?: boolean;
 }
 
+export const SETTINGS_CARD_CLASS =
+  "gap-0 overflow-hidden rounded-lg border border-border bg-card [&>*+*]:border-t! [&>*+*]:border-border!";
+
 export function SettingsCard({
   children,
   className,
@@ -57,7 +60,7 @@ export function SettingsCard({
   testID?: string;
 }) {
   return (
-    <ItemGroup className={className} data-testid={testID}>
+    <ItemGroup className={cn(SETTINGS_CARD_CLASS, className)} data-testid={testID}>
       {children}
     </ItemGroup>
   );
@@ -85,22 +88,30 @@ export function SettingsRow({
     <>
       {leading ? <div className="mr-3 flex shrink-0 items-center">{leading}</div> : null}
       <div className={cn("mr-3 flex min-w-0 shrink grow basis-40 flex-col", muted && "opacity-60")}>
-        <div className="flex flex-row items-center gap-2">
-          <ItemTitle className="truncate">{label}</ItemTitle>
+        <div className="flex min-w-0 flex-row items-center gap-2">
+          <ItemTitle className="truncate font-normal text-foreground">{label}</ItemTitle>
           {labelAccessory}
         </div>
-        {typeof hint === "string" ? <ItemDescription>{hint}</ItemDescription> : null}
+        {typeof hint === "string" ? (
+          <ItemDescription className="mt-0.5 line-clamp-none text-xs leading-[17px] text-muted-foreground">
+            {hint}
+          </ItemDescription>
+        ) : null}
         {hint !== undefined && hint !== null && typeof hint !== "string" ? (
-          <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div>
+          <div className="mt-0.5 text-xs leading-[17px] text-muted-foreground">{hint}</div>
         ) : null}
         {error ? (
-          <ItemDescription role="alert" className="text-destructive" data-testid={errorTestID}>
+          <ItemDescription
+            role="alert"
+            className="mt-0.5 line-clamp-none text-xs leading-[17px] text-destructive"
+            data-testid={errorTestID}
+          >
             {error}
           </ItemDescription>
         ) : null}
       </div>
       {trailing ? (
-        <div className="flex max-w-full shrink items-center gap-2">{trailing}</div>
+        <div className="flex min-w-0 max-w-full shrink items-center gap-2">{trailing}</div>
       ) : null}
       {link ? (
         <ChevronRight size={ICON_SIZE.sm} className="ml-1 shrink-0 text-muted-foreground" />
@@ -112,16 +123,16 @@ export function SettingsRow({
     return (
       <Item
         asChild
-        variant="outline"
+        variant="default"
         className={cn(
-          "w-full text-left",
+          "w-full rounded-none border-0 text-left",
           compact && "flex-wrap gap-3",
           disabled && "pointer-events-none opacity-50",
         )}
       >
         <Button
           variant="ghost"
-          className="h-auto w-full justify-between px-4 py-3 font-normal hover:bg-muted/50"
+          className="h-auto w-full justify-between rounded-none px-4 py-3 font-normal hover:bg-muted/50"
           onClick={onPress}
           disabled={disabled}
           aria-label={accessibilityLabel ?? label}
@@ -134,7 +145,11 @@ export function SettingsRow({
   }
 
   return (
-    <Item variant="outline" className={cn(compact && "flex-wrap gap-3")} data-testid={testID}>
+    <Item
+      variant="default"
+      className={cn("w-full rounded-none border-0 px-4 py-3", compact && "flex-wrap gap-3")}
+      data-testid={testID}
+    >
       {content}
     </Item>
   );
@@ -203,17 +218,22 @@ export function SettingsAddRow({
   return (
     <Item
       asChild
-      variant="outline"
-      className={cn("w-full text-left", separated && "border-t border-border")}
+      variant="default"
+      className={cn(
+        "w-full rounded-none border-0 text-left",
+        separated && "border-t border-border",
+      )}
     >
       <Button
         variant="ghost"
-        className="h-auto w-full justify-start gap-2 px-4 py-3 font-normal text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+        className="h-auto w-full justify-start gap-3 rounded-none px-4 py-3 font-normal text-muted-foreground hover:bg-muted/50 hover:text-foreground"
         onClick={onPress}
         disabled={disabled}
         data-testid={testID}
       >
-        <Plus size={ICON_SIZE.sm} />
+        <span className="flex size-5 shrink-0 items-center justify-center">
+          <Plus size={ICON_SIZE.sm} />
+        </span>
         <span>{label}</span>
       </Button>
     </Item>
@@ -377,10 +397,10 @@ export function SettingsCollapsibleRow({
   }, [onToggle]);
   return (
     <div className="flex flex-col">
-      <Item asChild variant="outline" className="w-full text-left">
+      <Item asChild variant="default" className="w-full rounded-none border-0 text-left">
         <Button
           variant="ghost"
-          className="h-auto w-full justify-between px-4 py-3 font-normal hover:bg-muted/50"
+          className="h-auto w-full justify-between rounded-none px-4 py-3 font-normal hover:bg-muted/50"
           onClick={handleToggle}
           aria-expanded={expanded}
           data-testid={testID}
@@ -389,7 +409,7 @@ export function SettingsCollapsibleRow({
             {leading}
             <div className="flex min-w-0 flex-col text-left">
               <div className="flex min-w-0 flex-row items-center gap-2">
-                <span className="truncate text-sm font-medium text-foreground">{label}</span>
+                <span className="truncate text-sm font-normal text-foreground">{label}</span>
                 {labelAccessory}
               </div>
               {hint ? <span className="truncate text-xs text-muted-foreground">{hint}</span> : null}

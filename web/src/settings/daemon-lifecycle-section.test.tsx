@@ -76,6 +76,12 @@ describe("DaemonLifecycleSection", () => {
     });
     render(<DaemonLifecycleSection serverId="srv_1" />);
 
+    const card = screen.getByTestId("daemon-lifecycle-card");
+    expect(card.className).toContain("rounded-lg");
+    expect(card.className).toContain("border-border");
+    expect(card.className).toContain("bg-card");
+    expect(card.querySelectorAll('[data-slot="item"][data-variant="outline"]')).toHaveLength(0);
+
     expect(screen.getByTestId("daemon-lifecycle-auto-check").getAttribute("aria-checked")).toBe(
       "false",
     );
@@ -88,6 +94,10 @@ describe("DaemonLifecycleSection", () => {
     expect(screen.getByTestId("daemon-lifecycle-start-at-login").getAttribute("aria-checked")).toBe(
       "false",
     );
+
+    const keepAwakeTrigger = screen.getByTestId("daemon-lifecycle-keep-awake");
+    expect(keepAwakeTrigger.getAttribute("role")).toBe("combobox");
+    expect(keepAwakeTrigger.className).toContain("max-w-full");
 
     // One save at a time: a control is disabled while the daemon is answering, so each change
     // waits for the one before it to settle. The tab triggers act on mousedown, the switches on
@@ -104,17 +114,31 @@ describe("DaemonLifecycleSection", () => {
     };
     await change("daemon-lifecycle-auto-check", 1, "click");
     await change("daemon-lifecycle-start-at-login", 2, "click");
-    await change("daemon-lifecycle-keep-awake-display", 3, "mouseDown");
-    await change("daemon-lifecycle-keep-awake-always-display", 4, "mouseDown");
-    await change("daemon-lifecycle-check-interval-1440", 5, "mouseDown");
+    await change("daemon-lifecycle-check-interval-1440", 3, "mouseDown");
+
+    const selectKeepAwake = async (level: string, expectedCalls: number): Promise<void> => {
+      await waitFor(() => expect(keepAwakeTrigger.hasAttribute("disabled")).toBe(false));
+      if (typeof Element.prototype.scrollIntoView !== "function") {
+        Element.prototype.scrollIntoView = () => undefined;
+      }
+      fireEvent.keyDown(keepAwakeTrigger, { key: "Enter" });
+      for (const mode of ["off", "system", "display", "always-system", "always-display"]) {
+        expect(await screen.findByTestId(`daemon-lifecycle-keep-awake-${mode}`)).toBeDefined();
+      }
+      const option = await screen.findByTestId(`daemon-lifecycle-keep-awake-${level}`);
+      fireEvent.click(option);
+      await waitFor(() => expect(patchConfigMock).toHaveBeenCalledTimes(expectedCalls));
+    };
+    await selectKeepAwake("display", 4);
+    await selectKeepAwake("always-display", 5);
 
     expect(patchConfigMock).toHaveBeenNthCalledWith(1, { update: { autoCheck: true } });
     expect(patchConfigMock).toHaveBeenNthCalledWith(2, { startAtLogin: true });
-    expect(patchConfigMock).toHaveBeenNthCalledWith(3, { keepAwake: "display" });
-    expect(patchConfigMock).toHaveBeenNthCalledWith(4, { keepAwake: "always-display" });
-    expect(patchConfigMock).toHaveBeenNthCalledWith(5, {
+    expect(patchConfigMock).toHaveBeenNthCalledWith(3, {
       update: { checkIntervalMinutes: 1440 },
     });
+    expect(patchConfigMock).toHaveBeenNthCalledWith(4, { keepAwake: "display" });
+    expect(patchConfigMock).toHaveBeenNthCalledWith(5, { keepAwake: "always-display" });
     expect(fetchMock).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });

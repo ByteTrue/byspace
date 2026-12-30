@@ -4,7 +4,6 @@ import {
   buildHostRootRoute,
   buildNewWorkspaceRoute,
   buildHostWorkspaceRoute,
-  buildOpenProjectRoute,
 } from "@/utils/host-routes";
 import type { AppState } from "@/platform/app-state";
 
@@ -103,18 +102,15 @@ export function resolveHostIndexRoute(input: {
   serverId: string;
   workspaceSelection: ActiveWorkspaceSelection | null;
   workspaceSelectionStatus: WorkspaceSelectionStatus;
-  projectStatus: "available" | "empty" | "loading" | "unavailable";
-}): Href | null {
+}): Href {
   if (
     input.workspaceSelection?.serverId === input.serverId &&
     shouldRestoreWorkspaceSelection(input)
   ) {
     return buildHostWorkspaceRoute(input.serverId, input.workspaceSelection.workspaceId);
   }
-  if (input.projectStatus === "loading") return null;
-  return input.projectStatus === "available"
-    ? buildNewWorkspaceRoute({ serverId: input.serverId })
-    : buildOpenProjectRoute(input.serverId);
+  // The composer owns project loading, selection and no-project entry, as in PASEO.
+  return buildNewWorkspaceRoute({ serverId: input.serverId });
 }
 
 function isIndexPathname(pathname: string) {
@@ -169,7 +165,7 @@ function resolveReadyHostStartupRoute(input: ResolveHostStartupRouteInput): Star
 
   const fallbackServerId = input.hosts[0]?.serverId ?? null;
   if (fallbackServerId) {
-    return { kind: "redirect", href: buildOpenProjectRoute() };
+    return { kind: "redirect", href: buildNewWorkspaceRoute({ serverId: fallbackServerId }) };
   }
 
   return { kind: "redirect", href: WELCOME_ROUTE };

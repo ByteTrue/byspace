@@ -11,8 +11,7 @@ test("keeps No project selected when the host cannot allocate a directory", asyn
 }) => {
   const home = process.env.E2E_BYSPACE_HOME;
   if (!home) throw new Error("Isolated worker home missing");
-  await page.goto("/open-project");
-  await page.getByTestId("open-project-no-project").click();
+  await page.goto("/new?noProject=1");
   const parent = path.join(home, "workspaces");
   await writeFile(parent, "occupied", { flag: "wx" });
   try {

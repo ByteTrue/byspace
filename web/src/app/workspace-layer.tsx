@@ -5,7 +5,13 @@
 // shell keeps mounted (hidden) while a pushed screen is on top. Opening a workspace from one of
 // those screens, or going back to the project picker, replaces it, as the stack did.
 import { useState, type ReactNode } from "react";
-import { useLocation, useRoutes, type Location, type RouteObject } from "react-router";
+import {
+  useLocation,
+  useNavigationType,
+  useRoutes,
+  type Location,
+  type RouteObject,
+} from "react-router";
 import { RouteFocusProvider } from "@/platform/route-focus";
 import HostWorkspaceRoute from "@/app/h/[serverId]/workspace/[workspaceId]/index";
 import { parseHostWorkspaceRouteFromPathname } from "@/utils/host-routes";
@@ -30,8 +36,13 @@ export function isWorkspacePathname(pathname: string): boolean {
 }
 
 /** Screens that replace the workspace on the Expo app's stack instead of covering it. */
-function replacesWorkspace(pathname: string): boolean {
-  return pathname === "/" || pathname === "/open-project" || pathname === "/welcome";
+function replacesWorkspace(pathname: string, replace: boolean): boolean {
+  return (
+    pathname === "/" ||
+    pathname === "/open-project" ||
+    pathname === "/welcome" ||
+    (pathname === "/new" && replace)
+  );
 }
 
 /**
@@ -40,10 +51,16 @@ function replacesWorkspace(pathname: string): boolean {
  */
 export function WorkspaceLayer({ children }: { children: ReactNode }) {
   const location = useLocation();
+  const navigationType = useNavigationType();
   const onWorkspace = isWorkspacePathname(location.pathname);
   const [covered, setCovered] = useState<Location | null>(null);
   if (onWorkspace && covered?.key !== location.key) setCovered(location);
-  else if (!onWorkspace && covered && replacesWorkspace(location.pathname)) setCovered(null);
+  else if (
+    !onWorkspace &&
+    covered &&
+    replacesWorkspace(location.pathname, navigationType === "REPLACE")
+  )
+    setCovered(null);
   const layer = useRoutes(LAYER_ROUTES, onWorkspace ? location : (covered ?? NO_WORKSPACE));
   return (
     <>

@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { Check, ChevronLeft, ChevronRight, Gauge, RefreshCw, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SettingsSection } from "@/components/settings";
@@ -7,6 +15,8 @@ import { Button } from "@/ui/button";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuContent,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -56,30 +66,71 @@ export function HostUsageSection({ serverId, hostLabel }: { serverId: string; ho
   );
 }
 
-function UsageOptions({ serverId, state }: { serverId: string; state: UsageView }) {
+interface UsageHostChoice {
+  hosts: readonly { serverId: string; label: string }[];
+  selected: string;
+  select: (serverId: string) => void;
+}
+
+/** Shared report preferences: host choice is an option, not a full-width field. */
+export function UsageOptions({
+  serverId,
+  state,
+  hostChoice,
+}: {
+  serverId: string;
+  state: UsageView;
+  hostChoice?: UsageHostChoice;
+}) {
   const { t } = useTranslation();
   const compact = useIsCompactFormFactor();
-  const [showSources, setShowSources] = useState(false);
+  const [page, setPage] = useState<"host" | "sources" | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const hostTriggerRef = useRef<HTMLButtonElement>(null);
   const sourceTriggerRef = useRef<HTMLButtonElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
-  const openSources = useCallback(() => setShowSources(true), []);
-  const closeSources = useCallback(() => setShowSources(false), []);
+  const lastPage = useRef<"host" | "sources">("sources");
+  const openHosts = useCallback(() => {
+    lastPage.current = "host";
+    setPage("host");
+  }, []);
+  const openSources = useCallback(() => {
+    lastPage.current = "sources";
+    setPage("sources");
+  }, []);
+  const closePage = useCallback(() => setPage(null), []);
+  const onSheetOpenChange = useCallback((open: boolean) => {
+    setSheetOpen(open);
+    if (!open) setPage(null);
+  }, []);
+  const selectHost = useCallback(
+    (event: MouseEvent<HTMLButtonElement>) => {
+      hostChoice?.select(event.currentTarget.value);
+      onSheetOpenChange(false);
+    },
+    [hostChoice, onSheetOpenChange],
+  );
   useEffect(() => {
-    const target = showSources ? backRef.current : sourceTriggerRef.current;
-    target?.focus();
-  }, [showSources]);
+    if (!sheetOpen) return;
+    const menuTrigger =
+      lastPage.current === "host" ? hostTriggerRef.current : sourceTriggerRef.current;
+    (page ? backRef.current : menuTrigger)?.focus();
+  }, [page, sheetOpen]);
   const visibility = useSetUsageVisibility(serverId);
   const sources = state.sources
     .filter(({ canShow }) => canShow)
     .sort((a, b) => a.report.displayName.localeCompare(b.report.displayName));
   const shown = sources.filter((source) => source.visible).length;
   const summary = t("usage.sourcesCount", { shown, total: sources.length });
+  const hostLabel = hostChoice?.hosts.find((host) => host.serverId === hostChoice.selected)?.label;
+  const hostTitle = t("settings.providers.detail.accountHost");
   const trigger = (
     <Button
       variant="ghost"
       size="icon-sm"
       aria-label={t("usage.options")}
       title={t("usage.options")}
+      data-testid="usage-options-menu"
     >
       <Settings />
     </Button>
@@ -89,10 +140,70 @@ function UsageOptions({ serverId, state }: { serverId: string; state: UsageView 
       {t("settings.providers.detail.accountVisibilityFailed")}
     </p>
   ) : null;
-
+  const sourceOptions = sources.map((source) => (
+    <UsageSourceOption
+      key={source.report.id}
+      source={source}
+      compact={compact}
+      saving={visibility.isPending}
+      onChange={visibility.mutate}
+    />
+  ));
+  let sheetPage: ReactNode = (
+    <>
+      {hostChoice ? (
+        <Button
+          variant="ghost"
+          ref={hostTriggerRef}
+          className="w-full justify-start"
+          data-testid="usage-options-host"
+          onClick={openHosts}
+        >
+          {hostTitle}
+          <span className="ml-auto truncate text-muted-foreground">{hostLabel}</span>
+          <ChevronRight />
+        </Button>
+      ) : null}
+      {sources.length ? (
+        <Button
+          variant="ghost"
+          ref={sourceTriggerRef}
+          className="w-full justify-start"
+          onClick={openSources}
+        >
+          {t("usage.sources")}
+          <span className="ml-auto text-muted-foreground">{summary}</span>
+          <ChevronRight />
+        </Button>
+      ) : null}
+    </>
+  );
+  if (page === "host" && hostChoice) {
+    sheetPage = (
+      <div role="radiogroup" aria-label={hostTitle}>
+        {hostChoice.hosts.map((host) => (
+          <Button
+            key={host.serverId}
+            variant="ghost"
+            role="radio"
+            aria-checked={host.serverId === hostChoice.selected}
+            data-testid={"usage-options-host-" + host.serverId}
+            className="min-h-11 w-full justify-start"
+            value={host.serverId}
+            onClick={selectHost}
+          >
+            <span className="min-w-0 flex-1 truncate text-left">{host.label}</span>
+            {host.serverId === hostChoice.selected ? <Check aria-hidden /> : null}
+          </Button>
+        ))}
+      </div>
+    );
+  } else if (page === "sources") {
+    sheetPage = sourceOptions;
+  }
   if (compact) {
     return (
-      <Sheet onOpenChange={closeSources}>
+      <Sheet open={sheetOpen} onOpenChange={onSheetOpenChange}>
         <SheetTrigger asChild>{trigger}</SheetTrigger>
         <SheetContent
           side="bottom"
@@ -105,72 +216,68 @@ function UsageOptions({ serverId, state }: { serverId: string; state: UsageView 
             className="mx-auto mt-2 h-1 w-8 shrink-0 rounded-full bg-muted-foreground"
           />
           <SheetHeader className="flex-row items-center gap-2 px-3 py-1">
-            {showSources ? (
+            {page ? (
               <Button
                 variant="ghost"
                 size="icon-sm"
                 ref={backRef}
                 aria-label={t("common.actions.back")}
-                onClick={closeSources}
+                onClick={closePage}
               >
                 <ChevronLeft />
               </Button>
             ) : null}
-            <SheetTitle>{t(showSources ? "usage.sources" : "usage.options")}</SheetTitle>
+            <SheetTitle>
+              {page === "host"
+                ? hostTitle
+                : t(page === "sources" ? "usage.sources" : "usage.options")}
+            </SheetTitle>
           </SheetHeader>
           <div className="overflow-y-auto p-2">
-            {showSources ? (
-              <>
-                {sources.map((source) => (
-                  <UsageSourceOption
-                    key={source.report.id}
-                    source={source}
-                    compact
-                    saving={visibility.isPending}
-                    onChange={visibility.mutate}
-                  />
-                ))}
-              </>
-            ) : (
-              <Button
-                variant="ghost"
-                ref={sourceTriggerRef}
-                className="w-full justify-start"
-                onClick={openSources}
-              >
-                {t("usage.sources")}
-                <span className="ml-auto text-muted-foreground">{summary}</span>
-                <ChevronRight />
-              </Button>
-            )}
+            {sheetPage}
             {error}
           </div>
         </SheetContent>
       </Sheet>
     );
   }
-
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-80">
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
-            {t("usage.sources")}
-            <span className="ml-auto mr-2 text-muted-foreground">{summary}</span>
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="max-h-80 w-56 overflow-y-auto">
-            {sources.map((source) => (
-              <UsageSourceOption
-                key={source.report.id}
-                source={source}
-                saving={visibility.isPending}
-                onChange={visibility.mutate}
-              />
-            ))}
-            {error}
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
+      <DropdownMenuContent align="end" className="w-[340px] max-w-[calc(100vw-2rem)]">
+        {hostChoice ? (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger data-testid="usage-options-host">
+              {hostTitle}
+              <span className="ml-auto mr-2 truncate text-muted-foreground">{hostLabel}</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="max-h-80 w-56 overflow-y-auto">
+              <DropdownMenuRadioGroup value={hostChoice.selected} onValueChange={hostChoice.select}>
+                {hostChoice.hosts.map((host) => (
+                  <DropdownMenuRadioItem
+                    key={host.serverId}
+                    value={host.serverId}
+                    data-testid={"usage-options-host-" + host.serverId}
+                  >
+                    {host.label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        ) : null}
+        {sources.length ? (
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              {t("usage.sources")}
+              <span className="ml-auto mr-2 text-muted-foreground">{summary}</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="max-h-80 w-56 overflow-y-auto">
+              {sourceOptions}
+              {error}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

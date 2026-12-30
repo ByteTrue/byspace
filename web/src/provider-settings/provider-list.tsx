@@ -1,17 +1,19 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { cn } from "cn";
 import { SettingsAddRow, SettingsCard } from "@/components/settings";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { resolveProviderLabel } from "@/utils/provider-definitions";
 import { AddProviderSheet } from "./add-provider-sheet";
 import type { ProviderEntry } from "./internal/provider-config";
-import { ArrowUp, ArrowDown } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Plus } from "lucide-react";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import type { MutableDaemonConfigPatch } from "@/protocol/messages";
 import { useProviderAccess } from "./internal/use-provider-access";
 import { Button } from "@/ui/button";
 import { Switch } from "@/ui/switch";
 import { Skeleton } from "@/ui/skeleton";
+import { ICON_SIZE } from "@/styles/theme";
 import { moveProvider, orderedProviders } from "./internal/provider-order";
 import { useToast } from "@/contexts/toast-context";
 import { ProviderRefreshButton, type ProviderRefresh } from "./internal/provider-refresh";
@@ -25,6 +27,9 @@ interface ProviderListProps {
   onSelectProvider: (providerId: string) => void;
   selectedProviderId?: string;
   addSheetFrame?: ProviderSheetFrame;
+  /** Controlled open state for the Add provider sheet when triggered from a section header. */
+  addOpen?: boolean;
+  onAddOpenChange?: (open: boolean) => void;
 }
 
 /**
@@ -101,6 +106,8 @@ function HostProviderList({
   onSelectProvider,
   selectedProviderId,
   addSheetFrame,
+  addOpen: controlledAddOpen,
+  onAddOpenChange,
 }: ProviderListProps) {
   const { t } = useTranslation();
   const {
@@ -120,9 +127,20 @@ function HostProviderList({
     retry,
     isRefreshing,
   } = useProviderRows(serverId);
-  const [addOpen, setAddOpen] = useState(false);
-  const handleOpenAdd = useCallback(() => setAddOpen(true), []);
-  const handleCloseAdd = useCallback(() => setAddOpen(false), []);
+  const [uncontrolledAddOpen, setUncontrolledAddOpen] = useState(false);
+  const addOpen = controlledAddOpen ?? uncontrolledAddOpen;
+  const setAddOpen = useCallback(
+    (next: boolean) => {
+      if (onAddOpenChange) {
+        onAddOpenChange(next);
+        return;
+      }
+      setUncontrolledAddOpen(next);
+    },
+    [onAddOpenChange],
+  );
+  const handleOpenAdd = useCallback(() => setAddOpen(true), [setAddOpen]);
+  const handleCloseAdd = useCallback(() => setAddOpen(false), [setAddOpen]);
   return (
     <div data-testid="host-page-providers-card">
       {failure ? (
@@ -202,7 +220,10 @@ function HostProviderList({
   );
 }
 
-function RowControls({
+const REVEAL_ON_HOVER_FOCUS_OR_TOUCH =
+  "opacity-0 transition-opacity group-hover/provider-row:opacity-100 group-focus-within/provider-row:opacity-100 focus-within:opacity-100 max-md:opacity-100 [@media(hover:none)]:opacity-100 has-[[aria-expanded=true]]:opacity-100";
+
+function RowReorderControls({
   entry,
   rows,
   index,
@@ -233,46 +254,78 @@ function RowControls({
   );
   const up = useCallback(() => move(-1), [move]);
   const down = useCallback(() => move(1), [move]);
-  const toggle = useCallback(
-    (enabled: boolean) => void save({ providers: { [id]: { enabled } } }),
-    [id, save],
-  );
   return (
-    <div className="flex shrink-0 items-center gap-3 pr-3" aria-busy={busy}>
-      <div className="flex flex-col">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={t("settings.providers.list.up", { name })}
-          className="aria-disabled:opacity-40"
-          aria-disabled={busy || index === 0}
-          onClick={up}
-        >
-          <ArrowUp />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={t("settings.providers.list.down", { name })}
-          className="aria-disabled:opacity-40"
-          aria-disabled={busy || index === rows.length - 1}
-          onClick={down}
-        >
-          <ArrowDown />
-        </Button>
-      </div>
-      <Switch
-        size="sm"
-        checked={entry.enabled}
-        aria-label={t("settings.providers.list.toggle", { name })}
-        className="aria-disabled:opacity-50"
-        aria-disabled={busy}
-        onCheckedChange={toggle}
-        data-testid={`provider-toggle-${id}`}
-      />
+    <div
+      className={cn("flex shrink-0 items-center gap-0.5", REVEAL_ON_HOVER_FOCUS_OR_TOUCH)}
+      aria-busy={busy}
+      data-testid={`provider-reorder-${id}`}
+    >
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label={t("settings.providers.list.up", { name })}
+        className="aria-disabled:opacity-40"
+        aria-disabled={busy || index === 0}
+        onClick={up}
+      >
+        <ArrowUp />
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label={t("settings.providers.list.down", { name })}
+        className="aria-disabled:opacity-40"
+        aria-disabled={busy || index === rows.length - 1}
+        onClick={down}
+      >
+        <ArrowDown />
+      </Button>
     </div>
+  );
+}
+
+/** Header "Add provider" button paired with `ProviderRefreshButton` on the Providers page. */
+export function ProviderHeaderAddButton({
+  serverId,
+  onPress,
+  iconOnly = false,
+}: {
+  serverId: string;
+  onPress: () => void;
+  iconOnly?: boolean;
+}) {
+  const { t } = useTranslation();
+  const { readable, manageable } = useProviderAccess(serverId);
+  const { config, readError } = useDaemonConfig(readable ? serverId : null);
+  if (!manageable || !config || readError) return null;
+  const label = t("settings.providers.list.addProvider");
+  if (iconOnly) {
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        onClick={onPress}
+        aria-label={label}
+        data-testid="providers-header-add"
+      >
+        <Plus />
+      </Button>
+    );
+  }
+  return (
+    <Button
+      type="button"
+      variant="secondary"
+      size="sm"
+      onClick={onPress}
+      data-testid="providers-header-add"
+    >
+      <Plus data-icon="inline-start" />
+      {label}
+    </Button>
   );
 }
 
@@ -330,17 +383,27 @@ function ConfiguredProviderRow({
       ? { tone: "danger", text: t("settings.providers.credential.required") }
       : readRowSummary({ entry, t });
   const handlePress = useCallback(() => onSelect(entry.provider), [entry.provider, onSelect]);
+  const handleToggle = useCallback(
+    (enabled: boolean) => void save?.({ providers: { [entry.provider]: { enabled } } }),
+    [entry.provider, save],
+  );
+  // Unavailable ("Not installed") enabled providers have nothing to toggle; reserve the switch
+  // column width so the overflow menu and trailing chevron stay aligned across every row.
+  const canToggle = Boolean(save) && !(entry.enabled && entry.status === "unavailable");
 
   return (
     <div
       role="listitem"
       aria-current={selected ? "page" : undefined}
-      className="relative flex items-center"
-    >
-      {selected && (
-        <span className="pointer-events-none absolute inset-y-2 start-0 w-0.5 bg-foreground" />
+      className={cn(
+        "group/provider-row relative flex items-center transition-colors hover:bg-muted/50",
+        selected && "bg-muted/40",
       )}
-      <div className="min-w-0 flex-1 [&>button]:flex-nowrap [&>button]:whitespace-normal">
+    >
+      {selected ? (
+        <span className="pointer-events-none absolute inset-y-2 start-0 w-0.5 bg-foreground" />
+      ) : null}
+      <div className="min-w-0 flex-1 [&>button]:flex-nowrap [&>button]:whitespace-normal [&>button]:hover:bg-transparent">
         <ProviderRow
           serverId={serverId}
           provider={entry.provider}
@@ -348,22 +411,53 @@ function ConfiguredProviderRow({
           hint={summary.tone !== "danger" ? summary.text : undefined}
           error={summary.tone === "danger" ? summary.text : null}
           muted={!entry.enabled || entry.status === "unavailable"}
+          link={false}
           onPress={handlePress}
           accessibilityLabel={t("settings.providers.providerDetails", { name: label })}
           testID={`provider-row-${entry.provider}`}
         />
       </div>
-      <ProviderControls serverId={serverId} entry={entry} label={label} onSetup={onSelect} />
-      {save ? (
-        <RowControls
-          entry={entry}
-          rows={rows}
-          index={index}
-          order={order}
-          busy={busy}
-          save={save}
+      <div className="flex shrink-0 items-center gap-1.5 pr-4">
+        {save ? (
+          <RowReorderControls
+            entry={entry}
+            rows={rows}
+            index={index}
+            order={order}
+            busy={busy}
+            save={save}
+          />
+        ) : null}
+        <div
+          className={cn("flex shrink-0 items-center", REVEAL_ON_HOVER_FOCUS_OR_TOUCH)}
+          data-testid={`provider-menu-slot-${entry.provider}`}
+        >
+          <ProviderControls serverId={serverId} entry={entry} label={label} onSetup={onSelect} />
+        </div>
+        <div
+          className="flex w-6 shrink-0 items-center justify-center"
+          data-testid={`provider-switch-slot-${entry.provider}`}
+        >
+          {canToggle ? (
+            <Switch
+              size="sm"
+              checked={entry.enabled}
+              aria-label={t("settings.providers.list.toggle", { name: label })}
+              className="aria-disabled:opacity-50"
+              aria-disabled={busy}
+              onCheckedChange={handleToggle}
+              data-testid={`provider-toggle-${entry.provider}`}
+            />
+          ) : (
+            <span aria-hidden="true" className="inline-block h-[14px] w-6 shrink-0" />
+          )}
+        </div>
+        <ChevronRight
+          size={ICON_SIZE.sm}
+          aria-hidden="true"
+          className="ml-0.5 shrink-0 text-muted-foreground transition-colors group-hover/provider-row:text-foreground"
         />
-      ) : null}
+      </div>
     </div>
   );
 }

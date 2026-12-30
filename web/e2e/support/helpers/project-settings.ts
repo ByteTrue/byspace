@@ -144,7 +144,7 @@ export async function expectProjectEditFailed(page: Page, detail: string): Promi
 }
 
 export async function expectProjectTitle(page: Page, projectName: string): Promise<void> {
-  await expect(page.getByRole("main").getByText(projectName, { exact: true })).toBeVisible();
+  await expect(page.getByTestId("project-settings-title")).toHaveText(projectName);
 }
 
 // --- Error-state assertions ---
@@ -386,6 +386,72 @@ export async function installDaemonConnectionGate(
       const sockets = Array.from(activeSockets);
       activeSockets.clear();
       await Promise.all(sockets.map((ws) => ws.close({ code: 1001 }).catch(() => undefined)));
+    },
+  };
+}
+
+// Intercepts project.remove.request / project.remove.commit.request on the primary
+// daemon WebSocket and responds with an unaccepted project.remove.response so the
+// UI exercises its existing refusal/error path without altering server authorization.
+export async function installProjectRemoveRefusal(
+  page: Page,
+  errorMessage = "Refused by test policy.",
+): Promise<{ allowRemoval: () => void }> {
+  let shouldRefuse = true;
+
+  await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
+    const server = ws.connectToServer();
+
+    ws.onMessage((message) => {
+      const sessionMessage = getSessionMessage(message);
+      if (
+        shouldRefuse &&
+        (sessionMessage?.type === "project.remove.request" ||
+          sessionMessage?.type === "project.remove.commit.request")
+      ) {
+        const requestId = sessionMessage.requestId;
+        const projectId = sessionMessage.projectId;
+        if (typeof requestId === "string" && typeof projectId === "string") {
+          const responseType =
+            sessionMessage.type === "project.remove.commit.request"
+              ? "project.remove.commit.response"
+              : "project.remove.response";
+          ws.send(
+            JSON.stringify({
+              type: "session",
+              message: {
+                type: responseType,
+                payload: {
+                  requestId,
+                  projectId,
+                  accepted: false,
+                  error: errorMessage,
+                },
+              },
+            }),
+          );
+          return;
+        }
+      }
+      try {
+        server.send(message);
+      } catch {
+        // server socket already closed
+      }
+    });
+
+    server.onMessage((message) => {
+      try {
+        ws.send(message);
+      } catch {
+        // connection socket already closed
+      }
+    });
+  });
+
+  return {
+    allowRemoval() {
+      shouldRefuse = false;
     },
   };
 }

@@ -69,6 +69,7 @@ export const router = createBrowserRouter([
         element: <HostLayout />,
         children: [
           { index: true, element: <HostIndexRoute /> },
+          { path: "open-project", element: <OpenProjectRoute /> },
           // Rendered by the shell's WorkspaceLayer, which keeps it mounted under pushed screens.
           WORKSPACE_ROUTE,
           { path: "agent/:agentId", element: <HostAgentRoute /> },

@@ -1,10 +1,11 @@
-import { chmod, readFile } from "node:fs/promises";
+import { access, chmod, readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test as base, type Page } from "../support/fixtures";
 import {
   connectSeedConnection,
   resolveProjectId,
   seedWorkspace,
+  type SeedDaemonConnection,
 } from "../support/helpers/seed-connection";
 import {
   blockBySpaceConfigWrites,
@@ -37,6 +38,7 @@ import {
   fillProjectIconUrl,
   fillProjectName,
   installDaemonConnectionGate,
+  installProjectRemoveRefusal,
   installReadTransportFailure,
   navigateToProjectSettings,
   openProjectEditSheet,
@@ -49,12 +51,19 @@ import {
   unblockBySpaceConfigWrites,
 } from "../support/helpers/project-settings";
 import { gotoAppShell } from "../support/helpers/app";
+import { waitForConfirm } from "../support/helpers/confirm-dialog";
+import { addConnectedHostAndReload } from "../support/helpers/hosts";
+import {
+  type IsolatedHostDaemon,
+  startIsolatedHostDaemon,
+} from "../support/helpers/isolated-host-daemon";
 import { openCompactSettings } from "../support/helpers/settings";
 import { addProjectFlowInput, openAddProjectFlow } from "../support/helpers/add-project-flow";
 import { createTempGitRepo } from "../support/helpers/workspace";
 import { expectNewWorkspaceDraft } from "../support/helpers/new-workspace";
 import {
   buildOpenProjectRoute,
+  buildProjectSettingsRoute,
   buildProjectsSettingsRoute,
   buildSettingsRoute,
 } from "@/utils/host-routes";
@@ -544,4 +553,339 @@ test.describe("Projects settings — error UX", () => {
     await clickSaveProjectSettings(page);
     await expectNoUncommittedSetupWarning(page);
   });
+});
+
+interface DualHostProjectFixture {
+  primaryServerId: string;
+  secondaryHost: {
+    serverId: string;
+    label: string;
+    port: number;
+  };
+  primaryDuplicate: { projectId: string; path: string; setupCommand: string };
+  primarySibling: { projectId: string; name: string; path: string; setupCommand: string };
+  secondaryDuplicate: { projectId: string; path: string; setupCommand: string };
+  duplicateLabel: string;
+}
+
+async function seedRenamedProject(
+  connection: SeedDaemonConnection,
+  repoPath: string,
+  displayName: string,
+): Promise<string> {
+  const created = await connection.workspaceGit.createWorkspace({
+    source: { kind: "directory", path: repoPath },
+  });
+  if (!created.workspace) {
+    throw new Error(created.error ?? `Failed to create project ${displayName}`);
+  }
+  await connection.workspaceGit.renameProject(created.workspace.projectId, displayName);
+  return created.workspace.projectId;
+}
+
+async function disableNextDefaultSeedReset(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const nonce = localStorage.getItem("@byspace:e2e-seed-nonce");
+    if (nonce) {
+      localStorage.setItem("@byspace:e2e-disable-default-seed-once", nonce);
+    }
+  });
+}
+
+const dualHostTest = base.extend<{ dualHostProjects: DualHostProjectFixture }>({
+  dualHostProjects: async ({ page: _page }, provide) => {
+    const duplicateLabel = "Shared Project";
+    const secondaryDaemon: IsolatedHostDaemon = await startIsolatedHostDaemon(
+      "projects-settings-dual-host-secondary",
+    );
+    const primaryDupRepo = await createTempGitRepo("projects-settings-primary-dup-", {
+      byspaceConfig: { worktree: { setup: ["echo primary-duplicate-setup"] } },
+    });
+    const primarySiblingRepo = await createTempGitRepo("projects-settings-primary-alpha-", {
+      byspaceConfig: { worktree: { setup: ["echo primary-alpha-setup"] } },
+    });
+    const secondaryDupRepo = await createTempGitRepo("projects-settings-secondary-dup-", {
+      byspaceConfig: { worktree: { setup: ["echo secondary-duplicate-setup"] } },
+    });
+    const primaryConnection = await connectSeedConnection();
+    const secondaryConnection = await connectSeedConnection({ port: secondaryDaemon.port });
+    let primaryDuplicateId: string | null = null;
+    let primarySiblingId: string | null = null;
+    let secondaryDuplicateId: string | null = null;
+
+    try {
+      primaryDuplicateId = await seedRenamedProject(
+        primaryConnection,
+        primaryDupRepo.path,
+        duplicateLabel,
+      );
+      primarySiblingId = await seedRenamedProject(
+        primaryConnection,
+        primarySiblingRepo.path,
+        "Alpha Project",
+      );
+      secondaryDuplicateId = await seedRenamedProject(
+        secondaryConnection,
+        secondaryDupRepo.path,
+        duplicateLabel,
+      );
+
+      await provide({
+        primaryServerId: getServerId(),
+        secondaryHost: {
+          serverId: secondaryDaemon.serverId,
+          label: "Secondary Host",
+          port: secondaryDaemon.port,
+        },
+        primaryDuplicate: {
+          projectId: primaryDuplicateId,
+          path: primaryDupRepo.path,
+          setupCommand: "echo primary-duplicate-setup",
+        },
+        primarySibling: {
+          projectId: primarySiblingId,
+          name: "Alpha Project",
+          path: primarySiblingRepo.path,
+          setupCommand: "echo primary-alpha-setup",
+        },
+        secondaryDuplicate: {
+          projectId: secondaryDuplicateId,
+          path: secondaryDupRepo.path,
+          setupCommand: "echo secondary-duplicate-setup",
+        },
+        duplicateLabel,
+      });
+    } finally {
+      if (primaryDuplicateId) {
+        await primaryConnection.workspaceGit
+          .removeProject(primaryDuplicateId)
+          .catch(() => undefined);
+      }
+      if (primarySiblingId) {
+        await primaryConnection.workspaceGit.removeProject(primarySiblingId).catch(() => undefined);
+      }
+      if (secondaryDuplicateId) {
+        await secondaryConnection.workspaceGit
+          .removeProject(secondaryDuplicateId)
+          .catch(() => undefined);
+      }
+      await primaryConnection.close().catch(() => undefined);
+      await secondaryConnection.close().catch(() => undefined);
+      await secondaryDaemon.close().catch(() => undefined);
+      await primaryDupRepo.cleanup().catch(() => undefined);
+      await primarySiblingRepo.cleanup().catch(() => undefined);
+      await secondaryDupRepo.cleanup().catch(() => undefined);
+    }
+  },
+});
+
+dualHostTest.describe("Projects settings — list beside editor and confirmed removal (#640)", () => {
+  dualHostTest(
+    "wide desktop retains list beside editor, resize and compact drill-in preserve identity and draft",
+    async ({ page, dualHostProjects }) => {
+      const {
+        primaryServerId,
+        secondaryHost,
+        primaryDuplicate,
+        primarySibling,
+        secondaryDuplicate,
+        duplicateLabel,
+      } = dualHostProjects;
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await gotoAppShell(page);
+      await addConnectedHostAndReload(page, {
+        ...secondaryHost,
+        primaryLabel: "Primary Host",
+      });
+
+      await page.getByTestId("sidebar-settings").click();
+      await page.getByRole("button", { name: "Projects", exact: true }).click();
+      await expect(page).toHaveURL(buildProjectsSettingsRoute(primaryServerId));
+
+      await openProjectSettings(page, duplicateLabel);
+
+      // Wide desktop retains Settings nav + Project list + selected editor + Remove section.
+      await expect(page.getByTestId("settings-sidebar")).toBeVisible();
+      await expect(page.getByTestId("settings-host-section-projects")).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+      const listPane = page.getByTestId("project-list-pane");
+      await expect(listPane).toBeVisible();
+      const selectedRow = listPane.locator(`[data-project-id="${primaryDuplicate.projectId}"]`);
+      const siblingRow = listPane.locator(`[data-project-id="${primarySibling.projectId}"]`);
+      await expect(selectedRow).toHaveAttribute("aria-current", "page");
+      await expect(siblingRow).toBeVisible();
+      await expect(page.getByRole("textbox", { name: "Worktree setup commands" })).toHaveValue(
+        primaryDuplicate.setupCommand,
+      );
+      await expect(page.getByTestId("project-settings-danger-zone")).toBeVisible();
+      await expect(page.getByTestId("project-settings-remove-button")).toBeVisible();
+
+      // Edit a dirty draft and verify clicking the already-selected row keeps it intact.
+      await editWorktreeSetup(page, ["echo dirty-draft-primary"]);
+      await selectedRow.click();
+      await expect(page.getByRole("textbox", { name: "Worktree setup commands" })).toHaveValue(
+        "echo dirty-draft-primary",
+      );
+
+      // Resize wide -> compact -> wide preserves selected identity and dirty draft.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect(listPane).toBeHidden();
+      await expect(page.getByTestId("settings-sidebar")).toBeHidden();
+      await expect(page.getByRole("button", { name: "Back", exact: true })).toBeVisible();
+      await expect(page.getByRole("textbox", { name: "Worktree setup commands" })).toHaveValue(
+        "echo dirty-draft-primary",
+      );
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await expect(listPane).toBeVisible();
+      await expect(selectedRow).toHaveAttribute("aria-current", "page");
+      await expect(page.getByRole("textbox", { name: "Worktree setup commands" })).toHaveValue(
+        "echo dirty-draft-primary",
+      );
+
+      // Switching to the sibling project from the list beside the editor updates selection and form.
+      await siblingRow.click();
+      await expect(page).toHaveURL(
+        buildProjectSettingsRoute(primaryServerId, primarySibling.projectId),
+      );
+      await expect(siblingRow).toHaveAttribute("aria-current", "page");
+      await expect(page.getByRole("textbox", { name: "Worktree setup commands" })).toHaveValue(
+        primarySibling.setupCommand,
+      );
+
+      // Direct entry to Secondary Host's duplicate-label project at wide desktop.
+      await disableNextDefaultSeedReset(page);
+      await page.goto(
+        buildProjectSettingsRoute(secondaryHost.serverId, secondaryDuplicate.projectId),
+      );
+      await expect(page.getByRole("textbox", { name: "Worktree setup commands" })).toHaveValue(
+        secondaryDuplicate.setupCommand,
+        { timeout: 30_000 },
+      );
+      await expect(
+        page
+          .getByTestId("project-list-pane")
+          .locator(`[data-project-id="${secondaryDuplicate.projectId}"]`),
+      ).toHaveAttribute("aria-current", "page");
+
+      // Compact direct entry and Back returns to Secondary Host's project list with the entry intact.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await disableNextDefaultSeedReset(page);
+      await page.goto(
+        buildProjectSettingsRoute(secondaryHost.serverId, secondaryDuplicate.projectId),
+      );
+      await expect(page.getByRole("textbox", { name: "Worktree setup commands" })).toHaveValue(
+        secondaryDuplicate.setupCommand,
+        { timeout: 30_000 },
+      );
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await expect(page).toHaveURL(buildProjectsSettingsRoute(secondaryHost.serverId));
+      await expect(
+        page.locator(`[data-project-id="${secondaryDuplicate.projectId}"]`),
+      ).toBeVisible();
+    },
+  );
+
+  dualHostTest(
+    "confirmed removal preserves record and draft on cancel or refusal and only removes the confirmed host project",
+    async ({ page, dualHostProjects }) => {
+      const {
+        primaryServerId,
+        secondaryHost,
+        primaryDuplicate,
+        primarySibling,
+        secondaryDuplicate,
+        duplicateLabel,
+      } = dualHostProjects;
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const refusal = await installProjectRemoveRefusal(page, "Test removal refusal.");
+      await gotoAppShell(page);
+      await addConnectedHostAndReload(page, {
+        ...secondaryHost,
+        primaryLabel: "Primary Host",
+      });
+
+      await disableNextDefaultSeedReset(page);
+      await page.goto(buildProjectSettingsRoute(primaryServerId, primaryDuplicate.projectId));
+      await expect(page.getByRole("textbox", { name: "Worktree setup commands" })).toHaveValue(
+        primaryDuplicate.setupCommand,
+        { timeout: 30_000 },
+      );
+
+      // Edit a dirty draft before testing cancel and refusal.
+      await editWorktreeSetup(page, ["echo keep-draft-on-cancel-or-refusal"]);
+
+      // 1) Cancel confirmation keeps record and dirty draft intact.
+      const cancelConfirm = waitForConfirm(page);
+      await page.getByTestId("project-settings-remove-button").click();
+      const cancelPrompt = await cancelConfirm;
+      expect(cancelPrompt.message()).toContain("Remove project?");
+      expect(cancelPrompt.message()).toContain(duplicateLabel);
+      expect(cancelPrompt.message()).toContain("Primary Host");
+      await cancelPrompt.dismiss();
+
+      await expect(page).toHaveURL(
+        buildProjectSettingsRoute(primaryServerId, primaryDuplicate.projectId),
+      );
+      await expect(page.getByRole("textbox", { name: "Worktree setup commands" })).toHaveValue(
+        "echo keep-draft-on-cancel-or-refusal",
+      );
+      await expect(
+        page
+          .getByTestId("project-list-pane")
+          .locator(`[data-project-id="${primaryDuplicate.projectId}"]`),
+      ).toBeVisible();
+
+      // 2) Server refusal shows existing error toast and keeps record and dirty draft intact.
+      const refusedConfirm = waitForConfirm(page);
+      await page.getByTestId("project-settings-remove-button").click();
+      await (await refusedConfirm).accept();
+
+      await expect(page.getByTestId("app-toast-message")).toBeVisible();
+      await expect(page).toHaveURL(
+        buildProjectSettingsRoute(primaryServerId, primaryDuplicate.projectId),
+      );
+      await expect(page.getByRole("textbox", { name: "Worktree setup commands" })).toHaveValue(
+        "echo keep-draft-on-cancel-or-refusal",
+      );
+      await expect(
+        page
+          .getByTestId("project-list-pane")
+          .locator(`[data-project-id="${primaryDuplicate.projectId}"]`),
+      ).toBeVisible();
+
+      // 3) Confirmed removal removes ONLY Primary Host's duplicate project; sibling and Secondary Host's duplicate stay.
+      refusal.allowRemoval();
+      const acceptConfirm = waitForConfirm(page);
+      await page.getByTestId("project-settings-remove-button").click();
+      await (await acceptConfirm).accept();
+
+      await expect(page).toHaveURL(buildProjectsSettingsRoute(primaryServerId), {
+        timeout: 30_000,
+      });
+      await expect(page.locator(`[data-project-id="${primaryDuplicate.projectId}"]`)).toHaveCount(
+        0,
+      );
+      await expect(page.locator(`[data-project-id="${primarySibling.projectId}"]`)).toBeVisible();
+
+      // Files on disk for the removed project must not be deleted.
+      await expect(
+        access(path.join(primaryDuplicate.path, "byspace.json")),
+      ).resolves.toBeUndefined();
+
+      // Secondary Host's duplicate-label project must remain intact and editable.
+      await disableNextDefaultSeedReset(page);
+      await page.goto(
+        buildProjectSettingsRoute(secondaryHost.serverId, secondaryDuplicate.projectId),
+      );
+      await expect(page.getByRole("textbox", { name: "Worktree setup commands" })).toHaveValue(
+        secondaryDuplicate.setupCommand,
+        { timeout: 30_000 },
+      );
+    },
+  );
 });

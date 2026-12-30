@@ -27,7 +27,7 @@ import { type AgentHistoryHostError, useAgentHistory } from "@/screens/use-agent
 import { useDebouncedValue } from "@/lib/use-debounced-value";
 import { useImportSession } from "@/screens/use-import-session";
 import { useHosts } from "@/runtime/host-runtime";
-import { buildOpenProjectRoute } from "@/utils/host-routes";
+import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 
 /** Long enough that a typed word is one request, short enough to feel live. */
 const SEARCH_DEBOUNCE_MS = 200;
@@ -180,7 +180,7 @@ function SessionsScreenContent() {
   const showLoadError = isError && agents.length === 0;
 
   const handleBack = useCallback(() => {
-    router.navigate(buildOpenProjectRoute());
+    router.navigate(buildNewWorkspaceRoute());
   }, []);
 
   const handleClearSearch = useCallback(() => setSearchInput(""), []);

@@ -17,6 +17,8 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { ProjectIconView } from "@/projects/project-icon-view";
+import { confirmProjectRemoval, removalProblem } from "@/projects/project-removal-confirmation";
+import { canRemoveProjectInSettings, removeProjectFromHosts } from "@/projects/project-remove";
 import type {
   AgentSkillsStatus,
   BySpaceConfigRaw,
@@ -44,12 +46,15 @@ import type { ProjectEditFormSnapshot } from "@/projects/edit-form";
 import { useProjectIcons } from "@/projects/icons";
 import { createProjectIconTarget } from "@/projects/icon-target";
 import {
+  getHostRuntimeStore,
   useHostRuntimeConnection,
   useHostRuntimeIsConnected,
   useHostRuntimeSnapshot,
+  useHosts,
 } from "@/runtime/host-runtime";
 import { buildNewWorkspaceDraftKey, generateDraftId } from "@/stores/draft-keys";
 import { useDraftStore } from "@/stores/draft-store";
+import { useSessionStore } from "@/stores/session-store";
 import { useToast } from "@/contexts/toast-context";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import {
@@ -134,12 +139,23 @@ export interface ProjectSettingsScreenProps {
   showBackToProjects: boolean;
 }
 
+interface ActiveProjectTarget {
+  key: string;
+  project: ProjectSummary;
+  selectedHost: ProjectHostEntry;
+  connection: ProjectSettingsConnection;
+}
+
 export default function ProjectSettingsScreen({
   serverId,
   projectId,
   onBackToProjects,
   showBackToProjects,
 }: ProjectSettingsScreenProps) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const hosts = useHosts();
   const { projects } = useProjects();
   const project = useMemo(
     () => getProjectSummaryForHostProject(projects, serverId, projectId),
@@ -147,6 +163,7 @@ export default function ProjectSettingsScreen({
   );
   const selectedHost = getProjectHostEntry(project, serverId, projectId);
   const selectedSnapshot = useHostRuntimeSnapshot(serverId);
+  const permissions = useSessionStore((state) => state.sessions[serverId]?.serverInfo?.permissions);
   const isHostGone =
     Boolean(serverId) &&
     (selectedSnapshot?.connectionStatus === "offline" ||
@@ -157,8 +174,74 @@ export default function ProjectSettingsScreen({
     selectedHost?.isOnline === true &&
     selectedHost.serverId.trim().length > 0 &&
     selectedHost.repoRoot.trim().length > 0;
+  const targetKey = `${serverId}:${projectId}`;
+  const liveTarget = useMemo<ActiveProjectTarget | null>(
+    () =>
+      project && selectedHost && connection && canEdit
+        ? { key: targetKey, project, selectedHost, connection }
+        : null,
+    [canEdit, connection, project, selectedHost, targetKey],
+  );
 
-  if (!project || !selectedHost || !connection || !canEdit) {
+  // Hold the current target while removal is in flight or unwinding so a live
+  // project-removal broadcast does not flash NoEditableTarget before navigation settles.
+  const [removalHold, setRemovalHold] = useState<{
+    target: ActiveProjectTarget;
+    done: boolean;
+  } | null>(null);
+  const [isRemoving, setIsRemoving] = useState(false);
+  const removingRef = useRef(false);
+
+  const heldTarget = removalHold?.target.key === targetKey ? removalHold : null;
+  const shownTarget = liveTarget ?? heldTarget?.target ?? null;
+
+  const canRemoveProject =
+    shownTarget !== null && canRemoveProjectInSettings(shownTarget.project.viewKey, permissions);
+
+  const handleRemoveProject = useCallback(() => {
+    if (removingRef.current || !liveTarget || !canRemoveProject) return;
+    const captured = liveTarget;
+    removingRef.current = true;
+    setIsRemoving(true);
+    setRemovalHold({ target: captured, done: false });
+    const hostName = (id: string) => hosts.find((host) => host.serverId === id)?.label ?? id;
+
+    void (async () => {
+      try {
+        const outcome = await removeProjectFromHosts({
+          targets: [
+            {
+              serverId: captured.selectedHost.serverId,
+              projectId: captured.selectedHost.projectId,
+            },
+          ],
+          confirm: confirmProjectRemoval(captured.selectedHost.projectName, hostName),
+          getDaemonConnection: (id) => getHostRuntimeStore().getDaemonConnection(id),
+        });
+        const problem = removalProblem(outcome, hostName);
+        if (problem) toast.error(problem);
+        if (outcome.kind === "removed" || outcome.kind === "incomplete") {
+          setRemovalHold((current) =>
+            current?.target.key === captured.key ? { target: captured, done: true } : current,
+          );
+          void queryClient.invalidateQueries({ queryKey: ["projects"] });
+          onBackToProjects();
+        } else {
+          setRemovalHold((current) => (current?.target.key === captured.key ? null : current));
+        }
+      } catch (error) {
+        setRemovalHold((current) => (current?.target.key === captured.key ? null : current));
+        toast.error(
+          error instanceof Error ? error.message : t("sidebar.project.toasts.removeFailed"),
+        );
+      } finally {
+        removingRef.current = false;
+        setIsRemoving(false);
+      }
+    })();
+  }, [canRemoveProject, hosts, liveTarget, onBackToProjects, queryClient, t, toast]);
+
+  if (!shownTarget) {
     return (
       <NoEditableTarget
         onBackToProjects={onBackToProjects}
@@ -169,10 +252,13 @@ export default function ProjectSettingsScreen({
 
   return (
     <ProjectSettingsBody
-      project={project}
-      selectedHost={selectedHost}
-      connection={connection}
+      project={shownTarget.project}
+      selectedHost={shownTarget.selectedHost}
+      connection={shownTarget.connection}
       isHostGone={isHostGone}
+      canRemoveProject={canRemoveProject}
+      isRemoving={isRemoving || Boolean(heldTarget?.done)}
+      onRemoveProject={handleRemoveProject}
       onBackToProjects={onBackToProjects}
       showBackToProjects={showBackToProjects}
     />
@@ -515,6 +601,9 @@ interface ProjectSettingsBodyProps {
   selectedHost: ProjectHostEntry;
   connection: ProjectSettingsConnection;
   isHostGone: boolean;
+  canRemoveProject: boolean;
+  isRemoving: boolean;
+  onRemoveProject: () => void;
   onBackToProjects: () => void;
   showBackToProjects: boolean;
 }
@@ -524,6 +613,9 @@ function ProjectSettingsBody({
   selectedHost,
   connection,
   isHostGone,
+  canRemoveProject,
+  isRemoving,
+  onRemoveProject,
   onBackToProjects,
   showBackToProjects,
 }: ProjectSettingsBodyProps) {
@@ -598,7 +690,10 @@ function ProjectSettingsBody({
             projectName={selectedHost.projectName}
             projectViewKey={project.viewKey}
           />
-          <span className="shrink truncate text-sm leading-[normal] font-medium text-foreground">
+          <span
+            data-testid="project-settings-title"
+            className="shrink truncate text-sm leading-[normal] font-medium text-foreground"
+          >
             {selectedHost.projectName}
           </span>
           <Button
@@ -644,7 +739,57 @@ function ProjectSettingsBody({
         onBackToProjects,
         showBackToProjects,
       })}
+
+      {canRemoveProject && !readQuery.isLoading && !isHostGone ? (
+        <div className="mt-6">
+          <ProjectDangerZone
+            removing={isRemoving}
+            disabled={isHostGone}
+            onRemove={onRemoveProject}
+          />
+        </div>
+      ) : null}
     </div>
+  );
+}
+
+function ProjectDangerZone({
+  removing,
+  disabled,
+  onRemove,
+}: {
+  removing: boolean;
+  disabled: boolean;
+  onRemove: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <SettingsSection
+      title={t("settings.project.dangerZone")}
+      testID="project-settings-danger-zone"
+      flush
+    >
+      <ItemGroup>
+        <Item variant="outline">
+          <ItemContent>
+            <ItemTitle>{t("sidebar.project.actions.remove")}</ItemTitle>
+            <ItemDescription>{t("settings.project.removeHint")}</ItemDescription>
+          </ItemContent>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onRemove}
+            disabled={removing || disabled}
+            data-testid="project-settings-remove-button"
+          >
+            {removing ? <Spinner data-icon="inline-start" /> : null}
+            {removing
+              ? t("sidebar.project.actions.removing")
+              : t("sidebar.project.confirmations.removeConfirm")}
+          </Button>
+        </Item>
+      </ItemGroup>
+    </SettingsSection>
   );
 }
 

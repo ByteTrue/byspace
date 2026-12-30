@@ -384,9 +384,9 @@ export function buildSchedulesRoute() {
   return "/schedules" as const;
 }
 
+/** Legacy open-project intents now enter the canonical, host-scoped workspace composer. */
 export function buildOpenProjectRoute(serverId?: string) {
-  if (serverId) return `/open-project?${new URLSearchParams({ serverId })}` as const;
-  return "/open-project" as const;
+  return buildNewWorkspaceRoute({ serverId });
 }
 
 interface NewWorkspaceRouteOptions {
@@ -430,7 +430,7 @@ export function buildNewWorkspaceRoute(options: NewWorkspaceRouteOptions = {}) {
 
 export type KnownHostRouteResolution =
   | { kind: "render" }
-  | { kind: "redirect"; href: ReturnType<typeof buildOpenProjectRoute> | "/welcome" };
+  | { kind: "redirect"; href: ReturnType<typeof buildNewWorkspaceRoute> | "/welcome" };
 
 export function resolveKnownHostRoute(input: {
   routeServerId: string | null | undefined;
@@ -441,8 +441,9 @@ export function resolveKnownHostRoute(input: {
     return { kind: "render" };
   }
 
-  if (input.hosts.length > 0) {
-    return { kind: "redirect", href: buildOpenProjectRoute() };
+  const fallbackServerId = input.hosts[0]?.serverId;
+  if (fallbackServerId) {
+    return { kind: "redirect", href: buildNewWorkspaceRoute({ serverId: fallbackServerId }) };
   }
 
   return { kind: "redirect", href: "/welcome" };

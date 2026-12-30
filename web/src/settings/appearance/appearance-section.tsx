@@ -58,7 +58,6 @@ import {
   DropdownMenuTrigger,
 } from "@/ui/dropdown-menu";
 import { keepFocusElsewhere } from "@/platform/menu-focus";
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
 
 function selectOnFocus(event: FocusEvent<HTMLInputElement>): void {
   event.currentTarget.select();
@@ -147,11 +146,10 @@ function TerminalAppearanceRow({ value, onChange }: TerminalAppearanceRowProps) 
   const { t } = useTranslation();
   const selectedLabel = getTerminalAppearanceLabel(t, value);
   return (
-    <Item variant="outline">
-      <ItemContent>
-        <ItemTitle>{t("settings.appearance.terminal.title")}</ItemTitle>
-        <ItemDescription>{t("settings.appearance.terminal.hint")}</ItemDescription>
-      </ItemContent>
+    <SettingsRow
+      label={t("settings.appearance.terminal.title")}
+      hint={t("settings.appearance.terminal.hint")}
+    >
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
@@ -182,7 +180,7 @@ function TerminalAppearanceRow({ value, onChange }: TerminalAppearanceRowProps) 
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
-    </Item>
+    </SettingsRow>
   );
 }
 
@@ -306,11 +304,7 @@ function FontFamilyRow({
   }, [onChangeDraft, value]);
 
   return (
-    <Item variant="outline">
-      <ItemContent>
-        <ItemTitle>{title}</ItemTitle>
-        <ItemDescription>{hint}</ItemDescription>
-      </ItemContent>
+    <SettingsRow label={title} hint={hint}>
       <Input
         defaultValue={draft}
         onChange={handleChangeDraftInput}
@@ -320,10 +314,10 @@ function FontFamilyRow({
         autoCapitalize="none"
         autoCorrect="off"
         spellCheck={false}
-        className="max-w-[380px] shrink grow text-left text-xs"
+        className="w-full min-w-0 max-w-[380px] text-left text-xs sm:w-[260px] md:w-[320px]"
         aria-label={accessibilityLabel}
       />
-    </Item>
+    </SettingsRow>
   );
 }
 
@@ -355,11 +349,7 @@ function FontSizeRow({
     [onChangeDraft],
   );
   return (
-    <Item variant="outline">
-      <ItemContent>
-        <ItemTitle>{title}</ItemTitle>
-        <ItemDescription>{hint}</ItemDescription>
-      </ItemContent>
+    <SettingsRow label={title} hint={hint}>
       <div className="flex flex-row items-center gap-2">
         <Input
           defaultValue={draft}
@@ -373,7 +363,7 @@ function FontSizeRow({
         />
         <span className="text-sm text-muted-foreground">px</span>
       </div>
-    </Item>
+    </SettingsRow>
   );
 }
 
@@ -412,11 +402,10 @@ function SyntaxRow({ value, onChange }: SyntaxRowProps) {
   const { t } = useTranslation();
   const selectedLabel = syntaxLabelForId(value);
   return (
-    <Item variant="outline">
-      <ItemContent>
-        <ItemTitle>{t("settings.appearance.syntax.highlightTheme")}</ItemTitle>
-        <ItemDescription>{t("settings.appearance.syntax.highlightThemeHint")}</ItemDescription>
-      </ItemContent>
+    <SettingsRow
+      label={t("settings.appearance.syntax.highlightTheme")}
+      hint={t("settings.appearance.syntax.highlightThemeHint")}
+    >
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
@@ -446,7 +435,7 @@ function SyntaxRow({ value, onChange }: SyntaxRowProps) {
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
-    </Item>
+    </SettingsRow>
   );
 }
 
@@ -538,7 +527,7 @@ export function ChatSection() {
 
   return (
     <SettingsSection title={t("settings.appearance.detailLevel.title")} trailing={presets}>
-      <SettingsCard className="gap-0 overflow-hidden rounded-lg border border-border bg-card [&_[data-slot=item-description]]:line-clamp-none [&_[data-slot=item-description]]:mt-1 [&_[data-slot=item-description]]:text-xs [&_[data-slot=item-description]]:leading-[17px] [&_[data-slot=item-title]]:font-normal [&>[data-slot=item]]:gap-0 [&>[data-slot=item]]:p-4 [&_[data-slot=switch]]:max-md:h-[26px] [&_[data-slot=switch]]:max-md:w-11 [&_[data-slot=switch-thumb]]:max-md:size-[22px] [&_[data-slot=switch-thumb][data-state=checked]]:max-md:translate-x-5 [&>[data-slot=item]]:flex-nowrap [&>[data-slot=item]]:rounded-none [&>[data-slot=item]]:border-x-0 [&>[data-slot=item]]:border-t-0 [&>[data-slot=item]:last-child]:border-b-0">
+      <SettingsCard className="[&_[data-slot=switch]]:max-md:h-[26px] [&_[data-slot=switch]]:max-md:w-11 [&_[data-slot=switch-thumb]]:max-md:size-[22px] [&_[data-slot=switch-thumb][data-state=checked]]:max-md:translate-x-5">
         <SettingsSwitch
           label={t("settings.general.autoExpandReasoning.label")}
           hint={t("settings.general.autoExpandReasoning.description")}
@@ -720,16 +709,16 @@ export function AppearanceSection() {
     <div className="flex flex-col">
       <SettingsSection title={t("settings.appearance.theme.title")}>
         <ThemePicker value={settings.theme} onChange={handleThemeChange} />
-        <ItemGroup>
+        <SettingsCard testID="appearance-terminal-card">
           <TerminalAppearanceRow
             value={settings.terminalAppearance}
             onChange={handleTerminalAppearanceChange}
           />
-        </ItemGroup>
+        </SettingsCard>
       </SettingsSection>
 
       <SettingsSection title={t("settings.appearance.fonts.title")}>
-        <ItemGroup>
+        <SettingsCard testID="appearance-fonts-card">
           <FontFamilyRow
             title={t("settings.appearance.fonts.interfaceFont")}
             hint={t("settings.appearance.fonts.interfaceFontHint")}
@@ -774,7 +763,7 @@ export function AppearanceSection() {
             onChangeDraft={handleCodeSizeChange}
             onCommit={commitCodeSize}
           />
-        </ItemGroup>
+        </SettingsCard>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.layout.title")}>
         <SettingsCard>
@@ -782,9 +771,9 @@ export function AppearanceSection() {
         </SettingsCard>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.syntax.title")}>
-        <ItemGroup>
+        <SettingsCard testID="appearance-syntax-card">
           <SyntaxRow value={settings.syntaxTheme} onChange={handleSyntaxThemeChange} />
-        </ItemGroup>
+        </SettingsCard>
         <div className="mt-4">
           <AppearancePreview overrides={previewOverrides} />
         </div>

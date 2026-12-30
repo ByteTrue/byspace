@@ -21,9 +21,7 @@ async function expectReadable(description: Locator, control: Locator) {
   expect(overflow).toEqual({ horizontal: 0, vertical: 0 });
 }
 
-test("Chat and Tools & skills show the complete consequence beside each control", async ({
-  page,
-}) => {
+test("Chat and Daemon show the complete consequence beside each control", async ({ page }) => {
   const workspace = await seedWorkspace({ repoPrefix: "settings-explanations-" });
   try {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -51,7 +49,7 @@ test("Chat and Tools & skills show the complete consequence beside each control"
     await expectReadable(page.getByText(/sending a message adds it to the queue\.$/), send);
     await page.setViewportSize({ width: 390, height: 844 });
     await goBackInSettings(page);
-    await openSettingsHostSection(page, getServerId(), "tools");
+    await openSettingsHostSection(page, getServerId(), "daemon");
     const cleanup = page.getByTestId("idle-runtime-cleanup-switch");
     await expect(cleanup).toBeEnabled();
     await cleanup.scrollIntoViewIfNeeded();

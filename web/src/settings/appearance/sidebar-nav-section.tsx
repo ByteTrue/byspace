@@ -20,7 +20,7 @@ import { SIDEBAR_NAV_ICONS } from "@/sidebar-nav/use-sidebar-nav-entries";
 import { useSidebarNavItems } from "@/sidebar-nav/use-sidebar-nav-items";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { withTheme } from "@/app/theme-object";
-import { Item, ItemGroup, ItemTitle } from "@/ui/item";
+import { SettingsCard, SettingsRow } from "@/components/settings";
 import { ButtonGroup } from "@/ui/button-group";
 
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
@@ -89,13 +89,18 @@ function SidebarNavRow({
     [item.key, onSetVisible],
   );
 
+  const leading = useMemo(
+    () => <ThemedNavIcon Icon={navItemIcon(item)} themeProps={mutedColorMapping} />,
+    [item],
+  );
+  const shortcut = useMemo(() => <NavItemShortcut item={item} />, [item]);
   return (
-    <Item variant="outline" className="gap-2" data-testid={`sidebar-nav-item-${item.key}`}>
-      <div className="flex flex-1 flex-row items-center gap-2">
-        <ThemedNavIcon Icon={navItemIcon(item)} themeProps={mutedColorMapping} />
-        <ItemTitle className="truncate">{label}</ItemTitle>
-        <NavItemShortcut item={item} />
-      </div>
+    <SettingsRow
+      testID={`sidebar-nav-item-${item.key}`}
+      label={label}
+      leading={leading}
+      labelAccessory={shortcut}
+    >
       <div className="flex flex-row items-center gap-3">
         {reorderable ? (
           <>
@@ -115,7 +120,7 @@ function SidebarNavRow({
             </Toggle>
             <ButtonGroup>
               <Button
-                variant="outline"
+                variant="ghost"
                 size="icon-xs"
                 onClick={handleMoveUp}
                 aria-label={t("settings.appearance.sidebar.moveUp")}
@@ -125,7 +130,7 @@ function SidebarNavRow({
                 {moveUpIcon}
               </Button>
               <Button
-                variant="outline"
+                variant="ghost"
                 size="icon-xs"
                 onClick={handleMoveDown}
                 aria-label={t("settings.appearance.sidebar.moveDown")}
@@ -144,7 +149,7 @@ function SidebarNavRow({
           data-testid={`sidebar-nav-toggle-${item.key}`}
         />
       </div>
-    </Item>
+    </SettingsRow>
   );
 }
 
@@ -165,7 +170,7 @@ export function SidebarNavSection(): ReactElement {
       info={t("settings.appearance.sidebar.description")}
       testID="sidebar-nav-section"
     >
-      <ItemGroup>
+      <SettingsCard>
         {items.map((item) => (
           <SidebarNavRow
             key={item.key}
@@ -177,7 +182,7 @@ export function SidebarNavSection(): ReactElement {
             onSetVisible={setVisible}
           />
         ))}
-      </ItemGroup>
+      </SettingsCard>
     </SettingsSection>
   );
 }

@@ -11,9 +11,9 @@ import type {
   DaemonUpdateState,
   SessionOutboundMessage,
 } from "@/protocol/messages";
+import { SettingsCard, SettingsRow } from "@/components/settings";
 import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
 import { Button } from "@/ui/button";
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
 
 /** The daemon calls this card makes. `DaemonConnection` is the production adapter. */
 export interface DaemonUpdateConnection {
@@ -271,13 +271,9 @@ export function DaemonUpdateCard({ serverId, connection, isConnected }: DaemonUp
   const failure = progress || reconciling ? null : resolveFailure(t, action, state);
 
   return (
-    <ItemGroup data-testid="host-page-update-card">
-      <Item variant="outline">
-        <ItemContent>
-          <ItemTitle>{t("settings.host.daemon.update.title")}</ItemTitle>
-          <ItemDescription>{description}</ItemDescription>
-        </ItemContent>
-        <div className="flex flex-row items-center gap-2">
+    <SettingsCard testID="host-page-update-card">
+      <SettingsRow label={t("settings.host.daemon.update.title")} hint={description}>
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <span className="text-xs text-muted-foreground" data-testid="host-page-update-version">
             {state?.currentVersion ?? ""}
           </span>
@@ -306,9 +302,9 @@ export function DaemonUpdateCard({ serverId, connection, isConnected }: DaemonUp
             {progress ? checkingLabel(t, progress) : t("settings.host.daemon.update.check")}
           </Button>
         </div>
-      </Item>
+      </SettingsRow>
       {failure ? (
-        <div className="mx-4 mb-4">
+        <div className="p-4">
           <Alert variant="destructive" data-testid="host-page-update-error">
             <CircleAlert />
             <AlertTitle>{failure.title}</AlertTitle>
@@ -316,6 +312,6 @@ export function DaemonUpdateCard({ serverId, connection, isConnected }: DaemonUp
           </Alert>
         </div>
       ) : null}
-    </ItemGroup>
+    </SettingsCard>
   );
 }

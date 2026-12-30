@@ -316,4 +316,58 @@ describe("ProjectsScreen", () => {
     const html = container?.innerHTML.toLowerCase() ?? "";
     expect(html).not.toContain("checkout");
   });
+
+  it("highlights only the selected projectId even when two projects share the same label", () => {
+    setProjectsState({
+      projects: [
+        project({
+          viewKey: "local:/tmp/shared-1",
+          projectName: "Shared",
+          hosts: [
+            hostEntry({
+              serverId: "host-a",
+              projectId: "prj_1",
+              projectName: "Shared",
+              repoRoot: "/tmp/shared-1",
+            }),
+          ],
+        }),
+        project({
+          viewKey: "local:/tmp/shared-2",
+          projectName: "Shared",
+          hosts: [
+            hostEntry({
+              serverId: "host-a",
+              projectId: "prj_2",
+              projectName: "Shared",
+              repoRoot: "/tmp/shared-2",
+            }),
+          ],
+        }),
+      ],
+    });
+
+    act(() => {
+      root?.render(<ProjectsScreen serverId="host-a" selectedProjectId="prj_2" />);
+    });
+
+    const firstRow = findRow(container!, "local:/tmp/shared-1");
+    const secondRow = findRow(container!, "local:/tmp/shared-2");
+    expect(firstRow.getAttribute("aria-current")).toBeNull();
+    expect(secondRow.getAttribute("aria-current")).toBe("page");
+    expect(secondRow.getAttribute("data-project-id")).toBe("prj_2");
+
+    // Clicking the already-selected row is a no-op so it does not disturb an open draft.
+    act(() => {
+      secondRow.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    expect(push).not.toHaveBeenCalled();
+
+    // Clicking the other duplicate-label row navigates to its own projectId.
+    act(() => {
+      firstRow.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    });
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(push).toHaveBeenCalledWith("/settings/hosts/host-a/projects/prj_1");
+  });
 });

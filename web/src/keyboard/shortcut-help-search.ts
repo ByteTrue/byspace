@@ -59,11 +59,13 @@ export function filterShortcutHelpSections({
   query,
   translate,
   shortcutOs,
+  keepRowIds,
 }: {
   sections: readonly KeyboardShortcutHelpSection[];
   query: string;
   translate: TranslateHelpKey;
   shortcutOs: ShortcutOs;
+  keepRowIds?: ReadonlySet<string>;
 }): KeyboardShortcutHelpSection[] {
   const normalizedQuery = query.trim().toLocaleLowerCase();
   if (!normalizedQuery) return [...sections];
@@ -74,6 +76,7 @@ export function filterShortcutHelpSections({
     }
 
     const rows = section.rows.filter((row) => {
+      if (keepRowIds?.has(row.id)) return true;
       const searchText = [
         translate(row.labelKey),
         row.noteKey ? translate(row.noteKey) : row.note,

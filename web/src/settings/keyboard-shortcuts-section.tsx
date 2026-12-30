@@ -1,5 +1,5 @@
 import { MoreHorizontal, Pencil, Undo2, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
 import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-overrides";
@@ -28,6 +28,8 @@ import {
 } from "@/ui/dropdown-menu";
 import type { ShortcutKey } from "@/lib/format-shortcut";
 import { getShortcutOs } from "@/lib/shortcut-platform";
+import { SearchField } from "@/widgets/search-field";
+import { filterShortcutHelpSections } from "@/keyboard/shortcut-help-search";
 import { Shortcut } from "@/widgets/shortcut";
 
 const EMPTY_CAPTURED_COMBOS: string[] = [];
@@ -185,7 +187,7 @@ function ShortcutRow({
   }, [bindingId, onRemoveOverride]);
 
   return (
-    <SettingsRow label={t(row.labelKey)}>
+    <SettingsRow label={t(row.labelKey)} hint={row.noteKey ? t(row.noteKey) : row.note}>
       <div className="flex items-center gap-2">
         <div className="flex flex-col items-end">
           <ShortcutRowKeys
@@ -244,7 +246,46 @@ export function KeyboardShortcutsSection() {
   const setCapturingShortcut = useKeyboardShortcutsStore((s) => s.setCapturingShortcut);
 
   const isMac = getShortcutOs() === "mac";
-  const sections = buildKeyboardShortcutHelpSections({ isMac });
+  const searchRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const [search, setSearch] = useState({ query: "", held: new Set<string>(), height: 0 });
+  const resultsStyle = useMemo(() => ({ minHeight: search.height }), [search.height]);
+  const sections = useMemo(() => {
+    const help = buildKeyboardShortcutHelpSections({ isMac });
+    for (const section of help) {
+      for (const row of section.rows) {
+        row.chord = resolveShortcutKeysForAction(row.id, overrides, { isMac });
+      }
+    }
+    return help;
+  }, [isMac, overrides]);
+  const filter = useCallback(
+    (query: string, keepRowIds?: ReadonlySet<string>) =>
+      filterShortcutHelpSections({
+        sections,
+        query,
+        shortcutOs: getShortcutOs(),
+        translate: t,
+        keepRowIds,
+      }),
+    [sections, t],
+  );
+  const visibleSections = useMemo(() => filter(search.query, search.held), [filter, search]);
+  // A key search must keep the edited row visible after its binding changes.
+  const handleSearch = useCallback(
+    (query: string) => {
+      const held = new Set(
+        query.trim() ? filter(query).flatMap((section) => section.rows.map((row) => row.id)) : [],
+      );
+      const height = resultsRef.current?.offsetHeight ?? 0;
+      setSearch((previous) => ({
+        query,
+        held,
+        height: query.trim() ? previous.height || height : 0,
+      }));
+    },
+    [filter],
+  );
 
   const cancelCapture = useCallback(() => {
     setCapturedCombos([]);
@@ -255,6 +296,7 @@ export function KeyboardShortcutsSection() {
 
   const startCapture = useCallback(
     (bindingId: string) => {
+      searchRef.current?.blur();
       setCapturedCombos([]);
       setHeldModifiers(null);
       setCapturingBindingId(bindingId);
@@ -325,46 +367,63 @@ export function KeyboardShortcutsSection() {
 
   return (
     <div className="flex flex-col gap-6">
-      {sections.map(function (section, sectionIndex) {
-        return (
-          <SettingsSection
-            key={section.id}
-            title={t(section.titleKey)}
-            trailing={sectionIndex === 0 ? resetAllButton : undefined}
-          >
-            <SettingsCard>
-              {section.rows.map(function (row) {
-                const platform = { isMac };
-                const bindingId = getBindingIdForAction(row.id, platform);
-                const displayChord = resolveShortcutKeysForAction(row.id, overrides, platform);
-                const hasOverride = bindingId !== null && bindingId in overrides;
-                const hasDefault = getDefaultKeysForAction(row.id, platform) !== null;
+      <div className="flex items-center justify-between gap-2" onFocus={cancelCapture}>
+        <SearchField
+          ref={searchRef}
+          value={search.query}
+          onChangeText={handleSearch}
+          placeholder={t("settings.shortcuts.searchPlaceholder")}
+          clearAccessibilityLabel={t("settings.shortcuts.clearSearch")}
+          clearOnEscape
+          testID="shortcuts-search"
+        />
+        {resetAllButton}
+      </div>
+      <div ref={resultsRef} className="flex flex-col gap-6" style={resultsStyle}>
+        {visibleSections.length === 0 ? (
+          <SettingsCard>
+            <p className="px-4 py-6 text-sm text-muted-foreground">
+              {t("settings.shortcuts.noSearchMatches", { query: search.query.trim() })}
+            </p>
+          </SettingsCard>
+        ) : null}
+        {visibleSections.map(function (section) {
+          return (
+            <SettingsSection key={section.id} title={t(section.titleKey)}>
+              <SettingsCard>
+                {section.rows.map(function (row) {
+                  const platform = { isMac };
+                  const bindingId = getBindingIdForAction(row.id, platform);
+                  const displayChord = row.chord;
+                  const hasOverride = bindingId !== null && bindingId in overrides;
+                  const hasDefault = getDefaultKeysForAction(row.id, platform) !== null;
 
-                return (
-                  <ShortcutRow
-                    key={row.id}
-                    row={row}
-                    bindingId={bindingId}
-                    displayChord={displayChord}
-                    hasOverride={hasOverride}
-                    hasDefault={hasDefault}
-                    isCapturing={capturingBindingId === bindingId}
-                    capturedCombos={
-                      capturingBindingId === bindingId ? capturedCombos : EMPTY_CAPTURED_COMBOS
-                    }
-                    heldModifiers={capturingBindingId === bindingId ? heldModifiers : null}
-                    onStartCapture={startCapture}
-                    onSaveCapture={saveCapture}
-                    onCancelCapture={cancelCapture}
-                    onClearOverride={handleClearOverride}
-                    onRemoveOverride={handleRemoveOverride}
-                  />
-                );
-              })}
-            </SettingsCard>
-          </SettingsSection>
-        );
-      })}
+                  return (
+                    <ShortcutRow
+                      key={row.id}
+                      row={row}
+                      bindingId={bindingId}
+                      displayChord={displayChord}
+                      hasOverride={hasOverride}
+                      hasDefault={hasDefault}
+                      isCapturing={capturingBindingId === bindingId}
+                      capturedCombos={
+                        capturingBindingId === bindingId ? capturedCombos : EMPTY_CAPTURED_COMBOS
+                      }
+                      heldModifiers={capturingBindingId === bindingId ? heldModifiers : null}
+                      onStartCapture={startCapture}
+                      onSaveCapture={saveCapture}
+                      onCancelCapture={cancelCapture}
+                      onClearOverride={handleClearOverride}
+                      onRemoveOverride={handleRemoveOverride}
+                    />
+                  );
+                })}
+              </SettingsCard>
+            </SettingsSection>
+          );
+        })}
+      </div>
     </div>
   );
 }

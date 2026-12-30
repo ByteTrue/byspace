@@ -14,6 +14,7 @@ import { McpHubSettings } from "@/mcp-hub/settings";
 import { McpServerSettings } from "@/mcp-server/settings-page";
 import { HostUsageSection } from "@/provider-settings/host-usage-section";
 import {
+  ProviderHeaderAddButton,
   ProviderList,
   ProviderRefreshButton,
   useProviderListRefresh,
@@ -58,6 +59,8 @@ import {
   useHosts,
   type ActiveConnection,
 } from "@/runtime/host-runtime";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { SettingsCard, SettingsRow } from "@/components/settings";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { useSessionStore } from "@/stores/session-store";
 import type { HostProfile } from "@/types/host-connection";
@@ -67,7 +70,7 @@ import type { Theme } from "@/styles/theme";
 import { restartDaemonFromSettings } from "@/settings/daemon-restart";
 import { useThemeObject } from "@/app/theme-object";
 import { showAlert } from "@/platform/alert";
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
+import { ItemGroup } from "@/ui/item";
 
 export { ConnectionsSection } from "@/settings/connections-section";
 
@@ -398,7 +401,6 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
           <SettingsSection title={t("settings.host.tools.systemPromptSectionTitle")}>
             <AppendSystemPromptCard serverId={serverId} />
           </SettingsSection>
-          <IdleRuntimeCleanupSection serverId={serverId} />
         </DaemonConfigGate>
       ) : (
         <ItemGroup className="items-center p-4">
@@ -407,7 +409,6 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
           </span>
         </ItemGroup>
       )}
-      <RestartRecoverySection key={serverId} serverId={serverId} />
       <AgentSkillsSection serverId={serverId} />
     </div>
   );
@@ -496,14 +497,31 @@ interface HostProvidersPageProps {
 export function HostProvidersPage({ serverId, selectedProviderId }: HostProvidersPageProps) {
   const { t } = useTranslation();
   const host = useHostProfile(serverId);
+  const compact = useIsCompactFormFactor();
   const refresh = useProviderListRefresh(serverId);
+  const [addOpenForServer, setAddOpenForServer] = useState<string | null>(null);
+  const addOpen = addOpenForServer === serverId;
+  const openAdd = useCallback(() => setAddOpenForServer(serverId), [serverId]);
+  const handleAddOpenChange = useCallback(
+    (open: boolean) => setAddOpenForServer(open ? serverId : null),
+    [serverId],
+  );
   const openProvider = useCallback(
     (providerId: string) => openProviderSettings(serverId, providerId),
     [serverId],
   );
   const trailing = useMemo(
-    () => <ProviderRefreshButton refresh={refresh} form="icon" />,
-    [refresh],
+    () => (
+      <div className="flex items-center gap-1.5">
+        <ProviderRefreshButton refresh={refresh} form="icon" />
+        <ProviderHeaderAddButton
+          serverId={serverId}
+          onPress={openAdd}
+          iconOnly={Boolean(selectedProviderId)}
+        />
+      </div>
+    ),
+    [openAdd, refresh, selectedProviderId, serverId],
   );
 
   if (!host) {
@@ -513,17 +531,26 @@ export function HostProvidersPage({ serverId, selectedProviderId }: HostProvider
   return (
     <div className="flex flex-col">
       <HostConnectionError serverId={serverId} />
-      <SettingsSection
-        title={t("settings.providers.title")}
-        trailing={trailing}
-        testID="providers-section"
-      >
+      <div data-testid="providers-section">
+        <div className="mb-6 flex items-center justify-between gap-2">
+          {!compact && (
+            <h1
+              data-testid="settings-detail-header-title"
+              className="ml-1 min-w-0 truncate text-[26px] leading-8 font-medium tracking-tight"
+            >
+              {t("settings.hostSections.providers")}
+            </h1>
+          )}
+          <div className="ml-auto">{trailing}</div>
+        </div>
         <ProviderList
           serverId={serverId}
           selectedProviderId={selectedProviderId}
           onSelectProvider={openProvider}
+          addOpen={addOpen}
+          onAddOpenChange={handleAddOpenChange}
         />
-      </SettingsSection>
+      </div>
     </div>
   );
 }
@@ -573,13 +600,21 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
     <div className="flex flex-col">
       <HostStatusBadges serverId={serverId} />
       <HostConnectionError serverId={serverId} />
-      <DaemonUpdateCard
-        serverId={serverId}
-        connection={daemonConnection}
-        isConnected={isConnected}
-      />
+      <SettingsSection>
+        <DaemonUpdateCard
+          serverId={serverId}
+          connection={daemonConnection}
+          isConnected={isConnected}
+        />
+      </SettingsSection>
       <DaemonConfigGate serverId={serverId}>
         <DaemonLifecycleSection serverId={serverId} />
+        <SettingsSection title={t("settings.host.daemon.runtimeTitle")}>
+          <SettingsCard key={serverId} testID="host-page-runtime-card">
+            <RestartRecoverySection serverId={serverId} />
+            <IdleRuntimeCleanupSection serverId={serverId} />
+          </SettingsCard>
+        </SettingsSection>
       </DaemonConfigGate>
       <SettingsSection title={t("settings.host.daemon.dangerZone")}>
         <RestartDaemonCard host={host} />
@@ -727,12 +762,11 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
   );
 
   return (
-    <ItemGroup data-testid="host-page-restart-card">
-      <Item variant="outline">
-        <ItemContent>
-          <ItemTitle>{t("settings.host.daemon.restart.title")}</ItemTitle>
-          <ItemDescription>{t("settings.host.daemon.restart.hint")}</ItemDescription>
-        </ItemContent>
+    <SettingsCard testID="host-page-restart-card">
+      <SettingsRow
+        label={t("settings.host.daemon.restart.title")}
+        hint={t("settings.host.daemon.restart.hint")}
+      >
         <Button
           variant="outline"
           size="sm"
@@ -745,8 +779,8 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
             ? t("settings.host.daemon.restart.restarting")
             : t("settings.host.daemon.restart.confirm")}
         </Button>
-      </Item>
-    </ItemGroup>
+      </SettingsRow>
+    </SettingsCard>
   );
 }
 
@@ -772,22 +806,16 @@ function AutoArchiveMergedWorkspacesCard({ serverId }: { serverId: string }) {
   if (!isConnected) return null;
 
   return (
-    <ItemGroup data-testid="host-page-auto-archive-merged-workspaces-card">
-      <Item variant="outline">
-        <ItemContent>
-          <ItemTitle>{label}</ItemTitle>
-          <ItemDescription>
-            {t("settings.host.workspaces.archiveAfterMerge.description")}
-          </ItemDescription>
-        </ItemContent>
+    <SettingsCard testID="host-page-auto-archive-merged-workspaces-card">
+      <SettingsRow label={label} hint={t("settings.host.workspaces.archiveAfterMerge.description")}>
         <Switch
           checked={config?.autoArchiveAfterMerge === true}
           onCheckedChange={handleValueChange}
           aria-label={label}
           data-testid="host-page-auto-archive-merged-workspaces-switch"
         />
-      </Item>
-    </ItemGroup>
+      </SettingsRow>
+    </SettingsCard>
   );
 }
 
@@ -842,12 +870,11 @@ function AppendSystemPromptCard({ serverId }: { serverId: string }) {
 
   return (
     <>
-      <ItemGroup data-testid="host-page-append-system-prompt-card">
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.host.orchestration.systemPrompt.title")}</ItemTitle>
-            <ItemDescription>{t("settings.host.orchestration.systemPrompt.hint")}</ItemDescription>
-          </ItemContent>
+      <SettingsCard testID="host-page-append-system-prompt-card">
+        <SettingsRow
+          label={t("settings.host.orchestration.systemPrompt.title")}
+          hint={t("settings.host.orchestration.systemPrompt.hint")}
+        >
           <Button
             variant="outline"
             size="sm"
@@ -856,8 +883,8 @@ function AppendSystemPromptCard({ serverId }: { serverId: string }) {
           >
             {t("settings.host.orchestration.systemPrompt.edit")}
           </Button>
-        </Item>
-      </ItemGroup>
+        </SettingsRow>
+      </SettingsCard>
 
       {isEditing ? (
         <AdaptiveModalSheet

@@ -10,7 +10,7 @@ import { SERVICE_WORKER_NOTIFICATION_CLICK_MESSAGE } from "@/push-notifications/
 import { useHostRuntimeConnection, useHosts } from "@/runtime/host-runtime";
 import type { HostProfile } from "@/types/host-connection";
 import { flushDraftPersistStorage } from "@/stores/draft-store";
-import { buildOpenProjectRoute } from "@/utils/host-routes";
+import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { buildNotificationRoute, resolveNotificationTarget } from "@/app/notification-routing";
 import {
@@ -95,9 +95,9 @@ export function PushNotificationRouter() {
 export function OfferLinkHost() {
   const [offerUrl, setOfferUrl] = useState<string | null>(null);
   const handleClose = useCallback(() => setOfferUrl(null), []);
-  const handleSaved = useCallback(() => {
+  const handleSaved = useCallback(({ serverId }: { serverId: string }) => {
     setOfferUrl(null);
-    router.replace(buildOpenProjectRoute());
+    router.replace(buildNewWorkspaceRoute({ serverId }));
   }, []);
   return (
     <>

@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Gauge, RefreshCw } from "lucide-react";
 import { useHosts } from "@/runtime/host-runtime";
@@ -7,18 +7,20 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { Dialog, DialogTitle, DialogContent, DialogTrigger } from "@/ui/dialog";
 import { SheetContent } from "@/ui/sheet";
 import { Button } from "@/ui/button";
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/ui/select";
 import { Spinner } from "@/ui/spinner";
 import { useUsageView, type UsageView } from "./usage-view";
 import { UsageBar, UsageCards } from "./usage-cards";
+import { UsageOptions } from "./host-usage-section";
 
 function PinnedMeters({ state }: { state: UsageView }) {
   const { t } = useTranslation();
-  const pins = state.cards.flatMap(({ report, rows }) =>
-    rows
-      .filter((row) => row.pinnable && state.selected.includes(row.key))
-      .map((row) => ({ report, row })),
-  );
+  const pins = state.cards
+    .filter(({ report }) => report.status !== "missing" && report.status !== "unsupported")
+    .flatMap(({ report, rows }) =>
+      rows
+        .filter((row) => row.pinnable && state.selected.includes(row.key))
+        .map((row) => ({ report, row })),
+    );
   if (!pins.length) return <span>{t("usage.title")}</span>;
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2 text-xs tabular-nums">
@@ -82,41 +84,52 @@ function UsageDialog({ initial }: { initial: string }) {
     },
     [state.connected, isPending, refetch],
   );
+  const hostChoice = useMemo(
+    () => (hosts.length > 1 ? { hosts, selected: serverId, select: setSelected } : undefined),
+    [hosts, serverId],
+  );
+  const hostLabel = hosts.find((host) => host.serverId === serverId)?.label;
   const body = (
     <>
-      <div className="flex items-center gap-3 pr-8">
-        <DialogTitle>{t("usage.title")}</DialogTitle>
+      <div className="flex shrink-0 items-center gap-2 pr-8">
+        <div className="min-w-0 flex-1">
+          <DialogTitle>{t("usage.title")}</DialogTitle>
+          {hostChoice ? (
+            <p
+              data-testid="usage-modal-host"
+              className="mt-1 truncate text-xs text-muted-foreground"
+            >
+              {hostLabel}
+            </p>
+          ) : null}
+        </div>
         <Button
           variant="ghost"
-          size="sm"
-          className="ml-auto"
-          disabled={state.loading || refresh.isPending || !state.cards.some((c) => c.canRefresh)}
+          size="icon-sm"
+          aria-label={t("usage.all")}
+          title={t("usage.all")}
+          disabled={
+            state.loading ||
+            refresh.isPending ||
+            !state.cards.some(
+              (c) =>
+                c.canRefresh &&
+                state.sources.some((source) => source.canShow && source.report.id === c.report.id),
+            )
+          }
           onClick={refreshAll}
         >
           {refresh.isPending ? <Spinner /> : <RefreshCw />}
-          {t("usage.all")}
         </Button>
+        {hostChoice || state.sources.some(({ canShow }) => canShow) ? (
+          <UsageOptions serverId={serverId} state={state} hostChoice={hostChoice} />
+        ) : null}
       </div>
-      <Select value={serverId} onValueChange={setSelected}>
-        <SelectTrigger
-          aria-label={t("settings.providers.detail.accountHost")}
-          className="w-full min-w-0"
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {hosts.map((host) => (
-            <SelectItem value={host.serverId} key={host.serverId}>
-              {host.label} · {host.serverId}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
       <div
         key={serverId}
         className="flex min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain"
       >
-        <UsageCards state={state} />
+        <UsageCards state={state} host />
       </div>
     </>
   );
@@ -144,7 +157,7 @@ function UsageDialog({ initial }: { initial: string }) {
       ) : (
         <DialogContent
           aria-describedby={undefined}
-          className="flex h-[min(80dvh,720px)] flex-col gap-3 sm:max-w-lg"
+          className="flex max-h-[80dvh] flex-col gap-3 sm:max-w-[640px]"
         >
           {body}
         </DialogContent>

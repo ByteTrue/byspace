@@ -37,6 +37,7 @@ import { Shortcut } from "@/widgets/shortcut";
 import { Input } from "@/ui/input";
 import { Field, FieldLabel } from "@/ui/field";
 import { useImportSession } from "@/screens/use-import-session";
+import { useActiveRefusalHost } from "@/hosts/host-refusal-sheet-state";
 import { Button } from "@/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
 import { isValidRenameBranchRef } from "@/workspace/branch-rename-guard";
@@ -2499,6 +2500,7 @@ export function NewWorkspaceScreen({
     projectId,
     displayName: displayNameProp,
   });
+  useActiveRefusalHost(selectedServerId);
   // Per-project New workspace defaults (issue 068): the settings screen writes them under the
   // cross-host view key, the same key the host pin uses.
   const newWorkspaceIsolationByProject = useSettings(

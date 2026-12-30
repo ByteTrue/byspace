@@ -95,7 +95,10 @@ export function useUsageView(serverId: string, agentId?: string) {
       report,
       view,
       rows,
-      canRefresh: report.refresh !== "unsupported" && report.status !== "missing",
+      canRefresh:
+        report.refresh !== "unsupported" &&
+        report.status !== "missing" &&
+        report.status !== "unsupported",
     };
   });
   const selected =

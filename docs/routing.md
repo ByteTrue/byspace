@@ -14,7 +14,8 @@ workspace selection.
 Settings, History, Schedules, and the other app-wide screens cover the workspace instead of
 replacing it. `web/src/app/workspace-layer.tsx` keeps the workspace route mounted, hidden with
 `display: none`, so a terminal keeps its emulator, a chat its scroll position and drafts, and Back
-shows the same screen. `/`, `/open-project`, and `/welcome` replace it.
+shows the same screen. `/`, `/welcome`, the legacy `/open-project` redirect, and a replacement to
+`/new` replace it; a pushed New workspace composer still covers the current workspace.
 
 A covered workspace is still running, so:
 
@@ -35,11 +36,14 @@ layout (`HostLayout` in `web/src/app/routes.tsx`) redirects an unknown host and 
 and that decision has to come before any leaf mounts.
 
 The host index restores the last remembered workspace for that host once the remembered selection
-has hydrated and the workspace is not known to be missing. With nothing to restore,
-wait for that Host’s directory. A Host with Projects opens the composer at
-`/new?serverId=…`. An empty Host keeps onboarding at `/open-project?serverId=…`. If the
-directory stays unavailable, offer that same picker so the user can switch Hosts or reach Settings.
-The explicit picker still offers recent folders and replaces its URL when the user switches Hosts.
+has hydrated and the workspace is not known to be missing. With nothing to restore, enter the
+canonical composer at `/new?serverId=...`, even for an empty Host or while Projects are loading.
+The composer owns Host/Project selection, the No project option, Add project and Import session.
+Legacy `/open-project` and `/h/[serverId]/open-project` links redirect to `/new`, preserving any
+explicit Host scope. A removed Host falls back to the first saved Host; no saved Hosts means Welcome.
+The old tile page's bulk recent-folder review remains in source pending a product decision, but is no
+longer an entry screen in the PASEO-aligned flow. Add project's existing recommended directory
+suggestions remain available.
 
 Restore the last workspace the user visited even when its Host is connecting or offline. The workspace screen owns that offline and loading state.
 

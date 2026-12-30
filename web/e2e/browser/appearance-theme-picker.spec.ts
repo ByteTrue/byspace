@@ -39,9 +39,9 @@ for (const viewport of [
       const options = picker.getByRole("radio");
       await expect(options).toHaveCount(9);
       await expect(options).toHaveText([
+        "System",
         "Light",
         "Dark",
-        "System",
         "Zinc",
         "Midnight",
         "Claude",

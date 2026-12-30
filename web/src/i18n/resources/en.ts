@@ -2742,7 +2742,7 @@ export const en = {
       hosts: "Hosts",
       appearance: "Appearance",
       sidebar: "Sidebar",
-      chat: "Chat",
+      chat: "Chat & panes",
       shortcuts: "Shortcuts",
       notifications: "Notifications",
       about: "About",
@@ -3073,6 +3073,7 @@ export const en = {
       },
     },
     diagnostics: {
+      title: "Diagnostics",
       app: {
         title: "App diagnostic",
         rowTitle: "App diagnostic",
@@ -3197,6 +3198,8 @@ export const en = {
     shortcuts: {
       dialogTitle: "Shortcuts",
       searchPlaceholder: "Search shortcuts",
+      clearSearch: "Clear search",
+      noSearchMatches: 'No shortcuts match "{{query}}"',
       unavailableOnMobile: "Keyboard shortcuts are only available on desktop",
       capturePrompt: "Press shortcut...",
       captureIndexPrompt: "End with a number from 1 to 9.",
@@ -3531,7 +3534,7 @@ export const en = {
         unavailable: "Connect to this host to manage tools & skills",
         restartRecovery: {
           section: "Restart recovery",
-          title: "Resume interrupted agents",
+          title: "Resume agents after restart",
           description:
             "When this Host restarts, send a new prompt to eligible agents that were running. This can use provider credits.",
           edit: "Edit prompt",
@@ -3542,7 +3545,7 @@ export const en = {
           sectionTitle: "Idle runtime cleanup",
           sectionHint:
             "Close the runtime of an agent that has been idle for an hour. The agent starts again on its next message.",
-          title: "Collect idle agent runtimes",
+          title: "Release idle agents",
           description:
             "An agent that has been idle for an hour has its runtime closed and starts again on its next message. Chief sessions are always collected, regardless of this setting.",
           errors: {
@@ -3855,7 +3858,7 @@ export const en = {
         retrying: "Retrying...",
       },
       daemon: {
-        runtimeTitle: "Runtime",
+        runtimeTitle: "Agent runtime",
         rename: {
           editLabel: "Edit label",
           title: "Rename host",
@@ -4302,6 +4305,8 @@ export const en = {
       },
       noEditableTarget: "This project isn't editable on this host.",
       backToProjects: "Back to projects",
+      dangerZone: "Danger zone",
+      removeHint: "Removes this project from BySpace without deleting files on disk",
       edit: {
         title: "Edit project",
         name: "Name",

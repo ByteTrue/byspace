@@ -21,6 +21,10 @@ for (const viewport of [
     try {
       for (const entry of ["sidebar-global-new-workspace", "sidebar-empty-new-workspace"]) {
         await page.goto(`/open-project?serverId=${getServerId()}`);
+        await expect(page).toHaveURL(`/new?serverId=${getServerId()}`);
+        await expect(page.getByTestId("new-workspace-project-picker-trigger")).toContainText(
+          project.projectDisplayName,
+        );
         if (viewport.width === 390)
           await page.getByRole("button", { name: "Open menu", exact: true }).click();
         await page.getByTestId(entry).click();
@@ -29,6 +33,8 @@ for (const viewport of [
           project.projectDisplayName,
         );
       }
+      await page.goto(`/h/${getServerId()}/open-project`);
+      await expect(page).toHaveURL(`/new?serverId=${getServerId()}`);
       await page.goto("/");
       await expect(page).toHaveURL(`/new?serverId=${getServerId()}`);
       await expect(page.getByTestId("new-workspace-project-picker-trigger")).toContainText(

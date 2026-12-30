@@ -1,7 +1,7 @@
 // Port of archive/expo-app:packages/app/src/navigation/workspace-route-navigation.ts. The Expo app pops its stack
 // back to the host screen and hands it the new workspace (POP_TO), or replaces the current screen when
 // nothing sits above the host (dismissTo). In browser history that means a workspace never adds an
-// entry: it replaces the host entry (a workspace, /open-project or /), after popping the screens pushed
+// entry: it replaces the host entry (a workspace, the home composer or /), after popping the screens pushed
 // above it (Settings, History, Schedules...). So Back from a workspace leaves the app, as Android's
 // back button does in the Expo app, instead of walking through every workspace visited.
 import type { RouterState } from "react-router";
@@ -51,7 +51,16 @@ export function noteHistoryEntry({ location, blockers, historyAction }: RouterSt
   committedKey = location.key;
   blocked = false;
   const index = historyIndex();
-  if (index !== null) hostLevelByIndex.set(index, isHostLevel(location.pathname));
+  if (index !== null) {
+    // Cold/replaced home is a host entry, while a composer pushed over a workspace
+    // remains above that workspace. Back to an existing composer restores its role.
+    const hostLevel =
+      location.pathname === "/new"
+        ? historyAction === "REPLACE" ||
+          (historyAction === "POP" ? (hostLevelByIndex.get(index) ?? true) : false)
+        : isHostLevel(location.pathname);
+    hostLevelByIndex.set(index, hostLevel);
+  }
   const intent = pending;
   if (!intent) return;
   pending = null;

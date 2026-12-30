@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"mime"
 	"net/http"
 	"os"
@@ -935,37 +937,71 @@ func readProjectConfig(path string) (map[string]any, *projectConfigRevision, err
 		return nil, nil, err
 	}
 	var config map[string]any
-	if err := json.Unmarshal(data, &config); err != nil {
+	// Windows editors may write a single leading UTF-8 BOM. Keep the on-disk
+	// bytes (including the BOM) in the revision, but parse the JSON itself.
+	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &config); err != nil {
 		return nil, nil, err
 	}
 	if config == nil {
 		return nil, nil, errors.New("expected a project config object")
 	}
-	return config, configRevision(info), validateEditorConfig(config)
+	return config, configRevision(info), normalizeEditorConfig(config)
 }
 
-// The script runner also accepts shorthand strings. The project editor wire
-// schema requires script objects so it can round-trip unknown entry fields.
-func validateEditorConfig(config map[string]any) error {
-	if err := workspace.ValidateProjectConfig(config); err != nil {
+// The editor needs to round-trip incomplete script objects so the user can
+// finish them. A missing, empty or non-string command is not executable by
+// either runtime script reader. Omit such entries only from runtime-shape
+// validation, not from the saved editor data. Keep validation of all other
+// fields and complete scripts unchanged; shorthand strings stay unsupported by
+// the raw editor wire schema even though the script runner accepts them.
+func normalizeEditorConfig(config map[string]any) error {
+	validationConfig := config
+	if raw, present := config["scripts"]; present {
+		scripts, ok := raw.(map[string]any)
+		if !ok {
+			return errors.New("scripts must be an object")
+		}
+		completeScripts := make(map[string]any, len(scripts))
+		for name, entry := range scripts {
+			object, ok := entry.(map[string]any)
+			if !ok {
+				return fmt.Errorf("scripts.%s must be an object", name)
+			}
+			if command, ok := object["command"].(string); ok && strings.TrimSpace(command) != "" {
+				completeScripts[name] = object
+			}
+		}
+		validationConfig = maps.Clone(config)
+		validationConfig["scripts"] = completeScripts
+	}
+	if err := workspace.ValidateProjectConfig(validationConfig); err != nil {
 		return err
 	}
+
+	// Paseo's editor schema catches malformed metadata containers and known
+	// malformed entries as empty objects. Preserve unrelated and unknown data
+	// so an ordinary edit does not discard additional configuration.
 	if raw, present := config["metadataGeneration"]; present {
-		if _, ok := raw.(map[string]any); !ok {
-			return errors.New("metadataGeneration must be an object")
+		generation, ok := raw.(map[string]any)
+		if !ok {
+			config["metadataGeneration"] = map[string]any{}
+			return nil
 		}
-	}
-	raw, present := config["scripts"]
-	if !present {
-		return nil
-	}
-	scripts, ok := raw.(map[string]any)
-	if !ok {
-		return errors.New("scripts must be an object")
-	}
-	for name, entry := range scripts {
-		if _, ok := entry.(map[string]any); !ok {
-			return fmt.Errorf("scripts.%s must be an object", name)
+		for _, key := range []string{"title", "branchName", "commitMessage", "pullRequest"} {
+			rawEntry, present := generation[key]
+			if !present {
+				continue
+			}
+			entry, ok := rawEntry.(map[string]any)
+			if !ok {
+				generation[key] = map[string]any{}
+				continue
+			}
+			if instructions, present := entry["instructions"]; present {
+				if _, ok := instructions.(string); !ok {
+					generation[key] = map[string]any{}
+				}
+			}
 		}
 	}
 	return nil
@@ -1038,7 +1074,7 @@ func (s *Server) handleProjectConfig(ctx context.Context, sink frameSink, msgTyp
 			return
 		}
 	} else {
-		if req.Config == nil || validateEditorConfig(req.Config) != nil {
+		if req.Config == nil || normalizeEditorConfig(req.Config) != nil {
 			fail(workspace.ConfigErrInvalidConfig, nil)
 			return
 		}

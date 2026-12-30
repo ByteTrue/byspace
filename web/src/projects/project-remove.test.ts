@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { removeProjectFromHosts } from "./project-remove";
+import { HOME_PROJECT_VIEW_KEY } from "@/chief/home-workspace";
+import { canRemoveProjectInSettings, removeProjectFromHosts } from "./project-remove";
 
 function createProjectRemoveConnection() {
   const removedProjectKeys: string[] = [];
@@ -164,5 +165,20 @@ describe("multi-host Project review", () => {
       confirm: async () => true,
     });
     expect(result).toEqual({ kind: "failed", serverIds: ["b"], removed: ["a"], incomplete: ["a"] });
+  });
+});
+
+describe("canRemoveProjectInSettings", () => {
+  it("allows removal when workspace.manage is granted or permissions are omitted", () => {
+    expect(canRemoveProjectInSettings("local:/tmp/app", ["workspace.manage"])).toBe(true);
+    expect(canRemoveProjectInSettings("local:/tmp/app", undefined)).toBe(true);
+  });
+
+  it("denies removal when workspace.manage is absent or for the daemon Home project", () => {
+    expect(
+      canRemoveProjectInSettings("local:/tmp/app", ["workspace.read", "workspace.write"]),
+    ).toBe(false);
+    expect(canRemoveProjectInSettings(HOME_PROJECT_VIEW_KEY, ["workspace.manage"])).toBe(false);
+    expect(canRemoveProjectInSettings(HOME_PROJECT_VIEW_KEY, undefined)).toBe(false);
   });
 });

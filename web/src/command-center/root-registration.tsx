@@ -25,7 +25,7 @@ import { useKeyboardShortcutsStore } from "@/keyboard/shortcuts-store";
 import { usePanelStore } from "@/stores/panel-store";
 import { clearCommandCenterFocusRestoreElement } from "@/command-center/command-center-focus-restore";
 import {
-  buildOpenProjectRoute,
+  buildNewWorkspaceRoute,
   buildSchedulesRoute,
   buildSessionsRoute,
   buildSettingsRoute,
@@ -83,7 +83,7 @@ export function CommandCenterRootActions() {
   const openAddProject = useOpenAddProject();
   const { open: openImportSession, sheet: importSessionSheet } = useImportSession();
   const settingsRoute = useMemo<Href>(() => buildSettingsRoute(), []);
-  const homeRoute = useMemo<Href>(() => buildOpenProjectRoute(), []);
+  const homeRoute = useMemo<Href>(() => buildNewWorkspaceRoute(), []);
   const sessionsRoute = useMemo<Href>(() => buildSessionsRoute(), []);
   const schedulesRoute = useMemo<Href>(() => buildSchedulesRoute(), []);
   const setShortcutsDialogOpen = useKeyboardShortcutsStore((state) => state.setShortcutsDialogOpen);

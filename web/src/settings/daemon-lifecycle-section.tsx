@@ -1,12 +1,13 @@
 import { CircleAlert } from "lucide-react";
 import { useCallback, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
+import { SettingsCard, SettingsRow } from "@/components/settings";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { toErrorMessage } from "@/lib/error-messages";
 import type { KeepAwakeLevel, MutableDaemonConfigPatch } from "@/protocol/messages";
 import { Alert, AlertDescription, AlertTitle } from "@/ui/alert";
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/ui/select";
 import { Switch } from "@/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";
 
@@ -102,12 +103,11 @@ export function DaemonLifecycleSection({ serverId }: { serverId: string }): Reac
       title={t("settings.host.daemon.lifecycle.sectionTitle")}
       testID="daemon-lifecycle-section"
     >
-      <ItemGroup data-testid="daemon-lifecycle-card">
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.host.daemon.lifecycle.autoCheck.title")}</ItemTitle>
-            <ItemDescription>{t("settings.host.daemon.lifecycle.autoCheck.hint")}</ItemDescription>
-          </ItemContent>
+      <SettingsCard testID="daemon-lifecycle-card">
+        <SettingsRow
+          label={t("settings.host.daemon.lifecycle.autoCheck.title")}
+          hint={t("settings.host.daemon.lifecycle.autoCheck.hint")}
+        >
           <Switch
             checked={update.autoCheck}
             disabled={isSaving}
@@ -115,19 +115,17 @@ export function DaemonLifecycleSection({ serverId }: { serverId: string }): Reac
             aria-label={t("settings.host.daemon.lifecycle.autoCheck.title")}
             data-testid="daemon-lifecycle-auto-check"
           />
-        </Item>
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.host.daemon.lifecycle.checkInterval.title")}</ItemTitle>
-            <ItemDescription>
-              {t("settings.host.daemon.lifecycle.checkInterval.hint")}
-            </ItemDescription>
-          </ItemContent>
+        </SettingsRow>
+        <SettingsRow
+          label={t("settings.host.daemon.lifecycle.checkInterval.title")}
+          hint={t("settings.host.daemon.lifecycle.checkInterval.hint")}
+        >
           <Tabs
             value={String(update.checkIntervalMinutes)}
             onValueChange={handleCheckIntervalChange}
+            className="max-w-full"
           >
-            <TabsList>
+            <TabsList className="max-w-full">
               {CHECK_INTERVAL_OPTIONS.map((option) => (
                 <TabsTrigger
                   key={option.minutes}
@@ -140,14 +138,11 @@ export function DaemonLifecycleSection({ serverId }: { serverId: string }): Reac
               ))}
             </TabsList>
           </Tabs>
-        </Item>
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.host.daemon.lifecycle.autoDownload.title")}</ItemTitle>
-            <ItemDescription>
-              {t("settings.host.daemon.lifecycle.autoDownload.hint")}
-            </ItemDescription>
-          </ItemContent>
+        </SettingsRow>
+        <SettingsRow
+          label={t("settings.host.daemon.lifecycle.autoDownload.title")}
+          hint={t("settings.host.daemon.lifecycle.autoDownload.hint")}
+        >
           <Switch
             checked={update.autoDownload}
             disabled={isSaving}
@@ -155,14 +150,11 @@ export function DaemonLifecycleSection({ serverId }: { serverId: string }): Reac
             aria-label={t("settings.host.daemon.lifecycle.autoDownload.title")}
             data-testid="daemon-lifecycle-auto-download"
           />
-        </Item>
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.host.daemon.lifecycle.idleAutoRestart.title")}</ItemTitle>
-            <ItemDescription>
-              {t("settings.host.daemon.lifecycle.idleAutoRestart.hint")}
-            </ItemDescription>
-          </ItemContent>
+        </SettingsRow>
+        <SettingsRow
+          label={t("settings.host.daemon.lifecycle.idleAutoRestart.title")}
+          hint={t("settings.host.daemon.lifecycle.idleAutoRestart.hint")}
+        >
           <Switch
             checked={update.idleAutoRestart}
             disabled={isSaving}
@@ -170,34 +162,37 @@ export function DaemonLifecycleSection({ serverId }: { serverId: string }): Reac
             aria-label={t("settings.host.daemon.lifecycle.idleAutoRestart.title")}
             data-testid="daemon-lifecycle-idle-auto-restart"
           />
-        </Item>
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.host.daemon.lifecycle.keepAwake.title")}</ItemTitle>
-            <ItemDescription>{t("settings.host.daemon.lifecycle.keepAwake.hint")}</ItemDescription>
-          </ItemContent>
-          <Tabs value={keepAwake} onValueChange={handleKeepAwakeChange}>
-            <TabsList>
+        </SettingsRow>
+        <SettingsRow
+          label={t("settings.host.daemon.lifecycle.keepAwake.title")}
+          hint={t("settings.host.daemon.lifecycle.keepAwake.hint")}
+        >
+          <Select value={keepAwake} onValueChange={handleKeepAwakeChange} disabled={isSaving}>
+            <SelectTrigger
+              size="sm"
+              className="max-w-full min-w-0"
+              aria-label={t("settings.host.daemon.lifecycle.keepAwake.title")}
+              data-testid="daemon-lifecycle-keep-awake"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end">
               {KEEP_AWAKE_OPTIONS.map((option) => (
-                <TabsTrigger
+                <SelectItem
                   key={option.level}
                   value={option.level}
-                  disabled={isSaving}
                   data-testid={`daemon-lifecycle-keep-awake-${option.level}`}
                 >
                   {t(option.labelKey)}
-                </TabsTrigger>
+                </SelectItem>
               ))}
-            </TabsList>
-          </Tabs>
-        </Item>
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.host.daemon.lifecycle.startAtLogin.title")}</ItemTitle>
-            <ItemDescription>
-              {t("settings.host.daemon.lifecycle.startAtLogin.hint")}
-            </ItemDescription>
-          </ItemContent>
+            </SelectContent>
+          </Select>
+        </SettingsRow>
+        <SettingsRow
+          label={t("settings.host.daemon.lifecycle.startAtLogin.title")}
+          hint={t("settings.host.daemon.lifecycle.startAtLogin.hint")}
+        >
           <Switch
             checked={startAtLogin}
             disabled={isSaving}
@@ -205,8 +200,8 @@ export function DaemonLifecycleSection({ serverId }: { serverId: string }): Reac
             aria-label={t("settings.host.daemon.lifecycle.startAtLogin.title")}
             data-testid="daemon-lifecycle-start-at-login"
           />
-        </Item>
-      </ItemGroup>
+        </SettingsRow>
+      </SettingsCard>
 
       {saveError ? (
         <Alert variant="destructive" data-testid="daemon-lifecycle-save-error">

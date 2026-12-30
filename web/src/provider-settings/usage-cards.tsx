@@ -281,7 +281,7 @@ export function UsageCards({
       {state.settingsError ? (
         <p role="alert">{t("settings.providers.detail.accountVisibilityFailed")}</p>
       ) : null}
-      {!host && refresh.isError ? (
+      {refresh.isError && (!host || refresh.variables == null) ? (
         <p role="alert">{t("settings.providers.detail.accountRefreshFailed")}</p>
       ) : null}
       {!cards.length ? (

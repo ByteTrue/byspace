@@ -14,8 +14,8 @@ async function openIdleRuntimeCleanupSettings(page: Page): Promise<void> {
   await gotoAppShell(page);
   await openSettings(page);
   await openSettingsHost(page, serverId);
-  await openHostSection(page, serverId, "tools");
-  await expectSettingsHeader(page, "Tools & skills");
+  await openHostSection(page, serverId, "daemon");
+  await expectSettingsHeader(page, "Daemon");
   await expect(page.getByTestId("idle-runtime-cleanup-card")).toBeVisible();
 }
 

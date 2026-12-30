@@ -21,7 +21,7 @@ import {
   useHostRuntimeIsConnected,
   useHosts,
 } from "@/runtime/host-runtime";
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
+import { SettingsCard, SettingsRow } from "@/components/settings";
 
 /**
  * Browser notifications, one row per host: each daemon signs pushes with its own
@@ -53,11 +53,11 @@ export function WebPushSection() {
           <AlertTitle>{t("settings.notifications.webPush.iosHomeScreenHint")}</AlertTitle>
         </Alert>
       ) : null}
-      <ItemGroup>
+      <SettingsCard>
         {hosts.map((host) => (
           <WebPushHostRow key={host.serverId} serverId={host.serverId} label={host.label} />
         ))}
-      </ItemGroup>
+      </SettingsCard>
     </SettingsSection>
   );
 }
@@ -125,11 +125,7 @@ export function WebPushHostControls(props: {
   const hint = stateHint(displayState, t);
 
   return (
-    <Item variant="outline">
-      <ItemContent>
-        <ItemTitle>{props.label}</ItemTitle>
-        <ItemDescription>{hint}</ItemDescription>
-      </ItemContent>
+    <SettingsRow label={props.label} hint={hint}>
       {displayState === "prompt" || displayState === "error" ? (
         <Button
           variant="outline"
@@ -156,7 +152,7 @@ export function WebPushHostControls(props: {
             : t("settings.notifications.webPush.disable")}
         </Button>
       ) : null}
-    </Item>
+    </SettingsRow>
   );
 }
 

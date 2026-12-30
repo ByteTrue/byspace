@@ -13,7 +13,7 @@ import { SetupGuideModal } from "@/app/setup-guide-modal";
 import { Button } from "@/ui/button";
 import { resolveAppVersion } from "@/utils/app-version";
 import { formatVersionWithPrefix } from "@/lib/format-version";
-import { buildOpenProjectRoute } from "@/utils/host-routes";
+import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { BySpaceLogo } from "@/app/byspace-logo";
 
 interface WelcomeAction {
@@ -81,7 +81,7 @@ export function WelcomeScreen({ onHostAdded }: WelcomeScreenProps) {
 
   useEffect(() => {
     if (!anyOnlineServerId || isDirectOpen || isPasteLinkOpen || isSetupGuideOpen) return;
-    router.replace(buildOpenProjectRoute(anyOnlineServerId));
+    router.replace(buildNewWorkspaceRoute({ serverId: anyOnlineServerId }));
   }, [anyOnlineServerId, isDirectOpen, isPasteLinkOpen, isSetupGuideOpen, router]);
 
   const handleOpenSettings = useCallback(() => {
@@ -98,7 +98,7 @@ export function WelcomeScreen({ onHostAdded }: WelcomeScreenProps) {
   const handleHostSaved = useCallback(
     ({ profile }: { profile: HostProfile; serverId: string }) => {
       onHostAdded?.(profile);
-      router.replace(buildOpenProjectRoute(profile.serverId));
+      router.replace(buildNewWorkspaceRoute({ serverId: profile.serverId }));
     },
     [onHostAdded, router],
   );

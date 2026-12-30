@@ -20,7 +20,7 @@ import { WorkspacePinShortcutHandler } from "@/app/workspace-pin-shortcut-handle
 import { WorkspaceRenameHost } from "@/app/workspace-rename-host";
 import { WorkspaceShortcutTargetsSubscriber } from "@/app/workspace-shortcut-targets-subscriber";
 import { WorktreeSetupCalloutSource } from "@/app/worktree-setup-callout-source";
-import { useIsCompactFormFactor } from "@/constants/layout";
+import { SETTINGS_DESKTOP_SIDEBAR_WIDTH, useIsCompactFormFactor } from "@/constants/layout";
 import { useActiveWorktreeNewAction } from "@/app/use-active-worktree-new-action";
 import { useCompactWebViewportZoomLock } from "@/platform/use-compact-web-viewport-zoom-lock";
 import { useGlobalNewWorkspaceAction } from "@/app/use-global-new-workspace-action";
@@ -160,7 +160,7 @@ function AppChromeContent() {
   const isDesktopAgentListOpen = usePanelStore((state) => state.desktop.agentListOpen);
   const storedSidebarWidth = usePanelStore((state) => state.sidebarWidth);
   const sidebarWidth = resolveDesktopSidebarWidth({
-    requestedWidth: storedSidebarWidth,
+    requestedWidth: isSettingsRoute ? SETTINGS_DESKTOP_SIDEBAR_WIDTH : storedSidebarWidth,
     viewportWidth,
   });
   // shadcn's width variable; while the rail drags, the rail writes it directly (sidebar-resize-rail).
@@ -264,14 +264,12 @@ function AppChromeContent() {
                   <div ref={setSlotElement} className="flex min-h-0 flex-1 flex-col" />
                 )}
                 {/* Focus mode hides the sidebar on purpose; the rail would only toggle it unseen.
-                A route's own navigation cannot be collapsed: the rail only resizes it. */}
-                {(chromeEnabled || routeOwnsSidebar) &&
-                !isCompactLayout &&
-                !isWorkspaceFocusModeEnabled ? (
+                Settings uses PASEO's fixed 240px desktop sidebar width. */}
+                {chromeEnabled && !isCompactLayout && !isWorkspaceFocusModeEnabled ? (
                   <SidebarResizeRail
                     width={sidebarWidth}
                     viewportWidth={viewportWidth}
-                    collapsible={!routeOwnsSidebar}
+                    collapsible
                   />
                 ) : null}
               </Sidebar>

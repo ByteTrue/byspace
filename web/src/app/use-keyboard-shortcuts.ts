@@ -23,7 +23,7 @@ import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-overrides";
 import { hardwareKeyboardPresence } from "@/lib/keyboard-availability";
 import { isImeComposingKeyboardEvent } from "@/keyboard/ime";
-import { buildOpenProjectRoute } from "@/utils/host-routes";
+import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { hasActiveWebOverlay } from "@/lib/overlay-root";
 import {
   type ActiveWorkspaceSelection,
@@ -140,7 +140,7 @@ export function useKeyboardShortcuts({
           if (navigateToLastWorkspace()) {
             return true;
           }
-          router.replace(buildOpenProjectRoute());
+          router.replace(buildNewWorkspaceRoute());
           return true;
         case "router-replace":
           router.replace(action.route as Parameters<typeof router.replace>[0]);

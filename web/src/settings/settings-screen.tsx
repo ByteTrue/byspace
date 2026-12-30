@@ -39,7 +39,6 @@ import {
   Bell,
   Plus,
   FolderGit2,
-  ChevronRight,
   ChevronsUpDown,
   type LucideIcon,
   Cable,
@@ -59,8 +58,6 @@ import {
 import { HostIcon } from "@/hosts/host-icon";
 import { HostPicker as SharedHostPicker } from "@/hosts/host-picker";
 import { HostStatusDot } from "@/hosts/host-status-dot";
-import { ScreenTitle } from "@/components/headers/screen-title";
-import { HeaderIconBadge } from "@/settings/header-icon-badge";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { AppearanceSection, ChatSection } from "@/settings/appearance/appearance-section";
 import { SidebarNavSection } from "@/settings/appearance/sidebar-nav-section";
@@ -138,7 +135,7 @@ import { useThemeObject } from "@/app/theme-object";
 import { formatVersionWithPrefix } from "@/lib/format-version";
 import { ICON_SIZE } from "@/styles/theme";
 import { Input } from "@/ui/input";
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/ui/item";
+import { SettingsRow, SettingsCard } from "@/components/settings";
 
 function selectOnFocus(event: FocusEvent<HTMLInputElement>): void {
   event.currentTarget.select();
@@ -260,12 +257,11 @@ function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps)
 
   return (
     <SettingsSection title={t("settings.general.title")}>
-      <ItemGroup>
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.general.language.label")}</ItemTitle>
-            <ItemDescription>{t("settings.general.language.description")}</ItemDescription>
-          </ItemContent>
+      <SettingsCard>
+        <SettingsRow
+          label={t("settings.general.language.label")}
+          hint={t("settings.general.language.description")}
+        >
           <Select value={settings.language} onValueChange={handleLanguageValue}>
             <SelectTrigger aria-label={selectedLanguageLabel}>
               <SelectValue />
@@ -278,8 +274,8 @@ function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps)
               ))}
             </SelectContent>
           </Select>
-        </Item>
-      </ItemGroup>
+        </SettingsRow>
+      </SettingsCard>
     </SettingsSection>
   );
 }
@@ -294,20 +290,19 @@ function EditorSection({ settings, handleVimKeybindingsChange }: EditorSectionPr
 
   return (
     <SettingsSection title={t("settings.editor.title")}>
-      <ItemGroup>
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.editor.vimKeybindings")}</ItemTitle>
-            <ItemDescription>{t("settings.editor.vimHint")}</ItemDescription>
-          </ItemContent>
+      <SettingsCard>
+        <SettingsRow
+          label={t("settings.editor.vimKeybindings")}
+          hint={t("settings.editor.vimHint")}
+        >
           <Switch
             checked={settings.vimKeybindings}
             onCheckedChange={handleVimKeybindingsChange}
             aria-label={t("settings.editor.vimKeybindings")}
             data-testid="vim-keybindings-toggle"
           />
-        </Item>
-      </ItemGroup>
+        </SettingsRow>
+      </SettingsCard>
     </SettingsSection>
   );
 }
@@ -357,16 +352,13 @@ function TerminalSection({ settings, handleTerminalScrollbackLinesChange }: Term
 
   return (
     <SettingsSection title={t("settings.general.terminal")}>
-      <ItemGroup>
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.general.terminalScrollback.label")}</ItemTitle>
-            <ItemDescription>
-              {t("settings.general.terminalScrollback.description")}
-            </ItemDescription>
-          </ItemContent>
+      <SettingsCard>
+        <SettingsRow
+          label={t("settings.general.terminalScrollback.label")}
+          hint={t("settings.general.terminalScrollback.description")}
+        >
           <Input
-            defaultValue={terminalScrollbackValue}
+            value={terminalScrollbackValue}
             onChange={handleTerminalScrollbackInput}
             onBlur={commitTerminalScrollback}
             onKeyDown={handleCommitTerminalScrollbackEnter}
@@ -375,8 +367,8 @@ function TerminalSection({ settings, handleTerminalScrollbackLinesChange }: Term
             className="w-28 text-right"
             aria-label={t("settings.general.terminalScrollback.accessibilityLabel")}
           />
-        </Item>
-      </ItemGroup>
+        </SettingsRow>
+      </SettingsCard>
     </SettingsSection>
   );
 }
@@ -391,33 +383,31 @@ function AboutSection({ appVersionText }: AboutSectionProps) {
   const whatsNewRow = useMemo(() => <WhatsNewRow />, []);
   const diagnosticRow = useMemo(
     () => (
-      <Item variant="outline" data-testid="app-diagnostic-row">
-        <ItemContent>
-          <ItemTitle>{t("settings.diagnostics.app.rowTitle")}</ItemTitle>
-          <ItemDescription>{t("settings.diagnostics.app.rowHint")}</ItemDescription>
-        </ItemContent>
+      <SettingsRow
+        testID="app-diagnostic-row"
+        label={t("settings.diagnostics.app.rowTitle")}
+        hint={t("settings.diagnostics.app.rowHint")}
+      >
         <Button variant="secondary" size="sm" onClick={openAppDiagnostic}>
           {t("settings.diagnostics.app.run")}
         </Button>
-      </Item>
+      </SettingsRow>
     ),
     [openAppDiagnostic, t],
   );
   return (
     <>
       <SettingsSection title={t("settings.about.title")}>
-        <ItemGroup>
-          <Item variant="outline">
-            <ItemContent>
-              <ItemTitle>{t("settings.about.appVersion")}</ItemTitle>
-              <ItemDescription>{t("settings.about.thisDevice")}</ItemDescription>
-            </ItemContent>
+        <SettingsCard>
+          <SettingsRow label={t("settings.about.appVersion")} hint={t("settings.about.thisDevice")}>
             <span className="text-xs text-muted-foreground">{appVersionText}</span>
-          </Item>
+          </SettingsRow>
           <WebAppActions />
           {whatsNewRow}
-          {diagnosticRow}
-        </ItemGroup>
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title={t("settings.diagnostics.title")}>
+        <SettingsCard>{diagnosticRow}</SettingsCard>
       </SettingsSection>
       <div className="mt-4">
         <CommunityLinks />
@@ -428,21 +418,14 @@ function AboutSection({ appVersionText }: AboutSectionProps) {
 
 function WhatsNewRow() {
   const { t } = useTranslation();
-  const theme = useThemeObject();
-
   return (
-    <Item asChild variant="outline" className="group/whats-new w-full text-left">
-      <button type="button" onClick={openChangelog} data-testid="settings-whats-new">
-        <ItemContent>
-          <ItemTitle>{t("changelog.title")}</ItemTitle>
-          <ItemDescription>{t("settings.about.whatsNewHint")}</ItemDescription>
-        </ItemContent>
-        <ChevronRight
-          size={theme.iconSize.sm}
-          className="text-muted-foreground group-hover/whats-new:text-foreground"
-        />
-      </button>
-    </Item>
+    <SettingsRow
+      label={t("changelog.title")}
+      hint={t("settings.about.whatsNewHint")}
+      onPress={openChangelog}
+      link
+      testID="settings-whats-new"
+    />
   );
 }
 
@@ -829,10 +812,10 @@ function renderSettingsContent({
   }
   if (activeView.kind === "project") {
     return (
-      <ProjectSettingsScreen
-        serverId={activeView.serverId}
-        projectId={activeView.projectId}
-        onBackToProjects={onBackFromDetail}
+      <ProjectSettingsPane
+        key={activeView.serverId}
+        view={activeView}
+        onBack={onBackFromDetail}
         showBackToProjects={!isCompactLayout}
       />
     );
@@ -892,44 +875,94 @@ function renderSettingsContent({
   return null;
 }
 
-interface ProviderSettingsPaneProps {
-  view: Extract<SettingsView, { kind: "provider" }>;
-  onBack: () => void;
-}
-
-function ProviderSettingsPane({ view, onBack }: ProviderSettingsPaneProps) {
+function SettingsSplitPane({
+  kind,
+  list,
+  children,
+}: {
+  kind: "provider" | "project";
+  list: ReactNode;
+  children: ReactNode;
+}) {
   const { width } = useWindowDimensions();
-  const showList = width >= 1240;
-  const editor = (
-    <ProviderDetailPage
-      key={view.providerId}
-      serverId={view.serverId}
-      providerId={view.providerId}
-      onBack={onBack}
-    />
-  );
   return (
-    <div className={cn("mx-auto flex h-full max-w-[1112px] gap-4", showList && "pl-4")}>
+    <div className="flex h-full">
       <RetainedPanel
-        active={showList}
-        className="w-[360px] flex-none overflow-y-auto pt-6"
-        testID="provider-list-pane"
+        active={width >= 1240}
+        className="w-[360px] flex-none overflow-y-auto border-r px-6 pt-8"
+        testID={kind + "-list-pane"}
       >
-        <HostProvidersPage serverId={view.serverId} selectedProviderId={view.providerId} />
+        {list}
       </RetainedPanel>
       <div className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[720px] p-4 pt-6">{editor}</div>
+        <div className="mx-auto max-w-[720px] p-4 pt-8">{children}</div>
       </div>
     </div>
   );
 }
 
+function ProviderSettingsPane({
+  view,
+  onBack,
+}: {
+  view: Extract<SettingsView, { kind: "provider" }>;
+  onBack: () => void;
+}) {
+  const list = useMemo(
+    () => <HostProvidersPage serverId={view.serverId} selectedProviderId={view.providerId} />,
+    [view.serverId, view.providerId],
+  );
+  return (
+    <SettingsSplitPane kind="provider" list={list}>
+      <ProviderDetailPage
+        key={view.providerId}
+        serverId={view.serverId}
+        providerId={view.providerId}
+        onBack={onBack}
+      />
+    </SettingsSplitPane>
+  );
+}
+
+function ProjectSettingsPane({
+  view,
+  onBack,
+  showBackToProjects,
+}: {
+  view: Extract<SettingsView, { kind: "project" }>;
+  onBack: () => void;
+  showBackToProjects: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <SettingsSplitPane
+      kind="project"
+      list={
+        <>
+          <h1 className="mb-6 ml-1 text-[26px] leading-8 font-medium tracking-tight">
+            {t("settings.projects")}
+          </h1>
+          <ProjectsScreen serverId={view.serverId} selectedProjectId={view.projectId} />
+        </>
+      }
+    >
+      <ProjectSettingsScreen
+        key={view.projectId}
+        serverId={view.serverId}
+        projectId={view.projectId}
+        onBackToProjects={onBack}
+        showBackToProjects={showBackToProjects}
+      />
+    </SettingsSplitPane>
+  );
+}
+
 // The sidebar changes the sibling index on compact screens. Return the keyed
-// provider pane directly so its inputs and scroll positions survive the resize.
-function renderDetailPane(view: SettingsView, content: ReactNode) {
-  if (view.kind === "provider") {
+// provider/project pane directly so its inputs and scroll positions survive the resize.
+function renderDetailPane(view: SettingsView, content: ReactNode, desktopHeading?: ReactNode) {
+  if (view.kind === "provider" || view.kind === "project") {
     return (
-      <div key="provider" className="min-h-0 flex-1 pb-[env(safe-area-inset-bottom)]">
+      <div key={view.kind} className="min-h-0 flex-1 pb-[env(safe-area-inset-bottom)]">
         {content}
       </div>
     );
@@ -937,7 +970,7 @@ function renderDetailPane(view: SettingsView, content: ReactNode) {
   const isWideDetail = view.kind === "host" && view.section === "agent-profiles";
   const detailKey = isWideDetail ? "agent-profiles" : undefined;
   const detailContainerClass = cn(
-    "mx-auto flex w-full flex-col p-4 pt-6",
+    "mx-auto flex w-full flex-col p-4 pt-8",
     isWideDetail ? "max-w-[1040px]" : "max-w-[720px]",
   );
   return (
@@ -945,14 +978,16 @@ function renderDetailPane(view: SettingsView, content: ReactNode) {
       key={view.kind === "host" && view.section === "devices" ? view.serverId : detailKey}
       className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]"
     >
-      <div className={detailContainerClass}>{content}</div>
+      <div className={detailContainerClass}>
+        {desktopHeading}
+        {content}
+      </div>
     </div>
   );
 }
 
 export default function SettingsScreen({ view, openAddHostIntent = null }: SettingsScreenProps) {
   const router = useRouter();
-  const theme = useThemeObject();
   const { t } = useTranslation();
   const { settings, isLoading: settingsLoading, updateSettings } = useAppSettings();
   const [isAddHostMethodVisible, setIsAddHostMethodVisible] = useState(false);
@@ -1208,16 +1243,21 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
     );
   }
 
-  const hasInlineDetailHeader = activeView.kind === "provider" || activeView.kind === "deviceHost";
-  const desktopDetailHeaderLeft =
+  const hasInlineDetailHeader =
+    activeView.kind === "provider" ||
+    activeView.kind === "deviceHost" ||
+    (activeView.kind === "host" && activeView.section === "providers");
+  const desktopPageHeading =
     detailHeader && !hasInlineDetailHeader ? (
-      <>
-        <HeaderIconBadge>
-          <detailHeader.Icon size={theme.iconSize.md} color={theme.colors.foregroundMuted} />
-        </HeaderIconBadge>
-        <ScreenTitle testID="settings-detail-header-title">{detailHeader.title}</ScreenTitle>
+      <div className="mb-6 flex items-center justify-between gap-4">
+        <h1
+          className="ml-1 min-w-0 truncate text-[26px] leading-8 font-medium tracking-tight text-foreground"
+          data-testid="settings-detail-header-title"
+        >
+          {detailHeader.title}
+        </h1>
         {detailHeader.titleAccessory}
-      </>
+      </div>
     ) : null;
 
   const addHostModals = (
@@ -1294,12 +1334,8 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
           layout="desktop"
         />
       </SidebarSlotPortal>
-      <ScreenHeader
-        borderless={!detailHeader}
-        left={desktopDetailHeaderLeft}
-        leftClassName="gap-2"
-      />
-      {renderDetailPane(activeView, content)}
+      <ScreenHeader borderless />
+      {renderDetailPane(activeView, content, desktopPageHeading)}
       {addHostModals}
     </div>
   );

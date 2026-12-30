@@ -561,6 +561,15 @@ for (const compact of [false, true]) {
         const dialog = page.getByRole("dialog", { name: "Usage", exact: true });
         await expect(dialog).toBeVisible();
         if (compact) await expect(dialog).toHaveAttribute("data-side", "bottom");
+        else {
+          await expect
+            .poll(async () => Math.round((await dialog.boundingBox())?.width ?? 0))
+            .toBe(640);
+        }
+        await expect(dialog.getByRole("combobox")).toHaveCount(0);
+        await expect(dialog.getByTestId("usage-modal-host")).toContainText("Host A");
+        await expect(dialog.getByTestId("usage-source-cursor")).toHaveCount(0);
+        await expect(dialog.getByTestId("usage-source-copilot")).toHaveCount(0);
         const omp = dialog.getByTestId("usage-source-omp");
         await omp.getByRole("button", { name: "Refresh usage", exact: true }).click();
         await expect(omp).toContainText("Fixture Plus");
@@ -620,15 +629,20 @@ for (const compact of [false, true]) {
         await page.screenshot({ path: testInfo.outputPath("pins.png") });
         await trigger.click();
         await expect(cards.nth(1)).toHaveAttribute("data-testid", "usage-source-antigravity");
-        const host = dialog.getByRole("combobox");
-        await host.click();
-        await page.getByRole("option", { name: /Host B/ }).click();
-        await expect(host).toContainText(remote.serverId);
-        await expect(dialog.getByTestId("usage-source-claude")).toBeVisible();
+        const pickUsageHost = async (serverId: string) => {
+          await dialog.getByTestId("usage-options-menu").click();
+          const host = page.getByTestId("usage-options-host");
+          if (compact) await host.click();
+          else await host.hover();
+          await page.getByTestId("usage-options-host-" + serverId).click();
+        };
+        await pickUsageHost(remote.serverId);
+        await expect(dialog.getByTestId("usage-modal-host")).toContainText("Host B");
+        await expect(dialog.getByText("No usage reports for this Host")).toBeVisible();
+        await expect(dialog.locator("section[data-testid^=usage-source-]")).toHaveCount(0);
         await expect(dialog).not.toContainText("Fixture Plus");
         await expect(trigger).not.toContainText("37%");
-        await host.click();
-        await page.getByRole("option", { name: /Host A/ }).click();
+        await pickUsageHost(getServerId());
         await expect(omp).toContainText("Fixture Plus");
         await unpin.click();
         await dialog.getByRole("button", { name: "Close", exact: true }).click();

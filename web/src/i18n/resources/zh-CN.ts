@@ -2688,7 +2688,7 @@ export const zhCN: TranslationResources = {
       hosts: "主机",
       appearance: "外观",
       sidebar: "侧边栏",
-      chat: "聊天",
+      chat: "聊天与面板",
       shortcuts: "快捷键",
       notifications: "通知",
       about: "关于",
@@ -3009,6 +3009,7 @@ export const zhCN: TranslationResources = {
       },
     },
     diagnostics: {
+      title: "诊断",
       app: {
         title: "App diagnostic",
         rowTitle: "App diagnostic",
@@ -3132,6 +3133,8 @@ export const zhCN: TranslationResources = {
     shortcuts: {
       dialogTitle: "快捷键",
       searchPlaceholder: "搜索快捷键",
+      clearSearch: "清空搜索",
+      noSearchMatches: "没有匹配“{{query}}”的快捷键",
       unavailableOnMobile: "键盘快捷键仅在桌面端可用",
       capturePrompt: "按下快捷键...",
       captureIndexPrompt: "请以 1 到 9 的数字结尾。",
@@ -3457,7 +3460,7 @@ export const zhCN: TranslationResources = {
         unavailable: "连接到这个 Host 以管理工具与技能",
         restartRecovery: {
           section: "重启恢复",
-          title: "继续运行中断的智能体",
+          title: "重启后恢复智能体",
           description:
             "主机重启时，向符合条件且之前正在运行的智能体发送新提示词。这可能消耗提供商额度。",
           edit: "编辑提示词",
@@ -3467,7 +3470,7 @@ export const zhCN: TranslationResources = {
         idleRuntimeCleanup: {
           sectionTitle: "空闲运行时清理",
           sectionHint: "关闭闲置满一小时的 Agent 运行时，Agent 会在下一条消息时重新启动。",
-          title: "清理空闲的 Agent 运行时",
+          title: "释放空闲智能体",
           description:
             "闲置满一小时的 Agent 会关闭其运行时，并在下一条消息时重新启动。Chief 会话始终会被清理，不受此设置影响。",
           errors: {
@@ -3768,7 +3771,7 @@ export const zhCN: TranslationResources = {
         retrying: "正在重试...",
       },
       daemon: {
-        runtimeTitle: "运行时",
+        runtimeTitle: "智能体运行时",
         rename: {
           editLabel: "编辑标签",
           title: "重命名 Host",
@@ -4204,6 +4207,8 @@ export const zhCN: TranslationResources = {
       },
       noEditableTarget: "此项目无法在这个 Host 上编辑。",
       backToProjects: "返回 Projects",
+      dangerZone: "危险区域",
+      removeHint: "从 BySpace 移除此项目，不会删除磁盘上的文件",
       edit: {
         title: "编辑 Project",
         name: "名称",

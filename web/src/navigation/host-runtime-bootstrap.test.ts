@@ -190,14 +190,14 @@ describe("resolveStartupRoute", () => {
     ).toEqual({ kind: "render" });
   });
 
-  it("sends removed host routes to global project selection instead of welcome", () => {
+  it("sends removed host routes to the fallback Host composer instead of welcome", () => {
     expect(
       resolveStartupRoute({
         ...baseHostInput,
         route: { kind: "host", serverId: "server-removed" },
         hosts: [{ serverId: "server-next" }],
       }),
-    ).toEqual({ kind: "redirect", href: "/open-project" });
+    ).toEqual({ kind: "redirect", href: "/new?serverId=server-next" });
   });
 
   it("shows welcome from a host route only after the registry proves no hosts exist", () => {
@@ -216,7 +216,6 @@ describe("resolveHostIndexRoute", () => {
       resolveHostIndexRoute({
         serverId: "server-saved",
         workspaceSelection: { serverId: "server-saved", workspaceId: "workspace-a" },
-        projectStatus: "available",
         workspaceSelectionStatus: "exists",
       }),
     ).toEqual("/h/server-saved/workspace/workspace-a");
@@ -227,7 +226,6 @@ describe("resolveHostIndexRoute", () => {
       resolveHostIndexRoute({
         serverId: "server-saved",
         workspaceSelection: { serverId: "server-saved", workspaceId: "workspace-a" },
-        projectStatus: "available",
         workspaceSelectionStatus: "unknown",
       }),
     ).toEqual("/h/server-saved/workspace/workspace-a");
@@ -238,7 +236,6 @@ describe("resolveHostIndexRoute", () => {
       resolveHostIndexRoute({
         serverId: "server-saved",
         workspaceSelection: { serverId: "server-saved", workspaceId: "workspace-a" },
-        projectStatus: "available",
         workspaceSelectionStatus: "missing",
       }),
     ).toEqual("/new?serverId=server-saved");
@@ -249,7 +246,6 @@ describe("resolveHostIndexRoute", () => {
       resolveHostIndexRoute({
         serverId: "server-saved",
         workspaceSelection: { serverId: "server-other", workspaceId: "workspace-a" },
-        projectStatus: "available",
         workspaceSelectionStatus: "exists",
       }),
     ).toEqual("/new?serverId=server-saved");
@@ -260,24 +256,18 @@ describe("resolveHostIndexRoute", () => {
       resolveHostIndexRoute({
         serverId: "server-saved",
         workspaceSelection: null,
-        projectStatus: "available",
         workspaceSelectionStatus: "unknown",
       }),
     ).toEqual("/new?serverId=server-saved");
   });
-  it.each([
-    ["loading", null],
-    ["empty", "/open-project?serverId=local"],
-    ["unavailable", "/open-project?serverId=local"],
-  ] as const)("keeps host affinity while projects are %s", (projectStatus, expected) => {
+  it("opens the Host composer without waiting for project discovery", () => {
     expect(
       resolveHostIndexRoute({
         serverId: "local",
         workspaceSelection: null,
         workspaceSelectionStatus: "unknown",
-        projectStatus,
       }),
-    ).toBe(expected);
+    ).toBe("/new?serverId=local");
   });
 });
 

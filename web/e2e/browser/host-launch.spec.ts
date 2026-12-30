@@ -8,6 +8,10 @@ import { getE2EDaemonPort, wsRoutePatternForPort } from "../support/helpers/daem
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { getServerId } from "../support/helpers/server-id";
 import { seedVisitHosts } from "../support/helpers/settings-visit";
+import {
+  expectAddProjectTab,
+  addProjectFlowHostTrigger,
+} from "../support/helpers/add-project-flow";
 
 test("a cold Host link keeps its offline destination through recovery and picker changes", async ({
   page,
@@ -22,29 +26,26 @@ test("a cold Host link keeps its offline destination through recovery and picker
     });
     await seedVisitHosts(page, remote);
     await page.goto(buildHostRootRoute(remote.serverId));
-    const heading = page.getByRole("heading", { name: "Projects on Host B" });
-    await expect(heading).toBeVisible();
-    const add = page.getByTestId("open-project-submit");
-    await expect(add).toBeDisabled();
+    const host = page.getByTestId("host-picker-trigger");
+    await expect(page).toHaveURL(`/new?serverId=${remote.serverId}`);
+    await expect(host).toContainText("Host B");
+    await expect(host.locator(".bg-status-success")).toHaveCount(0);
     offline = false;
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    await expect(add).toBeEnabled({ timeout: 30000 });
+    await expect(host.locator(".bg-status-success")).toHaveCount(1, { timeout: 30000 });
     await page.setViewportSize({ width: 390, height: 844 });
     for (const id of [getServerId(), remote.serverId]) {
-      await page.getByRole("button", { name: "Switch host" }).click();
-      await page.getByTestId(`host-chooser-row-${id}`).click();
-      await expect(
-        page.getByRole("heading", {
-          name: id === remote.serverId ? "Projects on Host B" : "Projects on Host A",
-        }),
-      ).toBeVisible();
+      await host.click();
+      await page.getByTestId(`new-workspace-host-picker-option-${id}`).click();
+      await expect(host).toContainText(id === remote.serverId ? "Host B" : "Host A");
     }
-    await page.getByTestId("open-project-no-project").click();
-    await expect(page).toHaveURL(
-      (url) => url.pathname === "/new" && url.searchParams.get("serverId") === remote.serverId,
-    );
-    await page.goBack();
-    await expect(heading).toBeVisible();
+    const project = page.getByTestId("new-workspace-project-picker-trigger");
+    await expect(project).toContainText("No project");
+    await project.click();
+    await page.getByTestId("new-workspace-project-picker-add-project").click();
+    await expectAddProjectTab(page, "existing");
+    await expect(addProjectFlowHostTrigger(page)).toContainText("Host B");
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.getByRole("button", { name: "Open menu", exact: true }).click();
     await page.getByTestId("sidebar-global-new-workspace").click();
     await expect(page).toHaveURL(
@@ -73,7 +74,7 @@ test("dirty Back can be refused before accepting only the latest notification", 
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/open-project");
-    await openCompactSettings(page, "/open-project");
+    await openCompactSettings(page, "/new");
     await page.getByTestId("settings-host-section-agent-profiles").click();
     await expect(page.getByTestId("agent-profiles-card")).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 900 });

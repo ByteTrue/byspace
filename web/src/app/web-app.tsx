@@ -3,7 +3,7 @@ import { useStableEvent } from "@/lib/use-stable-event";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/contexts/toast-context";
 import { Button } from "@/ui/button";
-import { Item, ItemContent, ItemDescription, ItemTitle } from "@/ui/item";
+import { SettingsRow } from "@/components/settings";
 
 type InstallPrompt = Event & { prompt(): Promise<unknown> };
 const WebAppContext = createContext<{ online: boolean; install: (() => Promise<void>) | null }>({
@@ -99,25 +99,24 @@ export function WebAppActions() {
       setStatus("failed");
     }
   });
+  const updateHint = useMemo(
+    () => (
+      <span aria-live="polite">
+        {online ? t(`settings.about.webUpdate.${status}`) : t("settings.about.webOffline")}
+      </span>
+    ),
+    [online, t, status],
+  );
   return (
     <>
       {install && (
-        <Item variant="outline">
-          <ItemContent>
-            <ItemTitle>{t("settings.about.installWebApp")}</ItemTitle>
-          </ItemContent>
+        <SettingsRow label={t("settings.about.installWebApp")}>
           <Button variant="secondary" size="sm" disabled={!online} onClick={install}>
             {t("settings.about.installAction")}
           </Button>
-        </Item>
+        </SettingsRow>
       )}
-      <Item variant="outline">
-        <ItemContent>
-          <ItemTitle>{t("settings.about.webTitle")}</ItemTitle>
-          <ItemDescription aria-live="polite">
-            {online ? t(`settings.about.webUpdate.${status}`) : t("settings.about.webOffline")}
-          </ItemDescription>
-        </ItemContent>
+      <SettingsRow label={t("settings.about.webTitle")} hint={updateHint}>
         <Button
           variant="secondary"
           size="sm"
@@ -126,7 +125,7 @@ export function WebAppActions() {
         >
           {status === "available" ? t("settings.about.reload") : t("settings.about.checkWeb")}
         </Button>
-      </Item>
+      </SettingsRow>
     </>
   );
 }

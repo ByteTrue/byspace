@@ -9,8 +9,7 @@ import type { SeedDaemonConnection } from "./seed-connection";
 
 export async function expectManagedWorkspaceRecovery(page: Page, connection: SeedDaemonConnection) {
   const { workspaceGit } = connection;
-  await page.goto("/open-project");
-  await page.getByTestId("open-project-no-project").click();
+  await page.goto("/new?noProject=1");
   await submitNewWorkspaceEmpty(page);
   await expect(page).toHaveURL(/\/workspace\//);
   const { entries } = await workspaceGit.fetchWorkspaces();

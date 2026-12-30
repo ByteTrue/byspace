@@ -113,7 +113,7 @@ function ActionMenu(props: ProviderActionsProps) {
           <Button
             ref={trigger}
             type="button"
-            size="icon"
+            size="icon-xs"
             variant="ghost"
             aria-label={labels.actions + " " + target.label}
           >

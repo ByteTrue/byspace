@@ -111,3 +111,18 @@ describe("filterShortcutHelpSections", () => {
     expect(filter("no shortcut spells this")).toEqual([]);
   });
 });
+
+it("keeps a shortcut in the current key search until the next query after an edit", () => {
+  const query = "cmd+n";
+  const keepRowIds = new Set(matchedRowIds(query));
+  const overrides = { [NEW_WORKSPACE_BINDING]: UNASSIGNED_COMBO };
+  const held = filterShortcutHelpSections({
+    sections: buildKeyboardShortcutHelpSections(MAC_DESKTOP, buildEffectiveBindings(overrides)),
+    translate,
+    shortcutOs: "mac",
+    query,
+    keepRowIds,
+  });
+  expect(held.flatMap((section) => section.rows.map((row) => row.id))).toContain("new-workspace");
+  expect(matchedRowIds(query, overrides)).not.toContain("new-workspace");
+});

@@ -1,11 +1,10 @@
 import { useState, useMemo, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { toErrorMessage } from "@/lib/error-messages";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { Button } from "@/ui/button";
-import { Item, ItemContent, ItemTitle, ItemDescription } from "@/ui/item";
+import { SettingsRow } from "@/components/settings";
 import { Switch } from "@/ui/switch";
 import { AdaptiveModalSheet } from "@/widgets/adaptive-modal-sheet";
 import { SettingsTextArea } from "@/widgets/settings-textarea";
@@ -52,14 +51,12 @@ export function RestartRecoverySection({ serverId }: { serverId: string }) {
   const title = t("settings.host.tools.restartRecovery.title");
 
   return (
-    <SettingsSection title={t("settings.host.tools.restartRecovery.section")}>
-      <Item variant="outline" data-testid="host-page-restart-recovery-card">
-        <ItemContent>
-          <ItemTitle>{title}</ItemTitle>
-          <ItemDescription className="line-clamp-none">
-            {t("settings.host.tools.restartRecovery.description")}
-          </ItemDescription>
-        </ItemContent>
+    <>
+      <SettingsRow
+        testID="host-page-restart-recovery-card"
+        label={title}
+        hint={t("settings.host.tools.restartRecovery.description")}
+      >
         <Button
           size="sm"
           variant="outline"
@@ -76,7 +73,7 @@ export function RestartRecoverySection({ serverId }: { serverId: string }) {
           data-testid="host-page-restart-recovery-switch"
           onCheckedChange={toggle}
         />
-      </Item>
+      </SettingsRow>
       {initial === null && error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
@@ -94,7 +91,7 @@ export function RestartRecoverySection({ serverId }: { serverId: string }) {
           save={savePrompt}
         />
       )}
-    </SettingsSection>
+    </>
   );
 }
 
