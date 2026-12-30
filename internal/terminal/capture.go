@@ -92,3 +92,48 @@ func resolveCaptureIndex(lineNumber *int, total int, isStart bool) int {
 	}
 	return value
 }
+
+// CaptureRows reads physical screen rows, including retained wraps and interior
+// blanks. Unused rows below the last output aren't part of negative indexing.
+func (v *VTGrid) CaptureRows(plain bool) []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	lines := make([]string, 0, len(v.history)+v.rows)
+	add := func(row []Cell) {
+		var line strings.Builder
+		style := ""
+		end := len(row)
+		for end > 0 && row[end-1].Char == " " {
+			end--
+		}
+		for _, cell := range row[:end] {
+			if cell.Char == "" {
+				continue
+			}
+			if !plain && cell.sgr != style {
+				if style != "" {
+					line.WriteString("\x1b[0m")
+				}
+				style = cell.sgr
+				line.WriteString(style)
+			}
+			line.WriteString(cell.Char)
+		}
+		if style != "" {
+			line.WriteString("\x1b[0m")
+		}
+		lines = append(lines, line.String())
+	}
+	if !v.alternateScreen {
+		for _, row := range v.history {
+			add(row.cells)
+		}
+	}
+	for _, row := range v.grid {
+		add(row)
+	}
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}

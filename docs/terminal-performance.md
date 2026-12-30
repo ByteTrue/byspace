@@ -10,9 +10,8 @@ change. Read this before touching `internal/terminal/`, the terminal paths in
 pty (go-pty, in-process; internal/terminal/pty.go)
   → 32 KiB read loop; one goroutine per session
   → OSC 633 activity detection + OSC 10/11/12 color replies
-  → VTGrid.Write (internal/terminal/vt.go: screen grid + input modes)
   → coalescer: leading-edge synchronous flush, then a 5 ms trailing window
-  → revision++, Backlog.Append, subscriber fan-out
+  → VTGrid.Write, revision++, Backlog.Append, subscriber fan-out
   → per-sink sender goroutine + overflow gate (internal/server/ws_workspace.go)
   → binary frame [opcode:1][slot:1][payload] (internal/terminal/frames.go)
   → web/src/daemon/daemon-connection.ts → terminal-stream-router.ts
@@ -20,8 +19,8 @@ pty (go-pty, in-process; internal/terminal/pty.go)
 ```
 
 The PTY, grid, and coalescer run in the daemon process; there is no worker process or IPC hop.
-`VTGrid` stores the visible screen grid and input modes. It does not emulate a full terminal or
-retain scrollback.
+The grid and backlog advance together at publication. Advancing the grid on each read would
+put unpublished bytes in a snapshot and repeat them in the next live frame.
 
 ## Invariants
 
@@ -33,13 +32,12 @@ retain scrollback.
   subscriber sees one event per revision.
 - **Resume uses a per-sink cursor.** `terminalDelivered` records the last revision each socket
   received and outlives the subscription. On `restore.resume`, the server replays
-  `Backlog.Since(revision)`. The gap is capped at `MaxBacklogChars` (1,000,000 characters per
+  `Backlog.Since(revision)`. The gap is capped at `MaxBacklogChars` (1,000,000 bytes per
   terminal) and invalidated by `Backlog.Reset()` or eviction, which force a snapshot.
-- **Snapshot catch-up is backpressure-gated.** A stream falls back to a snapshot only when
-  `outputSinceSnapshot > maxTerminalOutputFrameBytes` (256 KiB) **and** the sink reports
-  `Buffered() > maxClientBufferedBytes` (4 MiB). A draining client passes the byte threshold and
-  keeps streaming. Sinks that cannot report backpressure are treated as behind. Both constants
-  live in `internal/server/ws_workspace.go`.
+- **A stalled viewer cannot block the publisher.** The wire gate uses both 256 KiB streamed
+  and 4 MiB buffered, treating unknown transport pressure as behind. A separate 256 KiB queue
+  limit covers a blocked write that cannot reach the wire gate. Either overflow replaces pending
+  output with a screen at its own revision. Advance the cursor only after a successful send.
 - **Input-mode tracking runs in the daemon's VT grid.** `ReplayPreamble()` serializes the current
   bracketed-paste, application-keys, mouse, alt-screen, cursor, Kitty keyboard (`CSI >|=|< u`), and
   Windows ConPTY `win32-input-mode` (`CSI ? 9001 h/l`) state from `VTGrid`. The client mirrors
@@ -57,8 +55,7 @@ retain scrollback.
   behind a zero-length sentinel write. See `web/src/terminal/runtime/terminal-emulator-runtime.ts`.
 - **Snapshot rendering must skip empty-char placeholder cells.** A double-width glyph owns the
   following column; `renderTerminalRow` in `web/src/protocol/terminal-snapshot.ts` skips a
-  cell whose `char` is `""` instead of emitting a space. The current Go `VTGrid` does not emit
-  placeholders, so this is a renderer rule rather than a daemon guarantee.
+  cell whose `char` is `""` instead of emitting a space.
 - **Only the presented pane stays subscribed.** `isTerminalStreamActive` requires the workspace
   to be focused and the pane to be active (`web/src/panels/terminal-pane.tsx`). A hidden pane
   unsubscribes; returning subscribes with `resume: true` so the daemon replays the gap instead
@@ -67,22 +64,27 @@ retain scrollback.
   `WORKSPACE_DECK_INACTIVE_TTL_MS = 10 minutes`
   (`web/src/screens/workspace/workspace-deck-retention.ts`). A different renderer, an
   unavailable transport, a missing cursor, or an evicted gap falls back to a snapshot.
-- **Byte resume is the history-preserving path.** `TERMINAL_VISIBLE_RESTORE_SCROLLBACK_LINES`
-  allows up to 1,000 lines, but the current daemon snapshot contains no scrollback rows. A
-  snapshot therefore restores the visible grid without the history retained by the client's
-  existing xterm instance.
+- **Byte resume preserves the existing renderer.** Replay only the gap while the cursor is valid.
+  Otherwise restore the grid and requested history once. Capture uses the same retained rows
+  (up to 1,000 history rows or 131,072 history cells) even after byte eviction. Preserve split
+  parser prefixes across this boundary so the next live frame completes the pending character
+  or control sequence.
 - **First attach waits for final renderer geometry without stealing PTY ownership.** The emulator
   opens with the DOM renderer and installs WebGL on the next animation frame; their cell metrics
   differ, so do not attach until a measurable fit completes after the swap.
   `subscribe.restore.size` is applied as a `claim` before the snapshot is generated, so include
-  it only when the pane may claim now or already owns the terminal. A pane mounted while the
-  window is blurred omits it.
+  it only when the pane may claim now. A pane mounted while the window is blurred omits it.
 - **Passive resizes are coalesced, explicit claims are not.**
   `PASSIVE_TERMINAL_RESIZE_COALESCE_MS` is 250 ms and carries only the settled size. Focus,
   click, reflow, drag, and window resize send immediately with `shouldClaim: true`.
 - **Terminal size has one daemon-owned claimant.** `claim` takes ownership even when the
-  dimensions are unchanged; `update` applies only from the current owner. Absent intent is
-  treated as `claim` (`internal/terminal/size_ownership.go`).
+  dimensions are unchanged. Only the current owner may update passively. A missing intent may
+  fit an unclaimed PTY or the sender’s own PTY
+  (`internal/terminal/size_ownership.go`).
+- **Palette and size have independent owners.** Only the live binding can claim or update them.
+  Answer complete OSC 10/11/12 queries once on PTY arrival, including across reads.
+- **JSON input shares the connection reader with binary keys.** A slow PTY write can delay later
+  frames on that connection. Concurrent dispatch would allow keys to overtake one another.
 
 ## Measuring
 

@@ -27,6 +27,13 @@ export const UnsubscribeTerminalsRequestSchema = z.object({
   requestId: z.string(),
 });
 
+const TerminalColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+const TerminalDefaultColorsSchema = z.object({
+  foreground: TerminalColorSchema,
+  background: TerminalColorSchema,
+  cursor: TerminalColorSchema,
+});
+
 export const CreateTerminalRequestSchema = z.object({
   type: z.literal("terminal.create.request"),
   cwd: z.string(),
@@ -35,12 +42,13 @@ export const CreateTerminalRequestSchema = z.object({
   agentId: z.string().optional(),
   command: z.string().optional(),
   args: z.array(z.string()).optional(),
+  defaultColors: TerminalDefaultColorsSchema.optional(),
   // Optional initial PTY size for programmatic callers. The app uses the pane-focus resize claim
   // instead; without an initial size the daemon starts at 80x24.
   size: z
     .object({
-      rows: z.number().int().positive(),
-      cols: z.number().int().positive(),
+      rows: z.number().int().positive().max(4096),
+      cols: z.number().int().positive().max(4096),
     })
     .optional(),
   requestId: z.string(),
@@ -124,11 +132,12 @@ export const SubscribeTerminalRequestSchema = z.object({
       mode: z.enum(["live", "visible-snapshot", "full-snapshot"]),
       // Resume the PTY session rather than replaying a snapshot; absent means snapshot.
       resume: z.boolean().optional(),
+      defaultColors: TerminalDefaultColorsSchema.optional(),
       scrollbackLines: z.number().int().nonnegative().optional(),
       size: z
         .object({
-          rows: z.number().int().positive(),
-          cols: z.number().int().positive(),
+          rows: z.number().int().positive().max(4096),
+          cols: z.number().int().positive().max(4096),
         })
         .optional(),
     })
@@ -144,9 +153,14 @@ export const UnsubscribeTerminalRequestSchema = z.object({
 const TerminalAppMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("input"), data: z.string() }),
   z.object({
+    type: z.literal("palette"),
+    defaultColors: TerminalDefaultColorsSchema,
+    intent: z.enum(["claim", "update"]),
+  }),
+  z.object({
     type: z.literal("resize"),
-    rows: z.number(),
-    cols: z.number(),
+    rows: z.number().int().positive().max(4096),
+    cols: z.number().int().positive().max(4096),
     intent: z.enum(["claim", "update"]),
   }),
   z.object({
@@ -230,6 +244,15 @@ export const TerminalStateSchema = z.object({
   // at the snapshot width. Snapshots without this metadata use verbatim per-row replay.
   gridWrapped: z.array(z.boolean()).optional(),
   scrollbackWrapped: z.array(z.boolean()).optional(),
+  replayPreamble: z.string().optional(),
+  pendingBytes: z.string().optional(),
+  normalScreen: z
+    .object({
+      grid: z.array(z.array(TerminalCellSchema)),
+      wrapped: z.array(z.boolean()),
+      cursor: TerminalCursorSchema,
+    })
+    .optional(),
 });
 
 const TerminalListResponsePayloadSchema = z.object({

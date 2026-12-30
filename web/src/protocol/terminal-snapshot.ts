@@ -27,6 +27,20 @@ const DEFAULT_STYLE: TerminalStyle = {
 };
 
 export function renderTerminalSnapshotToAnsi(state: TerminalState): string {
+  const normal = state.normalScreen;
+  const prefix = normal
+    ? renderScreen({
+        ...state,
+        grid: normal.grid,
+        gridWrapped: normal.wrapped,
+        cursor: normal.cursor,
+      })
+    : "";
+  const active = normal ? { ...state, scrollback: [], scrollbackWrapped: [] } : state;
+  return prefix + (state.replayPreamble ?? "") + renderScreen(active);
+}
+
+function renderScreen(state: TerminalState): string {
   const rows = [...state.scrollback, ...state.grid];
   const wrapFlags = [...(state.scrollbackWrapped ?? []), ...(state.gridWrapped ?? [])];
   // Soft-wrapped lines can only be re-wrapped on resize when we know which rows

@@ -99,9 +99,7 @@ const BINARY_ONLY = new Set(["checkout_diff_update"]);
  *
  * 不放进 `_ = x` 之类的假实现：它们是功能缺失，不是字段漏发。
  */
-const DEFERRED_TYPES = new Map([
-  ["terminal_stream_exit", "PTY 退出走二进制帧 OpcodeExit，未额外发文本消息"],
-]);
+const DEFERRED_TYPES = new Map();
 
 function walk(dir, ext, out = []) {
   if (!fs.existsSync(dir)) return out;

@@ -24,14 +24,15 @@ type commandPort struct {
 func (s *Server) commands() *commandPort { return &commandPort{s: s} }
 
 type terminalCreateInput struct {
-	Cwd         string
-	WorkspaceID string
-	AgentID     string
-	Name        string
-	Command     string
-	Args        []string
-	Rows        uint16
-	Cols        uint16
+	DefaultColors *terminal.DefaultColors
+	Cwd           string
+	WorkspaceID   string
+	AgentID       string
+	Name          string
+	Command       string
+	Args          []string
+	Rows          uint16
+	Cols          uint16
 }
 
 // createTerminal resolves the working directory, starts the PTY, registers the terminal and
@@ -78,28 +79,29 @@ func (c *commandPort) createTerminal(ctx context.Context, input terminalCreateIn
 		name = "Terminal"
 	}
 
-	sess, err := terminal.StartSession(terminal.StartOptions{
-		ID:          termID,
-		Name:        name,
-		Cwd:         cwd,
-		WorkspaceID: input.WorkspaceID,
-		Command:     s.resolveTerminalCommand(input.Command),
-		Args:        input.Args,
-		Rows:        rows,
-		Cols:        cols,
-		ActivityURL: s.terminalActivityURL(),
+	sess, err := s.startTerminalSession(terminal.StartOptions{
+		ID:            termID,
+		DefaultColors: input.DefaultColors,
+		Name:          name,
+		Cwd:           cwd,
+		WorkspaceID:   input.WorkspaceID,
+		Command:       s.resolveTerminalCommand(input.Command),
+		Args:          input.Args,
+		Rows:          rows,
+		Cols:          cols,
+		ActivityURL:   s.terminalActivityURL(),
 		// Activity travels inside terminals_changed rather than as its own message,
 		// because the client already replaces its terminal list from that payload.
 		OnActivityChange: func(_state, reason string) {
 			s.terminalActivityChanged(termID, cwd, input.WorkspaceID, reason)
 		},
-	})
+	}, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	s.registerTerminalSession(sess)
 	s.broadcastTerminalsChanged(sess.Cwd, sess.WorkspaceID)
+	s.watchTerminal(sess)
 	return terminalInfoPayload(sess, time.Now().UnixMilli()), nil
 }
 
@@ -118,18 +120,19 @@ func (c *commandPort) killTerminal(terminalID string) error {
 }
 
 type terminalInput struct {
-	Type   string
-	Data   string
-	Rows   uint16
-	Cols   uint16
-	Row    int
-	Col    int
-	Button int
-	Action string
-	Intent string
+	DefaultColors *terminal.DefaultColors
+	Type          string
+	Data          string
+	Rows          int
+	Cols          int
+	Row           int
+	Col           int
+	Button        int
+	Action        string
+	Intent        string
 }
 
-func (c *commandPort) sendTerminalInput(terminalID string, message *terminalInput, owner string) error {
+func (c *commandPort) sendTerminalInput(terminalID string, message *terminalInput, sink frameSink) error {
 	if message == nil {
 		return fmt.Errorf("missing terminal input")
 	}
@@ -140,9 +143,8 @@ func (c *commandPort) sendTerminalInput(terminalID string, message *terminalInpu
 	switch message.Type {
 	case "input":
 		return sess.WriteInput([]byte(message.Data))
-	case "resize":
-		intent := terminal.SizeIntent(message.Intent)
-		terminal.ApplySize(sess, owner, message.Rows, message.Cols, intent)
+	case "resize", "palette":
+		c.s.applyTerminalControl(c.s.terminalBindingForID(sink, terminalID), *message)
 	case "mouse":
 		seq := "\x1b[<" + intToString(message.Button) + ";" + intToString(message.Col+1) + ";" + intToString(message.Row+1) +
 			map[string]string{"down": "M", "up": "m", "move": "M"}[message.Action]

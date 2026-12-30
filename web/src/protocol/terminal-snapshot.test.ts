@@ -76,3 +76,20 @@ describe("renderTerminalSnapshotToAnsi", () => {
     expect(ansi).toContain("ABCDEFGHIJ\r\nKLMNOP");
   });
 });
+
+it("restores history on the normal screen before entering the alternate screen exactly once", () => {
+  const state = {
+    rows: 1,
+    cols: 10,
+    scrollback: [cells("past")],
+    grid: [cells("editor")],
+    cursor: { row: 0, col: 6 },
+    normalScreen: { grid: [cells("shell")], wrapped: [false], cursor: { row: 0, col: 5 } },
+    replayPreamble: "\x1b[?1049h\x1b[?2004h",
+  };
+  const ansi = renderTerminalSnapshotToAnsi(state);
+  expect(ansi.split(state.replayPreamble)).toEqual([
+    expect.stringMatching(/past.*shell/s),
+    expect.stringContaining("editor"),
+  ]);
+});

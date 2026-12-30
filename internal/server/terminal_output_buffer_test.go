@@ -45,6 +45,22 @@ func TestTerminalOutputBufferBuffersAndSignalsBeforeClose(t *testing.T) {
 	}
 }
 
+func TestTerminalOutputBufferDrainsPendingBatchOnClose(t *testing.T) {
+	buffer := newTerminalOutputBuffer()
+	buffer.publish(terminal.OutputEvent{Data: []byte("last"), Revision: 3})
+	buffer.close()
+	buffer.publish(terminal.OutputEvent{Data: []byte("late"), Revision: 4})
+	var output string
+	for range buffer.signals() {
+		for _, event := range buffer.take() {
+			output += string(event.Data)
+		}
+	}
+	if output != "last" {
+		t.Fatalf("drained %q", output)
+	}
+}
+
 func TestTerminalOutputBufferSurvivesPublishesRacingClose(t *testing.T) {
 	for round := 0; round < 200; round++ {
 		buffer := newTerminalOutputBuffer()
@@ -67,5 +83,16 @@ func TestTerminalOutputBufferSurvivesPublishesRacingClose(t *testing.T) {
 		}()
 		close(start)
 		wg.Wait()
+	}
+}
+
+func TestStalledViewerDropsQueuedBytesUntilCatchup(t *testing.T) {
+	buffer := newTerminalOutputBuffer()
+	for i := 1; i <= 10; i++ {
+		buffer.publish(terminal.OutputEvent{Revision: int64(i), Data: make([]byte, 64*1024)})
+	}
+	batch := buffer.take()
+	if len(batch) != 1 || batch[0].Data != nil || batch[0].Revision != 10 {
+		t.Fatalf("want one catch-up through revision 10, got %d events", len(batch))
 	}
 }

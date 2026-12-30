@@ -307,8 +307,6 @@ export class TerminalOutputPipeline {
 
     if (operation.type === "snapshot") {
       this.inputModeDecoder.decode();
-      this.inputModeTracker.reset();
-      this.emitInputModeChange();
       try {
         if (
           typeof operation.cols === "number" &&
@@ -324,13 +322,14 @@ export class TerminalOutputPipeline {
     }
 
     const data = operation.data;
-    if (operation.type === "write") {
-      const text = this.inputModeDecoder.decode(data, { stream: true });
-      const result = this.inputModeTracker.feed(text);
-      if (result.changed) {
-        this.emitInputModeChange();
-      }
+    // Publish only the final modes. An intermediate reset would toggle
+    // bracketed paste even when it stayed enabled throughout the gap.
+    if (operation.type === "snapshot") {
+      this.inputModeTracker.reset();
     }
+    const text = this.inputModeDecoder.decode(data, { stream: true });
+    this.inputModeTracker.feed(text);
+    this.emitInputModeChange();
     this.inFlightOutputOperationTimeout = setTimeout(() => {
       finalizeOperation(operation);
     }, OUTPUT_OPERATION_TIMEOUT_MS);
