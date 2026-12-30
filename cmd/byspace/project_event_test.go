@@ -31,3 +31,12 @@ func TestProjectEventsBelongToObserver(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectSearchUnavailable(t *testing.T) {
+	f, addr := startPrivate(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	r := rpc(t, c, record{"type": "workspace.github.search_repositories.request", "query": "local-only"}, "workspace.github.search_repositories.response")
+	if r["available"] != false || r["reason"] != "gh_missing" || r["status"] != "unavailable" || r["error"] == nil || len(r["repositories"].([]any)) != 0 {
+		t.Fatal(r)
+	}
+}

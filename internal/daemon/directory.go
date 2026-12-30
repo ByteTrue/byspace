@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -52,10 +53,11 @@ type directoryRequest struct {
 }
 
 var directoryPermissions = map[string]string{
-	"workspace.base_branch.set.request": "workspace.manage",
-	"project.remove.request":            "workspace.manage",
-	"project.rename.request":            "workspace.manage",
-	"project_icon_request":              "workspace.read", "project.icon.get.request": "workspace.read", "project.icon.set.request": "workspace.manage",
+	"workspace.github.search_repositories.request": "workspace.read",
+	"workspace.base_branch.set.request":            "workspace.manage",
+	"project.remove.request":                       "workspace.manage",
+	"project.rename.request":                       "workspace.manage",
+	"project_icon_request":                         "workspace.read", "project.icon.get.request": "workspace.read", "project.icon.set.request": "workspace.manage",
 	"paseo_worktree_archive_request":         "workspace.manage",
 	"checkout.worktrees.list.request":        "workspace.read",
 	"paseo_worktree_list_request":            "workspace.read",
@@ -157,6 +159,13 @@ type directoryTx struct {
 func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 	if len(a.cleaningTree) > 0 && directoryPermissions[r.Type] == "workspace.manage" {
 		return nil, errors.New("cleanup_in_progress: Wait for worktree cleanup")
+	}
+	if r.Type == "workspace.github.search_repositories.request" {
+		// Checkout-specific grants cannot authorize account-wide discovery.
+		if _, err := exec.LookPath("gh"); err != nil {
+			return result{"status": "unavailable", "available": false, "reason": "gh_missing", "repositories": []result{}, "error": "GitHub CLI is unavailable"}, nil
+		}
+		return result{"status": "unauthenticated", "available": false, "repositories": []result{}, "error": "GitHub repository search is not authorized for this host"}, nil
 	}
 	if r.Type == "directory_suggestions_request" {
 		if r.Cwd != "" {
