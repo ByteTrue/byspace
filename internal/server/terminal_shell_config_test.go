@@ -8,7 +8,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/terminal"
+	"github.com/coder/websocket"
 )
 
 func pickAlternateInstalledShell(t *testing.T) (autoDefault, alternate string) {
@@ -168,7 +170,13 @@ func TestEnsureTerminalSlotUsesConfiguredDefaultShell(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	writeDaemonTerminalDefaultShell(t, srv, alternate)
 
-	sess := srv.ensureTerminalSlot(0, &recordingSink{})
+	ctx, url := directHelloGate(t, srv)
+	ws := dialOpenSession(t, ctx, url, "configured")
+	if err := ws.Write(ctx, websocket.MessageBinary, terminal.EncodeFrame(terminal.OpcodeInput, 0, []byte("\r"))); err != nil {
+		t.Fatal(err)
+	}
+	readPongTrackingBinary(t, ctx, ws, "after-first-use")
+	sess := srv.queries().terminalSession("term_0")
 	if sess == nil {
 		t.Fatal("ensureTerminalSlot returned nil")
 	}
@@ -194,9 +202,12 @@ func TestRestorePersistedTerminalsUsesConfiguredDefaultShell(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Startup restores automatically. Configure before startup so this tests
+	// the original shell, not a duplicate launch under the same ID.
+	if _, err := store.New(homeDir).SaveDaemonConfigChecked(map[string]any{"terminalDefaultShell": alternate}); err != nil {
+		t.Fatal(err)
+	}
 	srv := newIsolatedTestServer(t, homeDir)
-	writeDaemonTerminalDefaultShell(t, srv, alternate)
-	srv.restorePersistedTerminals()
 
 	srv.mu.Lock()
 	slot, ok := srv.terminalSlotsByID["term_restore_cfg"]

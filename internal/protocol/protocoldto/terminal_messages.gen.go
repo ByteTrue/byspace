@@ -220,15 +220,22 @@ type UnsubscribeTerminalsRequest struct {
 }
 
 type CreateTerminalRequest struct {
-	Type        string                     `json:"type"`
-	Cwd         string                     `json:"cwd"`
-	WorkspaceId *string                    `json:"workspaceId,omitempty"`
-	Name        *string                    `json:"name,omitempty"`
-	AgentId     *string                    `json:"agentId,omitempty"`
-	Command     *string                    `json:"command,omitempty"`
-	Args        *[]string                  `json:"args,omitempty"`
-	Size        *CreateTerminalRequestSize `json:"size,omitempty"`
-	RequestId   string                     `json:"requestId"`
+	Type          string                     `json:"type"`
+	Cwd           string                     `json:"cwd"`
+	WorkspaceId   *string                    `json:"workspaceId,omitempty"`
+	Name          *string                    `json:"name,omitempty"`
+	AgentId       *string                    `json:"agentId,omitempty"`
+	Command       *string                    `json:"command,omitempty"`
+	Args          *[]string                  `json:"args,omitempty"`
+	DefaultColors *TerminalDefaultColors     `json:"defaultColors,omitempty"`
+	Size          *CreateTerminalRequestSize `json:"size,omitempty"`
+	RequestId     string                     `json:"requestId"`
+}
+
+type TerminalDefaultColors struct {
+	Foreground string `json:"foreground"`
+	Background string `json:"background"`
+	Cursor     string `json:"cursor"`
 }
 
 type CreateTerminalRequestSize struct {
@@ -293,6 +300,7 @@ type SubscribeTerminalRequest struct {
 type SubscribeTerminalRequestRestore struct {
 	Mode            string                               `json:"mode"`
 	Resume          *bool                                `json:"resume,omitempty"`
+	DefaultColors   *TerminalDefaultColors               `json:"defaultColors,omitempty"`
 	ScrollbackLines *int                                 `json:"scrollbackLines,omitempty"`
 	Size            *SubscribeTerminalRequestRestoreSize `json:"size,omitempty"`
 }
@@ -315,17 +323,18 @@ type TerminalInput struct {
 	RequestId  string             `json:"requestId"`
 }
 
-// TerminalAppMessage flattens the discriminated union variants TerminalAppMessageInput, TerminalAppMessageResize, TerminalAppMessageMouse.
+// TerminalAppMessage flattens the discriminated union variants TerminalAppMessageInput, TerminalAppMessagePalette, TerminalAppMessageResize, TerminalAppMessageMouse.
 type TerminalAppMessage struct {
-	Type   string            `json:"type,omitempty"`
-	Data   Nullable[string]  `json:"data,omitzero"`
-	Rows   Nullable[float64] `json:"rows,omitzero"`
-	Cols   Nullable[float64] `json:"cols,omitzero"`
-	Intent Nullable[string]  `json:"intent,omitzero"`
-	Row    Nullable[float64] `json:"row,omitzero"`
-	Col    Nullable[float64] `json:"col,omitzero"`
-	Button Nullable[float64] `json:"button,omitzero"`
-	Action Nullable[string]  `json:"action,omitzero"`
+	Type          string                          `json:"type,omitempty"`
+	Data          Nullable[string]                `json:"data,omitzero"`
+	DefaultColors Nullable[TerminalDefaultColors] `json:"defaultColors,omitzero"`
+	Intent        Nullable[string]                `json:"intent,omitzero"`
+	Rows          Nullable[int]                   `json:"rows,omitzero"`
+	Cols          Nullable[int]                   `json:"cols,omitzero"`
+	Row           Nullable[float64]               `json:"row,omitzero"`
+	Col           Nullable[float64]               `json:"col,omitzero"`
+	Button        Nullable[float64]               `json:"button,omitzero"`
+	Action        Nullable[string]                `json:"action,omitzero"`
 }
 
 type TerminalAppMessageInput struct {
@@ -333,11 +342,17 @@ type TerminalAppMessageInput struct {
 	Data string `json:"data"`
 }
 
+type TerminalAppMessagePalette struct {
+	Type          string                `json:"type"`
+	DefaultColors TerminalDefaultColors `json:"defaultColors"`
+	Intent        string                `json:"intent"`
+}
+
 type TerminalAppMessageResize struct {
-	Type   string  `json:"type"`
-	Rows   float64 `json:"rows"`
-	Cols   float64 `json:"cols"`
-	Intent string  `json:"intent"`
+	Type   string `json:"type"`
+	Rows   int    `json:"rows"`
+	Cols   int    `json:"cols"`
+	Intent string `json:"intent"`
 }
 
 type TerminalAppMessageMouse struct {

@@ -165,10 +165,11 @@ func requestSessionContextFrom(ctx context.Context) (SessionContext, bool) {
 }
 
 type connectionRecord struct {
-	delivery chan struct{}
-	detached chan struct{}
-	context  SessionContext
-	cleanups []func()
+	terminals map[uint8]terminalAddress
+	delivery  chan struct{}
+	detached  chan struct{}
+	context   SessionContext
+	cleanups  []func()
 }
 
 // connectionRegistry is the single lifetime owner for connection contexts and callbacks. It

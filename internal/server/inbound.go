@@ -52,6 +52,10 @@ func classifyInbound(raw json.RawMessage) inboundRequest {
 	case "checkout.diff.subscribe.request", "checkout.diff.unsubscribe.request":
 		// Only a later change to the same pane depends on the initial Git read.
 		req.kind, req.diffID = inboundDiff, head.SubscriptionID
+	case "terminal.input.request":
+		// Like binary keystrokes, apply JSON input before reading the next frame.
+		// Concurrent handlers can race at the PTY and overflow the pending queue.
+		req.kind = inboundInline
 	case "push.register.request", "push.unregister.request",
 		"workspace.archive.request", "workspace.archive.commit.request", "workspace.worktree.archive.request", "workspace.archive.undo.request", "workspace.recovery.restore.request",
 		"file.upload.request", "terminal.create.request", "terminal.subscribe.request", "terminal.list.subscribe.request",

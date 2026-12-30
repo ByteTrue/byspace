@@ -647,7 +647,7 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 	scriptShell, startErr := exec.LookPath(invocation.Shell)
 	var sess *terminal.Session
 	if startErr == nil {
-		sess, startErr = terminal.StartSession(terminal.StartOptions{
+		sess, startErr = s.startTerminalSession(terminal.StartOptions{
 			ID:          termID,
 			Name:        name,
 			Cwd:         cwd,
@@ -661,13 +661,12 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 			OnActivityChange: func(_state, reason string) {
 				s.terminalActivityChanged(termID, cwd, workspaceID, reason)
 			},
-		})
+		}, nil)
 	}
 	if startErr != nil {
 		return nil, startErr
 	}
 
-	s.registerTerminalSession(sess)
 	s.mu.Lock()
 	entry.sess = sess
 	entry.terminalID = termID

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { appendFileSync } from "node:fs";
 import { argv, stdin, stdout } from "node:process";
 
 function option(name, fallback) {
@@ -6,6 +7,7 @@ function option(name, fallback) {
   return index === -1 ? fallback : (argv[index + 1] ?? fallback);
 }
 
+const inputLog = option("--input-log", "");
 const count = Number(option("--count", "1000"));
 const intervalMs = Number(option("--interval-ms", "1"));
 const mode = option("--mode", "stream");
@@ -73,6 +75,7 @@ stdout.write("WORKLOAD_READY\n");
 let pending = "";
 stdin.on("data", (chunk) => {
   if (mode === "echo") {
+    if (inputLog) appendFileSync(inputLog, chunk);
     stdout.write(chunk);
     return;
   }

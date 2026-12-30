@@ -163,6 +163,7 @@ import {
   createWorkspaceAgentInBackground,
 } from "@/screens/new-workspace/background-handoff";
 import { useNewWorkspaceScreenPresence } from "@/screens/new-workspace/screen-presence";
+import { resolveTerminalTheme, terminalDefaultColors } from "@/appearance/terminal-theme";
 import { useThemeObject, withTheme } from "@/app/theme-object";
 
 const ThemedFolderPlus = withTheme(FolderPlus);
@@ -3066,6 +3067,7 @@ export function NewWorkspaceScreen({
     ],
   );
 
+  const terminalAppearance = useSettings((settings) => settings.terminalAppearance);
   const handleSubmitTerminalLaunch = useCallback(async () => {
     try {
       setErrorMessage(null);
@@ -3082,7 +3084,10 @@ export function NewWorkspaceScreen({
             input.workspaceDirectory,
             undefined,
             undefined,
-            { workspaceId: input.workspaceId },
+            {
+              workspaceId: input.workspaceId,
+              defaultColors: terminalDefaultColors(resolveTerminalTheme(theme, terminalAppearance)),
+            },
           );
           const terminal = createdTerminal.terminal;
           if (!terminal) {
@@ -3135,6 +3140,8 @@ export function NewWorkspaceScreen({
     selectedSourceDirectory,
     t,
     terminalPromptText,
+    terminalAppearance,
+    theme,
     toast,
     updateFormPreferences,
     withConnectedConnection,

@@ -54,7 +54,7 @@ import {
 import { resolveTerminalRestoreOptions } from "@/terminal/runtime/terminal-restore-options";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSessionStore } from "@/stores/session-store";
-import { resolveTerminalTheme } from "@/appearance/terminal-theme";
+import { resolveTerminalTheme, terminalDefaultColors } from "@/appearance/terminal-theme";
 import { toXtermTheme } from "@/appearance/xterm-theme";
 import TerminalEmulator, { type TerminalEmulatorHandle } from "@/panels/terminal-emulator";
 import {
@@ -214,6 +214,10 @@ export function TerminalPane({
     [theme, settings.terminalAppearance],
   );
   const xtermTheme = useMemo(() => toXtermTheme(terminalTheme.colors.terminal), [terminalTheme]);
+  const defaultColors = useMemo(() => terminalDefaultColors(terminalTheme), [terminalTheme]);
+  const paletteKey = JSON.stringify(defaultColors);
+  const sentPalette = useRef<string | null>(null);
+  const paletteBinding = useRef<string | null>(null);
   const terminalFontFamily = useMemo(() => {
     const trimmed = settings.monoFontFamily.trim();
     return trimmed.length > 0 ? trimmed : undefined;
@@ -399,7 +403,32 @@ export function TerminalPane({
     }
   }, [canClaimTerminalSize, focusClaimIdentity, requestTerminalReflow, terminalId]);
 
+  const syncPalette = useStableEvent((force = false) => {
+    if (
+      !canClaimTerminalSize ||
+      !connection ||
+      !terminalId ||
+      !focusClaimIdentity ||
+      paletteBinding.current !== focusClaimIdentity
+    )
+      return;
+    if (!force && sentPalette.current === paletteKey) return;
+    connection.terminal.sendTerminalInput(terminalId, {
+      type: "palette",
+      defaultColors,
+      intent: force || sentPalette.current === null ? "claim" : "update",
+    });
+    sentPalette.current = paletteKey;
+  });
+  useEffect(() => {
+    if (!canClaimTerminalSize) {
+      sentPalette.current = null;
+      return;
+    }
+    syncPalette();
+  }, [canClaimTerminalSize, focusClaimIdentity, paletteKey, syncPalette]);
   const handleTerminalFocus = useCallback(() => {
+    syncPalette(true);
     if (isWorkspaceFocused && isPaneFocused) {
       setFocusedTerminalId(serverId, terminalId);
     }
@@ -412,6 +441,7 @@ export function TerminalPane({
     requestTerminalReflow,
     serverId,
     setFocusedTerminalId,
+    syncPalette,
     terminalId,
   ]);
 
@@ -451,7 +481,10 @@ export function TerminalPane({
     }
   }, []);
 
-  useEffect(() => clearPassiveResizeTimer, [clearPassiveResizeTimer]);
+  useEffect(
+    () => clearPassiveResizeTimer,
+    [clearPassiveResizeTimer, focusClaimIdentity, shouldAttachTerminalStream],
+  );
 
   useEffect(() => {
     measuredTerminalSizeRef.current = null;
@@ -463,19 +496,19 @@ export function TerminalPane({
     (status: TerminalStreamControllerStatus) => {
       if (!status.isAttaching && !status.error && status.terminalId && focusClaimIdentity) {
         completedAttachIdentityRef.current = focusClaimIdentity;
+        paletteBinding.current = focusClaimIdentity;
+        syncPalette();
+      } else {
+        paletteBinding.current = null;
       }
       setIsAttaching(status.isAttaching);
       setStreamError(status.error);
     },
-    [focusClaimIdentity],
+    [focusClaimIdentity, syncPalette],
   );
 
-  const canUseMeasuredTerminalSize = useCallback(() => {
-    return canClaimTerminalSizeRef.current || hasTerminalSizeClaim();
-  }, [hasTerminalSizeClaim]);
-
   const getPreferredStreamSize = useStableEvent(() => {
-    if (!lastSentTerminalSizeRef.current || !canUseMeasuredTerminalSize()) {
+    if (!lastSentTerminalSizeRef.current || !canClaimTerminalSizeRef.current) {
       return null;
     }
     return measuredTerminalSizeRef.current ?? lastSentTerminalSizeRef.current;
@@ -520,7 +553,8 @@ export function TerminalPane({
 
   const getStreamRestoreOptions = useStableEvent(() => {
     const anchor = resumeAnchorRef.current;
-    const restoreSize = canUseMeasuredTerminalSize() ? measuredTerminalSizeRef.current : null;
+    sentPalette.current = canClaimTerminalSizeRef.current ? paletteKey : null;
+    const restoreSize = canClaimTerminalSizeRef.current ? measuredTerminalSizeRef.current : null;
     if (restoreSize) {
       lastSentTerminalSizeRef.current = restoreSize;
     }
@@ -529,7 +563,8 @@ export function TerminalPane({
         anchor !== null &&
         anchor.emulator === emulatorRef.current &&
         anchor.terminalId === terminalIdRef.current,
-      canClaimSize: canUseMeasuredTerminalSize(),
+      canClaimSize: canClaimTerminalSizeRef.current,
+      defaultColors,
       size: restoreSize,
     });
   });

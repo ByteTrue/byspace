@@ -941,8 +941,14 @@ export class TerminalEmulatorRuntime {
       this.clear(input);
       return;
     }
+    const screen = encodeTerminalOutput(renderTerminalSnapshotToAnsi(input.state));
+    // Complete the parser prefix with the next live frame, including partial UTF-8.
+    const tail = atob(input.state.pendingBytes ?? "");
+    const data = new Uint8Array(screen.length + tail.length);
+    data.set(screen);
+    for (let i = 0; i < tail.length; i++) data[screen.length + i] = tail.charCodeAt(i);
     this.restoreOutput({
-      data: encodeTerminalOutput(renderTerminalSnapshotToAnsi(input.state)),
+      data,
       rows: input.state.rows,
       cols: input.state.cols,
       ...(input.onCommitted ? { onCommitted: input.onCommitted } : {}),

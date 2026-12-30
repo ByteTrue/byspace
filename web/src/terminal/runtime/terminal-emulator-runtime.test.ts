@@ -383,3 +383,24 @@ describe("terminal output pipeline", () => {
     expect(opened).toEqual(["https://example.com/test"]);
   });
 });
+
+it("restores keyboard modes and stack once before the first live pop", () => {
+  const { pipeline, surface } = createPipeline();
+  pipeline.restoreOutput({ data: terminalOutput("\x1b[?9001h\x1b[?2004h\x1b[>1u\x1b[>7u") });
+  surface.writeCallbacks[0]?.();
+  expect(pipeline.getInputModeState()).toMatchObject({
+    win32InputMode: true,
+    bracketedPaste: true,
+    kittyKeyboardFlags: 7,
+  });
+  pipeline.write({ data: terminalOutput("\x1b[<u") });
+  expect(pipeline.getInputModeState().kittyKeyboardFlags).toBe(1);
+});
+
+it("does not toggle a retained mode off and back on during catch-up", () => {
+  const { pipeline, surface, inputModeChanges } = createPipeline();
+  pipeline.write({ data: terminalOutput("\x1b[?2004h") });
+  pipeline.restoreOutput({ data: terminalOutput("\x1b[?2004h") });
+  surface.writeCallbacks[0]?.();
+  expect(inputModeChanges.map((mode) => mode.bracketedPaste)).toEqual([true]);
+});

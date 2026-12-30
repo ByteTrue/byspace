@@ -14,6 +14,7 @@ func TestSessionMessageNeedsOrderCoversStateRegistrations(t *testing.T) {
 		"push.register.request", "push.unregister.request",
 		"file.upload.request",
 		"terminal.create.request",
+		"terminal.input.request",
 		"terminal.subscribe.request",
 		"terminal.list.subscribe.request",
 		"terminal.unsubscribe.request",
@@ -26,7 +27,7 @@ func TestSessionMessageNeedsOrderCoversStateRegistrations(t *testing.T) {
 	for _, msgType := range ordered {
 		raw, _ := json.Marshal(map[string]any{"type": msgType, "requestId": "r1"})
 		if classifyInbound(raw).kind != inboundInline {
-			t.Errorf("%s must run inline, or the frame after it races its registration", msgType)
+			t.Errorf("%s must run inline, or later frames can overtake it", msgType)
 		}
 	}
 
