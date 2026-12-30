@@ -2452,9 +2452,7 @@ class DaemonConnectionImpl
     }
     this.shouldReconnect = false;
     this.subscriptions.close();
-    this.connectPromise = null;
-    this.connectResolve = null;
-    this.connectReject = null;
+    this.rejectConnect(new Error("Daemon connection closed"));
     if (this.reconnectTimeout) {
       clearTimeout(this.reconnectTimeout);
       this.reconnectTimeout = null;
@@ -2500,7 +2498,8 @@ class DaemonConnectionImpl
       this.attemptConnect();
       return;
     }
-    void this.connect();
+    // This fire-and-forget path reports failures through the connection state.
+    void this.connect().catch(() => undefined);
   }
 
   getConnectionState(): ConnectionState {
