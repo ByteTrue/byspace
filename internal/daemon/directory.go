@@ -51,6 +51,7 @@ type directoryRequest struct {
 }
 
 var directoryPermissions = map[string]string{
+	"project.remove.request": "workspace.manage",
 	"project.rename.request": "workspace.manage",
 	"project_icon_request":   "workspace.read", "project.icon.get.request": "workspace.read", "project.icon.set.request": "workspace.manage",
 	"paseo_worktree_archive_request":         "workspace.manage",
@@ -287,6 +288,8 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 
 func (d *directoryTx) run(r directoryRequest) (result, error) {
 	switch r.Type {
+	case "project.remove.request":
+		return d.removeProject(r)
 	case "project.rename.request":
 		return d.renameProject(r)
 	case "project_icon_request", "project.icon.get.request", "project.icon.set.request":
@@ -303,6 +306,22 @@ func (d *directoryTx) run(r directoryRequest) (result, error) {
 		if r.Sync != nil && r.Sync.Generation == d.generation && r.Sync.AfterSeq >= 0 && r.Sync.AfterSeq <= d.projectHead {
 			after = r.Sync.AfterSeq
 			sync["mode"] = "changes"
+			removed, err := d.Query("SELECT id,seq FROM project_removals WHERE seq>? ORDER BY seq", after)
+			if err != nil {
+				return nil, err
+			}
+			defer removed.Close()
+			for removed.Next() {
+				var id string
+				var seq int64
+				if err = removed.Scan(&id, &seq); err != nil {
+					return nil, err
+				}
+				sync["removals"] = append(sync["removals"].([]result), result{"id": id, "seq": seq})
+			}
+			if err = removed.Err(); err != nil {
+				return nil, err
+			}
 		}
 		rows, err := d.Query("SELECT descriptor FROM projects WHERE seq>? ORDER BY seq", after)
 		if err != nil {

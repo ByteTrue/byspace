@@ -182,6 +182,15 @@ func (d *directoryTx) archive(r directoryRequest) (result, error) {
 		}
 		d.createdDir = path
 	}
+	if w["projectId"] != nil {
+		project, err := d.project(str(w["projectRootPath"]))
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range []string{"projectId", "projectDisplayName", "projectCustomName", "projectCustomIconRevision"} {
+			w[key] = project[key]
+		}
+	}
 	out["accepted"] = true
 	return out, d.storeWorkspace(w, nil)
 }

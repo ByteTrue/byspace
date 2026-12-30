@@ -88,3 +88,83 @@ func (d *directoryTx) updateProject(project result) error {
 	}
 	return nil
 }
+
+// Removal archives linked workspaces without deleting checkout contents.
+// Worktrees need the individual cleanup workflow and its own confirmation.
+func (d *directoryTx) removeProject(r directoryRequest) (result, error) {
+	out := result{"projectId": r.ProjectID, "accepted": false, "error": nil, "removedWorkspaceIds": []string{}}
+	var exists bool
+	if err := d.QueryRow("SELECT EXISTS(SELECT 1 FROM projects WHERE id=?)", r.ProjectID).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		out["error"] = "Project not found"
+		return out, nil
+	}
+	rows, err := d.Query("SELECT descriptor FROM workspaces WHERE project=? AND archived IS NULL ORDER BY seq", r.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var active []result
+	for rows.Next() {
+		var b []byte
+		var w result
+		if err = rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal(b, &w); err != nil {
+			return nil, err
+		}
+		active = append(active, w)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	var blocked []result
+	for _, w := range active {
+		if w["workspaceKind"] != "worktree" {
+			continue
+		}
+		warnings, err := d.archiveWarnings(w)
+		if err != nil {
+			out["error"] = "Unable to inspect workspace. Archive it separately before removing this project."
+			return out, nil
+		}
+		if len(warnings) > 0 && !r.Force {
+			blocked = append(blocked, result{"workspaceId": w["id"], "warnings": warnings})
+		}
+		out["error"] = "Archive linked worktrees separately before removing this project."
+	}
+	if len(blocked) > 0 {
+		out["blocked"] = blocked
+	}
+	if out["error"] != nil {
+		return out, nil
+	}
+	ids := make([]string, 0, len(active))
+	for _, w := range active {
+		if err = d.storeWorkspace(w, nowISO()); err != nil {
+			return nil, err
+		}
+		d.changes[len(d.changes)-1]["removedProjectId"] = r.ProjectID
+		ids = append(ids, str(w["id"]))
+	}
+	// The archived descriptor keeps its original project root for recovery.
+	if _, err = d.Exec("UPDATE workspaces SET project=NULL WHERE project=?", r.ProjectID); err != nil {
+		return nil, err
+	}
+	if _, err = d.Exec("DELETE FROM projects WHERE id=?", r.ProjectID); err != nil {
+		return nil, err
+	}
+	d.projectHead++
+	if _, err = d.Exec("UPDATE directory_state SET project_head=?", d.projectHead); err != nil {
+		return nil, err
+	}
+	if _, err = d.Exec("INSERT INTO project_removals VALUES(?,?)", r.ProjectID, d.projectHead); err != nil {
+		return nil, err
+	}
+	d.events = append(d.events, result{"kind": "remove", "projectId": r.ProjectID, "generation": d.generation, "seq": d.projectHead})
+	out["accepted"], out["removedWorkspaceIds"] = true, ids
+	return out, nil
+}

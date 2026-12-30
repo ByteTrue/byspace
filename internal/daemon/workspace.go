@@ -56,7 +56,7 @@ func (d *directoryTx) storeWorkspace(w result, archive any) error {
 		return err
 	}
 	_, err = d.Exec(`INSERT INTO workspaces(id,cwd,project,archived,seq,descriptor) VALUES(?,?,?,?,?,?)
- ON CONFLICT(id) DO UPDATE SET archived=excluded.archived,seq=excluded.seq,descriptor=excluded.descriptor`, w["id"], w["workspaceDirectory"], w["projectId"], archive, d.head, string(data))
+ ON CONFLICT(id) DO UPDATE SET project=excluded.project,archived=excluded.archived,seq=excluded.seq,descriptor=excluded.descriptor`, w["id"], w["workspaceDirectory"], w["projectId"], archive, d.head, string(data))
 	if err != nil {
 		return err
 	}

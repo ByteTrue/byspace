@@ -85,3 +85,35 @@ func TestProjectSettingsSave(t *testing.T) {
 		t.Fatal("changed script inherited permission")
 	}
 }
+
+func TestProjectRemoveAndRestore(t *testing.T) {
+	f, addr := startPrivate(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	root := t.TempDir()
+	note := filepath.Join(root, "keep")
+	if err := os.WriteFile(note, []byte("mine"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}}, "workspace.create.response")["workspace"].(record)
+	sync := rpc(t, c, record{"type": "project.list.request", "sync": record{}}, "project.list.response")["sync"].(record)
+	r := rpc(t, c, record{"type": "project.remove.request", "projectId": w["projectId"]}, "project.remove.response")
+	if r["accepted"] != true || !reflect.DeepEqual(r["removedWorkspaceIds"], []any{w["id"]}) {
+		t.Fatal(r)
+	}
+	if b, e := os.ReadFile(note); e != nil || string(b) != "mine" {
+		t.Fatal("project file changed")
+	}
+	delta := rpc(t, c, record{"type": "project.list.request", "sync": record{"generation": sync["generation"], "afterSeq": sync["headSeq"]}}, "project.list.response")
+	if len(delta["projects"].([]any)) != 0 || len(delta["sync"].(record)["removals"].([]any)) != 1 {
+		t.Fatal(delta)
+	}
+	if len(f.ok("workspace", "ls")["entries"].([]any)) != 0 {
+		t.Fatal("still active")
+	}
+	if got := rpc(t, c, record{"type": "workspace.archive.undo.request", "workspaceId": w["id"]}, "workspace.archive.undo.response"); got["accepted"] != true {
+		t.Fatal(got)
+	}
+	if f.ok("workspace", "ls")["entries"].([]any)[0].(record)["projectId"] != f.ok("project", "ls")["projects"].([]any)[0].(record)["projectId"] {
+		t.Fatal("restored workspace not linked")
+	}
+}
