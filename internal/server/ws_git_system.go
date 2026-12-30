@@ -1549,6 +1549,10 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 
 	case "provider.diagnostic.get.request":
 		prov := strings.TrimSpace(base.Provider)
+		if _, declared := s.providerCredentials[prov]; declared {
+			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{"requestId": base.RequestID, "requestType": "provider.diagnostic.get.request", "error": errCredentialDenied.Error(), "code": "provider_unavailable"})
+			return
+		}
 		// Bound the probe: resolving a command runs `--version` for each PATH candidate, and the
 		// response must still arrive when a CLI hangs. The answer is the daemon's own view — a
 		// hardcoded "healthy" is what hid an install the daemon could not see.
@@ -1561,11 +1565,27 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		})
 
 	case "daemon.config.set.request":
-		var req struct {
-			RequestID string         `json:"requestId"`
-			Config    map[string]any `json:"config"`
+		var req configWrite
+		if json.Unmarshal(raw, &req) != nil || req.Config == nil || s.protectedProviderPatch(req.Config) {
+			s.sendSetDaemonConfigFailure(ctx, sink, base.RequestID, errInvalidEdit)
+			return
 		}
-		_ = json.Unmarshal(raw, &req)
+		if req.Credential != nil {
+			provider, err := s.changeProviderCredential(ctx, sink, raw)
+			if err != nil {
+				s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, errCredentialDenied)
+				return
+			}
+			s.sendConfigChange(ctx, sink, req.RequestID)
+			if cfg, err := s.store.LoadDaemonConfigChecked(); err == nil {
+				s.pushProviderSnapshot(ctx, cfg, []string{provider}, "")
+			}
+			return
+		}
+		if (req.Edit != nil || req.Profiles != nil) && (len(req.Config) != 1 || req.Config["startAtLogin"] != nil) {
+			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, errInvalidEdit)
+			return
+		}
 		// Password changes have their own RPC with current-password verification and session
 		// eviction. A config patch that still carries an auth block must never write a password
 		// or restore an auth view.
@@ -1594,7 +1614,11 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, errors.New("set a password before allowing LAN access"))
 			return
 		}
-		previousConfig := s.store.LoadDaemonConfig()
+		previousConfig, readErr := s.store.LoadDaemonConfigChecked()
+		if readErr != nil {
+			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, readErr)
+			return
+		}
 		if raw, touched := req.Config["trustedProxies"]; touched {
 			if _, err := parsePasswordProxies(raw); err != nil {
 				s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, err)
@@ -1631,7 +1655,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		}
 		// Hook switches are files on disk, not a live setting: snapshot the previous switches so
 		// only the providers the user just toggled are written.
-		if err := s.store.SaveDaemonConfig(req.Config); err != nil {
+		if err := s.saveCheckedConfig(req, previousConfig); err != nil {
 			if _, applied := req.Config["startAtLogin"].(bool); applied {
 				if restoreErr := s.ApplyStartAtLogin(); restoreErr != nil {
 					err = fmt.Errorf("%w; restore start at login: %v", err, restoreErr)
@@ -1642,7 +1666,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		}
 		// Re-read instead of trusting the merge: the view has to carry the port this daemon
 		// actually bound, and the password and lifecycle fields are always a fresh view.
-		updated, updatedErr := s.loadDaemonConfigView()
+		updated, updatedErr := s.configForSession(ctx, sink)
 		if updatedErr != nil {
 			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 				"requestId": req.RequestID, "requestType": "daemon.config.set.request",
@@ -1657,22 +1681,14 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 				log.Printf("chief config apply failed: %v", err)
 			}
 		}
-		_ = s.sendSessionMsg(ctx, sink, "daemon.config.set.response", map[string]any{
-			"requestId": req.RequestID,
-			"config":    updated,
-		})
-		s.broadcastSessionMsg("status", map[string]any{
-			"status": "daemon_config_changed",
-			"config": updated,
-		})
+		s.publishConfigChange(ctx, sink, req.RequestID, updated)
 		// A providers edit changes the catalog every open settings sheet renders. Node pushes the
 		// rebuilt snapshot from its config-apply listeners; without it the removed provider stays
 		// on screen until the next manual refresh.
 		if patchTouchesProviders(req.Config) {
 			// A providers edit invalidates every scope, not just the host catalog: the same entry
 			// decides availability in each workspace catalog too, and those carry their own cache.
-			s.invalidateProviderCatalogs()
-			s.pushProviderSnapshot(ctx, updated, nil, "")
+			s.refreshProviderConfig(ctx, req, previousConfig)
 		}
 
 	case "daemon.config.reload.request":
@@ -2117,7 +2133,17 @@ func promptPreview(text string) string {
 }
 
 func (s *Server) loadDaemonConfigView() (map[string]any, error) {
-	cfg := withLifecycleSettingsView(s.store.LoadDaemonConfig())
+	config, revision, err := s.store.LoadProviderEditConfig()
+	if err != nil {
+		return nil, err
+	}
+	cfg := withLifecycleSettingsView(config)
+	delete(cfg, "providerCredentials")
+	cfg["providerRevision"] = revision
+	cfg["providerBases"] = providers.RegisteredProviderIDs()
+	for _, field := range s.providerCredentials {
+		cfg, _ = field.publicConfig(cfg)
+	}
 	// Hand edits can leave an invalid value on disk even under a valid environment override.
 	if raw, present := cfg["trustedProxies"]; present {
 		if _, err := parsePasswordProxies(raw); err != nil {
@@ -2132,7 +2158,7 @@ func (s *Server) loadDaemonConfigView() (map[string]any, error) {
 // view itself cannot be loaded, the write fails explicitly instead of masking the broken config
 // as an empty one.
 func (s *Server) sendSetDaemonConfigFailure(ctx context.Context, sink frameSink, requestID string, failure error) {
-	view, err := s.loadDaemonConfigView()
+	view, err := s.configForSession(ctx, sink)
 	if err != nil {
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId": requestID, "requestType": "daemon.config.set.request",

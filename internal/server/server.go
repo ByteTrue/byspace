@@ -605,6 +605,8 @@ type Server struct {
 	// providerCatalogMu guards providerCatalogValue, which is the provider snapshot served to
 	// clients. It has its own lock: building one shells out to every provider CLI, and holding s.mu
 	// for that would stall every other request.
+	// Trusted adapter declarations are fixed before serving. No live adapter opts in.
+	providerCredentials      map[string]providerCredential
 	providerCatalogMu        sync.Mutex
 	providerCatalogPublishMu sync.Mutex
 	// catalogCacheWriteMu orders cache snapshots and file writes without holding
@@ -616,9 +618,10 @@ type Server struct {
 	providerCatalogDiscovered  map[string]bool
 	// Builds reserve sequence numbers before probing. Full-scope publication is ordered by ticket;
 	// disjoint provider results merge atomically. Invalidation retires every reserved ticket.
-	providerCatalogSeq       uint64
-	providerCatalogPublished map[string]uint64
-	providerCatalogFloor     uint64
+	providerCatalogSeq        uint64
+	providerCatalogPublished  map[string]uint64
+	providerCatalogEntryFloor map[string]uint64
+	providerCatalogFloor      uint64
 	// The scope marker deduplicates warmup scheduling only; all probes reserve their provider.
 	// Invalidation wakes waiters and detaches retired reservations without waiting for old probes.
 	providerCatalogRefreshing         map[string]chan struct{}
@@ -1707,7 +1710,7 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		})
 
 	case "daemon.config.get.request":
-		configView, viewErr := s.loadDaemonConfigView()
+		configView, viewErr := s.configForSession(ctx, sink)
 		if viewErr != nil {
 			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 				"requestId": base.RequestID, "requestType": base.Type,

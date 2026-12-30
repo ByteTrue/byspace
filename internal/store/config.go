@@ -1,10 +1,13 @@
 package store
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/home"
@@ -104,7 +107,7 @@ func daemonConfigFromDisk(disk map[string]any) map[string]any {
 	// `daemon` is where every real setting lives. A root-level key is honoured only when
 	// `daemon` does not carry the same one, which keeps hand-written configs working.
 	for k, v := range disk {
-		if k == "version" || k == "daemon" {
+		if k == "version" || k == "daemon" || k == "providerOwners" || k == "providerRevision" {
 			continue
 		}
 		cfg[k] = v
@@ -117,6 +120,12 @@ func daemonConfigFromDisk(disk map[string]any) map[string]any {
 	liftAgentSettings(cfg, disk["agents"])
 	if daemon, ok := disk["daemon"].(map[string]any); ok {
 		liftAgentSettings(cfg, daemon["agents"])
+	}
+	// The editor token is read from the same checked disk generation as
+	// the provider map. A nested user setting cannot supply the revision.
+	delete(cfg, "providerRevision")
+	if revision, ok := disk["providerRevision"]; ok {
+		cfg["providerRevision"] = revision
 	}
 	cfg["metadataGeneration"] = normalizeMetadataGenerationEntry(cfg["metadataGeneration"])
 	return cfg
@@ -230,6 +239,19 @@ func (s *ConfigStore) SaveDaemonConfig(patch map[string]any) error {
 
 // SaveDaemonConfigChecked returns the flattened configuration only after persistence.
 func (s *ConfigStore) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, error) {
+	return s.saveDaemonConfig(patch, nil, nil)
+}
+
+// SaveAgentProfiles compares the roster under the same home lock that commits it.
+func (s *ConfigStore) SaveAgentProfiles(previous, next []any) error {
+	if previous == nil || next == nil {
+		return errors.New("invalid profile list")
+	}
+	_, err := s.saveDaemonConfig(map[string]any{"agentProfiles": next}, nil, previous)
+	return err
+}
+
+func (s *ConfigStore) saveDaemonConfig(patch map[string]any, guard *providerGuard, previousProfiles []any) (map[string]any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	unlock, err := lockDaemonConfig(s.homeDir)
@@ -242,6 +264,28 @@ func (s *ConfigStore) SaveDaemonConfigChecked(patch map[string]any) (map[string]
 		return nil, err
 	}
 	cur := daemonConfigFromDisk(disk)
+	if previousProfiles != nil {
+		current := cur["agentProfiles"]
+		if current == nil {
+			current = []any{}
+		}
+		if !reflect.DeepEqual(current, previousProfiles) {
+			return nil, errors.New("agent profiles changed")
+		}
+	}
+	if guard != nil {
+		if err := guard.check(disk, cur); err != nil {
+			return nil, err
+		}
+	}
+	_, edited := patch["providers"]
+	_, removed := patch["removeProviders"]
+	var previousProviders map[string]any
+	if edited || removed {
+		disk["providerRevision"] = rand.Text()
+		previous, _ := cur["providers"].(map[string]any)
+		previousProviders = maps.Clone(previous)
+	}
 	// The removed single-relay config and flat appBaseUrl are never read back; drop them here so
 	// a save leaves no stale legacy shape behind on disk. Auth is never part of the returned view.
 	delete(cur, "relay")
@@ -365,8 +409,23 @@ func (s *ConfigStore) SaveDaemonConfigChecked(patch map[string]any) (map[string]
 		disk["agents"] = agents
 	}
 
-	if err := writeDaemonConfigDisk(cfgPath, disk); err != nil {
+	retired := map[string]map[string]any{}
+	owners, _ := disk["providerOwners"].(map[string]any)
+	if edited || removed {
+		for id, raw := range owners {
+			owner, _ := raw.(map[string]any)
+			base := instanceBase(cur, id)
+			if base == "" || owner["base"] != base {
+				delete(owners, id)
+				retired[id] = owner
+			}
+		}
+	}
+	if err := s.writeJSONValue(cfgPath, disk, 0600); err != nil {
 		return nil, err
+	}
+	for id, owner := range retired {
+		s.retireDirectory(id, owner, previousProviders, cur["providers"])
 	}
 	return cur, nil
 }

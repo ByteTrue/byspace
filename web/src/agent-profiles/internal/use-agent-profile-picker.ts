@@ -1,18 +1,16 @@
-import { useCallback, useMemo } from "react";
+import { getHostRuntimeStore, isHostRuntimeConnected } from "@/runtime/host-runtime";
+import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
+import { useQueryClient } from "@tanstack/react-query";
+import { applyLiveProfile } from "./apply-live-profile";
+import { useCallback, useMemo, useRef, useLayoutEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { mergeCreateAgentSelectionPreferences } from "@/create-agent-preferences/preferences";
 import { useFormPreferences } from "@/hooks/use-form-preferences";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
-import { useSessionStore } from "@/stores/session-store";
 import { useToast } from "@/contexts/toast-context";
 import { toErrorMessage } from "@/lib/error-messages";
 import { showProviderNoticeToast } from "@/utils/provider-notice-toast";
-import {
-  materializeAgentProfile,
-  reconcileMaterializedProfileMode,
-  toAgentConfigApply,
-  type MaterializedAgentProfile,
-} from "./materialize-profile";
+import { materializeAgentProfile, type MaterializedAgentProfile } from "./materialize-profile";
 import { buildAgentProfileTags } from "./profile-summary";
 import { useAgentProfiles } from "./use-agent-profiles";
 
@@ -22,8 +20,12 @@ export interface DraftAgentProfileControls {
 }
 
 export type AgentProfileApplyTarget =
-  | { kind: "agent"; agentId: string; availableModeIds: readonly string[] | null }
-  | { kind: "draft"; controls: DraftAgentProfileControls };
+  | { kind: "agent"; agentId: string }
+  | {
+      kind: "draft";
+      providers: readonly ProviderSelectorProvider[];
+      controls: DraftAgentProfileControls;
+    };
 
 /** Everything the model picker renders for one profile. It never sees the profile itself. */
 export interface AgentProfilePickerRow {
@@ -73,10 +75,18 @@ export function useAgentProfilePicker(
   // so every composer on a host shares one query instead of adding its own.
   const { entries } = useProvidersSnapshot(serverId, { cwd: null });
   const { updatePreferences } = useFormPreferences();
-  const connection = useSessionStore(
-    (state) => state.sessions[serverId ?? ""]?.connection?.agent ?? null,
-  );
+  const queryClient = useQueryClient();
   const toast = useToast();
+  const pending = useRef<AbortController | null>(null);
+  const agentId = target.kind === "agent" ? target.agentId : null;
+  useLayoutEffect(
+    () => () => {
+      if (pending.current) toast.dismiss(`profile-apply-${serverId}-${agentId}`);
+      pending.current?.abort();
+      pending.current = null;
+    },
+    [agentId, serverId, toast],
+  );
 
   const applicableProfiles = useMemo(() => {
     if (!profiles) {
@@ -124,7 +134,7 @@ export function useAgentProfilePicker(
           preferences: current,
           provider: resolved.provider,
           modelId: resolved.modelId,
-          modeId: resolved.modeId,
+          modeId: resolved.modeId || undefined,
           thinkingOptionId: resolved.thinkingOptionId,
           ...(Object.keys(resolved.featureValues).length > 0
             ? { featureValues: resolved.featureValues }
@@ -140,35 +150,67 @@ export function useAgentProfilePicker(
   const applyProfile = useCallback(
     (profileId: string) => {
       const profile = applicableProfiles.find((entry) => entry.id === profileId);
+      const unavailable = t("settings.host.agentProfiles.applyUnavailable");
+      if (!serverId || !isHostRuntimeConnected(getHostRuntimeStore().getSnapshot(serverId))) {
+        toast.error(t("workspace.terminal.hostDisconnected"));
+        return;
+      }
       if (!profile) {
+        toast.error(unavailable);
         return;
       }
       const resolved = materializeAgentProfile(profile);
 
       if (target.kind === "draft") {
+        const selection = target.providers.find(
+          (entry) => entry.id === resolved.provider,
+        )?.modelSelection;
+        if (
+          selection?.kind !== "models" ||
+          (resolved.modelId && !selection.rows.some((row) => row.modelId === resolved.modelId))
+        ) {
+          toast.error(unavailable);
+          return;
+        }
         target.controls.applyProfile(resolved);
+        toast.show(t("settings.host.agentProfiles.draftApplied"), { variant: "success" });
         return;
       }
 
-      const reconciled = reconcileMaterializedProfileMode(resolved, target.availableModeIds);
-      if (!reconciled) {
-        return;
-      }
-      persistSelection(reconciled);
-      if (!connection) {
-        return;
-      }
-      void connection
-        .applyAgentConfig(target.agentId, toAgentConfigApply(reconciled), {
-          expectedProvider: reconciled.provider,
+      toast.show(t("settings.host.agentProfiles.applying"), {
+        variant: "info",
+        id: `profile-apply-${serverId}-${target.agentId}`,
+        durationMs: null,
+      });
+      if (pending.current) return;
+      const controller = new AbortController();
+      pending.current = controller;
+      void applyLiveProfile({
+        serverId,
+        agentId: target.agentId,
+        profile: resolved,
+        queryClient,
+        signal: controller.signal,
+        unavailable,
+      })
+        .then(({ selected, notice, skipped }) => {
+          persistSelection(selected);
+          if (notice) return showProviderNoticeToast(toast, notice);
+          if (skipped)
+            return toast.show(t("settings.host.agentProfiles.applySkipped"), {
+              variant: "warning",
+            });
+          return toast.show(t("settings.host.agentProfiles.liveApplied"), { variant: "success" });
         })
-        .then((notice) => showProviderNoticeToast(toast, notice))
         .catch((error) => {
-          console.warn("[useAgentProfilePicker] applyAgentConfig failed", error);
-          toast.error(toErrorMessage(error));
+          if (!controller.signal.aborted)
+            toast.show(toErrorMessage(error), { variant: "error", durationMs: null });
+        })
+        .finally(() => {
+          if (pending.current === controller) pending.current = null;
         });
     },
-    [applicableProfiles, connection, persistSelection, target, toast],
+    [applicableProfiles, queryClient, persistSelection, target, toast, t, serverId],
   );
 
   return useMemo(

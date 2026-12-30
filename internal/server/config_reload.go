@@ -30,6 +30,7 @@ var reloadablePaths = []string{
 	"daemon.terminalAgentHooks",
 	"daemon.appendSystemPrompt",
 	"daemon.agentProfiles",
+	"daemon.providerOrder",
 	"daemon.chief",
 	"daemon.update",
 	// Read from the configuration on every use: keep-awake is read by the executor each time it
@@ -273,6 +274,9 @@ func (s *Server) daemonConfigSnapshotFor(cfg map[string]any) map[string]any {
 
 	for key, value := range cfg {
 		switch key {
+		case "providerRevision":
+			// An editor precondition is not a setting or a reason to restart.
+			continue
 		case "agents":
 			// The store also exposes these settings flat. Don't report the disk
 			// copy again as restart-only daemon.agents.* paths.

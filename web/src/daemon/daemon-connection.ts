@@ -534,6 +534,10 @@ type WorkspaceCreatePayload = Extract<
   { type: "workspace.create.response" }
 >["payload"];
 type FileExplorerPayload = FileExplorerResponse["payload"];
+export type ConfigWriteOptions = Pick<
+  Extract<SessionInboundMessage, { type: "daemon.config.set.request" }>,
+  "previousAgentProfiles" | "providerEdit" | "providerCredential"
+>;
 type FileExplorerRequest = Extract<SessionInboundMessage, { type: "file.explorer.request" }>;
 type FileExplorerInput = Omit<FileExplorerRequest, "type" | "requestId"> & { requestId?: string };
 export type ImageReadInput = Pick<FileExplorerRequest, "cwd" | "ifImageDigest"> & { path: string };
@@ -6717,12 +6721,14 @@ class DaemonConnectionImpl
   async patchDaemonConfig(
     config: MutableDaemonConfigPatch,
     requestId?: string,
+    options?: ConfigWriteOptions,
   ): Promise<{ requestId: string; config: MutableDaemonConfig }> {
     const payload = await this.sendCorrelatedSessionRequest({
       requestId,
       message: {
         type: "daemon.config.set.request",
         config,
+        ...options,
       },
       responseType: "daemon.config.set.response",
     });
@@ -8667,8 +8673,9 @@ export class DaemonConnection {
   async patchDaemonConfig(
     config: MutableDaemonConfigPatch,
     requestId?: string,
+    options?: ConfigWriteOptions,
   ): Promise<{ requestId: string; config: MutableDaemonConfig }> {
-    return this.connection.patchDaemonConfig(config, requestId);
+    return this.connection.patchDaemonConfig(config, requestId, options);
   }
   async refreshProvidersSnapshot(options?: {
     cwd?: string;

@@ -192,3 +192,11 @@ func TestInvalidProviderCommandNeverProbesAmbientLauncher(t *testing.T) {
 		}
 	}
 }
+
+func TestExplicitMissingCommandCannotUsePreset(t *testing.T) {
+	for _, id := range []string{"work", "pi", "codex"} {
+		if _, _, err := providers.ProviderSpecForLaunch(id, map[string]any{"extends": "acp"}); err == nil {
+			t.Errorf("%s selected a launcher without an explicit command", id)
+		}
+	}
+}

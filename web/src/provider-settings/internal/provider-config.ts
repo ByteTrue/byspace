@@ -90,7 +90,17 @@ export function useProviderConfigActions(serverId: string): ProviderConfigAction
         });
         if (!confirmed) return false;
         setRemoval({ entry, done: false });
-        await patchConfig({ removeProviders: [entry.provider] });
+        if (!config?.providerRevision) throw new Error(t("settings.providers.updateErrorTitle"));
+        await patchConfig(
+          { removeProviders: [entry.provider] },
+          {
+            serverId,
+            provider: entry.provider,
+            revision: config.providerRevision,
+            kind: "remove",
+            id: entry.provider,
+          },
+        );
         setRemoval({ entry, done: true });
         return true;
       } catch (error) {
@@ -104,7 +114,7 @@ export function useProviderConfigActions(serverId: string): ProviderConfigAction
         removingRef.current = null;
       }
     },
-    [patchConfig, t],
+    [config, patchConfig, serverId, t],
   );
 
   if (removal?.done && entries?.some((entry) => entry.provider === removal.entry.provider)) {

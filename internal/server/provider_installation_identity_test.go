@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/providerinstallation"
 	"github.com/ByteTrue/byspace/internal/testutil/providerfixture"
 )
@@ -156,6 +157,32 @@ func TestInstallationRPCRejectsPersistedInvalidCommandWithoutSideEffects(t *test
 	}
 }
 
+func TestInstallationRPCRejectsDamagedConfigWithoutFallingBack(t *testing.T) {
+	t.Cleanup(providerfixture.InstallSentinels(t))
+	dir := t.TempDir()
+	srv := newFactoryTestServer(t, dir)
+	srv.installations.Close()
+	srv.installations = providerinstallation.New(providerinstallation.Options{
+		Resolve: srv.installationLaunch,
+		ReadRelease: func(context.Context, providerinstallation.Launch) (string, error) {
+			t.Error("damaged config consulted a release source")
+			return "", nil
+		},
+	})
+	if err := os.WriteFile(filepath.Join(dir, home.ConfigFilename), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, operation := range []string{"inspect", "check", "update"} {
+		result := installationRPC(t, srv, map[string]any{
+			"type": "provider.installation." + operation + ".request", "provider": "codex",
+		}, nil)
+		message, _ := result["error"].(string)
+		if !strings.Contains(message, "saved provider configuration") {
+			t.Errorf("%s on damaged config = %#v", operation, result)
+		}
+	}
+}
+
 func TestOMPInstallationRPCUsesCLIPrefixWithoutSessionMode(t *testing.T) {
 	executable, err := os.Executable()
 	if err != nil {
@@ -164,7 +191,7 @@ func TestOMPInstallationRPCUsesCLIPrefixWithoutSessionMode(t *testing.T) {
 	for _, suffix := range [][]string{{"--mode", "rpc-ui"}, {"--mode", "rpc"}, {"--mode=rpc-ui"}, {"--mode=rpc"}} {
 		t.Run(fmt.Sprint(suffix), func(t *testing.T) {
 			t.Setenv("OMP_COMMAND", executable)
-			srv := newIsolatedTestServer(t, t.TempDir())
+			srv := newFactoryTestServer(t, t.TempDir())
 			record := filepath.Join(t.TempDir(), "argv.jsonl")
 			t.Setenv("BYSPACE_OMP_INSTALLATION_FIXTURE", "1")
 			t.Setenv("BYSPACE_OMP_INSTALLATION_RECORD", record)

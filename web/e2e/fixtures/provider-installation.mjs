@@ -3,6 +3,8 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2);
+const alternateLaunch = args[0] === "--fixture-launch-b";
+if (alternateLaunch) args.shift();
 const root = process.env.BYSPACE_INSTALLATION_FIXTURE;
 if (!root) throw new Error("Installation fixture needs its isolated state directory");
 const versionFile = path.join(root, "version");
@@ -13,7 +15,8 @@ function reportVersion() {
     process.exitCode = 3;
     return;
   }
-  const version = existsSync(versionFile) ? readFileSync(versionFile, "utf8") : "1.0.110";
+  const defaultVersion = alternateLaunch ? "2.0.210" : "1.0.110";
+  const version = existsSync(versionFile) ? readFileSync(versionFile, "utf8") : defaultVersion;
   process.stdout.write(`GitHub Copilot CLI ${version}.\n`);
 }
 if (args.at(-1) === "--version") {
@@ -28,6 +31,9 @@ if (args.at(-1) === "--version") {
     reportVersion();
   }
 } else if (args.join(" ") === "update") {
+  if (existsSync(path.join(root, "noisy-progress"))) {
+    process.stdout.write(`DISCARDED_OUTPUT_START${"x".repeat(70 * 1024)}\u001b[31m\n`);
+  }
   process.stdout.write("Controlled updater waiting\n");
   const timer = setInterval(() => {
     if (!existsSync(path.join(root, "release"))) return;
@@ -40,7 +46,7 @@ if (args.at(-1) === "--version") {
       process.stdout.write("Controlled update succeeded\n");
     }
   }, 50);
-} else if (args.length === 0 || args.join(" ") === "--acp") {
+} else if (args.length === 0 || (args.length === 1 && ["--acp", "acp"].includes(args[0]))) {
   createInterface({ input: process.stdin }).on("line", (line) => {
     const { id, method } = JSON.parse(line);
     let result = {};

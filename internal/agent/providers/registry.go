@@ -177,6 +177,15 @@ func IsKnownProvider(id string) bool {
 	return ok && !entry.optIn
 }
 
+// RegisteredProviderIDs includes opt-in bases without adding them to the served list.
+func RegisteredProviderIDs() []string {
+	ids := make([]string, 0, len(registry))
+	for _, entry := range registry {
+		ids = append(ids, entry.spec.ID)
+	}
+	return ids
+}
+
 func ServedProviderIDs() map[string]bool {
 	out := make(map[string]bool)
 	for _, entry := range registry {
