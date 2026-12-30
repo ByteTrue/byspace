@@ -3360,6 +3360,12 @@ export const en = {
         updateErrorTitle: "Unable to update terminal agent hooks",
       },
       agentProfiles: {
+        applying: "Applying profile…",
+        applySkipped:
+          "Some profile options were unavailable. Only supported settings were applied.",
+        liveApplied: "Profile applied to agent",
+        draftApplied: "Profile applied to draft",
+        applyUnavailable: "Profile unavailable. Check the model and options, then try again.",
         title: "Agent profiles",
         description:
           "Save agent settings that you can pick quickly and that agents can use to delegate work",

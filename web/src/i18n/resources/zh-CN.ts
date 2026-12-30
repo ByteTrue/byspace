@@ -3290,6 +3290,11 @@ export const zhCN: TranslationResources = {
         updateErrorTitle: "无法更新终端 agent 钩子",
       },
       agentProfiles: {
+        applying: "正在应用预设…",
+        applySkipped: "部分预设选项不可用。仅应用了支持的设置。",
+        liveApplied: "已将预设应用到 Agent",
+        draftApplied: "已将预设应用到草稿",
+        applyUnavailable: "预设不可用。请检查模型和选项后重试。",
         title: "Agent 配置",
         description: "保存常用的 Agent 设置，便于快速选用或在 Agent 委派任务时调用",
         sectionDescription: "保存可快速选用的 Agent 设置，Agent 委派工作时也可以使用这些配置",
