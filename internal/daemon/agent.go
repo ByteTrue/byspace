@@ -3,13 +3,17 @@ package daemon
 import (
 	"context"
 	"errors"
+	"maps"
 	"regexp"
 	"strings"
 	"sync"
 )
 
 type agentSessions struct {
+	probing   bool
+	updates   map[string]result
 	instances result
+	catalogs  map[string]toolCatalog
 	waiting   map[string]chan struct{}
 	models    modelCatalog
 	running   map[string]*agentRun
@@ -63,14 +67,22 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		return
 	}
 	provider := str(run.agent["provider"])
-	dir, e := a.codexDir(provider)
+	launch, e := a.providerLaunch(provider)
 	if e != nil {
 		ready(e)
 		return
 	}
 	ctx, cancel := context.WithCancel(a.sessions.ctx)
-	options := run.launchOptions()
+	var options result
+	if a.codexInstance(provider) {
+		options = run.launchOptions()
+	} else if run.delegated {
+		ready(errors.New("Delegation requires a managed Codex instance"))
+		cancel()
+		return
+	}
 	run.cancel = cancel
+	initial := maps.Clone(run.agent)
 	a.sessions.running[id] = run
 	if !register {
 		a.settleWatches()
@@ -108,11 +120,15 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			}
 			run.replies = nil
 		}
-		proc, err := startCodex(ctx, dir, str(run.agent["cwd"]), len(run.allowed) > 0)
+		proc, err := launch(ctx, str(run.agent["cwd"]))
 		var thread string
 		if err == nil {
 			defer proc.close()
-			thread, err = proc.thread(run.agent, options)
+			if proc.protocol == "" {
+				thread, err = proc.thread(initial, options)
+			} else {
+				thread, err = proc.openTool(initial)
+			}
 		}
 		a.mu.Lock()
 		run.client = proc
@@ -121,6 +137,12 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			done(errors.New("Delegation or workspace no longer available"))
 			a.mu.Unlock()
 			return
+		}
+		if err == nil && proc.protocol != "" {
+			for _, key := range []string{"currentModeId", "availableModes", "capabilities", "model"} {
+				s[key] = initial[key]
+			}
+			a.rememberCatalog(provider, str(s["cwd"]), proc.catalog)
 		}
 		if err == nil && !register && s["persistence"] == nil {
 			s["persistence"] = result{"provider": provider, "sessionId": thread}
@@ -153,33 +175,40 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			}
 		}
 		a.mu.Unlock()
-		if status, e := proc.userCommand(thread, run.text, run.delegated); status != "" || e != nil {
-			a.mu.Lock()
-			defer a.mu.Unlock()
-			if run.disposed {
-				done(errors.New("Agent archived"))
+		if proc.protocol == "" {
+			if status, e := proc.userCommand(thread, run.text, run.delegated); status != "" || e != nil {
+				a.mu.Lock()
+				defer a.mu.Unlock()
+				if run.disposed {
+					done(errors.New("Agent archived"))
+					return
+				}
+				if e == nil {
+					s["status"], s["requiresAttention"], s["attentionReason"] = "idle", false, nil
+					e = a.commitAgent(s, result{"type": "assistant_message", "text": status}, false)
+				}
+				if e != nil {
+					run.fail(e.Error())
+				}
+				delete(a.sessions.running, id)
+				done(e)
+				if e == nil {
+					a.drain(id)
+				}
+				a.settleWatches()
 				return
 			}
-			if e == nil {
-				s["status"], s["requiresAttention"], s["attentionReason"] = "idle", false, nil
-				e = a.commitAgent(s, result{"type": "assistant_message", "text": status}, false)
-			}
-			if e != nil {
-				run.fail(e.Error())
-			}
-			delete(a.sessions.running, id)
-			done(e)
-			if e == nil {
-				a.drain(id)
-			}
-			a.settleWatches()
-			return
 		}
 		input := result{"threadId": thread, "input": promptBlocks(run.text, run.attachments)}
 		if s["thinkingOptionId"] != nil {
 			input["effort"] = s["thinkingOptionId"]
 		}
-		out, e := proc.request("turn/start", input, nil)
+		var out result
+		if proc.protocol == "" {
+			out, e = proc.request("turn/start", input, nil)
+		} else {
+			out, e = proc.promptTool(thread, input)
+		}
 		a.mu.Lock()
 		if run.disposed {
 			done(errors.New("Delegation or workspace no longer available"))
@@ -245,9 +274,6 @@ func (in *agentInput) validate() error {
 	}
 	if !agentUUID.MatchString(in.AgentID) || in.Internal || len(in.Config.McpServers) > 0 || len(in.Env) > 0 || len(in.Config.ToolPolicy) > 0 || len(in.Config.ProviderOptions) > 0 {
 		return errors.New("Unsupported Codex session options")
-	}
-	if mode := in.Config.ModeID; mode != "" && mode != "auto" && mode != "read-only" {
-		return errors.New("Unsupported Codex approval mode")
 	}
 	if strings.ContainsRune(in.Config.Model, 0) {
 		return errors.New("Invalid model")

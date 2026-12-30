@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -63,12 +64,13 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 			p.emit(kind, out)
 		}
 	}
+	provider := "codex"
 	fail := func(reason string) {
 		if importing {
 			reply("status", result{"status": "agent_create_failed", "error": reason})
 			return
 		}
-		reply("fetch_recent_provider_sessions_response", result{"entries": []result{}, "providerErrors": []result{{"provider": "codex", "message": reason}}})
+		reply("fetch_recent_provider_sessions_response", result{"entries": []result{}, "providerErrors": []result{{"provider": provider, "message": reason}}})
 	}
 	// Only an existing authorized workspace can identify an import root. Never
 	// launch a provider in a caller-supplied, unregistered working directory.
@@ -89,23 +91,46 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		if len(req.Providers) > 0 && !slices.Contains(req.Providers, provider) {
 			provider = req.Providers[0]
 		}
-	} else if !agentUUID.MatchString(thread) || a.imported(provider, thread) {
+	}
+	tool, cfg, custom := a.resolveTool(provider)
+	if importing && ((!custom && !agentUUID.MatchString(thread)) || thread == "" || len(thread) > 1024 || a.imported(provider, thread)) {
 		fail("Invalid or already imported thread")
 		return
 	}
-	dir, e := a.codexDir(provider)
-	if e != nil {
-		fail(e.Error())
-		return
+	label := "Codex"
+	var launch launchProvider
+	if custom {
+		if p.account != a.data.Accounts[0].ID || !a.caller(p).can("workspace.write") || cfg["command"] != nil || len(object(cfg["env"])) > 0 {
+			fail("Provider history requires an authorized built-in tool")
+			return
+		}
+		label = tool.label
+		var e error
+		launch, e = a.providerLaunch(provider)
+		if e != nil {
+			fail(e.Error())
+			return
+		}
+	} else {
+		dir, err := a.codexDir(provider)
+		if err != nil {
+			fail(err.Error())
+			return
+		}
+		launch = func(ctx context.Context, cwd string) (*codexProcess, error) { return startCodex(ctx, dir, cwd, true) }
 	}
 	a.sessions.group.Add(1)
 	go func() {
 		defer a.sessions.group.Done()
-		c, err := startCodex(a.sessions.ctx, dir, req.Cwd, true)
+		ctx, cancel := context.WithTimeout(a.sessions.ctx, 30*time.Second)
+		defer cancel()
+		c, err := launch(ctx, req.Cwd)
 		var items []historyItem
 		var list result
 		if err == nil {
-			if importing {
+			if custom {
+				list, items, err = c.toolHistory(req.Cwd, thread)
+			} else if importing {
 				items, err = c.history(thread, req.Cwd)
 			} else {
 				limit := r.Limit
@@ -118,7 +143,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if !a.peers[p] || !a.caller(p).can(permission) {
+		if !a.peers[p] || !a.caller(p).can(permission) || custom && !a.caller(p).can("workspace.write") {
 			return
 		}
 		if err != nil {
@@ -131,7 +156,7 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 			for _, entry := range array(list["data"]) {
 				t := object(entry)
 				id := str(t["id"])
-				if t["cwd"] != req.Cwd || !agentUUID.MatchString(id) {
+				if t["cwd"] != req.Cwd || id == "" || !custom && !agentUUID.MatchString(id) {
 					continue
 				}
 				if a.imported(provider, id) {
@@ -147,7 +172,10 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 				if req.Since != "" && at < req.Since {
 					continue
 				}
-				entries = append(entries, result{"providerId": provider, "providerLabel": "Codex", "providerHandleId": id, "cwd": req.Cwd, "title": nullable(text), "firstPromptPreview": nullable(text), "lastPromptPreview": nil, "lastActivityAt": at})
+				entries = append(entries, result{"providerId": provider, "providerLabel": label, "providerHandleId": id, "cwd": req.Cwd, "title": nullable(text), "firstPromptPreview": nullable(text), "lastPromptPreview": nil, "lastActivityAt": at})
+			}
+			if r.Limit > 0 && len(entries) > r.Limit {
+				entries = entries[:r.Limit]
 			}
 			reply("fetch_recent_provider_sessions_response", result{"entries": entries, "filteredAlreadyImportedCount": filtered})
 			return
@@ -161,6 +189,14 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 		in.Config.ModeID = "read-only"
 		in.InitialPrompt = items[0].text
 		s := agentSnapshot(&in, result{"id": workspace, "workspaceDirectory": req.Cwd})
+		if !a.activeWorkspace(s) {
+			fail("Workspace archived")
+			return
+		}
+		if custom {
+			s["currentModeId"], s["availableModes"] = nil, []result{}
+			s["capabilities"] = result{"supportsStreaming": true, "supportsSessionPersistence": true, "supportsDynamicModes": true, "supportsMcpServers": false, "supportsReasoningStream": true, "supportsToolInvocations": true}
+		}
 		s["persistence"] = result{"provider": provider, "sessionId": thread}
 		if e := a.persistAgent(s, nil, true, 0, items...); e != nil {
 			fail(e.Error())

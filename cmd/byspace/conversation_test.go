@@ -293,7 +293,15 @@ func TestConversationInstanceSwitch(t *testing.T) {
 	f.ok("restart")
 	a, _ := invited(t, f.ok("status")["listen"].(string), f.ok("access", "invite", "--add-device", "owner")["token"])
 	providers := rpc(t, a, record{"type": "get_providers_snapshot_request"}, "get_providers_snapshot_response")["entries"].([]any)
-	if len(providers) != 2 || providers[1].(record)["provider"] != "codex-work" {
+	// Other installed adapters can follow the Codex family in this snapshot.
+	var family []record
+	for _, raw := range providers {
+		row := raw.(record)
+		if row["provider"] == "codex" || row["extends"] == "codex" {
+			family = append(family, row)
+		}
+	}
+	if len(family) != 2 || family[0]["provider"] != "codex" || family[1]["provider"] != "codex-work" || family[1]["models"].([]any)[0].(record)["label"] != "Work model" {
 		t.Fatal(providers)
 	}
 	sw := record{"type": "agent.provider.switch.request", "agentId": id, "provider": "codex-work", "modeId": "read-only", "model": "isolated"}

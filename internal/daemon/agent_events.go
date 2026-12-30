@@ -7,13 +7,29 @@ import (
 
 func (r *agentRun) listen() {
 	r.streamed = map[string]bool{}
-	for msg := range r.client.messages {
+	for {
+		var msg codexMessage
+		if len(r.client.buffered) > 0 {
+			msg = r.client.buffered[0]
+			r.client.buffered = r.client.buffered[1:]
+		} else {
+			var ok bool
+			msg, ok = <-r.client.messages
+			if !ok {
+				break
+			}
+		}
 		r.a.mu.Lock()
 		if r.disposed {
 			r.a.mu.Unlock()
 			return
 		}
-		stop := r.accept(msg)
+		stop := false
+		if r.client.protocol != "" {
+			stop = r.acceptTool(msg)
+		} else {
+			stop = r.accept(msg)
+		}
 		if stop {
 			if r.sawCommand && r.agent["status"] == "idle" {
 				r.watchBackground()
@@ -44,7 +60,11 @@ func (r *agentRun) listen() {
 	defer r.a.mu.Unlock()
 	r.finishControl("Provider disconnected")
 	if !r.disposed && r.a.sessions.ctx.Err() == nil {
-		r.fail("Codex app-server disconnected")
+		if r.client.protocol != "" {
+			r.fail(r.client.protocol + " disconnected")
+		} else {
+			r.fail("Codex app-server disconnected")
+		}
 	}
 }
 func (r *agentRun) accept(m codexMessage) bool {
@@ -206,7 +226,7 @@ func (r *agentRun) ask(m codexMessage) bool {
 		key = str(p["itemId"])
 	}
 	id := "permission-" + key
-	if key == "" || r.pending[id].ID != nil {
+	if _, exists := r.pending[id]; key == "" || exists {
 		return false
 	}
 	meta := result{"itemId": p["itemId"], "threadId": p["threadId"], "turnId": p["turnId"]}
@@ -215,6 +235,23 @@ func (r *agentRun) ask(m codexMessage) bool {
 		request["description"] = reason
 	}
 	switch m.Method {
+	case "approval/requested":
+		if r.client.protocol != "MSP" {
+			return false
+		}
+		subject := object(p["subject"])
+		request["name"], request["title"] = str(p["toolName"]), str(p["toolName"])
+		request["input"] = subject
+		text := str(subject["command"]) + str(subject["path"]) + str(subject["host"])
+		request["detail"] = result{"type": "plain_text", "text": text}
+	case "session/request_permission":
+		if r.client.protocol != "ACP" {
+			return false
+		}
+		tool := object(p["toolCall"])
+		request["title"], request["name"] = str(tool["title"]), "ACP"
+		request["input"] = object(tool["rawInput"])
+		request["detail"] = result{"type": "plain_text", "text": str(tool["title"])}
 	case "item/tool/call":
 		request["name"], request["title"], request["input"] = p["tool"], "BySpace: "+str(p["tool"]), p["arguments"]
 		request["detail"] = result{"type": "unknown", "input": p["arguments"], "output": nil}
@@ -287,6 +324,34 @@ func (r *agentRun) answer(id string, response result) bool {
 	if allow {
 		reply["decision"] = "accept"
 	}
+	if m.Method == "approval/requested" {
+		choice := museChoice(m.Params, allow)
+		if choice == "" {
+			return false
+		}
+		reply = result{"commandId": museCommandID(), "sessionId": object(r.agent["persistence"])["sessionId"], "approvalId": m.Params["approvalId"], "choiceId": choice}
+		if req := m.Params["currentRequirementId"]; req != nil {
+			reply["requirementId"] = req
+		}
+	}
+	if m.Method == "session/request_permission" {
+		kind := "reject_once"
+		if allow {
+			kind = "allow_once"
+		}
+		outcome := result{"outcome": "cancelled"}
+		for _, entry := range array(m.Params["options"]) {
+			option := object(entry)
+			if option["kind"] == kind && str(option["optionId"]) != "" {
+				outcome = result{"outcome": "selected", "optionId": option["optionId"]}
+				break
+			}
+		}
+		if allow && outcome["outcome"] != "selected" {
+			return false
+		}
+		reply = result{"outcome": outcome}
+	}
 	if strings.HasSuffix(m.Method, "requestUserInput") {
 		answers := result{}
 		if allow {
@@ -345,6 +410,16 @@ func (r *agentRun) answer(id string, response result) bool {
 	}
 	delete(r.pending, id)
 	r.permissionEvent("permission_resolved", result{"requestId": id, "resolution": response})
+	if m.Method == "approval/requested" {
+		r.client.next++
+		select {
+		case r.client.send <- result{"id": r.client.next, "method": "approval/decide", "params": reply}:
+			return true
+		default:
+			r.client.cancel()
+			return false
+		}
+	}
 	if m.Method == "item/tool/call" {
 		if allow {
 			return r.approvedTool(m)

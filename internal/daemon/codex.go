@@ -21,6 +21,13 @@ type codexMessage struct {
 	Error          *struct{ Message string }
 }
 type codexProcess struct {
+	adapter  string
+	tools    map[string]result
+	buffered []codexMessage
+	protocol string
+	promptID string
+	caps     result
+	catalog  result
 	version  string
 	cancel   context.CancelFunc
 	send     chan result
@@ -37,63 +44,15 @@ func launchCodex(parent context.Context, home, cwd string) (*codexProcess, error
 }
 func startCodex(parent context.Context, dir, cwd string, history bool) (*codexProcess, error) {
 	ctx, cancel := context.WithCancel(parent)
-	c := &codexProcess{cancel: cancel, send: make(chan result, 8), messages: make(chan codexMessage, 32), done: make(chan struct{})}
 	cmd, err := codexCommand(ctx, dir, cwd, "app-server")
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	in, err := cmd.StdinPipe()
+	c, err := startStdio(ctx, cancel, cmd, "")
 	if err != nil {
-		cancel()
 		return nil, err
 	}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		cancel()
-		in.Close()
-		return nil, err
-	}
-	if err = cmd.Start(); err != nil {
-		cancel()
-		in.Close()
-		out.Close()
-		return nil, err
-	}
-	go func() {
-		defer in.Close()
-		e := json.NewEncoder(in)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case msg := <-c.send:
-				if e.Encode(msg) != nil {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-	go func() {
-		defer close(c.done)
-		defer close(c.messages)
-		defer cmd.Wait()
-		defer cancel()
-		scan := bufio.NewScanner(out)
-		scan.Buffer(make([]byte, 65536), 16<<20)
-		for scan.Scan() {
-			var m codexMessage
-			if json.Unmarshal(scan.Bytes(), &m) != nil {
-				return
-			}
-			select {
-			case c.messages <- m:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
 	hello, err := c.request("initialize", result{"capabilities": result{"experimentalApi": history}, "clientInfo": result{"name": "byspace", "version": "1.0.0"}}, nil)
 	if err != nil {
 		c.close()
@@ -105,25 +64,29 @@ func startCodex(parent context.Context, dir, cwd string, history bool) (*codexPr
 }
 func (c *codexProcess) close() { c.cancel(); <-c.done }
 func (c *codexProcess) request(method string, params result, event func(codexMessage)) (result, error) {
+	name := "Codex"
+	if c.protocol != "" {
+		name = c.protocol
+	}
 	c.next++
 	timer := time.NewTimer(25 * time.Second)
 	defer timer.Stop()
 	select {
 	case c.send <- result{"id": c.next, "method": method, "params": params}:
 	case <-c.done:
-		return nil, errors.New("Codex exited")
+		return nil, errors.New(name + " exited")
 	case <-timer.C:
 		c.cancel()
-		return nil, errors.New("Codex write timeout")
+		return nil, errors.New(name + " write timeout")
 	}
 	for {
 		select {
 		case <-timer.C:
 			c.cancel()
-			return nil, errors.New("Codex " + method + " timed out")
+			return nil, errors.New(name + " " + method + " timed out")
 		case msg, ok := <-c.messages:
 			if !ok {
-				return nil, errors.New("Codex app-server closed during " + method)
+				return nil, errors.New(name + " app-server closed during " + method)
 			}
 			if msg.Method != "" {
 				if event != nil {
@@ -208,4 +171,63 @@ func LoginCodex(ctx context.Context, home string, out, stderr io.Writer) error {
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, stderr
 	return cmd.Run()
+}
+
+func startStdio(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, protocol string) (*codexProcess, error) {
+	c := &codexProcess{protocol: protocol, cancel: cancel, send: make(chan result, 8), messages: make(chan codexMessage, 32), done: make(chan struct{})}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		in.Close()
+		return nil, err
+	}
+	if err = cmd.Start(); err != nil {
+		cancel()
+		in.Close()
+		out.Close()
+		return nil, err
+	}
+	go func() {
+		defer in.Close()
+		e := json.NewEncoder(in)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case msg := <-c.send:
+				if protocol != "" {
+					msg["jsonrpc"] = "2.0"
+				}
+				if e.Encode(msg) != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	go func() {
+		defer close(c.done)
+		defer close(c.messages)
+		defer cmd.Wait()
+		defer cancel()
+		scan := bufio.NewScanner(out)
+		scan.Buffer(make([]byte, 65536), 16<<20)
+		for scan.Scan() {
+			var m codexMessage
+			if json.Unmarshal(scan.Bytes(), &m) != nil {
+				return
+			}
+			select {
+			case c.messages <- m:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return c, nil
 }
