@@ -126,7 +126,7 @@ func (s *Server) renameCheckoutBranch(ctx context.Context, cwd, targetBranch str
 	if trimmed == "" {
 		return "", fmt.Errorf("invalid branch name: branch name cannot be empty")
 	}
-	if err := workspace.AssertSafeGitRef(trimmed, "branch name"); err != nil {
+	if err := workspace.ValidateBranchName(ctx, cwd, targetBranch); err != nil {
 		return "", err
 	}
 	status := workspace.GetCheckoutStatus(ctx, cwd, "")
@@ -330,16 +330,48 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			Cwd       string `json:"cwd"`
 			Branch    string `json:"branch"`
 			Create    bool   `json:"create"`
+			BaseRef   string `json:"baseRef"`
 		}
-		_ = json.Unmarshal(raw, &req)
+		decodeErr := json.Unmarshal(raw, &req)
 		err := workspace.WithCheckoutMutation(ctx, req.Cwd, func() error {
-			return workspace.SwitchBranch(ctx, req.Cwd, req.Branch, req.Create)
+			if decodeErr != nil {
+				return decodeErr
+			}
+			admit := func() error {
+				root, err := workspace.Git(ctx, req.Cwd, "rev-parse", "--show-toplevel")
+				if err != nil {
+					return err
+				}
+				occupied := s.occupiedBranchesForCwd(ctx, root)
+				session := s.sessionContextForSink(sink)
+				principal := session.Principal()
+				if !principal.Authorization().AllowsRequest(msgType, raw) {
+					return errors.New("permission denied")
+				}
+				if checker := s.newScopeChecker(principal.Scope()); checker != nil && !checker.allowsPath(root) {
+					return errors.New("checkout is outside the session scope")
+				}
+				for _, name := range occupied {
+					if name == req.Branch {
+						return fmt.Errorf("branch %q is already checked out. Open its existing workspace or worktree", req.Branch)
+					}
+				}
+				return nil
+			}
+			if err := workspace.SwitchBranch(ctx, req.Cwd, req.Branch, req.Create, req.BaseRef, admit); err != nil {
+				return err
+			}
+			if err := s.store.ClearWorkspaceBranchAutoNameEligibilityAtCwd(req.Cwd); err != nil {
+				log.Printf("clear branch auto-name eligibility at %s: %v", req.Cwd, err)
+			}
+			return nil
 		})
 		if err != nil {
 			_ = s.sendSessionMsg(ctx, sink, "checkout.switch_branch.response", map[string]any{
 				"cwd":       req.Cwd,
 				"success":   false,
 				"branch":    req.Branch,
+				"dirty":     errors.Is(err, workspace.ErrDirtySwitch),
 				"error":     checkoutErr(err.Error()),
 				"requestId": req.RequestID,
 			})
@@ -353,9 +385,6 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			"error":     nil,
 			"requestId": req.RequestID,
 		})
-		if err := s.store.ClearWorkspaceBranchAutoNameEligibilityAtCwd(req.Cwd); err != nil {
-			log.Printf("clear branch auto-name eligibility at %s: %v", req.Cwd, err)
-		}
 		s.refreshWorkspacePlacementAtCwd(ctx, req.Cwd)
 		s.broadcastCheckoutStatusUpdate(ctx, req.Cwd)
 

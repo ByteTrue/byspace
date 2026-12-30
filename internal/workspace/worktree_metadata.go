@@ -167,26 +167,6 @@ func readWorktreeMetadata(gitDir string) (*WorktreeMetadata, error) {
 	return &meta, nil
 }
 
-// MetadataBaseRef records an unqualified local starting branch even when an
-// origin remote exists but has never been fetched. Only resolve this at creation:
-// a missing explicitly selected remote ref must not redirect a later merge.
-func (intent WorktreeIntent) MetadataBaseRef(ctx context.Context, cwd string) string {
-	ordinaryBranch := intent.Kind == IntentBranchOff && intent.ChangeRequestNumber == 0
-	inferredOrigin := intent.BaseRef == "refs/remotes/origin/"+intent.BaseBranch
-	inspectLocal := ordinaryBranch && inferredOrigin
-	if !inspectLocal {
-		return intent.BaseRef
-	}
-	local := "refs/heads/" + intent.BaseBranch
-	tag := "refs/tags/" + intent.BaseBranch
-	refs, err := runGit(ctx, cwd, "for-each-ref", "--format=%(refname)", local, intent.BaseRef, tag)
-	onlyLocal := err == nil && refs == local
-	if onlyLocal {
-		return local
-	}
-	return intent.BaseRef
-}
-
 func recordedWorktreeBase(ctx context.Context, cwd string, meta *WorktreeMetadata) string {
 	ref := meta.BaseRef
 	if ref == "" {

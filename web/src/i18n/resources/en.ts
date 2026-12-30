@@ -1570,6 +1570,7 @@ export const en = {
     uncommittedMessage: "You have uncommitted changes. Stash them before switching branches?",
     stashAndSwitch: "Stash & Switch",
     failedToStash: "Failed to stash changes",
+    stashKept: "{{error}} Your changes are saved in the stash.",
     failedToSwitch: "Failed to switch branch",
     restoreStashTitle: "Restore stashed changes?",
     restoreStashMessage:

@@ -108,11 +108,11 @@ func (deps WorktreeIntentDeps) changeRequestTarget(ctx context.Context, repoRoot
 
 // ResolveWorktreeIntent turns the request fields into one intent.
 func ResolveWorktreeIntent(ctx context.Context, input WorktreeIntentInput, repoRoot string, deps WorktreeIntentDeps) (WorktreeIntent, error) {
-	branchName := strings.TrimSpace(input.BranchName)
+	branchName := input.BranchName
 	if branchName == "" {
 		branchName = strings.TrimSpace(input.WorktreeSlug)
 	}
-	refName := strings.TrimSpace(input.RefName)
+	refName := input.RefName
 
 	changeRequest, err := resolveInputChangeRequest(input, deps.Forge)
 	if err != nil {
@@ -227,16 +227,38 @@ type ChangeRequestCheckoutTarget struct {
 
 // CreateWorktreeFromIntent materialises a worktree for the resolved intent.
 func CreateWorktreeFromIntent(ctx context.Context, repoCwd, worktreesBaseDir string, intent WorktreeIntent, slug string) (string, string, error) {
+	return intent.Create(ctx, repoCwd, worktreesBaseDir, slug)
+}
+
+// Create retains the exact resolved source on the intent for metadata registration.
+func (intent *WorktreeIntent) Create(ctx context.Context, repoCwd, worktreesBaseDir, slug string) (string, string, error) {
 	switch intent.Kind {
 	case IntentCheckoutBranch:
 		return checkoutExistingBranch(ctx, repoCwd, worktreesBaseDir, slug, intent.BranchName)
 	case IntentCheckoutChangeRequest:
-		return checkoutChangeRequest(ctx, repoCwd, worktreesBaseDir, slug, intent)
+		return checkoutChangeRequest(ctx, repoCwd, worktreesBaseDir, slug, *intent)
 	default:
 		if intent.ChangeRequestNumber > 0 {
-			return branchOffChangeRequest(ctx, repoCwd, worktreesBaseDir, slug, intent)
+			return branchOffChangeRequest(ctx, repoCwd, worktreesBaseDir, slug, *intent)
 		}
-		return createWorktree(ctx, repoCwd, worktreesBaseDir, slug, intent.BranchName, intent.BaseBranch)
+		var path, branch string
+		err := WithCheckoutMutation(ctx, repoCwd, func() error {
+			start := intent.BaseBranch
+			// Workspace branch-off requests carry a base ref. Agent launch plans
+			// can instead start at HEAD or a private pull-request ref.
+			if intent.BaseRef != "" {
+				base, err := ResolveBranchRef(ctx, repoCwd, start)
+				if err != nil {
+					return err
+				}
+				intent.BaseRef = base.Ref
+				start = base.SHA
+			}
+			var err error
+			path, branch, err = createWorktree(ctx, repoCwd, worktreesBaseDir, slug, intent.BranchName, start)
+			return err
+		})
+		return path, branch, err
 	}
 }
 

@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo } from "react";
+import { useState, useCallback, useEffect, useMemo, useLayoutEffect, useRef } from "react";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { ComboboxOption } from "@/widgets/combobox";
@@ -146,6 +146,14 @@ export function useBranchSwitcher({
     }),
     [normalizedServerId, connection, connectionEpoch, isConnected],
   );
+  // A confirmation can outlive the checkout or connection that opened it.
+  const checkoutVersion = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      checkoutVersion.current++;
+    },
+    [operations, connectionScope, currentBranchName],
+  );
   const cachedQuery = queryClient.getQueryCache().find({
     queryKey: branchSuggestionsQueryKey,
     exact: true,
@@ -265,29 +273,37 @@ export function useBranchSwitcher({
   const stashAndSwitch = useCallback(
     async (branchId: string) => {
       if (!operations) return;
+      const version = checkoutVersion.current;
       const shouldStash = await confirmDialog({
         title: t("branchSwitcher.uncommittedTitle"),
         message: t("branchSwitcher.uncommittedMessage"),
         confirmLabel: t("branchSwitcher.stashAndSwitch"),
         cancelLabel: t("common.actions.cancel"),
       });
-      if (!shouldStash) return;
+      if (!shouldStash || version !== checkoutVersion.current) return;
 
+      let saved = false;
       try {
         const stashPayload = await operations.saveStash(currentBranchName ?? undefined);
         if (stashPayload.error) {
           toast.error(stashPayload.error.message);
           return;
         }
+        saved = true;
         await invalidateStashAndCheckout();
+        if (version !== checkoutVersion.current) return;
         const switchPayload = await operations.switchBranch(branchId);
         if (switchPayload.error) {
-          toast.error(switchPayload.error.message);
+          toast.error(t("branchSwitcher.stashKept", { error: switchPayload.error.message }));
           return;
         }
         await invalidateStashAndCheckout();
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : t("branchSwitcher.failedToStash"));
+        const error =
+          err instanceof Error
+            ? err.message
+            : t(saved ? "branchSwitcher.failedToSwitch" : "branchSwitcher.failedToStash");
+        toast.error(saved ? t("branchSwitcher.stashKept", { error }) : error);
       }
     },
     [operations, currentBranchName, invalidateStashAndCheckout, toast, t],
@@ -300,10 +316,12 @@ export function useBranchSwitcher({
       void (async () => {
         if (!operations) return;
         try {
+          const version = checkoutVersion.current;
           const payload = await operations.switchBranch(branchId);
           if (payload.error) {
             // If the error is about uncommitted changes, offer the stash dialog
-            if (payload.error.message.toLowerCase().includes("uncommitted")) {
+            if (version !== checkoutVersion.current) return;
+            if (payload.dirty) {
               await stashAndSwitch(branchId);
               return;
             }

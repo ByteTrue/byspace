@@ -190,15 +190,8 @@ func (m localMerge) validateTarget(ctx context.Context, expected string) error {
 	if head != m.branch {
 		return errors.New("target branch changed before merge")
 	}
-	for _, name := range []string{"locked", "index.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_START"} {
-		_, err := os.Lstat(filepath.Join(gitDir, name))
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("target checkout is locked or has a Git operation in progress (%s)", name)
+	if err := checkCheckoutIdle(gitDir); err != nil {
+		return err
 	}
 	if expected == "" {
 		return nil
@@ -446,4 +439,18 @@ func (m localMerge) verifyResult(ctx context.Context, preview MergeDryRunResult,
 		return errors.New("unexpected merge history on the target branch; inspect both checkouts")
 	}
 	return m.verifySource(ctx, preview.SourceSha)
+}
+
+func checkCheckoutIdle(gitDir string) error {
+	for _, name := range []string{"locked", "index.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_START"} {
+		_, err := os.Lstat(filepath.Join(gitDir, name))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("target checkout is locked or has a Git operation in progress (%s)", name)
+	}
+	return nil
 }

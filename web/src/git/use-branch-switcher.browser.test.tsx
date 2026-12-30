@@ -69,6 +69,7 @@ interface BranchSwitcherFixtureOptions {
     context: { call: number },
   ) => Promise<BranchPayload>;
   uncommittedByCwd?: Record<string, boolean>;
+  retryFailure?: boolean;
   stashesByCwd?: Record<string, StashSeed[]>;
 }
 
@@ -133,7 +134,17 @@ function createBranchSwitcherFixture(
           cwd,
           success: false,
           branch,
+          dirty: true,
           error: { code: "UNKNOWN", message: "Cannot switch with uncommitted changes" },
+          requestId: "branch-switch",
+        };
+      }
+      if (options.retryFailure) {
+        return {
+          cwd,
+          success: false,
+          branch,
+          error: { code: "NOT_ALLOWED", message: "Branch disappeared" },
           requestId: "branch-switch",
         };
       }
@@ -1515,4 +1526,38 @@ it("does not start a superseded connection refresh when scopes return synchronou
   await queryClient.refetchQueries({ queryKey, exact: true });
   expect(second.suggestionCalls).toEqual([]);
   await vi.waitFor(() => expect(optionIds(view.current)).toEqual(["main", "first-refreshed"]));
+});
+
+it("keeps a stash recoverable if the chosen branch disappears after confirmation", async () => {
+  const cwd = "/repo-a";
+  const fixture = createBranchSwitcherFixture({
+    uncommittedByCwd: { [cwd]: true },
+    retryFailure: true,
+  });
+  const recorder = createToastRecorder();
+  const view = renderSwitcher(
+    { ...baseInput, connection: fixture.connection, workspaceDirectory: cwd },
+    recorder.toast,
+  );
+  view.current.handleBranchSelect("feature");
+  await answerConfirm(false);
+  expect(fixture.stashes.size).toBe(0);
+  view.current.handleBranchSelect("feature");
+  await answerConfirm(true);
+  await vi.waitFor(() => expect(recorder.errors[0]).toMatch(/stash/i));
+  expect(recorder.errors[0]).toContain("Branch disappeared");
+  expect(fixture.stashes.get(cwd)).toEqual([{ branch: "main", message: "byspace stash" }]);
+});
+
+it("ignores stash confirmation after the workspace changes", async () => {
+  const fixture = createBranchSwitcherFixture({ uncommittedByCwd: { "/repo-a": true } });
+  const input = { ...baseInput, connection: fixture.connection, workspaceDirectory: "/repo-a" };
+  const view = renderSwitcher(input);
+  view.current.handleBranchSelect("feature");
+  await vi.waitFor(() => expect(getPendingConfirmDialog()).not.toBeNull());
+  view.render({ ...input, workspaceDirectory: "/repo-b" });
+  await act(async () => {
+    await answerConfirm(true);
+  });
+  expect(fixture.calls).toEqual([{ op: "switchBranch", cwd: "/repo-a", branch: "feature" }]);
 });

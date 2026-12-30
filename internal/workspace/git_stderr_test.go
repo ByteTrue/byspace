@@ -32,7 +32,7 @@ func TestRunGitCapturesStderrAndPreservesUnwrap(t *testing.T) {
 	runGitSetup(t, repo, "add", "README.md")
 	runGitSetup(t, repo, "commit", "-m", "init")
 
-	err := SwitchBranch(context.Background(), repo, "missing-branch", false)
+	err := SwitchBranch(context.Background(), repo, "missing-branch", false, "", nil)
 	if err == nil {
 		t.Fatal("expected error switching to missing branch")
 	}

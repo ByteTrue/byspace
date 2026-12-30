@@ -1539,6 +1539,7 @@ export const zhCN: TranslationResources = {
     uncommittedMessage: "你有未 commit 的变更。切换分支前要先 stash 吗？",
     stashAndSwitch: "Stash 并切换",
     failedToStash: "Stash 变更失败",
+    stashKept: "{{error}} 更改已保存到 stash。",
     failedToSwitch: "切换分支失败",
     restoreStashTitle: "恢复 stashed 变更？",
     restoreStashMessage: "此分支有上一会话 stashed 的变更。要恢复它们吗？",

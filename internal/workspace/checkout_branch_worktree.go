@@ -13,7 +13,7 @@ import (
 // branch from a verified remote ref. A successful add must attach HEAD before
 // the caller can register the workspace.
 func checkoutExistingBranch(ctx context.Context, repoCwd, worktreesBaseDir, slug, branch string) (string, string, error) {
-	if err := AssertSafeGitRef(branch, "branch"); err != nil {
+	if err := ValidateBranchName(ctx, repoCwd, branch); err != nil {
 		return "", "", err
 	}
 	root, path, _, err := worktreeLayout(ctx, repoCwd, worktreesBaseDir, slug)
@@ -21,23 +21,30 @@ func checkoutExistingBranch(ctx context.Context, repoCwd, worktreesBaseDir, slug
 		return "", "", err
 	}
 	err = WithCheckoutMutation(ctx, root, func() error {
-		if _, err := runGit(ctx, root, "check-ref-format", "--branch", branch); err != nil {
-			return err
-		}
 		exists, err := LocalBranchExists(ctx, root, branch)
 		if err != nil {
 			return err
 		}
 
+		var upstream string
 		args := []string{"worktree", "add", "--no-guess-remote"}
 		if exists {
+			if _, err := ResolveBranchRef(ctx, root, "refs/heads/"+branch); err != nil {
+				return err
+			}
 			args = append(args, "--", path, branch)
 		} else {
 			scratch := "refs/byspace/worktree-fetch/" + rand.Text()
 			defer removeCheckoutFetchRef(ctx, root, scratch)
-			ref, track, err := remoteCheckoutStart(ctx, root, branch, scratch)
+			ref, trackingRef, err := remoteCheckoutStart(ctx, root, branch, scratch)
 			if err != nil {
 				return err
+			}
+			track := "--no-track"
+			if ref == trackingRef {
+				track = "--track"
+			} else {
+				upstream = trackingRef
 			}
 			args = append(args, "-b", branch, track, "--", path, ref)
 		}
@@ -50,7 +57,12 @@ func checkoutExistingBranch(ctx context.Context, repoCwd, worktreesBaseDir, slug
 		}
 		// A clean detached checkout can have a commit held only by HEAD.
 		// Report its location and retain it for recovery if validation fails.
-		_, err = VerifyWorktreeBranch(ctx, path, branch)
+		if _, err = VerifyWorktreeBranch(ctx, path, branch); err != nil {
+			return err
+		}
+		if upstream != "" {
+			_, err = runGit(ctx, path, "branch", "--set-upstream-to="+upstream, branch)
+		}
 		return err
 	})
 	if err != nil {
@@ -62,8 +74,8 @@ func checkoutExistingBranch(ctx context.Context, repoCwd, worktreesBaseDir, slug
 // VerifyWorktreeBranch requires the exact local branch and a usable HEAD
 // commit. A symbolic HEAD can still name an unborn branch.
 func VerifyWorktreeBranch(ctx context.Context, cwd, branch string) (string, error) {
-	head, err := runGit(ctx, cwd, "symbolic-ref", "--quiet", "HEAD")
-	if err != nil || head != "refs/heads/"+branch {
+	head, err := GitRawOutput(ctx, cwd, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil || trimPullLineEnding(head) != "refs/heads/"+branch {
 		return "", fmt.Errorf("checkout at %s: HEAD is no longer on branch %q", cwd, branch)
 	}
 	commit, err := runGit(ctx, cwd, "rev-parse", "--verify", "HEAD^{commit}")
@@ -82,6 +94,7 @@ func removeCheckoutFetchRef(ctx context.Context, cwd, ref string) {
 }
 
 func remoteCheckoutStart(ctx context.Context, cwd, branch, scratch string) (string, string, error) {
+	cached, resolveErr := ResolveBranchRef(ctx, cwd, branch)
 	remotes, err := runGit(ctx, cwd, "remote")
 	if err != nil {
 		return "", "", err
@@ -98,35 +111,26 @@ func remoteCheckoutStart(ctx context.Context, cwd, branch, scratch string) (stri
 			"--no-recurse-submodules", "--no-write-fetch-head", "--refmap=", "origin",
 			"refs/heads/"+branch+":"+scratch)
 		if fetchErr == nil {
-			return scratch, "--no-track", nil
+			// Keep origin's fresh tip even when its tracking ref is stale.
+			// Never configure an upstream through an alias or competing remotes.
+			if resolveErr == nil && cached.Ref == "refs/remotes/origin/"+branch {
+				return scratch, cached.Ref, nil
+			}
+			return scratch, "", nil
 		}
 		break
 	}
 	if ctx.Err() != nil {
 		return "", "", ctx.Err()
 	}
-	var ref string
-	for _, name := range remoteNames {
-		candidate := "refs/remotes/" + name + "/" + branch
-		out, err := runGit(ctx, cwd, "for-each-ref", "--format=%(refname)%00%(symref)", candidate)
-		if err != nil {
-			return "", "", err
+	if resolveErr != nil {
+		if fetchErr != nil {
+			return "", "", errors.Join(resolveErr, fmt.Errorf("fetch from origin: %w", fetchErr))
 		}
-		// Disallow symbolic aliases (for example a remote's HEAD) and prefix matches.
-		if out != candidate+"\x00" {
-			continue
-		}
-		if ref != "" {
-			return "", "", fmt.Errorf("branch %q has multiple remote-tracking refs", branch)
-		}
-		ref = candidate
+		return "", "", resolveErr
 	}
-	if ref != "" {
-		return ref, "--track", nil
+	if !strings.HasPrefix(cached.Ref, "refs/remotes/") {
+		return "", "", fmt.Errorf("branch %q already exists", branch)
 	}
-	unknown := fmt.Errorf("invalid reference %q: no local branch or remote-tracking ref", branch)
-	if fetchErr != nil {
-		return "", "", errors.Join(unknown, fmt.Errorf("fetch from origin: %w", fetchErr))
-	}
-	return "", "", unknown
+	return cached.Ref, cached.Ref, nil
 }

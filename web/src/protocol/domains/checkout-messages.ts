@@ -203,6 +203,8 @@ export const ValidateBranchRequestSchema = z.object({
 
 export const CheckoutSwitchBranchRequestSchema = z.object({
   type: z.literal("checkout.switch_branch.request"),
+  create: z.boolean().optional(),
+  baseRef: z.string().optional(),
   cwd: z.string(),
   branch: z.string(),
   requestId: z.string(),
@@ -868,6 +870,7 @@ export const CheckoutSwitchBranchResponseSchema = z.object({
     success: z.boolean(),
     branch: z.string(),
     source: z.enum(["local", "remote"]).optional(),
+    dirty: z.boolean().optional(),
     error: CheckoutErrorSchema.nullable(),
     requestId: z.string(),
   }),

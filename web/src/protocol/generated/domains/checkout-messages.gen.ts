@@ -566,6 +566,7 @@ export interface CheckoutSwitchBranchResponsePayload {
   success: boolean;
   branch: string;
   source?: "local" | "remote";
+  dirty?: boolean;
   error: CheckoutError | null;
   requestId: string;
 }
@@ -821,6 +822,8 @@ export interface PullRequestTimelineRequest {
 
 export interface CheckoutSwitchBranchRequest {
   type: "checkout.switch_branch.request";
+  create?: boolean;
+  baseRef?: string;
   cwd: string;
   branch: string;
   requestId: string;
@@ -3842,6 +3845,13 @@ const __contract: __ProtocolContract = {
           "optional": true,
         },
         {
+          "name": "dirty",
+          "type": {
+            "kind": "boolean",
+          },
+          "optional": true,
+        },
+        {
           "name": "error",
           "type": {
             "kind": "ref",
@@ -5018,6 +5028,20 @@ const __contract: __ProtocolContract = {
             "kind": "literal",
             "value": "checkout.switch_branch.request",
           },
+        },
+        {
+          "name": "create",
+          "type": {
+            "kind": "boolean",
+          },
+          "optional": true,
+        },
+        {
+          "name": "baseRef",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
         },
         {
           "name": "cwd",

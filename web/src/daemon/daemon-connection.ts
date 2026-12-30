@@ -1771,6 +1771,7 @@ export interface WorkspaceGitClient {
   checkoutSwitchBranch(
     cwd: string,
     branch: string,
+    options?: { create: true; baseRef: string },
     requestId?: string,
   ): Promise<CheckoutSwitchBranchPayload>;
   renameBranch(input: RenameBranchInput): Promise<RenameBranchResult>;
@@ -5673,12 +5674,14 @@ class DaemonConnectionImpl
   async checkoutSwitchBranch(
     cwd: string,
     branch: string,
+    options?: { create: true; baseRef: string },
     requestId?: string,
   ): Promise<CheckoutSwitchBranchPayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
         type: "checkout.switch_branch.request",
+        ...options,
         cwd,
         branch,
       },

@@ -67,7 +67,7 @@ func reconcileWorkspacePlacement(ctx context.Context, rec store.WorkspaceRecord)
 
 	var branch *string
 	if status.IsGit && status.CurrentBranch != nil && strings.TrimSpace(*status.CurrentBranch) != "" {
-		b := strings.TrimSpace(*status.CurrentBranch)
+		b := *status.CurrentBranch
 		branch = &b
 	}
 	if !ptrEqual(next.Branch, branch) {

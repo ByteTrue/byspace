@@ -20,6 +20,7 @@ func TestCheckoutBranchWorktreeDestinations(t *testing.T) {
 		refusal, upstream                string
 	}{
 		{name: "unique non-origin", remotes: []string{"fork"}, upstream: "refs/remotes/fork/" + branch},
+		{name: "unique origin", remotes: []string{"origin"}, upstream: "refs/remotes/origin/" + branch},
 		{name: "origin wins over another remote", remotes: []string{"origin", "fork"}},
 		{name: "existing local wins over origin", remotes: []string{"origin"}, existing: true},
 		{name: "externally occupied branch", existing: true, occupied: true, refusal: "already"},
