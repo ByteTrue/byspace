@@ -362,3 +362,106 @@ func TestAgentCommandDelivery(t *testing.T) {
 		t.Fatal(last)
 	}
 }
+
+func TestAgentConfigEventOwnership(t *testing.T) {
+	f, addr := startPrivate(t)
+	writer, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	reader, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	subscribe := func() string {
+		return rpc(t, reader, record{"type": "session.events.set_subscription.request", "events": []string{"status.daemon_config_changed"}}, "session.events.set_subscription.response")["subscriptionId"].(string)
+	}
+	first, second := subscribe(), subscribe()
+	patch := func(profiles []record) {
+		rpc(t, writer, record{"type": "set_daemon_config_request", "config": record{"agentProfiles": profiles}}, "set_daemon_config_response")
+	}
+	patch([]record{{"id": "sample", "name": "Reader", "provider": "codex"}})
+	seen := map[string]bool{}
+	for range 2 {
+		payload := receive(t, reader)["message"].(record)["payload"].(record)
+		id, _ := payload["subscriptionId"].(string)
+		if id == "" || seen[id] || id != first && id != second {
+			t.Fatal("missing or duplicate event subscription", id)
+		}
+		seen[id] = true
+	}
+	rpc(t, reader, record{"type": "subscription.release.request", "subscriptionId": first}, "subscription.release.response")
+	patch([]record{})
+	payload := receive(t, reader)["message"].(record)["payload"].(record)
+	if payload["subscriptionId"] != second || len(payload["config"].(record)["agentProfiles"].([]any)) != 0 {
+		t.Fatal(payload)
+	}
+}
+
+func TestAgentWatchRevokedImmediately(t *testing.T) {
+	_, a, b, parent := conversation(t, "complete")
+	waitAgentTool(t, a, parent, "idle")
+	message(t, a, parent, "create", toolPrompt("create_agent", record{"provider": "codex/isolated", "initialPrompt": "wait for approval"}), "queue")
+	answerTool(t, b, parent, "allow")
+	child := settledToolResult(t, a, parent)["agentId"].(string)
+	waitAgentTool(t, b, child, "permission")
+	check := func(count float64) {
+		t.Helper()
+		s := rpc(t, a, record{"type": "fetch_agent_request", "agentId": parent}, "fetch_agent_response")["agent"].(record)
+		if s["waitingOn"] != count {
+			t.Fatal("unexpected active subscriptions", s["waitingOn"], count)
+		}
+	}
+	check(1)
+	for _, enabled := range []bool{false, true} {
+		rpc(t, a, record{"type": "set_daemon_config_request", "config": record{"tools": record{"groups": record{"orchestration": enabled}}}}, "set_daemon_config_response")
+		check(0)
+	}
+	message(t, a, parent, "subs", toolPrompt("list_agent_subscriptions", record{}), "queue")
+	answerTool(t, b, parent, "allow")
+	if subs := settledToolResult(t, a, parent)["subscriptions"].([]any); len(subs) != 0 {
+		t.Fatal(subs)
+	}
+}
+
+func TestAgentArchiveObservedChild(t *testing.T) {
+	_, a, b, parent := conversation(t, "complete")
+	waitAgentTool(t, a, parent, "idle")
+	call := func(key, name string, args record) record {
+		t.Helper()
+		message(t, a, parent, key, toolPrompt(name, args), "queue")
+		answerTool(t, b, parent, "allow")
+		return settledToolResult(t, a, parent)
+	}
+	child := call("child", "create_agent", record{"provider": "codex/isolated", "initialPrompt": "complete"})["agentId"].(string)
+	waitAgentTool(t, b, child, "idle")
+	args := record{"agentId": child}
+	if got := call("archive", "archive_agent", args); got["success"] != true {
+		t.Fatal(got)
+	}
+	if got := call("closed", "get_agent_status", args); got["status"] != "closed" || got["snapshot"].(record)["archivedAt"] == nil {
+		t.Fatal(got)
+	}
+	if got := call("subscriptions", "list_agent_subscriptions", record{}); len(got["subscriptions"].([]any)) != 0 {
+		t.Fatal(got)
+	}
+}
+
+func TestAgentReadOnlyProviderDirectory(t *testing.T) {
+	_, a, b, parent := conversation(t, toolPrompt("list_providers", record{}))
+	answerTool(t, b, parent, "allow")
+	providers := settledToolResult(t, a, parent)["providers"].([]any)
+	found := false
+	for _, v := range providers {
+		row := v.(record)
+		if row["id"] == "codex" && row["status"] == "available" && len(row["modes"].([]any)) > 0 {
+			found = true
+		}
+		if row["command"] != nil || row["env"] != nil || row["signInCommand"] != nil {
+			t.Fatal("private provider fields leaked")
+		}
+	}
+	if !found {
+		t.Fatal(providers)
+	}
+	rpc(t, a, record{"type": "list_provider_models_request", "provider": "codex"}, "list_provider_models_response")
+	message(t, a, parent, "cached", toolPrompt("list_models", record{"provider": "codex"}), "queue")
+	answerTool(t, b, parent, "allow")
+	if models := settledToolResult(t, a, parent)["models"].([]any); len(models) == 0 {
+		t.Fatal(models)
+	}
+}

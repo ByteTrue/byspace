@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -134,13 +135,24 @@ func (p *peer) wants(event string) bool {
 	return false
 }
 
+// Each SDK observer owns its subscription, including overlapping event sets.
+func (p *peer) emitEvent(event, kind string, data result) {
+	for id, events := range p.events {
+		if slices.Contains(events, event) {
+			payload := maps.Clone(data)
+			payload["subscriptionId"] = id
+			p.emit(kind, payload)
+		}
+	}
+}
+
 func (a *access) notifyInfo(p *peer) {
 	if !p.wants("status.server_info") {
 		return
 	}
 	info := a.serverInfo(p)
 	if !reflect.DeepEqual(info, p.lastInfo) {
-		p.emit("status", info)
+		p.emitEvent("status.server_info", "status", info)
 		p.lastInfo = info
 	}
 }
@@ -154,16 +166,18 @@ func (a *access) settings(next result) {
 	}
 	a.clientSettings = next
 	a.revokeSchedules()
+	a.narrowAgentTools()
 	for p := range a.peers {
 		a.notifyInfo(p)
 		if p.wants("status.daemon_config_changed") && a.caller(p).can("daemon.read") {
-			p.emit("status", result{"status": "daemon_config_changed", "config": next})
+			p.emitEvent("status.daemon_config_changed", "status", result{"status": "daemon_config_changed", "config": next})
 		}
 	}
 }
 
 func (a *access) changed() {
 	a.revokeSchedules()
+	a.narrowAgentTools()
 	for p := range a.peers {
 		ok := p.private || p.credential == "" && a.password != ""
 		for _, c := range a.data.Credentials {

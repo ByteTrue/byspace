@@ -10,6 +10,22 @@ import (
 
 const codexInstallURL = "https://developers.openai.com/codex/cli"
 
+func codexEntry() (result, error) {
+	_, err := exec.LookPath("codex")
+	status, reason := "ready", ""
+	if err != nil {
+		status, reason = "unavailable", "Codex CLI not found. Install Codex and run byspace provider login codex."
+	}
+	now := nowISO()
+	entry := result{"provider": "codex", "label": "Codex", "enabled": true, "source": "builtin", "status": status, "fetchedAt": now, "signInCommand": "byspace provider login codex"}
+	entry["modes"], entry["defaultModeId"] = codexModes, "auto"
+	if reason != "" {
+		entry["error"] = reason
+	}
+
+	return entry, err
+}
+
 func (a *access) providerFrame(p *peer, raw []byte) bool {
 	var r struct {
 		Type, RequestID, Provider, Cwd string
@@ -27,18 +43,8 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 		p.emit("rpc_error", result{"requestId": r.RequestID, "requestType": r.Type, "code": "permission_denied", "error": "Provider unavailable"})
 		return true
 	}
-	_, err := exec.LookPath("codex")
-	status, reason := "ready", ""
-	if err != nil {
-		status, reason = "unavailable", "Codex CLI not found. Install Codex and run byspace provider login codex."
-	}
-	now := nowISO()
-	entry := result{"provider": "codex", "label": "Codex", "enabled": true, "source": "builtin", "status": status, "fetchedAt": now, "signInCommand": "byspace provider login codex"}
-	entry["modes"], entry["defaultModeId"] = codexModes, "auto"
-	if reason != "" {
-		entry["error"] = reason
-	}
-
+	entry, err := codexEntry()
+	now := entry["fetchedAt"]
 	deliver := func(models []result, discoveryErr error) {
 		if discoveryErr != nil {
 			entry["error"], entry["status"] = discoveryErr.Error(), "error"

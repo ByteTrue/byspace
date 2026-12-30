@@ -135,7 +135,7 @@ func (r *agentRun) watchBackground() {
 			}
 			for p := range a.peers {
 				if a.caller(p).can("workspace.read") && p.wants("agent.background_work.update") {
-					p.emit("agent.background_work.update", result{"agentId": id, "items": r.background})
+					p.emitEvent("agent.background_work.update", "agent.background_work.update", result{"agentId": id, "items": r.background})
 				}
 			}
 		}

@@ -53,6 +53,8 @@ func (r *agentRun) approvedTool(p *peer, m codexMessage) bool {
 			return r.toolReply(m, nil, "Directory unavailable")
 		}
 		return r.toolReply(m, out, "")
+	case "list_providers", "list_models":
+		return r.providerDirectory(m, name, str(args["provider"]))
 	case "list_profiles":
 		profiles := array(a.clientSettings["agentProfiles"])
 		if profiles == nil {
@@ -100,10 +102,25 @@ func (r *agentRun) approvedTool(p *peer, m codexMessage) bool {
 	}
 	target := str(args["agentId"])
 	s, err := a.loadAgent(target)
-	if err != nil || id == target || s["archivedAt"] != nil || !a.activeWorkspace(s) {
+	if err != nil || id == target || !a.activeWorkspace(s) || s["archivedAt"] != nil && name != "get_agent_status" {
 		return r.toolReply(m, nil, "Agent unavailable")
 	}
 	switch name {
+	case "archive_agent":
+		// Restrict this approval to a single, finished child. Other sessions and
+		// cascading or interrupting archives require the user's direct action.
+		labels := object(s["labels"])
+		if labels[parentHostLabel] != a.serverID || labels[parentAgentLabel] != id || s["workspaceId"] != r.agent["workspaceId"] || s["currentModeId"] != "read-only" || s["provider"] != r.agent["provider"] {
+			return r.toolReply(m, nil, "Only a local read-only child in this workspace can be archived")
+		}
+		q, e := a.queueFor(target)
+		var children bool
+		if e != nil || len(q.Items) > 0 || a.sessions.running[target] != nil || s["status"] != "idle" || waitingCount(s["waitingOn"]) > 0 || len(array(s["pendingPermissions"])) != 0 ||
+			a.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM agents WHERE json_extract(snapshot,'$.labels."paseo.parent-agent-id"')=? AND json_extract(snapshot,'$.archivedAt') IS NULL)`, target).Scan(&children) != nil || children {
+			return r.toolReply(m, nil, "Child is not finished or has active descendants")
+		}
+		a.agentAction(p, agentRead{Type: "archive_agent_request", AgentID: target}, nil, func(_ result, reason string) { r.toolReply(m, result{"success": true}, reason) })
+		return true
 	case "get_agent_status":
 		return r.toolReply(m, result{"status": s["status"], "snapshot": s}, "")
 	case "subscribe_agent":
@@ -118,7 +135,7 @@ func (r *agentRun) approvedTool(p *peer, m codexMessage) bool {
 			return r.toolReply(m, nil, "Subscription unavailable")
 		}
 		count, _ := change.RowsAffected()
-		a.settleWatches()
+		a.settleWatches(id)
 		return r.toolReply(m, result{"removed": count > 0, "agentId": target}, "")
 	case "send_agent_prompt":
 		if s["currentModeId"] != "read-only" || s["provider"] != r.agent["provider"] || a.rewindPending(target) {
@@ -188,7 +205,7 @@ func (r *agentRun) delegate(m codexMessage, args result) bool {
 		return nil
 	}
 	run.authorized = func() bool {
-		return a.sessions.running[parent] == r && r.permitsTool("create_agent") && (!subscribe || r.permitsTool("subscribe_agent")) && a.activeWorkspace(s)
+		return a.sessions.running[parent] == r && r.allowed["create_agent"] && r.permitsTool("create_agent") && (!subscribe || r.allowed["subscribe_agent"] && r.permitsTool("subscribe_agent")) && a.activeWorkspace(s)
 	}
 	a.runAgent(run, true, func(err error) {
 		if err != nil {
@@ -282,4 +299,46 @@ func (a *access) discoverAgents(name string, args result) (result, error) {
 	}
 	page := object(list["pageInfo"])
 	return result{key: items, "totalCount": page["totalCount"], "hasMore": page["hasMore"]}, nil
+}
+
+// Use the same local catalog as the Composer. Never probe a provider or
+// send its executable, environment, login commands or raw errors to a model.
+func (r *agentRun) providerDirectory(m codexMessage, name, provider string) bool {
+	a := r.a
+	base, _ := codexEntry()
+	rows := a.instanceEntries(base, a.sessions.models.entries, str(r.agent["cwd"]))
+	summaries := []result{}
+	for _, row := range rows {
+		if name == "list_models" {
+			if row["provider"] != provider || row["enabled"] != true {
+				continue
+			}
+			models := []result{}
+			if entries, ok := row["models"].([]result); ok {
+				for _, entry := range entries {
+					model := result{"provider": provider}
+					for _, k := range []string{"id", "label", "description", "isDefault", "thinkingOptions", "defaultThinkingOptionId", "contextWindow"} {
+						if v, ok := entry[k]; ok {
+							model[k] = v
+						}
+					}
+					models = append(models, model)
+				}
+			}
+			return r.toolReply(m, result{"provider": provider, "models": models}, "")
+		}
+		status := row["status"]
+		if status == "ready" {
+			status = "available"
+		}
+		modes := row["modes"]
+		if modes == nil {
+			modes = []result{}
+		}
+		summaries = append(summaries, result{"id": row["provider"], "label": row["label"], "description": str(row["description"]), "enabled": row["enabled"], "status": status, "modes": modes})
+	}
+	if name == "list_models" {
+		return r.toolReply(m, nil, "Unknown or disabled provider")
+	}
+	return r.toolReply(m, result{"providers": summaries}, "")
 }
