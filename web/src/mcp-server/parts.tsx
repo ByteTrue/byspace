@@ -4,8 +4,7 @@ import {
   MCP_SERVER_PERMISSION_PRESET_ORDER,
   type McpServerPermissionPreset,
 } from "@/protocol/messages";
-import { useToast } from "@/contexts/toast-context";
-import * as Clipboard from "@/platform/clipboard";
+import { useCopyFeedback } from "@/settings/use-copy-feedback";
 import { Button } from "@/ui/button";
 import { Item, ItemContent, ItemDescription, ItemTitle } from "@/ui/item";
 
@@ -51,24 +50,6 @@ export function PresetPicker({
   );
 }
 
-export function useCopy() {
-  const { t } = useTranslation();
-  const toast = useToast();
-  return useCallback(
-    (text: string) => {
-      void (async () => {
-        try {
-          await Clipboard.writeText(text);
-          toast.copied();
-        } catch {
-          toast.error(t("common.errors.error"));
-        }
-      })();
-    },
-    [t, toast],
-  );
-}
-
 export function CopyBlock({
   label,
   value,
@@ -80,9 +61,7 @@ export function CopyBlock({
   large?: boolean;
   testID?: string;
 }) {
-  const { t } = useTranslation();
-  const copy = useCopy();
-  const onCopy = useCallback(() => copy(value), [copy, value]);
+  const copy = useCopyFeedback(value);
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
@@ -91,18 +70,25 @@ export function CopyBlock({
           type="button"
           variant="ghost"
           size="sm"
-          onClick={onCopy}
+          onClick={copy.copy}
+          aria-disabled={copy.pending}
+          aria-live="polite"
           data-testid={testID ? `${testID}-copy` : undefined}
         >
-          {t("common.actions.copy")}
+          {copy.label}
         </Button>
       </div>
+      {copy.error ? (
+        <span role="alert" className="text-sm text-destructive">
+          {copy.error}
+        </span>
+      ) : null}
       <div className="rounded-md border border-border bg-muted/40 px-3 py-2">
         <span
           className={
             large
-              ? "block select-all text-center font-mono text-xl tracking-wider"
-              : "block select-all break-all font-mono text-sm"
+              ? "block select-all break-all text-center font-mono text-xl tracking-wider"
+              : "block select-all break-all whitespace-pre-wrap font-mono text-sm"
           }
           data-testid={testID}
         >

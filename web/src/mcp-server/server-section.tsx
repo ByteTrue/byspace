@@ -6,6 +6,8 @@ import type { McpServerStatus } from "@/protocol/messages";
 import type { TunnelProviderInfo } from "@/protocol/tunnels";
 import { SettingsCard, SettingsRow, SettingsSection, SettingsSwitch } from "@/components/settings";
 import { useFetchQuery } from "@/data/query";
+import { CopyValueRow, copyValueText } from "@/settings/copy-value-row";
+import { useCopyFeedback } from "@/settings/use-copy-feedback";
 import { Alert, AlertDescription } from "@/ui/alert";
 import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
@@ -15,7 +17,6 @@ import { TunnelProviderMenuItems, type TunnelProvidersLoad } from "@/tunnels/pro
 import { mcpMutationOptions } from "./host";
 import type { McpServerConfigPatch, McpServerModel } from "./model";
 import { McpMenuButton, type McpMenuItem } from "./menu-button";
-import { useCopy } from "./parts";
 import { customMcpUrl, hostMcpUrls, mcpUrlKind, tunnelView, type TunnelView } from "./presentation";
 
 const noop = (): void => undefined;
@@ -115,28 +116,10 @@ export function UrlsSection({
 
 function HostUrlRow({ status, url }: { status: McpServerStatus; url: string }) {
   const { t } = useTranslation();
-  const copy = useCopy();
-  const onCopy = useCallback(() => copy(url), [copy, url]);
   const hint = t(
     mcpUrlKind(status, url) === "local" ? "mcpServer.urls.local" : "mcpServer.urls.network",
   );
-  const copyLabel = useMemo(
-    () => (
-      <span className="rounded-md border border-input px-2.5 py-1 text-xs font-medium">
-        {t("common.actions.copy")}
-      </span>
-    ),
-    [t],
-  );
-  return (
-    <SettingsRow
-      label={url}
-      hint={hint}
-      onPress={onCopy}
-      testID="mcp-server-url"
-      right={copyLabel}
-    />
-  );
+  return <CopyValueRow value={url} hint={hint} testID="mcp-server-url" />;
 }
 
 function useTunnelProviders(serverId: string, model: McpServerModel) {
@@ -216,7 +199,6 @@ function TunnelRow({
   status: McpServerStatus;
 }) {
   const { t } = useTranslation();
-  const copy = useCopy();
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
   const providers = useTunnelProviders(serverId, model);
   const choose = useMutation({
@@ -248,9 +230,7 @@ function TunnelRow({
   const retry = useCallback(() => {
     if (failedProviderId) mutate(failedProviderId);
   }, [failedProviderId, mutate]);
-  const copyUrl = useCallback(() => {
-    if (readyUrl) copy(readyUrl);
-  }, [copy, readyUrl]);
+  const copy = useCopyFeedback(readyUrl);
   const content = tunnelRowContent(
     view,
     view.kind === "none" ? "" : providerLabel(providers.list, view.providerId),
@@ -315,10 +295,12 @@ function TunnelRow({
             type="button"
             variant="outline"
             size="sm"
-            onClick={copyUrl}
+            onClick={copy.copy}
+            aria-disabled={copy.pending}
+            aria-live="polite"
             data-testid="mcp-server-tunnel-copy"
           >
-            {t("common.actions.copy")}
+            {copy.label}
           </Button>
         ) : null}
         {view.kind === "failed" ? (
@@ -344,9 +326,8 @@ function TunnelRow({
   }
   return (
     <SettingsRow
-      label={content.label}
-      hint={content.hint}
-      error={error}
+      {...copyValueText(content.label, content.hint, copy.error)}
+      error={copy.error ?? error}
       errorTestID="mcp-server-tunnel-error"
       testID="mcp-server-tunnel"
       right={trailing}
@@ -364,7 +345,6 @@ function CustomUrlRow({
   onEdit(): void;
 }) {
   const { t } = useTranslation();
-  const copy = useCopy();
   const remove = useMutation({
     ...mcpMutationOptions,
     mutationFn: () => model.configure({ publicUrl: null }),
@@ -372,9 +352,7 @@ function CustomUrlRow({
   const { mutate } = remove;
   const removeUrl = useCallback(() => mutate(), [mutate]);
   const mcpUrl = useMemo(() => customMcpUrl(status), [status]);
-  const copyUrl = useCallback(() => {
-    if (mcpUrl) copy(mcpUrl);
-  }, [copy, mcpUrl]);
+  const copy = useCopyFeedback(mcpUrl);
   const items = useMemo<McpMenuItem[]>(
     () => [
       {
@@ -398,10 +376,12 @@ function CustomUrlRow({
             type="button"
             variant="outline"
             size="sm"
-            onClick={copyUrl}
+            onClick={copy.copy}
+            aria-disabled={copy.pending}
+            aria-live="polite"
             data-testid="mcp-server-public-url-copy"
           >
-            {t("common.actions.copy")}
+            {copy.label}
           </Button>
         ) : null}
         <McpMenuButton
@@ -412,7 +392,7 @@ function CustomUrlRow({
         />
       </div>
     ),
-    [copyUrl, items, mcpUrl, remove.isPending, t],
+    [copy.copy, copy.label, copy.pending, items, mcpUrl, remove.isPending, t],
   );
   if (!status.publicUrl) {
     return (
@@ -425,12 +405,12 @@ function CustomUrlRow({
   }
   return (
     <SettingsRow
-      label={mcpUrl ?? status.publicUrl}
-      hint={t("mcpServer.urls.customUrl")}
+      {...copyValueText(mcpUrl ?? status.publicUrl, t("mcpServer.urls.customUrl"), copy.error)}
       error={
-        remove.error
+        copy.error ??
+        (remove.error
           ? t("mcpServer.server.saveFailed", { message: remove.error.message })
-          : undefined
+          : undefined)
       }
       testID="mcp-server-public-url"
       right={actions}
