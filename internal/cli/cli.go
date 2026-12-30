@@ -46,6 +46,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	opt, err := parse(args)
 	var out result
+	if err == nil && opt.cmd == "provider" && slices.Equal(opt.args, []string{"login", "codex"}) {
+		return daemon.LoginCodex(ctx, opt.home, stdout, stderr)
+	}
 	if err == nil {
 		out, err = run(ctx, opt, stdout)
 	}
@@ -208,6 +211,15 @@ func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
+	if o.cmd == "agent" && len(o.args) == 1 && o.args[0] == "ls" {
+		return daemon.Access(ctx, o.home, daemon.AccessRequest{Type: "fetch_agents_request"})
+	}
+	if o.cmd == "agent" && len(o.args) == 2 && o.args[0] == "inspect" {
+		return daemon.Access(ctx, o.home, daemon.AccessRequest{Type: "fetch_agent_request", AgentID: o.args[1]})
+	}
+	if o.cmd == "agent" && len(o.args) == 2 && o.args[0] == "logs" {
+		return daemon.Access(ctx, o.home, daemon.AccessRequest{Type: "fetch_agent_timeline_request", AgentID: o.args[1]})
+	}
 	if o.cmd == "workspace" && len(o.args) == 1 && o.args[0] == "ls" {
 		return daemon.Access(ctx, o.home, daemon.AccessRequest{Type: "fetch_workspaces_request"})
 	}

@@ -1,0 +1,178 @@
+package daemon
+
+import (
+	"encoding/json"
+	"errors"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+const codexInstallURL = "https://developers.openai.com/codex/cli"
+
+func (a *access) providerFrame(p *peer, raw []byte) bool {
+	var r struct{ Type, RequestID, Provider, Cwd string }
+	if json.Unmarshal(raw, &r) != nil {
+		return false
+	}
+	switch r.Type {
+	case "list_available_providers_request", "get_providers_snapshot_request", "refresh_providers_snapshot_request", "list_provider_models_request", "list_provider_modes_request", "list_provider_features_request", "provider.controls.list.request", "provider.installation.inspect.request", "provider.installation.check_updates.request", "provider_diagnostic_request":
+	default:
+		return false
+	}
+	if !a.caller(p).can("daemon.read") || r.Provider != "" && r.Provider != "codex" {
+		p.emit("rpc_error", result{"requestId": r.RequestID, "requestType": r.Type, "code": "permission_denied", "error": "Provider unavailable"})
+		return true
+	}
+	_, err := exec.LookPath("codex")
+	status, installed, reason := "ready", "installed", ""
+	if err != nil {
+		status, installed, reason = "unavailable", "not_installed", "Codex CLI not found. Install Codex and run byspace provider login codex."
+	}
+	now := nowISO()
+	entry := result{"provider": "codex", "label": "Codex", "enabled": true, "source": "builtin", "status": status, "fetchedAt": now, "signInCommand": "byspace provider login codex"}
+	entry["modes"], entry["defaultModeId"] = codexModes, "auto"
+	if reason != "" {
+		entry["error"] = reason
+	}
+	out := result{"requestId": r.RequestID, "provider": "codex", "fetchedAt": now, "error": nullable(reason)}
+	deliver := func(models []result, discoveryErr error) {
+		if discoveryErr != nil {
+			entry["error"], entry["status"] = discoveryErr.Error(), "error"
+			out["error"] = discoveryErr.Error()
+		} else if models != nil {
+			entry["models"] = models
+		}
+		switch r.Type {
+		case "list_provider_models_request":
+			out["models"] = models
+		case "list_provider_modes_request":
+			out["modes"] = codexModes
+		case "get_providers_snapshot_request", "refresh_providers_snapshot_request":
+			out = result{"entries": []result{entry}, "generatedAt": now}
+			if r.Cwd != "" {
+				out["cwd"] = r.Cwd
+			}
+			if r.Type == "refresh_providers_snapshot_request" {
+				p.emit("providers_snapshot_update", out)
+				out = result{"acknowledged": true}
+			}
+		case "list_available_providers_request":
+			out = result{"providers": []result{{"provider": "codex", "available": err == nil, "error": nullable(reason)}}, "error": nil, "fetchedAt": now}
+		case "provider.installation.inspect.request":
+			out["installation"] = result{"inspection": result{"status": installed}, "installUrl": codexInstallURL, "updateUrl": codexInstallURL, "canUpdate": false}
+			out["error"] = nil
+		case "provider.installation.check_updates.request":
+			out["updateCheck"] = result{"status": "unknown", "message": "Check for updates in Codex CLI"}
+			out["error"] = nil
+		case "provider_diagnostic_request":
+			out["diagnostic"] = status + " " + reason
+		case "list_provider_features_request":
+			out["features"] = []result{}
+		case "provider.controls.list.request":
+			out["controls"] = []result{}
+		}
+		out["requestId"] = r.RequestID
+		p.emit(strings.TrimSuffix(r.Type, "request")+"response", out)
+	}
+	if err == nil && (r.Type == "get_providers_snapshot_request" || r.Type == "list_provider_models_request" || r.Type == "refresh_providers_snapshot_request") {
+		a.discoverModels(p, r.Type == "refresh_providers_snapshot_request", deliver)
+	} else {
+		deliver(nil, nil)
+	}
+	return true
+}
+
+type modelCatalog struct {
+	entries []result
+	expires time.Time
+	waiters []func([]result, error)
+}
+
+// Codex model/list is global. Concurrent Composer views share one bounded
+// discovery process, unrelated to any conversation or workspace.
+func (a *access) discoverModels(p *peer, refresh bool, deliver func([]result, error)) {
+	catalog := &a.sessions.models
+	if !refresh && time.Now().Before(catalog.expires) {
+		deliver(catalog.entries, nil)
+		return
+	}
+	if a.sessions.ctx.Err() != nil {
+		return
+	}
+	catalog.waiters = append(catalog.waiters, func(models []result, err error) {
+		if a.peers[p] && a.caller(p).can("daemon.read") {
+			deliver(models, err)
+		}
+	})
+	if len(catalog.waiters) > 1 {
+		return
+	}
+	a.sessions.group.Add(1)
+	go func() {
+		defer a.sessions.group.Done()
+		models, err := a.codexModels()
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if err == nil {
+			catalog.entries = models
+			catalog.expires = time.Now().Add(5 * time.Minute)
+		}
+		for _, fn := range catalog.waiters {
+			fn(models, err)
+		}
+		catalog.waiters = nil
+	}()
+}
+func (a *access) codexModels() ([]result, error) {
+	c, err := launchCodex(a.sessions.ctx, a.home, a.home)
+	if err != nil {
+		return nil, err
+	}
+	defer c.close()
+	params := result{"limit": 100}
+	models := []result{}
+	for page := 0; page < 32; page++ {
+		out, err := c.request("model/list", params, nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, raw := range array(out["data"]) {
+			v := object(raw)
+			if v["hidden"] == true {
+				continue
+			}
+			id := str(v["model"])
+			if id == "" {
+				id = str(v["id"])
+			}
+			if id == "" {
+				continue
+			}
+			label := str(v["displayName"])
+			if label == "" {
+				label = id
+			}
+			model := result{"id": id, "provider": "codex", "label": label, "description": str(v["description"]), "isDefault": v["isDefault"] == true}
+			options := []result{}
+			for _, choice := range array(v["supportedReasoningEfforts"]) {
+				effort := str(object(choice)["reasoningEffort"])
+				if effort != "" {
+					options = append(options, result{"id": effort, "label": effort, "description": str(object(choice)["description"])})
+				}
+			}
+			if len(options) > 0 {
+				model["thinkingOptions"] = options
+			}
+			if effort := str(v["defaultReasoningEffort"]); effort != "" {
+				model["defaultThinkingOptionId"] = effort
+			}
+			models = append(models, model)
+		}
+		if str(out["nextCursor"]) == "" {
+			return models, nil
+		}
+		params["cursor"] = out["nextCursor"]
+	}
+	return nil, errors.New("Codex model list exceeds page limit")
+}

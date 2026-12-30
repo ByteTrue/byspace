@@ -18,6 +18,10 @@ const usage = `BySpace
   byspace daemon config set <path> <value> [--string]
   byspace daemon config unset <path>
   byspace daemon set-password [--stdin | --remove]
+  byspace provider login codex              Sign in with the installed Codex CLI
+  byspace agent ls                          List active agents
+  byspace agent inspect <id>                Show agent status and usage
+  byspace agent logs <id>                   Show the latest timeline page
   byspace workspace ls                      List active workspaces
   byspace project ls                        List registered projects
   byspace access status | ls                 Show access, accounts and devices
