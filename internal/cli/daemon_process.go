@@ -118,6 +118,21 @@ func runDaemonProcess(version string, args []string, stdout, stderr io.Writer, h
 	if err != nil {
 		return err
 	}
+	// Capture before any new install. Only a ready daemon may retire a
+	// predecessor, and only after its original workers have stopped.
+	retire := selfupdate.OldImages(startupExe)
+	cleanup := func() {
+		if retire != nil && !workers.PreviousImageInUse() && retire() {
+			retire = nil
+		}
+	}
+	ready := false
+	defer func() {
+		if ready && result == nil {
+			cleanup()
+		}
+	}()
+
 	// Restart must close before spawning; startup failures and stops close on return.
 	// Keep the first outcome so the common exit path reports it exactly once.
 	closeServer := sync.OnceValue(srv.Close)
@@ -207,6 +222,8 @@ func runDaemonProcess(version string, args []string, stdout, stderr io.Writer, h
 		}
 	}()
 
+	ready = true
+	cleanup()
 	fmt.Fprintf(stdout, "\u25cf byspace daemon (%s) listening on %s [serverId=%s]\n", version, listenTarget.Address(), srv.ServerID())
 
 	// Headed and headless differ only by the tray. The tray has to own the main thread on the
@@ -233,6 +250,7 @@ func runDaemonProcess(version string, args []string, stdout, stderr io.Writer, h
 				if err := daemon.TouchPIDLock(resolvedHome, lock); err != nil {
 					handoffErr = fmt.Errorf("refresh daemon pid lock: %w", err)
 				} else {
+					cleanup()
 					continue
 				}
 			case <-ctx.Done():
@@ -245,7 +263,7 @@ func runDaemonProcess(version string, args []string, stdout, stderr io.Writer, h
 		if !control.Restart {
 			return
 		}
-		if !daemon.Supervised() && workers.SameImage() {
+		if !daemon.Supervised() {
 			srv.PrepareTerminalHandoff()
 		}
 		// A failed close leaves resources a successor would collide with, so do not hand off.
