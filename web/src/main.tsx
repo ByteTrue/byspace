@@ -13,8 +13,8 @@ installCryptoPolyfills(globalThis.crypto);
 bindRouter(router);
 // Workspace navigation replaces the host entry and pops what sits above it, so it needs to know
 // which history entries are host-level.
-noteHistoryEntry(router.state.location.pathname);
-router.subscribe((state) => noteHistoryEntry(state.location.pathname));
+noteHistoryEntry(router.state);
+router.subscribe(noteHistoryEntry);
 
 const container = document.getElementById("root");
 if (!container) throw new Error("#root is missing");

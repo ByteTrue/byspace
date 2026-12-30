@@ -144,3 +144,38 @@ test("compact navigation restores the list and keeps its last row above the foot
     await workspace.cleanup();
   }
 });
+
+test("phone navigation keeps search, settings and More together with a separate create target", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await gotoAppShell(page);
+  const menu = page.getByRole("button", { name: "Open menu", exact: true });
+  await menu.tap();
+  const footer = page.getByTestId("compact-sidebar-footer");
+  const search = footer.getByTestId("sidebar-search");
+  const settings = footer.getByTestId("sidebar-settings");
+  const more = footer.getByTestId("sidebar-nav-more");
+  const create = footer.getByTestId("sidebar-global-new-workspace");
+  for (const action of [search, settings, more, create]) {
+    await expect(action).toBeInViewport({ ratio: 1 });
+    expect((await action.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+  }
+  await more.tap();
+  await expect(
+    page.getByTestId("sidebar-nav-more-menu").getByTestId("sidebar-add-project"),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await search.tap();
+  await expect(
+    page.getByTestId("command-center-panel").getByTestId("command-center-input"),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await menu.tap();
+  await settings.tap();
+  await expect(page).toHaveURL(/\/settings$/);
+  await page.goBack();
+  await menu.tap();
+  await create.tap();
+  await expect(page).toHaveURL(/\/new/);
+});

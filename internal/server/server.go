@@ -559,6 +559,10 @@ type Server struct {
 	corsCache          []string
 	setupSnapshots     map[string]*setupSnapshot
 	workspaceScripts   map[string]*workspaceScript
+	servicePlans       map[string]*workspaceServicePlan
+	scriptStatusMu     sync.Mutex
+	worktreePortMu     sync.Mutex
+	worktreePorts      map[string]*workspaceScript
 	// labelSubscribers are sinks that asked for incremental label updates.
 	labelSubscribers map[frameSink]bool
 	// workspaceLabels owns the label catalog's in-memory journal and per-sink delivery so a
@@ -806,6 +810,9 @@ func New(opts Options) (*Server, error) {
 		externalUsageReports: make(map[string]*accountUsageState),
 		externalUsageReader:  providers.NewExternalUsageReader(opts.UsageTransport),
 		accountUsageReports:  make(map[string]*accountUsageState),
+	}
+	if err := srv.restoreWorktreePorts(); err != nil {
+		return nil, fmt.Errorf("restore worktree ports: %w", err)
 	}
 	srv.checkoutTracker = newCheckoutTracker(srv)
 	srv.fetchAccountUsageReports = srv.fetchNativeAccountUsageReports

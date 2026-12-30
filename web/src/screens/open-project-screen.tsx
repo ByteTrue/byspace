@@ -1,3 +1,4 @@
+import { useProjectPickerHost } from "@/navigation/use-project-picker-host";
 // Port of archive/expo-app:packages/app/src/screens/open-project-screen.tsx: the home screen when no workspace is open; DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/open-project-screen.py; edit it directly.
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/ui/item";
@@ -17,7 +18,11 @@ import { usePanelStore } from "@/stores/panel-store";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { PairDeviceModal } from "@/settings/pair-device-modal";
-import { buildNewWorkspaceRoute, buildSettingsHostSectionRoute } from "@/utils/host-routes";
+import {
+  buildOpenProjectRoute,
+  buildNewWorkspaceRoute,
+  buildSettingsHostSectionRoute,
+} from "@/utils/host-routes";
 import { useHosts, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { resolveActiveHostServerId } from "@/types/host-connection";
 import { useActiveRefusalHost } from "@/hosts/host-refusal-sheet-state";
@@ -39,8 +44,8 @@ export function OpenProjectScreen() {
     hosts,
     orderedHosts: hosts,
   });
-  const [chosenHost, setChosenHost] = useState<string | null>(null);
-  const selected = hosts.find((host) => host.serverId === (chosenHost ?? activeRefusalServerId));
+  const selected =
+    useProjectPickerHost() ?? hosts.find((host) => host.serverId === activeRefusalServerId);
   const online = useHostRuntimeIsConnected(selected?.serverId ?? "");
   useActiveRefusalHost(selected?.serverId ?? null);
   const [isPairDeviceOpen, setIsPairDeviceOpen] = useState(false);
@@ -54,8 +59,12 @@ export function OpenProjectScreen() {
   }, [isCompactLayout, openDesktopAgentList]);
 
   const handleSwitchHost = useCallback(
-    () => chooseHost({ title: t("openProject.recent.switchHost"), onChooseHost: setChosenHost }),
-    [chooseHost, t],
+    () =>
+      chooseHost({
+        title: t("openProject.recent.switchHost"),
+        onChooseHost: (id) => router.replace(buildOpenProjectRoute(id)),
+      }),
+    [chooseHost, router, t],
   );
   const handleNewWorkspace = useCallback(() => {
     router.push(buildNewWorkspaceRoute({ serverId: selected?.serverId, noProject: true }));

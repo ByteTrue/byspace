@@ -36,7 +36,7 @@ and that decision has to come before any leaf mounts.
 
 The host index restores the last remembered workspace for that host once the remembered selection
 has hydrated and the workspace is not known to be missing. With nothing to restore it goes to
-`/open-project`. Restore follows the last workspace the user navigated to, not connection status:
+`/open-project?serverId=…`. The picker replaces this URL when the user switches Hosts. Its sidebar creation actions use the same saved Host. Restore follows the last workspace the user navigated to, not connection status:
 do not send the user to another online host because the remembered one is still connecting or
 offline. The workspace screen owns that offline and loading state.
 
@@ -50,6 +50,8 @@ A workspace never adds a history entry. It replaces the host-level entry, after 
 pushed above it (`web/src/navigation/workspace-route-navigation.ts`), so Back from a workspace
 leaves the app the way Android's back button does, instead of walking through every workspace the
 user visited.
+
+A history event can still be refused by an editor. Wait for the router to commit the host entry and React to remove the guard before replacing it. Only the final accepted workspace route can reveal a tab and change the remembered selection.
 
 ## Agent targets
 
@@ -80,7 +82,7 @@ The policy tests keep the boundary split:
 
 - root startup with a saved workspace returns `/h/[serverId]`;
 - the host index with the same saved workspace returns `/h/[serverId]/workspace/[workspaceId]`;
-- the host index with nothing to restore returns `/open-project`.
+- the host index with nothing to restore returns the Project picker scoped to that Host.
 
 ## Checklist
 

@@ -89,7 +89,7 @@ func ResolveServiceBindHost(daemonListenHost string) string {
 }
 
 // BuildServiceEnv produces the environment a service script runs with: the bind host, the
-// script's own port, and every sibling service's port so one script can find another.
+// script's own address, and every sibling service's address so one script can find another.
 func BuildServiceEnv(scriptName string, daemonListenHost string, peers []ServicePeer) (map[string]string, error) {
 	names := make([]string, 0, len(peers))
 	for _, peer := range peers {
@@ -107,9 +107,12 @@ func BuildServiceEnv(scriptName string, daemonListenHost string, peers []Service
 	env := map[string]string{
 		"HOST":         ResolveServiceBindHost(daemonListenHost),
 		"BYSPACE_PORT": fmt.Sprintf("%d", self.Port),
+		"BYSPACE_URL":  fmt.Sprintf("http://localhost:%d", self.Port),
 	}
 	for _, peer := range peers {
-		env[fmt.Sprintf("BYSPACE_SERVICE_%s_PORT", NormalizeServiceEnvName(peer.ScriptName))] = fmt.Sprintf("%d", peer.Port)
+		prefix := "BYSPACE_SERVICE_" + NormalizeServiceEnvName(peer.ScriptName)
+		env[prefix+"_PORT"] = fmt.Sprintf("%d", peer.Port)
+		env[prefix+"_URL"] = fmt.Sprintf("http://localhost:%d", peer.Port)
 	}
 	return env, nil
 }
@@ -121,4 +124,23 @@ func findPeer(peers []ServicePeer, name string) (ServicePeer, bool) {
 		}
 	}
 	return ServicePeer{}, false
+}
+
+// WithoutInheritedWorkspacePorts removes generated values from a parent
+// process so they cannot be mistaken for this workspace's assignments.
+func WithoutInheritedWorkspacePorts(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		key = strings.ToUpper(key)
+		switch key {
+		case "BYSPACE_PORT", "BYSPACE_URL", "BYSPACE_WORKTREE_PORT", "WORKSPACE_SCRIPT_PORT":
+			continue
+		}
+		if strings.HasPrefix(key, "BYSPACE_SERVICE_") && (strings.HasSuffix(key, "_PORT") || strings.HasSuffix(key, "_URL")) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
 }

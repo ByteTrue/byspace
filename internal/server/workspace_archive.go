@@ -182,6 +182,9 @@ func (s *Server) archiveWithConfirmation(ctx context.Context, op *workspaceOpera
 	slices.Sort(result.archivedAgentIDs)
 	target := saved.Workspaces[0]
 	for _, rec := range saved.Workspaces {
+		if saved.shutdownErr == nil {
+			defer s.releaseArchivedWorktreePort(rec.WorkspaceID)
+		}
 		s.broadcastWorkspaceRecord(context.Background(), rec)
 		if err := s.releaseArchivedWorkspaceObservation(context.WithoutCancel(ctx), rec.WorkspaceID); err != nil {
 			slog.Warn("workspace archived with an active checkout observer", "workspaceId", rec.WorkspaceID, "error", err)
@@ -623,6 +626,11 @@ func anyWorkspaceReferences(records []store.WorkspaceRecord, references func(str
 func (s *Server) runWorktreeTeardownCommands(ctx context.Context, worktreePath, workspaceID string) *string {
 	commands := workspace.ReadTeardownCommands(worktreePath)
 	identityEnv := s.worktreeIdentityEnv(ctx, workspaceID, worktreePath, "")
+	var runtimeEnv map[string]string
+	if rec, ok := s.workspaceRecord(workspaceID); ok && (rec.Cwd == worktreePath ||
+		(rec.WorktreeRoot != nil && *rec.WorktreeRoot == worktreePath)) {
+		runtimeEnv = s.worktreePortEnv(rec)
+	}
 	for _, command := range commands {
 		if ctx.Err() != nil {
 			message := "teardown cancelled"
@@ -633,7 +641,7 @@ func (s *Server) runWorktreeTeardownCommands(ctx context.Context, worktreePath, 
 		cmd.Dir = worktreePath
 		// SanitizedShellEnv after ExternalProcessEnv: BASH_ENV would make a non-interactive bash
 		// source an arbitrary file before the project command runs.
-		cmd.Env = workspace.SanitizedShellEnv(home.ExternalProcessEnv(os.Environ(), map[string]string{"CI": "1"}, identityEnv))
+		cmd.Env = workspace.SanitizedShellEnv(home.ExternalProcessEnv(workspace.WithoutInheritedWorkspacePorts(os.Environ()), map[string]string{"CI": "1"}, identityEnv, runtimeEnv))
 		if out, err := cmd.CombinedOutput(); err != nil {
 			message := "teardown command failed: " + command
 			if trimmed := strings.TrimSpace(string(out)); trimmed != "" {
