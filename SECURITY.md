@@ -1,16 +1,16 @@
 # Security
 
-BySpace follows a client-server architecture, similar to Docker. The daemon runs on your machine and manages your coding agents. Clients (the web app/PWA or CLI) connect to the daemon to monitor and control those agents.
+Paseo follows a client-server architecture, similar to Docker. The daemon runs on your machine and manages your coding agents. Clients (the mobile app, CLI, or web interface) connect to the daemon to monitor and control those agents.
 
-Your code never leaves your machine. BySpace is a local-first tool that connects directly to your development environment.
+Your code never leaves your machine. Paseo is a local-first tool that connects directly to your development environment.
 
 ## Architecture
 
-The BySpace daemon can run anywhere you want to execute agents: your laptop, a Mac Mini, a VPS, or a Docker container. The daemon listens for connections and manages agent lifecycles.
+The Paseo daemon can run anywhere you want to execute agents: your laptop, a Mac Mini, a VPS, or a Docker container. The daemon listens for connections and manages agent lifecycles.
 
 Clients connect to the daemon over WebSocket. There are two ways to establish this connection:
 
-- **Relay connection** — The daemon connects outbound to every enabled Relay endpoint, and clients meet it there. No open ports required.
+- **Relay connection** — The daemon connects outbound to our relay server, and clients meet it there. No open ports required.
 - **Direct connection** — The daemon listens on a network address and clients connect directly.
 
 ## Relay threat model
@@ -19,50 +19,70 @@ The relay is designed to be untrusted. All traffic between your phone and daemon
 
 ### How it works
 
-1. The daemon generates a persistent Curve25519 keypair on first run and stores it at `$BYSPACE_HOME/daemon-keypair.json` with mode `0600`
-2. The pairing URL (rendered as a QR code or opened directly) carries the daemon's public key in its URL fragment (`https://app.byspace.cc.cd/#offer=...`). Fragments are not sent to the web server, so `app.byspace.cc.cd` never sees the key.
-3. When the phone connects via the relay, it generates a fresh ephemeral Curve25519 keypair and sends an `e2ee_hello` message containing its public key. The daemon will not process any application messages until this handshake completes.
-4. Both sides perform a Curve25519 ECDH key exchange to derive a shared key. All subsequent messages are encrypted with XSalsa20-Poly1305 (NaCl `box`). The encrypted bundle is `[24-byte nonce][ciphertext]`. Application text is carried as base64 ciphertext in WebSocket text frames and application binary as raw ciphertext in WebSocket binary frames.
+1. The daemon generates a persistent Curve25519 keypair on first run and stores it at `$PASEO_HOME/daemon-keypair.json` with mode `0600`
+2. The pairing URL (rendered as a QR code or opened directly) carries the daemon's public key in its URL fragment (`https://app.paseo.sh/#offer=...`). Fragments are not sent to the web server, so `app.paseo.sh` never sees the key.
+3. When the phone connects via the relay, it generates fresh ephemeral keys and sends an `e2ee_hello` message. The daemon will not process any application messages until this handshake completes.
+4. Updated peers run a Noise `NK` handshake (`Noise_NK_25519_ChaChaPoly_SHA256`) keyed to the daemon's static key: the `e2ee_hello` carries the first Noise message and the daemon's `e2ee_ready` carries the second. Every later frame is a counter-nonced ChaCha20-Poly1305 record. When either side predates this, the session falls back to the legacy construction: a Curve25519 ECDH shared key with XSalsa20-Poly1305 (NaCl `box`) and a random `[24-byte nonce][ciphertext]` bundle. Both modes negotiate `binaryCiphertext`. In protected mode every record then travels as a WebSocket binary frame, and an authenticated `kind` byte inside the record says whether the plaintext is text or binary. In legacy mode negotiated application text is carried as a base64 WebSocket text frame and application binary as a raw WebSocket binary frame. A peer that does not negotiate the capability uses base64 text frames for both kinds. [docs/relay-endpoint-security.md](docs/relay-endpoint-security.md) has the exact mapping.
 
-The WebSocket opcode is preserved end to end; the receiver never guesses whether authenticated plaintext is text or binary from its byte contents. The plaintext handshake remains WebSocket text and contains only public keys and, in `e2ee_ready`, a per-session challenge nonce.
+After negotiation the receiver never guesses whether authenticated plaintext is text or binary from its byte contents: protected mode reads the authenticated `kind` byte and legacy mode reads the WebSocket opcode. The plaintext handshake remains WebSocket text and contains only public keys and capability declarations.
 
-The relay sees only: IP addresses, timing, message sizes, session IDs, and the plaintext `e2ee_hello` / `e2ee_ready` handshake frames (which contain only public keys and the challenge nonce). Connected-host relay offers pin the remote daemon's public key and use this same E2EE inside the channel; v3 offers also carry a `routeId` and `minimumSecurityMode`, so the relay sees only the route identifier and never the offer key or content. It cannot read message contents, forge messages, or derive encryption keys from observing the handshake.
+When both peers negotiate a frame codec (`frame_codecs`), frames of 1024 bytes or more are compressed statelessly per frame before encryption. Compression never shares dictionary state across frames and enforces the 100 MiB logical message limit as a hard decompression cap. `hello` and the `server_info` that answers it are never compressed: the client selects its codec from `server_info`, and the relay E2EE downgrade check reads `server_info` as text. Clients do not advertise codecs on loopback connections, where compression costs CPU and saves no bandwidth. As with any compression before encryption, compressed frame lengths remain observable to the relay.
+
+The relay sees only: IP addresses, timing, message sizes, session IDs, and the plaintext `e2ee_hello` / `e2ee_ready` handshake frames (which contain only public keys). It cannot read message contents, forge messages, or derive encryption keys from observing the handshake.
 
 ### Why the relay can't attack you
 
 The daemon requires a valid cryptographic handshake before processing any commands. A compromised relay cannot:
 
 - **Impersonate the daemon to your phone** — Without the daemon's secret key, it cannot derive the shared key, so any traffic it injects fails authenticated decryption on the phone
-- **Send commands as you** — The daemon only accepts traffic that decrypts and authenticates under a shared key derived with its own secret key. The phone's keypair is ephemeral per connection, so there is no persistent phone-side secret to steal; protection comes from the daemon's secret key never leaving the daemon.
-- **Read your traffic** — All messages are encrypted with XSalsa20-Poly1305 (NaCl box) after the handshake
-- **Forge messages** — NaCl box provides authenticated encryption; tampered messages are rejected
-- **Replay old messages across sessions** — Each session derives fresh encryption keys, so ciphertext from one session cannot be replayed into another session. Within a live session, replay protection is not yet implemented; the protocol uses random nonces and does not track nonce reuse or message counters.
+- **Open a session without pairing** — The daemon's public key is carried only in the pairing offer and is never sent to the relay. With a daemon password configured, a relay client also needs the password, an invitation, or a saved sign-in, sent inside the encrypted channel.
+- **Read your traffic** — After the handshake every message is encrypted: ChaCha20-Poly1305 in protected mode, XSalsa20-Poly1305 (NaCl box) in legacy mode
+- **Forge messages** — Both constructions are authenticated encryption; a tampered message is rejected in either mode
+- **Replay old messages** — In protected mode the daemon contributes a fresh ephemeral key to every session and every record carries a strictly increasing counter, so a recorded session cannot be replayed into a new one and a duplicated, reordered, or reflected record closes the session. Legacy mode has neither property: it uses random nonces, and a daemon configured to admit legacy clients accepts a recorded legacy transcript (hello, credentials, commands) as a new session. Protected mode is required by default (`daemon.relay.requireProtectedSecurity: true`); set it to `false` only if you still need to connect with an older client.
 
 ### Trust model
 
-The QR code or Pairing link is the trust anchor. It contains the daemon's public key, which is required to establish the encrypted connection, and names one Relay endpoint. Treat each link like a password — don't share it publicly.
+The QR code or pairing link is the trust anchor. It contains the daemon's public key, which is required to establish the encrypted connection. Treat it like a password — don't share it publicly.
+
+When a daemon password is configured, relay clients send it in the encrypted `hello` message, so the relay never sees it. The daemon rejects a relay client that has no saved sign-in or invitation and sends a wrong password or none, so a leaked pairing link alone does not grant access to a password-protected daemon.
+
+The app binds each saved host to one daemon key. If you open a pairing link for a saved host with a different key, the app shows a "Host identity changed" warning. The warning displays both the saved key fingerprint and the new one.
+
+If you cancel, the app leaves your saved host unchanged. If you replace the host identity, the app removes all relay connections to the old key and clears the saved password. The app never sends a password saved for one daemon to another.
+
+You will see this warning once after you reset Paseo on a host. If you did not reset that host, cancel the prompt. Someone could be trying to impersonate your host.
 
 ## Local daemon trust boundary
 
-By default, the daemon binds to `127.0.0.1`. With no password configured, the local control plane is trusted by network reachability — anything that can reach the daemon socket can control the daemon. This is the same security model Docker documents for its daemon: the security boundary is access to the socket or listening address.
+By default, the daemon binds to `127.0.0.1`. With no password configured, anything that can reach the daemon socket can control the daemon. Loopback is reachable by other users on the machine and by some forwarding tools.
 
-The daemon also supports an optional host password (set in Devices, via `auth.password` in `config.json`, or the `BYSPACE_PASSWORD` env var). The password is stored bcrypt-hashed and is subject to the password policy (8+ characters, non-whitespace, at most 72 UTF-8 bytes, valid UTF-8). When configured, every daemon API HTTP request must carry `Authorization: Bearer <password>`. WebSocket clients prove a credential in `hello` after the socket opens: the host password, an enrolled Ed25519 device key proof (`byspace-device-auth/1` transcript), an invitation token, an owner-IPC local credential, or an agent credential. Missing, incorrect, revoked, expired, or unsupported admissions are answered with a structured `hello.rejected` frame (reason, accepted methods, optional message and recovery action) and the socket closes with the refusal close code. A `hello.sessionPermissions` ceiling can only narrow the credential's permissions; routed and host-link sessions also carry a source identity. Relay connections carry the same hello inside the E2EE channel, so the relay never sees the password, and a daemon with no password refuses anonymous relay sessions unless a device credential, invitation, or agent credential admits them under policy. Health, OAuth/MCP routes (which have their own auth, including `/_internal/mcp/agents` for per-agent capability tokens), and CORS preflight are exempt. The password is intended for direct-TCP exposure; it is **not** a substitute for the relay's E2E encryption on untrusted networks. Local CLI and tray doors reach the daemon through an owner-only IPC socket (0600 socket in a 0700 runtime directory) or a per-run Windows named pipe published in the daemon pid record whose protected DACL grants only the owning user; OS ownership is the credential there. Local Web UI serves static assets before auth and uses the host password for API/WebSocket access; its bootstrap hint materializes the request's default port, and it does not serve SPA HTML for `/mcp`, `/.well-known/*` or `/_internal/*` paths.
+The daemon supports an optional shared-secret password (set via `auth.password` in `config.json` or the `PASEO_PASSWORD` env var; stored bcrypt-hashed). WebSocket clients send the password in `hello`; the daemon sends no session data before admission. Direct connections still accept bearer headers and WebSocket bearer subprotocols for older clients, and judge that password with the `hello` that follows, in the [admission order](docs/permissions.md#admission-order). HTTP stays bearer-header based. Health (`GET /api/health`) and CORS preflight (`OPTIONS`) are exempt; `/api/files/download` uses download tokens. `/_internal/mcp/agents` requires an agent capability token or an owner credential, even without a configured password.
 
-Access control adds accounts (owner or collaborator roles with explicit semantic permissions), hashed single-use invitations, revocable device/credential records, session scopes, and an access policy (`open`/`protected`, optional `relayRequiresAuth`). Session scopes are enforced both inbound on all resource-bearing request families and outbound on events and directory entries, and a remote caller without a proven device cannot turn on protection or relay auth (the way-back-in guard). Password changes, policy transitions, permission changes, and credential/account revocations evict sessions and pending handshakes and revoke related host channels, host routes, host links and network tunnel tickets/sessions. Host-link channels apply bounded flow control and acknowledgments (32 MiB channel, 4096 pending frames, 256 MiB shared, 64 MiB parent backpressure), intersect permissions with the parent caller, enforce route/channel caps, verify downstream server identity and rejections, and only admit routed `tunnel_hello` with `workspace.write`. Stored secrets are hashes only: passwords are bcrypt, invitations, agent CLI credentials, and MCP/agent-MCP tokens are SHA-256 hashed, and MCP OAuth client IDs are HMAC-signed with a 32-byte file-stored key. A damaged OAuth signing key disables sign-in rather than being replaced.
+The CLI and desktop use a separate owner endpoint for the local daemon, published as `ownerEndpoint` in `$PASEO_HOME/paseo.pid`. A supervisor up to v0.21.6 that keeps running across an upgrade drops that field, so the worker also writes it to the mode `0600` `$PASEO_HOME/worker-owner-endpoint.json`; clients read it only while `paseo.pid` lacks `ownerEndpoint` and the record names the same supervisor PID and server ID, was written during the current boot, and its worker PID is still in use. On Unix, the daemon creates a mode `0600` socket inside a `0700` user-owned runtime directory (`$XDG_RUNTIME_DIR/paseo/` or `os.tmpdir()/paseo-<uid>/`). On Windows, it creates a fresh per-run 128-bit random named pipe using Node/libuv's default pipe DACL (`readableAll: false`, `writableAll: false`), which grants Full Control only to the current user, `Administrators`, and `SYSTEM` and denies write/connect access (`ERROR_ACCESS_DENIED`) from other local users; the random pipe name prevents pre-startup squatting and the server never writes bytes before receiving a client request. Processes with access to this endpoint have owner permissions without the daemon password. Keep the home private and never forward this endpoint.
 
-Network tunnel tickets are short-lived, single-use, permission-scoped, and admitted through `tunnel_hello` (including as the first frame of a routed host channel with `workspace.write`); destination policy rejects cloud metadata, link-local, and IPv4-mapped addresses. Stream flow control returns connection-level receive credit when a stream closes, bounds inbound queues and applies send high-water/backpressure, and exposure lifecycle delivers final error/closed snapshots. Built-in Cloudflare Tunnel and Tailscale Funnel providers run local CLIs (`BYSPACE_CLOUDFLARED_PATH` / `BYSPACE_TAILSCALE_PATH` override discovery); third-party plugin tunnel loading is a permanent non-goal. Tailscale extra listeners share the daemon's auth checks and host allowlist. MCP Server bearer tokens and OAuth-issued tokens are permission-scoped and revocable; OAuth uses PKCE S256, single-use short-lived authorization codes, bounded/expiring owner approvals, and one-time approval codes, and expired approvals are pushed on timers. The `/mcp` catalog exposes 40 permission-filtered tools with precise schemas and structured outputs; `/_internal/mcp/agents` binds hashed per-agent capability tokens to active agents and shares the throttled password limiter for owner fallback. Tunnel-exposed MCP requires bearer tokens or OAuth and runs on an isolated loopback-only listener serving only MCP/OAuth routes. Diagnostics reports redact sensitive values and offer/connect/invite/route/preimage/grant/token secrets and show connection failure classification. MCP Hub, plugin authentication/runtime, and third-party tunnel plugins remain separate by decision ([ADR-0009](docs/adr/0009-pairing-and-authorization-match-upstream.md), [ADR-0010](docs/adr/0010-parity-completion-boundaries.md)).
+The configured password applies to network connections including localhost, browser sessions, explicit CLI network targets and reverse proxies. Relay encryption is independent of password admission. The daemon no longer accepts a local credential file token.
 
-Connected clients are trusted operators of the daemon user. File previews follow that authority: a preview request may read any regular file the daemon process can read, while keeping path normalization and symlink checks in the daemon file service. Workspace-relative paths remain a UI convenience, not a security boundary.
+Connected clients act with the permissions of the daemon user. Through the daemon file API, a client can access any regular file the daemon user can read outside `$PASEO_HOME`. Workspace paths are a UI convenience, so they do not restrict which files a client can open.
 
-When BySpace checks out a change request from a different repository, it does not run that workspace's `byspace.json` setup, automatic terminals, named scripts, or teardown until you explicitly run setup for that workspace. The decision lasts for the workspace and does not re-prompt after new commits. Same-repository changes, ordinary branches, local workspaces, agent launches, terminals, explicit shell commands, and metadata-generation instructions are outside this gate.
+To protect daemon secrets, the file API refuses secret files inside `$PASEO_HOME` for every client, including owners. This blocks reads, writes, directory listings, watches, downloads, and path suggestions for legacy `local-credential` files, `daemon-keypair.json`, `hub-relationship.json`, `hub-credentials.json`, `hosts.json`, and `terminal-worker/`. The daemon resolves `..` and symlinks before checking the path, so it also refuses links from a workspace into those files.
 
-If you expose the daemon beyond loopback, such as by binding to `0.0.0.0`, forwarding it through a tunnel or reverse proxy, or publishing it from a Docker container, you are responsible for restricting and securing that access. Set a host password and enable access control; keep MCP Server bearer tokens or OAuth on whenever its tunnel is configured.
+Clients with owner permissions (`daemon.manage` and `access.manage`) can still access non-secret files inside `$PASEO_HOME`, such as `config.json` and `daemon.log`. For scoped clients without those permissions, the file API refuses all of `$PASEO_HOME` except five user-content folders:
 
-The official container serves the web UI (static files) and an optional
-self-hosted relay from one image. It runs no agents, so it holds no
-credentials. If you run the daemon in your own container (see
-[docs/docker.md](docs/docker.md)), it runs as whatever user your image chooses;
-the same loopback-trust and password rules apply.
+- The managed worktrees folder (`worktrees/`, or `worktrees.root` when it is inside `$PASEO_HOME`)
+- `uploads/`
+- `paseo-attachments/`
+- `desktop-attachments/`
+- `plans/`
+
+This restriction applies only to client file requests. Every other file the daemon user can read remains accessible. Coding agents and terminals run as the daemon user and can still read `$PASEO_HOME` directly.
+
+When Paseo checks out a change request from a different repository, it does not run that workspace's `paseo.json` setup, automatic terminals, named scripts, or teardown until you explicitly run setup for that workspace. The decision lasts for the workspace and does not re-prompt after new commits. Same-repository changes, ordinary branches, local workspaces, agent launches, terminals, explicit shell commands, and metadata-generation instructions are outside this gate.
+
+If you expose the daemon beyond loopback, such as by binding to `0.0.0.0`, forwarding it through a tunnel or reverse proxy, or publishing it from a Docker container, you are responsible for restricting and securing that access. Setting a password is strongly recommended in that case.
+
+In Docker, the official image runs the daemon and agents as the non-root
+`paseo` user by default. Mounted workspaces and credentials are still fully
+available to anything the agents run inside the container.
 
 For remote access, use the relay connection. It is the supported path for reaching the daemon off-machine, and it adds end-to-end encryption plus a pairing handshake before commands are accepted.
 
@@ -72,26 +92,36 @@ Host header validation and CORS origin checks are defense-in-depth controls for 
 
 CORS is not a complete security boundary. It controls which browser origins can make requests, but does not prevent a malicious website from resolving its domain to your local machine (DNS rebinding).
 
-BySpace validates the `Host` header on every HTTP request and every WebSocket upgrade against an allowlist (Vite-style semantics). By default, only `localhost`, `*.localhost`, and any literal IP address (IPv4 or IPv6) are accepted. Additional hostnames can be configured via `hostnames` in `config.json` or the `BYSPACE_HOSTNAMES` env var. Entries beginning with `.` match a domain and its subdomains; the value `true` disables the allowlist entirely. Requests with unrecognized hosts are rejected with `403 Host not allowed`.
+Paseo validates the `Host` header on every HTTP request and every WebSocket upgrade against an allowlist (Vite-style semantics). By default, only `localhost`, `*.localhost`, and any literal IP address (IPv4 or IPv6) are accepted. Additional hostnames can be configured via `hostnames` in `config.json` or the `PASEO_HOSTNAMES` env var (comma-separated; entries beginning with `.` match a domain and its subdomains; the value `true` disables the allowlist entirely). Requests with unrecognized hosts are rejected with `403 Host not allowed`.
 
 ## HTML file preview
 
 Previewing an `.html` file in the file pane renders it as a page, so markup an agent wrote — or markup that arrived with a repo you cloned — executes when you open it. The preview is built to contain that, not to trust it.
 
-The document loads with an opaque origin and a policy that permits inline script and style and refuses everything else: no remote script, font, image, or media; no `fetch`, XHR, WebSocket, or beacon; no form posts; no plugins; no nested frames. It has no access to BySpace's DOM, and storage and cookie APIs throw inside it rather than returning anything. It cannot navigate the top window, and it cannot open popups. It cannot read any file but itself.
+The document loads with an opaque origin and a policy that permits inline script and style and refuses everything else: no remote script, font, image, or media; no `fetch`, XHR, WebSocket, or beacon; no form posts; no plugins; no nested frames. It has no access to Paseo's DOM, `localStorage` and `sessionStorage` are an in-memory stand-in that is never saved and never shared with Paseo or another document, and cookie APIs throw. The same stand-in and policy apply to every sandboxed HTML document Paseo renders, including plugin HTML frames, not only the file preview. It cannot navigate the top window, and it cannot open popups. It cannot read any file but itself.
 
-One gap remains on web and desktop: a sandboxed document may navigate _itself_, and no CSP directive in current browsers prevents that. `navigate-to` was dropped from CSP Level 3 and is not enforced, and `<meta http-equiv="refresh">` needs no script at all. A hostile page can therefore reach a server by navigating away, carrying data available inside the preview, such as its own contents, browser and device properties, user input inside the page, and your IP address. It cannot read BySpace, another file, storage, or cookies.
+One gap remains on web and desktop: a sandboxed document may navigate _itself_, and no CSP directive in current browsers prevents that. `navigate-to` was dropped from CSP Level 3 and is not enforced, and `<meta http-equiv="refresh">` needs no script at all. A hostile page can therefore reach a server by navigating away, carrying data available inside the preview, such as its own contents, browser and device properties, user input inside the page, and your IP address. It cannot read Paseo, another file, storage, or cookies.
+
+Native builds narrow this gap rather than closing it outright. The WebView refuses every navigation after the initial document, but that decision is made in the app's JavaScript, and on Android the WebView falls back to allowing a navigation when the decision doesn't come back in time. Treat it as a strong mitigation, not a guarantee: if the JS thread is stalled at the moment a page navigates, the same leak is possible there too.
 
 If you don't trust a page, read it in `Source`, which executes nothing. Source is available as an editable view on supported web hosts and a read-only view everywhere else.
 
 ## Agent authentication
 
-BySpace wraps agent CLIs (Claude Code, Codex, OpenCode) but does not manage their authentication. Each agent provider handles its own credentials. BySpace never stores or transmits provider API keys. Agents run in your user context with your existing credentials.
+Paseo wraps agent CLIs (Claude Code, Codex, OpenCode) but does not manage their authentication. Each agent provider handles its own credentials. Paseo never stores or transmits provider API keys. Agents run in your user context with your existing credentials.
 
 ## Forge host trust
 
-BySpace only talks to a forge host that is either a known cloud host or one the forge CLI is already authenticated to. It never probes or routes credentials to an unauthenticated, remote-derived host.
+Paseo only talks to a forge host that is either a known cloud host or one the forge CLI is already authenticated to. It never probes or routes credentials to an unauthenticated, remote-derived host.
+
+## Mobile push notifications
+
+Mobile push notifications are sent directly from the daemon to Expo (`exp.host`), which delivers them through Apple Push Notification service (APNs) or Google Firebase Cloud Messaging (FCM). They do not travel through the end-to-end encrypted relay, and their contents are visible to Expo and Apple or Google push servers.
+
+By default, push notifications include short previews: permission tool details, terminal names and paths, plugin notification text, and, when enabled, assistant message snippets. Desktop and web notifications stay local over the end-to-end encrypted WebSocket connection, and F-Droid builds exclude push notification services.
+
+Enable **Settings → Notifications → Hide notification previews** on mobile to strip previews, paths, and extra payload data on the daemon before sending. With this setting enabled, push servers receive only generic alerts (such as `Agent needs permission`) and routing identifiers (`serverId`, `agentId`, `terminalId`, `workspaceId`, `notificationId`, plus `pluginId` and the target `open` identifier such as `open.screenId` for plugin notifications). The daemon does the stripping, so an older daemon that does not support the setting still sends full previews; the app warns when a connected daemon is too old.
 
 ## Reporting vulnerabilities
 
-If you discover a security vulnerability, report it privately through [GitHub Security Advisories](https://github.com/ByteTrue/byspace/security/advisories/new). Do not open a public issue.
+If you discover a security vulnerability, please report it privately by emailing hello@moboudra.com. Do not open a public issue.

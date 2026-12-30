@@ -1,3 +1,0 @@
-{
-  "install": "npm ci --no-audit --no-fund && go mod download && make build"
-}

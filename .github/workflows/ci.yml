@@ -2,17 +2,30 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
+  # Every base branch, so stacked PRs and PRs into any base get the same checks.
   pull_request:
-    branches: [main]
   merge_group:
   workflow_dispatch:
 
-# Keep full dispatches separate from pushes. Callers must deduplicate the same
-# SHA because a newer dispatch can still replace a pending one in that group.
+# A newer push cancels the run still in progress on every ref except main,
+# because a full run costs about 200 runner-minutes against the org's 20
+# concurrent jobs. A main run finishes: cancelling it mid-flight leaves CANCELLED
+# checks that paint the commit red. Each ref has one run in progress and one
+# pending, so a newer push replaces a pending main run before it starts any job.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  # CI does not use the CUDA execution provider, and the onnxruntime-node
+  # postinstall download from NuGet is large enough to make npm ci flaky.
+  ONNXRUNTIME_NODE_INSTALL: skip
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
+
+permissions:
+  contents: read
 
 jobs:
   changes:
@@ -22,540 +35,910 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      full: ${{ steps.full_mode.outcome == 'success' }}
-      all_paths: ${{ steps.full_mode.outcome != 'skipped' || steps.filter.outcome != 'success' || steps.filter.outputs.workspace != 'false' }}
-      format: ${{ steps.filter.outputs.format != 'false' }}
-      quality: ${{ steps.filter.outputs.quality != 'false' }}
-      go: ${{ steps.filter.outputs.go != 'false' }}
-      app: ${{ steps.filter.outputs.app != 'false' }}
-      browser: ${{ steps.filter.outputs.browser != 'false' }}
+      full: ${{ github.event_name != 'pull_request' || steps.filter.outputs.routing != 'false' || steps.filter.outputs.workspace != 'false' || steps.filter.outputs.ci != 'false' }}
+      format: ${{ steps.filter.outputs.format }}
+      quality: ${{ steps.filter.outputs.quality }}
+      hub: ${{ steps.filter.outputs.hub }}
+      server: ${{ steps.filter.outputs.server }}
+      desktop: ${{ steps.filter.outputs.desktop }}
+      app: ${{ steps.filter.outputs.app }}
+      sdk: ${{ steps.filter.outputs.sdk }}
+      browser: ${{ steps.filter.outputs.browser }}
+      relay: ${{ steps.filter.outputs.relay }}
+      cli: ${{ steps.filter.outputs.cli }}
+      website: ${{ steps.filter.outputs.website }}
+      nix_hash: ${{ steps.filter.outputs.nix_hash }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version-file: .node-version
-          package-manager-cache: false
-      - name: Select project npm
-        run: node scripts/project-npm.mjs --setup-ci
+          node-version: "22"
 
+      # PR paths come from the GitHub API. Every other event already runs every contract.
       - name: Detect affected CI contracts
+        if: github.event_name == 'pull_request'
         id: filter
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        uses: dorny/paths-filter@d1c1ffe0248fe513906c8e24db8ea791d46f8590 # v3.0.3
         with:
           filters: .github/ci-paths.yml
 
-      # Temporary Windows-first daily CI. Workspace changes select every path
-      # but only dispatch and merge queue restore the Linux and Mac suites.
-      - name: CI evidence v1 full
-        id: full_mode
-        if: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' }}
-        run: echo "Full CI selected"
-
-      - name: CI evidence v1 daily
-        if: ${{ steps.full_mode.outcome == 'skipped' }}
-        run: echo "Windows-first daily CI selected. Linux native, race and Mac tests deferred to full CI."
-
       - name: Validate CI contracts
-        run: >-
-          node --test
-          scripts/docs-links.test.mjs
-          scripts/browser-conformance-checks.test.mjs
-          scripts/dev-home.test.mjs
-          scripts/is-main-module.test.mjs
-          scripts/release-version-utils.test.mjs
-          scripts/release-workflow.test.mjs
-          scripts/ci-concurrency.test.mjs
-          scripts/go-server-shard.test.mjs
-          scripts/ci-shards.test.mjs
-          scripts/sync-release-notes-from-changelog.test.mjs
-          scripts/seed-worktree-dev-state.test.mjs
-          scripts/cli-surface.test.mjs
-          scripts/parity-surface.test.mjs
-          scripts/mcp-hub-web-vendors.test.mjs
-          scripts/relay-worker.test.mjs
-          scripts/publication-gate.test.mjs
-          scripts/repo-config.test.mjs
-          scripts/run-repo-guards.test.mjs
-          scripts/commit-msg-guard.test.mjs
-          scripts/server-record-lock.test.mjs
-          scripts/config-schema.test.mjs
-          scripts/terminal-hook-providers.test.mjs
-          scripts/merge-ticket-worktree.test.mjs
-          scripts/prepare-agent-worktree.test.mjs
-          scripts/verify-parity.test.mjs
-          scripts/audit-checkout.test.mjs
-          scripts/audit.test.mjs
-          scripts/ci-toolchain.test.mjs
-          scripts/lifecycle-ownership.test.mjs
-          scripts/lifecycle-entrypoints.test.mjs
-          scripts/e2e-runnable.test.mjs
-          scripts/vitest-related-unit.test.mjs
-          scripts/upstream-name-guard.test.mjs
+        run: node --test packages/react-native-enriched-markdown/vendor-grammars.test.mjs packages/react-native-enriched-markdown/cpp/highlight/resolve-highlight-config.test.mjs scripts/ci-workflow.test.mjs scripts/daemon-launch-contract.test.mjs scripts/changelog-utils.test.mjs scripts/release-version-utils.test.mjs scripts/nightly-release.test.mjs scripts/nightly-publish.test.mjs scripts/run-workflow-and-wait.test.mjs scripts/release-triggers.test.mjs scripts/publish-release-packages.test.mjs scripts/push-current-release-tag.test.mjs scripts/reconcile-release.test.mjs scripts/sync-fdroid-changelogs.test.mjs scripts/sync-release-notes-from-changelog.test.mjs scripts/upload-release-assets.test.mjs scripts/release-checksums.test.mjs scripts/precompress-assets.test.mjs scripts/check-web-export-size.test.mjs scripts/lib/minisign.test.mjs
 
-  format:
-    name: format
+  quality:
+    name: quality
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.format != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.format != 'false' || needs.changes.outputs.quality != 'false' || needs.changes.outputs.relay != 'false' || needs.changes.outputs.sdk != 'false' || needs.changes.outputs.nix_hash != 'false') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version-file: .node-version
+          node-version: "22"
           cache: "npm"
-      - name: Select project npm
-        run: node scripts/project-npm.mjs --setup-ci
 
       - name: Install dependencies
+        id: install
         run: node scripts/npm-retry.mjs ci
 
-      - name: Check project npm isolation
-        run: node --test scripts/project-npm.test.mjs
-
+      # Explicit status checks keep independent domains running after a failure.
+      # A failed step still fails quality; no continue-on-error or success shim.
       - name: Check formatting
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.format != 'false') }}
         run: npm run format:check
 
-      # The runner's preinstalled gofmt predates the Go version the code is written in and cannot
-      # parse it (generic methods).
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-
-      - name: Check Go formatting
-        run: |
-          unformatted="$(gofmt -l main.go internal workers third_party/go-pty)"
-          if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
-
-  lint:
-    name: lint
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.quality != 'false' || needs.changes.outputs.go != 'false') }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          cache: "npm"
-      - name: Select project npm
-        run: node scripts/project-npm.mjs --setup-ci
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Install dependencies
-        run: node scripts/npm-retry.mjs ci
-
       - name: Lint lockfile
-        run: npx --yes lockfile-lint --path package-lock.json --type npm --allowed-hosts npm --validate-https --validate-integrity
-
-      - name: Verify dependency signatures
-        run: npm audit signatures
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.quality != 'false') }}
+        run: npm exec --no -- lockfile-lint --path package-lock.json --type npm --allowed-hosts npm --allowed-urls https://github.com/getpaseo/zod-aot/releases/download/v0.21.9-paseo.1/zod-aot-0.21.9-paseo.1.tgz --validate-https --validate-integrity
 
       - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.quality != 'false') }}
         run: npm run lint
 
-      - name: Vet Go
-        # ./... excludes the Wasm entry point and the nested PTY module.
-        # Vet the PTY package for Linux using the root go.mod replacement.
-        run: |
-          go vet ./...
-          GOOS=js GOARCH=wasm go vet ./workers/relay
-          go vet github.com/aymanbagabas/go-pty
+      - name: Test lint rules
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.quality != 'false') }}
+        run: node --test scripts/oxlint/paseo-plugin.test.mjs
 
-      # Keep the shared build checks on Go changes even when Linux suites are deferred.
-      - name: Check the daemon serves the interface it embeds
-        if: needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.go != 'false'
-        run: |
-          npm run build:daemon-web-ui
-          go test ./internal/cli -run TestTheDaemonServesTheInterfaceItEmbeds -count=1
+      - name: Verify published package dependencies
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.quality != 'false') }}
+        run: node --test scripts/published-package-deps.test.mjs
 
-      - name: Compile the relay Worker
-        if: needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.go != 'false'
-        run: GOOS=js GOARCH=wasm go build -o /dev/null ./workers/relay/
+      - name: Build relay
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.relay != 'false') }}
+        run: npm run build:relay
+
+      - name: Run relay tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.relay != 'false') }}
+        run: npm run test --workspace=@getpaseo/relay
+
+      - name: Build client dependencies
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.sdk != 'false') }}
+        run: npm run build:relay && npm run build:client
+
+      - name: Build plugin SDK
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.sdk != 'false') }}
+        run: npm run build:plugin
+
+      - name: Run plugin SDK tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.sdk != 'false') }}
+        run: npm run test --workspace=@getpaseo/plugin
+
+      - name: Run protocol tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.sdk != 'false') }}
+        run: npm run test --workspace=@getpaseo/protocol
+
+      - name: Run client tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.sdk != 'false') }}
+        run: npm run test --workspace=@getpaseo/client
+
+      - name: Run highlight tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.sdk != 'false') }}
+        run: npm run test --workspace=@getpaseo/highlight
+
+      - name: Build workflows package
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.sdk != 'false') }}
+        run: npm run build:workflows
+
+      - name: Run workflows tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.sdk != 'false') }}
+        run: npm run test --workspace=@getpaseo/workflows
+
+      - name: Typecheck client examples
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.sdk != 'false') }}
+        run: npm run typecheck:examples --workspace=@getpaseo/client
+
+      - name: Install Nix
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.nix_hash != 'false') }}
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        with:
+          nix_path: nixpkgs=channel:nixos-unstable
+
+      - name: Verify Nix npm-deps hash
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (needs.changes.outputs.full != 'false' || needs.changes.outputs.nix_hash != 'false') }}
+        run: ./scripts/update-nix.sh --check
+
+  # Plugin process launches and launch wraps quote for cmd.exe, which only real Windows checks.
+  sdk-tests-windows:
+    name: sdk-tests (windows-latest)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.sdk != 'false') }}
+    runs-on: windows-latest
+    steps:
+      - &windows_defender_exclusions
+        name: Configure Windows Defender exclusions
+        if: ${{ runner.os == 'Windows' }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          [string[]]$paths = @(
+            $env:GITHUB_WORKSPACE,
+            $env:RUNNER_TEMP,
+            $env:TEMP,
+            $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Temp" })
+          ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+          $processes = @("node.exe", "git.exe", "sh.exe", "bash.exe", "gh.exe", "esbuild.exe")
+
+          Write-Host "Requested Defender ExclusionPath: $($paths -join '; ')"
+          Write-Host "Requested Defender ExclusionProcess: $($processes -join '; ')"
+
+          try {
+            if ($paths -and $paths.Count -gt 0) {
+              Add-MpPreference -ExclusionPath $paths
+              Write-Host "Add-MpPreference -ExclusionPath succeeded."
+            }
+          } catch {
+            Write-Warning "Add-MpPreference -ExclusionPath failed: $($_.Exception.Message)"
+          }
+
+          try {
+            Add-MpPreference -ExclusionProcess $processes
+            Write-Host "Add-MpPreference -ExclusionProcess succeeded."
+          } catch {
+            Write-Warning "Add-MpPreference -ExclusionProcess failed: $($_.Exception.Message)"
+          }
+
+          try {
+            $pref = Get-MpPreference
+            Write-Host "Effective Defender ExclusionPath: $($pref.ExclusionPath -join '; ')"
+            Write-Host "Effective Defender ExclusionProcess: $($pref.ExclusionProcess -join '; ')"
+          } catch {
+            Write-Warning "Get-MpPreference failed: $($_.Exception.Message)"
+          }
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: node scripts/npm-retry.mjs ci --include-workspace-root --workspace=@getpaseo/plugin
+
+      - name: Build plugin SDK
+        run: npm run build:client && npm run build:plugin
+
+      - name: Run plugin SDK tests
+        run: npm run test --workspace=@getpaseo/plugin
 
   typecheck:
     name: typecheck
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.quality != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.quality != 'false') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version-file: .node-version
+          node-version: "22"
           cache: "npm"
-      - name: Select project npm
-        run: node scripts/project-npm.mjs --setup-ci
 
       - name: Install dependencies
         run: node scripts/npm-retry.mjs ci
 
-      # These guards use the project's TypeScript compiler, unavailable in `changes`.
-      - name: Check Web layout and Go protocol parity
-        run: node --test scripts/web-layout.test.mjs scripts/go-parity-audit.test.mjs scripts/go-emit-parity.test.mjs scripts/protocol-domain-codegen.test.mjs
+      - name: Verify dependency patch recovery
+        run: node --test scripts/postinstall-patches.test.mjs
+
+      - name: Verify daemon runtime trace contract
+        run: node --test scripts/trace-daemon.test.mjs
+
+      - name: Build server stack
+        run: npm run build:server
+
+      - name: Verify built-in plugins from built output
+        run: node --test scripts/builtin-plugins-dist.test.mjs
+
+      - name: Verify strict non-hoisted package install smoke
+        run: node --test scripts/strict-install-smoke.test.mjs
 
       - name: Typecheck all packages
         run: npm run typecheck
 
-      # Renders the brand mark with sharp, so it needs the installed deps this job has and the
-      # dependency-free `changes` job does not.
-      - name: Check generated assets
-        run: node --test scripts/generated-assets.test.mjs
-
-  go-tests:
-    name: go-tests
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.full == 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          cache: "npm"
-      - name: Select project npm
-        run: node scripts/project-npm.mjs --setup-ci
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Install dependencies
-        run: node scripts/npm-retry.mjs ci
-
-      - name: Install agent CLIs for provider tests
-        # Pinned, like codex below. `opencode-ai` ships per-platform binaries as separate
-        # packages, and the registry has served a release whose platform package was still 404 —
-        # which failed this step for every job at once. A pinned version makes CI depend on what
-        # we tested against rather than on whatever upstream published this morning.
-        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code opencode-ai@1.19.4
-
-      - name: Exercise local audit sharding with a temporary Go module
-        run: node --test scripts/audit-execution.fixture.mjs
-
-      - name: Run Go tests outside the server package
+      - name: Verify public package contents
         run: |
-          # Only the exact server package is partitioned. Keep subpackages and the root.
-          packages=$(go list ./...)
-          other=$(grep -vxF 'github.com/ByteTrue/byspace/internal/server' <<< "$packages")
-          go test $other
+          npm pack --dry-run --ignore-scripts --workspace=@getpaseo/protocol
+          npm pack --dry-run --ignore-scripts --workspace=@getpaseo/client
+          npm pack --dry-run --ignore-scripts --workspace=@getpaseo/server
 
-  go-tests-linux-server:
-    name: go-tests (linux-server-${{ matrix.shard }})
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
+  # The locked Playwright installers do not support ubuntu-latest's Ubuntu 26.04.
+  website-tests:
+    name: website-tests
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.full == 'true' }}
-    runs-on: ubuntu-latest
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.website != 'false') }}
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version-file: .node-version
+          node-version: "22"
           cache: "npm"
-      - name: Select project npm
-        run: node scripts/project-npm.mjs --setup-ci
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
 
       - name: Install dependencies
         run: node scripts/npm-retry.mjs ci
 
-      - name: Install agent CLIs for provider tests
-        # Pinned, like codex below. `opencode-ai` ships per-platform binaries as separate
-        # packages, and the registry has served a release whose platform package was still 404 —
-        # which failed this step for every job at once. A pinned version makes CI depend on what
-        # we tested against rather than on whatever upstream published this morning.
-        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code opencode-ai@1.19.4
+      - name: Build protocol
+        run: npm run build:protocol
 
-      - name: Run Linux server tests
-        run: node scripts/go-server-shard.mjs ${{ matrix.shard }} ${{ strategy.job-total }}
+      - name: Run website tests
+        run: npx vitest run packages/website/src --bail=1
 
-  # A plain run fails only when a test happens to interleave the two goroutines that share a
-  # managedAgent record.
-  go-tests-race:
-    name: go-tests (${{ matrix.shard }})
-    strategy:
-      fail-fast: false
-      matrix:
-        # Keep the required race check for the remaining packages. Its index
-        # is zero; the server jobs use the one-based indices that follow.
-        shard: [race, race-server-1, race-server-2, race-server-3]
+      - name: Install website test browsers
+        run: npx playwright install chromium
+
+      - name: Run website E2E tests
+        run: npm run test:e2e --workspace=@getpaseo/website
+
+      - name: Upload website test artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: website-playwright-results
+          path: |
+            packages/website/test-results/
+            packages/website/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  server-tests-ubuntu:
+    name: server-tests (ubuntu-latest)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.full == 'true' }}
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' || needs.changes.outputs.hub != 'false') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          cache: "npm"
-      - name: Select project npm
-        run: node scripts/project-npm.mjs --setup-ci
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Install dependencies
-        run: node scripts/npm-retry.mjs ci
-
-      - name: Install agent CLIs for provider tests
-        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code opencode-ai@1.19.4
-
-      - name: Run Go tests with the race detector
+      - &server_capacity
+        name: Log runner capacity
         run: |
-          if [[ "${{ matrix.shard }}" == race ]]; then
-            go test -race ./internal/cli ./internal/store -count=1
-          else
-            node scripts/go-server-shard.mjs ${{ strategy.job-index }} $(( ${{ strategy.job-total }} - 1 )) --race
-          fi
+          node -e "const os = require('node:os'); console.log(JSON.stringify({cpus: os.cpus().length, model: os.cpus()[0].model, ramGiB: os.totalmem() / 2 ** 30}))"
 
-  # The kqueue backend is the only one that splits structure events from content discovery, so its
-  # real-filesystem contract is checked on a Mac rather than reasoned about from a Linux runner.
-  go-tests-macos:
-    name: go-tests (macOS)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.full == 'true' }}
-    runs-on: macos-15
-    steps:
-      - name: Verify Apple Silicon runner
-        run: test "$(uname -m)" = arm64
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - &server_checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          go-version-file: go.mod
-          cache: true
+          fetch-depth: 0
 
-      - name: Test native tray
-        run: CGO_ENABLED=1 go test ./internal/tray
+      - &server_node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: "npm"
 
-      - name: Test process identity and daemon handoff
-        run: go test ./internal/proc ./internal/daemon -count=1
+      - &server_fetch
+        name: Fetch origin/main (worktree tests)
+        if: ${{ needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' }}
+        run: git fetch --no-tags origin main:refs/remotes/origin/main
 
-      - name: Test file observation
-        run: go test ./internal/filewatch -count=1
+      # Keep the root tools and the daemon stack. The mobile app alone pulls in
+      # Skia's Android and Apple binaries on every OS, including Windows.
+      - &server_install
+        name: Install dependencies
+        run: >-
+          node scripts/npm-retry.mjs ci --include-workspace-root
+          --workspace=@getpaseo/server --workspace=@getpaseo/cli --workspace=@getpaseo/builtin-plugins
 
-      # macOS is the only backend whose write path is a poll inside the observer, so the
-      # checkout-fact differential has to run here to prove the same scenarios settle.
-      - name: Test checkout observation
-        run: go test ./internal/server -run 'TestCheckoutFactsFollowGitWithoutPolling|TestObservation|TestGitMetadataInvalidates' -count=1
+      - &server_agent_clis
+        name: Install agent CLIs for provider tests
+        if: ${{ needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' }}
+        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code opencode-ai
 
-  # Distribute the server suite separately from the remaining Windows packages.
-  go-tests-windows:
-    name: go-tests (windows-latest, ${{ matrix.shard }})
+      - &server_build
+        name: Build server dependencies
+        run: npm run build:server-deps
+
+      - name: Run server tests
+        if: ${{ needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' }}
+        run: npm run test --workspace=@getpaseo/server
+        env: &server_test_env
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+
+      - &server_plugin_tests
+        name: Run built-in plugin tests
+        if: ${{ needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' }}
+        run: npm run test --workspace=@getpaseo/builtin-plugins
+
+      - &server_hub_contract
+        name: Run Hub CLI/daemon contract
+        if: ${{ needs.changes.outputs.full == 'false' && needs.changes.outputs.server == 'false' && needs.changes.outputs.hub != 'false' }}
+        run: npm run test:hub-cli-contract --workspace=@getpaseo/server
+
+  server-tests-windows:
+    name: server-tests (windows-latest)
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.go != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' || needs.changes.outputs.hub != 'false') }}
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, rest]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - *server_capacity
+      - *windows_defender_exclusions
+      - *server_checkout
+      - *server_node
+      - *server_fetch
+      - *server_install
+      - *server_agent_clis
+      - *server_build
+
+      - name: Run server unit tests (shard 2/2)
+        if: ${{ needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false' }}
+        run: npm run test:unit --workspace=@getpaseo/server -- --shard=2/2
+        env: *server_test_env
+
+      - *server_plugin_tests
+      - *server_hub_contract
+
+  # Balance Windows unit tests (shard 1/2) alongside the integration suite so both required
+  # Windows server checks finish together without adding another runner slot.
+  server-integration-windows:
+    name: server-integration (windows-latest)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false') }}
+    runs-on: windows-latest
+    steps:
+      - *server_capacity
+      - *windows_defender_exclusions
+      - *server_checkout
+      - *server_node
+      - *server_fetch
+      - *server_install
+      - *server_agent_clis
+      - *server_build
+
+      - name: Run server unit tests (shard 1/2)
+        run: npm run test:unit --workspace=@getpaseo/server -- --shard=1/2
+        env: *server_test_env
+
+      # Windows runs every file in `test:integration:files` except those excluded here. Ubuntu runs
+      # all of them. A new file runs on Windows by default. Exclude one only if nothing it tests
+      # differs by OS. See docs/testing.md.
+      - name: Run server integration tests
+        run: >-
+          npm run test:integration:files --workspace=@getpaseo/server --
+          --exclude "src/server/connected-hosts/hosts.e2e.test.ts"
+          --exclude "src/server/plugins/plugin-subscriptions.e2e.test.ts"
+          --exclude "src/server/plugins/closed-provider-session.e2e.test.ts"
+          --exclude "src/server/daemon-e2e/frame-compression.e2e.test.ts"
+          --exclude "src/server/daemon-e2e/mcp-server.e2e.test.ts"
+          --exclude "src/server/daemon-e2e/live-preferences.e2e.test.ts"
+          --exclude "src/server/daemon-e2e/oversized-message.e2e.test.ts"
+          --exclude "src/server/daemon-e2e/creation-status.e2e.test.ts"
+          --exclude "src/server/daemon-e2e/concurrent-agent-refresh.e2e.test.ts"
+          --exclude "src/server/daemon-e2e/agent-archive-overlap.e2e.test.ts"
+          --exclude "src/server/daemon-e2e/persisted-creation-caller.e2e.test.ts"
+          --exclude "src/server/agent/model-catalog.e2e.test.ts"
+        env: *server_test_env
+
+      # From `test:integration:named`, Windows runs only the Git worktree merges and the OpenCode
+      # bridge, which use Windows paths and the Windows OpenCode binary.
+      - name: Run server integration tests selected by name
+        run: npm run test:integration:named:windows --workspace=@getpaseo/server
+        env: *server_test_env
+
+  # Keep this job scoped to regressions reported on macOS.
+  server-tests-macos:
+    name: server-tests (macos-latest, file observation)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false') }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version-file: .node-version
-      - name: Select project npm
-        run: node scripts/project-npm.mjs --setup-ci
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+          node-version: "22"
+          cache: "npm"
+
+      - *server_install
+
+      - name: Build server dependencies
+        run: npm run build:server-deps
+
+      - name: Run macOS regression tests
+        run: |
+          npm run test:unit --workspace=@getpaseo/server -- \
+            src/server/file-observer \
+            src/server/workspace-reconciliation-observation.test.ts \
+            src/utils/checkout-git-identity.test.ts \
+            src/utils/watch-directory.test.ts \
+            src/server/workspace-git-service.observation.test.ts \
+            src/server/workspace-git-service.observation.integration.test.ts \
+            src/utils/run-git-command.isolation.test.ts \
+            src/utils/run-git-command.posix.test.ts \
+            src/utils/run-git-command.windows-shell.test.ts \
+            src/server/agent/agent-storage.test.ts \
+            src/utils/directory-suggestions.test.ts \
+            src/server/plugins/session-socket.test.ts \
+            src/server/plugins/session-socket.posix.test.ts \
+            --bail=1
+
+      - name: Verify plugin compiler children are reaped
+        run: |
+          npm run test:unit --workspace=@getpaseo/server -- \
+            src/server/plugins/index.posix.test.ts \
+            -t "reaps compiler children" --bail=1
+
+  desktop-tests-ubuntu:
+    name: desktop-tests (ubuntu-latest)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.desktop != 'false') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps: &desktop_test_steps
+      - *windows_defender_exclusions
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          go-version-file: go.mod
-          cache: true
-      - name: Run Go tests (server shard)
-        if: matrix.shard != 'rest'
-        shell: pwsh
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies with retry
+        run: node scripts/npm-retry.mjs ci
+
+      - name: Build server stack
+        run: npm run build:server
+
+      - name: Run desktop tests
+        run: npm run test --workspace=@getpaseo/desktop
+
+      - name: Install virtual display
+        if: ${{ runner.os == 'Linux' }}
+        run: sudo apt-get update && sudo apt-get install -y xvfb xauth xdotool
+
+      - name: Install Playwright browser
+        if: ${{ runner.os == 'Linux' }}
+        run: npx playwright install chromium
+
+      - name: Restore Metro transform cache
+        if: ${{ runner.os == 'Linux' }}
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: /tmp/metro-cache
+          key: metro-cache-desktop-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-${{ github.sha }}
+          restore-keys: |
+            metro-cache-desktop-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-
+            metro-cache-desktop-${{ runner.os }}-
+
+      - name: Export Electron web app
+        if: ${{ runner.os == 'Linux' }}
         run: |
-          $count = ${{ strategy.job-total }} - 1
-          node scripts/go-server-shard.mjs ${{ matrix.shard }} $count --verbose
+          npm run build --workspace=@getpaseo/expo-two-way-audio
+          cd packages/app && PASEO_WEB_PLATFORM=electron npx expo export --platform web
 
-      - name: Exercise local audit sharding with a temporary Go module
-        if: matrix.shard == 'rest'
-        run: node --test scripts/audit-execution.fixture.mjs
+      - name: Verify Windows daemon process control
+        if: ${{ runner.os == 'Windows' }}
+        run: npx vitest run packages/cli/src/commands/daemon/lifecycle.e2e.test.ts --bail=1 --maxWorkers=1 -t "Windows unbound|managed two-home"
 
-      - name: Exercise Windows process fixtures
-        if: matrix.shard == 'rest'
-        run: node --test scripts/windows-process.fixture.mjs
+      - name: Run desktop lifecycle E2E (Linux)
+        if: ${{ runner.os == 'Linux' }}
+        run: xvfb-run -a --server-args="-screen 0 1280x800x24" npm run test:e2e:lifecycle --workspace=@getpaseo/desktop
+        env:
+          PASEO_DESKTOP_LIFECYCLE_ARTIFACT_DIR: ${{ runner.temp }}/desktop-lifecycle
 
-      - name: Run Go tests (rest shard)
-        if: ${{ matrix.shard == 'rest' }}
-        shell: pwsh
-        run: |
-          $packages = @(go list ./... | Where-Object { $_ -and $_ -notmatch '/internal/server$' })
-          # A failed or empty `go list` would leave `go test` with nothing to run and still exit
-          # green, which would report a shard that tested nothing as a pass.
-          if ($LASTEXITCODE -ne 0 -or $packages.Count -eq 0) {
-            throw "go list produced no packages to test (exit $LASTEXITCODE)"
-          }
-          go test @packages
+      - name: Upload desktop lifecycle screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        with:
+          name: desktop-lifecycle
+          path: ${{ runner.temp }}/desktop-lifecycle
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Run desktop lifecycle E2E (Windows)
+        if: ${{ runner.os == 'Windows' }}
+        run: npm run test:e2e:lifecycle --workspace=@getpaseo/desktop
+
+      - name: Run desktop renderer E2E
+        if: ${{ runner.os == 'Linux' }}
+        run: npm run test:e2e:renderer --workspace=@getpaseo/desktop
+        env:
+          E2E_WORKERS: "3"
+          E2E_WEB_DIST_DIR: packages/app/dist
+
+      - name: Run desktop browser E2E
+        if: ${{ runner.os == 'Linux' }}
+        run: npm run test:e2e:browser-tabs --workspace=@getpaseo/desktop
+        env:
+          E2E_WEB_DIST_DIR: packages/app/dist
+          PASEO_DESKTOP_BROWSER_E2E_ARTIFACT_DIR: ${{ runner.temp }}/desktop-browser-e2e
+
+      - name: Upload desktop browser diagnostics
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ failure() && runner.os == 'Linux' }}
+        with:
+          name: desktop-browser-e2e
+          path: ${{ runner.temp }}/desktop-browser-e2e
+          if-no-files-found: ignore
+          retention-days: 7
+
+  desktop-tests-windows:
+    name: desktop-tests (windows-latest)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.desktop != 'false') }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps: *desktop_test_steps
 
   app-tests:
     name: app-tests
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.app != 'false') }}
-    # Playwright 1.58 has no Chromium build for Ubuntu 26.04, which ubuntu-latest now is.
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.app != 'false') }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version-file: .node-version
+          node-version: "22"
           cache: "npm"
-      - name: Select project npm
-        run: node scripts/project-npm.mjs --setup-ci
 
       - name: Install dependencies with retry
         run: node scripts/npm-retry.mjs ci
 
-      # web/'s vitest suite has a browser project (@vitest/browser-playwright),
-      # so the unit run needs the chromium build even though e2e is separate.
       - name: Install Playwright browsers
         timeout-minutes: 10
         run: npx playwright install chromium
 
+      - name: Build app dependencies
+        run: npm run build:app-deps
+
+      # source.boost.test.ts runs the link patterns through the GPUI regex code and skips without these.
+      - name: Install Boost headers
+        run: sudo apt-get update && sudo apt-get install -y libboost-dev
+
       - name: Run app unit tests
-        run: npm run test --workspace=@bytetrue/web
+        run: npm run test --workspace=@getpaseo/app
 
-  build-e2e:
-    name: build-e2e
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.browser != 'false') }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The highlighter needs the tree-sitter grammars that `npm ci` downloads.
+      - name: Test the native markdown C++
+        run: >-
+          node --test
+          packages/react-native-enriched-markdown/cpp/highlight/code-block-highlighter.test.mjs
+          packages/react-native-enriched-markdown/desktop/cpp/tests/GpuiMarkdownCache.test.mjs
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: Restore Metro transform cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          node-version-file: .node-version
-          cache: "npm"
-      - name: Select project npm
-        run: node scripts/project-npm.mjs --setup-ci
+          path: /tmp/metro-cache
+          key: metro-cache-web-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-${{ github.sha }}
+          restore-keys: |
+            metro-cache-web-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-
+            metro-cache-web-${{ runner.os }}-
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Install dependencies with retry
-        run: node scripts/npm-retry.mjs ci
-
-      - name: Build static web UI and daemon binary once for all shards
+      # Cloudflare Pages rejects files over 25 MiB; fail here, not at release-tag deploy.
+      - name: Export web app and check file sizes
+        working-directory: packages/app
         run: |
-          npm run build:daemon-web-ui
-          make build
-          CGO_ENABLED=0 go build -o .dev/bin/publish-fixture-gh ./internal/server/testdata/publish-gh
+          npx expo export --platform web
+          npm run check:web-size
 
-      - name: Verify desktop and compact discovery and build the desktop shard plan
-        run: npm exec --workspace=@bytetrue/web -- playwright test --project=browser --project=compact --list --reporter=../scripts/playwright-shard.mjs
-
-      - name: Upload prebuilt E2E bundle
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-prebuilt
-          path: |
-            .dev/bin/byspace
-            .dev/bin/publish-fixture-gh
-            .dev/browser-tests.json
-            web/dist
-            web/src/protocol/generated/validation/ws-outbound.aot.ts
-          if-no-files-found: error
-
-  playwright:
-    # `strategy.job-total` is the matrix size. The `env` context is not available in a job name or
-    # a job-level env block — referencing it there makes GitHub reject the whole workflow, which
-    # surfaces as an instant failure with no jobs and the file path shown instead of the name.
-    name: playwright (shard ${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: [changes, build-e2e]
-    if: ${{ !cancelled() && (needs.changes.outputs.all_paths != 'false' || needs.changes.outputs.browser != 'false') }}
-    # Playwright 1.58 has no Chromium build for Ubuntu 26.04, which ubuntu-latest now is.
+  # Build the static web export and workspace dist outputs once so all eight Playwright shards
+  # skip redundant server compilation and cold Metro bundling.
+  web-bundle:
+    name: web-bundle
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.browser != 'false') }}
     runs-on: ubuntu-24.04
-    strategy:
-      # Shards are independent. One failing shard must not cancel the others: the point of a
-      # shard count this high is that a single shard is cheap to re-run.
-      fail-fast: false
-      matrix:
-        # Each job takes one duration-balanced group of whole browser specs.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
-    env:
-      PLAYWRIGHT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-      PLAYWRIGHT_ARTIFACT: ${{ matrix.shard }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version-file: .node-version
+          node-version: "22"
           cache: "npm"
-      - name: Select project npm
-        run: node scripts/project-npm.mjs --setup-ci
+
+      - name: Restore Metro transform cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: /tmp/metro-cache
+          key: metro-cache-web-profiling-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-${{ github.sha }}
+          restore-keys: |
+            metro-cache-web-profiling-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-
+            metro-cache-web-profiling-${{ runner.os }}-
 
       - name: Install dependencies with retry
         run: node scripts/npm-retry.mjs ci
 
-      - name: Download prebuilt workspace packages and daemon binary
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: e2e-prebuilt
-          path: .
+      - name: Build app dependencies
+        run: npm run build:app-deps
 
-      - name: Make prebuilt daemon binary executable
-        run: chmod +x .dev/bin/byspace .dev/bin/publish-fixture-gh
+      - name: Build server and static web export
+        run: |
+          npx concurrently --kill-others-on-fail --names server,web \
+            "npm run build --workspace=@getpaseo/server && npm run build --workspace=@getpaseo/cli" \
+            "cd packages/app && PASEO_WEB_PROFILING=1 npx expo export --platform web"
+
+      - name: Package E2E build outputs
+        run: |
+          tar -cf - \
+            packages/app/dist \
+            packages/cli/dist \
+            packages/client/dist \
+            packages/expo-two-way-audio/build \
+            packages/highlight/dist \
+            packages/plugin/dist \
+            packages/protocol/dist \
+            packages/relay/dist \
+            packages/server/dist \
+            | gzip -1 > "${RUNNER_TEMP}/e2e-build-outputs.tar.gz"
+
+      - name: Upload E2E build outputs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: e2e-build-outputs
+          path: ${{ runner.temp }}/e2e-build-outputs.tar.gz
+          retention-days: 1
+
+  playwright-1:
+    name: playwright (shard 1/8)
+    needs: [changes, web-bundle]
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.browser != 'false') }}
+    runs-on: ubuntu-24.04
+    env:
+      PLAYWRIGHT_SHARD: "1/8"
+      PLAYWRIGHT_ARTIFACT: "1"
+    # Required checks must fail rather than skip when web-bundle breaks, or GitHub treats skipped required checks as passing.
+    steps: &playwright_test_steps
+      - name: Verify E2E build outputs
+        if: ${{ needs.web-bundle.result != 'success' }}
+        run: |
+          echo "web-bundle did not succeed (${{ needs.web-bundle.result }})" >&2
+          exit 1
+
+      - name: Log runner capacity
+        run: |
+          node -e "const os = require('node:os'); console.log(JSON.stringify({cpus: os.cpus().length, model: os.cpus()[0].model, ramGiB: os.totalmem() / 2 ** 30}))"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies with retry
+        run: node scripts/npm-retry.mjs ci
+
+      - name: Download E2E build outputs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: e2e-build-outputs
+          path: ${{ runner.temp }}/e2e-build-outputs
+
+      - name: Extract E2E build outputs
+        run: tar -xzf "${RUNNER_TEMP}/e2e-build-outputs/e2e-build-outputs.tar.gz"
+
+      # Only the development entrypoints (startup and error recovery) start Metro.
+      # Their worker fixtures currently land on the last shard. A move costs a cold build.
+      - name: Cache development Metro transforms
+        if: env.PLAYWRIGHT_SHARD == '8/8'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: /tmp/metro-cache
+          key: metro-cache-dev-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-${{ github.sha }}
+          restore-keys: |
+            metro-cache-dev-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/app/metro.config.cjs', 'packages/app/babel.config.js', 'packages/app/app.config.js') }}-
+            metro-cache-dev-${{ runner.os }}-
 
       - name: Install Playwright browsers
         timeout-minutes: 10
         run: npx playwright install chromium
 
       - name: Install agent CLIs for provider tests
-        # Several specs start agents through a real provider CLI; without it the daemon cannot
-        # spawn the agent and the spec fails deep in the UI assertions.
-        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai@1.19.4
+        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai
 
       - name: Run Playwright E2E tests
-        run: |
-          files="$(node scripts/playwright-shard.mjs)"
-          npm run test:e2e --workspace=@bytetrue/web -- "$files" --reporter=list,../scripts/playwright-shard.mjs
-
-      - name: Test compact navigation, messaging and reconnect
-        if: matrix.shard == 2
-        run: npm run test:e2e:compact --workspace=@bytetrue/web
-
-      - name: Test relay deployment reconnect
-        if: matrix.shard == 1
-        run: npm exec --workspace=@bytetrue/web -- playwright test --project=relay-deployment
+        run: npm run test:e2e --workspace=@getpaseo/app -- --shard=${{ env.PLAYWRIGHT_SHARD }}
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
+          E2E_WORKERS: "3"
+          E2E_WEB_DIST_DIR: packages/app/dist
+          # File groups are weighted from 3-worker static-export shard wall-clock timings on CI.
+          PWTEST_SHARD_WEIGHTS: "180:190:158:219:153:180:173:149"
 
       - name: Upload test artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
           name: playwright-results-${{ env.PLAYWRIGHT_ARTIFACT }}
           path: |
-            .dev/test-results/
+            packages/app/test-results/
+            packages/app/playwright-report/
+          retention-days: 7
+
+  playwright-2:
+    name: playwright (shard 2/8)
+    needs: [changes, web-bundle]
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.browser != 'false') }}
+    runs-on: ubuntu-24.04
+    env:
+      PLAYWRIGHT_SHARD: "2/8"
+      PLAYWRIGHT_ARTIFACT: "2"
+    steps: *playwright_test_steps
+
+  playwright-3:
+    name: playwright (shard 3/8)
+    needs: [changes, web-bundle]
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.browser != 'false') }}
+    runs-on: ubuntu-24.04
+    env:
+      PLAYWRIGHT_SHARD: "3/8"
+      PLAYWRIGHT_ARTIFACT: "3"
+    steps: *playwright_test_steps
+
+  playwright-4:
+    name: playwright (shard 4/8)
+    needs: [changes, web-bundle]
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.browser != 'false') }}
+    runs-on: ubuntu-24.04
+    env:
+      PLAYWRIGHT_SHARD: "4/8"
+      PLAYWRIGHT_ARTIFACT: "4"
+    steps: *playwright_test_steps
+
+  playwright-5:
+    name: playwright (shard 5/8)
+    needs: [changes, web-bundle]
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.browser != 'false') }}
+    runs-on: ubuntu-24.04
+    env:
+      PLAYWRIGHT_SHARD: "5/8"
+      PLAYWRIGHT_ARTIFACT: "5"
+    steps: *playwright_test_steps
+
+  playwright-6:
+    name: playwright (shard 6/8)
+    needs: [changes, web-bundle]
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.browser != 'false') }}
+    runs-on: ubuntu-24.04
+    env:
+      PLAYWRIGHT_SHARD: "6/8"
+      PLAYWRIGHT_ARTIFACT: "6"
+    steps: *playwright_test_steps
+
+  playwright-7:
+    name: playwright (shard 7/8)
+    needs: [changes, web-bundle]
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.browser != 'false') }}
+    runs-on: ubuntu-24.04
+    env:
+      PLAYWRIGHT_SHARD: "7/8"
+      PLAYWRIGHT_ARTIFACT: "7"
+    steps: *playwright_test_steps
+
+  playwright-8:
+    name: playwright (shard 8/8)
+    needs: [changes, web-bundle]
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.browser != 'false') }}
+    runs-on: ubuntu-24.04
+    env:
+      PLAYWRIGHT_SHARD: "8/8"
+      PLAYWRIGHT_ARTIFACT: "8"
+    steps: *playwright_test_steps
+
+  cli-tests-1:
+    name: cli-tests (shard 1/3)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.cli != 'false') }}
+    runs-on: ubuntu-latest
+    env:
+      PASEO_LOCAL_SPEECH_AUTO_DOWNLOAD: "0"
+      PASEO_DICTATION_ENABLED: "0"
+      PASEO_VOICE_MODE_ENABLED: "0"
+      PASEO_CLI_TEST_SHARD: "1"
+      PASEO_CLI_TEST_SHARD_TOTAL: "3"
+    steps: &cli_test_steps
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - *server_install
+
+      - name: Install agent CLIs for provider tests
+        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai
+
+      # The local runner builds its dependencies and shards its own E2E files.
+      - name: Run CLI E2E tests
+        run: npm run test:local --workspace=@getpaseo/cli
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
+
+      # Source tests do not read PASEO_CLI_TEST_SHARD. Run them once, on shard 1/3
+      # (shorter than shard 2/3's E2E load), after its runner has built the server stack.
+      - name: Run CLI source tests
+        if: ${{ env.PASEO_CLI_TEST_SHARD == '1' }}
+        run: npm run test:unit --workspace=@getpaseo/cli
+
+      # The dependency watchers write build outputs, so run them after the parallel CLI tests.
+      - name: Run dev watch shutdown regression
+        if: ${{ env.PASEO_CLI_TEST_SHARD == '3' }}
+        run: node --import tsx packages/cli/tests/23-daemon-sigint-supervisor.test.ts --dev-watch
+
+  cli-tests-2:
+    name: cli-tests (shard 2/3)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.cli != 'false') }}
+    runs-on: ubuntu-latest
+    env:
+      PASEO_LOCAL_SPEECH_AUTO_DOWNLOAD: "0"
+      PASEO_DICTATION_ENABLED: "0"
+      PASEO_VOICE_MODE_ENABLED: "0"
+      PASEO_CLI_TEST_SHARD: "2"
+      PASEO_CLI_TEST_SHARD_TOTAL: "3"
+    steps: *cli_test_steps
+
+  cli-tests-3:
+    name: cli-tests (shard 3/3)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.cli != 'false') }}
+    runs-on: ubuntu-latest
+    env:
+      PASEO_LOCAL_SPEECH_AUTO_DOWNLOAD: "0"
+      PASEO_DICTATION_ENABLED: "0"
+      PASEO_VOICE_MODE_ENABLED: "0"
+      PASEO_CLI_TEST_SHARD: "3"
+      PASEO_CLI_TEST_SHARD_TOTAL: "3"
+    steps: *cli_test_steps
+
+  # One stable check name for the jobs behind the checks `main` requires, so a shard
+  # count can change without a ruleset edit. A skipped job passes, as a required
+  # check does, so every job in `needs` must keep `!cancelled()` in its `if`: a
+  # failed upstream job would otherwise skip it. always() here makes a cancelled
+  # run report failure instead of skipping this job.
+  required:
+    name: required
+    needs:
+      - quality
+      - typecheck
+      - app-tests
+      - server-tests-ubuntu
+      - server-tests-windows
+      - server-integration-windows
+      - desktop-tests-ubuntu
+      - desktop-tests-windows
+      - cli-tests-1
+      - cli-tests-2
+      - cli-tests-3
+      - playwright-1
+      - playwright-2
+      - playwright-3
+      - playwright-4
+      - playwright-5
+      - playwright-6
+      - playwright-7
+      - playwright-8
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless every job passed or was skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.value.result)\t\(.key)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

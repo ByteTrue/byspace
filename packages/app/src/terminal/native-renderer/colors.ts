@@ -1,0 +1,121 @@
+import type { TerminalCell } from "@getpaseo/protocol/messages";
+import { PASEO_TERMINAL_STYLE_FLAGS } from "../../../modules/paseo-terminal/contract";
+import type { TerminalTheme } from "../../components/terminal-emulator-contract";
+import { resolveTerminalThemeColors } from "../terminal-colors";
+
+const CUBE_LEVELS = [0, 0x5f, 0x87, 0xaf, 0xd7, 0xff] as const;
+const DEFAULT_COLOR_MODE = 0;
+const ANSI_COLOR_MODE = 1;
+const INDEXED_COLOR_MODE = 2;
+const RGB_COLOR_MODE = 3;
+const OPAQUE_BLACK = 0xff000000;
+const DIM_ALPHA = 0.65;
+
+/** Colors are unsigned ARGB. A background of 0 is the terminal background. */
+export interface ResolvedCellStyle {
+  foreground: number;
+  background: number;
+  flags: number;
+}
+
+export interface TerminalCellStyleResolver {
+  readonly backgroundColor: number;
+  readonly cursorColor: number;
+  resolve(cell: TerminalCell): ResolvedCellStyle;
+}
+
+export const NATIVE_TERMINAL_SELECTION_COLORS = {
+  background: 0x472684ff,
+} as const;
+
+function build256Palette(ansi: readonly number[]): number[] {
+  const palette = Array.from({ length: 256 }, (_, index) => ansi[index] ?? OPAQUE_BLACK);
+
+  for (let red = 0; red < CUBE_LEVELS.length; red += 1) {
+    for (let green = 0; green < CUBE_LEVELS.length; green += 1) {
+      for (let blue = 0; blue < CUBE_LEVELS.length; blue += 1) {
+        const index = 16 + red * 36 + green * 6 + blue;
+        palette[index] = rgbColor(
+          (CUBE_LEVELS[red] << 16) | (CUBE_LEVELS[green] << 8) | CUBE_LEVELS[blue],
+        );
+      }
+    }
+  }
+
+  for (let index = 0; index < 24; index += 1) {
+    const value = 8 + index * 10;
+    palette[232 + index] = rgbColor((value << 16) | (value << 8) | value);
+  }
+
+  return palette;
+}
+
+function rgbColor(value: number): number {
+  return (OPAQUE_BLACK | (value & 0xffffff)) >>> 0;
+}
+
+function withDimAlpha(color: number): number {
+  const alpha = (color >>> 24) & 0xff;
+  return (((Math.round(alpha * DIM_ALPHA) & 0xff) << 24) | (color & 0xffffff)) >>> 0;
+}
+
+function resolveColor(input: {
+  value: number | undefined;
+  mode: number | undefined;
+  fallback: number;
+  palette: number[];
+}): number {
+  const mode = input.mode ?? DEFAULT_COLOR_MODE;
+  const value = input.value ?? 0;
+
+  if (mode === ANSI_COLOR_MODE || mode === INDEXED_COLOR_MODE) {
+    return input.palette[value] ?? input.fallback;
+  }
+  if (mode === RGB_COLOR_MODE) {
+    return rgbColor(value);
+  }
+  return input.fallback;
+}
+
+function cellFlags(cell: TerminalCell): number {
+  let flags = 0;
+  if (cell.bold) flags |= PASEO_TERMINAL_STYLE_FLAGS.bold;
+  if (cell.italic) flags |= PASEO_TERMINAL_STYLE_FLAGS.italic;
+  if (cell.underline) flags |= PASEO_TERMINAL_STYLE_FLAGS.underline;
+  if (cell.strikethrough) flags |= PASEO_TERMINAL_STYLE_FLAGS.strikethrough;
+  if (cell.dim) flags |= PASEO_TERMINAL_STYLE_FLAGS.dim;
+  return flags;
+}
+
+export function createTerminalCellStyleResolver(theme: TerminalTheme): TerminalCellStyleResolver {
+  const colors = resolveTerminalThemeColors(theme);
+  const palette = build256Palette(colors.ansi);
+  const { foreground: foregroundColor, background: backgroundColor, cursor: cursorColor } = colors;
+
+  return {
+    backgroundColor,
+    cursorColor,
+    resolve(cell: TerminalCell): ResolvedCellStyle {
+      const foreground = resolveColor({
+        value: cell.fg,
+        mode: cell.fgMode,
+        fallback: foregroundColor,
+        palette,
+      });
+      const background = resolveColor({
+        value: cell.bg,
+        mode: cell.bgMode,
+        fallback: backgroundColor,
+        palette,
+      });
+      const resolvedForeground = cell.inverse ? background : foreground;
+      const resolvedBackground = cell.inverse ? foreground : background;
+      const flags = cellFlags(cell);
+      return {
+        foreground: cell.dim ? withDimAlpha(resolvedForeground) : resolvedForeground,
+        background: resolvedBackground === backgroundColor ? 0 : resolvedBackground,
+        flags,
+      };
+    },
+  };
+}

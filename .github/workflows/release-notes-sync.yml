@@ -1,28 +1,28 @@
 name: Release Notes Sync
 
-# The GitHub Release body must come from CHANGELOG.md, not from GitHub's
-# --generate-notes (PR titles). Nothing else writes it: `Publish npm` and
-# `Docker` each create the Release if it is missing, and whichever runs first
-# wins the initial body. This workflow overwrites that body with the matching
-# changelog entry after the tag push.
-#
-# It does not create the Release. `Publish npm` and `Docker` own creation, and
-# the sync script's create path marks a Release as a draft, which nothing in
-# this repository would ever publish.
-
 on:
   push:
     tags:
       - "v*"
+      - "!v*-nightly.*"
+    branches:
+      - main
+    paths:
+      - "CHANGELOG.md"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to sync (e.g. v0.14.3). Leave empty to use the newest changelog entry."
+        description: "Release tag to sync (e.g. v0.1.14). Leave empty to use top changelog entry."
         required: false
         type: string
+      create_if_missing:
+        description: "Create a draft release if missing (normally only needed for tag events)."
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
-  group: release-notes-sync-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+  group: release-notes-sync-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -31,42 +31,37 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          package-manager-cache: false
+          fetch-depth: 0
 
       - name: Sync release body from changelog
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          INPUT_TAG: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          INPUT_TAG: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && github.ref_name || github.event.inputs.tag }}
+          INPUT_CREATE_IF_MISSING: ${{ github.event.inputs.create_if_missing }}
         shell: bash
         run: |
           set -euo pipefail
 
           args=(--repo "$REPO")
 
-          if [ -n "$INPUT_TAG" ]; then
-            # On a tag push the Release may not exist yet: Publish npm and Docker
-            # create it in parallel. Wait for one of them instead of racing.
-            for _ in $(seq 1 60); do
-              if gh release view "$INPUT_TAG" --repo "$REPO" >/dev/null 2>&1; then
-                break
-              fi
-              sleep 10
-            done
-
-            if ! gh release view "$INPUT_TAG" --repo "$REPO" >/dev/null 2>&1; then
-              echo "Release $INPUT_TAG was never created; skipping notes sync." >&2
-              exit 0
-            fi
-
+          if [ -n "${INPUT_TAG:-}" ]; then
             args+=(--tag "$INPUT_TAG")
+          fi
+
+          create_if_missing="false"
+          if [[ "$EVENT_NAME" = "push" && "$REF" == refs/tags/v* ]]; then
+            create_if_missing="true"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "${INPUT_CREATE_IF_MISSING:-false}" = "true" ]; then
+            create_if_missing="true"
+          fi
+
+          if [ "$create_if_missing" = "true" ]; then
+            args+=(--create-if-missing)
           fi
 
           node scripts/sync-release-notes-from-changelog.mjs "${args[@]}"

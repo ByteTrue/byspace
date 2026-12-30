@@ -1,0 +1,424 @@
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { openArchivedWorkspaceFromSidebar } from "../support/helpers/workspace-recovery";
+import { rename } from "node:fs/promises";
+import type { Page } from "@playwright/test";
+import { buildHostAgentDetailRoute, buildHostWorkspaceRoute } from "@/utils/host-routes";
+import { expect, test } from "../support/fixtures";
+import { gotoAppShell } from "../support/helpers/app";
+import {
+  expectWorkspaceBranch,
+  openChangesPanel,
+  switchBranchFromChangesPanel,
+} from "../support/helpers/branch-switcher";
+import { createIdleAgent, fetchAgentArchivedAt } from "../support/helpers/archive-tab";
+import {
+  archiveWorkspaceFromDaemon,
+  archiveLocalWorkspaceFromDaemon,
+  connectNewWorkspaceDaemonClient,
+  createWorktreeViaDaemon,
+  openProjectViaDaemon,
+} from "../support/helpers/new-workspace";
+import { connectSeedClient } from "../support/helpers/seed-client";
+import { getServerId } from "../support/helpers/server-id";
+import { createTempGitRepo } from "../support/helpers/workspace";
+import {
+  switchWorkspaceViaSidebar,
+  waitForSidebarHydration,
+  waitForWorkspaceInSidebar,
+} from "../support/helpers/workspace-ui";
+import { expectDirectoryPresence } from "../support/helpers/workspace-archive-undo";
+import { cleanupWorktreeTestResources } from "../support/helpers/worktree-cleanup";
+
+test.describe("Worktree restore", () => {
+  let client: Awaited<ReturnType<typeof connectSeedClient>>;
+  let worktreeClient: Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
+  let tempRepo: { path: string; cleanup: () => Promise<void> };
+  const createdWorktreeDirectories = new Set<string>();
+
+  test.describe.configure({ timeout: 120_000 });
+
+  test.beforeEach(async () => {
+    client = await connectSeedClient();
+    worktreeClient = await connectNewWorkspaceDaemonClient();
+    tempRepo = await createTempGitRepo("wt-restore-");
+  });
+
+  async function createArchivedMissingWorktree(
+    prefix: string,
+    options: { agentCount?: number; keepAgentsArchived?: boolean } = {},
+  ) {
+    await openProjectViaDaemon(worktreeClient, tempRepo.path);
+    const worktree = await createWorktreeViaDaemon(worktreeClient, {
+      cwd: tempRepo.path,
+      slug: `${prefix}-${randomUUID().slice(0, 8)}`,
+    });
+    createdWorktreeDirectories.add(worktree.workspaceDirectory);
+    const agents: Awaited<ReturnType<typeof createIdleAgent>>[] = [];
+    for (let index = 0; index < (options.agentCount ?? 1); index++) {
+      agents.push(
+        await createIdleAgent(client, {
+          cwd: worktree.workspaceDirectory,
+          workspaceId: worktree.workspaceId,
+          title: `${prefix}-${randomUUID().slice(0, 8)}`,
+        }),
+      );
+    }
+    const agent = agents[0];
+    if (!agent) {
+      throw new Error("Expected at least one archived-worktree agent");
+    }
+
+    await archiveWorkspaceFromDaemon(worktreeClient, worktree.workspaceDirectory);
+    await expectDirectoryPresence(worktree.workspaceDirectory, false);
+
+    // Match the remote cloud-race record: workspace archived and absent, while
+    // the surviving closed agent record is not agent-archived. Refresh now owns
+    // only agent lifecycle, so its expected cwd failure cannot recover the workspace.
+    if (options.keepAgentsArchived) {
+      for (const archivedAgent of agents) {
+        await expect
+          .poll(() => fetchAgentArchivedAt(client, archivedAgent.id), { timeout: 30_000 })
+          .not.toBeNull();
+      }
+    } else {
+      await client.refreshAgent(agent.id).catch(() => undefined);
+      await expect
+        .poll(() => fetchAgentArchivedAt(client, agent.id), { timeout: 30_000 })
+        .toBeNull();
+    }
+    expect(existsSync(worktree.workspaceDirectory)).toBe(false);
+
+    return { agent, agents, worktree };
+  }
+
+  async function openArchivedWorkspace(page: Page, prefix: string) {
+    const seeded = await createArchivedMissingWorktree(prefix);
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await openArchivedWorkspaceFromSidebar(page, seeded.worktree.workspaceId);
+    await expect(page.getByTestId("workspace-archived-name")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId("workspace-recovery-action")).toContainText("Unarchive");
+    await expect(page.getByTestId("workspace-archived-branch")).toContainText("Branch");
+    return seeded;
+  }
+
+  async function openArchivedAgentBeforeWorkspaceHydration(page: Page, prefix: string) {
+    const seeded = await createArchivedMissingWorktree(prefix);
+    const workspaceRoute = buildHostWorkspaceRoute(getServerId(), seeded.worktree.workspaceId);
+    const openAgent = encodeURIComponent(`agent:${seeded.agent.id}`);
+
+    await page.goto(`${workspaceRoute}?open=${openAgent}`);
+    await expect(page.getByTestId("workspace-archived-name")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId("workspace-recovery-action")).toContainText("Unarchive");
+    await expect(page.getByTestId("workspace-archived-branch")).toContainText("Branch");
+    return seeded;
+  }
+
+  test.afterEach(async () => {
+    await cleanupWorktreeTestResources({
+      worktreeClient,
+      client,
+      createdWorktreeDirectories,
+      tempRepo,
+    });
+  });
+
+  test("opening an active agent navigates without restoring or unarchiving", async ({ page }) => {
+    const serverId = getServerId();
+    await openProjectViaDaemon(worktreeClient, tempRepo.path);
+    const worktree = await createWorktreeViaDaemon(worktreeClient, {
+      cwd: tempRepo.path,
+      slug: `restore-inplace-${randomUUID().slice(0, 8)}`,
+    });
+    createdWorktreeDirectories.add(worktree.workspaceDirectory);
+
+    const agent = await createIdleAgent(client, {
+      cwd: worktree.workspaceDirectory,
+      workspaceId: worktree.workspaceId,
+      title: `restore-inplace-${randomUUID().slice(0, 8)}`,
+    });
+    expect(existsSync(worktree.workspaceDirectory)).toBe(true);
+
+    expect(await fetchAgentArchivedAt(client, agent.id)).toBeNull();
+
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await page.goto(buildHostAgentDetailRoute(serverId, agent.id));
+
+    await expect(
+      page.getByTestId(`workspace-tab-agent_${agent.id}`).filter({ visible: true }).first(),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("button", { name: "Unarchive" })).toHaveCount(0);
+    expect(await fetchAgentArchivedAt(client, agent.id)).toBeNull();
+    expect(existsSync(worktree.workspaceDirectory)).toBe(true);
+
+    await page.getByTestId("sidebar-schedules").click();
+    await expect(page).toHaveURL(/\/schedules$/, { timeout: 30_000 });
+    await switchWorkspaceViaSidebar({ page, serverId, workspaceId: worktree.workspaceId });
+
+    await expect(
+      page.getByTestId(`workspace-tab-agent_${agent.id}`).filter({ visible: true }).first(),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect(
+      page.getByTestId(`workspace-deck-entry-${serverId}:${worktree.workspaceId}`),
+    ).toHaveCount(1);
+    expect(await fetchAgentArchivedAt(client, agent.id)).toBeNull();
+  });
+
+  test("opening a recoverable archived workspace shows an explicit Restore action without mutating it", async ({
+    page,
+  }) => {
+    const { agent, worktree } = await openArchivedWorkspace(page, "restore-ready");
+    expect(await fetchAgentArchivedAt(client, agent.id)).toBeNull();
+    expect(existsSync(worktree.workspaceDirectory)).toBe(false);
+    await expect(
+      worktreeClient.inspectWorkspaceRecovery(worktree.workspaceId),
+    ).resolves.toMatchObject({ kind: "recoverable", action: "restore" });
+  });
+
+  test("explicit Restore shows loading and opens the recreated workspace", async ({ page }) => {
+    const { agent, worktree } = await openArchivedAgentBeforeWorkspaceHydration(
+      page,
+      "restore-success",
+    );
+    await worktreeClient.fetchWorkspaces({
+      subscribe: {},
+    });
+    let updateTimeout: ReturnType<typeof setTimeout> | null = null;
+    let unsubscribeSecondaryWorkspaceUpdate = () => {};
+    const secondaryWorkspaceUpdate = new Promise<void>((resolve, reject) => {
+      updateTimeout = setTimeout(
+        () => reject(new Error("Secondary client did not receive the restored workspace")),
+        30_000,
+      );
+      unsubscribeSecondaryWorkspaceUpdate = worktreeClient.on("workspace_update", (message) => {
+        if (
+          message.payload.kind === "upsert" &&
+          message.payload.workspace.id === worktree.workspaceId
+        ) {
+          resolve();
+        }
+      });
+    });
+
+    try {
+      await page.getByTestId("workspace-recovery-action").click();
+
+      await expect(page.getByTestId("workspace-recovery-action")).toContainText("Unarchiving...");
+      await expectDirectoryPresence(worktree.workspaceDirectory, true);
+      await secondaryWorkspaceUpdate;
+      await waitForWorkspaceInSidebar(page, {
+        serverId: getServerId(),
+        workspaceId: worktree.workspaceId,
+      });
+      await expect(
+        page.getByTestId(`workspace-tab-agent_${agent.id}`).filter({ visible: true }).first(),
+      ).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("workspace-recovery-action")).toHaveCount(0);
+      expect(await fetchAgentArchivedAt(client, agent.id)).toBeNull();
+    } finally {
+      unsubscribeSecondaryWorkspaceUpdate();
+      if (updateTimeout) {
+        clearTimeout(updateTimeout);
+      }
+    }
+
+    const switchedBranch = `restored-live-${randomUUID().slice(0, 8)}`;
+    execFileSync("git", ["branch", switchedBranch], {
+      cwd: tempRepo.path,
+      stdio: "pipe",
+    });
+    await openChangesPanel(page);
+    await expectWorkspaceBranch(page, worktree.workspaceName);
+    await switchBranchFromChangesPanel(page, {
+      from: worktree.workspaceName,
+      to: switchedBranch,
+    });
+    await expectWorkspaceBranch(page, switchedBranch);
+    await expect(
+      page.getByTestId("workspace-header-title").filter({ visible: true }).first(),
+    ).toHaveText(switchedBranch, { timeout: 30_000 });
+  });
+
+  test("restores the workspace and all agents closed by its archive", async ({ page }) => {
+    const { agents, worktree } = await createArchivedMissingWorktree("restore-agents", {
+      agentCount: 2,
+      keepAgentsArchived: true,
+    });
+    const [firstAgent, secondAgent] = agents;
+    if (!firstAgent || !secondAgent) {
+      throw new Error("Expected two archived agents");
+    }
+
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await openArchivedWorkspaceFromSidebar(page, worktree.workspaceId);
+
+    await expect(page.getByTestId("workspace-archived-name")).toBeVisible({
+      timeout: 30_000,
+    });
+    await page.getByTestId("workspace-recovery-action").click();
+    await expectDirectoryPresence(worktree.workspaceDirectory, true);
+    const firstTab = page
+      .getByTestId(`workspace-tab-agent_${firstAgent.id}`)
+      .filter({ visible: true })
+      .first();
+    const secondTab = page
+      .getByTestId(`workspace-tab-agent_${secondAgent.id}`)
+      .filter({ visible: true })
+      .first();
+    await expect(firstTab).toBeVisible({ timeout: 30_000 });
+    await expect(secondTab).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => fetchAgentArchivedAt(client, firstAgent.id)).toBeNull();
+    await expect.poll(() => fetchAgentArchivedAt(client, secondAgent.id)).toBeNull();
+    await expect(page.getByRole("button", { name: "Unarchive" })).toHaveCount(0, {
+      timeout: 30_000,
+    });
+    await expect
+      .poll(async () => {
+        const firstSelected = (await firstTab.getAttribute("aria-selected")) === "true";
+        const secondSelected = (await secondTab.getAttribute("aria-selected")) === "true";
+        return Number(firstSelected) + Number(secondSelected);
+      })
+      .toBe(1);
+    const otherTab =
+      (await firstTab.getAttribute("aria-selected")) === "true" ? secondTab : firstTab;
+
+    await otherTab.click();
+    await expect(otherTab).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
+    await expect(page.getByRole("button", { name: "Unarchive" })).toHaveCount(0);
+    await expect(page.getByRole("textbox", { name: "Message agent..." })).toBeEditable();
+  });
+
+  test("restores a branchless workspace so its archived agent can be used again", async ({
+    page,
+  }) => {
+    await openProjectViaDaemon(worktreeClient, tempRepo.path);
+    const backingWorktree = await createWorktreeViaDaemon(worktreeClient, {
+      cwd: tempRepo.path,
+      slug: `branchless-${randomUUID().slice(0, 8)}`,
+    });
+    createdWorktreeDirectories.add(backingWorktree.workspaceDirectory);
+
+    execFileSync("git", ["switch", "--detach", "main"], {
+      cwd: backingWorktree.workspaceDirectory,
+      stdio: "pipe",
+    });
+    const originalHead = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: backingWorktree.workspaceDirectory,
+      encoding: "utf8",
+    }).trim();
+    const created = await worktreeClient.createWorkspace({
+      source: { kind: "directory", path: backingWorktree.workspaceDirectory },
+      title: "Sample workspace",
+    });
+    if (!created.workspace) {
+      throw new Error(created.error ?? "Could not create the branchless workspace");
+    }
+    const workspaceId = created.workspace.id;
+    const agent = await createIdleAgent(client, {
+      cwd: backingWorktree.workspaceDirectory,
+      workspaceId,
+      title: "Archived agent",
+    });
+
+    await archiveWorkspaceFromDaemon(worktreeClient, backingWorktree.workspaceDirectory, {
+      scope: "worktree",
+    });
+    await expectDirectoryPresence(backingWorktree.workspaceDirectory, false);
+    await expect.poll(() => fetchAgentArchivedAt(client, agent.id)).not.toBeNull();
+
+    await gotoAppShell(page);
+    await waitForSidebarHydration(page);
+    await openArchivedWorkspaceFromSidebar(page, workspaceId);
+    await expect(page.getByTestId("workspace-archived-name")).toBeVisible();
+    await expect(page.getByTestId("workspace-archived-name")).toHaveText("Sample workspace");
+    await expect(page.getByTestId("workspace-archived-branch")).toHaveCount(0);
+
+    await page.getByTestId("workspace-recovery-action").click();
+    await expectDirectoryPresence(backingWorktree.workspaceDirectory, true);
+    await expect(page.getByTestId("workspace-recovery-action")).toHaveCount(0);
+    await expect.poll(() => fetchAgentArchivedAt(client, agent.id)).toBeNull();
+    await expect(page.getByRole("textbox", { name: "Message agent..." })).toBeEditable();
+
+    const restoredHead = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: backingWorktree.workspaceDirectory,
+      encoding: "utf8",
+    }).trim();
+    expect(restoredHead).toBe(originalHead);
+    expect(
+      execFileSync("git", ["branch", "--show-current"], {
+        cwd: backingWorktree.workspaceDirectory,
+        encoding: "utf8",
+      }).trim(),
+    ).toBe("");
+  });
+
+  test("restore failure stays visible and permits a successful retry", async ({ page }) => {
+    const { agent, worktree } = await openArchivedWorkspace(page, "restore-retry");
+    const displacedProjectPath = `${tempRepo.path}-temporarily-unavailable`;
+    await rename(tempRepo.path, displacedProjectPath);
+
+    try {
+      await page.getByTestId("workspace-recovery-action").click();
+      await expect(page.getByTestId("workspace-recovery-error")).toHaveText(
+        "The source repository needed to unarchive this workspace no longer exists.",
+      );
+      await expect(page.getByTestId("workspace-recovery-action")).toContainText("Retry");
+      expect(existsSync(worktree.workspaceDirectory)).toBe(false);
+    } finally {
+      await rename(displacedProjectPath, tempRepo.path);
+    }
+
+    await page.getByTestId("workspace-recovery-action").click();
+    await expectDirectoryPresence(worktree.workspaceDirectory, true);
+    await waitForWorkspaceInSidebar(page, {
+      serverId: getServerId(),
+      workspaceId: worktree.workspaceId,
+    });
+    await expect(
+      page.getByTestId(`workspace-tab-agent_${agent.id}`).filter({ visible: true }).first(),
+    ).toBeVisible({ timeout: 30_000 });
+  });
+
+  test("an unrecoverable missing workspace shows no misleading recovery action", async ({
+    page,
+  }) => {
+    const project = await openProjectViaDaemon(worktreeClient, tempRepo.path);
+    const agent = await createIdleAgent(client, {
+      cwd: project.workspaceDirectory,
+      workspaceId: project.workspaceId,
+      title: `unrecoverable-${randomUUID().slice(0, 8)}`,
+    });
+    await archiveLocalWorkspaceFromDaemon(worktreeClient, project.workspaceId);
+    await client.refreshAgent(agent.id).catch(() => undefined);
+    await expect.poll(() => fetchAgentArchivedAt(client, agent.id), { timeout: 30_000 }).toBeNull();
+
+    const displacedProjectPath = `${tempRepo.path}-missing`;
+    await rename(tempRepo.path, displacedProjectPath);
+    try {
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      await openArchivedWorkspaceFromSidebar(page, project.workspaceId);
+
+      await expect(page.getByText("Workspace unavailable", { exact: true })).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(
+        page.getByText(
+          "The archived workspace directory no longer exists and cannot be recreated.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(page.getByTestId("workspace-recovery-action")).toHaveCount(0);
+    } finally {
+      await rename(displacedProjectPath, tempRepo.path);
+    }
+  });
+});

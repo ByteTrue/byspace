@@ -1,76 +1,43 @@
 # QA
 
-QA is the main bottleneck of BySpace's product development.
-
-The bar is four questions:
+QA is the main bottleneck of Paseo's product development. Every pull request needs evidence for the four questions below. Pull requests without evidence get closed.
 
 1. Does it work well?
 2. Does it regress anything else?
 3. Was it tested on every platform it affects?
 4. Is there automated coverage, and is that coverage real?
 
-Every pull request needs evidence for the questions its change touches. Pull requests without evidence get closed.
+For plugin changes, verify the [SDK import boundaries](plugins.md#sdk-import-boundaries) before exercising contributions. Include the boundary tests and both runtime loaders in the evidence.
 
 ## Evidence
 
-Evidence is something someone else can look at:
+Submit raw evidence another reader can inspect: pasted commands with output, test results, before/after screenshots, interaction video, or logs. Redact secrets only. Do not substitute an agent summary for raw output.
 
-- The commands you ran, pasted with their output
-- The tests you added and their results
-- Before and after screenshots
-- A video of the interaction
-- Logs, requests, responses
+## UI quality and regressions
 
-Redact what you need to, keep the technical details. If an agent did the work, submit its raw output. A summary drops the details someone else needs to check it.
+The two UI failures that recur most often are **layout shift** (watch slow connections and first load, not only warm state) and **alignment** (align to glyphs, not touch targets). See [design.md](design.md).
 
-Identify the tested revision. Show the triggering action, the result before and after the change, and what happened on failure. For a change spanning clients, check the persisted result and what other connected clients saw. Distinguish jobs that ran from skipped, cancelled and pending jobs. Cross-compiling a Go binary does not exercise platform-specific test files.
+Check neighboring surfaces that share state with your change. What feels instant on desktop dev can be visibly slow on a phone, so submit before/after numbers for hot paths (terminal, message list, git polling). See [terminal.md](terminal.md) and [development.md](development.md).
 
-Keep hand-made screenshots and recordings under `.dev/`, not in a new root directory — [development.md](development.md#build-outputs) has the layout.
+## Platform matrix
 
-## Does it work well
+State what you actually tested across the app's targets (daemon also runs on Docker):
 
-A feature that works but stutters, shifts the layout, or misaligns by two pixels is not done.
+| Platform        | Tested | Notes |
+| --------------- | ------ | ----- |
+| iOS             |        |       |
+| Android         |        |       |
+| Web             |        |       |
+| Desktop macOS   |        |       |
+| Desktop Windows |        |       |
+| Desktop Linux   |        |       |
 
-For UI, that means matching the design system in visuals, in interaction, and in performance. [design.md](design.md) is the reference.
+Check bidirectional app/daemon version drift against [protocol-compatibility.md](protocol-compatibility.md). Platform-specific traps live in [hover.md](hover.md), [unistyles.md](unistyles.md), [floating-panels.md](floating-panels.md), [mobile-panels.md](mobile-panels.md), and [expo-router.md](expo-router.md).
 
-The two things that go wrong most often:
+## Automated coverage
 
-- **Layout shift.** Content that jumps as data arrives, a row that resizes when a badge appears, a panel that reflows on first render. Watch the change on a slow connection and on first load, not just after everything is warm.
-- **Alignment.** Things align to their glyphs, not to their touch targets. See the alignment rules in [design.md](design.md).
+- Bug fixes need a regression test that fails on the old code for the reported reason.
+- Features need tests through the caller-facing interface, and web flows need a real Playwright run.
+- Agent provider work requires manual verification against the real provider; fixtures prove parsing only.
 
-## Does it regress anything else
-
-BySpace is composable by design, which means your change sits next to features you didn't touch. Open the surfaces around it. A change to the agent list affects archive, subagents, and tabs; a change to git actions affects worktrees and the checkout flow.
-
-Performance is part of this. The app is a React web app (`web/`). Verify on a phone-sized viewport: what feels instant on a desktop browser can be visibly slow there.
-
-If your change touches a hot path such as the terminal, the message list, or git polling, submit before and after numbers. [terminal-performance.md](terminal-performance.md) has the terminal pipeline and its benchmarks, and [development.md](development.md) covers renderer and React profiling.
-
-## Every platform it affects
-
-The daemon runs on macOS, Linux, and Windows plus Docker. The client is the web app; verify both a desktop browser and a phone-sized viewport.
-
-You aren't expected to own every device. You are expected to say what you covered:
-
-| Platform | Tested | Notes |
-| -------- | ------ | ----- |
-| Web      |        |       |
-
-Check navigation, workspace switching, sending and reconnecting in the [compact Playwright project](development.md#running-one-browser-spec-locally). Pair it with the affected desktop specs. This covers a phone-sized browser, not a physical phone.
-
-For the rules about which code runs where, read the platform gating section in [CLAUDE.md](../AGENTS.md). The recurring traps have their own docs: [hover.md](hover.md), [menus.md](menus.md), [routing.md](routing.md).
-
-App and daemon ship together from this repo — no version drift. The wire rules for changing both sides at once: [protocol-compatibility.md](protocol-compatibility.md).
-
-## Automated coverage that means something
-
-Tests are evidence only when they exercise the real thing.
-
-- A bug fix needs a regression test that fails on the old code for the reported reason.
-- A feature needs tests that go through the same interface a user or a caller uses.
-- Web flows need an actual Playwright run, not a mocked-out approximation of one.
-- Agent provider work needs manual verification against the real provider by someone who can tell that it worked. A fixture and a mock prove the fixture parses, nothing more.
-
-Tests that mock away the behavior, assert on internals, or pass against the broken code claim coverage that isn't there.
-
-[testing.md](testing.md) is the standard, including how to run suites without freezing your machine. For driving a real daemon in a test, see [ad-hoc-daemon-testing.md](ad-hoc-daemon-testing.md).
+See [testing.md](testing.md), [mobile-testing.md](mobile-testing.md), and [browser-capture-harness.md](browser-capture-harness.md).

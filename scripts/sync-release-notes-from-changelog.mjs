@@ -2,7 +2,7 @@ import { execFileSync as nodeExecFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { parseChangelogEntries } from "./changelog-utils.mjs";
+import { parseChangelogEntries, splitChangelogHighlights } from "./changelog-utils.mjs";
 import { getGitHubRelease } from "./github-release.mjs";
 import {
   getReleaseInfoFromSourceTag,
@@ -69,17 +69,38 @@ function parseArgs(argv) {
 }
 
 function parseChangelog(changelogText) {
-  return parseChangelogEntries(changelogText).map((entry) => {
-    const notesParts = [`## ${entry.version} - ${entry.date}`];
-    if (entry.bodyLines.length > 0) {
-      notesParts.push("", ...entry.bodyLines);
-    }
-
-    return Object.assign({}, entry, {
+  return parseChangelogEntries(changelogText).map((entry) =>
+    Object.assign({}, entry, {
       tag: `v${entry.version}`,
-      notes: `${notesParts.join("\n").trim()}\n`,
-    });
-  });
+      notes: formatReleaseNotes(entry),
+    }),
+  );
+}
+
+// A release body leads with the entry's highlights and folds its sections, the
+// full record, into one collapsed block. GitHub renders `<details>` in release
+// bodies; CHANGELOG.md itself stays plain Markdown because the app and the
+// website render it without HTML. An entry without highlights keeps its sections
+// in view, since nothing stands in for them.
+function formatReleaseNotes(entry) {
+  const { highlightLines, sectionLines } = splitChangelogHighlights(entry.bodyLines);
+  const notesParts = [`## ${entry.version} - ${entry.date}`];
+  if (highlightLines.length > 0 && sectionLines.length > 0) {
+    notesParts.push(
+      "",
+      ...highlightLines,
+      "",
+      "<details>",
+      "<summary>All changes</summary>",
+      "",
+      ...sectionLines,
+      "",
+      "</details>",
+    );
+  } else if (entry.bodyLines.length > 0) {
+    notesParts.push("", ...entry.bodyLines);
+  }
+  return `${notesParts.join("\n").trim()}\n`;
 }
 
 function runGh(args, execFileSync = nodeExecFileSync) {
@@ -106,11 +127,6 @@ function exposeGitHubContributorMentions(notes) {
   );
 }
 
-export function releaseNotesForTag(changelogText, tag) {
-  const entry = parseChangelog(changelogText).find((candidate) => candidate.tag === tag);
-  return entry ? exposeGitHubContributorMentions(entry.notes) : null;
-}
-
 export function syncReleaseNotes(argv = process.argv.slice(2), deps = {}) {
   const execFileSync = deps.execFileSync ?? nodeExecFileSync;
   const sleepSync =
@@ -121,16 +137,22 @@ export function syncReleaseNotes(argv = process.argv.slice(2), deps = {}) {
   const args = parseArgs(argv);
   const changelogPath = path.resolve("CHANGELOG.md");
   const changelogText = readFileSync(changelogPath, "utf8");
-  const targetTag = args.tag ? normalizeReleaseTag(args.tag) : parseChangelog(changelogText)[0].tag;
+  const entries = parseChangelog(changelogText);
+
+  const targetTag = args.tag ? normalizeReleaseTag(args.tag) : entries[0].tag;
   const releaseInfo = getReleaseInfoFromSourceTag(targetTag);
-  const notes = releaseNotesForTag(changelogText, targetTag);
+  const targetEntry = entries.find((entry) => entry.tag === targetTag);
+
+  let notes = targetEntry?.notes ?? null;
 
   if (!notes) {
     console.log(`No matching changelog section found for ${targetTag}. Skipping.`);
     return;
   }
 
-  const tempDir = mkdtempSync(path.join(tmpdir(), "byspace-release-notes-"));
+  notes = exposeGitHubContributorMentions(notes);
+
+  const tempDir = mkdtempSync(path.join(tmpdir(), "paseo-release-notes-"));
   const notesPath = path.join(tempDir, `${targetTag}-notes.md`);
   writeFileSync(notesPath, notes);
 
@@ -141,7 +163,7 @@ export function syncReleaseNotes(argv = process.argv.slice(2), deps = {}) {
     "--repo",
     args.repo,
     "--title",
-    `BySpace ${targetTag}`,
+    `Paseo ${targetTag}`,
     "--notes-file",
     notesPath,
     "--verify-tag",

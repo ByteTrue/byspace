@@ -2,47 +2,13 @@ pre-commit:
   parallel: true
   jobs:
     - name: format
-      glob: "*.{cjs,css,html,js,json,jsonc,jsx,md,mjs,ts,tsx,yaml,yml}"
-      # Same as ignorePatterns in .oxfmtrc.json: oxfmt exits non-zero when every passed path is
-      # ignored, so staging a file under an ignored tree failed the hook instead of skipping it.
-      # scripts/repo-config.test.mjs checks this list covers that one.
+      glob: "*.{css,js,json,jsonc,jsx,md,ts,tsx,yaml,yml}"
       exclude:
-        - "*.lock"
-        - "**/*.gen.ts"
-        - "**/*.gen.tsx"
-        - "web/public/schemas/*.json"
-        - "web/src/ui/**"
-        - "web/src/styles/shadcn-tailwind.css"
+        - "package-lock.json"
+        - "**/package-lock.json"
       run: npm run format:check:files -- {staged_files}
     - name: lint
-      glob: "*.{cjs,js,jsx,mjs,ts,tsx}"
-      # Same as ignorePatterns in .oxlintrc.json: oxlint exits non-zero when every passed path is ignored.
-      exclude:
-        - ".dev/**"
-        - "web/src/ui/**"
-        - "web/src/styles/shadcn-tailwind.css"
+      glob: "*.{js,jsx,ts,tsx}"
       run: npm run lint -- {staged_files}
-    - name: gofmt
-      glob: "*.go"
-      # npm run format is oxfmt, which does not read Go. `gofmt -l -e` prints unformatted files
-      # and still exits 0 (`-e` only reports extra syntax errors), so check-gofmt.mjs turns any
-      # non-empty listing into a failure without relying on shell quoting inside lefthook.
-      run: node scripts/check-gofmt.mjs {staged_files}
     - name: typecheck
-      glob: "*.{ts,tsx,mts,cts,mjs,json}"
       run: npm run typecheck
-    - name: go-parity
-      glob: "*.{go,ts}"
-      run: npm run audit:go-parity && npm run audit:emit
-    - name: web-platform-related
-      glob: "web/src/platform/*.{ts,tsx}"
-      run: npm run test:web:related -- {staged_files}
-    - name: repo-guards
-      run: node scripts/run-repo-guards.mjs
-
-# {1} is git's path to the commit message file. The guard rejects WIP and autosquash markers in the
-# subject, which nothing else would catch before they reach a merged branch.
-commit-msg:
-  jobs:
-    - name: commit-message
-      run: node scripts/commit-msg-guard.mjs {1}

@@ -4,159 +4,38 @@ on:
   push:
     tags:
       - "v*"
+      - "!v*-beta.*"
+      - "!v*-nightly.*"
+      - "app-v*"
+      - "!app-v*-beta.*"
   workflow_dispatch:
-permissions:
-  actions: read
-  contents: read
 
 jobs:
   deploy:
-    # The pairing smoke launches Playwright's Chromium, which has no Ubuntu 26.04 build; the e2e
-    # job in ci.yml pins the same image for the same reason.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
+          node-version: "22"
           cache: "npm"
           registry-url: "https://npm.pkg.github.com"
           scope: "@boudra"
-      - name: Verify exact current-main CI SHA
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          version="$(jq -er '.version' package.json)"
-          sha="$(git rev-parse HEAD)"
-          git fetch origin main --no-tags
-          test "$sha" = "$(git rev-parse origin/main)"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            test "$RELEASE_TAG" = "v$version"
-            test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$sha"
-          else
-            test "$GITHUB_REF" = refs/heads/main
-          fi
-          test -n "$(gh run list --repo "$GITHUB_REPOSITORY" --workflow CI --commit "$sha" --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
-          node scripts/verify-full-ci.mjs --sha "$sha"
-          if [[ "$version" == *-* ]]; then
-            echo "RELEASE_CHANNEL=beta" >> "$GITHUB_ENV"
-          else
-            echo "RELEASE_CHANNEL=stable" >> "$GITHUB_ENV"
-          fi
-          echo "EXPECTED_SHA=$sha" >> "$GITHUB_ENV"
-          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
-      - name: Select project npm
-        run: node scripts/project-npm.mjs --setup-ci
 
       - name: Install dependencies
         run: node scripts/npm-retry.mjs ci
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
+      - name: Build app dependencies
+        run: npm run build:app-deps
 
       - name: Typecheck
-        run: npm run typecheck --workspace=@bytetrue/web
+        run: npm run typecheck --workspace=@getpaseo/app
 
-      - name: Build Web app
-        run: npm run build --workspace=@bytetrue/web
-
-      - name: Recheck full CI before deployment
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          test "$(git rev-parse "$GITHUB_SHA^{commit}")" = "$EXPECTED_SHA"
-          node scripts/verify-full-ci.mjs --sha "$EXPECTED_SHA"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            git fetch origin "$GITHUB_REF:$GITHUB_REF" --force
-            test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$EXPECTED_SHA"
-          fi
-          git fetch origin main --no-tags
-          test "$(git rev-parse FETCH_HEAD)" = "$EXPECTED_SHA"
-
-      # Both channels deploy the Go Worker. This used to branch: beta went to workers/relay and
-      # stable stayed on packages/relay's TypeScript worker. The split existed because the Go relay
-      # was unproven; it is now measured cheaper (one idle connection held 180s: 0.06 GB-s against
-      # the TypeScript worker's 1.93) and quieter, so the TypeScript Durable Object is retired and
-      # one implementation serves every hostname.
-      #
-      # A Cloudflare custom domain routes to exactly one Worker, so `wrangler deploy` moving the
-      # route is the whole cutover.
-      - name: Deploy the release channel
-        working-directory: workers/relay
-        run: |
-          if [[ "$RELEASE_CHANNEL" == "beta" ]]; then
-            # wrangler runs the Worker's own build command, which compiles the wasm.
-            npx wrangler deploy --env beta
-          else
-            npx wrangler deploy
-          fi
+      - name: Build and deploy to Cloudflare Pages
+        run: npm run deploy:web --workspace=@getpaseo/app
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-
-      # A Durable Object dispatches webSocketMessage events concurrently, so a single await before
-      # forwarding lets a later frame overtake an earlier one and scrambles every byte stream that
-      # crosses the relay: terminal output, file-transfer chunks, tunnel data. Local workerd
-      # dispatches those events serially, so no local test can see it — measured on the deployed
-      # Worker, 291 of 300 back-to-back frames arrived out of place. The probe therefore has to run
-      # against the build that was just deployed, and the retries cover custom-domain propagation.
-      #
-      # The probe uses the v2 control/data sockets the app and daemon use, including the immediate
-      # first frame a daemon sends as its E2EE challenge.
-      - name: Verify the deployed relay preserves frame order
-        run: |
-          set -euo pipefail
-          if [[ "$RELEASE_CHANNEL" == "beta" ]]; then
-            host=app-beta.byspace.cc.cd
-          else
-            host=app.byspace.cc.cd
-          fi
-          for attempt in 1 2 3; do
-            if go run ./workers/relay/probe -url "wss://$host/ws" -n 300 \
-              && go run ./workers/relay/probe -url "wss://$host/ws" -n 300 -binary; then
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "$host reorders frames; roll the deploy back" >&2
-          exit 1
-
-      # The probes above never load the web bundle or speak the encrypted handshake. This starts a
-      # throwaway daemon against the deployed relay, opens the deployed app in a fresh browser, and
-      # pairs with a password — the path every new device takes. Both halves live in the same
-      # Worker, so a bundle or route problem that only exists after deploy shows up here.
-      - name: Build the daemon for the pairing smoke
-        run: make build
-
-      - name: Install Playwright Chromium
-        timeout-minutes: 10
-        run: npx playwright install chromium
-
-      - name: Pair a fresh browser through the deployed relay
-        run: |
-          set -euo pipefail
-          if [[ "$RELEASE_CHANNEL" == "beta" ]]; then
-            origin=https://app-beta.byspace.cc.cd
-          else
-            origin=https://app.byspace.cc.cd
-          fi
-          for attempt in 1 2; do
-            if DEPLOY_WEB_ORIGIN="$origin" node scripts/deploy-pairing-smoke.mjs; then
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "pairing through $origin failed; roll the deploy back" >&2
-          exit 1
+          CLOUDFLARE_ACCOUNT_ID: 10ed39a1dbf316e30abd0c409bed40d6

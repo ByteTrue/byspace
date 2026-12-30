@@ -1,161 +1,154 @@
 import { execFileSync } from "node:child_process";
-import {
-  readGh,
-  list,
-  mainCiRuns,
-  confirmRuns,
-  preTagDecision,
-  remoteTagCommit,
-  retryRead,
-} from "./release-reads.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-
 import { fileURLToPath } from "node:url";
 
-const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+import { isMainModule } from "./is-main-module.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, "..");
 
 function usageAndExit(code = 0) {
-  process.stderr.write(`Usage: node scripts/push-current-release-tag.mjs [--branch main]\n`);
+  process.stderr.write(
+    `Usage: node scripts/push-current-release-tag.mjs [--branch <name>] [--check]\n`,
+  );
   process.exit(code);
 }
 
-function execute(cmd, args) {
-  execFileSync(cmd, args, { cwd: rootDir, stdio: "inherit" });
+function defaultRun(cmd, args, cwd) {
+  execFileSync(cmd, args, { cwd, stdio: "inherit" });
 }
 
-function runQuiet(cmd, args) {
-  return execFileSync(cmd, args, { cwd: rootDir, encoding: "utf8", timeout: 45000 }).trim();
+function defaultRunQuiet(cmd, args, cwd) {
+  return execFileSync(cmd, args, { cwd, encoding: "utf8" }).trim();
+}
+
+function getRemoteRefCommit(ref, runQuiet) {
+  try {
+    return runQuiet("git", ["ls-remote", "--exit-code", "origin", ref]).split(/\s+/)[0].trim();
+  } catch {
+    return "";
+  }
+}
+
+export function getRemoteTagCommit(tag, runQuiet) {
+  // Do not pass --refs: it suppresses the peeled `^{}` commit entry for annotated tags.
+  return (
+    getRemoteRefCommit(`refs/tags/${tag}^{}`, runQuiet) ||
+    getRemoteRefCommit(`refs/tags/${tag}`, runQuiet)
+  );
+}
+
+export function assertReleaseBranch(branchRef) {
+  const trimmed = typeof branchRef === "string" ? branchRef.trim() : "";
+  if (!trimmed || !trimmed.startsWith("release/") || trimmed === "release/") {
+    throw new Error(
+      `Refusing to push release from branch "${trimmed || "<detached>"}". ` +
+        "Releases must be cut from a release/* branch (for example release/vX.Y.Z or release/vX.Y.Z-beta.N).",
+    );
+  }
+  return trimmed;
 }
 
 function parseArgs(argv) {
-  let branch = "";
+  const args = {
+    branch: "",
+    check: false,
+  };
+
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--branch") {
-      branch = argv[index + 1] ?? "";
+      args.branch = argv[index + 1] ?? "";
       index += 1;
-    } else if (arg === "--help" || arg === "-h") {
-      usageAndExit(0);
-    } else {
-      usageAndExit(1);
+      continue;
     }
+    if (arg === "--check") {
+      args.check = true;
+      continue;
+    }
+    if (arg === "--help" || arg === "-h") {
+      usageAndExit(0);
+    }
+    usageAndExit(1);
   }
-  return { branch };
+
+  return args;
 }
 
-const { branch } = parseArgs(process.argv.slice(2));
-const version = JSON.parse(
-  readFileSync(path.join(rootDir, "package.json"), "utf8"),
-).version?.trim();
-if (!version) throw new Error('Root package.json must contain a valid "version"');
+export function pushCurrentReleaseTag(argv = process.argv.slice(2), deps = {}) {
+  const cwd = deps.cwd ?? rootDir;
+  const run = deps.run ?? ((cmd, args) => defaultRun(cmd, args, cwd));
+  const runQuiet = deps.runQuiet ?? ((cmd, args) => defaultRunQuiet(cmd, args, cwd));
 
-const currentBranch = runQuiet("git", ["branch", "--show-current"]);
-const branchRef = branch || currentBranch;
-if (branchRef !== "main" || currentBranch !== "main") {
-  throw new Error(
-    `Release tags can only be pushed from main, not ${currentBranch === "main" ? branchRef : currentBranch || "detached HEAD"}.`,
-  );
-}
-if (runQuiet("git", ["status", "--porcelain"])) {
-  throw new Error("Release worktree must be clean before pushing main or a tag.");
-}
+  const args = parseArgs(argv);
+  const rootPackagePath = path.join(cwd, "package.json");
+  const rootPackage = JSON.parse(readFileSync(rootPackagePath, "utf8"));
+  const version = typeof rootPackage.version === "string" ? rootPackage.version.trim() : "";
+  if (!version) {
+    throw new Error('Root package.json must contain a valid "version"');
+  }
 
-const tag = `v${version}`;
-const headCommit = runQuiet("git", ["rev-parse", "HEAD"]);
-const localTagCommit = runQuiet("git", ["tag", "--list", tag])
-  ? runQuiet("git", ["rev-parse", `refs/tags/${tag}^{commit}`])
-  : "";
-if (localTagCommit && localTagCommit !== headCommit) {
-  throw new Error(`Local tag ${tag} points to ${localTagCommit}, but HEAD is ${headCommit}.`);
-}
-
-const tagRef = `refs/tags/${tag}`;
-// Without --exit-code an absent tag is a successful empty listing. Never turn a
-// failed transport or permission check into permission to create a tag.
-const remoteCommit = remoteTagCommit(
-  await retryRead("origin tag", () =>
-    runQuiet("git", ["ls-remote", "origin", tagRef, tagRef + "^{}"]),
-  ),
-  tag,
-);
-if (remoteCommit && remoteCommit !== headCommit) {
-  throw new Error(`Remote tag ${tag} points to ${remoteCommit}, but HEAD is ${headCommit}.`);
-}
-
-const repository = "ByteTrue/byspace";
-const wrongRepository =
-  process.env.GITHUB_REPOSITORY && process.env.GITHUB_REPOSITORY !== repository;
-if (wrongRepository) throw new Error("Unexpected release repository");
-execute("git", ["push", "origin", "HEAD:main"]);
-async function verifyMain() {
-  const remoteMainCommit = await retryRead(
-    "origin/main",
-    () =>
-      runQuiet("git", ["ls-remote", "--exit-code", "--refs", "origin", "refs/heads/main"]).split(
-        /\s+/,
-      )[0],
-  );
-  if (remoteMainCommit !== headCommit || runQuiet("git", ["rev-parse", "HEAD"]) !== headCommit) {
+  const dirty = runQuiet("git", ["status", "--porcelain"]);
+  if (dirty) {
     throw new Error(
-      `Release commit changed: origin/main is ${remoteMainCommit}, expected ${headCommit}.`,
+      "Git working directory is not clean. Commit and verify changes on the release branch before shipping.",
     );
   }
-}
-await verifyMain();
 
-const shortSha = headCommit.slice(0, 9);
-const waitMs = Number(process.env.RELEASE_CI_WAIT_MS ?? 45 * 60_000);
-const pollMs = 20_000;
-const noWait = !Number.isFinite(waitMs) || waitMs <= 0;
+  const currentBranch = runQuiet("git", ["branch", "--show-current"]);
+  const branchRef = assertReleaseBranch(args.branch || currentBranch);
+  const headCommit = runQuiet("git", ["rev-parse", "HEAD"]);
 
-async function api(endpoint) {
-  return JSON.parse(await readGh(["api", `repos/${repository}/${endpoint}`]));
-}
+  // Require HEAD to match origin/<branchRef> so release:ship never publishes or
+  // tags an unpushed commit whose release-branch CI and Desktop Packages have not run.
+  const remoteBranchCommit = getRemoteRefCommit(`refs/heads/${branchRef}`, runQuiet);
+  if (remoteBranchCommit !== headCommit) {
+    throw new Error(
+      `HEAD (${headCommit.slice(0, 9)}) does not match origin/${branchRef} (${remoteBranchCommit ? remoteBranchCommit.slice(0, 9) : "not pushed"}). ` +
+        `Push ${branchRef} and confirm CI and Desktop Packages pass before shipping.`,
+    );
+  }
 
-async function requestFull() {
-  await verifyMain();
-  execute("gh", ["workflow", "run", "CI", "--repo", repository, "--ref", branchRef]);
-}
+  if (args.check) {
+    return { branchRef, headCommit, tag: `v${version}` };
+  }
 
-// Keep the successful push mandatory even if a full dispatch finishes first.
-async function verifyCi() {
-  const deadline = Date.now() + waitMs;
-  let requested = false;
-  const seen = new Set();
-  do {
-    const all = await list(api, `actions/runs?head_sha=${headCommit}`, "workflow_runs");
-    const runs = mainCiRuns(all, headCommit);
-    const runIds = runs.map((run) => run.id);
-    const ids = new Set(runIds);
-    const consistent = ids.size === runs.length && [...seen].every((id) => ids.has(id));
-    if (!consistent) throw new Error("Inconsistent CI run listing");
-    for (const id of ids) seen.add(id);
-    const decision = await preTagDecision({ api, sha: headCommit, runs, noWait, requested });
-    if (decision === "dispatch") {
-      await requestFull();
-      requested = true;
-    }
-    if (noWait)
+  const tag = `v${version}`;
+
+  let localTagCommit = "";
+  try {
+    localTagCommit = runQuiet("git", ["rev-list", "-n", "1", tag]);
+  } catch {
+    run("git", ["tag", "-a", tag, "-m", tag]);
+    localTagCommit = runQuiet("git", ["rev-list", "-n", "1", tag]);
+  }
+
+  if (localTagCommit !== headCommit) {
+    throw new Error(
+      `Local tag ${tag} points to ${localTagCommit}, but HEAD is ${headCommit}. ` +
+        "Create a new release commit before pushing this tag.",
+    );
+  }
+
+  const remoteTagCommit = getRemoteTagCommit(tag, runQuiet);
+
+  if (remoteTagCommit) {
+    if (remoteTagCommit !== localTagCommit) {
       throw new Error(
-        `Full CI requested for ${headCommit}; rerun npm run release:push once that run is green.`,
+        `Remote tag ${tag} points to ${remoteTagCommit}, but local tag points to ${localTagCommit}. ` +
+          "Refusing to reuse an existing release tag for a different commit.",
       );
-    if (decision === "tag") {
-      await confirmRuns({ api, sha: headCommit, runs });
-      return;
     }
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
-  } while (Date.now() < deadline);
-  throw new Error(`Timed out waiting for full CI on ${headCommit}`);
-}
-await verifyCi();
-console.log(`  full CI green on ${shortSha}`);
+    console.log(`Tag ${tag} already exists on origin at ${localTagCommit.slice(0, 9)}`);
+  } else {
+    run("git", ["push", "origin", tag]);
+  }
 
-await verifyMain();
-if (!localTagCommit) execute("git", ["tag", "-a", tag, headCommit, "-m", tag]);
-if (remoteCommit) {
-  console.log(`Tag ${tag} already exists on origin`);
-} else {
-  execute("git", ["push", "origin", tag]);
+  console.log(`Release push complete: branch ${branchRef} and tag ${tag}`);
+  return { branchRef, headCommit, tag };
 }
-console.log(`Release tag published after exact-SHA CI: ${tag} (${headCommit})`);
+
+if (isMainModule(import.meta.url)) {
+  pushCurrentReleaseTag();
+}

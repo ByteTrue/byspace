@@ -1,0 +1,118 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { afterEach, expect, test } from "vitest";
+
+import { createGitFixture } from "../../test-utils/git-fixture.js";
+import { createTempDirSync } from "../../test-utils/temp-dir.js";
+import { DaemonClient } from "../test-utils/daemon-client.js";
+import { createTestPaseoDaemon, type TestPaseoDaemon } from "../test-utils/paseo-daemon.js";
+import { type PersistedProjectRecord } from "../workspace-registry.js";
+
+const cleanupDaemons = new Set<TestPaseoDaemon>();
+const cleanupClients = new Set<DaemonClient>();
+
+function restoreEnv(name: string, previous: string | undefined): void {
+  if (previous === undefined) {
+    delete process.env[name];
+    return;
+  }
+  process.env[name] = previous;
+}
+
+afterEach(async () => {
+  await Promise.all(Array.from(cleanupClients, (client) => client.close().catch(() => undefined)));
+  cleanupClients.clear();
+  await Promise.all(Array.from(cleanupDaemons, (daemon) => daemon.close().catch(() => undefined)));
+  cleanupDaemons.clear();
+});
+
+test("project.add creates a project without creating a workspace", async () => {
+  const previousSupervised = process.env.PASEO_SUPERVISED;
+  process.env.PASEO_SUPERVISED = "0";
+  try {
+    const repoFixture = await createGitFixture();
+    const repoRoot = repoFixture.dir;
+    const paseoHomeRoot = createTempDirSync("paseo-add-project-home-");
+    const workDir = createTempDirSync("paseo-add-project-work-");
+
+    const daemon = await createTestPaseoDaemon({ paseoHomeRoot, workDir, cleanup: false });
+    cleanupDaemons.add(daemon);
+    const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+    cleanupClients.add(client);
+    await client.connect();
+
+    const added = await client.addProject(repoRoot);
+
+    expect(added.error).toBeNull();
+    expect(added.project).not.toBeNull();
+    const project = added.project!;
+    expect(project).toMatchObject({
+      projectRootPath: repoRoot,
+      projectKind: "git",
+    });
+    expect(project.projectId).toMatch(/^prj_[0-9a-f]{16}$/);
+
+    const workspaces = await client.fetchWorkspaces({
+      filter: { projectId: project.projectId },
+    });
+    expect(workspaces.entries).toEqual([]);
+    expect(workspaces.emptyProjects).toEqual([
+      expect.objectContaining({
+        projectRootPath: repoRoot,
+        projectKind: "git",
+      }),
+    ]);
+  } finally {
+    restoreEnv("PASEO_SUPERVISED", previousSupervised);
+  }
+}, 30_000);
+
+test("archiving the last workspace leaves the project parent with no workspaces", async () => {
+  const previousSupervised = process.env.PASEO_SUPERVISED;
+  process.env.PASEO_SUPERVISED = "0";
+  try {
+    const repoFixture = await createGitFixture();
+    const repoRoot = repoFixture.dir;
+    const paseoHomeRoot = createTempDirSync("paseo-empty-project-home-");
+    const workDir = createTempDirSync("paseo-empty-project-work-");
+
+    const paseoHome = path.join(paseoHomeRoot, ".paseo");
+    const projectsPath = path.join(paseoHome, "projects", "projects.json");
+
+    const daemon = await createTestPaseoDaemon({ paseoHomeRoot, workDir, cleanup: false });
+    cleanupDaemons.add(daemon);
+    const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+    cleanupClients.add(client);
+    await client.connect();
+    await client.fetchAgents({ subscribe: {} });
+
+    const created = await client.createWorkspace({ source: { kind: "directory", path: repoRoot } });
+    expect(created.error).toBeNull();
+    expect(created.workspace).not.toBeNull();
+    const workspaceId = created.workspace!.id;
+    const projectId = created.workspace!.projectId;
+
+    const beforeArchive = await client.fetchWorkspaces();
+    expect(beforeArchive.entries.map((entry) => entry.id)).toContain(workspaceId);
+    expect(beforeArchive.emptyProjects.map((project) => project.projectId)).not.toContain(
+      projectId,
+    );
+
+    const archiveResponse = await client.archiveWorkspace(workspaceId);
+    expect(archiveResponse.error).toBeNull();
+    expect(archiveResponse.archivedAt).not.toBeNull();
+
+    const afterArchive = await client.fetchWorkspaces();
+    expect(afterArchive.entries.map((entry) => entry.id)).not.toContain(workspaceId);
+    expect(afterArchive.emptyProjects.map((project) => project.projectId)).toContain(projectId);
+
+    const persistedProjects = JSON.parse(
+      await readFile(projectsPath, "utf8"),
+    ) as PersistedProjectRecord[];
+    expect(
+      persistedProjects.find((project) => project.projectId === projectId)?.archivedAt,
+    ).toBeNull();
+  } finally {
+    restoreEnv("PASEO_SUPERVISED", previousSupervised);
+  }
+}, 30_000);

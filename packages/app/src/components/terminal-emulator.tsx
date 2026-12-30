@@ -1,0 +1,498 @@
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import "@xterm/xterm/css/xterm.css";
+import type { ITheme } from "@xterm/xterm";
+import type { TerminalEmulatorHandle, TerminalEmulatorProps } from "./terminal-emulator-contract";
+import { TerminalEmulatorRuntime } from "../terminal/runtime/terminal-emulator-runtime";
+import { encodeTerminalPaste } from "../terminal/runtime/terminal-paste";
+import { openExternalUrl } from "../utils/open-external-url";
+import { focusWithRetries } from "../utils/web-focus";
+
+const HOST_DIV_STYLE: CSSProperties = {
+  flex: 1,
+  minHeight: 0,
+  minWidth: 0,
+  width: "100%",
+  height: "100%",
+  overflow: "hidden",
+  overscrollBehavior: "none",
+  paddingTop: 0,
+  paddingBottom: 0,
+  paddingLeft: 0,
+  paddingRight: 0,
+};
+
+interface TerminalTouchFocus {
+  pointerId: number;
+  x: number;
+  y: number;
+}
+
+declare global {
+  interface Window {}
+}
+
+export default function TerminalEmulator({
+  ref,
+  streamKey,
+  testId = "terminal-surface",
+  terminalTheme,
+  scrollbackLines,
+  characterWidths,
+  allowPaste = true,
+  fontFamily,
+  fontSize,
+  swipeGesturesEnabled = false,
+  onSwipeLeft,
+  onSwipeRight,
+  onFindRequest,
+  onFindResult,
+  onInput: onDataInput,
+  onFocus,
+  onResize,
+  onTerminalKey,
+  onPendingModifiersConsumed,
+  onInputModeChange,
+  onResolveLocalFileLink,
+  onOpenLocalFileLink,
+  onOpenExternalUrl,
+  onRendererReadyChange,
+  onFilePaste,
+  pendingModifiers = { ctrl: false, shift: false, alt: false },
+  focusRequestToken = 0,
+  resizeRequestToken = 0,
+}: TerminalEmulatorProps) {
+  const onInput = useCallback(
+    (data: string) => onDataInput?.({ data, source: "terminal" }),
+    [onDataInput],
+  );
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const runtimeRef = useRef<TerminalEmulatorRuntime | null>(null);
+  const mountedThemeRef = useRef<ITheme>(terminalTheme);
+  const fontFamilyRef = useRef(fontFamily);
+  const fontSizeRef = useRef(fontSize);
+  const scrollbackLinesRef = useRef(scrollbackLines);
+  scrollbackLinesRef.current = scrollbackLines;
+  const characterWidthsRef = useRef(characterWidths);
+  characterWidthsRef.current = characterWidths;
+  const allowPasteRef = useRef(allowPaste);
+  allowPasteRef.current = allowPaste;
+  fontFamilyRef.current = fontFamily;
+  fontSizeRef.current = fontSize;
+  const themeKey = useMemo(() => Object.values(terminalTheme).join("|"), [terminalTheme]);
+  const terminalThemeRef = useRef(terminalTheme);
+  terminalThemeRef.current = terminalTheme;
+  const onRendererReadyChangeRef = useRef(onRendererReadyChange);
+  onRendererReadyChangeRef.current = onRendererReadyChange;
+  const mountCallbacksRef = useRef({
+    onFindRequest,
+    onFindResult,
+    onInput,
+    onResize,
+    onTerminalKey,
+    onPendingModifiersConsumed,
+    onInputModeChange,
+    onResolveLocalFileLink,
+    onOpenLocalFileLink,
+    onOpenExternalUrl: onOpenExternalUrl ?? openExternalUrl,
+    onFilePaste,
+  });
+  mountCallbacksRef.current = {
+    onFindRequest,
+    onFindResult,
+    onInput,
+    onResize,
+    onTerminalKey,
+    onPendingModifiersConsumed,
+    onInputModeChange,
+    onResolveLocalFileLink,
+    onOpenLocalFileLink,
+    onOpenExternalUrl: onOpenExternalUrl ?? openExternalUrl,
+    onFilePaste,
+  };
+  const pendingModifiersRef = useRef(pendingModifiers);
+  pendingModifiersRef.current = pendingModifiers;
+
+  const pasteText = useCallback((text: string) => {
+    if (!allowPasteRef.current || text.length === 0) {
+      return;
+    }
+    mountCallbacksRef.current.onInput?.(
+      encodeTerminalPaste({
+        text,
+        bracketedPaste: runtimeRef.current?.getInputModeState().bracketedPaste ?? false,
+      }),
+    );
+  }, []);
+
+  useImperativeHandle(
+    ref,
+    (): TerminalEmulatorHandle => ({
+      find: {
+        setWidgetSize: (size) => runtimeRef.current?.find.setWidgetSize(size),
+        search: (query, direction) => runtimeRef.current?.find.search(query, direction),
+        clear: () => runtimeRef.current?.find.clear(),
+      },
+      writeOutput: (data) => {
+        runtimeRef.current?.write({ data });
+      },
+      replay: (event) => runtimeRef.current?.replay(event),
+      paste: (text) => {
+        pasteText(text);
+      },
+      copySelection: async () => "",
+      clear: () => {
+        runtimeRef.current?.clear();
+      },
+      claimSize: () => {
+        runtimeRef.current?.resize({ forceClaim: true, shouldClaim: true });
+      },
+      showKeyboard: () => {
+        runtimeRef.current?.resize({ forceClaim: true, shouldClaim: true });
+        runtimeRef.current?.focus();
+      },
+      blur: () => {
+        runtimeRef.current?.blur();
+      },
+    }),
+    [pasteText],
+  );
+
+  useEffect(() => {
+    const nextTheme = terminalThemeRef.current;
+    mountedThemeRef.current = nextTheme;
+    runtimeRef.current?.setTheme({ theme: nextTheme });
+  }, [themeKey]);
+
+  useEffect(() => {
+    runtimeRef.current?.setScrollback({ lines: scrollbackLines });
+  }, [scrollbackLines]);
+
+  useEffect(() => {
+    runtimeRef.current?.setCharacterWidths({ widths: characterWidths });
+  }, [characterWidths]);
+
+  useEffect(() => {
+    runtimeRef.current?.setAllowPaste(allowPaste);
+  }, [allowPaste]);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !swipeGesturesEnabled) {
+      return () => {};
+    }
+
+    const SWIPE_MIN_PX = 22;
+    const VERTICAL_CANCEL_PX = 12;
+    const HORIZONTAL_DOMINANCE_RATIO = 1.2;
+
+    let tracking = false;
+    let activePointerId: number | null = null;
+    let startX = 0;
+    let startY = 0;
+    let fired = false;
+
+    const reset = () => {
+      tracking = false;
+      activePointerId = null;
+      startX = 0;
+      startY = 0;
+      fired = false;
+    };
+
+    const shouldTreatAsVertical = (dx: number, dy: number) => {
+      const absDx = Math.abs(dx);
+      const absDy = Math.abs(dy);
+      if (absDy < VERTICAL_CANCEL_PX) {
+        return false;
+      }
+      return absDy > absDx;
+    };
+
+    const shouldTreatAsHorizontal = (dx: number, dy: number) => {
+      const absDx = Math.abs(dx);
+      const absDy = Math.abs(dy);
+      if (absDx < SWIPE_MIN_PX) {
+        return false;
+      }
+      if (absDy === 0) {
+        return true;
+      }
+      return absDx / absDy >= HORIZONTAL_DOMINANCE_RATIO;
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (!event.isPrimary) {
+        return;
+      }
+      tracking = true;
+      fired = false;
+      activePointerId = event.pointerId;
+      startX = event.clientX;
+      startY = event.clientY;
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      if (!tracking || fired) {
+        return;
+      }
+      if (activePointerId !== null && event.pointerId !== activePointerId) {
+        return;
+      }
+
+      const dx = event.clientX - startX;
+      const dy = event.clientY - startY;
+
+      if (shouldTreatAsVertical(dx, dy)) {
+        reset();
+        return;
+      }
+
+      if (!shouldTreatAsHorizontal(dx, dy)) {
+        return;
+      }
+
+      fired = true;
+
+      if (dx > 0) {
+        onSwipeRight?.();
+      } else {
+        onSwipeLeft?.();
+      }
+
+      if (event.cancelable) {
+        event.preventDefault();
+      }
+    };
+
+    const onPointerUp = (event: PointerEvent) => {
+      if (activePointerId !== null && event.pointerId !== activePointerId) {
+        return;
+      }
+      reset();
+    };
+
+    const onPointerCancel = (event: PointerEvent) => {
+      if (activePointerId !== null && event.pointerId !== activePointerId) {
+        return;
+      }
+      reset();
+    };
+
+    root.addEventListener("pointerdown", onPointerDown, { passive: true });
+    root.addEventListener("pointermove", onPointerMove, { passive: false });
+    root.addEventListener("pointerup", onPointerUp, { passive: true });
+    root.addEventListener("pointercancel", onPointerCancel, { passive: true });
+
+    return () => {
+      root.removeEventListener("pointerdown", onPointerDown);
+      root.removeEventListener("pointermove", onPointerMove);
+      root.removeEventListener("pointerup", onPointerUp);
+      root.removeEventListener("pointercancel", onPointerCancel);
+    };
+  }, [onSwipeLeft, onSwipeRight, swipeGesturesEnabled]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    const root = rootRef.current;
+    if (!host || !root) {
+      return () => {};
+    }
+
+    const runtime = new TerminalEmulatorRuntime();
+    runtimeRef.current = runtime;
+    runtime.setCallbacks({
+      callbacks: {
+        ...mountCallbacksRef.current,
+      },
+    });
+    runtime.setPendingModifiers({ pendingModifiers: pendingModifiersRef.current });
+    runtime.setCharacterWidths({ widths: characterWidthsRef.current });
+    runtime.setAllowPaste(allowPasteRef.current);
+    runtime.mount({
+      root,
+      host,
+      scrollback: scrollbackLinesRef.current,
+      theme: mountedThemeRef.current,
+      fontFamily: fontFamilyRef.current,
+      fontSize: fontSizeRef.current,
+    });
+    onRendererReadyChangeRef.current?.({ streamKey, isReady: true });
+
+    return () => {
+      runtime.unmount();
+      onRendererReadyChangeRef.current?.({ streamKey, isReady: false });
+      if (runtimeRef.current === runtime) {
+        runtimeRef.current = null;
+      }
+    };
+  }, [streamKey]);
+
+  useEffect(() => {
+    runtimeRef.current?.setCallbacks({
+      callbacks: {
+        onFindRequest,
+        onFindResult,
+        onInput,
+        onResize,
+        onTerminalKey,
+        onPendingModifiersConsumed,
+        onInputModeChange,
+        onResolveLocalFileLink,
+        onOpenLocalFileLink,
+        onFilePaste,
+        onOpenExternalUrl: onOpenExternalUrl ?? openExternalUrl,
+      },
+    });
+  }, [
+    onFindRequest,
+    onFilePaste,
+    onFindResult,
+    onInput,
+    onInputModeChange,
+    onOpenExternalUrl,
+    onOpenLocalFileLink,
+    onPendingModifiersConsumed,
+    onResolveLocalFileLink,
+    onResize,
+    onTerminalKey,
+  ]);
+
+  useEffect(() => {
+    runtimeRef.current?.setPendingModifiers({ pendingModifiers });
+  }, [pendingModifiers]);
+
+  useEffect(() => {
+    runtimeRef.current?.setFont({ fontFamily, fontSize });
+  }, [fontFamily, fontSize]);
+
+  useEffect(() => {
+    if (focusRequestToken <= 0) {
+      return () => {};
+    }
+    runtimeRef.current?.resize({ forceClaim: true, shouldClaim: true });
+    return focusWithRetries({
+      focus: () => {
+        runtimeRef.current?.focus();
+      },
+      isFocused: () => {
+        const root = rootRef.current;
+        if (!root) {
+          return false;
+        }
+        const active = typeof document !== "undefined" ? document.activeElement : null;
+        return active instanceof HTMLElement && root.contains(active);
+      },
+    });
+  }, [focusRequestToken]);
+
+  useEffect(() => {
+    if (resizeRequestToken <= 0) {
+      return;
+    }
+    runtimeRef.current?.resize({ forceClaim: false, shouldClaim: false });
+  }, [resizeRequestToken]);
+
+  const showTerminalContextMenu = useCallback(() => {
+    const showContextMenu = window.paseoDesktop?.menu?.showContextMenu;
+    if (typeof showContextMenu !== "function") {
+      return;
+    }
+
+    const hasSelection = Boolean(window.getSelection()?.toString());
+    void showContextMenu({
+      kind: "terminal",
+      hasSelection,
+    });
+  }, []);
+
+  const touchFocusRef = useRef<TerminalTouchFocus | null>(null);
+
+  const handleRootPointerDown = useCallback(
+    (event: ReactPointerEvent) => {
+      onFocus?.();
+      touchFocusRef.current = null;
+      if (event.pointerType !== "touch") {
+        runtimeRef.current?.focus();
+        return;
+      }
+      // Focusing before a touch becomes a tap opens the keyboard during a scroll.
+      if (event.isPrimary) {
+        touchFocusRef.current = {
+          pointerId: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+        };
+      }
+    },
+    [onFocus],
+  );
+
+  const handleRootPointerMove = useCallback((event: ReactPointerEvent) => {
+    const touch = touchFocusRef.current;
+    if (touch?.pointerId !== event.pointerId) return;
+    if (Math.hypot(event.clientX - touch.x, event.clientY - touch.y) > 8) {
+      touchFocusRef.current = null;
+      runtimeRef.current?.suppressAutomaticKeyboard();
+    }
+  }, []);
+
+  const handleRootPointerUp = useCallback((event: ReactPointerEvent) => {
+    const touch = touchFocusRef.current;
+    touchFocusRef.current = null;
+    if (touch?.pointerId === event.pointerId) runtimeRef.current?.focus();
+  }, []);
+
+  const handleRootPointerCancel = useCallback(() => {
+    touchFocusRef.current = null;
+  }, []);
+
+  const handleRootContextMenu = useCallback(
+    (event: ReactMouseEvent) => {
+      event.preventDefault();
+      showTerminalContextMenu();
+    },
+    [showTerminalContextMenu],
+  );
+
+  const rootDivStyle = useMemo<CSSProperties>(
+    () => ({
+      position: "relative",
+      display: "flex",
+      width: "100%",
+      height: "100%",
+      minHeight: 0,
+      minWidth: 0,
+      backgroundColor: terminalTheme.background,
+      overflow: "hidden",
+      overscrollBehavior: "none",
+      touchAction: "pan-y",
+    }),
+    [terminalTheme.background],
+  );
+  return (
+    <div
+      ref={rootRef}
+      data-pmono=""
+      data-testid={testId}
+      data-terminal-scrollbar-root="true"
+      style={rootDivStyle}
+      onPointerDown={handleRootPointerDown}
+      onPointerMove={handleRootPointerMove}
+      onPointerUp={handleRootPointerUp}
+      onPointerCancel={handleRootPointerCancel}
+      onContextMenu={handleRootContextMenu}
+    >
+      <div ref={hostRef} style={HOST_DIV_STYLE} />
+    </div>
+  );
+}

@@ -1,0 +1,307 @@
+import {
+  resolveWorkspaceBranch,
+  type ProjectDescriptor,
+  type WorkspaceDescriptor,
+} from "@/stores/session-store";
+import type { HostProjectListItem } from "@/projects/host-project-model";
+import {
+  buildWorkspaceStructure,
+  type WorkspaceStructureHostPlacement,
+} from "@/projects/workspace-structure";
+import { readPullRequestNumber } from "@/git/pr-hint";
+
+export interface WorkspaceSummary {
+  id: string;
+  name: string;
+  title?: string;
+  workspaceKind: WorkspaceDescriptor["workspaceKind"];
+  /** Started by automation rather than the user. The sidebar hides it unless asked. */
+  background: boolean;
+  status: WorkspaceDescriptor["status"];
+  currentBranch: string | null;
+  archivingAt?: string;
+  /** Pull/merge request number backing this workspace, so a query can find it. */
+  changeRequestNumber: number | null;
+  statusEnteredAt: Date | null;
+}
+
+export interface ProjectHostEntry {
+  worktreeSupport: WorkspaceStructureHostPlacement["worktreeSupport"];
+  serverId: string;
+  projectId: string;
+  projectName: string;
+  projectCustomName: string | null;
+  serverName: string;
+  isOnline: boolean;
+  repoRoot: string;
+  workspaceCount: number;
+  workspaces: WorkspaceSummary[];
+  githubRuntime?: WorkspaceDescriptor["githubRuntime"];
+  customIconRevision?: string | null;
+  iconRevision?: string;
+}
+
+export interface ProjectSummary {
+  viewKey: string;
+  projectName: string;
+  projectCustomName?: string | null;
+  hosts: ProjectHostEntry[];
+  totalWorkspaceCount: number;
+  hostCount: number;
+  onlineHostCount: number;
+  githubUrl?: string;
+}
+
+export interface ProjectHost {
+  serverId: string;
+  serverName: string;
+  isOnline: boolean;
+  workspaces: WorkspaceDescriptor[];
+  projects: ProjectDescriptor[];
+}
+
+export interface BuildProjectsInput {
+  hosts: ProjectHost[];
+}
+
+/** A workspace that belongs to no project, on the host that runs it. */
+export interface UnownedWorkspaceEntry {
+  serverId: string;
+  serverName: string;
+  workspace: WorkspaceSummary;
+}
+
+export interface BuildProjectsResult {
+  projects: ProjectSummary[];
+  unownedWorkspaces: UnownedWorkspaceEntry[];
+}
+
+export function getProjectSummaryForHostProject(
+  projects: readonly ProjectSummary[],
+  serverId: string,
+  projectId: string,
+): ProjectSummary | undefined {
+  for (const project of projects) {
+    for (const host of project.hosts) {
+      if (host.serverId === serverId && host.projectId === projectId) return project;
+    }
+  }
+  return undefined;
+}
+
+export function getProjectHostEntry(
+  project: ProjectSummary | undefined,
+  serverId: string,
+  projectId?: string,
+): ProjectHostEntry | undefined {
+  for (const host of project?.hosts ?? []) {
+    if (host.serverId === serverId && (!projectId || host.projectId === projectId)) return host;
+  }
+  return undefined;
+}
+
+interface HostGroup {
+  worktreeSupport: WorkspaceStructureHostPlacement["worktreeSupport"];
+  serverId: string;
+  projectId: string;
+  projectName: string;
+  projectCustomName: string | null;
+  serverName: string;
+  isOnline: boolean;
+  workspaces: WorkspaceDescriptor[];
+  customIconRevision?: string | null;
+  iconRevision?: string;
+  // The project record exists before its first workspace. Keep its editable
+  // root at the project boundary instead of deriving it from child rows.
+  projectRoot: string;
+}
+
+interface HostProjectPlacement {
+  project: HostProjectListItem;
+  placement: HostProjectListItem["hosts"][number];
+}
+
+interface ProjectGroup {
+  viewKey: string;
+  projectName: string;
+  projectCustomName: string | null;
+  hostsByServerId: Map<string, HostGroup>;
+}
+
+function buildHostProjectEntries(hosts: ProjectHost[]): HostProjectListItem[] {
+  return buildWorkspaceStructure({
+    sessions: hosts.map((host) => ({
+      serverId: host.serverId,
+      projects: host.projects,
+      // Workspace membership is attached below in descriptor order.
+      workspaces: [],
+    })),
+  }).projects;
+}
+
+function resolveHostRepoRoot(input: {
+  projectRoot: string;
+  workspaces: readonly WorkspaceDescriptor[];
+}): string {
+  return input.workspaces[0]?.projectRootPath || input.projectRoot;
+}
+
+function toChangeRequestNumber(workspace: WorkspaceDescriptor): number | null {
+  const pullRequest = workspace.githubRuntime?.pullRequest;
+  return pullRequest ? readPullRequestNumber(pullRequest) : null;
+}
+
+function toWorkspaceSummary(workspace: WorkspaceDescriptor): WorkspaceSummary {
+  return {
+    id: workspace.id,
+    name: workspace.name,
+    ...(workspace.title ? { title: workspace.title } : {}),
+    workspaceKind: workspace.workspaceKind,
+    background: workspace.background ?? false,
+    status: workspace.status,
+    currentBranch: resolveWorkspaceBranch(workspace),
+    ...(workspace.archivingAt ? { archivingAt: workspace.archivingAt } : {}),
+    changeRequestNumber: toChangeRequestNumber(workspace),
+    statusEnteredAt: workspace.statusEnteredAt,
+  };
+}
+
+function toHostEntry(group: HostGroup): ProjectHostEntry {
+  const repoRoot = resolveHostRepoRoot(group);
+  const canonical =
+    group.workspaces.find((workspace) => workspace.projectRootPath === repoRoot) ??
+    group.workspaces[0];
+  return {
+    serverId: group.serverId,
+    projectId: group.projectId,
+    projectName: group.projectName,
+    projectCustomName: group.projectCustomName,
+    serverName: group.serverName,
+    worktreeSupport: group.worktreeSupport,
+    isOnline: group.isOnline,
+    repoRoot,
+    workspaceCount: group.workspaces.length,
+    workspaces: group.workspaces.map(toWorkspaceSummary),
+    githubRuntime: canonical?.githubRuntime,
+    customIconRevision: canonical?.projectCustomIconRevision ?? group.customIconRevision,
+    iconRevision: group.iconRevision,
+  };
+}
+
+function compareHosts(left: ProjectHostEntry, right: ProjectHostEntry): number {
+  const name = left.serverName.localeCompare(right.serverName);
+  if (name !== 0) {
+    return name;
+  }
+  return left.serverId.localeCompare(right.serverId);
+}
+
+function toProjectSummary(draft: ProjectGroup): ProjectSummary {
+  const hosts = Array.from(draft.hostsByServerId.values()).map(toHostEntry).sort(compareHosts);
+  const totalWorkspaceCount = hosts.reduce((sum, host) => sum + host.workspaceCount, 0);
+  const onlineHostCount = hosts.filter((host) => host.isOnline).length;
+  return {
+    viewKey: draft.viewKey,
+    projectName: draft.projectName,
+    projectCustomName: draft.projectCustomName,
+    hosts,
+    totalWorkspaceCount,
+    hostCount: hosts.length,
+    onlineHostCount,
+  };
+}
+
+function addHostProjects(
+  groups: Map<string, ProjectGroup>,
+  host: ProjectHost,
+  hostProjects: readonly HostProjectPlacement[],
+): void {
+  const projectById = new Map<string, ProjectDescriptor>();
+  for (const project of host.projects) {
+    projectById.set(project.projectId, project);
+  }
+
+  const groupByProjectId = new Map<string, HostGroup>();
+  for (const { project: hostProject, placement } of hostProjects) {
+    const projectId = placement.projectId;
+    const metadata = projectById.get(projectId);
+    const customName = metadata?.projectCustomName;
+    const displayName = metadata?.projectDisplayName ?? hostProject.projectName;
+    let group = groups.get(hostProject.viewKey);
+    if (!group) {
+      group = {
+        viewKey: hostProject.viewKey,
+        projectName: displayName,
+        projectCustomName: customName ?? null,
+        hostsByServerId: new Map(),
+      };
+      groups.set(hostProject.viewKey, group);
+    } else if (customName && !group.projectCustomName) {
+      group.projectCustomName = customName;
+      group.projectName = displayName;
+    }
+
+    let hostGroup = group.hostsByServerId.get(host.serverId);
+    if (!hostGroup) {
+      hostGroup = {
+        serverId: host.serverId,
+        projectId,
+        projectName: displayName,
+        projectCustomName: customName ?? null,
+        serverName: host.serverName,
+        isOnline: host.isOnline,
+        workspaces: [],
+        customIconRevision: placement.customIconRevision,
+        worktreeSupport: placement.worktreeSupport,
+        iconRevision: placement.iconRevision,
+        projectRoot: metadata?.projectRootPath ?? "",
+      };
+      group.hostsByServerId.set(host.serverId, hostGroup);
+    }
+    if (projectId) groupByProjectId.set(projectId, hostGroup);
+  }
+
+  for (const workspace of host.workspaces) {
+    if (workspace.projectId === null) continue;
+    groupByProjectId.get(workspace.projectId)?.workspaces.push(workspace);
+  }
+}
+
+export function buildProjects(input: BuildProjectsInput): BuildProjectsResult {
+  const groups = new Map<string, ProjectGroup>();
+  const placementsByHost = new Map<string, HostProjectPlacement[]>();
+  for (const project of buildHostProjectEntries(input.hosts)) {
+    for (const placement of project.hosts) {
+      let placements = placementsByHost.get(placement.serverId);
+      if (!placements) {
+        placements = [];
+        placementsByHost.set(placement.serverId, placements);
+      }
+      placements.push({ project, placement });
+    }
+  }
+  for (const host of input.hosts) {
+    addHostProjects(groups, host, placementsByHost.get(host.serverId) ?? []);
+  }
+
+  const projects = Array.from(groups.values()).map(toProjectSummary);
+  projects.sort((left, right) => {
+    const name = left.projectName.localeCompare(right.projectName);
+    if (name !== 0) {
+      return name;
+    }
+    return left.viewKey.localeCompare(right.viewKey);
+  });
+
+  const unownedWorkspaces = input.hosts.flatMap((host) =>
+    host.workspaces
+      .filter((workspace) => workspace.projectId === null)
+      .map((workspace) => ({
+        serverId: host.serverId,
+        serverName: host.serverName,
+        workspace: toWorkspaceSummary(workspace),
+      })),
+  );
+
+  return { projects, unownedWorkspaces };
+}

@@ -1,71 +1,73 @@
 # Protocol Compatibility
 
-The app and the daemon ship together from this repo and are updated together. There is one maintainer and a fixed set of devices, all kept current. Version drift is not a supported scenario: no compatibility shims, no feature gates for old hosts, no legacy wire names kept alive. A wire change lands on both sides in the same change.
+The app and daemon ship separately, and dev reloads can also run new app code against an old daemon. Check the connected daemon version when diagnosing cross-boundary behavior.
 
-This replaced the old "always compatible" policy (2026-11-17). If the product ever ships to users who update the app and daemon independently, that decision has to be revisited before any release — the wire has no backward-compatibility guarantees.
+## The protocol contract: always compatible
 
-The contract binds BySpace to BySpace. The repo is a hard fork of Paseo and the
-identity migration renamed the wire names (`isPaseoOwnedWorktree` →
-`isBySpaceOwnedWorktree`, the `paseo_worktree_*` RPCs, the `paseo.bearer.*`
-subprotocol, the old package scope), so a daemon released before that migration
-is not a supported peer. There is no shim for it.
+Old apps must parse messages from new daemons, and new daemons must parse messages from old apps.
 
-## Schema rules
+- New fields are `.optional()`. Never flip optional to required, remove a field, or narrow a type (`string` to enum, nullable to non-null). Keep reading fields you stop sending.
+- Wire objects ignore unknown keys. Do not put `.strict()` on wire schemas. The one exception is browser automation requests, which reject legacy tab targeting.
+- **`hello.rejected` downgrade rules:** Emit `hello.rejected` only when the client sent `hello.auth` or advertised `hello_rejection` or `evolvable_hello_rejection`. Never send it for transient restarts (it stops reconnects). For `hello_rejection`-only clients, downgrade unknown reasons to `password_required` or `incompatible_protocol`, restrict `accepts` to `["password"]` or `[]`, and omit `message`.
+- **Unknown-variant pruning:** `safeParseSkippingUnknownVariants` drops unknown elements inside arrays, keeping the message. Pruning traverses only objects, arrays, and discriminated unions; lists inside plain `z.union()` branches or record values are not pruned. Skipping is not support: gate new values at serialization with `session.supports(...)` when old clients must see something.
 
-Wire protocol schemas live under `web/src/protocol/` — `messages.ts` plus domain modules. The parity audits parse those modules with the TypeScript compiler AST and resolve imports, re-exports, `.shape` access and `schemaRef` payloads, so splitting a declaration into a domain module does not require changing an audit list. Client-local persistence schemas belong in their state homes (`web/src/stores/`, `web/src/panels/`, `web/src/runtime/replica-cache/`, `web/src/types/host-connection.ts`), not the wire protocol. `scripts/web-layout.test.mjs` enforces this boundary and allows domain-split wire schemas under `web/src/protocol/`; Protocol module guards in `scripts/go-parity-audit.test.mjs` reject import cycles and re-export barrels. New RPC names follow [rpc-namespacing.md](rpc-namespacing.md).
+## The feature contract: per feature, gated once
 
-- Change both sides in the same commit. Removing a field, narrowing a type, and flipping optional to required are all allowed — the daemon and app that parse the new shape ship together.
-- Wire schemas are pure structural declarations. No `.transform()`, `.catch()`, `.preprocess()`, `.prefault()`, or `.pipe()` on WebSocket message schemas, and no container/item `.default()` - normalization happens in an explicit pass after validation (`web/src/protocol/normalize.ts` and the shipped validation boundary). The reason is in [protocol-validation.md](protocol-validation.md): inbound validators are generated, and the generator only compiles pure schemas; `scripts/go-parity-audit.test.mjs` rejects new impure declarations.
-- Plain `z.union()` is forbidden when every branch shares a literal tag. Use `z.discriminatedUnion()`.
-- `.default()` belongs on primitive leaves only, never on item schemas, containers, or large inbound payloads.
-- A `.strict()` object still rejects unknown keys. That is a design choice about the message's shape, not a compatibility constraint; when the container has to change, change it on both sides.
+Gate new features once on `server_info.features.*`, then run the feature or ask the user to update the host.
 
-## server_info.features
+- No fallback paths or defensive branches scattered through a feature.
+- Never gate an established request on a new enhancement (for example, whole-turn pagination needs a capability, reading history does not).
 
-`features` on `server_info` carries what the host offers, not which version it is:
+## Client capability ownership
 
-- Runtime-state gates stay: `webPush` (VAPID keys configured), `daemonPasswordManagement`, and `daemonAccounts`. These vary per host at the same version, and WS `server_info` and HTTP `/api/status` publish the same map from one server-owned source. Always-on capabilities have no flag.
-- Version gates don't exist. Don't add a flag to detect an old daemon; there are no old daemons, no `COMPAT(...)` shims, and no legacy pairing/auth/connection-password/host-sync/tunnel fields.
-- Pairing, access, Tailscale, connected-host, network-tunnel, and MCP Server message schemas have one shape; fields are required when both sides always send them (for example MCP Server auth/credential/access fields). Access presets are expanded on the client and stored as explicit permissions. `hello` carries the optional `sessionPermissions` ceiling and routed/host-link `producer` identity; `hello.rejected` carries reason, accepted methods, optional message and safe recovery action, and the socket closes with the refusal close code.
+Add every new capability to `@getpaseo/client` exhaustive defaults and implement its decoding or subscription behavior there. On capable daemons, connecting creates no stream or event demand; subscriptions own their membership and restore on reconnect.
 
-## Subscription ownership
+When a new daemon behavior would shorten the reply to an existing request, gate it on a client capability: the schema still parses, but older clients read the reply as complete. `bounded_timeline_pages` is the example ([timeline-sync.md](timeline-sync.md#core-delivery-and-bounding)).
 
-The hello names the connection, protocol version, app version, optional device identity/proof,
-and optional client capabilities. A schema accepting a message does not establish support for its delivery semantics, so
-implement the subscription or decoding behavior where the message is consumed.
+## Terminal ANSI replay
 
-Connecting creates no timeline or event demand. Subscriptions own their network membership,
-release it on unsubscribe, and restore it after reconnect. Raw message observers inspect traffic
-without requesting streams. Application caches and which agents are visible remain caller-owned.
+Terminal replay intentionally drops JSON-era apps (requires app v0.1.81 or newer). `terminal_chunked_replay` is SDK-owned delivery behavior. `observeTerminal` defaults to an explicit full snapshot because omitting restore on an ANSI-era host selects its discarded JSON path. Terminals require `terminal-restore-modes`.
 
-A directory subscription is the `subscribe` object on `agent.list.request` or
-`workspace.list.request` (`{}` or `{ subscriptionId? }`, never a boolean); it gates
-`agent_update` and `workspace_update`/`project.update` delivery for that socket. Terminal list
-events (`terminals_changed`) follow the socket's `terminal.list.subscribe.request` scopes
-(`cwd` + optional `workspaceId`, released by `terminal.list.unsubscribe.request`); individual terminal
-output streams follow `terminal.subscribe.request` and close on unsubscribe or disconnect. Label
-catalog events (`workspace.label.update`) follow the `subscribe` object on
-`workspace.label.list.request` (`{ subscriptionId }` with a non-empty id).
+## Frame transport
 
-## Relay wire contract
+- **Negotiation:** `frame_codecs` is omitted on `local` transports unless explicitly requested; routed hosts behind a loopback origin still compress end to end. The daemon sends `server_info` before applying the negotiated codec.
+- **Framing (`0x31`):** Stateless per-frame compression (no cross-frame dictionary). `START | END | ENCODED` (`0x07`) works without `binary_chunking_v1`; multi-chunk or unencoded chunking requires `binary_chunking_v1`. ENCODED frames without a negotiated codec fail closed. Receivers enforce a 100 MiB decompression cap.
+- **Async codecs:** Node uses `node:zlib` synchronously up to 256 KiB and libuv async above it. Async codecs preserve FIFO order. When a peer disconnects, the daemon awaits `flushInbound()` before `close()`.
+- **Android queue limit:** React Native WebSocket does not expose queued bytes, and OkHttp hard-closes past 16 MiB queued. Native disables outbound chunking (including routed channels) while keeping inbound chunking and single-frame compression enabled.
 
-The relay is a separate deployable (hosted Cloudflare Worker, self-hosted Go container), so its wire contract has to be explicit. It is v2 only; v1 (one socket per role) was removed. The relay deploys with the daemon; there is no mixed-version support.
+## Owned observations
 
-- Endpoint: `GET /ws` upgrade with `role` (`client` | `server`), `serverId`, and `v=2`. `/health` returns `{"status":"ok"}`.
-- Missing/invalid params are rejected with HTTP 400 and fixed message strings (`Missing or invalid role parameter`, `Missing serverId parameter`, `Invalid v parameter (expected 2)`).
-- One control socket per server (`server-control`), one data socket per connection id (`server:{connectionId}`), many clients per connection id. Clients get `connected`/`disconnected` control notifications; buffered frames (cap 200) flush when the server data socket attaches.
-- Frame type is part of the contract: text must arrive as text, binary as binary. Inferring frame kind from payload bytes silently converts the plaintext hello and the daemon rejects the handshake.
-- The relay never inspects message payloads beyond plaintext handshake frames; E2EE applies to everything after `e2ee_hello`/`e2ee_ready`.
+`owned_subscriptions` negotiates source-owned delivery ([architecture.md](architecture.md#websocket-protocol)). Against older daemons, the client uses legacy RPCs and shared last-query-wins slots.
 
-Behavioral spec: `internal/relay/protocol.go` (the frame router) with two hosts — `internal/relay/relay.go` for the self-hosted relay subcommand and `workers/relay` for the hosted Worker. Both run the same router, so the Worker and the self-hosted relay cannot drift.
+- Legacy slots at the daemon are keyed by physical socket so an old connection cannot replace a modern sibling sharing the same logical client ID.
+- `workspace_setup_observation` clients never request details via the legacy session event category. Broadcast-era hosts require an update before wire silence is guaranteed.
 
-## Connected-host offers and host links
+## RPC naming
 
-- Host targets accept the BySpace connection grammar: TCP/WebSocket, Unix socket, `pipe://`/Windows named pipe, `ssh://` (preserving username, SSH port and `daemonPort`) and relay offers (`#offer=`, `#connect=`, `relay://`) including v2 and v3 offers. Target parsing rejects duplicate or unknown query keys (TCP/WebSocket/relay/SSH), malformed/out-of-range ports and ambiguous forms.
-- Relay host links pin the offer's daemon public key and run the same E2EE handshake as client relay connections. V3 offers carry `routeId` (`rt-<base32>`) and optional `minimumSecurityMode: "protected"`; the relay sees the route identifier in place of the plain server id, while the offer key stays local.
-- Host links negotiate `flowControl: true` on `hosts.link.open.request`; the responder returns `routeId` plus `flowControl`, and the sender awaits `hosts.link.ack.request` sequence acknowledgments. Channels bound pending bytes/frames (32 MiB / 4096), a physical link shares a 256 MiB pending window, and parent output keeps 64 MiB headroom. Routed sessions carry verified downstream `server_info` identity and producer/source fields, close with structured route codes, and route limits and authority changes close owned routes/channels.
-- `/_internal/mcp/agents` is the agent MCP endpoint with `/mcp` remaining the external client endpoint; the retired `/mcp/agents` alias returns 404 and never falls through to SPA HTML.
+- New session RPCs use dotted names ending in direction: `domain.namespace.verb.(request|response)`. Use verbs (prefix reads with `get_`). Never use slashes or add new flat names.
+- Finite streaming requests emit `.update` frames sharing `requestId` before the terminal `.response` (for example, `usage.list_reports.*`). Register updates as replies of the originating request for source-owned routing.
+- Requests put parameters at the top level; responses nest results under `payload`. Both carry `requestId`.
+- Keep `checkout.forge.*` and `forge.search.*` strictly forge-neutral (no GitHub-specific enums). Retain `checkout.github.*` only for legacy compatibility.
+
+## AOT validation and schema purity
+
+Inbound WebSocket validation uses exact-pinned `zod-aot` for Hermes mobile performance (a 353 KB snapshot dropped from 10.9 ms / 5.9 MB on Zod to 2.5 ms / 1.2 MB).
+
+- Keep one generated validator function per message type. Whole-envelope compilation produced an 11 MB function causing ~800 MB V8 Maglev compile stalls (`ws-outbound.test.ts` enforces <1 MB per function).
+- Wire schemas must be pure structural declarations: no `.transform()`, `.catch()`, or `.preprocess()`. Use `z.discriminatedUnion()` for shared literal tags. Put `.default()` on primitive leaves only.
+- Generation runs on `prebuild`, `pretypecheck`, `pretest`, and `watch`, never on install.
+- `compile-validation-aot.mjs` replaces `zod-aot`'s `CompiledSchema` import so published `.d.ts` files stay free of devDependency `TS2307` errors (`published-declarations.test.ts` enforces this).
+
+## Compatibility shims
+
+Tag every shim at the site that must be deleted:
+
+```ts
+// COMPAT(workspaceFileEditing): added in v0.2.0, remove after 2027-01-18 once daemon floor >= v0.2.0.
+```
+
+`rg "COMPAT\("` is the cleanup backlog. Never hide compatibility in untagged `??` fallbacks.
 
 ## QA
 
-If you touched `web/src/protocol`, the question is not "does an old peer still parse this" — it's "did both sides land in the same change, and does `npm run audit` pass". See [qa.md](qa.md).
+If you touch `packages/protocol`, state in the pull request why an older app still parses your message and why an older daemon still satisfies your app. See [qa.md](qa.md).

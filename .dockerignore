@@ -4,8 +4,8 @@
 .dev
 .playwright-mcp
 **/.playwright-mcp
-.byspace
-**/.byspace-provider-history
+.paseo
+**/.paseo-provider-history
 .plans
 .tasks
 .valknut
@@ -30,9 +30,12 @@ valknut-report.json
 **/dist
 **/build
 **/.cache
+**/.expo
 **/test-results
 **/*.tsbuildinfo
 artifacts
+packages/app/android
+packages/desktop/release
 plan.*.log
 *.log
 CLAUDE.local.md

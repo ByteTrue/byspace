@@ -1,55 +1,66 @@
 ---
 title: Git worktrees
-description: Run agents in isolated git worktrees with setup hooks, scripts, and long-running services.
+description: Run agents in isolated git worktrees with .worktreeinclude, setup and teardown hooks, scripts, long-running services, and terminals.
 nav: Git worktrees
 order: 11
-category: Workspaces
+category: Features
 ---
 
 # Git worktrees
 
-Git worktrees are one kind of workspace.
+A git worktree backs a [workspace](/docs/workspaces) with its own working directory and branch, so parallel agent sessions edit code without interfering with each other.
 
-A [workspace](/docs/workspaces) is the place where a task happens. When that workspace is backed by a git worktree, BySpace creates a separate directory on a separate branch so parallel agents never step on each other.
-
-This page covers the git-specific details: where worktrees live, how branches are chosen, and how to configure setup hooks, scripts, terminals, and long-running services through `byspace.json`.
+This page covers where worktrees live, how branches and pull requests are checked out, how `.worktreeinclude` copies gitignored files, and how `paseo.json` configures setup hooks, scripts, services, and terminals.
 
 ## Layout and workflow
 
-Worktrees live under `$BYSPACE_HOME/worktrees/` by default, grouped by a hash of the source checkout path. You can change the base directory with `worktrees.root` in `config.json`. Each worktree gets a slug and a branch when its workspace is created.
+By default, Paseo creates worktrees under `$PASEO_HOME/worktrees/`, grouped by a hash of the source checkout path. You can override the base directory with `worktrees.root` in `config.json`. Each worktree receives a slug and a branch when its workspace is created.
 
-```
-~/.byspace/worktrees/
+```text
+~/.paseo/worktrees/
 └── 1vnnm9k3/               # hash of source checkout path
     ├── tidy-fox/           # worktree slug
     └── bold-owl/
 ```
 
-With a custom root, BySpace keeps the same hashed layout under that directory:
+With a custom root, Paseo keeps the same hashed directory layout underneath it:
 
 ```json
 {
   "worktrees": {
-    "root": "/mnt/fast/byspace-worktrees"
+    "root": "/mnt/fast/paseo-worktrees"
   }
 }
 ```
 
-1. Create a workspace with worktree isolation; BySpace creates the worktree and runs your setup hooks
-2. Launch one or more agents in that workspace
-3. Review the diff against the base branch
-4. Merge or archive the workspace. After you archive the last workspace using it, BySpace runs teardown and asks Git to remove the worktree.
+Plugins can place worktrees anywhere on disk with [`worktree.create.before`](/docs/reference/plugins#worktreecreatebefore). The [worktree-placement example](https://github.com/getpaseo/paseo/tree/main/plugin-examples/worktree-placement) places worktrees beside the source checkout. Paseo validates the path, refuses an existing destination, and manages listing, archiving, and removal at that path. Recovery uses the recorded path without running creation hooks.
 
-Back up any local files you need before archiving. Git can remove ignored files such as `.env` along with the worktree. If Git refuses removal after the archive is saved or files remain, the workspace stays archived and BySpace reports the retained path. Inspect it before retrying cleanup.
+Typical worktree lifecycle:
+
+1. Create a workspace with **New worktree** isolation. Paseo creates the worktree, copies files matched by `.worktreeinclude`, and runs your setup hook.
+2. Launch one or more agent sessions, terminals, or services in that workspace.
+3. Review the diff against the base branch and merge or open a pull request.
+4. Archive the workspace. See [what archiving removes](#what-archiving-removes).
+
+Scheduled runs archive their workspaces when they finish by default. Turn off **Archive on finish** to [keep run workspaces](/docs/schedules#keep-run-workspaces) and their worktrees until you archive them manually.
 
 ## Create a worktree-backed workspace
 
-The examples below use the current directory as the source checkout. Pass `--path ~/dev/my-app` to create the workspace from another checkout.
+In the app, set **Isolation** to **New worktree**, then pick a branch or pull request. Beside the list, choose what the new worktree does with your selection:
+
+- **Branch off** starts a new branch from it. Branches use this by default.
+- **Check out** works directly on the selected branch. Pull requests use this by default.
+
+When you branch off a pull request, the new branch starts at the pull request's latest commit with no upstream, so pushing does not overwrite the pull request branch. The workspace's base branch is the pull request branch (or the target branch for a pull request from a fork).
+
+Git allows a branch to be checked out in only one worktree at a time. If you select **Check out** for a branch that another worktree already holds, Paseo selects that worktree under **Existing worktree** instead of creating a duplicate.
+
+The CLI examples below use the current directory as the source checkout. Pass `--path ~/dev/my-app` to target another checkout (see [CLI workspace commands](/docs/reference/cli#paseo-workspace)).
 
 Branch off from a base branch:
 
 ```bash
-byspace workspace create \
+paseo workspace create \
   --isolation worktree \
   --mode branch-off \
   --new-branch feature/auth \
@@ -57,32 +68,83 @@ byspace workspace create \
   --base origin/main
 ```
 
-Use `origin/main` rather than `main`. BySpace fetches remote refs in the background, so the remote-tracking branch is current, while your local `main` is whatever you last pulled. An unqualified `main` resolves to that local branch first, and the worktree starts from stale history. Prefixing the remote names the fetched ref explicitly.
+Use `origin/main` to start from the remote tracking branch explicitly. Paseo resolves unqualified branch names such as `main` against remote tracking refs before `refs/heads/main`, so `--base main` can omit unpushed local commits when your local branch is ahead. Pass `refs/heads/main` when you want to branch from your local commits.
 
 Check out an existing branch:
 
 ```bash
-byspace workspace create \
+paseo workspace create \
   --isolation worktree \
   --mode checkout-branch \
   --branch feature/existing \
   --worktree-slug existing-copy
 ```
 
-Or open a pull request in its own workspace:
+Open a pull request in its own workspace:
 
 ```bash
-byspace workspace create \
+paseo workspace create \
   --isolation worktree \
   --mode checkout-pr \
   --pr-number 2186
 ```
 
-Add `--forge <name>` when BySpace cannot infer the forge from the source checkout.
+Add `--forge <name>` when Paseo cannot infer the git forge from the source checkout.
 
-## byspace.json
+## Work in an existing worktree
 
-Drop a `byspace.json` in your repo root. BySpace reads it from the committed version of the base branch you picked, so uncommitted changes in other branches don't apply.
+To work in a git worktree that already exists on disk, set **Isolation** to **Existing worktree** and pick it. The list includes every git worktree of the repository, including worktrees created with `git worktree add`. The workspace uses the branch already checked out in that worktree, and Paseo does not create a branch or run setup.
+
+From the CLI, create a local workspace pointing at the worktree directory:
+
+```bash
+paseo workspace create --isolation local --path ~/dev/my-app-feature
+```
+
+## Copy local files with .worktreeinclude
+
+Add a `.worktreeinclude` file at the root of your source checkout to copy selected gitignored files, such as `.env` or local configuration files, into new worktrees. Paseo copies matching files before setup hooks, terminals, and the first agent session start.
+
+For a project whose `.gitignore` ignores `.env` and `config/*.local.json`, create `.worktreeinclude`:
+
+```gitignore
+.env
+config/*.local.json
+```
+
+When Paseo creates a worktree, an existing `.env` and matching files such as `config/dev.local.json` are copied to the same relative paths in the new worktree while remaining untracked by Git. Commit `.worktreeinclude` to share patterns with your team. Each teammate supplies their own ignored files locally.
+
+### Pattern syntax
+
+`.worktreeinclude` uses gitignore syntax with one pattern per line. Comments start with `#`, and `!` excludes a previous match:
+
+```gitignore
+# Local environment and configuration
+.env
+config/*.local.json
+!config/production.local.json
+```
+
+A pattern selects only files that Git already ignores. Listing a path in `.worktreeinclude` does not ignore it, so keep `.gitignore` configured as usual. Tracked files and untracked files that Git does not ignore are never copied.
+
+Paseo does not descend into directories that Git ignores as a whole, such as `node_modules/`, unless a pattern explicitly names that directory or a path inside it. A bare name like `.env` matches `.env` and `apps/web/.env`, but not `node_modules/pkg/.env`. To copy from inside an ignored directory, name the directory directly, such as `node_modules/pkg/.env` or `.secrets/`. Patterns with a wildcard in the first path segment, such as `**/.env` or `*/.env`, scan every ignored directory including `node_modules/`, so name specific directories instead in large repositories.
+
+### When files are copied
+
+The built-in `worktree-include` plugin reads `.worktreeinclude` from the source checkout (which can itself be another worktree). Keep the plugin enabled for copying to run.
+
+- If `.worktreeinclude` is absent, nothing is copied.
+- Matching files must exist in the source checkout and remain gitignored and untracked in the new worktree.
+- Untrusted cross-repository checkouts, such as fork pull requests, skip copying.
+- Existing destination files are skipped so their contents are preserved.
+- Files are copied once during worktree creation, with no ongoing synchronization afterward.
+- A copy error or a symlink in a destination path aborts creation and removes the new worktree. Avoid including symlinked directories or nested repositories, which cannot be copied as files.
+
+Use `.worktreeinclude` for files that already exist locally. Use a [setup hook](#setup-and-teardown) to install dependencies, generate files, or fetch secrets. Copied files are already on disk when setup runs.
+
+## paseo.json
+
+Place a `paseo.json` file in your repository root to configure worktree hooks, scripts, services, and automatic terminals. When a new worktree checkout already contains a committed `paseo.json`, Paseo keeps and reads that file; if the checkout does not have one, Paseo copies `paseo.json` from the source working directory (including uncommitted changes). See the full schema in [Configuration reference](/docs/reference/configuration#paseojson).
 
 ```json
 {
@@ -99,26 +161,41 @@ Drop a `byspace.json` in your repo root. BySpace reads it from the committed ver
 
 ## Setup and teardown
 
-`setup` runs once after the worktree is created. A fresh worktree has no installed dependencies and no ignored files (like `.env`), so use setup to install and copy what you need. `teardown` runs during archive, before the directory is removed.
+Plugins can use [`worktree.create.after`](/docs/reference/plugins#worktreecreateafter) to write files before setup, terminals, and the first agent session start.
+
+`setup` runs once after the worktree is created and `.worktreeinclude` files are copied. Use it to install dependencies or initialize the project. `teardown` runs during workspace archive, before the worktree directory is removed.
 
 ```json
 {
   "worktree": {
-    "setup": "npm ci\ncp \"$BYSPACE_SOURCE_CHECKOUT_PATH/.env\" .env\nnpm run db:migrate",
+    "setup": "npm ci\nnpm run db:migrate",
     "teardown": "npm run db:drop || true"
   }
 }
 ```
 
-Both fields accept a multiline shell script or an array of commands; commands run sequentially either way.
+Both fields accept either a multiline shell script or an array of commands. Commands run sequentially either way.
 
-Commands run with the worktree as `cwd`. Use `$BYSPACE_SOURCE_CHECKOUT_PATH` to reach files in the original checkout (untracked config, local caches, etc).
+Commands run with the worktree directory as `cwd`. Use `$PASEO_SOURCE_CHECKOUT_PATH` to reach files in the original checkout, such as untracked configuration or local caches.
+
+Teardown commands share a one-minute timeout by default. Set `teardownTimeoutMs` to override it in milliseconds:
+
+```json
+{
+  "worktree": {
+    "teardown": "docker compose down",
+    "teardownTimeoutMs": 300000
+  }
+}
+```
+
+When the timeout expires, Paseo stops the command and its child processes and stops waiting for output. If teardown fails or times out, the workspace still archives and the worktree stays on disk. `teardownTimeoutMs` accepts whole numbers from `1` to `2147483647`. Other values fall back to the default.
 
 ## Scripts and services
 
-`scripts` are named commands you can run inside a worktree on demand. Mark one as a _service_ and BySpace supervises it as a long-running process and assigns it a stable port you open directly.
+`scripts` defines named commands that you can run inside a worktree on demand. Mark a script with `"type": "service"` and Paseo supervises it as a long-running process, assigns it a local port (`http://localhost:<port>`), and monitors its health. Because the daemon does not proxy workspace services, open a [public tunnel](#public-tunnels) when you need to reach a service from another device.
 
-Run them from the app, or manage them from automation with [`byspace script`](/docs/cli#workspace-scripts) and the [agent-facing CLI](/docs/agent-tools#reference).
+Run scripts from the **Scripts** menu in the app, or manage them from automation with [`paseo script`](/docs/reference/cli#paseo-script) and the [MCP workspace-script tools](/docs/reference/mcp).
 
 ### Plain scripts
 
@@ -139,26 +216,27 @@ Run them from the app, or manage them from automation with [`byspace script`](/d
   "scripts": {
     "web": {
       "type": "service",
-      "command": "npm run dev -- --port $BYSPACE_PORT",
+      "command": "npm run dev -- --port $PASEO_PORT",
       "port": 3000
     },
     "api": {
       "type": "service",
-      "command": "npm run api -- --port $BYSPACE_PORT"
+      "command": "npm run api -- --port $PASEO_PORT"
     }
   }
 }
 ```
 
-Omit `port` to let BySpace auto-assign one. Bind your process to `$BYSPACE_PORT` rather than hard-coding; each worktree gets a distinct port so multiple copies of the same service coexist.
+Omit `port` to let Paseo allocate one automatically. Bind your server to `$PASEO_PORT` instead of hard-coding a port so each worktree runs its own copy without port collisions.
+
+`paseo.json` has no `healthcheck` field. Paseo automatically monitors every running `service` script by TCP-probing its allocated port every 3 seconds and reports whether the service is healthy or unhealthy in the workspace row and **Scripts** menu.
 
 ### Dynamic port allocation
 
-By default, BySpace asks the OS for an available ephemeral port. Configure a range globally in
-`~/.byspace/config.json` or per project in `byspace.json`:
+By default, Paseo requests an available ephemeral port from the operating system. You can configure an inclusive port range globally in `~/.paseo/config.json` or per project in `paseo.json`:
 
 ```json
-// ~/.byspace/config.json
+// ~/.paseo/config.json
 {
   "worktrees": {
     "servicePorts": { "range": "3000-4000" }
@@ -167,7 +245,7 @@ By default, BySpace asks the OS for an available ephemeral port. Configure a ran
 ```
 
 ```json
-// byspace.json
+// paseo.json
 {
   "worktree": {
     "servicePorts": { "range": "3000-4000" }
@@ -175,10 +253,9 @@ By default, BySpace asks the OS for an available ephemeral port. Configure a ran
 }
 ```
 
-The range is inclusive. A project `servicePorts` block replaces the global block. An explicit
-service `port` always wins over either setting.
+A project `servicePorts` block replaces the global block. An explicit `port` on a service overrides either setting.
 
-For an external allocator, configure `portScript` instead:
+To use an external allocator, configure `portScript` instead:
 
 ```json
 {
@@ -188,39 +265,32 @@ For an external allocator, configure `portScript` instead:
 }
 ```
 
-BySpace runs the executable in the workspace directory with four arguments: service name, workspace
-ID, branch name, and worktree path. Since the script is executed directly without a shell, `portScript` must point to a real executable (such as a compiled binary or a script with a proper shebang line like `#!/bin/bash`) rather than an inline shell command or pipeline. If you need shell evaluation or pipelines, wrap them in a small executable script. A missing branch is passed as an empty string. The same values
-are available as `BYSPACE_SCRIPTNAME`, `BYSPACE_WORKSPACE_ID`, `BYSPACE_BRANCH_NAME`, and
-`BYSPACE_WORKTREE_PATH`. It must print one valid TCP port to stdout. `portScript` wins over `range` in
-the same block. BySpace trusts the external allocator, so the returned port may already be in use, for
-example by a service BySpace will attach to.
+Paseo executes `portScript` directly without a shell in the workspace directory, passing four positional arguments: service name, workspace ID, branch name (empty string if detached), and worktree path. The same values are set in `PASEO_SCRIPTNAME`, `PASEO_WORKSPACE_ID`, `PASEO_BRANCH_NAME`, and `PASEO_WORKTREE_PATH`. Because no shell is invoked, `portScript` must point to a real executable (a compiled binary or a script with a shebang such as `#!/bin/bash`), not an inline shell command or pipeline.
 
-### Opening a service
+The executable must print one valid TCP port to stdout. Within the same block, `portScript` takes precedence over `range`. Paseo trusts the returned port even if it is already in use, such as by an existing service you want to attach to.
 
-A service binds its assigned port on the daemon's host. Open it directly:
+### Public tunnels
 
-```
-http://localhost:<service-port>
-```
-
-The scripts button in the workspace shows the URL and copies it to the clipboard. To reach a service from another device, forward its port through a tunnel (see [connectivity](connectivity.md)).
+Every running service listens on its assigned `http://localhost:<port>`. To expose a running service over HTTPS, open the workspace **Scripts** menu, select **Tunnel**, and pick a registered tunnel provider such as Cloudflare Tunnel or Tailscale Funnel. Paseo tears down the tunnel when you stop or restart the service, when the process exits, or when you archive the workspace.
 
 ### Service-to-service
 
-Services launched from the same workspace see each other's ports. Given `web` and `api` above, each process gets:
+Services started in the same workspace receive each other's local ports and URLs in environment variables. With the `web` and `api` services above, each process receives:
 
-```
-PORT=3000                          # this service's port (also BYSPACE_PORT, WORKSPACE_SCRIPT_PORT)
-BYSPACE_PORT=3000
-BYSPACE_SERVICE_API_PORT=51732
-BYSPACE_SERVICE_WEB_PORT=3000
+```text
+PASEO_PORT=3000                         # this service's port
+PASEO_URL=http://localhost:3000         # this service's local URL
+PASEO_SERVICE_API_PORT=51732
+PASEO_SERVICE_API_URL=http://localhost:51732
+PASEO_SERVICE_WEB_PORT=3000
+PASEO_SERVICE_WEB_URL=http://localhost:3000
 ```
 
-Script names are upper-cased and non-alphanumerics become `_`. Point your frontend at `http://localhost:$BYSPACE_SERVICE_API_PORT` instead of hard-coding a port; the allocation is stable across peer restarts.
+Script names are upper-cased and non-alphanumeric characters become `_`. Point your frontend at `$PASEO_SERVICE_API_URL` instead of hard-coding a port.
 
 ## Terminals
 
-Open terminals automatically when a worktree is created. Useful for tailing logs or leaving a REPL ready to go.
+Configure `worktree.terminals` to open terminals automatically when a worktree is created, such as for tailing logs or keeping a shell ready:
 
 ```json
 {
@@ -235,27 +305,51 @@ Open terminals automatically when a worktree is created. Useful for tailing logs
 
 ## Environment variables
 
-Setup, teardown, scripts, and services all see:
+Setup hooks, teardown hooks, plain scripts, and services all receive:
 
-- `$BYSPACE_SOURCE_CHECKOUT_PATH`, the original repo root
-- `$BYSPACE_WORKTREE_PATH`, the worktree directory
-- `$BYSPACE_BRANCH_NAME`, the worktree's branch
+- `$PASEO_SOURCE_CHECKOUT_PATH`: the original repository root.
+- `$PASEO_WORKTREE_PATH`: the worktree directory.
+- `$PASEO_BRANCH_NAME`: the worktree's branch.
+- `$PASEO_WORKTREE_PORT`: legacy per-worktree port (prefer `$PASEO_PORT` inside services).
 
-Services additionally get:
+Services additionally receive:
 
-- `$PORT` / `$WORKSPACE_SCRIPT_PORT` / `$BYSPACE_PORT`, this service's assigned port
-- `$BYSPACE_SERVICE_<NAME>_PORT`, peer service ports (stable across restarts)
-- `$HOST`, `127.0.0.1` for local-only daemons, `0.0.0.0` when the daemon binds all interfaces
-
-BySpace injects these names for project scripts.
+- `$PASEO_PORT`: this service's assigned port.
+- `$PASEO_URL`: this service's local URL (`http://localhost:<port>`). Use a [public tunnel](#public-tunnels) to reach the service from another machine.
+- `$PASEO_SERVICE_<NAME>_PORT` and `$PASEO_SERVICE_<NAME>_URL`: peer service ports and URLs.
+- `$HOST`: `127.0.0.1` for local-only daemons, or `0.0.0.0` when the daemon binds all interfaces.
 
 ## Manage the workspace
 
+List, run agents in, rename, and archive workspaces with the CLI ([CLI workspace commands](/docs/reference/cli#paseo-workspace)):
+
 ```bash
-byspace workspace ls
-byspace run --workspace <workspace-id> "implement auth"
-byspace workspace rename <workspace-id> "Auth rework"
-byspace workspace archive <workspace-id>
+paseo workspace ls
+paseo run --workspace <workspace-id> "implement auth"
+paseo workspace rename <workspace-id> "Auth rework"
 ```
 
-For the common case, `byspace run --new-workspace worktree --worktree-mode branch-off --new-branch feature/auth --base origin/main "implement auth"` creates both the workspace and its first agent.
+Archiving can delete ignored files even without `--force`. Before running this command, check [what archiving removes](#what-archiving-removes).
+
+```bash
+paseo workspace archive <workspace-id>
+```
+
+To create a worktree-backed workspace and start its first agent session in one command:
+
+```bash
+paseo run \
+  --new-workspace worktree \
+  --worktree-mode branch-off \
+  --new-branch feature/auth \
+  --base origin/main \
+  "implement auth"
+```
+
+### What archiving removes
+
+Paseo removes a worktree directory only if it can verify that it owns the worktree and no active workspace still uses it. Archiving a local workspace or a workspace using a manually created worktree keeps the checkout on disk.
+
+If an owned worktree is due for removal, staged or unstaged changes and untracked files that Git does not ignore block the archive by default. Gitignored files, including files copied by `.worktreeinclude`, can be deleted with the directory even without `--force`.
+
+Use `--force` (`force: true` in the API) to skip archive safety checks and allow deletion of uncommitted changes and untracked files. Ownership and active workspace checks still apply. If teardown or removal fails, the workspace can still be archived. The CLI reports **RETAINED PATH** and **REASON** when it has a reason to report. In JSON output, `removedDirectory` reports whether removal succeeded, and `directoryLeftBehind`, when present, gives the retained path and reason.

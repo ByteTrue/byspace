@@ -15,8 +15,7 @@
     "*.lock",
     "**/*.gen.ts",
     "**/*.gen.tsx",
-    "web/public/schemas/*.json",
-    "web/src/ui/**",
-    "web/src/styles/shadcn-tailwind.css"
+    "**/*.icon/**",
+    "packages/react-native-enriched-markdown/**"
   ]
 }

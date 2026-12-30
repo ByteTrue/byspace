@@ -4,6 +4,9 @@ node_modules/
 # Build outputs
 build/
 dist/
+.next/
+out/
+result
 
 # Environment variables
 .env
@@ -27,9 +30,6 @@ pnpm-debug.log*
 *.swo
 *~
 
-# Stray release-build binaries; the dev build lives in .dev/bin/
-/bin/
-
 # TypeScript
 *.tsbuildinfo
 tsconfig.tsbuildinfo
@@ -46,45 +46,59 @@ coverage/
 test-results/
 **/test-results/
 
-# vitest browser failure screenshots and attachments
-.vitest-screenshots/
-.vitest-attachments/
+# Vercel
+.vercel/
+
+# Expo
+.expo/
 
 # Misc
 *.pem
+.vercel
 
 # Local Claude configuration
 CLAUDE.local.md
 
+# Task CLI
+.tasks/
+
+.debug.conversations/
 .debug/
 .dev/
-.tmp/
-.byspace/
+.paseo/
 .wrangler/
 **/.wrangler/
 **/.tanstack/
 
 # Local agent/tooling artifacts (do not commit)
 PLAN.md
-docs/research/
+.valknut/
+valknut-report.html/
+valknut-report.json/
 **/.playwright-mcp/
-**/.byspace-provider-history/
+**/.paseo-provider-history/
 .claude/settings.local.json
 **/.claude/settings.local.json
 .claude/scheduled_tasks.lock
 .claude/worktrees/
-web/src/protocol/generated/validation/*.aot.ts
+.plans/
+packages/server/src/server/fixtures/dictation/dictation-debug-largest.wav
+packages/server/src/server/fixtures/dictation/dictation-debug-largest.transcript.txt
+packages/protocol/src/generated/validation/*.aot.ts
+packages/protocol/src/generated/validation/ws-outbound-schema-metadata.ts
+packages/protocol/src/generated/validation/message-defaults.ts
+packages/protocol/codegen/generated/
+packages/highlight/src/generated/
 
 /artifacts
+packages/desktop/.cache/
+packages/desktop/src-tauri/resources/managed-runtime/
+app.json
 
-# Go single-binary build & embedded web assets
-/byspace
-!/build/
-/build/*
-!/build/darwin/
-!/build/windows/
-# `go build ./workers/relay/` without -o drops this in the repo root.
-/relay
-!internal/webui/dist/
-internal/webui/dist/*
-!internal/webui/dist/.keep
+# Heap snapshots dumped by --heapsnapshot-near-heap-limit; keep them for debugging.
+*.heapsnapshot
+
+# Project-local Serena configuration and memories.
+.serena/
+
+!packages/app/gpui/app.json

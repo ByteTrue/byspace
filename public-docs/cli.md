@@ -1,351 +1,185 @@
 ---
+title: The CLI
+description: Target daemons, workspaces, and agents from the terminal, format machine-readable output, and script multi-agent workflows with the Paseo CLI.
+nav: The CLI
+order: 30
+category: Automate
+---
 
-title: CLI reference
-description: "BySpace CLI reference: manage projects, workspaces, agents, scripts, schedules, daemons, and permissions from your terminal."
-nav: CLI reference
-order: 35
-category: Orchestration
+# The CLI
 
-# CLI reference
+`paseo` is the command-line interface to a Paseo daemon. Use it to run and monitor agents from a terminal, write shell scripts, and let coding agents orchestrate other agents.
 
-The BySpace CLI lets you manage agents from your terminal. It's the same interface exposed by the daemon's API, so anything you can do in the app you can do from the command line.
-
-> **Agent orchestration:** You can tell coding agents to use the BySpace CLI to spawn and manage other agents. BySpace recognizes the calling agent (`BYSPACE_AGENT_ID`), so a worker started by an agent becomes its subagent, in its workspace unless you name another.
-
-## Quick reference
+Running `paseo` with no arguments starts onboarding (`paseo onboard`). Passing an existing directory path such as `paseo .` or `paseo ~/dev/my-app` opens that directory in Paseo Desktop. Run `paseo --help` or `paseo <command> --help` for inline usage, or use the [CLI commands reference](/docs/reference/cli) for every command and flag.
 
 ```bash
-byspace run "fix the tests"            # Start an agent
-byspace ls                             # List running agents
-byspace attach <id>                    # Stream agent output
-byspace send <id> "also fix linting"   # Send follow-up task
-byspace logs <id>                      # View agent timeline
-byspace stop <id>                      # Stop an agent
+paseo ls                                        # List active agents
+paseo run --provider codex "fix the flaky test" # Start an agent and wait for it
+paseo logs <agent-id> --tail 20                 # Read curated timeline output
+paseo status                                    # Check local daemon status
 ```
 
-## Provider diagnostics
+## Context and targets
 
-Ask the daemon to inspect the provider environment it actually uses:
+Every daemon-connected command resolves a target daemon, a workspace when needed, and any resource identifiers you pass on the command line.
+
+### Selecting a daemon
+
+Pass the [global options](/docs/reference/cli#global-options) `--home <path>` or `--host <target>` before or after the command name to choose which daemon runs the command. When you omit both flags, the CLI checks `PASEO_HOME` and `PASEO_HOST`, then falls back to `~/.paseo`.
+
+| Selectors                                   | Daemon targeted                                             |
+| ------------------------------------------- | ----------------------------------------------------------- |
+| `--home <path>`                             | Local daemon home, overriding `PASEO_HOME` and `PASEO_HOST` |
+| `--host <target>`                           | Explicit endpoint, overriding `PASEO_HOME` and `PASEO_HOST` |
+| Both flags or conflicting duplicate flags   | Fails with `TARGET_AMBIGUOUS`                               |
+| Only `PASEO_HOME` or only `PASEO_HOST`      | The configured local home or endpoint                       |
+| Both `PASEO_HOME` and `PASEO_HOST`, no flag | Fails with `TARGET_AMBIGUOUS`                               |
+| Neither flag nor environment variable       | Default local home, `~/.paseo`                              |
+
+Local-only commands (`onboard`, `start`, `daemon run`, `daemon config`, and `daemon set-password`) reject `--host` and ignore `PASEO_HOST`.
+
+The `--host` option and `PASEO_HOST` accept any standard Paseo daemon endpoint:
+
+| Endpoint format             | Example                                      |
+| --------------------------- | -------------------------------------------- |
+| `host:port`                 | `devbox:6767` or `100.64.0.12:6767`          |
+| `ws://` or `wss://`         | `wss://paseo.example.com/ws`                 |
+| Unix socket or Windows pipe | `/run/paseo/daemon.sock` or `\\.\pipe\paseo` |
+| `ssh://`                    | `ssh://deploy@build-box?daemonPort=6767`     |
+| Relay pairing offer URL     | `https://app.paseo.sh/#offer=...`            |
+
+Relay pairing connections allow up to 90 seconds for the initial handshake. If the target daemon requires authentication under its [access and permissions](/docs/server/access-and-permissions) configuration, set `PASEO_PASSWORD` in your environment or add `?password=...` to an `ssh://` URI. Local commands targeting `--home` connect over the user-private owner IPC socket and do not require `PASEO_PASSWORD`.
+
+### Workspace placement
+
+When you run `paseo run`, the CLI picks the target workspace in this order:
+
+1. `--new-workspace local|worktree` creates a separate local or worktree-backed workspace for the run, overriding `PASEO_AGENT_ID` and `PASEO_WORKSPACE_ID` (cannot be combined with `--workspace`).
+2. `--workspace <id>` selects an existing workspace explicitly.
+3. `PASEO_AGENT_ID`, validated against the target daemon: when an agent running inside Paseo invokes `paseo run` against its own daemon without `--new-workspace` or `--workspace`, the new agent starts as its subagent in the caller's workspace. Passing `--workspace <id>` or `--new-workspace` places that subagent in the requested workspace while keeping its parent link. If the command targets a different daemon via `--host` or `--home`, `PASEO_AGENT_ID` does not match on that daemon and is ignored.
+4. `PASEO_WORKSPACE_ID`, set inside workspace terminals and agent sessions to the current workspace ID.
+5. Otherwise, `paseo run` creates a new local workspace for `--cwd` (or the current directory).
+
+Workspace-scoped commands such as `paseo script` and `paseo terminal` accept `--workspace <id>` to disambiguate directories that hold multiple workspaces. `paseo workspace setup`, `rename`, and `archive` take the workspace ID as a positional argument.
+
+### Resolving IDs
+
+Identifier matching depends on the resource type:
+
+- **Agents**: match a full UUID, an unambiguous case-insensitive ID prefix, or an exact or partial agent title. Ambiguous prefixes or titles fail without making changes.
+- **Terminals**: match an exact terminal ID, an unambiguous case-insensitive ID prefix, or an exact or partial terminal name. For an ID that starts with `trm_`, the prefix may be left out.
+- **Connected hosts (`paseo host`)**: require the exact `registrationId` (such as `hst_...`), never the host label.
+- **Workspaces, projects, schedules, and usage reports**: require the exact ID returned by their `ls` or `create` commands.
+
+Titles and labels can change or collide, so scripts should capture and pass full IDs.
+
+## Machine-readable output and scripting
+
+Most commands print human-readable tables by default. Use the global output flags to produce stable data for shell scripts and pipelines:
+
+| Flag                               | Behavior                                  |
+| ---------------------------------- | ----------------------------------------- |
+| `-o, --format <table\|json\|yaml>` | Select output format (`table` by default) |
+| `--json`                           | Alias for `--format json`                 |
+| `-q, --quiet`                      | Print minimal output (resource IDs only)  |
+| `--no-headers`                     | Omit header rows from table output        |
+| `--no-color`                       | Disable ANSI color codes                  |
+
+To enforce structured output from an agent run, pass `--output-schema` to `paseo run` with either a JSON Schema file path or an inline JSON Schema object. The command prints only the validated JSON payload to stdout and cannot be combined with `--no-wait`.
+
+Capture an agent ID, wait for completion, verify that it reached `idle`, and inspect the result:
 
 ```bash
-byspace provider diagnostic claude
-byspace provider diagnostic codex --json
-byspace --host devbox:6777 provider diagnostic opencode
+agent_id=$(paseo run --provider codex --no-wait -q --title api-tests "run the API test suite and fix failures")
+status=$(paseo wait "$agent_id" --json | jq -r '.status')
+if [ "$status" = "idle" ]; then
+  paseo logs "$agent_id" --tail 10
+else
+  echo "Agent stopped with status: $status" >&2
+  exit 1
+fi
 ```
 
-The diagnostic includes the configured command, daemon `PATH` and shell, matching binaries, resolved path, version, model count, and provider status. Use the global `--host` option for a remote daemon. This is the same diagnostic shown under **Settings → your host → Providers → provider → Diagnostic**.
-
-## Running agents
-
-Use `byspace run` to start a new agent with a task:
+Stream live timeline entries as newline-delimited JSON (NDJSON):
 
 ```bash
-byspace run "implement user authentication"
-byspace run --provider codex "refactor the API layer"
-byspace run --background "run the focused test suite"
-byspace run --new-workspace worktree --worktree-mode branch-off --new-branch feature/x --base origin/main "implement feature X"
-byspace run --workspace <workspace-id> "review the current diff"
-byspace run --output-schema schema.json "extract release notes"
-byspace run --output-schema '{"type":"object","properties":{"summary":{"type":"string"}},"required":["summary"]}' "summarize release notes"
+paseo attach "$agent_id" --json | jq -r '.type'
+paseo logs "$agent_id" -f --json | jq -c 'select(.type == "tool_call")'
 ```
 
-From a human shell, a bare `byspace run` creates a new local workspace for the current directory. Use `--workspace <id>` to add the agent to an existing workspace, or `--new-workspace local|worktree` to explicitly create a separate workspace for the run.
+In streaming JSON mode, status notices go to stderr so stdout stays valid NDJSON.
 
-Worktree creation accepts `--worktree-mode branch-off|checkout-branch|checkout-pr` plus the matching `--new-branch`/`--base`, `--branch`, or `--pr-number`/`--forge` options. Use `--worktree-slug` to choose the managed directory slug.
-
-When an existing BySpace agent runs the same command, BySpace recognizes it through `BYSPACE_AGENT_ID`. Without explicit placement, the new agent becomes its subagent in the same workspace. `--workspace` can place that subagent elsewhere without changing its parent.
-
-Use `--output-schema` to return only matching JSON output. You can pass a schema file path or an inline JSON schema object. This mode cannot be used with `--background`.
-
-By default, `byspace run` waits for completion. Use `--background` to return immediately while the agent keeps running.
-
-## Projects
-
-Register the current directory as a project, then list the projects known to the daemon:
+Validate a structured verdict in a loop:
 
 ```bash
-cd ~/dev/my-app
-byspace project create
-byspace project ls
+verdict=$(paseo run --provider claude \
+  --output-schema '{"type":"object","properties":{"passed":{"type":"boolean"},"summary":{"type":"string"}},"required":["passed","summary"],"additionalProperties":false}' \
+  "verify that all unit tests pass and summarize any remaining failures")
+
+echo "$verdict" | jq -e '.passed == true' >/dev/null
 ```
 
-Use the project ID from `byspace project ls` to rename, reset, or delete a project:
+## Exit codes
+
+| Code                 | Meaning                                                                                                                                                                                   |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`                  | Command succeeded. `paseo usage` also exits `0` when individual usage reports are unavailable or failed.                                                                                  |
+| `1`                  | Command failed because of invalid arguments, an ambiguous or missing target, an unreachable daemon, or a blocked action such as `PROJECT_REMOVE_BLOCKED` or a non-forced archive warning. |
+| `2`                  | A non-interactive [`paseo auth`](/docs/reference/cli#paseo-auth) call requires prompt input or cancellation arrived after the host admitted a credential save.                            |
+| `130`                | An interactive [`paseo auth`](/docs/reference/cli#paseo-auth) login or method chooser was cancelled with Ctrl-C.                                                                          |
+| Supervisor exit code | `paseo daemon run` stays attached in the foreground and exits with the supervisor process's exit code.                                                                                    |
+
+Errors are written to stderr. Commands that use the structured error renderer format errors as JSON when `--json` is set, while commands such as `paseo attach` write plain-text errors. Commands handle closed stdout pipes (`EPIPE`, such as `paseo ls | head -n 1`) cleanly without raising an uncaught error.
+
+## Common workflows
+
+### Run an agent and wait for completion
+
+Use [`paseo run`](/docs/reference/cli#paseo-run) to start an agent with a chosen provider and model, [`paseo wait`](/docs/reference/cli#paseo-wait) with `--json` to verify the agent reached `idle` (rather than `permission`, `timeout`, or `error`), and `paseo logs` to inspect its final output:
 
 ```bash
-byspace project rename <project-id> "My app"
-byspace project rename <project-id> --reset
-byspace project delete <project-id>
+agent_id=$(paseo run --provider codex/gpt-5.4 --no-wait -q "audit error handling in src/api")
+status=$(paseo wait "$agent_id" --timeout 300 --json | jq -r '.status')
+if [ "$status" = "idle" ]; then
+  paseo logs "$agent_id" --tail 20
+else
+  echo "Agent stopped with status: $status" >&2
+  exit 1
+fi
 ```
 
-`--reset` restores the name derived from the project directory. Deleting a project archives its active workspaces and removes the project from BySpace. It does not delete the project directory.
+### Launch work in an isolated worktree
 
-For a local daemon, `byspace project create [path]` defaults to the current directory and resolves relative paths on the CLI machine. When you use the global `--host` option or `BYSPACE_HOST`, provide a path that the target daemon can access:
-
-```bash
-byspace --host devbox:6777 project create /srv/repos/api
-```
-
-The remote daemon interprets that path on its own machine. See [Workspaces](/docs/workspaces) for how projects group working directories and sessions.
-
-## Workspaces
-
-Create a workspace independently when you want to prepare its files before starting an agent:
+Use [`paseo workspace`](/docs/reference/cli#paseo-workspace) to create a worktree-backed workspace from `origin/main` so an agent edits files without touching your active branch, then launch it inside that workspace with [`paseo run`](/docs/reference/cli#paseo-run):
 
 ```bash
-byspace workspace create --isolation local --path ~/dev/my-app --title main
-
-byspace workspace create \
+ws_id=$(paseo workspace create \
   --isolation worktree \
   --path ~/dev/my-app \
   --mode branch-off \
-  --new-branch feature/auth \
-  --worktree-slug feature-auth \
-  --base origin/main
+  --new-branch feat/oauth-cleanup \
+  --base origin/main \
+  -q)
 
-byspace workspace create \
-  --isolation worktree \
-  --path ~/dev/my-app \
-  --mode checkout-branch \
-  --branch feature/existing \
-  --worktree-slug existing-copy
-
-byspace workspace create \
-  --isolation worktree \
-  --path ~/dev/my-app \
-  --mode checkout-pr \
-  --pr-number 2186
+paseo run --provider codex --workspace "$ws_id" "simplify OAuth token validation and run focused tests"
 ```
 
-Then list, use, rename, or archive it:
+### Target a remote host over SSH
+
+Target a remote [`paseo daemon`](/docs/reference/cli#paseo-daemon) directly over SSH, or register it as a persistent connected host on your local daemon with [`paseo host`](/docs/reference/cli#paseo-host):
 
 ```bash
-byspace workspace ls
-byspace run --workspace <workspace-id> "implement authentication"
-byspace workspace rename <workspace-id> "Auth rework"
-byspace workspace rename <workspace-id> --reset   # back to the branch or directory name
-byspace workspace archive <workspace-id>
+paseo --host ssh://deploy@build-box ls
+paseo host add ssh://deploy@build-box --label build-box --meta role=ci
+paseo host ls --json
 ```
 
-If a managed worktree has uncommitted changes, archive stops before deleting them. Pass `--force` to `byspace workspace archive` or `byspace worktree archive` only if you are ready to discard those changes. If the directory remains after a successful archive, the CLI reports the path and reason.
+### Schedule a recurring task and manage access
 
-Add `--forge <name>` to PR checkout when BySpace cannot infer the forge from the source checkout. See [Git worktrees](/docs/worktrees) for setup hooks and services.
-
-## Terminals
-
-Use the workspace ID when multiple workspaces share a directory:
+Use [`paseo schedule`](/docs/reference/cli#paseo-schedule) to launch a fresh agent every 30 minutes, or use [`paseo access`](/docs/reference/cli#paseo-access) to lock down daemon access with paired device credentials:
 
 ```bash
-byspace terminal create --workspace <workspace-id> --name Development
-byspace terminal ls --workspace <workspace-id> --json
-byspace terminal send-keys <terminal-id> -l "echo ready"
-byspace terminal send-keys <terminal-id> Enter
-byspace terminal capture <terminal-id>
-byspace terminal kill <terminal-id>
+paseo schedule create --every 30m --provider codex --cwd ~/dev/my-app "Check CI status and summarize failures"
+paseo access enable
+paseo access invite --account Alex --role collaborator --expires 2h
 ```
-
-Creation defaults to the workspace directory. Add `--cwd <absolute-path>` to change the process directory while keeping that workspace as the owner. Unknown and archived workspace IDs fail.
-
-Without `--workspace`, creation opens the project at `--cwd` or the current directory and reuses its oldest active workspace. Listing without `--workspace` filters by `--cwd` or the current directory and can include multiple workspaces. `ls --all` lists every terminal on the host and cannot be combined with directory or workspace filters.
-
-Create and list results include `id`, `name`, `cwd`, and `workspaceId`. Use `--json` for structured output and the global `--host` option to target another daemon.
-
-## Workspace scripts
-
-List, start, and stop the scripts configured in a workspace's `byspace.json` :
-
-```bash
-byspace script ls
-byspace script start web
-byspace script stop web
-```
-
-By default, BySpace selects the workspace whose directory is the current directory. Pass `--cwd <path>` to select a different directory, or `--workspace <workspace-id>` when a directory has multiple workspaces. Use the global `--host` option to target another daemon. These commands also accept standard output options such as `--json`.
-
-The output includes each script's lifecycle and supervised terminal ID. Services also include their assigned port, proxy URL, and health. See [Git worktrees](/docs/worktrees#scripts-and-services) for `byspace.json` configuration.
-
-## Listing agents
-
-````bash
-byspace ls                    # Non-archived agents in active workspaces
-byspace ls -a                 # Also include archived agents
-byspace ls -g                 # Non-archived agents across all workspaces
-byspace ls -a -g --json       # All agents, including archived, as JSON```
-
-## Streaming output
-
-Use `byspace attach` to stream an agent's output in real-time:
-
-```bash
-byspace attach abc123   # Attach to agent (Ctrl+C to detach)
-````
-
-Agent IDs can be shortened, `abc` works if it's unambiguous.
-
-## Sending messages
-
-Send follow-up tasks to a running or idle agent:
-
-Use the recipient's agent ID from `byspace ls`, or [copy it from the agent's tab](/docs/orchestration-workflows#send-a-prompt-to-another-agent).
-
-```bash
-byspace send <id> "now run the tests"
-byspace send <id> --image screenshot.png "what's wrong here?"
-byspace send <id> --no-wait "queue this task"
-```
-
-## Viewing logs
-
-```bash
-byspace logs <id>                  # Full timeline
-byspace logs <id> -f               # Follow (streaming)
-byspace logs <id> --tail 10        # Last 10 entries
-byspace logs <id> --filter tools   # Only tool calls
-```
-
-## Waiting for agents
-
-Block until an agent finishes its current task:
-
-```bash
-byspace wait <id>
-byspace wait <id> --timeout 60   # 60 second timeout
-```
-
-Useful in scripts or when one agent needs to wait for another.
-
-## Schedules
-
-Run an agent on a cron schedule. The CLI also accepts simple cadence presets and compiles them to cron. See [Schedules from the CLI](/docs/schedules-cli) for the full reference.
-
-```bash
-byspace schedule create --every 30m --cwd ~/dev/my-app "Continue the refactor and leave a note."
-byspace schedule ls
-byspace schedule pause <id>
-```
-
-## Permissions
-
-Agents may request permission for certain actions. Manage these from the CLI:
-
-```bash
-byspace permit ls                # List pending requests
-byspace permit allow <id>        # Allow all pending for agent
-byspace permit deny <id> --all   # Deny all pending
-```
-
-## Agent modes
-
-Change an agent's operational mode (provider-specific):
-
-```bash
-byspace agent mode <id> --list   # Show available modes
-byspace agent mode <id> bypass   # Set bypass mode
-byspace agent mode <id> plan     # Set plan mode
-byspace agent detach <id>        # Make a subagent top-level
-```
-
-Detaching is an explicit lifecycle action, not a creation flag. The agent keeps running; only its relationship to its parent changes.
-
-## Daemon management
-
-```bash
-byspace                            # Run the daemon in this terminal; the executable is the daemon
-byspace daemon start               # Make sure the daemon is running, then return
-byspace daemon status              # Check status, including an update installed and waiting for a restart
-byspace reload                     # Reload config.json (top-level alias)
-byspace daemon reload              # Reload config.json
-byspace restart                    # Restart now, without waiting for an idle moment (top-level alias)
-byspace daemon stop                # Stop the daemon
-byspace web [link]                 # Open the running daemon's web UI, optionally at a deep link
-byspace update                     # Install the newest release for the running daemon
-byspace update check               # Report what is available and install nothing
-```
-
-Running the executable is the daemon, so `byspace` and `byspace daemon start` produce the same process; the only difference between a laptop and a server is whether a tray is shown. Starting never opens the web UI. A second launch for the same home reports the running daemon's pid and address and exits.
-
-Reload validates the whole file, applies runtime-safe changes, and reports `appliedPaths`, `restartRequiredPaths`, and `overrideControlledPaths`. A setting that needs a restart is scheduled for the next idle moment; human output says so, and names `byspace restart` for applying it now. Use `--json` or `--format yaml` for the structured result. Run `byspace --host <target> reload` to reload a remote daemon's own configuration file. An older host that does not support reload returns an update-host error.
-
-`byspace onboard` writes a working configuration in one step: `--relay` enables the official Relay endpoint, `--relay-endpoint <address>` adds or updates a self-hosted endpoint and enables it, `--no-relay` disables every endpoint, and `--web-origin <url>` sets the canonical Web base URL that Pairing links open. Running it again with one flag changed updates that setting without replacing the rest of the Relay endpoint list.
-
-An update installs the new executable and never restarts on its own: the daemon restarts into it as soon as nothing is busy. See [Updates](/docs/updates).
-
-Use `BYSPACE_HOME` to run multiple isolated daemon instances.
-
-## MCP Hub
-
-```bash
-byspace mcp-hub config           # Print the MCP server entry for this host's MCP Hub
-byspace mcp-hub serve            # Run the MCP Hub as an MCP server over stdio
-```
-
-`config` prints the same entry as **Copy MCP server entry** in **Settings → your host → MCP Hub**, with a description of the capabilities that are on. `serve` is the command that entry runs: your agent starts it and talks MCP over stdin and stdout, so you don't run it by hand. Both read `BYSPACE_HOME` to find the Hub's settings. See [MCP Hub](/docs/mcp-hub).
-
-## Connecting to a remote daemon
-
-The global `--host` option accepts a host-port, `tcp://`, `ws://`/`wss://`, Unix socket, `pipe://`/Windows pipe, `ssh://` (username, SSH port, and `daemonPort`), or a Pairing link, the same `https://app.byspace.cc.cd/#offer=...` link the mobile app uses for QR pairing. Relay Pairing links (v2 or v3 `routeId` with `minimumSecurityMode`) connect through the Relay endpoint embedded in the link with the daemon key pinned and end-to-end encryption, so you can drive a daemon on another machine without exposing it to the network.
-
-Get a Pairing link from the daemon you want to control:
-
-```bash
-byspace pair                  # prints one QR code and Pairing link per enabled Relay endpoint
-byspace pair --no-qr          # prints only the links
-byspace pair --relay home     # filters enabled Relay endpoints by label or address
-```
-
-Each enabled Relay endpoint produces its own Pairing link, carrying the daemon identity, that endpoint's address and TLS setting, and its label. `byspace pair` prints links for the daemon as it is configured and does not enable the relay. Relay is off for new installations: enable the official endpoint in **Settings → your host → Relay** or with `byspace onboard --relay`, or add a self-hosted endpoint with `byspace onboard --relay-endpoint <address>`. Relay pairing is end-to-end encrypted. See [Security](/docs/security).
-
-Use it from anywhere:
-
-```bash
-byspace --host 'https://app.byspace.cc.cd/#offer=eyJ2IjoyLC...' ls
-byspace --host "$OFFER_URL" run "fix the failing tests"
-```
-
-You can also set it once via `BYSPACE_HOST` instead of passing `--host` on every command. An explicit flag overrides the environment variable.
-
-## Multi-agent workflows
-
-The CLI is designed to be used by agents themselves. You can instruct an agent to spawn sub-agents for parallel work:
-
-```bash
-# Agent A spawns Agent B and waits for it
-agent_id=$(byspace run --background --quiet --title api-agent "implement the API")
-byspace wait "$agent_id"
-byspace logs "$agent_id" --tail 5
-```
-
-Because Agent A's ID is present in the environment, Agent B is created as its subagent in the same workspace unless `--workspace` is specified.
-
-Simple implement + verify loop:
-
-```bash
-# Requires jq
-while true; do
-  byspace run --provider codex "make the tests pass" >/dev/null
-
-  verdict=$(byspace run --provider claude --output-schema '{"type":"object","properties":{"criteria_met":{"type":"boolean"}},"required":["criteria_met"],"additionalProperties":false}' "ensure tests all pass")
-  if echo "$verdict" | jq -e '.criteria_met == true' >/dev/null; then
-    echo "criteria met"
-    break
-  fi
-done
-```
-
-This pattern enables hierarchical task decomposition, a lead agent can break down work, delegate to specialists, and synthesize results.
-
-## Output formats
-
-Most commands support multiple output formats for scripting:
-
-```bash
-byspace ls --json                # JSON output
-byspace ls --format yaml         # YAML output
-byspace ls -q                    # IDs only (quiet)
-```
-
-## Global options
-
-- `--host <target>`, connect to a different daemon (`host:port`, `tcp://`, `ws(s)://`, Unix socket, `pipe://`, `ssh://`, or `https://app.byspace.cc.cd/#offer=...` for relay). See [Connecting to a remote daemon](#connecting-to-a-remote-daemon).
-- `--json`, JSON output
-- `-q, --quiet`, minimal output
-- `--no-color`, disable colors
