@@ -71,6 +71,28 @@ function input(overrides: Partial<BuildDiffDocumentModelInput> = {}): BuildDiffD
 }
 
 describe("diff document model", () => {
+  it("colors raw Git additions and deletions using the current syntax palette", () => {
+    const base = input({ viewportWidth: 390 });
+    for (const keyword of ["darkviolet", "plum"]) {
+      const model = buildDiffDocumentModel({
+        ...base,
+        palette: { ...base.palette, syntax: { keyword } },
+      });
+      expect(
+        model.rows.slice(1).map(
+          (row) =>
+            row.kind === "line" && {
+              type: row.cells[0]?.type,
+              firstToken: row.cells[0]?.tokens[0],
+            },
+        ),
+      ).toEqual([
+        { type: "remove", firstToken: { start: 0, end: 5, color: keyword } },
+        { type: "add", firstToken: { start: 0, end: 5, color: keyword } },
+      ]);
+    }
+  });
+
   it("materializes only visible rows of a large file while preserving full horizontal extent", () => {
     const source = file("large.ts");
     source.hunks[0]!.lines = Array.from({ length: 1000 }, (_, index) => ({

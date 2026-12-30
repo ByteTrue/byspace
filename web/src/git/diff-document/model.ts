@@ -7,6 +7,7 @@ import {
   type SplitDiffDisplayLine,
 } from "@/git/diff-layout";
 import { compactHighlightTokens } from "@/git/diff-rendering";
+import { checkoutDiffLineTokens } from "@/git/diff-highlight";
 import { getInlineReviewThreadState, getSplitInlineReviewThreadState } from "@/review/geometry";
 import { advancesFor } from "./text-measurement";
 import type {
@@ -303,12 +304,14 @@ function materializeCells(
   );
   return cells.map((cell) => {
     if (!cell || cell.fragments.length > 0) return cell;
-    const sourceLine =
-      file.hunks[cell.sourceIdentity.hunkIndex]!.lines[cell.sourceIdentity.lineIndex]!;
+    const { hunkIndex, lineIndex } = cell.sourceIdentity;
     return measureCell({
       source: {
         ...cell,
-        tokenText: cell.type === "header" ? [] : compactHighlightTokens(sourceLine.tokens ?? []),
+        tokenText:
+          cell.type === "header"
+            ? []
+            : compactHighlightTokens(checkoutDiffLineTokens(file, hunkIndex, lineIndex) ?? []),
       },
       availableWidth,
       input,

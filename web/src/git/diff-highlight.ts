@@ -1,7 +1,41 @@
 import { isLanguageSupported } from "@/highlight/parsers";
 import type { HighlightToken } from "@/highlight/types";
-import { extensionFromPath, tokenizeToLines } from "@/highlight/cache";
+import { extensionFromPath, MAX_HIGHLIGHT_CHARS, tokenizeToLines } from "@/highlight/cache";
+import type { ParsedDiffFile } from "@/protocol/messages";
 import type { DiffLine } from "@/tool-calls/tool-call-parsers";
+
+const checkoutHunkTokens = new WeakMap<ParsedDiffFile, Map<number, DiffLine[]>>();
+
+// Git delivers raw source lines. Highlight one hunk at a time so a gap between
+// hunks cannot carry an open comment or string into unrelated source.
+export function checkoutDiffLineTokens(file: ParsedDiffFile, hunkIndex: number, lineIndex: number) {
+  const hunk = file.hunks[hunkIndex]!;
+  const source = hunk.lines[lineIndex]!;
+  if (source.type === "header" || source.tokens) return source.tokens;
+
+  let hunks = checkoutHunkTokens.get(file);
+  if (!hunks) {
+    hunks = new Map();
+    checkoutHunkTokens.set(file, hunks);
+  }
+  let lines = hunks.get(hunkIndex);
+  if (!lines) {
+    const ext = extensionFromPath(file.path);
+    const length = hunk.lines.reduce((sum, line) => sum + line.content.length + 1, 0);
+    lines =
+      ext && isLanguageSupported(`x.${ext}`) && length <= MAX_HIGHLIGHT_CHARS
+        ? highlightDiffLines(
+            hunk.lines.map(({ type, content }) => ({
+              type,
+              content: diffLinePrefix({ type, content }) + content,
+            })),
+            file.path,
+          )
+        : [];
+    hunks.set(hunkIndex, lines);
+  }
+  return lines[lineIndex]?.tokens;
+}
 
 // The leading diff marker glyph for a line. The code on the line is the content
 // with this prefix removed; we render the glyph separately so token colors
