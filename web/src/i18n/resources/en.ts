@@ -3613,6 +3613,15 @@ export const en = {
         },
       },
       configRead: {
+        missing:
+          "config.json is missing. Restore the current Host configuration before retrying. Check for revoked access first.",
+        empty: "config.json is empty. Repair it on the Host, check access settings and retry.",
+        unreadable:
+          "The Host cannot read config.json. Check the file and its permissions, then retry.",
+        malformed: "Repair the JSON structure in config.json on the Host, then retry.",
+        auth: "Check the password hash in config.json on the Host. Repair the authentication settings and retry.",
+        version:
+          "The Host cannot read this version of config.json. Check the configuration version before retrying.",
         loading: "Loading settings...",
         loadErrorTitle: "Unable to load these settings",
         loadErrorHint:

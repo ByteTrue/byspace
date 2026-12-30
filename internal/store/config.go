@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/ByteTrue/byspace/internal/home"
 )
@@ -15,6 +16,8 @@ import (
 type ConfigStore struct {
 	*storeCore
 	store *Store
+	// Once a config exists, losing it must not look like first launch.
+	configSeen atomic.Bool
 }
 
 // daemonPasswordHashKey is the config field that holds the bcrypt hash.
@@ -45,19 +48,23 @@ func publicDaemonConfig(cfg map[string]any) map[string]any {
 // LoadDaemonConfigChecked distinguishes a failed reload read from a valid
 // configuration with no overrides. Keep authentication material private.
 func (s *ConfigStore) LoadDaemonConfigChecked() (map[string]any, error) {
+	cfg, _, err := s.LoadDaemonConfigWithPassword()
+	return cfg, err
+}
+
+// LoadDaemonConfigWithPassword reads one generation for startup and reload.
+// The hash must stay separate from every public view.
+func (s *ConfigStore) LoadDaemonConfigWithPassword() (map[string]any, string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	disk, err := readDaemonConfigDisk(s.homeDir)
+	disk, err := s.readDaemonConfigDisk()
 	if err != nil {
-		return nil, err
-	}
-	if raw, found := disk["daemon"]; found {
-		if _, ok := raw.(map[string]any); !ok {
-			return nil, errors.New("daemon must be an object")
-		}
+		return nil, "", err
 	}
 	cfg := daemonConfigFromDisk(disk)
-	return publicDaemonConfig(cfg), nil
+	auth, _ := cfg["auth"].(map[string]any)
+	hash, _ := auth[daemonPasswordHashKey].(string)
+	return publicDaemonConfig(cfg), hash, nil
 }
 
 // PersistedListenAddr returns the saved `daemon.listen`, or "" when the home carries none.
@@ -76,25 +83,61 @@ func (s *ConfigStore) PersistedListenAddr() string {
 func (s *ConfigStore) loadDaemonConfigRaw() map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	disk, err := readDaemonConfigDisk(s.homeDir)
+	disk, err := s.readDaemonConfigDisk()
 	if err != nil {
 		return daemonConfigDefaults()
 	}
 	return daemonConfigFromDisk(disk)
 }
 
-// readDaemonConfigDisk distinguishes an absent config from a damaged one. Read-only callers can
-// keep their historical defaults fallback, but a write must never replace malformed JSON with them.
-func readDaemonConfigDisk(homeDir string) (map[string]any, error) {
+// ConfigReadError carries a fixed, safe reason for the Settings recovery prompt.
+type ConfigReadError string
+
+func (e ConfigReadError) Error() string {
+	reason := string(e)
+	switch e {
+	case "auth":
+		reason = "invalid authentication settings"
+	case "version":
+		reason = "unsupported version"
+	}
+	return "config.json: " + reason + ". Check file permissions and repair the configuration on the Host before retrying."
+}
+
+// Check the same file under the writer lock before merging any edits. Never
+// recover authentication from a backup, which may predate a revocation.
+func (s *ConfigStore) readDaemonConfigDisk() (map[string]any, error) {
+	path := filepath.Join(s.homeDir, home.ConfigFilename)
 	var disk map[string]any
-	if err := home.ReadJSONFile(filepath.Join(homeDir, home.ConfigFilename), &disk); err != nil {
+	if err := home.ReadJSONFile(path, &disk); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if _, statErr := os.Lstat(path); !errors.Is(statErr, os.ErrNotExist) {
+				return nil, ConfigReadError("unreadable")
+			}
+			if s.configSeen.Load() {
+				return nil, ConfigReadError("missing")
+			}
 			return map[string]any{}, nil
 		}
-		return nil, err
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
+			return nil, ConfigReadError("unreadable")
+		}
+		if info, statErr := os.Stat(path); statErr == nil && info.Size() == 0 {
+			return nil, ConfigReadError("empty")
+		}
+		return nil, ConfigReadError("malformed")
 	}
-	if disk == nil {
-		return nil, fmt.Errorf("parse %s: expected a JSON object", home.ConfigFilename)
+	s.configSeen.Store(true)
+	if version, present := disk["version"]; present && version != float64(1) {
+		return nil, ConfigReadError("version")
+	}
+	daemon, ok := disk["daemon"].(map[string]any)
+	if _, present := disk["daemon"]; disk == nil || present && !ok {
+		return nil, ConfigReadError("malformed")
+	}
+	if !validDaemonAuth(disk) || !validDaemonAuth(daemon) {
+		return nil, ConfigReadError("auth")
 	}
 	return disk, nil
 }
@@ -237,7 +280,7 @@ func (s *ConfigStore) SaveDaemonConfigChecked(patch map[string]any) (map[string]
 		return nil, fmt.Errorf("lock daemon config: %w", err)
 	}
 	defer unlock()
-	disk, err := readDaemonConfigDisk(s.homeDir)
+	disk, err := s.readDaemonConfigDisk()
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +315,6 @@ func (s *ConfigStore) SaveDaemonConfigChecked(patch map[string]any) (map[string]
 		cur["app"] = map[string]any{"baseUrl": appBaseURL}
 	}
 
-	cfgPath := filepath.Join(s.homeDir, home.ConfigFilename)
 	if _, ok := disk["version"]; !ok {
 		disk["version"] = 1
 	}
@@ -365,14 +407,18 @@ func (s *ConfigStore) SaveDaemonConfigChecked(patch map[string]any) (map[string]
 		disk["agents"] = agents
 	}
 
-	if err := writeDaemonConfigDisk(cfgPath, disk); err != nil {
+	if err := s.writeDaemonConfigDisk(disk); err != nil {
 		return nil, err
 	}
 	return cur, nil
 }
 
-func writeDaemonConfigDisk(path string, disk map[string]any) error {
-	return home.WriteJSONFile(path, disk, 0o600)
+func (s *ConfigStore) writeDaemonConfigDisk(disk map[string]any) error {
+	if err := home.WriteJSONFile(filepath.Join(s.homeDir, home.ConfigFilename), disk, 0600); err != nil {
+		return err
+	}
+	s.configSeen.Store(true)
+	return nil
 }
 
 // SaveChiefPreference returns a compensating write for a rejected live change.
@@ -409,7 +455,7 @@ func (s *ConfigStore) editChiefConfig(edit func(map[string]any)) error {
 		return err
 	}
 	defer unlock()
-	disk, err := readDaemonConfigDisk(s.homeDir)
+	disk, err := s.readDaemonConfigDisk()
 	if err != nil {
 		return err
 	}
@@ -427,7 +473,7 @@ func (s *ConfigStore) editChiefConfig(edit func(map[string]any)) error {
 	if _, ok := disk["version"]; !ok {
 		disk["version"] = 1
 	}
-	return writeDaemonConfigDisk(filepath.Join(s.homeDir, home.ConfigFilename), disk)
+	return s.writeDaemonConfigDisk(disk)
 }
 
 func normalizeAppBaseURL(raw string) string {

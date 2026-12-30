@@ -1563,7 +1563,11 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, errors.New("set a password before allowing LAN access"))
 			return
 		}
-		previousConfig := s.store.LoadDaemonConfig()
+		previousConfig, readErr := s.store.LoadDaemonConfigChecked()
+		if readErr != nil {
+			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, readErr)
+			return
+		}
 		if raw, touched := req.Config["trustedProxies"]; touched {
 			if _, err := parsePasswordProxies(raw); err != nil {
 				s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, err)
@@ -1648,7 +1652,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 		// Report what actually took effect. Three empty lists told the settings page nothing:
 		// it could not distinguish "applied", "needs a restart" and "the environment owns
 		// this setting, your edit is ignored".
-		report, err := s.reloadConfigReport()
+		report, reloaded, err := s.reloadConfigReport()
 		if err != nil {
 			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 				"requestId": base.RequestID, "requestType": "daemon.config.reload.request",
@@ -1656,37 +1660,34 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			})
 			return
 		}
-		if s.passwords != nil {
-			reloaded := s.passwords.reloadFromPersisted(s.store.DaemonPasswordHash())
-			if reloaded.Changed {
-				if reloaded.Configured {
-					closeReason := "Password required"
-					if reloaded.PreviousConfigured {
-						closeReason = "Incorrect password"
-					}
-					_ = s.evictPasswordSessionsSerialized(nil, closeReason)
-					if s.networkTunnel != nil {
-						s.networkTunnel.revokeUnprotected(struct {
-							relayOnly       bool
-							exceptSessionID string
-						}{relayOnly: false, exceptSessionID: ""})
-					}
-					if s.access != nil {
-						_, change := s.access.recordPasswordLoginChange()
-						if change != nil {
-							s.accessControl.apply(change)
-						}
-					}
-					s.mu.Lock()
-					for pendingSink := range s.pendingChallenges {
-						delete(s.pendingChallenges, pendingSink)
-					}
-					s.mu.Unlock()
+		if reloaded.Changed {
+			if reloaded.Configured {
+				closeReason := "Password required"
+				if reloaded.PreviousConfigured {
+					closeReason = "Incorrect password"
 				}
-				s.ApplyRelayConfig(ctx)
-				s.broadcastServerInfoToAdmitted()
-				s.notifyConnectedClientsChanged()
+				_ = s.evictPasswordSessionsSerialized(nil, closeReason)
+				if s.networkTunnel != nil {
+					s.networkTunnel.revokeUnprotected(struct {
+						relayOnly       bool
+						exceptSessionID string
+					}{relayOnly: false, exceptSessionID: ""})
+				}
+				if s.access != nil {
+					_, change := s.access.recordPasswordLoginChange()
+					if change != nil {
+						s.accessControl.apply(change)
+					}
+				}
+				s.mu.Lock()
+				for pendingSink := range s.pendingChallenges {
+					delete(s.pendingChallenges, pendingSink)
+				}
+				s.mu.Unlock()
 			}
+			s.ApplyRelayConfig(ctx)
+			s.broadcastServerInfoToAdmitted()
+			s.notifyConnectedClientsChanged()
 		}
 		// A setting the daemon only reads at startup needs a new process. Schedule that restart for
 		// the next idle moment instead of leaving the user to run a restart command by hand.
@@ -2086,14 +2087,19 @@ func promptPreview(text string) string {
 }
 
 func (s *Server) loadDaemonConfigView() (map[string]any, error) {
-	cfg := withLifecycleSettingsView(s.store.LoadDaemonConfig())
+	cfg, err := s.store.LoadDaemonConfigChecked()
+	if err != nil {
+		return nil, err
+	}
+	cfg = withLifecycleSettingsView(cfg)
 	// Hand edits can leave an invalid value on disk even under a valid environment override.
 	if raw, present := cfg["trustedProxies"]; present {
 		if _, err := parsePasswordProxies(raw); err != nil {
 			delete(cfg, "trustedProxies")
 		}
 	}
-	cfg = withDaemonNetworkView(cfg, s.listenIntent(s.store.PersistedListenAddr()))
+	listen, _ := cfg["listen"].(string)
+	cfg = withDaemonNetworkView(cfg, s.listenIntent(strings.TrimSpace(listen)))
 	return withDaemonRelayConfigView(cfg)
 }
 

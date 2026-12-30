@@ -24,7 +24,10 @@ func TestProxyConfigReload(t *testing.T) {
 	}
 	home := t.TempDir()
 	st := store.New(home)
-	const sentinel = "fixture-private-marker"
+	sentinel, err := fastDaemonPasswordHash("fixture-private-marker")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := st.SetDaemonPasswordHash(sentinel); err != nil {
 		t.Fatal(err)
 	}

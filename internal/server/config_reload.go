@@ -2,11 +2,12 @@ package server
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 const daemonAuthPatchKey = "password"
@@ -94,16 +95,23 @@ func pathBelongsTo(path, owner string) bool {
 
 // A rejected block must not advance the diff baseline: fixing one field can
 // make the rest of that block take effect on the next reload.
-func (s *Server) reloadConfigReport() (map[string]any, error) {
-	config, err := s.store.LoadDaemonConfigChecked()
+func (s *Server) reloadConfigReport() (map[string]any, daemonPasswordReload, error) {
+	// Serialize the checked read and policy change with password RPCs so a
+	// completed rotation cannot be undone by an older reload.
+	if s.passwords != nil {
+		s.passwords.mutationMu.Lock()
+		defer s.passwords.mutationMu.Unlock()
+	}
+	var change daemonPasswordReload
+	config, hash, err := s.store.LoadDaemonConfigWithPassword()
 	if err != nil {
-		return nil, errors.New("cannot read daemon configuration for reload")
+		return nil, change, err
 	}
 	proxies, err := parsePasswordProxies(configuredPasswordProxies(config))
 	if err != nil {
-		return nil, err
+		return nil, change, err
 	}
-	next := s.daemonConfigSnapshotFor(config)
+	next := s.daemonConfigSnapshotFor(config, hash)
 
 	var providerErr, chiefErr *ProviderValidationFailure
 	if err := validateDaemonSettings(map[string]any{"providers": config["providers"]}); err != nil {
@@ -143,7 +151,10 @@ func (s *Server) reloadConfigReport() (map[string]any, error) {
 	if chiefErr != nil {
 		report["chiefProviderError"] = chiefErr
 	}
-	return report, nil
+	if s.passwords != nil {
+		change = s.passwords.reloadFromPersistedLocked(hash)
+	}
+	return report, change, nil
 }
 
 func retainConfigBlock(previous, next map[string]any, section, key string) {
@@ -263,10 +274,14 @@ func valuesEqual(a, b any) bool {
 // daemon speak dotted paths (`daemon.relayEndpoints`, `agents.providers`). Mapping happens here
 // so the diff compares user-facing paths.
 func (s *Server) daemonConfigSnapshot() map[string]any {
-	return s.daemonConfigSnapshotFor(s.store.LoadDaemonConfig())
+	cfg, hash, err := s.store.LoadDaemonConfigWithPassword()
+	if err != nil {
+		return nil
+	}
+	return s.daemonConfigSnapshotFor(cfg, hash)
 }
 
-func (s *Server) daemonConfigSnapshotFor(cfg map[string]any) map[string]any {
+func (s *Server) daemonConfigSnapshotFor(cfg map[string]any, hash string) map[string]any {
 	snapshot := map[string]any{"daemon": map[string]any{}, "agents": map[string]any{}}
 	daemon := snapshot["daemon"].(map[string]any)
 	agents := snapshot["agents"].(map[string]any)
@@ -298,6 +313,6 @@ func (s *Server) daemonConfigSnapshotFor(cfg map[string]any) map[string]any {
 	}
 	// Auth is reported under its persisted path using a digest of the stored hash; the mutable
 	// config view omits it entirely, and the settings page expects the persisted path name.
-	daemon["auth"] = map[string]any{daemonAuthPatchKey: s.store.DaemonAuthFingerprint()}
+	daemon["auth"] = map[string]any{daemonAuthPatchKey: store.DaemonAuthFingerprint(hash)}
 	return snapshot
 }

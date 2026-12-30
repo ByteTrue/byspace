@@ -3535,6 +3535,12 @@ export const zhCN: TranslationResources = {
         },
       },
       configRead: {
+        missing: "找不到 config.json。请确认不会恢复已撤销的权限，再恢复主机的当前配置并重试。",
+        empty: "config.json 为空。请在主机上修复文件并检查访问权限后重试。",
+        unreadable: "主机无法读取 config.json。请检查文件及其访问权限后重试。",
+        malformed: "请在主机上修复 config.json 的 JSON 结构后重试。",
+        auth: "请检查主机上 config.json 中的密码哈希值，修复身份验证设置后重试。",
+        version: "主机不支持此版本的 config.json。请检查配置版本后重试。",
         loading: "正在加载设置...",
         loadErrorTitle: "无法加载这些设置",
         loadErrorHint: "请检查主机连接后重试。先前加载的设置可能已过期。",

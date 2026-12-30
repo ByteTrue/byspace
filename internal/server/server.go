@@ -647,6 +647,11 @@ func New(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	st := store.New(homeDir)
+	initialPasswordHash, passwordManagedByEnv, passwordErr := initialDaemonPassword(st)
+	if passwordErr != nil {
+		return nil, passwordErr
+	}
 	serverID, err := home.GetOrCreateServerID(homeDir)
 	if err != nil {
 		return nil, err
@@ -670,15 +675,10 @@ func New(opts Options) (*Server, error) {
 		ui = ui.WithConnectionHint("BySpace").WithServerID(serverID)
 	}
 
-	st := store.New(homeDir)
 	if err := st.RecoverLabelCommit(); err != nil {
 		return nil, err
 	}
 	st.SetServerID(serverID)
-	initialPasswordHash, passwordManagedByEnv, passwordErr := initialDaemonPassword(st)
-	if passwordErr != nil {
-		return nil, passwordErr
-	}
 	passwordStore := newDaemonPasswordStore(daemonPasswordStoreOptions{
 		initialHash:  initialPasswordHash,
 		managedByEnv: passwordManagedByEnv,
@@ -1697,9 +1697,14 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "daemon.config.get.request":
 		configView, viewErr := s.loadDaemonConfigView()
 		if viewErr != nil {
+			code := "daemon_config_invalid"
+			var reason store.ConfigReadError
+			if errors.As(viewErr, &reason) {
+				code = "daemon_config_" + string(reason)
+			}
 			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 				"requestId": base.RequestID, "requestType": base.Type,
-				"error": viewErr.Error(), "code": "daemon_config_invalid",
+				"error": viewErr.Error(), "code": code,
 			})
 			return
 		}
