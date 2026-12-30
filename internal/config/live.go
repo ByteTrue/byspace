@@ -75,6 +75,9 @@ func changed(a, b Document) []string {
 }
 
 func reloadable(key string) bool {
+	if key == "providers.local.sttSha256" || key == "providers.local.ttsSha256" || strings.HasPrefix(key, "features.dictation.") || strings.HasPrefix(key, "features.voiceMode.") {
+		return true
+	}
 	if strings.HasPrefix(key, "daemon.mcpServer.") || key == "daemon.mcpServer" {
 		return true
 	}

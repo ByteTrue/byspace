@@ -13,6 +13,7 @@ type sessionTool struct {
 }
 
 var sessionTools = map[string]sessionTool{
+	"speak":                    {"Speak a brief reply to the current voice session.", []string{"text"}, nil},
 	"create_heartbeat":         {"Schedule a temporary prompt on this agent after approval.", []string{"cron", "prompt"}, []string{"name", "timezone", "maxRuns", "expiresIn"}},
 	"delete_heartbeat":         {"Delete a heartbeat on this agent.", []string{"id"}, nil},
 	"create_schedule":          {"Schedule a new read-only session in this local project after approval.", []string{"cron", "prompt"}, []string{"name", "timezone", "maxRuns", "expiresIn", "provider", "cwd", "isolation", "archiveOnFinish"}},
@@ -114,6 +115,9 @@ func (r *agentRun) permitsTool(name string) bool {
 			return false
 		}
 	}
+	if name == "speak" || r.voice != nil {
+		return name == "speak" && r.voice != nil && r.voice.active()
+	}
 	tool := object(a.clientSettings["tools"])
 	group := "orchestration"
 	if scheduleOps[name] != "" {
@@ -181,7 +185,7 @@ func (r *agentRun) launchOptions() result {
 			tools = append(tools, result{"type": "function", "name": name, "description": t.description, "inputSchema": t.schema()})
 		}
 	}
-	if len(tools) > 0 && r.agent["persistence"] == nil {
+	if len(tools) > 0 && (r.agent["persistence"] == nil || r.voice != nil) {
 		params["dynamicTools"] = tools
 	}
 	return params
