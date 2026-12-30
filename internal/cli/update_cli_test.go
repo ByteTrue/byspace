@@ -19,20 +19,22 @@ import (
 	"github.com/ByteTrue/byspace/internal/selfupdate"
 	"github.com/ByteTrue/byspace/internal/server"
 	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/testutil/updatefixture"
 )
 
 // updateFeed is a release host: it answers the lookup with one release and serves that release's
 // payload, the way the real release host does.
 type updateFeed struct {
-	version string
-	served  []byte
-	lookups atomic.Int64
+	version  string
+	served   []byte
+	checksum string
+	lookups  atomic.Int64
 }
 
 func startUpdateFeed(t *testing.T, version string, payload []byte) *updateFeed {
 	t.Helper()
 	sum := sha256.Sum256(payload)
-	feed := &updateFeed{version: version, served: payload}
+	feed := &updateFeed{version: version, served: payload, checksum: hex.EncodeToString(sum[:])}
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/feed" {
 			feed.lookups.Add(1)
@@ -43,7 +45,7 @@ func startUpdateFeed(t *testing.T, version string, payload []byte) *updateFeed {
 					selfupdate.BinaryAsset(): {
 						URL:    "http://" + r.Host + "/download",
 						Size:   int64(len(feed.served)),
-						SHA256: hex.EncodeToString(sum[:]),
+						SHA256: feed.checksum,
 					},
 				},
 			})
@@ -105,8 +107,12 @@ func startUpdateDaemonWithSuccessor(t *testing.T, version, successorVersion stri
 	t.Setenv("BYSPACE_HOST", "")
 	homeDir := daemonHome(t)
 	t.Setenv("BYSPACE_HOME", homeDir)
-	executable := filepath.Join(t.TempDir(), "byspace")
-	if err := os.WriteFile(executable, []byte("old-binary"), 0o755); err != nil {
+	executable := filepath.Join(t.TempDir(), updatefixture.ExecutableName())
+	predecessor := []byte("old-binary")
+	if selfupdate.Released(version) {
+		predecessor = updatefixture.BySpaceBinary(t, version)
+	}
+	if err := os.WriteFile(executable, predecessor, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: homeDir, Version: version, UpdateExecutable: executable}))
@@ -129,7 +135,7 @@ func startUpdateDaemonWithSuccessor(t *testing.T, version, successorVersion stri
 		go func() {
 			deadline := time.Now().Add(30 * time.Second)
 			for time.Now().Before(deadline) {
-				if body, readErr := os.ReadFile(executable); readErr == nil && string(body) == string(payload) {
+				if body, readErr := os.ReadFile(executable); readErr == nil && bytes.Equal(body, payload) {
 					serving.Store(http.Handler(successor))
 					return
 				}
@@ -144,13 +150,18 @@ func startUpdateDaemonWithSuccessor(t *testing.T, version, successorVersion stri
 	return &updateDaemon{addr: addr, home: homeDir, executable: executable}
 }
 
-func (d *updateDaemon) executableContents(t *testing.T) string {
+func (d *updateDaemon) executableBytes(t *testing.T) []byte {
 	t.Helper()
 	body, err := os.ReadFile(d.executable)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(body)
+	return body
+}
+
+func (d *updateDaemon) executableContents(t *testing.T) string {
+	t.Helper()
+	return string(d.executableBytes(t))
 }
 
 // waitForRestartWithin shortens how long the command waits for the daemon to come back on the
@@ -162,12 +173,12 @@ func waitForRestartWithin(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { updateRestartWait = previous })
 }
 
-// installTargetOfThisProcess points the in-process core at a file of its own, so an install in a
-// test never replaces the binary the test is running from.
-func installTargetOfThisProcess(t *testing.T) string {
+// installTargetOfThisProcess points the in-process core at a disposable executable of its own,
+// so an install in a test never replaces the binary the test is running from.
+func installTargetOfThisProcess(t *testing.T, initial []byte) string {
 	t.Helper()
-	executable := filepath.Join(t.TempDir(), "byspace")
-	if err := os.WriteFile(executable, []byte("old-binary"), 0o755); err != nil {
+	executable := filepath.Join(t.TempDir(), updatefixture.ExecutableName())
+	if err := os.WriteFile(executable, initial, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	previous := updateExecutable
@@ -179,7 +190,8 @@ func installTargetOfThisProcess(t *testing.T) string {
 // A check asks the running daemon and stays read-only: it reports what the daemon found and
 // installs nothing.
 func TestUpdateCheckAsksTheDaemonAndInstallsNothing(t *testing.T) {
-	feed := startUpdateFeed(t, "0.25.0", []byte("new-binary"))
+	predecessor := updatefixture.BySpaceBinary(t, "0.21.2")
+	feed := startUpdateFeed(t, "0.25.0", updatefixture.BySpaceBinary(t, "0.25.0"))
 	d := startUpdateDaemon(t, "0.21.2")
 
 	var out, errOut bytes.Buffer
@@ -195,8 +207,8 @@ func TestUpdateCheckAsksTheDaemonAndInstallsNothing(t *testing.T) {
 	if !strings.Contains(out.String(), "run `byspace update` to install it") {
 		t.Fatalf("check mode did not say how to install: %q", out.String())
 	}
-	if body := d.executableContents(t); body != "old-binary" {
-		t.Fatalf("a check replaced the executable with %q", body)
+	if !bytes.Equal(d.executableBytes(t), predecessor) {
+		t.Fatalf("a check replaced the executable")
 	}
 	if got := feed.lookups.Load(); got != 1 {
 		t.Fatalf("the daemon looked the release up %d times, want 1", got)
@@ -206,7 +218,7 @@ func TestUpdateCheckAsksTheDaemonAndInstallsNothing(t *testing.T) {
 // An install asks the daemon to do the work, says what it is doing while the daemon does it, and
 // reports that the new executable is in place and waiting for an idle moment.
 func TestUpdateInstallsThroughTheDaemonAndSaysItIsWaitingForAnIdleMoment(t *testing.T) {
-	payload := []byte("new-binary-0.25.0")
+	payload := updatefixture.BySpaceBinary(t, "0.25.0")
 	startUpdateFeed(t, "0.25.0", payload)
 	d := startUpdateDaemon(t, "0.21.2")
 	waitForRestartWithin(t, 200*time.Millisecond)
@@ -219,7 +231,7 @@ func TestUpdateInstallsThroughTheDaemonAndSaysItIsWaitingForAnIdleMoment(t *test
 	if !strings.HasPrefix(text, "checking for a newer byspace (the daemon at "+d.addr+" runs 0.21.2)") {
 		t.Fatalf("the command did not say what it was doing before the lookup: %q", text)
 	}
-	if want := fmt.Sprintf("  downloading 0 B / %d B (0%%)", len(payload)); !strings.Contains(text, want) {
+	if want := fmt.Sprintf("  downloading 0 B / %s (0%%)", humanBytes(int64(len(payload)))); !strings.Contains(text, want) {
 		t.Fatalf("no byte progress was rendered, want %q in %q", want, text)
 	}
 	if !strings.Contains(text, "  installing …") {
@@ -228,14 +240,15 @@ func TestUpdateInstallsThroughTheDaemonAndSaysItIsWaitingForAnIdleMoment(t *test
 	if !strings.Contains(text, "✓ installed byspace 0.25.0 · waiting for an idle moment to restart") {
 		t.Fatalf("unexpected result: %q", text)
 	}
-	if body := d.executableContents(t); body != string(payload) {
-		t.Fatalf("the executable holds %q, want the verified release payload", body)
+	if !bytes.Equal(d.executableBytes(t), payload) {
+		t.Fatalf("the executable bytes differed from the verified release payload")
 	}
+	updatefixture.AssertInstalledProductAndVersion(t, d.executable, "0.25.0")
 }
 
 // A daemon that relaunched into the update is reported as restarted, not as waiting.
 func TestUpdateReportsADaemonThatRestartedIntoTheUpdate(t *testing.T) {
-	payload := []byte("new-binary-0.25.0")
+	payload := updatefixture.BySpaceBinary(t, "0.25.0")
 	startUpdateFeed(t, "0.25.0", payload)
 	startRestartingUpdateDaemon(t, "0.21.2", "0.25.0", payload)
 	waitForRestartWithin(t, 10*time.Second)
@@ -255,7 +268,7 @@ func TestUpdateReportsADaemonThatRestartedIntoTheUpdate(t *testing.T) {
 // Only the daemon's executable is updated. When this CLI runs from another file, the command says
 // so and prints both paths and both versions.
 func TestUpdateSaysWhenTheCLIIsNotTheDaemonsExecutable(t *testing.T) {
-	startUpdateFeed(t, "0.25.0", []byte("new-binary"))
+	startUpdateFeed(t, "0.25.0", updatefixture.BySpaceBinary(t, "0.25.0"))
 	d := startUpdateDaemon(t, "0.21.2")
 	cliPath, err := selfupdate.Executable()
 	if err != nil {
@@ -278,15 +291,18 @@ func TestUpdateSaysWhenTheCLIIsNotTheDaemonsExecutable(t *testing.T) {
 	}
 }
 
-// With no daemon running, the CLI process runs the same core itself: it installs the executable
-// this process runs from, and there is nothing to restart.
+// With no daemon running, the CLI process runs the same core itself: it installs the legitimate
+// newer executable over its target and verifies the installed product and version agree with
+// reported state, with nothing to restart.
 func TestUpdateWithNoDaemonRunsTheCoreInThisProcess(t *testing.T) {
-	payload := []byte("new-binary-0.25.0")
+	predecessor := updatefixture.BySpaceBinary(t, "0.21.2")
+	payload := updatefixture.BySpaceBinary(t, "0.25.0")
 	feed := startUpdateFeed(t, "0.25.0", payload)
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	t.Setenv("BYSPACE_HOST", "")
 	t.Setenv("BYSPACE_HOME", t.TempDir())
-	executable := installTargetOfThisProcess(t)
+	executable := installTargetOfThisProcess(t, predecessor)
+	updatefixture.AssertInstalledProductAndVersion(t, executable, "0.21.2")
 
 	var out, errOut bytes.Buffer
 	if code := Main("0.21.2", []string{"update"}, &out, &errOut); code != 0 {
@@ -303,9 +319,10 @@ func TestUpdateWithNoDaemonRunsTheCoreInThisProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(body) != string(payload) {
-		t.Fatalf("the executable holds %q, want the verified release payload", body)
+	if !bytes.Equal(body, payload) {
+		t.Fatalf("the executable bytes differed from the verified release payload")
 	}
+	updatefixture.AssertInstalledProductAndVersion(t, executable, "0.25.0")
 	if got := feed.lookups.Load(); got != 1 {
 		t.Fatalf("the core looked the release up %d times, want 1", got)
 	}
@@ -313,11 +330,12 @@ func TestUpdateWithNoDaemonRunsTheCoreInThisProcess(t *testing.T) {
 
 // The read-only subcommand stays read-only when this process runs the core itself.
 func TestUpdateCheckWithNoDaemonInstallsNothing(t *testing.T) {
-	feed := startUpdateFeed(t, "0.25.0", []byte("new-binary"))
+	predecessor := updatefixture.BySpaceBinary(t, "0.21.2")
+	feed := startUpdateFeed(t, "0.25.0", updatefixture.BySpaceBinary(t, "0.25.0"))
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
 	t.Setenv("BYSPACE_HOST", "")
 	t.Setenv("BYSPACE_HOME", t.TempDir())
-	executable := installTargetOfThisProcess(t)
+	executable := installTargetOfThisProcess(t, predecessor)
 
 	var out, errOut bytes.Buffer
 	if code := Main("0.21.2", []string{"update", "check"}, &out, &errOut); code != 0 {
@@ -330,11 +348,92 @@ func TestUpdateCheckWithNoDaemonInstallsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(body) != "old-binary" {
-		t.Fatalf("a check replaced the executable with %q", body)
+	if !bytes.Equal(body, predecessor) {
+		t.Fatalf("a check replaced the executable")
 	}
+	updatefixture.AssertInstalledProductAndVersion(t, executable, "0.21.2")
 	if got := feed.lookups.Load(); got != 1 {
 		t.Fatalf("the core looked the release up %d times, want 1", got)
+	}
+}
+
+func TestUpdateWithNoDaemonRejectsWrongVersionPlainTextChecksumMismatchAndDowngrade(t *testing.T) {
+	predecessor := updatefixture.BySpaceBinary(t, "0.38.1")
+
+	cases := []struct {
+		name        string
+		feedVersion string
+		payload     []byte
+		tamperBody  []byte
+		wantCode    int
+		wantErr     string
+		wantOut     string
+	}{
+		{
+			name:        "wrong version binary with matching checksum",
+			feedVersion: "0.38.2",
+			payload:     predecessor,
+			wantCode:    1,
+			wantErr:     `reports version "0.38.1", want "0.38.2"`,
+		},
+		{
+			name:        "16 plain-text bytes with matching checksum",
+			feedVersion: "0.38.2",
+			payload:     []byte("not-a-real-bin!\n"),
+			wantCode:    1,
+			wantErr:     "not a valid",
+		},
+		{
+			name:        "checksum mismatch",
+			feedVersion: "0.38.2",
+			payload:     predecessor,
+			tamperBody:  []byte("corrupted-download"),
+			wantCode:    1,
+			wantErr:     "SHA-256 mismatch",
+		},
+		{
+			name:        "downgrade refused",
+			feedVersion: "0.38.0",
+			payload:     predecessor,
+			wantCode:    0,
+			wantOut:     "already up to date",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			feed := startUpdateFeed(t, tc.feedVersion, tc.payload)
+			if tc.tamperBody != nil {
+				feed.served = tc.tamperBody
+			}
+			t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
+			t.Setenv("BYSPACE_HOST", "")
+			t.Setenv("BYSPACE_HOME", t.TempDir())
+			executable := installTargetOfThisProcess(t, predecessor)
+
+			var out, errOut bytes.Buffer
+			code := Main("0.38.1", []string{"update"}, &out, &errOut)
+			if code != tc.wantCode {
+				t.Fatalf("exit code = %d, want %d (stdout=%q stderr=%q)", code, tc.wantCode, out.String(), errOut.String())
+			}
+			if strings.Contains(out.String(), "✓ installed") {
+				t.Fatalf("false success printed: %q", out.String())
+			}
+			if tc.wantErr != "" && !strings.Contains(errOut.String(), tc.wantErr) {
+				t.Fatalf("stderr = %q, want %q", errOut.String(), tc.wantErr)
+			}
+			if tc.wantOut != "" && !strings.Contains(out.String(), tc.wantOut) {
+				t.Fatalf("stdout = %q, want %q", out.String(), tc.wantOut)
+			}
+			body, err := os.ReadFile(executable)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(body, predecessor) {
+				t.Fatalf("predecessor executable was modified on %s", tc.name)
+			}
+			updatefixture.AssertInstalledProductAndVersion(t, executable, "0.38.1")
+		})
 	}
 }
 
@@ -441,7 +540,7 @@ func TestDaemonStatusFromAgentCredentialDegradesWithoutUpdateState(t *testing.T)
 // the daemon still reports the old version.
 func TestDaemonStatusShowsAnInstalledUpdateWaitingForAnIdleMoment(t *testing.T) {
 	installCLIHealthExecutables(t)
-	payload := []byte("new-binary-0.25.0")
+	payload := updatefixture.BySpaceBinary(t, "0.25.0")
 	startUpdateFeed(t, "0.25.0", payload)
 	startUpdateDaemon(t, "0.21.2")
 	waitForRestartWithin(t, 100*time.Millisecond)
@@ -467,9 +566,61 @@ func TestDaemonStatusShowsAnInstalledUpdateWaitingForAnIdleMoment(t *testing.T) 
 	}
 }
 
+func TestUpdateThroughDaemonRejectsInvalidPayloadsAndSurfacesStatusError(t *testing.T) {
+	installCLIHealthExecutables(t)
+	predecessor := updatefixture.BySpaceBinary(t, "0.38.1")
+
+	for _, tc := range []struct {
+		name    string
+		payload []byte
+		wantErr string
+	}{
+		{"wrong version binary", predecessor, `reports version "0.38.1", want "0.38.2"`},
+		{"16 plain-text bytes", []byte("not-a-real-bin!\n"), "not a valid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			startUpdateFeed(t, "0.38.2", tc.payload)
+			d := startUpdateDaemon(t, "0.38.1")
+
+			var out, errOut bytes.Buffer
+			if code := Main("0.38.1", []string{"update"}, &out, &errOut); code == 0 {
+				t.Fatalf("update reported success on %s: %q", tc.name, out.String())
+			}
+			if strings.Contains(out.String(), "✓ installed") {
+				t.Fatalf("false success printed: %q", out.String())
+			}
+			if !strings.Contains(errOut.String(), tc.wantErr) {
+				t.Fatalf("stderr = %q, want %q", errOut.String(), tc.wantErr)
+			}
+			if !bytes.Equal(d.executableBytes(t), predecessor) {
+				t.Fatalf("daemon executable changed after rejected %s", tc.name)
+			}
+			updatefixture.AssertInstalledProductAndVersion(t, d.executable, "0.38.1")
+
+			var statusOut, statusErr bytes.Buffer
+			if code := Main("0.38.1", []string{"daemon", "status"}, &statusOut, &statusErr); code != 0 {
+				t.Fatalf("daemon status failed: %s", statusErr.String())
+			}
+			statusText := statusOut.String()
+			for _, want := range []string{
+				"current version  0.38.1",
+				"installed        none",
+				"pending restart  no",
+				"last error",
+				tc.wantErr,
+			} {
+				if !strings.Contains(statusText, want) {
+					t.Fatalf("daemon status missing %q: %q", want, statusText)
+				}
+			}
+		})
+	}
+}
+
 // Nothing to install is said plainly, and nothing is touched.
 func TestUpdateReportsAlreadyUpToDate(t *testing.T) {
-	startUpdateFeed(t, "0.21.2", []byte("same-binary"))
+	predecessor := updatefixture.BySpaceBinary(t, "0.21.2")
+	startUpdateFeed(t, "0.21.2", predecessor)
 	d := startUpdateDaemon(t, "0.21.2")
 
 	var out, errOut bytes.Buffer
@@ -479,8 +630,8 @@ func TestUpdateReportsAlreadyUpToDate(t *testing.T) {
 	if !strings.Contains(out.String(), "✓ already up to date · byspace 0.21.2 is the latest release · nothing was installed") {
 		t.Fatalf("unexpected result: %q", out.String())
 	}
-	if body := d.executableContents(t); body != "old-binary" {
-		t.Fatalf("an up-to-date install replaced the executable with %q", body)
+	if !bytes.Equal(d.executableBytes(t), predecessor) {
+		t.Fatalf("an up-to-date install replaced the executable")
 	}
 }
 

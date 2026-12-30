@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -310,11 +309,12 @@ func (c *UpdateCore) Run(ctx context.Context, run UpdateRun) UpdateOutcome {
 	ctx = selfupdate.WithProgress(ctx, func(done, total int64) {
 		c.recordProgress(progress, done, total)
 	})
-	var staged string
+	var stagedApp string
+	var stagedBinary *selfupdate.StagedBinary
 	if bundle != "" {
-		staged, err = selfupdate.StageApp(ctx, rel, bundle)
+		stagedApp, err = selfupdate.StageApp(ctx, rel, bundle)
 	} else {
-		staged, err = selfupdate.StageBinary(ctx, rel, exe)
+		stagedBinary, err = selfupdate.StageVerifiedBinary(ctx, rel, exe)
 	}
 	if err != nil {
 		c.recordFailure(err)
@@ -324,21 +324,24 @@ func (c *UpdateCore) Run(ctx context.Context, run UpdateRun) UpdateOutcome {
 	c.setPhase(UpdatePhaseInstalling)
 	c.report(progress, UpdatePhaseInstalling)
 	if bundle != "" {
-		err = selfupdate.InstallApp(staged, bundle)
+		err = selfupdate.InstallApp(stagedApp, bundle)
 	} else {
-		err = selfupdate.InstallBinary(staged, exe)
+		err = selfupdate.InstallVerifiedBinary(ctx, stagedBinary, exe)
 	}
 	if err != nil {
 		c.recordFailure(err)
 		return UpdateOutcome{}
 	}
 
-	// The bundle checksum covers the archive, not the executable inside it.
+	// Record the verified standalone executable's identity and digest rather than trusting the
+	// feed metadata alone. The bundle checksum covers the archive, not the executable inside it.
+	installedVersion := rel.Version
 	digest := ""
 	if bundle == "" {
-		digest = strings.ToLower(asset.SHA256)
+		installedVersion = stagedBinary.Version
+		digest = stagedBinary.SHA256
 	}
-	c.recordInstalled(rel.Version, digest)
+	c.recordInstalled(installedVersion, digest)
 	c.setPhase(UpdatePhaseComplete)
 	c.report(progress, UpdatePhaseComplete)
 	return UpdateOutcome{Installed: true}

@@ -13,6 +13,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/testutil/updatefixture"
 )
 
 // seedScriptWorkspace stores a workspace whose byspace.json defines one long-running, silent
@@ -65,7 +66,7 @@ func requestWorkspaceScript(t *testing.T, ctx context.Context, ws *websocket.Con
 
 // A running workspace script is work in progress, however quiet it is.
 func TestIdleWatcherWaitsWhileAWorkspaceScriptIsRunning(t *testing.T) {
-	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 	setUpdatePreferences(t, ctx, ws, map[string]any{"autoCheck": false})

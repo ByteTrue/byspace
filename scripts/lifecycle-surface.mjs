@@ -369,7 +369,7 @@ export const IMPLEMENTATION = [
     id: "update-primitives",
     what: "looking a release up, downloading it, verifying it, staging it or installing it",
     pattern:
-      /\bselfupdate\.(?:Latest|DownloadAsset|StageBinary|StageApp|InstallBinary|InstallApp|WithProgress|WithMirror|WithProxy|CheckMirror|CheckProxy|Mirror|Proxy|Newer|Released|Writable|BundleOf|Bundle|BinaryAsset|AppAsset|ResolveBinaryAsset|ParseChecksums|ErrNoChecksums|Replaced|RemoveStaleNew|RemoveOld|ReleaseBaseURL|Repo)\b/,
+      /\bselfupdate\.(?:Latest|DownloadAsset|StageBinary|StageVerifiedBinary|VerifyBinary|StageApp|InstallBinary|InstallVerifiedBinary|InstallApp|WithProgress|WithMirror|WithProxy|CheckMirror|CheckProxy|Mirror|Proxy|Newer|Released|Writable|BundleOf|Bundle|BinaryAsset|AppAsset|ResolveBinaryAsset|ParseChecksums|ErrNoChecksums|Replaced|RemoveStaleNew|RemoveOld|ReleaseBaseURL|Repo)\b/,
     allowed: inPackages("internal/server/", "internal/selfupdate/"),
   },
   {

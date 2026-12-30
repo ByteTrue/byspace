@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/testutil/updatefixture"
 )
 
 func TestSemverNewerAndReleased(t *testing.T) {
@@ -91,7 +93,8 @@ func TestDownloadAssetResumesAcrossDroppedConnection(t *testing.T) {
 }
 
 func TestStageAndInstallBinaryVerifiesSHA256AndRejectsTamperedPayload(t *testing.T) {
-	payload := []byte("#!/bin/sh\necho new-byspace\n")
+	oldPayload := updatefixture.BySpaceBinary(t, "0.98.0")
+	payload := updatefixture.BySpaceBinary(t, "0.99.0")
 	sum := sha256.Sum256(payload)
 	sumHex := hex.EncodeToString(sum[:])
 	assetName := BinaryAsset()
@@ -134,33 +137,37 @@ func TestStageAndInstallBinaryVerifiesSHA256AndRejectsTamperedPayload(t *testing
 	}
 
 	dir := t.TempDir()
-	exe := filepath.Join(dir, "byspace")
-	if err := os.WriteFile(exe, []byte("old-byspace"), 0o755); err != nil {
+	exe := filepath.Join(dir, updatefixture.ExecutableName())
+	if err := os.WriteFile(exe, oldPayload, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	// 1. Tampered download must fail SHA-256 verification and leave old binary intact.
 	tamper = true
-	if _, err := StageBinary(context.Background(), rel, exe); err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
+	if _, err := StageVerifiedBinary(context.Background(), rel, exe); err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
 		t.Fatalf("expected SHA-256 mismatch error, got %v", err)
 	}
 
-	// 2. Authentic download stages and installs cleanly.
+	// 2. Authentic download stages, verifies identity, and promotes cleanly.
 	tamper = false
-	staged, err := StageBinary(context.Background(), rel, exe)
+	staged, err := StageVerifiedBinary(context.Background(), rel, exe)
 	if err != nil {
-		t.Fatalf("StageBinary: %v", err)
+		t.Fatalf("StageVerifiedBinary: %v", err)
 	}
-	if err := InstallBinary(staged, exe); err != nil {
-		t.Fatalf("InstallBinary: %v", err)
+	if staged.Version != "0.99.0" || staged.SHA256 != sumHex {
+		t.Fatalf("unexpected staged receipt: %+v", staged)
+	}
+	if err := InstallVerifiedBinary(context.Background(), staged, exe); err != nil {
+		t.Fatalf("InstallVerifiedBinary: %v", err)
 	}
 	got, err := os.ReadFile(exe)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != string(payload) {
-		t.Fatalf("installed binary = %q, want %q", got, payload)
+	if !bytes.Equal(got, payload) {
+		t.Fatalf("installed binary bytes differed from verified release payload")
 	}
+	updatefixture.AssertInstalledProductAndVersion(t, exe, "0.99.0")
 }
 
 func TestBundleOfDetectsMacAppBundle(t *testing.T) {

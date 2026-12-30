@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -18,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/ByteTrue/byspace/internal/selfupdate"
+	"github.com/ByteTrue/byspace/internal/testutil/updatefixture"
 )
 
 // updateFeed is a release host a test re-points between requests: the daemon reads the feed and the
@@ -64,7 +66,7 @@ func newUpdateTestDaemon(t *testing.T, version string) (*Server, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	executable := filepath.Join(t.TempDir(), "byspace")
+	executable := filepath.Join(t.TempDir(), updatefixture.ExecutableName())
 	if err := os.WriteFile(executable, []byte("old-binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -127,13 +129,18 @@ func updateStateOf(t *testing.T, payload map[string]any) map[string]any {
 	return state
 }
 
-func executableContents(t *testing.T, executable string) string {
+func executableBytes(t *testing.T, executable string) []byte {
 	t.Helper()
 	body, err := os.ReadFile(executable)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(body)
+	return body
+}
+
+func executableContents(t *testing.T, executable string) string {
+	t.Helper()
+	return string(executableBytes(t, executable))
 }
 
 // assertNoRestartAsked waits out the window an install would have used to hand a restart to the
@@ -177,7 +184,7 @@ func TestDaemonUpdateCheckAndInstallFollowsTheAutoDownloadPreference(t *testing.
 		"auto-download off": {false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			payload := []byte("new-binary-0.20.3")
+			payload := updatefixture.BySpaceBinary(t, "0.20.3")
 			startUpdateFeed(t, "0.20.3", payload)
 			srv, executable := newUpdateTestDaemon(t, "0.20.2")
 			ctx, ws := dialUpdateSession(t, srv)
@@ -207,9 +214,10 @@ func TestDaemonUpdateCheckAndInstallFollowsTheAutoDownloadPreference(t *testing.
 			if state["installedVersion"] != "0.20.3" || state["pendingRestart"] != true {
 				t.Fatalf("with auto-download on the daemon did not enter a pending restart: %+v", state)
 			}
-			if body := executableContents(t, executable); body != string(payload) {
-				t.Fatalf("with auto-download on the executable holds %q, want the verified release payload", body)
+			if !bytes.Equal(executableBytes(t, executable), payload) {
+				t.Fatalf("with auto-download on the executable bytes differed from verified release payload")
 			}
+			updatefixture.AssertInstalledProductAndVersion(t, executable, "0.20.3")
 		})
 	}
 }
@@ -217,7 +225,7 @@ func TestDaemonUpdateCheckAndInstallFollowsTheAutoDownloadPreference(t *testing.
 // The install door is unconditional: `byspace update` installs what the daemon finds whatever
 // the auto-download preference says. Only the app doors' check consults the preference.
 func TestDaemonUpdateInstallIgnoresTheAutoDownloadPreference(t *testing.T) {
-	payload := []byte("new-binary-0.20.3")
+	payload := updatefixture.BySpaceBinary(t, "0.20.3")
 	startUpdateFeed(t, "0.20.3", payload)
 	srv, executable := newUpdateTestDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
@@ -227,13 +235,14 @@ func TestDaemonUpdateInstallIgnoresTheAutoDownloadPreference(t *testing.T) {
 	if resp["installed"] != true || resp["refusal"] != nil {
 		t.Fatalf("an install was refused because of the auto-download preference: %+v", resp)
 	}
-	if body := executableContents(t, executable); body != string(payload) {
-		t.Fatalf("the executable holds %q, want the verified release payload", body)
+	if !bytes.Equal(executableBytes(t, executable), payload) {
+		t.Fatalf("the executable bytes differed from verified release payload")
 	}
+	updatefixture.AssertInstalledProductAndVersion(t, executable, "0.20.3")
 }
 
 func TestDaemonUpdateInstallReplacesTheExecutableAndWaitsForARestart(t *testing.T) {
-	payload := []byte("new-binary-0.20.3")
+	payload := updatefixture.BySpaceBinary(t, "0.20.3")
 	startUpdateFeed(t, "0.20.3", payload)
 	srv, executable := newUpdateTestDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
@@ -246,9 +255,10 @@ func TestDaemonUpdateInstallReplacesTheExecutableAndWaitsForARestart(t *testing.
 	if state["currentVersion"] != "0.20.2" || state["installedVersion"] != "0.20.3" || state["pendingRestart"] != true {
 		t.Fatalf("the daemon did not enter a pending restart: %+v", state)
 	}
-	if body := executableContents(t, executable); body != string(payload) {
-		t.Fatalf("the executable holds %q, want the verified release payload", body)
+	if !bytes.Equal(executableBytes(t, executable), payload) {
+		t.Fatalf("the executable bytes differed from verified release payload")
 	}
+	updatefixture.AssertInstalledProductAndVersion(t, executable, "0.20.3")
 	if want := []string{"checking", "downloading", "installing", "complete"}; !slices.Equal(phases, want) {
 		t.Fatalf("phases = %v, want %v", phases, want)
 	}
@@ -330,7 +340,9 @@ func TestDaemonUpdateInstallRefusesAnOlderRelease(t *testing.T) {
 }
 
 func TestDaemonUpdateOnlyOffersAndInstallsReleasesNewerThanThePendingInstall(t *testing.T) {
-	firstFeed := startUpdateFeed(t, "0.38.0", []byte("binary-0.38.0"))
+	bin38 := updatefixture.BySpaceBinary(t, "0.38.0")
+	bin39 := updatefixture.BySpaceBinary(t, "0.39.0")
+	firstFeed := startUpdateFeed(t, "0.38.0", bin38)
 	srv, executable := newUpdateTestDaemon(t, "0.36.0")
 	ctx, ws := dialUpdateSession(t, srv)
 
@@ -351,11 +363,11 @@ func TestDaemonUpdateOnlyOffersAndInstallsReleasesNewerThanThePendingInstall(t *
 	if state := updateStateOf(t, older); state["installedVersion"] != "0.38.0" || state["pendingRestart"] != true {
 		t.Errorf("the pending install changed: %+v", state)
 	}
-	if body := executableContents(t, executable); body != "binary-0.38.0" {
-		t.Errorf("a downgrade replaced the executable with %q", body)
+	if !bytes.Equal(executableBytes(t, executable), bin38) {
+		t.Errorf("a downgrade replaced the executable")
 	}
 
-	newFeed := startUpdateFeed(t, "0.39.0", []byte("binary-0.39.0"))
+	newFeed := startUpdateFeed(t, "0.39.0", bin39)
 	check, _ = requestUpdate(t, ctx, ws, "daemon.update.check.request", "daemon.update.check.response", "req_check_newer")
 	if state := updateStateOf(t, check); state["latestVersion"] != "0.39.0" || state["updateAvailable"] != true {
 		t.Fatalf("a newer release was not offered: %+v", state)
@@ -370,8 +382,73 @@ func TestDaemonUpdateOnlyOffersAndInstallsReleasesNewerThanThePendingInstall(t *
 	if version, digest := srv.update.installedImage(); version != newFeed.version || digest != newFeed.checksum {
 		t.Fatal("successful install did not supersede the verified successor")
 	}
-	if body := executableContents(t, executable); body != "binary-0.39.0" {
-		t.Fatalf("the newer install left the executable at %q", body)
+	if !bytes.Equal(executableBytes(t, executable), bin39) {
+		t.Fatalf("the newer install left unexpected bytes on disk")
+	}
+	updatefixture.AssertInstalledProductAndVersion(t, executable, "0.39.0")
+}
+
+func TestDaemonUpdateRejectsWrongExecutableWithoutDisruptingLiveTerminal(t *testing.T) {
+	predecessor := updatefixture.BySpaceBinary(t, "0.38.1")
+	wrongProduct := updatefixture.WrongProductBinary(t, "0.38.2")
+
+	for _, door := range []struct {
+		name     string
+		reqType  string
+		respType string
+	}{
+		{"install", "daemon.update.install.request", "daemon.update.install.response"},
+		{"check_and_install", "daemon.update.check_and_install.request", "daemon.update.check_and_install.response"},
+	} {
+		for _, tc := range []struct {
+			name    string
+			payload []byte
+			wantErr string
+		}{
+			{"wrong version 0.38.1 as 0.38.2", predecessor, `reports version "0.38.1", want "0.38.2"`},
+			{"16 plain-text bytes", []byte("not-a-real-bin!\n"), "not a valid"},
+			{"wrong product executable", wrongProduct, "wrong product executable"},
+		} {
+			t.Run(door.name+"/"+tc.name, func(t *testing.T) {
+				startUpdateFeed(t, "0.38.2", tc.payload)
+				srv, executable := newUpdateTestDaemon(t, "0.38.1")
+				if err := os.WriteFile(executable, predecessor, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				ctx, ws := dialUpdateSession(t, srv)
+				setUpdatePreferences(t, ctx, ws, map[string]any{"autoDownload": true})
+
+				command, args := markerShell(t, "worker-alive-before")
+				termID := createTerminal(t, ctx, ws, t.TempDir(), command, args)
+				waitForTerminalOutput(t, ctx, ws, termID, "worker-alive-before")
+
+				resp, _ := requestUpdate(t, ctx, ws, door.reqType, door.respType, "req_bad")
+				if resp["installed"] != false || resp["refusal"] != nil {
+					t.Fatalf("bad executable was not rejected as failure: %+v", resp)
+				}
+				state := updateStateOf(t, resp)
+				failure, _ := state["error"].(string)
+				if !strings.Contains(failure, tc.wantErr) {
+					t.Fatalf("error = %q, want substring %q", failure, tc.wantErr)
+				}
+				if state["pendingRestart"] != false || state["installedVersion"] != nil {
+					t.Fatalf("rejected update left pending restart or installed version: %+v", state)
+				}
+				if ver, digest := srv.update.installedImage(); ver != "" || digest != "" {
+					t.Fatalf("rejected update issued successor receipt (%q, %q)", ver, digest)
+				}
+				if !bytes.Equal(executableBytes(t, executable), predecessor) {
+					t.Fatalf("predecessor executable changed after rejection")
+				}
+				updatefixture.AssertInstalledProductAndVersion(t, executable, "0.38.1")
+				assertNoRestartAsked(t, srv)
+
+				// Active terminal remains intact and usable with zero disruption.
+				if !strings.Contains(capturedTerminalText(t, ctx, ws, termID), "worker-alive-before") {
+					t.Fatalf("active terminal was disrupted by rejected update")
+				}
+			})
+		}
 	}
 }
 
@@ -390,7 +467,7 @@ func TestDaemonUpdateInstallRefusesASourceBuild(t *testing.T) {
 }
 
 func TestRestartNowAfterAnInstallReachesTheProcessOwnerImmediately(t *testing.T) {
-	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, _ := newUpdateTestDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 

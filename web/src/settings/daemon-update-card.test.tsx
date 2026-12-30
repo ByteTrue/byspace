@@ -259,4 +259,68 @@ describe("DaemonUpdateCard", () => {
 
     await waitFor(() => expect(fake.checkAndInstallCalls).toHaveLength(2));
   });
+
+  it("shows executable verification failures without pending restart or false success", async () => {
+    const verificationError =
+      'refusing update 0.38.2: staged executable reports version "0.38.1", want "0.38.2"';
+    const failedState: DaemonUpdateState = {
+      currentVersion: "0.38.1",
+      installedVersion: null,
+      pendingRestart: false,
+      latestVersion: "0.38.2",
+      updateAvailable: true,
+      phase: "idle",
+      downloadedBytes: 0,
+      totalBytes: 0,
+      error: verificationError,
+    };
+    const fake = createFakeDaemonUpdate({
+      state: { ...failedState, error: null },
+      checkAndInstall: (requestId) =>
+        Promise.resolve({
+          requestId,
+          installed: false,
+          refusal: null,
+          state: failedState,
+        }),
+    });
+    renderCard(fake);
+
+    await waitFor(() =>
+      expect(screen.getByTestId("host-page-update-version").textContent).toBe("0.38.1"),
+    );
+    fireEvent.click(screen.getByTestId("host-page-update-button"));
+
+    const failure = await screen.findByTestId("host-page-update-error");
+    expect(failure.textContent).toContain(verificationError);
+    expect(screen.queryByTestId("host-page-update-restart-button")).toBeNull();
+    expect(screen.queryByText(/is installed/i)).toBeNull();
+  });
+
+  it("surfaces visible recovery details when promotion restoration fails", async () => {
+    const recoveryError =
+      "update promotion failed (rename error) and automatic restoration of /bin/byspace failed (permission denied); recovery required: previous verified executable (sha256 abcdef) is preserved at /bin/byspace.old";
+    const fake = createFakeDaemonUpdate({
+      state: {
+        ...runningState,
+        currentVersion: "0.38.1",
+        installedVersion: null,
+        pendingRestart: false,
+        error: recoveryError,
+      },
+      checkAndInstall: (requestId) =>
+        Promise.resolve({
+          requestId,
+          installed: false,
+          refusal: null,
+          state: { ...runningState, error: recoveryError },
+        }),
+    });
+    renderCard(fake);
+
+    const failure = await screen.findByTestId("host-page-update-error");
+    expect(failure.textContent).toContain("recovery required");
+    expect(failure.textContent).toContain("/bin/byspace.old");
+    expect(screen.queryByTestId("host-page-update-restart-button")).toBeNull();
+  });
 });

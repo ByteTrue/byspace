@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/ByteTrue/byspace/internal/testutil/updatefixture"
 )
 
 // A restart or stop ask has to be acknowledged and handed to the process owner.
@@ -110,7 +112,7 @@ func TestEveryControlAskReachesTheProcessOwner(t *testing.T) {
 // itself. A user who asks for a restart means now, so the ask goes straight to the process owner
 // while a turn is running and an installed update is still waiting.
 func TestExplicitRestartIsNotHeldByWorkInProgress(t *testing.T) {
-	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 	setUpdatePreferences(t, ctx, ws, map[string]any{"autoCheck": false})

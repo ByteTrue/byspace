@@ -21,6 +21,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/testutil/updatefixture"
 )
 
 // updateWatchTick is how often the daemon's update cadence wakes under a test.
@@ -71,7 +72,7 @@ func newUpdateWatchDaemon(t *testing.T, version string) (*Server, *updateTestClo
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	executable := filepath.Join(t.TempDir(), "byspace")
+	executable := filepath.Join(t.TempDir(), updatefixture.ExecutableName())
 	if err := os.WriteFile(executable, []byte("old-binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +410,7 @@ func requireRestartHandoff(t *testing.T, srv *Server) {
 // An installed update sits on disk while the daemon keeps serving the old image. With nothing
 // busy, the idle watcher hands the restart to the process owner.
 func TestIdleWatcherRelaunchesTheDaemonWhenNothingIsBusy(t *testing.T) {
-	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, _ := newUpdateWatchDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 	installUpdate(t, ctx, ws)
@@ -420,7 +421,7 @@ func TestIdleWatcherRelaunchesTheDaemonWhenNothingIsBusy(t *testing.T) {
 
 // A running turn is work in progress: the pending restart waits for as long as the turn takes.
 func TestIdleWatcherWaitsWhileAnAgentTurnIsRunning(t *testing.T) {
-	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 	setUpdatePreferences(t, ctx, ws, map[string]any{"autoCheck": false})
@@ -441,7 +442,7 @@ func TestIdleWatcherWaitsWhileAnAgentTurnIsRunning(t *testing.T) {
 // Work that has just stopped is not idle yet: the pending restart waits out the ten-second settle
 // window, so a turn that ends and the next one that starts inside it are never interrupted.
 func TestIdleWatcherWaitsOutTheSettleWindowAfterWorkStops(t *testing.T) {
-	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 	setUpdatePreferences(t, ctx, ws, map[string]any{"autoCheck": false})
@@ -463,7 +464,7 @@ func TestIdleWatcherWaitsOutTheSettleWindowAfterWorkStops(t *testing.T) {
 // A permission waiting for an answer is work in progress even when no turn is running: answering
 // it is what lets the restart through.
 func TestIdleWatcherWaitsWhileAPermissionIsPending(t *testing.T) {
-	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 	setUpdatePreferences(t, ctx, ws, map[string]any{"autoCheck": false})
@@ -485,7 +486,7 @@ func TestIdleWatcherWaitsWhileAPermissionIsPending(t *testing.T) {
 // A terminal that is producing output is work in progress. Once it has been quiet for the settle
 // window, the pending restart goes through.
 func TestIdleWatcherWaitsWhileATerminalIsProducingOutput(t *testing.T) {
-	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 	setUpdatePreferences(t, ctx, ws, map[string]any{"autoCheck": false})
@@ -505,7 +506,7 @@ func TestIdleWatcherWaitsWhileATerminalIsProducingOutput(t *testing.T) {
 
 // An idle terminal and a scheduled job that has not fired are not work in progress.
 func TestIdleWatcherIgnoresAnIdleTerminalAndAPendingSchedule(t *testing.T) {
-	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 	setUpdatePreferences(t, ctx, ws, map[string]any{"autoCheck": false})
@@ -525,7 +526,7 @@ func TestIdleWatcherIgnoresAnIdleTerminalAndAPendingSchedule(t *testing.T) {
 // A job running in a terminal is work in progress even while it prints nothing: the hook that
 // reports it running is what keeps the restart waiting.
 func TestIdleWatcherWaitsWhileATerminalJobIsRunning(t *testing.T) {
-	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 	setUpdatePreferences(t, ctx, ws, map[string]any{"autoCheck": false})
@@ -552,14 +553,15 @@ func TestIdleWatcherWaitsWhileATerminalJobIsRunning(t *testing.T) {
 // as soon as it is up, installs what it finds, and relaunches once nothing is busy; the next check
 // is six hours later.
 func TestDaemonChecksForUpdatesItselfEverySixHours(t *testing.T) {
-	feed := startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	feed := startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
 
 	srv.StartUpdateWatcher()
 	requireRestartHandoff(t, srv)
-	if got := executableContents(t, srv.updateExecutable); got != "new-binary-0.20.3" {
-		t.Fatalf("the scheduled check left %q on disk, want the verified release payload", got)
+	if !bytes.Equal(executableBytes(t, srv.updateExecutable), feed.served) {
+		t.Fatalf("the scheduled check left unexpected bytes on disk")
 	}
+	updatefixture.AssertInstalledProductAndVersion(t, srv.updateExecutable, "0.20.3")
 	if got := feed.lookups.Load(); got != 1 {
 		t.Fatalf("the daemon looked the release up %d times, want 1", got)
 	}
@@ -576,7 +578,7 @@ func TestDaemonChecksForUpdatesItselfEverySixHours(t *testing.T) {
 
 // Auto-check off means the daemon never looks the release feed up on its own.
 func TestDaemonSkipsThePeriodicCheckWhenAutoCheckIsOff(t *testing.T) {
-	feed := startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	feed := startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 	setUpdatePreferences(t, ctx, ws, map[string]any{"autoCheck": false})
@@ -592,7 +594,7 @@ func TestDaemonSkipsThePeriodicCheckWhenAutoCheckIsOff(t *testing.T) {
 
 // The check interval comes from the daemon configuration: half an hour means half an hour.
 func TestPeriodicCheckUsesTheConfiguredInterval(t *testing.T) {
-	feed := startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	feed := startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 	setUpdatePreferences(t, ctx, ws, map[string]any{"autoDownload": false, "checkIntervalMinutes": 30})
@@ -613,7 +615,7 @@ func TestPeriodicCheckUsesTheConfiguredInterval(t *testing.T) {
 // With auto-download off the scheduled check only reports: the executable stays as it is and no
 // restart is pending.
 func TestScheduledCheckRespectsNoAutoDownload(t *testing.T) {
-	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, _ := newUpdateWatchDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 	setUpdatePreferences(t, ctx, ws, map[string]any{"autoDownload": false})
@@ -636,7 +638,7 @@ func TestScheduledCheckRespectsNoAutoDownload(t *testing.T) {
 // A pending restart waits for as long as the user defers it: with idle auto-restart off nothing
 // relaunches, nothing takes the pending restart back, and turning the preference on lets it through.
 func TestPendingRestartWaitsIndefinitelyWhileIdleAutoRestartIsOff(t *testing.T) {
-	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 	setUpdatePreferences(t, ctx, ws, map[string]any{"autoCheck": false, "idleAutoRestart": false})
@@ -659,7 +661,7 @@ func TestPendingRestartWaitsIndefinitelyWhileIdleAutoRestartIsOff(t *testing.T) 
 // An install that lands after a handed-off restart asks again: the owner may have failed to
 // relaunch, and the executable on disk has moved on.
 func TestAnInstallAfterAHandedOffRestartAsksAgain(t *testing.T) {
-	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, _ := newUpdateWatchDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 	setUpdatePreferences(t, ctx, ws, map[string]any{"autoCheck": false})
@@ -667,7 +669,7 @@ func TestAnInstallAfterAHandedOffRestartAsksAgain(t *testing.T) {
 	srv.StartUpdateWatcher()
 	requireRestartHandoff(t, srv)
 
-	startUpdateFeed(t, "0.20.4", []byte("new-binary-0.20.4"))
+	startUpdateFeed(t, "0.20.4", updatefixture.BySpaceBinary(t, "0.20.4"))
 	installUpdate(t, ctx, ws)
 	requireRestartHandoff(t, srv)
 }
@@ -676,7 +678,7 @@ func TestAnInstallAfterAHandedOffRestartAsksAgain(t *testing.T) {
 // the provider has started no turn, so nothing else would hold the restart, and the message would
 // go away with the process.
 func TestIdleWatcherWaitsWhileAPromptIsAdmittedButNotHandedOff(t *testing.T) {
-	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 	setUpdatePreferences(t, ctx, ws, map[string]any{"autoCheck": false})
@@ -700,7 +702,7 @@ func TestIdleWatcherWaitsWhileAPromptIsAdmittedButNotHandedOff(t *testing.T) {
 // A worktree setup runs the project's own commands. Nothing else reports it as busy, so a restart
 // in the middle of one would leave a half-provisioned worktree behind.
 func TestIdleWatcherWaitsWhileAWorkspaceSetupIsRunning(t *testing.T) {
-	startUpdateFeed(t, "0.20.3", []byte("new-binary-0.20.3"))
+	startUpdateFeed(t, "0.20.3", updatefixture.BySpaceBinary(t, "0.20.3"))
 	srv, clock := newUpdateWatchDaemon(t, "0.20.2")
 	ctx, ws := dialUpdateSession(t, srv)
 	setUpdatePreferences(t, ctx, ws, map[string]any{"autoCheck": false})

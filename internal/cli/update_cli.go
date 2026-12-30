@@ -478,6 +478,9 @@ func reportUpdateStatus(stdout io.Writer, addr string) {
 	fmt.Fprintf(stdout, "  current version  %s\n", state.CurrentVersion)
 	fmt.Fprintf(stdout, "  installed        %s\n", installed)
 	fmt.Fprintf(stdout, "  pending restart  %s\n", yesNo(state.PendingRestart))
+	if state.Error != nil && strings.TrimSpace(*state.Error) != "" {
+		fmt.Fprintf(stdout, "  last error       %s\n", *state.Error)
+	}
 	fmt.Fprintf(stdout, "  preferences      auto-check %s · auto-download %s · idle auto-restart %s · check every %s\n",
 		onOff(prefs.AutoCheck), onOff(prefs.AutoDownload), onOff(prefs.IdleAutoRestart), updateIntervalText(prefs.CheckInterval))
 }
