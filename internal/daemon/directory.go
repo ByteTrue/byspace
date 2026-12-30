@@ -1,0 +1,383 @@
+package daemon
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+type directoryRequest struct {
+	Repo, CloneProtocol, TargetDirectory string
+	Label                                struct{ Name, Color string }
+	NewName                              *string
+	Color                                string
+	Assigned                             bool
+	WorkspaceIDs                         []string
+	Before                               *struct{ ArchivedAt, WorkspaceID string }
+	Force                                bool
+	WorkspaceID, ProjectID, Title        string
+	Source                               struct{ Kind, Path, ProjectID string }
+	Agent, Subscribe                     json.RawMessage
+	Metadata, Patch                      result
+	Pinned                               bool
+	Sync                                 *struct {
+		Generation string
+		AfterSeq   int64
+	}
+	Filter workspaceFilter
+	Page   struct {
+		Limit  int
+		Cursor string
+	}
+	Sort []struct{ Key, Direction string }
+
+	Type, RequestID, Cwd, Query, ParentPath, Name, MatchMode string
+	IncludeFiles                                             bool
+	IncludeDirectories                                       *bool
+	Limit                                                    int
+}
+
+var directoryPermissions = map[string]string{
+	"project.github.clone.request":           "workspace.manage",
+	"workspace.label.list.request":           "workspace.read",
+	"workspace.label.assignment.set.request": "workspace.manage",
+	"workspace.label.update.request":         "workspace.manage",
+	"workspace.label.delete.inspect.request": "workspace.read",
+	"workspace.label.delete.request":         "workspace.manage",
+
+	"archive_workspace_request":          "workspace.manage",
+	"workspace.archive.list.request":     "workspace.read",
+	"workspace.archive.undo.request":     "workspace.manage",
+	"workspace.archive.inspect.request":  "workspace.read",
+	"workspace.recovery.inspect.request": "workspace.read",
+	"workspace.recovery.restore.request": "workspace.manage",
+
+	"workspace.create.request": "workspace.manage", "open_project_request": "workspace.manage", "fetch_workspaces_request": "workspace.read", "fetch_workspace_request": "workspace.read",
+	"workspace.pin.set.request": "workspace.manage", "workspace.title.set.request": "workspace.manage", "workspace.metadata.update.request": "workspace.manage",
+
+	"directory_suggestions_request":    "workspace.read",
+	"project.add.request":              "workspace.manage",
+	"project.list.request":             "workspace.read",
+	"project.create_directory.request": "workspace.manage",
+}
+
+func (a *access) directoryFrame(p *peer, raw []byte) bool {
+	var hdr struct{ Type, RequestID string }
+	if json.Unmarshal(raw, &hdr) != nil {
+		return false
+	}
+	permission, ok := directoryPermissions[hdr.Type]
+	if !ok {
+		return false
+	}
+	var r directoryRequest
+	var out result
+	var err error
+	if !a.caller(p).can(permission) {
+		err = denied
+	} else if json.Unmarshal(raw, &r) != nil || r.RequestID == "" {
+		err = errors.New("invalid_request: Invalid request")
+	} else {
+		if r.Type == "project.github.clone.request" {
+			out, err = a.cloneProject(p, r)
+		} else {
+			out, err = a.directory(p, r)
+		}
+	}
+	if err != nil {
+		code, msg, found := strings.Cut(err.Error(), ": ")
+		if !found || strings.ContainsAny(code, " /\\") {
+			code, msg = "directory_error", "Directory operation failed"
+		}
+		p.emit("rpc_error", result{"requestId": hdr.RequestID, "requestType": hdr.Type, "code": strings.ToLower(code), "error": msg})
+	} else {
+		out["requestId"] = r.RequestID
+		typ := strings.TrimSuffix(r.Type, "request") + "response"
+		p.emit(typ, out)
+	}
+	return true
+}
+
+type directoryTx struct {
+	projectHead, labelHead int64
+	*sql.Tx
+	a          *access
+	labelEvent result
+	events     []result
+	changes    []result
+	createdDir string
+	disposeID  string
+	generation string
+	head       int64
+}
+
+func (a *access) directory(p *peer, r directoryRequest) (result, error) {
+	if r.Type == "directory_suggestions_request" {
+		return suggestions(r), nil
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	d := directoryTx{Tx: tx, a: a}
+	if err = tx.QueryRow("SELECT generation,head,project_head,label_head FROM directory_state").Scan(&d.generation, &d.head, &d.projectHead, &d.labelHead); err != nil {
+		return nil, err
+	}
+	defer func() {
+		if d.createdDir != "" {
+			os.Remove(d.createdDir)
+		}
+	}()
+	out, err := d.run(r)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	d.createdDir = ""
+	if d.disposeID != "" {
+		if err := removeManagedDirectory(a.home, d.disposeID); err == nil {
+			out["removedDirectory"] = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			out["directoryLeftBehind"] = result{"path": filepath.Join(a.home, "workspaces", d.disposeID), "reason": err.Error()}
+		}
+	}
+	if p != nil && r.Type == "fetch_workspaces_request" && len(r.Subscribe) > 0 {
+		p.subscribe(out, "workspaces")
+		if p.workspaceViews == nil {
+			p.workspaceViews = make(map[string]*workspaceView)
+		}
+		view := &workspaceView{filter: r.Filter, visible: map[string]bool{}}
+		for _, w := range out["entries"].([]result) {
+			view.visible[w["id"].(string)] = true
+		}
+		p.workspaceViews[out["subscriptionId"].(string)] = view
+	}
+	if p != nil && r.Type == "workspace.label.list.request" && len(r.Subscribe) > 0 {
+		p.subscribe(out, "labels")
+	}
+	if d.labelEvent != nil {
+		for peer := range a.peers {
+			if !a.caller(peer).can("workspace.read") {
+				continue
+			}
+			for id, topic := range peer.subscriptions {
+				if topic == "labels" {
+					payload := maps.Clone(d.labelEvent)
+					payload["subscriptionId"] = id
+					peer.emit("workspace.label.update", payload)
+				}
+			}
+		}
+	}
+	for _, change := range d.changes {
+		for peer := range a.peers {
+			if !a.caller(peer).can("workspace.read") {
+				continue
+			}
+			for id, topic := range peer.subscriptions {
+				if topic == "workspaces" {
+					payload := peer.workspaceViews[id].apply(change)
+					if payload == nil {
+						continue
+					}
+					payload["subscriptionId"] = id
+					peer.emit("workspace_update", payload)
+				}
+			}
+		}
+	}
+	for _, event := range d.events {
+		for peer := range a.peers {
+			if a.caller(peer).can("workspace.read") && peer.wants("project.update") {
+				peer.emit("project.update", event)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (d *directoryTx) run(r directoryRequest) (result, error) {
+	switch r.Type {
+	case "project.list.request":
+		after := int64(0)
+		sync := result{"generation": d.generation, "headSeq": d.projectHead, "mode": "snapshot", "removals": []result{}}
+		if r.Sync != nil && r.Sync.Generation == d.generation && r.Sync.AfterSeq >= 0 && r.Sync.AfterSeq <= d.projectHead {
+			after = r.Sync.AfterSeq
+			sync["mode"] = "changes"
+		}
+		rows, err := d.Query("SELECT descriptor FROM projects WHERE seq>? ORDER BY seq", after)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		items := []json.RawMessage{}
+		for rows.Next() {
+			var b []byte
+			if err = rows.Scan(&b); err != nil {
+				return nil, err
+			}
+			items = append(items, b)
+		}
+		out := result{"projects": items}
+		if r.Sync != nil {
+			out["sync"] = sync
+		}
+		return out, rows.Err()
+	case "project.add.request", "project.create_directory.request":
+		path := expand(r.Cwd)
+		out := result{"project": nil, "error": nil, "errorCode": nil}
+		if r.Type == "project.create_directory.request" {
+			out["directoryPath"] = nil
+			parent := expand(r.ParentPath)
+			if !filepath.IsLocal(r.Name) || filepath.Base(r.Name) != r.Name || strings.TrimSpace(r.Name) == "" || r.Name == "." || strings.ContainsAny(r.Name, "/\\:") {
+				out["error"], out["errorCode"] = "Invalid folder name", "invalid_name"
+				return out, nil
+			}
+			if !isDir(parent) {
+				out["error"], out["errorCode"] = "Parent directory not found", "parent_directory_not_found"
+				return out, nil
+			}
+			path = filepath.Join(parent, r.Name)
+			if err := os.Mkdir(path, 0755); err != nil {
+				code := "filesystem_error"
+				if errors.Is(err, os.ErrExist) {
+					code = "directory_exists"
+				} else if errors.Is(err, os.ErrPermission) {
+					code = "permission_denied"
+				}
+				out["error"], out["errorCode"] = err.Error(), code
+				return out, nil
+			}
+			out["directoryPath"] = path
+		}
+		if !isDir(path) {
+			out["error"], out["errorCode"] = "Directory not found: "+path, "directory_not_found"
+			return out, nil
+		}
+		project, err := d.project(path)
+		out["project"] = project
+		return out, err
+	}
+	if strings.HasPrefix(r.Type, "workspace.label.") {
+		return d.labels(r)
+	}
+	if strings.HasPrefix(r.Type, "workspace.archive.") || strings.HasPrefix(r.Type, "workspace.recovery.") || r.Type == "archive_workspace_request" {
+		return d.archive(r)
+	}
+	return d.workspace(r)
+}
+
+func opaque(prefix string) string {
+	var b [8]byte
+	rand.Read(b[:])
+	return prefix + "_" + hex.EncodeToString(b[:])
+}
+
+func (d *directoryTx) project(path string) (result, error) {
+	var data []byte
+	err := d.QueryRow("SELECT descriptor FROM projects WHERE root=?", path).Scan(&data)
+	if err == nil {
+		var p result
+		err = json.Unmarshal(data, &p)
+		return p, err
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	id := opaque("prj")
+	p := result{"projectId": id, "projectKind": "non_git", "projectDisplayName": filepath.Base(path), "projectRootPath": path, "projectCustomName": nil, "projectKey": fmt.Sprintf("host:%s:%s", d.a.serverID, path)}
+	identifyCheckout(p, path)
+	d.projectHead++
+	p["syncSeq"] = d.projectHead
+	if _, err = d.Exec("UPDATE directory_state SET project_head=?", d.projectHead); err != nil {
+		return nil, err
+	}
+	data, err = json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = d.Exec("INSERT INTO projects VALUES(?,?,?,?)", id, path, d.projectHead, string(data)); err != nil {
+		return nil, err
+	}
+	d.events = append(d.events, result{"kind": "upsert", "project": p, "generation": d.generation, "seq": d.projectHead})
+	return p, nil
+}
+
+func expand(path string) string {
+	home, _ := os.UserHomeDir()
+	if path == "~" {
+		path = home
+	} else if strings.HasPrefix(path, "~/") || strings.HasPrefix(path, "~\\") {
+		path = filepath.Join(home, path[2:])
+	}
+	if path == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return ""
+	}
+	return abs
+}
+func isDir(path string) bool { info, err := os.Stat(path); return err == nil && info.IsDir() }
+func suggestions(r directoryRequest) result {
+	base := expand(r.Cwd)
+	if base == "" {
+		base, _ = os.UserHomeDir()
+	}
+	path := r.Query
+	if !filepath.IsAbs(path) && !strings.HasPrefix(path, "~") {
+		path = filepath.Join(base, path)
+	}
+	path = expand(path)
+	dir, query := filepath.Split(path)
+	if r.Query == "" || r.Query == "~" || strings.HasSuffix(r.Query, "/") || strings.HasSuffix(r.Query, "\\") {
+		dir, query = path, ""
+	}
+	dirs, entries := []string{}, []result{}
+	out := result{"directories": dirs, "entries": entries, "error": nil}
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		out["error"] = err.Error()
+		return out
+	}
+	if r.Limit < 1 || r.Limit > 100 {
+		r.Limit = 50
+	}
+	for _, file := range files {
+		name := file.Name()
+		if strings.HasPrefix(name, ".") && !strings.HasPrefix(query, ".") {
+			continue
+		}
+		if !strings.Contains(strings.ToLower(name), strings.ToLower(query)) {
+			continue
+		}
+		item := filepath.Join(dir, name)
+		kind := "file"
+		if file.IsDir() || file.Type()&os.ModeSymlink != 0 && isDir(item) {
+			if r.IncludeDirectories != nil && !*r.IncludeDirectories {
+				continue
+			}
+			kind = "directory"
+			dirs = append(dirs, item)
+		} else if !r.IncludeFiles {
+			continue
+		}
+		entries = append(entries, result{"kind": kind, "path": item})
+		if len(entries) >= r.Limit {
+			break
+		}
+	}
+	out["entries"], out["directories"] = entries, dirs
+	return out
+}

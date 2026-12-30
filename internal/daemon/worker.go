@@ -33,9 +33,13 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 	if err != nil {
 		return err
 	}
+	defer acl.db.Close()
 	if err := acl.loadPassword(live, deployment); err != nil {
 		return err
 	}
+	stopCheckpoint := make(chan struct{})
+	defer close(stopCheckpoint)
+	go acl.checkpoint(stopCheckpoint)
 	addresses := live.Addresses()
 	address := addresses[0]
 	listener, err := net.Listen("tcp", address)
