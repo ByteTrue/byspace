@@ -279,6 +279,7 @@ func launchPiDriver(req DriverLaunch) (ManagedSession, error) {
 		ThinkingOptionID: req.Config.ThinkingOptionID,
 		Session:          req.Config.SessionHandle,
 		ExtensionPaths:   []string{extPath},
+		RequireToolGuard: req.Config.RequireToolGuard,
 		HomeDir:          req.Config.HomeDir,
 		NoSession:        req.Config.NoSession,
 		RequireStop:      req.Config.NoSession,

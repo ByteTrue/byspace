@@ -300,19 +300,7 @@ const McpServerConfigSchema = z.discriminatedUnion("type", [
 
 export const ProviderOptionsSchema = z.record(z.string(), z.json());
 
-const McpToolRefSchema = z
-  .object({
-    kind: z.literal("mcp"),
-    server: z.string().trim().min(1),
-    tool: z.string().trim().min(1),
-  })
-  .strict();
-
-const ToolPolicySchema = z
-  .object({
-    preapproved: z.array(McpToolRefSchema),
-  })
-  .strict();
+export const ToolPolicySchema = z.object({ execution: z.enum(["none", "read-only"]) }).strict();
 
 export const AgentSessionConfigSchema = z.object({
   provider: AgentProviderSchema,
@@ -645,6 +633,14 @@ const AgentActiveTurnPayloadSchema = z.object({
   startedAt: z.string().nullable(),
 });
 
+export const AgentRewindRecoverySchema = z.object({
+  attemptId: z.string(),
+  serverId: z.string(),
+  session: z.string(),
+  conversation: z.enum(["applied", "unchanged", "unknown"]),
+  files: z.enum(["applied", "failed", "unchanged", "unknown"]),
+  saved: z.boolean(),
+});
 const AgentHandoffRecoverySchema = z.object({
   attemptId: z.string(),
   provider: AgentProviderSchema,
@@ -674,6 +670,7 @@ export const AgentSnapshotPayloadSchema = z.object({
   lastUsage: AgentUsageSchema.optional(),
   lastError: z.string().optional(),
   handoffRecovery: AgentHandoffRecoverySchema.optional(),
+  rewindRecovery: AgentRewindRecoverySchema.optional(),
   title: z.string().nullable(),
   labels: z.record(z.string(), z.string()).optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),

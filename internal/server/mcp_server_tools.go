@@ -170,6 +170,9 @@ func executeMCPTool(ctx context.Context, r *mcpServerRuntime, def mcpToolDefinit
 	case "create_agent":
 		output, err := r.mcpCreateAgent(timeoutCtx, permissions, input)
 		return nil, output, err
+	case "subscribe_agent", "unsubscribe_agent", "list_agent_subscriptions", "subscribe_change_request", "unsubscribe_change_request":
+		out, err := r.mcpSubscription(timeoutCtx, def.name, input)
+		return nil, out, err
 	case "send_agent_prompt":
 		output, err := r.mcpSendAgentPrompt(timeoutCtx, permissions, input)
 		return nil, output, err
@@ -260,6 +263,7 @@ func buildMCPServerForPermissions(r *mcpServerRuntime, permissions []string, age
 	defs := mcpToolDefs()
 	if agentScoped {
 		defs = append(defs, mcpHeartbeatTools...)
+		defs = append(defs, mcpSubscriptionTools...)
 	}
 	for _, def := range defs {
 		if def.name == "respond_to_permission" && !authz.New(permissions).AllowsInbound("agent.permission.respond.request") {

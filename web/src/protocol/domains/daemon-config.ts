@@ -366,6 +366,8 @@ export const MutableDaemonConfigSchema = z
     // the daemon always sends it, defaulting to true, so a view without the key
     // is a malformed config rather than a daemon that predates the setting.
     idleRuntimeCleanup: z.boolean(),
+    resumeOnStartup: z.boolean(),
+    resumePrompt: z.string().min(1),
     terminalAgentHooks: TerminalAgentHookSettingsSchema.optional(),
     appendSystemPrompt: z.string().default(""),
     // Path of the shell the daemon spawns for new terminals. Absent (or null,
@@ -423,6 +425,8 @@ export const MutableDaemonConfigPatchSchema = z
     metadataGeneration: MutableMetadataGenerationConfigPatchSchema.optional(),
     autoArchiveAfterMerge: z.boolean().optional(),
     idleRuntimeCleanup: z.boolean().optional(),
+    resumeOnStartup: z.boolean().optional(),
+    resumePrompt: z.string().min(1).optional(),
     terminalAgentHooks: TerminalAgentHookSettingsSchema.optional(),
     appendSystemPrompt: z.string().optional(),
     terminalDefaultShell: z.string().min(1).nullish(),

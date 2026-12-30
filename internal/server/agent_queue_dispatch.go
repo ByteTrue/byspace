@@ -88,10 +88,20 @@ func (s *Server) wakeAgentQueue(id string) {
 }
 
 func (s *Server) queueSenderAllowed(sender queueSender, rec *store.AgentRecord) bool {
-	if !queueTarget(rec) || rec.WorkspaceID != sender.WorkspaceID || rec.Cwd != sender.Cwd || sender.AccountID == "" || sender.SessionID == "" {
+	if !queueVisible(rec) || rec.WorkspaceID != sender.WorkspaceID || rec.Cwd != sender.Cwd || sender.AccountID == "" {
 		return false
 	}
 	if checker := s.newScopeChecker(sender.Scope); checker != nil && !checker.allowsAgentRecord(*rec) {
+		return false
+	}
+	// Only the daemon can stamp an Agent watch digest. Its durable
+	// authority is limited to this same Agent incarnation and checkout.
+	if sender.Method == "agent_credential" {
+		return sender.SessionID == "" && sender.WatchAgentCreated != "" &&
+			sender.WatchAgentCreated == rec.CreatedAt && sender.AccountID == "agent:"+rec.ID &&
+			heartbeatTarget(rec) && authz.New(agentCredentialPermissions).AllowsInbound("agent.change_watch.set.request")
+	}
+	if sender.SessionID == "" {
 		return false
 	}
 	s.mu.Lock()
@@ -156,6 +166,9 @@ func (s *Server) dispatchQueuedPrompt(ctx context.Context, id string) bool {
 	attempt := &queueAttempt{seq: row.Seq}
 	var req sendAgentMessageRequest
 	rec, readErr := s.store.GetAgent(id)
+	if rec != nil && rec.Rewind != nil {
+		return false
+	}
 	if readErr != nil || row.Revoked || json.Unmarshal(row.Sender, &attempt.sender) != nil || json.Unmarshal(row.Content, &req) != nil || (req.ProviderSwitch != nil && row.Promotion == "steer") || req.ActiveTurnBehavior != "" || !s.queueSenderAllowed(attempt.sender, rec) {
 		err = errors.New("agent queue target unavailable")
 	} else {
@@ -168,7 +181,7 @@ func (s *Server) dispatchQueuedPrompt(ctx context.Context, id string) bool {
 	if err == nil {
 		return true
 	}
-	if !attempt.claimed && (errors.Is(err, errQueueBusy) || errors.Is(err, store.ErrQueueChanged) || ctx.Err() != nil) {
+	if !attempt.claimed && (errors.Is(err, store.ErrRewindPending) || errors.Is(err, errQueueBusy) || errors.Is(err, store.ErrQueueChanged) || ctx.Err() != nil) {
 		return false
 	}
 	epoch := ""

@@ -144,6 +144,7 @@ import type {
 } from "@/protocol/messages";
 import type {
   AgentHandoffRecovery,
+  AgentRewindRecovery,
   AgentPermissionRequest,
   AgentPermissionResponse,
   AgentPersistenceHandle,
@@ -594,7 +595,7 @@ type WriteProjectConfigPayload = Extract<
 type ListCommandsPayload = ListCommandsResponse["payload"];
 type ListCommandsDraftConfig = Pick<
   AgentSessionConfig,
-  "provider" | "cwd" | "modeId" | "model" | "thinkingOptionId" | "featureValues"
+  "provider" | "cwd" | "modeId" | "model" | "thinkingOptionId" | "featureValues" | "providerOptions"
 >;
 export interface WriteProjectConfigInput {
   repoRoot: string;
@@ -1428,6 +1429,7 @@ export interface AgentClient {
   ): Promise<AgentSkillsSaveResult>;
   archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
   detachAgent(agentId: string): Promise<void>;
+  resolveAgentRewind(agentId: string, recovery: AgentRewindRecovery): Promise<void>;
   resolveAgentHandoff(agentId: string, recovery: AgentHandoffRecovery): Promise<void>;
   setAgentMetadata(
     agentId: string,
@@ -1495,6 +1497,7 @@ export interface AgentClient {
     agentId: string,
     targetAgentId: string,
     action: "add" | "remove" | "get",
+    targetServerId?: string,
   ): Promise<boolean>;
   switchAgentProvider(
     agentId: string,
@@ -3307,6 +3310,24 @@ class DaemonConnectionImpl
             }),
           };
         }
+        // Older authorization responses use a correlated status rather than rpc_error.
+        const denied = `Permission denied for ${params.message.type}`;
+        if (
+          msg.type === "status" &&
+          msg.payload.status === "error" &&
+          msg.payload.requestId === params.requestId &&
+          msg.payload.error === denied
+        ) {
+          return {
+            kind: "error",
+            error: new DaemonRpcError({
+              requestId: params.requestId,
+              requestType: params.message.type,
+              error: denied,
+              code: "access_denied",
+            }),
+          };
+        }
         const value = params.select(msg);
         if (value === null) {
           return null;
@@ -4293,7 +4314,7 @@ class DaemonConnectionImpl
 
   async createAgent(options: CreateAgentRequestOptions): Promise<AgentSnapshotPayload> {
     const requestId = this.createRequestId(options.requestId);
-    const config = resolveAgentConfig(options);
+    const config = resolveAgentConfig(options, this.lastServerInfoMessage);
 
     const message = SessionInboundMessageSchema.parse({
       type: "agent.create.request",
@@ -4442,6 +4463,21 @@ class DaemonConnectionImpl
     if (!payload.accepted) {
       throw new Error(payload.error ?? "detachAgent rejected");
     }
+  }
+
+  async resolveAgentRewind(agentId: string, recovery: AgentRewindRecovery): Promise<void> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.rewind.resolve.response">({
+        message: {
+          type: "agent.rewind.resolve.request",
+          agentId,
+          attemptId: recovery.attemptId,
+          serverId: recovery.serverId,
+          session: recovery.session,
+        },
+      });
+    if (payload.agentId !== agentId || !payload.accepted)
+      throw new Error(payload.error ?? "Agent rewind remains unresolved");
   }
 
   async resolveAgentHandoff(agentId: string, recovery: AgentHandoffRecovery): Promise<void> {
@@ -4651,6 +4687,8 @@ class DaemonConnectionImpl
     handle: AgentPersistenceHandle,
     overrides?: Partial<AgentSessionConfig>,
   ): Promise<AgentSnapshotPayload> {
+    if (overrides && "toolPolicy" in overrides)
+      throw new Error("Agent tool policy cannot be overridden on resume");
     const requestId = this.createRequestId();
     const message = SessionInboundMessageSchema.parse({
       type: "agent.resume.request",
@@ -5061,12 +5099,23 @@ class DaemonConnectionImpl
     agentId: string,
     targetAgentId: string,
     action: "add" | "remove" | "get",
+    targetServerId?: string,
   ) {
     const payload = await this.sendCorrelatedSessionRequest({
-      message: { type: "agent.subscription.update.request", agentId, targetAgentId, action },
+      message: {
+        type: "agent.subscription.update.request",
+        agentId,
+        targetAgentId,
+        action,
+        targetServerId,
+      },
       responseType: "agent.subscription.update.response",
     });
-    if (payload.agentId !== agentId || payload.targetAgentId !== targetAgentId)
+    if (
+      payload.agentId !== agentId ||
+      payload.targetAgentId !== targetAgentId ||
+      payload.targetServerId !== targetServerId
+    )
       throw new DeliveryUnconfirmedError("Unexpected Agent subscription");
     if (payload.error) throw new Error(payload.error);
     return payload.subscribed;
@@ -5256,9 +5305,12 @@ class DaemonConnectionImpl
         return msg.payload;
       },
     });
-    if (!payload.ok) {
+    if (!payload.ok || payload.agentId !== agentId) {
       throw new Error(payload.error ?? "Agent rewind failed");
     }
+    // Acknowledge only the successful response to this live request. A lost
+    // reply leaves the Host's fence visible until someone reviews it.
+    if (payload.recovery) await this.resolveAgentRewind(agentId, payload.recovery);
     return payload;
   }
 
@@ -9021,6 +9073,7 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
     saveAgentSkillsSelection: (...args) => connection.saveAgentSkillsSelection(...args),
     archiveAgent: (...args) => connection.archiveAgent(...args),
     detachAgent: (...args) => connection.detachAgent(...args),
+    resolveAgentRewind: (...args) => connection.resolveAgentRewind(...args),
     resolveAgentHandoff: (...args) => connection.resolveAgentHandoff(...args),
     setAgentMetadata: (...args) => connection.setAgentMetadata(...args),
     updateAgent: (...args) => connection.updateAgent(...args),
@@ -9230,7 +9283,10 @@ function createMcpClient(connection: DaemonConnectionImpl): McpClient {
   };
 }
 
-function resolveAgentConfig(options: CreateAgentRequestOptions): AgentSessionConfig {
+function resolveAgentConfig(
+  options: CreateAgentRequestOptions,
+  host: ServerInfoStatusPayload | null,
+): AgentSessionConfig {
   const {
     config,
     provider,
@@ -9252,6 +9308,15 @@ function resolveAgentConfig(options: CreateAgentRequestOptions): AgentSessionCon
   };
 
   const merged = config ? { ...baseConfig, ...config } : baseConfig;
+
+  if (options.toolPolicy !== undefined || merged.toolPolicy !== undefined) {
+    if (host?.features?.piToolRestrictions !== true) {
+      throw new Error("Host cannot enforce this tool policy");
+    }
+    if (options.outputSchema !== undefined || (config && options.toolPolicy !== undefined)) {
+      throw new Error("Unsupported tool policy combination");
+    }
+  }
 
   if (!merged.provider || !merged.cwd) {
     throw new Error("createAgent requires provider and cwd");

@@ -67,6 +67,20 @@ class PeerSocket extends EventTarget {
 
     assert.equal(frame.type, "session");
     const request = frame.message;
+    if (request.type === "daemon.config.get.request") {
+      this.receive({
+        type: "session",
+        message: {
+          type: "status",
+          payload: {
+            status: "error",
+            error: "Permission denied for daemon.config.get.request",
+            requestId: request.requestId,
+          },
+        },
+      });
+      return;
+    }
     assert.equal(request.type, "daemon.get_status.request");
     requests.push(request);
     if (["interrupted", "pending-close"].includes(request.requestId)) return;
@@ -93,6 +107,15 @@ globalThis.WebSocket = PeerSocket;
 const client = createBySpaceClient({ url: "ws://fixture.invalid/ws" });
 try {
   await client.connect();
+  await assert.rejects(
+    client.agent.create({
+      provider: "pi",
+      cwd: "/fixture",
+      workspaceId: "ws",
+      toolPolicy: { execution: "none" },
+    }),
+    /Host.*tool policy/i,
+  );
   const result = await client.getDaemonStatus({ requestId: "first" });
   assert.deepEqual(result, {
     serverId,
@@ -100,6 +123,7 @@ try {
     pid: daemonStatus.pid,
     requestId: "first",
   });
+  await assert.rejects(client.config.get(), { code: "REQUEST_REFUSED" });
   assert.deepEqual(requests, [
     { type: "daemon.get_status.request", includeProviders: false, requestId: "first" },
   ]);

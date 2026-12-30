@@ -162,6 +162,9 @@ func (s *AgentStore) AdmitQueuedPrompt(ctx context.Context, agentID, id, actor s
 	active := false
 	for _, agent := range agents {
 		if agent.ID == agentID && agent.ArchivedAt == nil && !agent.Internal {
+			if agent.Rewind != nil {
+				return 0, ErrRewindPending
+			}
 			active = true
 			break
 		}
@@ -214,6 +217,9 @@ func (s *AgentStore) MessageReceipt(agentID, messageID string) (string, int64, e
 func (s *AgentStore) ClaimQueuedPrompt(id string, seq int64, epoch string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.checkQueueRewindLocked(id); err != nil {
+		return err
+	}
 	q, err := s.queueLocked(id)
 	if err != nil {
 		return err
@@ -260,11 +266,29 @@ func (s *AgentStore) HoldAgentQueue(id string) error {
 	return s.saveQueueLocked(q)
 }
 
+// Serialize queue edits with the durable rewind guard. A crash can leave
+// the guard visible before the separate queue hold has been written.
+func (s *AgentStore) checkQueueRewindLocked(id string) error {
+	agents, readErr := s.scanAgentsLocked(agentScan{targetFile: id + ".json"})
+	if readErr != nil {
+		return readErr
+	}
+	for _, rec := range agents {
+		if rec.ID == id && rec.Rewind != nil {
+			return ErrRewindPending
+		}
+	}
+	return nil
+}
+
 func (s *AgentStore) ReopenAgentQueue(id string, revision int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	q, err := s.queueLocked(id)
 	if err != nil {
+		return err
+	}
+	if err := s.checkQueueRewindLocked(id); err != nil {
 		return err
 	}
 	if !q.Reopenable() || revision != q.Revision {
@@ -333,6 +357,9 @@ func (s *AgentStore) RevokeQueuedSender(id, sessionID string) error {
 func (s *AgentStore) WithdrawQueuedPrompt(id, messageID string) (QueuedPrompt, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.checkQueueRewindLocked(id); err != nil {
+		return QueuedPrompt{}, err
+	}
 	q, err := s.queueLocked(id)
 	if err != nil {
 		return QueuedPrompt{}, err
@@ -367,6 +394,9 @@ func (s *AgentStore) WithdrawQueuedPrompt(id, messageID string) (QueuedPrompt, e
 func (s *AgentStore) PromoteQueuedPrompt(id, messageID, behavior string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.checkQueueRewindLocked(id); err != nil {
+		return err
+	}
 	q, err := s.queueLocked(id)
 	if err != nil {
 		return err

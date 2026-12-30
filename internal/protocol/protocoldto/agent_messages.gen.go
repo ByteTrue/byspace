@@ -184,6 +184,7 @@ type AgentSnapshotPayload struct {
 	LastUsage                 *AgentUsage                      `json:"lastUsage,omitempty"`
 	LastError                 *string                          `json:"lastError,omitempty"`
 	HandoffRecovery           *AgentHandoffRecovery            `json:"handoffRecovery,omitempty"`
+	RewindRecovery            *AgentRewindRecovery             `json:"rewindRecovery,omitempty"`
 	Title                     Nullable[string]                 `json:"title"`
 	Labels                    *map[string]string               `json:"labels,omitempty"`
 	Metadata                  *map[string]any                  `json:"metadata,omitempty"`
@@ -480,6 +481,15 @@ type AgentHandoffRecovery struct {
 	AttemptId string `json:"attemptId"`
 	Provider  string `json:"provider"`
 	SessionId string `json:"sessionId"`
+}
+
+type AgentRewindRecovery struct {
+	AttemptId    string `json:"attemptId"`
+	ServerId     string `json:"serverId"`
+	Session      string `json:"session"`
+	Conversation string `json:"conversation"`
+	Files        string `json:"files"`
+	Saved        bool   `json:"saved"`
 }
 
 type ProjectPlacementPayload struct {
@@ -1397,11 +1407,28 @@ type UpdateAgentSubscriptionResponse struct {
 }
 
 type UpdateAgentSubscriptionResponsePayload struct {
-	RequestId     string           `json:"requestId"`
-	AgentId       string           `json:"agentId"`
-	TargetAgentId string           `json:"targetAgentId"`
-	Subscribed    bool             `json:"subscribed"`
-	Error         Nullable[string] `json:"error"`
+	RequestId      string           `json:"requestId"`
+	AgentId        string           `json:"agentId"`
+	TargetAgentId  string           `json:"targetAgentId"`
+	TargetServerId *string          `json:"targetServerId,omitempty"`
+	Subscribed     bool             `json:"subscribed"`
+	Error          Nullable[string] `json:"error"`
+}
+
+type ReadAgentSubscriptionResponse struct {
+	Type    string                               `json:"type"`
+	Payload ReadAgentSubscriptionResponsePayload `json:"payload"`
+}
+
+type ReadAgentSubscriptionResponsePayload struct {
+	RequestId  string `json:"requestId"`
+	AgentId    string `json:"agentId"`
+	CreatedAt  string `json:"createdAt"`
+	Turn       string `json:"turn"`
+	Busy       bool   `json:"busy"`
+	Failure    bool   `json:"failure"`
+	Incomplete bool   `json:"incomplete"`
+	Body       string `json:"body"`
 }
 
 type AdmitAgentQueueResponse struct {
@@ -1681,6 +1708,11 @@ type AgentHandoffResolveResponseMessage struct {
 	Payload AgentActionResponsePayload `json:"payload"`
 }
 
+type AgentRewindResolveResponseMessage struct {
+	Type    string                     `json:"type"`
+	Payload AgentActionResponsePayload `json:"payload"`
+}
+
 type AgentDetachResponseMessage struct {
 	Type    string                     `json:"type"`
 	Payload AgentActionResponsePayload `json:"payload"`
@@ -1692,10 +1724,11 @@ type AgentRewindResponseMessage struct {
 }
 
 type AgentRewindResponseMessagePayload struct {
-	RequestId string           `json:"requestId"`
-	AgentId   string           `json:"agentId"`
-	Ok        bool             `json:"ok"`
-	Error     Nullable[string] `json:"error"`
+	Recovery  Nullable[AgentRewindRecovery] `json:"recovery,omitzero"`
+	RequestId string                        `json:"requestId"`
+	AgentId   string                        `json:"agentId"`
+	Ok        bool                          `json:"ok"`
+	Error     Nullable[string]              `json:"error"`
 }
 
 type AgentMetadataUpdateResponse struct {
@@ -1922,11 +1955,19 @@ type SetChangeWatchRequest struct {
 }
 
 type UpdateAgentSubscriptionRequest struct {
-	Type          string `json:"type"`
-	RequestId     string `json:"requestId"`
-	AgentId       string `json:"agentId"`
-	TargetAgentId string `json:"targetAgentId"`
-	Action        string `json:"action"`
+	Type           string  `json:"type"`
+	RequestId      string  `json:"requestId"`
+	AgentId        string  `json:"agentId"`
+	TargetAgentId  string  `json:"targetAgentId"`
+	TargetServerId *string `json:"targetServerId,omitempty"`
+	Action         string  `json:"action"`
+}
+
+type ReadAgentSubscriptionRequest struct {
+	Type      string  `json:"type"`
+	RequestId string  `json:"requestId"`
+	AgentId   string  `json:"agentId"`
+	After     *string `json:"after,omitempty"`
 }
 
 type AdmitAgentQueueRequest struct {
@@ -2084,13 +2125,7 @@ type CreateAgentRequestMessageConfig struct {
 }
 
 type ToolPolicy struct {
-	Preapproved []McpToolRef `json:"preapproved"`
-}
-
-type McpToolRef struct {
-	Kind   string `json:"kind"`
-	Server string `json:"server"`
-	Tool   string `json:"tool"`
+	Execution string `json:"execution"`
 }
 
 // CreateAgentRequestMessageConfigMcpServersValue flattens the discriminated union variants McpStdioServerConfig, McpHttpServerConfig, McpSseServerConfig.
@@ -2406,6 +2441,15 @@ type AgentHandoffResolveRequestMessage struct {
 	ExpectedAttemptId string `json:"expectedAttemptId"`
 	Resolution        string `json:"resolution"`
 	RequestId         string `json:"requestId"`
+}
+
+type AgentRewindResolveRequestMessage struct {
+	Type      string `json:"type"`
+	AgentId   string `json:"agentId"`
+	RequestId string `json:"requestId"`
+	AttemptId string `json:"attemptId"`
+	ServerId  string `json:"serverId"`
+	Session   string `json:"session"`
 }
 
 type AgentDetachRequestMessage struct {

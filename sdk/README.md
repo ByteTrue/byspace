@@ -1,6 +1,6 @@
 # BySpace TypeScript SDK
 
-Connect a standalone Node 22+ ESM program to one BySpace Host over its direct WebSocket endpoint. Build and pack from a BySpace checkout with the repository dependencies installed, then install the archive in your project.
+Connect a standalone Node 22+ ESM program to one BySpace Host over its direct WebSocket endpoint or an authorized route. Build and pack from a BySpace checkout with the repository dependencies installed, then install the archive in your project.
 
 ```sh
 # From the BySpace checkout
@@ -68,11 +68,29 @@ try {
 }
 ```
 
-The provider must support the schema. The Host does not apply per-Agent tool policies to ordinary creation, so the SDK rejects them. Validate the returned JSON before use. Aborting a wait releases its local listener and timer. The Host may continue waiting until its deadline. Use `agent.interrupt(id)` to stop the turn.
+Use a provider with structured output support, such as Codex or OpenCode v1. Validate the returned JSON before use. Aborting a wait releases its local listener and timer. The Host may continue waiting until its deadline. Use `agent.interrupt(id)` to stop the turn.
 
 - Discover sessions with `agent.sessions({ cwd, providers: ["pi"] })`. Pass the chosen entry's `providerId`, `providerHandleId`, and `cwd` together with `workspaceId` to `agent.import`. Save the returned ID and use `agent.get(id)` after reconnect. A repeated import can be refused.
 - Inspect `requiresAttention`, `currentModeId` and `pendingPermissions` on the latest snapshot. Use `agent.answer(id, request.id, response)` with the current action or question answers. A stale answer or unsupported `agent.setMode(id, modeId, expectedProvider)` rejects. Refetch before deciding again. Use `agent.clearAttention(id)` to mark attention read.
 - Persist a fresh message ID **before** calling `agent.send(id, text, { messageId, activeTurnBehavior: "steer" })`. On `UnconfirmedDelivery`, query `agent.receipt(id, messageId)` on the same Host. An accepted receipt confirms admission. Pending and unknown leave the outcome unresolved. Never replay an uncertain send.
+
+## Restrict Pi tool calls
+
+On a connected client, pass an explicit execution limit when creating an Agent.
+
+```ts
+const reader = await client.agent.create({
+  provider: "pi",
+  workspaceId,
+  cwd,
+  toolPolicy: { execution: "read-only" },
+});
+```
+
+- `"read-only"` permits only the exact Pi tool named `read` when it is already active. `"none"` blocks every tool call. Omitting `toolPolicy` keeps ordinary creation behavior.
+- These limits govern Pi RPC tool calls. Existing filesystem and Workspace permissions still apply. They provide no process isolation or new access. The Host saves the limit with this Agent and verifies its built-in extension before sending work, including after restart. Restricted prompts keep a provisional title when no title is supplied.
+- The client refuses a Host without the runtime capability. The Host resolves aliases and profiles and rejects other protocols, provider switches, custom bridge overrides, per-Agent MCP servers and environment overrides. A missing guard stops the session before a prompt.
+- A request combining `toolPolicy` and `outputSchema` fails. Permission preapproval (native or MCP) and unmatched ask/deny rules concern permission requests that reach a daemon. They cannot guarantee tool execution limits and are unsupported here. Never retry a failed create with fewer restrictions.
 
 ## Follow committed history
 
@@ -158,3 +176,52 @@ await client.schedules.schedulePause({ id: schedule.id });
 The SDK preserves daemon refusal codes and request IDs on `DaemonRpcError` and retains operation-specific response fields such as `error`, `success` and `archivedAt`. A new Workspace, Terminal or schedule request made while disconnected fails with `NOT_CONNECTED`. After an interrupted edit or run, reconnect and inspect the resource or its run history. Retry a desired label assignment if needed. For a run once, use the recorded run outcome before making another request.
 
 To verify these domains against a real local Host, run `npm run build:daemon-web-ui`, `npm run build:daemon`, then `npm --prefix sdk test -- --agent --workspace`. The test installs the package offline, uses a disposable daemon and synthetic Agent, and verifies cleanup.
+
+## Select a Host and inspect its Providers
+
+Keep one client per Host. Use the exact `serverId` from the saved Host record. A mismatch rejects `connect()` with `HOST_IDENTITY_MISMATCH`. Each client keeps its own connection, so two Hosts can use the same Provider ID without sharing a catalog or account report. For a Host already registered through an authorized bridge, pass `{ origin, serverId }` where `origin` is a connected SDK client. Closing a routed client releases its route while the origin can continue serving other clients.
+
+```ts
+const north = createBySpaceClient({ url: northUrl, serverId: northId });
+const south = createBySpaceClient({ origin: north, serverId: southId });
+await north.connect();
+try {
+  await south.connect();
+  const selected = south;
+  const release = selected.providers.subscribe(({ entries }) => {
+    console.log(entries.filter((entry) => entry.status === "ready"));
+  });
+  try {
+    const catalog = await selected.providers.snapshot({ cwd });
+    const provider = catalog.entries.find((entry) => entry.status === "ready");
+    if (provider) {
+      const [models, modes] = await Promise.all([
+        selected.providers.listModels(provider.provider, { cwd }),
+        selected.providers.listModes(provider.provider, { cwd }),
+      ]);
+      console.log(
+        await selected.providers.listControls({
+          provider: provider.provider,
+          cwd,
+          model: models[0]?.id,
+          modeId: modes[0]?.id,
+        }),
+      );
+    }
+    const { providers: reports } = await selected.usage.list();
+    const source = reports.find((report) => report.refresh === "manual");
+    if (source) console.log(await selected.usage.refresh(source.sourceId));
+  } finally {
+    release();
+  }
+} finally {
+  await south.close();
+  await north.close();
+}
+```
+
+Catalog entries can be loading. Read a fresh snapshot after reconnect to pick up missed updates. Usage reads return the daemon's status, including `not_fetched`, `missing` and `unsupported`, and preserve reported percentages and available last-successful readings. Select an exact source ID for a manual refresh.
+
+`client.config.get()` returns the Host ID, opaque Provider revision, and allowed Provider display settings. Credential presence is included when the daemon provides it. To rename a custom Provider, call `client.config.renameProvider({ serverId, provider, revision, label })` using the ID and revision from that read. Handle `STALE_CONFIG` by rereading and reconciling the edit. After `DELIVERY_UNCONFIRMED`, wait for the same Host to reconnect and read its current configuration before deciding whether to retry. `REQUEST_REFUSED` reports a definitive refusal. These calls use the existing Host grants.
+
+To run the installed consumer against two disposable daemons and a local fault-injection proxy, build the Go executable at `.dev/bin/byspace` using `npm run build:daemon`, then run `npm --prefix sdk test -- --host`. The fixture configures synthetic quota sources and uses isolated homes and loopback ports. Run `npm --prefix sdk test -- --agent --workspace --host` to exercise all three consumers against one offline installation.

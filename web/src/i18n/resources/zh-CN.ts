@@ -325,6 +325,19 @@ export const zhCN: TranslationResources = {
       callout: "此 Agent 已归档",
       unarchive: "取消归档",
     },
+    rewindRecovery: {
+      title: "请先核对此次回退再发送",
+      conversation: "对话",
+      files: "文件",
+      applied: "已回退",
+      failed: "回退失败",
+      unknown: "结果未知",
+      unchanged: "未更改",
+      action: "确认回退结果",
+      check: "检查回退结果",
+      unsaved: "主机尚未确认替换后的会话。",
+      hint: "检查结果不会重新发送消息或恢复队列。",
+    },
     handoffRecovery: {
       title: "提供商交接状态不确定",
       description:
@@ -3386,6 +3399,15 @@ export const zhCN: TranslationResources = {
         instructionsTitle: "Agent 指令",
         systemPromptSectionTitle: "系统提示词",
         unavailable: "连接到这个 Host 以管理工具与技能",
+        restartRecovery: {
+          section: "重启恢复",
+          title: "继续运行中断的智能体",
+          description:
+            "主机重启时，向符合条件且之前正在运行的智能体发送新提示词。这可能消耗提供商额度。",
+          edit: "编辑提示词",
+          prompt: "继续运行提示词",
+          changed: "主机设置已更改。请取消并重新打开以查看最新提示词。",
+        },
         idleRuntimeCleanup: {
           sectionTitle: "空闲运行时清理",
           sectionHint: "关闭闲置满一小时的 Agent 运行时，Agent 会在下一条消息时重新启动。",

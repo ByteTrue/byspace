@@ -9,6 +9,7 @@ import type {
   AgentFeatureSelect,
   AgentFeatureToggle,
   AgentHandoffRecovery,
+  AgentRewindRecovery,
   AgentPermissionAction,
   AgentPersistenceHandle,
   AgentProviderNotice,
@@ -18,7 +19,6 @@ import type {
   McpHttpServerConfig,
   McpSseServerConfig,
   McpStdioServerConfig,
-  McpToolRef,
   ToolPolicy,
 } from "./generated/domains/agent-messages.gen.js";
 import type {
@@ -31,6 +31,7 @@ export type {
   AgentFeatureSelect,
   AgentFeatureToggle,
   AgentHandoffRecovery,
+  AgentRewindRecovery,
   AgentModelDefinition,
   AgentPermissionAction,
   AgentPersistenceHandle,
@@ -41,7 +42,6 @@ export type {
   McpHttpServerConfig,
   McpSseServerConfig,
   McpStdioServerConfig,
-  McpToolRef,
   ProviderSnapshotEntry,
   ProviderStatus,
   ToolPolicy,

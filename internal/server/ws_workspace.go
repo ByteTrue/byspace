@@ -6,7 +6,9 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sort"
 	"strings"
@@ -544,6 +546,10 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		failImport("invalid resume or import request")
 		return
 	}
+	if _, supplied := req.Overrides["toolPolicy"]; supplied {
+		failImport("tool policy cannot be overridden on resume or import")
+		return
+	}
 	provider := strings.TrimSpace(req.Provider)
 	resolved, err := selectProvider(provider, s.store.LoadDaemonConfig())
 	spec := resolved.Spec()
@@ -552,37 +558,88 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 		return
 	}
 	handle := strings.TrimSpace(req.ProviderHandleID)
-	if spec.Protocol == "claude-stream" && strings.HasSuffix(handle, ".jsonl") {
-		descriptor, _, err := providers.ReadClaudeImport(handle)
-		if err != nil {
-			failImport(err.Error())
-			return
-		}
-		handle = descriptor.ProviderHandleID
-	}
 	checker := s.scopeCheckerForRequest(ctx, sink)
 	deny := func() { s.denyAgentTarget(ctx, sink, req.Type, req.RequestID) }
-	var archived *store.AgentRecord
-	if checker != nil {
-		// Pi uses a session file as its identity. Other providers may use opaque IDs.
-		if spec.Protocol == "pi-rpc" {
-			if !filepath.IsAbs(handle) {
-				deny()
-				return
-			}
-			handle = normalizeAccessScopePath(handle)
-			if handle == "" {
-				deny()
-				return
-			}
-			req.ProviderHandleID = handle
+	failFile := func(message string) {
+		if checker != nil {
+			deny()
+		} else {
+			failImport(message)
 		}
-		var ok bool
-		archived, ok = checker.importOwner(provider, handle, strings.TrimSpace(req.WorkspaceID))
-		if !ok {
+	}
+	// Resolve a concrete file before either reopening an archived owner or
+	// creating a runtime. Never pass an unresolved OMP selection to the launcher.
+	var sessionFile, claudeRoot string
+	var desc sdk.ImportableSession
+	var history []sdk.TimelineEntry
+	switch spec.Protocol {
+	case "pi-rpc":
+		if checker != nil && !filepath.IsAbs(handle) {
 			deny()
 			return
 		}
+		sessionFile = handle
+	case "omp-rpc":
+		importCfg := s.providerLaunchConfig(provider, resolved.Config(), strings.TrimSpace(req.Cwd))
+		desc, err = providers.ResolveOMPImportSession(importCfg, handle)
+		if err != nil || desc.ProviderHandleID == "" {
+			failFile("invalid or missing OMP session file")
+			return
+		}
+		sessionFile = desc.ProviderHandleID
+	case "claude-stream":
+		claudeRoot = s.claudeHistoryDirectory(provider)
+		sessionFile, err = findClaudeTranscriptIn(claudeRoot, handle)
+		if err != nil {
+			failFile(err.Error())
+			return
+		}
+	}
+	var archived *store.AgentRecord
+	if sessionFile != "" {
+		sessionFile = normalizeAccessScopePath(sessionFile)
+		file, statErr := os.Stat(sessionFile)
+		if statErr != nil || !file.Mode().IsRegular() {
+			failFile("invalid or missing session file")
+			return
+		}
+		release := s.reserveSessionFileImport(sessionFile, file)
+		var ok bool
+		if release != nil {
+			defer release()
+			archived, ok = s.sessionFileImportOwner(provider, sessionFile, file)
+		}
+		if !ok {
+			failFile("session is already imported or ownership cannot be verified")
+			return
+		}
+		switch spec.Protocol {
+		case "pi-rpc":
+			handle = sessionFile
+		case "claude-stream":
+			desc, history, err = providers.ReadClaudeImport(sessionFile)
+			if err != nil {
+				failFile(err.Error())
+				return
+			}
+			handle = desc.ProviderHandleID
+			cwd := strings.TrimSpace(req.Cwd)
+			if cwd == "" {
+				cwd = desc.Cwd
+			}
+			if !claudeImportMatchesFile(handle, cwd, claudeRoot, file) {
+				failFile("Claude session ID does not match the selected transcript")
+				return
+			}
+		}
+	}
+	if checker != nil {
+		scoped, ok := checker.importOwner(provider, handle, strings.TrimSpace(req.WorkspaceID))
+		if !ok || (sessionFile != "" && !reflect.DeepEqual(scoped, archived)) {
+			deny()
+			return
+		}
+		archived = scoped
 		if req.Type == "agent.resume.request" {
 			matches := archived != nil && req.Handle != nil && req.Handle.Provider == provider && archived.Persistence.SessionID == req.Handle.SessionID
 			if !matches {
@@ -598,12 +655,17 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 			}
 			req.WorkspaceID, req.Cwd = target.workspaceID, target.cwd
 		}
-	} else {
+	} else if spec.Protocol != "pi-rpc" {
 		if s.providerSessionAlreadyImported(provider, handle) {
 			failImport(fmt.Sprintf("Provider session is already imported: %s", handle))
 			return
 		}
-		archived = s.archivedProviderSession(provider, handle)
+		nativeOwner := s.archivedProviderSession(provider, handle)
+		if sessionFile != "" && !reflect.DeepEqual(archived, nativeOwner) {
+			failImport("session file and provider ownership do not match")
+			return
+		}
+		archived = nativeOwner
 	}
 	if archived != nil {
 		reopened, err := s.reopenArchivedImport(ctx, *archived, req.Overrides)
@@ -624,9 +686,7 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 
 	var rec store.AgentRecord
 	var sourceCwd string
-	var history []sdk.TimelineEntry
 	if spec.Protocol == "pi-rpc" {
-		sessionFile := strings.TrimSpace(req.ProviderHandleID)
 		desc, err := pi.ParseSessionFile(sessionFile, time.Now())
 		if err != nil || desc == nil {
 			failImport("invalid or missing Pi session file")
@@ -661,59 +721,50 @@ func (s *Server) handleImportAgent(ctx context.Context, sink frameSink, raw json
 			history = entries
 		}
 	} else if spec.Protocol == "omp-rpc" {
-		importCfg := s.providerLaunchConfig(provider, resolved.Config(), strings.TrimSpace(req.Cwd))
-		desc, resolveErr := providers.ResolveOMPImportSession(importCfg, strings.TrimSpace(req.ProviderHandleID))
-		if resolveErr == nil {
-			sourceCwd = desc.Cwd
-			cwd := strings.TrimSpace(req.Cwd)
-			if cwd == "" {
-				cwd = strings.TrimSpace(desc.Cwd)
-			}
-			if cwd == "" {
-				failImport("an import needs the working directory of the session")
-				return
-			}
-			now := time.Now().UTC().Format(time.RFC3339Nano)
-			updated := strings.TrimSpace(desc.LastActivityAt)
-			if updated == "" {
-				updated = now
-			}
-			sessionID := strings.TrimSpace(desc.SessionID)
-			if sessionID == "" {
-				sessionID = strings.TrimSpace(req.ProviderHandleID)
-			}
-			var title *string
-			if value := strings.TrimSpace(desc.Title); value != "" {
-				title = &value
-			}
-			rec = store.AgentRecord{
-				ID:         newAgentID(),
-				Provider:   provider,
-				Cwd:        cwd,
-				CreatedAt:  now,
-				UpdatedAt:  updated,
-				Title:      title,
-				Labels:     importLabels(req.Labels),
-				LastStatus: "idle",
-				Persistence: &store.AgentPersistenceHandle{
-					Provider:     provider,
-					SessionID:    sessionID,
-					NativeHandle: desc.ProviderHandleID,
-				},
-			}
-		} else {
-			imported, err := s.importProviderTranscript(provider, strings.TrimSpace(req.ProviderHandleID), strings.TrimSpace(req.Cwd))
-			if err != nil {
-				failImport(importFailureMessage(provider, err))
-				return
-			}
-			sourceCwd = imported.sourceCwd
-			rec = imported.record
-			rec.Labels = importLabels(req.Labels)
-			history = imported.history
+		sourceCwd = desc.Cwd
+		cwd := strings.TrimSpace(req.Cwd)
+		if cwd == "" {
+			cwd = strings.TrimSpace(desc.Cwd)
+		}
+		if cwd == "" {
+			failImport("an import needs the working directory of the session")
+			return
+		}
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		updated := strings.TrimSpace(desc.LastActivityAt)
+		if updated == "" {
+			updated = now
+		}
+		sessionID := strings.TrimSpace(desc.SessionID)
+		if sessionID == "" {
+			sessionID = strings.TrimSpace(req.ProviderHandleID)
+		}
+		var title *string
+		if value := strings.TrimSpace(desc.Title); value != "" {
+			title = &value
+		}
+		rec = store.AgentRecord{
+			ID:         newAgentID(),
+			Provider:   provider,
+			Cwd:        cwd,
+			CreatedAt:  now,
+			UpdatedAt:  updated,
+			Title:      title,
+			Labels:     importLabels(req.Labels),
+			LastStatus: "idle",
+			Persistence: &store.AgentPersistenceHandle{
+				Provider:     provider,
+				SessionID:    sessionID,
+				NativeHandle: sessionFile,
+			},
 		}
 	} else {
-		imported, err := s.importProviderTranscript(provider, strings.TrimSpace(req.ProviderHandleID), strings.TrimSpace(req.Cwd))
+		var imported importedTranscript
+		if spec.Protocol == "claude-stream" {
+			imported, err = importClaudeTranscript(provider, sessionFile, strings.TrimSpace(req.Cwd), desc, history)
+		} else {
+			imported, err = s.importHandleOnlyRecord(provider, handle, strings.TrimSpace(req.Cwd))
+		}
 		if err != nil {
 			failImport(importFailureMessage(provider, err))
 			return

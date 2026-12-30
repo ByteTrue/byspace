@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -319,11 +320,12 @@ func (w *wsSink) Close(code websocket.StatusCode, reason string) error {
 
 // Server is the unified BySpace HTTP + WebSocket daemon server.
 type Server struct {
-	queues        agentQueues
-	changeWatches changeWatches
-	homeDir       string
-	serverID      string
-	version       string
+	queues          agentQueues
+	changeWatches   changeWatches
+	restartRecovery sync.Once
+	homeDir         string
+	serverID        string
+	version         string
 	// epoch is the process-level timeline epoch. It changes on every daemon start, so a client can
 	// tell its cached sequence numbers are stale and must discard positions from the previous run.
 	//
@@ -612,6 +614,7 @@ type Server struct {
 	updateWatchInterval  time.Duration
 	updateWatchOnce      sync.Once
 	subscriptionWakes    map[string]chan struct{}
+	remoteWatches        map[string]*remoteWatch
 	subscriptionTail     chan struct{}
 	subscriptionsMu      sync.Mutex
 	scriptPorts          *servicePortAllocator
@@ -2014,6 +2017,8 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "agent.change_watch.set.request":
 		s.handleSetChangeWatch(ctx, sink, raw)
+	case "agent.subscription.read.request":
+		s.handleReadAgentSubscription(ctx, sink, raw)
 	case "agent.subscription.update.request":
 		s.handleAgentSubscription(ctx, sink, raw)
 	case "agent.queue.admit.request":
@@ -2076,6 +2081,8 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "agent.profile.list.request":
 		s.handleAgentProfileList(ctx, sink, raw)
 
+	case "agent.rewind.resolve.request":
+		s.handleResolveRewind(ctx, sink, raw)
 	case "agent.handoff.resolve.request":
 		s.handleResolveHandoff(ctx, sink, raw)
 
@@ -2882,6 +2889,10 @@ func (s *Server) handleCreateAgent(ctx context.Context, sink frameSink, raw json
 	checker := s.scopeCheckerForRequest(ctx, sink)
 	if checker != nil && !checker.bindCreate(&req) {
 		s.denyAgentTarget(ctx, sink, "agent.create.request", req.RequestID)
+		return
+	}
+	if !jsontext.Value(raw).IsValid() {
+		_ = s.sendSessionMsg(ctx, sink, "agent.create.response", map[string]any{"status": "agent_create_failed", "requestId": req.RequestID, "error": "invalid Agent request or duplicate tool policy field"})
 		return
 	}
 	result, err := s.commands().createAgent(ctx, req)
@@ -3903,7 +3914,9 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			}
 			turnSeq := mp.turnSeq
 			s.mu.Unlock()
+			turnKey := fmt.Sprintf("%s:seq:%d", mp.runtimeID, turnSeq)
 			recCopy, persistErr := s.projectSessionUpdate(mp, owner, func(current *store.AgentRecord) {
+				current.SettledTurn, current.SettledReason = turnKey, finishReasonErrored
 				current.LastStatus = "error"
 				current.LastError = &reason
 				current.UpdatedAt = nowStr
@@ -3925,7 +3938,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 				return
 			}
 			mp.turns.endRuntime(turnFailed, reason)
-			turnKey := fmt.Sprintf("%s:seq:%d", mp.runtimeID, turnSeq)
+
 			s.chief.receiveInbox(recCopy, inboxEvent{Kind: "interrupted", TurnID: turnKey, At: nowStr})
 			s.startFinishNotification(recCopy, turnKey, finishReasonErrored)
 			s.broadcastSessionMsg("agent_stream", map[string]any{
@@ -4572,13 +4585,16 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 		"currentModeId":      modeID,
 		"availableModes":     s.agentModeDefinitions(rec, availableModes),
 		"pendingPermissions": pendingPerms,
-		"persistence":        rec.Persistence,
+		"persistence":        publicPersistenceHandle(rec.Persistence),
 		"title":              rec.Title,
 		"labels":             labels,
 		"archivedAt":         rec.ArchivedAt,
 		"requiresAttention":  rec.RequiresAttention,
 		"attentionReason":    rec.AttentionReason,
 		"attentionTimestamp": rec.AttentionTimestamp,
+	}
+	if rec.Rewind != nil {
+		payload["rewindRecovery"] = rewindView(rec.Rewind)
 	}
 	if h := rec.ProviderHistory; h != nil && h.ContextPending && h.ContextAttemptID != "" {
 		payload["handoffRecovery"] = map[string]any{
@@ -4989,7 +5005,7 @@ func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType str
 		if session, ok := requestSessionContextFrom(ctx); ok && session.revoked != nil {
 			return s.sendAgentFrame(ctx, sink, msgType, payload)
 		}
-	case "agent.subscription.update.response", "agent.metadata.update.response", "agent.change_watch.set.response", "agent.queue.admit.response", "agent.queue.list.response", "agent.queue.withdraw.response", "agent.queue.promote.response", "agent.queue.reopen.response", "agent.message.get_delivery.response", "agent.provider.switch.response",
+	case "agent.subscription.read.response", "agent.subscription.update.response", "agent.rewind.response", "agent.rewind.resolve.response", "agent.metadata.update.response", "agent.change_watch.set.response", "agent.queue.admit.response", "agent.queue.list.response", "agent.queue.withdraw.response", "agent.queue.promote.response", "agent.queue.reopen.response", "agent.message.get_delivery.response", "agent.provider.switch.response",
 		"agent.provider_subagents.list.response", "agent.provider_subagents.timeline.get.response", "agent.provider_subagents.update",
 		"agent.get.response", "agent.list.response", "agent.history.list.response", "agent.timeline.get.response",
 		"agent.timeline.search_text.list.response",

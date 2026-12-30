@@ -29,6 +29,9 @@ func (s *Server) promptSession(ctx context.Context, mp *managedAgent, prompt str
 		}
 	}()
 	rec := mp.recordSnapshot()
+	if rec.Rewind != nil {
+		return store.ErrRewindPending
+	}
 	if rec.ProviderHistory == nil || !rec.ProviderHistory.ContextPending {
 		return s.promptSessionWithChief(ctx, mp, prompt, images)
 	}

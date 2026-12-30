@@ -50,7 +50,9 @@ func (s *Server) saveTurnReports(child store.AgentRecord, key, reason string, or
 		return nil, nil
 	}
 	parent := managedParentID(*target)
-	if parent != "" && parent != child.ID && parent == managedParentID(child) && !slices.ContainsFunc(rows, func(r store.AgentSubscription) bool { return r.Target == child.ID && r.Caller == parent }) {
+	if parent != "" && parent != child.ID && parent == managedParentID(child) && !slices.ContainsFunc(rows, func(r store.AgentSubscription) bool {
+		return r.Remote == nil && r.Target == child.ID && r.Caller == parent
+	}) {
 		if caller := s.subscriptionAgent(parent); caller != nil {
 			rows = append(rows, store.AgentSubscription{Caller: parent, CallerCreated: caller.CreatedAt, Target: child.ID, TargetCreated: child.CreatedAt, BoundParent: true})
 		}
@@ -60,7 +62,7 @@ func (s *Server) saveTurnReports(child store.AgentRecord, key, reason string, or
 	var body string
 	for i := range rows {
 		r := &rows[i]
-		if r.Target != child.ID || r.LastTurn == key || !s.reportAllowed(*r) {
+		if r.Remote != nil || r.Target != child.ID || r.LastTurn == key || !s.reportAllowed(*r) {
 			continue
 		}
 		changed = true
@@ -89,6 +91,10 @@ func (s *Server) saveTurnReports(child store.AgentRecord, key, reason string, or
 }
 
 func (s *Server) reportAllowed(r store.AgentSubscription) bool {
+	if r.Remote != nil {
+		_, allowed := s.remoteAuthority(r)
+		return allowed && s.remoteRoute(r) != nil
+	}
 	return s.reportAllowedFor(r, s.subscriptionAgent(r.Caller), s.subscriptionAgent(r.Target))
 }
 
@@ -129,6 +135,9 @@ func (s *Server) reconcileAgentReports() (map[string]bool, error) {
 	changed := false
 	for i := range rows {
 		r := &rows[i]
+		if r.Remote != nil {
+			s.startRemoteWatch(*r)
+		}
 		pending := r.Pending[:0]
 		for _, report := range r.Pending {
 			if report.Attempt != "" {
@@ -217,8 +226,13 @@ func (s *Server) deliverAgentReports(ctx context.Context, id string) (retry bool
 	if err != nil {
 		return
 	}
-	ready := s.readyReports(id, rows)
+	ready := s.readyReports(ctx, id, rows)
 	if len(ready) == 0 {
+		return
+	}
+	// Avoid even starting a provider for a fenced recipient. The turn
+	// reservation checks the live record again before claiming reports.
+	if !queueTarget(s.subscriptionAgent(id)) {
 		return
 	}
 	mp, err := s.ensureAgentLoaded(id)
@@ -243,7 +257,7 @@ func (s *Server) deliverAgentReports(ctx context.Context, id string) (retry bool
 	notifyCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	mp.session.SetNextOptimisticMessageID(batch.id)
-	stale := !s.batchStillAllowed(id, batch) || notifyCtx.Err() != nil
+	stale := !s.batchStillAllowed(notifyCtx, id, batch) || notifyCtx.Err() != nil
 	if stale {
 		mp.session.SetNextOptimisticMessageID("")
 	} else {
@@ -272,6 +286,7 @@ func (s *Server) deliverAgentReports(ctx context.Context, id string) (retry bool
 }
 
 type reportBatch struct {
+	remote              []store.AgentSubscription
 	ready               map[string]reportReadiness
 	trail               []string
 	id, prompt, subject string
@@ -280,7 +295,14 @@ type reportBatch struct {
 
 // An unsubscribe or scope change can commit while the provider prepares
 // the next prompt. Any missing member invalidates the coalesced body.
-func (s *Server) batchStillAllowed(id string, batch reportBatch) bool {
+func (s *Server) batchStillAllowed(ctx context.Context, id string, batch reportBatch) bool {
+	// A remote read can block. Check the full local batch again afterwards.
+	for _, row := range batch.remote {
+		latest, ok := s.remoteReadiness(ctx, row)
+		if !ok || latest != batch.ready[reportTarget(row)] {
+			return false
+		}
+	}
 	rows, err := s.store.AgentSubscriptions()
 	if err != nil {
 		return false
@@ -296,7 +318,11 @@ func (s *Server) batchStillAllowed(id string, batch reportBatch) bool {
 				if !s.reportAllowed(r) {
 					return false
 				}
-				if !p.Failure {
+				if r.Remote != nil {
+					if r.Remote.Busy || !p.Failure && p.Turn != r.LastTurn {
+						return false
+					}
+				} else if !p.Failure {
 					if graph == nil {
 						graph, err = s.finishGraph(rows)
 						if err != nil {
@@ -330,11 +356,16 @@ func (s *Server) claimAgentReports(ctx context.Context, id string, ready map[str
 	}
 	var trail []string
 	var reports []result
+	var remote []store.AgentSubscription
 	for i := range rows {
 		r := &rows[i]
 		if r.Caller != id || len(r.Pending) == 0 || !s.reportAllowed(*r) {
 			continue
 		}
+		if _, ok := ready[reportTarget(*r)]; r.Remote != nil && (!ok || r.Remote.Busy) {
+			continue
+		}
+		count := len(reports)
 		for j := range r.Pending {
 			report := &r.Pending[j]
 			if report.Attempt != "" {
@@ -342,7 +373,7 @@ func (s *Server) claimAgentReports(ctx context.Context, id string, ready map[str
 			}
 			body := report.Body
 			if !report.Failure {
-				state, ok := ready[r.Target]
+				state, ok := ready[reportTarget(*r)]
 				if !ok || state.turn != r.LastTurn {
 					continue
 				}
@@ -350,13 +381,19 @@ func (s *Server) claimAgentReports(ctx context.Context, id string, ready map[str
 					body = fmt.Sprintf("Agent %s has incomplete work. Check the interrupted child or unavailable peer.", r.Target)
 				}
 			}
-			for _, source := range append(slices.Clone(report.Trail), r.Target) {
+			if r.Remote != nil {
+				body = fmt.Sprintf("Host %s — %s", r.Remote.ServerID, body)
+			}
+			for _, source := range append(slices.Clone(report.Trail), reportTarget(*r)) {
 				if !slices.Contains(trail, source) {
 					trail = append(trail, source)
 				}
 			}
 			report.Attempt = batch
 			reports = append(reports, result{r.Target, body, report.At})
+		}
+		if r.Remote != nil && count != len(reports) {
+			remote = append(remote, *r)
 		}
 	}
 	if len(reports) == 0 || ctx.Err() != nil {
@@ -387,7 +424,7 @@ func (s *Server) claimAgentReports(ctx context.Context, id string, ready map[str
 	if len(reports) == 1 {
 		subject = "report from Agent " + reports[0].AgentID
 	}
-	return reportBatch{ready: ready, id: batch, prompt: prompt, subject: subject, count: len(reports), trail: trail}, err
+	return reportBatch{remote: remote, ready: ready, id: batch, prompt: prompt, subject: subject, count: len(reports), trail: trail}, err
 }
 
 // Only a definitely unsent success can be replaced by a later turn.

@@ -39,6 +39,9 @@ func (s *Server) switchProvider(ctx context.Context, id string, choice providerS
 	}
 	release := s.beginLifecycleMutation(id)
 	fail := func(err error) (*managedAgent, func(), error) { release(); return nil, nil, err }
+	if old.recordSnapshot().Rewind != nil {
+		return fail(store.ErrRewindPending)
+	}
 	if err := old.drainFinalUsage(ctx); err != nil {
 		return fail(err)
 	}
@@ -90,6 +93,9 @@ func (s *Server) switchProvider(ctx context.Context, id string, choice providerS
 		old.admittedPrompts++
 		s.mu.Unlock()
 		return old, release, nil
+	}
+	if toolExecution(old.recordSnapshot()) != "" {
+		return fail(errors.New("cannot switch providers under an Agent tool policy"))
 	}
 	// Reserve the transition without interrupting until the target is ready.
 	change, err := s.beginTurnTransition(ctx, old, true)

@@ -197,6 +197,8 @@ type LaunchConfig struct {
 	// generated extension empties the active tool set and blocks every tool call), so any other
 	// protocol is refused instead of being asked in words.
 	DisableTools bool
+	// RequireToolGuard verifies this Agent's generated guard before each turn.
+	RequireToolGuard bool
 	// ProtectedPaths are runtime-owned files the session may read but never write. The pi
 	// integration extension blocks a tool call that would write one of them.
 	ProtectedPaths []string

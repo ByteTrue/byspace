@@ -7,6 +7,7 @@ import {
   AgentModelDefinitionSchema,
   CompactProviderSnapshotSchema,
   ProviderSnapshotEntrySchema,
+  ProviderOptionsSchema,
 } from "./agent-payloads.js";
 
 const ListCommandsDraftConfigSchema = z.object({
@@ -16,6 +17,7 @@ const ListCommandsDraftConfigSchema = z.object({
   model: z.string().optional(),
   thinkingOptionId: z.string().optional(),
   featureValues: z.record(z.string(), z.unknown()).optional(),
+  providerOptions: ProviderOptionsSchema.optional(),
 });
 
 export const ListProviderFeaturesRequestMessageSchema = z.object({

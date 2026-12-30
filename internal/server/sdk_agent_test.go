@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
 	"github.com/ByteTrue/byspace/internal/agent/sdk"
+	"github.com/ByteTrue/byspace/internal/store"
 )
 
 func TestInstalledAgentConsumer(t *testing.T) {
@@ -24,6 +26,7 @@ func TestInstalledAgentConsumer(t *testing.T) {
 	}
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	t.Setenv("BYSPACE_PI_EXTENSION_PATH", "")
 	f := newIdleFixture(t)
 	sess := setupSDKAgentSession(t, f)
 	host := httptest.NewServer(f.srv)
@@ -77,6 +80,17 @@ func TestInstalledAgentConsumer(t *testing.T) {
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
 	}
+	rows, err := f.srv.store.ListAgents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, execution := range []string{"none", "read-only"} {
+		if !slices.ContainsFunc(rows, func(rec store.AgentRecord) bool {
+			return rec.Title != nil && *rec.Title == execution && toolExecution(rec) == execution && rec.WorkspaceID == f.ws.WorkspaceID
+		}) {
+			t.Fatalf("missing scoped %s policy", execution)
+		}
+	}
 	if got := sess.promptedTexts(); !slices.Equal(got, []string{"guide"}) {
 		t.Fatalf("provider prompts %v", got)
 	}
@@ -84,6 +98,7 @@ func TestInstalledAgentConsumer(t *testing.T) {
 
 func setupSDKAgentSession(t *testing.T, f idleFixture) *interruptSession {
 	t.Helper()
+	configureStubFactoryProvider(t, f.srv.HomeDir(), "codex", "")
 	sessions := t.TempDir()
 	writeConfiguredSessionFile(t, filepath.Join(sessions, "sdk.jsonl"), `{"type":"session","version":3,"id":"sdk","cwd":`+string(mustJSONServer(t, f.cwd))+`}`+"\n"+`{"type":"message","id":"u1","message":{"role":"user","content":[{"type":"text","text":"fixture"}]}}`+"\n")
 	if _, err := f.srv.store.SaveDaemonConfigChecked(map[string]any{
@@ -94,7 +109,10 @@ func setupSDKAgentSession(t *testing.T, f idleFixture) *interruptSession {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	f.srv.startProviderSession = func(providers.LaunchConfig) (providers.ManagedSession, error) {
+	f.srv.startProviderSession = func(cfg providers.LaunchConfig) (providers.ManagedSession, error) {
+		if cfg.Provider != "codex" {
+			return &idleStubSession{status: "idle"}, nil
+		}
 		return &sdkOutputSession{idleStubSession: &idleStubSession{status: "idle"}}, nil
 	}
 	rec := idleTestAgentRecord(f.ws, "target", "pi", f.clock.Now())
@@ -154,6 +172,9 @@ type sdkOutputSession struct {
 func (s *sdkOutputSession) SetNextOutputSchema(schema any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !reflect.DeepEqual(schema, map[string]any{"type": "object", "properties": map[string]any{"ok": map[string]any{"type": "boolean"}}}) {
+		return fmt.Errorf("unexpected Codex output schema")
+	}
 	s.schema = schema
 	return nil
 }

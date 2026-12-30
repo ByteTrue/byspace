@@ -14,6 +14,7 @@ import { AgentPermissionResponseSchema } from "../agent-schemas.js";
 import { ProjectPlacementPayloadSchema } from "../project-placement.js";
 import { AgentProviderSchema } from "../provider-manifest.js";
 import {
+  AgentRewindRecoverySchema,
   AgentPermissionRequestPayloadSchema,
   AgentPersistenceHandleSchema,
   AgentProviderNoticeSchema,
@@ -218,6 +219,7 @@ export const UpdateAgentSubscriptionRequestSchema = z
     requestId: z.string(),
     agentId: z.string().min(1),
     targetAgentId: z.string().min(1),
+    targetServerId: z.string().min(1).optional(),
     action: z.enum(["add", "remove", "get"]),
   })
   .strict();
@@ -228,6 +230,7 @@ export const UpdateAgentSubscriptionResponseSchema = z.object({
     requestId: z.string(),
     agentId: z.string(),
     targetAgentId: z.string(),
+    targetServerId: z.string().min(1).optional(),
     subscribed: z.boolean(),
     error: z.string().nullable(),
   }),
@@ -262,6 +265,29 @@ export const SwitchAgentProviderResponseSchema = z.object({
     agentId: z.string(),
     messageId: z.string(),
     error: z.string().nullable(),
+  }),
+});
+
+export const ReadAgentSubscriptionRequestSchema = z
+  .object({
+    type: z.literal("agent.subscription.read.request"),
+    requestId: z.string(),
+    agentId: z.string().min(1),
+    after: z.string().optional(),
+  })
+  .strict();
+
+export const ReadAgentSubscriptionResponseSchema = z.object({
+  type: z.literal("agent.subscription.read.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    createdAt: z.string(),
+    turn: z.string(),
+    busy: z.boolean(),
+    failure: z.boolean(),
+    incomplete: z.boolean(),
+    body: z.string(),
   }),
 });
 
@@ -806,6 +832,18 @@ export const AgentDetachResponseMessageSchema = z.object({
   payload: AgentActionResponsePayloadSchema,
 });
 
+export const AgentRewindResolveRequestMessageSchema = z.object({
+  type: z.literal("agent.rewind.resolve.request"),
+  agentId: z.string(),
+  requestId: z.string(),
+  attemptId: z.string(),
+  serverId: z.string(),
+  session: z.string(),
+});
+export const AgentRewindResolveResponseMessageSchema = z.object({
+  type: z.literal("agent.rewind.resolve.response"),
+  payload: AgentActionResponsePayloadSchema,
+});
 export const AgentRewindModeSchema = z.enum(["conversation", "files", "both"]);
 
 export const AgentRewindRequestMessageSchema = z.object({
@@ -819,6 +857,7 @@ export const AgentRewindRequestMessageSchema = z.object({
 export const AgentRewindResponseMessageSchema = z.object({
   type: z.literal("agent.rewind.response"),
   payload: z.object({
+    recovery: AgentRewindRecoverySchema.nullable().optional(),
     requestId: z.string(),
     agentId: z.string(),
     ok: z.boolean(),

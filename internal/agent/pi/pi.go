@@ -80,6 +80,7 @@ type LaunchOptions struct {
 	Session          string
 	NoSession        bool
 	RequireStop      bool
+	RequireToolGuard bool
 	ExtensionPaths   []string
 	HomeDir          string
 	RPCTimeout       time.Duration
@@ -185,6 +186,7 @@ type Session struct {
 	// turnError is the failure carried by the last assistant message of the running turn, if any.
 	turnError            string
 	requireStop          bool
+	guardDescription     string
 	abortRequested       bool
 	pendingPromptID      string
 	promptSawAgent       bool
@@ -226,6 +228,9 @@ type Session struct {
 
 // StartSession launches a Pi RPC subprocess and initializes timeline tracking.
 func StartSession(opts LaunchOptions) (*Session, error) {
+	if opts.RequireToolGuard && len(opts.ExtensionPaths) != 1 {
+		return nil, errors.New("Pi tool policy requires one guarded extension")
+	}
 	cmd, argv := BuildLaunchArgs(opts)
 	proc, err := jsonl.Start(jsonl.LaunchConfig{
 		Command: cmd,
@@ -267,6 +272,13 @@ func StartSession(opts LaunchOptions) (*Session, error) {
 		s.restoreSubagents(opts.Session)
 	}
 	proc.OnEvent(s.handleRawEvent)
+	if opts.RequireToolGuard {
+		s.guardDescription = guardedCaptureDescription(opts.ExtensionPaths[0])
+		if err := s.checkToolGuard(context.Background()); err != nil {
+			_ = s.Close()
+			return nil, err
+		}
+	}
 
 	return s, nil
 }
@@ -1083,8 +1095,31 @@ func (s *Session) request(ctx context.Context, command map[string]any) (json.Raw
 	return raw, err
 }
 
+// A process may ignore --extension or unload it. Check the generated
+// bridge before accepting the session and before submitting further work.
+func (s *Session) checkToolGuard(ctx context.Context) error {
+	if s.guardDescription == "" {
+		return nil
+	}
+	raw, err := s.request(ctx, map[string]any{"type": "get_commands"})
+	var result struct {
+		Commands []piRPCCommand `json:"commands"`
+	}
+	if err == nil && json.Unmarshal(raw, &result) == nil {
+		for _, cmd := range result.Commands {
+			if cmd.Source == "extension" && cmd.Name == CaptureExtensionCommand && cmd.Description == s.guardDescription {
+				return nil
+			}
+		}
+	}
+	return errors.New("Pi tool policy guard unavailable")
+}
+
 // Prompt sends a user prompt to Pi and appends the user_message to the timeline.
 func (s *Session) Prompt(ctx context.Context, message string, images []ImageContent) error {
+	if err := s.checkToolGuard(ctx); err != nil {
+		return err
+	}
 	var checkpoint string
 	if sdk.RequestToken(ctx) != "" {
 		message, checkpoint = sdk.SplitCheckpointSuffix(message)
@@ -1290,6 +1325,9 @@ func (s *Session) Compact(ctx context.Context, instructions string) error {
 
 // Steer sends a steering message during an active turn.
 func (s *Session) Steer(ctx context.Context, message string, images []ImageContent) error {
+	if err := s.checkToolGuard(ctx); err != nil {
+		return err
+	}
 	message, images = s.promptImages.Prepare(message, images, s.supportsImages())
 	cmd := map[string]any{
 		"type":    "steer",

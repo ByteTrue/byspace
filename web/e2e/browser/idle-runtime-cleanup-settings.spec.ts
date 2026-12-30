@@ -128,3 +128,59 @@ test("keeps the persisted value and shows the reason when the daemon refuses the
     }
   }
 });
+
+test("restart recovery keeps an offline draft until explicit save", async ({ page }) => {
+  const connection = await connectNewWorkspaceDaemonConnection({ ownProjects: false });
+  const previous = (await connection.getDaemonConfig()).config;
+  let offline = false;
+  const disconnects: Array<() => Promise<void>> = [];
+  try {
+    await page.routeWebSocket(daemonWsRoutePattern(), async (ws) => {
+      if (offline) {
+        await ws.close();
+        return;
+      }
+      const server = ws.connectToServer();
+      disconnects.push(async () => {
+        await ws.close();
+        await server.close();
+      });
+    });
+    await openIdleRuntimeCleanupSettings(page);
+    const toggle = page.getByTestId("host-page-restart-recovery-switch");
+    const edit = page.getByTestId("host-page-restart-recovery-edit");
+    const input = page.getByTestId("host-page-restart-recovery-prompt-input");
+    const save = page.getByTestId("host-page-restart-recovery-save");
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await expect(edit).toBeDisabled();
+    await toggle.click();
+    await edit.click();
+    await expect(input).toHaveValue("Resume working.");
+    await input.fill("   ");
+    await expect(save).toBeDisabled();
+    await input.fill("Inspect the diff first.");
+    offline = true;
+    await Promise.all(disconnects.map((close) => close()));
+    await expect(page.getByTestId("host-page-restart-recovery-offline")).toBeVisible();
+    await expect(save).toBeDisabled();
+    await expect(input).toHaveValue("Inspect the diff first.");
+    offline = false;
+    await expect(save).toBeEnabled({ timeout: 20000 });
+    await expect(input).toHaveValue("Inspect the diff first.");
+    await save.click();
+    await expect(input).toBeHidden();
+    await page.reload();
+    await edit.click();
+    await expect(input).toHaveValue("Inspect the diff first.");
+  } finally {
+    offline = false;
+    try {
+      await connection.patchDaemonConfig({
+        resumeOnStartup: previous.resumeOnStartup,
+        resumePrompt: previous.resumePrompt,
+      });
+    } finally {
+      await connection.close();
+    }
+  }
+});

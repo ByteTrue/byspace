@@ -182,6 +182,8 @@ describe("wire normalization after validation", () => {
     const parsed = MutableDaemonConfigSchema.parse({
       relayEndpoints: [],
       idleRuntimeCleanup: true,
+      resumeOnStartup: false,
+      resumePrompt: "Resume working.",
       update: {
         autoCheck: true,
         autoDownload: false,
