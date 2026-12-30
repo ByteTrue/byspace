@@ -1424,9 +1424,20 @@ export function reduceStreamUpdate(
         ),
         event,
       );
+    case "turn_completed": {
+      const finalized = finalizeActiveThoughts(state);
+      if (!event.usage || !event.turnId) return finalized;
+      const index = finalized.findLastIndex(
+        (item) => item.kind === "assistant_message" && item.turnId === event.turnId,
+      );
+      const item = finalized[index];
+      if (item?.kind !== "assistant_message") return finalized;
+      const next = finalized.slice();
+      next[index] = { ...item, turnUsage: event.usage };
+      return next;
+    }
     case "thread_started":
     case "turn_started":
-    case "turn_completed":
     case "turn_failed":
     case "turn_canceled":
     case "permission_requested":

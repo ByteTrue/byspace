@@ -1,3 +1,9 @@
+import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
+import { seedVisitHosts } from "../support/helpers/settings-visit";
+import { seedMockAgentWorkspace, openAgentRoute } from "../support/helpers/mock-agent";
+import { fillComposerDraft, expectComposerDraft, submitMessage } from "../support/helpers/composer";
+import { openMobileAgentSidebar, closeMobileAgentSidebar } from "../support/helpers/sidebar";
+
 import { readFile } from "node:fs/promises";
 import { statSync } from "node:fs";
 import path from "node:path";
@@ -313,3 +319,184 @@ for (const provider of providersForDisplay) {
     },
   );
 }
+
+for (const compact of [false, true]) {
+  test.describe(compact ? "compact usage" : "desktop usage", () => {
+    test.describe.configure({ timeout: 120_000 });
+    test.use({
+      hasTouch: compact,
+      viewport: compact ? { width: 390, height: 844 } : { width: 1340, height: 900 },
+    });
+    test("turn metrics and context stay with the agent", async ({ page }, testInfo) => {
+      const agent = await seedMockAgentWorkspace({
+        repoPrefix: "quota-turn-",
+        title: "Turn metrics",
+      });
+      try {
+        await openAgentRoute(page, agent);
+        const trigger = page.getByTestId("turn-metrics-trigger");
+        await expect(trigger).toHaveCount(0);
+        if (compact) {
+          await fillComposerDraft(page, "Report this turn");
+          await page.getByRole("button", { name: "Send message", exact: true }).tap();
+        } else await submitMessage(page, "Report this turn");
+        await expect(page.getByText("(end of synthetic stream)", { exact: true })).toBeVisible({
+          timeout: 30000,
+        });
+        await expect(trigger).toBeVisible();
+        if (compact) await trigger.tap();
+        else await trigger.focus();
+        const metrics = page.getByTestId("usage-details");
+        await expect(metrics).toContainText("Input tokens");
+        await expect(metrics).toContainText("Output tokens");
+        await expect(metrics).not.toContainText("Cost");
+        await page.screenshot({ path: testInfo.outputPath("turn.png") });
+        await page.keyboard.press("Escape");
+        await expect(metrics).toBeHidden();
+        const context = page.getByTestId("context-window-meter");
+        if (compact) await context.tap();
+        else await context.hover();
+        await expect(metrics).toContainText("% used");
+        await expect(metrics).toContainText("No account report for this agent");
+        await expect(metrics).not.toContainText("Fixture Plus");
+        await page.screenshot({ path: testInfo.outputPath("context.png") });
+      } finally {
+        await agent.cleanup();
+      }
+    });
+    test("sidebar reports preserve conversation and draft", async ({ page }, testInfo) => {
+      const agent = await seedMockAgentWorkspace({
+        repoPrefix: "quota-draft-",
+        title: "Quota draft",
+      });
+      let remote;
+      try {
+        remote = await startIsolatedHostDaemon("usage-isolated-b");
+        await seedVisitHosts(page, remote);
+        await openAgentRoute(page, agent);
+        await fillComposerDraft(page, "Keep my quota draft");
+        const url = page.url();
+        if (compact) await openMobileAgentSidebar(page);
+        const trigger = page.getByTestId("sidebar-usage");
+        await expect(trigger).toBeVisible();
+        await trigger.click();
+        const dialog = page.getByRole("dialog", { name: "Usage", exact: true });
+        await expect(dialog).toBeVisible();
+        if (compact) await expect(dialog).toHaveAttribute("data-side", "bottom");
+        const omp = dialog.getByTestId("usage-source-omp");
+        await omp.getByRole("button", { name: "Refresh usage", exact: true }).click();
+        await expect(omp).toContainText("Fixture Plus");
+        await expect(omp).toContainText("2030-01-01T00:00:00Z");
+        await expect(omp).toContainText("$12.50");
+        if (!compact) {
+          const control = await connectToDaemon<DaemonConnection>({
+            connectionIdPrefix: "sidebar-usage-failure",
+          });
+          try {
+            await control.patchDaemonConfig({ providers: { omp: { failUsage: true } } });
+            await omp.getByRole("button", { name: "Refresh usage", exact: true }).click();
+            await expect(omp).toContainText("OMP usage command failed");
+            await expect(omp).toContainText("Last successful observation");
+            await expect(omp).toContainText("37%");
+            await expect(omp).not.toContainText("fixture-secret");
+            await page.screenshot({ path: testInfo.outputPath("retained.png") });
+          } finally {
+            await control.patchDaemonConfig({ providers: { omp: { failUsage: false } } });
+            await control.close();
+          }
+          await dialog.getByRole("button", { name: "Refresh all" }).click();
+          await expect(omp).not.toContainText("OMP usage command failed");
+          await expect(omp).toContainText("37%");
+        }
+        const agy = dialog.getByTestId("usage-source-antigravity");
+        await agy.getByRole("button", { name: "Refresh usage", exact: true }).click();
+        await expect(agy).toContainText("Claude models · Weekly Remaining");
+        await expect(agy).toContainText("40%");
+        const unpin = omp.getByRole("button", { name: /^Unpin .*5 hour/ });
+        await unpin.click();
+        await omp.getByRole("button", { name: /^Pin .*5 hour/ }).click();
+        const handle = agy.getByRole("button", { name: /^Reorder / });
+        await handle.scrollIntoViewIfNeeded();
+        await handle.press("Space");
+        await handle.press("ArrowDown");
+        await handle.press("Space");
+        const cards = dialog.locator("section[data-testid^=usage-source-]");
+        await expect(cards.nth(1)).toHaveAttribute("data-testid", "usage-source-antigravity");
+        await unpin.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: testInfo.outputPath("reports.png") });
+        await dialog.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(trigger).toBeFocused();
+        await expect(trigger).toContainText("37%");
+        await expect(trigger).toContainText("40%");
+        if (!compact) {
+          const rail = page.getByTestId("left-sidebar-rail");
+          const box = await rail.boundingBox();
+          if (!box) throw new Error("Missing sidebar resize handle");
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(box.x - 54, box.y + box.height / 2, { steps: 6 });
+          await page.mouse.up();
+          await expect(trigger).toContainText("37%");
+          await expect(trigger).toContainText("40%");
+        }
+        await page.screenshot({ path: testInfo.outputPath("pins.png") });
+        await trigger.click();
+        await expect(cards.nth(1)).toHaveAttribute("data-testid", "usage-source-antigravity");
+        const host = dialog.getByRole("combobox");
+        await host.click();
+        await page.getByRole("option", { name: /Host B/ }).click();
+        await expect(host).toContainText(remote.serverId);
+        await expect(dialog.getByTestId("usage-source-claude")).toBeVisible();
+        await expect(dialog).not.toContainText("Fixture Plus");
+        await expect(trigger).not.toContainText("37%");
+        await host.click();
+        await page.getByRole("option", { name: /Host A/ }).click();
+        await expect(omp).toContainText("Fixture Plus");
+        await unpin.click();
+        await dialog.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(trigger).not.toContainText("37%");
+        await expect(trigger).toContainText("40%");
+        if (compact) await closeMobileAgentSidebar(page);
+        await expect(page).toHaveURL(url);
+        await expectComposerDraft(page, "Keep my quota draft");
+      } finally {
+        await remote?.close();
+        await agent.cleanup();
+      }
+    });
+  });
+}
+
+test("compact usage for an attached Muse Agent stays separate from unknown context", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const workspace = await seedWorkspace({ repoPrefix: "usage-context-" });
+  try {
+    const agent = await workspace.connection.agent.createAgent({
+      provider: "muse",
+      cwd: workspace.repoPath,
+      workspaceId: workspace.workspaceId,
+      title: "Context quota",
+    });
+    await workspace.connection.agent.sendAgentMessage(agent.id, "attach local fixture");
+    await workspace.connection.agent.waitForFinish(agent.id);
+    const reader = await connectToDaemon<DaemonConnection>({ connectionIdPrefix: "usage-fixture" });
+    try {
+      await reader.listProviderAccountUsage({ sourceId: "muse", refresh: true });
+    } finally {
+      await reader.close();
+    }
+    await openAgentRoute(page, { workspaceId: workspace.workspaceId, agentId: agent.id });
+    await page.getByTestId("context-window-meter").click({ timeout: 15000 });
+    const details = page.getByTestId("usage-details");
+    await expect(details).toContainText("Context usage unavailable");
+    await expect(details).toContainText("Fixture Muse Pro");
+    await expect(details).not.toContainText("Fixture Plus");
+    await details.getByRole("button", { name: "Refresh usage" }).click();
+    await expect(details).toContainText("61%");
+    await page.screenshot({ path: testInfo.outputPath("agent.png") });
+  } finally {
+    await workspace.cleanup();
+  }
+});

@@ -107,7 +107,8 @@ func (s *Server) commitTurnStart(mp *managedAgent, id string, seq int64, turnID,
 }
 
 type turnEnd struct {
-	seq     int64 // captured at callback admission, before any provider reads
+	usage   *sdk.AgentUsage // Only explicit per-turn values, never the session sampler.
+	seq     int64           // captured at callback admission, before any provider reads
 	id      string
 	token   string
 	at      string

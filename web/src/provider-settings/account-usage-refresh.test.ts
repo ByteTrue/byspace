@@ -146,3 +146,51 @@ describe("explicit account usage refresh", () => {
     expect(client.getQueryData(key)).toEqual(action === "invalidate" ? cached : undefined);
   });
 });
+
+it("rejects a report from another host even when the request source matches", async () => {
+  const queryClient = new QueryClient();
+  const cached = usage("omp", "cached").providers;
+  queryClient.setQueryData(key, cached);
+  const response = usage("omp", "foreign");
+  response.providers[0].hostId = "host-b";
+  await expect(
+    refreshAccountUsage({
+      queryClient,
+      serverId: "host-a",
+      sourceId: "omp",
+      connection: { listProviderAccountUsage: async () => response },
+    }),
+  ).rejects.toThrow("scope");
+  expect(queryClient.getQueryData(key)).toEqual(cached);
+});
+
+it("does not restore a revoked account in a replacement connection", async () => {
+  const queryClient = new QueryClient();
+  const oldKey = ["host", "host-a", "provider-account-usage", 1, null];
+  const currentKey = ["host", "host-a", "provider-account-usage", 2, null];
+  queryClient.setQueryData(oldKey, usage("omp", "old").providers);
+  const pending = pendingConnection();
+  const refresh = refreshAccountUsage({
+    queryClient,
+    serverId: "host-a",
+    epoch: 1,
+    sourceId: "omp",
+    connection: pending.connection,
+  });
+  await pending.dispatched;
+  const current = usage("omp", "replacement").providers;
+  queryClient.setQueryData(currentKey, current);
+  pending.resolve(usage("omp", "late"));
+  await refresh;
+  expect(queryClient.getQueryData(currentKey)).toEqual(current);
+  await refreshAccountUsage({
+    queryClient,
+    serverId: "host-a",
+    epoch: 2,
+    sourceId: "omp",
+    connection: {
+      listProviderAccountUsage: async () => ({ ...usage("omp", "ignored"), providers: [] }),
+    },
+  });
+  expect(queryClient.getQueryData(currentKey)).toEqual([]);
+});
