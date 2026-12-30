@@ -515,3 +515,11 @@ func TestSendWaitsForBackground(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestSendWaitsForQueueUnlessNoWait(t *testing.T) {
+	f, _, _, id := conversation(t, "hold")
+	if r := f.ok("agent", "send", id, "queued", "--behavior", "queue", "--timeout", "1"); r["status"] != "timeout" {
+		t.Fatal(r)
+	}
+	f.ok("agent", "stop", id)
+}

@@ -106,7 +106,7 @@ func sessionCommand(ctx context.Context, o options, request result) (result, err
 		return out, e
 	}
 	out["status"] = "sent"
-	if out["deliveryStatus"] == "queued" {
+	if o.noWait && out["deliveryStatus"] == "queued" {
 		out["status"] = "queued"
 		return out, nil
 	}
