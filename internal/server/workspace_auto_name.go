@@ -463,6 +463,10 @@ func (s *Server) maybeScheduleAgentAutoNameOnFirstMessage(agentID, prompt string
 	if updated == nil || updated.ArchivedAt != nil {
 		return
 	}
+	if toolExecution(*updated) != "" {
+		// Keep the provisional title. Do not forward a restricted turn to an unguarded naming session.
+		return
+	}
 	if updated.ManualTitleSet || updated.AutoTitleApplied {
 		if ws := s.findWorkspaceRecord(updated.WorkspaceID); ws != nil && ws.BranchAutoNameEligible {
 			s.scheduleWorktreeBranchAutoName(*ws, workspaceFirstAgent{Prompt: trimmed})

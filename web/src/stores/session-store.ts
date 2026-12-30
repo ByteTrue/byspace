@@ -30,6 +30,7 @@ import type {
   AgentCapabilityFlags,
   AgentUsage,
   AgentPersistenceHandle,
+  AgentRewindRecovery,
   AgentHandoffRecovery,
 } from "@/protocol/agent-types";
 import type { ServerInfoStatusPayload } from "@/protocol/server-info";
@@ -83,6 +84,7 @@ export interface Agent {
   runtimeInfo?: AgentRuntimeInfo;
   lastUsage?: AgentUsage;
   lastError?: string | null;
+  rewindRecovery?: AgentRewindRecovery | null;
   handoffRecovery?: AgentHandoffRecovery | null;
   title: string | null;
   cwd: string;

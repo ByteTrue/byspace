@@ -24,7 +24,8 @@ Wire protocol schemas live under `web/src/protocol/` — `messages.ts` plus doma
 
 `features` on `server_info` carries what the host offers, not which version it is:
 
-- Runtime-state gates stay: `webPush` (VAPID keys configured), `daemonPasswordManagement`, and `daemonAccounts`. These vary per host at the same version, and WS `server_info` and HTTP `/api/status` publish the same map from one server-owned source. Always-on capabilities have no flag.
+- Runtime-state gates stay: `webPush` (VAPID keys configured), `daemonPasswordManagement`, `daemonAccounts`, and `piToolRestrictions` (the built-in Pi bridge is selected). These vary per host at the same version, and WS `server_info` and HTTP `/api/status` publish the same map from one server-owned source. Always-on capabilities have no flag.
+- Restricted Agent creation requires `piToolRestrictions: true`. The Host also checks the resolved Pi RPC provider and verifies the generated guard in each session. A custom `BYSPACE_PI_EXTENSION_PATH` disables this capability.
 - Version gates don't exist. Don't add a flag to detect an old daemon; there are no old daemons, no `COMPAT(...)` shims, and no legacy pairing/auth/connection-password/host-sync/tunnel fields.
 - Pairing, access, Tailscale, connected-host, network-tunnel, and MCP Server message schemas have one shape; fields are required when both sides always send them (for example MCP Server auth/credential/access fields). Access presets are expanded on the client and stored as explicit permissions. `hello` carries the optional `sessionPermissions` ceiling and routed/host-link `producer` identity; `hello.rejected` carries reason, accepted methods, optional message and safe recovery action, and the socket closes with the refusal close code.
 

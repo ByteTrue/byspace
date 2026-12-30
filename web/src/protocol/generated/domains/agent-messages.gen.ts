@@ -154,6 +154,7 @@ export interface AgentSnapshotPayload {
   lastUsage?: AgentUsage;
   lastError?: string;
   handoffRecovery?: AgentHandoffRecovery;
+  rewindRecovery?: AgentRewindRecovery;
   title: string | null;
   labels?: Record<string, string>;
   metadata?: Record<string, unknown>;
@@ -332,6 +333,15 @@ export interface AgentHandoffRecovery {
   attemptId: string;
   provider: string;
   sessionId: string;
+}
+
+export interface AgentRewindRecovery {
+  attemptId: string;
+  serverId: string;
+  session: string;
+  conversation: "applied" | "unchanged" | "unknown";
+  files: "applied" | "failed" | "unchanged" | "unknown";
+  saved: boolean;
 }
 
 export interface AgentUpdateMessagePayloadRemove {
@@ -1226,6 +1236,11 @@ export interface AgentHandoffResolveResponseMessage {
   payload: AgentActionResponsePayload;
 }
 
+export interface AgentRewindResolveResponseMessage {
+  type: "agent.rewind.resolve.response";
+  payload: AgentActionResponsePayload;
+}
+
 export interface AgentDetachResponseMessage {
   type: "agent.detach.response";
   payload: AgentActionResponsePayload;
@@ -1237,6 +1252,7 @@ export interface AgentRewindResponseMessage {
 }
 
 export interface AgentRewindResponseMessagePayload {
+  recovery?: AgentRewindRecovery | null;
   requestId: string;
   agentId: string;
   ok: boolean;
@@ -1618,13 +1634,7 @@ export interface CreateAgentRequestMessageConfig {
 }
 
 export interface ToolPolicy {
-  preapproved: Array<McpToolRef>;
-}
-
-export interface McpToolRef {
-  kind: "mcp";
-  server: string;
-  tool: string;
+  execution: "none" | "read-only";
 }
 
 export type CreateAgentRequestMessageConfigMcpServersValue = McpStdioServerConfig | McpHttpServerConfig | McpSseServerConfig;
@@ -1915,6 +1925,15 @@ export interface AgentHandoffResolveRequestMessage {
   expectedAttemptId: string;
   resolution: "continue_without_resending_context";
   requestId: string;
+}
+
+export interface AgentRewindResolveRequestMessage {
+  type: "agent.rewind.resolve.request";
+  agentId: string;
+  requestId: string;
+  attemptId: string;
+  serverId: string;
+  session: string;
 }
 
 export interface AgentDetachRequestMessage {
@@ -2848,6 +2867,14 @@ const __contract: __ProtocolContract = {
           "type": {
             "kind": "ref",
             "name": "AgentHandoffRecovery",
+          },
+          "optional": true,
+        },
+        {
+          "name": "rewindRecovery",
+          "type": {
+            "kind": "ref",
+            "name": "AgentRewindRecovery",
           },
           "optional": true,
         },
@@ -4254,6 +4281,58 @@ const __contract: __ProtocolContract = {
           "name": "sessionId",
           "type": {
             "kind": "string",
+          },
+        },
+      ],
+    },
+    "AgentRewindRecovery": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "attemptId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "serverId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "session",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "conversation",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "applied",
+              "unchanged",
+              "unknown",
+            ],
+          },
+        },
+        {
+          "name": "files",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "applied",
+              "failed",
+              "unchanged",
+              "unknown",
+            ],
+          },
+        },
+        {
+          "name": "saved",
+          "type": {
+            "kind": "boolean",
           },
         },
       ],
@@ -9460,6 +9539,25 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "AgentRewindResolveResponseMessage": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.rewind.resolve.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "AgentActionResponsePayload",
+          },
+        },
+      ],
+    },
     "AgentDetachResponseMessage": {
       "kind": "object",
       "fields": [
@@ -9501,6 +9599,15 @@ const __contract: __ProtocolContract = {
     "AgentRewindResponseMessagePayload": {
       "kind": "object",
       "fields": [
+        {
+          "name": "recovery",
+          "type": {
+            "kind": "ref",
+            "name": "AgentRewindRecovery",
+          },
+          "optional": true,
+          "nullable": true,
+        },
         {
           "name": "requestId",
           "type": {
@@ -11472,42 +11579,13 @@ const __contract: __ProtocolContract = {
       "unknownKeys": "strict",
       "fields": [
         {
-          "name": "preapproved",
+          "name": "execution",
           "type": {
-            "kind": "array",
-            "items": {
-              "kind": "ref",
-              "name": "McpToolRef",
-            },
-          },
-        },
-      ],
-    },
-    "McpToolRef": {
-      "kind": "object",
-      "unknownKeys": "strict",
-      "fields": [
-        {
-          "name": "kind",
-          "type": {
-            "kind": "literal",
-            "value": "mcp",
-          },
-        },
-        {
-          "name": "server",
-          "type": {
-            "kind": "string",
-            "trimmed": true,
-            "minLength": 1,
-          },
-        },
-        {
-          "name": "tool",
-          "type": {
-            "kind": "string",
-            "trimmed": true,
-            "minLength": 1,
+            "kind": "enum",
+            "values": [
+              "none",
+              "read-only",
+            ],
           },
         },
       ],
@@ -12962,6 +13040,48 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "AgentRewindResolveRequestMessage": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.rewind.resolve.request",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "attemptId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "serverId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "session",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
     "AgentDetachRequestMessage": {
       "kind": "object",
       "fields": [
@@ -13144,6 +13264,7 @@ const __contract: __ProtocolContract = {
     "agent.feature.set.response": "SetAgentFeatureResponseMessage",
     "agent.config.apply.response": "AgentConfigApplyResponseMessage",
     "agent.handoff.resolve.response": "AgentHandoffResolveResponseMessage",
+    "agent.rewind.resolve.response": "AgentRewindResolveResponseMessage",
     "agent.detach.response": "AgentDetachResponseMessage",
     "agent.rewind.response": "AgentRewindResponseMessage",
     "agent.metadata.update.response": "AgentMetadataUpdateResponse",
@@ -13211,6 +13332,7 @@ const __contract: __ProtocolContract = {
     "agent.feature.set.request": "SetAgentFeatureRequestMessage",
     "agent.config.apply.request": "AgentConfigApplyRequestMessage",
     "agent.handoff.resolve.request": "AgentHandoffResolveRequestMessage",
+    "agent.rewind.resolve.request": "AgentRewindResolveRequestMessage",
     "agent.detach.request": "AgentDetachRequestMessage",
     "agent.rewind.request": "AgentRewindRequestMessage",
     "agent.permission.respond.request": "AgentPermissionResponseMessage",
@@ -13665,6 +13787,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): AgentHandoffResolveResponseMessage {
       const result = __safeParse<AgentHandoffResolveResponseMessage>(__contract, "agent.handoff.resolve.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.rewind.resolve.response": {
+    safeParse(input: unknown): ValidationResult<AgentRewindResolveResponseMessage> {
+      return __safeParse<AgentRewindResolveResponseMessage>(__contract, "agent.rewind.resolve.response", input);
+    },
+    parse(input: unknown): AgentRewindResolveResponseMessage {
+      const result = __safeParse<AgentRewindResolveResponseMessage>(__contract, "agent.rewind.resolve.response", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },
@@ -14335,6 +14467,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): AgentHandoffResolveRequestMessage {
       const result = __safeParse<AgentHandoffResolveRequestMessage>(__contract, "agent.handoff.resolve.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.rewind.resolve.request": {
+    safeParse(input: unknown): ValidationResult<AgentRewindResolveRequestMessage> {
+      return __safeParse<AgentRewindResolveRequestMessage>(__contract, "agent.rewind.resolve.request", input);
+    },
+    parse(input: unknown): AgentRewindResolveRequestMessage {
+      const result = __safeParse<AgentRewindResolveRequestMessage>(__contract, "agent.rewind.resolve.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },

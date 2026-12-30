@@ -39,8 +39,8 @@ export function createRoutedTransportFactory(
     let onMessage: (data: unknown, isBinary: boolean) => void = () => undefined;
     let onClose: (event?: unknown) => void = () => undefined;
     let onError: (event?: unknown) => void = () => undefined;
-    let onOpen: () => void = () => undefined;
     const cleanup = () => {
+      openHandlers.clear();
       unsubscribeFrame();
       unsubscribeClosed();
       unsubscribeBinary();
@@ -92,7 +92,6 @@ export function createRoutedTransportFactory(
           return undefined;
         }
         routeId = id;
-        onOpen();
         for (const handler of openHandlers) handler();
         openHandlers.clear();
         return undefined;
@@ -128,12 +127,15 @@ export function createRoutedTransportFactory(
         };
       },
       onOpen: (handler) => {
-        onOpen = handler;
-        if (routeId !== null) queueMicrotask(handler);
-        else openHandlers.add(handler);
+        if (closed) return () => {};
+        openHandlers.add(handler);
+        if (routeId !== null) {
+          queueMicrotask(() => {
+            if (openHandlers.delete(handler)) handler();
+          });
+        }
         return () => {
           openHandlers.delete(handler);
-          if (onOpen === handler) onOpen = () => undefined;
         };
       },
       onClose: (handler) => {

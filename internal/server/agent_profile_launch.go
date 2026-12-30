@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,18 +12,20 @@ import (
 )
 
 type launchSelection struct {
-	Provider         *string        `json:"provider"`
-	Model            *string        `json:"model"`
-	ThinkingOptionID *string        `json:"thinkingOptionId"`
-	ModeID           *string        `json:"modeId"`
-	FeatureValues    map[string]any `json:"featureValues"`
+	BadToolPolicy    json.RawMessage `json:"toolPolicy,omitempty"`
+	Provider         *string         `json:"provider"`
+	Model            *string         `json:"model"`
+	ThinkingOptionID *string         `json:"thinkingOptionId"`
+	ModeID           *string         `json:"modeId"`
+	FeatureValues    map[string]any  `json:"featureValues"`
 }
 
 type createAgentConfig struct {
 	launchSelection
-	Cwd          string  `json:"cwd"`
-	Title        *string `json:"title"`
-	SystemPrompt *string `json:"systemPrompt"`
+	ToolPolicy   json.RawMessage `json:"toolPolicy,omitempty"`
+	Cwd          string          `json:"cwd"`
+	Title        *string         `json:"title"`
+	SystemPrompt *string         `json:"systemPrompt"`
 	// ProviderOptions carries provider-specific settings the client configured (reasoning
 	// effort, a model provider, sandbox flags). It was absent from this struct, so every
 	// value the user set in the provider sheet was silently dropped at create time.
@@ -36,7 +39,7 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 	if cfg.Provider != nil && strings.TrimSpace(*cfg.Provider) == "" {
 		return fmt.Errorf("provider id is required")
 	}
-	if target == "" && selection == nil && cfg.Model == nil && cfg.ModeID == nil && cfg.ThinkingOptionID == nil && len(cfg.FeatureValues) == 0 {
+	if cfg.ToolPolicy == nil && target == "" && selection == nil && cfg.Model == nil && cfg.ModeID == nil && cfg.ThinkingOptionID == nil && len(cfg.FeatureValues) == 0 {
 		if cfg.Provider != nil {
 			_, err := selectProvider(*cfg.Provider, s.store.LoadDaemonConfig())
 			return err
@@ -82,6 +85,11 @@ func (s *Server) prepareAgentLaunch(ctx context.Context, cfg *createAgentConfig,
 	resolved, err := selectProvider(provider, s.store.LoadDaemonConfig())
 	if err != nil {
 		return err
+	}
+	if cfg.ToolPolicy != nil {
+		if err := checkToolPolicyProvider(resolved.Spec().Protocol); err != nil {
+			return err
+		}
 	}
 	// Reject host-owned or invalid provider options before catalog probing can launch a provider.
 	if _, err := providers.EffectiveProviderOptions(provider, resolved.Config(), cfg.ProviderOptions); err != nil {

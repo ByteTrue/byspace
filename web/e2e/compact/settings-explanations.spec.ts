@@ -56,6 +56,23 @@ test("Chat and Tools & skills show the complete consequence beside each control"
     await expect(cleanup).toBeEnabled();
     await cleanup.scrollIntoViewIfNeeded();
     await expectReadable(page.getByText(/Chief sessions are always collected/), cleanup);
+    const restart = page.getByTestId("host-page-restart-recovery-switch");
+    await restart.scrollIntoViewIfNeeded();
+    await expectReadable(page.getByText(/This can use provider credits/), restart);
+    await expect(restart).toHaveAttribute("aria-checked", "false");
+    await restart.tap();
+    try {
+      await page.getByTestId("host-page-restart-recovery-edit").tap();
+      const prompt = page.getByTestId("host-page-restart-recovery-prompt-input");
+      await prompt.fill("Discard this draft");
+      await page.getByRole("button", { name: "Cancel", exact: true }).tap();
+      await page.getByTestId("host-page-restart-recovery-edit").tap();
+      await expect(prompt).toHaveValue("Resume working.");
+      await page.getByRole("button", { name: "Cancel", exact: true }).tap();
+    } finally {
+      await restart.tap();
+      await expect(restart).toHaveAttribute("aria-checked", "false");
+    }
   } finally {
     await workspace.cleanup();
   }

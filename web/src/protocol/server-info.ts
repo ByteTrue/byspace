@@ -36,6 +36,7 @@ export const ServerInfoStatusPayloadSchema = z
         webPush: z.boolean().optional(),
         daemonPasswordManagement: z.boolean().optional(),
         daemonAccounts: z.boolean().optional(),
+        piToolRestrictions: z.boolean().optional(),
       })
       .optional(),
   })

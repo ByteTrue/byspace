@@ -849,6 +849,7 @@ func (s *Server) registerHelloAdmission(
 // unconditional because the app and daemon ship together.
 func (s *Server) buildServerFeatures() map[string]any {
 	return map[string]any{
+		"piToolRestrictions":       piToolRestrictionsAvailable(),
 		"webPush":                  s.vapidKeys.PublicKey != "",
 		"daemonPasswordManagement": s.passwords != nil,
 		"daemonAccounts":           s.access != nil,

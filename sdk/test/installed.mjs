@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -111,6 +111,40 @@ try {
         "node",
       ]);
     });
+  }
+  if (process.argv.includes("--host") || process.env.BYSPACE_SDK_HOST_TEST === "1") {
+    process.env.E2E_WEB_PORT = "0";
+    const { registerHost, startHostFixture, startReplyDropProxy } =
+      await import("./host-fixture.mjs");
+    const hosts = [];
+    let proxy;
+    try {
+      hosts.push(await startHostFixture("sdk-north"));
+      hosts.push(await startHostFixture("sdk-south"));
+      await registerHost(hosts[0], hosts[1]);
+      proxy = await startReplyDropProxy(hosts[0]);
+      copyFileSync(
+        new URL("host-consumer.mjs", import.meta.url),
+        join(consumer, "host-consumer.mjs"),
+      );
+      await new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, ["host-consumer.mjs"], {
+          cwd: consumer,
+          env: { ...env, SDK_NORTH: hosts[0].url, SDK_SOUTH: hosts[1].url, SDK_PROXY: proxy.url },
+          stdio: "inherit",
+          timeout: 30_000,
+        });
+        child.once("error", reject);
+        child.once("exit", (code, signal) => {
+          if (code === 0) resolve();
+          else reject(new Error(`Installed Host consumer exited with ${code ?? signal}`));
+        });
+      });
+      if (proxy.writes !== 1) throw new Error("A lost rename acknowledgement must not replay");
+    } finally {
+      await proxy?.close();
+      await Promise.all(hosts.map((host) => host.close()));
+    }
   }
 } finally {
   rmSync(consumer, { recursive: true, force: true });

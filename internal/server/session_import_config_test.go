@@ -251,7 +251,10 @@ func TestImportNativeHistoryFailureLeavesNoRuntimeOrDuplicate(t *testing.T) {
 		}
 		return successful, nil
 	}
-	raw, _ := json.Marshal(map[string]any{"providerId": "history-omp", "providerHandleId": "native-history", "cwd": t.TempDir()})
+	cwd := t.TempDir()
+	sessionFile := filepath.Join(cwd, "native-history.jsonl")
+	writeConfiguredSessionFile(t, sessionFile, `{"type":"session","version":3,"id":"native-history","cwd":`+string(mustJSONServer(t, cwd))+"}\n")
+	raw, _ := json.Marshal(map[string]any{"providerId": "history-omp", "providerHandleId": sessionFile, "cwd": cwd})
 	first := &recordingSink{}
 	srv.handleImportAgent(context.Background(), first, raw)
 	if got := decodeSinkStatus(t, first.texts[len(first.texts)-1]); got["status"] != "agent_create_failed" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"sort"
 	"sync"
@@ -22,6 +23,7 @@ import (
 type agentRuntime struct {
 	agents               map[string]*managedAgent
 	agentLoads           map[string]*agentLoad
+	sessionFileImports   map[string]os.FileInfo
 	pendingArchiveCloses map[string]*managedAgent
 	lifecycleMutations   map[string]int
 	idleGates            map[string]chan struct{}
@@ -331,7 +333,7 @@ func (s *Server) holdPromptAdmission(mp *managedAgent) bool {
 	agentID := mp.recordSnapshot().ID
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closing || s.idleRestartCommitted || s.lifecycleMutations[agentID] > 0 ||
+	if mp.recordSnapshot().Rewind != nil || s.closing || s.idleRestartCommitted || s.lifecycleMutations[agentID] > 0 ||
 		s.agents[agentID] != mp || mp.closing.Load() || s.idleGates[agentID] != nil || s.lifecycleGates[agentID] != nil {
 		return false
 	}
@@ -441,6 +443,10 @@ func (s *Server) admitPrompt(agentID string) (*managedAgent, error) {
 			// The runtime was replaced between the load and this check; look again.
 			s.mu.Unlock()
 			continue
+		}
+		if mp.recordSnapshot().Rewind != nil {
+			s.mu.Unlock()
+			return nil, store.ErrRewindPending
 		}
 		mp.admittedPrompts++
 		s.mu.Unlock()

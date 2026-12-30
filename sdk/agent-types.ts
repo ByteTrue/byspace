@@ -1,3 +1,5 @@
+import type { ToolPolicy } from "../web/src/protocol/generated/domains/agent-messages.gen.js";
+
 export interface AgentSnapshot {
   id: string;
   workspaceId?: string;
@@ -19,7 +21,7 @@ export interface AgentSnapshot {
   }[];
 }
 
-export interface CreateAgent {
+export type CreateAgent = {
   provider: string;
   cwd: string;
   workspaceId: string;
@@ -27,10 +29,12 @@ export interface CreateAgent {
   modeId?: string;
   model?: string;
   initialPrompt?: string;
-  outputSchema?: Record<string, unknown>;
   optimisticMessageId?: string;
   idempotencyKey?: string;
-}
+} & (
+  | { toolPolicy: ToolPolicy; outputSchema?: never }
+  | { toolPolicy?: never; outputSchema?: Record<string, unknown> }
+);
 
 export interface AgentClient {
   follow(

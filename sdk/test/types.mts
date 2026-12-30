@@ -11,6 +11,13 @@ await client.getDaemonStatus({ timeout: "5000" });
 const invalid: string = status.pid;
 void invalid;
 const agent = await client.agent.create({ provider: "pi", cwd: "/tmp/example", workspaceId: "ws" });
+const scoped = { provider: "pi", cwd: "/tmp/example", workspaceId: "ws" };
+await client.agent.create({ ...scoped, toolPolicy: { execution: "none" } });
+await client.agent.create({ ...scoped, toolPolicy: { execution: "read-only" } });
+// @ts-expect-error No provider supports both constraints together.
+await client.agent.create({ ...scoped, toolPolicy: { execution: "none" }, outputSchema: {} });
+// @ts-expect-error Permission preapproval is not an execution restriction.
+await client.agent.create({ ...scoped, toolPolicy: { preapproved: [] } });
 const same = await client.agent.get(agent.id);
 const workspace: string | undefined = same?.workspaceId;
 void workspace;
@@ -59,3 +66,21 @@ await client.schedules.scheduleCreate({
 await client.workspace.archiveWorkspace("workspace");
 // @ts-expect-error Blind edits must not overwrite another client's changes.
 await client.schedules.scheduleUpdate({ id: "schedule", name: "Blind edit" });
+
+const routed = createBySpaceClient({ origin: client, serverId: "south" });
+const config = await routed.config.get();
+const providerId: string | undefined = config.providers[0]?.id;
+const release = routed.providers.subscribe((catalog) => {
+  const status: string | undefined = catalog.entries[0]?.status;
+  void status;
+});
+release();
+const report = (await routed.usage.list()).providers[0];
+const used: number | null | undefined = report?.windows[0]?.usedPct;
+void [providerId, used];
+// @ts-expect-error Routed clients require an exact destination Host ID.
+createBySpaceClient({ origin: client });
+// @ts-expect-error A rename requires the observed revision.
+await routed.config.renameProvider({ serverId: "south", provider: "shared", label: "new" });
+// @ts-expect-error Environment values are outside the public config projection.
+void config.providers[0]?.env;

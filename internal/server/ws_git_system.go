@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/ByteTrue/byspace/internal/proc"
@@ -1330,7 +1331,15 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 		}
 		_ = json.Unmarshal(raw, &req)
 		var rewindErr error
-		if mp, err := s.ensureAgentLoaded(req.AgentID); err != nil {
+		var recovery any
+		if prior, err := s.store.GetAgent(req.AgentID); err != nil || prior == nil {
+			rewindErr = errors.New("agent unavailable")
+		} else if prior.Rewind != nil {
+			rewindErr = store.ErrRewindPending
+			recovery = rewindView(prior.Rewind)
+		} else if slices.Contains(prior.RewindReceipts, rewindDigest(req.RequestID)) {
+			rewindErr = errors.New("rewind already reconciled")
+		} else if mp, err := s.ensureAgentLoaded(req.AgentID); err != nil {
 			rewindErr = err
 		} else if req.Mode != "conversation" && req.Mode != "files" && req.Mode != "both" {
 			rewindErr = fmt.Errorf("unsupported rewind mode %q", req.Mode)
@@ -1351,8 +1360,8 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 				rewindErr = fmt.Errorf("rewind needs a message id")
 			} else if s.isUnacknowledgedSubmittedPrompt(mp.session, mp.recordSnapshot().ID, target) {
 				rewindErr = fmt.Errorf("Cannot rewind before the provider acknowledges the submitted prompt")
-			} else if err := s.rewindConversation(ctx, mp, target, req.Mode); err != nil {
-				rewindErr = err
+			} else {
+				recovery, rewindErr = s.runRewind(ctx, sink, mp, req.RequestID, target, req.Mode)
 			}
 		}
 		var errText any
@@ -1366,6 +1375,7 @@ func (s *Server) handleAgentParityOps(ctx context.Context, sink frameSink, msgTy
 			"agentId":   base.AgentID,
 			"ok":        ok,
 			"error":     errText,
+			"recovery":  recovery,
 		})
 
 	case "agent.fork_context.request":
@@ -1866,6 +1876,10 @@ func rewindCapabilitiesForSession(session providers.ManagedSession) providers.Re
 // the integration extension captured. Returns a clear error when the mapping is missing rather
 // than silently doing nothing.
 func (s *Server) rewindConversation(ctx context.Context, mp *managedAgent, target, mode string) error {
+	return s.applyRewind(ctx, mp, target, mode, nil)
+}
+
+func (s *Server) applyRewind(ctx context.Context, mp *managedAgent, target, mode string, op *rewindOperation) error {
 	agentRecord := mp.recordSnapshot()
 	if mode != "conversation" && mode != "files" && mode != "both" {
 		return fmt.Errorf("unsupported rewind mode %q", mode)
@@ -1921,15 +1935,21 @@ func (s *Server) rewindConversation(ctx context.Context, mp *managedAgent, targe
 		if !hasNativeFiles {
 			return fmt.Errorf("provider %s does not support files-only rewind", agentRecord.Provider)
 		}
+		if err := op.begin(retained); err != nil {
+			return err
+		}
 		if err := nativeFiles.RewindFiles(ctx, entryID); err != nil {
 			return err
 		}
-		s.broadcastSessionMsg("agent.timeline.replacement", map[string]any{
-			"agentId": agentRecord.ID, "epoch": s.epoch,
-		})
 		return nil
 	}
 
+	if op != nil && mode == "both" && !hasCombined && !scoped {
+		op.result.Files = "unchanged"
+	}
+	if err := op.begin(retained); err != nil {
+		return err
+	}
 	// Providers with a combined primitive keep the old session alive until native file rewind
 	// succeeds, then commit the prepared conversation replacement.
 	if mode == "both" {
@@ -1937,15 +1957,13 @@ func (s *Server) rewindConversation(ctx context.Context, mp *managedAgent, targe
 			if err := combined.RewindConversationAndFiles(ctx, entryID); err != nil {
 				return err
 			}
+			op.applied(true)
 			mp.retainTimeline(retained)
 			if s.store != nil {
 				if err := s.syncPiPersistenceChecked(mp); err != nil {
 					return fmt.Errorf("rewind succeeded but saving the replacement session failed: %w", err)
 				}
 			}
-			s.broadcastSessionMsg("agent.timeline.replacement", map[string]any{
-				"agentId": agentRecord.ID, "epoch": s.epoch,
-			})
 			return nil
 		}
 	}
@@ -1959,6 +1977,7 @@ func (s *Server) rewindConversation(ctx context.Context, mp *managedAgent, targe
 	} else if err := rw.RewindConversation(ctx, entryID); err != nil {
 		return err
 	}
+	op.applied(scoped && mode == "both")
 	mp.retainTimeline(retained)
 	// A fork changes the native handle. Do not report success until the replacement handle is durable.
 	if s.store != nil {
@@ -1968,12 +1987,17 @@ func (s *Server) rewindConversation(ctx context.Context, mp *managedAgent, targe
 	}
 	var fileErr error
 	if mode == "both" && !scoped && hasNativeFiles {
+		if op != nil {
+			if err := op.beforeFiles(); err != nil {
+				return err
+			}
+		}
 		fileErr = nativeFiles.RewindFiles(ctx, entryID)
 	}
-	s.broadcastSessionMsg("agent.timeline.replacement", map[string]any{
-		"agentId": agentRecord.ID, "epoch": s.epoch,
-	})
 	if fileErr != nil {
+		if op != nil && !errors.Is(fileErr, context.DeadlineExceeded) && !errors.Is(fileErr, context.Canceled) {
+			op.result.Files = "failed"
+		}
 		return fmt.Errorf("conversation rewind succeeded but file rewind failed: %w", fileErr)
 	}
 	return nil

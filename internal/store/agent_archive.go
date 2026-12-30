@@ -12,6 +12,7 @@ package store
 //     archived.
 func BuildArchivedAgentRecord(record AgentRecord, archivedAt string) AgentRecord {
 	archived := record
+	archived.RestartAttempt = ""
 	archived.ArchivedAt = &archivedAt
 	if archived.UpdatedAt == "" {
 		archived.UpdatedAt = archivedAt

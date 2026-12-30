@@ -35,10 +35,17 @@ var errSessionChanged = errors.New("agent session changed before saving the upda
 // Stamp the same owner for interactive, scheduled and Telegram prompts.
 // A rejected write must stop dispatch, not leave an optimistic live stamp.
 func (s *Server) stampAgentPrompt(mp *managedAgent) (store.AgentRecord, error) {
+	return s.stampPrompt(mp, false)
+}
+
+func (s *Server) stampPrompt(mp *managedAgent, recovery bool) (store.AgentRecord, error) {
 	at := time.Now().UTC().Format(time.RFC3339Nano)
 	return s.projectSessionUpdate(mp, mp.recordSnapshot(), func(rec *store.AgentRecord) {
 		rec.UpdatedAt = laterRFC3339(rec.UpdatedAt, at)
 		rec.LastUserMessageAt = &at
+		if !recovery {
+			rec.RestartAttempt = ""
+		}
 	})
 }
 
