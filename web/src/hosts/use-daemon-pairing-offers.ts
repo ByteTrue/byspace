@@ -9,6 +9,7 @@ import { enableOfficialRelayEndpoint } from "@/hosts/relay-endpoints";
 export interface UseDaemonPairingOffersInput {
   serverId: string;
   enabled: boolean;
+  connectionEpoch?: number;
   staleTimeMs?: number;
   retry?: number;
 }
@@ -17,7 +18,10 @@ export function useDaemonPairingOffers(input: UseDaemonPairingOffersInput) {
   const { t } = useTranslation();
   const connection = useHostRuntimeConnection(input.serverId);
   return useFetchQuery({
-    queryKey: daemonPairingOfferQueryKey(input.serverId),
+    queryKey:
+      input.connectionEpoch === undefined
+        ? daemonPairingOfferQueryKey(input.serverId)
+        : [...daemonPairingOfferQueryKey(input.serverId), input.connectionEpoch],
     queryFn: async () => {
       if (!connection) throw new Error(t("workspace.terminal.hostDisconnected"));
       return connection.getDaemonPairingOffer();

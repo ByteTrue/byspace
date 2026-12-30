@@ -64,14 +64,17 @@ function render(element: React.ReactElement) {
   const container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  flushSync(() =>
-    root!.render(
-      <I18nextProvider i18n={i18n}>
-        {element}
-        <ConfirmDialogHost />
-      </I18nextProvider>,
-    ),
-  );
+  const rerender = (next: React.ReactElement) =>
+    flushSync(() =>
+      root!.render(
+        <I18nextProvider i18n={i18n}>
+          {next}
+          <ConfirmDialogHost />
+        </I18nextProvider>,
+      ),
+    );
+  rerender(element);
+  return rerender;
 }
 
 const ALL_PERMISSIONS: NonNullable<AccessStatusPayload["currentAccount"]["permissions"]> = [
@@ -433,26 +436,33 @@ it("collects the current password to disable access control and forgets the loca
   mockConnection.listAccessAccounts.mockResolvedValue({
     requestId: "list",
     accounts: [account({})],
+    invitations: [],
   });
   mockConnection.listConnectedClients.mockResolvedValue({ requestId: "clients", sessions: [] });
-  mockConnection.setDaemonPassword.mockResolvedValue({
-    requestId: "pw",
-    passwordConfigured: false,
-    disconnectedSessionCount: 0,
-  });
   mockConnection.setAccessPolicy.mockResolvedValue({
     requestId: "policy",
     policy: { mode: "open", relayRequiresAuth: true, updatedAt: "2026-01-01T00:00:00Z" },
     enrolledCredentialId: null,
     disconnectedSessionCount: 0,
   });
-  render(
+  const devices = (passwordConfigured: boolean) => (
     <DevicesAccessControlSection
       serverId="srv_1"
-      serverInfo={{ ...serverInfo, passwordConfigured: true }}
+      serverInfo={{
+        ...serverInfo,
+        currentAccount: { id: "owner" },
+        permissions: [...ALL_PERMISSIONS],
+        passwordConfigured,
+      }}
       isOnline
-    />,
+    />
   );
+  const rerender = render(devices(true));
+  mockConnection.setDaemonPassword.mockImplementationOnce(async () => {
+    // The daemon broadcasts server_info before acknowledging the password removal.
+    rerender(devices(false));
+    return { requestId: "pw", passwordConfigured: false, disconnectedSessionCount: 0 };
+  });
   await expect.element(page.getByTestId("devices-access-control-row")).toBeVisible();
   await page.getByRole("switch", { name: "Enable access control" }).click();
   await expect.element(page.getByTestId("daemon-password-sheet")).toBeVisible();

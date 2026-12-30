@@ -296,18 +296,18 @@ function SendingSection({ settings, handleSendBehaviorChange }: SendingSectionPr
   const { t } = useTranslation();
   const sendTrigger = useRef<HTMLButtonElement>(null);
   const sendBehaviorOptions = useMemo(() => getSendBehaviorOptions(t), [t]);
-  const handleSendMenuOpenChange = useCallback(
-    (open: boolean) => {
-      const trigger = sendTrigger.current;
-      if (!open || !trigger) return;
-      // Reserve one control height per choice so the menu won't flip over the shortcut.
-      const menuHeight = sendBehaviorOptions.length * trigger.offsetHeight;
-      if (trigger.getBoundingClientRect().bottom + menuHeight > window.innerHeight) {
-        trigger.scrollIntoView({ block: "center" });
-      }
-    },
-    [sendBehaviorOptions.length],
-  );
+  const shortcut = useRef<HTMLParagraphElement>(null);
+  const [menuPadding, setMenuPadding] = useState({ top: 0, bottom: 8 });
+  const handleSendMenuOpenChange = useCallback((open: boolean) => {
+    const trigger = sendTrigger.current;
+    if (!open || !trigger) return;
+    // Reserve the shortcut above the trigger. Radix measures the actual menu
+    // and scrolls its viewport when the remaining space is too short.
+    if (trigger.getBoundingClientRect().bottom > window.innerHeight / 2) {
+      shortcut.current?.scrollIntoView({ block: "start" });
+    }
+    setMenuPadding({ top: trigger.getBoundingClientRect().top, bottom: 8 });
+  }, []);
   const handleSendBehaviorValue = useCallback(
     (value: string) => {
       const option = sendBehaviorOptions.find((candidate) => candidate.value === value);
@@ -326,7 +326,7 @@ function SendingSection({ settings, handleSendBehaviorChange }: SendingSectionPr
         <Item variant="outline" className="items-end">
           <ItemContent className="basis-lg">
             <ItemTitle>{t("settings.general.defaultSend.label")}</ItemTitle>
-            <ItemDescription className="line-clamp-none">
+            <ItemDescription ref={shortcut} className="line-clamp-none">
               {t(sendBehaviorDescriptionKey)}
             </ItemDescription>
           </ItemContent>
@@ -341,7 +341,7 @@ function SendingSection({ settings, handleSendBehaviorChange }: SendingSectionPr
             >
               <SelectValue />
             </SelectTrigger>
-            <SelectContent position="popper" align="start">
+            <SelectContent position="popper" align="start" collisionPadding={menuPadding}>
               {sendBehaviorOptions.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
                   {option.label}

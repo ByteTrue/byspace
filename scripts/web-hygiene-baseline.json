@@ -22,7 +22,7 @@
     "web/src/composer/pi-background-terminal.test.tsx": 3,
     "web/src/composer/provider-switch/controls.browser.test.tsx": 5,
     "web/src/devices/access-control-section.browser.test.tsx": 5,
-    "web/src/devices/connected-hosts-section.browser.test.tsx": 3,
+    "web/src/devices/connected-hosts-section.browser.test.tsx": 2,
     "web/src/devices/tailscale-row.browser.test.tsx": 3,
     "web/src/hosts/connection-failure-details.browser.test.tsx": 2,
     "web/src/hosts/host-refusal-modals.browser.test.tsx": 4,

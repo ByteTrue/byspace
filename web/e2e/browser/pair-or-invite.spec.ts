@@ -1,3 +1,4 @@
+import { interruptibleHost } from "../support/helpers/interruptible-host";
 import type { Page } from "@playwright/test";
 import { DaemonConnection } from "@/daemon/daemon-connection";
 import { createMemoryDeviceKeyStore } from "@/daemon/device-auth";
@@ -106,6 +107,7 @@ test("creates a single-use invite from the pair-or-invite flow and revokes it fr
 test("the open invitation follows remote revocation, deliberate retry and redemption", async ({
   page,
 }) => {
+  test.slow();
   const relay = await startLocalGoRelay();
   try {
     const host = await startIsolatedHostDaemon("invite-observer", {
@@ -133,6 +135,7 @@ async function exerciseOpenInvite({ page, host, relayEndpoint }: InviteFixture) 
     connectionIdPrefix: "manager",
   });
   try {
+    const network = await interruptibleHost(page, host.port);
     await preparePairingHost(page, host);
     const pair = page.getByTestId("devices-pair-button");
     const link = page.getByTestId("pair-or-invite-link");
@@ -179,7 +182,8 @@ async function exerciseOpenInvite({ page, host, relayEndpoint }: InviteFixture) 
     await expect(page.getByTestId("devices-account-" + account.id)).toContainText("Alice");
     await expect(page.locator('[data-testid^="devices-invitation-"]')).toHaveCount(0);
     await page.getByTestId("devices-account-" + account.id).click();
-    await page.getByTestId("devices-add-device-" + account.id).click();
+    const addDevice = page.getByTestId("devices-add-device-" + account.id);
+    await addDevice.click();
     await expect(name).toHaveCount(0);
     await create.click();
     const phone = await redeem("Test phone");
@@ -188,6 +192,28 @@ async function exerciseOpenInvite({ page, host, relayEndpoint }: InviteFixture) 
     await pair.click();
     await expect(create).toBeVisible();
     await expectRetired();
+    await page.keyboard.press("Escape");
+    await addDevice.click();
+    await create.click();
+    await expect(link).toBeVisible();
+    const creates = network.creates();
+    await network.interrupt();
+    await expectRetired();
+    const { config } = await manager.getDaemonConfig();
+    await manager.patchDaemonConfig({
+      relayEndpoints: [{ ...config.relayEndpoints[0], enabled: false }],
+    });
+    expect((await manager.getDaemonPairingOffer()).offers).toHaveLength(0);
+    network.resume();
+    await expect(page.getByTestId("pair-or-invite-unavailable")).toContainText(
+      "This connection is no longer available",
+    );
+    await expectRetired();
+    await expect(page.getByTestId("pair-or-invite-create-new")).toBeEnabled();
+    await page.goBack();
+    await expect(addDevice).toBeFocused();
+    expect(network.creates()).toBe(creates);
+    expect((await manager.listAccessInvitations()).invitations).toHaveLength(1);
   } finally {
     await manager.close();
   }

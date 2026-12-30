@@ -573,3 +573,34 @@ test("losing the directory abandons an unanswered create and never replays it", 
   expect(model.getState()).toMatchObject({ step: "form", canSubmit: true, name: "Tablet" });
   expect(createInvitation).toHaveBeenCalledTimes(1);
 });
+
+test("a pending device invite needs the same live route after reconnect", async () => {
+  const invitation = { ...created().invitation, targetAccountId: "alice" };
+  const createInvitation = vi.fn().mockResolvedValue({ ...created(), invitation });
+  const model = openInviteForm(
+    seed({ targetAccount: { id: "alice", label: "Alice", role: "collaborator" } }),
+    { createInvitation },
+  );
+  const directory = { accounts: [owner, alice], invitations: [invitation] };
+  await model.submit();
+  model.applyDirectory(directory);
+  expect(model.getState()).toMatchObject({
+    outcome: "pending",
+    link: expect.stringContaining("#offer="),
+  });
+  model.applyDirectory(null);
+  model.applyDirectory(directory);
+  expect(model.getState()).toMatchObject({ outcome: "checking", link: "" });
+  model.applyEndpoints(endpoints());
+  expect(model.getState()).toMatchObject({
+    outcome: "pending",
+    link: expect.stringContaining("#offer="),
+  });
+  model.applyDirectory(null);
+  model.applyEndpoints(endpoints({ relayEndpoints: [] }));
+  model.applyDirectory(directory);
+  expect(model.getState()).toMatchObject({ outcome: "unavailable", link: "" });
+  model.startOver();
+  expect(model.getState()).toMatchObject({ step: "form", recipient: "Alice" });
+  expect(createInvitation).toHaveBeenCalledTimes(1);
+});

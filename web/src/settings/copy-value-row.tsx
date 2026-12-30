@@ -8,7 +8,14 @@ export function copyValueText(value: string, hint: string, error?: string) {
   if (!error) return { label: value, hint };
   return {
     label: hint,
-    hint: <span className="block select-all break-all font-mono">{value}</span>,
+    hint: (
+      <>
+        <span className="block select-all break-all font-mono">{value}</span>
+        <span role="alert" className="block text-sm text-destructive">
+          {error}
+        </span>
+      </>
+    ),
   };
 }
 
@@ -25,7 +32,6 @@ export function CopyValueRow({
   return (
     <SettingsRow
       {...copyValueText(value, hint, copy.error)}
-      error={copy.error}
       onPress={copy.error ? undefined : copy.copy}
       disabled={copy.pending}
       testID={testID}

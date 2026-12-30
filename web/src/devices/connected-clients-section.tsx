@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/ui/badge";
 import {
@@ -8,7 +8,7 @@ import {
   SettingsSection,
 } from "@/components/settings";
 import { useHostRuntimeConnection, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
-import { useSessionStore, type DaemonServerInfo } from "@/stores/session-store";
+import type { LiveClients } from "./access-model";
 import type { DaemonPermission } from "@/protocol/daemon-permissions";
 import type { DaemonSessionSummary } from "@/protocol/messages";
 import {
@@ -236,67 +236,71 @@ export function ConnectedClientsCard({
   );
 }
 
+// The daemon keeps one client subscription per connection. Both cards and
+// the access impact sheet must read the same observation.
+export const ConnectedClientsContext = createContext<LiveClients>({ status: "loading" });
+
 export function useConnectedClientsState(
   serverId: string,
-  serverInfo: DaemonServerInfo | null,
+  serverInfo: { permissions?: readonly DaemonPermission[] } | null,
   isOnline: boolean,
-): ConnectedClientsCardState {
+): LiveClients {
   const connection = useHostRuntimeConnection(serverId);
+  const epoch = useHostRuntimeSnapshot(serverId)?.connectionEpoch;
   const canView =
     serverInfo?.permissions === undefined || serverInfo.permissions.includes("access.manage");
   const enabled = isOnline && serverInfo !== null && canView;
-  const [remote, setRemote] = useState<ConnectedClientsCardState>({ status: "loading" });
+  const observation = useMemo(() => ({ connection, enabled, epoch }), [connection, enabled, epoch]);
+  const [remote, setRemote] = useState<{
+    observation: typeof observation;
+    state: LiveClients;
+  } | null>(null);
 
   useEffect(() => {
-    if (!enabled || !connection) {
-      setRemote({ status: "loading" });
-      return;
-    }
+    if (!enabled || !connection) return;
     let active = true;
     let subscriptionId: string | null = null;
-    let changedSeen = false;
-    const unsubscribe = connection.on("daemon.clients.changed", (message) => {
+    const early = new Map<string, readonly DaemonSessionSummary[]>();
+    const publish = (sessions: readonly DaemonSessionSummary[]) =>
+      setRemote({ observation, state: { status: "ready", sessions } });
+    const unsubscribe = connection.on("daemon.clients.changed", ({ payload }) => {
       if (!active) return;
-      if (subscriptionId !== null && message.payload.subscriptionId !== subscriptionId) return;
-      changedSeen = true;
-      setRemote({ status: "ready", sessions: message.payload.sessions });
+      if (subscriptionId === null) early.set(payload.subscriptionId, payload.sessions);
+      else if (payload.subscriptionId === subscriptionId) publish(payload.sessions);
     });
-    void connection
-      .listConnectedClients({ observe: true })
-      .then((payload) => {
-        if (!active) return undefined;
+    const load = async () => {
+      try {
+        const payload = await connection.listConnectedClients({ observe: true });
+        if (!active) return;
         subscriptionId = payload.subscriptionId ?? null;
-        if (!changedSeen) {
-          setRemote({ status: "ready", sessions: payload.sessions });
-        }
-        return undefined;
-      })
-      .catch((error: unknown) => {
+        publish((subscriptionId && early.get(subscriptionId)) || payload.sessions);
+        early.clear();
+      } catch (error: unknown) {
         if (!active) return;
         setRemote({
-          status: "error",
-          message: error instanceof Error ? error.message : String(error),
+          observation,
+          state: {
+            status: "error",
+            message: error instanceof Error ? error.message : String(error),
+          },
         });
-      });
+      }
+    };
+    void load();
     return () => {
       active = false;
       unsubscribe();
       void connection.listConnectedClients({ observe: false }).catch(() => undefined);
     };
-  }, [connection, enabled]);
+  }, [connection, enabled, observation]);
 
-  if (serverInfo === null) return { status: "loading" };
   if (!canView) return { status: "unavailable", reason: "forbidden" };
-  if (!isOnline) return { status: "loading" };
-  return remote;
+  return remote?.observation === observation ? remote.state : { status: "loading" };
 }
 
-export function ConnectedClientsSection({ serverId }: { serverId: string }) {
+export function ConnectedClientsSection() {
   const { t } = useTranslation();
-  const snapshot = useHostRuntimeSnapshot(serverId);
-  const serverInfo = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
-  const isOnline = snapshot?.connectionStatus === "online";
-  const state = useConnectedClientsState(serverId, serverInfo, isOnline);
+  const state = useContext(ConnectedClientsContext);
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);

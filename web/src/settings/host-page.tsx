@@ -30,7 +30,11 @@ import { DevicesAccessControlSection } from "@/devices/access-control-section";
 import { DevicesAccessSection } from "@/devices/devices-access-section";
 import { PairDeviceHeaderAction } from "@/devices/pair-device-header-action";
 import { canManageAccess, canManageDaemon } from "@/devices/access-model";
-import { ConnectedClientsSection } from "@/devices/connected-clients-section";
+import {
+  ConnectedClientsContext,
+  ConnectedClientsSection,
+  useConnectedClientsState,
+} from "@/devices/connected-clients-section";
 import { ConnectedHostsSection } from "@/devices/connected-hosts-section";
 import { TailscaleSection } from "@/devices/ways-to-connect";
 import { DaemonUpdateCard } from "@/settings/daemon-update-card";
@@ -328,17 +332,28 @@ function HostDevicesBody({ serverId }: { serverId: string }) {
       </div>
     );
   }
+  return <LegacyDevices serverId={serverId} live={live} />;
+}
+
+function LegacyDevices({
+  serverId,
+  live,
+}: {
+  serverId: string;
+  live: NonNullable<ReturnType<typeof useDevicesHandshake>>;
+}) {
+  const clients = useConnectedClientsState(serverId, live, true);
   return (
-    <>
+    <ConnectedClientsContext.Provider value={clients}>
       <DevicesAccessSection serverId={serverId} />
       <PairDeviceHeaderAction serverId={serverId} />
-      <ConnectedClientsSection serverId={serverId} />
+      <ConnectedClientsSection />
       <TailscaleSection serverId={serverId} />
       <DaemonConfigGate serverId={serverId}>
         <NetworkSection serverId={serverId} />
       </DaemonConfigGate>
       <ConnectedHostsSection serverId={serverId} />
-    </>
+    </ConnectedClientsContext.Provider>
   );
 }
 

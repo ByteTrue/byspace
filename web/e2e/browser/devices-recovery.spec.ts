@@ -1,48 +1,13 @@
 import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
-import type { Page, WebSocketRoute } from "@playwright/test";
+import { interruptibleHost } from "../support/helpers/interruptible-host";
 import { expect, test } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
 import { wsRoutePatternForPort } from "../support/helpers/daemon-port";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
+import { preparePairingHost } from "../support/helpers/pair-device";
 import { seedVisitHosts } from "../support/helpers/settings-visit";
 import { openSettingsHostSection, selectSettingsHost } from "../support/helpers/settings";
-
-async function interruptibleHost(page: Page, port: number) {
-  const sockets = new Set<WebSocketRoute>();
-  let paused = false;
-  let creates = 0;
-  const held: Array<() => void> = [];
-  await page.routeWebSocket(wsRoutePatternForPort(String(port)), (socket) => {
-    const server = socket.connectToServer();
-    sockets.add(socket);
-    socket.onMessage((message) => {
-      const text = message.toString();
-      if (text.includes("access.invitation.create.request")) creates++;
-      if (
-        paused &&
-        text.includes("access.accounts.list.request") &&
-        text.includes('"observe":true')
-      ) {
-        held.push(() => server.send(message));
-      } else server.send(message);
-    });
-  });
-  return {
-    async interrupt() {
-      paused = true;
-      const active = [...sockets];
-      sockets.clear();
-      await Promise.all(active.map((socket) => socket.close({ code: 1012 })));
-      await expect.poll(() => held.length).toBeGreaterThan(0);
-    },
-    resume() {
-      paused = false;
-      held.splice(0).forEach((send) => send());
-    },
-    creates: () => creates,
-  };
-}
 
 test("Host B retains the draft and checks the invitation before sharing after reconnect", async ({
   page,
@@ -168,6 +133,35 @@ test("cold Devices waits for Host B and retries a refused handshake without offe
       page.getByTestId("devices-shared-access-card").getByTestId("devices-pair-button"),
     ).toBeEnabled();
     await expect(page.getByTestId("host-connection-error")).toHaveCount(0);
+  } finally {
+    await host.close();
+  }
+});
+
+test("Devices tracks a second client joining and disconnecting without reopening the page", async ({
+  page,
+}) => {
+  const host = await startIsolatedHostDaemon("devices-live-clients");
+  try {
+    await preparePairingHost(page, host);
+    const clients = page.getByTestId("devices-connected-clients-card");
+    await expect(clients).toContainText("This device");
+    const peer = await connectToDaemon<DaemonConnection>({
+      port: host.port,
+      connectionIdPrefix: "second-device",
+    });
+    let sessionId: string;
+    try {
+      const { sessions } = await peer.listConnectedClients({ observe: false });
+      const current = sessions.find((session) => session.isCurrentSession);
+      if (!current) throw new Error("Missing second client session");
+      sessionId = current.sessionId;
+      await expect(clients.getByTestId(`devices-client-${sessionId}`)).toBeVisible();
+    } finally {
+      await peer.close();
+    }
+    // The daemon keeps disconnected sessions for its reconnect grace period.
+    await expect(clients.getByTestId(`devices-client-reconnecting-${sessionId}`)).toBeVisible();
   } finally {
     await host.close();
   }

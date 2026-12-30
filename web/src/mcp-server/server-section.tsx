@@ -327,7 +327,7 @@ function TunnelRow({
   return (
     <SettingsRow
       {...copyValueText(content.label, content.hint, copy.error)}
-      error={copy.error ?? error}
+      error={error}
       errorTestID="mcp-server-tunnel-error"
       testID="mcp-server-tunnel"
       right={trailing}
@@ -407,10 +407,9 @@ function CustomUrlRow({
     <SettingsRow
       {...copyValueText(mcpUrl ?? status.publicUrl, t("mcpServer.urls.customUrl"), copy.error)}
       error={
-        copy.error ??
-        (remove.error
+        remove.error
           ? t("mcpServer.server.saveFailed", { message: remove.error.message })
-          : undefined)
+          : undefined
       }
       testID="mcp-server-public-url"
       right={actions}

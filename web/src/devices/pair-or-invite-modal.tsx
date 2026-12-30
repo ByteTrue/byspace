@@ -86,6 +86,7 @@ function useInviteEndpoints(serverId: string, access: LiveAccess) {
 
   const pairingQuery = useDaemonPairingOffers({
     serverId,
+    connectionEpoch: epoch,
     enabled: Boolean(connection && isConnected),
     staleTimeMs: 0,
     retry: 1,
@@ -575,6 +576,7 @@ function ShareStep({
       inactive: t(["devices.invite.inactive", "hostRefusal.invalidInvite.title"]),
       expired: t("devices.invite.expired"),
       checking: t("devices.access.loading"),
+      unavailable: t("devices.invite.routeUnavailable"),
     }[outcome];
     return (
       <div className="flex flex-col gap-3" data-testid={`pair-or-invite-${outcome}`}>
@@ -584,7 +586,7 @@ function ShareStep({
             {deviceLabel && <bdi className="block font-medium">{deviceLabel}</bdi>}
           </AlertDescription>
         </Alert>
-        {outcome === "expired" || outcome === "inactive" ? (
+        {outcome === "expired" || outcome === "inactive" || outcome === "unavailable" ? (
           <Button
             size="sm"
             variant="outline"

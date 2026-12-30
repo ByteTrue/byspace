@@ -409,7 +409,9 @@ describe("tokens", () => {
     rerender(sheet(false));
     rerender(sheet(true));
     expect(document.body.textContent?.includes(secret)).toBe(false);
-    expect(byTestId("mcp-server-token-create")).toBeTruthy();
+    const create = page.getByTestId("mcp-server-token-create");
+    await expect.element(create).toBeVisible();
+    await expect.element(create).toBeEnabled();
   });
 
   it("creates a read-only approval code and shows it", async () => {
@@ -793,6 +795,38 @@ describe("server settings", () => {
       ).toBe("all");
       expect(row.textContent).not.toContain("Copied");
     }
+  });
+
+  it.each([
+    ["mcp-server-tunnel", "stop"],
+    ["mcp-server-public-url", "remove"],
+  ])("keeps both errors visible when copy and %s %s fail", async (id, action) => {
+    const { model } = recordingModel({
+      configureMcpServer: async () => {
+        throw new Error("Configuration refused");
+      },
+    });
+    const tunnel = "https://tunnel.example.org";
+    const custom = "https://custom.example.org";
+    mount(
+      <UrlsSection
+        serverId="srv-1"
+        model={model}
+        status={tunnelStatus(
+          { state: "ready", url: tunnel, stability: "stable" },
+          { publicUrl: custom, mcpUrls: [`${tunnel}/mcp`, `${custom}/mcp`] },
+        )}
+      />,
+    );
+    denyClipboard();
+    await press(`${id}-copy`);
+    const row = page.getByTestId(id);
+    await expect.element(row.getByText("Unable to copy")).toBeVisible();
+    await press(`${id}-menu`);
+    await press(`${id}-${action}`);
+    await expect.element(row.getByText("Configuration refused")).toBeVisible();
+    await expect.element(row.getByText("Unable to copy")).toBeVisible();
+    await expect.element(page.getByTestId(`${id}-copy`)).toBeEnabled();
   });
 
   it("shows a ready tunnel whose URL is also the custom URL", () => {

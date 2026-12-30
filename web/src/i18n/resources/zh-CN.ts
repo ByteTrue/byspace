@@ -1747,6 +1747,7 @@ export const zhCN: TranslationResources = {
       createNew: "创建新邀请",
       createFailed: "无法创建邀请",
       interrupted: "连接已中断。再次创建邀请前，请先检查共享访问。",
+      routeUnavailable: "此连接已不可用。再次创建邀请前，请先检查共享访问。",
       noLink: "创建邀请时主机地址已变化。请重试。",
     },
     access: {

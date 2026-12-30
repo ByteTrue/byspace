@@ -222,15 +222,17 @@ export function useDaemonAccess(
       if (!active) return;
       setState(resolveAccessState({ handshake, epoch, statusData, statusError, directory }));
     };
+    let statusRequest = 0;
     const loadStatus = async () => {
+      const request = ++statusRequest;
       try {
         const next = await connection.getAccessStatus();
-        if (!active || !next) return;
+        if (!active || request !== statusRequest || !next) return;
         statusData = next;
         statusError = null;
         publish();
       } catch (error: unknown) {
-        if (!active) return;
+        if (!active || request !== statusRequest) return;
         statusError = error;
         publish();
       }
@@ -283,10 +285,16 @@ export function useDaemonAccess(
             publish();
           })
         : () => undefined;
+    // Policy broadcasts also carry server_info. Refresh status without dropping
+    // the directory or invalidating a pending change for the same principal.
+    const offStatus = connection.on("status", ({ payload }) => {
+      if (payload.status === "server_info") void loadStatus();
+    });
     void loadStatus();
     void loadDirectory();
     return () => {
       active = false;
+      offStatus();
       if (typeof unsubscribe === "function") unsubscribe();
       if (typeof connection.listAccessAccounts === "function") {
         const release = connection.listAccessAccounts({ observe: false });

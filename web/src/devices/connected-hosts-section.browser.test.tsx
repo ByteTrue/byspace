@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { i18n } from "@/i18n/i18next";
 import type { DaemonSessionSummary, HostDirectory } from "@/protocol/messages";
+import { ConnectedClientsContext, useConnectedClientsState } from "./connected-clients-section";
 import { ConnectedHostsSection } from "./connected-hosts-section";
 
 const runtime = vi.hoisted(() => {
@@ -42,28 +43,14 @@ vi.mock("@/runtime/host-runtime", () => ({
   useHosts: () => [],
 }));
 
-vi.mock("@/stores/session-store", () => {
-  const store = {
-    sessions: {
-      srv_1: {
-        serverInfo: {
-          permissions: [
-            "daemon.read",
-            "daemon.manage",
-            "tunnel.manage",
-            "access.manage",
-            "workspace.read",
-            "workspace.write",
-            "workspace.manage",
-            "automation.manage",
-          ],
-        },
-      },
-    },
-  } as Record<string, unknown>;
-  store.useSessionStore = (selector: (state: unknown) => unknown) => selector(store);
-  return store;
-});
+function HostDevices() {
+  const clients = useConnectedClientsState("srv_1", { permissions: ["access.manage"] }, true);
+  return (
+    <ConnectedClientsContext.Provider value={clients}>
+      <ConnectedHostsSection serverId="srv_1" />
+    </ConnectedClientsContext.Provider>
+  );
+}
 
 let root: Root | undefined;
 afterEach(() => {
@@ -167,7 +154,7 @@ it("lists inbound host links with routed sessions and outbound host statuses", a
     ],
   });
 
-  render(<ConnectedHostsSection serverId="srv_1" />);
+  render(<HostDevices />);
   const section = page.getByTestId("devices-connected-hosts-card");
   await expect.element(section).toBeVisible();
   const inbound = page.getByTestId("devices-inbound-host-sess_host_link");
