@@ -65,6 +65,7 @@ type Run struct {
 
 type StoredSchedule struct {
 	ID        string  `json:"id"`
+	Revision  string  `json:"revision,omitempty"`
 	Name      *string `json:"name"`
 	Prompt    string  `json:"prompt"`
 	Cadence   Cadence `json:"cadence"`
@@ -82,6 +83,7 @@ type StoredSchedule struct {
 
 type Summary struct {
 	ID        string  `json:"id"`
+	Revision  string  `json:"revision,omitempty"`
 	Name      *string `json:"name"`
 	Prompt    string  `json:"prompt"`
 	Cadence   Cadence `json:"cadence"`
@@ -99,6 +101,7 @@ type Summary struct {
 func (s StoredSchedule) ToSummary() Summary {
 	return Summary{
 		ID:        s.ID,
+		Revision:  s.Revision,
 		Name:      s.Name,
 		Prompt:    s.Prompt,
 		Cadence:   s.Cadence,

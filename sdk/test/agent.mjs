@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import assert from "node:assert/strict";
-import { createBySpaceClient } from "@bytetrue/sdk";
+import { createBySpaceClient, UnconfirmedDelivery, DaemonRpcError } from "@bytetrue/sdk";
 const [url, serverId, workspaceId, cwd] = process.argv.slice(2);
 async function fixture(command) {
   const done = once(process.stdin, "data");
@@ -137,7 +137,11 @@ try {
   });
   await assert.rejects(
     client.agent.send("target", "guide", { messageId: "stable", activeTurnBehavior: "steer" }),
-    { code: "DELIVERY_UNCONFIRMED" },
+    (error) =>
+      error instanceof UnconfirmedDelivery &&
+      error.code === "DELIVERY_UNCONFIRMED" &&
+      error.agentId === "target" &&
+      error.messageId === "stable",
   );
   await recovered.promise;
   release();
@@ -168,7 +172,10 @@ try {
   assert.deepEqual(delivered, [3, 4]);
   assert.deepEqual(childrenSeen, ["target"]);
   await fixture("revoke");
-  await assert.rejects(client.agent.receipt("target", "stable"));
+  await assert.rejects(
+    client.agent.receipt("target", "stable"),
+    (error) => error instanceof DaemonRpcError && error.code === "access_denied",
+  );
   await fixture("emit");
   await client.getDaemonStatus();
   assert.deepEqual(live, [5]);

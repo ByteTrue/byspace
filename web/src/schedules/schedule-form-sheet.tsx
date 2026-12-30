@@ -40,7 +40,8 @@ import {
 import { useScheduleMutations } from "@/schedules/use-schedule-mutations";
 import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
 import { useProjects } from "@/hooks/use-projects";
-import { useHosts } from "@/runtime/host-runtime";
+import { DaemonRpcError } from "@/rpc/error";
+import { useHosts, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { buildScheduleProjectTargets } from "@/schedules/schedule-project-targets";
 import { useScheduleFormModel } from "@/schedules/use-schedule-form-model";
@@ -225,12 +226,14 @@ function OpenScheduleFormSheet({
   const providerSnapshot = useScheduleFormProviderSnapshot(model, state);
   const { agents } = useAggregatedAgents({ includeArchived: true });
   const mutationServerId = state.selectedServerId ?? serverId ?? "";
-  const { createSchedule, updateSchedule, isCreating, isUpdating } = useScheduleMutations({
-    serverId: mutationServerId,
-  });
+  const connected = useHostRuntimeIsConnected(mutationServerId);
+  const { createSchedule, updateSchedule, isCreating, isUpdating, inspectSchedule, isInspecting } =
+    useScheduleMutations({
+      serverId: mutationServerId,
+    });
 
-  const isSubmitting = isCreating || isUpdating;
-  const canSubmit = state.canSubmit && !isSubmitting;
+  const isSubmitting = isCreating || isUpdating || isInspecting;
+  const canSubmit = state.canSubmit && !isSubmitting && (mode === "create" || connected);
   const agentTargetLabel = useMemo(() => {
     if (!schedule || schedule.target.type !== "agent") {
       return null;
@@ -269,17 +272,6 @@ function OpenScheduleFormSheet({
     updatePreferences,
   ]);
 
-  const submitAgentTarget = useCallback(async (): Promise<boolean> => {
-    if (!schedule || !state.submitCadence) {
-      return false;
-    }
-    await updateSchedule({
-      id: schedule.id,
-      cadence: state.submitCadence,
-    });
-    return true;
-  }, [schedule, state.submitCadence, updateSchedule]);
-
   const submitNewAgent = useCallback(async (): Promise<boolean> => {
     const provider = state.selectedProvider;
     const cwd = state.workingDir.trim();
@@ -289,28 +281,6 @@ function OpenScheduleFormSheet({
 
     await persistPreferences();
     const maxRuns = parseMaxRuns(state.maxRuns);
-    if (mode === "edit" && schedule) {
-      await updateSchedule({
-        id: schedule.id,
-        name: state.name.trim() || null,
-        prompt: state.prompt.trim(),
-        ...(state.submitCadence ? { cadence: state.submitCadence } : {}),
-        newAgentConfig: {
-          provider,
-          model: state.selectedModel || null,
-          modeId: state.selectedMode || null,
-          thinkingOptionId: state.selectedThinkingOptionId || null,
-          cwd,
-          ...(state.submitArchiveOnFinish !== undefined
-            ? { archiveOnFinish: state.submitArchiveOnFinish }
-            : {}),
-          ...(state.submitIsolation !== undefined ? { isolation: state.submitIsolation } : {}),
-        },
-        maxRuns,
-      });
-      return true;
-    }
-
     await createSchedule({
       prompt: state.prompt.trim(),
       name: state.name.trim() || undefined,
@@ -333,23 +303,62 @@ function OpenScheduleFormSheet({
       ...(maxRuns != null ? { maxRuns } : {}),
     });
     return true;
-  }, [createSchedule, mode, persistPreferences, schedule, state, updateSchedule]);
+  }, [createSchedule, persistPreferences, state]);
 
-  const handleSubmit = useCallback(async () => {
-    if (!canSubmit) {
-      return;
-    }
+  const showError = useCallback(
+    (error: unknown) => {
+      if (error instanceof DaemonRpcError) {
+        if (error.code === "schedule_edit_conflict") {
+          model.reportConflict();
+          return;
+        }
+        model.setSubmitError(
+          error.code === "access_denied" || error.code === "permission_denied"
+            ? t("scheduleEditor.denied")
+            : error.detail,
+        );
+        return;
+      }
+      model.setSubmitError(toErrorMessage(error));
+    },
+    [model, t],
+  );
+
+  const reviewLatest = useCallback(async () => {
+    if (!state.editBase || isSubmitting) return;
     model.setSubmitError(null);
     try {
-      const submitted =
-        state.targetKind === "agent" ? await submitAgentTarget() : await submitNewAgent();
-      if (submitted) {
-        onClose();
-      }
+      const latest = await inspectSchedule(state.editBase.id);
+      model.reviewLatest(mutationServerId, latest);
     } catch (error) {
-      model.setSubmitError(toErrorMessage(error));
+      showError(error);
     }
-  }, [canSubmit, model, onClose, state.targetKind, submitAgentTarget, submitNewAgent]);
+  }, [inspectSchedule, isSubmitting, model, mutationServerId, showError, state.editBase]);
+
+  const handleSubmit = useCallback(async () => {
+    if (!canSubmit) return;
+    model.setSubmitError(null);
+    try {
+      if (mode === "edit") {
+        const patch = model.editPatch();
+        if (!patch) return;
+        if (patch.newAgentConfig) await persistPreferences();
+        await updateSchedule(patch);
+      } else if (!(await submitNewAgent())) return;
+      onClose();
+    } catch (error) {
+      showError(error);
+    }
+  }, [
+    canSubmit,
+    mode,
+    model,
+    onClose,
+    persistPreferences,
+    showError,
+    submitNewAgent,
+    updateSchedule,
+  ]);
 
   const handleSubmitPress = useCallback(() => {
     void handleSubmit();
@@ -364,24 +373,65 @@ function OpenScheduleFormSheet({
     };
   }, [mode, schedule?.target.type, t]);
 
+  const offline = mode === "edit" && !connected;
+  const latest = state.latest;
   const footer = useMemo(
     () => (
-      <div className="flex flex-1 flex-row justify-end gap-2">
-        <Button variant="secondary" onClick={onClose} disabled={isSubmitting}>
-          {t("common.actions.cancel")}
-        </Button>
-        <Button
-          variant="default"
-          onClick={handleSubmitPress}
-          data-testid="schedule-form-submit"
-          disabled={isSubmitting || !canSubmit}
-        >
-          {isSubmitting ? <Spinner data-icon="inline-start" /> : null}
-          {mode === "edit" ? t("agentHeartbeats.save") : "Create schedule"}
-        </Button>
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        {state.conflict && !offline ? (
+          <>
+            <span role="alert" className="text-sm">
+              {t("scheduleEditor.changed")}
+            </span>
+            {latest ? <LatestSchedule schedule={latest} /> : null}
+            <Button
+              variant="outline"
+              disabled={isSubmitting}
+              onClick={latest ? model.reapply : reviewLatest}
+            >
+              {isInspecting ? <Spinner data-icon="inline-start" /> : null}
+              {latest ? t("scheduleEditor.reapply") : t("scheduleEditor.review")}
+            </Button>
+          </>
+        ) : null}
+        {offline || state.submitError ? (
+          <span role="alert" className="text-sm text-destructive">
+            {offline ? t("scheduleEditor.offline") : state.submitError}
+          </span>
+        ) : null}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="secondary" onClick={onClose} disabled={isSubmitting}>
+            {state.conflict ? t("scheduleEditor.discard") : t("common.actions.cancel")}
+          </Button>
+          <Button
+            variant="default"
+            onClick={handleSubmitPress}
+            data-testid="schedule-form-submit"
+            disabled={!canSubmit}
+          >
+            {isCreating || isUpdating ? <Spinner data-icon="inline-start" /> : null}
+            {mode === "edit" ? t("agentHeartbeats.save") : "Create schedule"}
+          </Button>
+        </div>
       </div>
     ),
-    [canSubmit, handleSubmitPress, isSubmitting, mode, onClose, t],
+    [
+      state.conflict,
+      state.submitError,
+      latest,
+      model,
+      reviewLatest,
+      isSubmitting,
+      isInspecting,
+      isCreating,
+      isUpdating,
+      offline,
+      canSubmit,
+      handleSubmitPress,
+      mode,
+      onClose,
+      t,
+    ],
   );
 
   return (
@@ -394,6 +444,7 @@ function OpenScheduleFormSheet({
       testID="schedule-form-sheet"
     >
       <ScheduleFormFields
+        key={state.editBase?.revision}
         model={model}
         state={state}
         providerSnapshot={providerSnapshot}
@@ -401,6 +452,50 @@ function OpenScheduleFormSheet({
         mutationServerId={mutationServerId}
       />
     </AdaptiveModalSheet>
+  );
+}
+
+function LatestSchedule({ schedule }: { schedule: ScheduleSummary }) {
+  const { t } = useTranslation();
+  const { target, cadence } = schedule;
+  const config = target.type === "new-agent" ? target.config : null;
+  return (
+    <section
+      data-testid="schedule-latest"
+      className="max-h-[22dvh] overflow-auto rounded-md border p-2 text-sm wrap-anywhere"
+    >
+      <strong>{t("scheduleEditor.latest")}</strong>
+      {schedule.name ? <p>{schedule.name}</p> : null}
+      <p className="whitespace-pre-wrap">{schedule.prompt}</p>
+      <p>
+        {cadence.type === "cron"
+          ? cadence.expression + " · " + (cadence.timezone ?? "UTC")
+          : cadence.everyMs + " ms"}
+      </p>
+      {config ? (
+        <>
+          <p>{config.cwd}</p>
+          <p>
+            {[
+              config.provider,
+              config.model,
+              config.modeId,
+              config.thinkingOptionId,
+              config.isolation ?? "local",
+              config.archiveOnFinish === false
+                ? t("scheduleEditor.keep")
+                : t("scheduleEditor.archive"),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        </>
+      ) : null}
+      <p>
+        {t("scheduleEditor.runs", { countLabel: schedule.maxRuns ?? "∞" })}
+        {schedule.expiresAt ? " · " + schedule.expiresAt : ""}
+      </p>
+    </section>
   );
 }
 
@@ -440,11 +535,6 @@ function ScheduleFormFields({
           onChange={model.setCadence}
           error={state.cadenceError ?? undefined}
         />
-        {state.submitError ? (
-          <span role="alert" className="text-xs text-destructive">
-            {state.submitError}
-          </span>
-        ) : null}
       </>
     );
   }
@@ -501,10 +591,6 @@ function ScheduleFormFields({
           inputMode="numeric"
         />
       </Field>
-
-      {state.submitError ? (
-        <span className="text-xs leading-[normal] text-red-300">{state.submitError}</span>
-      ) : null}
     </>
   );
 }

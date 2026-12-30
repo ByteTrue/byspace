@@ -57,21 +57,51 @@ for (const pkg of included) {
 }
 copyFileSync(join(root, "LICENSE"), join(licenseDir, "BySpace.txt"));
 
-for (const name of ["index", "agent-types"]) {
-  const source = join(root, "sdk", name + ".ts");
+// The public declarations use the same generated protocol types as the daemon client.
+const generated = join(root, "web/src/protocol/generated/domains");
+const protocol = ts.createProgram(
+  ["workspace-messages", "terminal-messages", "schedule-rpc"].map((domain) =>
+    join(generated, `${domain}.gen.ts`),
+  ),
+  {
+    declaration: true,
+    emitDeclarationOnly: true,
+    rootDir: generated,
+    outDir: join(output, "protocol"),
+    types: [],
+  },
+);
+const protocolEmit = protocol.emit();
+if (protocolEmit.emitSkipped || protocolEmit.diagnostics.length) {
+  throwDiagnostics(protocolEmit.diagnostics);
+}
+
+for (const [source, destination] of [
+  [entry, "index"],
+  [join(root, "sdk/agent-types.ts"), "agent-types"],
+  [join(root, "sdk/domains.ts"), "domains"],
+  [join(root, "web/src/rpc/error.ts"), "rpc-error"],
+]) {
   const { outputText, diagnostics } = ts.transpileDeclaration(readFileSync(source, "utf8"), {
     fileName: source,
     compilerOptions: { module: ts.ModuleKind.ESNext, isolatedDeclarations: true },
     reportDiagnostics: true,
   });
-  if (diagnostics?.length) {
-    throw new Error(
-      ts.formatDiagnosticsWithColorAndContext(diagnostics, {
-        getCanonicalFileName: (file) => file,
-        getCurrentDirectory: () => root,
-        getNewLine: () => "\n",
-      }),
-    );
-  }
-  writeFileSync(join(output, name + ".d.ts"), outputText);
+  if (diagnostics?.length) throwDiagnostics(diagnostics);
+  writeFileSync(
+    join(output, `${destination}.d.ts`),
+    outputText
+      .replaceAll("../web/src/protocol/generated/domains/", "./protocol/")
+      .replace("../web/src/rpc/error.js", "./rpc-error.js"),
+  );
+}
+
+function throwDiagnostics(diagnostics) {
+  throw new Error(
+    ts.formatDiagnosticsWithColorAndContext(diagnostics, {
+      getCanonicalFileName: (file) => file,
+      getCurrentDirectory: () => root,
+      getNewLine: () => "\n",
+    }),
+  );
 }

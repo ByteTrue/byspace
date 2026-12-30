@@ -14,6 +14,7 @@ type ScheduleCreateResponsePayload struct {
 }
 
 type ScheduleSummary struct {
+	Revision  string           `json:"revision"`
 	Id        string           `json:"id"`
 	Name      Nullable[string] `json:"name"`
 	Prompt    string           `json:"prompt"`
@@ -111,6 +112,7 @@ type ScheduleInspectResponsePayload struct {
 }
 
 type StoredSchedule struct {
+	Revision  string           `json:"revision"`
 	Id        string           `json:"id"`
 	Name      Nullable[string] `json:"name"`
 	Prompt    string           `json:"prompt"`
@@ -296,15 +298,16 @@ type ScheduleRunOnceRequest struct {
 }
 
 type ScheduleUpdateRequest struct {
-	Type           string                        `json:"type"`
-	RequestId      string                        `json:"requestId"`
-	ScheduleId     string                        `json:"scheduleId"`
-	Name           Nullable[string]              `json:"name,omitzero"`
-	Prompt         *string                       `json:"prompt,omitempty"`
-	Cadence        *ScheduleCadence              `json:"cadence,omitempty"`
-	NewAgentConfig *ScheduleUpdateNewAgentConfig `json:"newAgentConfig,omitempty"`
-	MaxRuns        Nullable[int]                 `json:"maxRuns,omitzero"`
-	ExpiresAt      Nullable[string]              `json:"expiresAt,omitzero"`
+	Type             string                        `json:"type"`
+	ExpectedRevision string                        `json:"expectedRevision"`
+	RequestId        string                        `json:"requestId"`
+	ScheduleId       string                        `json:"scheduleId"`
+	Name             Nullable[string]              `json:"name,omitzero"`
+	Prompt           *string                       `json:"prompt,omitempty"`
+	Cadence          *ScheduleCadence              `json:"cadence,omitempty"`
+	NewAgentConfig   *ScheduleUpdateNewAgentConfig `json:"newAgentConfig,omitempty"`
+	MaxRuns          Nullable[int]                 `json:"maxRuns,omitzero"`
+	ExpiresAt        Nullable[string]              `json:"expiresAt,omitzero"`
 }
 
 type ScheduleUpdateNewAgentConfig struct {

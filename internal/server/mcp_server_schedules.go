@@ -78,7 +78,9 @@ func mcpScheduleExpiry(duration time.Duration) string {
 }
 
 func mcpScheduleMap(value any) map[string]any {
-	return mcpMapStringAny(value)
+	out := mcpMapStringAny(value)
+	delete(out, "revision") // Editor preconditions belong to the WebSocket contract.
+	return out
 }
 
 func mcpScheduleFullOutput(stored *schedule.StoredSchedule) (map[string]any, error) {

@@ -329,10 +329,25 @@ func runHeartbeatCmd(cmd string, args []string, stdout io.Writer) error {
 			return err
 		}
 		defer ws.CloseNow()
+		// The CLI is a one-shot patch. Start its edit here and send only the
+		// caller's explicit flags. A concurrent change fails without retrying.
 		if err := sendSessionReq(ctx, ws, map[string]any{
-			"type": "schedule.update.request", "requestId": "cli_schedule_update",
-			"scheduleId": scheduleID, "patch": payload,
+			"type": "schedule.inspect.request", "requestId": "cli_schedule_base", "scheduleId": scheduleID,
 		}); err != nil {
+			return err
+		}
+		base, err := waitSessionResp(ctx, ws, "schedule.inspect.response", "")
+		if err != nil {
+			return err
+		}
+		record, _ := base["schedule"].(map[string]any)
+		revision, _ := record["revision"].(string)
+		if record["id"] != scheduleID || revision == "" {
+			return errors.New("missing schedule edit revision")
+		}
+		payload["type"], payload["requestId"] = "schedule.update.request", "cli_schedule_update"
+		payload["scheduleId"], payload["expectedRevision"] = scheduleID, revision
+		if err := sendSessionReq(ctx, ws, payload); err != nil {
 			return err
 		}
 		resp, err := waitSessionResp(ctx, ws, "schedule.update.response", "")

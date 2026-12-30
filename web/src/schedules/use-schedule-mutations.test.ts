@@ -19,6 +19,7 @@ function schedule(overrides: Partial<AggregatedSchedule> = {}): AggregatedSchedu
     status: "active",
     createdAt: "2026-07-01T00:00:00.000Z",
     updatedAt: "2026-07-01T00:00:00.000Z",
+    revision: "original-revision",
     nextRunAt: "2026-07-02T01:00:00.000Z",
     lastRunAt: null,
     pausedAt: null,

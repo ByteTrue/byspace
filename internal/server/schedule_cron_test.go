@@ -47,7 +47,7 @@ func TestScheduleCronValidationOverWebSocket(t *testing.T) {
 	}
 
 	sendSessionFrame(t, ctx, ws, map[string]any{
-		"type": "schedule.update.request", "requestId": "invalid-edit", "scheduleId": id,
+		"type": "schedule.update.request", "requestId": "invalid-edit", "expectedRevision": record["revision"], "scheduleId": id,
 		"cadence": map[string]any{"type": "cron", "expression": "5/10 * * * *"},
 	})
 	if kind, got := readSessionResponseForTestRequest(t, ctx, ws, "invalid-edit"); kind != "rpc_error" || got["error"] != message {

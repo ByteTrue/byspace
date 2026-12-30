@@ -47,3 +47,15 @@ if (page.endCursor) {
   await subscription.ready;
   subscription.dispose();
 }
+
+// @ts-expect-error Terminal listing needs an explicit Workspace ID.
+await client.terminal.list({ cwd: "/checkout" });
+// @ts-expect-error A schedule creation needs an explicit target.
+await client.schedules.scheduleCreate({
+  prompt: "Review",
+  cadence: { type: "cron", expression: "0 9 * * 1" },
+});
+// @ts-expect-error A Workspace archive needs a review revision.
+await client.workspace.archiveWorkspace("workspace");
+// @ts-expect-error Blind edits must not overwrite another client's changes.
+await client.schedules.scheduleUpdate({ id: "schedule", name: "Blind edit" });

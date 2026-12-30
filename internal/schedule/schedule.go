@@ -61,7 +61,27 @@ type NewAgentConfigPatch struct {
 	Isolation        *string
 }
 
+var (
+	ErrEditConflict = errors.New("This schedule changed since you opened it")
+	ErrEditDenied   = errors.New("Schedule access denied")
+)
+
+// EditRevision binds a persisted edit version to the Host and record being edited.
+// An existing record with no version has a distinct initial base without a write on read.
+func EditRevision(hostID, id, version string) string {
+	return hostID + ":" + id + ":" + version
+}
+
+type EditPrecondition struct {
+	HostID           string
+	ExpectedRevision string
+	// Check the current target and grant under the same lock as the edit.
+	Allowed func(Target) bool
+}
+
 type UpdateInput struct {
+	// Explicit command patches (MCP) do not originate from an editor snapshot.
+	Edit           *EditPrecondition
 	ID             string
 	Name           Optional[string]
 	Prompt         *string
@@ -415,6 +435,7 @@ func (s *Service) buildRecord(in CreateInput, name *string, prompt string, now t
 
 func (s *Service) createLocked(record StoredSchedule) (*StoredSchedule, error) {
 	record.ID = newScheduleID()
+	record.Revision = newUUID()
 	if err := validateRecord(record); err != nil {
 		return nil, err
 	}
@@ -470,6 +491,7 @@ func (s *Service) CreateOrReplace(in CreateInput) (*StoredSchedule, error) {
 		now := s.now()
 		cadence := mergeCadenceTimezone(current.Cadence, in.Cadence)
 		updated := *current
+		updated.Revision = newUUID()
 		updated.Name = name
 		updated.Prompt = prompt
 		updated.Cadence = cadence
@@ -685,6 +707,15 @@ func (s *Service) Resume(id string) (*StoredSchedule, error) {
 
 func (s *Service) Update(in UpdateInput) (*StoredSchedule, error) {
 	updated, err := s.update(in.ID, func(sched StoredSchedule) (StoredSchedule, bool, error) {
+		if edit := in.Edit; edit != nil {
+			if edit.Allowed == nil || !edit.Allowed(sched.Target) {
+				return sched, false, ErrEditDenied
+			}
+			if edit.ExpectedRevision != EditRevision(edit.HostID, sched.ID, sched.Revision) {
+				return sched, false, ErrEditConflict
+			}
+		}
+		sched.Revision = newUUID()
 		now := s.now()
 		if in.Prompt != nil {
 			prompt, err := normalizePrompt(*in.Prompt)
