@@ -1,4 +1,4 @@
-import type { AgentProvider, JsonValue, ToolCallDetail } from "@/protocol/agent-types";
+import type { AgentProvider, AgentUsage, JsonValue, ToolCallDetail } from "@/protocol/agent-types";
 import type { AgentAttachment } from "@/protocol/agent-attachments";
 import type { AttachmentMetadata } from "@/types/attachment";
 
@@ -74,6 +74,7 @@ export interface CanonicalStreamReplacementResult {
 }
 
 export interface AssistantMessageItem {
+  turnUsage?: AgentUsage;
   kind: "assistant_message";
   id: string;
   messageId?: string;

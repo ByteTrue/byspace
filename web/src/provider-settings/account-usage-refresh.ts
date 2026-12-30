@@ -13,6 +13,23 @@ interface RefreshOptions {
   connection: UsageConnection;
   serverId: string;
   sourceId: string;
+  epoch?: number;
+}
+
+export function scopedUsageReports(
+  result: ProviderUsageListPayload,
+  serverId: string,
+  sourceId?: string,
+) {
+  if (
+    result.providers.some(
+      (report) =>
+        report.hostId !== serverId || (sourceId !== undefined && report.sourceId !== sourceId),
+    )
+  ) {
+    throw new Error("Usage report outside requested scope");
+  }
+  return result.providers;
 }
 
 // Native requests cannot be recalled, but stale replies must not resurrect a removed
@@ -24,17 +41,23 @@ export async function refreshAccountUsage({
   connection,
   serverId,
   sourceId,
+  epoch,
 }: RefreshOptions) {
   let active = activeRefreshes.get(queryClient);
   if (!active) {
     active = new Map();
     activeRefreshes.set(queryClient, active);
   }
-  const key = JSON.stringify([serverId, sourceId]);
+  const key = JSON.stringify([serverId, epoch, sourceId]);
   active.get(key)?.abort();
   const controller = new AbortController();
   active.set(key, controller);
-  const queryKey = ["host", serverId, "provider-account-usage"];
+  const queryKey = [
+    "host",
+    serverId,
+    "provider-account-usage",
+    ...(epoch === undefined ? [] : [epoch]),
+  ];
   const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
     const matches = queryKey.every((part, index) => event.query.queryKey[index] === part);
     if (!matches) return;
@@ -47,9 +70,10 @@ export async function refreshAccountUsage({
     if (controller.signal.aborted) return;
     const result = await connection.listProviderAccountUsage({ sourceId, refresh: true });
     if (controller.signal.aborted) return;
+    const reports = scopedUsageReports(result, serverId, sourceId);
     queryClient.setQueriesData<ProviderUsageListPayload["providers"]>({ queryKey }, (previous) => {
       if (!previous?.some((report) => report.sourceId === sourceId)) return previous;
-      return previous.filter((report) => report.sourceId !== sourceId).concat(result.providers);
+      return previous.filter((report) => report.sourceId !== sourceId).concat(reports);
     });
   } catch (error) {
     if (!controller.signal.aborted) throw error;

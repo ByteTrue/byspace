@@ -2341,3 +2341,32 @@ describe("custom_message timeline items", () => {
     expect(new Set(state.map((item) => item.id)).size).toBe(state.length);
   });
 });
+
+it("keeps reported turn usage on the exact completed response and ignores a late completion", () => {
+  const timestamp = new Date("2030-01-01T00:00:00Z");
+  const head = [
+    {
+      kind: "assistant_message" as const,
+      id: "answer",
+      text: "Ready",
+      timestamp,
+      turnId: "current",
+    },
+  ];
+  const complete = (turnId: string) =>
+    applyStreamEvent({
+      tail: [],
+      head,
+      timestamp,
+      event: {
+        type: "turn_completed",
+        provider: "codex",
+        turnId,
+        usage: { inputTokens: 0, outputTokens: 41 },
+      },
+    }).tail;
+  expect(complete("previous")).toEqual(head);
+  expect(complete("current")).toEqual([
+    { ...head[0], turnUsage: { inputTokens: 0, outputTokens: 41 } },
+  ]);
+});
