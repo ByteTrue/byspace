@@ -96,7 +96,25 @@ func (s *Server) noteAgentArchived(agentID string) {
 	})
 }
 
-func (s *Server) executeScheduledRun(ctx context.Context, sched schedule.StoredSchedule, run schedule.RunHandle) (schedule.ExecutionResult, error) {
+func (s *Server) cleanupScheduledWorkspace(workspaceID string) *string {
+	left, archiveErr := s.archiveWorkspaces(context.Background(), []string{workspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
+	// Teardown errors can include arbitrary command text and output.
+	// Keep the receipt actionable without copying either into history.
+	var message string
+	switch {
+	case archiveErr != nil:
+		message = fmt.Sprintf("Workspace %s cleanup failed. Check the archive state and active sessions before retrying cleanup.", workspaceID)
+	case left != nil && strings.HasPrefix(left.Reason, "teardown"):
+		message = fmt.Sprintf("Workspace %s worktree retained. Check the teardown commands in byspace.json before retrying cleanup.", workspaceID)
+	case left != nil:
+		message = fmt.Sprintf("Workspace %s worktree retained. Check its ownership and local changes before retrying cleanup.", workspaceID)
+	default:
+		return nil
+	}
+	return &message
+}
+
+func (s *Server) executeScheduledRun(ctx context.Context, sched schedule.StoredSchedule, run schedule.RunHandle) (result schedule.ExecutionResult, err error) {
 	if sched.Target.Type == "agent" {
 		return s.executeHeartbeatRun(ctx, sched, run)
 	}
@@ -115,7 +133,7 @@ func (s *Server) executeScheduledRun(ctx context.Context, sched schedule.StoredS
 	var agentID *string
 	defer func() {
 		if schedule.ShouldArchiveRunWorkspace(agentID, config.ArchiveOnFinish) {
-			_, _ = s.archiveWorkspaces(context.Background(), []string{ws.WorkspaceID}, time.Now().UTC().Format(time.RFC3339Nano))
+			result.CleanupError = s.cleanupScheduledWorkspace(ws.WorkspaceID)
 		}
 	}()
 

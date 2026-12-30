@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { useFetchQuery } from "@/data/query";
 import {
   getHostRuntimeStore,
@@ -47,18 +47,50 @@ export function useSchedules(): UseSchedulesResult {
     [connectionStatuses, serverIds],
   );
 
+  // Retain ordinary rows only for the lifetime of this screen. A successful
+  // online response (including an empty one) replaces that Host's snapshot.
+  const previous = useRef<AggregatedSchedule[]>([]);
   const query = useFetchQuery({
     queryKey: [...schedulesQueryKey(serverIds), connectionStatusKey],
-    queryFn: () => fetchAggregatedSchedules({ hosts: hostInputs, runtime }),
+    queryFn: async ({ signal }) => {
+      const result = await fetchAggregatedSchedules({ hosts: hostInputs, runtime });
+      signal.throwIfAborted();
+      const offline = previous.current.filter(
+        ({ serverId, target }) =>
+          target.type === "new-agent" &&
+          connectionStatuses.has(serverId) &&
+          connectionStatuses.get(serverId) !== "online",
+      );
+      previous.current = result.status === "loaded" ? [...result.data, ...offline] : offline;
+      if (offline.length === 0) return result;
+      return {
+        status: "loaded" as const,
+        data: previous.current,
+        hostErrors: result.status === "loaded" ? result.hostErrors : [],
+      };
+    },
     dataShape: "list",
-    staleTimeMs: 5_000,
+    staleTimeMs: 0,
+    gcTime: 0,
   });
 
   let loadState: AggregateLoadState<AggregatedSchedule>;
   if (query.data?.status === "connecting") {
     loadState = { status: "connecting" };
   } else if (query.data?.status === "loaded") {
-    loadState = { status: "loaded", data: query.data.data };
+    const refreshing = query.isPlaceholderData || query.isFetching || query.isError;
+    const data: AggregatedSchedule[] = [];
+    for (const row of query.data.data) {
+      if (!connectionStatuses.has(row.serverId)) continue;
+      if (row.target.type === "agent") {
+        data.push(row);
+      } else if (connectionStatuses.get(row.serverId) !== "online") {
+        data.push({ ...row, offline: true });
+      } else {
+        data.push(refreshing ? { ...row, nextRunAt: null } : row);
+      }
+    }
+    loadState = { status: "loaded", data };
   } else {
     loadState = { status: "loading" };
   }

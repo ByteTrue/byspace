@@ -92,8 +92,9 @@ type UpdateInput struct {
 }
 
 type ExecutionResult struct {
-	AgentID *string
-	Output  *string
+	CleanupError *string
+	AgentID      *string
+	Output       *string
 }
 
 // RunHandle is the run an Execute call is performing.
@@ -653,7 +654,7 @@ func (s *Service) Logs(id string) ([]Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	runs := append([]Run(nil), sched.Runs...)
+	runs := append([]Run{}, sched.Runs...)
 	sort.SliceStable(runs, func(i, j int) bool { return runs[i].StartedAt < runs[j].StartedAt })
 	return runs, nil
 }
@@ -1299,12 +1300,12 @@ func (s *Service) runSchedule(ctx context.Context, sched StoredSchedule, now tim
 	}
 
 	if execErr == nil {
-		s.finishRun(sched.ID, runID, "succeeded", result.AgentID, result.Output, nil, false, manual)
+		s.finishRun(sched.ID, runID, "succeeded", result, nil, false, manual)
 		return
 	}
 	var gone TargetGoneError
 	message := execErr.Error()
-	s.finishRun(sched.ID, runID, "failed", nil, nil, &message, errors.As(execErr, &gone), manual)
+	s.finishRun(sched.ID, runID, "failed", ExecutionResult{CleanupError: result.CleanupError}, &message, errors.As(execErr, &gone), manual)
 }
 
 func (s *Service) recordRunWorkspace(scheduleID, runID, workspaceID string, agentID *string, manual bool) error {
@@ -1338,7 +1339,7 @@ func (s *Service) recordRunWorkspace(scheduleID, runID, workspaceID string, agen
 	return err
 }
 
-func (s *Service) finishRun(scheduleID, runID, status string, agentID, output, runErr *string, targetGone, manual bool) {
+func (s *Service) finishRun(scheduleID, runID, status string, result ExecutionResult, runErr *string, targetGone, manual bool) {
 	var advanceErr error
 	_, err := s.update(scheduleID, func(current StoredSchedule) (StoredSchedule, bool, error) {
 		now := s.now()
@@ -1351,10 +1352,14 @@ func (s *Service) finishRun(scheduleID, runID, status string, agentID, output, r
 		runs[index].Status = status
 		runs[index].WorkspacePolicy = nil
 		runs[index].EndedAt = &ended
-		if agentID != nil {
-			runs[index].AgentID = agentID
+		if result.AgentID != nil {
+			runs[index].AgentID = result.AgentID
 		}
-		runs[index].Output = output
+		runs[index].Output = result.Output
+		// Only expose workspace diagnostics on a receipt with a durable scope binding.
+		if runs[index].WorkspaceID != nil {
+			runs[index].CleanupError = result.CleanupError
+		}
 		runs[index].Error = runErr
 		from, err := parseTime(runs[index].ScheduledFor)
 		if err != nil {

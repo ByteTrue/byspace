@@ -23,6 +23,7 @@ import { CombinedModelSelector } from "@/provider-selection/combined-model-selec
 import { HostStatusDotSlot } from "@/hosts/host-picker";
 import { Switch } from "@/ui/switch";
 import { getProviderIcon } from "@/widgets/provider-icons";
+import { ScheduleTiming } from "./schedule-timing";
 import { CadenceEditor } from "@/schedules/cadence-editor";
 import {
   SelectField,
@@ -65,6 +66,7 @@ export interface ScheduleFormSheetProps {
   onClose: () => void;
   mode: "create" | "edit";
   schedule?: ScheduleSummary;
+  timing?: ScheduleSummary;
 }
 
 function parseMaxRuns(raw: string): number | null {
@@ -194,6 +196,7 @@ function OpenScheduleFormSheet({
   visible,
   onClose,
   onDismiss,
+  timing,
   mode,
   schedule,
 }: ScheduleFormSheetProps & { onDismiss: () => void }): ReactElement {
@@ -443,6 +446,9 @@ function OpenScheduleFormSheet({
       footer={footer}
       testID="schedule-form-sheet"
     >
+      {schedule?.target.type === "new-agent" && (
+        <ScheduleTiming schedule={timing} offline={offline} />
+      )}
       <ScheduleFormFields
         key={state.editBase?.revision}
         model={model}

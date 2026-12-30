@@ -139,6 +139,7 @@ type ScheduleRun struct {
 	WorkspaceId  Nullable[string] `json:"workspaceId,omitzero"`
 	Output       Nullable[string] `json:"output"`
 	Error        Nullable[string] `json:"error"`
+	CleanupError *string          `json:"cleanupError,omitempty"`
 }
 
 type ScheduleLogsResponse struct {

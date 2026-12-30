@@ -61,6 +61,7 @@ type Run struct {
 	WorkspaceID     *string             `json:"workspaceId,omitempty"`
 	Output          *string             `json:"output"`
 	Error           *string             `json:"error"`
+	CleanupError    *string             `json:"cleanupError,omitempty"`
 }
 
 type StoredSchedule struct {

@@ -2409,6 +2409,9 @@ export const zhCN: TranslationResources = {
     },
   },
   scheduleEditor: {
+    offlineEstimate: "离线估算",
+    timingUnavailable: "下次运行时间不可用",
+    offlineUnavailable: "离线 · 下次运行时间不可用",
     changed: "此计划已更改。草稿已保留，请先查看最新版本再保存。",
     review: "查看最新版本",
     reapply: "重新应用我的更改",
