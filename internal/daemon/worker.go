@@ -98,6 +98,7 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 	if err := acl.startSchedules(); err != nil {
 		return err
 	}
+	acl.startHostWatches()
 	closeDesktop, err := acl.listenDesktop()
 	if err != nil {
 		return err

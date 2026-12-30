@@ -51,6 +51,10 @@ func (a *access) recoverAgents(enabled bool, text string) error {
 		// A scheduled slot is consumed before launch, even if its schedule
 		// has since been deleted. Never replay it as an ordinary user turn.
 		resume = resume && object(s["activeTurn"])["scheduled"] != true
+		if resume {
+			var delegated bool
+			resume = a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM host_children WHERE agent=?)", id).Scan(&delegated) == nil && !delegated
+		}
 		delete(s, "waitingOn")
 		delete(s, "backgroundWork")
 		s["status"], s["activeTurn"], s["pendingPermissions"] = "closed", nil, []result{}

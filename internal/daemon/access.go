@@ -34,6 +34,7 @@ func Preset(role string) []string {
 }
 
 type AccessRequest struct {
+	HostArgs                                   []string
 	ScriptName, ScriptAction, WorkspaceID, Cwd string
 	ForceRefresh                               bool
 	ReportIDs                                  []string
