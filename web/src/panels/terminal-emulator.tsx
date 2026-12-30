@@ -13,37 +13,32 @@ import {
 import "@xterm/xterm/css/xterm.css";
 import type { ITheme } from "@xterm/xterm";
 import type { TerminalState } from "@/protocol/messages";
+import type { LiveTerminalInputAttempt } from "@/terminal/runtime/terminal-input-attempt";
 import type { TerminalInputModeState } from "@/protocol/terminal-input-mode";
 import type { PendingTerminalModifiers } from "../terminal/keys";
 import {
   TerminalEmulatorRuntime,
-  type TerminalClipboardImage,
+  type TerminalEmulatorRuntimeCallbacks,
   type TerminalOutputData,
   type TerminalPasteErrorReason,
 } from "../terminal/runtime/terminal-emulator-runtime";
-import type {
-  TerminalLocalFileLinkSource,
-  TerminalLocalFileLinkTarget,
-} from "../terminal/local-links/terminal-local-link-provider";
 import type { TerminalClipboardWriter } from "../terminal/runtime/terminal-clipboard-writer";
 import type { TerminalRendererReadyChange } from "./terminal-renderer-readiness";
 import { openExternalUrl } from "../platform/open-external-url";
 import { focusWithRetries } from "../platform/web-focus";
 import {
-  extractTerminalDropPaths,
   isTerminalDragLeaveOutside,
   isTerminalFileDrag,
-  prepareDroppedPathsForTerminal,
 } from "../terminal/drop/terminal-file-drop";
 
 export interface TerminalEmulatorHandle extends Pick<
   TerminalEmulatorRuntime,
   "find" | "clearFind" | "focusFind"
 > {
-  writeOutput: (data: TerminalOutputData) => void;
-  restoreOutput: (data: TerminalOutputData) => void;
-  renderSnapshot: (state: TerminalState | null) => void;
-  paste: (text: string) => void;
+  writeOutput: (data: TerminalOutputData, onCommitted?: () => void) => void;
+  restoreOutput: (data: TerminalOutputData, onCommitted?: () => void) => void;
+  renderSnapshot: (state: TerminalState | null, onCommitted?: () => void) => void;
+  pasteFromClipboard: () => void;
   copySelection: (clipboard: TerminalClipboardWriter) => Promise<string>;
   clear: () => void;
   claimSize: () => void;
@@ -102,9 +97,8 @@ interface TerminalEmulatorProps {
   scrollbackLines: number;
   fontFamily?: string;
   fontSize?: number;
-  keyboardInset?: number;
-  isKeyboardVisible?: boolean;
   swipeGesturesEnabled?: boolean;
+  touchSelectionEnabled?: boolean;
   onSwipeLeft?: () => void;
   onSwipeRight?: () => void;
   initialSnapshot?: TerminalState | null;
@@ -125,16 +119,14 @@ interface TerminalEmulatorProps {
   }) => Promise<void> | void;
   onPendingModifiersConsumed?: () => Promise<void> | void;
   onInputModeChange?: (state: TerminalInputModeState) => Promise<void> | void;
-  onPasteImage?: (image: TerminalClipboardImage) => Promise<string | null>;
+  captureInputAttempt?: () => LiveTerminalInputAttempt | null;
+  onUploadPasteFile?: TerminalEmulatorRuntimeCallbacks["onUploadPasteFile"];
+  onFilePasteProgress?: TerminalEmulatorRuntimeCallbacks["onFilePasteProgress"];
+  onFilePasteComplete?: TerminalEmulatorRuntimeCallbacks["onFilePasteComplete"];
   onPasteError?: (reason: TerminalPasteErrorReason) => Promise<void> | void;
   onSelectionChange?: (hasSelection: boolean) => void;
-  onResolveLocalFileLink?: (
-    source: TerminalLocalFileLinkSource,
-  ) => Promise<TerminalLocalFileLinkTarget | null> | TerminalLocalFileLinkTarget | null;
-  onOpenLocalFileLink?: (
-    target: TerminalLocalFileLinkTarget,
-    disposition: "main" | "side",
-  ) => Promise<void> | void;
+  onResolveLocalFileLink?: TerminalEmulatorRuntimeCallbacks["onResolveLocalFileLink"];
+  onOpenLocalFileLink?: TerminalEmulatorRuntimeCallbacks["onOpenLocalFileLink"];
   onRendererReadyChange?: (change: TerminalRendererReadyChange) => void;
   pendingModifiers?: PendingTerminalModifiers;
   focusRequestToken?: number;
@@ -154,6 +146,7 @@ export default function TerminalEmulator({
   fontFamily,
   fontSize,
   swipeGesturesEnabled = false,
+  touchSelectionEnabled = swipeGesturesEnabled,
   onSwipeLeft,
   onSwipeRight,
   initialSnapshot = null,
@@ -163,7 +156,10 @@ export default function TerminalEmulator({
   onTerminalKey,
   onPendingModifiersConsumed,
   onInputModeChange,
-  onPasteImage,
+  captureInputAttempt,
+  onUploadPasteFile,
+  onFilePasteProgress,
+  onFilePasteComplete,
   onPasteError,
   onSelectionChange,
   onResolveLocalFileLink,
@@ -176,8 +172,8 @@ export default function TerminalEmulator({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const runtimeRef = useRef<TerminalEmulatorRuntime | null>(null);
-  const touchSelectionEnabledRef = useRef(swipeGesturesEnabled);
-  touchSelectionEnabledRef.current = swipeGesturesEnabled;
+  const touchSelectionEnabledRef = useRef(touchSelectionEnabled);
+  touchSelectionEnabledRef.current = touchSelectionEnabled;
   const mountedThemeRef = useRef<ITheme>(xtermTheme);
   const fontFamilyRef = useRef(fontFamily);
   const fontSizeRef = useRef(fontSize);
@@ -196,7 +192,10 @@ export default function TerminalEmulator({
     onTerminalKey,
     onPendingModifiersConsumed,
     onInputModeChange,
-    onPasteImage,
+    captureInputAttempt,
+    onUploadPasteFile,
+    onFilePasteProgress,
+    onFilePasteComplete,
     onPasteError,
     onSelectionChange,
     onResolveLocalFileLink,
@@ -208,7 +207,10 @@ export default function TerminalEmulator({
     onTerminalKey,
     onPendingModifiersConsumed,
     onInputModeChange,
-    onPasteImage,
+    captureInputAttempt,
+    onUploadPasteFile,
+    onFilePasteProgress,
+    onFilePasteComplete,
     onPasteError,
     onSelectionChange,
     onResolveLocalFileLink,
@@ -221,31 +223,22 @@ export default function TerminalEmulator({
   const [isDropActive, setIsDropActive] = useState(false);
   const dropActiveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const pasteText = useCallback((text: string) => {
-    if (text.length === 0) {
-      return;
-    }
-    runtimeRef.current?.paste(text);
-  }, []);
-
   useImperativeHandle(
     ref,
     (): TerminalEmulatorHandle => ({
       find: (request) => runtimeRef.current?.find(request),
       clearFind: () => runtimeRef.current?.clearFind(),
       focusFind: (field) => runtimeRef.current?.focusFind(field),
-      writeOutput: (data: TerminalOutputData) => {
-        runtimeRef.current?.write({ data });
+      writeOutput: (data, onCommitted) => {
+        runtimeRef.current?.write({ data, onCommitted });
       },
-      restoreOutput: (data: TerminalOutputData) => {
-        runtimeRef.current?.restoreOutput({ data });
+      restoreOutput: (data, onCommitted) => {
+        runtimeRef.current?.restoreOutput({ data, onCommitted });
       },
-      renderSnapshot: (state: TerminalState | null) => {
-        runtimeRef.current?.renderSnapshot({ state });
+      renderSnapshot: (state, onCommitted) => {
+        runtimeRef.current?.renderSnapshot({ state, onCommitted });
       },
-      paste: (text: string) => {
-        pasteText(text);
-      },
+      pasteFromClipboard: () => runtimeRef.current?.pasteFromClipboard(),
       copySelection: (clipboard: TerminalClipboardWriter) =>
         runtimeRef.current?.copySelection(clipboard) ?? Promise.resolve(""),
       clear: () => {
@@ -262,7 +255,7 @@ export default function TerminalEmulator({
         runtimeRef.current?.blur();
       },
     }),
-    [pasteText],
+    [],
   );
 
   useEffect(() => {
@@ -446,7 +439,10 @@ export default function TerminalEmulator({
         onTerminalKey,
         onPendingModifiersConsumed,
         onInputModeChange,
-        onPasteImage,
+        captureInputAttempt,
+        onUploadPasteFile,
+        onFilePasteProgress,
+        onFilePasteComplete,
         onPasteError,
         onSelectionChange,
         onResolveLocalFileLink,
@@ -457,7 +453,10 @@ export default function TerminalEmulator({
   }, [
     onInput,
     onInputModeChange,
-    onPasteImage,
+    captureInputAttempt,
+    onUploadPasteFile,
+    onFilePasteProgress,
+    onFilePasteComplete,
     onPasteError,
     onOpenLocalFileLink,
     onPendingModifiersConsumed,
@@ -466,6 +465,10 @@ export default function TerminalEmulator({
     onSelectionChange,
     onTerminalKey,
   ]);
+
+  useEffect(() => {
+    runtimeRef.current?.setTouchSelectionEnabled({ enabled: touchSelectionEnabled });
+  }, [touchSelectionEnabled]);
 
   useEffect(() => {
     runtimeRef.current?.setPendingModifiers({ pendingModifiers });
@@ -578,13 +581,7 @@ export default function TerminalEmulator({
       event.stopPropagation();
       clearTerminalDropActive();
 
-      const paths = extractTerminalDropPaths(event.dataTransfer);
-      if (paths.length === 0) {
-        return;
-      }
-
-      runtimeRef.current?.focus();
-      mountCallbacksRef.current.onInput?.(prepareDroppedPathsForTerminal(paths));
+      runtimeRef.current?.pasteFiles(Array.from(event.dataTransfer?.files ?? []));
     };
 
     root.addEventListener("dragenter", handleDragEnter, { capture: true });

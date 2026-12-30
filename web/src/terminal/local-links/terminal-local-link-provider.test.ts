@@ -51,7 +51,12 @@ describe("createTerminalLocalFileLinkProvider", () => {
     const [link] = (await provideLinks(provider, 1)) ?? [];
     link?.activate({ preventDefault: vi.fn(), ctrlKey: true }, link.text);
 
-    expect(openLink).toHaveBeenCalledWith(target, "side", expect.anything());
+    expect(openLink).toHaveBeenCalledWith(
+      target,
+      "side",
+      expect.anything(),
+      expect.objectContaining({ path: expect.any(String) }),
+    );
   });
 
   it("does not expose unresolved candidates as links", async () => {

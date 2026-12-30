@@ -190,6 +190,7 @@ import {
   type NewTabLauncher,
   type WorkspaceTabLaunchDestination,
 } from "@/workspace-tabs/launcher";
+import { TerminalLaunchStatus } from "@/screens/workspace/terminals/terminal-launch-status";
 import type { TerminalTabDestination } from "@/screens/workspace/terminals/use-workspace-terminals";
 import {
   buildBulkCloseConfirmationMessage,
@@ -1232,14 +1233,6 @@ interface WorkspaceTerminalTabActionsInput {
     tabId: string,
     target: WorkspaceTabTarget,
   ) => string | null;
-  labels: {
-    workspacePathUnavailable: string;
-    terminalQueued: string;
-  };
-  toast: {
-    error: (message: string) => void;
-    show: (message: string) => void;
-  };
 }
 
 interface WorkspaceTerminalTabActions {
@@ -1248,17 +1241,12 @@ interface WorkspaceTerminalTabActions {
     destination: TerminalTabDestination;
   }) => void;
   handleScriptTerminalSelected: (terminalId: string) => void;
-  handleWorkspacePathUnavailable: () => void;
-  handleTerminalCreateQueued: () => void;
-  handleTerminalCreateFailed: (reason: string) => void;
 }
 
 function useWorkspaceTerminalTabActions({
   persistenceKey,
   openWorkspaceTabFocused,
   replaceWorkspaceTabTarget,
-  labels,
-  toast,
 }: WorkspaceTerminalTabActionsInput): WorkspaceTerminalTabActions {
   const handleTerminalCreated = useCallback(
     ({ terminalId, destination }: { terminalId: string; destination: TerminalTabDestination }) => {
@@ -1293,26 +1281,7 @@ function useWorkspaceTerminalTabActions({
     },
     [openWorkspaceTabFocused, persistenceKey],
   );
-  const handleWorkspacePathUnavailable = useCallback(() => {
-    toast.error(labels.workspacePathUnavailable);
-  }, [labels.workspacePathUnavailable, toast]);
-  const handleTerminalCreateQueued = useCallback(() => {
-    toast.show(labels.terminalQueued);
-  }, [labels.terminalQueued, toast]);
-  const handleTerminalCreateFailed = useCallback(
-    (reason: string) => {
-      toast.error(reason);
-    },
-    [toast],
-  );
-
-  return {
-    handleTerminalCreated,
-    handleScriptTerminalSelected,
-    handleWorkspacePathUnavailable,
-    handleTerminalCreateQueued,
-    handleTerminalCreateFailed,
-  };
+  return { handleTerminalCreated, handleScriptTerminalSelected };
 }
 
 function resolveCommandCenterPanelTarget(target: WorkspacePanelTarget): WorkspaceTabTarget {
@@ -1496,25 +1465,34 @@ function WorkspaceScreenContent({
     workspaceAgentVisibilityEqual,
   );
 
-  const {
-    handleTerminalCreated,
-    handleScriptTerminalSelected,
-    handleWorkspacePathUnavailable,
-    handleTerminalCreateQueued,
-    handleTerminalCreateFailed,
-  } = useWorkspaceTerminalTabActions({
+  const { handleTerminalCreated, handleScriptTerminalSelected } = useWorkspaceTerminalTabActions({
     persistenceKey,
     openWorkspaceTabFocused,
     replaceWorkspaceTabTarget,
-    labels: {
-      workspacePathUnavailable: t("workspace.header.toasts.workspacePathUnavailable"),
-      terminalQueued: t("workspace.header.toasts.terminalQueued"),
-    },
-    toast,
+  });
+  const isTerminalDestinationAvailable = useStableEvent((destination: TerminalTabDestination) => {
+    const layout = persistenceKey
+      ? useWorkspaceLayoutStore.getState().layoutByWorkspace[persistenceKey]
+      : null;
+    if (destination.kind === "replace") {
+      return (
+        !!layout &&
+        collectAllTabs(layout.root).some(
+          (tab) =>
+            tab.tabId === destination.tabId &&
+            (tab.target.kind === "new_tab" || tab.target.kind === "terminal"),
+        )
+      );
+    }
+    return !destination.paneId || Boolean(layout && findPaneById(layout.root, destination.paneId));
   });
   const queryClient = useQueryClient();
   const {
-    createMutation: createTerminalMutation,
+    launchState: terminalLaunchState,
+    retryLaunch: retryTerminalLaunch,
+    refreshLaunch: refreshTerminalLaunch,
+    recoverTerminal,
+    dismissLaunch: dismissTerminalLaunch,
     createTerminal,
     handleScriptTerminalStarted,
     handleViewScriptTerminal,
@@ -1522,7 +1500,6 @@ function WorkspaceScreenContent({
     killMutation: killTerminalMutation,
     knownTerminalIds,
     liveTerminalIds,
-    pendingCreateInput: pendingTerminalCreateInput,
     query: terminalsQuery,
     queryKey: terminalsQueryKey,
     removeTerminalFromCache,
@@ -1539,9 +1516,7 @@ function WorkspaceScreenContent({
     isMissingWorkspaceDirectory,
     onTerminalCreated: handleTerminalCreated,
     onScriptTerminalSelected: handleScriptTerminalSelected,
-    onWorkspacePathUnavailable: handleWorkspacePathUnavailable,
-    onTerminalCreateQueued: handleTerminalCreateQueued,
-    onTerminalCreateFailed: handleTerminalCreateFailed,
+    isDestinationAvailable: isTerminalDestinationAvailable,
   });
   const scriptControls = useWorkspaceScriptsContent({
     serverId: normalizedServerId,
@@ -1814,18 +1789,21 @@ function WorkspaceScreenContent({
         agentVisibility: workspaceAgentVisibility,
         agentsHydrated: hasHydratedAgents,
         terminalsHydrated: terminalsQuery.isSuccess,
-        knownTerminalIds,
+        knownTerminalIds: [
+          ...knownTerminalIds,
+          ...uiTabs.flatMap((tab) =>
+            tab.target.kind === "terminal" ? [tab.target.terminalId] : [],
+          ),
+        ],
         standaloneTerminalIds,
-        hasActivePendingTerminalCreate:
-          createTerminalMutation.isPending || pendingTerminalCreateInput !== null,
+        hasActivePendingTerminalCreate: terminalLaunchState !== null,
         hasActivePendingDraftCreate: hasActivePendingDraftCreateInWorkspace,
       }),
     );
   }, [
     hasHydratedAgents,
     hasHydratedWorkspaceLayoutStore,
-    pendingTerminalCreateInput,
-    createTerminalMutation.isPending,
+    terminalLaunchState,
     isRouteFocused,
     normalizedServerId,
     normalizedWorkspaceId,
@@ -2153,9 +2131,8 @@ function WorkspaceScreenContent({
   );
 
   const handleCreateTerminal = useStableEvent((input?: { paneId?: string }) => {
-    createTerminal({
-      destination: input?.paneId ? { kind: "open", paneId: input.paneId } : { kind: "open" },
-    });
+    const paneId = input?.paneId ?? focusedPaneTabState.pane?.id;
+    createTerminal({ destination: { kind: "open", paneId } });
   });
 
   const handleCreateNewTab = useCallback(
@@ -3562,10 +3539,7 @@ function WorkspaceScreenContent({
       t,
     ],
   );
-  const createTerminalDisabled = useMemo(
-    () => createTerminalMutation.isPending || pendingTerminalCreateInput !== null,
-    [createTerminalMutation.isPending, pendingTerminalCreateInput],
-  );
+  const createTerminalDisabled = terminalLaunchState !== null;
   const newTabLauncher = useMemo<NewTabLauncher>(
     () => ({
       showChanges: isGitCheckout,
@@ -3772,7 +3746,7 @@ function WorkspaceScreenContent({
         key={persistenceKey}
         data={terminalsQuery.data}
         connected={isConnected}
-        pending={createTerminalMutation.isPending}
+        pending={createTerminalDisabled}
         onCreate={handleCreateTerminal}
       />
 
@@ -3804,6 +3778,15 @@ function WorkspaceScreenContent({
         </NewTabLauncherProvider>
       ) : null}
 
+      <TerminalLaunchStatus
+        state={terminalLaunchState}
+        visible={isRouteFocused}
+        onRetry={retryTerminalLaunch}
+        onCheck={refreshTerminalLaunch}
+        onOpen={recoverTerminal}
+        onDismiss={dismissTerminalLaunch}
+        online={isConnected}
+      />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">{workspacePanelContent}</div>
     </div>
   );

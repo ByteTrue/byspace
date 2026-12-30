@@ -2,6 +2,7 @@ import type { TerminalClient } from "@/daemon/daemon-connection";
 import type { SubscribeTerminalRequest, TerminalState } from "@/protocol/messages";
 import type { TerminalOutputData } from "./terminal-emulator-runtime";
 import { i18n } from "@/i18n/i18next";
+import { DaemonRpcError } from "@/rpc/error";
 import { nativePerformanceTrace, traceInstant } from "@/performance/native-trace";
 
 export type TerminalStreamControllerConnection = Pick<
@@ -18,6 +19,7 @@ export interface TerminalStreamControllerStatus {
   terminalId: string | null;
   isAttaching: boolean;
   error: string | null;
+  denied?: boolean;
 }
 
 export interface TerminalStreamControllerOptions {
@@ -37,6 +39,7 @@ export class TerminalStreamController {
   private terminalId: string | null = null;
   private rendererTerminalId: string | null = null;
   private disposed = false;
+  private subscriptionGeneration = 0;
 
   constructor(private readonly options: TerminalStreamControllerOptions) {
     this.unsubscribeStreamEvents = this.options.connection.onTerminalStreamEvent((event) => {
@@ -83,6 +86,7 @@ export class TerminalStreamController {
     if (this.disposed || input.terminalId === this.terminalId) {
       return;
     }
+    const generation = ++this.subscriptionGeneration;
     const nextTerminalId = input.terminalId;
     const previousTerminalId = this.terminalId;
     this.terminalId = nextTerminalId;
@@ -101,7 +105,21 @@ export class TerminalStreamController {
     void this.options.connection
       .subscribeTerminal(nextTerminalId, restore ? { restore } : undefined)
       .then((payload) => {
-        if (this.disposed || this.terminalId !== nextTerminalId) {
+        if (
+          this.disposed ||
+          this.subscriptionGeneration !== generation ||
+          this.terminalId !== nextTerminalId
+        ) {
+          return;
+        }
+        if (payload.terminalId !== nextTerminalId) {
+          this.options.connection.unsubscribeTerminal(nextTerminalId);
+          this.terminalId = null;
+          this.options.onStatusChange?.({
+            terminalId: nextTerminalId,
+            isAttaching: false,
+            error: i18n.t("workspace.terminal.unableToSubscribe"),
+          });
           return;
         }
         if (payload.error) {
@@ -130,7 +148,11 @@ export class TerminalStreamController {
         return;
       })
       .catch((error: unknown) => {
-        if (this.disposed || this.terminalId !== nextTerminalId) {
+        if (
+          this.disposed ||
+          this.subscriptionGeneration !== generation ||
+          this.terminalId !== nextTerminalId
+        ) {
           return;
         }
         this.terminalId = null;
@@ -139,6 +161,9 @@ export class TerminalStreamController {
           isAttaching: false,
           error:
             error instanceof Error ? error.message : i18n.t("workspace.terminal.unableToSubscribe"),
+          ...(error instanceof DaemonRpcError && error.code === "access_denied"
+            ? { denied: true }
+            : {}),
         });
       });
   }
