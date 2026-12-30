@@ -18,11 +18,12 @@ var errInstance = errors.New("provider instance is unavailable or has changed")
 // ProviderInstance is a lease on one configuration generation, never a CLI home.
 // Keep it across deferred work. Reopening by ID would target a replacement.
 type ProviderInstance struct {
-	store          *ConfigStore
-	id, generation string
+	store                *ConfigStore
+	id, generation, base string
 }
 
 func (p ProviderInstance) Generation() string { return p.generation }
+func (p ProviderInstance) Base() string       { return p.base }
 
 func (s *ConfigStore) withInstanceConfig(run func(map[string]any) error) error {
 	s.mu.Lock()
@@ -75,7 +76,7 @@ func (s *ConfigStore) ProviderInstance(id string) (ProviderInstance, error) {
 			if _, err := s.ownedDirectory(id, owner); err != nil {
 				return err
 			}
-			result = ProviderInstance{s, id, owner["generation"].(string)}
+			result = ProviderInstance{s, id, owner["generation"].(string), base}
 			return nil
 		}
 		root := filepath.Join(s.homeDir, "provider-instances")
@@ -113,7 +114,7 @@ func (s *ConfigStore) ProviderInstance(id string) (ProviderInstance, error) {
 			s.retireDirectory(id, owner)
 			return err
 		}
-		result = ProviderInstance{s, id, generation}
+		result = ProviderInstance{s, id, generation, base}
 		return nil
 	})
 	return result, err
@@ -169,7 +170,7 @@ func (p ProviderInstance) WithDirectory(use func(string) error) error {
 	return p.store.withInstanceConfig(func(disk map[string]any) error {
 		owners, _ := disk["providerOwners"].(map[string]any)
 		owner, _ := owners[p.id].(map[string]any)
-		if owner["generation"] != p.generation || owner["base"] != instanceBase(daemonConfigFromDisk(disk), p.id) {
+		if owner["generation"] != p.generation || owner["base"] != p.base || owner["base"] != instanceBase(daemonConfigFromDisk(disk), p.id) {
 			return errInstance
 		}
 		dir, err := p.store.ownedDirectory(p.id, owner)
@@ -191,6 +192,10 @@ func (s *ConfigStore) retireDirectory(id string, owner map[string]any, configura
 		if referencesDirectory(config, dir) {
 			return
 		}
+	}
+	// Only a valid record tied to this exact owner can be erased.
+	if generation, _ := owner["generation"].(string); generation != "" {
+		retireCredential(dir, generation)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 || entries[0].Name() != ".owner" {
