@@ -164,6 +164,9 @@ func main() {
 				return
 			}
 			behavior, _ = blocks[len(blocks)-1].(obj)["text"].(string)
+			if strings.HasPrefix(behavior, "Schedule fired (") && strings.Contains(behavior, "\ncomplete\n\n<paseo-message kind=\"schedule\"") {
+				behavior = "complete"
+			}
 			if behavior == "child observation" {
 				enc.Encode(obj{"id": req.ID, "result": obj{"turn": obj{"id": "collab"}}})
 				for _, state := range []string{"running", "completed"} {

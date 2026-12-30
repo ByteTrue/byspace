@@ -162,6 +162,7 @@ func (r *agentRun) accept(m codexMessage) bool {
 			ev["usage"] = s["lastUsage"]
 		}
 		if turn["status"] == "interrupted" {
+			r.interrupted = true
 			ev["type"], ev["reason"] = "turn_canceled", "Interrupted"
 		}
 		s["status"], s["lastSettledTurnId"], s["activeTurn"], s["pendingPermissions"] = "idle", turn["id"], nil, []result{}
@@ -322,7 +323,7 @@ func (r *agentRun) writeResult(id json.RawMessage, reply result) bool {
 		return false
 	}
 }
-func (r *agentRun) answer(id string, response result) bool {
+func (r *agentRun) answer(p *peer, id string, response result) bool {
 	m, ok := r.pending[id]
 	if !ok {
 		return false
@@ -442,7 +443,7 @@ func (r *agentRun) answer(id string, response result) bool {
 	}
 	if m.Method == "item/tool/call" {
 		if allow {
-			return r.approvedTool(m)
+			return r.approvedTool(p, m)
 		}
 		return r.toolReply(m, nil, "Tool denied")
 	}

@@ -36,7 +36,7 @@ func (s *sessionSocket) WriteJSON(v any) error {
 func (s *sessionSocket) writeSession(frame result) error {
 	message, _ := frame["message"].(result)
 	payload, _ := message["payload"].(result)
-	if !s.codec || payload["status"] == "server_info" {
+	if frame["type"] == "desktop.browser" || !s.codec || payload["status"] == "server_info" {
 		return s.WriteJSON(frame)
 	}
 	b, err := json.Marshal(frame)

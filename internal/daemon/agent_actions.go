@@ -176,6 +176,7 @@ func (a *access) agentAction(p *peer, r agentRead, raw []byte, batch func(result
 			reply(nil, "Could not remove agent")
 			return
 		}
+		a.finishHeartbeats(id, "")
 		reply(nil, "")
 		return
 	case "archive_agent_request":
@@ -207,6 +208,7 @@ func (a *access) agentAction(p *peer, r agentRead, raw []byte, batch func(result
 		return
 	}
 	if archive {
+		a.finishHeartbeats(id, "")
 		if e = a.archiveChildren(s); e != nil {
 			reply(nil, "Child archive incomplete")
 			return

@@ -3995,7 +3995,7 @@ export const es: TranslationResources = {
           },
           browser: {
             title: "Navegador",
-            hint: "Controla las pestañas del navegador de BySpace, incluido el estado con sesión iniciada. Actívalo solo para agentes de confianza.",
+            hint: "Permite que agentes de confianza prueben tu página local visible. Aprueba cada acción en la aplicación de escritorio.",
           },
         },
       },

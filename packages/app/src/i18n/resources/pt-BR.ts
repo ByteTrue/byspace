@@ -3975,7 +3975,7 @@ export const ptBR: TranslationResources = {
           },
           browser: {
             title: "Navegador",
-            hint: "Controle abas do navegador do BySpace, incluindo sessões conectadas. Ative apenas para agentes confiáveis.",
+            hint: "Permita que agentes de confiança testem sua página local visível. Aprove cada ação no aplicativo para desktop.",
           },
         },
       },

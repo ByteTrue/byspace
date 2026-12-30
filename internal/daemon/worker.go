@@ -95,6 +95,9 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 	if err := acl.recoverAgents(resume == true, str(text)); err != nil {
 		return err
 	}
+	if err := acl.startSchedules(); err != nil {
+		return err
+	}
 	closeDesktop, err := acl.listenDesktop()
 	if err != nil {
 		return err

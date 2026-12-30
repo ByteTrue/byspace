@@ -205,6 +205,8 @@ export interface DesktopBrowserProxyTicketRequestEvent {
 }
 
 export interface DesktopBrowserBridge {
+  prepareGuest?: (element: HTMLElement) => void;
+  capturePage?: (browserId: string) => Promise<string>;
   readonly profilePartition?: string;
   listProfiles?: () => Promise<BrowserProfileCatalogEntry[]>;
   createProfile?: (input: {

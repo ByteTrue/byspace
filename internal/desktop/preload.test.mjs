@@ -87,3 +87,64 @@ test("native drops resolve only the matching files and preserve the DOM drop zon
   assert.equal(utils.getPathForFile({ name: "notes.txt" }), "");
   assert.equal(attrs.size, 0);
 });
+
+test("only a mounted workspace guest receives its native events and navigation", async () => {
+  const { window, messages } = render("http://wails.localhost", true);
+  const bridge = window.paseoDesktop.browser;
+  assert.equal(bridge.profilePartition, "persist:byspace-browser");
+  assert.equal(bridge.executeAutomationCommand, undefined);
+  assert.equal(bridge.ensureHostProxy, undefined);
+  window.Event = Event;
+  const frames = [];
+  window.requestAnimationFrame = (f) => frames.push(f);
+  window.devicePixelRatio = 1.5;
+  const view = Object.assign(new EventTarget(), {
+    isConnected: true,
+    parentElement: {
+      style: { pointerEvents: "auto" },
+      getBoundingClientRect: () => ({ left: 20, top: 30, right: 340, bottom: 230 }),
+    },
+    contains: (node) => node === view,
+  });
+  window.document.elementFromPoint = () => view;
+  let attached;
+  view.addEventListener("did-attach", () => {
+    attached = bridge.registerAttachedBrowser({
+      browserId: "one",
+      serverId: "host",
+      workspaceId: "ws",
+      partition: bridge.profilePartition,
+      webContentsId: view.getWebContentsId(),
+    });
+  });
+  bridge.prepareGuest(view);
+  frames.shift()();
+  await Promise.resolve();
+  const first = messages[0];
+  assert.equal(first.command, "guest.attach");
+  window.__byspaceReply({ id: first.id });
+  await attached;
+  frames.shift()();
+  await Promise.resolve();
+  assert.equal(messages.at(-1).args.left, 30);
+  const state = {
+    webContentsId: first.args.webContentsId,
+    url: "http://127.0.0.1:3000/",
+    event: "did-navigate",
+    back: true,
+  };
+  window.__byspaceReply({ event: "guest", value: { ...state, webContentsId: 999 } });
+  assert.equal(view.canGoBack(), false);
+  window.__byspaceReply({ event: "guest", value: state });
+  assert.equal(view.getURL(), state.url);
+  assert.equal(view.canGoBack(), true);
+  view.isConnected = false;
+  const closing = bridge.unregisterWorkspaceBrowser("one");
+  frames.shift()();
+  window.__byspaceReply({ id: messages.at(-1).id });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(messages.at(-1).command, "guest.close");
+  window.__byspaceReply({ id: messages.at(-1).id });
+  await closing;
+  assert.equal(messages.filter((m) => m.command === "guest.close").length, 1);
+});
