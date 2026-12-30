@@ -41,7 +41,7 @@ export interface SeedDaemonConnection {
   subscribeRawMessages(handler: (message: SessionOutboundMessage) => void): () => void;
   schedules: Pick<
     SchedulesClient,
-    "scheduleCreate" | "scheduleUpdate" | "scheduleDelete" | "scheduleList"
+    "scheduleCreate" | "scheduleUpdate" | "scheduleDelete" | "scheduleList" | "scheduleInspect"
   >;
   workspaceGit: {
     addProject(cwd: string): Promise<{

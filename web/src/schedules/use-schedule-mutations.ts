@@ -28,7 +28,7 @@ export interface UseScheduleMutationsResult {
   pauseSchedule: (id: string) => Promise<void>;
   resumeSchedule: (id: string) => Promise<void>;
   deleteSchedule: (id: string) => Promise<void>;
-  runScheduleNow: (id: string) => Promise<void>;
+  runScheduleNow: (id: string, agentId?: string) => Promise<void>;
   isCreating: boolean;
   isUpdating: boolean;
   isPausing: boolean;
@@ -234,7 +234,7 @@ export function useScheduleMutations({
   });
 
   const runNowMutation = useMutation({
-    mutationFn: async (id: string): Promise<void> => {
+    mutationFn: async ({ id, agentId }: { id: string; agentId?: string }): Promise<void> => {
       const connection = requireConnection(
         serverId,
         t("common.errors.daemonConnectionUnavailable"),
@@ -243,7 +243,21 @@ export function useScheduleMutations({
       if (payload.error) {
         throw new Error(payload.error);
       }
+      if (agentId) {
+        const schedule = payload.schedule;
+        const run = schedule?.runs.at(-1);
+        if (
+          schedule?.id !== id ||
+          schedule.target.type !== "agent" ||
+          schedule.target.agentId !== agentId ||
+          run?.agentId !== agentId ||
+          run.status !== "succeeded"
+        ) {
+          throw new Error(t("agentHeartbeats.runUnconfirmed"));
+        }
+      }
     },
+    retry: false,
     onSettled: invalidate,
   });
 
@@ -283,8 +297,8 @@ export function useScheduleMutations({
   );
 
   const runScheduleNow = useCallback(
-    async (id: string): Promise<void> => {
-      await runNowMutation.mutateAsync(id);
+    async (id: string, agentId?: string): Promise<void> => {
+      await runNowMutation.mutateAsync({ id, agentId });
     },
     [runNowMutation],
   );

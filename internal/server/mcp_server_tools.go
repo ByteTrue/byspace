@@ -37,7 +37,7 @@ func mcpCallerAgentIDFromContext(ctx context.Context) string {
 
 func newMCPStreamableHandler(r *mcpServerRuntime) *mcp.StreamableHTTPHandler {
 	return mcp.NewStreamableHTTPHandler(func(req *http.Request) *mcp.Server {
-		return buildMCPServerForPermissions(r, mcpPermissionsFromContext(req.Context()))
+		return buildMCPServerForPermissions(r, mcpPermissionsFromContext(req.Context()), mcpCallerAgentIDFromContext(req.Context()) != "")
 	}, &mcp.StreamableHTTPOptions{
 		Stateless:           true,
 		JSONResponse:        true,
@@ -215,6 +215,9 @@ func executeMCPTool(ctx context.Context, r *mcpServerRuntime, def mcpToolDefinit
 	case "send_terminal_keys":
 		output, err := r.mcpSendTerminalKeys(timeoutCtx, permissions, input)
 		return nil, output, err
+	case "create_heartbeat", "delete_heartbeat":
+		output, err := r.mcpHeartbeat(timeoutCtx, def.name, input)
+		return nil, output, err
 	case "create_schedule":
 		output, err := r.mcpCreateSchedule(timeoutCtx, permissions, input)
 		return nil, output, err
@@ -246,7 +249,7 @@ func executeMCPTool(ctx context.Context, r *mcpServerRuntime, def mcpToolDefinit
 	return nil, nil, fmt.Errorf("MCP tool %s is not handled", def.name)
 }
 
-func buildMCPServerForPermissions(r *mcpServerRuntime, permissions []string) *mcp.Server {
+func buildMCPServerForPermissions(r *mcpServerRuntime, permissions []string, agentScoped bool) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name: "byspace", Title: "BySpace", Version: r.s.version,
 	}, &mcp.ServerOptions{HasTools: true})
@@ -254,7 +257,11 @@ func buildMCPServerForPermissions(r *mcpServerRuntime, permissions []string) *mc
 	for _, permission := range permissions {
 		granted[permission] = struct{}{}
 	}
-	for _, def := range mcpToolDefs() {
+	defs := mcpToolDefs()
+	if agentScoped {
+		defs = append(defs, mcpHeartbeatTools...)
+	}
+	for _, def := range defs {
 		if def.name == "respond_to_permission" && !authz.New(permissions).AllowsInbound("agent.permission.respond.request") {
 			continue
 		}

@@ -96,30 +96,10 @@ func mcpScheduleFullOutput(stored *schedule.StoredSchedule) (map[string]any, err
 }
 
 func (r *mcpServerRuntime) mcpCreateSchedule(ctx context.Context, permissions []string, input map[string]any) (map[string]any, error) {
-	prompt := strings.TrimSpace(mcpStringField(input, "prompt"))
-	if prompt == "" {
-		return nil, errors.New("prompt is required")
-	}
-	cron := strings.TrimSpace(mcpStringField(input, "cron"))
-	if cron == "" {
-		return nil, errors.New("cron is required")
-	}
 	providerInput := strings.TrimSpace(mcpStringField(input, "provider"))
 	provider, model, err := mcpParseProviderModel(providerInput)
 	if err != nil {
 		return nil, err
-	}
-	cadence := schedule.Cadence{Type: "cron", Expression: cron}
-	if raw, present := input["timezone"]; present {
-		timezone, ok := raw.(string)
-		if !ok {
-			return nil, errors.New("timezone must be a string")
-		}
-		timezone = strings.TrimSpace(timezone)
-		if timezone == "" {
-			return nil, errors.New("timezone must not be empty")
-		}
-		cadence.Timezone = timezone
 	}
 	cwd := ""
 	if raw, present := input["cwd"]; present {
@@ -162,11 +142,31 @@ func (r *mcpServerRuntime) mcpCreateSchedule(ctx context.Context, permissions []
 		}
 		config.ArchiveOnFinish = &value
 	}
-	create := schedule.CreateInput{
-		Prompt:  prompt,
-		Cadence: cadence,
-		Target:  schedule.Target{Type: "new-agent", Config: config},
+	return r.saveMCPSchedule(input, schedule.Target{Type: "new-agent", Config: config})
+}
+
+func (r *mcpServerRuntime) saveMCPSchedule(input map[string]any, target schedule.Target) (map[string]any, error) {
+	prompt := strings.TrimSpace(mcpStringField(input, "prompt"))
+	if prompt == "" {
+		return nil, errors.New("prompt is required")
 	}
+	cron := strings.TrimSpace(mcpStringField(input, "cron"))
+	if cron == "" {
+		return nil, errors.New("cron is required")
+	}
+	cadence := schedule.Cadence{Type: "cron", Expression: cron}
+	if raw, present := input["timezone"]; present {
+		timezone, ok := raw.(string)
+		if !ok {
+			return nil, errors.New("timezone must be a string")
+		}
+		timezone = strings.TrimSpace(timezone)
+		if timezone == "" {
+			return nil, errors.New("timezone must not be empty")
+		}
+		cadence.Timezone = timezone
+	}
+	create := schedule.CreateInput{Prompt: prompt, Cadence: cadence, Target: target}
 	if raw, present := input["name"]; present {
 		value, ok := raw.(string)
 		if !ok {
