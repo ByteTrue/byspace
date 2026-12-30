@@ -100,7 +100,12 @@ func TestCLIInstallRespectsOtherCommands(t *testing.T) {
 	if err != nil || got.(map[string]any)["installed"] != true {
 		t.Fatal(got, err)
 	}
-	p := filepath.Join(dir, ".local", "bin", "byspace.cmd")
+	p := filepath.Join(dir, ".local", "bin", "byspace")
+	if runtime.GOOS == "windows" {
+		p += ".cmd"
+	} else if info, err := os.Stat(p); err != nil || info.Mode().Perm()&0100 == 0 {
+		t.Fatal("expected executable byspace", err)
+	}
 	if _, err := cmd("uninstall_cli"); err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +197,7 @@ func TestIsolatedUpdateSourceDoesNotRedirect(t *testing.T) {
 	var calls atomic.Int32
 	source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		if r.URL.Path != "/stable/windows/"+runtime.GOARCH+"/latest.json" {
+		if r.URL.Path != "/stable/"+runtime.GOOS+"/"+runtime.GOARCH+"/latest.json" {
 			t.Errorf("unexpected update path: %s", r.URL.Path)
 		}
 		http.Redirect(w, r, "/other", http.StatusFound)
@@ -237,5 +242,44 @@ func TestWindowsPreservesUpstreamBadgeAndMuteGates(t *testing.T) {
 		if _, err := w.Invoke(t.Context(), app, app, command, json.RawMessage(`{"muted":true,"count":12}`)); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestWebKitSandboxDiagnostics(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("WebKit platforms")
+	}
+	h, err := desktop.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := h.Window(func(any) {})
+	defer w.Close()
+	const app = "wails://localhost/"
+	result, err := w.Invoke(t.Context(), app, app, "desktop_sandbox_diagnostics", nil)
+	if err != nil || !strings.Contains(result.(map[string]any)["reason"].(string), "WebKit") {
+		t.Fatal(result, err)
+	}
+}
+
+func TestDesktopRejectsWrongUpdatePlatform(t *testing.T) {
+	source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"product":"BySpace","platform":"other","arch":"other","version":"9.0.0","channel":"stable"}`))
+	}))
+	defer source.Close()
+	oldOrigin, oldTransport := desktop.UpdateOrigin, http.DefaultTransport
+	desktop.UpdateOrigin = source.URL
+	http.DefaultTransport = source.Client().Transport
+	defer func() { desktop.UpdateOrigin = oldOrigin; http.DefaultTransport = oldTransport }()
+	h, err := desktop.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := h.Window(func(any) {})
+	defer w.Close()
+	const app = "wails://localhost/"
+	got, err := w.Invoke(t.Context(), app, app, "check_app_update", json.RawMessage(`{"intent":"manual","releaseChannel":"stable"}`))
+	if err != nil || got.(map[string]any)["latestVersion"] != nil || got.(map[string]any)["errorMessage"] == nil || got.(map[string]any)["hasUpdate"] != false {
+		t.Fatal(got, err)
 	}
 }

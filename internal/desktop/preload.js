@@ -1,13 +1,11 @@
 // Installed only in the desktop export, before Expo evaluates platform gates.
 (() => {
-  if (
-    window.top !== window ||
-    location.origin !== "http://wails.localhost" ||
-    !window.chrome?.webview
-  )
-    return;
-  // WebView2's native postMessage has one argument and requires its receiver.
-  const sendNative = window.chrome.webview.postMessage.bind(window.chrome.webview);
+  const platform = "__BYSPACE_PLATFORM__";
+  const webkit = platform === "linux" || platform === "darwin";
+  const native = webkit ? window.webkit?.messageHandlers?.external : window.chrome?.webview;
+  const origin = webkit ? "wails://localhost" : "http://wails.localhost";
+  if (window.top !== window || location.origin !== origin || !native?.postMessage) return;
+  const sendNative = native.postMessage.bind(native);
   const pending = new Map();
   const listeners = new Map();
   let seq = 0;
@@ -75,7 +73,14 @@
   };
   let capturing = false;
   window.addEventListener("keydown", (e) => {
-    if (capturing || e.isComposing || e.defaultPrevented || !e.ctrlKey || e.altKey) return;
+    if (
+      capturing ||
+      e.isComposing ||
+      e.defaultPrevented ||
+      !(platform === "darwin" ? e.metaKey : e.ctrlKey) ||
+      e.altKey
+    )
+      return;
     if (e.key === "N" && e.shiftKey) {
       e.preventDefault();
       void invoke("openNew");
@@ -89,7 +94,7 @@
   const droppedPaths = new WeakMap();
   function prepareDrop(event, files) {
     const zone = event.currentTarget;
-    const webview = window.chrome.webview;
+    const webview = native;
     if (!event.isTrusted || !zone || !files.length || !webview.postMessageWithAdditionalObjects)
       return;
     const token = crypto.randomUUID();
@@ -181,7 +186,7 @@
       if (entry.ready) {
         const surface = element.parentElement;
         const r = surface.getBoundingClientRect();
-        const px = (n) => Math.round(n * window.devicePixelRatio);
+        const px = (n) => Math.round(webkit ? n : n * window.devicePixelRatio);
         const visible =
           !document.hidden &&
           surface.style.pointerEvents === "auto" &&
@@ -263,8 +268,8 @@
   window.paseoDesktop = {
     browser,
     webUtils: { prepareDrop, getPathForFile: (file) => droppedPaths.get(file) ?? "" },
-    platform: "win32",
-    windowChromeMode: "custom-windows",
+    platform: webkit ? platform : "win32",
+    windowChromeMode: { darwin: "native-mac", linux: "custom-linux" }[platform] ?? "custom-windows",
     invoke,
     events: { on },
     window: { getCurrentWindow: () => current, openNew: action("openNew") },

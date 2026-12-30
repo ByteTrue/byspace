@@ -366,3 +366,7 @@ func (g *nativeGuest) testAction(ctx context.Context, cmd string, a GuestAction,
 	defer cb.Close()
 	return g.page.call(29, uintptr(unsafe.Pointer(source)), cb.Ref())
 }
+
+func newBrowser(win application.Window) BrowserSurface {
+	return &windowsBrowser{win: win, tabs: map[int]*nativeGuest{}}
+}

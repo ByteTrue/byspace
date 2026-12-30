@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/local"
@@ -25,6 +26,12 @@ func cliCommand(command string) (fields, error) {
 	shim := "@echo off\r\n\"" + exe + "\" %*\r\nexit /b %errorlevel%\r\n"
 	dir := filepath.Join(user, ".local", "bin")
 	name := filepath.Join(dir, "byspace.cmd")
+	mode := os.FileMode(0600)
+	if runtime.GOOS != "windows" {
+		name = filepath.Join(dir, "byspace")
+		mode = 0700
+		shim = "#!/bin/sh\nexec '" + strings.ReplaceAll(exe, "'", "'\\''") + "' \"$@\"\n"
+	}
 	installed := false
 	info, err := os.Lstat(name)
 	if err == nil && info.Mode().IsRegular() && info.Size() == int64(len(shim)) {
@@ -40,7 +47,7 @@ func cliCommand(command string) (fields, error) {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return nil, err
 		}
-		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 		if err != nil {
 			return nil, err
 		}

@@ -90,3 +90,34 @@ func TestWorkspaceGuest(t *testing.T) {
 		t.Fatal(paths)
 	}
 }
+
+func TestWebKitWorkspaceRequiresSeparateGuestAndConsent(t *testing.T) {
+	h, err := desktop.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := h.Window(func(any) {})
+	defer w.Close()
+	const app = "wails://localhost/"
+	for _, pair := range [][2]string{{"http://127.0.0.1:54321", app}, {app, "http://wails.localhost/"}, {app, ""}, {app, "wails://user@localhost/"}} {
+		if _, err := w.Invoke(t.Context(), pair[0], pair[1], "desktop_update_diagnostics", nil); err == nil {
+			t.Fatal("unexpected bridge", pair)
+		}
+	}
+	s := &surface{}
+	w.Browser = s
+	call := func(cmd, args string) error {
+		_, err := w.Invoke(t.Context(), app, app, "guest."+cmd, json.RawMessage(args))
+		return err
+	}
+	if err := call("attach", `{"webContentsId":7,"serverId":"h","workspaceId":"a","browserId":"b","partition":"persist:byspace-browser"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := call("bounds", `{"webContentsId":7,"right":300,"bottom":200}`); err != nil {
+		t.Fatal(err)
+	}
+	w.ConfirmBrowser = func(string) bool { return false }
+	if err := call("navigate", `{"webContentsId":7,"url":"http://127.0.0.1:54321/"}`); err == nil || len(s.commands) != 1 {
+		t.Fatal("refusal did not stop native navigation")
+	}
+}

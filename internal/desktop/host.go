@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -108,13 +109,16 @@ func save(home, name string, v any) error {
 	return os.Rename(f.Name(), filepath.Join(home, name))
 }
 
-func trusted(raw string) bool {
+func originOf(raw string) string {
 	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "http" && u.Host == "wails.localhost" && u.User == nil
+	if err != nil || u.User != nil || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 func (w *Window) Invoke(ctx context.Context, source, top, command string, args json.RawMessage) (any, error) {
-	if !trusted(source) || !trusted(top) {
+	if origin := originOf(source); (origin != "http://wails.localhost" && origin != "wails://localhost") || origin != originOf(top) {
 		return nil, errors.New("Untrusted desktop origin")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -147,6 +151,12 @@ func (w *Window) Invoke(ctx context.Context, source, top, command string, args j
 	case "desktop_get_runtime_info":
 		return fields{"appVersion": Version, "runningUnderARM64Translation": false}, nil
 	case "desktop_sandbox_diagnostics":
+		if runtime.GOOS == "linux" {
+			return fields{"enabled": os.Getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS") == "", "reason": "WebKitGTK process sandbox"}, nil
+		}
+		if runtime.GOOS == "darwin" {
+			return fields{"enabled": true, "reason": "WebKit process isolation (WKWebView)"}, nil
+		}
 		return fields{"enabled": true, "reason": "WebView2 process isolation"}, nil
 	case "read_legacy_skill_selection", "migrate_legacy_desktop_settings", "delete_legacy_skill_selection":
 		// There is no legacy installation under this product identity.

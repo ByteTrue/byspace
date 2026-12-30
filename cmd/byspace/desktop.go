@@ -1,3 +1,5 @@
+//go:build windows || (desktop && cgo && ((linux && amd64) || (darwin && arm64)))
+
 package main
 
 import (
@@ -5,12 +7,16 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/ByteTrue/byspace/internal/desktop"
 )
 
 func init() {
 	runDesktop = func(ctx context.Context, args []string) error {
+		if runtime.GOOS == "linux" && os.Getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS") != "" {
+			return errors.New("BySpace requires the WebKitGTK process sandbox")
+		}
 		home := os.Getenv("BYSPACE_HOME")
 		var target map[string]any
 		if len(args) > 0 {

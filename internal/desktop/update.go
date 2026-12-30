@@ -38,7 +38,7 @@ func checkRelease(ctx context.Context, channel string) (release, error) {
 	if err != nil || source.Scheme != "https" || source.Hostname() == "" || source.User != nil || source.RawQuery != "" || source.Fragment != "" {
 		return r, errors.New("BySpace update source is not configured")
 	}
-	endpoint := source.JoinPath(channel, "windows", runtime.GOARCH, "latest.json")
+	endpoint := source.JoinPath(channel, runtime.GOOS, runtime.GOARCH, "latest.json")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
 		return r, err
@@ -55,7 +55,7 @@ func checkRelease(ctx context.Context, channel string) (release, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 128<<10)).Decode(&r); err != nil {
 		return r, err
 	}
-	if r.Product != "BySpace" || r.Channel != channel || r.Version == "" {
+	if r.Product != "BySpace" || r.Channel != channel || r.Version == "" || r.Platform != "" && r.Platform != runtime.GOOS || r.Arch != "" && r.Arch != runtime.GOARCH {
 		return r, errors.New("Invalid BySpace update metadata")
 	}
 	return r, nil
@@ -73,7 +73,11 @@ func (h *Host) updates(ctx context.Context, command string, args json.RawMessage
 		} else if !os.IsNotExist(err) {
 			return nil, err
 		}
-		return fields{"platform": "win32", "currentVersion": Version, "targetVersion": state.Version, "targetVersionError": state.Error}, nil
+		platform := runtime.GOOS
+		if platform == "windows" {
+			platform = "win32"
+		}
+		return fields{"platform": platform, "currentVersion": Version, "targetVersion": state.Version, "targetVersionError": state.Error}, nil
 	}
 	if command == "run_local_daemon_update" {
 		const msg = "No verified BySpace update is staged"

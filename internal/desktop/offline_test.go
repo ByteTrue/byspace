@@ -32,16 +32,20 @@ func TestOfflinePackageRequiresPublisherConsentAndRollback(t *testing.T) {
 	}
 	payload := []byte("isolated synthetic package, not an executable")
 	sum := sha256.Sum256(payload)
-	manifest := []byte(fmt.Sprintf(`{"product":"BySpace","channel":"stable","platform":"windows","arch":%q,"version":"9.0.0","sha256":"%x"}`, runtime.GOARCH, sum))
+	manifest := []byte(fmt.Sprintf(`{"product":"BySpace","channel":"stable","platform":%q,"arch":%q,"version":"9.0.0","sha256":"%x"}`, runtime.GOOS, runtime.GOARCH, sum))
 	put := func(name string, b []byte) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
+	name := "byspace"
+	if runtime.GOOS == "windows" {
+		name = "BySpace.exe"
+	}
 	put("manifest.json", manifest)
 	put("manifest.sig", ed25519.Sign(key, manifest))
-	put("BySpace.exe", payload)
+	put(name, payload)
 	w := h.Window(func(any) {})
 	call := func(cmd string) map[string]any {
 		t.Helper()
@@ -67,7 +71,7 @@ func TestOfflinePackageRequiresPublisherConsentAndRollback(t *testing.T) {
 		t.Fatal("missing confirmation")
 	}
 
-	old := filepath.Join(t.TempDir(), "BySpace.exe")
+	old := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(old, []byte("old"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -79,11 +83,11 @@ func TestOfflinePackageRequiresPublisherConsentAndRollback(t *testing.T) {
 		t.Fatal("refusal ignored")
 	}
 	w.ConfirmUpdate = func(version string) bool { return version == "9.0.0" }
-	put("BySpace.exe", []byte("different"))
+	put(name, []byte("different"))
 	if call("install_app_update")["installed"] != false || restarted != 0 {
 		t.Fatal("tampered candidate")
 	}
-	put("BySpace.exe", payload)
+	put(name, payload)
 	if got := call("install_app_update"); got["installed"] != false || restarted != 1 {
 		t.Fatal(got, restarted)
 	}

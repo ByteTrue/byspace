@@ -148,3 +148,45 @@ test("only a mounted workspace guest receives its native events and navigation",
   await closing;
   assert.equal(messages.filter((m) => m.command === "guest.close").length, 1);
 });
+
+test("WebKit uses the app scheme and native platform only in the main frame", async () => {
+  for (const [platform, mode] of [
+    ["linux", "custom-linux"],
+    ["darwin", "native-mac"],
+  ]) {
+    for (const [origin, main] of [
+      ["wails://localhost", false],
+      ["http://localhost", true],
+      ["wails://localhost", true],
+    ]) {
+      const messages = [];
+      const view = {
+        location: { origin },
+        webkit: {
+          messageHandlers: {
+            external: {
+              postMessage(value) {
+                messages.push(JSON.parse(value));
+              },
+            },
+          },
+        },
+        addEventListener() {},
+        document: { addEventListener() {} },
+      };
+      view.window = view;
+      view.top = main ? view : {};
+      vm.runInNewContext(script.replace("__BYSPACE_PLATFORM__", platform), view);
+      if (!main || origin !== "wails://localhost") {
+        assert.equal(view.paseoDesktop, undefined);
+        continue;
+      }
+      assert.equal(view.paseoDesktop.platform, platform);
+      assert.equal(view.paseoDesktop.windowChromeMode, mode);
+      const reply = view.paseoDesktop.invoke("desktop_daemon_status");
+      assert.equal(messages[0].command, "desktop_daemon_status");
+      view.__byspaceReply({ id: messages[0].id, value: "running" });
+      assert.equal(await reply, "running");
+    }
+  }
+});

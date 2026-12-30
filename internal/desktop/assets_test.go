@@ -28,3 +28,21 @@ func TestDesktopBundle(t *testing.T) {
 		}
 	}
 }
+
+func TestWebKitAppOrigin(t *testing.T) {
+	handler, err := desktop.Assets()
+	if err != nil {
+		t.Skip("requires desktop export")
+	}
+	for _, url := range []string{"wails://localhost/", "http://localhost/", "wails://localhost:1234/", "wails://other/"} {
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, httptest.NewRequest("GET", url, nil))
+		if url == "wails://localhost/" {
+			if res.Code != 200 || !strings.Contains(res.Header().Get("Content-Security-Policy"), "frame-src 'none'") {
+				t.Fatal(url, res.Code, "missing frame isolation")
+			}
+		} else if res.Code != 403 {
+			t.Fatal("unexpected desktop origin", url)
+		}
+	}
+}
