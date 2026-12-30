@@ -42,13 +42,22 @@ func subscribeRequestObject(raw json.RawMessage) bool {
 
 // directorySubscription records the directory event streams a socket asked to receive.
 type directorySubscription struct {
-	agents     bool
-	workspaces bool
+	agents            bool
+	includeBackground bool
+	workspaces        bool
 }
 
 // markDirectorySubscribed records that sink owns a live agent or workspace/project directory
 // stream. A socket that never sent a `subscribe` object receives no directory updates.
 func (s *Server) markDirectorySubscribed(sink frameSink, agents, workspaces bool) {
+	s.markDirectoryView(sink, agents, workspaces, false)
+}
+
+func (s *Server) subscribeAgentDirectory(sink frameSink, inclusive bool) {
+	s.markDirectoryView(sink, true, false, inclusive)
+}
+
+func (s *Server) markDirectoryView(sink frameSink, agents, workspaces, inclusive bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.connections[sink] {
@@ -60,6 +69,7 @@ func (s *Server) markDirectorySubscribed(sink frameSink, agents, workspaces bool
 	subscription := s.directorySubscribers[sink]
 	if agents {
 		subscription.agents = true
+		subscription.includeBackground = inclusive
 	}
 	if workspaces {
 		subscription.workspaces = true

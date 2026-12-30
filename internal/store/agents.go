@@ -84,6 +84,7 @@ type AgentRecord struct {
 	ManualTitleSet     bool                    `json:"manualTitleSet,omitempty"`
 	AutoTitleApplied   bool                    `json:"autoTitleApplied,omitempty"`
 	Labels             map[string]string       `json:"labels"`
+	Metadata           map[string]any          `json:"metadata,omitempty"`
 	LastStatus         string                  `json:"lastStatus"`
 	LastModeID         *string                 `json:"lastModeId,omitempty"`
 	Config             *AgentConfig            `json:"config,omitempty"`
