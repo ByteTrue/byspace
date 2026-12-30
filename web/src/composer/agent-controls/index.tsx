@@ -1535,6 +1535,9 @@ export const AgentControls = memo(function AgentControls({
     }));
   }, [modelSelection.thinkingOptions]);
 
+  const running = useSessionStore(
+    (state) => state.sessions[serverId]?.agents?.get(agentId)?.status === "running",
+  );
   const stagedSwitch = useStagedProviderSwitch(serverId, agentId);
   const stageSwitch = useProviderSwitch((state) => state.stage);
   const agentProvider = agent?.provider;
@@ -1741,7 +1744,9 @@ export const AgentControls = memo(function AgentControls({
   if (stagedSwitch)
     return (
       <ProviderSwitchControls
-        key={stagedSwitch.provider}
+        key={JSON.stringify([serverId, agentId, stagedSwitch.provider])}
+        client={connection}
+        running={running}
         serverId={serverId}
         agentId={agentId}
         cwd={agent.cwd}

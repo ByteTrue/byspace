@@ -191,6 +191,9 @@ export const en = {
     },
   },
   providerSwitch: {
+    interruptQueued: "Interrupt and send queued switch now",
+    now: "Switch now",
+    interrupt: "Interrupt and switch",
     staged: "Next message switches to {{provider}}",
     cancel: "Cancel switch",
     failed: "Switch to {{provider}} failed. Edit or send now to retry.",

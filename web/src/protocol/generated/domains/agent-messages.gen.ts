@@ -1094,12 +1094,22 @@ export interface ListAgentQueueResponsePayload {
 export interface ListAgentQueueResponsePayloadItemsItem {
   messageId: string;
   seq: number;
+  providerSwitch?: ProviderSwitch;
   text: string;
   accountId: string;
   author: string;
   attachmentCount: number;
   editable: boolean;
   state: "queued" | "dispatching" | "unknown";
+}
+
+export interface ProviderSwitch {
+  provider: string;
+  model?: string | null;
+  modeId?: string | null;
+  thinkingOptionId?: string | null;
+  featureValues?: Record<string, JsonValue>;
+  providerOptions?: Record<string, JsonValue>;
 }
 
 export interface WithdrawAgentQueueResponse {
@@ -1111,6 +1121,7 @@ export interface WithdrawAgentQueueResponsePayload {
   requestId: string;
   agentId: string;
   messageId: string;
+  providerSwitch?: ProviderSwitch;
   text: string;
   images?: Array<ImageAttachment>;
   attachments?: Array<AgentAttachment>;
@@ -1142,6 +1153,18 @@ export interface ReopenAgentQueueResponse {
 export interface ReopenAgentQueueResponsePayload {
   requestId: string;
   agentId: string;
+  error: string | null;
+}
+
+export interface SwitchAgentProviderResponse {
+  type: "agent.provider.switch.response";
+  payload: SwitchAgentProviderResponsePayload;
+}
+
+export interface SwitchAgentProviderResponsePayload {
+  requestId: string;
+  agentId: string;
+  messageId: string;
   error: string | null;
 }
 
@@ -1474,6 +1497,7 @@ export interface AdmitAgentQueueRequest {
   requestId: string;
   agentId: string;
   messageId: string;
+  providerSwitch?: ProviderSwitch;
   text: string;
   images?: Array<ImageAttachment>;
   attachments?: Array<AgentAttachment>;
@@ -1509,6 +1533,15 @@ export interface ReopenAgentQueueRequest {
   revision: number;
 }
 
+export interface SwitchAgentProviderRequest {
+  type: "agent.provider.switch.request";
+  requestId: string;
+  agentId: string;
+  messageId: string;
+  providerSwitch: ProviderSwitch;
+  interrupt: boolean;
+}
+
 export interface GetMessageDeliveryRequest {
   type: "agent.message.get_delivery.request";
   requestId: string;
@@ -1526,15 +1559,6 @@ export interface SendAgentMessageRequest {
   activeTurnBehavior?: ActiveTurnBehavior;
   images?: Array<ImageAttachment>;
   attachments?: Array<AgentAttachment>;
-}
-
-export interface ProviderSwitch {
-  provider: string;
-  model?: string | null;
-  modeId?: string | null;
-  thinkingOptionId?: string | null;
-  featureValues?: Record<string, JsonValue>;
-  providerOptions?: Record<string, JsonValue>;
 }
 
 export interface WaitForFinishRequest {
@@ -8493,6 +8517,14 @@ const __contract: __ProtocolContract = {
           },
         },
         {
+          "name": "providerSwitch",
+          "type": {
+            "kind": "ref",
+            "name": "ProviderSwitch",
+          },
+          "optional": true,
+        },
+        {
           "name": "text",
           "type": {
             "kind": "string",
@@ -8537,6 +8569,68 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "ProviderSwitch": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "provider",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "model",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "nullable": true,
+        },
+        {
+          "name": "modeId",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "nullable": true,
+        },
+        {
+          "name": "thinkingOptionId",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+          "nullable": true,
+        },
+        {
+          "name": "featureValues",
+          "type": {
+            "kind": "record",
+            "keys": {
+              "kind": "string",
+            },
+            "values": {
+              "kind": "json",
+            },
+          },
+          "optional": true,
+        },
+        {
+          "name": "providerOptions",
+          "type": {
+            "kind": "record",
+            "keys": {
+              "kind": "string",
+            },
+            "values": {
+              "kind": "json",
+            },
+          },
+          "optional": true,
+        },
+      ],
+    },
     "WithdrawAgentQueueResponse": {
       "kind": "object",
       "fields": [
@@ -8578,6 +8672,14 @@ const __contract: __ProtocolContract = {
             "kind": "string",
             "minLength": 1,
           },
+        },
+        {
+          "name": "providerSwitch",
+          "type": {
+            "kind": "ref",
+            "name": "ProviderSwitch",
+          },
+          "optional": true,
         },
         {
           "name": "text",
@@ -9098,6 +9200,55 @@ const __contract: __ProtocolContract = {
         },
         {
           "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+      ],
+    },
+    "SwitchAgentProviderResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.provider.switch.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "SwitchAgentProviderResponsePayload",
+          },
+        },
+      ],
+    },
+    "SwitchAgentProviderResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "messageId",
           "type": {
             "kind": "string",
           },
@@ -10650,6 +10801,14 @@ const __contract: __ProtocolContract = {
           },
         },
         {
+          "name": "providerSwitch",
+          "type": {
+            "kind": "ref",
+            "name": "ProviderSwitch",
+          },
+          "optional": true,
+        },
+        {
           "name": "text",
           "type": {
             "kind": "string",
@@ -10815,6 +10974,52 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "SwitchAgentProviderRequest": {
+      "kind": "object",
+      "unknownKeys": "strict",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.provider.switch.request",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "messageId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "providerSwitch",
+          "type": {
+            "kind": "ref",
+            "name": "ProviderSwitch",
+          },
+        },
+        {
+          "name": "interrupt",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+      ],
+    },
     "GetMessageDeliveryRequest": {
       "kind": "object",
       "fields": [
@@ -10915,68 +11120,6 @@ const __contract: __ProtocolContract = {
             "items": {
               "kind": "ref",
               "name": "AgentAttachment",
-            },
-          },
-          "optional": true,
-        },
-      ],
-    },
-    "ProviderSwitch": {
-      "kind": "object",
-      "fields": [
-        {
-          "name": "provider",
-          "type": {
-            "kind": "string",
-            "minLength": 1,
-          },
-        },
-        {
-          "name": "model",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "nullable": true,
-        },
-        {
-          "name": "modeId",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "nullable": true,
-        },
-        {
-          "name": "thinkingOptionId",
-          "type": {
-            "kind": "string",
-          },
-          "optional": true,
-          "nullable": true,
-        },
-        {
-          "name": "featureValues",
-          "type": {
-            "kind": "record",
-            "keys": {
-              "kind": "string",
-            },
-            "values": {
-              "kind": "json",
-            },
-          },
-          "optional": true,
-        },
-        {
-          "name": "providerOptions",
-          "type": {
-            "kind": "record",
-            "keys": {
-              "kind": "string",
-            },
-            "values": {
-              "kind": "json",
             },
           },
           "optional": true,
@@ -13136,6 +13279,7 @@ const __contract: __ProtocolContract = {
     "agent.queue.withdraw.response": "WithdrawAgentQueueResponse",
     "agent.queue.promote.response": "PromoteAgentQueueResponse",
     "agent.queue.reopen.response": "ReopenAgentQueueResponse",
+    "agent.provider.switch.response": "SwitchAgentProviderResponse",
     "agent.message.get_delivery.response": "GetMessageDeliveryResponse",
     "agent.message.send.response": "SendAgentMessageResponseMessage",
     "agent.mode.set.response": "SetAgentModeResponseMessage",
@@ -13171,6 +13315,7 @@ const __contract: __ProtocolContract = {
     "agent.queue.withdraw.request": "WithdrawAgentQueueRequest",
     "agent.queue.promote.request": "PromoteAgentQueueRequest",
     "agent.queue.reopen.request": "ReopenAgentQueueRequest",
+    "agent.provider.switch.request": "SwitchAgentProviderRequest",
     "agent.message.get_delivery.request": "GetMessageDeliveryRequest",
     "agent.message.send.request": "SendAgentMessageRequest",
     "agent.wait_for_finish.request": "WaitForFinishRequest",
@@ -13589,6 +13734,16 @@ export const protocolSchemas = {
       return result.data;
     },
   },
+  "agent.provider.switch.response": {
+    safeParse(input: unknown): ValidationResult<SwitchAgentProviderResponse> {
+      return __safeParse<SwitchAgentProviderResponse>(__contract, "agent.provider.switch.response", input);
+    },
+    parse(input: unknown): SwitchAgentProviderResponse {
+      const result = __safeParse<SwitchAgentProviderResponse>(__contract, "agent.provider.switch.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
   "agent.message.get_delivery.response": {
     safeParse(input: unknown): ValidationResult<GetMessageDeliveryResponse> {
       return __safeParse<GetMessageDeliveryResponse>(__contract, "agent.message.get_delivery.response", input);
@@ -13935,6 +14090,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): ReopenAgentQueueRequest {
       const result = __safeParse<ReopenAgentQueueRequest>(__contract, "agent.queue.reopen.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.provider.switch.request": {
+    safeParse(input: unknown): ValidationResult<SwitchAgentProviderRequest> {
+      return __safeParse<SwitchAgentProviderRequest>(__contract, "agent.provider.switch.request", input);
+    },
+    parse(input: unknown): SwitchAgentProviderRequest {
+      const result = __safeParse<SwitchAgentProviderRequest>(__contract, "agent.provider.switch.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },

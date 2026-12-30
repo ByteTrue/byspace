@@ -193,6 +193,9 @@ export const zhCN: TranslationResources = {
     },
   },
   providerSwitch: {
+    interruptQueued: "中断并立即发送排队的切换消息",
+    now: "立即切换",
+    interrupt: "中断并切换",
     staged: "下一条消息将切换至 {{provider}}",
     cancel: "取消切换",
     failed: "切换至 {{provider}} 失败。编辑或立即发送以重试。",

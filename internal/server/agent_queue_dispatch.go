@@ -156,7 +156,7 @@ func (s *Server) dispatchQueuedPrompt(ctx context.Context, id string) bool {
 	attempt := &queueAttempt{seq: row.Seq}
 	var req sendAgentMessageRequest
 	rec, readErr := s.store.GetAgent(id)
-	if readErr != nil || row.Revoked || json.Unmarshal(row.Sender, &attempt.sender) != nil || json.Unmarshal(row.Content, &req) != nil || req.ProviderSwitch != nil || req.ActiveTurnBehavior != "" || !s.queueSenderAllowed(attempt.sender, rec) {
+	if readErr != nil || row.Revoked || json.Unmarshal(row.Sender, &attempt.sender) != nil || json.Unmarshal(row.Content, &req) != nil || (req.ProviderSwitch != nil && row.Promotion == "steer") || req.ActiveTurnBehavior != "" || !s.queueSenderAllowed(attempt.sender, rec) {
 		err = errors.New("agent queue target unavailable")
 	} else {
 		req.AgentID = id
@@ -168,7 +168,7 @@ func (s *Server) dispatchQueuedPrompt(ctx context.Context, id string) bool {
 	if err == nil {
 		return true
 	}
-	if errors.Is(err, errQueueBusy) || errors.Is(err, store.ErrQueueChanged) || (!attempt.claimed && ctx.Err() != nil) {
+	if !attempt.claimed && (errors.Is(err, errQueueBusy) || errors.Is(err, store.ErrQueueChanged) || ctx.Err() != nil) {
 		return false
 	}
 	epoch := ""

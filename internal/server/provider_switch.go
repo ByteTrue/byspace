@@ -25,6 +25,10 @@ type providerSwitchSelection struct {
 // prepared target has no event subscription and cannot publish or own this chat
 // before the durable commit. An error before commit leaves the original record.
 func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice providerSwitchSelection, interrupt bool, caller string) (*managedAgent, func(), error) {
+	return s.switchProvider(ctx, id, choice, interrupt, caller, nil)
+}
+
+func (s *Server) switchProvider(ctx context.Context, id string, choice providerSwitchSelection, interrupt bool, caller string, queued *queueAttempt) (*managedAgent, func(), error) {
 	provider := strings.TrimSpace(derefOr(choice.Provider, ""))
 	if provider == "" {
 		return nil, nil, errors.New("provider is required")
@@ -42,12 +46,43 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	current := s.agents[id] == old && !old.closing.Load() && old.admittedPrompts == 0 && old.settlingTurns == 0
 	s.mu.Unlock()
 	if !current {
+		if queued != nil {
+			return fail(errQueueBusy)
+		}
 		return fail(errors.New("agent is busy; retry the provider switch"))
 	}
 	if agentlabels.IsChiefSession(old.recordSnapshot().Labels) {
 		return fail(errors.New("Chief sessions cannot switch providers"))
 	}
+	turn, _ := old.session.ActiveTurn()
+	running := turn != "" || old.session.Status() == "running"
+	if queued != nil {
+		if (running && !interrupt) || len(old.session.PendingPermissions()) > 0 {
+			return fail(errQueueBusy)
+		}
+		if err := s.store.ClaimQueuedPrompt(id, queued.seq, s.epoch); err != nil {
+			return fail(err)
+		}
+		queued.claimed = true
+	} else {
+		q, err := s.store.ReadAgentQueue(id)
+		if err != nil {
+			return fail(err)
+		}
+		if len(q.Items) > 0 {
+			return fail(errors.New("finish or withdraw queued messages before switching providers"))
+		}
+	}
+	if len(old.session.PendingPermissions()) > 0 {
+		return fail(errors.New("resolve pending permissions before switching providers"))
+	}
+	if running && !interrupt {
+		return fail(errors.New("provider switch requires an idle agent or explicit interrupt"))
+	}
 	if old.recordSnapshot().Provider == provider {
+		if running {
+			return fail(errors.New("wait until idle before changing current provider settings"))
+		}
 		if err := s.applyQueuedSwitchSettings(ctx, old, choice, caller); err != nil {
 			return fail(err)
 		}
@@ -56,11 +91,8 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 		s.mu.Unlock()
 		return old, release, nil
 	}
-	// Never reinterpret steer as permission to move a running conversation.
-	if (old.session.Status() == "running") && !interrupt {
-		return fail(errors.New("provider switch requires an idle agent or explicit interrupt"))
-	}
-	change, err := s.beginTurnTransition(ctx, old, false)
+	// Reserve the transition without interrupting until the target is ready.
+	change, err := s.beginTurnTransition(ctx, old, true)
 	if err != nil {
 		return fail(err)
 	}
@@ -89,23 +121,7 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 		target.Config.MCPServers = rec.Config.MCPServers
 		target.Config.Env = rec.Config.Env
 	}
-	rows := freezeProviderSegment(dedupeSubmittedPrompts(visibleTimelineEntries(old.session.Timeline())))
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	history := &store.ProviderHistory{}
-	if rec.ProviderHistory != nil {
-		history.Previous = rec.ProviderHistory.Previous
-	}
-	history.Previous = append(history.Previous, store.PreviousProviderSession{Provider: rec.Provider, Persistence: rec.Persistence, SwitchedAt: now})
-	history.ContextPending = true
-	history.Context = buildSwitchContext(rows, rec.Provider, target.Provider)
-	history.Prefix = append(history.Prefix, rows...)
-	seq := 1
-	if len(rows) > 0 {
-		seq = timelineSeqEndOf(rows[len(rows)-1]) + 1
-	}
-	marker := sdk.TimelineEntry{Seq: seq, Timestamp: now, Item: sdk.TimelineItem{Type: "custom_message", CustomType: "byspace-provider-switch", Display: true, Content: fmt.Sprintf("Switched from %s to %s", rec.Provider, target.Provider), Details: map[string]any{"fromProvider": rec.Provider, "toProvider": target.Provider}}}
-	history.Prefix = append(history.Prefix, marker)
-	history.Snapshot = history.Prefix
+	history := switchHistory(rec, provider, old.session.Timeline())
 	target.ProviderHistory = history
 	sess, target, err := s.prepareAgentSession(target)
 	if err != nil {
@@ -121,6 +137,33 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	}
 	if state == nil || (state.SessionID == "" && state.SessionFile == "") {
 		return failPrepared(fmt.Errorf("target provider did not expose a resumable session"))
+	}
+	if err := ctx.Err(); err != nil {
+		return failPrepared(err)
+	}
+	if len(old.session.PendingPermissions()) > 0 {
+		return failPrepared(errors.New("resolve pending permissions before switching providers"))
+	}
+	if session, ok := requestSessionContextFrom(ctx); ok && !s.accessCurrent(session) {
+		return failPrepared(errors.New("provider switch access changed"))
+	}
+	if queued != nil && !s.queueSenderAllowed(queued.sender, &rec) {
+		return failPrepared(errors.New("queue authority changed"))
+	}
+	if running && interrupt {
+		if err := old.interruptTurn(ctx); err != nil {
+			return failPrepared(err)
+		}
+	}
+	// Preparation can overlap streaming. Preserve the source tail that arrived
+	// while the target was starting, including the final interruption event.
+	if running {
+		if err := s.waitSwitchSettlement(ctx, old, id); err != nil {
+			return failPrepared(err)
+		}
+		history = switchHistory(old.recordSnapshot(), provider, old.session.Timeline())
+		target.ProviderHistory = history
+		sess.SeedTimeline(history.Prefix)
 	}
 	target = recordWithProviderState(target, state)
 	// Finish the source snapshot before it loses ownership. No old native session
@@ -194,6 +237,54 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	s.broadcastAgentUpdate(target)
 	s.broadcastSessionMsg("agent.timeline.replacement", map[string]any{"agentId": id, "epoch": s.epoch})
 	return next, release, nil
+}
+
+// Abort can acknowledge before the terminal callback persists the source
+// and publishes its settlement. Keep the transition reserved until both finish.
+func (s *Server) waitSwitchSettlement(ctx context.Context, old *managedAgent, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		turn, _ := old.turns.lookup("")
+		s.mu.Lock()
+		current := s.agents[id] == old && !old.closing.Load()
+		settled := old.settlingTurns == 0 && turn.state != turnRunning
+		s.mu.Unlock()
+		if !current {
+			return errSessionChanged
+		}
+		if settled {
+			return old.drainFinalUsage(ctx)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func switchHistory(rec store.AgentRecord, provider string, timeline []sdk.TimelineEntry) *store.ProviderHistory {
+	rows := freezeProviderSegment(dedupeSubmittedPrompts(visibleTimelineEntries(timeline)))
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	history := &store.ProviderHistory{}
+	if rec.ProviderHistory != nil {
+		history.Previous = rec.ProviderHistory.Previous
+	}
+	history.Previous = append(history.Previous, store.PreviousProviderSession{Provider: rec.Provider, Persistence: rec.Persistence, SwitchedAt: now})
+	history.ContextPending = true
+	history.Context = buildSwitchContext(rows, rec.Provider, provider)
+	history.Prefix = append(history.Prefix, rows...)
+	seq := 1
+	if len(rows) > 0 {
+		seq = timelineSeqEndOf(rows[len(rows)-1]) + 1
+	}
+	marker := sdk.TimelineEntry{Seq: seq, Timestamp: now, Item: sdk.TimelineItem{Type: "custom_message", CustomType: "byspace-provider-switch", Display: true, Content: fmt.Sprintf("Switched from %s to %s", rec.Provider, provider), Details: map[string]any{"fromProvider": rec.Provider, "toProvider": provider}}}
+	history.Prefix = append(history.Prefix, marker)
+	history.Snapshot = history.Prefix
+	return history
 }
 
 // Both commit and compensation replace only provider-owned fields. Other

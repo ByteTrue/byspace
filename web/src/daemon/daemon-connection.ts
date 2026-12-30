@@ -1496,11 +1496,17 @@ export interface AgentClient {
     targetAgentId: string,
     action: "add" | "remove" | "get",
   ): Promise<boolean>;
+  switchAgentProvider(
+    agentId: string,
+    messageId: string,
+    providerSwitch: NonNullable<SendMessageOptions["providerSwitch"]>,
+    interrupt: boolean,
+  ): Promise<void>;
   admitQueuedMessage(
     agentId: string,
     messageId: string,
     text: string,
-    options?: Pick<SendMessageOptions, "images" | "attachments">,
+    options?: Pick<SendMessageOptions, "images" | "attachments" | "providerSwitch">,
   ): Promise<number>;
   setChangeWatch(agentId: string, number: number, enabled: boolean): Promise<void>;
   listAgentQueue(agentId: string): Promise<CorrelatedResponsePayload<"agent.queue.list.response">>;
@@ -5068,15 +5074,40 @@ class DaemonConnectionImpl
 
   // The caller owns messageId before sending. Lost replies permit a receipt
   // lookup only, including when the original socket has already disappeared.
+  async switchAgentProvider(
+    agentId: string,
+    messageId: string,
+    providerSwitch: NonNullable<SendMessageOptions["providerSwitch"]>,
+    interrupt: boolean,
+  ) {
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "agent.provider.switch.request",
+        agentId,
+        messageId,
+        providerSwitch,
+        interrupt,
+      },
+      responseType: "agent.provider.switch.response",
+    }).catch((cause: unknown) => {
+      if (cause instanceof DaemonRpcError) throw cause;
+      throw new DeliveryUnconfirmedError(cause);
+    });
+    if (payload.agentId !== agentId || payload.messageId !== messageId)
+      throw new DeliveryUnconfirmedError("Unexpected switch receipt");
+    if (payload.error) throw new Error(payload.error);
+  }
+
   async admitQueuedMessage(
     agentId: string,
     messageId: string,
     text: string,
-    options?: Pick<SendMessageOptions, "images" | "attachments">,
+    options?: Pick<SendMessageOptions, "images" | "attachments" | "providerSwitch">,
   ) {
     const payload = await this.sendCorrelatedSessionRequest({
       message: {
         type: "agent.queue.admit.request",
+        ...(options?.providerSwitch ? { providerSwitch: options.providerSwitch } : {}),
         agentId,
         messageId,
         text,
@@ -9007,6 +9038,7 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
     buildAgentForkContext: (...args) => connection.buildAgentForkContext(...args),
     getMessageReceipt: (...args) => connection.getMessageReceipt(...args),
     updateAgentSubscription: (...args) => connection.updateAgentSubscription(...args),
+    switchAgentProvider: (...args) => connection.switchAgentProvider(...args),
     admitQueuedMessage: (...args) => connection.admitQueuedMessage(...args),
     setChangeWatch: (...args) => connection.setChangeWatch(...args),
     listAgentQueue: (...args) => connection.listAgentQueue(...args),

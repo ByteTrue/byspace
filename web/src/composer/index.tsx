@@ -655,7 +655,9 @@ function QueuedMessageRow({
           size="icon"
           type="button"
           onClick={handleSendNow}
-          aria-label={sendNowLabel}
+          aria-label={
+            item.shared?.providerSwitch ? t("providerSwitch.interruptQueued") : sendNowLabel
+          }
         >
           {item.pending || item.shared?.state === "dispatching" ? (
             <Spinner />
@@ -1543,8 +1545,9 @@ function ComposerContentImpl({
   const queueMessage = useCallback(
     (queuedMessage: string, queuedAttachments: ComposerAttachment[]) => {
       const providerSwitch = captureProviderSwitch(serverId, agentId);
-      if (!providerSwitch && !onSubmitMessage) {
-        admit(queuedMessage, queuedAttachments);
+      if (!onSubmitMessage) {
+        admit(queuedMessage, queuedAttachments, providerSwitch);
+        if (providerSwitch) settleProviderSwitch(serverId, agentId, providerSwitch);
       } else {
         const result = queueComposerMessage({
           agentId,
@@ -2256,21 +2259,28 @@ function ComposerContentImpl({
   const editShared = useCallback(
     (id: string) => {
       const unchanged = captureDraft?.();
+      const staged = captureProviderSwitch(serverId, agentId);
       void act(id, async (agent, current) => {
         const row = await agent.withdrawQueuedMessage(agentId, id);
         const restored = await restoreQueueAttachments(row);
-        if (!current() || unchanged?.() === false) {
+        if (
+          !current() ||
+          unchanged?.() === false ||
+          captureProviderSwitch(serverId, agentId) !== staged
+        ) {
           setRetries((items) => [
             ...items,
             {
               id: generateMessageId(),
               message: row.text,
+              providerSwitch: row.providerSwitch,
               attachments: restored,
               error: t("composer.attachments.withdrawn"),
             },
           ]);
           return;
         }
+        useProviderSwitch.getState().stage(serverId, agentId, row.providerSwitch ?? null);
         replaceUserInput(row.text);
         setSelectedAttachments(restored);
         focusInput();
@@ -2279,6 +2289,7 @@ function ComposerContentImpl({
     [
       act,
       agentId,
+      serverId,
       captureDraft,
       focusInput,
       replaceUserInput,
@@ -2291,13 +2302,16 @@ function ComposerContentImpl({
     () =>
       renderQueueTrack({
         queuedMessages: [
-          ...(queue?.items ?? []).map((shared) => ({
+          ...(queue?.items ?? []).map((shared, index) => ({
+            providerSwitch: shared.providerSwitch,
             id: shared.messageId,
             text: shared.text,
             attachments: [],
             shared,
             pending: queuePending.has(shared.messageId),
-            heldByHost: queue?.held,
+            heldByHost:
+              queue?.held ||
+              (index > 0 && queue?.items.slice(0, index + 1).some((row) => !!row.providerSwitch)),
           })),
           ...queuedMessages,
         ],
@@ -2316,7 +2330,10 @@ function ComposerContentImpl({
               await agent.promoteQueuedMessage(
                 agentId,
                 id,
-                appSettings.sendBehavior === "interrupt" ? "interrupt" : "steer",
+                (queue?.items[0]?.messageId === id && queue.items[0].providerSwitch) ||
+                  appSettings.sendBehavior === "interrupt"
+                  ? "interrupt"
+                  : "steer",
               );
             }),
         },
