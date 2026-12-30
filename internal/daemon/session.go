@@ -15,6 +15,10 @@ import (
 
 // A physical connection, never clientId, owns the writer, liveness and subscriptions.
 type peer struct {
+	pushToken                  string
+	renewAfter                 time.Time
+	presence                   presence
+	notices                    map[string]bool
 	browser                    *browserCall
 	boundedTimeline, rewindOps bool
 	uploads                    map[string]*pendingFile
@@ -79,6 +83,7 @@ func (a *access) serverInfo(p *peer) result {
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,
 		"features": result{
+			"pushTokenRevocation": true, "pushNotificationPreferences": true,
 			"mcpServer": true, "mcpServerOAuth": true,
 			"liveHeartbeats": true, "backgroundAgents": true, "providerSubagents": true, "providerSubagentArchive": true, "agentDetach": true, "daemonToolsConfig": true, "skillManagement": true, "agentProfiles": true, "metadataGenerationInstructions": true, "defaultSystemPrompt": true,
 			"workspaceScriptTunnels": true, "tunnelProviders": true, "workspaceSetupRun": true, "workspaceSetupObservation": true, "workspaceScriptManagement": true,
@@ -299,6 +304,26 @@ func (a *access) serve(p *peer) {
 }
 
 func (a *access) dispatch(p *peer, r AccessRequest) {
+	if r.Type == "register_push_token" {
+		a.registerPhone(p, r)
+		return
+	}
+	if r.Type == "client_heartbeat" {
+		a.renewPhone(p)
+		at, err := time.Parse(time.RFC3339Nano, r.LastActivityAt)
+		if err == nil {
+			if now := time.Now(); at.After(now) {
+				at = now
+			}
+			p.presence = presence{at, r.AppVisible, r.FocusedAgentID, r.FocusedTerminalID}
+			if r.AppVisible && r.FocusedTerminalID != "" && a.caller(p).can("workspace.read") {
+				if h := a.terminals[r.FocusedTerminalID]; h != nil && h.Acknowledge() {
+					a.terminalsChanged()
+				}
+			}
+		}
+		return
+	}
 	if r.RequestID == "" {
 		return
 	}
@@ -308,6 +333,9 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 	var err error
 	response := strings.TrimSuffix(r.Type, ".request") + ".response"
 	switch r.Type {
+	case "push.unregister.request":
+		data = result{}
+		err = a.unregisterPhone(p, strings.TrimSpace(r.Token))
 	case "hosts.list.request":
 		if !caller.can("daemon.read") {
 			err = denied
@@ -360,6 +388,9 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 			targets = append(targets, other)
 		}
 		if err != nil {
+			break
+		}
+		if err = a.evictPhones(caller, r); err != nil {
 			break
 		}
 		p.emit(response, result{"requestId": r.RequestID, "evicted": len(targets)})
@@ -435,6 +466,7 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 		delete(p.subscriptions, r.SubscriptionID)
 		delete(p.reviews, r.SubscriptionID)
 		delete(p.events, r.SubscriptionID)
+		delete(p.notices, r.SubscriptionID)
 		delete(p.workspaceViews, r.SubscriptionID)
 		data = result{"subscriptionId": r.SubscriptionID}
 	case "session.events.set_subscription.request":
@@ -444,7 +476,14 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 		}
 		data = result{}
 		p.subscribe(data, "events")
-		p.events[data["subscriptionId"].(string)] = r.Events
+		id := data["subscriptionId"].(string)
+		p.events[id] = r.Events
+		if r.Notifications {
+			if p.notices == nil {
+				p.notices = make(map[string]bool)
+			}
+			p.notices[id] = true
+		}
 	default:
 		data, err = a.command(caller, r)
 		if err == nil && r.Type == "access.accounts.list.request" && r.Observe {

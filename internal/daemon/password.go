@@ -111,6 +111,7 @@ func (a *access) replacePassword(hash string, keep *peer) int {
 		return 0
 	}
 	a.password = hash
+	a.db.Exec("DELETE FROM phones WHERE credential='' AND password_epoch<>?", digest(hash))
 	a.revokeSchedules()
 	count := 0
 	for p := range a.peers {

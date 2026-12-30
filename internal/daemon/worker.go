@@ -66,6 +66,11 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 	if err := acl.identity(); err != nil {
 		return err
 	}
+	// Sending previews outside this daemon requires host opt-in.
+	if os.Getenv("BYSPACE_ENABLE_EXPO_PUSH") == "1" {
+		stopPush := acl.startPush(ctx, "https://exp.host/--/api/v2/push/send")
+		defer stopPush()
+	}
 	acl.restoreTerminals()
 	relayCtx, stopRelay := context.WithCancel(ctx)
 	defer stopRelay()
