@@ -139,6 +139,10 @@ func main() {
 			}
 
 			blocks := req.Params["input"].([]any)
+			if len(blocks) == 4 && blocks[0].(obj)["text"] == "review" && strings.Contains(blocks[1].(obj)["text"].(string), "Base: trunk\n\nComment 1: app/example.txt:new:1\nexplain\n@@ -1 +1 @@\n>  -  1 +two") && strings.HasPrefix(blocks[2].(obj)["text"].(string), "GitLab MR !15: Demo") && blocks[3].(obj)["text"] == "Workspace file: app/example.txt" {
+				enc.Encode(obj{"id": req.ID, "error": obj{"code": -32602, "message": "Review received"}})
+				continue
+			}
 			if len(blocks) > 1 && !strings.HasPrefix(blocks[0].(obj)["text"].(string), "<chat-history-summary>") {
 				return
 			}

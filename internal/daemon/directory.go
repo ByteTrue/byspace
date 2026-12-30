@@ -14,6 +14,7 @@ import (
 )
 
 type directoryRequest struct {
+	autoMergedURL       string
 	iconSource          avatarSource
 	WorktreePath, Scope string
 	RepoRoot            string
