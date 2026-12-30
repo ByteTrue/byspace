@@ -42,6 +42,9 @@ func agentCommand(ctx context.Context, o options) (result, error) {
 	default:
 		return nil, errors.New("INVALID_OPTIONS: unknown agent command")
 	}
+	return sessionCommand(ctx, o, request)
+}
+func sessionCommand(ctx context.Context, o options, request result) (result, error) {
 	status, e := daemon.Status(ctx, o.home)
 	if e != nil {
 		return nil, e
@@ -87,6 +90,9 @@ func agentCommand(ctx context.Context, o options) (result, error) {
 			}
 		}
 	}
+	if o.cmd == "schedule" || o.cmd == "heartbeat" {
+		return scheduleResponse(o, request, call)
+	}
 	out, e := call(request)
 	if e != nil || o.args[0] != "send" {
 		return out, e
@@ -97,7 +103,7 @@ func agentCommand(ctx context.Context, o options) (result, error) {
 		return out, nil
 	}
 	for !o.noWait {
-		state, err := call(result{"type": "fetch_agent_request", "requestId": rand.Text(), "agentId": id})
+		state, err := call(result{"type": "fetch_agent_request", "requestId": rand.Text(), "agentId": request["agentId"]})
 		if err != nil {
 			return nil, err
 		}

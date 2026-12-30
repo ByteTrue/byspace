@@ -93,6 +93,10 @@ func parse(args []string) (options, error) {
 	for len(args) > 0 {
 		a := args[0]
 		args = args[1:]
+		if len(o.args) > 0 && (o.args[0] == "schedule" || o.args[0] == "heartbeat") && a != "--home" && a != "--host" && a != "--timeout" && a != "--json" {
+			o.args = append(o.args, a)
+			continue
+		}
 		switch a {
 		case "--cwd", "--workspace", "--profile", "--name", "--start", "--end":
 			if len(o.args) == 0 || (o.args[0] != "terminal" && o.args[0] != "script") || len(args) == 0 {
@@ -250,6 +254,9 @@ func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
+	if o.cmd == "schedule" || o.cmd == "heartbeat" {
+		return scheduleCommand(ctx, o)
+	}
 	if o.cmd == "script" {
 		return runScript(ctx, o)
 	}

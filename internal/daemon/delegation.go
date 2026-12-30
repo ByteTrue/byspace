@@ -27,6 +27,9 @@ func (r *agentRun) approvedTool(p *peer, m codexMessage) bool {
 	if !r.allowed[name] || !r.permitsTool(name) {
 		return r.toolReply(m, nil, "Tool no longer allowed")
 	}
+	if scheduleOps[name] != "" {
+		return r.scheduleTool(p, m, name, args)
+	}
 	a := r.a
 	id := str(r.agent["id"])
 	switch name {

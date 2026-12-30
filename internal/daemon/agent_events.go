@@ -162,6 +162,7 @@ func (r *agentRun) accept(m codexMessage) bool {
 			ev["usage"] = s["lastUsage"]
 		}
 		if turn["status"] == "interrupted" {
+			r.interrupted = true
 			ev["type"], ev["reason"] = "turn_canceled", "Interrupted"
 		}
 		s["status"], s["lastSettledTurnId"], s["activeTurn"], s["pendingPermissions"] = "idle", turn["id"], nil, []result{}

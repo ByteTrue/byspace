@@ -13,6 +13,17 @@ type sessionTool struct {
 }
 
 var sessionTools = map[string]sessionTool{
+	"create_heartbeat":         {"Schedule a temporary prompt on this agent after approval.", []string{"cron", "prompt"}, []string{"name", "timezone", "maxRuns", "expiresIn"}},
+	"delete_heartbeat":         {"Delete a heartbeat on this agent.", []string{"id"}, nil},
+	"create_schedule":          {"Schedule a new read-only session in this local project after approval.", []string{"cron", "prompt"}, []string{"name", "timezone", "maxRuns", "expiresIn", "provider", "cwd", "isolation", "archiveOnFinish"}},
+	"update_schedule":          {"Update a schedule in this project.", []string{"id"}, []string{"cron", "prompt", "name", "timezone", "maxRuns", "expiresIn", "clearExpires", "provider", "model", "cwd", "archiveOnFinish"}},
+	"list_schedules":           {"List schedules in this project.", nil, nil},
+	"inspect_schedule":         {"Inspect a schedule.", []string{"id"}, nil},
+	"pause_schedule":           {"Pause a schedule.", []string{"id"}, nil},
+	"resume_schedule":          {"Resume a schedule.", []string{"id"}, nil},
+	"delete_schedule":          {"Delete a schedule.", []string{"id"}, nil},
+	"schedule_logs":            {"Read schedule logs.", []string{"id"}, nil},
+	"run_schedule_once":        {"Run an approved schedule now.", []string{"id"}, nil},
 	"browser_snapshot":         {"List opt-in test controls on one visible workspace test tab.", nil, []string{"browserId"}},
 	"browser_screenshot":       {"Request a visible test-page screenshot from the local user.", nil, []string{"browserId"}},
 	"browser_fill":             {"Fill one marked text input on a visible test page.", []string{"ref", "value"}, []string{"browserId"}},
@@ -30,9 +41,11 @@ var sessionTools = map[string]sessionTool{
 
 func toolArgument(key string) result {
 	switch key {
+	case "maxRuns":
+		return result{"type": "integer", "minimum": 1}
 	case "limit":
 		return result{"type": "integer", "minimum": 1, "maximum": 100}
-	case "subscribe", "background", "detached", "includeBackground", "includeArchived":
+	case "archiveOnFinish", "clearExpires", "subscribe", "background", "detached", "includeBackground", "includeArchived":
 		return result{"type": "boolean"}
 	case "settings":
 		return result{"type": "object", "properties": result{"modeId": result{"type": "string", "enum": []string{"read-only"}}, "systemPrompt": result{"type": "string"}, "thinkingOptionId": result{"type": "string"}}, "additionalProperties": false}
@@ -63,7 +76,7 @@ func (t sessionTool) valid(args result) bool {
 		switch toolArgument(k)["type"] {
 		case "integer":
 			n, ok := v.(float64)
-			if !ok || n < 1 || n > 100 || n != float64(int(n)) {
+			if !ok || n < 1 || k == "limit" && n > 100 || n != float64(int(n)) {
 				return false
 			}
 		case "string":
@@ -103,7 +116,12 @@ func (r *agentRun) permitsTool(name string) bool {
 	}
 	tool := object(a.clientSettings["tools"])
 	group := "orchestration"
-	if strings.HasPrefix(name, "browser_") {
+	if scheduleOps[name] != "" {
+		group = "schedules"
+		if !active.can("automation.manage") || !r.owner.can("automation.manage") || !strings.HasSuffix(name, "heartbeat") && (!active.can("workspace.manage") || !r.owner.can("workspace.manage")) {
+			return false
+		}
+	} else if strings.HasPrefix(name, "browser_") {
 		group = "browser"
 	}
 	if tool["enabled"] != true || object(tool["groups"])[group] != true {
