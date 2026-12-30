@@ -49,17 +49,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev libxss-dev
       - run: npm ci --no-audit --no-fund
-      - run: go generate ./internal/web
-      - run: node export.mjs
-        working-directory: internal/desktop
+      - run: npm run build:desktop
+      - run: npm run test:entry
       - run: node scripts/check-byspace-notices.mjs
-      - run: go build -tags desktop,production -trimpath -ldflags="-s -w" -o byspace.exe ./cmd/byspace
       - run: node --test internal/desktop/{guest,preload}.test.mjs
       - run: go test -tags desktop,production -count=1 -timeout=25m ./internal/... ./cmd/byspace
       - if: runner.os == 'Linux'
         run: |
           ./node_modules/.bin/playwright install --with-deps chromium
-          node internal/web/journey.mjs ./byspace.exe "$RUNNER_TEMP/byspace-web"
+          node internal/web/journey.mjs ./build/byspace "$RUNNER_TEMP/byspace-web"
 
   # Check the native JS bundles separately from device and OS acceptance.
   mobile:

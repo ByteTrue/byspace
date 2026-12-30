@@ -1699,6 +1699,8 @@ test("BySpace acceptance is manual, read-only and checks target architectures", 
     assert.ok(source.includes(target), target);
   }
   assert.doesNotMatch(source, /darwin\/amd64/);
+  assert.match(source, /npm run build:desktop/);
+  assert.match(source, /npm run test:entry/);
   assert.match(source, /internal\/web\/journey.mjs/);
   assert.match(source, /BYSPACE_FDROID_BUILD/);
 });
