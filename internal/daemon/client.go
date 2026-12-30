@@ -43,6 +43,7 @@ func Access(ctx context.Context, home string, message AccessRequest) (result, er
 	if err != nil {
 		return nil, err
 	}
+	defer acl.db.Close()
 	data = acl.owner(message)
 	if message, ok := data["error"].(string); ok {
 		return nil, errors.New(message)
