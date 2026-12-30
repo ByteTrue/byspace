@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/base64"
 	"encoding/json"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -27,6 +28,14 @@ func TestRelaySettingsFromDevice(t *testing.T) {
 	}
 }
 
+// The configuration tests need a real, isolated address but no live
+// data sessions. Use a local HTTP endpoint that declines upgrades.
+func unavailableRelay(t *testing.T) string {
+	server := httptest.NewServer(nil)
+	t.Cleanup(server.Close)
+	return server.Listener.Addr().String()
+}
+
 func TestRelayChangeAndPairing(t *testing.T) {
 	f, addr := startPrivate(t)
 	owner, info := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
@@ -34,7 +43,7 @@ func TestRelayChangeAndPairing(t *testing.T) {
 		req["type"] = "daemon.relay.set.request"
 		return rpc(t, owner, req, "daemon.relay.set.response")["relay"].(record)
 	}
-	s := change(record{"endpoint": "ws://127.0.0.1:1/ws", "publicEndpoint": "wss://LOCALHOST:4443/"})
+	s := change(record{"endpoint": "ws://" + unavailableRelay(t) + "/ws", "publicEndpoint": "wss://LOCALHOST:4443/"})
 	if s["useTls"] != false || s["publicUseTls"] != true || s["publicEndpoint"] != "localhost:4443" || s["isDefaultEndpoint"] != false {
 		t.Fatal(s)
 	}
@@ -101,7 +110,7 @@ func TestRelayClientConfiguration(t *testing.T) {
 func TestRelayOwnerInviteLinks(t *testing.T) {
 	f, addr := startPrivate(t)
 	owner, info := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
-	rpc(t, owner, record{"type": "daemon.relay.set.request", "endpoint": "127.0.0.1:1", "publicEndpoint": "https://localhost:9443", "enabled": true}, "daemon.relay.set.response")
+	rpc(t, owner, record{"type": "daemon.relay.set.request", "endpoint": unavailableRelay(t), "publicEndpoint": "https://localhost:9443", "enabled": true}, "daemon.relay.set.response")
 	invitation := f.ok("access", "invite", "--account", "Visitor")
 	links := invitation["links"].(record)
 	app, _ := links["app"].(string)
