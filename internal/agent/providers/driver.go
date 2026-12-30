@@ -152,6 +152,7 @@ func ResolveProviderCommand(ctx context.Context, command string) string {
 
 // LaunchConfig holds the parameters needed to start any provider session.
 type LaunchConfig struct {
+	CodexSource string // Set only after checking the native setup lease.
 	// NoSession starts a provider session without writing or resuming native conversation history.
 	NoSession       bool
 	Provider        string

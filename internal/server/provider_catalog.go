@@ -210,11 +210,22 @@ func (s *Server) discoveredProviderCatalog(ctx context.Context, id, cwd string) 
 }
 
 func (s *Server) providerLaunchConfig(id string, config map[string]any, cwd string) providers.LaunchConfig {
-	return providers.LaunchConfig{
+	launch := providers.LaunchConfig{
 		Provider: id, ProviderConfig: config, HomeDir: s.homeDir, Cwd: cwd,
 		PiCommand: s.piCommand, PiSessionDir: s.piSessionDir,
 		Env: s.agentEnvForConfig(store.AgentRecord{Provider: id}, "", os.Environ(), config),
 	}
+	if s.store != nil && (id == "codex" || config["extends"] == "codex") {
+		if setup, managed, err := s.store.ReadCodexSetup(id); err == nil && setup.Revision != "empty" {
+			home := setup.Path
+			if setup.Mode == "managed" {
+				home = managed
+			}
+			applyCodexEnvironment(&launch, setup, home)
+			launch.CodexSource = setup.Source
+		}
+	}
+	return launch
 }
 
 func (s *Server) probeCatalog(ctx context.Context, id string, config map[string]any, cwd string) providers.ProviderCatalog {

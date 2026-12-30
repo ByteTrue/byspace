@@ -39,6 +39,9 @@ func (s *ConfigStore) withInstanceConfig(run func(map[string]any) error) error {
 }
 
 func instanceBase(config map[string]any, id string) string {
+	if id == "codex" {
+		return "codex"
+	}
 	entries, _ := config["providers"].(map[string]any)
 	entry, _ := entries[id].(map[string]any)
 	base, _ := entry["extends"].(string)
@@ -49,12 +52,18 @@ func instanceBase(config map[string]any, id string) string {
 }
 
 func (s *ConfigStore) ProviderInstance(id string) (ProviderInstance, error) {
+	return s.providerInstance(id, nil)
+}
+func (s *ConfigStore) providerInstance(id string, guard func(map[string]any) bool) (ProviderInstance, error) {
 	if !instanceID.MatchString(id) {
 		return ProviderInstance{}, errInstance
 	}
 	var result ProviderInstance
 	err := s.withInstanceConfig(func(disk map[string]any) error {
 		base := instanceBase(daemonConfigFromDisk(disk), id)
+		if guard != nil && !guard(disk) {
+			return errInstance
+		}
 		if base == "" {
 			return errInstance
 		}
@@ -194,6 +203,11 @@ func (s *ConfigStore) retireDirectory(id string, owner map[string]any, configura
 	// Only a valid record tied to this exact owner can be erased.
 	if generation, _ := owner["generation"].(string); generation != "" {
 		retireCredential(dir, generation)
+		if owner["base"] == "codex" {
+			if r, err := readCodex(dir, generation); err == nil && r.Revision != "empty" {
+				_ = os.Remove(filepath.Join(dir, ".codex-setup"))
+			}
+		}
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 || entries[0].Name() != ".owner" {

@@ -308,6 +308,7 @@ export interface MutableDaemonConfig {
   terminalDefaultShell?: string | null;
   providerRevision?: string;
   providerBases?: Array<string>;
+  codexSetups?: Record<string, MutableDaemonConfigCodexSetupsValue>;
   providerCredentials?: Record<string, MutableDaemonConfigProviderCredentialsValue>;
   providerOrder?: Array<string>;
   agentProfiles?: Array<AgentProfile>;
@@ -371,6 +372,22 @@ export interface MutableStructuredGenerationProvider {
   model?: string;
   thinkingOptionId?: string;
   [key: string]: unknown;
+}
+
+export interface MutableDaemonConfigCodexSetupsValue {
+  serverId: string;
+  provider: string;
+  generation: string;
+  revision: string;
+  present: boolean;
+  mode: "default" | "managed" | "custom";
+  path: string;
+  share: boolean;
+  source: "cli_login" | "api_key";
+  baseUrl: string;
+  variables: Record<string, string>;
+  login?: string;
+  managed?: string;
 }
 
 export interface MutableDaemonConfigProviderCredentialsValue {
@@ -613,7 +630,7 @@ export interface SetDaemonConfigRequestMessage {
   config: MutableDaemonConfigPatch;
   previousAgentProfiles?: Array<AgentProfile>;
   providerEdit?: SetDaemonConfigRequestMessageProviderEdit;
-  providerCredential?: SetDaemonConfigRequestMessageProviderCredential;
+  providerCredential?: SetDaemonConfigRequestMessageProviderCredentialVariant1 | SetDaemonConfigRequestMessageProviderCredentialVariant2;
 }
 
 export interface MutableDaemonConfigPatch {
@@ -726,7 +743,23 @@ export interface SetDaemonConfigRequestMessageProviderEdit {
   id: string;
 }
 
-export interface SetDaemonConfigRequestMessageProviderCredential {
+export interface SetDaemonConfigRequestMessageProviderCredentialVariant1 {
+  serverId: string;
+  provider: string;
+  generation: string;
+  revision: string;
+  present: boolean;
+  mode: "default" | "managed" | "custom";
+  path: string;
+  share: boolean;
+  source: "cli_login" | "api_key";
+  baseUrl: string;
+  variables: Record<string, string>;
+  value?: string;
+  clear?: boolean;
+}
+
+export interface SetDaemonConfigRequestMessageProviderCredentialVariant2 {
   serverId: string;
   provider: string;
   field: "apiKey";
@@ -2287,6 +2320,20 @@ const __contract: __ProtocolContract = {
           "optional": true,
         },
         {
+          "name": "codexSetups",
+          "type": {
+            "kind": "record",
+            "keys": {
+              "kind": "string",
+            },
+            "values": {
+              "kind": "ref",
+              "name": "MutableDaemonConfigCodexSetupsValue",
+            },
+          },
+          "optional": true,
+        },
+        {
           "name": "providerCredentials",
           "type": {
             "kind": "record",
@@ -2595,6 +2642,106 @@ const __contract: __ProtocolContract = {
           "type": {
             "kind": "string",
             "minLength": 1,
+          },
+          "optional": true,
+        },
+      ],
+    },
+    "MutableDaemonConfigCodexSetupsValue": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "serverId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "provider",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "generation",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "revision",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "present",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "mode",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "default",
+              "managed",
+              "custom",
+            ],
+          },
+        },
+        {
+          "name": "path",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "share",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "source",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "cli_login",
+              "api_key",
+            ],
+          },
+        },
+        {
+          "name": "baseUrl",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "variables",
+          "type": {
+            "kind": "record",
+            "keys": {
+              "kind": "string",
+            },
+            "values": {
+              "kind": "string",
+            },
+          },
+        },
+        {
+          "name": "login",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+        },
+        {
+          "name": "managed",
+          "type": {
+            "kind": "string",
           },
           "optional": true,
         },
@@ -3794,8 +3941,17 @@ const __contract: __ProtocolContract = {
         {
           "name": "providerCredential",
           "type": {
-            "kind": "ref",
-            "name": "SetDaemonConfigRequestMessageProviderCredential",
+            "kind": "union",
+            "variants": [
+              {
+                "kind": "ref",
+                "name": "SetDaemonConfigRequestMessageProviderCredentialVariant1",
+              },
+              {
+                "kind": "ref",
+                "name": "SetDaemonConfigRequestMessageProviderCredentialVariant2",
+              },
+            ],
           },
           "optional": true,
         },
@@ -4408,7 +4564,108 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
-    "SetDaemonConfigRequestMessageProviderCredential": {
+    "SetDaemonConfigRequestMessageProviderCredentialVariant1": {
+      "kind": "object",
+      "unknownKeys": "strict",
+      "fields": [
+        {
+          "name": "serverId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "provider",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "generation",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "revision",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "present",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "mode",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "default",
+              "managed",
+              "custom",
+            ],
+          },
+        },
+        {
+          "name": "path",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "share",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "source",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "cli_login",
+              "api_key",
+            ],
+          },
+        },
+        {
+          "name": "baseUrl",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "variables",
+          "type": {
+            "kind": "record",
+            "keys": {
+              "kind": "string",
+            },
+            "values": {
+              "kind": "string",
+            },
+          },
+        },
+        {
+          "name": "value",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+        },
+        {
+          "name": "clear",
+          "type": {
+            "kind": "boolean",
+          },
+          "optional": true,
+        },
+      ],
+    },
+    "SetDaemonConfigRequestMessageProviderCredentialVariant2": {
       "kind": "object",
       "unknownKeys": "strict",
       "fields": [

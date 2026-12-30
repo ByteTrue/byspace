@@ -341,6 +341,20 @@ export const DaemonUpdatePreferencesSchema = z.object({
   checkIntervalMinutes: z.number().positive(),
 });
 
+export const CodexSetupSchema = z.object({
+  serverId: z.string(),
+  provider: z.string(),
+  generation: z.string(),
+  revision: z.string(),
+  present: z.boolean(),
+  mode: z.enum(["default", "managed", "custom"]),
+  path: z.string(),
+  share: z.boolean(),
+  source: z.enum(["cli_login", "api_key"]),
+  baseUrl: z.string(),
+  variables: z.record(z.string(), z.string()),
+});
+
 export const MutableDaemonConfigSchema = z
   .object({
     relayEndpoints: z.array(RelayEndpointSchema),
@@ -376,6 +390,12 @@ export const MutableDaemonConfigSchema = z
     terminalDefaultShell: z.string().min(1).nullish(),
     providerRevision: z.string().optional(),
     providerBases: z.array(z.string()).optional(),
+    codexSetups: z
+      .record(
+        z.string(),
+        CodexSetupSchema.extend({ login: z.string().optional(), managed: z.string().optional() }),
+      )
+      .optional(),
     providerCredentials: z
       .record(
         z.string(),
