@@ -95,10 +95,10 @@ func resolveScopedPath(root, rel string) (scopedPath, error) {
 // Only deletion may operate on a dangling final link. A missing target is
 // never a usable content path, and a parent must always resolve normally.
 func openScopedPath(root, rel string, allowDanglingLink bool) (scopedPath, error) {
-	if strings.TrimSpace(rel) == "" {
+	if rel == "" {
 		rel = "."
 	}
-	if !filepath.IsLocal(rel) || root == "" {
+	if !filepath.IsLocal(rel) || root == "" || !utf8.ValidString(root) || !utf8.ValidString(rel) {
 		return scopedPath{}, errors.New(AccessOutsideWorkspaceErr)
 	}
 	absRoot, err := filepath.Abs(root)
@@ -204,6 +204,10 @@ func ListDirectory(root, relPath string) (*DirectoryListing, error) {
 	entries := make([]Entry, 0, len(dirEntries))
 	for _, de := range dirEntries {
 		name := de.Name()
+		// JSON would replace invalid bytes, potentially naming a real sibling.
+		if !utf8.ValidString(name) {
+			continue
+		}
 		fi, err := de.Info()
 		if err != nil {
 			continue

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/pathutil"
@@ -545,6 +546,9 @@ func (s *Server) handleDirectorySuggestions(ctx context.Context, sink frameSink,
 
 	if searchesWorkspace {
 		opts.Root = expandUserPath(workspaceCwd)
+		if opts.IncludeFiles && filepath.IsAbs(req.Cwd) {
+			opts.Root = req.Cwd
+		}
 		opts.PathFormat = dirstream.FormatRelative
 		opts.PathQueryPolicy = dirstream.PolicySlashes
 		opts.BlankQueryBehavior = dirstream.BlankChildren
@@ -574,6 +578,9 @@ func (s *Server) handleDirectorySuggestions(ctx context.Context, sink frameSink,
 	dirs := make([]string, 0, len(entries))
 	rows := make([]map[string]any, 0, len(entries))
 	for _, entry := range entries {
+		if !utf8.ValidString(entry.Path) {
+			continue
+		}
 		if checker != nil {
 			candidate := entry.Path
 			if searchesWorkspace && !filepath.IsAbs(candidate) {

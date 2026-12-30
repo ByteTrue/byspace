@@ -9,28 +9,13 @@ export function buildAbsoluteExplorerPath({
   workspaceRoot,
   entryPath,
 }: BuildAbsoluteExplorerPathInput): string {
-  const normalizedWorkspaceRoot = workspaceRoot.trim().replace(/[\\/]+$/, "");
-  const normalizedEntryPath = entryPath.trim();
-
-  if (!normalizedWorkspaceRoot) {
-    return normalizedEntryPath;
+  if (!workspaceRoot || isAbsolutePath(entryPath)) return entryPath;
+  const separator = workspaceRoot.includes("\\") ? "\\" : "/";
+  const base = workspaceRoot.replace(/[\\/]+$/, "");
+  if (!entryPath || entryPath === ".") {
+    return !base || /^[a-z]:$/i.test(base) ? base + separator : base;
   }
-
-  if (!normalizedEntryPath || normalizedEntryPath === ".") {
-    return normalizedWorkspaceRoot;
-  }
-
-  if (isAbsolutePath(normalizedEntryPath)) {
-    return normalizedEntryPath;
-  }
-
-  const separator = normalizedWorkspaceRoot.includes("\\") ? "\\" : "/";
-  const segments = normalizedEntryPath.split(/[\\/]+/).filter(Boolean);
-  if (segments.length === 0) {
-    return normalizedWorkspaceRoot;
-  }
-
-  return `${normalizedWorkspaceRoot}${separator}${segments.join(separator)}`;
+  return base + separator + entryPath.replace(/[\\/]+/g, separator);
 }
 
 export function parentExplorerPath(entryPath: string): string {

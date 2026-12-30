@@ -23,7 +23,6 @@ import { cn } from "cn";
 import { Spinner } from "@/ui/spinner";
 import { focusWithRetries } from "@/platform/web-focus";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import * as Clipboard from "@/platform/clipboard";
 import {
   ChevronDown,
   ChevronRight,
@@ -56,7 +55,6 @@ import { useSessionStore } from "@/stores/session-store";
 import { FileActionsContextMenuContent } from "@/file-explorer/file-actions-menu";
 import { useFileDownload } from "@/hooks/use-file-download";
 import { useFileExplorerActions } from "@/file-explorer/use-file-explorer-actions";
-import { buildWorkspaceExplorerStateKey } from "@/file-explorer/use-file-explorer-actions";
 import {
   clearFileFilter,
   FileFilterField,
@@ -69,7 +67,6 @@ import { useScrollToRevealedEntry } from "@/file-explorer/use-scroll-to-revealed
 import { useWorkspaceFileActions } from "@/workspace/file-actions/use-workspace-file-actions";
 import type { WorkspaceFileCommands } from "@/workspace/file-actions/internal/commands";
 import { usePanelStore, type ExpandedPathsUpdate, type SortOption } from "@/stores/panel-store";
-import { buildAbsoluteExplorerPath } from "@/file-explorer/explorer-paths";
 import { isHiddenExplorerPath } from "@/file-explorer/visibility";
 import {
   flattenExplorerTree,
@@ -589,23 +586,8 @@ export function FileExplorerPane({
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
 
-  const normalizedWorkspaceRoot = useMemo(() => workspaceRoot.trim(), [workspaceRoot]);
-  const workspaceStateKey = useMemo(
-    () =>
-      buildWorkspaceExplorerStateKey({
-        workspaceId,
-        workspaceRoot: normalizedWorkspaceRoot,
-      }),
-    [normalizedWorkspaceRoot, workspaceId],
-  );
-  const hasWorkspaceScope = Boolean(workspaceStateKey && normalizedWorkspaceRoot);
-  const explorerState = useSessionStore((state) =>
-    workspaceStateKey && state.sessions[serverId]
-      ? state.sessions[serverId]?.fileExplorer.get(workspaceStateKey)
-      : undefined,
-  );
-
   const {
+    workspaceStateKey,
     requestDirectoryListing,
     revealDirectory,
     revealEntry,
@@ -617,12 +599,19 @@ export function FileExplorerPane({
   } = useFileExplorerActions({
     serverId,
     workspaceId,
-    workspaceRoot: normalizedWorkspaceRoot,
+    workspaceRoot,
   });
+  const hasWorkspaceScope = Boolean(workspaceStateKey && workspaceRoot);
+  const explorerState = useSessionStore((state) =>
+    workspaceStateKey && state.sessions[serverId]
+      ? state.sessions[serverId]?.fileExplorer.get(workspaceStateKey)
+      : undefined,
+  );
+
   const fileActions = useWorkspaceFileActions({
     serverId,
     workspaceId,
-    workspaceRoot: normalizedWorkspaceRoot,
+    workspaceRoot,
   });
   const filterStateKey = workspaceStateKey ?? "";
   const filterQuery = useFileFilterQuery(filterStateKey);
@@ -633,7 +622,7 @@ export function FileExplorerPane({
   const downloadFile = useFileDownload({
     serverId,
     workspaceId,
-    workspaceRoot: normalizedWorkspaceRoot,
+    workspaceRoot,
   });
   const sortOption = usePanelStore((state) => state.explorerSortOption);
   const showHiddenFiles = usePanelStore((state) => state.explorerShowHiddenFiles);
@@ -750,21 +739,7 @@ export function FileExplorerPane({
     [setExpandedPathsForWorkspace, workspaceStateKey],
   );
 
-  const handleCopyPath = useCallback(
-    async (path: string) => {
-      await Clipboard.writeText(
-        buildAbsoluteExplorerPath({
-          workspaceRoot: normalizedWorkspaceRoot,
-          entryPath: path,
-        }),
-      );
-    },
-    [normalizedWorkspaceRoot],
-  );
-
-  const handleCopyRelativePath = useCallback(async (path: string) => {
-    await Clipboard.writeText(path);
-  }, []);
+  const { copyPath: handleCopyPath, copyRelativePath: handleCopyRelativePath } = fileActions;
 
   const handleDownloadEntry = useCallback(
     (entry: ExplorerEntry) => {
@@ -1291,7 +1266,7 @@ export function FileExplorerPane({
     <div onContextMenu={preventContextMenu} className="flex min-h-0 flex-1 flex-col">
       <FileExplorerPaneContent
         serverId={serverId}
-        workspaceRoot={normalizedWorkspaceRoot}
+        workspaceRoot={workspaceRoot}
         workspaceStateKey={filterStateKey}
         error={error}
         isCompact={isCompact}

@@ -123,3 +123,24 @@ func TestWorkspaceEntryRemovesLinkAfterTargetIsGone(t *testing.T) {
 		t.Fatalf("sibling content = %q, %v", got, err)
 	}
 }
+
+func TestWorkspaceEntrySkipsUnrepresentableName(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("requires raw Unix names")
+	}
+	root := t.TempDir()
+	const invalid = "bad\xff"
+	const valid = "bad\ufffd"
+	for _, name := range []string{invalid, valid} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listing, err := ListDirectory(root, ".")
+	if err != nil || len(listing.Entries) != 1 || listing.Entries[0].Path != valid {
+		t.Fatalf("ambiguous listing: %+v, %v", listing, err)
+	}
+	if _, err := ReadFile(root, invalid); err == nil {
+		t.Fatal("accepted a path that JSON cannot represent")
+	}
+}

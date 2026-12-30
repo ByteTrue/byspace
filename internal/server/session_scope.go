@@ -701,23 +701,35 @@ func (s *Server) denyAgentTarget(ctx context.Context, sink frameSink, kind, id s
 	s.sendAccessRPCError(ctx, sink, id, kind, newAccessError("access_denied", "Agent target is outside session scope"))
 }
 
-func (c *scopeChecker) scopedRequestCwd(fields map[string]any) (string, bool) {
-	cwd := scopeFieldString(fields, "cwd")
-	if cwd == "" || !c.allowsPath(resolveScopePath("", cwd)) {
-		return "", false
+// File requests carry literal directory and entry names. Only absolute preview
+// paths may already include cwd. Scope checks never expand or trim an entry.
+func (c *scopeChecker) allowsFile(cwd, name string) bool {
+	if !filepath.IsAbs(cwd) || !c.allowsPath(cwd) {
+		return false
 	}
-	return cwd, true
+	if filepath.IsAbs(name) {
+		rel, err := filepath.Rel(cwd, name)
+		if err != nil {
+			return false
+		}
+		name = rel
+	}
+	if name == "" {
+		name = "."
+	}
+	return filepath.IsLocal(name) && c.allowsPath(filepath.Join(cwd, name))
+}
+
+func (c *scopeChecker) scopedRequestCwd(fields map[string]any) (string, bool) {
+	cwd, _ := fields["cwd"].(string)
+	return cwd, filepath.IsAbs(cwd) && c.allowsPath(cwd)
 }
 
 func (c *scopeChecker) scopedExistingPath(cwd, rawPath string) (string, bool) {
-	if rawPath == "" {
+	if !filepath.IsLocal(rawPath) || !c.allowsFile(cwd, rawPath) {
 		return "", false
 	}
-	resolved := resolveScopePath(cwd, rawPath)
-	if !c.allowsPath(resolved) {
-		return "", false
-	}
-	return resolved, true
+	return filepath.Join(cwd, rawPath), true
 }
 
 func (c *scopeChecker) fsEntryCreateAllowed(fields map[string]any) (bool, string, bool) {
@@ -725,7 +737,7 @@ func (c *scopeChecker) fsEntryCreateAllowed(fields map[string]any) (bool, string
 	if !ok {
 		return false, "Path " + scopeFieldString(fields, "cwd") + " is outside session scope", true
 	}
-	parentRaw := scopeFieldString(fields, "parentPath")
+	parentRaw, _ := fields["parentPath"].(string)
 	parent := cwd
 	if parentRaw != "" {
 		resolved, allowed := c.scopedExistingPath(cwd, parentRaw)
@@ -734,11 +746,11 @@ func (c *scopeChecker) fsEntryCreateAllowed(fields map[string]any) (bool, string
 		}
 		parent = resolved
 	}
-	name := scopeFieldString(fields, "name")
-	if name == "" {
+	name, _ := fields["name"].(string)
+	if !filepath.IsLocal(name) {
 		return false, "Target is outside session scope", true
 	}
-	destination := resolveScopePath(parent, name)
+	destination := filepath.Join(parent, name)
 	if !c.allowsPath(destination) {
 		return false, "Destination " + destination + " is outside session scope", true
 	}
@@ -750,7 +762,7 @@ func (c *scopeChecker) fsEntryRenameAllowed(fields map[string]any) (bool, string
 	if !ok {
 		return false, "Path " + scopeFieldString(fields, "cwd") + " is outside session scope", true
 	}
-	rawPath := scopeFieldString(fields, "path")
+	rawPath, _ := fields["path"].(string)
 	source, allowed := c.scopedExistingPath(cwd, rawPath)
 	if !allowed {
 		return false, "Path " + rawPath + " is outside session scope", true
@@ -759,7 +771,7 @@ func (c *scopeChecker) fsEntryRenameAllowed(fields map[string]any) (bool, string
 	if name == "" {
 		return false, "Target is outside session scope", true
 	}
-	destination := resolveScopePath(filepath.Dir(source), name)
+	destination := filepath.Join(filepath.Dir(source), name)
 	if !c.allowsPath(destination) {
 		return false, "Destination " + destination + " is outside session scope", true
 	}
@@ -771,7 +783,7 @@ func (c *scopeChecker) fsEntryDuplicateAllowed(fields map[string]any) (bool, str
 	if !ok {
 		return false, "Path " + scopeFieldString(fields, "cwd") + " is outside session scope", true
 	}
-	rawPath := scopeFieldString(fields, "path")
+	rawPath, _ := fields["path"].(string)
 	source, allowed := c.scopedExistingPath(cwd, rawPath)
 	if !allowed || !c.allowsPath(filepath.Dir(source)) {
 		return false, "Path " + rawPath + " is outside session scope", true
@@ -784,6 +796,21 @@ func (c *scopeChecker) explicitRequestAllowed(msgType string, raw json.RawMessag
 	case "workspace.label.update.request", "workspace.label.delete.request", "workspace.label.delete.inspect.request":
 		return false, "Workspace label changes are not allowed under a scoped session", true
 
+	case "file.explorer.request", "fs.file.subscribe.request", "fs.file.write.request", "fs.entry.delete.request", "file.download_token.request":
+		cwd, _ := fields["cwd"].(string)
+		name, _ := fields["path"].(string)
+		if !c.allowsFile(cwd, name) {
+			return false, "File is outside session scope", true
+		}
+		return true, "", true
+	case "project.directory.suggest.request":
+		cwd, _ := fields["cwd"].(string)
+		if fields["includeFiles"] == true && filepath.IsAbs(cwd) {
+			if !c.allowsPath(cwd) {
+				return false, "Directory is outside session scope", true
+			}
+			return true, "", true
+		}
 	case "fs.entry.create.request":
 		return c.fsEntryCreateAllowed(fields)
 	case "fs.entry.rename.request":

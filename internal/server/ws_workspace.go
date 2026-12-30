@@ -35,11 +35,11 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 	_ = json.Unmarshal(raw, &req)
 
 	relPath := req.Path
-	if strings.TrimSpace(relPath) == "" {
+	if relPath == "" {
 		relPath = "."
 	}
-	cwd := strings.TrimSpace(req.Cwd)
-	if cwd == "" {
+	cwd := req.Cwd
+	if strings.TrimSpace(cwd) == "" {
 		_ = s.sendSessionMsg(ctx, sink, "file.explorer.response", map[string]any{
 			"cwd":       req.Cwd,
 			"path":      relPath,
@@ -69,7 +69,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 		if checker := s.scopeCheckerForRequest(ctx, sink); checker != nil && dir != nil {
 			filtered := make([]workspace.Entry, 0, len(dir.Entries))
 			for _, entry := range dir.Entries {
-				if checker.allowsPath(resolveScopePath(cwd, entry.Path)) {
+				if checker.allowsFile(cwd, entry.Path) {
 					filtered = append(filtered, entry)
 				}
 			}
