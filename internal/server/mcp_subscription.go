@@ -106,7 +106,7 @@ func (r *mcpServerRuntime) mcpSubscription(ctx context.Context, name string, inp
 	}
 	created := map[string]string{}
 	for _, row := range rows {
-		if row.Caller == caller.ID && !row.BoundParent {
+		if row.Remote == nil && row.Caller == caller.ID && !row.BoundParent {
 			created[row.Target] = row.CreatedAt
 		}
 	}
@@ -169,7 +169,7 @@ func (s *Server) discardCreationSubscription(caller string, child store.AgentRec
 	}
 	n := len(rows)
 	rows = slices.DeleteFunc(rows, func(row store.AgentSubscription) bool {
-		return row.Caller == caller && row.Target == child.ID && row.TargetCreated == child.CreatedAt
+		return row.Remote == nil && row.Caller == caller && row.Target == child.ID && row.TargetCreated == child.CreatedAt
 	})
 	if n == len(rows) {
 		return nil
