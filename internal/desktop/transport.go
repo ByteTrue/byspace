@@ -155,10 +155,13 @@ func (w *Window) read(id string, c *websocket.Conn, server string) {
 						if cancel != nil {
 							cancel()
 						}
-						var ctx context.Context
-						ctx, cancel = context.WithTimeout(context.Background(), 40*time.Second)
+						ctx, stop := context.WithTimeout(context.Background(), 40*time.Second)
+						cancel = stop
 						execute = make(chan string, 1)
-						go w.browserTool(ctx, c, id, r, execute)
+						go func(ready <-chan string) {
+							defer stop()
+							w.browserTool(ctx, c, id, r, ready)
+						}(execute)
 					}
 					continue
 				}
