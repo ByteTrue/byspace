@@ -1,0 +1,226 @@
+package daemon
+
+import (
+	"fmt"
+	"time"
+)
+
+// The process reader is the sole consumer of both notifications and replies.
+// An interrupt reply acknowledges the request, never the end of a turn.
+type turnControl struct {
+	id    string
+	steer bool
+	timer *time.Timer
+	done  func(string)
+}
+
+func (r *agentRun) controlTurn(text string, done func(string)) {
+	turn := str(object(r.agent["activeTurn"])["turnId"])
+	if turn == "" || r.control != nil || r.client == nil {
+		done("Agent busy")
+		return
+	}
+	params := result{"threadId": object(r.agent["persistence"])["sessionId"]}
+	method := "turn/interrupt"
+	if text != "" {
+		method = "turn/steer"
+		params["expectedTurnId"] = turn
+		params["input"] = []result{{"type": "text", "text": text}}
+	} else {
+		params["turnId"] = turn
+	}
+	r.client.next++
+	c := &turnControl{id: fmt.Sprint(r.client.next), steer: text != "", done: done}
+	select {
+	case r.client.send <- result{"method": method, "params": params, "id": r.client.next}:
+	default:
+		done("Provider unavailable")
+		return
+	}
+	r.control = c
+	c.timer = time.AfterFunc(4500*time.Millisecond, func() {
+		r.a.mu.Lock()
+		defer r.a.mu.Unlock()
+		if r.control == c {
+			r.finishControl(method + " timed out")
+		}
+	})
+}
+func (r *agentRun) finishControl(reason string) {
+	if c := r.control; c != nil {
+		c.timer.Stop()
+		r.control = nil
+		c.done(reason)
+	}
+}
+func (a *access) hold(id string, hold bool) error {
+	q, e := a.queueFor(id)
+	if e != nil || q.Held == hold {
+		return e
+	}
+	return a.changeQueue(q, hold, queuedPrompt{}, "")
+}
+func (a *access) cancelAgent(p *peer, r agentRead) {
+	id := r.AgentID
+	reply := func(reason string) {
+		if !a.peers[p] || !a.caller(p).can("workspace.write") {
+			return
+		}
+		s, _ := a.loadAgent(id)
+		p.emit("cancel_agent_response", result{"agentId": id, "requestId": r.RequestID, "agent": s, "error": nullable(reason)})
+	}
+	if e := a.hold(id, true); e != nil {
+		reply("Agent unavailable")
+		return
+	}
+	if run := a.sessions.running[id]; run != nil {
+		run.controlTurn("", reply)
+		return
+	}
+	reply("")
+}
+func (a *access) dispatchPrompt(id, owner string, m prompt, done func(string)) {
+	acct := a.data.account(owner)
+	if acct == nil || !acct.can("workspace.write") || a.sessions.ctx.Err() != nil {
+		done("Dispatch cancelled")
+		return
+	}
+	s, e := a.loadAgent(id)
+	if e != nil || s["archivedAt"] != nil || a.rewindPending(id) {
+		done("Agent unavailable")
+		return
+	}
+
+	run := &agentRun{a: a, agent: s, text: m.Text, attachments: m.Attachments, messageID: m.MessageID, owner: *acct}
+	if active := a.sessions.running[id]; active != nil {
+		if m.ActiveTurnBehavior == "steer" {
+			if len(m.Attachments) > 0 || m.ProviderSwitch != nil {
+				done("Steer cannot change provider context")
+				return
+			}
+			active.controlTurn(m.Text, func(reason string) {
+				if reason == "" {
+					item := run.userMessage()
+					if a.commitAgent(active.agent, item, false) != nil {
+						done("Steer outcome unknown")
+						return
+					}
+				}
+				done(reason)
+			})
+		} else {
+			active.controlTurn("", func(reason string) {
+				if reason != "" {
+					done(reason)
+					return
+				}
+				a.dispatchPrompt(id, owner, m, done)
+			})
+		}
+		return
+	}
+	if s["status"] == "running" {
+		done("Agent busy")
+		return
+	}
+	if m.ProviderSwitch != nil {
+		if e = a.switchInstance(s, m.ProviderSwitch); e != nil {
+			done(e.Error())
+			return
+		}
+	}
+	if s["persistence"] == nil {
+		ctx, e := a.forkContext(agentRead{AgentID: id}, s)
+		if e != nil {
+			done("History unavailable")
+			return
+		}
+		if ctx["itemCount"] != 0 {
+			run.attachments = append([]result{object(ctx["attachment"])}, run.attachments...)
+		}
+	}
+	if run.prompt() != nil {
+		done("Message not saved")
+		return
+	}
+	a.runAgent(run, false, func(err error) {
+		if err != nil {
+			if s["status"] != "error" {
+				run.fail(err.Error())
+			}
+			done(err.Error())
+			return
+		}
+		done("")
+	})
+}
+func (a *access) drain(id string) {
+	if a.sessions.running[id] != nil || a.sessions.ctx.Err() != nil {
+		return
+	}
+	q, e := a.queueFor(id)
+	if e != nil || q.Held || len(q.Items) == 0 || q.Items[0].State != "queued" {
+		return
+	}
+	a.dispatchQueued(q, q.Items[0], "queue", func(string) {})
+}
+func (a *access) dispatchQueued(q agentQueue, m queuedPrompt, behavior string, done func(string)) {
+	if e := a.changeQueue(q, false, m, "dispatching"); e != nil {
+		done("Queue unavailable")
+		return
+	}
+	m.ActiveTurnBehavior = behavior
+	a.dispatchPrompt(q.ID, m.Owner, m.prompt, func(reason string) {
+		q, e := a.queueFor(q.ID)
+		if e == nil {
+			state := "delivered"
+			if reason != "" {
+				var count int
+				e = a.db.QueryRow("SELECT count(*) FROM agent_messages WHERE agent=? AND message=?", q.ID, m.MessageID).Scan(&count)
+				if count == 0 {
+					state = "queued"
+				}
+			}
+			if e == nil {
+				e = a.changeQueue(q, q.Held || reason != "", m, state)
+			}
+		}
+		if e != nil {
+			reason = "Queue outcome unknown"
+		}
+		done(reason)
+	})
+}
+func (a *access) promote(p *peer, r agentRead) {
+	out := result{"agentId": r.AgentID, "requestId": r.RequestID, "messageId": r.MessageID, "promoted": false, "error": nil}
+	reply := func(reason string) {
+		if !a.peers[p] || !a.caller(p).can("workspace.write") {
+			return
+		}
+		out["error"] = nullable(reason)
+		if reason == "" && out["reason"] == nil {
+			out["promoted"] = true
+			out["dispatchedIds"] = []string{r.MessageID}
+		}
+		p.emit("agent.queue.promote.response", out)
+	}
+	q, e := a.queueFor(r.AgentID)
+	if e != nil || r.ActiveTurnBehavior != "steer" && r.ActiveTurnBehavior != "interrupt" {
+		reply("Invalid promotion")
+		return
+	}
+	for _, m := range q.Items {
+		if m.MessageID != r.MessageID {
+			continue
+		}
+		if m.State == "dispatching" {
+			out["reason"] = "already_dispatching"
+			reply("")
+			return
+		}
+		a.dispatchQueued(q, m, r.ActiveTurnBehavior, reply)
+		return
+	}
+	out["reason"] = "not_found"
+	reply("")
+}

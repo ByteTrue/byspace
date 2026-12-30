@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type obj = map[string]any
@@ -24,6 +25,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	var behavior string
 	dec, enc := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 	for {
 		var req struct {
@@ -41,7 +43,9 @@ func main() {
 			out["result"] = obj{"data": []obj{{"id": "isolated", "model": "isolated", "displayName": "Isolated", "isDefault": true}}}
 		case "initialized":
 			continue
-		case "thread/start", "thread/resume":
+		case "thread/resume":
+			out["result"] = obj{"thread": obj{"id": req.Params["threadId"]}}
+		case "thread/start":
 			out["result"] = obj{"thread": obj{"id": "test-thread"}}
 		case "":
 			if req.ID == float64(21) {
@@ -65,7 +69,71 @@ func main() {
 				enc.Encode(ev)
 			}
 			continue
+		case "thread/list":
+			cwd, _ := os.Getwd()
+			out["result"] = obj{"data": []obj{{"id": "0d396364-6d69-4d42-9139-5d2fc4a2899b", "cwd": cwd, "preview": "history prompt", "updatedAt": 1711000000}}}
+		case "thread/read":
+			if req.Params["threadId"] == "0d396364-6d69-4d42-9139-5d2fc4a2899b" {
+				cwd, _ := os.Getwd()
+				out["result"] = obj{"thread": obj{"id": req.Params["threadId"], "cwd": cwd, "turns": []obj{{"id": "prior", "items": []obj{{"type": "userMessage", "id": "prompt", "content": []obj{{"type": "text", "text": "history prompt"}}}, {"type": "agentMessage", "id": "reply", "text": "history reply"}}}}}}
+				break
+			}
+
+			out["result"] = obj{"thread": obj{"id": req.Params["threadId"], "turns": []obj{}}}
+		case "thread/fork":
+			if req.Params["beforeTurnId"] == "uncertain" {
+				return
+			}
+			if req.Params["beforeTurnId"] != "turn" {
+				return
+			}
+			out["result"] = obj{"thread": obj{"id": "forked", "turns": []obj{}}}
+		case "turn/steer":
+			if req.Params["expectedTurnId"] != "turn" {
+				return
+			}
+			out["result"] = obj{"turnId": "turn"}
+		case "turn/interrupt":
+			if behavior == "reject" {
+				out = obj{"id": req.ID, "error": obj{"code": -32000, "message": "busy"}}
+				break
+			}
+			enc.Encode(out)
+			if behavior != "ignore" {
+				enc.Encode(obj{"method": "turn/completed", "params": obj{"turn": obj{"id": req.Params["turnId"], "status": "interrupted"}}})
+			}
+			continue
 		case "turn/start":
+			blocks := req.Params["input"].([]any)
+			if len(blocks) > 1 && !strings.HasPrefix(blocks[0].(obj)["text"].(string), "<chat-history-summary>") {
+				return
+			}
+			behavior, _ = blocks[len(blocks)-1].(obj)["text"].(string)
+			if behavior == "complete" || behavior == "long" {
+				enc.Encode(obj{"id": req.ID, "result": obj{"turn": obj{"id": "completed"}}})
+				if behavior == "long" {
+					for i := 0; i < 205; i++ {
+						enc.Encode(obj{"method": "item/agentMessage/delta", "params": obj{"itemId": fmt.Sprint(i), "delta": "Text"}})
+					}
+				}
+				enc.Encode(obj{"method": "turn/completed", "params": obj{"turn": obj{"id": "completed", "status": "completed"}}})
+				continue
+			}
+			if behavior == "isolated followup" {
+				if len(blocks) != 2 || filepath.Base(os.Getenv("CODEX_HOME")) != "codex-work" {
+					return
+				}
+				out["result"] = obj{"turn": obj{"id": "isolated-turn"}}
+				break
+			}
+			if behavior == "uncertain" {
+				out["result"] = obj{"turn": obj{"id": "uncertain"}}
+				break
+			}
+			if behavior == "hold" || behavior == "Resume working." || behavior == "ignore" || behavior == "reject" {
+				out["result"] = obj{"turn": obj{"id": "turn"}}
+				break
+			}
 			if req.Params["input"].([]any)[0].(obj)["text"] == "ask" {
 				enc.Encode(obj{"id": req.ID, "result": obj{"turn": obj{"id": "turn"}}})
 				enc.Encode(obj{"method": "item/started", "params": obj{"item": obj{"type": "fileChange", "id": "f", "status": "inProgress"}}})

@@ -70,6 +70,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 }
 
 type options struct {
+	behavior        string
+	noWait          bool
 	stdin, remove   bool
 	force           bool
 	access          map[string]string
@@ -101,6 +103,13 @@ func parse(args []string) (options, error) {
 			args = args[1:]
 		case "--relay", "--no-relay", "--no-mcp", "--foreground", "--no-inject-mcp", "--web-ui", "--no-web-ui", "--relay-use-tls":
 			o.setup[a] = "true"
+		case "--behavior":
+			if len(args) == 0 || !slices.Contains([]string{"queue", "interrupt", "steer"}, args[0]) {
+				return o, errors.New("INVALID_OPTIONS: expected steer, queue or interrupt")
+			}
+			o.behavior, args = args[0], args[1:]
+		case "--no-wait":
+			o.noWait = true
 		case "--stdin":
 			o.stdin = true
 		case "--remove":
@@ -144,6 +153,9 @@ func parse(args []string) (options, error) {
 	}
 	if len(o.args) > 0 {
 		o.cmd, o.args = o.args[0], o.args[1:]
+	}
+	if (o.noWait || o.behavior != "") && o.cmd != "agent" {
+		return o, errors.New("INVALID_OPTIONS: expected agent command")
 	}
 	if len(o.access) > 0 && (o.cmd != "access" || len(o.args) != 1 || o.args[0] != "invite") {
 		return o, errors.New("INVALID_OPTIONS: access options require access invite")
@@ -219,6 +231,9 @@ func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
 	}
 	if o.cmd == "agent" && len(o.args) == 2 && o.args[0] == "logs" {
 		return daemon.Access(ctx, o.home, daemon.AccessRequest{Type: "fetch_agent_timeline_request", AgentID: o.args[1]})
+	}
+	if o.cmd == "agent" {
+		return agentCommand(ctx, o)
 	}
 	if o.cmd == "workspace" && len(o.args) == 1 && o.args[0] == "ls" {
 		return daemon.Access(ctx, o.home, daemon.AccessRequest{Type: "fetch_workspaces_request"})

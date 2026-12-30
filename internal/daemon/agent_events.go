@@ -11,7 +11,16 @@ func (r *agentRun) listen() {
 		r.a.mu.Lock()
 		stop := r.accept(msg)
 		if stop {
-			delete(r.a.sessions.running, str(r.agent["id"]))
+			id := str(r.agent["id"])
+			delete(r.a.sessions.running, id)
+			if r.control != nil && r.control.steer || r.agent["status"] != "idle" {
+				r.finishControl("Turn ended unexpectedly")
+			} else {
+				r.finishControl("")
+			}
+			if r.agent["status"] == "idle" {
+				r.a.drain(id)
+			}
 		}
 		r.a.mu.Unlock()
 		if stop {
@@ -20,9 +29,24 @@ func (r *agentRun) listen() {
 	}
 	r.a.mu.Lock()
 	defer r.a.mu.Unlock()
-	r.fail("Codex app-server disconnected")
+	r.finishControl("Provider disconnected")
+	if r.a.sessions.ctx.Err() == nil {
+		r.fail("Codex app-server disconnected")
+	}
 }
 func (r *agentRun) accept(m codexMessage) bool {
+	if c := r.control; c != nil && m.Method == "" && string(m.ID) == c.id {
+		if m.Error != nil {
+			r.finishControl(m.Error.Message)
+		} else if c.steer {
+			if m.Result["turnId"] != object(r.agent["activeTurn"])["turnId"] {
+				r.finishControl("Unexpected turn")
+			} else {
+				r.finishControl("")
+			}
+		}
+		return false
+	}
 	s, p := r.agent, m.Params
 	id := str(s["id"])
 	if thread := str(p["threadId"]); thread != "" && thread != object(s["persistence"])["sessionId"] {
@@ -94,7 +118,7 @@ func (r *agentRun) accept(m codexMessage) bool {
 			r.fail(str(object(turn["error"])["message"]))
 			return true
 		}
-		ev := result{"type": "turn_completed", "turnId": turn["id"], "provider": "codex"}
+		ev := result{"type": "turn_completed", "turnId": turn["id"], "provider": r.agent["provider"]}
 		if s["lastUsage"] != nil {
 			ev["usage"] = s["lastUsage"]
 		}
@@ -119,7 +143,7 @@ func (r *agentRun) accept(m codexMessage) bool {
 
 func (r *agentRun) permissionEvent(kind string, data result) {
 	id := str(r.agent["id"])
-	event := result{"type": kind, "provider": "codex"}
+	event := result{"type": kind, "provider": r.agent["provider"]}
 	for k, v := range data {
 		event[k] = v
 	}
@@ -150,7 +174,7 @@ func (r *agentRun) ask(m codexMessage) bool {
 		return false
 	}
 	meta := result{"itemId": p["itemId"], "threadId": p["threadId"], "turnId": p["turnId"]}
-	request := result{"id": id, "provider": "codex", "kind": "tool", "name": m.Method, "metadata": meta}
+	request := result{"id": id, "provider": r.agent["provider"], "kind": "tool", "name": m.Method, "metadata": meta}
 	if reason := str(p["reason"]); reason != "" {
 		request["description"] = reason
 	}

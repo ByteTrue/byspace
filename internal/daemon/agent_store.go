@@ -9,10 +9,15 @@ import (
 	"strings"
 )
 
-const agentSchema = `
+const agentSchema = rewindSchema + `
+ CREATE TABLE IF NOT EXISTS queue_heads(agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,head INTEGER,held INTEGER);
+ CREATE TABLE IF NOT EXISTS queue_messages(agent TEXT REFERENCES agents(id) ON DELETE CASCADE,message TEXT,owner TEXT,body BLOB,state TEXT,created TEXT,seq INTEGER,PRIMARY KEY(agent,message));
+ CREATE INDEX IF NOT EXISTS active_queue ON queue_messages(agent,seq) WHERE state IN ('queued','dispatching');
  CREATE TABLE IF NOT EXISTS creations(owner TEXT,kind TEXT,key TEXT,fingerprint BLOB NOT NULL,snapshot TEXT NOT NULL,PRIMARY KEY(owner,kind,key));
  CREATE TABLE IF NOT EXISTS agents(id TEXT PRIMARY KEY,workspace TEXT NOT NULL REFERENCES workspaces(id),seq INTEGER NOT NULL UNIQUE,snapshot TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS agents_by_workspace ON agents(workspace);
+ CREATE TABLE IF NOT EXISTS removed_agents(id TEXT PRIMARY KEY, seq INTEGER UNIQUE);
+ CREATE VIEW IF NOT EXISTS agent_directory AS SELECT id,seq FROM agents UNION ALL SELECT id,seq FROM removed_agents;
  CREATE TABLE IF NOT EXISTS agent_events(agent TEXT REFERENCES agents(id),seq INTEGER,entry TEXT NOT NULL,PRIMARY KEY(agent,seq));
  CREATE TABLE IF NOT EXISTS agent_rows(agent TEXT REFERENCES agents(id),anchor INTEGER,seq INTEGER,entry TEXT NOT NULL,PRIMARY KEY(agent,anchor),UNIQUE(agent,seq));
  CREATE TABLE IF NOT EXISTS agent_messages(agent TEXT REFERENCES agents(id),message TEXT,owner TEXT NOT NULL,content TEXT NOT NULL,outcome TEXT,PRIMARY KEY(agent,message));`
@@ -31,7 +36,7 @@ func agentSnapshot(in *agentInput, ws result) result {
 		chars := []rune(strings.Join(strings.Fields(first), " "))
 		title = strings.TrimSpace(string(chars[:min(60, len(chars))]))
 	}
-	return result{"id": in.AgentID, "provider": "codex", "model": nullable(in.Config.Model), "thinkingOptionId": nullable(in.Config.ThinkingOptionID), "title": nullable(title), "currentModeId": mode, "availableModes": codexModes, "pendingPermissions": []result{}, "workspaceId": ws["id"], "cwd": ws["workspaceDirectory"], "status": "idle", "createdAt": now, "updatedAt": now, "lastUserMessageAt": nil, "persistence": nil, "labels": in.Labels, "capabilities": result{"supportsStreaming": true, "supportsSessionPersistence": true, "supportsDynamicModes": false, "supportsMcpServers": false, "supportsReasoningStream": true, "supportsToolInvocations": true}}
+	return result{"id": in.AgentID, "provider": in.Config.Provider, "model": nullable(in.Config.Model), "thinkingOptionId": nullable(in.Config.ThinkingOptionID), "title": nullable(title), "currentModeId": mode, "availableModes": codexModes, "pendingPermissions": []result{}, "workspaceId": ws["id"], "cwd": ws["workspaceDirectory"], "status": "idle", "createdAt": now, "updatedAt": now, "lastUserMessageAt": nil, "persistence": nil, "labels": in.Labels, "capabilities": result{"supportsRewindConversation": true, "supportsStreaming": true, "supportsSessionPersistence": true, "supportsDynamicModes": false, "supportsMcpServers": false, "supportsReasoningStream": true, "supportsToolInvocations": true}}
 }
 
 func (a *access) loadAgent(id string) (result, error) {
@@ -48,6 +53,9 @@ func (a *access) loadAgent(id string) (result, error) {
 // Agent state, prompt identity, timeline and workspace projection become visible
 // together. All callers serialize writes and delivery under access.mu.
 func (a *access) commitAgent(s, item result, register bool) error {
+	return a.persistAgent(s, item, register, 0)
+}
+func (a *access) persistAgent(s, item result, register bool, retireFrom int, imported ...historyItem) error {
 	tx, e := a.db.Begin()
 	if e != nil {
 		return e
@@ -64,7 +72,7 @@ func (a *access) commitAgent(s, item result, register bool) error {
 	now := nowISO()
 	s["updatedAt"] = now
 	var seq int64
-	if e = tx.QueryRow("SELECT coalesce(max(seq),0)+1 FROM agents").Scan(&seq); e != nil {
+	if e = tx.QueryRow("SELECT coalesce(max(seq),0)+1 FROM agent_directory").Scan(&seq); e != nil {
 		return e
 	}
 	raw, e := json.Marshal(s)
@@ -82,6 +90,23 @@ func (a *access) commitAgent(s, item result, register bool) error {
 	if n, _ := res.RowsAffected(); n != 1 {
 		return sql.ErrNoRows
 	}
+	if len(imported) > 0 {
+		if e = importRows(tx, s, imported); e != nil {
+			return e
+		}
+	}
+	var retirement int
+	if retireFrom > 0 {
+		if e = tx.QueryRow("SELECT coalesce(max(seq),0)+1 FROM timeline_sequence WHERE agent=?", s["id"]).Scan(&retirement); e != nil {
+			return e
+		}
+		if _, e = tx.Exec("INSERT INTO rewinds VALUES(?,?,?)", s["id"], retirement, retireFrom); e != nil {
+			return e
+		}
+		if _, e = tx.Exec("DELETE FROM pending_rewind WHERE agent=?", s["id"]); e != nil {
+			return e
+		}
+	}
 	var entry result
 	if item != nil {
 		if item["type"] == "user_message" {
@@ -89,8 +114,18 @@ func (a *access) commitAgent(s, item result, register bool) error {
 				return e
 			}
 		}
+		if item["type"] == "user_message" && s["activeTurn"] != nil {
+			if _, e = tx.Exec("UPDATE agent_messages SET outcome=':steered' WHERE agent=? AND message=?", s["id"], item["messageId"]); e != nil {
+				return e
+			}
+		}
+		if item["type"] == "user_message" && s["activeTurn"] != nil {
+			if _, e = tx.Exec("INSERT INTO prompt_turns VALUES(?,?,?)", s["id"], item["messageId"], object(s["activeTurn"])["turnId"]); e != nil {
+				return e
+			}
+		}
 		var eventSeq int
-		if e = tx.QueryRow("SELECT coalesce(max(seq),0)+1 FROM agent_events WHERE agent=?", s["id"]).Scan(&eventSeq); e != nil {
+		if e = tx.QueryRow("SELECT coalesce(max(seq),0)+1 FROM timeline_sequence WHERE agent=?", s["id"]).Scan(&eventSeq); e != nil {
 			return e
 		}
 		entry = result{"item": item, "timestamp": now, "provider": s["provider"], "seqStart": eventSeq, "seqEnd": eventSeq, "sourceSeqRanges": []result{{"startSeq": eventSeq, "endSeq": eventSeq}}, "collapsed": []string{}}
@@ -130,6 +165,7 @@ func (a *access) commitAgent(s, item result, register bool) error {
 	if e = tx.Commit(); e != nil {
 		return e
 	}
+	a.agentChanged(str(s["id"]))
 	if changed {
 		a.publishWorkspaces(d.changes)
 	}
@@ -139,12 +175,19 @@ func (a *access) commitAgent(s, item result, register bool) error {
 		}
 		for sub, topic := range p.subscriptions {
 			if topic == "agents" {
+				if s["archivedAt"] != nil {
+					p.emit("agent_update", result{"subscriptionId": sub, "kind": "remove", "agentId": s["id"], "generation": d.generation, "seq": seq})
+					continue
+				}
 				p.emit("agent_update", result{"subscriptionId": sub, "kind": "upsert", "agent": json.RawMessage(raw), "project": nil, "generation": d.generation, "seq": seq})
 			}
 		}
 	}
+	if retirement != 0 {
+		a.publishRetirement(str(s["id"]), retirement, retireFrom)
+	}
 	if entry != nil {
-		a.agentEvent(str(s["id"]), result{"type": "timeline", "provider": "codex", "item": item}, entry)
+		a.agentEvent(str(s["id"]), result{"type": "timeline", "provider": s["provider"], "item": item}, entry)
 	}
 	return nil
 }
@@ -157,7 +200,7 @@ func (a *access) agentEvent(id string, event, entry result) {
 			if strings.HasPrefix(topic, "timeline/") && strings.Contains(topic, "/"+id+"/") {
 				out := result{"agentId": id, "event": event, "timestamp": nowISO(), "subscriptionId": sub}
 				if entry != nil {
-					out["seq"], out["seqStart"], out["epoch"], out["timestamp"] = entry["seqEnd"], entry["seqStart"], id, entry["timestamp"]
+					out["seq"], out["seqStart"], out["epoch"], out["timestamp"] = entry["seqEnd"], entry["seqStart"], a.epoch(id, !p.rewindOps), entry["timestamp"]
 					if entry["turnId"] != nil {
 						event["turnId"] = entry["turnId"]
 					}
@@ -169,21 +212,36 @@ func (a *access) agentEvent(id string, event, entry result) {
 }
 
 type agentRead struct {
+	TimeoutMs    int
+	Mode         string
+	legacyRewind bool
+	Search       string
+	Page         struct {
+		Limit  int
+		Cursor string
+	}
+	Sort                                            []struct{ Key, Direction string }
+	ActiveTurnBehavior                              string
+	MessageID                                       string
+	Args                                            struct{ AgentID string }
 	Type, RequestID, AgentID, Direction, Projection string
 	AgentIDs                                        []string
 	Subscribe                                       json.RawMessage
-	Cursor                                          struct {
-		Epoch string
-		Seq   int
-	}
+	Cursor                                          timelineCursor
+	Cursors                                         map[string]timelineCursor
+	BoundaryCursor                                  *timelineCursor
+	Query, BoundaryMessageID                        string
+	WholeTurns, MergeWindow, legacy                 bool
+
 	Limit int
 	Sync  *struct {
 		Generation string
 		AfterSeq   int
 	}
 	Filter struct {
-		WorkspaceID, Cwd string
-		ArchivedOnly     bool
+		WorkspaceID, Cwd                                string
+		ArchivedOnly, IncludeArchived, ExcludeSubagents bool
+		Query                                           string
 	}
 }
 
@@ -194,13 +252,17 @@ func (a *access) timeline(r agentRead) (result, error) {
 	}
 	id := r.AgentID
 	var maxSeq int
-	if e = a.db.QueryRow("SELECT coalesce(max(seq),0) FROM agent_events WHERE agent=?", id).Scan(&maxSeq); e != nil {
+	if e = a.db.QueryRow("SELECT coalesce(max(seq),0) FROM timeline_sequence WHERE agent=?", id).Scan(&maxSeq); e != nil {
 		return nil, e
 	}
-	if r.Limit <= 0 || r.Limit > 200 {
+	epoch := a.epoch(id, r.legacyRewind)
+	complete := r.legacy && (r.Limit == 0 || r.WholeTurns)
+	if complete {
+		r.Limit = -1
+	} else if r.Limit <= 0 || r.Limit > 200 {
 		r.Limit = 200
 	}
-	reset := r.Cursor.Epoch != "" && r.Cursor.Epoch != id
+	reset := r.Cursor.Epoch != "" && (r.Cursor.Epoch != epoch || r.Cursor.Seq > maxSeq+1 || r.Direction == "after" && r.Cursor.Seq > maxSeq)
 	if r.Direction == "" || reset {
 		r.Direction = "tail"
 	}
@@ -214,11 +276,12 @@ func (a *access) timeline(r agentRead) (result, error) {
 	case "before":
 		bound = r.Cursor.Seq
 	}
-	table, anchor := "agent_rows", "anchor"
-	total := maxSeq
+	table, anchor := "visible_rows", "anchor"
 	if r.Projection == "canonical" {
-		table, anchor = "agent_events", "seq"
-	} else if e = a.db.QueryRow("SELECT count(*) FROM agent_rows WHERE agent=?", id).Scan(&total); e != nil {
+		table, anchor = "visible_events", "seq"
+	}
+	var total, minSeq int
+	if e = a.db.QueryRow("SELECT count(*),coalesce(min("+anchor+"),0) FROM "+table+" WHERE agent=?", id).Scan(&total, &minSeq); e != nil {
 		return nil, e
 	}
 	compare := anchor
@@ -239,7 +302,7 @@ func (a *access) timeline(r agentRead) (result, error) {
 			return nil, e
 		}
 		size += len(b)
-		if size > 512<<10 && first > 0 {
+		if !complete && size > 512<<10 && first > 0 {
 			break
 		}
 		if first == 0 || start < first {
@@ -253,13 +316,58 @@ func (a *access) timeline(r agentRead) (result, error) {
 	if order == "DESC" {
 		slices.Reverse(entries)
 	}
+	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	rows.Close()
+	low, high := first, last
+	if r.Direction == "after" {
+		low = r.Cursor.Seq + 1
+		if last == 0 {
+			last = r.Cursor.Seq
+		}
+	}
+	if r.Direction != "before" && (last == 0 || last < maxSeq) {
+		var newer int
+		if e = a.db.QueryRow("SELECT count(*) FROM "+table+" WHERE agent=? AND seq>?", id, last).Scan(&newer); e != nil {
+			return nil, e
+		}
+		if newer == 0 {
+			high = maxSeq
+		}
+	}
+	if low == 0 {
+		low = 1
+	}
+	var retirements []result
+	if !r.legacyRewind {
+		rs, e := a.db.Query("SELECT seq,first FROM rewinds WHERE agent=? AND seq BETWEEN ? AND ? ORDER BY seq", id, low, high)
+		if e != nil {
+			return nil, e
+		}
+		defer rs.Close()
+		for rs.Next() {
+			var seq, from int
+			if e = rs.Scan(&seq, &from); e != nil {
+				return nil, e
+			}
+			retirements = append(retirements, result{"seq": seq, "retireFromSeq": from})
+		}
+		if e = rs.Err(); e != nil {
+			return nil, e
+		}
+	}
 	cursor := func(n int) any {
 		if n == 0 {
 			return nil
 		}
-		return result{"epoch": id, "seq": n}
+		return result{"epoch": epoch, "seq": n}
 	}
-	return result{"agentId": id, "agent": s, "entries": entries, "direction": r.Direction, "projection": r.Projection, "epoch": id, "reset": reset, "gap": false, "staleCursor": reset, "window": result{"minSeq": min(1, maxSeq), "maxSeq": maxSeq, "nextSeq": maxSeq + 1}, "startCursor": cursor(first), "endCursor": cursor(last), "hasOlder": first > 1, "hasNewer": last > 0 && last < maxSeq, "totalCount": total, "error": nil}, rows.Err()
+	out := result{"agentId": id, "agent": s, "mergeWindow": r.MergeWindow, "entries": entries, "direction": r.Direction, "projection": r.Projection, "epoch": epoch, "reset": reset, "gap": false, "staleCursor": reset, "window": result{"minSeq": minSeq, "maxSeq": maxSeq, "nextSeq": maxSeq + 1}, "startCursor": cursor(first), "endCursor": cursor(high), "hasOlder": first > minSeq, "hasNewer": high > 0 && high < maxSeq, "totalCount": total, "error": nil}
+	if len(retirements) > 0 {
+		out["retirements"] = retirements
+	}
+	return out, nil
 }
 
 // Keep every delta in agent_events. A live delta names the same anchor as the

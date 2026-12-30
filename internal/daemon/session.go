@@ -15,20 +15,21 @@ import (
 
 // A physical connection, never clientId, owns the writer, liveness and subscriptions.
 type peer struct {
-	private                 bool
-	workspaceViews          map[string]*workspaceView
-	lastInfo                result
-	proven                  *credential
-	events                  map[string][]string
-	id, clientType, version string
-	info                    clientInfo
-	connected               time.Time
-	ceiling                 []string
-	subscriptions           map[string]string
-	ws                      *sessionSocket
-	account, credential     string
-	flushed                 chan struct{}
-	queue                   chan outbound
+	boundedTimeline, rewindOps bool
+	private                    bool
+	workspaceViews             map[string]*workspaceView
+	lastInfo                   result
+	proven                     *credential
+	events                     map[string][]string
+	id, clientType, version    string
+	info                       clientInfo
+	connected                  time.Time
+	ceiling                    []string
+	subscriptions              map[string]string
+	ws                         *sessionSocket
+	account, credential        string
+	flushed                    chan struct{}
+	queue                      chan outbound
 }
 
 type outbound struct {
@@ -67,7 +68,9 @@ func (a *access) serverInfo(p *peer) result {
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,
 		"features": result{
-			"selectiveAgentTimeline": true, "agentTurnIdentity": true,
+			"agentConfigApply": true, "rewind": true, "timelineRewindOperations": true, "providerSwitching": true, "imperativeProviderSwitch": true, "agentHistorySearch": true, "archivedAgentsFilter": true, "unarchiveAgent": true,
+			"timelineFreshnessCheck": true, "agentTimelinePromptIndex": true, "agentForkContext": true, "agentForkContextCursor": true,
+			"agentMessageQueue": true, "nonAgentMessageQueue": true, "selectiveAgentTimeline": true, "agentTurnIdentity": true,
 			"creationLifecycle": true, "agentRequestReceipts": true, "workspaceRequestReceipts": true,
 			"providersSnapshot": true, "providersSnapshotCwd": true, "providerInstallation": true,
 			"checkoutWorktreeList": true, "workspaceArchiveList": true, "workspaceArchiveUndo": true, "workspaceRecovery": true, "workspaceArchiveWarnings": true,
