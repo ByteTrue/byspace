@@ -3194,7 +3194,61 @@ describe("workspace-layout-store actions", () => {
     expect(findPaneById(layout.root, "main")?.focusedTabId).toBe("agent_agent-1");
   });
 
-  it("reconcileTabs lands on a draft when the hydrated workspace is empty", () => {
+  it("retires the matching history entry when reopened through another entry point", () => {
+    const store = createWorkspaceLayoutStore();
+    const workspaceKey = createWorkspaceKey();
+    const target = { kind: "agent", agentId: "manual" } as const;
+    const id = store.getState().openTab({ workspaceKey, target, intent: "reveal" })!;
+    store.getState().closeTab(workspaceKey, id);
+    store.getState().openTab({ workspaceKey, target, intent: "reveal", pin: true });
+    expect(store.getState().reopenClosedTab(workspaceKey)).toBeNull();
+  });
+
+  it("consumes a closed tab once within its host and workspace without replacing a draft", () => {
+    const store = createWorkspaceLayoutStore();
+    const workspaceKey = createWorkspaceKey();
+    const other = buildWorkspaceTabPersistenceKey({
+      serverId: "server-2",
+      workspaceId: WORKSPACE_ID,
+    })!;
+    for (const key of [workspaceKey, other]) {
+      const tabId = store.getState().openTab({
+        workspaceKey: key,
+        target: { kind: "agent", agentId: "same-id" },
+        intent: "reveal",
+      })!;
+      store.getState().closeTab(key, tabId);
+    }
+    store
+      .getState()
+      .openTab({ workspaceKey, target: { kind: "draft", draftId: "unsent" }, intent: "new" });
+    expect(store.getState().reopenClosedTab(workspaceKey)).toBeTruthy();
+    expect(store.getState().reopenClosedTab(workspaceKey)).toBeNull();
+    expect(store.getState().pinnedAgentIdsByWorkspace[workspaceKey]?.has("same-id")).toBe(true);
+    expect(store.getState().pinnedAgentIdsByWorkspace[other]).toBeUndefined();
+    expect(
+      collectAllTabs(store.getState().layoutByWorkspace[workspaceKey].root).map(
+        (tab) => tab.target,
+      ),
+    ).toContainEqual({ kind: "draft", draftId: "unsent" });
+    expect(store.getState().reopenClosedTab(other)).toBeTruthy();
+  });
+
+  it("omits discarded drafts, killed terminals and launchers from recovery", () => {
+    const store = createWorkspaceLayoutStore();
+    const workspaceKey = createWorkspaceKey();
+    for (const target of [
+      { kind: "draft", draftId: "gone" },
+      { kind: "terminal", terminalId: "gone" },
+      { kind: "new_tab" },
+    ] as const) {
+      const tabId = store.getState().openTab({ workspaceKey, target, intent: "new" })!;
+      store.getState().closeTab(workspaceKey, tabId);
+    }
+    expect(store.getState().reopenClosedTab(workspaceKey)).toBeNull();
+  });
+
+  it("reconcileTabs lands on the launcher when the hydrated workspace is empty", () => {
     const workspaceKey = createWorkspaceKey();
 
     workspaceLayoutStore.getState().reconcileTabs(workspaceKey, {
@@ -3212,7 +3266,7 @@ describe("workspace-layout-store actions", () => {
     const mainTab = collectAllTabs(layout.root).find(
       (tab) => findPaneContainingTab(layout.root, tab.tabId)?.id === "main",
     );
-    expect(mainTab?.target.kind).toBe("draft");
+    expect(mainTab?.target.kind).toBe("new_tab");
     expect(findPaneById(layout.root, "main")?.focusedTabId).toBe(mainTab?.tabId);
   });
 
@@ -3305,7 +3359,7 @@ describe("workspace-layout-store actions", () => {
       (tab) => findPaneContainingTab(afterThirdReconcile.root, tab.tabId)?.id === "main",
     );
     expect(mainTabs).toEqual([
-      expect.objectContaining({ target: expect.objectContaining({ kind: "draft" }) }),
+      expect.objectContaining({ target: expect.objectContaining({ kind: "new_tab" }) }),
     ]);
   });
 

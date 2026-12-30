@@ -1,5 +1,6 @@
 // Port of archive/expo-app:packages/app/src/screens/workspace/workspace-new-tab-menu.tsx.
 import { Fragment, useCallback, useMemo, type ComponentType, type ReactElement } from "react";
+import { RecoveryMenu } from "@/workspace-tabs/recovery";
 import { Shortcut } from "@/widgets/shortcut";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import type { PaneHost } from "@/panels/panel-manifest";
@@ -84,6 +85,12 @@ export function WorkspaceNewTabMenuContent({
           {group.items.map((item) => (
             <WorkspaceNewTabMenuItem key={item.id} item={item} paneId={paneId} />
           ))}
+          {host === "main" && index === 0 ? (
+            <>
+              <DropdownMenuSeparator />
+              <RecoveryMenu surface="new-tab-menu" />
+            </>
+          ) : null}
         </Fragment>
       ))}
     </DropdownMenuContent>
