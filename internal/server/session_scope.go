@@ -954,7 +954,7 @@ func (s *Server) scopeOutboundMessageForScope(scope *sessionAccessScope, msgType
 	}
 	switch msgType {
 	case "agent_stream", "agent.permission.requested", "agent_permission_resolved",
-		"agent.timeline.replacement", "agent_attention_required", "agent_archived":
+		"agent.timeline.replacement", "agent.timeline.search_text.list.response", "agent_attention_required", "agent_archived":
 		m, ok := scopePayloadMap(payload)
 		if !ok {
 			return payload, true

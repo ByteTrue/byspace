@@ -669,6 +669,11 @@ export interface FetchAgentTimelineOptions {
   timeout?: number;
 }
 
+export type AgentTimelineSearchTextPayload = Extract<
+  SessionOutboundMessage,
+  { type: "agent.timeline.search_text.list.response" }
+>["payload"];
+
 export type AgentTimelinePromptIndexPayload = Extract<
   SessionOutboundMessage,
   { type: "agent.timeline.list_prompts.response" }
@@ -1426,6 +1431,10 @@ export interface AgentClient {
     agentId: string,
     options?: FetchAgentTimelineOptions,
   ): Promise<FetchAgentTimelinePayload>;
+  listAgentTimelineSearchText(
+    agentId: string,
+    cursor?: NonNullable<AgentTimelineSearchTextPayload["nextCursor"]>,
+  ): Promise<AgentTimelineSearchTextPayload>;
   listAgentTimelinePrompts(
     agentId: string,
     options?: { requestId?: string; timeout?: number },
@@ -4638,6 +4647,32 @@ class DaemonConnectionImpl
       throw new Error(payload.error);
     }
 
+    return payload;
+  }
+
+  async listAgentTimelineSearchText(
+    agentId: string,
+    cursor?: NonNullable<AgentTimelineSearchTextPayload["nextCursor"]>,
+  ): Promise<AgentTimelineSearchTextPayload> {
+    const requestId = this.createRequestId();
+    const message = SessionInboundMessageSchema.parse({
+      type: "agent.timeline.search_text.list.request",
+      agentId,
+      requestId,
+      cursor,
+    });
+    const payload = await this.sendRequest({
+      requestId,
+      message,
+      options: { skipQueue: true },
+      select: (response) =>
+        response.type === "agent.timeline.search_text.list.response" &&
+        response.payload.requestId === requestId &&
+        response.payload.agentId === agentId
+          ? response.payload
+          : null,
+    });
+    if (payload.error) throw new Error(payload.error);
     return payload;
   }
 
@@ -8653,6 +8688,7 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
     refreshAgent: (...args) => connection.refreshAgent(...args),
     fetchAgentTimeline: (...args) => connection.fetchAgentTimeline(...args),
     listAgentTimelinePrompts: (...args) => connection.listAgentTimelinePrompts(...args),
+    listAgentTimelineSearchText: (...args) => connection.listAgentTimelineSearchText(...args),
     managePiBackgroundTerminal: (...args) => connection.managePiBackgroundTerminal(...args),
     listProviderSubagents: (...args) => connection.listProviderSubagents(...args),
     fetchProviderSubagentTimeline: (...args) => connection.fetchProviderSubagentTimeline(...args),

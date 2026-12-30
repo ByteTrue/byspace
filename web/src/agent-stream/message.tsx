@@ -1138,12 +1138,14 @@ export const ToolCall = memo(function ToolCall({
   onInlineDetailsHoverChange,
   onOpenFilePath,
   defaultExpanded,
+  revealDetail = false,
   forceInline = false,
   maxDetailHeight = 400,
   followTail = false,
 }: ToolCallProps) {
   const { openToolCall } = useToolCallSheet();
-  const [isExpanded, setIsExpanded] = useState(defaultExpanded ?? false);
+  const [manuallyExpanded, setIsExpanded] = useState(defaultExpanded ?? false);
+  const isExpanded = revealDetail || manuallyExpanded;
   const isMobile = useIsCompactFormFactor();
   const shouldRenderInline = !isMobile || forceInline;
   const effectiveDetail = useMemo<ToolCallDetail | undefined>(() => {

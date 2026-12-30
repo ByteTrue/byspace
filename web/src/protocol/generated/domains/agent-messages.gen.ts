@@ -736,6 +736,33 @@ export interface AgentTimelineListPromptsResponseMessagePayloadPromptsItem {
   preview: string;
 }
 
+export interface AgentTimelineSearchTextListResponseMessage {
+  type: "agent.timeline.search_text.list.response";
+  payload: AgentTimelineSearchTextListResponseMessagePayload;
+}
+
+export interface AgentTimelineSearchTextListResponseMessagePayload {
+  requestId: string;
+  agentId: string;
+  epoch: string;
+  rows: Array<AgentTimelineSearchTextListResponseMessagePayloadRowsItem>;
+  nextCursor: AgentTimelineSearchTextCursor | null;
+  error: string | null;
+}
+
+export interface AgentTimelineSearchTextListResponseMessagePayloadRowsItem {
+  seq: number;
+  kind: "user_message" | "assistant_message" | "reasoning";
+  text: string;
+}
+
+export interface AgentTimelineSearchTextCursor {
+  epoch: string;
+  nextSeq: number;
+  endSeq: number;
+  offset: number;
+}
+
 export interface AcpOnboardingPromptResponseMessage {
   type: "provider.acp.get_onboarding_prompt.response";
   payload: AcpOnboardingPromptResponseMessagePayload;
@@ -1602,6 +1629,13 @@ export interface AgentTimelineListPromptsRequestMessage {
   type: "agent.timeline.list_prompts.request";
   agentId: string;
   requestId: string;
+}
+
+export interface AgentTimelineSearchTextListRequestMessage {
+  type: "agent.timeline.search_text.list.request";
+  agentId: string;
+  requestId: string;
+  cursor?: AgentTimelineSearchTextCursor;
 }
 
 export interface AcpOnboardingPromptRequestMessage {
@@ -6473,6 +6507,138 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "AgentTimelineSearchTextListResponseMessage": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.timeline.search_text.list.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "AgentTimelineSearchTextListResponseMessagePayload",
+          },
+        },
+      ],
+    },
+    "AgentTimelineSearchTextListResponseMessagePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "epoch",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "rows",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "AgentTimelineSearchTextListResponseMessagePayloadRowsItem",
+            },
+          },
+        },
+        {
+          "name": "nextCursor",
+          "type": {
+            "kind": "ref",
+            "name": "AgentTimelineSearchTextCursor",
+          },
+          "nullable": true,
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+      ],
+    },
+    "AgentTimelineSearchTextListResponseMessagePayloadRowsItem": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "seq",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+        {
+          "name": "kind",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "user_message",
+              "assistant_message",
+              "reasoning",
+            ],
+          },
+        },
+        {
+          "name": "text",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
+    "AgentTimelineSearchTextCursor": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "epoch",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "nextSeq",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+        {
+          "name": "endSeq",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+        {
+          "name": "offset",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 0,
+          },
+        },
+      ],
+    },
     "AcpOnboardingPromptResponseMessage": {
       "kind": "object",
       "fields": [
@@ -11229,6 +11395,38 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "AgentTimelineSearchTextListRequestMessage": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.timeline.search_text.list.request",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "cursor",
+          "type": {
+            "kind": "ref",
+            "name": "AgentTimelineSearchTextCursor",
+          },
+          "optional": true,
+        },
+      ],
+    },
     "AcpOnboardingPromptRequestMessage": {
       "kind": "object",
       "fields": [
@@ -11861,6 +12059,7 @@ const __contract: __ProtocolContract = {
     "agent.timeline.get.response": "FetchAgentTimelineResponseMessage",
     "agent.timeline.replacement": "AgentTimelineReplacementMessage",
     "agent.timeline.list_prompts.response": "AgentTimelineListPromptsResponseMessage",
+    "agent.timeline.search_text.list.response": "AgentTimelineSearchTextListResponseMessage",
     "provider.acp.get_onboarding_prompt.response": "AcpOnboardingPromptResponseMessage",
     "agent.pi.manage_background_terminal.response": "PiManageBackgroundTerminalResponseMessage",
     "agent.provider_subagents.list.response": "ProviderSubagentListResponseMessage",
@@ -11930,6 +12129,7 @@ const __contract: __ProtocolContract = {
     "daemon.update.check_and_install.request": "DaemonUpdateCheckAndInstallRequestMessage",
     "agent.timeline.get.request": "FetchAgentTimelineRequestMessage",
     "agent.timeline.list_prompts.request": "AgentTimelineListPromptsRequestMessage",
+    "agent.timeline.search_text.list.request": "AgentTimelineSearchTextListRequestMessage",
     "provider.acp.get_onboarding_prompt.request": "AcpOnboardingPromptRequestMessage",
     "agent.pi.manage_background_terminal.request": "PiManageBackgroundTerminalRequestMessage",
     "agent.provider_subagents.list.request": "ProviderSubagentListRequestMessage",
@@ -12076,6 +12276,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): AgentTimelineListPromptsResponseMessage {
       const result = __safeParse<AgentTimelineListPromptsResponseMessage>(__contract, "agent.timeline.list_prompts.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.timeline.search_text.list.response": {
+    safeParse(input: unknown): ValidationResult<AgentTimelineSearchTextListResponseMessage> {
+      return __safeParse<AgentTimelineSearchTextListResponseMessage>(__contract, "agent.timeline.search_text.list.response", input);
+    },
+    parse(input: unknown): AgentTimelineSearchTextListResponseMessage {
+      const result = __safeParse<AgentTimelineSearchTextListResponseMessage>(__contract, "agent.timeline.search_text.list.response", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },
@@ -12766,6 +12976,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): AgentTimelineListPromptsRequestMessage {
       const result = __safeParse<AgentTimelineListPromptsRequestMessage>(__contract, "agent.timeline.list_prompts.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.timeline.search_text.list.request": {
+    safeParse(input: unknown): ValidationResult<AgentTimelineSearchTextListRequestMessage> {
+      return __safeParse<AgentTimelineSearchTextListRequestMessage>(__contract, "agent.timeline.search_text.list.request", input);
+    },
+    parse(input: unknown): AgentTimelineSearchTextListRequestMessage {
+      const result = __safeParse<AgentTimelineSearchTextListRequestMessage>(__contract, "agent.timeline.search_text.list.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },

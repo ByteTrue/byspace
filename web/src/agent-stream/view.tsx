@@ -85,6 +85,8 @@ import { formatOverviewSummary } from "@/tool-calls/detail-level/overview/summar
 import { type AgentStreamRenderModel, buildAgentStreamRenderModel } from "@/agent-stream/model";
 import { createWebStreamStrategy } from "@/agent-stream/strategy-web";
 import { type StreamSegmentRenderers, type StreamViewportHandle } from "@/agent-stream/strategy";
+import { ChatFindControls } from "@/agent-stream/chat-find/controls";
+import { useChatFind } from "@/agent-stream/chat-find/use-chat-find";
 import { ChatOutlineRail } from "@/agent-stream/chat-outline/rail";
 import { useChatOutline } from "@/agent-stream/chat-outline/use-chat-outline";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -347,6 +349,7 @@ export interface AgentStreamViewProps {
   toast?: ToastApi | null;
   onOpenWorkspaceFile?: (request: WorkspaceFileOpenRequest) => void;
   readOnly?: boolean;
+  conversationFindEnabled?: boolean;
   /** Opens the provider subagent tab for a launch row's descriptor (pi inline cards). */
   onOpenProviderSubagent?: (parentAgentId: string, subagentId: string) => void;
   showScrollToBottomButton?: boolean;
@@ -410,6 +413,15 @@ function renderOptionalControl(enabled: boolean, visible: boolean, control: Reac
   return enabled && visible ? control : null;
 }
 
+function findToolGroupHost(id: string, projection: ReturnType<typeof projectToolCallDetailLevel>) {
+  const groups = projection.groupsByHostId;
+  if (groups.size === 0 || groups.has(id)) return id;
+  const hosts = [...projection.tail, ...projection.head];
+  return (
+    hosts.find((item) => groups.get(item.id)?.run.calls.some((call) => call.id === id))?.id ?? id
+  );
+}
+
 const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamViewProps>(
   function AgentStreamView(
     {
@@ -429,6 +441,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       onOpenWorkspaceFile,
       onOpenProviderSubagent,
       readOnly = false,
+      conversationFindEnabled = false,
       showScrollToBottomButton = true,
       onScrollToBottomVisibilityChange,
       emptySuggestions,
@@ -759,6 +772,28 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         ),
       [baseRenderModel.history, baseRenderModel.segments.liveHead],
     );
+    const findDisplayHost = useStableEvent((id: string) =>
+      findToolGroupHost(id, projectedToolCalls),
+    );
+    const chatFind = useChatFind({
+      available: conversationFindEnabled,
+      active: isActive,
+      canRead: canReadPrompts,
+      agentId,
+      serverId: resolvedServerId,
+      epoch: timelineEpoch,
+      accessRevision: promptAccessRevision,
+      connection,
+      tail: effectiveStreamItems,
+      head: effectiveStreamHead,
+      viewportRef,
+      visibleItemIds: visibleHistoryItemIds,
+      revealLoadedItem: revealLoadedHistory,
+      displayHost: findDisplayHost,
+      detached: isTimelineDetached,
+    });
+    const findSelectedId = chatFind.selectedId;
+    const findHostId = chatFind.selectedHostId;
     const chatOutline = useChatOutline({
       agentId,
       serverId: resolvedServerId,
@@ -908,6 +943,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         const isLiveThought = timelineDetailLevel === "live" && item.id === liveThoughtId;
         return (
           <ThoughtSlot
+            itemId={item.id}
             // ToolCall reads defaultExpanded only at mount, so the key carries everything that
             // changes what "default expanded" means: the level (fold/expand-all switches) and,
             // in live mode, whether this row is the tail (the previous target folds, the new one
@@ -917,6 +953,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             status={item.status}
             durationMs={item.durationMs}
             isLastInSequence={layoutItem.isLastInToolSequence}
+            revealDetail={findSelectedId === item.id}
             defaultExpanded={
               !collapsedDetailIds.has(item.id) &&
               (expandsThinking(timelineDetailLevel) || isLiveThought)
@@ -924,7 +961,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           />
         );
       },
-      [timelineDetailLevel, collapsedDetailIds, collapseRevision, liveThoughtId],
+      [timelineDetailLevel, collapsedDetailIds, collapseRevision, liveThoughtId, findSelectedId],
     );
 
     const renderSingleToolCallRow = useCallback(
@@ -1076,11 +1113,13 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             ? renderThoughtItem(layoutItem, item)
             : renderSingleToolCallItem(item, layoutItem.isLastInToolSequence);
         }
-        const expanded = expandedToolCallGroupIds.has(group.run.id);
+        const revealInline = findHostId === item.id;
+        const expanded = revealInline || expandedToolCallGroupIds.has(group.run.id);
         return (
           <OverviewToolCallGroupView
             group={group}
             expanded={expanded}
+            revealInline={revealInline}
             isLastInSequence={layoutItem.isLastInToolSequence}
             onExpandedChange={setToolCallGroupExpanded}
           >
@@ -1091,12 +1130,14 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                       // Reasoning is grouped only in overview mode, where an opened group
                       // shows each thought as a closed row like any other call.
                       <ThoughtSlot
-                        key={`${collapseRevision}:${timelineDetailLevel}:false`}
+                        itemId={call.id}
+                        key={`${collapseRevision}:${timelineDetailLevel}`}
                         text={call.text}
                         status={call.status}
                         durationMs={call.durationMs}
                         isLastInSequence={index === group.run.calls.length - 1}
                         defaultExpanded={false}
+                        revealDetail={findSelectedId === call.id}
                       />
                     ) : (
                       renderSingleToolCallItem(
@@ -1115,6 +1156,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         collapseRevision,
         expandedToolCallGroupIds,
         getToolCallGroup,
+        findHostId,
+        findSelectedId,
         renderSingleToolCallItem,
         renderThoughtItem,
         setToolCallGroupExpanded,
@@ -1326,10 +1369,18 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       () => ({
         has: (id: string) =>
           collapseRevision > 0 ||
+          id === findHostId ||
+          id === findSelectedId ||
           projectedToolCalls.historyGroupUpdatesByHostId.has(id) ||
           nestedLiveParentItemIds.has(id),
       }),
-      [collapseRevision, nestedLiveParentItemIds, projectedToolCalls.historyGroupUpdatesByHostId],
+      [
+        collapseRevision,
+        findHostId,
+        findSelectedId,
+        nestedLiveParentItemIds,
+        projectedToolCalls.historyGroupUpdatesByHostId,
+      ],
     );
     const historyRowRevision = useMemo(
       () => ({
@@ -1340,8 +1391,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       [expandedToolCallGroupIds, historyContentRevisionIds, isMobile],
     );
     const liveHeadRowRevision = useMemo(
-      () => ({ collapseRevision, expandedToolCallGroupIds }),
-      [collapseRevision, expandedToolCallGroupIds],
+      () => ({ collapseRevision, expandedToolCallGroupIds, findSelectedId }),
+      [collapseRevision, expandedToolCallGroupIds, findSelectedId],
     );
 
     return (
@@ -1374,6 +1425,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             activePrompt={chatOutline.activePrompt}
             onJumpToPrompt={chatOutline.jumpToPrompt}
           />
+          <ChatFindControls {...chatFind} />
           {renderOptionalControl(
             showScrollToBottomButton,
             scrollToBottomVisible,
@@ -1522,6 +1574,9 @@ function agentStreamViewPropsEqual(
   if (left.onOpenProviderSubagent !== right.onOpenProviderSubagent) {
     reasons.push("onOpenProviderSubagent");
   }
+  if (left.conversationFindEnabled !== right.conversationFindEnabled) {
+    reasons.push("conversationFindEnabled");
+  }
   if (left.readOnly !== right.readOnly) reasons.push("readOnly");
   if (left.showScrollToBottomButton !== right.showScrollToBottomButton) {
     reasons.push("showScrollToBottomButton");
@@ -1542,20 +1597,24 @@ AgentStreamView.displayName = "AgentStreamView";
 type ToolCallSlotProps = ComponentProps<typeof ToolCall>;
 
 interface ThoughtSlotProps {
+  itemId: string;
   text: string;
   status: Extract<StreamItem, { kind: "thought" }>["status"];
   durationMs?: number;
   isLastInSequence: boolean;
   defaultExpanded: boolean;
+  revealDetail: boolean;
 }
 
 // Reasoning text is paced the same way assistant text is; see @/hooks/use-revealed-text.
 function ThoughtSlot({
+  itemId,
   text,
   status,
   durationMs,
   isLastInSequence,
   defaultExpanded,
+  revealDetail,
 }: ThoughtSlotProps) {
   const revealedText = useRevealedText(text, status === "ready" ? "complete" : "streaming");
   const isStreaming = status !== "ready";
@@ -1564,15 +1623,18 @@ function ThoughtSlot({
       ? formatDuration(Math.max(1000, Math.round(durationMs / 1000) * 1000))
       : undefined;
   return (
-    <ToolCallSlot
-      toolName="thinking"
-      args={revealedText}
-      status={isStreaming ? "executing" : "completed"}
-      summaryOverride={durationLabel}
-      isLastInSequence={isLastInSequence}
-      defaultExpanded={defaultExpanded}
-      followTail={defaultExpanded && isStreaming}
-    />
+    <div className="contents" data-chat-find-thought-id={itemId}>
+      <ToolCallSlot
+        toolName="thinking"
+        args={revealedText}
+        status={isStreaming ? "executing" : "completed"}
+        summaryOverride={durationLabel}
+        isLastInSequence={isLastInSequence}
+        defaultExpanded={defaultExpanded}
+        revealDetail={revealDetail}
+        followTail={defaultExpanded && isStreaming}
+      />
+    </div>
   );
 }
 
@@ -1582,7 +1644,7 @@ function ToolCallSlot(props: ToolCallSlotProps) {
       {...props}
       // A row the level opens by default renders inline even on compact widths; a sheet behind a
       // press would contradict the level.
-      forceInline={props.forceInline ?? props.defaultExpanded}
+      forceInline={props.revealDetail || (props.forceInline ?? props.defaultExpanded)}
     />
   );
 }

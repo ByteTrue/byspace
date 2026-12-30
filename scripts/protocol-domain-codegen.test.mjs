@@ -114,7 +114,7 @@ test("protocol domain generation is deterministic and committed artifacts are cu
 
 test("every production message is generated or explicitly listed as unsupported", () => {
   const { program, messages, byKey } = messageMap();
-  assert.equal(messages.length, 459);
+  assert.equal(messages.length, 461);
   assert.equal(UNSUPPORTED_PROTOCOL_MESSAGES.size, 3);
   assert.deepEqual([...UNSUPPORTED_PROTOCOL_MESSAGES.keys()].sort(), [
     "project.config.read.response",
@@ -151,7 +151,7 @@ test("every production message is generated or explicitly listed as unsupported"
     .map((message) => message.message)
     .filter((key) => !UNSUPPORTED_PROTOCOL_MESSAGES.has(key));
   assert.deepEqual(generatedKeys.sort(), supportedKeys.sort());
-  assert.equal(generatedKeys.length, 456);
+  assert.equal(generatedKeys.length, 458);
 });
 
 test("protocol domain contract keeps canonical constraints, defaults, unions and extended shapes", () => {
@@ -579,7 +579,7 @@ test("generated TypeScript validators match the canonical Zod schema across all 
       checkedMessages++;
     }
   }
-  assert.equal(checkedMessages, 456);
+  assert.equal(checkedMessages, 458);
 });
 
 test("generated validators cover trim, strict, catchall, records, unions and numeric constraints at the boundary", async () => {

@@ -1020,6 +1020,33 @@ type AgentTimelineListPromptsResponseMessagePayloadPromptsItem struct {
 	Preview   string `json:"preview"`
 }
 
+type AgentTimelineSearchTextListResponseMessage struct {
+	Type    string                                            `json:"type"`
+	Payload AgentTimelineSearchTextListResponseMessagePayload `json:"payload"`
+}
+
+type AgentTimelineSearchTextListResponseMessagePayload struct {
+	RequestId  string                                                      `json:"requestId"`
+	AgentId    string                                                      `json:"agentId"`
+	Epoch      string                                                      `json:"epoch"`
+	Rows       []AgentTimelineSearchTextListResponseMessagePayloadRowsItem `json:"rows"`
+	NextCursor Nullable[AgentTimelineSearchTextCursor]                     `json:"nextCursor"`
+	Error      Nullable[string]                                            `json:"error"`
+}
+
+type AgentTimelineSearchTextListResponseMessagePayloadRowsItem struct {
+	Seq  int    `json:"seq"`
+	Kind string `json:"kind"`
+	Text string `json:"text"`
+}
+
+type AgentTimelineSearchTextCursor struct {
+	Epoch   string `json:"epoch"`
+	NextSeq int    `json:"nextSeq"`
+	EndSeq  int    `json:"endSeq"`
+	Offset  int    `json:"offset"`
+}
+
 type AcpOnboardingPromptResponseMessage struct {
 	Type    string                                    `json:"type"`
 	Payload AcpOnboardingPromptResponseMessagePayload `json:"payload"`
@@ -2069,6 +2096,13 @@ type AgentTimelineListPromptsRequestMessage struct {
 	Type      string `json:"type"`
 	AgentId   string `json:"agentId"`
 	RequestId string `json:"requestId"`
+}
+
+type AgentTimelineSearchTextListRequestMessage struct {
+	Type      string                         `json:"type"`
+	AgentId   string                         `json:"agentId"`
+	RequestId string                         `json:"requestId"`
+	Cursor    *AgentTimelineSearchTextCursor `json:"cursor,omitempty"`
 }
 
 type AcpOnboardingPromptRequestMessage struct {

@@ -513,6 +513,20 @@ export const FetchAgentTimelineRequestMessageSchema = z.object({
   mergeWindow: z.boolean().optional(),
 });
 
+const AgentTimelineSearchTextCursorSchema = z.object({
+  epoch: z.string(),
+  nextSeq: z.number().int().nonnegative(),
+  endSeq: z.number().int().nonnegative(),
+  offset: z.number().int().nonnegative(),
+});
+
+export const AgentTimelineSearchTextListRequestMessageSchema = z.object({
+  type: z.literal("agent.timeline.search_text.list.request"),
+  agentId: z.string(),
+  requestId: z.string(),
+  cursor: AgentTimelineSearchTextCursorSchema.optional(),
+});
+
 export const AgentTimelineListPromptsRequestMessageSchema = z.object({
   type: z.literal("agent.timeline.list_prompts.request"),
   agentId: z.string(),
@@ -926,6 +940,24 @@ export const AgentTimelineReplacementMessageSchema = z.object({
   payload: z.object({
     agentId: z.string(),
     epoch: z.string(),
+  }),
+});
+
+export const AgentTimelineSearchTextListResponseMessageSchema = z.object({
+  type: z.literal("agent.timeline.search_text.list.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    epoch: z.string(),
+    rows: z.array(
+      z.object({
+        seq: z.number().int().nonnegative(),
+        kind: z.enum(["user_message", "assistant_message", "reasoning"]),
+        text: z.string(),
+      }),
+    ),
+    nextCursor: AgentTimelineSearchTextCursorSchema.nullable(),
+    error: z.string().nullable(),
   }),
 });
 

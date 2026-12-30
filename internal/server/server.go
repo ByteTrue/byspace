@@ -1974,6 +1974,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "agent.timeline.get.request":
 		s.handleFetchAgentTimeline(ctx, sink, raw)
 
+	case "agent.timeline.search_text.list.request":
+		s.handleTimelineSearchText(ctx, sink, raw)
+
 	case "agent.wait_for_finish.request":
 		s.handleWaitForFinish(ctx, sink, raw)
 
@@ -4898,6 +4901,7 @@ func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType str
 	switch msgType {
 	case "agent.provider_subagents.list.response", "agent.provider_subagents.timeline.get.response", "agent.provider_subagents.update",
 		"agent.get.response", "agent.list.response", "agent.history.list.response", "agent.timeline.get.response",
+		"agent.timeline.search_text.list.response",
 		"agent.wait_for_finish.response", "agent.create.response", "agent.cancel.response", "agent.resume.response",
 		"agent.import.response", "agent.clear_attention.response", "agent.permission.respond.response",
 		"agent_update", "agent_attention_required", "agent_stream", "agent.permission.requested", "agent_permission_resolved":
