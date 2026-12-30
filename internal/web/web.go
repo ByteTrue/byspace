@@ -7,7 +7,9 @@ package web
 
 import (
 	"compress/gzip"
+	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -38,6 +40,23 @@ func Handler() (http.Handler, error) {
 		return nil, errors.New("embedded Expo export missing: run go generate ./internal/web and rebuild byspace")
 	}
 	return &site{files: files, index: string(index)}, nil
+}
+
+// DesktopHandler serves a distinct export only to the Wails asset origin.
+// Never inject the ordinary browser's initial connection hint into WebView2.
+func DesktopHandler(files fs.FS, index, preload string) http.Handler {
+	digest := sha256.Sum256([]byte(preload))
+	scriptHash := base64.StdEncoding.EncodeToString(digest[:])
+	s := &site{files: files, index: strings.Replace(index, "<head>", `<head><script type="module" src="/wails/runtime.js"></script><script>`+preload+"</script>", 1)}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "wails.localhost" {
+			http.Error(w, "Forbidden", 403)
+			return
+		}
+		w.Header().Set("Content-Security-Policy", "script-src 'self' 'sha256-"+scriptHash+"' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		s.ServeHTTP(w, r)
+	})
 }
 
 type site struct {

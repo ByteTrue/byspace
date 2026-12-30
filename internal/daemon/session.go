@@ -15,6 +15,7 @@ import (
 
 // A physical connection, never clientId, owns the writer, liveness and subscriptions.
 type peer struct {
+	private                 bool
 	workspaceViews          map[string]*workspaceView
 	lastInfo                result
 	proven                  *credential
@@ -75,7 +76,7 @@ func (a *access) serverInfo(p *peer) result {
 			"daemonPasswordManagement": true, "independentHostPassword": true,
 		},
 		"passwordConfigured": a.password != "", "passwordManagedByEnv": a.envPassword,
-		"localCredentialAuth": false,
+		"localCredentialAuth": p.private,
 	}
 }
 
@@ -123,7 +124,7 @@ func (a *access) settings(next result) {
 
 func (a *access) changed() {
 	for p := range a.peers {
-		ok := p.credential == "" && a.password != ""
+		ok := p.private || p.credential == "" && a.password != ""
 		for _, c := range a.data.Credentials {
 			if c.ID == p.credential && c.AccountID == p.account {
 				ok = true

@@ -2129,8 +2129,8 @@ export const zhCN: TranslationResources = {
         getQrCode: "启用中继以获取二维码",
       },
       docker: {
-        run: "设置你自己的密码，然后运行",
-        connect: "使用“{{label}}”并输入该密码",
+        run: "构建本地镜像后运行",
+        connect: "使用一次性邀请进行“{{label}}”",
         guide: "指南",
       },
       desktop: {

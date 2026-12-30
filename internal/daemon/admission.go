@@ -170,6 +170,10 @@ func reject(ws *sessionSocket, h hello, reason string) {
 }
 
 func (a *access) connect(w http.ResponseWriter, r *http.Request) {
+	a.upgrade(w, r, false)
+}
+
+func (a *access) upgrade(w http.ResponseWriter, r *http.Request, private bool) {
 	if !websocket.IsWebSocketUpgrade(r) {
 		http.Error(w, "Authentication required", 401)
 		return
@@ -185,9 +189,10 @@ func (a *access) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.Close()
-	a.authenticate(&sessionSocket{Conn: ws}, upgrade)
+	a.authenticate(&sessionSocket{Conn: ws}, upgrade, private)
 }
-func (a *access) authenticate(ws *sessionSocket, upgrade string) {
+
+func (a *access) authenticate(ws *sessionSocket, upgrade string, private bool) {
 	ws.SetReadLimit(64 << 10)
 	ws.SetReadDeadline(time.Now().Add(15 * time.Second))
 	var h hello
@@ -204,6 +209,9 @@ func (a *access) authenticate(ws *sessionSocket, upgrade string) {
 		reject(ws, h, "incompatible_protocol")
 		return
 	}
+	if private {
+		h.Device = nil
+	}
 	if h.Auth != nil && h.Auth.Kind != "password" || h.Device != nil && !a.prove(ws, h) {
 		reject(ws, h, "invalid_credential")
 		return
@@ -212,7 +220,7 @@ func (a *access) authenticate(ws *sessionSocket, upgrade string) {
 	json.Unmarshal(h.Capabilities["frame_codecs"], &codecs)
 	ws.codec = slices.Contains(codecs, "deflate-raw")
 	ws.chunks = h.has("binary_chunking_v1")
-	p, reason := a.admit(ws, h, upgrade)
+	p, reason := a.admit(ws, h, upgrade, private)
 	if reason != "" {
 		reject(ws, h, reason)
 		return
@@ -220,15 +228,17 @@ func (a *access) authenticate(ws *sessionSocket, upgrade string) {
 	a.serve(p)
 }
 
-func (a *access) admit(ws *sessionSocket, h hello, upgrade string) (*peer, string) {
+func (a *access) admit(ws *sessionSocket, h hello, upgrade string, private bool) (*peer, string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if ws.link != nil && ws.link != a.relay.link {
+	if ws.link != nil && (private || ws.link != a.relay.link) {
 		return nil, "auth_required"
 	}
 	var cred credential
 	var reason string
-	if h.Invite != nil {
+	if private {
+		cred.AccountID = "owner"
+	} else if h.Invite != nil {
 		cred, reason = a.redeem(h)
 	} else if cred, reason = a.stored(h); cred.ID == "" && reason == "" {
 		cred, reason = a.withPassword(sourceIP(ws.RemoteAddr().String()), upgrade, h)
@@ -240,7 +250,7 @@ func (a *access) admit(ws *sessionSocket, h hello, upgrade string) (*peer, strin
 		return nil, "auth_required"
 	}
 	p := &peer{
-		id: "session_" + rand.Text(), connected: time.Now().UTC(),
+		private: private, id: "session_" + rand.Text(), connected: time.Now().UTC(),
 		info: h.ClientInfo, version: h.AppVersion, clientType: h.ClientType,
 		ceiling: h.SessionPermissions, account: cred.AccountID, credential: cred.ID,
 		events: map[string][]string{}, subscriptions: map[string]string{},

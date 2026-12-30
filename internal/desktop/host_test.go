@@ -1,0 +1,241 @@
+package desktop_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/ByteTrue/byspace/internal/desktop"
+)
+
+func TestWindowSettingsAndIsolation(t *testing.T) {
+	dir := t.TempDir()
+	host, err := desktop.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := host.Window(func(any) {})
+	const app = "http://wails.localhost/"
+	for _, origin := range []string{"", "http://localhost/", "http://wails.localhost.example/", "http://user@wails.localhost/", "file:///x"} {
+		for _, pair := range [][2]string{{origin, app}, {app, origin}} {
+			if _, err := w.Invoke(context.Background(), pair[0], pair[1], "get_desktop_settings", nil); err == nil {
+				t.Fatalf("trusted %v", pair)
+			}
+		}
+	}
+	if _, err := w.Invoke(t.Context(), app, app, "patch_desktop_settings", json.RawMessage(`{"daemon":{"manageBuiltInDaemon":false,"keepRunningAfterQuit":true}}`)); err != nil {
+		t.Fatal(err)
+	}
+	host2, err := desktop.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := host2.Window(func(any) {}).Invoke(t.Context(), app, app, "get_desktop_settings", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(settings)
+	var v struct {
+		Daemon struct{ ManageBuiltInDaemon, KeepRunningAfterQuit bool }
+	}
+	if json.Unmarshal(data, &v) != nil || v.Daemon.ManageBuiltInDaemon || !v.Daemon.KeepRunningAfterQuit {
+		t.Fatal(string(data))
+	}
+}
+
+func TestSSHRequiresConsentAndReportsFailure(t *testing.T) {
+	h, err := desktop.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := h.Window(func(any) { t.Error("failed SSH emitted a successful connection") })
+	const local = "http://wails.localhost/"
+	open := func(dest string) error {
+		data, _ := json.Marshal(map[string]any{"sessionId": "ssh", "target": map[string]any{"transportType": "ssh", "host": dest}})
+		_, err := w.Invoke(t.Context(), local, local, "open_local_daemon_transport", data)
+		return err
+	}
+	if err := open("test-box"); err == nil || !strings.Contains(err.Error(), "approval") {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	w.ConfirmSSH = func(host string) bool { return host == "test-box → 127.0.0.1:6867" }
+	for _, detail := range []string{"Host key verification failed", "Permission denied (publickey)", "connect failed: Connection refused", "Could not resolve hostname"} {
+		if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\necho '"+detail+"' >&2\nexit 255\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := open("test-box"); err == nil || !strings.Contains(err.Error(), detail) {
+			t.Fatal(err)
+		}
+	}
+	if err := open("-option"); err == nil || !strings.Contains(err.Error(), "Invalid") {
+		t.Fatal(err)
+	}
+}
+
+func TestCLIInstallRespectsOtherCommands(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	h, err := desktop.New(filepath.Join(dir, ".byspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := h.Window(func(any) {})
+	cmd := func(name string) (any, error) {
+		return w.Invoke(t.Context(), "http://wails.localhost/", "http://wails.localhost/", name, nil)
+	}
+	got, err := cmd("install_cli")
+	if err != nil || got.(map[string]any)["installed"] != true {
+		t.Fatal(got, err)
+	}
+	p := filepath.Join(dir, ".local", "bin", "byspace.cmd")
+	if _, err := cmd("uninstall_cli"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("someone else"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cmd("install_cli"); err == nil {
+		t.Fatal("overwrote command")
+	}
+	if _, err := cmd("uninstall_cli"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != "someone else" {
+		t.Fatal("removed command")
+	}
+}
+
+func TestBySpaceNavigation(t *testing.T) {
+	for _, raw := range []string{"paseo://settings", "byspace://app", "byspace://h/one/script/run", "byspace://settings/bad", "byspace://user@new"} {
+		if got := desktop.Navigation(raw); got != nil {
+			t.Fatal(raw, got)
+		}
+	}
+	if got := desktop.Navigation("byspace://h/one/workspace/test%20project"); got["kind"] != "workspace" || got["workspaceId"] != "test project" {
+		t.Fatal(got)
+	}
+	if got := desktop.Navigation("byspace://settings/general"); got["route"] != "/settings/general" {
+		t.Fatal(got)
+	}
+}
+
+func TestUpdateFailurePersistsDiagnosticWithoutInstalling(t *testing.T) {
+	dir := t.TempDir()
+	h, err := desktop.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const app = "http://wails.localhost/"
+	_, err = h.Window(func(any) {}).Invoke(t.Context(), app, app, "check_app_update", json.RawMessage(`{"intent":"manual","releaseChannel":"stable"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := desktop.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diag, err := reopened.Window(func(any) {}).Invoke(t.Context(), app, app, "desktop_update_diagnostics", nil)
+	if err != nil || diag.(map[string]any)["targetVersionError"] == nil {
+		t.Fatal(diag, err)
+	}
+}
+
+func TestAttachmentPreviewConfinedToDesktopStore(t *testing.T) {
+	home := t.TempDir()
+	h, err := desktop.New(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := h.Window(func(any) {})
+	call := func(command string, args map[string]any) (any, error) {
+		data, _ := json.Marshal(args)
+		return w.Invoke(t.Context(), "http://wails.localhost", "http://wails.localhost", command, data)
+	}
+	got, err := call("write_attachment_base64", map[string]any{"attachmentId": "file-1", "extension": "txt", "base64": "aGk="})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := got.(map[string]any)["path"]
+	data, err := call("read_file_base64", map[string]any{"path": file})
+	if err != nil || data != "aGk=" {
+		t.Fatal(data, err)
+	}
+	other := filepath.Join(home, "private.txt")
+	os.WriteFile(other, []byte("private"), 0600)
+	for _, command := range []string{"read_file_base64", "delete_attachment_file"} {
+		if _, err := call(command, map[string]any{"path": other}); err == nil {
+			t.Fatalf("unexpected %s", command)
+		}
+	}
+	if _, err := call("delete_attachment_file", map[string]any{"path": file}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call("read_file_base64", map[string]any{"path": file}); err == nil {
+		t.Fatal("deleted file remains")
+	}
+}
+
+func TestIsolatedUpdateSourceDoesNotRedirect(t *testing.T) {
+	var calls atomic.Int32
+	source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != "/stable/windows/"+runtime.GOARCH+"/latest.json" {
+			t.Errorf("unexpected update path: %s", r.URL.Path)
+		}
+		http.Redirect(w, r, "/other", http.StatusFound)
+	}))
+	defer source.Close()
+	oldOrigin, oldTransport := desktop.UpdateOrigin, http.DefaultTransport
+	desktop.UpdateOrigin = source.URL
+	http.DefaultTransport = source.Client().Transport
+	defer func() { desktop.UpdateOrigin = oldOrigin; http.DefaultTransport = oldTransport }()
+	dir := t.TempDir()
+	h, err := desktop.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const app = "http://wails.localhost/"
+	resp, err := h.Window(func(any) {}).Invoke(t.Context(), app, app, "check_app_update", json.RawMessage(`{"intent":"manual","releaseChannel":"stable"}`))
+	if err != nil || calls.Load() != 1 || resp.(map[string]any)["readyToInstall"] != false {
+		t.Fatal(resp, err, calls.Load())
+	}
+	reopened, err := desktop.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diag, err := reopened.Window(func(any) {}).Invoke(t.Context(), app, app, "desktop_update_diagnostics", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(diag)
+	if !strings.Contains(string(b), "302") {
+		t.Fatal(string(b))
+	}
+}
+
+func TestWindowsPreservesUpstreamBadgeAndMuteGates(t *testing.T) {
+	h, err := desktop.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const app = "http://wails.localhost/"
+	w := h.Window(func(any) { t.Fatal("unexpected native callback") })
+	for _, command := range []string{"set_output_mute_desired", "setBadgeCount"} {
+		if _, err := w.Invoke(t.Context(), app, app, command, json.RawMessage(`{"muted":true,"count":12}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
