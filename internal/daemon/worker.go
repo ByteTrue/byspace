@@ -79,6 +79,7 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 		p := live.Policy()
 		policy.Store(&p)
 		acl.settings(live.ClientSettings())
+		acl.configureUsage(live)
 		acl.applyRelay(nil)
 	}
 	updatePolicy()
@@ -135,7 +136,11 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 			var data result
 			switch command.Action {
 			case "access":
-				data = acl.owner(command.Access)
+				if command.Access.Type == "usage.list_reports.request" {
+					data = acl.ownerUsage(command.Access)
+				} else {
+					data = acl.owner(command.Access)
+				}
 				data["listen"] = listener.Addr().String()
 			case "status":
 				acl.mu.Lock()

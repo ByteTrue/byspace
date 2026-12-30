@@ -67,7 +67,7 @@ func (a *access) serverInfo(p *peer) result {
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,
 		"features": result{
-			"selectiveAgentTimeline": true, "agentTurnIdentity": true,
+			"usageSources": true, "selectiveAgentTimeline": true, "agentTurnIdentity": true,
 			"creationLifecycle": true, "agentRequestReceipts": true, "workspaceRequestReceipts": true,
 			"providersSnapshot": true, "providersSnapshotCwd": true, "providerInstallation": true,
 			"checkoutWorktreeList": true, "workspaceArchiveList": true, "workspaceArchiveUndo": true, "workspaceRecovery": true, "workspaceArchiveWarnings": true,
@@ -240,6 +240,9 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 	var err error
 	response := strings.TrimSuffix(r.Type, ".request") + ".response"
 	switch r.Type {
+	case "usage.list_reports.request":
+		a.usageFrame(p, r)
+		return
 	case "ping":
 		if !caller.can("daemon.read") {
 			err = denied
