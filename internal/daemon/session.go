@@ -72,6 +72,7 @@ func (a *access) serverInfo(p *peer) result {
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,
 		"features": result{
+			"daemonToolsConfig": true, "skillManagement": true, "agentProfiles": true, "metadataGenerationInstructions": true, "defaultSystemPrompt": true,
 			"agentBackgroundWork": true, "agentBackgroundWorkStop": true, "agentConfigApply": true, "rewind": true, "timelineRewindOperations": true, "providerSwitching": true, "imperativeProviderSwitch": true, "agentHistorySearch": true, "archivedAgentsFilter": true, "unarchiveAgent": true,
 			"timelineFreshnessCheck": true, "agentTimelinePromptIndex": true, "agentForkContext": true, "agentForkContextCursor": true,
 			"agentMessageQueue": true, "nonAgentMessageQueue": true, "selectiveAgentTimeline": true, "agentTurnIdentity": true,
@@ -245,7 +246,7 @@ func (a *access) serve(p *peer) {
 			case "ping":
 				p.offer(outbound{frame: result{"type": "pong"}})
 			case "session":
-				if !a.terminalFrame(p, in.Message) && !a.agentFrame(p, in.Message) && !a.createFrame(p, in.Message) && !a.providerFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
+				if !a.terminalFrame(p, in.Message) && !a.agentFrame(p, in.Message) && !a.skillFrame(p, in.Message) && !a.createFrame(p, in.Message) && !a.providerFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
 					var r AccessRequest
 					if json.Unmarshal(in.Message, &r) == nil {
 						a.dispatch(p, r)
@@ -339,6 +340,10 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 		patch := r.Type == "set_daemon_config_request"
 		if patch {
 			response = "set_daemon_config_response"
+			if _, relay := r.Config["relay"]; !relay && r.Config["providers"] == nil && r.Config["removeProviders"] == nil {
+				data, err = a.agentPreferences(r.Config)
+				break
+			}
 		}
 		data, err = a.changeRelay(p, r.relayChange, patch)
 	case "get_daemon_config_request":

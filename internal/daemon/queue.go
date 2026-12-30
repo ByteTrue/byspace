@@ -50,6 +50,9 @@ func (a *access) queueFor(id string) (agentQueue, error) {
 }
 func (q agentQueue) item(m queuedPrompt) result {
 	item := result{"id": m.MessageID, "seq": m.Seq, "state": m.State, "text": m.Text, "held": q.Held, "enqueuedAt": m.At, "sender": result{"kind": "user"}}
+	if m.SourceAgentID != "" {
+		item["sender"] = result{"kind": "agent_message", "agentId": m.SourceAgentID}
+	}
 	if len(m.Attachments) > 0 {
 		item["attachments"] = m.Attachments
 	}
@@ -114,6 +117,9 @@ func (a *access) changeQueue(q agentQueue, held bool, m queuedPrompt, state stri
 	}
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	if state == "withdrawn" || state == "queued" {
+		a.settleWatches()
 	}
 	snap := q.snapshot()
 	for p := range a.peers {

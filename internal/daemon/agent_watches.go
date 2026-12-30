@@ -1,0 +1,191 @@
+package daemon
+
+import "strings"
+
+type watch struct {
+	subscriber, target, owner, notice string
+	pending                           bool
+}
+
+// Propagate actual work backwards. A cycle with no real work remaining
+// cannot keep itself alive. Notifications are timeline entries, never a new
+// prompt, and therefore cannot recursively launch another turn.
+func (a *access) settleWatches() {
+	rows, e := a.db.Query("SELECT subscriber,target,owner,pending,notice FROM agent_watches")
+	if e != nil {
+		return
+	}
+	var edges []watch
+	for rows.Next() {
+		var w watch
+		if rows.Scan(&w.subscriber, &w.target, &w.owner, &w.pending, &w.notice) != nil {
+			rows.Close()
+			return
+		}
+		edges = append(edges, w)
+	}
+	rows.Close()
+	if rows.Err() != nil {
+		return
+	}
+	nodes := map[string]result{}
+	busy := map[string]bool{}
+	incoming := map[string][]string{}
+	var stack []string
+	for _, w := range edges {
+		for _, id := range []string{w.subscriber, w.target} {
+			if nodes[id] != nil {
+				continue
+			}
+			s, err := a.loadAgent(id)
+			if err != nil {
+				return
+			}
+			q, err := a.queueFor(id)
+			if err != nil {
+				return
+			}
+			nodes[id] = s
+			if s["archivedAt"] == nil && a.activeWorkspace(s) && (a.sessions.running[id] != nil || s["status"] == "running" || len(q.Items) > 0 || len(array(s["pendingPermissions"])) > 0 || waitingCount(object(s["backgroundWork"])["count"]) > 0) {
+				busy[id] = true
+				stack = append(stack, id)
+			}
+		}
+		incoming[w.target] = append(incoming[w.target], w.subscriber)
+	}
+	for i := 0; i < len(stack); i++ {
+		for _, sub := range incoming[stack[i]] {
+			if !busy[sub] {
+				busy[sub] = true
+				stack = append(stack, sub)
+			}
+		}
+	}
+	waits := map[string]int{}
+	for _, w := range edges {
+		s := nodes[w.subscriber]
+		target := nodes[w.target]
+		account := a.data.account(w.owner)
+		if account == nil || !account.can("workspace.read") || !account.can("workspace.write") || s["archivedAt"] != nil || !a.activeWorkspace(s) {
+			a.db.Exec("DELETE FROM agent_watches WHERE subscriber=? AND target=?", w.subscriber, w.target)
+			continue
+		}
+		closed := target["archivedAt"] != nil || !a.activeWorkspace(target)
+		pending := busy[w.target] && !closed
+		if pending {
+			waits[w.subscriber]++
+		}
+		reason := ""
+		if len(array(target["pendingPermissions"])) > 0 {
+			reason = "needs permission"
+		} else if w.pending && !pending {
+			reason = "finished"
+			if closed || target["status"] == "closed" {
+				reason = "was closed"
+			} else if target["status"] == "error" {
+				reason = "errored"
+			}
+		}
+		if reason != "" && reason != w.notice {
+			msg := "Agent " + w.target + " (" + str(target["title"]) + ") " + reason + "."
+			if reason == "finished" {
+				var last string
+				a.db.QueryRow("SELECT json_extract(entry,'$.item.text') FROM visible_rows WHERE agent=? AND json_extract(entry,'$.item.type')='assistant_message' ORDER BY anchor DESC LIMIT 1", w.target).Scan(&last)
+				if strings.TrimSpace(last) != "" {
+					msg += "\n\n" + string([]rune(last)[:min(4000, len([]rune(last)))])
+				}
+			}
+			if a.commitAgent(s, result{"type": "notification", "level": "info", "message": msg}, false) != nil {
+				continue
+			}
+		}
+		if closed {
+			a.db.Exec("DELETE FROM agent_watches WHERE subscriber=? AND target=?", w.subscriber, w.target)
+		} else if w.pending != pending || w.notice != reason {
+			a.db.Exec("UPDATE agent_watches SET pending=?,notice=? WHERE subscriber=? AND target=?", pending, reason, w.subscriber, w.target)
+		}
+	}
+	for id, s := range nodes {
+		if !a.activeWorkspace(s) || s["archivedAt"] != nil {
+			continue
+		}
+		n := waitingCount(object(s["backgroundWork"])["count"]) + waits[id]
+		if n == waitingCount(s["waitingOn"]) {
+			continue
+		}
+		s["waitingOn"], s["localWaitingOn"] = n, n
+		if run := a.sessions.running[id]; run != nil {
+			run.agent["waitingOn"], run.agent["localWaitingOn"] = n, n
+		}
+		if n > 0 && s["attentionReason"] == "finished" {
+			s["attentionReason"], s["requiresAttention"] = nil, false
+		}
+		if n == 0 && s["status"] == "idle" {
+			s["attentionReason"], s["requiresAttention"], s["attentionTimestamp"] = "finished", true, nowISO()
+		}
+		a.commitAgent(s, nil, false)
+	}
+}
+
+func (a *access) archiveChildren(parent result) error {
+	rows, e := a.db.Query(`SELECT id FROM agents WHERE json_extract(snapshot,'$.labels."paseo.parent-agent-id"')=? AND json_extract(snapshot,'$.archivedAt') IS NULL`, parent["id"])
+	if e != nil {
+		return e
+	}
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if e = rows.Scan(&id); e != nil {
+			rows.Close()
+			return e
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if e = rows.Err(); e != nil {
+		return e
+	}
+	for _, id := range ids {
+		child, e := a.loadAgent(id)
+		if e != nil {
+			return e
+		}
+		labels := object(child["labels"])
+		detach := child["workspaceId"] != parent["workspaceId"]
+		for k, v := range labels {
+			if strings.HasPrefix(k, openTabPrefix) && v == "true" {
+				detach = true
+			}
+		}
+		if detach {
+			for k := range labels {
+				if k == parentAgentLabel || k == parentHostLabel || strings.HasPrefix(k, openTabPrefix) {
+					delete(labels, k)
+				}
+			}
+			if run := a.sessions.running[id]; run != nil {
+				run.agent["labels"] = labels
+			}
+		} else {
+			if e = a.hold(id, true); e != nil {
+				return e
+			}
+			if run := a.sessions.running[id]; run != nil {
+				run.disposed = true
+				run.cancel()
+				delete(a.sessions.running, id)
+				run.finishControl("Agent archived")
+			}
+			child["archivedAt"], child["status"], child["requiresAttention"], child["attentionReason"], child["activeTurn"], child["pendingPermissions"] = parent["archivedAt"], "closed", false, nil, nil, []result{}
+		}
+		if e = a.commitAgent(child, nil, false); e != nil {
+			return e
+		}
+		if !detach {
+			if e = a.archiveChildren(child); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}

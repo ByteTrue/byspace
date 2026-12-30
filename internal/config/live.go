@@ -75,8 +75,11 @@ func changed(a, b Document) []string {
 }
 
 func reloadable(key string) bool {
+	if strings.HasPrefix(key, "agents.skills.") {
+		return true
+	}
 	switch key {
-	case "daemon.mcp.enabled", "daemon.mcp.injectIntoAgents", "daemon.tools.enabled",
+	case "daemon.appendSystemPrompt", "agents.metadataGeneration.providers", "agents.metadataGeneration.instructions", "daemon.mcp.enabled", "daemon.mcp.injectIntoAgents", "daemon.tools.enabled",
 		"daemon.tools.groups.orchestration", "daemon.tools.groups.schedules", "daemon.tools.groups.changeRequests",
 		"daemon.tools.groups.browser", "daemon.usage.enabled", "daemon.usage.sources", "daemon.browserTools.enabled",
 		"daemon.autoArchiveAfterMerge", "daemon.defaultSystemPrompt", "agents.idleRuntimeCleanup",

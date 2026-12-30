@@ -145,12 +145,15 @@ func (c *codexProcess) request(method string, params result, event func(codexMes
 		}
 	}
 }
-func (c *codexProcess) thread(agent result) (string, error) {
+func (c *codexProcess) thread(agent, options result) (string, error) {
 	mode := "workspace-write"
 	if agent["currentModeId"] == "read-only" {
 		mode = "read-only"
 	}
 	params := result{"cwd": agent["cwd"], "approvalPolicy": "on-request", "sandbox": mode, "approvalsReviewer": "user"}
+	for k, v := range options {
+		params[k] = v
+	}
 	if agent["model"] != nil {
 		params["model"] = agent["model"]
 	}

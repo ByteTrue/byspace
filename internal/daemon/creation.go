@@ -14,8 +14,8 @@ import (
 type agentInput struct {
 	AgentID, InitialPrompt, ClientMessageID string
 	Config                                  struct {
-		Provider, Cwd, ModeID, Model, ThinkingOptionID, Title string
-		ProviderOptions, McpServers, ToolPolicy               result
+		Provider, Cwd, ModeID, Model, ThinkingOptionID, Title, SystemPrompt string
+		ProviderOptions, McpServers, ToolPolicy                             result
 	}
 	Labels               map[string]string
 	Metadata             result
@@ -304,7 +304,7 @@ func (a *access) createFrame(p *peer, raw []byte) bool {
 		finish("agent", "agent_exists", "Agent already exists")
 		return true
 	}
-	run := &agentRun{a: a, owner: caller, agent: agentSnapshot(in, ws), text: in.InitialPrompt, attachments: in.Attachments, messageID: in.ClientMessageID}
+	run := &agentRun{systemPrompt: in.Config.SystemPrompt, a: a, owner: caller, agent: agentSnapshot(in, ws), text: in.InitialPrompt, attachments: in.Attachments, messageID: in.ClientMessageID}
 	run.registered = func() error {
 		c.snapshot["agent"] = run.agent
 		return c.save(a, "agent_ready")

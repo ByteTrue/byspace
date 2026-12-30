@@ -33,6 +33,7 @@ func (r *agentRun) listen() {
 			if r.agent["status"] == "idle" {
 				r.a.drain(id)
 			}
+			r.a.settleWatches()
 		}
 		r.a.mu.Unlock()
 		if stop {
@@ -183,6 +184,16 @@ func (r *agentRun) permissionEvent(kind string, data result) {
 func (r *agentRun) ask(m codexMessage) bool {
 	p := m.Params
 	key := str(p["approvalId"])
+	if m.Method == "item/tool/call" {
+		name := str(p["tool"])
+		key = str(p["callId"])
+		if key == "" || p["namespace"] != nil || p["threadId"] != object(r.agent["persistence"])["sessionId"] || p["turnId"] != object(r.agent["activeTurn"])["turnId"] || !r.allowed[name] || !r.permitsTool(name) {
+			return r.toolReply(m, nil, "Tool not allowed")
+		}
+		if !sessionTools[name].valid(object(p["arguments"])) {
+			return r.toolReply(m, nil, "Invalid tool arguments")
+		}
+	}
 	if key == "" {
 		key = str(p["itemId"])
 	}
@@ -196,6 +207,9 @@ func (r *agentRun) ask(m codexMessage) bool {
 		request["description"] = reason
 	}
 	switch m.Method {
+	case "item/tool/call":
+		request["name"], request["title"], request["input"] = p["tool"], "BySpace: "+str(p["tool"]), p["arguments"]
+		request["detail"] = result{"type": "unknown", "input": p["arguments"], "output": nil}
 	case "item/commandExecution/requestApproval":
 		request["title"] = "Run command"
 		request["name"] = "CodexBash"
@@ -238,6 +252,7 @@ func (r *agentRun) ask(m codexMessage) bool {
 	if r.a.commitAgent(s, nil, false) != nil {
 		return false
 	}
+	r.a.settleWatches()
 	r.permissionEvent("permission_requested", result{"request": request})
 	return true
 }
@@ -306,5 +321,11 @@ func (r *agentRun) answer(id string, response result) bool {
 	}
 	delete(r.pending, id)
 	r.permissionEvent("permission_resolved", result{"requestId": id, "resolution": response})
+	if m.Method == "item/tool/call" {
+		if allow {
+			return r.approvedTool(m)
+		}
+		return r.toolReply(m, nil, "Tool denied")
+	}
 	return r.writeResult(m.ID, reply)
 }

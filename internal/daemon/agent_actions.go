@@ -168,6 +168,13 @@ func (a *access) agentAction(p *peer, r agentRead, raw []byte, batch func(result
 		reply(nil, "Agent update failed")
 		return
 	}
+	if archive {
+		if e = a.archiveChildren(s); e != nil {
+			reply(nil, "Child archive incomplete")
+			return
+		}
+		a.settleWatches()
+	}
 	reply(s, "")
 }
 

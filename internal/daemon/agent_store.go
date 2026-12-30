@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const agentSchema = rewindSchema + `
+const agentSchema = subscriptionSchema + rewindSchema + `
  CREATE TABLE IF NOT EXISTS queue_heads(agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,head INTEGER,held INTEGER);
  CREATE TABLE IF NOT EXISTS queue_messages(agent TEXT REFERENCES agents(id) ON DELETE CASCADE,message TEXT,owner TEXT,body BLOB,state TEXT,created TEXT,seq INTEGER,PRIMARY KEY(agent,message));
  CREATE INDEX IF NOT EXISTS active_queue ON queue_messages(agent,seq) WHERE state IN ('queued','dispatching');

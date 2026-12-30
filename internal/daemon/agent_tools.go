@@ -1,0 +1,158 @@
+package daemon
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+)
+
+type sessionTool struct {
+	description        string
+	required, optional []string
+}
+
+var sessionTools = map[string]sessionTool{
+	"list_profiles":            {"List configured launch profiles and their notes.", nil, nil},
+	"create_agent":             {"Delegate to a read-only agent in this or another approved workspace. Use provider/model.", []string{"provider", "initialPrompt"}, []string{"workspaceId", "title", "settings", "detached", "subscribe", "background"}},
+	"get_agent_status":         {"Inspect one local agent.", []string{"agentId"}, nil},
+	"subscribe_agent":          {"Watch a local agent until unsubscribed.", []string{"agentId"}, nil},
+	"unsubscribe_agent":        {"Stop watching an agent.", []string{"agentId"}, nil},
+	"list_agent_subscriptions": {"List this agent's subscriptions.", nil, nil},
+	"send_agent_prompt":        {"Send one prompt to a local read-only agent.", []string{"agentId", "prompt"}, []string{"activeTurnBehavior"}},
+}
+
+func toolArgument(key string) result {
+	switch key {
+	case "subscribe", "background", "detached":
+		return result{"type": "boolean"}
+	case "settings":
+		return result{"type": "object", "properties": result{"modeId": result{"type": "string", "enum": []string{"read-only"}}, "systemPrompt": result{"type": "string"}, "thinkingOptionId": result{"type": "string"}}, "additionalProperties": false}
+	default:
+		return result{"type": "string", "minLength": 1}
+	}
+}
+func (t sessionTool) schema() result {
+	props := result{}
+	for _, key := range append(slices.Clone(t.required), t.optional...) {
+		props[key] = toolArgument(key)
+	}
+	return result{"type": "object", "properties": props, "required": append([]string{}, t.required...), "additionalProperties": false}
+}
+func (t sessionTool) valid(args result) bool {
+	if args == nil {
+		return false
+	}
+	for _, k := range t.required {
+		if strings.TrimSpace(str(args[k])) == "" {
+			return false
+		}
+	}
+	for k, v := range args {
+		if !slices.Contains(t.required, k) && !slices.Contains(t.optional, k) {
+			return false
+		}
+		switch toolArgument(k)["type"] {
+		case "string":
+			if str(v) == "" || len(str(v)) > 64000 {
+				return false
+			}
+		case "boolean":
+			if _, ok := v.(bool); !ok {
+				return false
+			}
+		case "object":
+			if object(v) == nil {
+				return false
+			}
+			for field, x := range object(v) {
+				if str(x) == "" || object(toolArgument(k)["properties"])[field] == nil {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+func (r *agentRun) permitsTool(name string) bool {
+	if r.delegated {
+		return false
+	}
+	a := r.a
+	active := a.data.account(r.owner.ID)
+	if active == nil || r.disposed || r.agent["archivedAt"] != nil || !a.activeWorkspace(r.agent) {
+		return false
+	}
+	for _, permission := range []string{"daemon.read", "workspace.read", "workspace.write"} {
+		if !active.can(permission) || !r.owner.can(permission) {
+			return false
+		}
+	}
+	tool := object(a.clientSettings["tools"])
+	if tool["enabled"] != true || object(tool["groups"])["orchestration"] != true {
+		return false
+	}
+	for _, id := range []string{"codex", str(r.agent["provider"])} {
+		v, ok := a.relay.live.Value("agents.providers." + id + ".byspaceTools")
+		if !ok {
+			continue
+		}
+		policy := object(v)
+		if policy == nil {
+			return false
+		}
+		if val, set := policy["enabled"]; set && val != true {
+			return false
+		}
+		if raw, set := policy["disabledTools"]; set {
+			if array(raw) == nil {
+				return false
+			}
+			for _, n := range array(raw) {
+				if str(n) == "" || n == name {
+					return false
+				}
+			}
+		}
+	}
+	_, exists := sessionTools[name]
+	return exists
+}
+func (r *agentRun) launchOptions() result {
+	params := result{}
+	var instructions []string
+	if r.a.clientSettings["defaultSystemPrompt"] == true {
+		instructions = append(instructions, "You are working in BySpace. Respect workspace boundaries and obtain approval before delegation.")
+	}
+	for _, s := range []string{str(r.a.clientSettings["appendSystemPrompt"]), r.systemPrompt} {
+		if s != "" {
+			instructions = append(instructions, s)
+		}
+	}
+	for _, n := range r.a.skillStatus()["installed"].([]string) {
+		if strings.HasPrefix(r.text, "/"+n+" ") || r.text == "/"+n || strings.Contains(r.text, "$"+n+" ") {
+			instructions = append(instructions, skillInstructions[n])
+		}
+	}
+	if len(instructions) > 0 {
+		params["developerInstructions"] = strings.Join(instructions, "\n\n")
+	}
+	r.allowed = map[string]bool{}
+	tools := []result{}
+	for name, t := range sessionTools {
+		if r.permitsTool(name) {
+			r.allowed[name] = true
+			tools = append(tools, result{"type": "function", "name": name, "description": t.description, "inputSchema": t.schema()})
+		}
+	}
+	if len(tools) > 0 && r.agent["persistence"] == nil {
+		params["dynamicTools"] = tools
+	}
+	return params
+}
+func (r *agentRun) toolReply(m codexMessage, out result, reason string) bool {
+	if reason != "" {
+		out = result{"error": reason}
+	}
+	data, _ := json.Marshal(out)
+	return r.writeResult(m.ID, result{"success": reason == "", "contentItems": []result{{"type": "inputText", "text": string(data)}}})
+}

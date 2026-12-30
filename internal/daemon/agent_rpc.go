@@ -42,7 +42,7 @@ func (a *access) agentList(r agentRead) (result, error) {
 			}
 			continue
 		}
-		if r.Filter.ArchivedOnly && agent["archivedAt"] == nil || r.Filter.ExcludeSubagents && object(agent["labels"])["byspace.parent-agent-id"] != nil {
+		if r.Filter.ArchivedOnly && agent["archivedAt"] == nil || r.Filter.ExcludeSubagents && object(agent["labels"])[parentAgentLabel] != nil {
 			continue
 		}
 		text := str(agent["title"])
@@ -188,7 +188,7 @@ func (a *access) agentFrame(p *peer, raw []byte) bool {
 	case "agent_permission_response":
 		var v struct{ Response result }
 		run := a.sessions.running[r.AgentID]
-		if json.Unmarshal(raw, &v) != nil || run == nil || !run.answer(r.RequestID, v.Response) {
+		if json.Unmarshal(raw, &v) != nil || run == nil || run.pending[r.RequestID].Method == "item/tool/call" && (p.account != run.owner.ID || !a.caller(p).can("daemon.read") || !a.caller(p).can("workspace.read")) || !run.answer(r.RequestID, v.Response) {
 			fail("invalid_permission_response")
 		} else if !p.wants("agent_permission_resolved") {
 			p.emit("agent_permission_resolved", result{"agentId": r.AgentID, "requestId": r.RequestID, "resolution": v.Response})

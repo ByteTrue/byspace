@@ -26,6 +26,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	var launch obj
 	var behavior string
 	dec, enc := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 	for {
@@ -47,8 +48,15 @@ func main() {
 		case "thread/resume":
 			out["result"] = obj{"thread": obj{"id": req.Params["threadId"]}}
 		case "thread/start":
+			launch = req.Params
 			out["result"] = obj{"thread": obj{"id": "test-thread"}}
 		case "":
+			if req.ID == float64(71) {
+				b, _ := json.Marshal(req.Result)
+				enc.Encode(obj{"method": "item/agentMessage/delta", "params": obj{"itemId": "reply", "delta": string(b)}})
+				enc.Encode(obj{"method": "turn/completed", "params": obj{"turn": obj{"id": "tools", "status": "completed"}}})
+				continue
+			}
 			if req.ID == float64(21) {
 				answers := req.Result["answers"].(obj)["q"].(obj)["answers"].([]any)
 				if answers[0] != "Green" {
@@ -122,6 +130,22 @@ func main() {
 				return
 			}
 			behavior, _ = blocks[len(blocks)-1].(obj)["text"].(string)
+			if strings.HasPrefix(behavior, "tool:") {
+				var args obj
+				if json.Unmarshal([]byte(behavior[5:]), &args) != nil {
+					return
+				}
+				enc.Encode(obj{"id": req.ID, "result": obj{"turn": obj{"id": "tools"}}})
+				if launch != nil {
+					b, _ := json.Marshal(launch)
+					enc.Encode(obj{"method": "item/agentMessage/delta", "params": obj{"itemId": "launch", "delta": string(b)}})
+				}
+				args["threadId"] = "test-thread"
+				args["turnId"] = "tools"
+				args["callId"] = "local-call"
+				enc.Encode(obj{"id": 71, "method": "item/tool/call", "params": args})
+				continue
+			}
 			if behavior == "background" || behavior == "complete" || behavior == "long" {
 				enc.Encode(obj{"id": req.ID, "result": obj{"turn": obj{"id": "completed"}}})
 				if behavior == "background" {

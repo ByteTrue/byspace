@@ -18,6 +18,10 @@ type agentSessions struct {
 	group     sync.WaitGroup
 }
 type agentRun struct {
+	delegated       bool
+	authorized      func() bool
+	allowed         map[string]bool
+	systemPrompt    string
 	disposed        bool
 	cancel          context.CancelFunc
 	sawCommand      bool
@@ -64,8 +68,12 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		return
 	}
 	ctx, cancel := context.WithCancel(a.sessions.ctx)
+	options := run.launchOptions()
 	run.cancel = cancel
 	a.sessions.running[id] = run
+	if !register {
+		a.settleWatches()
+	}
 	a.sessions.group.Add(1)
 	go func() {
 		defer a.sessions.group.Done()
@@ -74,6 +82,7 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			a.mu.Lock()
 			if a.sessions.running[id] == run {
 				delete(a.sessions.running, id)
+				a.settleWatches()
 			}
 			a.mu.Unlock()
 		}()
@@ -90,6 +99,7 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			}
 			if (err != nil || run.text == "") && a.sessions.running[id] == run {
 				delete(a.sessions.running, id)
+				a.settleWatches()
 			}
 			ready(err)
 			for _, ack := range run.replies {
@@ -97,17 +107,17 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			}
 			run.replies = nil
 		}
-		proc, err := startCodex(ctx, dir, str(run.agent["cwd"]), false)
+		proc, err := startCodex(ctx, dir, str(run.agent["cwd"]), len(run.allowed) > 0)
 		var thread string
 		if err == nil {
 			defer proc.close()
-			thread, err = proc.thread(run.agent)
+			thread, err = proc.thread(run.agent, options)
 		}
 		a.mu.Lock()
 		run.client = proc
 		s := run.agent
-		if run.disposed {
-			done(errors.New("Workspace archived"))
+		if run.disposed || run.authorized != nil && !run.authorized() {
+			done(errors.New("Delegation or workspace no longer available"))
 			a.mu.Unlock()
 			return
 		}
@@ -148,8 +158,8 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		}
 		out, e := proc.request("turn/start", input, nil)
 		a.mu.Lock()
-		if run.disposed {
-			done(errors.New("Workspace archived"))
+		if run.disposed || run.authorized != nil && !run.authorized() {
+			done(errors.New("Delegation or workspace no longer available"))
 			a.mu.Unlock()
 			return
 		}
