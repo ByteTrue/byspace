@@ -3,6 +3,7 @@ package workspace
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -71,6 +72,26 @@ func TestReadFileAbsoluteImagePreview(t *testing.T) {
 		}
 		if file.Kind != "image" || file.Content != "cG5n" {
 			t.Errorf("unexpected preview: %+v", file)
+		}
+	}
+}
+
+func TestReadFileCompleteText(t *testing.T) {
+	root := t.TempDir()
+	prefix := "\ufeff" + strings.Repeat("a", 8188)
+	for _, tc := range []struct{ suffix, kind string }{
+		{"雪\r\n", "text"}, {"aa\xff", "binary"}, {"aa\x00", "binary"}, {strings.Repeat("\x01", 4000), "binary"},
+	} {
+		data := prefix + tc.suffix
+		if err := os.WriteFile(filepath.Join(root, "test.txt"), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		file, err := ReadFileWithLimit(root, "test.txt", len(data))
+		if err != nil || file.Kind != tc.kind || file.Size != int64(len(data)) || (tc.kind == "text" && file.Content != data) || (tc.kind == "binary" && file.Content != "") || file.Revision != StatFileVersion(root, "test.txt").Revision {
+			t.Errorf("want %s for %d bytes, got %v, %v", tc.kind, len(data), file, err)
+		}
+		if _, err := ReadFileWithLimit(root, "test.txt", len(data)-1); err != ErrFileTooLarge {
+			t.Errorf("limit: %v", err)
 		}
 	}
 }

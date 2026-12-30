@@ -3,12 +3,10 @@ package store
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"path/filepath"
+	"regexp"
 	"strings"
 
 	"golang.org/x/crypto/bcrypt"
-
-	"github.com/ByteTrue/byspace/internal/home"
 )
 
 // Daemon password hashing.
@@ -19,6 +17,28 @@ import (
 
 // daemonPasswordBcryptCost matches the cost used by stored hashes, so an existing hash verifies unchanged.
 const daemonPasswordBcryptCost = 12
+
+var daemonHashFormat = regexp.MustCompile(`^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$`)
+
+func validDaemonAuth(section map[string]any) bool {
+	raw, present := section["auth"]
+	if !present {
+		return true
+	}
+	auth, ok := raw.(map[string]any)
+	if !ok {
+		return false
+	}
+	if len(auth) == 0 {
+		return true
+	}
+	hash, ok := auth[daemonPasswordHashKey].(string)
+	if !ok || len(auth) != 1 || !daemonHashFormat.MatchString(hash) {
+		return false
+	}
+	_, err := bcrypt.Cost([]byte(hash))
+	return err == nil
+}
 
 // HashDaemonPassword produces the stored bcrypt hash.
 func HashDaemonPassword(password string) (string, error) {
@@ -71,7 +91,7 @@ func (s *ConfigStore) SetDaemonPasswordHash(hash string) error {
 		return err
 	}
 	defer unlock()
-	disk, err := readDaemonConfigDisk(s.homeDir)
+	disk, err := s.readDaemonConfigDisk()
 	if err != nil {
 		return err
 	}
@@ -88,7 +108,8 @@ func (s *ConfigStore) SetDaemonPasswordHash(hash string) error {
 		daemon["auth"] = map[string]any{daemonPasswordHashKey: hash}
 	}
 	disk["daemon"] = daemon
-	return home.WriteJSONFile(filepath.Join(s.homeDir, home.ConfigFilename), disk, 0o600)
+	delete(disk, "auth") // An old root-level fallback must not reappear after a clear.
+	return s.writeDaemonConfigDisk(disk)
 }
 
 // DaemonAuthFingerprint returns a digest of the stored hash, or "" when no password is set.
@@ -97,8 +118,7 @@ func (s *ConfigStore) SetDaemonPasswordHash(hash string) error {
 // persisted value is the hash. A digest keeps that comparison meaningful - rotating a password must
 // show up as a change even though the writable config view contains no auth data - without putting
 // the hash itself into a snapshot that is held in memory and may end up in a log line.
-func (s *ConfigStore) DaemonAuthFingerprint() string {
-	hash := s.DaemonPasswordHash()
+func DaemonAuthFingerprint(hash string) string {
 	if hash == "" {
 		return ""
 	}

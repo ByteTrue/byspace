@@ -5,6 +5,7 @@ import { test } from "../support/fixtures";
 import { openFileExplorer } from "../support/helpers/file-explorer";
 import { gotoWorkspace } from "../support/helpers/launcher";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-connection";
 import { onceConfirm } from "../support/helpers/confirm-dialog";
 import { pressOutsideMenu } from "../support/helpers/press-outside-menu";
@@ -438,4 +439,193 @@ test("keeps an entry visible when deletion fails", async ({ page }) => {
 
   await expect(page.getByText("Injected delete failure", { exact: true })).toBeVisible();
   await expect(readme).toBeVisible();
+});
+
+test("retries the current Files filter and reaches match 100", async ({ page }) => {
+  await Promise.all(
+    Array.from({ length: 100 }, (_, i) =>
+      writeFile(path.join(workspace.repoPath, `literal${String(i).padStart(3, "0")}.txt`), "ok"),
+    ),
+  );
+  let fail = true;
+  await page.routeWebSocket(daemonWsRoutePattern(), (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      if (fail && typeof message === "string") {
+        const request = JSON.parse(message).message;
+        if (request?.type === "project.directory.suggest.request" && request.query === "literal") {
+          fail = false;
+          socket.send(
+            JSON.stringify({
+              type: "session",
+              message: {
+                type: "project.directory.suggest.response",
+                payload: {
+                  requestId: request.requestId,
+                  entries: [],
+                  directories: [],
+                  error: "Search failed",
+                },
+              },
+            }),
+          );
+          return;
+        }
+      }
+      server.send(message);
+    });
+    server.onMessage((message) => socket.send(message));
+  });
+  await gotoWorkspace(page, workspace.workspaceId);
+  await openFileExplorer(page);
+  const field = page.getByTestId("files-filter-input");
+  await field.fill("literal");
+  await expect(page.getByText("Search failed", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(field).toHaveValue("literal");
+  const rows = page.getByTestId(/^file-filter-row-/);
+  await expect(rows).toHaveCount(100);
+  await rows.last().click();
+  await expect(page.getByTestId("file-source-editor")).toContainText("ok");
+});
+
+test("copies and saves literal siblings from tree and filter after denial", async ({
+  page,
+  context,
+}) => {
+  test.skip(process.platform === "win32", "requires distinct trailing spaces");
+  const literal = " 雪.txt ";
+  const plain = "雪.txt";
+  const file = path.join(workspace.repoPath, literal);
+  const sibling = path.join(workspace.repoPath, plain);
+  await writeFile(file, "selected");
+  await writeFile(sibling, "plain");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await gotoWorkspace(page, workspace.workspaceId);
+  await openFileExplorer(page);
+  const tree = page.getByTestId("file-explorer-tree-scroll");
+  const row = tree.getByTestId(/-name$/).filter({ hasText: /^ 雪\.txt $/ });
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true,
+      value: async () => {
+        throw new Error("denied");
+      },
+    });
+    Object.defineProperty(document, "execCommand", { configurable: true, value: () => false });
+  });
+  await row.click({ button: "right" });
+  await page.getByText("Copy path", { exact: true }).click();
+  await expect(page.getByText("Copy failed", { exact: true })).toBeVisible();
+  await expect(page.getByText("Copied Path", { exact: true })).toHaveCount(0);
+  await page.evaluate(() => {
+    Reflect.deleteProperty(navigator.clipboard, "writeText");
+    Reflect.deleteProperty(document, "execCommand");
+  });
+  await row.click({ button: "right" });
+  await page.getByText("Copy path", { exact: true }).click();
+  await expect(page.getByText("Copied Path", { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(file);
+  await tree
+    .getByTestId(/-name$/)
+    .filter({ hasText: /^雪\.txt$/ })
+    .click();
+  const editor = page
+    .getByTestId("file-source-editor")
+    .filter({ visible: true })
+    .locator(".cm-content");
+  await expect(page.getByTestId("workspace-tab-file_" + plain).first()).toBeVisible();
+  await expect(editor).toHaveText("plain");
+  await editor.fill("plain saved");
+  await expect.poll(() => readFile(sibling, "utf8")).toBe("plain saved");
+  expect(await readFile(file, "utf8")).toBe("selected");
+  await page.getByTestId("files-filter-input").fill("雪");
+  const match = page.getByTestId("file-filter-row-" + literal);
+  await match.click({ button: "right" });
+  await page.getByText("Copy relative path", { exact: true }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(literal);
+  await match.click();
+  await expect(page.getByTestId("workspace-tab-file_" + literal).first()).toBeVisible();
+  await expect(editor).toHaveText("selected");
+  await editor.fill("changed");
+  await expect.poll(() => readFile(file, "utf8")).toBe("changed");
+  expect(await readFile(sibling, "utf8")).toBe("plain saved");
+});
+
+test("compact filter closes on opening the selected match", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await gotoWorkspace(page, workspace.workspaceId);
+  await page.getByTestId("workspace-explorer-toggle").click();
+  const explorer = page.getByTestId("compact-explorer-sidebar");
+  await explorer.getByTestId("explorer-tab-files").click();
+  await explorer.getByTestId("files-filter-input").fill("README");
+  await explorer.getByTestId("file-filter-row-README.md").click();
+  await expect(explorer).toBeHidden();
+  await expect(
+    page.getByTestId("compact-workspace-preview").getByText("Temp Repo", { exact: true }),
+  ).toBeVisible();
+});
+
+test("ignores a late filter reply and reissues the current query after reconnect", async ({
+  page,
+}) => {
+  const gate = await installDaemonWebSocketGate(page);
+  await writeFile(path.join(workspace.repoPath, "former.txt"), "old");
+  await gotoWorkspace(page, workspace.workspaceId);
+  await openFileExplorer(page);
+  const field = page.getByTestId("files-filter-input");
+  const response = "project.directory.suggest.response";
+  gate.holdNextServerMessage(response);
+  await field.fill("former");
+  await gate.waitForHeldServerMessage(response);
+  await field.fill("README");
+  const row = page.getByTestId("file-filter-row-README.md");
+  await expect(row).toBeVisible();
+  gate.releaseHeldServerMessage(response);
+  await expect(field).toBeFocused();
+  await expect(row).toHaveAttribute("aria-selected", "false");
+  await expect(page.getByTestId("file-filter-row-former.txt")).toHaveCount(0);
+  await gate.drop();
+  const retry = page.getByRole("button", { name: "Retry", exact: true });
+  await expect(retry).toBeDisabled();
+  await expect(row).toBeVisible();
+  await field.fill("newtarget");
+  await expect(row).toHaveCount(0);
+  await expect(page.getByText("Daemon connection is disconnected", { exact: true })).toBeVisible();
+  await writeFile(path.join(workspace.repoPath, "newtarget.txt"), "new");
+  gate.restore();
+  await expect(page.getByTestId("file-filter-row-newtarget.txt")).toBeVisible({ timeout: 30000 });
+  await expect(field).toHaveValue("newtarget");
+});
+
+test("retries a download from Files and hands the exact binary to the browser", async ({
+  page,
+}) => {
+  const gate = await installDaemonWebSocketGate(page);
+  const name = "雪 report.bin";
+  const file = path.join(workspace.repoPath, name);
+  const bytes = Buffer.from([0, 255, 1, 128]);
+  await writeFile(file, bytes);
+  await gotoWorkspace(page, workspace.workspaceId);
+  await openFileExplorer(page);
+  gate.holdNextConnectionRequest("file.download_token.request");
+  await page
+    .getByTestId("file-explorer-tree-scroll")
+    .getByText(name, { exact: true })
+    .click({ button: "right" });
+  await page.getByTestId(/file-explorer-row-\d+-download$/).click();
+  await gate.waitForHeldConnectionRequest();
+  const toast = page.getByTestId("download-toast");
+  await expect(toast).toContainText("Starting...");
+  await rm(file);
+  gate.releaseHeldConnectionRequest();
+  await expect(toast).toContainText("Download failed");
+  await writeFile(file, bytes);
+  const pending = page.waitForEvent("download");
+  await toast.getByRole("button", { name: "Retry" }).click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toBe(name);
+  expect(await readFile(await download.path())).toEqual(bytes);
+  await expect(toast).toContainText("Sent to browser");
+  await gate.drop();
 });

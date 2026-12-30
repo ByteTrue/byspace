@@ -1,5 +1,5 @@
 import { useCallback, useMemo, type ReactElement } from "react";
-import { Trash2 } from "lucide-react";
+import { Copy, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { AgentProfile } from "@/protocol/messages";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -10,14 +10,15 @@ import type {
   AgentProfileSeed,
   AgentProfileValue,
 } from "@/agent-profiles/internal/profile-form-model";
-import { useAgentProfileFormSession } from "@/agent-profiles/internal/use-profile-form-model";
-import { type ProfileModelRef, ProfileRouteGuard } from "./profile-route-guard";
+import {
+  useAgentProfileFormSession,
+  type AgentProfileFormSession,
+} from "@/agent-profiles/internal/use-profile-form-model";
 import { AgentProfileFormFields } from "./agent-profile-form-fields";
 
 interface AgentProfileEditModalProps {
   serverId: string;
   visible: boolean;
-  modelRef?: ProfileModelRef;
   mode: "create" | "edit";
   profile?: AgentProfile;
   seed?: AgentProfileSeed;
@@ -26,31 +27,42 @@ interface AgentProfileEditModalProps {
   onRemove?: (profileId: string) => void;
 }
 
-export function AgentProfileEditModal({
+// The picker opens this modal on demand. Settings owns its session above both presentations.
+export function AgentProfileEditModal(props: AgentProfileEditModalProps): ReactElement | null {
+  if (!props.visible) return null;
+  return <StandaloneProfileModal key={props.profile?.id ?? "create"} {...props} />;
+}
+
+function StandaloneProfileModal(props: AgentProfileEditModalProps): ReactElement {
+  const session = useAgentProfileFormSession(props);
+  return <AgentProfileModal {...props} session={session} />;
+}
+
+type AgentProfileModalProps = Omit<AgentProfileEditModalProps, "seed" | "onSave"> & {
+  session: AgentProfileFormSession;
+  canWrite?: boolean;
+  status?: string;
+  onDuplicate?: (profileId: string) => void;
+};
+
+export function AgentProfileModal({
   serverId,
   visible,
-  modelRef,
   mode,
   profile,
-  seed,
   onClose,
-  onSave,
   onRemove,
-}: AgentProfileEditModalProps): ReactElement {
+  session,
+  canWrite = true,
+  status,
+  onDuplicate,
+}: AgentProfileModalProps): ReactElement {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const controlSize = isCompact ? "md" : "sm";
   const buttonSize = isCompact ? "default" : "sm";
   const isEditing = mode === "edit";
-
-  const { model, state, save } = useAgentProfileFormSession({
-    serverId,
-    visible,
-    mode,
-    profile,
-    seed,
-    onSave,
-  });
+  const { model, state, save } = session;
 
   const handleClose = useCallback(() => {
     if (state.isSubmitting) {
@@ -72,10 +84,26 @@ export function AgentProfileEditModal({
     onRemove(profile.id);
   }, [onRemove, profile]);
 
+  const handleDuplicate = useCallback(() => {
+    if (profile) onDuplicate?.(profile.id);
+  }, [onDuplicate, profile]);
+
   const footer = useMemo(
     () => (
-      <div className="flex flex-row items-center justify-between gap-2">
+      <div className="flex flex-row flex-wrap items-center justify-between gap-2">
         <div className="flex flex-row items-center">
+          {profile && onDuplicate ? (
+            <Button
+              variant="outline"
+              size={buttonSize}
+              onClick={handleDuplicate}
+              disabled={state.isSubmitting}
+              data-testid="agent-profile-modal-duplicate"
+            >
+              <Copy />
+              {t("settings.host.agentProfiles.duplicate")}
+            </Button>
+          ) : null}
           {canRemove ? (
             <Button
               variant="outline"
@@ -106,7 +134,7 @@ export function AgentProfileEditModal({
           <Button
             size={buttonSize}
             onClick={handleSubmit}
-            disabled={!state.canSubmit || state.isSubmitting}
+            disabled={!canWrite || !state.canSubmit || state.isSubmitting}
             data-testid="agent-profile-save-button"
           >
             {state.isSubmitting ? <Spinner className="size-3.5" /> : null}
@@ -118,10 +146,13 @@ export function AgentProfileEditModal({
     [
       buttonSize,
       canRemove,
+      canWrite,
+      onDuplicate,
+      profile,
       handleClose,
+      handleDuplicate,
       handleRemove,
       handleSubmit,
-      profile?.name,
       state.canSubmit,
       state.isSubmitting,
       t,
@@ -144,7 +175,11 @@ export function AgentProfileEditModal({
       testID="agent-profile-edit-modal"
       closeTestID="agent-profile-close"
     >
-      {modelRef ? <ProfileRouteGuard model={model} modelRef={modelRef} /> : null}
+      {status ? (
+        <p role="status" className="mb-3 text-sm">
+          {status}
+        </p>
+      ) : null}
       <AgentProfileFormFields
         serverId={serverId}
         model={model}

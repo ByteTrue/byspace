@@ -28,7 +28,8 @@ function useFilePanelDescriptor(target: WorkspaceTabTarget) {
 
 function FilePanel() {
   const { t } = useTranslation();
-  const { serverId, workspaceId, target, fileNavigationRevision } = usePaneContext();
+  const { serverId, workspaceId, target, fileNavigationRevision, openFileInWorkspace } =
+    usePaneContext();
   const workspaceDirectory = useWorkspaceDirectory(serverId, workspaceId);
   invariant(target.kind === "file", "FilePanel requires file target");
   if (!workspaceDirectory) {
@@ -40,6 +41,7 @@ function FilePanel() {
   }
   return (
     <FilePane
+      openFileInWorkspace={openFileInWorkspace}
       serverId={serverId}
       workspaceRoot={workspaceDirectory}
       location={target}

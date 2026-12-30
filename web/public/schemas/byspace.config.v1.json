@@ -12,6 +12,13 @@
     "daemon": {
       "type": "object",
       "properties": {
+        "providerOrder": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "listen": {
           "type": "string"
         },

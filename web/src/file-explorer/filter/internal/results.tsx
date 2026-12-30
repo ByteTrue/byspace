@@ -1,17 +1,107 @@
-import { useMemo, type ReactElement, type ReactNode } from "react";
-import { skipToken } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, type ReactElement, type ReactNode } from "react";
+import { skipToken, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useFetchQuery } from "@/data/query";
 import { useDebouncedValue } from "@/lib/use-debounced-value";
-import { useHostRuntimeConnection } from "@/runtime/host-runtime";
+import {
+  inspectQueryConnectionScope,
+  refreshQueryAfterConnectionScopeChange,
+  trackQueryConnectionScope,
+} from "@/data/query-connection-scope";
+import { Button } from "@/ui/button";
+import {
+  useHostRuntimeConnection,
+  useHostRuntimeConnectionEpoch,
+  useHostRuntimeIsConnected,
+} from "@/runtime/host-runtime";
 import { Spinner } from "@/ui/spinner";
 import { resolveFileFilterView, type FileFilterMatch, type FileFilterResponse } from "./model";
 
 export const FILE_FILTER_QUERY_KEY = "fileExplorerFilter";
 
 const FILTER_DEBOUNCE_MS = 100;
-const FILTER_STALE_MS = 10_000;
-const FILTER_LIMIT = 80;
+const FILTER_LIMIT = 100;
+
+function useFilterSearch(
+  serverId: string,
+  cwd: string,
+  normalizedQuery: string,
+  showHiddenFiles: boolean,
+) {
+  const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
+  const connected = useHostRuntimeIsConnected(serverId);
+  const epoch = useHostRuntimeConnectionEpoch(serverId);
+  const queryClient = useQueryClient();
+  const debouncedQuery = useDebouncedValue(normalizedQuery, FILTER_DEBOUNCE_MS);
+  const debouncing = normalizedQuery.length > 1 && debouncedQuery !== normalizedQuery;
+  const online = connected && Boolean(connection);
+  const enabled = online && Boolean(cwd && normalizedQuery) && !debouncing;
+  const queryKey = useMemo(
+    () => [FILE_FILTER_QUERY_KEY, serverId, cwd, normalizedQuery],
+    [serverId, cwd, normalizedQuery],
+  );
+  const connectionScope = useMemo(
+    () => ({ serverId, connection, epoch, connected }),
+    [serverId, connection, epoch, connected],
+  );
+  const cached = queryClient.getQueryCache().find({ queryKey, exact: true });
+  const { scopeChanged } = inspectQueryConnectionScope(cached, connectionScope);
+  const queryFn = useMemo(() => {
+    if (!connection || !connected) return skipToken;
+    return trackQueryConnectionScope(connectionScope, async ({ signal }) => {
+      const response = await connection.getDirectorySuggestions({
+        query: normalizedQuery,
+        cwd,
+        includeFiles: true,
+        includeDirectories: true,
+        limit: FILTER_LIMIT,
+      });
+      signal.throwIfAborted();
+      if (response.error) throw new Error(response.error);
+      return { query: normalizedQuery, entries: response.entries };
+    });
+  }, [connection, connected, connectionScope, cwd, normalizedQuery]);
+  // Only this exact key may supply offline rows. A list placeholder can be
+  // owned by a different directory or even a different Host.
+  const search = useFetchQuery<FileFilterResponse>({
+    dataShape: "value",
+    staleTimeMs: 0,
+    gcTime: 0,
+    retry: false,
+    queryKey,
+    enabled,
+    queryFn,
+  });
+  useEffect(() => {
+    if (!online) {
+      void queryClient.cancelQueries({ queryKey, exact: true });
+      return;
+    }
+    if (!scopeChanged) return;
+    return refreshQueryAfterConnectionScopeChange({
+      queryClient,
+      queryKey,
+      connectionScope,
+      requestEnabled: enabled,
+      invalidateQueryKey: queryKey,
+      invalidateExact: true,
+      queryFn,
+    });
+  }, [online, scopeChanged, queryClient, queryKey, connectionScope, enabled, queryFn]);
+
+  const view = resolveFileFilterView({
+    query: normalizedQuery,
+    response: online && scopeChanged ? undefined : search.data,
+    error: online ? search.error?.message || null : null,
+    isFetching: online && (search.isFetching || debouncing || scopeChanged),
+    showHiddenFiles,
+  });
+  const { refetch } = search;
+  const retry = useCallback(() => {
+    void refetch();
+  }, [refetch]);
+  return { view, online, retry, canRetry: enabled && !search.isFetching };
+}
 
 export function FileFilterResults({
   serverId,
@@ -25,63 +115,37 @@ export function FileFilterResults({
   query: string;
   showHiddenFiles: boolean;
   renderMatch: (match: FileFilterMatch) => ReactNode;
-}): ReactElement {
+}): ReactElement | null {
   const { t } = useTranslation();
-  const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
-  const root = cwd.trim();
-  const normalizedQuery = query.trim();
-  const debouncedQuery = useDebouncedValue(normalizedQuery, FILTER_DEBOUNCE_MS);
-  const activeQuery = normalizedQuery.length <= 1 ? normalizedQuery : debouncedQuery;
-  const canQuery = Boolean(connection && root.length > 0 && activeQuery.length > 0);
-
-  const searchQuery = useFetchQuery<FileFilterResponse>({
-    dataShape: "list",
-    staleTimeMs: FILTER_STALE_MS,
-    queryKey: [FILE_FILTER_QUERY_KEY, serverId, root, activeQuery],
-    enabled: canQuery,
-    queryFn: canQuery
-      ? async () => {
-          const response = await connection!.getDirectorySuggestions({
-            query: activeQuery,
-            cwd: root,
-            includeFiles: true,
-            includeDirectories: true,
-            limit: FILTER_LIMIT,
-          });
-          if (response.error) {
-            throw new Error(response.error);
-          }
-          return {
-            query: activeQuery,
-            entries: response.entries,
-          };
-        }
-      : skipToken,
-  });
-
-  const view = useMemo(() => {
-    let error: string | null = null;
-    if (searchQuery.error instanceof Error) {
-      error = searchQuery.error.message;
-    } else if (searchQuery.error) {
-      error = t("common.errors.unexpected");
-    }
-    return resolveFileFilterView({
-      query: normalizedQuery,
-      response: searchQuery.data,
-      error,
-      isFetching: searchQuery.isFetching || activeQuery !== normalizedQuery,
-      showHiddenFiles,
-    });
-  }, [
-    activeQuery,
-    normalizedQuery,
-    searchQuery.data,
-    searchQuery.error,
-    searchQuery.isFetching,
+  const { view, online, retry, canRetry } = useFilterSearch(
+    serverId,
+    cwd,
+    query.trim(),
     showHiddenFiles,
-    t,
-  ]);
+  );
+  const rows =
+    view.status === "results" ? (
+      <div data-testid="file-filter-results" className="min-h-0 flex-1 overflow-y-auto px-1.5 py-2">
+        {view.matches.map(renderMatch)}
+      </div>
+    ) : null;
+  if (!online || view.status === "error") {
+    return (
+      <>
+        <div role="alert" className="flex items-center gap-2 px-3 py-3 text-xs text-destructive">
+          <span className="min-w-0 flex-1 break-words">
+            {view.status === "error"
+              ? view.message
+              : t("common.errors.daemonConnectionDisconnected")}
+          </span>
+          <Button variant="outline" size="xs" disabled={!canRetry} onClick={retry}>
+            {t("common.actions.retry")}
+          </Button>
+        </div>
+        {rows}
+      </>
+    );
+  }
 
   if (view.status === "loading") {
     return (
@@ -92,10 +156,6 @@ export function FileFilterResults({
     );
   }
 
-  if (view.status === "error") {
-    return <p className="px-3 py-3 text-xs text-destructive">{view.message}</p>;
-  }
-
   if (view.status === "empty") {
     return (
       <p className="px-3 py-3 text-xs text-muted-foreground">
@@ -104,9 +164,5 @@ export function FileFilterResults({
     );
   }
 
-  return (
-    <div data-testid="file-filter-results" className="min-h-0 flex-1 overflow-y-auto px-1.5 py-2">
-      {view.matches.map((match) => renderMatch(match))}
-    </div>
-  );
+  return rows;
 }

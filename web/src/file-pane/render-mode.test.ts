@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { filePreviewRenderKind, isRenderedMarkdownFile } from "@/file-pane/render-mode";
+import {
+  documentMode,
+  filePreviewRenderKind,
+  isRenderedMarkdownFile,
+} from "@/file-pane/render-mode";
 
 describe("isRenderedMarkdownFile", () => {
   it("detects .md files", () => {
@@ -37,4 +41,12 @@ describe("filePreviewRenderKind", () => {
     expect(filePreviewRenderKind("page.mdx")).toBe(null);
     expect(filePreviewRenderKind("index.html.erb")).toBe(null);
   });
+});
+
+it("keeps a choice until a new navigation asks for a line, including the same line", () => {
+  const choice = { revision: 3, mode: "preview" as const };
+  expect(documentMode(undefined, 1)).toBe("preview");
+  expect(documentMode(42, 3)).toBe("source");
+  expect(documentMode(42, 3, choice)).toBe("preview");
+  expect(documentMode(42, 4, choice)).toBe("source");
 });

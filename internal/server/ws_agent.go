@@ -393,7 +393,7 @@ func (s *Server) listDraftCommands(ctx context.Context, draft map[string]any) ([
 	}
 	launch.PiCommand = s.piCommand
 
-	sess, err := providers.StartProviderSession(launch)
+	sess, err := s.startCheckedProviderSession(launch, providers.StartProviderSession)
 	if err != nil {
 		return []sdk.SlashCommand{}, err.Error()
 	}

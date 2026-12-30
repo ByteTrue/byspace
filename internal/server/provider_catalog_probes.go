@@ -77,7 +77,7 @@ func acquireProviderCatalogSlot(ctx context.Context, invalidated <-chan struct{}
 }
 
 func (s *Server) probeProviderCatalog(ctx context.Context, cfg map[string]any, cwd, id string, ticket uint64, reason catalogRefreshReason) *providerCatalog {
-	if !providerCatalogIsGlobal(cfg, id) {
+	if _, declared := s.providerCredentials[id]; declared || !providerCatalogIsGlobal(cfg, id) {
 		return s.runProviderCatalogProbe(ctx, cfg, cwd, id, ticket)
 	}
 	configs := providersFromConfig(cfg)

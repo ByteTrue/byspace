@@ -1008,13 +1008,14 @@ function renderDetailPane(view: SettingsView, content: ReactNode) {
     );
   }
   const isWideDetail = view.kind === "host" && view.section === "agent-profiles";
+  const detailKey = isWideDetail ? "agent-profiles" : undefined;
   const detailContainerClass = cn(
     "mx-auto flex w-full flex-col p-4 pt-6",
     isWideDetail ? "max-w-[1040px]" : "max-w-[720px]",
   );
   return (
     <div
-      key={view.kind === "host" && view.section === "devices" ? view.serverId : undefined}
+      key={view.kind === "host" && view.section === "devices" ? view.serverId : detailKey}
       className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]"
     >
       <div className={detailContainerClass}>{content}</div>

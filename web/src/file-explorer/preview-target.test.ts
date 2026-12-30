@@ -1,3 +1,4 @@
+import { normalizeWorkspaceFileLocation } from "@/workspace/file-open";
 import { describe, expect, it } from "vitest";
 import { resolveFilePreviewReadTarget } from "./preview-target";
 
@@ -71,4 +72,14 @@ describe("resolveFilePreviewReadTarget", () => {
       }),
     ).toBeNull();
   });
+});
+
+it("reads each literal sibling using the same location as its tab", () => {
+  for (const path of [" 雪.txt ", "雪.txt", "   "]) {
+    const location = normalizeWorkspaceFileLocation({ path });
+    expect(location).toEqual({ path });
+    expect(resolveFilePreviewReadTarget({ path: location!.path, workspaceRoot: "/repo " })).toEqual(
+      { cwd: "/repo ", path },
+    );
+  }
 });

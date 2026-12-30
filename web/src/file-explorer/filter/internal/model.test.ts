@@ -45,10 +45,17 @@ describe("resolveFileFilterView", () => {
     });
   });
 
-  it("keeps the previous matches while the next query is searched", () => {
-    expect(resolve({ query: "repo", isFetching: true })).toMatchObject({
+  it("does not offer stale entries while the current query is loading", () => {
+    expect(resolve({ query: "repo", isFetching: true })).toEqual({ status: "loading" });
+  });
+
+  it("does not reinterpret unsupported entries as other files", () => {
+    const entries = ["~/other", "../outside", "src\\file", "/root", "C:/root", " 雪.txt "].map(
+      (path) => ({ path, kind: "file" as const }),
+    );
+    expect(resolve({ response: { query: "re", entries } })).toMatchObject({
       status: "results",
-      matches: [{ path: "data/nested/report.csv" }, {}, {}],
+      matches: [{ path: " 雪.txt " }],
     });
   });
 

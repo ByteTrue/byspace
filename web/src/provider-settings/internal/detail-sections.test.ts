@@ -87,3 +87,23 @@ describe("readDetailSections", () => {
     });
   });
 });
+
+it("keeps retained models visible with a retry after a failed check", () => {
+  expect(
+    readDetailSections({
+      status: "error",
+      enabled: true,
+      hasRetainedModels: true,
+      hasInstallGuide: false,
+      hasCustomModels: false,
+      canRemove: false,
+    }),
+  ).toEqual({
+    statusCheck: true,
+    installGuide: false,
+    models: true,
+    discoveredModels: true,
+    diagnostics: true,
+    remove: false,
+  });
+});

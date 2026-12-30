@@ -136,7 +136,7 @@ describe("translation resources", () => {
     expect(en.common.actions.retry).toBe("Retry");
     expect(en.common.actions.search).toBe("Search");
     expect(en.common.states.starting).toBe("Starting...");
-    expect(en.common.states.downloadComplete).toBe("Download complete");
+    expect(en.common.states.downloadHandedOff).toBe("Sent to browser");
     expect(en.common.states.downloadFailed).toBe("Download failed");
     expect(en.shell.menu.toggleSidebar).toBe("Toggle sidebar");
     expect(en.shell.menu.open).toBe("Open menu");

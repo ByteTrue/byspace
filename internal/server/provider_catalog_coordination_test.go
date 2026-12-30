@@ -464,12 +464,17 @@ func TestProviderCoordinationBackgroundKeepsLastGood(t *testing.T) {
 	srv := newCoordinatedCatalogServer(t)
 	sink := attachTestBroadcastClient(t, srv)
 	good := catalogFromEntries(append(fixtureProviderCatalog("pi", "last-good").entries, fixtureProviderCatalog("codex", "unrelated").entries...))
+	good.entries[0]["models"] = []sdk.CatalogModel{{ID: "first"}, {ID: "second"}}
+	good.entries[0]["fetchedAt"] = "2026-01-01T00:00:00Z"
+	good = catalogFromEntries(good.entries)
 	srv.storeProviderCatalog("", good)
 	srv.providerCatalogBuilder = func(_ context.Context, _ map[string]any, _ string, _ []string) *providerCatalog {
 		return &providerCatalog{entries: []map[string]any{{"provider": "pi", "status": "unavailable", "error": "temporary failure"}}}
 	}
 	srv.refreshBackgroundProviderCatalog(context.Background(), "pi")
-	if got := srv.cachedProviderCatalog("").entries; !reflect.DeepEqual(got, good.entries) {
+	current := srv.cachedProviderCatalog("")
+	got := current.entries
+	if got[0]["modelsStale"] != true || got[0]["fetchedAt"] != "2026-01-01T00:00:00Z" || !reflect.DeepEqual(got[0]["models"], good.entries[0]["models"]) || !reflect.DeepEqual(got[1], good.entries[1]) {
 		t.Fatalf("background failure replaced last good or unrelated providers: %v", got)
 	}
 	frames := decodeRecordedMessages(t, sink)
@@ -477,7 +482,7 @@ func TestProviderCoordinationBackgroundKeepsLastGood(t *testing.T) {
 		t.Fatalf("background refresh published %d frames, want 1", len(frames))
 	}
 	payload := frames[0]["message"].(map[string]any)["payload"].(map[string]any)
-	if payload["snapshotHash"] != good.hash || payload["compactSnapshot"] != nil || len(payload["entries"].([]any)) != 0 {
+	if payload["snapshotHash"] != current.hash || current.hash == good.hash || payload["compactSnapshot"] != nil || len(payload["entries"].([]any)) != 0 {
 		t.Fatalf("background refresh did not announce the complete last-good scope: %v", payload)
 	}
 }
