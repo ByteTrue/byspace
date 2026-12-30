@@ -60,7 +60,36 @@ func (a *access) track(h *terminal.Handle) {
 		a.monitorService(id, 0)
 	}
 	go func() {
-		h.Wait()
+		update := func(activity *terminal.Activity) {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if a.terminals[id] != h {
+				return
+			}
+			h.Info.Activity = activity
+			a.terminalAttention(h.Info)
+			a.terminalsChanged()
+		}
+		if h.Info.IsScript {
+			// A script stop can wait for the PTY to exit while holding a.mu.
+			// Keep draining its monitor until exit, even then.
+			updates := make(chan *terminal.Activity, 1)
+			go func() {
+				h.WaitActivity(func(activity *terminal.Activity) {
+					select {
+					case <-updates:
+					default:
+					}
+					updates <- activity
+				})
+				close(updates)
+			}()
+			for activity := range updates {
+				update(activity)
+			}
+		} else {
+			h.WaitActivity(update)
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.terminals[id] == h {
@@ -122,6 +151,7 @@ func (a *access) createTerminal(r terminalRequest) (terminal.Info, error) {
 		return terminal.Info{}, err
 	}
 	a.track(h)
+	a.terminalAttention(h.Info)
 	return h.Info, nil
 }
 

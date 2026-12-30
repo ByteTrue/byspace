@@ -18,14 +18,15 @@ type observer struct {
 	queue chan []byte
 }
 type screen struct {
-	mu      sync.Mutex
-	size    Size
-	engine  *vt
-	owner   net.Conn
-	clients map[net.Conn]*observer
-	drained chan struct{}
-	writers sync.WaitGroup
-	exiting bool
+	activity activityTracker
+	mu       sync.Mutex
+	size     Size
+	engine   *vt
+	owner    net.Conn
+	clients  map[net.Conn]*observer
+	drained  chan struct{}
+	writers  sync.WaitGroup
+	exiting  bool
 }
 type Input struct {
 	Type string
@@ -99,6 +100,7 @@ func (s *screen) pump(d device) {
 			b := bytes.Clone(buf[:n])
 			s.mu.Lock()
 			s.engine.feed(b, s.size)
+			s.activity.feed(b)
 			for c, o := range s.clients {
 				if o.bytes.Add(int64(n)) <= 4<<20 {
 					select {

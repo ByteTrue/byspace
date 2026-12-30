@@ -28,6 +28,7 @@ type agentRun struct {
 	policy          uint64
 	parked          bool
 	instructions    string
+	voice           *voiceTurn
 	usageGrant      *usageSource
 	usageReport     string
 	scheduled       bool
@@ -257,7 +258,11 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 				return
 			}
 		}
-		input := result{"threadId": thread, "input": promptBlocks(run.text, run.attachments)}
+		text := run.text
+		if run.voice != nil {
+			text = "<spoken-input>\n" + text + "\n</spoken-input>\n<instruction>This message was spoken by the user. Respond using the speak tool only. Clarify ambiguous requests before acting.</instruction>"
+		}
+		input := result{"threadId": thread, "input": promptBlocks(text, run.attachments)}
 		if s["thinkingOptionId"] != nil {
 			input["effort"] = s["thinkingOptionId"]
 		}

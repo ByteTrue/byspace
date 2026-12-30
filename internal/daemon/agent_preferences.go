@@ -41,6 +41,11 @@ func (a *access) agentPreferences(patch result) (result, error) {
 	for k, v := range patch {
 		path := "daemon." + k
 		switch k {
+		case "features":
+			if err := a.speechFields(fields, object(v)); err != nil {
+				return nil, err
+			}
+			continue
 		case "tools":
 			if object(v) == nil {
 				return nil, invalid
@@ -135,7 +140,7 @@ func (a *access) savePreferences(fields result) error {
 			if _, locked := live.Overrides[path]; locked {
 				return invalid
 			}
-			if err := doc.Set(path, value, false); err != nil {
+			if err := doc.Set(path, value, value == nil); err != nil {
 				return err
 			}
 		}

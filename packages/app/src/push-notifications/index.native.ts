@@ -10,6 +10,7 @@ export const supportsPushNotifications = resolveSupportsPushNotifications(
 );
 
 export function startPushNotifications(input: StartPushNotificationsInput): () => void {
+  if (!supportsPushNotifications) return () => undefined;
   return startSubscription(input);
 }
 

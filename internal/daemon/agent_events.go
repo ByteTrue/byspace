@@ -226,6 +226,9 @@ func (r *agentRun) ask(m codexMessage) bool {
 		if !sessionTools[name].valid(object(p["arguments"])) {
 			return r.toolReply(m, nil, "Invalid tool arguments")
 		}
+		if name == "speak" {
+			return r.voice.speak(m, str(object(p["arguments"])["text"]))
+		}
 	}
 	if m.Method == "item/tool/call" {
 		key = newAgentID()
