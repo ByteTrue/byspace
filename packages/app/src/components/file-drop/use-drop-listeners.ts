@@ -191,6 +191,13 @@ export function useDropListeners({
         if (!sink) return;
 
         const files = Array.from(e.dataTransfer?.files ?? []);
+        // WebView2 resolves native paths asynchronously. Preserve the original
+        // File objects so non-local targets still use the byte upload path.
+        const prepareDrop = getDesktopHost()?.webUtils?.prepareDrop;
+        if (prepareDrop) {
+          await prepareDrop(e, files);
+          if (disposed || sink !== getEligibleSink()) return;
+        }
         const genericItems: DroppedItem[] = files.map((file) => ({
           kind: "web-file",
           file,

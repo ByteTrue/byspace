@@ -2155,8 +2155,8 @@ export const es: TranslationResources = {
         getQrCode: "Activa el relay para obtener un código QR",
       },
       docker: {
-        run: "Elige tu propia contraseña y ejecuta",
-        connect: "Usa «{{label}}» con esa contraseña",
+        run: "Crea la imagen local y ejecuta",
+        connect: "Usa «{{label}}» con una invitación de un solo uso",
         guide: "Guía",
       },
       desktop: {

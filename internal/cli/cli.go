@@ -237,6 +237,15 @@ func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
 		return setPassword(ctx, o)
 	case "onboard":
 		return onboard(ctx, o, stdout)
+	case "health":
+		status, err := daemon.Status(ctx, o.home)
+		if err != nil {
+			return nil, err
+		}
+		if status["localDaemon"] != "running" || status["connectedDaemon"] != "reachable" {
+			return nil, errors.New("UNHEALTHY: daemon is not running")
+		}
+		return result{"status": "ok"}, nil
 	case "status":
 		return daemon.Status(ctx, o.home)
 	case "start":

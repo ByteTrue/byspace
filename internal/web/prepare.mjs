@@ -5,8 +5,12 @@ import { fileURLToPath } from "node:url";
 import { COMPRESS_EXTENSIONS, compressFile } from "../../scripts/precompress-assets.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const input = path.resolve(here, "../../packages/app/dist");
-const output = path.join(here, "bundle/dist");
+const desktop = process.argv[2] === "desktop";
+const input = path.resolve(
+  here,
+  desktop ? "../../packages/app/dist-desktop" : "../../packages/app/dist",
+);
+const output = path.join(here, desktop ? "../desktop/bundle/dist" : "bundle/dist");
 const html = await readFile(path.join(input, "index.html"), "utf8");
 if (!html.includes("/_expo/static/")) throw new Error("Run the Expo build:web export first");
 const entries = await readdir(input, { recursive: true, withFileTypes: true });
@@ -21,7 +25,7 @@ for (const entry of files) {
   const source = path.join(entry.parentPath, entry.name);
   const name = path.relative(input, source);
   if (name === "index.html") continue;
-  if (name.endsWith(".js") && !hint) {
+  if (!desktop && name.endsWith(".js") && !hint) {
     // Use the exact bootstrap contract in the exported client.
     hint = (await readFile(source, "utf8")).match(/__[A-Z]+_INITIAL_DAEMON_CONNECTION__/)?.[0];
   }
@@ -33,9 +37,12 @@ for (const entry of files) {
     await unlink(target);
   }
 }
-if (!hint) throw new Error("Expo export does not consume the initial daemon connection");
+if (!desktop && !hint)
+  throw new Error("Expo export does not consume the initial daemon connection");
 await writeFile(
   path.join(output, "index.html"),
-  html.replace("</head>", `<script>window.${hint}=__BYSPACE_HINT_JSON__</script></head>`),
+  desktop
+    ? html
+    : html.replace("</head>", `<script>window.${hint}=__BYSPACE_HINT_JSON__</script></head>`),
 );
 console.log(`Prepared ${files.length} Expo assets for byspace`);

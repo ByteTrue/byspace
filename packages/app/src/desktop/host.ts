@@ -92,6 +92,7 @@ export interface DesktopEditorBridge {
 }
 
 export interface DesktopWebUtilsBridge {
+  prepareDrop?: (event: DragEvent, files: File[]) => Promise<void> | void;
   getPathForFile?: (file: File) => string;
 }
 

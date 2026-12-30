@@ -53,6 +53,10 @@ func (a *access) clients(caller *peer, internal bool) []result {
 		if p.credential == "" {
 			method = "password"
 		}
+		if p.private {
+			transport = "local"
+			method = "local"
+		}
 		c := p.info
 		list = append(list, result{
 			"sessionId": p.id, "principalId": p.account, "accountId": p.account, "accountLabel": who.Label,

@@ -82,6 +82,11 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 		acl.applyRelay(nil)
 	}
 	updatePolicy()
+	closeDesktop, err := acl.listenDesktop()
+	if err != nil {
+		return err
+	}
+	defer closeDesktop()
 	srv := http.Server{Handler: protected(mux, &policy), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	extra := listeners{}
 	extra.apply(addresses[1:], srv.Handler)

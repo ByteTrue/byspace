@@ -2150,8 +2150,8 @@ export const ko: TranslationResources = {
         getQrCode: "릴레이를 켜고 QR 코드 받기",
       },
       docker: {
-        run: "직접 정한 비밀번호로 바꾼 뒤 실행",
-        connect: "그 비밀번호로 ‘{{label}}’ 사용",
+        run: "로컬 이미지를 빌드한 후 실행",
+        connect: "일회용 초대로 ‘{{label}}’ 사용",
         guide: "가이드",
       },
       desktop: {

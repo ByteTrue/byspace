@@ -65,6 +65,9 @@ func Dial(ctx context.Context, home string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	return dial(ctx, name)
+}
+func dial(ctx context.Context, name string) (net.Conn, error) {
 	connection, err := winio.DialPipeContext(ctx, name)
 	if err != nil {
 		return nil, err
@@ -109,4 +112,23 @@ func verifyPipeServer(c net.Conn) error {
 		return fmt.Errorf("untrusted local owner pipe")
 	}
 	return nil
+}
+
+func DesktopPath(home string) string {
+	name, _, _ := pipe(home)
+	return strings.Replace(name, "byspace-", "byspace-owner-", 1)
+}
+func ListenDesktop(home string) (net.Listener, error) {
+	_, acl, err := pipe(home)
+	if err != nil {
+		return nil, err
+	}
+	return winio.ListenPipe(DesktopPath(home), &winio.PipeConfig{SecurityDescriptor: acl})
+}
+func DialDesktop(ctx context.Context, home string) (net.Conn, error) {
+	name := DesktopPath(home)
+	if name == "" {
+		return nil, fmt.Errorf("missing user identity")
+	}
+	return dial(ctx, name)
 }

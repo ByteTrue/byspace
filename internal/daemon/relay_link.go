@@ -205,7 +205,7 @@ func (a *access) watchRelay(l *relayLink) error {
 				defer stop()
 				socket := &sessionSocket{Conn: data, link: l}
 				if socket.handshake(a.relay.key, a.publicKey) == nil {
-					a.authenticate(socket, "")
+					a.authenticate(socket, "", false)
 				}
 			}()
 		}

@@ -149,7 +149,6 @@ const PRODUCTION_PUBLISHERS = [
   ".github/workflows/deploy-app.yml",
   ".github/workflows/deploy-website.yml",
   ".github/workflows/desktop-release.yml",
-  ".github/workflows/docker.yml",
   ".github/workflows/npm-release.yml",
   ".github/workflows/release-notes-sync.yml",
   "packages/app/.eas/workflows/release-mobile.yml",
