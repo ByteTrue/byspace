@@ -200,11 +200,6 @@ func (s *Server) prepareCodexLaunch(launch *providers.LaunchConfig) error {
 	}
 	return s.store.ApplyCodexSetup(id, setup.CredentialPresence, func(home, key string) error {
 		applyCodexEnvironment(launch, setup, home)
-		if setup.Share {
-			if err := shareCodexFiles(home); err != nil {
-				return errCredentialDenied
-			}
-		}
 		if key != "" {
 			launch.Env = setEnv(launch.Env, "OPENAI_API_KEY", key)
 		}
@@ -240,34 +235,6 @@ func applyCodexEnvironment(launch *providers.LaunchConfig, setup store.CodexSetu
 		env = setEnv(env, name, value)
 	}
 	launch.Env = env
-}
-
-// Only an explicit Managed opt-in may create links. Never replace a
-// destination or link credentials, configuration, or conversation history.
-func shareCodexFiles(home string) error {
-	source := os.Getenv("CODEX_HOME")
-	if source == "" {
-		user, err := os.UserHomeDir()
-		if err != nil {
-			return err
-		}
-		source = filepath.Join(user, ".codex")
-	}
-	for _, name := range []string{"AGENTS.md", "skills", "rules"} {
-		from, to := filepath.Join(source, name), filepath.Join(home, name)
-		if info, err := os.Lstat(from); os.IsNotExist(err) {
-			continue
-		} else if err != nil || info.Mode()&os.ModeSymlink != 0 || !filepath.IsAbs(from) || from == to {
-			return errCredentialDenied
-		}
-		if target, err := os.Readlink(to); err == nil && target == from {
-			continue
-		}
-		if err := os.Symlink(from, to); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // Hand-authored legacy environment entries remain on disk. Do not give an

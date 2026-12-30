@@ -21,7 +21,8 @@ type CodexSetup struct {
 
 type codexRecord struct {
 	CodexSetup
-	Key string
+	Key   string
+	Links map[string]string `json:"links,omitempty"`
 }
 
 func readCodex(dir, generation string) (codexRecord, error) {
@@ -117,12 +118,26 @@ func (s *ConfigStore) SaveCodexSetup(id string, next CodexSetup, value *string, 
 		}
 		next.Revision = rand.Text()
 		next.Present = r.Key != ""
+		disable := r.Share && !next.Share
+		previous := r.Links
+		if disable {
+			r.Links = nil
+		}
 		r.CodexSetup = next
 		data, err := json.Marshal(r)
 		if err != nil || len(data) > 131072 || !allowed() {
 			return errCredential
 		}
-		return s.writeAtomic(filepath.Join(dir, ".codex-setup"), data, 0600)
+		commit := func() error {
+			if !allowed() {
+				return errCredential
+			}
+			return s.writeAtomic(filepath.Join(dir, ".codex-setup"), data, 0600)
+		}
+		if disable {
+			return disableCodexSharing(dir, previous, commit)
+		}
+		return commit()
 	})
 }
 
@@ -149,6 +164,11 @@ func (s *ConfigStore) ApplyCodexSetup(id string, expected CredentialPresence, ap
 				return errInstance
 			}
 			if !plainDirectory(home) {
+				return errInstance
+			}
+		}
+		if r.Mode == "managed" && r.Share {
+			if err := s.shareCodexFiles(dir, r); err != nil {
 				return errInstance
 			}
 		}

@@ -329,7 +329,9 @@ export function CodexEditor({
         <div className="flex items-center justify-end gap-2">
           {failed ? (
             <span className="flex-1 text-xs text-destructive" role="alert">
-              {t("settings.providers.codexSetup.failed")}
+              {saved.share && (draft.mode !== "managed" || !draft.share)
+                ? t("settings.providers.codexSetup.unshareFailed")
+                : t("settings.providers.codexSetup.failed")}
             </span>
           ) : null}
           {dirty || failed ? (

@@ -8,3 +8,7 @@ import "os"
 func directoryIdentity(string, os.FileInfo) (string, error) {
 	return "", nil
 }
+
+func codexLinkIdentity(path string, info os.FileInfo) (string, error) {
+	return directoryIdentity(path, info)
+}
