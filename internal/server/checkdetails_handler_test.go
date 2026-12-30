@@ -14,7 +14,7 @@ func TestCheckDetailsHandlerRoutesWorkflowRunAfterConflictingIDs(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
 	repo := forgefixture.Repo(t, "https://gitea.example.com/acme/app.git", "feature")
 	forgefixture.Install(t, "tea", []forgefixture.Rule{
-		{Args: "pr 8 -o json", Stdout: `{"index":8,"headSha":"pr-head-sha","state":"closed"}`},
+		{Args: "pr 8 -o json", Stdout: `{"index":8,"url":"https://gitea.example.com/acme/app/pulls/8","headSha":"pr-head-sha","state":"closed"}`},
 		{Args: "api repos/acme/app/actions/tasks?", Prefix: true, Stdout: `{"total_count":1,"workflow_runs":[{"id":7001,"name":"e2e","head_sha":"pr-head-sha","status":"failure","workflow_id":"e2e.yml"}]}`},
 	})
 	request := func(id string, ref map[string]any) map[string]any {

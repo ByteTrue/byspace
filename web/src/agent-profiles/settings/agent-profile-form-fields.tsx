@@ -576,7 +576,11 @@ export function AgentProfileFormFields({
       )}
 
       {state.submitError ? (
-        <span className="text-sm text-destructive" data-testid="agent-profile-submit-error">
+        <span
+          role="alert"
+          className="text-sm text-destructive"
+          data-testid="agent-profile-submit-error"
+        >
           {state.submitError}
         </span>
       ) : null}

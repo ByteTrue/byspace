@@ -95,6 +95,7 @@ export interface GetProvidersSnapshotResponseMessagePayload {
 }
 
 export interface ProviderSnapshotEntry {
+  modelsStale?: boolean;
   provider: string;
   status: ProviderStatus;
   enabled: boolean;
@@ -119,6 +120,7 @@ export interface CompactProviderSnapshot {
 }
 
 export interface CompactProviderSnapshotEntry {
+  modelsStale?: boolean;
   provider: string;
   status: ProviderStatus;
   enabled: boolean;
@@ -998,6 +1000,13 @@ const __contract: __ProtocolContract = {
       "kind": "object",
       "fields": [
         {
+          "name": "modelsStale",
+          "type": {
+            "kind": "boolean",
+          },
+          "optional": true,
+        },
+        {
           "name": "provider",
           "type": {
             "kind": "string",
@@ -1150,6 +1159,13 @@ const __contract: __ProtocolContract = {
     "CompactProviderSnapshotEntry": {
       "kind": "object",
       "fields": [
+        {
+          "name": "modelsStale",
+          "type": {
+            "kind": "boolean",
+          },
+          "optional": true,
+        },
         {
           "name": "provider",
           "type": {

@@ -12,13 +12,8 @@ import {
 import { Spinner } from "@/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
 import { cn } from "cn";
-import type {
-  AgentProfileSeed,
-  AgentProfileValue,
-} from "@/agent-profiles/internal/profile-form-model";
-import { useAgentProfileFormSession } from "@/agent-profiles/internal/use-profile-form-model";
+import type { AgentProfileFormSession } from "@/agent-profiles/internal/use-profile-form-model";
 import { AgentProfileIconButton } from "./agent-profile-appearance-field";
-import { ProfileRouteGuard, type ProfileModelRef } from "./profile-route-guard";
 import { AgentProfileFormFields } from "./agent-profile-form-fields";
 
 export const AGENT_PROFILE_DRAWER_WIDTH = 440;
@@ -28,12 +23,12 @@ export interface AgentProfileDrawerProps {
   serverId: string;
   mode: "create" | "edit";
   profile?: AgentProfile;
-  seed?: AgentProfileSeed;
   /** Render inside a floating overlay on medium viewports instead of a docked right pane. */
   overlay?: boolean;
-  modelRef: ProfileModelRef;
+  session: AgentProfileFormSession;
+  canWrite?: boolean;
+  status?: string;
   onClose: () => void;
-  onSave: (value: AgentProfileValue) => Promise<void>;
   onDuplicate?: (profileId: string) => void;
   onRemove?: (profileId: string) => void;
   onSelectPrev?: () => void;
@@ -306,11 +301,11 @@ export function AgentProfileDrawer({
   serverId,
   mode,
   profile,
-  seed,
   overlay = false,
-  modelRef,
+  session,
+  canWrite,
+  status,
   onClose,
-  onSave,
   onDuplicate,
   onRemove,
   onSelectPrev,
@@ -321,14 +316,7 @@ export function AgentProfileDrawer({
   const { t } = useTranslation();
   const isEditing = mode === "edit";
 
-  const { model, state, isDirty, save } = useAgentProfileFormSession({
-    serverId,
-    visible: true,
-    mode,
-    profile,
-    seed,
-    onSave,
-  });
+  const { model, state, isDirty, save } = session;
 
   const handleClose = useCallback(() => {
     if (state.isSubmitting) {
@@ -371,7 +359,7 @@ export function AgentProfileDrawer({
     state.providerDisplay?.label,
     t,
   );
-  const canSubmit = state.canSubmit && !state.isSubmitting;
+  const canSubmit = canWrite !== false && state.canSubmit;
 
   const shortcutsRef = useRef<DrawerShortcutContext>({
     canSubmit,
@@ -414,7 +402,6 @@ export function AgentProfileDrawer({
       )}
       data-testid="agent-profile-drawer"
     >
-      <ProfileRouteGuard model={model} modelRef={modelRef} />
       <div className="flex flex-row items-center justify-between gap-2 border-b border-border px-4 py-2.5">
         <div className="flex min-w-0 flex-1 flex-row items-center gap-2">
           <span
@@ -477,6 +464,11 @@ export function AgentProfileDrawer({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        {status ? (
+          <p role="status" className="mb-3 text-sm">
+            {status}
+          </p>
+        ) : null}
         <AgentProfileFormFields
           serverId={serverId}
           model={model}

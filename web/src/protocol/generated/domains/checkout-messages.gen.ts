@@ -689,7 +689,7 @@ export interface SubscribeCheckoutDiffRequest {
 }
 
 export interface CheckoutDiffCompare {
-  mode: "uncommitted" | "base";
+  mode: "uncommitted" | "base" | "all";
   baseRef?: string;
   ignoreWhitespace?: boolean;
 }
@@ -4406,6 +4406,7 @@ const __contract: __ProtocolContract = {
             "values": [
               "uncommitted",
               "base",
+              "all",
             ],
           },
         },

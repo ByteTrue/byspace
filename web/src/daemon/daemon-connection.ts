@@ -1,3 +1,4 @@
+import type { CheckoutDiffCompare } from "@/protocol/generated/domains/checkout-messages.gen";
 import type { NotificationPreferences } from "@/protocol/notification-preferences";
 import type { SupportedLocale } from "@/protocol/locale";
 import { DeliveryUnconfirmedError } from "@/daemon/delivery-error";
@@ -157,9 +158,11 @@ import type {
 } from "@/protocol/messages";
 import { isRelayClientWebSocketUrl } from "@/protocol/daemon-endpoints";
 import { terminalSubscriptionKey } from "@/protocol/terminal-subscription-key";
+import { fileReadWindow, maxFileRead, verifyFileRead, type FileReadOptions } from "./file-read";
 import { decodeDiffFrame, type DiffFrame } from "@/protocol/binary-frames/diff";
 import {
   decodeFileTransferFrame,
+  encodeFileReadProgress,
   encodeFileTransferFrame,
   FileTransferOpcode,
   type FileTransferFrame,
@@ -535,6 +538,10 @@ type WorkspaceCreatePayload = Extract<
   { type: "workspace.create.response" }
 >["payload"];
 type FileExplorerPayload = FileExplorerResponse["payload"];
+export type ConfigWriteOptions = Pick<
+  Extract<SessionInboundMessage, { type: "daemon.config.set.request" }>,
+  "previousAgentProfiles" | "providerEdit" | "providerCredential"
+>;
 type FileExplorerRequest = Extract<SessionInboundMessage, { type: "file.explorer.request" }>;
 type FileExplorerInput = Omit<FileExplorerRequest, "type" | "requestId"> & { requestId?: string };
 export type ImageReadInput = Pick<FileExplorerRequest, "cwd" | "ifImageDigest"> & { path: string };
@@ -1013,7 +1020,8 @@ interface BinaryFileTransferState extends PendingBinaryFileRead {
   >["metadata"]["encoding"];
   modifiedAt: string;
   revision?: string;
-  chunks: Uint8Array[];
+  bytes: Uint8Array;
+  offset: number;
 }
 
 type RpcWaitResult<T> = { kind: "ok"; value: T } | { kind: "error"; error: DaemonRpcError };
@@ -1136,6 +1144,16 @@ function explorerFileToBytes(file: FileExplorerFilePayload): FileReadResult {
   };
 }
 
+function matchesReadPath(cwd: string, requested: string, path: string): boolean {
+  if (requested === path) return true;
+  const base = cwd.endsWith("/") ? cwd : cwd + "/";
+  if (requested === base + path) return true;
+  return (
+    /^[A-Za-z]:/.test(cwd) &&
+    requested.replaceAll("\\", "/") === base.replaceAll("\\", "/").replace(/\/+$|$/, "/") + path
+  );
+}
+
 function binaryFileKind(mime: string, encoding: string): FileReadResult["kind"] {
   if (mime.startsWith("image/")) {
     return "image";
@@ -1144,16 +1162,6 @@ function binaryFileKind(mime: string, encoding: string): FileReadResult["kind"] 
     return "text";
   }
   return "binary";
-}
-
-function concatByteChunks(chunks: Uint8Array[], size: number): Uint8Array {
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
 }
 
 function getTransportFrameSize(frame: string | Uint8Array | ArrayBuffer): number {
@@ -1473,6 +1481,11 @@ export interface AgentClient {
     agentId: string,
     messageId: string,
   ): Promise<CorrelatedResponsePayload<"agent.message.get_delivery.response">>;
+  updateAgentSubscription(
+    agentId: string,
+    targetAgentId: string,
+    action: "add" | "remove" | "get",
+  ): Promise<boolean>;
   admitQueuedMessage(
     agentId: string,
     messageId: string,
@@ -1722,12 +1735,12 @@ export interface WorkspaceGitClient {
   getCheckoutStatus(cwd: string, options?: { requestId?: string }): Promise<CheckoutStatusPayload>;
   getCheckoutDiff(
     cwd: string,
-    compare: { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean },
+    compare: CheckoutDiffCompare,
     requestId?: string,
   ): Promise<CheckoutDiffPayload>;
   subscribeCheckoutDiff(
     cwd: string,
-    compare: { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean },
+    compare: CheckoutDiffCompare,
     options?: { subscriptionId?: string; requestId?: string },
   ): Promise<SubscribeCheckoutDiffPayload>;
   unsubscribeCheckoutDiff(subscriptionId: string): void;
@@ -1862,6 +1875,7 @@ export interface WorkspaceGitClient {
     path: string,
     requestId?: string,
     maxBytes?: number,
+    options?: FileReadOptions,
   ): Promise<FileReadResult>;
   subscribeFile(
     input: { cwd: string; path: string },
@@ -2123,7 +2137,7 @@ class DaemonConnectionImpl
     string,
     {
       cwd: string;
-      compare: { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean };
+      compare: CheckoutDiffCompare;
     }
   >();
   private terminalDirectorySubscriptions = new Map<string, { cwd: string; workspaceId?: string }>();
@@ -4206,6 +4220,11 @@ class DaemonConnectionImpl
     }
   }
 
+  private deliverFileUpdate(id: string, version: FileVersion): void {
+    const sub = this.fileSubscriptions.get(id);
+    if (sub && version.cwd === sub.cwd && version.path === sub.path) sub.onUpdate(version);
+  }
+
   private resubscribeFileSubscriptions(): void {
     for (const [subscriptionId, subscription] of this.fileSubscriptions) {
       void this.sendCorrelatedSessionRequest({
@@ -4217,7 +4236,11 @@ class DaemonConnectionImpl
         },
         responseType: "fs.file.subscribe.response",
       })
-        .then((payload) => subscription.onUpdate(payload.initial))
+        .then((payload) => {
+          if (this.fileSubscriptions.get(subscriptionId) === subscription)
+            this.deliverFileUpdate(subscriptionId, payload.initial);
+          return undefined;
+        })
         .catch(() => undefined);
     }
   }
@@ -4966,6 +4989,21 @@ class DaemonConnectionImpl
     return payload;
   }
 
+  async updateAgentSubscription(
+    agentId: string,
+    targetAgentId: string,
+    action: "add" | "remove" | "get",
+  ) {
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: { type: "agent.subscription.update.request", agentId, targetAgentId, action },
+      responseType: "agent.subscription.update.response",
+    });
+    if (payload.agentId !== agentId || payload.targetAgentId !== targetAgentId)
+      throw new DeliveryUnconfirmedError("Unexpected Agent subscription");
+    if (payload.error) throw new Error(payload.error);
+    return payload.subscribed;
+  }
+
   // The caller owns messageId before sending. Lost replies permit a receipt
   // lookup only, including when the original socket has already disappeared.
   async admitQueuedMessage(
@@ -5458,30 +5496,24 @@ class DaemonConnectionImpl
     return responsePromise;
   }
 
-  private normalizeCheckoutDiffCompare(compare: {
-    mode: "uncommitted" | "base";
-    baseRef?: string;
-    ignoreWhitespace?: boolean;
-  }): { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean } {
+  private normalizeCheckoutDiffCompare(compare: CheckoutDiffCompare): CheckoutDiffCompare {
+    const ignoreWhitespace = compare.ignoreWhitespace === true;
     if (compare.mode === "uncommitted") {
-      return compare.ignoreWhitespace === true
-        ? { mode: "uncommitted", ignoreWhitespace: true }
-        : { mode: "uncommitted" };
+      return { mode: compare.mode, ...(ignoreWhitespace ? { ignoreWhitespace } : {}) };
     }
-    const trimmedBaseRef = compare.baseRef?.trim();
-    if (!trimmedBaseRef) {
-      return compare.ignoreWhitespace === true
-        ? { mode: "base", ignoreWhitespace: true }
-        : { mode: "base" };
-    }
-    return compare.ignoreWhitespace === true
-      ? { mode: "base", baseRef: trimmedBaseRef, ignoreWhitespace: true }
-      : { mode: "base", baseRef: trimmedBaseRef };
+    const ref = compare.baseRef;
+    const baseRef =
+      ref?.startsWith("refs/heads/") || ref?.startsWith("refs/remotes/") ? ref : ref?.trim();
+    return {
+      mode: compare.mode,
+      ...(baseRef ? { baseRef } : {}),
+      ...(ignoreWhitespace ? { ignoreWhitespace } : {}),
+    };
   }
 
   async getCheckoutDiff(
     cwd: string,
-    compare: { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean },
+    compare: CheckoutDiffCompare,
     requestId?: string,
   ): Promise<CheckoutDiffPayload> {
     const oneShotSubscriptionId = `oneshot-checkout-diff:${crypto.randomUUID()}`;
@@ -5508,7 +5540,7 @@ class DaemonConnectionImpl
 
   async subscribeCheckoutDiff(
     cwd: string,
-    compare: { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean },
+    compare: CheckoutDiffCompare,
     options?: { subscriptionId?: string; requestId?: string },
   ): Promise<SubscribeCheckoutDiffPayload> {
     const subscriptionId = options?.subscriptionId ?? crypto.randomUUID();
@@ -6079,6 +6111,7 @@ class DaemonConnectionImpl
       requestId,
       message: { type: "file.explorer.request", ...input },
       responseType: "file.explorer.response",
+      timeout: input.readWindow ? 300_000 : undefined,
     });
   }
 
@@ -6116,33 +6149,69 @@ class DaemonConnectionImpl
     path: string,
     requestId?: string,
     maxBytes?: number,
+    options?: FileReadOptions,
   ): Promise<FileReadResult> {
-    const resolvedRequestId = this.createRequestId(requestId);
-    this.pendingBinaryFileReads.set(resolvedRequestId, { cwd, path, maxBytes });
+    const id = this.createRequestId(requestId);
+    const { signal, image } = options ?? {};
+    signal?.throwIfAborted();
+    if (this.pendingBinaryFileReads.has(id)) throw new Error("File request already pending");
+    const limit = Math.min(maxBytes ?? maxFileRead, maxFileRead);
+    this.pendingBinaryFileReads.set(id, { cwd, path, maxBytes: limit });
+    const abort = () => this.rejectWaitersForRequestId(id, new Error("File read cancelled"));
+    signal?.addEventListener("abort", abort, { once: true });
+    const transport = this.transport;
     try {
       const payload = await this.requestFileExplorer({
         cwd,
         path,
         mode: "file",
-        requestId: resolvedRequestId,
+        requestId: id,
         acceptBinary: true,
+        readWindow: true,
         maxBytes,
+        ifImageDigest: image?.digest,
       });
-      if (payload.error) {
-        throw new Error(payload.error);
-      }
-      const binaryResult = this.completedBinaryFileReads.get(resolvedRequestId);
-      if (binaryResult) {
-        this.completedBinaryFileReads.delete(resolvedRequestId);
-        return binaryResult;
-      }
-      if (!payload.file) {
-        throw new Error("File unavailable.");
-      }
-      return explorerFileToBytes(payload.file);
+      if (payload.error) throw new Error(payload.error);
+      if (payload.cwd !== cwd || payload.mode !== "file" || this.activeBinaryFileTransfers.has(id))
+        throw new Error("Unexpected file response");
+      const result =
+        this.completedBinaryFileReads.get(id) ?? this.inlineFileRead(payload, path, image);
+      const verified = await verifyFileRead(result, limit);
+      signal?.throwIfAborted();
+      if (transport !== this.transport) throw new Error("Connection lost");
+      return verified;
+    } catch (error) {
+      if (transport === this.transport) this.cancelFileRead(id);
+      throw error;
     } finally {
-      this.pendingBinaryFileReads.delete(resolvedRequestId);
-      this.activeBinaryFileTransfers.delete(resolvedRequestId);
+      signal?.removeEventListener("abort", abort);
+      this.pendingBinaryFileReads.delete(id);
+      this.activeBinaryFileTransfers.delete(id);
+      this.completedBinaryFileReads.delete(id);
+    }
+  }
+
+  private inlineFileRead(
+    payload: FileExplorerPayload,
+    path: string,
+    image?: FileReadOptions["image"],
+  ): FileReadResult {
+    const file = payload.file;
+    if (!file || file.path !== payload.path || !matchesReadPath(payload.cwd, path, file.path))
+      throw new Error("File unavailable.");
+    const result = explorerFileToBytes(file);
+    if (file.kind === "image" && file.encoding === "none") {
+      if (!image || file.imageDigest !== image.digest) throw new Error("Invalid image revision");
+      return { ...result, bytes: image.bytes };
+    }
+    return result;
+  }
+
+  private cancelFileRead(id: string): void {
+    try {
+      this.sendBinaryFrame(encodeFileReadProgress(id, 0));
+    } catch {
+      // Disconnect also cancels the server-side read.
     }
   }
 
@@ -6817,12 +6886,14 @@ class DaemonConnectionImpl
   async patchDaemonConfig(
     config: MutableDaemonConfigPatch,
     requestId?: string,
+    options?: ConfigWriteOptions,
   ): Promise<{ requestId: string; config: MutableDaemonConfig }> {
     const payload = await this.sendCorrelatedSessionRequest({
       requestId,
       message: {
         type: "daemon.config.set.request",
         config,
+        ...options,
       },
       responseType: "daemon.config.set.response",
     });
@@ -7913,37 +7984,51 @@ class DaemonConnectionImpl
   }
 
   private handleFileTransferFrame(frame: FileTransferFrame): void {
+    const id = frame.requestId;
+    const pending = this.pendingBinaryFileReads.get(id);
+    if (!pending) {
+      if (frame.opcode === FileTransferOpcode.FileBegin) this.cancelFileRead(id);
+      return;
+    }
+    const transfer = this.activeBinaryFileTransfers.get(id);
+    const invalid = () => this.rejectWaitersForRequestId(id, new Error("Invalid file transfer"));
+    if (this.completedBinaryFileReads.has(id)) return invalid();
     if (frame.opcode === FileTransferOpcode.FileBegin) {
-      const pending = this.pendingBinaryFileReads.get(frame.requestId);
-      if (!pending) {
-        return;
-      }
-      this.activeBinaryFileTransfers.set(frame.requestId, {
+      const { size, revision, fileName } = frame.metadata;
+      if (
+        transfer ||
+        !revision ||
+        size > (pending.maxBytes ?? maxFileRead) ||
+        (fileName !== undefined && !matchesReadPath(pending.cwd, pending.path, fileName))
+      )
+        return invalid();
+      this.activeBinaryFileTransfers.set(id, {
         ...pending,
-        mime: frame.metadata.mime,
-        size: frame.metadata.size,
-        encoding: frame.metadata.encoding,
-        modifiedAt: frame.metadata.modifiedAt,
-        revision: frame.metadata.revision,
-        chunks: [],
+        ...frame.metadata,
+        bytes: new Uint8Array(size),
+        offset: 0,
       });
       return;
     }
-
-    const transfer = this.activeBinaryFileTransfers.get(frame.requestId);
-    if (!transfer) {
-      return;
-    }
-
+    if (!transfer) return invalid();
     if (frame.opcode === FileTransferOpcode.FileChunk) {
-      transfer.chunks.push(frame.payload);
+      if (!frame.payload.length || frame.payload.length > transfer.size - transfer.offset)
+        return invalid();
+      transfer.bytes.set(frame.payload, transfer.offset);
+      transfer.offset += frame.payload.byteLength;
+      if (transfer.offset % fileReadWindow === 0 || transfer.offset === transfer.size) {
+        try {
+          this.sendBinaryFrame(encodeFileReadProgress(id, transfer.offset));
+        } catch {
+          return invalid();
+        }
+      }
       return;
     }
-
-    const bytes = concatByteChunks(transfer.chunks, transfer.size);
-    this.activeBinaryFileTransfers.delete(frame.requestId);
-    this.completedBinaryFileReads.set(frame.requestId, {
-      bytes,
+    if (transfer.offset !== transfer.size) return invalid();
+    this.activeBinaryFileTransfers.delete(id);
+    this.completedBinaryFileReads.set(id, {
+      bytes: transfer.bytes,
       mime: transfer.mime,
       size: transfer.size,
       path: transfer.path,
@@ -8242,9 +8327,8 @@ class DaemonConnectionImpl
     }
 
     if (consumerMessage.type === "fs.file.update") {
-      this.fileSubscriptions
-        .get(consumerMessage.payload.subscriptionId)
-        ?.onUpdate(consumerMessage.payload.version);
+      const { subscriptionId, version } = consumerMessage.payload;
+      this.deliverFileUpdate(subscriptionId, version);
     }
 
     if (this.rawMessageListeners.size > 0) {
@@ -8767,8 +8851,9 @@ export class DaemonConnection {
   async patchDaemonConfig(
     config: MutableDaemonConfigPatch,
     requestId?: string,
+    options?: ConfigWriteOptions,
   ): Promise<{ requestId: string; config: MutableDaemonConfig }> {
-    return this.connection.patchDaemonConfig(config, requestId);
+    return this.connection.patchDaemonConfig(config, requestId, options);
   }
   async refreshProvidersSnapshot(options?: {
     cwd?: string;
@@ -8828,6 +8913,7 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
     subscribeAgentTimeline: (...args) => connection.subscribeAgentTimeline(...args),
     buildAgentForkContext: (...args) => connection.buildAgentForkContext(...args),
     getMessageReceipt: (...args) => connection.getMessageReceipt(...args),
+    updateAgentSubscription: (...args) => connection.updateAgentSubscription(...args),
     admitQueuedMessage: (...args) => connection.admitQueuedMessage(...args),
     setChangeWatch: (...args) => connection.setChangeWatch(...args),
     listAgentQueue: (...args) => connection.listAgentQueue(...args),

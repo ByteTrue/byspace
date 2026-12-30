@@ -1024,6 +1024,19 @@ export interface SetChangeWatchResponsePayload {
   error: string | null;
 }
 
+export interface UpdateAgentSubscriptionResponse {
+  type: "agent.subscription.update.response";
+  payload: UpdateAgentSubscriptionResponsePayload;
+}
+
+export interface UpdateAgentSubscriptionResponsePayload {
+  requestId: string;
+  agentId: string;
+  targetAgentId: string;
+  subscribed: boolean;
+  error: string | null;
+}
+
 export interface AdmitAgentQueueResponse {
   type: "agent.queue.admit.response";
   payload: AdmitAgentQueueResponsePayload;
@@ -1385,6 +1398,14 @@ export interface SetChangeWatchRequest {
   agentId: string;
   number: number;
   enabled: boolean;
+}
+
+export interface UpdateAgentSubscriptionRequest {
+  type: "agent.subscription.update.request";
+  requestId: string;
+  agentId: string;
+  targetAgentId: string;
+  action: "add" | "remove" | "get";
 }
 
 export interface AdmitAgentQueueRequest {
@@ -8064,6 +8085,61 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "UpdateAgentSubscriptionResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.subscription.update.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "UpdateAgentSubscriptionResponsePayload",
+          },
+        },
+      ],
+    },
+    "UpdateAgentSubscriptionResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "targetAgentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "subscribed",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+      ],
+    },
     "AdmitAgentQueueResponse": {
       "kind": "object",
       "fields": [
@@ -9743,6 +9819,50 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "UpdateAgentSubscriptionRequest": {
+      "kind": "object",
+      "unknownKeys": "strict",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.subscription.update.request",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "targetAgentId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "action",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "add",
+              "remove",
+              "get",
+            ],
+          },
+        },
+      ],
+    },
     "AdmitAgentQueueRequest": {
       "kind": "object",
       "unknownKeys": "strict",
@@ -10027,6 +10147,7 @@ const __contract: __ProtocolContract = {
             "values": [
               "uncommitted",
               "base",
+              "all",
             ],
           },
         },
@@ -12551,6 +12672,7 @@ const __contract: __ProtocolContract = {
     "agent.cancel.response": "CancelAgentResponseMessage",
     "agent.clear_attention.response": "ClearAgentAttentionResponseMessage",
     "agent.change_watch.set.response": "SetChangeWatchResponse",
+    "agent.subscription.update.response": "UpdateAgentSubscriptionResponse",
     "agent.queue.admit.response": "AdmitAgentQueueResponse",
     "agent.queue.list.response": "ListAgentQueueResponse",
     "agent.queue.reopen.response": "ReopenAgentQueueResponse",
@@ -12583,6 +12705,7 @@ const __contract: __ProtocolContract = {
     "agent.metadata.update.request": "AgentMetadataUpdateRequest",
     "agent.update.request": "UpdateAgentRequestMessage",
     "agent.change_watch.set.request": "SetChangeWatchRequest",
+    "agent.subscription.update.request": "UpdateAgentSubscriptionRequest",
     "agent.queue.admit.request": "AdmitAgentQueueRequest",
     "agent.queue.list.request": "ListAgentQueueRequest",
     "agent.queue.reopen.request": "ReopenAgentQueueRequest",
@@ -12933,6 +13056,16 @@ export const protocolSchemas = {
       return result.data;
     },
   },
+  "agent.subscription.update.response": {
+    safeParse(input: unknown): ValidationResult<UpdateAgentSubscriptionResponse> {
+      return __safeParse<UpdateAgentSubscriptionResponse>(__contract, "agent.subscription.update.response", input);
+    },
+    parse(input: unknown): UpdateAgentSubscriptionResponse {
+      const result = __safeParse<UpdateAgentSubscriptionResponse>(__contract, "agent.subscription.update.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
   "agent.queue.admit.response": {
     safeParse(input: unknown): ValidationResult<AdmitAgentQueueResponse> {
       return __safeParse<AdmitAgentQueueResponse>(__contract, "agent.queue.admit.response", input);
@@ -13249,6 +13382,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): SetChangeWatchRequest {
       const result = __safeParse<SetChangeWatchRequest>(__contract, "agent.change_watch.set.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.subscription.update.request": {
+    safeParse(input: unknown): ValidationResult<UpdateAgentSubscriptionRequest> {
+      return __safeParse<UpdateAgentSubscriptionRequest>(__contract, "agent.subscription.update.request", input);
+    },
+    parse(input: unknown): UpdateAgentSubscriptionRequest {
+      const result = __safeParse<UpdateAgentSubscriptionRequest>(__contract, "agent.subscription.update.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },

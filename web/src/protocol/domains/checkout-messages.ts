@@ -13,8 +13,8 @@ export const CheckoutErrorSchema = z.object({
   message: z.string(),
 });
 
-const CheckoutDiffCompareSchema = z.object({
-  mode: z.enum(["uncommitted", "base"]),
+export const CheckoutDiffCompareSchema = z.object({
+  mode: z.enum(["uncommitted", "base", "all"]),
   baseRef: z.string().optional(),
   ignoreWhitespace: z.boolean().optional(),
 });

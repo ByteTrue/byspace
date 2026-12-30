@@ -243,10 +243,12 @@ func (mp *managedAgent) closeSession() error {
 }
 
 type downloadTokenEntry struct {
-	absPath   string
+	target    workspace.DownloadTarget
+	session   SessionContext
+	cwd, path string
 	fileName  string
 	mimeType  string
-	size      int64
+	timer     *time.Timer
 	expiresAt time.Time
 }
 
@@ -391,7 +393,8 @@ type Server struct {
 	terminalDirectoryMu   sync.Mutex
 	pendingTerminalCloses map[string]*terminalClose
 	downloadTokens        map[string]downloadTokenEntry
-	fileSubs              map[string]fileSubscription
+	fileReads             map[fileRequestKey]*fileRead
+	fileSubs              map[fileRequestKey]*fileSubscription
 	// submittedPromptSeqs remembers which timeline row this daemon wrote for each submitted prompt,
 	// keyed by agent then the optimistic message identity. The provider echoes the prompt as a second
 	// row carrying the same identity, and some providers reuse it as their own message id, so the seq
@@ -600,18 +603,20 @@ type Server struct {
 	// updateExecutable is the binary an install replaces; empty resolves the running one.
 	updateExecutable string
 	// updateNow and updateWatchInterval are the clock and cadence the update watcher runs on.
-	updateNow           func() time.Time
-	updateWatchInterval time.Duration
-	updateWatchOnce     sync.Once
-	// notifiedChildren records which (child, reason) pairs already prompted their parent.
-	notifiedChildren     map[string]bool
-	notifiedChildrenMu   sync.Mutex
+	updateNow            func() time.Time
+	updateWatchInterval  time.Duration
+	updateWatchOnce      sync.Once
+	subscriptionWakes    map[string]chan struct{}
+	subscriptionTail     chan struct{}
+	subscriptionsMu      sync.Mutex
 	scriptPorts          *servicePortAllocator
 	idempotentAgents     map[string]string
 	providerAvailability providerAvailabilityState
 	// providerCatalogMu guards providerCatalogValue, which is the provider snapshot served to
 	// clients. It has its own lock: building one shells out to every provider CLI, and holding s.mu
 	// for that would stall every other request.
+	// Trusted adapter declarations are fixed before serving. No live adapter opts in.
+	providerCredentials      map[string]providerCredential
 	providerCatalogMu        sync.Mutex
 	providerCatalogPublishMu sync.Mutex
 	// catalogCacheWriteMu orders cache snapshots and file writes without holding
@@ -623,9 +628,10 @@ type Server struct {
 	providerCatalogDiscovered  map[string]bool
 	// Builds reserve sequence numbers before probing. Full-scope publication is ordered by ticket;
 	// disjoint provider results merge atomically. Invalidation retires every reserved ticket.
-	providerCatalogSeq       uint64
-	providerCatalogPublished map[string]uint64
-	providerCatalogFloor     uint64
+	providerCatalogSeq        uint64
+	providerCatalogPublished  map[string]uint64
+	providerCatalogEntryFloor map[string]uint64
+	providerCatalogFloor      uint64
 	// The scope marker deduplicates warmup scheduling only; all probes reserve their provider.
 	// Invalidation wakes waiters and detaches retired reservations without waiting for old probes.
 	providerCatalogRefreshing         map[string]chan struct{}
@@ -657,6 +663,11 @@ func New(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	st := store.New(homeDir)
+	initialPasswordHash, passwordManagedByEnv, passwordErr := initialDaemonPassword(st)
+	if passwordErr != nil {
+		return nil, passwordErr
+	}
 	serverID, err := home.GetOrCreateServerID(homeDir)
 	if err != nil {
 		return nil, err
@@ -680,15 +691,10 @@ func New(opts Options) (*Server, error) {
 		ui = ui.WithConnectionHint("BySpace").WithServerID(serverID)
 	}
 
-	st := store.New(homeDir)
 	if err := st.RecoverLabelCommit(); err != nil {
 		return nil, err
 	}
 	st.SetServerID(serverID)
-	initialPasswordHash, passwordManagedByEnv, passwordErr := initialDaemonPassword(st)
-	if passwordErr != nil {
-		return nil, passwordErr
-	}
 	passwordStore := newDaemonPasswordStore(daemonPasswordStoreOptions{
 		initialHash:  initialPasswordHash,
 		managedByEnv: passwordManagedByEnv,
@@ -767,7 +773,7 @@ func New(opts Options) (*Server, error) {
 		terminalUnsubscribers:       make(map[frameSink]map[string][]func()),
 		terminalDelivered:           make(map[frameSink]map[string]int64),
 		idempotentAgents:            make(map[string]string),
-		fileSubs:                    make(map[string]fileSubscription),
+		fileSubs:                    make(map[fileRequestKey]*fileSubscription),
 		connections:                 make(map[frameSink]bool),
 		connectionRegistry:          newConnectionRegistry(),
 		sinkClients:                 make(map[frameSink]*connectedClientSession),
@@ -1378,6 +1384,10 @@ func (s *Server) handleBinaryFrame(ctx context.Context, sink frameSink, raw []by
 		if err != nil {
 			return
 		}
+		if fileFrame.Opcode == terminal.OpcodeFileReadProgress {
+			s.fileReadProgress(sink, fileFrame.RequestID, fileFrame.Consumed)
+			return
+		}
 		if reply := s.receiveUploadFrame(sink, fileFrame); reply != nil {
 			s.deliverUploadFrameReply(ctx, sink, reply)
 		}
@@ -1718,11 +1728,16 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		})
 
 	case "daemon.config.get.request":
-		configView, viewErr := s.loadDaemonConfigView()
+		configView, viewErr := s.configForSession(ctx, sink)
 		if viewErr != nil {
+			code := "daemon_config_invalid"
+			var reason store.ConfigReadError
+			if errors.As(viewErr, &reason) {
+				code = "daemon_config_" + string(reason)
+			}
 			_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 				"requestId": base.RequestID, "requestType": base.Type,
-				"error": viewErr.Error(), "code": "daemon_config_invalid",
+				"error": viewErr.Error(), "code": code,
 			})
 			return
 		}
@@ -1994,6 +2009,8 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 
 	case "agent.change_watch.set.request":
 		s.handleSetChangeWatch(ctx, sink, raw)
+	case "agent.subscription.update.request":
+		s.handleAgentSubscription(ctx, sink, raw)
 	case "agent.queue.admit.request":
 		s.handleAdmitAgentQueue(ctx, sink, raw)
 	case "agent.queue.list.request":
@@ -3971,7 +3988,7 @@ func (s *Server) handleTurnCompleted(mp *managedAgent, rec store.AgentRecord, en
 	if !s.ownsTurn(mp, rec.ID, turnSeq) {
 		return
 	}
-	s.startFinishNotification(recCopy, turnKey, finishReasonFinished)
+
 	if settled.notify {
 		s.broadcastAgentAttention(recCopy, AttentionReasonFinished, nowStr)
 		if !s.ownsTurn(mp, rec.ID, turnSeq) {
@@ -4966,11 +4983,12 @@ func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType str
 	// Protect workspace replies, snapshots and prompt-bearing events. A blocked
 	// subscription acknowledgement must not prevent its newly subscribed stream.
 	switch msgType {
-	case "workspace.metadata.patch.response", "workspace.base.get.response", "workspace.base.set.response", "checkout.switch_branch.response":
+	case "workspace.metadata.patch.response", "workspace.base.get.response", "workspace.base.set.response", "checkout.switch_branch.response",
+		"file.explorer.response", "fs.file.subscribe.response", "file.download_token.response", "project.directory.suggest.response":
 		if session, ok := requestSessionContextFrom(ctx); ok && session.revoked != nil {
 			return s.sendAgentFrame(ctx, sink, msgType, payload)
 		}
-	case "agent.metadata.update.response", "agent.change_watch.set.response", "agent.queue.admit.response", "agent.queue.list.response", "agent.queue.reopen.response", "agent.message.get_delivery.response",
+	case "agent.subscription.update.response", "agent.metadata.update.response", "agent.change_watch.set.response", "agent.queue.admit.response", "agent.queue.list.response", "agent.queue.reopen.response", "agent.message.get_delivery.response",
 		"agent.provider_subagents.list.response", "agent.provider_subagents.timeline.get.response", "agent.provider_subagents.update",
 		"agent.get.response", "agent.list.response", "agent.history.list.response", "agent.timeline.get.response",
 		"agent.wait_for_finish.response", "agent.create.response", "agent.cancel.response", "agent.resume.response",

@@ -261,7 +261,7 @@ func TestBrokenBaseKeepsTheSubscriptionOpen(t *testing.T) {
 
 	engine := New()
 	defer engine.Close()
-	key := Key{Cwd: dir, Base: "later", Committed: true}
+	key := Key{Cwd: dir, Base: "later", Mode: Committed}
 	delivered := make(chan Result, 4)
 	sub := engine.Subscribe(key, func(result Result) { delivered <- result })
 	defer sub.Unsubscribe()
@@ -384,7 +384,7 @@ func TestBaseComparisonFollowsNewCommits(t *testing.T) {
 	commit("first")
 	base := "HEAD~1"
 
-	key := Key{Cwd: dir, Base: base, Committed: true}
+	key := Key{Cwd: dir, Base: base, Mode: Committed}
 	first, next := computeGit(context.Background(), key, nil)
 	if first.Err != nil {
 		t.Fatalf("compare: %v", first.Err)
@@ -543,7 +543,7 @@ func TestQualifiedBaseUsesLiteralTip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, _ := computeGit(ctx, Key{Cwd: dir, Base: ref, Committed: true}, nil)
+	got, _ := computeGit(ctx, Key{Cwd: dir, Base: ref, Mode: Committed}, nil)
 	if got.Err != nil || len(got.Files) != 1 || got.Files[0].Path != "a.txt" {
 		t.Errorf("subscription for %q: %+v", ref, got)
 	}
@@ -551,4 +551,27 @@ func TestQualifiedBaseUsesLiteralTip(t *testing.T) {
 	if err != nil || len(files) != 1 || files[0].Path != "a.txt" {
 		t.Errorf("base diff for %q: %+v %v", ref, files, err)
 	}
+}
+
+func TestInvalidatedComparisonDoesNotReplayItsPreviousRevision(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		engine := New()
+		defer engine.Close()
+		engine.compute = func(_ context.Context, _ Key, _ map[string]cachedFile) (Result, map[string]cachedFile) {
+			return Result{}, nil
+		}
+		key := Key{Cwd: "checkout", Mode: All, Base: "refs/heads/main"}
+		first := make(chan Result, 2)
+		one := engine.Subscribe(key, func(result Result) { first <- result })
+		defer one.Unsubscribe()
+		<-first
+
+		engine.Invalidate(key)
+		second := make(chan Result, 2)
+		two := engine.Subscribe(key, func(result Result) { second <- result })
+		defer two.Unsubscribe()
+		if result := <-second; result.Revision != 2 {
+			t.Fatalf("late subscriber replayed invalidated revision %d", result.Revision)
+		}
+	})
 }

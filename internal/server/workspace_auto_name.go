@@ -107,7 +107,7 @@ func (s *Server) runMetadataSession(ctx context.Context, cwd string, selected pr
 	if err != nil {
 		return "", err
 	}
-	sess, err := providers.StartProviderSession(providers.LaunchConfig{
+	sess, err := s.startCheckedProviderSession(providers.LaunchConfig{
 		Provider:       spec.ID,
 		ProviderConfig: selected.Config(),
 		PiCommand:      s.piCommand,
@@ -116,7 +116,7 @@ func (s *Server) runMetadataSession(ctx context.Context, cwd string, selected pr
 		Model:          modelID,
 		ModelProvider:  modelProvider,
 		HomeDir:        s.homeDir,
-	})
+	}, providers.StartProviderSession)
 	if err != nil {
 		return "", err
 	}

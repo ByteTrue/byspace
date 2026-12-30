@@ -31,3 +31,11 @@ export function countShownModels(
   const ids = new Set(models.map((model) => model.id));
   return shownModels.filter((id) => ids.has(id)).length;
 }
+
+export function unavailableShownModels(
+  models: readonly IdentifiedModel[],
+  shownModels: readonly string[],
+): string[] {
+  const ids = new Set(models.map((model) => model.id));
+  return shownModels.filter((id) => !ids.has(id));
+}

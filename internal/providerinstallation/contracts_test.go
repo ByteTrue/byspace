@@ -136,8 +136,36 @@ func TestNativeInstallationContracts(t *testing.T) {
 	}
 }
 
+func TestAbsentConfiguredInstallationsHaveSafeGuides(t *testing.T) {
+	for _, kind := range strings.Fields("claude codex copilot opencode pi omp agy hoplite muse") {
+		t.Run(kind, func(t *testing.T) {
+			launch, record := fixture(t, kind, "9.9.9")
+			launch.Command = filepath.Join(t.TempDir(), "missing-configured-binary")
+			service := providerinstallation.New(providerinstallation.Options{
+				Resolve: func(string) (providerinstallation.Launch, error) { return launch, nil },
+				ReadRelease: func(context.Context, providerinstallation.Launch) (string, error) {
+					t.Error("missing installation consulted a release source")
+					return "", nil
+				},
+			})
+			defer service.Close()
+			inspection, err := service.Inspect(t.Context(), kind, false)
+			if err != nil || inspection.Status != "not_installed" || inspection.Version != "" ||
+				inspection.CanUpdate || !strings.HasPrefix(inspection.InstallURL, "https://") {
+				t.Fatalf("missing inspection = %+v, %v", inspection, err)
+			}
+			if _, err := service.Check(t.Context(), kind, false); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(record); !os.IsNotExist(err) {
+				t.Fatalf("missing command fell back to the fixture: %v", err)
+			}
+		})
+	}
+}
+
 func TestUnsupportedProvidersNeverLaunch(t *testing.T) {
-	for _, kind := range strings.Fields("cursor kimi kiro trae fx goose hermes mistral-vibe generic mock") {
+	for _, kind := range strings.Fields("cursor kimi kiro trae fx goose hermes mistral-vibe generic mock mock-slow") {
 		t.Run(kind, func(t *testing.T) {
 			launch, record := fixture(t, kind, "9.9.9")
 			service := providerinstallation.New(providerinstallation.Options{Resolve: func(string) (providerinstallation.Launch, error) { return launch, nil }})

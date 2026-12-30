@@ -8,7 +8,7 @@
 // and is unenforced, and `<meta http-equiv="refresh">` needs no script at all
 // (both verified against the Chromium this app ships against). So a hostile page
 // can still reach a server by navigating, carrying data available inside the
-// preview. The opaque origin is what bounds the damage: the frame has no storage,
+// preview. The opaque origin is what bounds the damage: the frame has no persistent storage,
 // no parent access, and no way to read any file but itself. Native narrows it
 // further in html-preview.tsx, because a WebView can refuse navigation outside CSP — see the
 // caveat there on why that is a mitigation rather than a guarantee.
@@ -45,7 +45,40 @@ const META = `<meta http-equiv="Content-Security-Policy" content="${POLICY}">`;
 // the parser ignores wherever it appears. Standards mode is guaranteed, the policy
 // is always the first element and therefore always in the head, and no part of the
 // document has to be parsed to place it.
-const PROLOGUE = `<!doctype html>${META}`;
+// This constant runs entirely inside the opaque frame, after the policy.
+// srcdoc inherits the embedding page's base URL. Use the frame's own hash
+// for fragment clicks so relative navigation never loads an app route.
+const BOOTSTRAP = `<script>
+(() => {
+  for (const name of ["localStorage", "sessionStorage"]) {
+    const entries = new Map();
+    Object.defineProperty(window, name, {
+      value: {
+        get length() { return entries.size; },
+        key(index) { return Array.from(entries.keys())[index] ?? null; },
+        getItem(key) { return entries.get(String(key)) ?? null; },
+        setItem(key, value) { entries.set(String(key), String(value)); },
+        removeItem(key) { entries.delete(String(key)); },
+        clear() { entries.clear(); }
+      }
+    });
+  }
+  document.addEventListener("click", event => {
+    const href = event.target.closest?.("a[href]")?.getAttribute("href");
+    if (!href?.startsWith("#") || event.defaultPrevented) return;
+    event.preventDefault();
+    location.hash = href;
+    if (href === "#") window.scrollTo(0, 0);
+    else {
+      let id = href.slice(1);
+      try { id = decodeURIComponent(id); } catch {}
+      document.getElementById(id)?.scrollIntoView();
+    }
+  });
+})();
+</script>`;
+
+const PROLOGUE = `<!doctype html>${META}<meta name="referrer" content="no-referrer">${BOOTSTRAP}`;
 
 // Left where it is, a BOM would sit mid-document and render as a zero-width space.
 const BOM = "\uFEFF";

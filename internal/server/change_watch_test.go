@@ -196,6 +196,27 @@ func TestChangeWatchScope(t *testing.T) {
 	if out := localRequest(t, ctx, scoped, "agent.change_watch.set.request", req); out["error"] != nil {
 		t.Fatal(out)
 	}
+	// Each session owns both a watch and a peer subscription. Narrowing
+	// one session must retire its pending work in both journals only.
+	if out := localRequest(t, ctx, owner, "agent.change_watch.set.request", map[string]any{"agentId": "peer", "number": 7, "enabled": true, "requestId": "watch-peer"}); out["error"] != nil {
+		t.Fatal(out)
+	}
+	for id, conn := range map[string]*websocket.Conn{"target": scoped, "peer": owner} {
+		other := map[string]string{"target": "peer", "peer": "target"}[id]
+		out := localRequest(t, ctx, conn, "agent.subscription.update.request", map[string]any{"agentId": id, "targetAgentId": other, "action": "add", "requestId": "subscribe"})
+		if out["error"] != nil || out["subscribed"] != true {
+			t.Fatal(out)
+		}
+	}
+	for _, id := range []string{"target", "peer"} {
+		rec, err := f.srv.Store().GetAgent(id)
+		if err != nil || rec == nil {
+			t.Fatal(err)
+		}
+		if ids, err := f.srv.recordAgentReports(*rec, "turn", finishReasonFinished); err != nil || len(ids) != 1 {
+			t.Fatalf("record %s: %v %v", id, ids, err)
+		}
+	}
 	now := time.Now()
 	write("status.json", `{"url":"https://github.com/example/fixture/pull/7","number":7,"title":"example","state":"CLOSED","headRefOid":"abc123"}`)
 	if err := f.srv.PollChangeWatches(ctx, now); err != nil {
@@ -211,18 +232,26 @@ func TestChangeWatchScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newFactoryTestServer(t, f.srv.HomeDir())
-	rec, err := s.Store().GetAgent("target")
-	if err != nil || rec == nil {
-		t.Fatal(err)
+	rows, err := s.Store().AgentSubscriptions()
+	if err != nil || len(rows) != 1 || rows[0].Caller != "peer" || rows[0].Target != "target" || len(rows[0].Pending) != 1 {
+		t.Fatalf("pending subscriptions after restart: %v %v", rows, err)
 	}
-	idleTestRegister(t, s, *rec, &idleStubSession{status: "running", turnID: "busy"})
+	for _, id := range []string{"target", "peer"} {
+		rec, err := s.Store().GetAgent(id)
+		if err != nil || rec == nil {
+			t.Fatal(err)
+		}
+		idleTestRegister(t, s, *rec, &idleStubSession{status: "running", turnID: "busy"})
+	}
 	ctx, a, _ := queueClients(t, s)
 	if err := s.PollChangeWatches(ctx, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	out := localRequest(t, ctx, a, "agent.queue.list.request", map[string]any{"agentId": "target", "requestId": "list"})
-	if len(out["items"].([]any)) != 0 || out["error"] != nil {
-		t.Fatal(out)
+	for id, want := range map[string]int{"target": 0, "peer": 1} {
+		out := localRequest(t, ctx, a, "agent.queue.list.request", map[string]any{"agentId": id, "requestId": "list"})
+		if out["error"] != nil || len(out["items"].([]any)) != want {
+			t.Fatal(id, out)
+		}
 	}
 }
 

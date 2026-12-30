@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/pathutil"
@@ -552,6 +554,9 @@ func (s *Server) handleDirectorySuggestions(ctx context.Context, sink frameSink,
 
 	if searchesWorkspace {
 		opts.Root = expandUserPath(workspaceCwd)
+		if opts.IncludeFiles && filepath.IsAbs(req.Cwd) {
+			opts.Root = req.Cwd
+		}
 		opts.PathFormat = dirstream.FormatRelative
 		opts.PathQueryPolicy = dirstream.PolicySlashes
 		opts.BlankQueryBehavior = dirstream.BlankChildren
@@ -581,6 +586,9 @@ func (s *Server) handleDirectorySuggestions(ctx context.Context, sink frameSink,
 	dirs := make([]string, 0, len(entries))
 	rows := make([]map[string]any, 0, len(entries))
 	for _, entry := range entries {
+		if !utf8.ValidString(entry.Path) {
+			continue
+		}
 		if checker != nil {
 			candidate := entry.Path
 			if searchesWorkspace && !filepath.IsAbs(candidate) {
@@ -1174,8 +1182,12 @@ func (s *Server) handleFileExtraOps(ctx context.Context, sink frameSink, msgType
 			Path      string `json:"path"`
 		}
 		_ = json.Unmarshal(raw, &req)
-		fc, err := workspace.ReadFile(req.Cwd, req.Path)
-		if err != nil {
+		entry := downloadTokenEntry{
+			session: s.requestSessionContext(ctx, sink),
+			cwd:     req.Cwd, path: req.Path, fileName: filepath.Base(req.Path),
+		}
+		target, err := workspace.StatDownload(req.Cwd, req.Path)
+		if err != nil || !s.downloadAllowed(entry) {
 			_ = s.sendSessionMsg(ctx, sink, "file.download_token.response", map[string]any{
 				"cwd":       req.Cwd,
 				"path":      req.Path,
@@ -1183,7 +1195,7 @@ func (s *Server) handleFileExtraOps(ctx context.Context, sink frameSink, msgType
 				"fileName":  nil,
 				"mimeType":  nil,
 				"size":      nil,
-				"error":     err.Error(),
+				"error":     "Download unavailable",
 				"requestId": req.RequestID,
 			})
 			return
@@ -1191,27 +1203,27 @@ func (s *Server) handleFileExtraOps(ctx context.Context, sink frameSink, msgType
 		var b [12]byte
 		_, _ = rand.Read(b[:])
 		tok := "dl_" + hex.EncodeToString(b[:])
-		fileName := filepath.Base(req.Path)
-		s.mu.Lock()
-		// Expired tokens are only *checked* on use, so without this they accumulate for the
-		// life of the daemon: every file preview the user ever opened leaves an entry. Pruning
-		// on issue is cheap because the map is tiny at any moment.
-		s.pruneDownloadTokensLocked()
-		s.downloadTokens[tok] = downloadTokenEntry{
-			absPath:   filepath.Join(req.Cwd, req.Path),
-			fileName:  fileName,
-			mimeType:  fc.MimeType,
-			size:      fc.Size,
-			expiresAt: time.Now().Add(5 * time.Minute),
+		entry.target = target
+		entry.mimeType = mime.TypeByExtension(filepath.Ext(entry.fileName))
+		if entry.mimeType == "" {
+			entry.mimeType = "application/octet-stream"
 		}
+		entry.expiresAt = time.Now().Add(5 * time.Minute)
+		s.mu.Lock()
+		entry.timer = time.AfterFunc(time.Until(entry.expiresAt), func() {
+			s.mu.Lock()
+			delete(s.downloadTokens, tok)
+			s.mu.Unlock()
+		})
+		s.downloadTokens[tok] = entry
 		s.mu.Unlock()
 		_ = s.sendSessionMsg(ctx, sink, "file.download_token.response", map[string]any{
 			"cwd":       req.Cwd,
 			"path":      req.Path,
 			"token":     tok,
-			"fileName":  fileName,
-			"mimeType":  fc.MimeType,
-			"size":      fc.Size,
+			"fileName":  entry.fileName,
+			"mimeType":  entry.mimeType,
+			"size":      target.Size(),
 			"error":     nil,
 			"requestId": req.RequestID,
 		})
@@ -1276,34 +1288,68 @@ func (s *Server) handleFileExtraOps(ctx context.Context, sink frameSink, msgType
 	}
 }
 
+func (s *Server) downloadAllowed(entry downloadTokenEntry) bool {
+	// Registry updates and detach invalidate this exact grant. Never adopt a replacement session.
+	p := entry.session.principal
+	checker := s.newScopeChecker(p.Scope())
+	return p.Authorization().AllowsInbound("file.download_token.request") &&
+		(checker == nil || checker.allowsFile(entry.cwd, entry.path)) &&
+		s.accessCurrent(entry.session)
+}
+
 func (s *Server) handleHTTPFileDownload(w http.ResponseWriter, r *http.Request) {
-	tok := strings.TrimSpace(r.URL.Query().Get("token"))
-	if tok == "" {
+	w.Header().Set("Cache-Control", "no-store")
+	tokens := r.URL.Query()["token"]
+	if len(tokens) == 0 || tokens[0] == "" {
 		http.Error(w, `{"error":"Missing download token"}`, http.StatusBadRequest)
 		return
 	}
+	if len(tokens) != 1 {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	tok := tokens[0]
 	s.mu.Lock()
 	entry, ok := s.downloadTokens[tok]
 	if ok {
+		entry.timer.Stop()
 		delete(s.downloadTokens, tok)
 	}
 	s.mu.Unlock()
 
-	if !ok || time.Now().After(entry.expiresAt) {
+	if !ok || !time.Now().Before(entry.expiresAt) || !s.downloadAllowed(entry) {
 		http.Error(w, `{"error":"Invalid or expired token"}`, http.StatusForbidden)
 		return
 	}
-	data, err := os.ReadFile(entry.absPath)
+	file, err := entry.target.Open(entry.cwd, entry.path)
 	if err != nil {
-		http.Error(w, `{"error":"File not found"}`, http.StatusNotFound)
+		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	safeName := strings.NewReplacer(`"`, "_", "\r", "_", "\n", "_").Replace(entry.fileName)
+	defer file.Close()
+	if !s.downloadAllowed(entry) || !time.Now().Before(entry.expiresAt) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	w.Header().Set("Content-Type", entry.mimeType)
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, safeName))
-	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(data)))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": entry.fileName}))
+	w.Header().Set("Content-Length", fmt.Sprint(entry.target.Size()))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	// Keep the advertised length on interruption so clients detect a short transfer.
+	dst := downloadWriter{w, func() bool { return r.Context().Err() == nil && s.accessCurrent(entry.session) }}
+	_, _ = io.CopyN(dst, file, entry.target.Size())
+}
+
+type downloadWriter struct {
+	writer  io.Writer
+	current func() bool
+}
+
+func (w downloadWriter) Write(data []byte) (int, error) {
+	if !w.current() {
+		return 0, context.Canceled
+	}
+	return w.writer.Write(data)
 }
 
 // ValidateProjectDirectoryName applies the node rules for a new directory name.
@@ -1328,16 +1374,6 @@ func ValidateProjectDirectoryName(name string) error {
 		return fmt.Errorf("directory name must not be an absolute path")
 	}
 	return nil
-}
-
-// pruneDownloadTokensLocked drops expired download tokens. Callers hold s.mu.
-func (s *Server) pruneDownloadTokensLocked() {
-	now := time.Now()
-	for token, entry := range s.downloadTokens {
-		if now.After(entry.expiresAt) {
-			delete(s.downloadTokens, token)
-		}
-	}
 }
 
 // worktreeMatches decides whether a workspace record is the worktree the caller named.

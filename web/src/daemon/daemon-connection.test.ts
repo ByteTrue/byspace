@@ -2389,6 +2389,7 @@ test("readFile hides legacy base64 behind bytes", async () => {
       path: "logo.png",
       mode: "file",
       acceptBinary: true,
+      readWindow: true,
       requestId: "req-file",
     },
   });
@@ -2458,6 +2459,7 @@ test("readFile resolves from binary file frames when the daemon supports them", 
       path: "logo.png",
       mode: "file",
       acceptBinary: true,
+      readWindow: true,
       requestId: "req-binary",
     },
   });
@@ -2470,6 +2472,8 @@ test("readFile resolves from binary file frames when the daemon supports them", 
         mime: "image/png",
         size: 5,
         encoding: "binary",
+        revision:
+          "5:1777680000000000000:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
         modifiedAt: "2026-05-02T00:00:00.000Z",
       },
     }),
@@ -6676,4 +6680,92 @@ test("an unconfirmed queue admission permits a receipt lookup without replay", a
   );
   await expect(lookup).resolves.toMatchObject({ ...identity, status: "unknown" });
   expect(mock.sent).toHaveLength(2);
+});
+
+test("readFile rejects short, excess, corrupt and over-budget transfers and releases aborted reads", async () => {
+  const mock = createMockTransport();
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "clsk_unit_test",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  connections.push(connection);
+  const connected = connection.connect();
+  mock.triggerOpen();
+  await connected;
+  for (const requestId of ["short", "excess", "corrupt", "limit", "abort", "retry"]) {
+    const controller = new AbortController();
+    const read = connection.workspaceGit.readFile(
+      "/tmp/project",
+      "hello",
+      requestId,
+      requestId === "limit" ? 4 : 5,
+      { signal: controller.signal },
+    );
+    mock.triggerMessage(
+      encodeFileTransferFrame({
+        opcode: FileTransferOpcode.FileBegin,
+        requestId,
+        metadata: {
+          mime: "text/plain",
+          encoding: "utf-8",
+          modifiedAt: "2026-05-02T00:00:00.000Z",
+          size: 5,
+          revision:
+            "5:1777680000000000000:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+        },
+      }),
+    );
+    if (requestId === "abort") controller.abort();
+    const bodies: Record<string, string> = { short: "hi", excess: "excess", corrupt: "other" };
+    mock.triggerMessage(
+      encodeFileTransferFrame({
+        opcode: FileTransferOpcode.FileChunk,
+        requestId,
+        payload: new TextEncoder().encode(bodies[requestId] ?? "hello"),
+      }),
+    );
+    mock.triggerMessage(encodeFileTransferFrame({ opcode: FileTransferOpcode.FileEnd, requestId }));
+    if (requestId === "retry") expect(new TextDecoder().decode((await read).bytes)).toBe("hello");
+    else await expect(read).rejects.toThrow();
+  }
+});
+
+test("a durable Agent subscription rejects a reply for another target", async () => {
+  const mock = createMockTransport();
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "clsk_subscription",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  connections.push(connection);
+  const ready = connection.connect();
+  mock.triggerOpen();
+  await ready;
+
+  const edge = connection.agent.updateAgentSubscription("caller", "worker", "add");
+  const request = parseSentFrame(mock.sent[0]);
+  expect(request).toMatchObject({
+    type: "agent.subscription.update.request",
+    agentId: "caller",
+    targetAgentId: "worker",
+    action: "add",
+  });
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "agent.subscription.update.response",
+      payload: {
+        requestId: request.requestId,
+        agentId: "caller",
+        targetAgentId: "another",
+        subscribed: true,
+        error: null,
+      },
+    }),
+  );
+  await expect(edge).rejects.toThrow("Delivery unconfirmed");
 });

@@ -7,7 +7,7 @@ export function explorerFileFromReadResult(file: FileReadResult): ExplorerFile {
     path: file.path,
     kind: file.kind,
     encoding: isText ? "utf-8" : "none",
-    content: isText ? new TextDecoder().decode(file.bytes) : undefined,
+    content: isText ? new TextDecoder("utf-8", { fatal: true }).decode(file.bytes) : undefined,
     hasBom: isText && hasUtf8Bom(file.bytes),
     mimeType: file.mime,
     size: file.size,

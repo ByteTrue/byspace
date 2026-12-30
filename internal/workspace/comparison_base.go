@@ -102,6 +102,8 @@ func ComparisonBase(ctx context.Context, cwd, dir string, selection *string, adm
 	}
 	fields["baseRef"], _ = json.Marshal(base.Ref)
 	fields["baseRefName"], _ = json.Marshal(base.Name)
+	// Explicit selection must never use the legacy synthetic origin fallback.
+	fields["baseRefSelected"] = json.RawMessage("true")
 	data, err := json.MarshalIndent(fields, "", "  ")
 	if err != nil {
 		return BranchRef{}, err

@@ -227,8 +227,16 @@ func (s *Server) probeCatalog(ctx context.Context, id string, config map[string]
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	catalog, err := providers.ProbeProviderCatalog(probeCtx, s.providerLaunchConfig(id, config, cwd))
+	var catalog providers.ProviderCatalog
+	err = s.runProviderProcess(s.providerLaunchConfig(id, config, cwd), func(launch providers.LaunchConfig) error {
+		var probeErr error
+		catalog, probeErr = providers.ProbeProviderCatalog(probeCtx, launch)
+		return probeErr
+	})
 	if err != nil {
+		if _, declared := s.providerCredentials[id]; declared {
+			catalog = providers.ProviderCatalog{}
+		}
 		catalog.Error = err.Error()
 	}
 	return catalog
@@ -418,6 +426,13 @@ func (s *Server) providerCatalogRefreshIdentity(cfg map[string]any, id string) s
 		providerConfig, _ = entries[id].(map[string]any)
 	}
 	identity := providerLaunchIdentity(providerCatalogLaunch(id, providerConfig, s.piCommand))
+	if f, declared := s.providerCredentials[id]; declared {
+		if owner, err := f.owner(); err == nil {
+			if state, err := owner.CredentialPresence(); err == nil {
+				identity += ":" + state.Generation + ":" + state.Revision
+			}
+		}
+	}
 	fingerprint := gooseEntryFingerprint(id, providerConfig)
 	if fingerprint == "" {
 		return identity
@@ -524,7 +539,7 @@ func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg ma
 	s.catalogCacheWriteMu.Lock()
 	defer s.catalogCacheWriteMu.Unlock()
 	s.providerCatalogMu.Lock()
-	if ctx.Err() != nil || s.providerCatalogCacheClosed || ticket <= s.providerCatalogFloor {
+	if ctx.Err() != nil || s.providerCatalogCacheClosed || ticket <= s.providerCatalogFloor || ticket <= s.providerCatalogEntryFloor[updatedID] {
 		current := s.providerCatalogs[key]
 		s.providerCatalogMu.Unlock()
 		return current, false
@@ -536,7 +551,7 @@ func (s *Server) buildAndCommitProviderCatalogTicket(ctx context.Context, cfg ma
 		s.providerCatalogMu.Unlock()
 		metadata := s.buildCatalog(cfg, nil)
 		s.providerCatalogMu.Lock()
-		if ctx.Err() != nil || s.providerCatalogCacheClosed || ticket <= s.providerCatalogFloor {
+		if ctx.Err() != nil || s.providerCatalogCacheClosed || ticket <= s.providerCatalogFloor || ticket <= s.providerCatalogEntryFloor[updatedID] {
 			current := s.providerCatalogs[key]
 			s.providerCatalogMu.Unlock()
 			return current, false
@@ -583,8 +598,11 @@ func providerCatalogEntriesByProvider(entries []map[string]any) map[string]map[s
 }
 
 func preserveProviderCatalogFields(entry, old map[string]any, fields []string, metadataModes bool) {
-	if old == nil {
+	if old == nil || entry["enabled"] == false || old["enabled"] == false {
 		return
+	}
+	if old["models"] != nil && old["fetchedAt"] != nil {
+		entry["modelsStale"] = true
 	}
 	for _, field := range fields {
 		if field == "modes" && metadataModes {
@@ -635,8 +653,12 @@ func preserveBackgroundProviderCatalog(prior, refreshed *providerCatalog) *provi
 	for i, entry := range refreshed.entries {
 		id, _ := entry["provider"].(string)
 		old := previous[id]
-		if old["status"] == "ready" && (entry["status"] != "ready" || entry["incomplete"] == true) {
-			refreshed.entries[i] = old
+		if entry["enabled"] != false && old["status"] == "ready" && (entry["status"] != "ready" || entry["incomplete"] == true) {
+			retained := maps.Clone(old)
+			if old["models"] != nil && old["fetchedAt"] != nil {
+				retained["modelsStale"] = true
+			}
+			refreshed.entries[i] = retained
 			if prior.metadataModeProviders[id] {
 				metadata = recordMetadataModeProvider(metadata, id)
 			}
@@ -683,10 +705,7 @@ func mergeProviderCatalogEntries(prior, refreshed *providerCatalog, only []strin
 		}
 		if next["error"] != nil {
 			delete(next, "fetchedAt")
-			preserveProviderCatalogFields(next, old, []string{"models", "modes", "shownModels"}, prior.metadataModeProviders[id])
-			if ts, ok := old["fetchedAt"]; ok {
-				next["fetchedAt"] = ts
-			}
+			preserveProviderCatalogFields(next, old, []string{"models", "modes", "shownModels", "fetchedAt"}, prior.metadataModeProviders[id])
 			clearMetadataModeProvider(metadata, id)
 		} else if refreshed.metadataModeProviders[id] {
 			metadata = recordMetadataModeProvider(metadata, id)

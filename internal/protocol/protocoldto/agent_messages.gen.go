@@ -1364,6 +1364,19 @@ type SetChangeWatchResponsePayload struct {
 	Error     Nullable[string] `json:"error"`
 }
 
+type UpdateAgentSubscriptionResponse struct {
+	Type    string                                 `json:"type"`
+	Payload UpdateAgentSubscriptionResponsePayload `json:"payload"`
+}
+
+type UpdateAgentSubscriptionResponsePayload struct {
+	RequestId     string           `json:"requestId"`
+	AgentId       string           `json:"agentId"`
+	TargetAgentId string           `json:"targetAgentId"`
+	Subscribed    bool             `json:"subscribed"`
+	Error         Nullable[string] `json:"error"`
+}
+
 type AdmitAgentQueueResponse struct {
 	Type    string                         `json:"type"`
 	Payload AdmitAgentQueueResponsePayload `json:"payload"`
@@ -1734,6 +1747,14 @@ type SetChangeWatchRequest struct {
 	AgentId   string `json:"agentId"`
 	Number    int    `json:"number"`
 	Enabled   bool   `json:"enabled"`
+}
+
+type UpdateAgentSubscriptionRequest struct {
+	Type          string `json:"type"`
+	RequestId     string `json:"requestId"`
+	AgentId       string `json:"agentId"`
+	TargetAgentId string `json:"targetAgentId"`
+	Action        string `json:"action"`
 }
 
 type AdmitAgentQueueRequest struct {

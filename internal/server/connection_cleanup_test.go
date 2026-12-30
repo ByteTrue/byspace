@@ -209,7 +209,7 @@ func servedSinkResources(srv *Server, sink frameSink) []string {
 	}
 	for id, sub := range srv.fileSubs {
 		if sub.sink == sink {
-			held = append(held, "fileSubs:"+id)
+			held = append(held, "fileSubs:"+id.id)
 		}
 	}
 	for id, sub := range srv.diffSubs {

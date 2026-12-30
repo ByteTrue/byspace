@@ -3,7 +3,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ChangeEvent,
   type KeyboardEvent,
@@ -23,11 +22,10 @@ import { Input } from "@/ui/input";
 import { Spinner } from "@/ui/spinner";
 import { SearchField } from "@/widgets/search-field";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
-import { resolveProviderDiscoveredModels } from "@/app/provider-diagnostic-models";
-import type { ProviderDiscoveredModelsCache } from "@/app/provider-diagnostic-models";
+import { filterSelectableModels } from "@/provider-selection/model-catalog";
 import type { ProviderEntry } from "./provider-config";
 import { ProviderRefreshButton, useCheckedLabel, type ProviderRefresh } from "./provider-refresh";
-import { arrangeShownFirst, countShownModels } from "./shown-models";
+import { arrangeShownFirst, countShownModels, unavailableShownModels } from "./shown-models";
 import { useShownModelsEditor, type ShownModelsEditor } from "./use-shown-models";
 
 function rankModels<T>(items: T[], query: string, fields: (item: T) => string[]): T[] {
@@ -71,19 +69,14 @@ export function ProviderModels({
     [config?.providers, provider],
   );
   const loading = entry.status === "loading";
-  const discoveredCacheRef = useRef<ProviderDiscoveredModelsCache | null>(null);
-  const { models: discoveredModels, cache } = resolveProviderDiscoveredModels({
-    serverId,
-    provider,
-    currentModels: entry.models,
-    providerSnapshotRefreshing: loading,
-    previousCache: discoveredCacheRef.current,
-  });
-  discoveredCacheRef.current = cache;
+  const discoveredModels = useMemo(
+    () => filterSelectableModels(entry.models ?? null) ?? [],
+    [entry.models],
+  );
 
   const q = discovered ? query.trim() : "";
 
-  const curating = discovered && config !== null;
+  const curating = discovered && config !== null && !entry.modelsStale && entry.status === "ready";
   const shownEditor = useShownModelsEditor({ provider, config, patchConfig });
   const arrangementKey = `${q === "" ? "browse" : "search"}:${curating}:${shownEditor.revision}`;
   const [arrangement, setArrangement] = useState({
@@ -209,6 +202,12 @@ export function ProviderModels({
           trailing={discoveredTrailing}
           info={curating ? t("settings.providers.models.shownInfo") : undefined}
         >
+          <ModelAvailability
+            entry={entry}
+            models={discoveredModels}
+            shown={shownEditor.shownModels}
+            curating={curating}
+          />
           <SearchField
             value={query}
             onChangeText={setQuery}
@@ -247,6 +246,45 @@ export function ProviderModels({
   );
 }
 
+function ModelAvailability({
+  entry,
+  models,
+  shown,
+  curating,
+}: {
+  entry: ProviderEntry;
+  models: AgentModelDefinition[];
+  shown: readonly string[];
+  curating: boolean;
+}) {
+  const { t } = useTranslation();
+  const partial = entry.status === "error" && models.length > 0;
+  const unavailable = curating ? unavailableShownModels(models, shown) : [];
+  return (
+    <>
+      {" "}
+      {entry.modelsStale || partial ? (
+        <div role="status" className="text-xs text-muted-foreground">
+          {entry.modelsStale
+            ? t("settings.providers.list.stale")
+            : t("settings.providers.list.partial")}
+          {entry.modelsStale && entry.fetchedAt ? (
+            <div>
+              {t("settings.providers.list.lastGood", {
+                time: new Date(entry.fetchedAt).toLocaleString(),
+              })}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {unavailable.length > 0 ? (
+        <div role="status" className="break-all text-xs text-muted-foreground">
+          {t("settings.providers.list.unavailableModels", { models: unavailable.join(", ") })}
+        </div>
+      ) : null}
+    </>
+  );
+}
 function DiscoveredTrailing({ count, refresh }: { count: number; refresh: ProviderRefresh }) {
   const checked = useCheckedLabel(refresh);
   const facts = [count > 0 ? String(count) : null, checked].filter(Boolean).join(" · ");

@@ -156,7 +156,9 @@ An explicit Workspace selects the checkout. Without an explicit working director
 
 Opening a subagent or answering its question keeps the relationship intact. The main Chief can follow an existing Agent with `byspace chief adopt` while preserving its parent. Detach in the Subagents track or with `byspace detach` clears both relationships. The Agent continues in its original Workspace.
 
-An ordinary parent's finish notification waits for an idle turn without pending approval. Chief keeps a durable inbox so a Worker can report while the parent is busy or unloaded. The daemon rechecks pending requests and the current relationship before delivery. A completed turn still needs review against the user's latest instructions.
+An ordinary parent subscribes to its attached child by default. Detach cancels that relationship, including undelivered results. Use `agent.subscription.update.request` with the caller's exact `agentId`, the local `targetAgentId` and `add`, `remove` or `get` to manage one pair. Explicit peers keep their subscriptions across turns, socket disconnects and daemon restarts. Timeline and directory subscriptions still belong to the socket.
+
+The daemon batches results after two quiet seconds and waits for an idle recipient with no pending approval. It rechecks both Agents and the subscription before delivery. Restart can retry a report that never reached provider dispatch. A pending provider receipt means delivery is uncertain and blocks automatic replay of that report. Chief keeps a separate Worker inbox. A completed turn still needs review against the user's latest instructions.
 
 A delegation keeps the Telegram destination saved when Chief launched or adopted the Worker. With no saved destination, its report stays in the local Chief session. Adopting a Worker again after Detach starts a new association. Pending mail from the old association expires, while uncertain delivery receipts remain available for review.
 

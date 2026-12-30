@@ -98,6 +98,24 @@ func New(options Options) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{options: options, ctx: ctx, cancel: cancel, inspections: map[string]*cached[Inspection]{}, checks: map[string]*cached[Check]{}, updates: map[string]*runningUpdate{}}
 }
+
+// Invalidate removes observations for one saved launcher. In-flight reads
+// finish on their detached entries and cannot fill a later caller's cache.
+func (s *Service) Invalidate(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key := range s.inspections {
+		if strings.HasPrefix(key, id+":") {
+			delete(s.inspections, key)
+		}
+	}
+	for key := range s.checks {
+		if strings.HasPrefix(key, id+":") {
+			delete(s.checks, key)
+		}
+	}
+}
+
 func (s *Service) Close() { s.mu.Lock(); s.closed = true; s.cancel(); s.mu.Unlock(); s.wg.Wait() }
 func (s *Service) resolve(id string) (Launch, string, error) {
 	launch, err := s.options.Resolve(id)

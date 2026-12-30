@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useHostRuntimeConnection, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { checkoutStatusQueryKey } from "@/git/query-keys";
@@ -20,6 +20,7 @@ export function useCheckoutStatusQuery({
   enabled = true,
 }: UseCheckoutStatusQueryOptions) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const connection = useHostRuntimeConnection(serverId)?.workspaceGit ?? null;
   const isConnected = useHostRuntimeIsConnected(serverId);
 
@@ -29,7 +30,7 @@ export function useCheckoutStatusQuery({
       if (!connection) {
         throw new Error(t("common.errors.daemonConnectionUnavailable"));
       }
-      return await fetchCheckoutStatus({ connection, serverId, cwd });
+      return await fetchCheckoutStatus({ queryClient, connection, serverId, cwd });
     },
     enabled: enabled && !!connection && isConnected && !!cwd,
     staleTime: Infinity,

@@ -51,7 +51,7 @@ function createFakeConnection(config: { rejectCheckoutDiffSubscribe?: boolean } 
   emit: <K extends RouterMessageType>(message: Extract<RouterMessage, { type: K }>) => void;
   subscribeCheckoutDiffCalls: Array<{
     cwd: string;
-    compare: { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean };
+    compare: Parameters<RouterConnection["workspaceGit"]["subscribeCheckoutDiff"]>[1];
     subscriptionId: string;
   }>;
   unsubscribeCheckoutDiffCalls: string[];
@@ -64,7 +64,7 @@ function createFakeConnection(config: { rejectCheckoutDiffSubscribe?: boolean } 
   >();
   const subscribeCheckoutDiffCalls: Array<{
     cwd: string;
-    compare: { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean };
+    compare: Parameters<RouterConnection["workspaceGit"]["subscribeCheckoutDiff"]>[1];
     subscriptionId: string;
   }> = [];
   const unsubscribeCheckoutDiffCalls: string[] = [];
@@ -163,6 +163,7 @@ describe("server data push router", () => {
       queryKey,
       queryFn: skipToken,
       meta: checkoutDiffPushRoute({
+        queryKey,
         enabled: false,
         serverId,
         cwd,
@@ -272,7 +273,10 @@ describe("server data push router", () => {
     const fake = createFakeConnection();
     const serverId = "server-1";
     const cwd = "/repo";
-    const queryKey = checkoutDiffQueryKey(serverId, cwd, "base", "main", true);
+    const comparison = checkoutDiffQueryKey(serverId, cwd, "all", "main", true);
+    const queryKey = [...comparison, "baseRevision", 2];
+    const previousKey = [...comparison, "baseRevision", 1];
+    queryClient.setQueryData(previousKey, { requestId: "previous-selection" });
     const subscriptionId = `checkoutDiff:${JSON.stringify(queryKey)}`;
     const observer = new QueryObserver(queryClient, {
       queryKey,
@@ -281,11 +285,12 @@ describe("server data push router", () => {
       gcTime: Infinity,
       staleTime: Infinity,
       meta: checkoutDiffPushRoute({
+        queryKey,
         enabled: true,
         serverId,
         subscriptionId,
         cwd,
-        compare: { mode: "base", baseRef: "main", ignoreWhitespace: true },
+        compare: { mode: "all", baseRef: "main", ignoreWhitespace: true },
       }),
     });
     const unsubscribeObserver = observer.subscribe(() => undefined);
@@ -298,7 +303,7 @@ describe("server data push router", () => {
     expect(fake.subscribeCheckoutDiffCalls).toEqual([
       {
         cwd,
-        compare: { mode: "base", baseRef: "main", ignoreWhitespace: true },
+        compare: { mode: "all", baseRef: "main", ignoreWhitespace: true },
         subscriptionId,
       },
     ]);
@@ -336,6 +341,7 @@ describe("server data push router", () => {
       requestId: `subscription:${subscriptionId}`,
     });
 
+    expect(queryClient.getQueryData(previousKey)).toEqual({ requestId: "previous-selection" });
     unsubscribeObserver();
 
     expect(fake.unsubscribeCheckoutDiffCalls).toEqual([subscriptionId]);
@@ -357,6 +363,7 @@ describe("server data push router", () => {
       gcTime: Infinity,
       staleTime: Infinity,
       meta: checkoutDiffPushRoute({
+        queryKey,
         enabled: true,
         serverId,
         subscriptionId,
@@ -453,6 +460,7 @@ describe("server data push router", () => {
       gcTime: Infinity,
       staleTime: Infinity,
       meta: checkoutDiffPushRoute({
+        queryKey: checkoutDiffKey,
         enabled: true,
         serverId,
         subscriptionId: checkoutDiffSubscriptionId,

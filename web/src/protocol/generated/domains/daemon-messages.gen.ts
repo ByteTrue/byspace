@@ -304,6 +304,10 @@ export interface MutableDaemonConfig {
   terminalAgentHooks?: Record<string, boolean>;
   appendSystemPrompt: string;
   terminalDefaultShell?: string | null;
+  providerRevision?: string;
+  providerBases?: Array<string>;
+  providerCredentials?: Record<string, MutableDaemonConfigProviderCredentialsValue>;
+  providerOrder?: Array<string>;
   agentProfiles?: Array<AgentProfile>;
   chief?: ChiefConfig;
   skills?: MutableDaemonConfigSkills;
@@ -365,6 +369,15 @@ export interface MutableStructuredGenerationProvider {
   model?: string;
   thinkingOptionId?: string;
   [key: string]: unknown;
+}
+
+export interface MutableDaemonConfigProviderCredentialsValue {
+  serverId: string;
+  provider: string;
+  required: boolean;
+  generation: string;
+  revision: string;
+  present: boolean;
 }
 
 export interface AgentProfile {
@@ -596,6 +609,9 @@ export interface SetDaemonConfigRequestMessage {
   type: "daemon.config.set.request";
   requestId: string;
   config: MutableDaemonConfigPatch;
+  previousAgentProfiles?: Array<AgentProfile>;
+  providerEdit?: SetDaemonConfigRequestMessageProviderEdit;
+  providerCredential?: SetDaemonConfigRequestMessageProviderCredential;
 }
 
 export interface MutableDaemonConfigPatch {
@@ -608,6 +624,7 @@ export interface MutableDaemonConfigPatch {
   terminalAgentHooks?: Record<string, boolean>;
   appendSystemPrompt?: string;
   terminalDefaultShell?: string | null;
+  providerOrder?: Array<string>;
   agentProfiles?: Array<AgentProfile>;
   chief?: ChiefConfigPatch;
   skillTargets?: Array<AgentSkillTargetId>;
@@ -695,6 +712,25 @@ export interface MutableDaemonConfigPatchUpdate {
 export interface MutableDaemonConfigPatchCors {
   allowedOrigins?: Array<string>;
   [key: string]: unknown;
+}
+
+export interface SetDaemonConfigRequestMessageProviderEdit {
+  serverId: string;
+  provider: string;
+  revision: string;
+  kind: "duplicate" | "rename" | "command" | "remove";
+  id: string;
+}
+
+export interface SetDaemonConfigRequestMessageProviderCredential {
+  serverId: string;
+  provider: string;
+  field: "apiKey";
+  generation: string;
+  revision: string;
+  present: boolean;
+  kind: "set" | "clear";
+  value?: string;
 }
 
 export interface ReadProjectConfigRequestMessage {
@@ -2217,6 +2253,48 @@ const __contract: __ProtocolContract = {
           "nullable": true,
         },
         {
+          "name": "providerRevision",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
+        },
+        {
+          "name": "providerBases",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "string",
+            },
+          },
+          "optional": true,
+        },
+        {
+          "name": "providerCredentials",
+          "type": {
+            "kind": "record",
+            "keys": {
+              "kind": "string",
+            },
+            "values": {
+              "kind": "ref",
+              "name": "MutableDaemonConfigProviderCredentialsValue",
+            },
+          },
+          "optional": true,
+        },
+        {
+          "name": "providerOrder",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "string",
+              "minLength": 1,
+            },
+          },
+          "optional": true,
+        },
+        {
           "name": "agentProfiles",
           "type": {
             "kind": "array",
@@ -2502,6 +2580,47 @@ const __contract: __ProtocolContract = {
             "minLength": 1,
           },
           "optional": true,
+        },
+      ],
+    },
+    "MutableDaemonConfigProviderCredentialsValue": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "serverId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "provider",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "required",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "generation",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "revision",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "present",
+          "type": {
+            "kind": "boolean",
+          },
         },
       ],
     },
@@ -3636,6 +3755,33 @@ const __contract: __ProtocolContract = {
             "name": "MutableDaemonConfigPatch",
           },
         },
+        {
+          "name": "previousAgentProfiles",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "AgentProfile",
+            },
+          },
+          "optional": true,
+        },
+        {
+          "name": "providerEdit",
+          "type": {
+            "kind": "ref",
+            "name": "SetDaemonConfigRequestMessageProviderEdit",
+          },
+          "optional": true,
+        },
+        {
+          "name": "providerCredential",
+          "type": {
+            "kind": "ref",
+            "name": "SetDaemonConfigRequestMessageProviderCredential",
+          },
+          "optional": true,
+        },
       ],
     },
     "MutableDaemonConfigPatch": {
@@ -3729,6 +3875,17 @@ const __contract: __ProtocolContract = {
           },
           "optional": true,
           "nullable": true,
+        },
+        {
+          "name": "providerOrder",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "string",
+              "minLength": 1,
+            },
+          },
+          "optional": true,
         },
         {
           "name": "agentProfiles",
@@ -4172,6 +4329,108 @@ const __contract: __ProtocolContract = {
             "items": {
               "kind": "string",
             },
+          },
+          "optional": true,
+        },
+      ],
+    },
+    "SetDaemonConfigRequestMessageProviderEdit": {
+      "kind": "object",
+      "unknownKeys": "strict",
+      "fields": [
+        {
+          "name": "serverId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "provider",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "revision",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "kind",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "duplicate",
+              "rename",
+              "command",
+              "remove",
+            ],
+          },
+        },
+        {
+          "name": "id",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
+    "SetDaemonConfigRequestMessageProviderCredential": {
+      "kind": "object",
+      "unknownKeys": "strict",
+      "fields": [
+        {
+          "name": "serverId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "provider",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "field",
+          "type": {
+            "kind": "literal",
+            "value": "apiKey",
+          },
+        },
+        {
+          "name": "generation",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "revision",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "present",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "kind",
+          "type": {
+            "kind": "enum",
+            "values": [
+              "set",
+              "clear",
+            ],
+          },
+        },
+        {
+          "name": "value",
+          "type": {
+            "kind": "string",
           },
           "optional": true,
         },
