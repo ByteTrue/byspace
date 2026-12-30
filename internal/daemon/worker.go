@@ -1,0 +1,129 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"sync/atomic"
+	"time"
+
+	"github.com/ByteTrue/byspace/internal/config"
+	"github.com/ByteTrue/byspace/internal/web"
+)
+
+// ServeWorker serves the public listener. The supervisor owns the other end
+// of the inherited pipes. Even a supervisor crash closes the input stream.
+func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) error {
+	dec := json.NewDecoder(in)
+	var deployment bool
+	if err := dec.Decode(&deployment); err != nil {
+		return err
+	}
+	configureProxy()
+	live, err := config.Load(home, deployment)
+	if err != nil {
+		return err
+	}
+	addresses := live.Addresses()
+	address := addresses[0]
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	mux := http.NewServeMux()
+	if live.WebEnabled() {
+		handler, err := web.Handler()
+		if err != nil {
+			return err
+		}
+		mux.Handle("/", handler)
+	}
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(result{"status": "ok", "timestamp": time.Now().UTC()})
+	})
+	mux.HandleFunc("/ws", requireLogin)
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "Authentication required", http.StatusUnauthorized)
+	})
+	var policy atomic.Pointer[config.Policy]
+	updatePolicy := func() { p := live.Policy(); policy.Store(&p) }
+	updatePolicy()
+	srv := http.Server{Handler: protected(mux, &policy), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	extra := listeners{}
+	extra.apply(addresses[1:], srv.Handler)
+	defer extra.apply(nil, nil)
+	retry := time.NewTicker(2 * time.Second)
+	defer retry.Stop()
+	failed := make(chan error, 1)
+	go func() { failed <- srv.Serve(listener) }()
+	defer func() {
+		stop, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(stop); err != nil {
+			srv.Close()
+		}
+	}()
+	commands := make(chan string)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		defer close(commands)
+		for {
+			var command string
+			if err := dec.Decode(&command); err != nil {
+				return
+			}
+			select {
+			case commands <- command:
+			case <-done:
+				return
+			}
+		}
+	}()
+	enc := json.NewEncoder(out)
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-retry.C:
+			extra.apply(addresses[1:], srv.Handler)
+		case err := <-failed:
+			return err
+		case command, ok := <-commands:
+			if !ok {
+				return nil
+			}
+			var data result
+			switch command {
+			case "status":
+				data = live.Settings()
+				data["extraListeners"] = extra.status(addresses[1:])
+				data["workerPid"] = os.Getpid()
+				data["listen"] = listener.Addr().String()
+				data["localDaemon"] = "running"
+				data["connectedDaemon"] = "reachable"
+
+			case "reload":
+				data, err = live.Reload()
+				updatePolicy()
+				addresses = live.Addresses()
+				extra.apply(addresses[1:], srv.Handler)
+				if err != nil {
+					data = result{"error": err.Error()}
+				}
+			default:
+				return errors.New("unknown supervisor command")
+			}
+			if err := enc.Encode(data); err != nil {
+				return fmt.Errorf("reply to supervisor: %w", err)
+			}
+		}
+	}
+}
