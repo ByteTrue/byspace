@@ -594,7 +594,7 @@ type WriteProjectConfigPayload = Extract<
 type ListCommandsPayload = ListCommandsResponse["payload"];
 type ListCommandsDraftConfig = Pick<
   AgentSessionConfig,
-  "provider" | "cwd" | "modeId" | "model" | "thinkingOptionId" | "featureValues"
+  "provider" | "cwd" | "modeId" | "model" | "thinkingOptionId" | "featureValues" | "providerOptions"
 >;
 export interface WriteProjectConfigInput {
   repoRoot: string;
@@ -3280,6 +3280,24 @@ class DaemonConnectionImpl
               error: msg.payload.error,
               requestType: msg.payload.requestType,
               code: msg.payload.code,
+            }),
+          };
+        }
+        // Older authorization responses use a correlated status rather than rpc_error.
+        const denied = `Permission denied for ${params.message.type}`;
+        if (
+          msg.type === "status" &&
+          msg.payload.status === "error" &&
+          msg.payload.requestId === params.requestId &&
+          msg.payload.error === denied
+        ) {
+          return {
+            kind: "error",
+            error: new DaemonRpcError({
+              requestId: params.requestId,
+              requestType: params.message.type,
+              error: denied,
+              code: "access_denied",
             }),
           };
         }

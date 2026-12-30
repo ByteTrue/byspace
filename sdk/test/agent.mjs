@@ -204,7 +204,7 @@ assert.throws(
 );
 const mismatch = createBySpaceClient({ url, serverId: serverId + "-wrong", reconnect: false });
 try {
-  await assert.rejects(mismatch.connect(), { code: "CONNECTION_FAILED" });
+  await assert.rejects(mismatch.connect(), { code: "HOST_IDENTITY_MISMATCH" });
 } finally {
   await mismatch.close();
 }

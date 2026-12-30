@@ -306,6 +306,7 @@ type ListCommandsDraftConfig struct {
 	Model            *string         `json:"model,omitempty"`
 	ThinkingOptionId *string         `json:"thinkingOptionId,omitempty"`
 	FeatureValues    *map[string]any `json:"featureValues,omitempty"`
+	ProviderOptions  *map[string]any `json:"providerOptions,omitempty"`
 }
 
 type ListCommandsRequest struct {
