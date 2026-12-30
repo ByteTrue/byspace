@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS agent_watches(
  PRIMARY KEY(subscriber,target),CHECK(subscriber<>target));
  CREATE INDEX IF NOT EXISTS watched_agent ON agent_watches(target);`
 
-func (r *agentRun) approvedTool(m codexMessage) bool {
+func (r *agentRun) approvedTool(p *peer, m codexMessage) bool {
 	name := str(m.Params["tool"])
 	args := object(m.Params["arguments"])
 	if !r.allowed[name] || !r.permitsTool(name) {
@@ -30,6 +30,8 @@ func (r *agentRun) approvedTool(m codexMessage) bool {
 	a := r.a
 	id := str(r.agent["id"])
 	switch name {
+	case "browser_snapshot", "browser_screenshot", "browser_fill", "browser_upload":
+		return r.offerBrowser(p, m)
 	case "list_agents", "list_workspaces":
 		out, e := a.discoverAgents(name, args)
 		if e != nil {

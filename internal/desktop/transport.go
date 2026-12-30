@@ -19,6 +19,12 @@ type target struct {
 }
 
 func (w *Window) Close() {
+	w.guests.Lock()
+	w.guests.closed = true
+	for id := range w.guests.tabs {
+		w.closeGuest(id)
+	}
+	w.guests.Unlock()
 	w.host.mu.Lock()
 	delete(w.host.windows, w)
 	w.host.mu.Unlock()
@@ -79,7 +85,10 @@ func (w *Window) transport(ctx context.Context, command string, args json.RawMes
 		}
 		w.sessions[id] = conn
 		w.emit(fields{"kind": "open", "sessionId": id})
-		go w.read(id, conn)
+		if t.TransportType == "ssh" {
+			t.ServerID = ""
+		}
+		go w.read(id, conn, t.ServerID)
 		return nil
 	case "close_local_daemon_transport":
 		if c != nil {
@@ -102,7 +111,14 @@ func (w *Window) transport(ctx context.Context, command string, args json.RawMes
 	return c.WriteMessage(websocket.TextMessage, []byte(req.Text))
 }
 
-func (w *Window) read(id string, c *websocket.Conn) {
+func (w *Window) read(id string, c *websocket.Conn, server string) {
+	var execute chan string
+	var cancel context.CancelFunc
+	defer func() {
+		if cancel != nil {
+			cancel()
+		}
+	}()
 	defer c.Close()
 	c.SetReadLimit(16 << 20)
 	for {
@@ -127,6 +143,25 @@ func (w *Window) read(id string, c *websocket.Conn) {
 		}
 		e := fields{"kind": "message", "sessionId": id}
 		if kind == websocket.TextMessage {
+			if server != "" {
+				if r, ok := readBrowserFrame(b); ok {
+					if r.Execute {
+						select {
+						case execute <- r.ID:
+						default:
+						}
+					} else if r.ServerID == server {
+						if cancel != nil {
+							cancel()
+						}
+						var ctx context.Context
+						ctx, cancel = context.WithTimeout(context.Background(), 40*time.Second)
+						execute = make(chan string, 1)
+						go w.browserTool(ctx, c, id, r, execute)
+					}
+					continue
+				}
+			}
 			e["text"] = string(b)
 		} else {
 			e["binaryBase64"] = base64.StdEncoding.EncodeToString(b)

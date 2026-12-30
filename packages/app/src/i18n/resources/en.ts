@@ -3990,7 +3990,7 @@ export const en = {
           },
           browser: {
             title: "Browser",
-            hint: "Control BySpace browser tabs, including logged-in state. Enable only for agents you trust.",
+            hint: "Let trusted agents test your visible local test page. Approve each action in the desktop app.",
           },
         },
       },

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,23 +36,27 @@ type settings struct {
 }
 
 type Host struct {
-	Offline  OfflineUpdate
-	windows  map[*Window]bool
-	mu       sync.Mutex
-	home     string
-	settings settings
-	owned    instance
+	profileUse map[string]int
+	Offline    OfflineUpdate
+	windows    map[*Window]bool
+	mu         sync.Mutex
+	home       string
+	settings   settings
+	owned      instance
 }
 
 type Window struct {
-	ConfirmUpdate func(string) bool
-	refs          map[string]bool
-	ConfirmFile   func(string) bool
-	ConfirmSSH    func(string) bool
-	host          *Host
-	emit          func(any)
-	mu            sync.Mutex
-	sessions      map[string]*websocket.Conn
+	Browser        BrowserSurface
+	ConfirmBrowser func(string) bool
+	guests         guestWindow
+	ConfirmUpdate  func(string) bool
+	refs           map[string]bool
+	ConfirmFile    func(string) bool
+	ConfirmSSH     func(string) bool
+	host           *Host
+	emit           func(any)
+	mu             sync.Mutex
+	sessions       map[string]*websocket.Conn
 }
 
 func New(home string) (*Host, error) {
@@ -114,6 +119,9 @@ func (w *Window) Invoke(ctx context.Context, source, top, command string, args j
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	if strings.HasPrefix(command, "guest.") {
+		return w.guest(ctx, strings.TrimPrefix(command, "guest."), args)
+	}
 	switch command {
 	case "open_local_daemon_transport", "send_local_daemon_transport_message", "close_local_daemon_transport":
 		return nil, w.transport(ctx, command, args)
@@ -147,6 +155,8 @@ func (w *Window) Invoke(ctx context.Context, source, top, command string, args j
 		// Upstream delegates these requests only on macOS and Linux.
 		// Do not change the Windows taskbar, title or system volume.
 		return nil, nil
+	case "browser.listProfiles", "browser.createProfile", "browser.renameProfile", "browser.removeProfile", "browser.clearProfile":
+		return h.profileCommand(command, args)
 	case "get_desktop_settings":
 		return h.settings, nil
 	case "patch_desktop_settings":

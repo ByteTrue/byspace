@@ -101,6 +101,10 @@ func (s *shell) open(project string, target fields) {
 	win := s.app.Window.NewWithOptions(opts)
 	v := &view{pending: project, navigation: target}
 	v.session = s.host.Window(func(data any) { post(win, fields{"event": "local-daemon-transport-event", "value": data}) })
+	v.session.Browser = &windowsBrowser{win: win, tabs: map[int]*nativeGuest{}}
+	v.session.ConfirmBrowser = func(message string) bool {
+		return s.confirm(win, "BySpace · Workspace browser", message, "Allow once", "Cancel")
+	}
 	v.session.ConfirmUpdate = func(version string) bool {
 		return s.confirm(win, "BySpace", "Install BySpace "+version+" and restart?", "Install", "Cancel")
 	}
