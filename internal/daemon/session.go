@@ -107,7 +107,7 @@ func (a *access) serverInfo(p *peer) result {
 			"providerOrder": true, "providerInstances": true, "providerRemoval": true, "providerShownModels": true,
 			"checkoutWorktreeList": true, "workspaceArchiveList": true, "workspaceArchiveUndo": true, "workspaceRecovery": true, "workspaceArchiveWarnings": true,
 			"directorySync": true, "workspaceLabels": true, "workspaceMultiplicity": true, "projectlessWorkspaces": true, "workspacePinning": true, "workspaceMarkUnread": true, "workspaceBaseBranch": true,
-			"projectGithubClone": true, "stableProjectIdentity": true, "projectAdd": true, "projectList": true, "projectCreateDirectory": true,
+			"projectGithubClone": true, "stableProjectIdentity": true, "projectAdd": true, "projectRemove": true, "projectList": true, "projectCreateDirectory": true,
 			"frameCodecs": []string{"deflate-raw"}, "binaryChunkingV1": true,
 			"daemonStatusRpc": true, "relayControls": true, "relayConfig": true, "relayProtectedSecurity": true,
 			"connectedClients": true, "daemonAccounts": true, "ownedSubscriptions": true,

@@ -88,7 +88,10 @@ func TestProjectSettingsSave(t *testing.T) {
 
 func TestProjectRemoveAndRestore(t *testing.T) {
 	f, addr := startPrivate(t)
-	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	c, server := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	if server["features"].(record)["projectRemove"] != true {
+		t.Fatal("project removal unavailable in Expo")
+	}
 	root := t.TempDir()
 	note := filepath.Join(root, "keep")
 	if err := os.WriteFile(note, []byte("mine"), 0600); err != nil {
@@ -96,6 +99,11 @@ func TestProjectRemoveAndRestore(t *testing.T) {
 	}
 	w := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}}, "workspace.create.response")["workspace"].(record)
 	sync := rpc(t, c, record{"type": "project.list.request", "sync": record{}}, "project.list.response")["sync"].(record)
+	invite := rpc(t, c, record{"type": "access.invitation.create.request", "targetKind": "new_account", "targetLabel": "Reader", "targetPermissions": []string{"workspace.read"}}, "access.invitation.create.response")
+	reader, _ := invited(t, addr, invite["token"])
+	if denied := rpc(t, reader, record{"type": "project.remove.request", "projectId": w["projectId"], "force": true}, "rpc_error"); denied["code"] != "permission_denied" {
+		t.Fatal(denied)
+	}
 	r := rpc(t, c, record{"type": "project.remove.request", "projectId": w["projectId"]}, "project.remove.response")
 	if r["accepted"] != true || !reflect.DeepEqual(r["removedWorkspaceIds"], []any{w["id"]}) {
 		t.Fatal(r)
