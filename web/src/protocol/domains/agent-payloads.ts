@@ -645,6 +645,14 @@ const AgentActiveTurnPayloadSchema = z.object({
   startedAt: z.string().nullable(),
 });
 
+export const AgentRewindRecoverySchema = z.object({
+  attemptId: z.string(),
+  serverId: z.string(),
+  session: z.string(),
+  conversation: z.enum(["applied", "unchanged", "unknown"]),
+  files: z.enum(["applied", "failed", "unchanged", "unknown"]),
+  saved: z.boolean(),
+});
 const AgentHandoffRecoverySchema = z.object({
   attemptId: z.string(),
   provider: AgentProviderSchema,
@@ -674,6 +682,7 @@ export const AgentSnapshotPayloadSchema = z.object({
   lastUsage: AgentUsageSchema.optional(),
   lastError: z.string().optional(),
   handoffRecovery: AgentHandoffRecoverySchema.optional(),
+  rewindRecovery: AgentRewindRecoverySchema.optional(),
   title: z.string().nullable(),
   labels: z.record(z.string(), z.string()).optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),

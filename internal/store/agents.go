@@ -93,6 +93,8 @@ type AgentRecord struct {
 	Usage              any                     `json:"lastUsage,omitempty"`
 	Persistence        *AgentPersistenceHandle `json:"persistence,omitempty"`
 	ProviderHistory    *ProviderHistory        `json:"providerHistory,omitempty"`
+	Rewind             *RewindAttempt          `json:"rewind,omitempty"`
+	RewindReceipts     []string                `json:"rewindReceipts,omitempty"`
 	LastError          *string                 `json:"lastError,omitempty"`
 	RequiresAttention  bool                    `json:"requiresAttention,omitempty"`
 	AttentionReason    *string                 `json:"attentionReason,omitempty"`

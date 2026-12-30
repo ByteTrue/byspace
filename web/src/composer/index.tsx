@@ -237,6 +237,7 @@ function buildAgentStateSelector(serverId: string, agentId: string) {
     const agent = state.sessions[serverId]?.agents?.get(agentId) ?? null;
     return {
       status: agent?.status ?? null,
+      rewindPending: !!agent?.rewindRecovery,
       contextWindowMaxTokens: agent?.lastUsage?.contextWindowMaxTokens ?? null,
       contextWindowUsedTokens: agent?.lastUsage?.contextWindowUsedTokens ?? null,
       totalCostUsd: agent?.lastUsage?.totalCostUsd ?? null,
@@ -2197,7 +2198,9 @@ function ComposerContentImpl({
     isRunningCommand || isSubmitLoading || isUploadingFile || pendingNativeImagePastes > 0;
   const isSubmitLoadingVisible = isProcessing || isDraftBusy;
   const isDraftBlocked =
-    isDraftBusy || (waitForForgeAutoAttachOnSubmit && forgeAutoAttach.isResolving);
+    agentState.rewindPending ||
+    isDraftBusy ||
+    (waitForForgeAutoAttachOnSubmit && forgeAutoAttach.isResolving);
   const isSubmitDisabled = isProcessing || isDraftBlocked;
 
   // Disable drops while submitting/uploading: the submit path clears and restores attachments,

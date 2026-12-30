@@ -303,6 +303,19 @@ export const zhCN: TranslationResources = {
       callout: "此 Agent 已归档",
       unarchive: "取消归档",
     },
+    rewindRecovery: {
+      title: "请先核对此次回退再发送",
+      conversation: "对话",
+      files: "文件",
+      applied: "已回退",
+      failed: "回退失败",
+      unknown: "结果未知",
+      unchanged: "未更改",
+      action: "确认回退结果",
+      check: "检查回退结果",
+      unsaved: "主机尚未确认替换后的会话。",
+      hint: "检查结果不会重新发送消息或恢复队列。",
+    },
     handoffRecovery: {
       title: "提供商交接状态不确定",
       description:

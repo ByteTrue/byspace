@@ -357,7 +357,11 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 		}()
 	}
 
-	if record, readErr := s.store.GetAgent(req.AgentID); readErr == nil && record != nil && record.ArchivedAt != nil {
+	record, readErr := s.store.GetAgent(req.AgentID)
+	if readErr == nil && record != nil && record.Rewind != nil {
+		return false, store.ErrRewindPending
+	}
+	if readErr == nil && record != nil && record.ArchivedAt != nil {
 		if req.queued != nil {
 			return false, errors.New("agent archived")
 		}

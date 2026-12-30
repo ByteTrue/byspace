@@ -35,6 +35,9 @@ func (s *Server) switchProviderForTurn(ctx context.Context, id string, choice pr
 	}
 	release := s.beginLifecycleMutation(id)
 	fail := func(err error) (*managedAgent, func(), error) { release(); return nil, nil, err }
+	if old.recordSnapshot().Rewind != nil {
+		return fail(store.ErrRewindPending)
+	}
 	if err := old.drainFinalUsage(ctx); err != nil {
 		return fail(err)
 	}

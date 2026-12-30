@@ -1265,22 +1265,22 @@ func (s *OpenCodeSession) RewindConversation(ctx context.Context, messageID stri
 // The native revert endpoint cannot restore files without changing conversation history.
 func (s *OpenCodeSession) RewindConversationMode(ctx context.Context, messageID, mode string) error {
 	if mode == "files" {
-		return errors.New("OpenCode does not support files-only rewind")
+		return sdk.RewindRefused{Err: errors.New("OpenCode does not support files-only rewind")}
 	}
 	trimmed := strings.TrimSpace(messageID)
 	if trimmed == "" {
-		return errors.New("rewind needs a message id")
+		return sdk.RewindRefused{Err: errors.New("rewind needs a message id")}
 	}
 	s.mu.Lock()
 	sid := s.sessionID
 	base := s.baseURL
 	s.mu.Unlock()
 	if sid == "" {
-		return errors.New("rewind needs a session")
+		return sdk.RewindRefused{Err: errors.New("rewind needs a session")}
 	}
 	resolved, err := s.resolveOpenCodeMessageID(ctx, trimmed)
 	if err != nil {
-		return err
+		return sdk.RewindRefused{Err: err}
 	}
 	trimmed = resolved
 	if s.version == 2 {

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
 // RewindSupport reports the native checkpoints this session actually owns.
@@ -23,11 +25,11 @@ func (s *Session) RewindSupport() (conversation, files, both bool) {
 func (s *Session) RewindConversation(ctx context.Context, messageID string) error {
 	target := strings.TrimSpace(messageID)
 	if target == "" {
-		return fmt.Errorf("pi rewind requires a user message id")
+		return sdk.RewindRefused{Err: fmt.Errorf("pi rewind requires a user message id")}
 	}
 	if s.Status() == "running" {
 		// Navigating the tree mid-turn would race the model.
-		return fmt.Errorf("cannot rewind the Pi conversation while a turn is active")
+		return sdk.RewindRefused{Err: fmt.Errorf("cannot rewind the Pi conversation while a turn is active")}
 	}
 
 	requestID := fmt.Sprintf("rewind_%d", time.Now().UnixNano())

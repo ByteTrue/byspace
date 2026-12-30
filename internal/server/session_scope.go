@@ -980,7 +980,7 @@ func (s *Server) scopeOutboundMessageForScope(scope *sessionAccessScope, msgType
 		return payload, true
 	}
 	switch msgType {
-	case "agent.metadata.update.response", "agent.queue.admit.response", "agent.queue.list.response", "agent.queue.reopen.response", "agent.message.get_delivery.response",
+	case "agent.rewind.response", "agent.rewind.resolve.response", "agent.metadata.update.response", "agent.queue.admit.response", "agent.queue.list.response", "agent.queue.reopen.response", "agent.message.get_delivery.response",
 		"agent_stream", "agent.permission.requested", "agent_permission_resolved",
 		"agent.timeline.replacement", "agent_attention_required", "agent_archived":
 		m, ok := scopePayloadMap(payload)

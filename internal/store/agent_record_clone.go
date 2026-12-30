@@ -15,6 +15,11 @@ import (
 // place.
 func (r AgentRecord) Clone() AgentRecord {
 	out := r
+	if r.Rewind != nil {
+		v := *r.Rewind
+		out.Rewind = &v
+	}
+	out.RewindReceipts = slices.Clone(r.RewindReceipts)
 	out.ParentAgentID = cloneStringPtr(r.ParentAgentID)
 	out.ChiefReviewKey = cloneStringPtr(r.ChiefReviewKey)
 	out.LastUserMessageAt = cloneStringPtr(r.LastUserMessageAt)

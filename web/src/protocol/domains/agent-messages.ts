@@ -14,6 +14,7 @@ import { AgentPermissionResponseSchema } from "../agent-schemas.js";
 import { ProjectPlacementPayloadSchema } from "../project-placement.js";
 import { AgentProviderSchema } from "../provider-manifest.js";
 import {
+  AgentRewindRecoverySchema,
   AgentPermissionRequestPayloadSchema,
   AgentPersistenceHandleSchema,
   AgentProviderNoticeSchema,
@@ -715,6 +716,18 @@ export const AgentDetachResponseMessageSchema = z.object({
   payload: AgentActionResponsePayloadSchema,
 });
 
+export const AgentRewindResolveRequestMessageSchema = z.object({
+  type: z.literal("agent.rewind.resolve.request"),
+  agentId: z.string(),
+  requestId: z.string(),
+  attemptId: z.string(),
+  serverId: z.string(),
+  session: z.string(),
+});
+export const AgentRewindResolveResponseMessageSchema = z.object({
+  type: z.literal("agent.rewind.resolve.response"),
+  payload: AgentActionResponsePayloadSchema,
+});
 export const AgentRewindModeSchema = z.enum(["conversation", "files", "both"]);
 
 export const AgentRewindRequestMessageSchema = z.object({
@@ -728,6 +741,7 @@ export const AgentRewindRequestMessageSchema = z.object({
 export const AgentRewindResponseMessageSchema = z.object({
   type: z.literal("agent.rewind.response"),
   payload: z.object({
+    recovery: AgentRewindRecoverySchema.nullable().optional(),
     requestId: z.string(),
     agentId: z.string(),
     ok: z.boolean(),

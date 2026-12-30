@@ -303,6 +303,19 @@ export const en = {
       callout: "This agent is archived",
       unarchive: "Unarchive",
     },
+    rewindRecovery: {
+      title: "Review this rewind before sending",
+      conversation: "Conversation",
+      files: "Files",
+      applied: "rewound",
+      failed: "failed",
+      unknown: "unknown",
+      unchanged: "unchanged",
+      action: "Reconcile rewind",
+      check: "Check rewind outcome",
+      unsaved: "The Host has not confirmed the replacement session.",
+      hint: "Checking the result won’t resend anything or resume queued work.",
+    },
     handoffRecovery: {
       title: "Provider handoff is uncertain",
       description:
