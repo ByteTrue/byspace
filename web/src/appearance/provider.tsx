@@ -15,6 +15,7 @@ const DARK_VARIANT_CLASSES: Partial<Record<AppSettings["theme"], string>> = {
   midnight: "theme-midnight",
   claude: "theme-claude",
   ghostty: "theme-ghostty",
+  nikus: "theme-nikus",
   pureBlack: "theme-pure-black",
 };
 
