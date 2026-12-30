@@ -44,6 +44,7 @@ export function readDetailSections(input: {
   enabled: boolean;
   hasInstallGuide: boolean;
   hasCustomModels: boolean;
+  hasRetainedModels?: boolean;
   canRemove: boolean;
 }): DetailSections {
   const ready = input.status === "ready";
@@ -52,8 +53,10 @@ export function readDetailSections(input: {
   return {
     statusCheck: input.enabled && !ready,
     installGuide: input.enabled && unavailable && input.hasInstallGuide,
-    models: input.enabled && (ready || loading || input.hasCustomModels),
-    discoveredModels: input.enabled && (ready || loading),
+    models:
+      input.enabled &&
+      (ready || loading || input.hasCustomModels || input.hasRetainedModels === true),
+    discoveredModels: input.enabled && (ready || loading || input.hasRetainedModels === true),
     diagnostics: input.enabled && !unavailable,
     remove: input.canRemove,
   };

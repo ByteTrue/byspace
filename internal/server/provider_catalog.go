@@ -583,8 +583,11 @@ func providerCatalogEntriesByProvider(entries []map[string]any) map[string]map[s
 }
 
 func preserveProviderCatalogFields(entry, old map[string]any, fields []string, metadataModes bool) {
-	if old == nil {
+	if old == nil || entry["enabled"] == false || old["enabled"] == false {
 		return
+	}
+	if old["models"] != nil && old["fetchedAt"] != nil {
+		entry["modelsStale"] = true
 	}
 	for _, field := range fields {
 		if field == "modes" && metadataModes {
@@ -635,8 +638,12 @@ func preserveBackgroundProviderCatalog(prior, refreshed *providerCatalog) *provi
 	for i, entry := range refreshed.entries {
 		id, _ := entry["provider"].(string)
 		old := previous[id]
-		if old["status"] == "ready" && (entry["status"] != "ready" || entry["incomplete"] == true) {
-			refreshed.entries[i] = old
+		if entry["enabled"] != false && old["status"] == "ready" && (entry["status"] != "ready" || entry["incomplete"] == true) {
+			retained := maps.Clone(old)
+			if old["models"] != nil && old["fetchedAt"] != nil {
+				retained["modelsStale"] = true
+			}
+			refreshed.entries[i] = retained
 			if prior.metadataModeProviders[id] {
 				metadata = recordMetadataModeProvider(metadata, id)
 			}
@@ -683,10 +690,7 @@ func mergeProviderCatalogEntries(prior, refreshed *providerCatalog, only []strin
 		}
 		if next["error"] != nil {
 			delete(next, "fetchedAt")
-			preserveProviderCatalogFields(next, old, []string{"models", "modes", "shownModels"}, prior.metadataModeProviders[id])
-			if ts, ok := old["fetchedAt"]; ok {
-				next["fetchedAt"] = ts
-			}
+			preserveProviderCatalogFields(next, old, []string{"models", "modes", "shownModels", "fetchedAt"}, prior.metadataModeProviders[id])
 			clearMetadataModeProvider(metadata, id)
 		} else if refreshed.metadataModeProviders[id] {
 			metadata = recordMetadataModeProvider(metadata, id)

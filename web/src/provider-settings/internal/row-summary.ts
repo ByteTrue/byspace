@@ -18,6 +18,12 @@ export function readRowSummary(input: { entry: ProviderEntry; t: Translate }): P
   if (!entry.enabled) {
     return { text: t("settings.providers.statuses.disabled"), tone: "muted" };
   }
+  if (entry.modelsStale) {
+    return { text: t("settings.providers.list.stale"), tone: "warning" };
+  }
+  if (entry.status === "error" && entry.models?.length) {
+    return { text: t("settings.providers.list.partial"), tone: "warning" };
+  }
   if (entry.status === "unavailable") {
     return { text: t("settings.providers.statuses.notInstalled"), tone: "muted" };
   }

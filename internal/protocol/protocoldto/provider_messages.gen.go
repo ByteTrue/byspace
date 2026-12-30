@@ -91,6 +91,7 @@ type GetProvidersSnapshotResponseMessagePayload struct {
 }
 
 type ProviderSnapshotEntry struct {
+	ModelsStale   *bool                   `json:"modelsStale,omitempty"`
 	Provider      string                  `json:"provider"`
 	Status        ProviderStatus          `json:"status"`
 	Enabled       *bool                   `json:"enabled,omitempty"`
@@ -122,6 +123,7 @@ type CompactProviderSnapshot struct {
 }
 
 type CompactProviderSnapshotEntry struct {
+	ModelsStale   *bool                           `json:"modelsStale,omitempty"`
 	Provider      string                          `json:"provider"`
 	Status        ProviderStatus                  `json:"status"`
 	Enabled       *bool                           `json:"enabled,omitempty"`

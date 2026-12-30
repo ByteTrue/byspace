@@ -372,6 +372,7 @@ export const MutableDaemonConfigSchema = z
     // after a client patch clears it) means auto: $SHELL / ComSpec, the
     // pre-config behavior.
     terminalDefaultShell: z.string().min(1).nullish(),
+    providerOrder: z.array(z.string().min(1)).optional(),
     agentProfiles: z.array(AgentProfileSchema).optional(),
     chief: ChiefConfigSchema.optional(),
     skills: z.object({ selection: AgentSkillSelectionSchema.optional() }).strict().optional(),
@@ -410,6 +411,7 @@ export const MutableDaemonConfigPatchSchema = z
     terminalAgentHooks: TerminalAgentHookSettingsSchema.optional(),
     appendSystemPrompt: z.string().optional(),
     terminalDefaultShell: z.string().min(1).nullish(),
+    providerOrder: z.array(z.string().min(1)).optional(),
     agentProfiles: z.array(AgentProfileSchema).optional(),
     chief: ChiefConfigPatchSchema.optional(),
     skillTargets: AgentSkillTargetsSchema.optional(),

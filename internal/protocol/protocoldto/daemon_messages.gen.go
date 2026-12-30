@@ -301,6 +301,7 @@ type MutableDaemonConfig struct {
 	TerminalAgentHooks    *map[string]bool                              `json:"terminalAgentHooks,omitempty"`
 	AppendSystemPrompt    *string                                       `json:"appendSystemPrompt,omitempty"`
 	TerminalDefaultShell  Nullable[string]                              `json:"terminalDefaultShell,omitzero"`
+	ProviderOrder         *[]string                                     `json:"providerOrder,omitempty"`
 	AgentProfiles         *[]AgentProfile                               `json:"agentProfiles,omitempty"`
 	Chief                 *ChiefConfig                                  `json:"chief,omitempty"`
 	Skills                *MutableDaemonConfigSkills                    `json:"skills,omitempty"`
@@ -627,6 +628,7 @@ type MutableDaemonConfigPatch struct {
 	TerminalAgentHooks    *map[string]bool                                   `json:"terminalAgentHooks,omitempty"`
 	AppendSystemPrompt    *string                                            `json:"appendSystemPrompt,omitempty"`
 	TerminalDefaultShell  Nullable[string]                                   `json:"terminalDefaultShell,omitzero"`
+	ProviderOrder         *[]string                                          `json:"providerOrder,omitempty"`
 	AgentProfiles         *[]AgentProfile                                    `json:"agentProfiles,omitempty"`
 	Chief                 *ChiefConfigPatch                                  `json:"chief,omitempty"`
 	SkillTargets          *[]AgentSkillTargetId                              `json:"skillTargets,omitempty"`

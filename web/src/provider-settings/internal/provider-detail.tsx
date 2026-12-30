@@ -14,6 +14,8 @@ import { ProviderTerminalIntegration } from "@/app/provider-terminal-integration
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { TERMINAL_AGENT_HOOK_PROVIDERS } from "@/settings/terminal-agent-hooks-config";
 import { getAcpProviderCatalog } from "@/settings/use-acp-provider-catalog";
+import { useProviderAccess } from "./use-provider-access";
+import { useToast } from "@/contexts/toast-context";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { resolveProviderDefinition, resolveProviderLabel } from "@/utils/provider-definitions";
 import { readDetailSections } from "./detail-sections";
@@ -24,6 +26,15 @@ import { ProviderInstallationSection } from "../installation/section";
 import { ProviderAccountUsage } from "../account-usage";
 import { ProviderNotice } from "./provider-notice";
 import { ProviderRefreshButton, useCheckedLabel, type ProviderRefresh } from "./provider-refresh";
+
+function useDetailSnapshot(serverId: string) {
+  const { connected, readable, denied } = useProviderAccess(serverId);
+  const snapshot = useProvidersSnapshot(readable ? serverId : null);
+  let problem: string | null = null;
+  if (!connected) problem = "workspace.terminal.hostDisconnected";
+  else if (denied || snapshot.error) problem = "settings.providers.unableToLoad";
+  return { ...snapshot, entries: problem ? undefined : snapshot.entries, problem };
+}
 
 /** Everything on a provider's detail view. Used by the Settings page and the picker sheet. */
 export function useProviderDetail({
@@ -36,15 +47,17 @@ export function useProviderDetail({
   onRemoved: () => void;
 }) {
   const { t } = useTranslation();
-  const { entries, isLoading, isRefreshing, refresh } = useProvidersSnapshot(serverId);
+  const toast = useToast();
+  const { entries, isLoading, isRefreshing, refresh, problem } = useDetailSnapshot(serverId);
   const actions = useProviderConfigActions(serverId);
   const { config } = useDaemonConfig(serverId);
 
   const entry = useMemo(() => {
+    if (problem) return null;
     const live = entries?.find((item) => item.provider === providerId);
     if (live) return live;
     return actions.removing?.provider === providerId ? actions.removing : null;
-  }, [actions.removing, entries, providerId]);
+  }, [actions.removing, entries, providerId, problem]);
   const targetProviderId = entry ? entry.provider : providerId;
 
   const label = resolveProviderLabel(targetProviderId, entries);
@@ -54,8 +67,10 @@ export function useProviderDetail({
   const [refreshingThis, setRefreshingThis] = useState(false);
   const runRefresh = useCallback(() => {
     setRefreshingThis(true);
-    void refresh([providerId]).finally(() => setRefreshingThis(false));
-  }, [providerId, refresh]);
+    void refresh([providerId])
+      .catch(() => toast.error(t("settings.providers.unableToLoad")))
+      .finally(() => setRefreshingThis(false));
+  }, [providerId, refresh, t, toast]);
   const refreshBusy = refreshingThis || isRefreshing || entry?.status === "loading";
   const providerRefresh = useMemo<ProviderRefresh>(
     () => ({ checkedAt: entry?.fetchedAt, busy: refreshBusy, run: runRefresh }),
@@ -85,6 +100,8 @@ export function useProviderDetail({
         hasCustomModels={customModelCount > 0}
       />
     );
+  } else if (problem) {
+    body = <ProviderNotice message={t(problem)} />;
   } else if (isLoading && !entries) {
     body = <ProviderNotice message={t("settings.providers.loading")} />;
   } else {
@@ -131,6 +148,7 @@ function ProviderDetailContent({
   );
   const sections = readDetailSections({
     status: entry.status,
+    hasRetainedModels: Boolean(entry.models?.length),
     enabled: entry.enabled,
     hasInstallGuide: Boolean(catalogEntry?.install),
     hasCustomModels,
@@ -149,7 +167,7 @@ function ProviderDetailContent({
 
   return (
     <div className="flex flex-col gap-5">
-      {entry.status === "error" && entry.error ? (
+      {entry.status === "error" && entry.error && !entry.models?.length ? (
         <div
           className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5"
           data-testid="provider-error-banner"

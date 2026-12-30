@@ -61,6 +61,27 @@ func validateDaemonConfigMap(cfg map[string]any, served map[string]bool) error {
 		return nil
 	}
 
+	if raw, ok := cfg["providerOrder"]; ok {
+		if ids, ok := raw.([]string); ok {
+			items := make([]any, len(ids))
+			for i, id := range ids {
+				items[i] = id
+			}
+			raw = items
+		}
+		ids, ok := raw.([]any)
+		if !ok {
+			return fmt.Errorf("providerOrder: expected a list of provider IDs")
+		}
+		seen := make(map[string]bool, len(ids))
+		for i, value := range ids {
+			id, ok := value.(string)
+			if !ok || id == "" || strings.TrimSpace(id) != id || seen[id] {
+				return fmt.Errorf("providerOrder[%d]: expected a unique, non-empty provider ID", i)
+			}
+			seen[id] = true
+		}
+	}
 	if raw, ok := cfg["agentProfiles"]; ok && raw != nil {
 		if _, err := validateAgentProfiles(raw); err != nil {
 			return err

@@ -304,6 +304,7 @@ export interface MutableDaemonConfig {
   terminalAgentHooks?: Record<string, boolean>;
   appendSystemPrompt: string;
   terminalDefaultShell?: string | null;
+  providerOrder?: Array<string>;
   agentProfiles?: Array<AgentProfile>;
   chief?: ChiefConfig;
   skills?: MutableDaemonConfigSkills;
@@ -608,6 +609,7 @@ export interface MutableDaemonConfigPatch {
   terminalAgentHooks?: Record<string, boolean>;
   appendSystemPrompt?: string;
   terminalDefaultShell?: string | null;
+  providerOrder?: Array<string>;
   agentProfiles?: Array<AgentProfile>;
   chief?: ChiefConfigPatch;
   skillTargets?: Array<AgentSkillTargetId>;
@@ -2217,6 +2219,17 @@ const __contract: __ProtocolContract = {
           "nullable": true,
         },
         {
+          "name": "providerOrder",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "string",
+              "minLength": 1,
+            },
+          },
+          "optional": true,
+        },
+        {
           "name": "agentProfiles",
           "type": {
             "kind": "array",
@@ -3729,6 +3742,17 @@ const __contract: __ProtocolContract = {
           },
           "optional": true,
           "nullable": true,
+        },
+        {
+          "name": "providerOrder",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "string",
+              "minLength": 1,
+            },
+          },
+          "optional": true,
         },
         {
           "name": "agentProfiles",

@@ -30,6 +30,7 @@ var reloadablePaths = []string{
 	"daemon.terminalAgentHooks",
 	"daemon.appendSystemPrompt",
 	"daemon.agentProfiles",
+	"daemon.providerOrder",
 	"daemon.chief",
 	"daemon.update",
 	// Read from the configuration on every use: keep-awake is read by the executor each time it
