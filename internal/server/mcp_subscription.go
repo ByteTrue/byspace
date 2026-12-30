@@ -11,21 +11,21 @@ import (
 )
 
 const (
-	subscriptionInput    = `{"type":"object","additionalProperties":false,"properties":{"agentId":{"type":"string","minLength":1}},"required":["agentId"]}`
+	subscriptionInput    = `{"type":"object","additionalProperties":false,"properties":{"serverId":{"type":"string","minLength":1},"agentId":{"type":"string","minLength":1}},"required":["agentId"]}`
 	changeInput          = `{"type":"object","additionalProperties":false,"properties":{"url":{"type":"string","minLength":1}},"required":["url"]}`
-	subscriptionItem     = `{"type":"object","additionalProperties":false,"properties":{"agentId":{"type":"string"},"createdAt":{"type":"string"},"boundToParent":{"type":"boolean"}},"required":["agentId","createdAt","boundToParent"]}`
-	subscriptionOutput   = `{"type":"object","additionalProperties":false,"properties":{"subscription":` + subscriptionItem + `,"targetStatus":{"type":"string"},"targetWaitingOn":{"type":"integer"},"guidance":{"type":"string"}},"required":["subscription","targetStatus","targetWaitingOn","guidance"]}`
+	subscriptionItem     = `{"type":"object","additionalProperties":false,"properties":{"serverId":{"type":"string","minLength":1},"agentId":{"type":"string"},"createdAt":{"type":"string"},"boundToParent":{"type":"boolean"}},"required":["agentId","createdAt","boundToParent"]}`
+	subscriptionOutput   = `{"type":"object","additionalProperties":false,"properties":{"subscription":` + subscriptionItem + `,"targetStatus":{"type":"string"},"targetWaitingOn":{"type":"integer","description":"Local dependency count. Remote Hosts report one busy or zero idle."},"guidance":{"type":"string"}},"required":["subscription","targetStatus","targetWaitingOn","guidance"]}`
 	subscriptionList     = `{"type":"object","additionalProperties":false,"properties":{"subscriptions":{"type":"array","items":` + subscriptionItem + `}},"required":["subscriptions"]}`
-	unsubscribeOutput    = `{"type":"object","additionalProperties":false,"properties":{"unsubscribed":{"type":"boolean"},"agentId":{"type":"string"}},"required":["unsubscribed","agentId"]}`
+	unsubscribeOutput    = `{"type":"object","additionalProperties":false,"properties":{"serverId":{"type":"string","minLength":1},"unsubscribed":{"type":"boolean"},"agentId":{"type":"string"}},"required":["unsubscribed","agentId"]}`
 	watchOutput          = `{"type":"object","additionalProperties":false,"properties":{"url":{"type":"string"},"state":{"type":"string"},"checks":{"type":"string"},"subscribed":{"type":"boolean"},"stale":{"type":"boolean"}},"required":["url","state","checks","subscribed","stale"]}`
 	unwatchOutput        = `{"type":"object","additionalProperties":false,"properties":{"url":{"type":"string"},"removed":{"type":"boolean"}},"required":["url","removed"]}`
 	subscriptionGuidance = "You will receive settlement reports. Call unsubscribe_agent to stop them."
 )
 
 var mcpSubscriptionTools = []mcpToolDefinition{
-	{"subscribe_agent", "Subscribe to agent", "Receive durable settlement reports from an exact local Agent ID.", "workspace.write", false, subscriptionInput, subscriptionOutput},
-	{"unsubscribe_agent", "Unsubscribe from agent", "Stop your reports from this local Agent.", "workspace.write", false, subscriptionInput, unsubscribeOutput},
-	{"list_agent_subscriptions", "List agent subscriptions", "List your active local subscriptions.", "workspace.write", true, mcpNoInputSchema, subscriptionList},
+	{"subscribe_agent", "Subscribe to agent", "Receive durable settlement reports from an exact Agent ID. Supply serverId to select one connected remote Host.", "workspace.write", false, subscriptionInput, subscriptionOutput},
+	{"unsubscribe_agent", "Unsubscribe from agent", "Stop reports from the exact Agent on the selected Host.", "workspace.write", false, subscriptionInput, unsubscribeOutput},
+	{"list_agent_subscriptions", "List agent subscriptions", "List your local and authorized remote Agent subscriptions.", "workspace.write", true, mcpNoInputSchema, subscriptionList},
 	{"subscribe_change_request", "Watch change request", "Watch a pull or merge request in your checkout after this turn.", "workspace.write", false, changeInput, watchOutput},
 	{"unsubscribe_change_request", "Stop watching change request", "Discard your unsent updates for this change request.", "workspace.write", false, changeInput, unwatchOutput},
 }
@@ -80,6 +80,10 @@ func (r *mcpServerRuntime) mcpSubscription(ctx context.Context, name string, inp
 		return s.mcpChangeWatch(ctx, mcpStringField(input, "url"), name == "subscribe_change_request")
 	}
 	id := mcpStringField(input, "agentId")
+	if server, explicit := input["serverId"]; explicit {
+		host, _ := server.(string)
+		return s.mcpRemoteSubscription(ctx, name, host, id)
+	}
 	if name == "unsubscribe_agent" {
 		removed, err := s.mcpSubscriptionChange(ctx, id, "remove")
 		if err != nil {
@@ -127,10 +131,16 @@ func (r *mcpServerRuntime) mcpSubscription(ctx context.Context, name string, inp
 		}
 		list = append(list, item)
 	}
-	if name != "list_agent_subscriptions" || !current() {
+	if name != "list_agent_subscriptions" {
 		return nil, errSubscriptionUnavailable
 	}
-	slices.SortFunc(list, func(a, b map[string]any) int { return strings.Compare(a["agentId"].(string), b["agentId"].(string)) })
+	list = s.appendRemoteSubscriptions(ctx, caller, rows, list)
+	if !current() {
+		return nil, errSubscriptionUnavailable
+	}
+	slices.SortFunc(list, func(a, b map[string]any) int {
+		return cmp.Or(strings.Compare(mcpStringField(a, "serverId"), mcpStringField(b, "serverId")), strings.Compare(mcpStringField(a, "agentId"), mcpStringField(b, "agentId")))
+	})
 	return map[string]any{"subscriptions": list}, nil
 }
 
