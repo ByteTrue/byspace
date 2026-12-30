@@ -313,7 +313,9 @@ function SendingSection({ settings, handleSendBehaviorChange }: SendingSectionPr
         <Item variant="outline">
           <ItemContent>
             <ItemTitle>{t("settings.general.defaultSend.label")}</ItemTitle>
-            <ItemDescription>{t(sendBehaviorDescriptionKey)}</ItemDescription>
+            <ItemDescription className="line-clamp-none">
+              {t(sendBehaviorDescriptionKey)}
+            </ItemDescription>
           </ItemContent>
           <Select value={settings.sendBehavior} onValueChange={handleSendBehaviorValue}>
             <SelectTrigger
