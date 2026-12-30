@@ -74,8 +74,10 @@ func ComparisonBase(ctx context.Context, cwd, dir string, selection *string, adm
 			return BranchRef{}, errors.New("branch is missing or invalid")
 		}
 	}
-	if err := admit(); err != nil {
-		return BranchRef{}, err
+	if selection == nil {
+		if err := admit(); err != nil {
+			return BranchRef{}, err
+		}
 	}
 	path := worktreeMetadataFile(dir)
 	raw, err := os.ReadFile(path)
@@ -87,6 +89,11 @@ func ComparisonBase(ctx context.Context, cwd, dir string, selection *string, adm
 		return BranchRef{}, errors.New("invalid worktree metadata")
 	}
 	if selection == nil {
+		// An existing-branch checkout records its initial branch for display
+		// only. Report the same default as Changes without persisting a choice.
+		if meta.BaseRef == "" && meta.Version == 2 && meta.ChangeRequestLookupTarget == nil {
+			return BranchRef{Name: resolveRepositoryBaseRef(ctx, cwd)}, nil
+		}
 		return BranchRef{Ref: meta.BaseRef, Name: meta.BaseRefName}, nil
 	}
 	var fields map[string]json.RawMessage
@@ -97,6 +104,13 @@ func ComparisonBase(ctx context.Context, cwd, dir string, selection *string, adm
 	fields["baseRefName"], _ = json.Marshal(base.Name)
 	data, err := json.MarshalIndent(fields, "", "  ")
 	if err != nil {
+		return BranchRef{}, err
+	}
+	saved, err := parseWorktreeMetadata(data)
+	if err != nil || saved.BaseRef != base.Ref || saved.BaseRefName != base.Name {
+		return BranchRef{}, errors.New("invalid comparison branch metadata")
+	}
+	if err := admit(); err != nil {
 		return BranchRef{}, err
 	}
 	if err := home.WriteAtomic(path, append(data, '\n'), 0600); err != nil {

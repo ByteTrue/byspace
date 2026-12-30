@@ -193,3 +193,26 @@ func TestChangeRequestRefHintPreservesFork(t *testing.T) {
 		}
 	}
 }
+
+func TestBranchOffOriginShorthand(t *testing.T) {
+	ctx := t.Context()
+	repo := diffStatRepo(t)
+	gitOutput(t, repo, "update-ref", "refs/remotes/origin/release/next", "HEAD")
+	gitOutput(t, repo, "commit", "--allow-empty", "-m", "local")
+	for _, tc := range []struct{ branch, ref string }{{"from-remote", "refs/remotes/origin/release/next"}, {"from-local", "refs/heads/origin/release/next"}} {
+		if tc.branch == "from-local" {
+			gitOutput(t, repo, "branch", "origin/release/next")
+		}
+		intent, err := ResolveWorktreeIntent(ctx, WorktreeIntentInput{RefName: "origin/release/next", WorktreeSlug: tc.branch}, repo, WorktreeIntentDeps{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cwd, _, err := intent.Create(ctx, repo, t.TempDir(), tc.branch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if intent.BaseRef != tc.ref || gitOutput(t, cwd, "rev-parse", "HEAD") != gitOutput(t, repo, "rev-parse", tc.ref) {
+			t.Fatalf("wrong source: %+v", intent)
+		}
+	}
+}

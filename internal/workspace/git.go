@@ -2489,6 +2489,15 @@ func resolveRepositoryBaseRef(ctx context.Context, cwd string) string {
 	return ""
 }
 
+// NormalizeDiffBaseRef preserves literal branch refs, including Unicode spaces
+// that distinguish otherwise identical names. Short query input may be padded.
+func NormalizeDiffBaseRef(ref string) string {
+	if strings.HasPrefix(ref, "refs/heads/") || strings.HasPrefix(ref, "refs/remotes/") {
+		return ref
+	}
+	return strings.TrimSpace(ref)
+}
+
 // GetBaseDiff lists the changes a branch carries relative to its base.
 //
 // This is the "Committed" comparison: `git diff <base>...HEAD`. Without it the picker's committed mode showed nothing,
@@ -2498,7 +2507,7 @@ func resolveRepositoryBaseRef(ctx context.Context, cwd string) string {
 // Untracked files are deliberately excluded: they are not part of any commit, so including them would make the
 // committed view disagree with what the branch actually contains.
 func GetBaseDiff(ctx context.Context, cwd, baseRef string, ignoreWhitespace bool) ([]ParsedDiffFile, error) {
-	base := strings.TrimSpace(baseRef)
+	base := NormalizeDiffBaseRef(baseRef)
 	if base == "" {
 		base = ResolveDiffBaseRef(ctx, cwd)
 	}

@@ -14,7 +14,7 @@ func TestComparisonBaseMetadata(t *testing.T) {
 	repo := diffStatRepo(t)
 	cwd := filepath.Join(t.TempDir(), "topic")
 	gitOutput(t, repo, "worktree", "add", "-b", "topic", cwd)
-	const name = "发布/#12"
+	const name = "发布/#12\u00a0"
 	local, remote := "refs/heads/"+name, "refs/remotes/origin/"+name
 	gitOutput(t, cwd, "branch", name)
 	if err := os.WriteFile(filepath.Join(cwd, "only-local"), []byte("added\n"), 0600); err != nil {
@@ -65,6 +65,10 @@ func TestComparisonBaseMetadata(t *testing.T) {
 		return string(data)
 	}
 	before := read()
+	gitOutput(t, cwd, "branch", "\u00a0")
+	if set("refs/heads/\u00a0") == nil || read() != before {
+		t.Fatal("saved a branch that would make worktree metadata unreadable")
+	}
 	for _, ref := range []string{"main", "refs/heads/missing", "refs/remotes/origin/HEAD", "refs/tags/main", "--help", "refs/heads/main~1"} {
 		if set(ref) == nil || read() != before {
 			t.Fatalf("accepted %q or changed metadata", ref)
@@ -94,5 +98,28 @@ func TestComparisonBaseMetadata(t *testing.T) {
 		if set(local) == nil || read() != bad {
 			t.Fatal("damaged metadata overwritten")
 		}
+	}
+}
+
+func TestCheckoutComparisonUsesEffectiveBase(t *testing.T) {
+	ctx := t.Context()
+	repo := diffStatRepo(t)
+	gitOutput(t, repo, "remote", "remove", "origin")
+	gitOutput(t, repo, "branch", "topic")
+	cwd, _, err := CreateWorktreeFromIntent(ctx, repo, t.TempDir(), WorktreeIntent{Kind: IntentCheckoutBranch, BranchName: "topic"}, "attach")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitOutput(t, cwd, "commit", "--allow-empty", "-m", "topic work")
+	if err := WriteWorktreeMetadata(cwd, WorktreeMetadata{Version: 2, BaseRefName: "topic"}); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := LinkedMetadataDir(ctx, cwd, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := ComparisonBase(ctx, cwd, dir, nil, ctx.Err)
+	if err != nil || base.Name != "main" || ResolveDiffBaseRef(ctx, cwd) != "main" {
+		t.Fatalf("checkout comparison %+v, %v", base, err)
 	}
 }

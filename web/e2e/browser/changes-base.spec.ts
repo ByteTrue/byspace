@@ -71,3 +71,43 @@ test("Changes retries a vanished comparison base and shows only commits after th
     await seed.cleanup();
   }
 });
+
+test("Changes shows the effective comparison after checking out an existing branch and reloading", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const seed = await seedWorkspace({
+    repoPrefix: "changes-checkout-",
+    repo: { branches: ["main", "topic"] },
+  });
+  let id: string | undefined;
+  try {
+    const { workspace, error } = await seed.connection.workspaceGit.createWorkspace({
+      source: {
+        kind: "worktree",
+        cwd: seed.repoPath,
+        projectId: seed.projectId,
+        action: "checkout",
+        refName: "topic",
+      },
+    });
+    if (!workspace) throw new Error(String(error));
+    id = workspace.id;
+    const repoPath = workspace.workspaceDirectory;
+    writeFileSync(path.join(repoPath, "topic.txt"), "topic work\n");
+    execFileSync("git", ["add", "topic.txt"], { cwd: repoPath });
+    execFileSync(
+      "git",
+      ["-c", "user.email=test@example.org", "-c", "user.name=Test", "commit", "-m", "topic work"],
+      { cwd: repoPath },
+    );
+    await openWorkspaceChangesSurface(page, { id, repoPath });
+    const picker = page.getByTestId("changes-base-picker").filter({ visible: true });
+    await expect(picker).toContainText("Base: main");
+    await page.reload();
+    await expect(picker).toContainText("Base: main");
+  } finally {
+    if (id) await seed.connection.workspaceGit.archiveWorkspace(id).catch(() => undefined);
+    await seed.cleanup();
+  }
+});

@@ -2949,7 +2949,8 @@ export function NewWorkspaceScreen({
           }, t)
         : undefined;
       const usesExplicitBranch = createsWorktree && startsNewBranch(checkoutRequest);
-      const explicitBranch = usesExplicitBranch ? explicitBranchName : "";
+      const explicitBranch =
+        usesExplicitBranch && explicitBranchName.trim() ? explicitBranchName : "";
       if (explicitBranch && !isValidRenameBranchRef(explicitBranch)) {
         throw new Error(t("newWorkspace.errors.invalidBranchName"));
       }

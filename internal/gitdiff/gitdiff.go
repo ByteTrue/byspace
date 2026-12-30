@@ -319,7 +319,7 @@ func computeGit(ctx context.Context, key Key, cache map[string]cachedFile) (Resu
 	diffTarget := "HEAD"
 	res.Resolved = Resolved{BaseSha: headSha, HeadSha: headSha, MergeBaseSha: headSha}
 	if key.Committed {
-		base := strings.TrimSpace(key.Base)
+		base := workspace.NormalizeDiffBaseRef(key.Base)
 		if base == "" {
 			base = workspace.ResolveDiffBaseRef(ctx, cwd)
 		}

@@ -113,8 +113,19 @@ func remoteCheckoutStart(ctx context.Context, cwd, branch, scratch string) (stri
 		if fetchErr == nil {
 			// Keep origin's fresh tip even when its tracking ref is stale.
 			// Never configure an upstream through an alias or competing remotes.
-			if resolveErr == nil && cached.Ref == "refs/remotes/origin/"+branch {
+			tracking := "refs/remotes/origin/" + branch
+			if resolveErr == nil && cached.Ref == tracking {
 				return scratch, cached.Ref, nil
+			}
+			if errors.Is(resolveErr, errBranchNotFound) {
+				// A dangling symbolic ref is invisible to for-each-ref. Never
+				// replace it or follow it into the user's branch. Create only.
+				if _, aliasErr := runGit(ctx, cwd, "symbolic-ref", "--quiet", tracking); aliasErr != nil {
+					if _, err := runGit(ctx, cwd, "update-ref", "--no-deref", tracking, scratch, ""); err != nil {
+						return "", "", err
+					}
+					return scratch, tracking, nil
+				}
 			}
 			return scratch, "", nil
 		}

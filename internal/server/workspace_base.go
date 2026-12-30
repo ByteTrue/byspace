@@ -69,6 +69,9 @@ func (s *Server) workspaceBase(ctx context.Context, sink frameSink, kind string,
 		if !owner.Owned || !pathutil.AreEquivalent(owner.Path, cwd) {
 			return denied
 		}
+		if !s.requestAccessCurrent(ctx) {
+			return errors.New("permission denied")
+		}
 		return ctx.Err()
 	}
 	if err := check(); err != nil {

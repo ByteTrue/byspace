@@ -460,11 +460,12 @@ func (c *commandPort) renameWorkspace(workspaceID, title string) (store.Workspac
 }
 
 type workspaceUpdateInput struct {
-	WorkspaceID string
-	HasTitle    bool
-	Title       *string
-	HasMetadata bool
-	Metadata    map[string]any
+	accessCurrent func() bool
+	WorkspaceID   string
+	HasTitle      bool
+	Title         *string
+	HasMetadata   bool
+	Metadata      map[string]any
 }
 
 func (c *commandPort) updateWorkspace(input workspaceUpdateInput) (store.WorkspaceRecord, error) {
@@ -479,6 +480,11 @@ func (c *commandPort) updateWorkspace(input workspaceUpdateInput) (store.Workspa
 	updated, err := s.store.UpdateWorkspace(input.WorkspaceID, func(rec *store.WorkspaceRecord) error {
 		if rec.ArchivedAt != nil {
 			return fmt.Errorf("Workspace %s is archived", input.WorkspaceID)
+		}
+		// Recheck the captured lifetime under the store lock. Resolving
+		// workspace scope here would recursively acquire that lock.
+		if input.accessCurrent != nil && !input.accessCurrent() {
+			return errors.New("permission denied")
 		}
 		if input.HasTitle {
 			if input.Title == nil {
@@ -498,6 +504,9 @@ func (c *commandPort) updateWorkspace(input workspaceUpdateInput) (store.Workspa
 	}
 	if updated == nil {
 		return store.WorkspaceRecord{}, fmt.Errorf("Workspace %s not found", input.WorkspaceID)
+	}
+	if input.accessCurrent != nil && !input.accessCurrent() {
+		return store.WorkspaceRecord{}, errors.New("permission denied")
 	}
 	c.broadcastWorkspaceUpdate(*updated)
 	return *updated, nil

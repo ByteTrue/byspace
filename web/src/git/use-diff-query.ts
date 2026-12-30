@@ -25,7 +25,7 @@ export type DiffHunk = ParsedDiffFile["hunks"][number];
 export type DiffLine = DiffHunk["lines"][number];
 export type HighlightToken = NonNullable<DiffLine["tokens"]>[number];
 
-function normalizeCheckoutDiffCompare(compare: {
+export function normalizeCheckoutDiffCompare(compare: {
   mode: "uncommitted" | "base";
   baseRef?: string;
   ignoreWhitespace?: boolean;
@@ -34,10 +34,10 @@ function normalizeCheckoutDiffCompare(compare: {
   if (compare.mode === "uncommitted") {
     return { mode: "uncommitted", ignoreWhitespace };
   }
-  const trimmedBaseRef = compare.baseRef?.trim();
-  return trimmedBaseRef
-    ? { mode: "base", baseRef: trimmedBaseRef, ignoreWhitespace }
-    : { mode: "base", ignoreWhitespace };
+  const ref = compare.baseRef;
+  const baseRef =
+    ref?.startsWith("refs/heads/") || ref?.startsWith("refs/remotes/") ? ref : ref?.trim();
+  return baseRef ? { mode: "base", baseRef, ignoreWhitespace } : { mode: "base", ignoreWhitespace };
 }
 
 export function useCheckoutDiffQuery({

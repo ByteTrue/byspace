@@ -58,7 +58,7 @@ type BranchAutoName struct {
 // ported from branchNameFromRef: the short "origin/x" form can only be handled for origin, because
 // without the remote list "feature/x" is indistinguishable from "<remote>/x".
 func BranchNameFromRef(ref string) string {
-	trimmed := strings.TrimSpace(ref)
+	trimmed := NormalizeDiffBaseRef(ref)
 	if name, ok := strings.CutPrefix(trimmed, "refs/heads/"); ok {
 		return name
 	}
@@ -73,7 +73,7 @@ func BranchNameFromRef(ref string) string {
 
 // NormalizeBaseRefName is the display name recorded for a worktree's base.
 func NormalizeBaseRefName(input string) string {
-	return BranchNameFromRef(strings.TrimSpace(input))
+	return BranchNameFromRef(input)
 }
 
 // WorktreeMetadataPath is where the metadata lives for a worktree.

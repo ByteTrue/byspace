@@ -727,6 +727,7 @@ func (s *Server) handleWorkspaceMetadataPatch(ctx context.Context, sink frameSin
 	}
 	updated, err := s.commands().updateWorkspace(workspaceUpdateInput{
 		WorkspaceID: req.WorkspaceId, HasMetadata: true, Metadata: req.Patch,
+		accessCurrent: func() bool { return s.requestAccessCurrent(ctx) },
 	})
 	if err != nil {
 		message := err.Error()

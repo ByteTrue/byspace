@@ -248,6 +248,11 @@ func (intent *WorktreeIntent) Create(ctx context.Context, repoCwd, worktreesBase
 			// can instead start at HEAD or a private pull-request ref.
 			if intent.BaseRef != "" {
 				base, err := ResolveBranchRef(ctx, repoCwd, start)
+				// Older callers send origin/name. A literal local branch with
+				// that spelling still wins over the remote shorthand.
+				if errors.Is(err, errBranchNotFound) && strings.HasPrefix(start, "origin/") {
+					base, err = ResolveBranchRef(ctx, repoCwd, "refs/remotes/"+start)
+				}
 				if err != nil {
 					return err
 				}

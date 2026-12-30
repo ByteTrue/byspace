@@ -41,6 +41,13 @@ func (s *Server) requestSessionContext(ctx context.Context, sink frameSink) Sess
 	return s.sessionContextForSink(sink)
 }
 
+// Direct handler calls have no dispatch snapshot. An admitted request must
+// still hold its original grant even if the same permissions were restored.
+func (s *Server) requestAccessCurrent(ctx context.Context) bool {
+	session, captured := requestSessionContextFrom(ctx)
+	return !captured || s.accessCurrent(session)
+}
+
 // authorizationForSink returns the principal a connection acts as.
 //
 // A direct local connection is the owner: the user started this daemon and holds the machine,

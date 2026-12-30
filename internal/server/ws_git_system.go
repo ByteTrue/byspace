@@ -345,7 +345,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 				occupied := s.occupiedBranchesForCwd(ctx, root)
 				session := s.sessionContextForSink(sink)
 				principal := session.Principal()
-				if !principal.Authorization().AllowsRequest(msgType, raw) {
+				if !s.requestAccessCurrent(ctx) || !principal.Authorization().AllowsRequest(msgType, raw) {
 					return errors.New("permission denied")
 				}
 				if checker := s.newScopeChecker(principal.Scope()); checker != nil && !checker.allowsPath(root) {

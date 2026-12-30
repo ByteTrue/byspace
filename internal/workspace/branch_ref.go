@@ -24,6 +24,8 @@ func ValidateBranchName(ctx context.Context, cwd, name string) error {
 	return nil
 }
 
+var errBranchNotFound = errors.New("invalid reference")
+
 // ResolveBranchRef requires an exact match for a fully qualified ref.
 // A short name prefers a local branch, then a unique configured remote.
 func ResolveBranchRef(ctx context.Context, cwd, input string) (BranchRef, error) {
@@ -80,7 +82,7 @@ func ResolveBranchRef(ctx context.Context, cwd, input string) (BranchRef, error)
 	}
 	if found.Ref == "" {
 		if _, err := runGit(ctx, cwd, "show-ref", "--verify", candidates[0]); err != nil {
-			return BranchRef{}, fmt.Errorf("invalid reference %q: %w", input, err)
+			return BranchRef{}, fmt.Errorf("%w %q: %w", errBranchNotFound, input, err)
 		}
 		return BranchRef{}, fmt.Errorf("invalid reference %q", input)
 	}

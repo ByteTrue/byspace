@@ -14,12 +14,14 @@ func TestCheckoutBranchWorktreeDestinations(t *testing.T) {
 	const branch = "release/next"
 	const ref = "refs/heads/" + branch
 	for _, tc := range []struct {
-		name                             string
-		remotes                          []string
-		existing, occupied, brokenOrigin bool
-		refusal, upstream                string
+		name                                       string
+		remotes                                    []string
+		existing, occupied, brokenOrigin, uncached bool
+		refusal, upstream, alias                   string
 	}{
 		{name: "unique non-origin", remotes: []string{"fork"}, upstream: "refs/remotes/fork/" + branch},
+		{name: "uncached origin", remotes: []string{"origin"}, uncached: true, upstream: "refs/remotes/origin/" + branch},
+		{name: "dangling origin alias", remotes: []string{"origin"}, uncached: true, alias: "refs/heads/missing"},
 		{name: "unique origin", remotes: []string{"origin"}, upstream: "refs/remotes/origin/" + branch},
 		{name: "origin wins over another remote", remotes: []string{"origin", "fork"}},
 		{name: "existing local wins over origin", remotes: []string{"origin"}, existing: true},
@@ -47,11 +49,20 @@ func TestCheckoutBranchWorktreeDestinations(t *testing.T) {
 				bare := t.TempDir()
 				gitOutput(t, bare, "init", "--bare", "-b", "main")
 				gitOutput(t, root, "commit", "--allow-empty", "-m", "commit for "+name)
+				if tc.uncached {
+					gitOutput(t, root, "push", bare, "HEAD:"+ref)
+					gitOutput(t, root, "commit", "--allow-empty", "-m", "unrelated")
+				}
 				gitOutput(t, root, "remote", "add", name, bare)
-				gitOutput(t, root, "push", name, "HEAD:"+ref)
+				if !tc.uncached {
+					gitOutput(t, root, "push", name, "HEAD:"+ref)
+				}
 				if start == "" || name == "origin" && !tc.existing {
 					start = strings.TrimSpace(gitOutput(t, bare, "rev-parse", ref))
 				}
+			}
+			if tc.alias != "" {
+				gitOutput(t, root, "symbolic-ref", "refs/remotes/origin/"+branch, tc.alias)
 			}
 			if tc.brokenOrigin {
 				gitOutput(t, root, "remote", "add", "origin", filepath.Join(t.TempDir(), "missing"))
@@ -83,6 +94,9 @@ func TestCheckoutBranchWorktreeDestinations(t *testing.T) {
 			}
 			if got := strings.TrimSpace(gitOutput(t, root, "rev-parse", ref)); got != start {
 				t.Fatalf("branch at %s, want %s", got, start)
+			}
+			if tc.alias != "" && strings.TrimSpace(gitOutput(t, root, "symbolic-ref", "refs/remotes/origin/"+branch)) != tc.alias {
+				t.Fatal("checkout replaced a tracking alias")
 			}
 			if got := strings.TrimSpace(gitOutput(t, path, "for-each-ref", "--format=%(upstream)", ref)); got != tc.upstream {
 				t.Fatalf("upstream %q, want %q", got, tc.upstream)

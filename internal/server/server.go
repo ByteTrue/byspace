@@ -4903,9 +4903,13 @@ func newAgentID() string {
 // decides what a connection may receive; scoped sinks additionally get events and directory
 // entries filtered to their session scope.
 func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType string, payload any) error {
-	// Only snapshots and prompt-bearing events need ordered delivery. A blocked
+	// Protect workspace replies, snapshots and prompt-bearing events. A blocked
 	// subscription acknowledgement must not prevent its newly subscribed stream.
 	switch msgType {
+	case "workspace.metadata.patch.response", "workspace.base.get.response", "workspace.base.set.response", "checkout.switch_branch.response":
+		if session, ok := requestSessionContextFrom(ctx); ok && session.revoked != nil {
+			return s.sendAgentFrame(ctx, sink, msgType, payload)
+		}
 	case "agent.provider_subagents.list.response", "agent.provider_subagents.timeline.get.response", "agent.provider_subagents.update",
 		"agent.get.response", "agent.list.response", "agent.history.list.response", "agent.timeline.get.response",
 		"agent.wait_for_finish.response", "agent.create.response", "agent.cancel.response", "agent.resume.response",
