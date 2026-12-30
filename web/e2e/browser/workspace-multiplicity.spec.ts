@@ -112,6 +112,7 @@ test.describe("Workspace multiplicity creation flow", () => {
       const localOption = page.getByTestId("workspace-create-isolation-local");
       await expect(localOption).toBeVisible({ timeout: 30_000 });
       await expect(localOption).toHaveAttribute("aria-disabled", "true");
+      await expect(localOption).toContainText("Already open in another workspace");
       await localOption.click({ force: true });
       await expect(trigger).toContainText("New worktree");
 

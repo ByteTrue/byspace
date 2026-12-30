@@ -175,6 +175,7 @@ export interface HostPickerProps {
   onEnableBuiltInDaemon?: () => void;
   showActiveConnection?: boolean;
   onOpenHostSettings?: (serverId: string) => void;
+  roomy?: boolean;
   searchable?: boolean;
   title?: string;
   desktopPlacement?: ComboboxProps["desktopPlacement"];
@@ -198,6 +199,7 @@ export function HostPicker({
   onEnableBuiltInDaemon,
   showActiveConnection,
   onOpenHostSettings,
+  roomy,
   searchable,
   title,
   desktopPlacement = "bottom-start",
@@ -306,6 +308,7 @@ export function HostPicker({
         value={value}
         onSelect={handleSelect}
         renderOption={renderOption}
+        roomy={roomy}
         searchable={isSearchable}
         searchPlaceholder="Search hosts"
         title={title ?? "Host"}

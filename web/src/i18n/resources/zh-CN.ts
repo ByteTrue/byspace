@@ -1286,6 +1286,7 @@ export const zhCN: TranslationResources = {
       appName: "BySpace",
     },
     sections: {
+      archive: "归档",
       sessions: "历史",
       search: "搜索",
       schedules: "计划",
@@ -1453,7 +1454,8 @@ export const zhCN: TranslationResources = {
     create: "创建",
     isolation: {
       local: "本地",
-      localAlreadyOpen: "已打开",
+      projectDirectory: "项目目录",
+      localAlreadyOpen: "此目录已在另一个工作区中打开",
       worktree: "新建 worktree",
       existing: "已有 worktree",
       label: "隔离",

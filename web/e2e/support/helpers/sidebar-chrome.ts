@@ -9,25 +9,20 @@ export function pinnedSidebar(page: Page): Locator {
 }
 
 /**
- * A top-level sidebar destination: an icon in the top sidebar toolbar, an item inside the More
- * (`⋯`) overflow menu, or an icon button on the Workspaces header (New workspace, History).
+ * A top-level sidebar destination: an icon in the sidebar, an item inside the More
+ * (`⋯`) overflow menu, or the New workspace button.
  */
 export function topLevelNavItem(page: Page, testID: string): Locator {
   return page.locator(`[data-testid="${testID}"]:visible`).first();
 }
 
-const HEADER_NAV_TEST_IDS = new Set(["sidebar-global-new-workspace", "sidebar-sessions"]);
-
 /**
  * Ensures the More (`⋯`) overflow menu is open when the target item is not directly in the top
- * icon bar. Header items (`New workspace`, `History`) mount on the Workspaces header after the
- * first workspace list response and never live inside the More menu.
+ * icon bar. New workspace always has its own button when enabled.
  */
 export async function revealTopLevelNavItem(page: Page, testID: string): Promise<Locator> {
   const item = topLevelNavItem(page, testID);
-  const isCompactHistory =
-    testID === "sidebar-sessions" && (page.viewportSize()?.width ?? 1280) < 768;
-  if (HEADER_NAV_TEST_IDS.has(testID) && !isCompactHistory) {
+  if (testID === "sidebar-global-new-workspace") {
     await expect(item).toBeVisible({ timeout: 30_000 });
     return item;
   }

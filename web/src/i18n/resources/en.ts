@@ -1312,6 +1312,7 @@ export const en = {
       appName: "BySpace",
     },
     sections: {
+      archive: "Archive",
       sessions: "History",
       search: "Search",
       schedules: "Schedules",
@@ -1483,7 +1484,8 @@ export const en = {
     create: "Create",
     isolation: {
       local: "Local",
-      localAlreadyOpen: "Already open",
+      projectDirectory: "Project directory",
+      localAlreadyOpen: "Already open in another workspace",
       worktree: "New worktree",
       existing: "Existing worktree",
       label: "Isolation",

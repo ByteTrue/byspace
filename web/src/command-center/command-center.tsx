@@ -349,11 +349,13 @@ function useCommandCenterState(): CommandCenterState {
   const activeWorkspace = useActiveWorkspaceSelection();
   const hasWorkspace = activeWorkspace !== null;
   const tabs = useMemo(() => availableCommandCenterTabs({ hasWorkspace }), [hasWorkspace]);
-  const tab = resolveCommandCenterTab(scope === "files" ? "files" : requestedTab, tabs);
+  const archivedOnly = scope === "archived";
+  const tab = resolveCommandCenterTab(archivedOnly ? "workspaces" : requestedTab, tabs);
   const showBackground = false;
   const listsWorkspaces = tab === "all" || tab === "workspaces";
   const archivedSearch = useArchivedWorkspaceSearch(query, {
     enabled: open && listsWorkspaces,
+    requireQuery: !archivedOnly,
   });
   const workspaceRows = useWorkspaceRows(open, archivedSearch.workspaces);
   const currentWorkspaceId = activeWorkspace
@@ -396,6 +398,7 @@ function useCommandCenterState(): CommandCenterState {
             query,
             rankWorkspaces,
             workspaces: workspaceRows.active,
+            archivedOnly,
             archivedWorkspaces: workspaceRows.archived,
             archivedMatchedByHost: archivedSearch.matchedByHost,
             showBackground,
@@ -404,12 +407,15 @@ function useCommandCenterState(): CommandCenterState {
             files,
             titles: {
               recentWorkspaces: t("shell.commandCenter.recentWorkspaces"),
-              workspaces: t("shell.commandCenter.workspaces"),
+              workspaces: archivedOnly
+                ? t("sidebar.sections.archive")
+                : t("shell.commandCenter.workspaces"),
               files: t("shell.commandCenter.files"),
             },
           })
         : [],
     [
+      archivedOnly,
       archivedSearch.matchedByHost,
       currentWorkspaceId,
       files,
@@ -795,6 +801,9 @@ export function CommandCenter() {
       ?.scrollIntoView({ block: "nearest" });
   }, [activeId, state.open]);
 
+  const ScopeIcon = state.scope === "archived" ? Archive : Folder;
+  const scopeLabel =
+    state.scope === "archived" ? t("sidebar.sections.archive") : t("shell.commandCenter.files");
   const hasFiles = state.tabs.includes("files");
   let placeholder = hasFiles
     ? t("shell.commandCenter.placeholder")
@@ -827,18 +836,17 @@ export function CommandCenter() {
         data-testid="command-center-panel"
       >
         <div className="relative flex items-center gap-1" data-testid="command-center-header">
-          {state.scope === "files" ? (
+          {state.scope ? (
             <Button
               variant="secondary"
               size="xs"
               type="button"
               onClick={state.clearScope}
-              aria-label={t("shell.commandCenter.files")}
-              data-testid="command-center-files-scope"
+              data-testid={`command-center-${state.scope}-scope`}
               className="mt-1 ml-1"
             >
-              <Folder className="size-3.5 text-muted-foreground" />
-              {t("shell.commandCenter.files")}
+              <ScopeIcon className="size-3.5 text-muted-foreground" />
+              {scopeLabel}
               <X className="size-3 text-muted-foreground" />
             </Button>
           ) : null}

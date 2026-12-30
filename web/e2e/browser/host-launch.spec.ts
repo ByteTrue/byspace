@@ -1,10 +1,10 @@
 import { buildHostWorkspaceRoute, buildHostRootRoute } from "@/utils/host-routes";
 import { createMockIdleAgent } from "../support/helpers/archive-tab";
 import { openCompactSettings } from "../support/helpers/settings";
-import { seedWorkspace } from "../support/helpers/seed-connection";
+import { connectSeedConnection, seedWorkspace } from "../support/helpers/seed-connection";
 import { waitForConfirm } from "../support/helpers/confirm-dialog";
 import { expect, test } from "../support/fixtures";
-import { wsRoutePatternForPort } from "../support/helpers/daemon-port";
+import { getE2EDaemonPort, wsRoutePatternForPort } from "../support/helpers/daemon-port";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { getServerId } from "../support/helpers/server-id";
 import { seedVisitHosts } from "../support/helpers/settings-visit";
@@ -114,5 +114,46 @@ test("dirty Back can be refused before accepting only the latest notification", 
     await expect(page.getByTestId("confirm-dialog")).toHaveCount(0);
   } finally {
     await workspace.cleanup();
+  }
+});
+
+test("a late Host A directory cannot occupy the same named Project on Host B", async ({ page }) => {
+  const primary = await seedWorkspace({ repoPrefix: "late-host-" });
+  const remote = await startIsolatedHostDaemon("late-host-b");
+  const secondary = await connectSeedConnection({ port: remote.port });
+  try {
+    // Same path and name. Only Host A owns a Workspace on this branch.
+    const { project } = await secondary.workspaceGit.addProject(primary.repoPath);
+    expect(project?.projectDisplayName).toBe(primary.projectDisplayName);
+    let release: (() => void) | undefined;
+    await page.routeWebSocket(wsRoutePatternForPort(getE2EDaemonPort()), (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        if (String(message).includes('"workspace.list.response"') && !release) {
+          release = () => socket.send(message);
+        } else socket.send(message);
+      });
+    });
+    await seedVisitHosts(page, remote);
+    await page.goto(`/new?serverId=${getServerId()}`);
+    await expect.poll(() => Boolean(release)).toBe(true);
+    const host = page.getByTestId("host-picker-trigger");
+    await host.click();
+    await page.getByTestId(`new-workspace-host-picker-option-${remote.serverId}`).click();
+    const isolation = page.getByTestId("workspace-create-isolation-trigger");
+    await expect(isolation).toContainText("Project directory");
+    release?.();
+    await expect(
+      page.getByTestId(`sidebar-workspace-row-${getServerId()}:${primary.workspaceId}`),
+    ).toBeVisible();
+    await expect(host).toContainText("Host B");
+    await expect(page.getByTestId("new-workspace-project-picker-trigger")).toContainText(
+      primary.projectDisplayName,
+    );
+    await expect(isolation).toContainText("Project directory");
+  } finally {
+    await secondary.close();
+    await remote.close();
+    await primary.cleanup();
   }
 });

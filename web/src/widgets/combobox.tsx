@@ -67,6 +67,8 @@ export interface ComboboxProps {
   title?: string;
   /** A header row (back, leading, title, actions, search) above the list. */
   header?: SheetHeader;
+  /** Use taller menu rows on desktop and a bottom sheet on compact screens. */
+  roomy?: boolean;
   mobileChildrenScrollEnabled?: boolean;
   /** Let custom desktop children own scrolling, for example a virtualized list. */
   desktopChildrenScrollEnabled?: boolean;
@@ -437,6 +439,10 @@ interface ListOpenChangeDetails {
   event: Event | undefined;
 }
 
+function isDrawerList(isMobile: boolean, roomy?: boolean) {
+  return isMobile && roomy === true;
+}
+
 export function Combobox({
   options,
   value,
@@ -455,6 +461,7 @@ export function Combobox({
   customValueKind,
   title,
   header,
+  roomy,
   mobileChildrenScrollEnabled = true,
   desktopChildrenScrollEnabled = true,
   mobileChildrenContentClassName,
@@ -473,6 +480,7 @@ export function Combobox({
 }: ComboboxProps): ReactElement | null {
   const { t } = useTranslation();
   const isMobile = useIsCompactFormFactor();
+  const drawer = isDrawerList(isMobile, roomy);
   const { isOpen, searchQuery, setQuery, handleClose, handleRootOpenChange } = useComboboxOpenState(
     { open, onOpenChange, onSearchQueryChange },
   );
@@ -638,6 +646,7 @@ export function Combobox({
 
   return (
     <ComboboxRoot
+      inline={drawer}
       items={visibleOptions}
       filter={null}
       open={isOpen}
@@ -652,6 +661,9 @@ export function Combobox({
       autoHighlight={!remoteSearchPending}
     >
       <ListPopup
+        roomy={roomy}
+        drawer={drawer}
+        onOpenChange={handleRootOpenChange}
         open={isOpen}
         isMobile={isMobile}
         anchorRef={anchorRef}
@@ -676,6 +688,9 @@ export function Combobox({
 }
 
 function ListPopup({
+  roomy,
+  drawer,
+  onOpenChange,
   open,
   isMobile,
   anchorRef,
@@ -695,6 +710,9 @@ function ListPopup({
   footer,
   onInputKeyDownCapture,
 }: {
+  roomy?: boolean;
+  drawer: boolean;
+  onOpenChange: (open: boolean) => void;
   open: boolean;
   isMobile: boolean;
   anchorRef: RefObject<HTMLElement | null>;
@@ -719,19 +737,8 @@ function ListPopup({
   // In a Radix dialog the list portals into it: the dialog traps focus, takes pointer events from
   // everything outside it and closes on a press outside, so a list in <body> could not be used.
   const container = anchorRef.current?.closest<HTMLElement>('[role="dialog"]') ?? undefined;
-  return (
-    <ComboboxContent
-      anchor={anchorRef}
-      container={container}
-      side={placement === "top-start" ? "top" : "bottom"}
-      align={placement === "bottom-end" ? "end" : "start"}
-      // The phone layout keeps the test id its drawer had. A list still closing has none, so it
-      // is not mistaken for the next one opening.
-      data-testid={open ? listTestId(isMobile) : undefined}
-      style={isMobile ? undefined : frameStyle}
-      // A phone has room for one list across the screen, as its drawer was.
-      className={cn("flex flex-col", isMobile && "w-(--available-width) max-w-none")}
-    >
+  const content = (
+    <>
       {header ? (
         <div className="px-2 pt-2">
           <HeaderRow header={header} title={title} />
@@ -774,6 +781,43 @@ function ListPopup({
         )}
       </ComboboxList>
       {footer ? <div className="shrink-0 border-t">{footer}</div> : null}
+    </>
+  );
+  if (drawer) {
+    return (
+      <Drawer open={open} onOpenChange={onOpenChange}>
+        <DrawerContent
+          aria-describedby={undefined}
+          data-testid={open ? listTestId(true) : undefined}
+          className="h-[60dvh] [&_[data-slot=combobox-item]]:min-h-11 [&_[data-slot=combobox-item]]:px-3 [&_[data-slot=combobox-item]]:pr-8"
+        >
+          <DrawerHeader className="px-6 py-2">
+            <DrawerTitle className="text-left text-sm font-medium">{title}</DrawerTitle>
+          </DrawerHeader>
+          {content}
+        </DrawerContent>
+      </Drawer>
+    );
+  }
+  return (
+    <ComboboxContent
+      anchor={anchorRef}
+      container={container}
+      side={placement === "top-start" ? "top" : "bottom"}
+      align={placement === "bottom-end" ? "end" : "start"}
+      // The phone layout keeps the test id its drawer had. A list still closing has none, so it
+      // is not mistaken for the next one opening.
+      data-testid={open ? listTestId(isMobile) : undefined}
+      style={isMobile ? undefined : frameStyle}
+      // A phone has room for one list across the screen, as its drawer was.
+      className={cn(
+        "flex flex-col",
+        roomy &&
+          "[&_[data-slot=combobox-item]]:min-h-9 [&_[data-slot=combobox-item]]:px-3 [&_[data-slot=combobox-item]]:pr-8 [&_[data-slot=combobox-item]]:py-2 *:data-[slot=input-group]:h-10",
+        isMobile && "w-(--available-width) max-w-none",
+      )}
+    >
+      {content}
     </ComboboxContent>
   );
 }

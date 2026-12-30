@@ -5,21 +5,15 @@ export const BUILTIN_SIDEBAR_NAV_IDS = [
   "history",
   "add-project",
   "search",
-  "schedules",
   "hosts",
+  "schedules",
   "import-session",
   "help",
   "settings",
 ] as const;
 export type BuiltinSidebarNavId = (typeof BUILTIN_SIDEBAR_NAV_IDS)[number];
 
-/**
- * The items the Workspaces header carries as its own icon buttons.
- *
- * They are still builtins — same labels, same routes, same visibility switches — but their place
- * is fixed by the surface that draws them rather than by the nav rows' order, so the Sidebar
- * section in Appearance offers no Move up/down or compact toggle for them.
- */
+// Fixed actions retain visibility preferences but have no relative position in the menu.
 export const HEADER_SIDEBAR_NAV_IDS = ["new-workspace", "history"] as const;
 export type HeaderSidebarNavId = (typeof HEADER_SIDEBAR_NAV_IDS)[number];
 
@@ -27,21 +21,11 @@ export function isHeaderSidebarNavId(id: BuiltinSidebarNavId): id is HeaderSideb
   return (HEADER_SIDEBAR_NAV_IDS as readonly string[]).includes(id);
 }
 
-/**
- * The entries drawn in the top sidebar region above the workspace list, in the user's stored order.
- *
- * New workspace + History live on the Workspaces header, so neither is in the top region or
- * reorderable among them.
- */
 export function isMenuSidebarNavId(id: BuiltinSidebarNavId): boolean {
   return !isHeaderSidebarNavId(id);
 }
 
-/**
- * Items that default to being folded into the right-pinned "More" (`⋯`) overflow menu
- * (`compact: false`) rather than directly in the top icon toolbar (`compact: true`).
- */
-export const DEFAULT_OVERFLOW_SIDEBAR_NAV_IDS = ["schedules", "import-session", "help"] as const;
+export const DEFAULT_OVERFLOW_SIDEBAR_NAV_IDS = ["import-session"] as const;
 
 export function defaultSidebarNavItemCompact(id: BuiltinSidebarNavId): boolean {
   return !(DEFAULT_OVERFLOW_SIDEBAR_NAV_IDS as readonly string[]).includes(id);

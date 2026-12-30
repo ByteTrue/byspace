@@ -27,7 +27,7 @@ export interface CommandCenterSectionsInput {
   query: string;
   rankWorkspaces: WorkspaceRanker;
   workspaces: readonly CommandCenterWorkspaceResult[];
-  /** Archived workspaces the host found for the query. Empty without a query. */
+  archivedOnly?: boolean;
   archivedWorkspaces: readonly CommandCenterWorkspaceResult[];
   /**
    * The host matched the archived workspaces for this exact query. Its search forgives typos,
@@ -67,12 +67,13 @@ function workspacesSection(input: CommandCenterSectionsInput): CommandCenterResu
     input.query.trim() || input.showBackground
       ? input.workspaces
       : input.workspaces.filter((workspace) => !workspace.background);
-  const active = input.rankWorkspaces(listed, input.query);
-  const archived = input.query.trim()
-    ? input.rankWorkspaces(input.archivedWorkspaces, input.query, {
-        keepUnmatched: input.archivedMatchedByHost,
-      })
-    : [];
+  const active = input.archivedOnly ? [] : input.rankWorkspaces(listed, input.query);
+  const archived =
+    input.archivedOnly || input.query.trim()
+      ? input.rankWorkspaces(input.archivedWorkspaces, input.query, {
+          keepUnmatched: input.archivedMatchedByHost,
+        })
+      : [];
   return {
     id: "workspaces",
     band: PINNED_SECTION_BAND,

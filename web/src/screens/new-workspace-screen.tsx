@@ -14,6 +14,8 @@ import {
   FolderPlus,
   GitBranch,
   GitPullRequest,
+  Import,
+  Server,
 } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";
 import { useCompactTimeAgo } from "@/hooks/use-compact-time-ago";
@@ -24,11 +26,13 @@ import { KeyboardTranslateView } from "@/keyboard/translate-view";
 import { FileDropZone } from "@/attachments/file-drop/file-drop-zone";
 import { splitComposerAttachmentsForSubmit } from "@/composer/attachments/submit";
 import { HostStatusDot } from "@/hosts/host-status-dot";
+import { router } from "@/platform/navigation";
+import { buildSettingsAddHostRoute } from "@/utils/host-routes";
 import { HostPicker } from "@/hosts/host-picker";
 import { ProjectIconView } from "@/projects/project-icon-view";
 import { Combobox, ComboboxItem } from "@/widgets/combobox";
 import type { ComboboxOption as ComboboxOptionType, ComboboxProps } from "@/widgets/combobox";
-import { NewWorkspaceFieldTrigger } from "@/screens/new-workspace/field-trigger";
+import { NewWorkspaceFieldTrigger } from "@/new-workspace-launch/field-trigger";
 import { Shortcut } from "@/widgets/shortcut";
 import { Input } from "@/ui/input";
 import { Field, FieldLabel } from "@/ui/field";
@@ -166,6 +170,7 @@ import { useNewWorkspaceScreenPresence } from "@/screens/new-workspace/screen-pr
 import { resolveTerminalTheme, terminalDefaultColors } from "@/appearance/terminal-theme";
 import { useThemeObject, withTheme } from "@/app/theme-object";
 
+const noProjectIcon = <Folder strokeDasharray="4 3" className="size-4 text-muted-foreground" />;
 const ThemedFolderPlus = withTheme(FolderPlus);
 const foregroundMutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const addProjectIcon = (
@@ -263,7 +268,9 @@ const CONTENT_WIDTH_STYLE: CSSProperties = { maxWidth: MAX_CONTENT_WIDTH };
 
 function MetaFieldValue({ value }: { label: string; value: string }) {
   return (
-    <span className="min-w-0 flex-1 truncate text-left text-sm text-muted-foreground">{value}</span>
+    <span className="min-w-0 flex-1 truncate text-left text-sm md:text-muted-foreground">
+      {value}
+    </span>
   );
 }
 
@@ -852,6 +859,7 @@ function NewWorkspaceProjectPickerOption({
     return (
       <ComboboxItem
         testID="new-workspace-no-project"
+        leadingSlot={noProjectIcon}
         label={option.label}
         selected={selected}
         active={active}
@@ -1075,7 +1083,7 @@ function isolationLabel(t: TFunction, isolation: IsolationChoice): string {
   if (isolation === "existing") return t("newWorkspace.isolation.existing");
   return isolation === "worktree"
     ? t("newWorkspace.isolation.worktree")
-    : t("newWorkspace.isolation.local");
+    : t("newWorkspace.isolation.projectDirectory");
 }
 
 function checkoutRequestOrExplain(
@@ -1199,6 +1207,7 @@ function buildOccupiedCheckoutBranches(input: {
 }
 
 function buildIsolationOptions(input: {
+  directory: string | null;
   t: TFunction;
   canCreateWorktree: boolean;
   canSelectLocal: boolean;
@@ -1208,7 +1217,7 @@ function buildIsolationOptions(input: {
     id: "local",
     label: isolationLabel(input.t, "local"),
     ...(input.canSelectLocal
-      ? {}
+      ? { description: input.directory ?? undefined }
       : {
           disabled: true,
           description: input.t("newWorkspace.isolation.localAlreadyOpen"),
@@ -2052,6 +2061,10 @@ interface HostControlProps {
   tooltipText: string;
 }
 
+function openAddHost() {
+  router.push(buildSettingsAddHostRoute(Date.now()));
+}
+
 function NewWorkspaceHostControl(props: HostControlProps): ReactElement {
   const { t } = useTranslation();
   const {
@@ -2063,6 +2076,14 @@ function NewWorkspaceHostControl(props: HostControlProps): ReactElement {
     tooltipText,
   } = props;
 
+  const hostIcon = (
+    <span className="relative flex size-4 shrink-0 items-center justify-center">
+      <Server className="text-muted-foreground" />
+      <span className="absolute -right-0.5 -bottom-0.5 flex">
+        <HostStatusDot serverId={host.selectedServerId} />
+      </span>
+    </span>
+  );
   return (
     <div className={desktopControlClassName}>
       <HostPicker
@@ -2073,9 +2094,14 @@ function NewWorkspaceHostControl(props: HostControlProps): ReactElement {
         onOpenChange={host.onOpenChange}
         anchorRef={host.anchorRef}
         searchable={false}
-        title="Host"
+        title={t("newWorkspace.fields.host")}
         desktopPlacement="bottom-start"
-        desktopMinWidth={200}
+        desktopMinWidth={320}
+        roomy
+        showActiveConnection
+        includeAddHost
+        onAddHost={openAddHost}
+        addHostTestID="new-workspace-host-picker-add-host"
         hostOptionTestID={newWorkspaceHostOptionTestID}
       >
         <Tooltip>
@@ -2090,9 +2116,7 @@ function NewWorkspaceHostControl(props: HostControlProps): ReactElement {
               chevron={metaChevron}
               testID="host-picker-trigger"
             >
-              <span className="flex size-4 shrink-0 items-center justify-center">
-                <HostStatusDot serverId={host.selectedServerId} />
-              </span>
+              {hostIcon}
               <MetaFieldValue label={t("newWorkspace.fields.host")} value={selectedHostLabel} />
             </NewWorkspaceFieldTrigger>
           </TooltipTrigger>
@@ -2123,8 +2147,6 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
   const systemHosts = host.systemHosts ?? host.allHosts;
   const selectedHostLabel =
     systemHosts.find((h) => h.serverId === host.selectedServerId)?.label ?? "Host";
-  const showHostControl =
-    systemHosts.length > 1 || (systemHosts.length === 1 && !project.selectedProject);
   const isolationTriggerLabel = isolationLabel(t, isolation.choice);
   const worktreeAnchorRef = useRef<HTMLButtonElement>(null);
   const [worktreePickerOpen, setWorktreePickerOpen] = useState(false);
@@ -2196,6 +2218,7 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
         iconSize={theme.iconSize.sm}
       />
       <Combobox
+        roomy
         options={project.options}
         value={project.selectedOptionId}
         onSelect={project.onSelect}
@@ -2214,7 +2237,7 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
     </div>
   );
 
-  const hostControl = showHostControl ? (
+  const hostControl = (
     <NewWorkspaceHostControl
       desktopControlClassName={desktopControlClassName}
       host={host}
@@ -2223,7 +2246,7 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
       badgeClassName={badgeClassName}
       tooltipText={t("newWorkspace.tooltips.host")}
     />
-  ) : null;
+  );
 
   const isolationControl = isolation.canCreateWorktree ? (
     <div className={desktopControlClassName}>
@@ -2239,6 +2262,8 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
         iconSize={theme.iconSize.sm}
       />
       <Combobox
+        roomy
+        searchable={false}
         options={isolation.options}
         value={isolation.choice}
         onSelect={isolation.onSelect}
@@ -2246,6 +2271,7 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
         open={isolation.openState}
         onOpenChange={isolation.onOpenChange}
         desktopPlacement="bottom-start"
+        desktopMinWidth={280}
         anchorRef={isolation.anchorRef}
         renderOption={isolation.renderOption}
       />
@@ -2266,6 +2292,7 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
           iconSize={theme.iconSize.sm}
         />
         <Combobox
+          roomy
           options={worktreeOptions}
           value={selectedExistingWorktree.path}
           onSelect={handleSelectWorktreeOption}
@@ -2342,14 +2369,7 @@ function useNewWorkspaceFormStack(input: NewWorkspaceFormStackInput): ReactEleme
     />
   );
 
-  const reservedControl = (
-    <Field aria-hidden="true" className="invisible">
-      <FieldLabel>{t("newWorkspace.fields.base")}</FieldLabel>
-      <Button size="lg" disabled tabIndex={-1}>
-        {t("newWorkspace.fields.base")}
-      </Button>
-    </Field>
-  );
+  const reservedControl = <div aria-hidden="true" className="h-14" />;
   return renderNewWorkspaceFormStackLayout({
     reservedControl,
     isCompact,
@@ -2365,15 +2385,15 @@ function renderNewWorkspaceFormStackLayout(input: {
   reservedControl: ReactElement;
   isCompact: boolean;
   projectControl: ReactElement;
-  hostControl: ReactElement | null;
+  hostControl: ReactElement;
   isolationControl: ReactElement | null;
   baseControl: ReactElement | null;
   launchControl: ReactElement;
 }): ReactElement {
   return input.isCompact ? (
-    <div data-testid="new-workspace-ref-picker-row" className="mb-4 flex flex-col gap-2 px-4">
+    <div data-testid="new-workspace-ref-picker-row" className="mb-9 flex flex-col gap-2 px-4">
       <FormRow>{input.projectControl}</FormRow>
-      {input.hostControl ? <FormRow>{input.hostControl}</FormRow> : null}
+      <FormRow>{input.hostControl}</FormRow>
       {input.isolationControl ? <FormRow>{input.isolationControl}</FormRow> : null}
       {input.baseControl ? <FormRow>{input.baseControl}</FormRow> : null}
       <FormRow>{input.launchControl}</FormRow>
@@ -2426,7 +2446,15 @@ interface NewWorkspaceImportButtonProps {
 function NewWorkspaceImportButton({ onOpen, disabled, testID }: NewWorkspaceImportButtonProps) {
   const { t } = useTranslation();
   return (
-    <Button variant="ghost" size="sm" data-testid={testID} onClick={onOpen} disabled={disabled}>
+    <Button
+      variant="ghost"
+      className="rounded-full font-normal text-muted-foreground md:border"
+      size="sm"
+      data-testid={testID}
+      onClick={onOpen}
+      disabled={disabled}
+    >
+      <Import />
       {t("importSession.title")}
     </Button>
   );
@@ -2835,12 +2863,13 @@ export function NewWorkspaceScreen({
   const isolationOptions = useMemo<ComboboxOptionType[]>(
     () =>
       buildIsolationOptions({
+        directory: selectedSourceDirectory,
         t,
         canCreateWorktree,
         canSelectLocal,
         hasExistingWorktrees: existingWorktrees.length > 0,
       }),
-    [canCreateWorktree, canSelectLocal, existingWorktrees.length, t],
+    [canCreateWorktree, canSelectLocal, existingWorktrees.length, selectedSourceDirectory, t],
   );
 
   const handleSelectIsolationOption = useCallback(
