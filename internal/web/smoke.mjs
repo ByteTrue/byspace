@@ -41,7 +41,7 @@ try {
       "--disable-background-networking",
       "--disable-component-update",
       "--no-first-run",
-      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+      "--host-resolver-rules=MAP localhost 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
       "--proxy-server=http://127.0.0.1:9",
     ],
   });
@@ -51,14 +51,17 @@ try {
     serviceWorkers: "block",
   });
   let blocked = 0;
+  let attempts = 0;
   await context.route("**/*", (route) => {
     if (new URL(route.request().url()).origin === origin) return route.continue();
     blocked++;
     return route.abort();
   });
   await context.routeWebSocket(/.*/, (socket) => {
-    if (new URL(socket.url()).origin === origin.replace("http:", "ws:"))
+    if (new URL(socket.url()).origin === origin.replace("http:", "ws:")) {
+      attempts++;
       return void socket.connectToServer();
+    }
     blocked++;
     return socket.close();
   });
@@ -68,7 +71,19 @@ try {
   invoke("daemon", "config", "set", "features.webUi.enabled", "true");
   const replacement = invoke("daemon", "restart");
   assert.equal(replacement.supervisorPid, started.pid);
-  origin = "http://" + replacement.listen;
+  origin = "http://" + replacement.listen.replace("127.0.0.1", "localhost");
+  page.setDefaultTimeout(15000);
+  async function record(name, status) {
+    await page.screenshot({ path: path.join(output, name + ".png") });
+    records.push({
+      name,
+      status,
+      title: await page.title(),
+      text: (await page.locator("body").innerText()).slice(0, 500),
+      attempts,
+      blocked,
+    });
+  }
   for (const [name, target] of [
     ["enabled", "/"],
     ["deep-link", "/h/example/agent/123"],
@@ -76,19 +91,27 @@ try {
   ]) {
     const response = target ? await page.goto(origin + target) : await page.reload();
     assert.equal(response.status(), 200);
+    const direct = page.getByTestId("welcome-direct-connection");
     try {
-      await page
-        .getByText(/Invite required|Only invited accounts/i)
-        .first()
-        .waitFor({ timeout: 45000 });
+      await direct.waitFor();
     } finally {
-      await page.screenshot({ path: path.join(output, name + ".png") });
-      records.push({
-        name,
-        status: response.status(),
-        title: await page.title(),
-        text: (await page.locator("body").innerText()).slice(0, 500),
-      });
+      await record(name, response.status());
+    }
+    if (name === "enabled") {
+      assert(attempts > 0, "The Expo client must try the embedded Daemon");
+      const before = attempts;
+      await direct.click();
+      await page.getByTestId("direct-host-input").fill(new URL(origin).hostname);
+      await page.getByTestId("direct-port-input").fill(new URL(origin).port);
+      const ssl = page.getByRole("checkbox", { name: "Use SSL", exact: true });
+      if (await ssl.isChecked()) await ssl.press("Space");
+      await page.getByTestId("direct-host-submit").click();
+      try {
+        await page.getByText(/Invite required|Only invited accounts/i).first().waitFor();
+        assert(attempts > before, "The direct form must contact the embedded Daemon");
+      } finally {
+        await record("authorization", response.status());
+      }
     }
   }
   records.push({ blocked });
