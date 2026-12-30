@@ -17,6 +17,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/local"
 	"github.com/ByteTrue/byspace/internal/relay"
+	"github.com/ByteTrue/byspace/internal/terminal"
 )
 
 type result = map[string]any
@@ -29,7 +30,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		_, err := io.WriteString(stdout, usage)
 		return err
 	}
-	if len(args) == 2 && (args[0] == "__worker" || args[0] == "__supervise") {
+	if len(args) == 2 && (args[0] == "__pty" || args[0] == "__worker" || args[0] == "__supervise") {
 		home, err := local.Home(args[1])
 		if err != nil {
 			return err
@@ -38,6 +39,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 		switch args[0] {
+		case "__pty":
+			return terminal.Serve(home)
 		case "__worker":
 			return daemon.ServeWorker(ctx, home, os.Stdin, stdout)
 		case "__supervise":
@@ -72,6 +75,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 type options struct {
 	behavior        string
 	noWait          bool
+	refresh         bool
+	agent           string
 	stdin, remove   bool
 	force           bool
 	access          map[string]string
@@ -89,6 +94,17 @@ func parse(args []string) (options, error) {
 		a := args[0]
 		args = args[1:]
 		switch a {
+		case "--cwd", "--workspace", "--profile", "--name", "--start", "--end":
+			if len(o.args) == 0 || o.args[0] != "terminal" || len(args) == 0 {
+				return o, errors.New("INVALID_OPTIONS: invalid terminal option")
+			}
+			o.args = append(o.args, a, args[0])
+			args = args[1:]
+		case "--all", "--literal", "-l", "-S", "--scrollback", "--ansi":
+			if len(o.args) == 0 || o.args[0] != "terminal" {
+				return o, errors.New("INVALID_OPTIONS: unexpected terminal flag")
+			}
+			o.args = append(o.args, a)
 		case "--account", "--add-device", "--expires", "--role":
 			if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
 				return o, errors.New("INVALID_OPTIONS: missing access option value")
@@ -110,6 +126,14 @@ func parse(args []string) (options, error) {
 			o.behavior, args = args[0], args[1:]
 		case "--no-wait":
 			o.noWait = true
+		case "--refresh":
+			o.refresh = true
+		case "--agent":
+			if len(args) == 0 || args[0] == "" {
+				return o, errors.New("INVALID_OPTIONS: --agent requires an id")
+			}
+			o.agent = args[0]
+			args = args[1:]
 		case "--stdin":
 			o.stdin = true
 		case "--remove":
@@ -156,6 +180,9 @@ func parse(args []string) (options, error) {
 	}
 	if (o.noWait || o.behavior != "") && o.cmd != "agent" {
 		return o, errors.New("INVALID_OPTIONS: expected agent command")
+	}
+	if (o.refresh || o.agent != "") && o.cmd != "usage" {
+		return o, errors.New("INVALID_OPTIONS: usage option outside usage")
 	}
 	if len(o.access) > 0 && (o.cmd != "access" || len(o.args) != 1 || o.args[0] != "invite") {
 		return o, errors.New("INVALID_OPTIONS: access options require access invite")
@@ -223,6 +250,9 @@ func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
+	if o.cmd == "terminal" {
+		return runTerminal(ctx, o)
+	}
 	if o.cmd == "agent" && len(o.args) == 1 && o.args[0] == "ls" {
 		return daemon.Access(ctx, o.home, daemon.AccessRequest{Type: "fetch_agents_request"})
 	}
@@ -240,6 +270,9 @@ func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
 	}
 	if o.cmd == "project" && len(o.args) == 1 && o.args[0] == "ls" {
 		return daemon.Access(ctx, o.home, daemon.AccessRequest{Type: "project.list.request"})
+	}
+	if o.cmd == "usage" {
+		return listUsage(ctx, o)
 	}
 	if o.cmd == "access" {
 		return access(ctx, o)

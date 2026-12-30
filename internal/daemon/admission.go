@@ -220,6 +220,7 @@ func (a *access) authenticate(ws *sessionSocket, upgrade string, private bool) {
 	json.Unmarshal(h.Capabilities["frame_codecs"], &codecs)
 	ws.codec = slices.Contains(codecs, "deflate-raw")
 	ws.chunks = h.has("binary_chunking_v1")
+	ws.replay = h.has("terminal_chunked_replay")
 	p, reason := a.admit(ws, h, upgrade, private)
 	if reason != "" {
 		reject(ws, h, reason)

@@ -76,6 +76,10 @@ func (s *sessionSocket) readSession(v any) error {
 			data = b
 			break
 		}
+		if data == nil && len(b) >= 2 && len(b) <= sessionLimit && (b[0] == 2 || b[0] == 3) {
+			s.terminalFrame = b
+			return nil
+		}
 		if len(b) <= 4 || b[0] != 0x31 || b[1] != 1 || b[2] != 0 || b[3] > 7 {
 			return badRecord
 		}

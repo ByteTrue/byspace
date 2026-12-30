@@ -18,7 +18,17 @@ const usage = `BySpace
   byspace daemon config set <path> <value> [--string]
   byspace daemon config unset <path>
   byspace daemon set-password [--stdin | --remove]
+  byspace terminal create [--workspace id | --cwd dir] [--profile id] [--name name]
+  byspace terminal ls [--workspace id | --cwd dir | --all]
+  byspace terminal capture <id> [--start n] [--end n] [--ansi]
+  byspace terminal send-keys <id> [--literal] <keys...>
+  byspace terminal kill <id>
   byspace provider login codex              Sign in with the installed Codex CLI
+  byspace usage [ls] [--agent <id>] [--refresh]
+  byspace usage inspect <report-id> [--refresh]
+    Usage is opt-in. Set daemon.usage.sources to a JSON array of source IDs
+    and reload. Installed codex, omp, muse and agy use isolated BySpace profiles
+    (IDs codex, omp, muse, antigravity). Remove an ID and reload to revoke.
   byspace agent ls                          List active agents
   byspace agent inspect <id>                Show agent status and usage
   byspace agent send <id> <prompt> [--behavior interrupt|queue|steer] [--no-wait]
@@ -44,10 +54,31 @@ run byspace daemon config set features.webUi.enabled true and start or restart.
 `
 
 func printResult(w io.Writer, o options, out result) error {
+	if o.cmd == "usage" {
+		return printUsage(w, o, out)
+	}
 	if o.json {
 		return json.NewEncoder(w).Encode(out)
 	}
 	switch o.cmd {
+	case "terminal":
+		if lines, ok := out["lines"].([]any); ok {
+			for _, line := range lines {
+				fmt.Fprintln(w, line)
+			}
+			return nil
+		}
+		if terms, ok := out["terminals"].([]any); ok {
+			for _, v := range terms {
+				t := v.(result)
+				fmt.Fprintln(w, t["id"], t["name"], t["cwd"])
+			}
+			return nil
+		}
+		if id, ok := out["id"].(string); ok {
+			fmt.Fprintln(w, id)
+		}
+		return nil
 	case "onboard", "start":
 		label := "Started"
 		if out["action"] == "already_running" {

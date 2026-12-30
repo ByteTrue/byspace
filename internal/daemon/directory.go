@@ -176,6 +176,13 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 		d.releaseTreePin()
 	}
 	d.createdDir = ""
+	// Both archive paths commit record-scoped removals. Shared worktrees
+	// can contain other active workspaces with independent terminal owners.
+	for _, change := range d.changes {
+		if change["kind"] == "remove" {
+			a.archiveTerminals(change["id"].(string))
+		}
+	}
 	if d.disposeTree != nil {
 		if err := d.disposeTree(); err != nil {
 			out["directoryLeftBehind"] = result{"path": d.treePath, "reason": err.Error()}
