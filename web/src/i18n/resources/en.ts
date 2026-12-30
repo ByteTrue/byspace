@@ -1779,6 +1779,7 @@ export const en = {
       expired: "Invite expired",
       createNew: "Create new invite",
       createFailed: "Could not create the invite",
+      interrupted: "The connection was interrupted. Check Shared access before creating another invite.",
       noLink: "The host's address changed while the invite was created. Try again.",
     },
     access: {

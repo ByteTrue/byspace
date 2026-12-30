@@ -1013,7 +1013,10 @@ function renderDetailPane(view: SettingsView, content: ReactNode) {
     isWideDetail ? "max-w-[1040px]" : "max-w-[720px]",
   );
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
+    <div
+      key={view.kind === "host" && view.section === "devices" ? view.serverId : undefined}
+      className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]"
+    >
       <div className={detailContainerClass}>{content}</div>
     </div>
   );
