@@ -230,7 +230,11 @@ func ProviderCommandForLaunch(cfg LaunchConfig) (ProviderSpec, string, []string,
 	if _, err := effectiveOptions(spec, p.config, cfg.ProviderOptions); err != nil {
 		return spec, "", nil, err
 	}
-	return spec, p.command(cfg), argv, nil
+	command := p.command(cfg)
+	if invalidExecutable(command) {
+		return spec, "", nil, fmt.Errorf("providers.%s.command: invalid executable override", spec.ID)
+	}
+	return spec, command, argv, nil
 }
 
 // ResolveProviderLaunch applies the same executable resolution as session launch.

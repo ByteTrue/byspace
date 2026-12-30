@@ -274,3 +274,21 @@ func TestScopedAvailabilityUsesPrefixAndEnvironment(t *testing.T) {
 	}
 	requireSingleScopedLaunch(t, log, "--version")
 }
+
+func TestScopedOverrideRetainsWrapperArguments(t *testing.T) {
+	config, log := scopedLaunchConfig(t)
+	config["extends"] = "acp"
+	config["command"] = []any{"old-wrapper", "scoped-prefix", " spaced "}
+	config["env"].(map[string]any)["WORK_COMMAND"] = mustTestExecutable(t)
+	t.Setenv("WORK_COMMAND", "ambient-wrapper")
+	t.Setenv("BYSPACE_SCOPED_EXPECT_ARGV", `["scoped-prefix"," spaced ","--version"]`)
+	launch := LaunchConfig{Provider: "work", ProviderConfig: config}
+	spec, cmd, argv, err := ProviderCommandForLaunch(launch)
+	if err != nil || spec.Protocol != "acp" || cmd != mustTestExecutable(t) || !slices.Equal(argv, []string{"old-wrapper", "scoped-prefix", " spaced "}) {
+		t.Fatal("override lost the configured argv")
+	}
+	if err := CheckLaunchAvailability(t.Context(), launch); err != nil {
+		t.Fatal(err)
+	}
+	requireSingleScopedLaunch(t, log, " spaced ")
+}
