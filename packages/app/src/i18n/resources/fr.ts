@@ -4075,7 +4075,7 @@ export const fr: TranslationResources = {
           },
           browser: {
             title: "Navigateur",
-            hint: "Contrôler les onglets du navigateur BySpace, y compris les sessions connectées. Activez uniquement pour des agents de confiance.",
+            hint: "Autorisez les agents de confiance à tester votre page locale visible. Confirmez chaque action dans l’application de bureau.",
           },
         },
       },

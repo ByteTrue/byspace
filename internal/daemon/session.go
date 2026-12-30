@@ -15,6 +15,7 @@ import (
 
 // A physical connection, never clientId, owns the writer, liveness and subscriptions.
 type peer struct {
+	browser                    *browserCall
 	boundedTimeline, rewindOps bool
 	uploads                    map[string]*pendingFile
 	downloads                  map[string]download
@@ -233,6 +234,7 @@ func (a *access) serve(p *peer) {
 	defer func() {
 		close(done)
 		a.mu.Lock()
+		p.finishBrowser("", "Workspace desktop disconnected")
 		for _, w := range p.files {
 			w.timer.Stop()
 		}
@@ -278,6 +280,8 @@ func (a *access) serve(p *peer) {
 				a.terminalBinary(p, b)
 			}
 			switch in.Type {
+			case "desktop.browser.result":
+				p.browserResult(in.Message)
 			case "ping":
 				p.offer(outbound{frame: result{"type": "pong"}})
 			case "session":

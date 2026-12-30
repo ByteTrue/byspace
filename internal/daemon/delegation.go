@@ -33,6 +33,8 @@ func (r *agentRun) approvedTool(p *peer, m codexMessage) bool {
 	a := r.a
 	id := str(r.agent["id"])
 	switch name {
+	case "browser_snapshot", "browser_screenshot", "browser_fill", "browser_upload":
+		return r.offerBrowser(p, m)
 	case "list_agents", "list_workspaces":
 		out, e := a.discoverAgents(name, args)
 		if e != nil {

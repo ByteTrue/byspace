@@ -3947,7 +3947,7 @@ export const zhCN: TranslationResources = {
           },
           browser: {
             title: "浏览器",
-            hint: "控制 BySpace 浏览器标签页，包括已登录状态。仅对受信任的智能体启用。",
+            hint: "允许受信任的智能体验证当前可见的自有本机测试页。每次操作均需在桌面端确认。",
           },
         },
       },
