@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"crypto/rand"
+	"errors"
 	"os"
 	"reflect"
 	"slices"
@@ -21,12 +22,14 @@ type peer struct {
 	connected               time.Time
 	ceiling                 []string
 	subscriptions           map[string]string
-	ws                      *websocket.Conn
+	ws                      *sessionSocket
 	account, credential     string
+	flushed                 chan struct{}
 	queue                   chan outbound
 }
 
 type outbound struct {
+	flushed   chan struct{}
 	frame     result
 	closeCode int
 }
@@ -40,7 +43,12 @@ func (p *peer) offer(msg outbound) {
 }
 
 func (p *peer) emit(kind string, payload result) {
-	p.offer(outbound{frame: result{"type": "session", "message": result{"type": kind, "payload": payload}}})
+	msg := outbound{frame: result{"type": "session", "message": result{"type": kind, "payload": payload}}}
+	if kind == "daemon.relay.set.response" || kind == "set_daemon_config_response" {
+		msg.flushed = p.flushed
+		p.flushed = nil
+	}
+	p.offer(msg)
 }
 
 func (a *access) serverInfo(p *peer) result {
@@ -56,6 +64,8 @@ func (a *access) serverInfo(p *peer) result {
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,
 		"features": result{
+			"frameCodecs": []string{"deflate-raw"}, "binaryChunkingV1": true,
+			"daemonStatusRpc": true, "relayControls": true, "relayConfig": true, "relayProtectedSecurity": true,
 			"connectedClients": true, "daemonAccounts": true, "ownedSubscriptions": true,
 			"daemonPasswordManagement": true, "independentHostPassword": true,
 		},
@@ -95,8 +105,6 @@ func (a *access) notifyInfo(p *peer) {
 }
 
 func (a *access) settings(next result) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	if reflect.DeepEqual(a.clientSettings, next) {
 		return
 	}
@@ -156,7 +164,11 @@ func (p *peer) write(done <-chan struct{}) {
 				p.ws.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(msg.closeCode, "Device access revoked"))
 				return
 			}
-			if p.ws.WriteJSON(msg.frame) != nil {
+			err := p.ws.writeSession(msg.frame)
+			if msg.flushed != nil {
+				close(msg.flushed)
+			}
+			if err != nil {
 				return
 			}
 		}
@@ -176,7 +188,7 @@ func (a *access) serve(p *peer) {
 	}()
 	go p.write(done)
 	ws := p.ws
-	ws.SetReadLimit(768 << 10)
+	ws.SetReadLimit(2 * sessionLimit)
 	renew := func(string) error { return ws.SetReadDeadline(time.Now().Add(65 * time.Second)) }
 	ws.SetPongHandler(renew)
 	for {
@@ -185,7 +197,10 @@ func (a *access) serve(p *peer) {
 			Type    string
 			Message AccessRequest
 		}
-		if ws.ReadJSON(&in) != nil {
+		if err := ws.readSession(&in); err != nil {
+			if errors.Is(err, badRecord) {
+				ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(1002, "Invalid session frame"), time.Now().Add(time.Second))
+			}
 			return
 		}
 		a.mu.Lock()
@@ -258,6 +273,29 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 		if err == nil && data["enrolledCredentialId"] != nil {
 			before--
 		}
+	case "daemon.get_status.request":
+		if !caller.can("daemon.read") {
+			err = denied
+			break
+		}
+		exe, _ := os.Executable()
+		data = result{"serverId": a.serverID, "pid": os.Getpid(), "nodePath": exe, "listen": a.relay.listen, "relay": a.relayStatus(p), "providers": []result{}, "passwordConfigured": a.password != "", "passwordManagedByEnv": a.envPassword}
+	case "daemon.get_pairing_offer.request":
+		if !caller.can("access.manage") {
+			err = denied
+			break
+		}
+		data, err = a.pairingOffer()
+	case "daemon.relay.set.request", "set_daemon_config_request":
+		if !caller.can("daemon.manage") {
+			err = denied
+			break
+		}
+		patch := r.Type == "set_daemon_config_request"
+		if patch {
+			response = "set_daemon_config_response"
+		}
+		data, err = a.changeRelay(p, r.relayChange, patch)
 	case "get_daemon_config_request":
 		if !caller.can("daemon.read") {
 			err = denied
