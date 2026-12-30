@@ -306,8 +306,8 @@ func TestSessionScopeInboundDeniesOutOfScopeResources(t *testing.T) {
 		{"type": "schedule.resume.request", "requestId": "deny_66", "scheduleId": scheduleTargetNewB},
 		{"type": "schedule.delete.request", "requestId": "deny_67", "scheduleId": scheduleTargetAgentB},
 		{"type": "schedule.run_once.request", "requestId": "deny_68", "scheduleId": scheduleTargetAgentB},
-		{"type": "schedule.update.request", "requestId": "deny_69", "scheduleId": scheduleTargetAgentB, "name": "Nope"},
-		{"type": "schedule.update.request", "requestId": "deny_70", "scheduleId": scheduleTargetNewA, "newAgentConfig": map[string]any{"cwd": f.dirB}},
+		{"type": "schedule.update.request", "requestId": "deny_69", "expectedRevision": "stale", "scheduleId": scheduleTargetAgentB, "name": "Nope"},
+		{"type": "schedule.update.request", "requestId": "deny_70", "expectedRevision": "stale", "scheduleId": scheduleTargetNewA, "newAgentConfig": map[string]any{"cwd": f.dirB}},
 	}
 	for _, request := range requests {
 		expectScopedAccessDenied(t, f, request)

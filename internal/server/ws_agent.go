@@ -823,9 +823,10 @@ func (s *Server) handleCheckoutDiscardChanges(ctx context.Context, sink frameSin
 
 func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgType string, raw json.RawMessage) {
 	var base struct {
-		RequestID  string `json:"requestId"`
-		ScheduleID string `json:"scheduleId"`
-		ID         string `json:"id"`
+		RequestID        string `json:"requestId"`
+		ScheduleID       string `json:"scheduleId"`
+		ID               string `json:"id"`
+		ExpectedRevision string `json:"expectedRevision"`
 	}
 	_ = json.Unmarshal(raw, &base)
 	schedID := base.ScheduleID
@@ -834,17 +835,29 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 	}
 
 	emitErr := func(err error) {
+		code := "schedule_request_failed"
+		switch {
+		case errors.Is(err, schedule.ErrEditConflict):
+			code = "schedule_edit_conflict"
+		case errors.Is(err, schedule.ErrEditDenied):
+			code = "access_denied"
+		}
 		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
 			"requestId":   base.RequestID,
 			"requestType": msgType,
 			"error":       err.Error(),
-			"code":        "schedule_request_failed",
+			"code":        code,
 		})
 	}
 
+	visibleSummary := func(summary schedule.Summary) schedule.Summary {
+		summary.Revision = schedule.EditRevision(s.serverID, summary.ID, summary.Revision)
+		return summary
+	}
 	// Resolve grants after execution, when the new Workspace is durable.
 	visibleSchedule := func(sched *schedule.StoredSchedule) schedule.StoredSchedule {
 		result := *sched
+		result.Revision = schedule.EditRevision(s.serverID, result.ID, result.Revision)
 		result.Runs = s.scopeCheckerForRequest(ctx, sink).visibleScheduleRuns(sched.Runs)
 		return result
 	}
@@ -882,7 +895,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		}
 		_ = s.sendSessionMsg(ctx, sink, "schedule.create.response", map[string]any{
 			"requestId": base.RequestID,
-			"schedule":  created.ToSummary(),
+			"schedule":  visibleSummary(created.ToSummary()),
 			"error":     nil,
 		})
 
@@ -892,6 +905,9 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		if err != nil {
 			emitErr(err)
 			return
+		}
+		for i, item := range summaries {
+			summaries[i] = visibleSummary(item)
 		}
 		_ = s.sendSessionMsg(ctx, sink, "schedule.list.response", map[string]any{
 			"requestId": base.RequestID,
@@ -931,7 +947,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		}
 		_ = s.sendSessionMsg(ctx, sink, "schedule.pause.response", map[string]any{
 			"requestId": base.RequestID,
-			"schedule":  sched.ToSummary(),
+			"schedule":  visibleSummary(sched.ToSummary()),
 			"error":     nil,
 		})
 
@@ -943,7 +959,7 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 		}
 		_ = s.sendSessionMsg(ctx, sink, "schedule.resume.response", map[string]any{
 			"requestId": base.RequestID,
-			"schedule":  sched.ToSummary(),
+			"schedule":  visibleSummary(sched.ToSummary()),
 			"error":     nil,
 		})
 
@@ -978,6 +994,14 @@ func (s *Server) handleScheduleMessage(ctx context.Context, sink frameSink, msgT
 			emitErr(err)
 			return
 		}
+		if base.ExpectedRevision == "" {
+			emitErr(errors.New("expectedRevision is required"))
+			return
+		}
+		checker := s.scopeCheckerForRequest(ctx, sink)
+		update.Edit = &schedule.EditPrecondition{HostID: s.serverID, ExpectedRevision: base.ExpectedRevision, Allowed: func(target schedule.Target) bool {
+			return (checker == nil || checker.allowsScheduleTarget(target)) && s.requestAccessCurrent(ctx)
+		}}
 		sched, err := s.commands().updateSchedule(update)
 		if err != nil {
 			emitErr(err)

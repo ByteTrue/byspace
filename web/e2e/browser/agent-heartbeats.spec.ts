@@ -306,6 +306,20 @@ for (const reopen of ["another", "the same"]) {
       await expect(input).toHaveValue("35 12 * * *", { timeout: 3000 });
       await page.screenshot({ path: info.outputPath("draft.png"), animations: "disabled" });
       await save.click({ timeout: 3000 });
+      if (reopen === "the same") {
+        // The second form was opened before releaseAndRefresh published the saved timing.
+        await expect(page.getByRole("alert")).toContainText("This schedule changed");
+        await expect(input).toHaveValue("35 12 * * *");
+        await page.getByRole("button", { name: "Review latest" }).click();
+        await expect(page.getByTestId("schedule-latest")).toContainText("25 11 * * *");
+        await page.screenshot({
+          path: info.outputPath("heartbeat-conflict.png"),
+          animations: "disabled",
+        });
+        await page.getByRole("button", { name: "Reapply my changes" }).click();
+        await expect(input).toHaveValue("35 12 * * *");
+        await save.click();
+      }
       await expect(input).toBeHidden();
       expect(
         (await connection.schedules.scheduleList()).schedules.find((row) => row.id === next.id)
@@ -507,13 +521,14 @@ test("an open conversation follows edits, removal and creation from another clie
   conversation,
 }) => {
   const { connection } = conversation.workspace;
-  const { id } = await heartbeat(conversation, "Watch build");
+  const { id, revision } = await heartbeat(conversation, "Watch build");
   await openConversation(page, conversation);
   const pill = page.getByRole("button", { name: "1 Heartbeat", exact: true });
   await pill.click();
   const panel = page.getByRole("dialog");
   await expect(panel).toContainText("15 9 * * 1-5");
   const updated = await connection.schedules.scheduleUpdate({
+    expectedRevision: revision,
     id,
     cadence: { type: "cron", expression: "30 10 * * *" },
   });
@@ -576,7 +591,7 @@ test("failed reads are visible and retry restores the conversation's Heartbeats"
 
 test("reconnecting refreshes changes missed while offline", async ({ page, conversation }) => {
   const { host, workspace } = conversation;
-  const { id } = await heartbeat(conversation, "Before reconnect");
+  const { id, revision } = await heartbeat(conversation, "Before reconnect");
   let offline = false;
   const socket = Promise.withResolvers<import("@playwright/test").WebSocketRoute>();
   await page.routeWebSocket(wsRoutePatternForPort(String(host.port)), async (browser) => {
@@ -599,6 +614,7 @@ test("reconnecting refreshes changes missed while offline", async ({ page, conve
   await expect(pill).toBeHidden();
   await expect(input).toBeHidden();
   const updated = await workspace.connection.schedules.scheduleUpdate({
+    expectedRevision: revision,
     id,
     prompt: "After reconnect",
     cadence: { type: "cron", expression: "40 11 * * *" },

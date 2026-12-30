@@ -38,6 +38,7 @@ function createSchedule(input: {
     status: "active",
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
+    revision: "original-revision",
     nextRunAt: null,
     lastRunAt: null,
     pausedAt: null,

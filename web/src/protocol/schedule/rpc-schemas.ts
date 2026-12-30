@@ -89,6 +89,7 @@ const ScheduleUpdateNewAgentConfigSchema = z.object({
 
 export const ScheduleUpdateRequestSchema = z.object({
   type: z.literal("schedule.update.request"),
+  expectedRevision: z.string().min(1),
   requestId: z.string(),
   scheduleId: z.string(),
   name: z.string().nullable().optional(),

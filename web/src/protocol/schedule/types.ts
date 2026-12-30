@@ -64,6 +64,7 @@ export const ScheduleRunSchema = z.object({
 export type { ScheduleRun };
 
 export const StoredScheduleSchema = z.object({
+  revision: z.string().min(1),
   id: z.string(),
   name: z.string().nullable(),
   prompt: z.string().min(1),
@@ -107,6 +108,7 @@ export interface UpdateScheduleNewAgentConfig {
 }
 
 export interface UpdateScheduleInput {
+  expectedRevision: string;
   id: string;
   name?: string | null;
   prompt?: string;

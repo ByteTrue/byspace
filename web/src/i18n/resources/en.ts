@@ -2383,6 +2383,20 @@ export const en = {
       killed: "Killed",
     },
   },
+  scheduleEditor: {
+    changed:
+      "This schedule changed. Your draft is still here. Review the latest version before saving.",
+    review: "Review latest",
+    reapply: "Reapply my changes",
+    discard: "Discard draft",
+    latest: "Latest saved version",
+    offline: "Host offline. Reconnect to continue editing.",
+    denied: "You no longer have access to this schedule or target.",
+    unavailable: "Could not load this schedule.",
+    archive: "Archive on finish",
+    keep: "Keep on finish",
+    runs: "Max runs {{countLabel}}",
+  },
   agentHeartbeats: {
     editTitle: "Edit Heartbeat",
     save: "Save changes",

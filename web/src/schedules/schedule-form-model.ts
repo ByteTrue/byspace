@@ -4,6 +4,10 @@ import type {
   AgentProvider,
   ProviderSnapshotEntry,
 } from "@/protocol/agent-types";
+import type {
+  UpdateScheduleOptions,
+  UpdateScheduleNewAgentConfig,
+} from "@/daemon/daemon-connection";
 import type { ScheduleCadence, ScheduleSummary } from "@/protocol/schedule/types";
 import type { FormPreferences } from "@/create-agent-preferences/preferences";
 import { formatThinkingOptionLabel } from "@/agent-controls/labels";
@@ -82,6 +86,9 @@ type CronCadence = Extract<ScheduleCadence, { type: "cron" }>;
 type ProviderResolutionStatus = "idle" | "pending" | "complete";
 
 export interface ScheduleFormState {
+  editBase: ScheduleSummary | null;
+  conflict: boolean;
+  latest: ScheduleSummary | null;
   mode: "create" | "edit";
   targetKind: ScheduleFormTargetKind;
   name: string;
@@ -120,6 +127,10 @@ export interface ScheduleFormState {
 }
 
 export interface ScheduleFormModel {
+  editPatch: () => UpdateScheduleOptions | null;
+  reportConflict: () => void;
+  reviewLatest: (serverId: string, latest: ScheduleSummary) => void;
+  reapply: () => void;
   getState: () => ScheduleFormState;
   subscribe: (listener: () => void) => () => void;
   close: () => void;
@@ -521,6 +532,7 @@ function resolveDisclosure(state: ScheduleFormState): ScheduleDisclosureState {
 }
 
 function resolveCanSubmit(state: ScheduleFormState): boolean {
+  if (state.conflict) return false;
   // A metadata edit can preserve a stored legacy cadence by omitting the cadence patch.
   if (state.submitCadence && state.cadenceError !== null) {
     return false;
@@ -642,6 +654,9 @@ function buildInitialState(snapshot: ScheduleFormSnapshot): ScheduleFormState {
   const initialMode = config?.modeId ?? "";
   const initialThinking = config?.thinkingOptionId ?? "";
   const state: ScheduleFormState = {
+    editBase: snapshot.schedule ?? null,
+    conflict: false,
+    latest: null,
     mode: snapshot.mode,
     targetKind,
     name: snapshot.schedule?.name ?? "",
@@ -827,9 +842,27 @@ function canonicalizeThinkingDrafts(
   }
 }
 
+function reapplyTarget(
+  state: ScheduleFormState,
+  fresh: ScheduleFormState,
+  config?: UpdateScheduleNewAgentConfig,
+) {
+  return {
+    selectedProvider: config?.provider ?? fresh.selectedProvider,
+    selectedModel: config?.model === undefined ? fresh.selectedModel : state.selectedModel,
+    selectedMode: config?.modeId === undefined ? fresh.selectedMode : state.selectedMode,
+    selectedThinkingOptionId:
+      config?.thinkingOptionId === undefined
+        ? fresh.selectedThinkingOptionId
+        : state.selectedThinkingOptionId,
+    archiveOnFinish: config?.archiveOnFinish ?? fresh.archiveOnFinish,
+    isolation: config?.isolation ?? fresh.isolation,
+  };
+}
+
 export function openScheduleForm(snapshot: ScheduleFormSnapshot): ScheduleFormModel {
   const listeners = new Set<() => void>();
-  const initialValues = normalizeInitialValues({
+  let initialValues = normalizeInitialValues({
     snapshot,
   });
   let closed = false;
@@ -928,8 +961,89 @@ export function openScheduleForm(snapshot: ScheduleFormSnapshot): ScheduleFormMo
     });
   }
 
+  function draftConfig(
+    config: NonNullable<ReturnType<typeof newAgentConfig>>,
+  ): UpdateScheduleNewAgentConfig {
+    const next: UpdateScheduleNewAgentConfig = {};
+    if (state.workingDir !== config.cwd) next.cwd = state.workingDir.trim();
+    if (userModified.provider && state.selectedProvider) next.provider = state.selectedProvider;
+    if (userModified.model) next.model = state.selectedModel || null;
+    if (userModified.modeId) next.modeId = state.selectedMode || null;
+    if (userModified.thinkingOptionId)
+      next.thinkingOptionId = state.selectedThinkingOptionId || null;
+    if (state.archiveOnFinish !== (config.archiveOnFinish ?? true))
+      next.archiveOnFinish = state.archiveOnFinish;
+    if (userModified.isolation || next.cwd) next.isolation = state.effectiveIsolation;
+    return next;
+  }
+
+  // Diff against the version the author opened, never the latest list row.
+  // Hydrating provider defaults is not a user edit.
+  function draftPatch(base: ScheduleSummary): UpdateScheduleOptions {
+    const patch: UpdateScheduleOptions = { id: base.id, expectedRevision: base.revision };
+    if (state.submitCadence) patch.cadence = state.submitCadence;
+    if (base.target.type === "agent") return patch;
+    if (state.name !== (base.name ?? "")) patch.name = state.name.trim() || null;
+    if (state.prompt !== base.prompt) patch.prompt = state.prompt.trim();
+    if (state.maxRuns !== formatInitialMaxRuns(base)) {
+      const count = Number.parseInt(state.maxRuns, 10);
+      patch.maxRuns = count > 0 ? count : null;
+    }
+    const next = draftConfig(base.target.config);
+    if (Object.keys(next).length) patch.newAgentConfig = next;
+    return patch;
+  }
+
   return {
     getState: () => state,
+    editPatch: () => (state.editBase && !state.conflict ? draftPatch(state.editBase) : null),
+    reportConflict() {
+      publish({ ...state, conflict: true, latest: null, submitError: null });
+    },
+    reviewLatest(serverId, latest) {
+      if (
+        !state.conflict ||
+        serverId !== state.selectedServerId ||
+        latest.id !== state.editBase?.id ||
+        latest.target.type !== state.targetKind
+      )
+        return;
+      publish({ ...state, latest, submitError: null });
+    },
+    reapply() {
+      const { latest, editBase } = state;
+      if (!editBase || !latest) return;
+      const patch = draftPatch(editBase);
+      const config = patch.newAgentConfig;
+      const freshSnapshot = {
+        ...snapshot,
+        hosts,
+        schedule: { ...latest, serverId: state.selectedServerId ?? undefined },
+        defaults: { ...snapshot.defaults, projectTargets },
+      };
+      initialValues = normalizeInitialValues({ snapshot: freshSnapshot });
+      const fresh = buildInitialState(freshSnapshot);
+      const sameProject = !!config?.cwd || fresh.workingDir === state.workingDir;
+      if (!sameProject) providerEntries = [];
+      publish({
+        ...fresh,
+        name: patch.name === undefined ? fresh.name : state.name,
+        prompt: patch.prompt === undefined ? fresh.prompt : state.prompt,
+        maxRuns: patch.maxRuns === undefined ? fresh.maxRuns : state.maxRuns,
+        cadence: state.submitCadence ?? fresh.cadence,
+        submitCadence: state.submitCadence,
+        ...(sameProject
+          ? {
+              workingDir: state.workingDir,
+              projectDisplay: state.projectDisplay,
+              providerResolutionByServerId: state.providerResolutionByServerId,
+              providerSnapshotRequest: state.providerSnapshotRequest,
+              modelSelectorProviders: state.modelSelectorProviders,
+            }
+          : {}),
+        ...reapplyTarget(state, fresh, config),
+      });
+    },
     subscribe(listener) {
       if (closed) {
         return () => {};
@@ -998,7 +1112,7 @@ export function openScheduleForm(snapshot: ScheduleFormSnapshot): ScheduleFormMo
       });
     },
     setHost(serverId) {
-      if (closed || state.selectedServerId === serverId) {
+      if (closed || state.mode === "edit" || state.selectedServerId === serverId) {
         return;
       }
       publish(
@@ -1017,7 +1131,7 @@ export function openScheduleForm(snapshot: ScheduleFormSnapshot): ScheduleFormMo
         return;
       }
       const target = findProjectTargetByOptionId(projectTargets, optionId);
-      if (!target) {
+      if (!target || (state.mode === "edit" && target.serverId !== state.selectedServerId)) {
         return;
       }
       const providerScopeChanged =

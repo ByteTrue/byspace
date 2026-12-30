@@ -122,6 +122,7 @@ function scheduleOnHost(input: {
     status: "active",
     createdAt: "2026-07-01T00:00:00.000Z",
     updatedAt: "2026-07-01T00:00:00.000Z",
+    revision: "original-revision",
     nextRunAt: "2026-07-02T00:00:00.000Z",
     lastRunAt: null,
     pausedAt: null,
@@ -142,6 +143,7 @@ function heartbeatOnHost(cadence: ScheduleSummary["cadence"]): TestSchedule {
     status: "active",
     createdAt: "2026-07-01T00:00:00.000Z",
     updatedAt: "2026-07-01T00:00:00.000Z",
+    revision: "original-revision",
     nextRunAt: "2026-07-02T00:00:00.000Z",
     lastRunAt: null,
     pausedAt: null,
@@ -773,5 +775,60 @@ describe("schedule form model", () => {
       selectedMode: "load-test",
       isolation: "worktree",
     });
+  });
+});
+
+it("keeps an edit on its original Host and reapplies only intentional changes to a reviewed base", () => {
+  const read = scheduleOnHost({
+    serverId: "host-a",
+    serverName: "Host A",
+    cwd: "/repo/a",
+    model: "model-a",
+  });
+  const form = open({
+    mode: "edit",
+    schedule: read,
+    defaults: { serverId: null, projectTargets: PROJECT_TARGETS, preferences: {} },
+  });
+  form.applyProviderSnapshot("host-a", providerSnapshot(HOST_A_MODELS));
+  form.setName("My draft");
+  form.setMaxRuns("");
+  form.setHost("host-b");
+  form.setProject(buildProjectOptionId("host-b", "project-b"), { label: "Project B" });
+  expect(form.getState()).toMatchObject({ selectedServerId: "host-a", workingDir: "/repo/a" });
+  expect(form.editPatch()).toEqual({
+    id: read.id,
+    expectedRevision: read.revision,
+    name: "My draft",
+    maxRuns: null,
+  });
+  form.reportConflict();
+  form.applyHosts([...HOSTS]);
+  expect(form.getState()).toMatchObject({ name: "My draft", canSubmit: false });
+  expect(form.editPatch()).toBeNull();
+  const latest = {
+    ...read,
+    revision: "latest",
+    prompt: "Another author's prompt",
+    name: "Other name",
+    cadence: { type: "cron" as const, expression: "15 2 * * *", timezone: "Europe/Berlin" },
+  };
+  form.reviewLatest("host-b", latest);
+  form.reviewLatest("host-a", { ...latest, id: "sibling" });
+  expect(form.getState().latest).toBeNull();
+  form.reviewLatest("host-a", latest);
+  expect(form.getState()).toMatchObject({ canSubmit: false, name: "My draft", latest });
+  form.reapply();
+  expect(form.getState()).toMatchObject({
+    name: "My draft",
+    prompt: latest.prompt,
+    cadence: latest.cadence,
+    latest: null,
+  });
+  expect(form.editPatch()).toEqual({
+    id: read.id,
+    expectedRevision: "latest",
+    name: "My draft",
+    maxRuns: null,
   });
 });

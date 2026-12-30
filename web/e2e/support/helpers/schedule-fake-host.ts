@@ -22,6 +22,7 @@ export interface FakeScheduleHostWorkspace {
 }
 
 interface FakeScheduleSummary {
+  revision: string;
   id: string;
   name: string | null;
   prompt: string;

@@ -18,6 +18,7 @@ export interface ScheduleCreateResponsePayload {
 }
 
 export interface ScheduleSummary {
+  revision: string;
   id: string;
   name: string | null;
   prompt: string;
@@ -98,6 +99,7 @@ export interface ScheduleInspectResponsePayload {
 }
 
 export interface StoredSchedule {
+  revision: string;
   id: string;
   name: string | null;
   prompt: string;
@@ -279,6 +281,7 @@ export interface ScheduleRunOnceRequest {
 
 export interface ScheduleUpdateRequest {
   type: "schedule.update.request";
+  expectedRevision: string;
   requestId: string;
   scheduleId: string;
   name?: string | null;
@@ -349,6 +352,13 @@ const __contract: __ProtocolContract = {
     "ScheduleSummary": {
       "kind": "object",
       "fields": [
+        {
+          "name": "revision",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
         {
           "name": "id",
           "type": {
@@ -787,6 +797,13 @@ const __contract: __ProtocolContract = {
     "StoredSchedule": {
       "kind": "object",
       "fields": [
+        {
+          "name": "revision",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
         {
           "name": "id",
           "type": {
@@ -1670,6 +1687,13 @@ const __contract: __ProtocolContract = {
           "type": {
             "kind": "literal",
             "value": "schedule.update.request",
+          },
+        },
+        {
+          "name": "expectedRevision",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
           },
         },
         {

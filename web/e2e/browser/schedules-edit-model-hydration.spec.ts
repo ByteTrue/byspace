@@ -71,6 +71,7 @@ function buildFakeHostSchedule(input: {
     status: "active",
     createdAt: now,
     updatedAt: now,
+    revision: "original-revision",
     nextRunAt: now,
     lastRunAt: null,
     pausedAt: null,
