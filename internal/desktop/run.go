@@ -1,3 +1,5 @@
+//go:build windows || (desktop && cgo && ((linux && amd64) || (darwin && arm64)))
+
 package desktop
 
 import (
@@ -10,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,6 +50,7 @@ func Run(ctx context.Context, home string, target fields) error {
 		return err
 	}
 	defer log.Close()
+	bindOutput(h)
 	logger := slog.New(slog.NewTextHandler(log, nil))
 	s := &shell{host: h}
 	s.app = application.New(application.Options{
@@ -65,6 +69,7 @@ func Run(ctx context.Context, home string, target fields) error {
 		},
 		RawMessageHandler: s.handle,
 		OnShutdown: func() {
+			h.stopOutput()
 			stop, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			h.mu.Lock()
@@ -84,12 +89,12 @@ func Run(ctx context.Context, home string, target fields) error {
 func post(win application.Window, msg fields) {
 	data, err := json.Marshal(msg)
 	if err == nil {
-		win.ExecJS(`if(window.top===window && location.origin==="http://wails.localhost")window.__byspaceReply?.(` + string(data) + `)`)
+		win.ExecJS(`if(window.top===window && location.origin===` + strconv.Quote(appOrigin) + `)window.__byspaceReply?.(` + string(data) + `)`)
 	}
 }
 
 func (s *shell) open(project string, target fields) {
-	opts := application.WebviewWindowOptions{Title: "BySpace", URL: "/", Width: 1280, Height: 820, MinWidth: 480, MinHeight: 380, Frameless: true, UseApplicationMenu: true, EnableFileDrop: true}
+	opts := application.WebviewWindowOptions{Title: "BySpace", URL: "/", Width: 1280, Height: 820, MinWidth: 480, MinHeight: 380, Frameless: runtime.GOOS != "darwin", UseApplicationMenu: true, EnableFileDrop: true}
 	var bounds application.Rect
 	b, _ := os.ReadFile(filepath.Join(s.host.home, "window.json"))
 	if json.Unmarshal(b, &bounds) == nil && bounds.Width >= 480 && bounds.Height >= 380 {
@@ -101,7 +106,7 @@ func (s *shell) open(project string, target fields) {
 	win := s.app.Window.NewWithOptions(opts)
 	v := &view{pending: project, navigation: target}
 	v.session = s.host.Window(func(data any) { post(win, fields{"event": "local-daemon-transport-event", "value": data}) })
-	v.session.Browser = &windowsBrowser{win: win, tabs: map[int]*nativeGuest{}}
+	v.session.Browser = newBrowser(win)
 	v.session.ConfirmBrowser = func(message string) bool {
 		return s.confirm(win, "BySpace · Workspace browser", message, "Allow once", "Cancel")
 	}
@@ -135,6 +140,14 @@ func (s *shell) open(project string, target fields) {
 		post(win, fields{"event": "drop", "value": fields{"token": token, "paths": paths}})
 	})
 	win.OnWindowEvent(events.Common.WindowDidResize, func(*application.WindowEvent) { post(win, fields{"event": "resized"}) })
+	endDocument := func(*application.WindowEvent) { v.session.endOutput(false) }
+	if runtime.GOOS == "linux" {
+		win.OnWindowEvent(events.Linux.WindowLoadStarted, endDocument)
+	}
+	if runtime.GOOS == "darwin" {
+		win.OnWindowEvent(events.Mac.WebViewDidStartProvisionalNavigation, endDocument)
+		win.OnWindowEvent(events.Mac.WebViewWebContentProcessDidTerminate, endDocument)
+	}
 	win.RegisterHook(events.Common.WindowClosing, func(*application.WindowEvent) {
 		s.windows.Delete(win.ID())
 		go v.session.Close()
@@ -147,9 +160,22 @@ func (s *shell) open(project string, target fields) {
 }
 
 func (s *shell) handle(win application.Window, raw string, origin *application.OriginInfo) {
-	// WebView2's top-level WebMessageReceived supplies two full URLs, not
-	// the optional IsMainFrame field. No reflected Go services are exported.
-	if origin == nil || !trusted(origin.Origin) || !trusted(origin.TopOrigin) {
+	if origin == nil {
+		return
+	}
+	checked := *origin
+	if runtime.GOOS != "windows" {
+		// WKWebView identifies the source frame. GTK only reports the
+		// top URI, so desktop assets prohibit all child frames via CSP.
+		if runtime.GOOS == "darwin" && !checked.IsMainFrame {
+			return
+		}
+		if checked.TopOrigin == "" {
+			checked.TopOrigin = checked.Origin
+		}
+	}
+	origin = &checked
+	if originOf(origin.Origin) != appOrigin || originOf(origin.TopOrigin) != appOrigin {
 		return
 	}
 	val, ok := s.windows.Load(win.ID())
@@ -279,10 +305,21 @@ func (s *shell) invoke(win application.Window, v *view, origin *application.Orig
 }
 
 func (s *shell) confirm(win application.Window, title, message, yes, no string) bool {
+	if runtime.GOOS != "windows" && !win.IsFocused() {
+		return false
+	}
 	d := s.app.Dialog.Question().AttachToWindow(win).SetTitle(title).SetMessage(message)
-	confirmed := false
-	d.AddButton(yes).OnClick(func() { confirmed = true })
-	d.AddButton(no).SetAsCancel().SetAsDefault()
+	// GTK dispatches its callbacks after Show returns. Never infer approval
+	// from showing a dialog, a missing callback or a destroyed parent.
+	answer := make(chan bool, 1)
+	d.AddButton(yes).OnClick(func() { answer <- true })
+	d.AddButton(no).SetAsCancel().SetAsDefault().OnClick(func() { answer <- false })
 	d.Show()
-	return confirmed
+	select {
+	case ok := <-answer:
+		_, alive := s.windows.Load(win.ID())
+		return alive && ok
+	case <-time.After(2 * time.Minute):
+		return false
+	}
 }

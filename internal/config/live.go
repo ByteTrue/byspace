@@ -75,6 +75,9 @@ func changed(a, b Document) []string {
 }
 
 func reloadable(key string) bool {
+	if strings.HasPrefix(key, "daemon.mcpServer.") || key == "daemon.mcpServer" {
+		return true
+	}
 	if strings.HasPrefix(key, "agents.providers.") && strings.Contains(key, ".byspaceTools.") || strings.HasPrefix(key, "agents.skills.") {
 		return true
 	}
