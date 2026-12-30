@@ -1,3 +1,4 @@
+import { captureMode, copyVisiblePage } from "./capture";
 import { DEFAULT_BROWSER_PROFILE_SLUG, useBrowserProfileCatalog } from "../profiles";
 import { ProfileSelector } from "./profile-selector.electron";
 import {
@@ -841,6 +842,12 @@ export function BrowserPane({
   const isPresentedRef = useRef(isPresented);
   isPresentedRef.current = isPresented;
   const webviewRef = useRef<ElectronWebview | null>(null);
+  const [canSelect, setCanSelect] = useState(false);
+  const desktop = getDesktopHost();
+  const screenshotMode = captureMode(
+    canSelect,
+    desktop?.dialog?.ask && desktop.browser?.capturePage,
+  );
   const webviewHostRef = useRef<HTMLDivElement | null>(null);
   const webviewClipRef = useRef<HTMLElement | null>(null);
   const urlInputRef = useRef<EditingTextInputHandle | null>(null);
@@ -963,6 +970,7 @@ export function BrowserPane({
       host?.replaceChildren();
       removeResidentBrowserWebview(browserId);
       webviewRef.current = null;
+      setCanSelect(false);
       return;
     }
 
@@ -985,6 +993,7 @@ export function BrowserPane({
       initialUrl: initialUnsafeNavigationMessage ? "about:blank" : currentUrl,
     });
     webviewRef.current = webview;
+    setCanSelect(typeof webview.executeJavaScript === "function");
     const onRegistered = () => {
       if (webview.dataset.registeredPartition && queuedNavigationUrlRef.current) {
         const queuedUrl = queuedNavigationUrlRef.current;
@@ -1585,28 +1594,43 @@ export function BrowserPane({
     startElementSelector("annotate");
   }, [cancelElementSelector, selectorActive, startElementSelector]);
 
+  const screenshotLabel =
+    screenshotMode === "page"
+      ? t("workspace.browser.controls.copyVisiblePage")
+      : t("workspace.browser.controls.screenshotElement");
   const handleToggleScreenshot = useCallback(() => {
     if (selectorActive) {
       cancelElementSelector();
       return;
     }
-    const capture = getDesktopHost()?.browser?.capturePage;
-    if (capture) {
-      void capture(browserIdRef.current)
-        .then(async (data) => {
+    if (screenshotMode === "element") {
+      startElementSelector("screenshot");
+      return;
+    }
+    const capture = desktop?.browser?.capturePage;
+    const ask = desktop?.dialog?.ask;
+    const id = browserIdRef.current;
+    if (screenshotMode === "page" && capture && ask) {
+      void copyVisiblePage(
+        () =>
+          ask(t("workspace.browser.controls.copyVisiblePage"), {
+            title: "BySpace",
+            okLabel: t("common.actions.copy"),
+            cancelLabel: t("common.actions.cancel"),
+          }),
+        () => capture(id),
+        async (data) => {
           const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
           await navigator.clipboard.write([
             new ClipboardItem({ "image/png": new Blob([bytes], { type: "image/png" }) }),
           ]);
-          return toastRef.current?.show(t("workspace.browser.controls.screenshotCopied"), {
+          toastRef.current?.show(t("workspace.browser.controls.screenshotCopied"), {
             variant: "success",
           });
-        })
-        .catch(() => toastRef.current?.error(t("workspace.browser.controls.screenshotFailed")));
-      return;
+        },
+      ).catch(() => toastRef.current?.error(t("workspace.browser.controls.screenshotFailed")));
     }
-    startElementSelector("screenshot");
-  }, [cancelElementSelector, selectorActive, startElementSelector, t]);
+  }, [cancelElementSelector, selectorActive, startElementSelector, desktop, screenshotMode, t]);
 
   const handleOpenDevTools = useCallback(() => {
     const currentBrowserId = browserIdRef.current;
@@ -1617,6 +1641,9 @@ export function BrowserPane({
     }
     void openDevTools(currentBrowserId)
       .then((result) => {
+        if (desktop?.platform === "darwin" && desktop.browser?.prepareGuest) {
+          toastRef.current?.show(t("workspace.browser.controls.inspectInSafari"));
+        }
         console.info("[browser-pane] openDevTools result", {
           browserId: currentBrowserId,
           result,
@@ -1624,9 +1651,10 @@ export function BrowserPane({
         return undefined;
       })
       .catch((error: unknown) => {
+        toastRef.current?.error(t("workspace.browser.controls.devToolsFailed"));
         console.warn("[browser-pane] openDevTools failed", { browserId: currentBrowserId, error });
       });
-  }, []);
+  }, [desktop, t]);
 
   const baseIconButtonStyle = useCallback(
     ({ hovered, pressed }: { hovered?: boolean; pressed?: boolean }) => [
@@ -1820,47 +1848,53 @@ export function BrowserPane({
             onSelect={handleSelectDeviceSize}
             triggerStyle={baseIconButtonStyle}
           />
-          <ToolbarButton
-            label={t("workspace.browser.controls.openDevTools")}
-            onPress={handleOpenDevTools}
-            style={baseIconButtonStyle}
-          >
-            <Wrench size={16} color={theme.colors.foregroundMuted} />
-          </ToolbarButton>
-          <ToolbarButton
-            label={
-              selectorMode === "annotate"
-                ? t("workspace.browser.controls.cancelSelector")
-                : t("workspace.browser.controls.annotateElement")
-            }
-            active={selectorMode === "annotate"}
-            onPress={handleToggleElementSelector}
-            style={annotateIconButtonStyle}
-          >
-            <MousePointer2
-              size={16}
-              color={
-                selectorMode === "annotate" ? theme.colors.accent : theme.colors.foregroundMuted
+          {desktop?.browser?.openDevTools ? (
+            <ToolbarButton
+              label={t("workspace.browser.controls.openDevTools")}
+              onPress={handleOpenDevTools}
+              style={baseIconButtonStyle}
+            >
+              <Wrench size={16} color={theme.colors.foregroundMuted} />
+            </ToolbarButton>
+          ) : null}
+          {canSelect && workspaceAttachmentScopeKey ? (
+            <ToolbarButton
+              label={
+                selectorMode === "annotate"
+                  ? t("workspace.browser.controls.cancelSelector")
+                  : t("workspace.browser.controls.annotateElement")
               }
-            />
-          </ToolbarButton>
-          <ToolbarButton
-            label={
-              selectorMode === "screenshot"
-                ? t("workspace.browser.controls.cancelSelector")
-                : t("workspace.browser.controls.screenshotElement")
-            }
-            active={selectorMode === "screenshot"}
-            onPress={handleToggleScreenshot}
-            style={screenshotIconButtonStyle}
-          >
-            <Camera
-              size={16}
-              color={
-                selectorMode === "screenshot" ? theme.colors.accent : theme.colors.foregroundMuted
+              active={selectorMode === "annotate"}
+              onPress={handleToggleElementSelector}
+              style={annotateIconButtonStyle}
+            >
+              <MousePointer2
+                size={16}
+                color={
+                  selectorMode === "annotate" ? theme.colors.accent : theme.colors.foregroundMuted
+                }
+              />
+            </ToolbarButton>
+          ) : null}
+          {screenshotMode ? (
+            <ToolbarButton
+              label={
+                selectorMode === "screenshot"
+                  ? t("workspace.browser.controls.cancelSelector")
+                  : screenshotLabel
               }
-            />
-          </ToolbarButton>
+              active={selectorMode === "screenshot"}
+              onPress={handleToggleScreenshot}
+              style={screenshotIconButtonStyle}
+            >
+              <Camera
+                size={16}
+                color={
+                  selectorMode === "screenshot" ? theme.colors.accent : theme.colors.foregroundMuted
+                }
+              />
+            </ToolbarButton>
+          ) : null}
         </View>
       </View>
       {catalog.error || browser?.lastError ? (

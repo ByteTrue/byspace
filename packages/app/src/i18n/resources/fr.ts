@@ -812,6 +812,10 @@ export const fr: TranslationResources = {
         openDevTools: "Ouvrir les outils de développement du navigateur",
         cancelSelector: "Annuler la sélection d’élément",
         annotateElement: "Annoter l’élément",
+        copyVisiblePage: "Copier la partie visible de la page dans le presse-papiers",
+        inspectInSafari:
+          "Pour inspecter cette page, sélectionnez-la dans le menu Développement de Safari.",
+        devToolsFailed: "Impossible d’ouvrir les outils de développement",
         screenshotElement: "Capturer l’élément",
         screenshotCopied: "Capture d’écran copiée dans le presse-papiers",
         elementCopied: "Élément copié dans le presse-papiers",

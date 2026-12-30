@@ -808,6 +808,10 @@ export const ptBR: TranslationResources = {
         openDevTools: "Abrir ferramentas de desenvolvedor do navegador",
         cancelSelector: "Cancelar seletor de elemento",
         annotateElement: "Anotar elemento",
+        copyVisiblePage: "Copiar a página visível para a área de transferência",
+        inspectInSafari:
+          "Selecione esta página no menu Desenvolvedor do Safari para inspecioná-la.",
+        devToolsFailed: "Não foi possível abrir as ferramentas de desenvolvimento",
         screenshotElement: "Capturar elemento",
         screenshotCopied: "Captura copiada para a área de transferência",
         elementCopied: "Elemento copiado para a área de transferência",

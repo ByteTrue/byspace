@@ -288,11 +288,11 @@
       ]) {
         const button = document.createElement("button");
         button.textContent = caption;
-        button.onclick = () => dialog.close(choice);
+        button.addEventListener("click", () => dialog.close(choice));
         actions.append(button);
       }
       dialog.append(heading, text, label, actions);
-      dialog.onclose = () => {
+      dialog.addEventListener("close", () => {
         const dismissed = !dialog.returnValue;
         dialog.remove();
         resolve({
@@ -300,7 +300,7 @@
           dontAskAgain: !dismissed && check.checked,
           dismissed,
         });
-      };
+      });
       document.body.append(dialog);
       dialog.showModal();
     });
