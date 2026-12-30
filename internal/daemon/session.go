@@ -308,6 +308,23 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 	var err error
 	response := strings.TrimSuffix(r.Type, ".request") + ".response"
 	switch r.Type {
+	case "hosts.list.request":
+		if !caller.can("daemon.read") {
+			err = denied
+			break
+		}
+		var dir result
+		dir, err = a.hostDirectory()
+		data = result{"directory": dir}
+		if r.Observe {
+			p.subscribe(data, "hosts")
+		}
+	case "hosts.local.request":
+		if !p.private || !caller.can("access.manage") || !caller.can("tunnel.manage") {
+			err = denied
+			break
+		}
+		data, err = a.hostCommand(r.HostArgs)
 	case "usage.list_reports.request":
 		a.usageFrame(p, r)
 		return

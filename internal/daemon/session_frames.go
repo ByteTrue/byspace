@@ -19,7 +19,7 @@ const sessionLimit = 768 << 10
 const editFrameLimit = 6<<20 + 64<<10
 
 func (s *sessionSocket) writeFrame(kind byte, b []byte) error {
-	if s.link != nil {
+	if s.send != nil {
 		return s.writeRecord(kind, b)
 	}
 	return s.Conn.WriteMessage(int(kind)+1, b)

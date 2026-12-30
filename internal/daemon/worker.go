@@ -105,6 +105,7 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 		return err
 	}
 	defer func() { acl.mu.Lock(); acl.mcp.stop(); acl.mu.Unlock() }()
+	acl.startHostWatches()
 	closeDesktop, err := acl.listenDesktop()
 	if err != nil {
 		return err
