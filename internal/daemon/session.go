@@ -176,6 +176,11 @@ func (a *access) settings(next result) {
 }
 
 func (a *access) changed() {
+	for id, idle := range a.sessions.idle {
+		if acct := a.data.account(idle.owner); acct == nil || !acct.can("workspace.write") {
+			a.releaseIdle(id)
+		}
+	}
 	a.revokeSchedules()
 	a.narrowAgentTools()
 	for p := range a.peers {

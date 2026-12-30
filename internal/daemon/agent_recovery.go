@@ -96,6 +96,11 @@ func (d *directoryTx) suspendAgents(w result) error {
 func (a *access) suspendRuntimes(workspace string) {
 	a.finishHeartbeats("", workspace)
 	defer a.settleWatches()
+	for id, idle := range a.sessions.idle {
+		if idle.agent["workspaceId"] == workspace {
+			a.releaseIdle(id)
+		}
+	}
 	for id, run := range a.sessions.running {
 		if run.agent["workspaceId"] != workspace {
 			continue

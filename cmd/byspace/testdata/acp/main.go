@@ -78,7 +78,7 @@ func main() {
 			if p["protocolVersion"] != float64(1) {
 				os.Exit(4)
 			}
-			out = obj{"protocolVersion": 1, "agentCapabilities": obj{"sessionCapabilities": obj{"list": obj{}}, "loadSession": true, "promptCapabilities": obj{"image": true}}}
+			out = obj{"protocolVersion": 1, "agentCapabilities": obj{"sessionCapabilities": obj{"list": obj{}}, "loadSession": name != "approved", "promptCapabilities": obj{"image": true}}}
 		case "_goose/unstable/providers/list":
 			if name != "goose" {
 				os.Exit(12)

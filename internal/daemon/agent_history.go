@@ -137,6 +137,7 @@ func (a *access) refreshAgent(p *peer, r agentRead) {
 		fail(dirErr.Error())
 		return
 	}
+	a.releaseIdle(id)
 	a.sessions.group.Add(1)
 	go func() {
 		defer a.sessions.group.Done()

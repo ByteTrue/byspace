@@ -154,6 +154,9 @@ func (a *access) agentAction(p *peer, r agentRead, raw []byte, batch func(result
 		})
 		return
 	}
+	if idle := a.sessions.idle[id]; idle != nil && (archive || switchProvider || !sameSession(idle.agent, s)) {
+		a.releaseIdle(id)
+	}
 	if switchProvider {
 		different := s["provider"] != v["provider"]
 		if e = a.switchInstance(s, v); e != nil {

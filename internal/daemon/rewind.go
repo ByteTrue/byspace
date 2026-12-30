@@ -51,6 +51,7 @@ func (a *access) rewind(p *peer, r agentRead) {
 		reply("Rewind conflict")
 		return
 	}
+	a.releaseIdle(id)
 	// A fork never overwrites the source thread. Keep the durable barrier until
 	// its new thread handle and retirement can be committed in one transaction.
 	dir, dirErr := a.codexDir(str(s["provider"]))

@@ -108,14 +108,22 @@ func awaitProvider(t *testing.T, c *websocket.Conn, id, want string) record {
 func TestProviderSessions(t *testing.T) {
 	f, c := toolFixture(t, "copilot", "agy", "vibe-acp", "fx", "goose", "hoplite", "hermes", "muse")
 	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"fx": record{"enabled": true}, "goose": record{"enabled": true}, "hoplite": record{"enabled": true}, "hermes": record{"enabled": true}}}}, "set_daemon_config_response")
+	ids := map[string]string{}
 	for _, provider := range []string{"copilot", "antigravity", "mistral-vibe", "fx", "goose", "hoplite", "hermes", "muse"} {
+
+		got := toolConversation(t, c, provider, "hello")
+		if got["error"] != nil || got["agent"] == nil {
+			t.Fatal(got)
+		}
+		id := got["agent"].(record)["id"].(string)
+		awaitProvider(t, c, id, "idle")
+		ids[provider] = id
+	}
+	// Explicitly exercise cold resume, even when the runtime is kept between turns.
+	addr := f.ok("restart")["listen"].(string)
+	c, _ = invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	for provider, id := range ids {
 		t.Run(provider, func(t *testing.T) {
-			got := toolConversation(t, c, provider, "hello")
-			if got["error"] != nil || got["agent"] == nil {
-				t.Fatal(got)
-			}
-			id := got["agent"].(record)["id"].(string)
-			awaitProvider(t, c, id, "idle")
 			if m := message(t, c, id, "second", "again", "queue"); m["accepted"] != true {
 				t.Fatal(m)
 			}
@@ -202,6 +210,10 @@ func TestProviderCommandApproval(t *testing.T) {
 		t.Fatal(created)
 	}
 	id := created["agent"].(record)["id"].(string)
+	awaitProvider(t, c, id, "idle")
+	if r := message(t, c, id, "volatile", "continue", "queue"); r["accepted"] != true {
+		t.Fatal("nonpersistent session lost", r)
+	}
 	awaitProvider(t, c, id, "idle")
 	cfg["command"] = []string{"approved", "unexpected"}
 	patch()
