@@ -102,6 +102,8 @@ interface ShortcutBinding {
   combo: string;
   repeat?: false;
   when?: ShortcutWhen;
+  overrideWhen?: ShortcutWhen;
+  aliasFor?: string;
   payload?: ShortcutPayloadDef;
   preventDefault?: boolean;
   stopPropagation?: boolean;
@@ -238,6 +240,9 @@ const SHORTCUT_HELP_NOTE_KEYS: Record<string, string> = {
 };
 
 // --- Binding definitions ---
+
+const TERMINAL_NEW_MAC = "workspace-terminal-new-cmd-shift-t-mac";
+const TERMINAL_NEW_NON_MAC = "workspace-terminal-new-ctrl-shift-t-non-mac";
 
 const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
   // --- Open project ---
@@ -673,10 +678,11 @@ const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
   },
   // --- New terminal ---
   {
-    id: "workspace-terminal-new-cmd-shift-t-mac",
+    id: TERMINAL_NEW_MAC,
     action: "workspace.terminal.new",
-    combo: "Cmd+Shift+T",
+    combo: "Cmd+J",
     when: { mac: true, commandCenter: false },
+    overrideWhen: { mac: true, commandCenter: false },
     help: {
       id: "workspace-terminal-new",
       section: "tabs-panes",
@@ -684,10 +690,11 @@ const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
     },
   },
   {
-    id: "workspace-terminal-new-ctrl-shift-t-non-mac",
+    id: TERMINAL_NEW_NON_MAC,
     action: "workspace.terminal.new",
-    combo: "Ctrl+Shift+T",
+    combo: "Ctrl+J",
     when: { mac: false, commandCenter: false, terminal: false },
+    overrideWhen: { mac: false, commandCenter: false },
     help: {
       id: "workspace-terminal-new",
       section: "tabs-panes",
@@ -780,13 +787,6 @@ const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
       label: "Toggle Explorer sidebar",
     },
   },
-  {
-    id: "sidebar-toggle-right-ctrl-backquote",
-    action: "sidebar.toggle.right",
-    combo: "Ctrl+`",
-    when: { commandCenter: false },
-  },
-
   // --- Toggle both sidebars ---
   {
     id: "sidebar-toggle-both-cmd-period-mac",
@@ -934,6 +934,19 @@ const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
       label: "Interrupt agent",
     },
   },
+  // Try silent aliases after advertised bindings and only while the primary is unchanged.
+  ...[TERMINAL_NEW_MAC, TERMINAL_NEW_NON_MAC].flatMap((primaryId) =>
+    ["Ctrl+`", "Ctrl+Shift+`"].map(
+      (combo): ShortcutBinding => ({
+        id: `${primaryId}-alias-${combo}`,
+        action: "workspace.terminal.new",
+        combo,
+        repeat: false,
+        when: { mac: primaryId === TERMINAL_NEW_MAC, commandCenter: false },
+        aliasFor: primaryId,
+      }),
+    ),
+  ),
 ];
 
 // --- Parse bindings at module load ---
@@ -974,10 +987,18 @@ export const DEFAULT_BINDINGS: readonly ParsedShortcutBinding[] =
 
 export type ShortcutOverrides = Record<string, string | null>;
 
+function terminalOverrideScope(when: ShortcutWhen, first: KeyCombo | undefined): ShortcutWhen {
+  if (!first || first.mod || first.meta || first.ctrl || first.alt) return when;
+  const printable = first.key?.length === 1 || first.code === "Digit";
+  return printable ? { ...when, terminal: false, editable: false } : when;
+}
+
 export function buildEffectiveBindings(
   overrides: Readonly<Record<string, unknown>>,
 ): ParsedShortcutBinding[] {
-  return DEFAULT_BINDINGS.map(function (binding) {
+  const bindings = DEFAULT_BINDINGS.map(function (binding) {
+    if (binding.aliasFor !== undefined) return binding;
+
     const override = overrides[binding.id];
     if (override === UNASSIGNED_COMBO) {
       return { ...binding, combo: "", parsedChord: [] };
@@ -996,12 +1017,26 @@ export function buildEffectiveBindings(
     if (binding.repeat === false && lastCombo) {
       lastCombo.repeat = false;
     }
-    if (!binding.help?.defaultDisplayKeys) {
-      return { ...binding, combo: override, parsedChord };
+    const effective = { ...binding, combo: override, parsedChord };
+    if (binding.overrideWhen) {
+      effective.when = terminalOverrideScope(binding.overrideWhen, parsedChord[0]);
     }
+    if (!binding.help?.defaultDisplayKeys) return effective;
     const { defaultDisplayKeys: _defaultDisplayKeys, ...help } = binding.help;
-    return { ...binding, combo: override, parsedChord, help };
+    return { ...effective, help };
   });
+  const overriddenIds = new Set(
+    bindings.filter((binding, index) => binding !== DEFAULT_BINDINGS[index]).map(({ id }) => id),
+  );
+  // A newly shipped default must yield to an existing key the user already assigned.
+  const priority = (binding: ParsedShortcutBinding) => {
+    if (binding.aliasFor !== undefined) return 2;
+    if (binding.action === "workspace.terminal.new" && !overriddenIds.has(binding.id)) return 1;
+    return 0;
+  };
+  return bindings
+    .filter((binding) => binding.aliasFor === undefined || !overriddenIds.has(binding.aliasFor))
+    .sort((left, right) => priority(left) - priority(right));
 }
 
 // --- Matching engine ---

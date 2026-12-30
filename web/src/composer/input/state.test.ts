@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   resolveActiveSendBehavior,
   resolveComposerSurfacePresentation,
+  resolveMessageInputEnterAction,
   runAlternateSendAction,
   runDefaultSendAction,
 } from "./state";
@@ -13,6 +14,88 @@ describe("composer surface presentation", () => {
       overlay: { opacity: 0, pointerEvents: "none" },
     });
   });
+});
+
+describe("composer Enter actions", () => {
+  it.each([
+    {
+      sendShortcut: "enter",
+      hardware: true,
+      modified: false,
+      running: true,
+      shift: false,
+      action: "default-send",
+    },
+    {
+      sendShortcut: "enter",
+      hardware: true,
+      modified: true,
+      running: true,
+      shift: false,
+      action: "alternate-send",
+    },
+    {
+      sendShortcut: "enter",
+      hardware: true,
+      modified: true,
+      running: false,
+      shift: false,
+      action: "default-send",
+    },
+    {
+      sendShortcut: "mod-enter",
+      hardware: true,
+      modified: true,
+      running: true,
+      shift: false,
+      action: "default-send",
+    },
+    {
+      sendShortcut: "mod-enter",
+      hardware: true,
+      modified: true,
+      running: false,
+      shift: false,
+      action: "default-send",
+    },
+    {
+      sendShortcut: "mod-enter",
+      hardware: true,
+      modified: false,
+      running: true,
+      shift: false,
+      action: null,
+    },
+    {
+      sendShortcut: "mod-enter",
+      hardware: true,
+      modified: true,
+      running: true,
+      shift: true,
+      action: null,
+    },
+    {
+      sendShortcut: "enter",
+      hardware: false,
+      modified: false,
+      running: false,
+      shift: false,
+      action: null,
+    },
+  ] as const)(
+    "resolves $sendShortcut with keyboard=$hardware modified=$modified running=$running shift=$shift",
+    ({ sendShortcut, hardware, modified, running, shift, action }) => {
+      expect(
+        resolveMessageInputEnterAction({
+          sendShortcut,
+          submitOnEnter: hardware,
+          modified,
+          canQueue: running,
+          shiftKey: shift,
+        }),
+      ).toBe(action);
+    },
+  );
 });
 
 describe("composer send behavior", () => {

@@ -48,6 +48,7 @@ beforeEach(async () => {
               connection={null}
               attachmentMenuItems={[]}
               defaultSendBehavior="queue"
+              sendShortcut="mod-enter"
               attachmentSlot={<span>example.png</span>}
             />
           </TooltipProvider>
@@ -129,6 +130,11 @@ it("restores a selection-only change on collapse and moves attachments and their
     "backward",
   ]);
   expect(change).not.toHaveBeenCalled();
+});
+
+it("submits the expanded draft with modified Enter", async () => {
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  expect(submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: "one two" }));
 });
 
 it("undoes and redoes a selection replacement, then sends the current text", async () => {

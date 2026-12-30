@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Keyboard, KeyboardOff, Minimize2, Redo2, Undo2 } from "lucide-react";
 import { isImeComposingKeyboardEvent } from "@/keyboard/ime";
@@ -18,6 +25,7 @@ interface Props {
   disabled: boolean;
   onClose: () => void;
   onChange: (text: string) => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLInputElement & HTMLTextAreaElement>) => void;
   onSelectionChange: () => void;
   onComposing: (composing: boolean) => void;
   composing: boolean;
@@ -32,6 +40,7 @@ export function CompactEditor({
   disabled,
   onClose,
   onChange,
+  onKeyDown,
   onSelectionChange,
   composing,
   onComposing,
@@ -202,6 +211,7 @@ export function CompactEditor({
           editable={!disabled}
           accessibilityLabel={t("composer.input.accessibilityLabel")}
           onChangeText={handleChangeText}
+          onKeyDown={onKeyDown}
           onFocus={handleFocus}
           onBlur={handleBlur}
           onCompositionStart={handleCompositionStart}

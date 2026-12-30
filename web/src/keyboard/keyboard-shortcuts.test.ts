@@ -484,6 +484,69 @@ describe("keyboard-shortcuts", () => {
     expectNoShortcutResolution({ event, context });
   });
 
+  it("opens a terminal on the platform shortcut and leaves Ctrl+J to terminal input", () => {
+    const ctrlJ = { key: "j", code: "KeyJ", ctrlKey: true };
+    expectShortcutResolution({ event: ctrlJ, action: "workspace.terminal.new" });
+    expectShortcutResolution({
+      event: { key: "j", code: "KeyJ", metaKey: true },
+      context: { isMac: true, focusScope: "terminal" },
+      action: "workspace.terminal.new",
+    });
+    expectNoShortcutResolution({ event: ctrlJ, context: { focusScope: "terminal" } });
+    expectNoShortcutResolution({ event: ctrlJ, context: { commandCenterOpen: true } });
+    expectNoShortcutResolution({
+      event: { key: "T", code: "KeyT", ctrlKey: true, shiftKey: true },
+    });
+  });
+
+  it("keeps terminal aliases silent and yields to user bindings", () => {
+    const terminalId = "workspace-terminal-new-ctrl-shift-t-non-mac";
+    const platform = { isMac: false };
+    const alias = { key: "`", code: "Backquote", ctrlKey: true };
+    const shiftedAlias = { ...alias, key: "~", shiftKey: true };
+    expectShortcutResolution({ event: alias, action: "workspace.terminal.new" });
+    expectShortcutResolution({ event: shiftedAlias, action: "workspace.terminal.new" });
+    expectNoShortcutResolution({ event: alias, context: { commandCenterOpen: true } });
+    expect(resolveShortcutKeysForAction("workspace-terminal-new", {}, platform)).toEqual([
+      ["ctrl", "J"],
+    ]);
+
+    for (const value of ["Ctrl+Alt+Y", UNASSIGNED_COMBO]) {
+      const bindings = buildEffectiveBindings({ [terminalId]: value });
+      expect(resolveShortcut({ event: alias, bindings }).match).toBeNull();
+      expect(resolveShortcut({ event: shiftedAlias, bindings }).match).toBeNull();
+      expect(
+        resolveShortcut({ event: alias, context: { isMac: true }, bindings }).match?.action,
+      ).toBe("workspace.terminal.new");
+    }
+
+    const rebound = buildEffectiveBindings({ [terminalId]: "Ctrl+Alt+Y" });
+    expect(
+      resolveShortcut({
+        event: { key: "y", code: "KeyY", ctrlKey: true, altKey: true },
+        context: { focusScope: "terminal" },
+        bindings: rebound,
+      }).match?.action,
+    ).toBe("workspace.terminal.new");
+
+    const conflict = buildEffectiveBindings({ "workspace-new-ctrl-n-non-mac": "Ctrl+`" });
+    expect(resolveShortcut({ event: alias, bindings: conflict }).match?.action).toBe(
+      "workspace.new",
+    );
+  });
+
+  it("preserves an existing user binding that already uses the new terminal default", () => {
+    const bindings = buildEffectiveBindings({
+      "sidebar-toggle-left-ctrl-period-non-mac": "Ctrl+J",
+    });
+    expect(
+      resolveShortcut({
+        event: { key: "j", code: "KeyJ", ctrlKey: true },
+        bindings,
+      }).match?.action,
+    ).toBe("sidebar.toggle.left");
+  });
+
   it("prefers advancing chord candidates over single-combo matches on the same prefix", () => {
     const bindings = buildEffectiveBindings({
       "workspace-terminal-new-ctrl-shift-t-non-mac": "Ctrl+W S",
@@ -862,7 +925,7 @@ describe("unassigned shortcuts", () => {
       const bindings = buildEffectiveBindings({ [TAB_NEW_BINDING]: UNASSIGNED_COMBO });
 
       const result = resolveShortcut({
-        event: { key: "t", code: "KeyT", ctrlKey: true, shiftKey: true },
+        event: { key: "j", code: "KeyJ", ctrlKey: true },
         context: desktopNonMac,
         bindings,
       });
