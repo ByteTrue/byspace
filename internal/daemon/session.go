@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"os"
 	"reflect"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 // A physical connection, never clientId, owns the writer, liveness and subscriptions.
 type peer struct {
+	workspaceViews          map[string]*workspaceView
 	lastInfo                result
 	proven                  *credential
 	events                  map[string][]string
@@ -56,6 +58,9 @@ func (a *access) serverInfo(p *peer) result {
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,
 		"features": result{
+			"workspaceArchiveList": true, "workspaceArchiveUndo": true, "workspaceRecovery": true, "workspaceArchiveWarnings": true,
+			"directorySync": true, "workspaceLabels": true, "workspaceMultiplicity": true, "projectlessWorkspaces": true, "workspacePinning": true,
+			"projectGithubClone": true, "stableProjectIdentity": true, "projectAdd": true, "projectList": true, "projectCreateDirectory": true,
 			"connectedClients": true, "daemonAccounts": true, "ownedSubscriptions": true,
 			"daemonPasswordManagement": true, "independentHostPassword": true,
 		},
@@ -183,7 +188,7 @@ func (a *access) serve(p *peer) {
 		renew("")
 		var in struct {
 			Type    string
-			Message AccessRequest
+			Message json.RawMessage
 		}
 		if ws.ReadJSON(&in) != nil {
 			return
@@ -194,7 +199,12 @@ func (a *access) serve(p *peer) {
 			case "ping":
 				p.offer(outbound{frame: result{"type": "pong"}})
 			case "session":
-				a.dispatch(p, in.Message)
+				if !a.directoryFrame(p, in.Message) {
+					var r AccessRequest
+					if json.Unmarshal(in.Message, &r) == nil {
+						a.dispatch(p, r)
+					}
+				}
 			}
 		}
 		a.mu.Unlock()
@@ -281,6 +291,7 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 	case "subscription.release.request":
 		delete(p.subscriptions, r.SubscriptionID)
 		delete(p.events, r.SubscriptionID)
+		delete(p.workspaceViews, r.SubscriptionID)
 		data = result{"subscriptionId": r.SubscriptionID}
 	case "session.events.set_subscription.request":
 		if !caller.can("workspace.read") && !caller.can("daemon.read") {

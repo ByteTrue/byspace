@@ -208,6 +208,12 @@ func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
+	if o.cmd == "workspace" && len(o.args) == 1 && o.args[0] == "ls" {
+		return daemon.Access(ctx, o.home, daemon.AccessRequest{Type: "fetch_workspaces_request"})
+	}
+	if o.cmd == "project" && len(o.args) == 1 && o.args[0] == "ls" {
+		return daemon.Access(ctx, o.home, daemon.AccessRequest{Type: "project.list.request"})
+	}
 	if o.cmd == "access" {
 		return access(ctx, o)
 	}
