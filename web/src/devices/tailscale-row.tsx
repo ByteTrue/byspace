@@ -1,11 +1,10 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { RotateCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { SettingsDetailRow, SettingsRow, SettingsSwitch } from "@/components/settings";
-import { useToast } from "@/contexts/toast-context";
+import { SettingsRow, SettingsSwitch } from "@/components/settings";
 import { useFetchQuery } from "@/data/query";
-import * as Clipboard from "@/platform/clipboard";
+import { CopyValueRow } from "@/settings/copy-value-row";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import { Switch } from "@/ui/switch";
@@ -125,10 +124,6 @@ function TailscaleControl({ serverId, client }: { serverId: string; client: Host
       ) : null,
     [refreshButton, switchControl],
   );
-  const addressRow = useMemo(
-    () => (address ? <TailscaleAddress address={address} /> : null),
-    [address],
-  );
   return (
     <>
       <SettingsRow
@@ -138,35 +133,15 @@ function TailscaleControl({ serverId, client }: { serverId: string; client: Host
         right={controls}
         testID="devices-tailscale-row"
       />
-      {addressRow}
+      {address ? (
+        <CopyValueRow
+          key={serverId}
+          value={address}
+          hint={t("devices.tailscale.address")}
+          testID="devices-tailscale-address"
+        />
+      ) : null}
     </>
-  );
-}
-
-function TailscaleAddress({ address }: { address: string }) {
-  const { t } = useTranslation();
-  const toast = useToast();
-  const [copied, setCopied] = useState(false);
-  const copy = useCallback(() => {
-    void (async () => {
-      try {
-        await Clipboard.writeText(address);
-        setCopied(true);
-        toast.show(t("common.states.copied"), { variant: "success" });
-        setTimeout(() => setCopied(false), 2000);
-      } catch {
-        toast.error(t("common.errors.error"));
-      }
-    })();
-  }, [address, t, toast]);
-  return (
-    <SettingsDetailRow
-      label={address}
-      hint={t("devices.tailscale.address")}
-      value={copied ? t("common.states.copied") : t("common.actions.copy")}
-      onPress={copy}
-      testID="devices-tailscale-address"
-    />
   );
 }
 

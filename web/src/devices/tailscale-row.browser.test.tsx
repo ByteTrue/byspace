@@ -1,3 +1,4 @@
+import "@/index.css";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
@@ -28,11 +29,11 @@ vi.mock("@/stores/session-store", () => ({
 
 import { TailscaleRow } from "./tailscale-row";
 
-const WAITING: TailscaleStatus = {
+const WAITING = {
   ip: "100.101.102.103",
   address: "100.101.102.103:6767",
   state: "waiting",
-};
+} satisfies TailscaleStatus;
 
 let root: Root | undefined;
 
@@ -53,7 +54,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-it("refreshes Tailscale status with forceRefresh while the initial poll stays fast", async () => {
+function mountRow() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -70,6 +71,11 @@ it("refreshes Tailscale status with forceRefresh while the initial poll stays fa
     ),
   );
 
+  return queryClient;
+}
+
+it("refreshes Tailscale status with forceRefresh while the initial poll stays fast", async () => {
+  mountRow();
   await expect.element(page.getByTestId("devices-tailscale-refresh")).toBeVisible();
   await vi.waitFor(() => expect(mocks.getDaemonStatus).toHaveBeenCalled());
   expect(mocks.getDaemonStatus.mock.calls[0]?.[0]).toEqual({ includeProviders: false });
@@ -81,4 +87,45 @@ it("refreshes Tailscale status with forceRefresh while the initial poll stays fa
       forceRefresh: true,
     });
   });
+});
+
+it("lets a compact user select the address and retry via the textarea fallback", async () => {
+  await page.viewport(390, 844);
+  const status = { ...WAITING, state: "on" } satisfies TailscaleStatus;
+  mocks.getDaemonStatus.mockResolvedValue({ tailscale: status, extraListeners: [] });
+  const client = mountRow();
+  const row = page.getByTestId("devices-tailscale-address");
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+  const fallback = vi.spyOn(document, "execCommand").mockReturnValue(false);
+  try {
+    await row.click();
+    await expect.element(row).toHaveTextContent("Unable to copy");
+    expect(document.body.textContent).not.toContain("Copied");
+    const address = page.getByText(status.address, { exact: true });
+    await address.click();
+    expect(window.getSelection()?.toString()).toBe(status.address);
+    fallback.mockRestore();
+    let copied = "";
+    document.addEventListener(
+      "copy",
+      () => {
+        if (document.activeElement instanceof HTMLTextAreaElement) {
+          copied = document.activeElement.value;
+        }
+      },
+      { once: true },
+    );
+    await page.getByTestId("devices-tailscale-address-copy").click();
+    await expect.element(row).toHaveTextContent("Copied");
+    expect(copied).toBe(status.address);
+    client.setQueryData(["tailscale-status", "srv_1"], {
+      ...status,
+      address: "100.101.102.104:6767",
+    });
+    await expect.element(row).toHaveTextContent("100.101.102.104:6767");
+    expect(row.element().textContent).not.toContain("Copied");
+  } finally {
+    fallback.mockRestore();
+    write.mockRestore();
+  }
 });
