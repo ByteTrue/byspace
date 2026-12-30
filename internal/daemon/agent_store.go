@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const agentSchema = providerChildrenSchema + subscriptionSchema + rewindSchema + `
+const agentSchema = providerChildrenSchema + hostSchema + subscriptionSchema + rewindSchema + `
  CREATE TABLE IF NOT EXISTS queue_heads(agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,head INTEGER,held INTEGER);
  CREATE TABLE IF NOT EXISTS queue_messages(agent TEXT REFERENCES agents(id) ON DELETE CASCADE,message TEXT,owner TEXT,body BLOB,state TEXT,created TEXT,seq INTEGER,PRIMARY KEY(agent,message));
  CREATE INDEX IF NOT EXISTS active_queue ON queue_messages(agent,seq) WHERE state IN ('queued','dispatching');
@@ -119,6 +119,12 @@ func (a *access) persistAgent(s, item result, register bool, retireFrom int, imp
 	var entry result
 	if item != nil {
 		// Settle the durable watch in the same transaction as its notification.
+		if remote, ok := item["remoteDelivery"].(hostWatch); ok {
+			delete(item, "remoteDelivery")
+			if _, e = tx.Exec("UPDATE host_watches SET notice=? WHERE host=? AND parent=? AND child=?", remote.notice, remote.id, remote.parent, remote.child); e != nil {
+				return e
+			}
+		}
 		if delivery, ok := item["watchDelivery"].(watch); ok {
 			delete(item, "watchDelivery")
 			if _, e = tx.Exec("UPDATE agent_watches SET pending=?,notice=? WHERE subscriber=? AND target=?", delivery.pending, delivery.notice, delivery.subscriber, delivery.target); e != nil {

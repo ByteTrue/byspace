@@ -68,6 +68,9 @@ func sessionCommand(ctx context.Context, o options, request result) (result, err
 		}
 		p := frame.Message.Payload
 		if reason, _ := p["error"].(string); reason != "" {
+			if code, _ := p["code"].(string); o.cmd == "host" && code != "" {
+				reason = code + ": " + reason
+			}
 			return nil, errors.New(reason)
 		}
 		return p, nil

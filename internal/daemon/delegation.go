@@ -32,7 +32,19 @@ func (r *agentRun) approvedTool(p *peer, m codexMessage) bool {
 	}
 	a := r.a
 	id := str(r.agent["id"])
+	if server := str(args["serverId"]); server != "" {
+		return r.remoteTool(p, m, server, name, args)
+	}
 	switch name {
+	case "list_hosts":
+		if a.caller(p).ID != "owner" || r.owner.ID != "owner" {
+			return r.toolReply(m, nil, "Owner approval required")
+		}
+		dir, e := a.hostDirectory()
+		if e != nil {
+			return r.toolReply(m, nil, "Directory unavailable")
+		}
+		return r.toolReply(m, dir, "")
 	case "browser_snapshot", "browser_screenshot", "browser_fill", "browser_upload":
 		return r.offerBrowser(p, m)
 	case "list_agents", "list_workspaces":
@@ -66,6 +78,23 @@ func (r *agentRun) approvedTool(p *peer, m codexMessage) bool {
 		}
 		if rows.Err() != nil {
 			return r.toolReply(m, nil, "Subscriptions unavailable")
+		}
+		if r.owner.ID == "owner" && a.caller(p).ID == "owner" {
+			remote, e := a.db.Query("SELECT server,child,created FROM host_watches JOIN hosts ON host=id WHERE parent=?", id)
+			if e != nil {
+				return r.toolReply(m, nil, "Subscriptions unavailable")
+			}
+			defer remote.Close()
+			for remote.Next() {
+				var server, child, created string
+				if remote.Scan(&server, &child, &created) != nil {
+					return r.toolReply(m, nil, "Subscription unreadable")
+				}
+				list = append(list, result{"serverId": server, "agentId": child, "createdAt": created})
+			}
+			if remote.Err() != nil {
+				return r.toolReply(m, nil, "Subscriptions unavailable")
+			}
 		}
 		return r.toolReply(m, result{"subscriptions": list}, "")
 	}

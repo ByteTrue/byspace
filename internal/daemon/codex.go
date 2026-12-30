@@ -15,6 +15,7 @@ import (
 )
 
 type codexMessage struct {
+	hostIdentity   string
 	ID             json.RawMessage
 	Method         string
 	Params, Result result

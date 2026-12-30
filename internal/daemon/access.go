@@ -34,6 +34,7 @@ func Preset(role string) []string {
 }
 
 type AccessRequest struct {
+	HostArgs                                          []string
 	Token                                             string
 	Preferences                                       *pushPreferences
 	Notifications, AppVisible                         bool
