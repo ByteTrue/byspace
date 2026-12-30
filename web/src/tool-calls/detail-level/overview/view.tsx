@@ -21,10 +21,11 @@ function useOverviewSummary(summary: OverviewSummary): string {
   return useMemo(() => formatOverviewSummary(summary, t), [summary, t]);
 }
 
-function GroupScroll({ children }: { children: ReactNode }) {
+function GroupScroll({ children, followNewest }: { children: ReactNode; followNewest: boolean }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
+    if (!followNewest) return;
     const scroll = scrollRef.current;
     const content = contentRef.current;
     if (!scroll || !content) return;
@@ -35,9 +36,14 @@ function GroupScroll({ children }: { children: ReactNode }) {
     const observer = new ResizeObserver(toEnd);
     observer.observe(content);
     return () => observer.disconnect();
-  }, []);
+  }, [followNewest]);
   return (
-    <div ref={scrollRef} className="overflow-y-auto" style={GROUP_SCROLL_STYLE}>
+    <div
+      data-chat-find-group-scroll
+      ref={scrollRef}
+      className="overflow-y-auto"
+      style={GROUP_SCROLL_STYLE}
+    >
       <div ref={contentRef} className="flex flex-col gap-1 px-1 pt-1">
         {children}
       </div>
@@ -48,12 +54,14 @@ function GroupScroll({ children }: { children: ReactNode }) {
 export const OverviewToolCallGroupView = memo(function OverviewToolCallGroupView({
   group,
   expanded,
+  revealInline = false,
   isLastInSequence,
   onExpandedChange,
   children,
 }: {
   group: OverviewToolCallGroup;
   expanded: boolean;
+  revealInline?: boolean;
   isLastInSequence: boolean;
   onExpandedChange: (groupId: string, expanded: boolean) => void;
   children: ReactNode;
@@ -68,8 +76,11 @@ export const OverviewToolCallGroupView = memo(function OverviewToolCallGroupView
     () => onExpandedChange(group.run.id, false),
     [group.run.id, onExpandedChange],
   );
-  const renderDetails = useCallback(() => <GroupScroll>{children}</GroupScroll>, [children]);
-  if (isCompact) {
+  const renderDetails = useCallback(
+    () => <GroupScroll followNewest={!revealInline}>{children}</GroupScroll>,
+    [children, revealInline],
+  );
+  if (isCompact && !revealInline) {
     return (
       <>
         <ExpandableBadge
