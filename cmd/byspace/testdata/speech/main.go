@@ -24,5 +24,13 @@ func main() {
 	if e != nil || len(b) < 44 || string(b[:4]) != "RIFF" || !strings.Contains(strings.Join(args, " "), "--encoder=") {
 		os.Exit(1)
 	}
+	if len(b) == 44+480000 && b[44] == 'x' {
+		fmt.Printf(`{"text":"%s"}`, strings.Repeat("x", 1<<19))
+		return
+	}
+	if len(b) == 44+480000 && b[44] == 'a' {
+		fmt.Println(`{"text":"first segment"}`)
+		return
+	}
 	fmt.Println(`{"text":"synthetic spoken input"}`)
 }
