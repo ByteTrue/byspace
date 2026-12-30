@@ -376,7 +376,7 @@ type Server struct {
 	// configuration; the registration is applied through this executor, which the process that
 	// serves the daemon installs (see SetStartAtLoginApplier).
 	startAtLoginMu           sync.Mutex
-	startAtLoginApplier      func(enabled bool) error
+	startAtLoginApplier      store.LoginChange
 	piCommand                string
 	piSessionDir             string
 	installations            *providerinstallation.Service

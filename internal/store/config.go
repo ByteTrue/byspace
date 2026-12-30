@@ -286,7 +286,7 @@ func (s *ConfigStore) SaveDaemonConfig(patch map[string]any) error {
 
 // SaveDaemonConfigChecked returns the flattened configuration only after persistence.
 func (s *ConfigStore) SaveDaemonConfigChecked(patch map[string]any) (map[string]any, error) {
-	return s.saveDaemonConfig(patch, nil, nil)
+	return s.saveDaemonConfig(patch, nil, nil, nil)
 }
 
 // SaveAgentProfiles compares the roster under the same home lock that commits it.
@@ -294,11 +294,20 @@ func (s *ConfigStore) SaveAgentProfiles(previous, next []any) error {
 	if previous == nil || next == nil {
 		return errors.New("invalid profile list")
 	}
-	_, err := s.saveDaemonConfig(map[string]any{"agentProfiles": next}, nil, previous)
+	_, err := s.saveDaemonConfig(map[string]any{"agentProfiles": next}, nil, previous, nil)
 	return err
 }
 
-func (s *ConfigStore) saveDaemonConfig(patch map[string]any, guard *providerGuard, previousProfiles []any) (map[string]any, error) {
+// LoginChange applies a registration and calls persist once on success. It must
+// restore the previous registration on failure. Both config locks are held.
+type LoginChange func(enabled bool, persist func() error) error
+
+func (s *ConfigStore) SaveWithLogin(patch map[string]any, login LoginChange) error {
+	_, err := s.saveDaemonConfig(patch, nil, nil, login)
+	return err
+}
+
+func (s *ConfigStore) saveDaemonConfig(patch map[string]any, guard *providerGuard, previousProfiles []any, login LoginChange) (map[string]any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	unlock, err := lockDaemonConfig(s.homeDir)
@@ -467,7 +476,13 @@ func (s *ConfigStore) saveDaemonConfig(patch map[string]any, guard *providerGuar
 			}
 		}
 	}
-	if err := s.writeDaemonConfigDisk(disk); err != nil {
+	persist := func() error { return s.writeDaemonConfigDisk(disk) }
+	if enabled, ok := patch["startAtLogin"].(bool); ok && login != nil {
+		err = login(enabled, persist)
+	} else {
+		err = persist()
+	}
+	if err != nil {
 		return nil, err
 	}
 	for id, owner := range retired {

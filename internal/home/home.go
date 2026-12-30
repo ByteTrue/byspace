@@ -4,6 +4,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,6 +54,9 @@ func Resolve(explicit string) (string, error) {
 	raw := strings.TrimSpace(explicit)
 	if raw == "" {
 		raw = strings.TrimSpace(os.Getenv("BYSPACE_HOME"))
+		if raw != "" && !filepath.IsAbs(raw) {
+			return "", errors.New("BYSPACE_HOME must be an absolute path. Unset it for the default or pass --home for a relative path")
+		}
 	}
 	if raw == "" {
 		raw = "~/.byspace"

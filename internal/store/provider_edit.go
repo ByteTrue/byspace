@@ -28,7 +28,7 @@ func (s *ConfigStore) LoadProviderEditConfig() (map[string]any, string, error) {
 // SaveProviderEdit commits a previously validated provider patch. For a
 // duplicate the caller also supplies the proposed destination ID.
 func (s *ConfigStore) SaveProviderEdit(patch map[string]any, revision, createID string) error {
-	_, err := s.saveDaemonConfig(patch, &providerGuard{revision, createID}, nil)
+	_, err := s.saveDaemonConfig(patch, &providerGuard{revision, createID}, nil, nil)
 	return err
 }
 

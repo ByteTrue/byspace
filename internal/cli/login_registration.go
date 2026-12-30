@@ -57,10 +57,9 @@ func runLoginRegistration(enable bool, args []string, stdout io.Writer) error {
 			startAtLogin = answered
 		}
 	} else {
-		if err := daemon.SetLoginRegistration(resolvedHome, enable); err != nil {
-			return err
-		}
-		if _, err := store.New(resolvedHome).SaveDaemonConfigChecked(map[string]any{"startAtLogin": enable}); err != nil {
+		if err := store.New(resolvedHome).SaveWithLogin(map[string]any{"startAtLogin": enable}, func(enabled bool, persist func() error) error {
+			return daemon.SetLoginRegistration(resolvedHome, enabled, persist)
+		}); err != nil {
 			return err
 		}
 	}

@@ -1650,27 +1650,7 @@ func (s *Server) handleSystemParityOps(ctx context.Context, sink frameSink, msgT
 			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, failure)
 			return
 		}
-		// The machine follows the configuration: a start-at-login preference this patch carries is
-		// applied before it is stored, so a registration that could not be written leaves the
-		// setting where it was instead of storing a preference the machine does not honour.
-		if raw, carries := req.Config["startAtLogin"]; carries {
-			// Only a stated preference reaches the machine. Validation has already refused a value
-			// that is not a boolean; a null is not a statement, so the resolved view answers it.
-			if enabled, isBool := raw.(bool); isBool {
-				if err := s.applyStartAtLogin(enabled); err != nil {
-					s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, fmt.Errorf("start at login: %w", err))
-					return
-				}
-			}
-		}
-		// Hook switches are files on disk, not a live setting: snapshot the previous switches so
-		// only the providers the user just toggled are written.
 		if err := s.saveCheckedConfig(req, previousConfig); err != nil {
-			if _, applied := req.Config["startAtLogin"].(bool); applied {
-				if restoreErr := s.ApplyStartAtLogin(); restoreErr != nil {
-					err = fmt.Errorf("%w; restore start at login: %v", err, restoreErr)
-				}
-			}
 			s.sendSetDaemonConfigFailure(ctx, sink, req.RequestID, err)
 			return
 		}

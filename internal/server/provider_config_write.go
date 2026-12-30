@@ -103,7 +103,7 @@ func (s *Server) saveCheckedConfig(req configWrite, current map[string]any) erro
 		}
 		return s.store.SaveProviderEdit(req.Config, edit.Revision, createID)
 	default:
-		return s.store.SaveDaemonConfig(req.Config)
+		return s.store.SaveWithLogin(req.Config, s.applyStartAtLogin)
 	}
 }
 

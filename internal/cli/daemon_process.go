@@ -153,7 +153,9 @@ func runDaemonProcess(version string, args []string, stdout, stderr io.Writer, h
 	// The daemon owns the start-at-login preference and applies it as it starts: the machine
 	// follows the resolved preference from the moment the daemon runs, so a home that never wrote
 	// the setting gets the registration it reports. The registration itself is the executor's job.
-	srv.SetStartAtLoginApplier(func(enabled bool) error { return daemon.SetLoginRegistration(resolvedHome, enabled) })
+	srv.SetStartAtLoginApplier(func(enabled bool, persist func() error) error {
+		return daemon.SetLoginRegistration(resolvedHome, enabled, persist)
+	})
 	if err := srv.ApplyStartAtLogin(); err != nil {
 		fmt.Fprintf(os.Stderr, "byspace daemon: could not apply start at login: %v\n", err)
 	}

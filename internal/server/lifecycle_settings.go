@@ -72,26 +72,30 @@ func withLifecycleSettingsView(cfg map[string]any) map[string]any {
 //
 // The daemon owns the preference; the registration itself stays where it is, and a process that
 // constructs a server without an executor — a test, an offline command — leaves the machine alone.
-func (s *Server) SetStartAtLoginApplier(apply func(enabled bool) error) {
+func (s *Server) SetStartAtLoginApplier(apply store.LoginChange) {
 	s.startAtLoginMu.Lock()
 	s.startAtLoginApplier = apply
 	s.startAtLoginMu.Unlock()
 }
 
 // applyStartAtLogin makes the machine's login registration match a preference.
-func (s *Server) applyStartAtLogin(enabled bool) error {
+func (s *Server) applyStartAtLogin(enabled bool, persist func() error) error {
 	s.startAtLoginMu.Lock()
 	apply := s.startAtLoginApplier
 	s.startAtLoginMu.Unlock()
 	if apply == nil {
-		return nil
+		return persist()
 	}
-	return apply(enabled)
+	return apply(enabled, persist)
 }
 
 // ApplyStartAtLogin makes the machine's login registration match the preference the daemon
 // resolves. The daemon applies it when it starts, so a home that never wrote the setting gets the
 // registration it reports instead of a default on paper, and a reload applies it again.
 func (s *Server) ApplyStartAtLogin() error {
-	return s.applyStartAtLogin(ResolveStartAtLogin(s.store.LoadDaemonConfig()["startAtLogin"]))
+	cfg, err := s.store.LoadDaemonConfigChecked()
+	if err != nil {
+		return err
+	}
+	return s.applyStartAtLogin(ResolveStartAtLogin(cfg["startAtLogin"]), func() error { return nil })
 }

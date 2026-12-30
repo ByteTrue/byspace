@@ -47,6 +47,8 @@ const (
 
 // LoginStore is where one platform keeps the entries that start a program at login.
 type LoginStore interface {
+	// Snapshot returns a function restoring this entry, including startup overrides.
+	Snapshot(label string) (func() error, error)
 	// Exists reports whether the entry is there.
 	Exists(label string) (bool, error)
 	// Put writes the entry so that login starts args, replacing whatever the entry held.
@@ -154,15 +156,12 @@ func (r Registrar) Entry(homeDir string) (LoginEntry, error) {
 }
 
 // SetLoginRegistration makes the machine's login registration for a home match the preference.
-func SetLoginRegistration(homeDir string, enabled bool) error {
+func SetLoginRegistration(homeDir string, enabled bool, persist func() error) error {
 	registrar, err := platformRegistrar()
 	if err != nil {
 		return err
 	}
-	if !enabled {
-		return registrar.Unregister(homeDir)
-	}
-	return registrar.Register(homeDir)
+	return registrar.Change(homeDir, enabled, persist)
 }
 
 // DescribeLoginRegistration reports what the machine currently does for a home at login.

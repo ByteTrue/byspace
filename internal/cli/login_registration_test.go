@@ -26,6 +26,7 @@ var errRefusedRegistration = errors.New("move BySpace.app to /Applications first
 // registrationDaemon is an isolated in-process daemon whose login registration is recorded
 // instead of being written to the machine.
 type registrationDaemon struct {
+	srv     *server.Server
 	addr    string
 	home    string
 	refuse  error
@@ -35,20 +36,27 @@ type registrationDaemon struct {
 
 func startRegistrationDaemon(t *testing.T) *registrationDaemon {
 	t.Helper()
+	return startRegistrationDaemonAt(t, daemonHome(t))
+}
+
+func startRegistrationDaemonAt(t *testing.T, homeDir string) *registrationDaemon {
+	t.Helper()
 	t.Setenv("BYSPACE_DISABLE_HOME_WORKSPACE", "1")
-	homeDir := daemonHome(t)
 	t.Setenv("BYSPACE_HOME", homeDir)
 	srv, err := server.New(isolatedCLIServerOptions(t, server.Options{HomeDir: homeDir, Version: "0.21.2"}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	d := &registrationDaemon{home: homeDir}
-	srv.SetStartAtLoginApplier(func(enabled bool) error {
+	d := &registrationDaemon{home: homeDir, srv: srv}
+	srv.SetStartAtLoginApplier(func(enabled bool, persist func() error) error {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.applied = append(d.applied, enabled)
-		return d.refuse
+		if d.refuse != nil {
+			return d.refuse
+		}
+		return persist()
 	})
 	host := httptest.NewServer(srv)
 	t.Cleanup(host.Close)
@@ -56,9 +64,11 @@ func startRegistrationDaemon(t *testing.T) *registrationDaemon {
 	// This daemon is the only one the CLI may dial: an address it cannot reach must never fall
 	// through to the daemon on the default port.
 	t.Setenv("BYSPACE_HOST", d.addr)
-	if err := daemon.WritePIDLock(homeDir, daemon.PIDLockInfo{PID: os.Getpid(), Listen: &d.addr}); err != nil {
+	owner, err := daemon.AcquirePIDLock(homeDir, daemon.PIDLockInfo{PID: os.Getpid(), Listen: &d.addr})
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { daemon.RemovePID(homeDir, owner) })
 	return d
 }
 
