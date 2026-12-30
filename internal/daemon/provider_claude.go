@@ -17,7 +17,10 @@ func (r *agentRun) acceptClaude(m codexMessage) bool {
 		input := object(req["input"])
 		var questions []any
 		if req["tool_name"] == "AskUserQuestion" {
-			questions = array(input["questions"])
+			// The shared form supplies Other. Keep the original tool input for Claude.
+			for _, item := range array(input["questions"]) {
+				questions = append(questions, combineProvider(object(item), result{"allowOther": true}))
+			}
 		}
 		return r.nativePermission(str(p["request_id"]), str(req["tool_name"]), input, questions, "")
 	case "stream_event":
