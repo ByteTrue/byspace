@@ -17,6 +17,8 @@ import (
 // constructing the Server; closeRuntimeServices pairs each phase with its shutdown below.
 func (s *Server) startRuntimeServices(opts Options) {
 	s.bgCtx, s.bgCancel = context.WithCancel(context.Background())
+	s.terminalWorkers = opts.TerminalWorkers
+	s.restorePersistedTerminals()
 	s.connectedHosts.startAll()
 	s.skillsQueue.start()
 	// Build the catalog before anyone asks for it. Proving which providers are installed and
@@ -34,11 +36,6 @@ func (s *Server) startRuntimeServices(opts Options) {
 	s.startWorkspacePlacementPoller()
 	// A relay configured in settings must connect at boot, not only when a CLI flag is passed.
 	s.ApplyRelayConfig(s.backgroundContext())
-	// Terminal tabs are recreated at startup from the persisted metadata. The processes and their
-	// scrollback are gone - nothing can bring a shell back - but the tabs are not: reopening the
-	// app should show the terminal the user was using, with its original id so the client's saved
-	// layout still resolves.
-	s.restorePersistedTerminals()
 	// Skill auto-update deliberately does not run here. Constructing a server is also how tests and
 	// the offline pairing command build one, and this maintenance writes under the real user home
 	// (~/.agents/skills, ~/.claude/skills) - running the suite installed the reference skill into the
@@ -134,6 +131,12 @@ func (s *Server) Close() error {
 	})
 	return s.closeErr
 }
+
+// StopRequested includes a Stop queued behind a restart during shutdown.
+func (s *Server) StopRequested() bool { return s.stopRequested.Load() }
+
+// PrepareTerminalHandoff is called only for an admitted, unsupervised same-image restart.
+func (s *Server) PrepareTerminalHandoff() { s.handoffTerminals = true }
 
 // closeRuntimeServices is the single shutdown order. A service stops before the state it reads is
 // torn down, and work that can still arrive while a step drains is refused first.
@@ -300,7 +303,18 @@ func (s *Server) closeRuntimeServices() error {
 			closeErrors = append(closeErrors, err)
 		}
 	}
+	if s.StopRequested() {
+		s.handoffTerminals = false
+	}
+	var transferring []*terminal.Session
 	for _, t := range terms {
+		if s.handoffTerminals && t.ManagedByWorker() {
+			transferring = append(transferring, t)
+			if err := s.terminalWorkers.Seal(t); err != nil {
+				closeErrors = append(closeErrors, err)
+			}
+			continue
+		}
 		if err := t.Close(); err != nil {
 			closeErrors = append(closeErrors, err)
 		}
@@ -309,5 +323,37 @@ func (s *Server) closeRuntimeServices() error {
 		closeErrors = append(closeErrors, fmt.Errorf("release embedded skills: %w", err))
 	}
 	closingSinks.Wait()
+	if s.terminalWorkers != nil {
+		if err := s.terminalWorkers.RetryCleanup(); err != nil {
+			closeErrors = append(closeErrors, err)
+		}
+		if len(transferring) > 0 && len(closeErrors) == 0 {
+			s.terminalDirectoryMu.Lock()
+			tabs := make([]terminal.PersistedTerminalSession, 0, len(transferring))
+			for _, t := range transferring {
+				tabs = append(tabs, terminalTab(t))
+			}
+			err := terminal.SavePersistedTerminals(s.homeDir, tabs)
+			s.terminalDirectoryMu.Unlock()
+			if err == nil && !s.StopRequested() {
+				err = s.terminalWorkers.Commit(transferring)
+			}
+			if s.StopRequested() {
+				err = errors.Join(err, errors.New("terminal handoff cancelled by Stop"))
+			}
+			if err != nil {
+				closeErrors = append(closeErrors, err)
+			}
+		}
+		if len(closeErrors) != 0 {
+			for _, t := range transferring {
+				_ = t.Close()
+			}
+			return errors.Join(errors.Join(closeErrors...), s.terminalWorkers.Abort())
+		}
+		if !s.handoffTerminals {
+			return terminal.SavePersistedTerminals(s.homeDir, nil)
+		}
+	}
 	return errors.Join(closeErrors...)
 }

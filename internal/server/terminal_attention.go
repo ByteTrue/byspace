@@ -42,6 +42,10 @@ func (s *Server) terminalActivityChanged(terminalID, cwd, workspaceID, reason st
 }
 
 func terminalAttentionPreview(session *terminal.Session) string {
+	if session.ManagedByWorker() {
+		lines := session.CaptureRows(true)
+		return formatTerminalPreview(lines[max(0, len(lines)-8):], session.Name)
+	}
 	grid := session.VT()
 	if grid == nil {
 		return session.Name
@@ -62,7 +66,14 @@ func terminalAttentionPreview(session *terminal.Session) string {
 		return session.Name
 	}
 	slices.Reverse(lines)
+	return formatTerminalPreview(lines, session.Name)
+}
+
+func formatTerminalPreview(lines []string, fallback string) string {
 	preview := strings.Join(strings.Fields(strings.Join(lines, " ")), " ")
+	if preview == "" {
+		return fallback
+	}
 	runes := []rune(preview)
 	if len(runes) > 220 {
 		return string(runes[:217]) + "..."

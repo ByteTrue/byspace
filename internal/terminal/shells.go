@@ -91,8 +91,14 @@ func detectInstalledShellsWith(deps shellDetectDeps) []DetectedShell {
 	out := make([]DetectedShell, 0, len(candidates))
 	defaultAssigned := false
 	for _, c := range candidates {
-		resolved := resolveShellPathWith(c.path, deps)
+		resolved, info := resolveShellPathWith(c.path, deps)
 		if resolved == "" {
+			continue
+		}
+		// Windows app execution aliases are empty reparse points. CreateProcess
+		// can reject them with the worker Job attached. Filter during discovery
+		// only, before launch, so explicit commands are never redirected.
+		if deps.goos == "windows" && info.Mode()&fs.ModeIrregular != 0 && info.Size() == 0 {
 			continue
 		}
 		key := shellDedupKey(resolved, deps.goos)
@@ -180,7 +186,7 @@ func ResolveDefaultShell(configured string) string {
 
 func resolveDefaultShellWith(configured string, deps shellDetectDeps) string {
 	if trimmed := strings.TrimSpace(configured); trimmed != "" {
-		if resolved := resolveShellPathWith(trimmed, deps); resolved != "" {
+		if resolved, _ := resolveShellPathWith(trimmed, deps); resolved != "" {
 			return resolved
 		}
 	}
@@ -195,11 +201,11 @@ func resolveDefaultShellWith(configured string, deps shellDetectDeps) string {
 	return "/bin/sh"
 }
 
-// resolveShellPath returns an absolute path to an existing executable, or "".
-func resolveShellPathWith(path string, deps shellDetectDeps) string {
+// resolveShellPathWith returns the existing path and its metadata, or an empty path and nil.
+func resolveShellPathWith(path string, deps shellDetectDeps) (string, fs.FileInfo) {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
-		return ""
+		return "", nil
 	}
 	isBareName := !strings.ContainsRune(trimmed, filepath.Separator)
 	if deps.goos == "windows" {
@@ -208,17 +214,18 @@ func resolveShellPathWith(path string, deps shellDetectDeps) string {
 	if isBareName {
 		found, err := deps.lookPath(trimmed)
 		if err != nil {
-			return ""
+			return "", nil
 		}
 		trimmed = found
 	}
-	if info, err := deps.stat(trimmed); err != nil || info.IsDir() {
-		return ""
+	info, err := deps.stat(trimmed)
+	if err != nil || info.IsDir() {
+		return "", nil
 	}
 	if abs, err := deps.abs(trimmed); err == nil {
-		return abs
+		return abs, info
 	}
-	return trimmed
+	return trimmed, info
 }
 
 func normalizeWindowsPath(path string) string {

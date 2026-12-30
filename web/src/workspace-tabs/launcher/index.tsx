@@ -63,6 +63,11 @@ export function NewTabLauncherProvider({
   return <NewTabLauncherContext.Provider value={value}>{children}</NewTabLauncherContext.Provider>;
 }
 
+export function useTerminalTabLauncher() {
+  const launcher = useContext(NewTabLauncherContext);
+  return launcher?.terminalDisabled ? null : launcher?.launch;
+}
+
 const BUILT_IN_SELECTIONS = {
   agent: { kind: "agent" },
   terminal: { kind: "terminal" },

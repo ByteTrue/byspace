@@ -12,10 +12,14 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/terminal"
 	"github.com/ByteTrue/byspace/internal/testutil"
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == terminal.WorkerRole {
+		os.Exit(terminal.WorkerMain("dev"))
+	}
 	// The suite drives the entry point in-process; process start must never settle this binary
 	// into the user's home and forward to it.
 	_ = os.Setenv("BYSPACE_NO_INSTALL", "1")

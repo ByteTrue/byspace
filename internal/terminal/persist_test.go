@@ -6,8 +6,7 @@ import (
 	"testing"
 )
 
-// A shell process cannot be brought back, but the tabs can — so the user reopens the app to the
-// terminal they were using instead of an empty panel.
+// A tab can identify a loss without carrying a command or authority to launch it.
 func TestPersistedTerminalsRoundTrip(t *testing.T) {
 	homeDir := t.TempDir()
 	sessions := []PersistedTerminalSession{

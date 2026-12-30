@@ -44,10 +44,10 @@ func (s *Session) ApplyPalette(owner string, colors *DefaultColors, intent SizeI
 	if !canApply(owner, s.paletteOwner, intent) {
 		return false
 	}
-	s.paletteOwner = owner
-	if s.colors != p {
-		s.colors = p
+	if s.colors != p && !s.setColors(p) {
+		return false
 	}
+	s.paletteOwner = owner
 	return true
 }
 

@@ -26,14 +26,16 @@ type OutputEvent struct {
 
 // Session manages a live PTY process, its output backlog, and active subscribers.
 type Session struct {
-	deviceMu     sync.Mutex
-	sizeOwner    string
-	sizeResume   <-chan struct{}
-	paletteOwner string
-	colors       palette
-	colorQuery   colorQuery
-	ID           string
-	Name         string
+	worker                 *workerClient
+	remoteRows, remoteCols uint16
+	deviceMu               sync.Mutex
+	sizeOwner              string
+	sizeResume             <-chan struct{}
+	paletteOwner           string
+	colors                 palette
+	colorQuery             colorQuery
+	ID                     string
+	Name                   string
 	// Title is the user's rename. It is separate from Name because Name is what the rename
 	// replaces and Title is what the client shows in the tab label.
 	Title         string
@@ -43,6 +45,7 @@ type Session struct {
 
 	mu              sync.Mutex
 	cmd             *pty.Cmd
+	releaseJob      func() error
 	processIdentity string
 	// ptmx is the master side of the pseudo-terminal. On Unix it is the pty master; on Windows it
 	// is the ConPTY pseudo console. Read, Write, Resize and Close all go through the library so one
@@ -89,7 +92,8 @@ type StartOptions struct {
 	// ActivityURL is where a shell hook posts activity. Without it the hook has no destination and
 	// every terminal reports idle forever.
 	ActivityURL      string
-	OnActivityChange func(state, attentionReason string)
+	OnActivityChange func(state, attentionReason string) `json:"-"`
+	private          bool
 	Command          string
 	Args             []string
 	Env              []string
@@ -165,7 +169,18 @@ func StartSession(opts StartOptions) (*Session, error) {
 		_ = term.Close()
 		return nil, fmt.Errorf("terminal: size pseudo-terminal: %w", err)
 	}
+	var releaseJob func() error
+	if opts.private {
+		releaseJob, err = contain(cmd)
+		if err != nil {
+			_ = term.Close()
+			return nil, err
+		}
+	}
 	if err := cmd.Start(); err != nil {
+		if releaseJob != nil {
+			_ = releaseJob()
+		}
 		_ = term.Close()
 		return nil, err
 	}
@@ -178,6 +193,7 @@ func StartSession(opts StartOptions) (*Session, error) {
 		ActivityToken:    actToken,
 		Title:            strings.TrimSpace(opts.Title),
 		cmd:              cmd,
+		releaseJob:       releaseJob,
 		processIdentity:  proc.CaptureProcessIdentity(cmd.Process.Pid),
 		ptmx:             term,
 		activityState:    "idle",
@@ -224,6 +240,9 @@ func (s *Session) ExitCode() *int {
 
 // Pid reports the child's process id, or 0 once it is gone.
 func (s *Session) Pid() int {
+	if s.worker != nil {
+		return s.worker.pid
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cmd == nil || s.cmd.Process == nil {
@@ -234,6 +253,9 @@ func (s *Session) Pid() int {
 
 // Command reports the executable path used to start the session.
 func (s *Session) Command() string {
+	if s.worker != nil {
+		return s.worker.command
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cmd == nil {
@@ -326,6 +348,10 @@ func (s *Session) publishOutput(chunk []byte) {
 }
 
 func (s *Session) WriteInput(data []byte) error {
+	if s.worker != nil {
+		_, err := s.worker.call(request{Op: "input", Bytes: data})
+		return err
+	}
 	s.mu.Lock()
 	ptmx := s.ptmx
 	closed := s.closed
@@ -338,6 +364,15 @@ func (s *Session) WriteInput(data []byte) error {
 }
 
 func (s *Session) Resize(rows, cols uint16) error {
+	if s.worker != nil {
+		if _, err := s.worker.call(request{Op: "resize", Rows: rows, Cols: cols}); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		s.remoteRows, s.remoteCols = rows, cols
+		s.mu.Unlock()
+		return nil
+	}
 	s.mu.Lock()
 	ptmx := s.ptmx
 	closed := s.closed
@@ -354,6 +389,11 @@ func (s *Session) VT() *VTGrid { return s.vt }
 
 // Size reports the current grid dimensions.
 func (s *Session) Size() (rows, cols uint16) {
+	if s.worker != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.remoteRows, s.remoteCols
+	}
 	r, c := s.vt.Size()
 	return uint16(r), uint16(c)
 }
@@ -381,6 +421,13 @@ func (s *Session) OutputListenerCount() int {
 }
 
 func (s *Session) ResumeSince(revision int64) *Resumption {
+	if s.worker != nil {
+		r, err := s.worker.call(request{Op: "resume", Revision: revision})
+		if err != nil || r.Revision < 0 {
+			return nil
+		}
+		return &Resumption{Data: string(r.Bytes), Revision: r.Revision}
+	}
 	return s.backlog.Since(revision)
 }
 
@@ -408,6 +455,10 @@ func (s *Session) LastOutputAt() time.Time {
 func (s *Session) SetActivity(state string) bool {
 	if state != "idle" && state != "working" && state != "attention" {
 		return false
+	}
+	if s.worker != nil {
+		result, err := s.worker.call(request{Op: "activity", Bytes: []byte(state)})
+		return err == nil && result.Changed
 	}
 	s.mu.Lock()
 	// attention maps to idle plus a reason, so the state machine below sees two states and one
@@ -450,11 +501,27 @@ func (s *Session) Terminate() error {
 	if cmd == nil || cmd.Process == nil {
 		return nil
 	}
+	if s.releaseJob != nil {
+		// Allow console clients to exit on EOF. A blocked pipe or a child
+		// detached from the console cannot prevent Job termination.
+		if in, ok := s.ptmx.(interface{ CloseInput() error }); ok {
+			go func() { _ = in.CloseInput() }()
+			select {
+			case <-s.exited:
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+		return s.releaseJob()
+	}
 	return proc.ShutdownProcessTree(cmd.Process.Pid, s.exited, s.processIdentity)
 }
 
 func (s *Session) Close() error {
 	s.closeOnce.Do(func() {
+		if s.worker != nil {
+			s.closeErr = s.worker.stop()
+			return
+		}
 		s.mu.Lock()
 		s.closed = true
 		ptmx := s.ptmx
@@ -513,6 +580,9 @@ func (s *Session) TitleValue() string {
 
 // ClearAttention drops the attention marker once the user has seen it.
 func (s *Session) ClearAttention() {
+	if s.worker != nil {
+		_, _ = s.worker.call(request{Op: "clear"})
+	}
 	s.mu.Lock()
 	s.attentionReason = ""
 	s.mu.Unlock()

@@ -34,6 +34,9 @@ type Cmd struct {
 	// SysProcAttr holds optional, operating system-specific attributes.
 	SysProcAttr *syscall.SysProcAttr
 
+	// Job is an optional Windows Job handle assigned atomically with ConPTY.
+	Job uintptr
+
 	// Process is the underlying process, once started.
 	Process *os.Process
 
