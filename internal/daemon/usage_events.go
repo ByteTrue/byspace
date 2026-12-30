@@ -82,7 +82,7 @@ func (r *agentRun) observeQuota(source string, update result) {
 	s.rows = []result{next}
 	for p := range r.a.peers {
 		if p.wants("status.usage_report_changed") && r.a.usageAllowed(p) {
-			p.emit("status", result{"status": "usage_report_changed", "report": next})
+			p.emitEvent("status.usage_report_changed", "status", result{"status": "usage_report_changed", "report": next})
 		}
 	}
 }

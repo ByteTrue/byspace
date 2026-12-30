@@ -7,10 +7,45 @@ type watch struct {
 	pending                           bool
 }
 
+// A setting or account change may remove a live grant. Re-enabling it
+// must not revive an approval request or a previously revoked subscription.
+func (a *access) narrowAgentTools() {
+	if a.db == nil || a.sessions.running == nil {
+		return
+	}
+	for _, run := range a.sessions.running {
+		for name := range run.allowed {
+			if !run.permitsTool(name) {
+				delete(run.allowed, name)
+			}
+		}
+	}
+	a.settleWatches()
+	rows, err := a.db.Query("SELECT DISTINCT parent FROM host_watches")
+	if err != nil {
+		return
+	}
+	var parents []string
+	for rows.Next() {
+		var parent string
+		if rows.Scan(&parent) == nil {
+			parents = append(parents, parent)
+		}
+	}
+	rows.Close()
+	owner := a.data.account("owner")
+	for _, id := range parents {
+		s, e := a.loadAgent(id)
+		if e == nil && (owner == nil || !(&agentRun{a: a, owner: *owner, agent: s}).permitsTool("subscribe_agent")) {
+			a.db.Exec("DELETE FROM host_watches WHERE parent=?", id)
+		}
+	}
+}
+
 // Propagate actual work backwards. A cycle with no real work remaining
 // cannot keep itself alive. Notifications are timeline entries, never a new
 // prompt, and therefore cannot recursively launch another turn.
-func (a *access) settleWatches() {
+func (a *access) settleWatches(detached ...string) {
 	rows, e := a.db.Query("SELECT subscriber,target,owner,pending,notice FROM agent_watches")
 	if e != nil {
 		return
@@ -32,6 +67,7 @@ func (a *access) settleWatches() {
 	busy := map[string]bool{}
 	incoming := map[string][]string{}
 	var stack []string
+	live := edges[:0]
 	for _, w := range edges {
 		for _, id := range []string{w.subscriber, w.target} {
 			if nodes[id] != nil {
@@ -51,6 +87,12 @@ func (a *access) settleWatches() {
 				stack = append(stack, id)
 			}
 		}
+		account := a.data.account(w.owner)
+		if account == nil || !(&agentRun{a: a, owner: *account, agent: nodes[w.subscriber]}).permitsTool("subscribe_agent") {
+			a.db.Exec("DELETE FROM agent_watches WHERE subscriber=? AND target=?", w.subscriber, w.target)
+			continue
+		}
+		live = append(live, w)
 		incoming[w.target] = append(incoming[w.target], w.subscriber)
 	}
 	for i := 0; i < len(stack); i++ {
@@ -62,14 +104,9 @@ func (a *access) settleWatches() {
 		}
 	}
 	waits := map[string]int{}
-	for _, w := range edges {
+	for _, w := range live {
 		s := nodes[w.subscriber]
 		target := nodes[w.target]
-		account := a.data.account(w.owner)
-		if account == nil || !(&agentRun{a: a, owner: *account, agent: s}).permitsTool("subscribe_agent") {
-			a.db.Exec("DELETE FROM agent_watches WHERE subscriber=? AND target=?", w.subscriber, w.target)
-			continue
-		}
 		closed := target["archivedAt"] != nil || !a.activeWorkspace(target)
 		pending := busy[w.target] && !closed
 		if pending {
@@ -104,6 +141,14 @@ func (a *access) settleWatches() {
 			a.db.Exec("DELETE FROM agent_watches WHERE subscriber=? AND target=?", w.subscriber, w.target)
 		} else if w.pending != pending || w.notice != reason {
 			a.db.Exec("UPDATE agent_watches SET pending=?,notice=? WHERE subscriber=? AND target=?", pending, reason, w.subscriber, w.target)
+		}
+	}
+	// The last edge may already be gone. Recompute its subscriber too.
+	for _, id := range detached {
+		if nodes[id] == nil {
+			if s, err := a.loadAgent(id); err == nil {
+				nodes[id] = s
+			}
 		}
 	}
 	for id, s := range nodes {
@@ -164,6 +209,7 @@ func (a *access) archiveChildren(parent result) error {
 				run.agent["labels"] = labels
 			}
 		} else {
+			a.releaseIdle(id)
 			if e = a.hold(id, true); e != nil {
 				return e
 			}

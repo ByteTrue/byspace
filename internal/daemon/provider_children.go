@@ -17,7 +17,7 @@ const providerChildrenSchema = `
 func (a *access) publishChild(d result) {
 	for p := range a.peers {
 		if p.wants("agent.provider_subagents.update") && a.caller(p).can("workspace.read") {
-			p.emit("agent.provider_subagents.update", result{"kind": "upsert", "subagent": d})
+			p.emitEvent("agent.provider_subagents.update", "agent.provider_subagents.update", result{"kind": "upsert", "subagent": d})
 		}
 	}
 }

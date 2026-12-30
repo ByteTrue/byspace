@@ -210,7 +210,7 @@ func (r *agentRun) permissionEvent(kind string, data result) {
 			perm = "workspace.write"
 		}
 		if p.wants(typ) && r.a.caller(p).can(perm) {
-			p.emit(typ, data)
+			p.emitEvent(typ, typ, data)
 		}
 	}
 }

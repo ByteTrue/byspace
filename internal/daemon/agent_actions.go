@@ -97,12 +97,7 @@ func (a *access) agentAction(p *peer, r agentRead, raw []byte, batch func(result
 			if active := a.sessions.running[id]; active != nil {
 				active.agent["labels"] = labels
 			}
-			if current, e := a.loadAgent(parent); e == nil {
-				current["waitingOn"] = waitingCount(object(current["backgroundWork"])["count"])
-				current["localWaitingOn"] = current["waitingOn"]
-				a.commitAgent(current, nil, false)
-			}
-			a.settleWatches()
+			a.settleWatches(parent)
 		}
 		reply(s, "")
 		return
@@ -169,6 +164,7 @@ func (a *access) agentAction(p *peer, r agentRead, raw []byte, batch func(result
 			return
 		}
 		if different {
+			a.settleWatches()
 			reply(s, "")
 			return
 		}
