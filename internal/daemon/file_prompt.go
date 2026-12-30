@@ -59,6 +59,16 @@ func (a *access) prepareAttachments(p *peer, workspace string, items, images []r
 	}
 	for _, v := range items {
 		switch v["type"] {
+		case "review", "forge_change_request", "forge_issue", "github_issue", "github_pr":
+			if reviewText(v) == "" {
+				return nil, false
+			}
+			if v["type"] == "review" {
+				var cwd string
+				if a.db.QueryRow("SELECT cwd FROM workspaces WHERE id=? AND archived IS NULL", workspace).Scan(&cwd) != nil || cwd != v["cwd"] {
+					return nil, false
+				}
+			}
 		case "text":
 			if v["mimeType"] != "text/plain" || str(v["text"]) == "" {
 				return nil, false
@@ -142,6 +152,8 @@ func promptBlocks(text string, attachments []result) []result {
 			continue
 		}
 		switch v["type"] {
+		case "review", "forge_change_request", "forge_issue", "github_issue", "github_pr":
+			add(reviewText(v))
 		case "text":
 			add(str(v["text"]))
 		case "uploaded_file":
@@ -220,7 +232,7 @@ func (a *access) attachmentsAvailable(items []result, owner, device, workspace s
 		return false
 	}
 	for _, v := range items {
-		if v["type"] == "text" {
+		if v["type"] == "text" || reviewText(v) != "" {
 			continue
 		}
 		var raw, digest []byte

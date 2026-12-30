@@ -80,11 +80,11 @@ func (a *access) agentPreferences(patch result) (result, error) {
 			if _, ok := v.(string); !ok {
 				return nil, invalid
 			}
-		case "resumeOnStartup", "idleRuntimeCleanup", "defaultSystemPrompt":
+		case "autoArchiveAfterMerge", "resumeOnStartup", "idleRuntimeCleanup", "defaultSystemPrompt":
 			if _, ok := v.(bool); !ok {
 				return nil, invalid
 			}
-			if k != "defaultSystemPrompt" {
+			if k != "defaultSystemPrompt" && k != "autoArchiveAfterMerge" {
 				path = "agents." + k
 			}
 		case "metadataGeneration":

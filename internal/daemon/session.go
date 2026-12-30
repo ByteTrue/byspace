@@ -19,6 +19,8 @@ type peer struct {
 	uploads                    map[string]*pendingFile
 	downloads                  map[string]download
 	files                      map[string]*fileWatch
+	reviews                    map[string]*reviewWatch
+	checkoutReads              int
 	streams                    map[byte]*terminalStream
 	terminalViews              map[string]terminalRequest
 	private                    bool
@@ -88,6 +90,7 @@ func (a *access) serverInfo(p *peer) result {
 			"usageSources":      true,
 			"creationLifecycle": true, "agentRequestReceipts": true, "workspaceRequestReceipts": true,
 			"providersSnapshot": true, "providersSnapshotCwd": true, "providerInstallation": true,
+			"checkoutRemoteOps": true, "checkoutRefresh": true, "checkoutDiscardChanges": true, "forgeCheckDetails": true, "forgeProviders": true, "diffSubscription": true, "checkoutDiffAll": true,
 			"checkoutWorktreeList": true, "workspaceArchiveList": true, "workspaceArchiveUndo": true, "workspaceRecovery": true, "workspaceArchiveWarnings": true,
 			"directorySync": true, "workspaceLabels": true, "workspaceMultiplicity": true, "projectlessWorkspaces": true, "workspacePinning": true,
 			"projectGithubClone": true, "stableProjectIdentity": true, "projectAdd": true, "projectList": true, "projectCreateDirectory": true,
@@ -203,7 +206,7 @@ func (p *peer) write(done <-chan struct{}) {
 			if msg.transfer != nil {
 				err = msg.transfer()
 			} else if msg.binary != nil {
-				if msg.stream.closed.Load() {
+				if msg.stream != nil && msg.stream.closed.Load() {
 					continue
 				}
 				err = p.ws.writeFrame(1, msg.binary)
@@ -229,6 +232,7 @@ func (a *access) serve(p *peer) {
 			w.timer.Stop()
 		}
 		p.files = nil
+		p.reviews = nil
 		for id := range p.uploads {
 			p.discardUpload(id)
 		}
@@ -272,7 +276,7 @@ func (a *access) serve(p *peer) {
 			case "ping":
 				p.offer(outbound{frame: result{"type": "pong"}})
 			case "session":
-				if !a.fileFrame(p, in.Message) && !a.scriptFrame(p, in.Message) && !a.terminalFrame(p, in.Message) && !a.agentFrame(p, in.Message) && !a.skillFrame(p, in.Message) && !a.childFrame(p, in.Message) && !a.createFrame(p, in.Message) && !a.providerFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
+				if !a.checkoutFrame(p, in.Message) && !a.fileFrame(p, in.Message) && !a.scriptFrame(p, in.Message) && !a.terminalFrame(p, in.Message) && !a.agentFrame(p, in.Message) && !a.skillFrame(p, in.Message) && !a.childFrame(p, in.Message) && !a.createFrame(p, in.Message) && !a.providerFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
 					var r AccessRequest
 					if json.Unmarshal(in.Message, &r) == nil {
 						a.dispatch(p, r)
@@ -367,6 +371,10 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 		patch := r.Type == "set_daemon_config_request"
 		if patch {
 			response = "set_daemon_config_response"
+			if _, changesArchive := r.Config["autoArchiveAfterMerge"]; changesArchive && p.account != "owner" {
+				err = denied
+				break
+			}
 			if _, relay := r.Config["relay"]; !relay && r.Config["providers"] == nil && r.Config["removeProviders"] == nil {
 				data, err = a.agentPreferences(r.Config)
 				break
@@ -398,6 +406,7 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 			p.releaseTerminal(r.SubscriptionID)
 		}
 		delete(p.subscriptions, r.SubscriptionID)
+		delete(p.reviews, r.SubscriptionID)
 		delete(p.events, r.SubscriptionID)
 		delete(p.workspaceViews, r.SubscriptionID)
 		data = result{"subscriptionId": r.SubscriptionID}

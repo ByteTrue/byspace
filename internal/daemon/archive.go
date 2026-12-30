@@ -101,6 +101,9 @@ func (d *directoryTx) archive(r directoryRequest) (result, error) {
 				return nil, err
 			}
 		}
+		if r.autoMergedURL != "" {
+			w["autoArchivedChangeRequestUrl"] = r.autoMergedURL
+		}
 		out["archivedAt"] = nowISO()
 		if err = d.storeWorkspace(w, out["archivedAt"]); err != nil {
 			return nil, err
