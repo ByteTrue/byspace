@@ -35,6 +35,17 @@ byspace --host devbox:6777 provider diagnostic opencode
 
 The diagnostic includes the configured command, daemon `PATH` and shell, matching binaries, resolved path, version, model count, and provider status. Use the global `--host` option for a remote daemon. This is the same diagnostic shown under **Settings → your host → Providers → provider → Diagnostic**.
 
+## Account usage
+
+List cached account reports on the selected Host and copy the exact report ID to inspect it.
+
+```bash
+byspace --host devbox:6777 usage ls
+byspace --host devbox:6777 usage inspect <report-id> --json
+```
+
+Use `--server-id` to require a specific Host ID. `usage ls -q` prints report IDs only. `--json` prints an array for `ls` and a single report for `inspect`. A report can contain an unavailable status and a last successful sample. Failed commands exit with code 1 and include a `code` and `error` in JSON mode.
+
 ## Running agents
 
 Use `byspace run` to start a new agent with a task:

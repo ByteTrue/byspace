@@ -53,6 +53,8 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
   byspace provider ls              list available providers
   byspace provider models [provider]
                                   list selectable models and thinking levels for a provider
+  byspace usage <ls|inspect> [--json]
+                                  list Host account usage or inspect one exact report ID
   ` + agentProfileUsage + `
                                   choose an Agent profile by unique ID or exact name, or set launch flags directly
   byspace run [--addr host:port] [--cwd <dir>] [--workspace <id>] [--model <m>] [--thinking <l>] [--wait] <prompt>
@@ -132,8 +134,8 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	}
 	cmd := args[0]
 	rest := args[1:]
-	// Access validates the explicit target together with its command flags before dialing.
-	if globalHost != nil && cmd != "access" {
+	// Access and usage validate the explicit target together with their command flags before dialing.
+	if globalHost != nil && cmd != "access" && cmd != "usage" {
 		_ = os.Setenv("BYSPACE_HOST", *globalHost)
 	}
 
@@ -230,6 +232,8 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "access":
 		return runAccess(rest, stdout, stderr, globalHost)
+	case "usage":
+		return runUsageCmd(rest, stdout, stderr, globalHost)
 	case "host":
 		if err := runHostCmd(rest, stdout); err != nil {
 			fmt.Fprintln(stderr, "byspace host:", err)
