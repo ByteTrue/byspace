@@ -12,6 +12,7 @@ import (
 type Live struct {
 	hosts, origins   []string
 	allHosts         bool
+	webDefault       bool
 	Home             string
 	Startup, Current Document
 	Overrides        map[string]any
