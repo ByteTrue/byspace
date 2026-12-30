@@ -3,7 +3,7 @@ import type { AgentProfile } from "@/protocol/messages";
 export type AgentProfileListUpdater = (current: readonly AgentProfile[]) => AgentProfile[] | null;
 
 export interface AgentProfileWriteStep {
-  readCurrent: () => readonly AgentProfile[] | null;
+  readCurrent: () => readonly AgentProfile[] | null | Promise<readonly AgentProfile[] | null>;
   write: (next: AgentProfile[]) => Promise<AgentProfile[]>;
   updater: AgentProfileListUpdater;
 }
@@ -26,7 +26,8 @@ async function runQueuedWrite(
   step: AgentProfileWriteStep,
 ): Promise<AgentProfile[] | null> {
   await previous;
-  const current = step.readCurrent();
+  const snapshot = step.readCurrent();
+  const current = snapshot instanceof Promise ? await snapshot : snapshot;
   if (current === null) {
     return null;
   }

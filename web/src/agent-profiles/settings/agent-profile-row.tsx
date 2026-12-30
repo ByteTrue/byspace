@@ -104,7 +104,7 @@ function ProfileActionsMenu({
           <Ellipsis />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent align="end" onClick={stopClickPropagation}>
         <DropdownMenuItem onClick={onEdit} data-testid={`agent-profile-edit-${profileId}`}>
           <Pencil />
           {t("settings.host.agentProfiles.editProfile")}
@@ -189,7 +189,7 @@ export function AgentProfileRow({
   const handleRemove = useCallback(() => onRemove(profile), [onRemove, profile]);
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
-      if (disabled) {
+      if (disabled || event.target !== event.currentTarget) {
         return;
       }
       if (event.key === "Enter" || event.key === " ") {
