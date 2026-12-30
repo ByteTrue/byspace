@@ -24,6 +24,8 @@ export type UpdateScheduleInput = Omit<UpdateScheduleOptions, "requestId">;
 
 export interface UseScheduleMutationsResult {
   createSchedule: (input: CreateScheduleInput) => Promise<void>;
+  inspectSchedule: (id: string) => Promise<ScheduleSummary>;
+  isInspecting: boolean;
   updateSchedule: (input: UpdateScheduleInput) => Promise<void>;
   pauseSchedule: (id: string) => Promise<void>;
   resumeSchedule: (id: string) => Promise<void>;
@@ -54,6 +56,7 @@ export function updateAggregatedSchedulesData(
 type ScheduleMutationsConnection = Pick<
   SchedulesClient,
   | "scheduleCreate"
+  | "scheduleInspect"
   | "scheduleUpdate"
   | "schedulePause"
   | "scheduleResume"
@@ -144,7 +147,25 @@ export function useScheduleMutations({
     onSettled: invalidate,
   });
 
+  // An offline edit must fail visibly rather than replay when connectivity returns.
+  const inspectMutation = useMutation({
+    networkMode: "always",
+    retry: false,
+    mutationFn: async (id: string): Promise<ScheduleSummary> => {
+      const connection = requireConnection(
+        serverId,
+        t("common.errors.daemonConnectionUnavailable"),
+      );
+      const { schedule, error } = await connection.scheduleInspect({ id });
+      if (error || !schedule || schedule.id !== id)
+        throw new Error(error ?? t("scheduleEditor.unavailable"));
+      return schedule;
+    },
+  });
+
   const updateMutation = useMutation({
+    networkMode: "always",
+    retry: false,
     mutationFn: async (input: UpdateScheduleInput): Promise<void> => {
       const connection = requireConnection(
         serverId,
@@ -291,6 +312,8 @@ export function useScheduleMutations({
 
   return {
     createSchedule,
+    inspectSchedule: inspectMutation.mutateAsync,
+    isInspecting: inspectMutation.isPending,
     updateSchedule,
     pauseSchedule,
     resumeSchedule,

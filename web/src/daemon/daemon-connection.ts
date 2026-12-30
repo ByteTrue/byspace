@@ -908,6 +908,7 @@ export interface UpdateScheduleNewAgentConfig {
   cwd?: string;
 }
 export interface UpdateScheduleOptions {
+  expectedRevision: string;
   id: string;
   name?: string | null;
   prompt?: string;
@@ -7399,6 +7400,7 @@ class DaemonConnectionImpl
       requestId: options.requestId,
       message: {
         type: "schedule.update.request",
+        expectedRevision: options.expectedRevision,
         scheduleId: options.id,
         ...(options.name !== undefined ? { name: options.name } : {}),
         ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),

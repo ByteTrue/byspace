@@ -318,7 +318,6 @@ const PALETTE_STATUS_EXEMPT = new Set([
   "web/src/file-pane/conflict-alert.tsx",
   "web/src/panels/setup-panel.tsx",
   "web/src/projects/project-settings-screen.tsx",
-  "web/src/schedules/schedule-form-sheet.tsx",
   "web/src/screens/workspace/workspace-scripts-button.tsx",
 ]);
 

@@ -42,6 +42,7 @@ describe("schedule RPC schemas", () => {
     expect(
       ScheduleUpdateRequestSchema.parse({
         type: "schedule.update.request",
+        expectedRevision: "read-revision",
         requestId: "request-1",
         scheduleId: "schedule-1",
         newAgentConfig: {
@@ -52,6 +53,7 @@ describe("schedule RPC schemas", () => {
       }),
     ).toEqual({
       type: "schedule.update.request",
+      expectedRevision: "read-revision",
       requestId: "request-1",
       scheduleId: "schedule-1",
       newAgentConfig: {
