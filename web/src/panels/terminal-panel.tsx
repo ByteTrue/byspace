@@ -15,6 +15,7 @@ import { buildTerminalsQueryKey } from "@/screens/workspace/terminals/state";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceDirectory, useWorkspaceFields } from "@/stores/session-store-hooks";
+import { useTerminalTabLauncher } from "@/workspace-tabs/launcher";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 
 type ListTerminalsPayload = ListTerminalsResponse["payload"];
@@ -76,8 +77,13 @@ function useTerminalPanelDescriptor(
 }
 
 function TerminalPanel() {
-  const { serverId, workspaceId, target, openFileInWorkspace } = usePaneContext();
+  const { serverId, workspaceId, tabId, target, openFileInWorkspace } = usePaneContext();
   const { isWorkspaceFocused, isPaneFocused } = usePaneFocus();
+  const launch = useTerminalTabLauncher();
+  const launchTerminal = useCallback(
+    () => launch?.({ kind: "terminal" }, { kind: "replace", tabId }),
+    [launch, tabId],
+  );
   const workspaceFields = useWorkspaceFields(serverId, workspaceId, (w) => ({
     workspaceDirectory: w.workspaceDirectory,
     isGitCheckout: w.projectKind === "git",
@@ -103,7 +109,10 @@ function TerminalPanel() {
 
   return (
     <TerminalPane
+      key={JSON.stringify([serverId, workspaceId, workspaceDirectory, target.terminalId])}
       serverId={serverId}
+      workspaceId={workspaceId}
+      onLaunchTerminal={launch ? launchTerminal : undefined}
       cwd={workspaceDirectory}
       terminalId={target.terminalId}
       isWorkspaceFocused={isWorkspaceFocused}

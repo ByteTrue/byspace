@@ -13,6 +13,7 @@ import {
 import "@xterm/xterm/css/xterm.css";
 import type { ITheme } from "@xterm/xterm";
 import type { TerminalState } from "@/protocol/messages";
+import type { LiveTerminalInputAttempt } from "@/terminal/runtime/terminal-input-attempt";
 import type { TerminalInputModeState } from "@/protocol/terminal-input-mode";
 import type { PendingTerminalModifiers } from "../terminal/keys";
 import {
@@ -40,9 +41,9 @@ export interface TerminalEmulatorHandle extends Pick<
   TerminalEmulatorRuntime,
   "find" | "clearFind" | "focusFind"
 > {
-  writeOutput: (data: TerminalOutputData) => void;
-  restoreOutput: (data: TerminalOutputData) => void;
-  renderSnapshot: (state: TerminalState | null) => void;
+  writeOutput: (data: TerminalOutputData, onCommitted?: () => void) => void;
+  restoreOutput: (data: TerminalOutputData, onCommitted?: () => void) => void;
+  renderSnapshot: (state: TerminalState | null, onCommitted?: () => void) => void;
   paste: (text: string) => void;
   copySelection: (clipboard: TerminalClipboardWriter) => Promise<string>;
   clear: () => void;
@@ -102,9 +103,8 @@ interface TerminalEmulatorProps {
   scrollbackLines: number;
   fontFamily?: string;
   fontSize?: number;
-  keyboardInset?: number;
-  isKeyboardVisible?: boolean;
   swipeGesturesEnabled?: boolean;
+  touchSelectionEnabled?: boolean;
   onSwipeLeft?: () => void;
   onSwipeRight?: () => void;
   initialSnapshot?: TerminalState | null;
@@ -125,6 +125,7 @@ interface TerminalEmulatorProps {
   }) => Promise<void> | void;
   onPendingModifiersConsumed?: () => Promise<void> | void;
   onInputModeChange?: (state: TerminalInputModeState) => Promise<void> | void;
+  captureInputAttempt?: () => LiveTerminalInputAttempt | null;
   onPasteImage?: (image: TerminalClipboardImage) => Promise<string | null>;
   onPasteError?: (reason: TerminalPasteErrorReason) => Promise<void> | void;
   onSelectionChange?: (hasSelection: boolean) => void;
@@ -154,6 +155,7 @@ export default function TerminalEmulator({
   fontFamily,
   fontSize,
   swipeGesturesEnabled = false,
+  touchSelectionEnabled = swipeGesturesEnabled,
   onSwipeLeft,
   onSwipeRight,
   initialSnapshot = null,
@@ -163,6 +165,7 @@ export default function TerminalEmulator({
   onTerminalKey,
   onPendingModifiersConsumed,
   onInputModeChange,
+  captureInputAttempt,
   onPasteImage,
   onPasteError,
   onSelectionChange,
@@ -176,8 +179,8 @@ export default function TerminalEmulator({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const runtimeRef = useRef<TerminalEmulatorRuntime | null>(null);
-  const touchSelectionEnabledRef = useRef(swipeGesturesEnabled);
-  touchSelectionEnabledRef.current = swipeGesturesEnabled;
+  const touchSelectionEnabledRef = useRef(touchSelectionEnabled);
+  touchSelectionEnabledRef.current = touchSelectionEnabled;
   const mountedThemeRef = useRef<ITheme>(xtermTheme);
   const fontFamilyRef = useRef(fontFamily);
   const fontSizeRef = useRef(fontSize);
@@ -196,6 +199,7 @@ export default function TerminalEmulator({
     onTerminalKey,
     onPendingModifiersConsumed,
     onInputModeChange,
+    captureInputAttempt,
     onPasteImage,
     onPasteError,
     onSelectionChange,
@@ -208,6 +212,7 @@ export default function TerminalEmulator({
     onTerminalKey,
     onPendingModifiersConsumed,
     onInputModeChange,
+    captureInputAttempt,
     onPasteImage,
     onPasteError,
     onSelectionChange,
@@ -234,14 +239,14 @@ export default function TerminalEmulator({
       find: (request) => runtimeRef.current?.find(request),
       clearFind: () => runtimeRef.current?.clearFind(),
       focusFind: (field) => runtimeRef.current?.focusFind(field),
-      writeOutput: (data: TerminalOutputData) => {
-        runtimeRef.current?.write({ data });
+      writeOutput: (data, onCommitted) => {
+        runtimeRef.current?.write({ data, onCommitted });
       },
-      restoreOutput: (data: TerminalOutputData) => {
-        runtimeRef.current?.restoreOutput({ data });
+      restoreOutput: (data, onCommitted) => {
+        runtimeRef.current?.restoreOutput({ data, onCommitted });
       },
-      renderSnapshot: (state: TerminalState | null) => {
-        runtimeRef.current?.renderSnapshot({ state });
+      renderSnapshot: (state, onCommitted) => {
+        runtimeRef.current?.renderSnapshot({ state, onCommitted });
       },
       paste: (text: string) => {
         pasteText(text);
@@ -446,6 +451,7 @@ export default function TerminalEmulator({
         onTerminalKey,
         onPendingModifiersConsumed,
         onInputModeChange,
+        captureInputAttempt,
         onPasteImage,
         onPasteError,
         onSelectionChange,
@@ -457,6 +463,7 @@ export default function TerminalEmulator({
   }, [
     onInput,
     onInputModeChange,
+    captureInputAttempt,
     onPasteImage,
     onPasteError,
     onOpenLocalFileLink,
@@ -466,6 +473,10 @@ export default function TerminalEmulator({
     onSelectionChange,
     onTerminalKey,
   ]);
+
+  useEffect(() => {
+    runtimeRef.current?.setTouchSelectionEnabled({ enabled: touchSelectionEnabled });
+  }, [touchSelectionEnabled]);
 
   useEffect(() => {
     runtimeRef.current?.setPendingModifiers({ pendingModifiers });
@@ -578,6 +589,8 @@ export default function TerminalEmulator({
       event.stopPropagation();
       clearTerminalDropActive();
 
+      const capture = mountCallbacksRef.current.captureInputAttempt;
+      if (capture && !capture()) return;
       const paths = extractTerminalDropPaths(event.dataTransfer);
       if (paths.length === 0) {
         return;

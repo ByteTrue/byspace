@@ -1,3 +1,4 @@
+import type { LiveTerminalInputAttempt } from "./terminal-input-attempt";
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { FitAddon } from "@xterm/addon-fit";
 import { ImageAddon } from "@xterm/addon-image";
@@ -99,6 +100,7 @@ export interface TerminalEmulatorRuntimeCallbacks {
     disposition: "main" | "side",
   ) => Promise<void> | void;
   onInputModeChange?: (state: TerminalInputModeState) => Promise<void> | void;
+  captureInputAttempt?: () => LiveTerminalInputAttempt | null;
   onPasteImage?: (image: TerminalClipboardImage) => Promise<string | null>;
   onPasteError?: (reason: TerminalPasteErrorReason) => Promise<void> | void;
   onSelectionChange?: (hasSelection: boolean) => void;
@@ -338,6 +340,12 @@ export class TerminalEmulatorRuntime {
     this.touchSelectionEnabled = input.enabled;
   }
 
+  private capturePasteEligibility(): (() => boolean) | null {
+    const capture = this.callbacks.captureInputAttempt;
+    if (!capture) return () => true;
+    return capture()?.isCurrent ?? null;
+  }
+
   private queueClipboardPaste(operation: () => Promise<void>): void {
     const queued = this.clipboardPasteQueue.then(operation);
     this.clipboardPasteQueue = queued.catch(() => {});
@@ -346,14 +354,15 @@ export class TerminalEmulatorRuntime {
   private async pasteTerminalClipboardImage(
     terminal: Terminal,
     image: TerminalClipboardImageSelection,
+    isCurrent: () => boolean,
   ): Promise<void> {
-    if (this.terminal !== terminal) {
+    if (!isCurrent() || this.terminal !== terminal) {
       return;
     }
 
     try {
       const blob = await image.readBlob();
-      if (this.terminal !== terminal) {
+      if (!isCurrent() || this.terminal !== terminal) {
         return;
       }
       if (blob.size > MAX_TERMINAL_CLIPBOARD_IMAGE_BYTES) {
@@ -362,7 +371,7 @@ export class TerminalEmulatorRuntime {
       }
 
       const bytes = new Uint8Array(await blob.arrayBuffer());
-      if (this.terminal !== terminal) {
+      if (!isCurrent() || this.terminal !== terminal) {
         return;
       }
 
@@ -371,21 +380,24 @@ export class TerminalEmulatorRuntime {
         mimeType: image.mimeType,
         fileExtension: image.fileExtension,
       });
-      if (this.terminal !== terminal) {
+      if (!isCurrent() || this.terminal !== terminal) {
         return;
       }
       if (path) {
         pasteTerminalText(terminal, path, { forceBracketed: true });
       }
     } catch {
-      if (this.terminal === terminal) {
+      if (isCurrent() && this.terminal === terminal) {
         this.callbacks.onPasteError?.("clipboard-read-failed");
       }
     }
   }
 
-  private async pasteWindowsClipboardImage(terminal: Terminal): Promise<void> {
-    if (this.terminal !== terminal) {
+  private async pasteWindowsClipboardImage(
+    terminal: Terminal,
+    isCurrent: () => boolean,
+  ): Promise<void> {
+    if (!isCurrent() || this.terminal !== terminal) {
       return;
     }
 
@@ -399,18 +411,18 @@ export class TerminalEmulatorRuntime {
     try {
       items = await read.call(navigator.clipboard);
     } catch {
-      if (this.terminal === terminal) {
+      if (isCurrent() && this.terminal === terminal) {
         this.callbacks.onPasteError?.("clipboard-read-failed");
       }
       return;
     }
 
-    if (this.terminal !== terminal) {
+    if (!isCurrent() || this.terminal !== terminal) {
       return;
     }
     const image = findTerminalClipboardImage(items);
     if (image) {
-      await this.pasteTerminalClipboardImage(terminal, image);
+      await this.pasteTerminalClipboardImage(terminal, image, isCurrent);
       return;
     }
     this.forwardWindowsImagePasteShortcut(terminal);
@@ -443,16 +455,26 @@ export class TerminalEmulatorRuntime {
         return true;
       }
       event.preventDefault();
-      this.queueClipboardPaste(() => this.pasteWindowsClipboardImage(terminal));
+      const isCurrent = this.capturePasteEligibility();
+      if (isCurrent)
+        this.queueClipboardPaste(() => this.pasteWindowsClipboardImage(terminal, isCurrent));
       return false;
     }
 
-    if (!isMacPlatform() && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) {
+    const pendingCtrl =
+      this.pendingModifiers.ctrl && !this.pendingModifiers.shift && !this.pendingModifiers.alt;
+    if (
+      ((!isMacPlatform() && event.ctrlKey) || pendingCtrl) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.metaKey
+    ) {
       const key = event.key.toLowerCase();
 
       // Ctrl+C: copy selection to clipboard if text is selected, otherwise let xterm send SIGINT
       if (key === "c" && terminal.hasSelection()) {
-        void navigator.clipboard.writeText(terminal.getSelection());
+        void navigator.clipboard.writeText(terminal.getSelection()).catch(() => {});
+        if (pendingCtrl) this.callbacks.onPendingModifiersConsumed?.();
         return false;
       }
 
@@ -684,13 +706,21 @@ export class TerminalEmulatorRuntime {
     });
 
     const pasteEventHandler = (event: ClipboardEvent): void => {
+      const isCurrent = this.capturePasteEligibility();
+      if (!isCurrent) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       const image = event.clipboardData
         ? findTerminalClipboardImageFile(event.clipboardData.items)
         : null;
       if (image && this.callbacks.onPasteImage) {
         event.preventDefault();
         event.stopPropagation();
-        this.queueClipboardPaste(() => this.pasteTerminalClipboardImage(terminal, image));
+        this.queueClipboardPaste(() =>
+          this.pasteTerminalClipboardImage(terminal, image, isCurrent),
+        );
         return;
       }
 
@@ -904,6 +934,7 @@ export class TerminalEmulatorRuntime {
   }
 
   paste(text: string): void {
+    if (!this.capturePasteEligibility()) return;
     const terminal = this.terminal;
     if (!terminal) {
       return;
@@ -1258,11 +1289,15 @@ export class TerminalEmulatorRuntime {
     let touchScrollRemainderPx = 0;
     let longPressTimer: number | null = null;
     let selectionAnchor: { startIndex: number; endIndex: number } | null = null;
-    const measuredLineHeight =
-      input.host.querySelector<HTMLElement>(".xterm-rows > div")?.getBoundingClientRect().height ??
-      0;
-    const touchScrollLineHeightPx =
-      measuredLineHeight > 0 ? measuredLineHeight : DEFAULT_TOUCH_SCROLL_LINE_HEIGHT_PX;
+    const terminalScreen = input.host.querySelector<HTMLElement>(".xterm-screen");
+    let swipeAttempt: LiveTerminalInputAttempt | null = null;
+    let deliveringTouchWheel = false;
+    const binaryWheel = input.terminal.onBinary((data) => {
+      // The legacy report is a byte string. ASCII reports survive the UTF-8 input transport.
+      if (deliveringTouchWheel && Array.from(data).every((byte) => byte.charCodeAt(0) < 128)) {
+        this.callbacks.onInput?.(data);
+      }
+    });
 
     const activeTouch = {
       identifier: -1,
@@ -1360,6 +1395,7 @@ export class TerminalEmulatorRuntime {
         return;
       }
 
+      swipeAttempt = this.callbacks.captureInputAttempt?.() ?? null;
       activeTouch.identifier = touch.identifier;
       activeTouch.startX = touch.clientX;
       activeTouch.startY = touch.clientY;
@@ -1402,6 +1438,39 @@ export class TerminalEmulatorRuntime {
       }, TOUCH_SELECTION_LONG_PRESS_MS);
     };
 
+    const scrollVertically = (touch: Touch, deltaY: number): void => {
+      const lineHeight =
+        (terminalScreen?.getBoundingClientRect().height ?? 0) / input.terminal.rows ||
+        DEFAULT_TOUCH_SCROLL_LINE_HEIGHT_PX;
+      touchScrollRemainderPx += deltaY;
+      const lineDelta = Math.trunc(touchScrollRemainderPx / lineHeight);
+      touchScrollRemainderPx -= lineDelta * lineHeight;
+
+      const tracking = input.terminal.modes.mouseTrackingMode;
+      if (tracking === "none" || input.terminal.buffer.active.type !== "alternate") {
+        if (lineDelta) input.terminal.scrollLines(-lineDelta);
+      } else if (tracking !== "x10" && terminalScreen && swipeAttempt?.isCurrent()) {
+        // Let xterm encode the wheel in the program's active tracking/encoding mode.
+        deliveringTouchWheel = true;
+        try {
+          for (let line = 0; line < Math.abs(lineDelta); line += 1) {
+            terminalScreen.dispatchEvent(
+              new WheelEvent("wheel", {
+                bubbles: true,
+                cancelable: true,
+                clientX: touch.clientX,
+                clientY: touch.clientY,
+                deltaY: -Math.sign(lineDelta),
+                deltaMode: WheelEvent.DOM_DELTA_LINE,
+              }),
+            );
+          }
+        } finally {
+          deliveringTouchWheel = false;
+        }
+      }
+    };
+
     const touchMoveHandler = (event: TouchEvent) => {
       if (event.touches.length !== 1) {
         return;
@@ -1414,6 +1483,8 @@ export class TerminalEmulatorRuntime {
         return;
       }
 
+      // xterm also handles touch moves at document level. One handler owns this gesture.
+      event.stopPropagation();
       if (activeTouch.mode === "selection") {
         activeTouch.lastX = touch.clientX;
         activeTouch.lastY = touch.clientY;
@@ -1450,13 +1521,7 @@ export class TerminalEmulatorRuntime {
         return;
       }
 
-      touchScrollRemainderPx += deltaY;
-      const lineDelta = Math.trunc(touchScrollRemainderPx / touchScrollLineHeightPx);
-      if (lineDelta !== 0) {
-        input.terminal.scrollLines(-lineDelta);
-        touchScrollRemainderPx -= lineDelta * touchScrollLineHeightPx;
-      }
-
+      scrollVertically(touch, deltaY);
       event.preventDefault();
     };
 
@@ -1465,15 +1530,17 @@ export class TerminalEmulatorRuntime {
         (touch) => touch.identifier === activeTouch.identifier,
       );
       if (activeTouchEnded || event.touches.length === 0) {
-        const wasSelecting = activeTouch.mode === "selection";
+        const handled = activeTouch.mode === "selection" || activeTouch.mode === "vertical";
+        swipeAttempt = null;
         finishActiveTouch();
-        if (wasSelecting) {
+        if (handled) {
           event.preventDefault();
         }
       }
     };
 
     const touchCancelHandler = () => {
+      swipeAttempt = null;
       finishActiveTouch();
     };
 
@@ -1484,6 +1551,7 @@ export class TerminalEmulatorRuntime {
 
     return () => {
       finishActiveTouch();
+      binaryWheel.dispose();
       input.root.removeEventListener("touchstart", touchStartHandler);
       input.root.removeEventListener("touchmove", touchMoveHandler);
       input.root.removeEventListener("touchend", touchEndHandler);
