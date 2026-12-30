@@ -8,31 +8,44 @@ import {
   invalidatePrPaneTimelineForCheckout,
 } from "@/git/query-keys";
 import { type CheckoutPrStatusPayload, normalizeCheckoutPrStatusPayload } from "@/git/pr-status";
-import { expireWorkingDiffComparisons } from "@/git/working-diff-comparison";
 
-export type CheckoutStatusPayload = CheckoutStatusResponse["payload"];
+export type CheckoutStatusPayload = CheckoutStatusResponse["payload"] & {
+  comparisonBaseRevision?: number;
+};
 export type { CheckoutPrStatusPayload } from "@/git/pr-status";
 
 import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 
 export type CheckoutStatusConnection = Pick<WorkspaceGitClient, "getCheckoutStatus">;
 
-// Checkout status enters the app through exactly two doors: daemon pushes
-// (applyCheckoutStatusUpdateFromEvent) and query fetches (fetchCheckoutStatus). Both run
-// the dirty-state reactions, so they hold regardless of which screens are mounted.
+function withComparisonBaseRevision(
+  payload: CheckoutStatusPayload,
+  previous?: CheckoutStatusPayload,
+): CheckoutStatusPayload {
+  // Returning to a previously selected ref must not reopen its old diff or
+  // accept a late frame from that subscription.
+  const revision =
+    (previous?.comparisonBaseRevision ?? 0) +
+    (previous && previous.baseRef !== payload.baseRef ? 1 : 0);
+  return revision ? { ...payload, comparisonBaseRevision: revision } : payload;
+}
 
 export async function fetchCheckoutStatus({
+  queryClient,
   connection,
   serverId,
   cwd,
 }: {
+  queryClient?: QueryClient;
   connection: CheckoutStatusConnection;
   serverId: string;
   cwd: string;
 }): Promise<CheckoutStatusPayload> {
   const payload = await connection.getCheckoutStatus(cwd);
-  expireWorkingDiffComparisons({ serverId, cwd, isDirty: payload.isGit && payload.isDirty });
-  return payload;
+  return withComparisonBaseRevision(
+    payload,
+    queryClient?.getQueryData<CheckoutStatusPayload>(checkoutStatusQueryKey(serverId, cwd)),
+  );
 }
 
 export async function ensureCheckoutStatus({
@@ -48,7 +61,7 @@ export async function ensureCheckoutStatus({
 }): Promise<CheckoutStatusPayload> {
   return await queryClient.fetchQuery({
     queryKey: checkoutStatusQueryKey(serverId, cwd),
-    queryFn: () => fetchCheckoutStatus({ connection, serverId, cwd }),
+    queryFn: () => fetchCheckoutStatus({ queryClient, connection, serverId, cwd }),
     staleTime: Infinity,
   });
 }
@@ -67,28 +80,32 @@ export function applyCheckoutStatusUpdateFromEvent({
     ? normalizeCheckoutPrStatusPayload(payload.prStatus)
     : undefined;
   const cachePayload = prStatus ? { ...payload, prStatus } : payload;
-  queryClient.setQueryData(checkoutStatusQueryKey(serverId, payload.cwd), cachePayload);
+  const statusKey = checkoutStatusQueryKey(serverId, payload.cwd);
+  const previous = queryClient.getQueryData<CheckoutStatusPayload>(statusKey);
+  if (previous && previous.baseRef !== payload.baseRef) {
+    void queryClient.cancelQueries({ queryKey: statusKey, exact: true });
+    queryClient.removeQueries({
+      queryKey: ["checkoutDiff", serverId, payload.cwd],
+      type: "inactive",
+      predicate: (query) => query.queryKey[3] !== "uncommitted",
+    });
+  }
+  queryClient.setQueryData(statusKey, withComparisonBaseRevision(cachePayload, previous));
   void queryClient.invalidateQueries({
     queryKey: checkoutCommitsQueryKey(serverId, payload.cwd),
   });
-  expireWorkingDiffComparisons({
-    serverId,
-    cwd: payload.cwd,
-    isDirty: payload.isGit && payload.isDirty,
-  });
-
   if (!prStatus) {
     return;
   }
 
-  const previous = queryClient.getQueryData<CheckoutPrStatusPayload>(
+  const previousPrStatus = queryClient.getQueryData<CheckoutPrStatusPayload>(
     checkoutPrStatusQueryKey(serverId, prStatus.cwd),
   );
   queryClient.setQueryData(checkoutPrStatusQueryKey(serverId, prStatus.cwd), prStatus);
 
   // The PR activity timeline has no push channel; mark it stale when the pushed PR status
   // meaningfully changed. Active panes refetch immediately, evicted ones on next mount.
-  if (hasPrStatusChanged(previous, prStatus)) {
+  if (hasPrStatusChanged(previousPrStatus, prStatus)) {
     void invalidatePrPaneTimelineForCheckout(queryClient, { serverId, cwd: prStatus.cwd });
   }
 }

@@ -1,3 +1,4 @@
+import type { CheckoutDiffCompare } from "@/protocol/generated/domains/checkout-messages.gen";
 import type { Query, QueryClient } from "@tanstack/react-query";
 import { prPanePipelineQueryKind, prPaneTimelineQueryKind } from "./pull-request-panel/query-keys";
 
@@ -24,7 +25,7 @@ export function checkoutStatusQueryKey(serverId: string, cwd: string) {
 export function checkoutDiffQueryKey(
   serverId: string,
   cwd: string,
-  mode: "uncommitted" | "base",
+  mode: CheckoutDiffCompare["mode"],
   baseRef?: string,
   ignoreWhitespace?: boolean,
 ) {

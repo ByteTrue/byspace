@@ -1,4 +1,5 @@
-export type ReviewDraftMode = "uncommitted" | "base";
+import type { CheckoutDiffCompare } from "@/protocol/generated/domains/checkout-messages.gen";
+export type ReviewDraftMode = CheckoutDiffCompare["mode"];
 export type ReviewDraftSide = "old" | "new";
 
 export interface ReviewDraftComment {
