@@ -73,6 +73,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 }
 
 type options struct {
+	refresh         bool
+	agent           string
 	stdin, remove   bool
 	force           bool
 	access          map[string]string
@@ -115,6 +117,14 @@ func parse(args []string) (options, error) {
 			args = args[1:]
 		case "--relay", "--no-relay", "--no-mcp", "--foreground", "--no-inject-mcp", "--web-ui", "--no-web-ui", "--relay-use-tls":
 			o.setup[a] = "true"
+		case "--refresh":
+			o.refresh = true
+		case "--agent":
+			if len(args) == 0 || args[0] == "" {
+				return o, errors.New("INVALID_OPTIONS: --agent requires an id")
+			}
+			o.agent = args[0]
+			args = args[1:]
 		case "--stdin":
 			o.stdin = true
 		case "--remove":
@@ -158,6 +168,9 @@ func parse(args []string) (options, error) {
 	}
 	if len(o.args) > 0 {
 		o.cmd, o.args = o.args[0], o.args[1:]
+	}
+	if (o.refresh || o.agent != "") && o.cmd != "usage" {
+		return o, errors.New("INVALID_OPTIONS: usage option outside usage")
 	}
 	if len(o.access) > 0 && (o.cmd != "access" || len(o.args) != 1 || o.args[0] != "invite") {
 		return o, errors.New("INVALID_OPTIONS: access options require access invite")
@@ -242,6 +255,9 @@ func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
 	}
 	if o.cmd == "project" && len(o.args) == 1 && o.args[0] == "ls" {
 		return daemon.Access(ctx, o.home, daemon.AccessRequest{Type: "project.list.request"})
+	}
+	if o.cmd == "usage" {
+		return listUsage(ctx, o)
 	}
 	if o.cmd == "access" {
 		return access(ctx, o)

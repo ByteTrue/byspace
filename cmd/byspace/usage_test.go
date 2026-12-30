@@ -1,0 +1,150 @@
+package main_test
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+func usageList(f *fixture, args ...string) []record {
+	f.Helper()
+	b, e := f.cmd(append([]string{"usage", "ls"}, args...)...).CombinedOutput()
+	var rows []record
+	if e != nil || json.Unmarshal(b, &rows) != nil || rows == nil {
+		f.Fatalf("usage ls: %v %s", e, b)
+	}
+	return rows
+}
+
+func TestUsageGrants(t *testing.T) {
+	f, addr := startPrivate(t)
+	if len(usageList(f)) != 0 {
+		t.Fatal("implicit source access")
+	}
+	f.ok("daemon", "config", "set", "daemon.usage.sources", `["claude","copilot","cursor","grok","kimi","minimax","opencode-go","openrouter-host","zai","mistral-vibe"]`)
+	f.ok("reload")
+	rows := usageList(f, "--refresh")
+	if len(rows) != 10 {
+		t.Fatal(rows)
+	}
+	for _, row := range rows {
+		if row["report"].(record)["status"] != "unavailable" {
+			t.Fatal(row)
+		}
+	}
+	c, _ := invited(t, addr, f.ok("access", "invite", "--account", "visitor", "--role", "collaborator")["token"])
+	if got := rpc(t, c, record{"type": "usage.list_reports.request"}, "usage.list_reports.response"); got["error"] == nil {
+		t.Fatal("collaborator saw owner usage")
+	}
+	f.ok("daemon", "config", "unset", "daemon.usage.sources")
+	f.ok("reload")
+	if len(usageList(f)) != 0 {
+		t.Fatal("stale grant")
+	}
+}
+
+func usageFixture(t *testing.T) (*fixture, string) {
+	f := isolated(t)
+	f.env = append(f.env, "UNRELATED_BYSPACE_TEST=1")
+	root := filepath.Dir(f.home)
+	if b, e := exec.Command("go", "build", "-o", filepath.Join(root, "fixture"), "./testdata/usage").CombinedOutput(); e != nil {
+		t.Fatalf("%v: %s", e, b)
+	}
+	for _, name := range []string{"codex", "muse", "agy", "omp"} {
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		if e := os.Link(filepath.Join(root, "fixture"), filepath.Join(root, name)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	f.ok("daemon", "config", "set", "daemon.listen", "127.0.0.1:0")
+	f.ok("daemon", "config", "set", "daemon.usage.sources", `["codex","muse","antigravity","omp"]`)
+	addr := f.ok("start")["listen"].(string)
+	t.Cleanup(func() { f.cmd("stop").Run() })
+	return f, addr
+}
+
+func TestUsageWindows(t *testing.T) {
+	f, _ := usageFixture(t)
+	rows := usageList(f)
+	if len(rows) != 4 {
+		t.Fatal(rows)
+	}
+	for _, row := range rows {
+		id := row["id"].(string)
+		if row["sourceId"] == "antigravity" && row["report"].(record)["status"] != "not_fetched" {
+			t.Fatal(row)
+		}
+		cached := f.ok("usage", "inspect", id)
+		if cached["fetchedAt"] != row["fetchedAt"] {
+			t.Fatal("list bypassed cache", cached)
+		}
+		next := f.ok("usage", "inspect", id, "--refresh")
+		report := next["report"].(record)
+		if report["status"] != "available" || next["fetchedAt"] == row["fetchedAt"] {
+			t.Fatal(next)
+		}
+		win := report["windows"].([]any)[0].(record)
+		pct := map[string]float64{"codex": 42, "omp": 21, "antigravity": 25, "muse": 45}
+		if win["usedPct"] != pct[row["sourceId"].(string)] || win["resetsAt"] != "2031-01-01T00:00:00Z" {
+			t.Fatal(win)
+		}
+	}
+}
+
+// A single failed command must still answer the requested opaque report ID.
+func TestUsageRefreshFailure(t *testing.T) {
+	f, _ := usageFixture(t)
+	for _, row := range usageList(f) {
+		if row["sourceId"] != "omp" {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(f.home, "omp", "slow"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		id := row["id"].(string)
+		next := f.ok("usage", "inspect", id, "--refresh")
+		if next["report"].(record)["status"] != "error" || next["lastSuccessful"].(record)["fetchedAt"] != row["fetchedAt"] {
+			t.Fatal(next)
+		}
+		if f.ok("status")["localDaemon"] != "running" {
+			t.Fatal("daemon failed")
+		}
+		return
+	}
+	t.Fatal("missing OMP")
+}
+
+func TestUsageAccountRejection(t *testing.T) {
+	f, _ := usageFixture(t)
+	var old string
+	for _, row := range usageList(f) {
+		if row["sourceId"] == "omp" {
+			old = row["id"].(string)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(f.home, "omp", "accounts"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]any{}
+	for _, row := range usageList(f, "--refresh") {
+		if row["sourceId"] != "omp" {
+			continue
+		}
+		if row["lastSuccessful"] != nil || row["id"] == old {
+			t.Fatal("previous account leaked", row)
+		}
+		problem := row["report"].(record)["problem"].(record)
+		ids[problem["kind"].(string)] = row["id"]
+	}
+	if ids["expired"] == nil || ids["rejected"] == nil || ids["expired"] == ids["rejected"] {
+		t.Fatal(ids)
+	}
+	if b, e := f.cmd("usage", "inspect", old).CombinedOutput(); e == nil {
+		t.Fatalf("Old account still visible: %s", b)
+	}
+}
