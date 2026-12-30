@@ -87,3 +87,19 @@ func TestIdleCodexProbe(t *testing.T) {
 		})
 	}
 }
+
+func TestIdleConfigIsolation(t *testing.T) {
+	a := &access{}
+	a.sessions.instances = result{"shared": result{"extends": "copilot"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a.sessions.idle = map[string]*idleRuntime{"agent": {agent: result{"provider": "shared"}, cancel: cancel}}
+	a.replaceInstances(result{"shared": result{"extends": "copilot"}, "pi": result{"enabled": true}})
+	if ctx.Err() != nil {
+		t.Fatal("unrelated settings dropped live state")
+	}
+	a.replaceInstances(result{"shared": result{"extends": "copilot"}, "copilot": result{"disallowedTools": []any{"write"}}})
+	if ctx.Err() == nil {
+		t.Fatal("base tool restriction did not invalidate session")
+	}
+}

@@ -132,12 +132,12 @@ func (a *access) refreshAgent(p *peer, r agentRead) {
 		})
 		return
 	}
-	a.releaseIdle(id)
 	dir, dirErr := a.codexDir(str(s["provider"]))
 	if dirErr != nil {
 		fail(dirErr.Error())
 		return
 	}
+	a.releaseIdle(id)
 	a.sessions.group.Add(1)
 	go func() {
 		defer a.sessions.group.Done()

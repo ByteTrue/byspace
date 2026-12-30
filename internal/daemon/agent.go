@@ -11,7 +11,6 @@ import (
 
 type agentSessions struct {
 	idle      map[string]*idleRuntime
-	policy    uint64
 	openCode  openCodeServers
 	probing   bool
 	updates   map[string]result
@@ -25,7 +24,7 @@ type agentSessions struct {
 	group     sync.WaitGroup
 }
 type agentRun struct {
-	policy          uint64
+	staleRuntime    bool
 	parked          bool
 	instructions    string
 	voice           *voiceTurn
@@ -102,7 +101,6 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		cancel()
 		return
 	}
-	run.policy = a.sessions.policy
 	run.instructions = str(options["developerInstructions"])
 	idle := a.claimIdle(run)
 	if idle != nil {

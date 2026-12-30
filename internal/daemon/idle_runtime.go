@@ -31,10 +31,32 @@ func (a *access) releaseIdle(id string) {
 	}
 }
 func (a *access) invalidateIdle() {
-	a.sessions.policy++
+
 	for id := range a.sessions.idle {
 		a.releaseIdle(id)
 	}
+}
+
+// An edit to an unrelated provider must not drop a non-resumable
+// session. Explicit overrides and inherited base settings both matter.
+func (a *access) replaceInstances(next result) {
+	old := a.sessions.instances
+	changed := func(s result) bool {
+		id := str(s["provider"])
+		base := str(object(old[id])["extends"])
+		return !reflect.DeepEqual(old[id], next[id]) || base != "" && !reflect.DeepEqual(old[base], next[base])
+	}
+	for id, idle := range a.sessions.idle {
+		if changed(idle.agent) {
+			a.releaseIdle(id)
+		}
+	}
+	for _, r := range a.sessions.running {
+		if changed(r.agent) {
+			r.staleRuntime = true
+		}
+	}
+	a.sessions.instances = next
 }
 
 func (r *agentRun) reusable() bool {
@@ -42,7 +64,7 @@ func (r *agentRun) reusable() bool {
 }
 func (r *agentRun) park() {
 	a, s := r.a, r.agent
-	if !r.reusable() || r.client.openCode != nil || r.policy != a.sessions.policy || r.disposed || s["status"] != "idle" || s["activeTurn"] != nil || len(r.pending) > 0 || s["archivedAt"] != nil || a.sessions.ctx.Err() != nil {
+	if !r.reusable() || r.client.openCode != nil || r.staleRuntime || r.disposed || s["status"] != "idle" || s["activeTurn"] != nil || len(r.pending) > 0 || s["archivedAt"] != nil || a.sessions.ctx.Err() != nil {
 		return
 	}
 	id := str(s["id"])
