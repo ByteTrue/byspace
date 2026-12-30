@@ -4588,7 +4588,7 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 		"currentModeId":      modeID,
 		"availableModes":     s.agentModeDefinitions(rec, availableModes),
 		"pendingPermissions": pendingPerms,
-		"persistence":        rec.Persistence,
+		"persistence":        publicPersistenceHandle(rec.Persistence),
 		"title":              rec.Title,
 		"labels":             labels,
 		"archivedAt":         rec.ArchivedAt,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,27 +26,38 @@ type importedTranscript struct {
 	history   []sdk.TimelineEntry
 }
 
-// importProviderTranscript builds an agent record from a provider session handle.
-//
-// File-based Claude clients hydrate from their own configured history; other
-// protocols load native history when their configured client resumes the handle.
-func (s *Server) importProviderTranscript(provider, handle, requestedCwd string) (importedTranscript, error) {
-	spec, err := s.sessionProvider(provider)
-	if err != nil {
-		return importedTranscript{}, err
+// Claude resumes by ID. Keep its resolved transcript with the owned segment
+// for physical-file checks, without publishing local history paths in snapshots.
+const importSourceFile = "importSourceFile"
+
+func publicPersistenceHandle(p *store.AgentPersistenceHandle) *store.AgentPersistenceHandle {
+	if p == nil || p.Metadata[importSourceFile] == nil {
+		return p
 	}
-	if spec.Protocol != "claude-stream" {
-		// Native clients own lookup and history hydration when resuming this handle.
-		return s.importHandleOnlyRecord(provider, handle, requestedCwd)
+	result := *p
+	result.Metadata = maps.Clone(p.Metadata)
+	delete(result.Metadata, importSourceFile)
+	return &result
+}
+
+// The launcher may find a project-local file by the transcript's native ID.
+// Never let a path or a different local copy redirect the reserved import.
+func claudeImportMatchesFile(id, cwd, root string, file os.FileInfo) bool {
+	if strings.ContainsAny(id, `/\`) || strings.HasSuffix(id, ".jsonl") {
+		return false
 	}
-	transcript, err := findClaudeTranscriptIn(s.claudeHistoryDirectory(provider), handle)
-	if err != nil {
-		return importedTranscript{}, err
+	if root == "" {
+		return true
 	}
-	descriptor, history, err := providers.ReadClaudeImport(transcript)
-	if err != nil {
-		return importedTranscript{}, err
+	target := providers.FindClaudeTranscript(id, cwd, root)
+	if target == "" {
+		return true
 	}
+	info, err := os.Stat(target)
+	return err == nil && os.SameFile(file, info)
+}
+
+func importClaudeTranscript(provider, transcript, requestedCwd string, descriptor sdk.ImportableSession, history []sdk.TimelineEntry) (importedTranscript, error) {
 	transcriptCwd, title := descriptor.Cwd, descriptor.Title
 	if len(history) == 0 {
 		return importedTranscript{}, errors.New("the Claude transcript has no messages to import")
@@ -76,6 +88,7 @@ func (s *Server) importProviderTranscript(provider, handle, requestedCwd string)
 				// The session id, not the transcript path: the provider resumes by id, and the
 				// imported history is seeded from the transcript separately.
 				NativeHandle: descriptor.ProviderHandleID,
+				Metadata:     map[string]any{importSourceFile: transcript},
 			},
 		},
 		history:   history,
@@ -270,35 +283,35 @@ func (s *Server) importHandleOnlyRecord(provider, handle, requestedCwd string) (
 	}, nil
 }
 
-// Pi launches the session file itself. Provider names select a launcher, but
+// Different protocols may resolve the same native session file. They
 // cannot split ownership of one file. Reserve it until commit or failure so a
 // second import cannot pass the disk scan while the first is still launching.
-func (s *Server) reservePiImport(path string, file os.FileInfo) func() {
+func (s *Server) reserveSessionFileImport(path string, file os.FileInfo) func() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for pending, info := range s.piImports {
+	for pending, info := range s.sessionFileImports {
 		if pending == path || os.SameFile(file, info) {
 			return nil
 		}
 	}
-	if s.piImports == nil {
-		s.piImports = make(map[string]os.FileInfo)
+	if s.sessionFileImports == nil {
+		s.sessionFileImports = make(map[string]os.FileInfo)
 	}
-	s.piImports[path] = file
+	s.sessionFileImports[path] = file
 	return func() {
 		s.mu.Lock()
-		delete(s.piImports, path)
+		delete(s.sessionFileImports, path)
 		s.mu.Unlock()
 	}
 }
 
 // Older records may store the file in SessionID. Ignore opaque provider
 // IDs, including identical IDs from distinct native session directories.
-func ownsPiFile(p *store.AgentPersistenceHandle, path string, file os.FileInfo) bool {
+func ownsSessionFile(p *store.AgentPersistenceHandle, path string, file os.FileInfo) bool {
 	if p == nil {
 		return false
 	}
-	for _, candidate := range []string{stringifyHandle(p.NativeHandle), p.SessionID} {
+	for _, candidate := range []string{stringifyHandle(p.NativeHandle), p.SessionID, stringifyHandle(p.Metadata[importSourceFile])} {
 		if candidate == path {
 			return true
 		}
@@ -314,7 +327,7 @@ func ownsPiFile(p *store.AgentPersistenceHandle, path string, file os.FileInfo) 
 
 // Only the original provider can reopen a single archived current segment.
 // Compare persisted file identities even if the original alias was removed.
-func (s *Server) piImportOwner(provider, path string, file os.FileInfo) (*store.AgentRecord, bool) {
+func (s *Server) sessionFileImportOwner(provider, path string, file os.FileInfo) (*store.AgentRecord, bool) {
 	records, err := s.store.ListAgentsStrict()
 	if err != nil {
 		return nil, false
@@ -324,7 +337,7 @@ func (s *Server) piImportOwner(provider, path string, file os.FileInfo) (*store.
 		rec := &records[i]
 		for segment, session := range ownedProviderSessions(*rec) {
 			p := session.Persistence
-			if !ownsPiFile(p, path, file) {
+			if !ownsSessionFile(p, path, file) {
 				continue
 			}
 			if owner != nil || segment != 0 || rec.ArchivedAt == nil || rec.Rewind != nil ||

@@ -23,7 +23,7 @@ import (
 type agentRuntime struct {
 	agents               map[string]*managedAgent
 	agentLoads           map[string]*agentLoad
-	piImports            map[string]os.FileInfo
+	sessionFileImports   map[string]os.FileInfo
 	pendingArchiveCloses map[string]*managedAgent
 	lifecycleMutations   map[string]int
 	idleGates            map[string]chan struct{}
