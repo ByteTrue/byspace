@@ -2241,6 +2241,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "workspace.setup.run.request", "workspace.setup.get_status.request":
 		s.handleWorkspaceSetupProject(ctx, sink, base.Type, raw)
 
+	case "workspace.archive.list.request":
+		s.handleWorkspaceArchiveList(ctx, sink, raw)
+
 	case "workspace.recovery.inspect.request":
 		s.handleWorkspaceRecoveryInspect(ctx, sink, raw)
 
@@ -5000,7 +5003,7 @@ func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType str
 	// Protect workspace replies, snapshots and prompt-bearing events. A blocked
 	// subscription acknowledgement must not prevent its newly subscribed stream.
 	switch msgType {
-	case "workspace.metadata.patch.response", "workspace.base.get.response", "workspace.base.set.response", "checkout.switch_branch.response",
+	case "workspace.archive.list.response", "workspace.metadata.patch.response", "workspace.base.get.response", "workspace.base.set.response", "checkout.switch_branch.response",
 		"file.explorer.response", "fs.file.subscribe.response", "file.download_token.response", "project.directory.suggest.response":
 		if session, ok := requestSessionContextFrom(ctx); ok && session.revoked != nil {
 			return s.sendAgentFrame(ctx, sink, msgType, payload)

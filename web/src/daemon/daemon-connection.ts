@@ -834,6 +834,16 @@ type FetchWorkspacesPayload = Extract<
   SessionOutboundMessage,
   { type: "workspace.list.response" }
 >["payload"];
+type WorkspaceArchiveListRequest = Extract<
+  SessionInboundMessage,
+  { type: "workspace.archive.list.request" }
+>;
+type WorkspaceArchiveListPayload = Extract<
+  SessionOutboundMessage,
+  { type: "workspace.archive.list.response" }
+>["payload"];
+type WorkspaceArchiveListOptions = Omit<WorkspaceArchiveListRequest, "type" | "requestId">;
+
 type FetchWorkspacesRequest = Extract<SessionInboundMessage, { type: "workspace.list.request" }>;
 export type FetchWorkspacesOptions = Omit<FetchWorkspacesRequest, "type" | "requestId"> & {
   requestId?: string;
@@ -1587,6 +1597,9 @@ export interface AgentClient {
 
 export interface WorkspaceGitClient {
   fetchWorkspaces(options?: FetchWorkspacesOptions): Promise<FetchWorkspacesPayload>;
+  listArchivedWorkspaces(
+    options: WorkspaceArchiveListOptions,
+  ): Promise<WorkspaceArchiveListPayload>;
   listProjects(options?: string | ProjectListOptions): Promise<ProjectListPayload>;
   openProject(cwd: string, requestId?: string): Promise<OpenProjectPayload>;
   listProjectDirectories(
@@ -3810,6 +3823,14 @@ class DaemonConnectionImpl
         }
         return msg.payload;
       },
+    });
+  }
+
+  listArchivedWorkspaces(
+    options: WorkspaceArchiveListOptions,
+  ): Promise<WorkspaceArchiveListPayload> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.archive.list.response">({
+      message: { ...options, type: "workspace.archive.list.request" },
     });
   }
 
@@ -9119,6 +9140,7 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
 function createWorkspaceGitClient(connection: DaemonConnectionImpl): WorkspaceGitClient {
   return {
     fetchWorkspaces: (...args) => connection.fetchWorkspaces(...args),
+    listArchivedWorkspaces: (...args) => connection.listArchivedWorkspaces(...args),
     listProjects: (...args) => connection.listProjects(...args),
     openProject: (...args) => connection.openProject(...args),
     listProjectDirectories: (...args) => connection.listProjectDirectories(...args),

@@ -131,6 +131,36 @@ export const WorkspaceLabelDeleteInspectRequestSchema = z.object({
   name: z.string(),
 });
 
+const WorkspaceArchiveCursorSchema = z.object({
+  archivedAt: z.string(),
+  workspaceId: z.string().min(1),
+});
+
+export const WorkspaceArchiveListRequestSchema = z.object({
+  type: z.literal("workspace.archive.list.request"),
+  requestId: z.string(),
+  limit: z.number().int().positive().max(200),
+  query: z.string().optional(),
+  before: WorkspaceArchiveCursorSchema.optional(),
+});
+
+export const WorkspaceArchiveListResponseSchema = z.object({
+  type: z.literal("workspace.archive.list.response"),
+  payload: z.object({
+    requestId: z.string(),
+    workspaces: z.array(
+      WorkspaceArchiveCursorSchema.extend({
+        name: z.string(),
+        projectName: z.string(),
+        cwd: z.string(),
+        branch: z.string().nullable(),
+        agentCount: z.number().int().nonnegative(),
+      }),
+    ),
+    nextCursor: WorkspaceArchiveCursorSchema.nullable(),
+  }),
+});
+
 export const WorkspaceRecoveryInspectRequestSchema = z.object({
   type: z.literal("workspace.recovery.inspect.request"),
   workspaceId: z.string(),
