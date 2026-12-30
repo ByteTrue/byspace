@@ -67,6 +67,20 @@ class PeerSocket extends EventTarget {
 
     assert.equal(frame.type, "session");
     const request = frame.message;
+    if (request.type === "daemon.config.get.request") {
+      this.receive({
+        type: "session",
+        message: {
+          type: "status",
+          payload: {
+            status: "error",
+            error: "Permission denied for daemon.config.get.request",
+            requestId: request.requestId,
+          },
+        },
+      });
+      return;
+    }
     assert.equal(request.type, "daemon.get_status.request");
     requests.push(request);
     if (["interrupted", "pending-close"].includes(request.requestId)) return;
@@ -100,6 +114,7 @@ try {
     pid: daemonStatus.pid,
     requestId: "first",
   });
+  await assert.rejects(client.config.get(), { code: "REQUEST_REFUSED" });
   assert.deepEqual(requests, [
     { type: "daemon.get_status.request", includeProviders: false, requestId: "first" },
   ]);
