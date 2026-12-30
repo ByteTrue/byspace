@@ -135,7 +135,7 @@ func (a *access) openDatabase() error {
  UPDATE workspace_lifecycle SET state=json_set(state,'$.status','failed','$.error','Interrupted by restart') WHERE json_extract(state,'$.status')='running'`); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(agentSchema); err != nil {
+	if _, err = tx.Exec(agentSchema + uploadSchema); err != nil {
 		return err
 	}
 	if _, err = tx.Exec("CREATE TABLE IF NOT EXISTS managed_trees(path TEXT PRIMARY KEY, source TEXT NOT NULL, stamp TEXT NOT NULL, branch TEXT NOT NULL, head TEXT NOT NULL)"); err != nil {

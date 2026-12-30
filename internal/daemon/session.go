@@ -16,6 +16,9 @@ import (
 // A physical connection, never clientId, owns the writer, liveness and subscriptions.
 type peer struct {
 	boundedTimeline, rewindOps bool
+	uploads                    map[string]*pendingFile
+	downloads                  map[string]download
+	files                      map[string]*fileWatch
 	streams                    map[byte]*terminalStream
 	terminalViews              map[string]terminalRequest
 	private                    bool
@@ -35,6 +38,7 @@ type peer struct {
 }
 
 type outbound struct {
+	transfer  func() error
 	binary    []byte
 	stream    *terminalStream
 	flushed   chan struct{}
@@ -76,6 +80,8 @@ func (a *access) serverInfo(p *peer) result {
 			"agentBackgroundWork": true, "agentBackgroundWorkStop": true, "agentConfigApply": true, "rewind": true, "timelineRewindOperations": true, "providerSwitching": true, "imperativeProviderSwitch": true, "agentHistorySearch": true, "archivedAgentsFilter": true, "unarchiveAgent": true,
 			"timelineFreshnessCheck": true, "agentTimelinePromptIndex": true, "agentForkContext": true, "agentForkContextCursor": true,
 			"agentMessageQueue": true, "nonAgentMessageQueue": true, "selectiveAgentTimeline": true, "agentTurnIdentity": true,
+
+			"uploadedImageAttachments": true, "projectCustomIcon": true, "workspaceFileEditing": true, "fileByteWrites": true,
 			"terminal-grapheme-widths": true, "terminal-input-mode-replay": true,
 			"terminalCollection": true, "terminal-restore-modes": true, "terminal-size-ownership": true, "workspaceTerminals": true, "terminalCreateWithId": true, "terminalsSurviveRestart": true,
 			"usageSources":      true,
@@ -193,7 +199,9 @@ func (p *peer) write(done <-chan struct{}) {
 				return
 			}
 			var err error
-			if msg.binary != nil {
+			if msg.transfer != nil {
+				err = msg.transfer()
+			} else if msg.binary != nil {
 				if msg.stream.closed.Load() {
 					continue
 				}
@@ -216,6 +224,13 @@ func (a *access) serve(p *peer) {
 	defer func() {
 		close(done)
 		a.mu.Lock()
+		for _, w := range p.files {
+			w.timer.Stop()
+		}
+		p.files = nil
+		for id := range p.uploads {
+			p.discardUpload(id)
+		}
 		p.releaseTerminal("")
 		if a.peers[p] {
 			a.releaseServices(p)
@@ -226,7 +241,7 @@ func (a *access) serve(p *peer) {
 	}()
 	go p.write(done)
 	ws := p.ws
-	ws.SetReadLimit(2 * sessionLimit)
+	ws.SetReadLimit(editFrameLimit * 3 / 2)
 	renew := func(string) error { return ws.SetReadDeadline(time.Now().Add(65 * time.Second)) }
 	ws.SetPongHandler(renew)
 	for {
@@ -235,7 +250,8 @@ func (a *access) serve(p *peer) {
 			Type    string
 			Message json.RawMessage
 		}
-		if err := ws.readSession(&in); err != nil {
+		var upload []byte
+		if err := ws.readSession(&in, &upload); err != nil {
 			if errors.Is(err, badRecord) {
 				ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(1002, "Invalid session frame"), time.Now().Add(time.Second))
 			}
@@ -243,7 +259,11 @@ func (a *access) serve(p *peer) {
 		}
 		a.mu.Lock()
 		if a.peers[p] {
-			if b := ws.terminalFrame; b != nil {
+			if upload != nil {
+				a.uploadFrame(p, upload)
+				a.mu.Unlock()
+				continue
+			} else if b := ws.terminalFrame; b != nil {
 				ws.terminalFrame = nil
 				a.terminalBinary(p, b)
 			}
@@ -251,7 +271,7 @@ func (a *access) serve(p *peer) {
 			case "ping":
 				p.offer(outbound{frame: result{"type": "pong"}})
 			case "session":
-				if !a.scriptFrame(p, in.Message) && !a.terminalFrame(p, in.Message) && !a.agentFrame(p, in.Message) && !a.createFrame(p, in.Message) && !a.providerFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
+				if !a.fileFrame(p, in.Message) && !a.scriptFrame(p, in.Message) && !a.terminalFrame(p, in.Message) && !a.agentFrame(p, in.Message) && !a.createFrame(p, in.Message) && !a.providerFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
 					var r AccessRequest
 					if json.Unmarshal(in.Message, &r) == nil {
 						a.dispatch(p, r)

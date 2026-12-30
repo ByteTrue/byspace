@@ -7,6 +7,7 @@ import (
 )
 
 type prompt struct {
+	Receipt, Device                                                 string
 	Text, MessageID, SourceAgentID, SessionMode, ActiveTurnBehavior string
 	Attachments, Images                                             []result
 	ProviderSwitch                                                  result
@@ -129,9 +130,9 @@ func (a *access) changeQueue(q agentQueue, held bool, m queuedPrompt, state stri
 	return nil
 }
 func (a *access) queuedReceipt(id, owner string, m prompt) (bool, error) {
-	var who string
+	var who, state string
 	var raw []byte
-	err := a.db.QueryRow("SELECT owner,body FROM queue_messages WHERE agent=? AND message=?", id, m.MessageID).Scan(&who, &raw)
+	err := a.db.QueryRow("SELECT owner,body,state FROM queue_messages WHERE agent=? AND message=?", id, m.MessageID).Scan(&who, &raw, &state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -139,10 +140,13 @@ func (a *access) queuedReceipt(id, owner string, m prompt) (bool, error) {
 		return false, err
 	}
 	var saved prompt
-	if json.Unmarshal(raw, &saved) != nil || who != owner || saved.Text != m.Text {
+	if json.Unmarshal(raw, &saved) != nil || who != owner || (saved.Receipt != "" && saved.Receipt != m.Receipt || saved.Receipt == "" && messageContent(saved.Text, saved.Attachments, saved.Images) != m.Receipt) {
 		return false, errors.New("message_id_conflict")
 	}
-	return true, nil
+	if state == "withdrawn" {
+		return false, errors.New("Message withdrawn")
+	}
+	return state != "delivered", nil
 }
 func (a *access) queueRPC(p *peer, r agentRead) (result, error) {
 	if r.Type == "agent.queue.sync.request" {

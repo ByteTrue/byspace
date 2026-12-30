@@ -14,6 +14,7 @@ import (
 )
 
 type directoryRequest struct {
+	iconSource          avatarSource
 	WorktreePath, Scope string
 	RepoRoot            string
 	workspaceSource
@@ -48,6 +49,7 @@ type directoryRequest struct {
 }
 
 var directoryPermissions = map[string]string{
+	"project_icon_request": "workspace.read", "project.icon.get.request": "workspace.read", "project.icon.set.request": "workspace.manage",
 	"paseo_worktree_archive_request":         "workspace.manage",
 	"checkout.worktrees.list.request":        "workspace.read",
 	"paseo_worktree_list_request":            "workspace.read",
@@ -92,6 +94,11 @@ func (a *access) directoryFrame(p *peer, raw []byte) bool {
 	} else if json.Unmarshal(raw, &r) != nil || r.RequestID == "" {
 		err = errors.New("invalid_request: Invalid request")
 	} else {
+		if r.Type == "project.icon.set.request" {
+			var icon struct{ Source avatarSource }
+			json.Unmarshal(raw, &icon)
+			r.iconSource = icon.Source
+		}
 		if r.Type == "create_paseo_worktree_request" {
 			r.Source = r.workspaceSource
 			r.Source.Kind = "worktree"
@@ -146,6 +153,9 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 		return nil, errors.New("cleanup_in_progress: Wait for worktree cleanup")
 	}
 	if r.Type == "directory_suggestions_request" {
+		if r.Cwd != "" {
+			return a.searchEntries(r), nil
+		}
 		return suggestions(r), nil
 	}
 	tx, err := a.db.Begin()
@@ -274,6 +284,8 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 
 func (d *directoryTx) run(r directoryRequest) (result, error) {
 	switch r.Type {
+	case "project_icon_request", "project.icon.get.request", "project.icon.set.request":
+		return d.projectIcon(r)
 	case "paseo_worktree_archive_request":
 		return d.archiveTree(r)
 	case "checkout.worktrees.list.request", "paseo_worktree_list_request":
