@@ -798,6 +798,67 @@ func RemoveOld(exe string) {
 	}
 }
 
+// OldImages snapshots only Windows moveAside names present before this daemon
+// accepts installs. The caller retries after readiness and worker exit. Never
+// retire a later swap's rollback image, even if the path was reused.
+func OldImages(exe string) func() bool {
+	if runtime.GOOS != "windows" || exe == "" {
+		return nil
+	}
+	stageInstallMu.Lock()
+	defer stageInstallMu.Unlock()
+	snapshot := func(path string) os.FileInfo {
+		info, err := os.Lstat(path)
+		// Windows populates file IDs lazily. Pin the ID now, before any rename.
+		if err != nil || !info.Mode().IsRegular() || !os.SameFile(info, info) {
+			return nil
+		}
+		return info
+	}
+	running := snapshot(exe)
+	if running == nil {
+		return nil
+	}
+	old := make(map[string]os.FileInfo)
+	prefix := filepath.Base(exe) + ".old"
+	entries, _ := os.ReadDir(filepath.Dir(exe))
+	for _, entry := range entries {
+		name := entry.Name()
+		if name != prefix {
+			suffix, ok := strings.CutPrefix(name, prefix+"-")
+			n, err := strconv.Atoi(suffix)
+			if !ok || err != nil || n < 2 || strconv.Itoa(n) != suffix {
+				continue
+			}
+		}
+		path := filepath.Join(filepath.Dir(exe), name)
+		if info := snapshot(path); info != nil {
+			old[path] = info
+		}
+	}
+	if len(old) == 0 {
+		return nil
+	}
+	return func() bool {
+		stageInstallMu.Lock()
+		defer stageInstallMu.Unlock()
+		current, err := os.Lstat(exe)
+		if err != nil {
+			return false
+		}
+		if !os.SameFile(running, current) {
+			return true
+		}
+		for path, info := range old {
+			now, err := os.Lstat(path)
+			if os.IsNotExist(err) || err == nil && (!os.SameFile(info, now) || os.Remove(path) == nil) {
+				delete(old, path)
+			}
+		}
+		return len(old) == 0
+	}
+}
+
 func moveAside(exe string) (string, error) {
 	name := exe + ".old"
 	for n := 2; ; n++ {
@@ -831,9 +892,13 @@ func InstallBinary(staged, exe string) error {
 		return err
 	}
 
-	RemoveOld(exe)
-	var old string
+	// Earlier generations can still host live terminal workers.
+	var old, previous string
 	if _, statErr := os.Stat(exe); statErr == nil {
+		previous = fileSHA256(exe)
+		if previous == "" {
+			return fmt.Errorf("cannot verify rollback image at %s", exe)
+		}
 		var err error
 		if old, err = moveAside(exe); err != nil {
 			return err
@@ -841,7 +906,12 @@ func InstallBinary(staged, exe string) error {
 	}
 	if err := moveIn(staged, exe); err != nil {
 		if old != "" {
-			_ = moveIn(old, exe)
+			if restoreErr := moveIn(old, exe); restoreErr != nil {
+				return errors.Join(err, fmt.Errorf("restore previous executable from %s: %w", old, restoreErr))
+			}
+			if fileSHA256(exe) != previous {
+				return errors.Join(err, fmt.Errorf("could not verify restored executable at %s", exe))
+			}
 		}
 		return err
 	}
@@ -959,7 +1029,7 @@ func EnsureBundleCLISymlink(bundle, binDir string, force bool) (string, bool) {
 }
 
 // AwaitPredecessor waits up to 15s for the process named in BYSPACE_REPLACES to exit
-// before acquiring SingleInstance or binding ports, then cleans up any .old binary.
+// before acquiring SingleInstance or binding ports. Keep rollback images until ready.
 func AwaitPredecessor() {
 	pid, err := strconv.Atoi(os.Getenv("BYSPACE_REPLACES"))
 	_ = os.Unsetenv("BYSPACE_REPLACES")
@@ -971,9 +1041,6 @@ func AwaitPredecessor() {
 			break
 		}
 		time.Sleep(100 * time.Millisecond)
-	}
-	if exe, exeErr := Executable(); exeErr == nil && exe != "" {
-		RemoveOld(exe)
 	}
 }
 

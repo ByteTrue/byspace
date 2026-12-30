@@ -244,7 +244,8 @@ func createPendingSchedule(t *testing.T, ctx context.Context, ws *websocket.Conn
 	}
 }
 
-// markerShell returns a shell that prints marker and exits.
+// Keep the terminal live but quiet after the marker. Exited terminals leave
+// the directory before capture or the watcher's output check can observe them.
 func markerShell(t *testing.T, marker string) (string, []string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -252,13 +253,13 @@ func markerShell(t *testing.T, marker string) (string, []string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return shell, []string{"/c", "echo " + marker}
+		return shell, []string{"/d", "/q", "/k", "echo " + marker}
 	}
 	shell, err := exec.LookPath("sh")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return shell, []string{"-c", "echo " + marker}
+	return shell, []string{"-c", "echo " + marker + "; read -r line"}
 }
 
 // tokenWritingShell returns a shell that writes its terminal-activity token to token.txt and then
