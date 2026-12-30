@@ -1288,7 +1288,7 @@ func (s *Service) runSchedule(ctx context.Context, sched StoredSchedule, now tim
 	}
 
 	handle := RunHandle{ID: runID, record: func(workspaceID string, agentID *string) error {
-		return s.recordRunWorkspace(sched.ID, runID, workspaceID, agentID)
+		return s.recordRunWorkspace(sched.ID, runID, workspaceID, agentID, manual)
 	}}
 	var result ExecutionResult
 	var execErr error
@@ -1307,11 +1307,25 @@ func (s *Service) runSchedule(ctx context.Context, sched StoredSchedule, now tim
 	s.finishRun(sched.ID, runID, "failed", nil, nil, &message, errors.As(execErr, &gone), manual)
 }
 
-func (s *Service) recordRunWorkspace(scheduleID, runID, workspaceID string, agentID *string) error {
+func (s *Service) recordRunWorkspace(scheduleID, runID, workspaceID string, agentID *string, manual bool) error {
 	saved, err := s.update(scheduleID, func(current StoredSchedule) (StoredSchedule, bool, error) {
 		index := slices.IndexFunc(current.Runs, func(run Run) bool { return run.ID == runID && run.Status == "running" })
 		if index < 0 {
 			return current, false, errors.New("schedule run is no longer active")
+		}
+		// For an existing Agent this write is the dispatch decision. Deletion,
+		// a pause or expiry while loading must win before a provider sees the prompt.
+		if current.Target.Type == "agent" {
+			if current.Status == "completed" || (!manual && current.Status != "active") ||
+				agentID == nil || current.Target.AgentID != *agentID || current.Runs[index].AgentID != nil {
+				return current, false, errors.New("heartbeat is no longer available for dispatch")
+			}
+			if current.ExpiresAt != nil {
+				expires, err := parseTime(*current.ExpiresAt)
+				if err != nil || !expires.After(s.now()) {
+					return current, false, TargetGoneError{Reason: "Heartbeat expired before dispatch"}
+				}
+			}
 		}
 		current.Runs[index].WorkspaceID = &workspaceID
 		current.Runs[index].AgentID = agentID

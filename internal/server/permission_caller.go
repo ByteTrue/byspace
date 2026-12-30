@@ -13,9 +13,10 @@ const answerOperation = "agent.permission.respond.request"
 // The callback's final live check is the admission point. Call only after
 // reserving the exact prompt, never with an unverified callerAgentId.
 type permissionCaller struct {
-	actor   string
-	current func(store.AgentRecord) bool
-	canRead func() bool
+	actor     string
+	current   func(store.AgentRecord) bool
+	canRead   func() bool
+	mcpAllows func(string) bool
 }
 type permissionCallerKey struct{}
 
@@ -73,9 +74,10 @@ func (s *Server) accessCurrent(session SessionContext) bool {
 
 func mcpPermissionCaller(actor string, allowed func(string) bool) permissionCaller {
 	return permissionCaller{
-		actor:   actor,
-		current: func(store.AgentRecord) bool { return allowed(answerOperation) },
-		canRead: func() bool { return allowed("agent.get.request") },
+		actor:     actor,
+		mcpAllows: allowed,
+		current:   func(store.AgentRecord) bool { return allowed(answerOperation) },
+		canRead:   func() bool { return allowed("agent.get.request") },
 	}
 }
 

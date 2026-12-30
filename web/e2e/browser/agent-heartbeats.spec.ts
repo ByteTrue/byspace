@@ -773,3 +773,76 @@ for (const locale of ["en", "zh-CN"]) {
     }
   });
 }
+
+for (const width of [1280, 360]) {
+  test(`deliver and stop the selected Agent's Heartbeat at ${width}px`, async ({
+    page,
+    conversation,
+  }, info) => {
+    await page.setViewportSize({ width, height: 800 });
+    const { connection, workspaceId } = conversation.workspace;
+    const { agentId } = conversation;
+    const beat = await heartbeat(conversation, "Check release blockers");
+    await openConversation(page, conversation);
+    await page.getByTestId("agent-heartbeats").click();
+    const panel = page.getByRole("dialog");
+    await expect(panel).toContainText(beat.prompt);
+    const pause = panel.getByRole("button", { name: "Pause", exact: true });
+    await page.screenshot({
+      path: info.outputPath(`heartbeat-${width}.png`),
+      animations: "disabled",
+    });
+    await expect(pause).toBeInViewport({ ratio: 1, timeout: 3000 });
+    await pause.click();
+    const read = async () => (await connection.schedules.scheduleInspect({ id: beat.id })).schedule;
+    await expect.poll(async () => (await read())?.status).toBe("paused");
+    await expect(panel.locator("time")).toHaveCount(0);
+    await panel.getByRole("button", { name: "Resume", exact: true }).click();
+    await expect.poll(async () => (await read())?.status).toBe("active");
+    const run = panel.getByRole("button", { name: "Run now", exact: true });
+    await expect(run).toBeInViewport({ ratio: 1 });
+    await run.click();
+    await expect(panel.getByRole("button", { name: "Running…" })).toBeDisabled();
+    await expect
+      .poll(async () => (await read())?.runs, { timeout: 25000 })
+      .toMatchObject([{ agentId, workspaceId, status: "succeeded" }]);
+    await expect(panel.getByRole("status")).toHaveText("Run finished");
+    await panel.getByRole("button", { name: "Remove", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+    await expect
+      .poll(async () => (await connection.schedules.scheduleList()).schedules)
+      .toEqual([]);
+    await expect(page.getByTestId("agent-heartbeats")).toHaveCount(0);
+    expect(
+      (await connection.agent.fetchAgents({ scope: "active" })).entries.map(
+        (entry) => entry.agent.id,
+      ),
+    ).toEqual([agentId]);
+  });
+}
+
+test("a busy Heartbeat leaves the manual turn alone and recovers on explicit retry", async ({
+  page,
+  conversation,
+}) => {
+  const { connection } = conversation.workspace;
+  const { agentId } = conversation;
+  const beat = await heartbeat(conversation, "Review the new results");
+  await openConversation(page, conversation);
+  await page.getByTestId("agent-heartbeats").click();
+  const panel = page.getByRole("dialog");
+  const run = panel.getByRole("button", { name: "Run now", exact: true });
+  await expect(run).toBeVisible();
+  await connection.agent.sendAgentMessage(agentId, "Finish the user request first");
+  await run.click();
+  await expect(panel.getByRole("alert")).toContainText("Check the conversation");
+  expect(
+    (await connection.schedules.scheduleInspect({ id: beat.id })).schedule?.runs,
+  ).toMatchObject([{ status: "failed" }]);
+  expect((await connection.agent.waitForFinish(agentId, 20000)).status).toBe("idle");
+  await run.click();
+  await expect(panel.getByRole("status")).toHaveText("Run finished", { timeout: 25000 });
+  expect(
+    (await connection.schedules.scheduleInspect({ id: beat.id })).schedule?.runs,
+  ).toMatchObject([{ status: "failed" }, { agentId, status: "succeeded" }]);
+});
