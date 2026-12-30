@@ -131,7 +131,7 @@ func (a *access) openDatabase() error {
 	if json.Unmarshal(raw, &a.data) != nil || a.data.Version != 1 || len(a.data.Accounts) == 0 || a.data.Accounts[0].ID != "owner" {
 		return errors.New("invalid access data; refusing to reset authorizations")
 	}
-	if _, err = tx.Exec(agentSchema); err != nil {
+	if _, err = tx.Exec(agentSchema + uploadSchema); err != nil {
 		return err
 	}
 	if _, err = tx.Exec("CREATE TABLE IF NOT EXISTS managed_trees(path TEXT PRIMARY KEY, source TEXT NOT NULL, stamp TEXT NOT NULL, branch TEXT NOT NULL, head TEXT NOT NULL)"); err != nil {

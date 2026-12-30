@@ -14,6 +14,10 @@ import (
 // decompression. Bulk transfers have separate application-level contracts.
 const sessionLimit = 768 << 10
 
+// A one MiB edit can expand to 1.34 MiB in base64 or six MiB as
+// escaped JSON. The larger allowance applies only to file writes.
+const editFrameLimit = 6<<20 + 64<<10
+
 func (s *sessionSocket) writeFrame(kind byte, b []byte) error {
 	if s.link != nil {
 		return s.writeRecord(kind, b)
@@ -61,7 +65,7 @@ func (s *sessionSocket) writeSession(frame result) error {
 
 // One reader per physical connection preserves dispatch order and prevents
 // an incomplete or slow sequence from blocking other devices.
-func (s *sessionSocket) readSession(v any) error {
+func (s *sessionSocket) readSession(v any, upload *[]byte) error {
 	var data []byte
 	var encoded bool
 	for {
@@ -76,6 +80,10 @@ func (s *sessionSocket) readSession(v any) error {
 			data = b
 			break
 		}
+		if data == nil && len(b) >= 3 && len(b) <= 2*sessionLimit && b[0] >= 16 && b[0] <= 18 && b[1] != 0 && int(b[1])+2 <= len(b) {
+			*upload = b
+			return nil
+		}
 		if data == nil && len(b) >= 2 && len(b) <= sessionLimit && (b[0] == 2 || b[0] == 3) {
 			s.terminalFrame = b
 			return nil
@@ -84,7 +92,7 @@ func (s *sessionSocket) readSession(v any) error {
 			return badRecord
 		}
 		start, end, compressed := b[3]&1 != 0, b[3]&2 != 0, b[3]&4 != 0
-		if start != (data == nil) || !start && encoded != compressed || compressed && !s.codec || (!compressed || !start || !end) && !s.chunks || len(data)+len(b)-4 > sessionLimit {
+		if start != (data == nil) || !start && encoded != compressed || compressed && !s.codec || (!compressed || !start || !end) && !s.chunks || len(data)+len(b)-4 > editFrameLimit {
 			return badRecord
 		}
 		encoded = compressed
@@ -97,12 +105,21 @@ func (s *sessionSocket) readSession(v any) error {
 		r := flate.NewReader(bytes.NewReader(data))
 		defer r.Close()
 		var err error
-		data, err = io.ReadAll(io.LimitReader(r, sessionLimit+1))
+		data, err = io.ReadAll(io.LimitReader(r, editFrameLimit+1))
 		if err != nil {
 			return badRecord
 		}
 	}
-	if len(data) > sessionLimit || !utf8.Valid(data) || json.Unmarshal(data, v) != nil {
+	if len(data) > sessionLimit {
+		var edit struct {
+			Type    string
+			Message struct{ Type string }
+		}
+		if len(data) > editFrameLimit || json.Unmarshal(data, &edit) != nil || edit.Type != "session" || edit.Message.Type != "fs.file.write.request" {
+			return badRecord
+		}
+	}
+	if !utf8.Valid(data) || json.Unmarshal(data, v) != nil {
 		return badRecord
 	}
 	return nil

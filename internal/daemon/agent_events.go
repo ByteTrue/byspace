@@ -291,6 +291,22 @@ func (r *agentRun) answer(id string, response result) bool {
 		reply = result{"answers": answers}
 	}
 	s := r.agent
+	// A declined request can finish the current turn immediately. Hold
+	// pending attachment delivery before acknowledging that decision.
+	if !allow {
+		q, e := r.a.queueFor(str(s["id"]))
+		if e != nil {
+			return false
+		}
+		for _, draft := range q.Items {
+			if len(draft.Attachments) > 0 {
+				if !q.Held && r.a.changeQueue(q, true, queuedPrompt{}, "") != nil {
+					return false
+				}
+				break
+			}
+		}
+	}
 	left := []result{}
 	for _, q := range s["pendingPermissions"].([]result) {
 		if q["id"] != id {
