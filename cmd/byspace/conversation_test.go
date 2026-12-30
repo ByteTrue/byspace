@@ -492,3 +492,26 @@ func TestConversationWorkspaceArchive(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestSendWaitsForBackground(t *testing.T) {
+	f, c, _, id := conversation(t, "complete")
+	waitAgentTool(t, c, id, "idle")
+	if got := f.ok("agent", "send", id, "complete"); got["status"] != "completed" {
+		t.Fatal(got)
+	}
+	if got := f.ok("agent", "send", id, "background", "--timeout", "1"); got["status"] != "timeout" {
+		t.Fatal(got)
+	}
+	items := rpc(t, c, record{"type": "agent.background_work.list.request", "agentId": id}, "agent.background_work.list.response")["items"].([]any)
+	if len(items) != 1 {
+		t.Fatal("expected a single live task after timeout")
+	}
+	work := items[0].(record)
+	if r := rpc(t, c, record{"type": "agent.background_work.stop.request", "agentId": id, "itemId": work["id"], "stopToken": work["stopToken"]}, "agent.background_work.stop.response"); r["error"] != nil {
+		t.Fatal(r)
+	}
+	waitAgentTool(t, c, id, "idle")
+	if got := f.ok("agent", "send", id, "wait for approval"); got["status"] != "permission" {
+		t.Fatal(got)
+	}
+}

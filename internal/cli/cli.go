@@ -227,7 +227,7 @@ func parse(args []string) (options, error) {
 	}
 	if o.timeout == 0 {
 		o.timeout = 15 * time.Second
-		if o.cmd == "start" || o.cmd == "onboard" || o.cmd == "restart" {
+		if o.cmd == "start" || o.cmd == "onboard" || o.cmd == "restart" || (o.cmd == "agent" && len(o.args) > 0 && o.args[0] == "send" && !o.noWait) {
 			o.timeout = 10 * time.Minute
 		}
 	}

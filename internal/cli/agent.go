@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"time"
+	"os"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
 )
@@ -55,19 +55,24 @@ func sessionCommand(ctx context.Context, o options, request result) (result, err
 		return nil, e
 	}
 	defer ws.Close()
+	stopClose := context.AfterFunc(ctx, func() { ws.Close() })
+	defer stopClose()
 	deadline, _ := ctx.Deadline()
 	ws.SetReadDeadline(deadline)
 	ws.SetWriteDeadline(deadline)
 	if e = ws.WriteJSON(result{"type": "hello", "protocolVersion": 1, "clientId": rand.Text(), "clientType": "cli"}); e != nil {
 		return nil, e
 	}
-	read := func() (result, error) {
+	read := func(requestID any) (result, error) {
 		var frame struct{ Message struct{ Payload result } }
 		if err := ws.ReadJSON(&frame); err != nil {
 			return nil, err
 		}
 		p := frame.Message.Payload
-		if reason, _ := p["error"].(string); reason != "" {
+		if requestID != nil && p["requestId"] != requestID {
+			return p, nil
+		}
+		if reason, _ := p["error"].(string); reason != "" && !(o.cmd == "agent" && o.args[0] == "send" && p["status"] == "error") {
 			if code, _ := p["code"].(string); o.cmd == "host" && code != "" {
 				reason = code + ": " + reason
 			}
@@ -75,7 +80,7 @@ func sessionCommand(ctx context.Context, o options, request result) (result, err
 		}
 		return p, nil
 	}
-	info, e := read()
+	info, e := read(nil)
 	if e != nil {
 		return nil, e
 	}
@@ -87,7 +92,7 @@ func sessionCommand(ctx context.Context, o options, request result) (result, err
 			return nil, err
 		}
 		for {
-			out, err := read()
+			out, err := read(req["requestId"])
 			if err != nil || out["requestId"] == req["requestId"] {
 				return out, err
 			}
@@ -105,32 +110,27 @@ func sessionCommand(ctx context.Context, o options, request result) (result, err
 		out["status"] = "queued"
 		return out, nil
 	}
-	for !o.noWait {
-		state, err := call(result{"type": "fetch_agent_request", "requestId": rand.Text(), "agentId": request["agentId"]})
-		if err != nil {
-			return nil, err
-		}
-		agent, _ := state["agent"].(result)
-		pending, _ := agent["pendingPermissions"].([]any)
-		if len(pending) > 0 {
-			out["status"] = "permission"
-			break
-		}
-		if agent["status"] == "error" {
-			out["status"] = "error"
-			out["error"] = agent["lastError"]
-			break
-		}
-		if agent["status"] != "running" {
-			out["status"] = "completed"
-			break
-		}
-		select {
-		case <-ctx.Done():
+	if o.noWait {
+		return out, nil
+	}
+	state, err := call(result{"type": "wait_for_finish_request", "agentId": request["agentId"], "requestId": rand.Text(), "timeoutMs": max(1, o.timeout.Milliseconds())})
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
 			out["status"] = "timeout"
 			return out, nil
-		case <-time.After(200 * time.Millisecond):
 		}
+		return nil, err
+	}
+	switch state["status"] {
+	case "permission", "timeout":
+		out["status"] = state["status"]
+	case "error":
+		out["status"] = "error"
+		out["error"] = state["error"]
+	case "idle":
+		out["status"] = "completed"
+	default:
+		return nil, errors.New("Invalid wait-for-finish response")
 	}
 	return out, nil
 }
