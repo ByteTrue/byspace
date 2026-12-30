@@ -155,3 +155,20 @@ async function expectSnapshot(
   await new Promise<void>((resolve) => queueMicrotask(resolve));
   expect(model.getSnapshot()).toEqual(expected);
 }
+
+it("drops the last image on a denied revalidation", async () => {
+  const preview: FilePanePreview = {
+    file: { ...previewFile(""), kind: "image" },
+    imageAttachment: null,
+  };
+  const model = new FilePreviewLifecycleModel(async () => preview);
+  model.setSource(source("/workspace:file.ts", completed({ ...file(), kind: "image" })));
+  await expectSnapshot(model, { status: "ready", preview });
+  model.setSource(
+    source("/workspace:file.ts", {
+      observation: null,
+      read: { status: "error", error: "Access denied" },
+    }),
+  );
+  expect(model.getSnapshot()).toEqual({ status: "error", message: "Access denied" });
+});

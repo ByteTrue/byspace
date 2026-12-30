@@ -1,9 +1,11 @@
+import { previewKey, verifiedImage } from "./image";
 import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { LiveFileModel, type LiveFileSession } from "./model";
 import { SOURCE_PRESENTATION_BUDGETS } from "../source/presentation";
 
 export function useLiveFile(input: {
+  serverId: string;
   connection: Pick<WorkspaceGitClient, "readFile" | "subscribeFile"> | null;
   cwd: string | null;
   path: string | null;
@@ -18,16 +20,19 @@ export function useLiveFile(input: {
       subscribe(target, onVersion) {
         return connection.subscribeFile(target, onVersion);
       },
-      read(target) {
+      async read(target, signal) {
+        const image = await verifiedImage(previewKey(input.serverId, target), signal);
+        signal.throwIfAborted();
         return connection.readFile(
           target.cwd,
           target.path,
           undefined,
           SOURCE_PRESENTATION_BUDGETS.plain,
+          { signal, image },
         );
       },
     };
-  }, [input.connection]);
+  }, [input.connection, input.serverId]);
 
   useEffect(() => {
     if (!input.enabled || !session || !input.cwd || !input.path) {

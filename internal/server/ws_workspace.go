@@ -28,6 +28,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 		Cwd           string `json:"cwd"`
 		Path          string `json:"path"`
 		Mode          string `json:"mode"` // "list" | "file"
+		ReadWindow    bool   `json:"readWindow"`
 		AcceptBinary  bool   `json:"acceptBinary"`
 		IfImageDigest string `json:"ifImageDigest"`
 		MaxBytes      int    `json:"maxBytes"`
@@ -89,7 +90,16 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 		return
 	}
 
-	fc, err := workspace.ReadFileIfImageChanged(cwd, relPath, req.MaxBytes, req.IfImageDigest)
+	var fc *workspace.FileContent
+	var err error
+	if req.AcceptBinary && req.ReadWindow {
+		fc, err = s.readWindowed(ctx, sink, req.RequestID, cwd, relPath, req.MaxBytes, req.IfImageDigest)
+		if (fc == nil && err == nil) || err == context.Canceled {
+			return
+		}
+	} else {
+		fc, err = workspace.ReadPreview(ctx, cwd, relPath, req.MaxBytes, req.IfImageDigest, nil)
+	}
 	if err == workspace.ErrFileTooLarge {
 		_ = s.sendSessionMsg(ctx, sink, "file.explorer.response", map[string]any{
 			"cwd":       cwd,
@@ -140,8 +150,7 @@ func (s *Server) handleFileSubscribe(ctx context.Context, sink frameSink, raw js
 		Path           string `json:"path"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	ver := workspace.StatFileVersion(req.Cwd, req.Path)
-	s.RegisterFileSubscription(req.SubscriptionID, sink, req.Cwd, req.Path, ver.Revision)
+	ver := s.registerFileSubscription(req.SubscriptionID, sink, req.Cwd, req.Path)
 	_ = s.sendSessionMsg(ctx, sink, "fs.file.subscribe.response", map[string]any{
 		"subscriptionId": req.SubscriptionID,
 		"initial":        ver,
@@ -155,7 +164,9 @@ func (s *Server) handleFileUnsubscribe(ctx context.Context, sink frameSink, raw 
 		SubscriptionID string `json:"subscriptionId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	s.UnregisterFileSubscription(req.SubscriptionID)
+	s.mu.Lock()
+	delete(s.fileSubs, fileRequestKey{sink, req.SubscriptionID})
+	s.mu.Unlock()
 	_ = s.sendSessionMsg(ctx, sink, "fs.file.unsubscribe.response", map[string]any{
 		"subscriptionId": req.SubscriptionID,
 		"requestId":      req.RequestID,

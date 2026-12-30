@@ -7,7 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
+
 	"runtime/debug"
 	"sort"
 	"strings"
@@ -23,16 +23,18 @@ import (
 	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
+type fileRequestKey struct {
+	sink frameSink
+	id   string
+}
+
+// Immutable snapshots double as generation tokens for late polls.
 type fileSubscription struct {
-	id          string
-	sink        frameSink
-	cwd         string
-	path        string
-	lastVersion string
-	// stamp is the file's mtime+size at the last poll. Reading a file to compute its revision
-	// once a second is affordable for a source file and ruinous for a 10 MB log; the stamp is a
-	// stat, and only a change in it is worth a read.
-	stamp string
+	id        string
+	sink      frameSink
+	cwd, path string
+	version   workspace.FileVersion
+	stamp     os.FileInfo
 }
 
 type diffSubscription struct {
@@ -194,47 +196,43 @@ func (s *Server) broadcastTerminalsChanged(cwd, workspaceID string) {
 	s.persistTerminalSessions()
 }
 
-// fileStamp returns the poll key for a path, or "" when the path is not a file.
-//
-// The subscription starts from this value rather than from empty: the poll reports a deletion only
-// when the previous stamp was non-empty, so an empty start made the first disappearance look like
-// "already reported" and closed panes never learned the file had gone.
-func fileStamp(cwd, relPath string) string {
-	info, err := os.Stat(filepath.Join(cwd, relPath))
-	if err != nil || info.IsDir() {
-		return ""
+func (s *Server) registerFileSubscription(id string, sink frameSink, cwd, path string) workspace.FileVersion {
+	stamp := workspace.PreviewStamp(cwd, path)
+	version := workspace.PreviewVersion(cwd, path)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id != "" && s.connections[sink] {
+		if s.fileSubs == nil {
+			s.fileSubs = make(map[fileRequestKey]*fileSubscription)
+		}
+		s.fileSubs[fileRequestKey{sink, id}] = &fileSubscription{id: id, sink: sink, cwd: cwd, path: path, stamp: stamp, version: version}
 	}
-	return fmt.Sprintf("%d:%d", info.ModTime().UnixNano(), info.Size())
+	return version
 }
 
-// RegisterFileSubscription registers a live file watcher subscription for fs.file.update notifications.
-func (s *Server) RegisterFileSubscription(subID string, sink frameSink, cwd, relPath, initialVersion string) {
-	if subID == "" {
+func (s *Server) pollFile(ctx context.Context, sub *fileSubscription) {
+	key := fileRequestKey{sub.sink, sub.id}
+	next := *sub
+	if !s.canReadFile(sub.sink, sub.cwd, sub.path) {
+		next.stamp = nil
+		next.version = workspace.FileVersion{Status: "error", Cwd: sub.cwd, Path: sub.path, Error: "Access denied"}
+	} else {
+		next.stamp = workspace.PreviewStamp(sub.cwd, sub.path)
+		if workspace.SamePreviewStamp(sub.stamp, next.stamp) {
+			return
+		}
+		next.version = workspace.PreviewVersion(sub.cwd, sub.path)
+	}
+	s.mu.Lock()
+	if s.fileSubs[key] != sub || !s.connections[sub.sink] || ctx.Err() != nil {
+		s.mu.Unlock()
 		return
 	}
-	stamp := fileStamp(cwd, relPath)
-	s.mu.Lock()
-	if _, connected := s.connections[sink]; connected {
-		if s.fileSubs == nil {
-			s.fileSubs = make(map[string]fileSubscription)
-		}
-		s.fileSubs[subID] = fileSubscription{
-			id:          subID,
-			sink:        sink,
-			cwd:         cwd,
-			path:        relPath,
-			lastVersion: initialVersion,
-			stamp:       stamp,
-		}
+	s.fileSubs[key] = &next
+	s.mu.Unlock()
+	if next.version != sub.version {
+		_ = s.sendSessionMsg(ctx, sub.sink, "fs.file.update", map[string]any{"subscriptionId": sub.id, "version": next.version})
 	}
-	s.mu.Unlock()
-}
-
-// UnregisterFileSubscription removes a file watcher subscription.
-func (s *Server) UnregisterFileSubscription(subID string) {
-	s.mu.Lock()
-	delete(s.fileSubs, subID)
-	s.mu.Unlock()
 }
 
 // RegisterDiffSubscription registers a live git comparison subscription for checkout_diff_update
@@ -630,12 +628,12 @@ func (t *checkoutTracker) PollSubscriptionsOnce(ctx context.Context) {
 	}
 	s := t.srv
 	s.mu.Lock()
-	fSubs := make([]fileSubscription, 0, len(s.fileSubs))
+	fSubs := make([]*fileSubscription, 0, len(s.fileSubs))
 	for _, fs := range s.fileSubs {
 		if s.connections[fs.sink] {
 			fSubs = append(fSubs, fs)
 		} else {
-			delete(s.fileSubs, fs.id)
+			delete(s.fileSubs, fileRequestKey{fs.sink, fs.id})
 		}
 	}
 	var deadDiff []diffSubscription
@@ -670,86 +668,7 @@ func (t *checkoutTracker) PollSubscriptionsOnce(ctx context.Context) {
 	}
 
 	for _, fs := range fSubs {
-		full := filepath.Join(fs.cwd, fs.path)
-		info, statErr := os.Stat(full)
-		if statErr != nil {
-			// The file is gone or unreadable. Skipping here is what made a deletion silent: the pane kept showing
-			// the document and the next save recreated the file without ever telling the user it had vanished.
-			// Only report once per transition, which the stamp comparison covers.
-			if fs.stamp == "" {
-				continue
-			}
-			s.mu.Lock()
-			if cur, ok := s.fileSubs[fs.id]; ok {
-				cur.stamp = ""
-				s.fileSubs[fs.id] = cur
-			}
-			s.mu.Unlock()
-			_ = s.sendSessionMsg(ctx, fs.sink, "fs.file.update", map[string]any{
-				"subscriptionId": fs.id,
-				"version":        workspace.StatFileVersion(fs.cwd, fs.path),
-			})
-			continue
-		}
-		stamp := fmt.Sprintf("%d:%d", info.ModTime().UnixNano(), info.Size())
-		if stamp == fs.stamp {
-			// Unchanged since the last poll; no read needed.
-			continue
-		}
-		fc, err := workspace.ReadFile(fs.cwd, fs.path)
-		if err != nil {
-			// The file was deleted, became a directory, or lost its permissions. The pane still needs to know:
-			// without an update it keeps showing a document that no longer exists, and the user's next save
-			// silently recreates it instead of being told what happened.
-			version := workspace.StatFileVersion(fs.cwd, fs.path)
-			if version.Revision == fs.lastVersion && version.Status != "missing" {
-				continue
-			}
-			s.mu.Lock()
-			if cur, ok := s.fileSubs[fs.id]; ok {
-				cur.lastVersion = version.Revision
-				cur.stamp = stamp
-				s.fileSubs[fs.id] = cur
-			}
-			s.mu.Unlock()
-			_ = s.sendSessionMsg(ctx, fs.sink, "fs.file.update", map[string]any{
-				"subscriptionId": fs.id,
-				"version":        version,
-			})
-			continue
-		}
-		if fc.Revision == fs.lastVersion {
-			// Same revision despite a new stamp (a touched file, or a write that was undone):
-			// remember the stamp so the next poll does not read it again.
-			s.mu.Lock()
-			if cur, ok := s.fileSubs[fs.id]; ok {
-				cur.stamp = stamp
-				s.fileSubs[fs.id] = cur
-			}
-			s.mu.Unlock()
-			continue
-		}
-		s.mu.Lock()
-		if cur, ok := s.fileSubs[fs.id]; ok {
-			cur.lastVersion = fc.Revision
-			cur.stamp = stamp
-			s.fileSubs[fs.id] = cur
-		}
-		s.mu.Unlock()
-		// `version` is the FileVersion union (status/cwd/path/size/modifiedAt), not a bare revision string. Sending
-		// the string made every update fail validation, so no file pane ever learned that its file had changed on
-		// disk — the "changed on disk" callout and its reload/overwrite actions were unreachable.
-		_ = s.sendSessionMsg(ctx, fs.sink, "fs.file.update", map[string]any{
-			"subscriptionId": fs.id,
-			"version": workspace.FileVersion{
-				Status:     "ready",
-				Cwd:        fs.cwd,
-				Path:       fs.path,
-				Size:       fc.Size,
-				ModifiedAt: fc.ModifiedAt,
-				Revision:   fc.Revision,
-			},
-		})
+		s.pollFile(ctx, fs)
 	}
 }
 

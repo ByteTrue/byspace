@@ -2,13 +2,16 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
-	"time"
 )
 
 // Reading a file to compute its revision once a second is affordable for a source file and
@@ -29,7 +32,7 @@ func TestFileSubscriptionUsesStampToSkipReads(t *testing.T) {
 	sink := &recordingSink{}
 	srv.mu.Lock()
 	srv.connections[sink] = true
-	srv.fileSubs["sub1"] = fileSubscription{
+	srv.fileSubs[fileRequestKey{sink, "sub1"}] = &fileSubscription{
 		id: "sub1", sink: sink, cwd: tmp, path: "watched.txt",
 	}
 	srv.mu.Unlock()
@@ -37,9 +40,9 @@ func TestFileSubscriptionUsesStampToSkipReads(t *testing.T) {
 	// First poll records the stamp; the version starts empty so this one pushes.
 	srv.PollSubscriptionsOnce(context.Background())
 	srv.mu.Lock()
-	afterFirst := srv.fileSubs["sub1"]
+	afterFirst := srv.fileSubs[fileRequestKey{sink, "sub1"}]
 	srv.mu.Unlock()
-	if afterFirst.stamp == "" {
+	if afterFirst.stamp == nil {
 		t.Fatal("the stamp was not recorded")
 	}
 	firstCount := sink.count()
@@ -63,7 +66,7 @@ func TestFileSubscriptionUsesStampToSkipReads(t *testing.T) {
 		t.Fatal("a changed file must push")
 	}
 	srv.mu.Lock()
-	afterChange := srv.fileSubs["sub1"]
+	afterChange := srv.fileSubs[fileRequestKey{sink, "sub1"}]
 	srv.mu.Unlock()
 	if afterChange.stamp == afterFirst.stamp {
 		t.Fatal("the stamp should have moved")
@@ -115,4 +118,88 @@ func (r *recordingSink) count() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.texts)
+}
+
+func TestFileSubscriptionReplacementAndRestore(t *testing.T) {
+	dir := t.TempDir()
+	srv := newIsolatedTestServer(t, t.TempDir())
+	a, b := &recordingSink{}, &recordingSink{}
+	file := filepath.Join(dir, "item")
+	stamp := time.Now().Truncate(time.Second)
+	replace := func(body string) {
+		tmp := file + ".tmp"
+		if err := os.WriteFile(tmp, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(tmp, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace("one")
+	ctx := t.Context()
+	for _, sink := range []*recordingSink{a, b} {
+		srv.mu.Lock()
+		srv.connections[sink] = true
+		srv.mu.Unlock()
+		srv.handleFileSubscribe(ctx, sink, []byte(fmt.Sprintf(`{"subscriptionId":"same","cwd":%q,"path":"item"}`, dir)))
+	}
+	updates := func(sink *recordingSink) string {
+		t.Helper()
+		sink.mu.Lock()
+		defer sink.mu.Unlock()
+		var seen []string
+		for _, raw := range sink.texts {
+			var env struct {
+				Message struct {
+					Type    string
+					Payload struct {
+						Version struct {
+							Status string
+							Path   string
+						}
+					}
+				}
+			}
+			if err := json.Unmarshal([]byte(raw), &env); err != nil {
+				t.Fatal(err)
+			}
+			if env.Message.Type == "fs.file.update" {
+				v := env.Message.Payload.Version
+				seen = append(seen, v.Path+"/"+v.Status)
+			}
+		}
+		return strings.Join(seen, ",")
+	}
+	check := func(wantA, wantB string) {
+		t.Helper()
+		srv.PollSubscriptionsOnce(ctx)
+		if gotA, gotB := updates(a), updates(b); gotA != wantA || gotB != wantB {
+			t.Fatalf("received %q,%q want %q,%q", gotA, gotB, wantA, wantB)
+		}
+	}
+	const ready = "item/ready"
+	const gone = ready + ",item/missing"
+	const restored = gone + "," + ready
+	replace("two")
+	check(ready, ready)
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	check(gone, gone)
+	check(gone, gone)
+	replace("two")
+	check(restored, restored)
+	srv.handleFileUnsubscribe(ctx, a, []byte(`{"subscriptionId":"same"}`))
+	replace("new")
+	check(restored, restored+","+ready)
+	srv.mu.Lock()
+	stale := srv.fileSubs[fileRequestKey{b, "same"}]
+	srv.mu.Unlock()
+	srv.handleFileSubscribe(ctx, b, []byte(fmt.Sprintf(`{"subscriptionId":"same","cwd":%q,"path":"other"}`, dir)))
+	replace("old")
+	srv.pollFile(ctx, stale)
+	check(restored, restored+","+ready)
 }

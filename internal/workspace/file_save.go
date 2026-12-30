@@ -47,16 +47,25 @@ func checkEditableText(content string) error {
 	if len(content) > maxEditableBytes {
 		return errTooLargeToEdit
 	}
+
 	if !utf8.ValidString(content) {
 		return errBinaryText
 	}
+	controls := countControls(content)
+	if controls < 0 || controls*10 > len(content)*3 {
+		return errBinaryText
+	}
+	return nil
+}
+
+func countControls[T string | []byte](content T) int {
 	// The editor permits up to 30% control bytes, excluding tab, CR and LF.
 	controls := 0
 	for i := 0; i < len(content); i++ {
 		b := content[i]
 		switch b {
 		case 0:
-			return errBinaryText
+			return -1
 		case '\t', '\r', '\n':
 			continue
 		}
@@ -64,10 +73,7 @@ func checkEditableText(content string) error {
 			controls++
 		}
 	}
-	if controls*10 > len(content)*3 {
-		return errBinaryText
-	}
-	return nil
+	return controls
 }
 
 func saveFile(root, relPath, content, expectedModifiedAt, expectedRevision string, ops saveOps) FileWriteResult {

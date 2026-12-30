@@ -196,7 +196,16 @@ function FilePreviewBody({
   );
 }
 
-export function FilePane({
+export function FilePane(props: Parameters<typeof TargetFilePane>[0]) {
+  return (
+    <TargetFilePane
+      key={JSON.stringify([props.serverId, props.workspaceRoot, props.location.path])}
+      {...props}
+    />
+  );
+}
+
+function TargetFilePane({
   serverId,
   workspaceRoot,
   location,
@@ -232,6 +241,7 @@ export function FilePane({
     isAppVisible,
   });
   const liveFile = useLiveFile({
+    serverId,
     connection,
     cwd: readTarget?.cwd ?? null,
     path: readTarget?.path ?? null,
@@ -241,6 +251,7 @@ export function FilePane({
 
   const targetKey = readTarget ? `${readTarget.cwd}:${readTarget.path}` : null;
   const previewLifecycle = useFilePreview({
+    serverId,
     targetKey,
     liveFileSnapshot: liveFile.snapshot,
   });

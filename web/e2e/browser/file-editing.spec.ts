@@ -686,3 +686,74 @@ test.describe("CodeMirror workspace file editing", () => {
     await expect(page.getByLabel("Vim mode NORMAL")).toBeVisible();
   });
 });
+
+test("the pane revalidates images and repairs missing and damaged cached bytes", async ({
+  page,
+  withWorkspace,
+}) => {
+  test.setTimeout(120_000);
+  const workspace = await withWorkspace({ prefix: "file-image-reuse-" });
+  await writeFile(path.join(workspace.repoPath, "pixel.png"), RED_PIXEL);
+  await writeFile(path.join(workspace.repoPath, "other.txt"), "other");
+  const sizes: number[] = [];
+  page.on("websocket", (socket) =>
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string" || !payload.includes("file.explorer.response")) return;
+      const message = JSON.parse(payload).message;
+      if (message?.type !== "file.explorer.response" || message.payload.path !== "pixel.png")
+        return;
+      const file = message.payload.file;
+      if (file?.kind === "image")
+        sizes.push(
+          file.encoding === "none" && file.imageDigest
+            ? 0
+            : Buffer.byteLength(file.content, "base64"),
+        );
+    }),
+  );
+  await workspace.navigateTo();
+  const image = page.getByTestId("workspace-file-pane").filter({ visible: true }).locator("img");
+  for (const step of ["cold", "warm", "corrupt", "missing"]) {
+    if (step === "missing" || step === "corrupt") {
+      await page.evaluate(
+        async ({ step: action, size }) => {
+          await new Promise<void>((resolve, reject) => {
+            const request = indexedDB.open("byspace-attachment-bytes");
+            request.addEventListener("error", () => reject(request.error));
+            request.onsuccess = () => {
+              const db = request.result;
+              const tx = db.transaction("attachments", "readwrite");
+              const rows = tx.objectStore("attachments").openCursor();
+              rows.onsuccess = () => {
+                const cursor = rows.result;
+                if (!cursor) return;
+                if (cursor.value.fileName === "pixel.png") {
+                  if (action === "missing") cursor.delete();
+                  else
+                    cursor.update({
+                      ...cursor.value,
+                      blob: new Blob([new Uint8Array(size)], { type: "image/png" }),
+                    });
+                }
+                cursor.continue();
+              };
+              tx.oncomplete = () => {
+                db.close();
+                resolve();
+              };
+              tx.addEventListener("error", () => reject(tx.error));
+            };
+          });
+        },
+        { step, size: RED_PIXEL.length },
+      );
+    }
+    sizes.length = 0;
+    await openWorkspaceFile(page, "pixel.png");
+    await expect(image).toBeVisible();
+    await expect.poll(() => sizes.length).toBeGreaterThan(0);
+    expect(sizes[0], step).toBe(step === "warm" ? 0 : RED_PIXEL.length);
+    await openWorkspaceFile(page, "other.txt");
+    await expect(editor(page)).toContainText("other");
+  }
+});

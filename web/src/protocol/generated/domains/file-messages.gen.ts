@@ -236,6 +236,7 @@ export interface FileExplorerRequest {
   mode: "list" | "file";
   requestId: string;
   acceptBinary?: boolean;
+  readWindow?: boolean;
   ifImageDigest?: string;
   maxBytes?: number;
 }
@@ -1412,6 +1413,13 @@ const __contract: __ProtocolContract = {
         },
         {
           "name": "acceptBinary",
+          "type": {
+            "kind": "boolean",
+          },
+          "optional": true,
+        },
+        {
+          "name": "readWindow",
           "type": {
             "kind": "boolean",
           },
