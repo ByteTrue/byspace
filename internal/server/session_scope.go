@@ -911,7 +911,7 @@ func scopeMessageUnrestricted(msgType string) bool {
 	switch msgType {
 	case "ping", "client_heartbeat",
 		"agent.history.list.request", "agent.list.request", "workspace.list.request",
-		"project.list.request",
+		"project.list.request", "project.discover.request",
 		"provider.availability.list.request",
 		"daemon.config.get.request", "diagnostics.request",
 		"workspace.label.list.request", "schedule.list.request",

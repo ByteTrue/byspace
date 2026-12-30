@@ -320,6 +320,25 @@ type ProjectUpdateMessagePayloadRemove struct {
 	Seq        *int    `json:"seq,omitempty"`
 }
 
+type ProjectDiscoverResponse struct {
+	Type    string                         `json:"type"`
+	Payload ProjectDiscoverResponsePayload `json:"payload"`
+}
+
+type ProjectDiscoverResponsePayload struct {
+	RequestId   string                                          `json:"requestId"`
+	Suggestions []ProjectDiscoverResponsePayloadSuggestionsItem `json:"suggestions"`
+	Partial     bool                                            `json:"partial"`
+	Done        bool                                            `json:"done"`
+}
+
+type ProjectDiscoverResponsePayloadSuggestionsItem struct {
+	RootPath       string `json:"rootPath"`
+	Name           string `json:"name"`
+	SessionCount   int    `json:"sessionCount"`
+	LastActivityAt string `json:"lastActivityAt"`
+}
+
 type ProjectListResponseMessage struct {
 	Type    string                            `json:"type"`
 	Payload ProjectListResponseMessagePayload `json:"payload"`
@@ -893,6 +912,11 @@ type FetchWorkspacesRequestMessagePage struct {
 
 type FetchWorkspacesRequestMessageSubscribe struct {
 	SubscriptionId *string `json:"subscriptionId,omitempty"`
+}
+
+type ProjectDiscoverRequest struct {
+	Type      string `json:"type"`
+	RequestId string `json:"requestId"`
 }
 
 type ProjectListRequestMessage struct {

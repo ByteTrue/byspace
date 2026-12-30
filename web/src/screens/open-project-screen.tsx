@@ -6,6 +6,8 @@ import { useTranslation } from "react-i18next";
 import { useRouter } from "@/platform/navigation";
 import { Plus, FolderOpen, Inbox, Plug, Smartphone } from "lucide-react";
 import { BySpaceLogo } from "@/app/byspace-logo";
+import { RecentProjects } from "@/add-project-flow/recent-projects";
+import { Button } from "@/ui/button";
 import { CommunityLinks } from "@/screens/community-links";
 import { MenuHeader } from "@/app/menu-header";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
@@ -16,7 +18,7 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { PairDeviceModal } from "@/settings/pair-device-modal";
 import { buildNewWorkspaceRoute, buildSettingsHostSectionRoute } from "@/utils/host-routes";
-import { useHosts } from "@/runtime/host-runtime";
+import { useHosts, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { resolveActiveHostServerId } from "@/types/host-connection";
 import { useActiveRefusalHost } from "@/hosts/host-refusal-sheet-state";
 import { useLastWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
@@ -37,7 +39,10 @@ export function OpenProjectScreen() {
     hosts,
     orderedHosts: hosts,
   });
-  useActiveRefusalHost(activeRefusalServerId);
+  const [chosenHost, setChosenHost] = useState<string | null>(null);
+  const selected = hosts.find((host) => host.serverId === (chosenHost ?? activeRefusalServerId));
+  const online = useHostRuntimeIsConnected(selected?.serverId ?? "");
+  useActiveRefusalHost(selected?.serverId ?? null);
   const [isPairDeviceOpen, setIsPairDeviceOpen] = useState(false);
 
   const isCompactLayout = useIsCompactFormFactor();
@@ -48,15 +53,17 @@ export function OpenProjectScreen() {
     }
   }, [isCompactLayout, openDesktopAgentList]);
 
+  const handleSwitchHost = useCallback(
+    () => chooseHost({ title: t("openProject.recent.switchHost"), onChooseHost: setChosenHost }),
+    [chooseHost, t],
+  );
   const handleNewWorkspace = useCallback(() => {
-    router.push(
-      buildNewWorkspaceRoute({ serverId: activeRefusalServerId ?? undefined, noProject: true }),
-    );
-  }, [activeRefusalServerId, router]);
+    router.push(buildNewWorkspaceRoute({ serverId: selected?.serverId, noProject: true }));
+  }, [selected, router]);
 
   const handleOpenPicker = useCallback(() => {
-    void openProjectPicker();
-  }, [openProjectPicker]);
+    void openProjectPicker(selected?.serverId);
+  }, [openProjectPicker, selected]);
 
   const handleOpenPairDevice = useCallback(() => setIsPairDeviceOpen(true), []);
   const handleClosePairDevice = useCallback(() => setIsPairDeviceOpen(false), []);
@@ -75,15 +82,36 @@ export function OpenProjectScreen() {
       <MenuHeader borderless />
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className="relative flex flex-1 flex-col items-center justify-start p-6 pt-12 md:justify-center md:pt-6 md:pb-[60px]">
-          <div className="mb-8">
+          <div className="mb-5">
             <BySpaceLogo size={52} />
           </div>
+          {selected && (
+            <>
+              <div className="mb-3 flex w-full max-w-[452px] items-center justify-between gap-2">
+                <h1 className="truncate text-lg font-semibold">
+                  {t("openProject.recent.host", { host: selected.label || selected.serverId })}
+                </h1>
+                {hosts.length > 1 && (
+                  <Button variant="outline" onClick={handleSwitchHost}>
+                    {t("openProject.recent.switchHost")}
+                  </Button>
+                )}
+              </div>
+              {!online && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {t("projectPicker.offline", { host: selected.label || selected.serverId })}
+                </p>
+              )}
+              <RecentProjects key={selected.serverId} serverId={selected.serverId} />
+            </>
+          )}
           <div className="mt-6 flex w-full max-w-[452px] flex-row flex-wrap justify-start gap-3 md:mt-12">
             <HomeTile
               icon={FolderOpen}
               title={t("openProject.tiles.addProject.title")}
               description={t("openProject.tiles.addProject.description")}
               onPress={handleOpenPicker}
+              disabled={!!selected && !online}
               testID="open-project-submit"
               accent
             />
@@ -119,7 +147,7 @@ export function OpenProjectScreen() {
             ) : null}
           </div>
         </div>
-        <div className="mb-[72px] flex shrink-0 flex-row items-center justify-center md:absolute md:inset-x-0 md:bottom-11 md:mb-0">
+        <div className="mb-[72px] flex shrink-0 flex-row items-center justify-center md:mb-8">
           <CommunityLinks />
         </div>
       </div>
@@ -141,12 +169,21 @@ interface HomeTileProps {
   onPress: () => void;
   testID?: string;
   accent?: boolean;
+  disabled?: boolean;
 }
 
-function HomeTile({ icon: Icon, title, description, onPress, testID, accent }: HomeTileProps) {
+function HomeTile({
+  icon: Icon,
+  title,
+  description,
+  onPress,
+  testID,
+  accent,
+  disabled,
+}: HomeTileProps) {
   return (
     <Item asChild variant="outline" className="text-left hover:bg-muted md:w-[220px]">
-      <button type="button" onClick={onPress} data-testid={testID}>
+      <button type="button" disabled={disabled} onClick={onPress} data-testid={testID}>
         <ItemMedia variant="icon" className={accent ? "text-primary" : undefined}>
           <Icon />
         </ItemMedia>

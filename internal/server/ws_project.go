@@ -60,6 +60,13 @@ func (s *Server) handleProjectAdd(ctx context.Context, sink frameSink, raw json.
 		})
 		return
 	}
+	if session, ok := requestSessionContextFrom(ctx); ok && !s.accessCurrent(session) {
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "project.add.request",
+			"error": "Session access changed", "code": "access_denied",
+		})
+		return
+	}
 	// Add project creates a project, not a workspace (Node: findOrCreateProjectForDirectory).
 	prj, err := s.store.FindOrCreateProjectForDirectory(cwd)
 	if err != nil {

@@ -269,6 +269,25 @@ export interface ProjectUpdateMessagePayloadRemove {
   seq?: number;
 }
 
+export interface ProjectDiscoverResponse {
+  type: "project.discover.response";
+  payload: ProjectDiscoverResponsePayload;
+}
+
+export interface ProjectDiscoverResponsePayload {
+  requestId: string;
+  suggestions: Array<ProjectDiscoverResponsePayloadSuggestionsItem>;
+  partial: boolean;
+  done: boolean;
+}
+
+export interface ProjectDiscoverResponsePayloadSuggestionsItem {
+  rootPath: string;
+  name: string;
+  sessionCount: number;
+  lastActivityAt: string;
+}
+
 export interface ProjectListResponseMessage {
   type: "project.list.response";
   payload: ProjectListResponseMessagePayload;
@@ -824,6 +843,11 @@ export interface FetchWorkspacesRequestMessagePage {
 
 export interface FetchWorkspacesRequestMessageSubscribe {
   subscriptionId?: string;
+}
+
+export interface ProjectDiscoverRequest {
+  type: "project.discover.request";
+  requestId: string;
 }
 
 export interface ProjectListRequestMessage {
@@ -2751,6 +2775,88 @@ const __contract: __ProtocolContract = {
             "minimum": 1,
           },
           "optional": true,
+        },
+      ],
+    },
+    "ProjectDiscoverResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "project.discover.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "ProjectDiscoverResponsePayload",
+          },
+        },
+      ],
+    },
+    "ProjectDiscoverResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "suggestions",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "ProjectDiscoverResponsePayloadSuggestionsItem",
+            },
+          },
+        },
+        {
+          "name": "partial",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "done",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+      ],
+    },
+    "ProjectDiscoverResponsePayloadSuggestionsItem": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "rootPath",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "name",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "sessionCount",
+          "type": {
+            "kind": "number",
+            "integer": true,
+          },
+        },
+        {
+          "name": "lastActivityAt",
+          "type": {
+            "kind": "string",
+          },
         },
       ],
     },
@@ -5575,6 +5681,24 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "ProjectDiscoverRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "project.discover.request",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
     "ProjectListRequestMessage": {
       "kind": "object",
       "fields": [
@@ -7477,6 +7601,7 @@ const __contract: __ProtocolContract = {
     "workspace.label.delete.response": "WorkspaceLabelDeleteResponse",
     "workspace.label.delete.inspect.response": "WorkspaceLabelDeleteInspectResponse",
     "project.update": "ProjectUpdateMessage",
+    "project.discover.response": "ProjectDiscoverResponse",
     "project.list.response": "ProjectListResponseMessage",
     "script_status_update": "ScriptStatusUpdateMessage",
     "workspace_setup_progress": "WorkspaceSetupProgressMessage",
@@ -7514,6 +7639,7 @@ const __contract: __ProtocolContract = {
     "workspace.worktree.archive.response": "BySpaceWorktreeArchiveResponse",
     "workspace.worktree.create.response": "CreateBySpaceWorktreeResponse",
     "workspace.list.request": "FetchWorkspacesRequestMessage",
+    "project.discover.request": "ProjectDiscoverRequest",
     "project.list.request": "ProjectListRequestMessage",
     "project.rename.request": "ProjectRenameRequest",
     "project.icon.set.request": "ProjectIconSetRequest",
@@ -7627,6 +7753,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): ProjectUpdateMessage {
       const result = __safeParse<ProjectUpdateMessage>(__contract, "project.update", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "project.discover.response": {
+    safeParse(input: unknown): ValidationResult<ProjectDiscoverResponse> {
+      return __safeParse<ProjectDiscoverResponse>(__contract, "project.discover.response", input);
+    },
+    parse(input: unknown): ProjectDiscoverResponse {
+      const result = __safeParse<ProjectDiscoverResponse>(__contract, "project.discover.response", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },
@@ -7997,6 +8133,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): FetchWorkspacesRequestMessage {
       const result = __safeParse<FetchWorkspacesRequestMessage>(__contract, "workspace.list.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "project.discover.request": {
+    safeParse(input: unknown): ValidationResult<ProjectDiscoverRequest> {
+      return __safeParse<ProjectDiscoverRequest>(__contract, "project.discover.request", input);
+    },
+    parse(input: unknown): ProjectDiscoverRequest {
+      const result = __safeParse<ProjectDiscoverRequest>(__contract, "project.discover.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },

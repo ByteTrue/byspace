@@ -172,6 +172,28 @@ export const FetchWorkspacesRequestMessageSchema = z.object({
   sync: DirectorySyncRequestSchema.optional(),
 });
 
+// Each provider completion replaces the snapshot until done is true.
+export const ProjectDiscoverRequestSchema = z.object({
+  type: z.literal("project.discover.request"),
+  requestId: z.string(),
+});
+export const ProjectDiscoverResponseSchema = z.object({
+  type: z.literal("project.discover.response"),
+  payload: z.object({
+    requestId: z.string(),
+    suggestions: z.array(
+      z.object({
+        rootPath: z.string(),
+        name: z.string(),
+        sessionCount: z.number().int(),
+        lastActivityAt: z.string(),
+      }),
+    ),
+    partial: z.boolean(),
+    done: z.boolean(),
+  }),
+});
+
 export const ProjectListRequestMessageSchema = z.object({
   type: z.literal("project.list.request"),
   requestId: z.string(),

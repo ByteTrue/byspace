@@ -845,6 +845,7 @@ export type WorkspaceLabelDeleteInspectPayload = Extract<
   SessionOutboundMessage,
   { type: "workspace.label.delete.inspect.response" }
 >["payload"];
+export type ProjectDiscoveryPayload = CorrelatedResponsePayload<"project.discover.response">;
 export type ProjectListPayload = Extract<
   SessionOutboundMessage,
   { type: "project.list.response" }
@@ -1529,6 +1530,9 @@ export interface WorkspaceGitClient {
   ): Promise<
     Extract<SessionOutboundMessage, { type: "project.directory.list.response" }>["payload"]
   >;
+  discoverProjects(
+    onProgress: (snapshot: ProjectDiscoveryPayload) => void,
+  ): Promise<ProjectDiscoveryPayload>;
   addProject(cwd: string, requestId?: string): Promise<ProjectAddPayload>;
   createProjectDirectory(
     input: { parentPath: string; name: string },
@@ -3834,6 +3838,20 @@ class DaemonConnectionImpl
   async listProjectDirectories(path: string) {
     return this.sendNamespacedCorrelatedSessionRequest<"project.directory.list.response">({
       message: { type: "project.directory.list.request", path },
+    });
+  }
+
+  async discoverProjects(
+    onProgress: (snapshot: ProjectDiscoveryPayload) => void,
+  ): Promise<ProjectDiscoveryPayload> {
+    return this.sendNamespacedCorrelatedSessionRequest<"project.discover.response">({
+      message: { type: "project.discover.request" },
+      timeout: 25000,
+      selectPayload: (snapshot) => {
+        if (snapshot.done) return snapshot;
+        onProgress(snapshot);
+        return null;
+      },
     });
   }
 
@@ -8683,6 +8701,7 @@ function createWorkspaceGitClient(connection: DaemonConnectionImpl): WorkspaceGi
     listProjects: (...args) => connection.listProjects(...args),
     openProject: (...args) => connection.openProject(...args),
     listProjectDirectories: (...args) => connection.listProjectDirectories(...args),
+    discoverProjects: (...args) => connection.discoverProjects(...args),
     addProject: (...args) => connection.addProject(...args),
     createProjectDirectory: (...args) => connection.createProjectDirectory(...args),
     searchGithubRepositories: (...args) => connection.searchGithubRepositories(...args),

@@ -1915,6 +1915,9 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 		}
 		_ = s.sendSessionMsg(ctx, sink, "terminal.shell.detect.response", shellDetectPayload)
 
+	case "project.discover.request":
+		s.handleProjectDiscover(ctx, sink, raw)
+
 	case "project.list.request":
 		s.handleProjectList(ctx, sink, raw)
 
