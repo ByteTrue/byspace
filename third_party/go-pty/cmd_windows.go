@@ -87,10 +87,7 @@ func (c *Cmd) start() error {
 	// Need EXTENDED_STARTUPINFO_PRESENT as we're making use of the attribute list field.
 	flags := uint32(windows.CREATE_UNICODE_ENVIRONMENT) | windows.EXTENDED_STARTUPINFO_PRESENT | c.SysProcAttr.CreationFlags
 
-	// Allocate an attribute list that's large enough to do the operations we care about
-	// 2. Pseudo console setup if one was requested.
-	// Therefore we need a list of size 1.
-	attrs, err := windows.NewProcThreadAttributeList(1)
+	attrs, err := windows.NewProcThreadAttributeList(2)
 	if err != nil {
 		return fmt.Errorf("failed to initialize process thread attribute list: %w", err)
 	}
@@ -100,6 +97,13 @@ func (c *Cmd) start() error {
 		done:  make(chan error, 1),
 	}
 
+	if c.Job != 0 {
+		const jobList = 0x0002000d
+		if err := attrs.Update(jobList, unsafe.Pointer(&c.Job), unsafe.Sizeof(c.Job)); err != nil {
+			attrs.Delete()
+			return fmt.Errorf("assign terminal job: %w", err)
+		}
+	}
 	if err := pty.updateProcThreadAttribute(attrs); err != nil {
 		return err
 	}

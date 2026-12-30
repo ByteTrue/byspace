@@ -636,6 +636,8 @@ export const en = {
       findNext: "Next match",
       findClose: "Close Find",
       hostDisconnected: "Host is not connected",
+      sessionLost: "Could not verify the session for “{{name}}”. Its command was not repeated.",
+      cleanupPending: "Some processes may still be running.",
       unableToSubscribe: "Unable to subscribe to terminal",
       clipboardImageTooLarge: "Clipboard image is too large (max 50 MiB)",
       clipboardReadFailed: "Could not read clipboard image",

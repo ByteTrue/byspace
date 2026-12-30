@@ -103,6 +103,7 @@ export function upsertCreatedTerminalPayload(input: {
   return {
     ...(cwd ? { cwd } : {}),
     terminals: nextTerminals,
+    ...(input.current?.lostTerminals ? { lostTerminals: input.current.lostTerminals } : {}),
     requestId: input.current?.requestId ?? `terminal-create-${input.terminal.id}`,
   };
 }
