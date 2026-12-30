@@ -55,7 +55,11 @@ func TestLivePatchContract(t *testing.T) {
 	if len(diffs) != 2 {
 		t.Fatalf("live commands: %q", diffs)
 	}
-	for i, tail := range [][]string{{"--raw", "-z", "-M", "HEAD"}, {"-w", "HEAD", "--", "a.txt"}} {
+	head, err := workspace.Git(t.Context(), dir, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tail := range [][]string{{"--raw", "-z", "-M", head}, {"-w", "-M", head, "--", ":(literal)a.txt"}} {
 		args := []string{"-c", "diff.suppressBlankEmpty=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"}
 		if !slices.Equal(diffs[i], append(args, tail...)) {
 			t.Errorf("live command %d: %q", i, diffs[i])

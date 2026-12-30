@@ -1,6 +1,6 @@
 import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { useMemo } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { checkoutStatusQueryKey } from "@/git/query-keys";
 import { fetchCheckoutStatus } from "@/git/checkout-status-cache";
@@ -17,6 +17,7 @@ interface UseWorkspaceCheckoutStatusInput {
 
 export function useWorkspaceCheckoutStatus(input: UseWorkspaceCheckoutStatusInput) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const isCheckoutQueryEnabled = useMemo(
     () =>
       canCreateWorkspaceTerminal({
@@ -38,6 +39,7 @@ export function useWorkspaceCheckoutStatus(input: UseWorkspaceCheckoutStatusInpu
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
       return await fetchCheckoutStatus({
+        queryClient,
         connection: input.connection,
         serverId: input.normalizedServerId,
         cwd: input.workspaceDirectory,

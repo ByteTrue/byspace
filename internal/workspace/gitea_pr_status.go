@@ -55,6 +55,34 @@ type giteaPRListItem struct {
 	CI        teaString  `json:"ci"`
 }
 
+// tea resolves "pr <number>" in the current directory. Verify its answer
+// before combining the result with explicitly addressed checks or comments.
+type giteaPRView struct {
+	Index   teaString
+	URL     string
+	HeadSha string
+}
+
+func (v giteaPRView) matches(ctx context.Context, origin, repo string, n int) bool {
+	u, err := url.Parse(v.URL)
+	path := "/" + repo + "/pulls/" + strconv.Itoa(n)
+	if err != nil || u.User != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || !strings.EqualFold(u.Path, path) || string(v.Index) != strconv.Itoa(n) || n <= 0 {
+		return false
+	}
+	if origin == "" {
+		return true
+	}
+	loc, ok := parseRemoteLocation(origin)
+	if !ok || !strings.EqualFold(repo, remoteRepositoryIdentity(origin)) {
+		return false
+	}
+	if loc.transport == "https" || loc.transport == "http" {
+		remote, err := url.Parse(origin)
+		return err == nil && strings.EqualFold(remote.Host, u.Host) && remote.Scheme == u.Scheme
+	}
+	return strings.EqualFold(resolvedRemoteHost(ctx, loc), u.Hostname())
+}
+
 type giteaRepoRef struct {
 	Owner *struct {
 		Login string `json:"login"`
@@ -186,9 +214,34 @@ func currentGiteaPullRequest(ctx context.Context, cwd string, target PRLookupTar
 }
 
 func findGiteaPullRequest(ctx context.Context, cwd string, target PRLookupTarget) (*giteaPRListItem, error) {
-	repo := remoteRepositoryIdentity(OriginRemoteURL(ctx, cwd))
+	origin := OriginRemoteURL(ctx, cwd)
+	repo := remoteRepositoryIdentity(origin)
 	expectedHeadOwner, _, _ := strings.Cut(repo, "/")
-	if open, err := findOpenGiteaPullRequest(ctx, cwd, target.HeadRef, expectedHeadOwner); err != nil || open != nil {
+	if target.HeadRepositoryOwner != "" {
+		expectedHeadOwner = target.HeadRepositoryOwner
+	}
+	var number int
+	var base string
+	if meta := worktreeMetadataHint(ctx, cwd); meta != nil {
+		base = BranchNameFromRef(recordedWorktreeBase(ctx, cwd, meta))
+		if hint := meta.ChangeRequestLookupTarget; hint != nil && changeRequestHintMatchesBranch(*hint, currentBranchForPRLookup(ctx, cwd)) {
+			number = hint.ChangeRequestNumber
+		}
+	}
+	matches := func(item giteaPRListItem) bool {
+		if number > 0 && string(item.Index) != strconv.Itoa(number) || base != "" && string(item.Base) != base {
+			return false
+		}
+		if repo != "" {
+			n, err := strconv.Atoi(string(item.Index))
+			view := giteaPRView{Index: item.Index, URL: string(item.URL)}
+			if err != nil || !view.matches(ctx, origin, repo, n) {
+				return false
+			}
+		}
+		return giteaHeadMatches(item, target.HeadRef, expectedHeadOwner)
+	}
+	if open, err := findOpenGiteaPullRequest(ctx, cwd, matches); err != nil || open != nil {
 		return open, err
 	}
 
@@ -210,9 +263,8 @@ func findGiteaPullRequest(ctx context.Context, cwd string, target PRLookupTarget
 	}
 	var candidates []giteaPullAPI
 	for _, pr := range recent {
-		// A fork's PR names the fork owner in its head, which the owner check rejects; its head
-		// commit is an unambiguous identity, so a match on that is accepted.
-		if giteaHeadMatches(pr.listItem(), target.HeadRef, expectedHeadOwner) || (target.HeadSha != "" && pr.Head.Sha == target.HeadSha) {
+		// A commit can belong to several forks and different pull requests.
+		if matches(pr.listItem()) {
 			candidates = append(candidates, pr)
 		}
 	}
@@ -231,7 +283,7 @@ func findGiteaPullRequest(ctx context.Context, cwd string, target PRLookupTarget
 	return nil, nil
 }
 
-func findOpenGiteaPullRequest(ctx context.Context, cwd, headRef, expectedHeadOwner string) (*giteaPRListItem, error) {
+func findOpenGiteaPullRequest(ctx context.Context, cwd string, matches func(giteaPRListItem) bool) (*giteaPRListItem, error) {
 	for page := 1; page <= giteaOpenPRLookupMaxPages; page++ {
 		out, err := runTea(ctx, cwd, "pr", "list", "--fields", giteaPRListFields, "--state", "open", "-o", "json",
 			"--limit", strconv.Itoa(giteaPRLookupPageSize), "--page", strconv.Itoa(page))
@@ -245,7 +297,7 @@ func findOpenGiteaPullRequest(ctx context.Context, cwd, headRef, expectedHeadOwn
 			}
 		}
 		for i := range items {
-			if giteaHeadMatches(items[i], headRef, expectedHeadOwner) {
+			if matches(items[i]) {
 				return &items[i], nil
 			}
 		}
@@ -386,20 +438,14 @@ func withGiteaChecks(ctx context.Context, cwd string, item giteaPRListItem, stat
 	if !ok || owner == "" || name == "" {
 		return status
 	}
-	out, err := runTea(ctx, cwd, "pr", strconv.Itoa(number), "-o", "json")
+	sha, err := giteaPullRequestHeadSha(ctx, cwd, owner+"/"+name, number)
 	if err != nil {
 		return status
 	}
-	var view struct {
-		HeadSha string `json:"headSha"`
-	}
-	if json.Unmarshal([]byte(out), &view) != nil || view.HeadSha == "" {
-		return status
-	}
 	repo := giteaRepo{cwd: cwd, owner: owner, name: name}
-	combined, _ := repo.combinedStatus(ctx, view.HeadSha)
-	tasks := repo.actionTasks(ctx, view.HeadSha)
-	actionRequired := repo.actionRequiredRunIDs(ctx, view.HeadSha, combined, tasks)
+	combined, _ := repo.combinedStatus(ctx, sha)
+	tasks := repo.actionTasks(ctx, sha)
+	actionRequired := repo.actionRequiredRunIDs(ctx, sha, combined, tasks)
 	checks := giteaChecks(combined.Statuses, tasks, actionRequired)
 	if len(checks) == 0 {
 		return status
@@ -890,7 +936,7 @@ func giteaCheckDetails(ctx context.Context, cwd string, opts CheckDetailsOptions
 		return nil, fmt.Errorf("tea is not installed")
 	}
 
-	sha, err := resolveGiteaCheckDetailsHeadSha(ctx, cwd, opts.ChangeRequestNumber)
+	sha, err := resolveGiteaCheckDetailsHeadSha(ctx, cwd, owner+"/"+name, opts.ChangeRequestNumber)
 	if err != nil {
 		return nil, err
 	}
@@ -919,9 +965,9 @@ func giteaCheckDetails(ctx context.Context, cwd string, opts CheckDetailsOptions
 	return nil, fmt.Errorf("Gitea workflow %d was not found for head %s", opts.WorkflowRunID, sha)
 }
 
-func resolveGiteaCheckDetailsHeadSha(ctx context.Context, cwd string, changeRequestNumber int) (string, error) {
+func resolveGiteaCheckDetailsHeadSha(ctx context.Context, cwd, repo string, changeRequestNumber int) (string, error) {
 	if changeRequestNumber > 0 {
-		return giteaPullRequestHeadSha(ctx, cwd, changeRequestNumber)
+		return giteaPullRequestHeadSha(ctx, cwd, repo, changeRequestNumber)
 	}
 	target := ResolvePRLookupTarget(ctx, cwd)
 	if target == nil || strings.TrimSpace(target.HeadRef) == "" {
@@ -940,19 +986,17 @@ func resolveGiteaCheckDetailsHeadSha(ctx context.Context, cwd string, changeRequ
 	if number <= 0 {
 		return "", fmt.Errorf("Gitea pull request for branch %s was not found", target.HeadRef)
 	}
-	return giteaPullRequestHeadSha(ctx, cwd, number)
+	return giteaPullRequestHeadSha(ctx, cwd, repo, number)
 }
 
-func giteaPullRequestHeadSha(ctx context.Context, cwd string, number int) (string, error) {
+func giteaPullRequestHeadSha(ctx context.Context, cwd, repo string, number int) (string, error) {
 	out, err := runTea(ctx, cwd, "pr", strconv.Itoa(number), "-o", "json")
 	if err != nil {
 		return "", fmt.Errorf("Gitea pull request #%d could not be read: %s", number, forgeCommandFailure("", err))
 	}
-	var view struct {
-		HeadSha string `json:"headSha"`
-	}
-	if json.Unmarshal([]byte(out), &view) != nil {
-		return "", fmt.Errorf("Gitea pull request #%d could not be read", number)
+	var view giteaPRView
+	if json.Unmarshal([]byte(out), &view) != nil || !view.matches(ctx, OriginRemoteURL(ctx, cwd), repo, number) {
+		return "", fmt.Errorf("Gitea pull request #%d identity changed", number)
 	}
 	if strings.TrimSpace(view.HeadSha) == "" {
 		return "", fmt.Errorf("Gitea pull request #%d did not include a head SHA", number)

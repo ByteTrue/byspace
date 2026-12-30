@@ -44,7 +44,7 @@ func TestComparisonBaseMetadata(t *testing.T) {
 		if err := set(ref); err != nil {
 			t.Fatal(err)
 		}
-		meta.BaseRef, meta.BaseRefName = ref, name
+		meta.BaseRef, meta.BaseRefName, meta.BaseRefSelected = ref, name, true
 		if got := ReadWorktreeMetadata(cwd); !reflect.DeepEqual(got, &meta) {
 			t.Fatal(got)
 		}
@@ -55,6 +55,15 @@ func TestComparisonBaseMetadata(t *testing.T) {
 		if ref == local && (stat == nil || stat.Additions != 1) || ref == remote && stat != nil {
 			t.Errorf("wrong comparison for %s: %+v", ref, stat)
 		}
+	}
+	// A removed remote must not trigger the fallback for legacy synthetic
+	// origin refs, even when the same branch name exists locally.
+	gitOutput(t, cwd, "remote", "remove", "origin")
+	if got := ResolveDiffBaseRef(ctx, cwd); got != remote {
+		t.Fatalf("missing selected ref changed to %q, want %q", got, remote)
+	}
+	if _, err := GetBaseDiff(ctx, cwd, "", false); err == nil {
+		t.Fatal("comparison fell back after the selected remote disappeared")
 	}
 	path := worktreeMetadataFile(dir)
 	read := func() string {

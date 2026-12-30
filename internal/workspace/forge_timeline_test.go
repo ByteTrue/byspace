@@ -148,7 +148,7 @@ func TestGiteaTimeline(t *testing.T) {
 // One list failing keeps the other; both failing is the error.
 func TestGiteaTimelineFailures(t *testing.T) {
 	stubTimelineCommands(t, "tea", map[string]string{
-		"pr 7 -o json": `{"url":"u"}`,
+		"pr 7 -o json": `{"index":7,"url":"https://gt/o/r/pulls/7"}`,
 		"api repos/o/r/issues/7/comments?page=1&limit=50": `[{"id":1,"body":"hi"}]`,
 		"api repos/o/r/pulls/7/reviews?page=1&limit=50":   "ERR: 403 forbidden",
 	})
@@ -157,7 +157,7 @@ func TestGiteaTimelineFailures(t *testing.T) {
 		t.Fatalf("reviews failing: %v %v", items, err)
 	}
 	stubTimelineCommands(t, "tea", map[string]string{
-		"pr 7 -o json": `{"url":"u"}`,
+		"pr 7 -o json": `{"index":7,"url":"https://gt/o/r/pulls/7"}`,
 		"api repos/o/r/issues/7/comments?page=1&limit=50": "ERR: 403 forbidden",
 		"api repos/o/r/pulls/7/reviews?page=1&limit=50":   "ERR: 403 forbidden",
 	})
@@ -190,5 +190,15 @@ func TestForgeTimelineWithoutCLI(t *testing.T) {
 		if !asTimelineError(err, &classified) || classified.Kind != "forbidden" {
 			t.Fatalf("%s without its CLI: %v", forge, err)
 		}
+	}
+}
+
+func TestGiteaTimelineRejectsAnotherPullRequest(t *testing.T) {
+	stubTimelineCommands(t, "tea", map[string]string{
+		"pr 7 -o json": `{"index":7,"url":"https://gt/other/r/pulls/7"}`,
+		"api repos/o/r/issues/7/comments?page=1&limit=50": `[{"id":1,"body":"hi"}]`,
+	})
+	if items, _, err := PullRequestTimeline(t.Context(), "gitea", t.TempDir(), "o", "r", 7); err == nil || len(items) != 0 {
+		t.Fatalf("foreign timeline: %+v %v", items, err)
 	}
 }

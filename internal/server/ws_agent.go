@@ -706,7 +706,10 @@ func (s *Server) handleSubscribeCheckoutDiff(ctx context.Context, sink frameSink
 	if cmp == nil {
 		cmp = map[string]any{"mode": "uncommitted"}
 	}
-	files := s.initialDiff(ctx, req.Cwd, cmp)
+	result := s.initialDiff(ctx, req.Cwd, cmp)
+	if result.Files == nil {
+		result.Files = []workspace.ParsedDiffFile{}
+	}
 	if ctx.Err() != nil {
 		return
 	}
@@ -717,34 +720,11 @@ func (s *Server) handleSubscribeCheckoutDiff(ctx context.Context, sink frameSink
 	_ = s.sendSessionMsg(ctx, sink, "checkout.diff.subscribe.response", map[string]any{
 		"subscriptionId": req.SubscriptionID,
 		"cwd":            req.Cwd,
-		"files":          files,
-		"error":          nil,
+		"files":          result.Files,
+		"error":          checkoutDiffError(result.Err),
+		"diffTooLarge":   result.DiffTooLarge,
 		"requestId":      req.RequestID,
 	})
-}
-
-// checkoutDiffFiles computes the files for one comparison mode.
-//
-// The mode is the whole point of the picker: "Uncommitted" answers what is not committed yet, "Committed" answers what
-// the branch carries over its base. Go ignored the field and always returned the working diff, so a clean checkout showed
-// an empty Changes pane no matter which mode was selected — and a branch full of commits looked like it had no changes.
-func checkoutDiffFiles(ctx context.Context, cwd string, compare map[string]any) []workspace.ParsedDiffFile {
-	mode, _ := compare["mode"].(string)
-	ignoreWhitespace, _ := compare["ignoreWhitespace"].(bool)
-	if strings.TrimSpace(mode) == "base" {
-		baseRef, _ := compare["baseRef"].(string)
-		files, err := workspace.GetBaseDiff(ctx, cwd, baseRef, ignoreWhitespace)
-		if err == nil {
-			return files
-		}
-		// A failed base diff falls back to the working diff rather than an empty pane: showing the uncommitted
-		// changes is closer to the truth than showing nothing at all.
-	}
-	files, _ := workspace.GetWorkingDiff(ctx, cwd, ignoreWhitespace)
-	if files == nil {
-		return []workspace.ParsedDiffFile{}
-	}
-	return files
 }
 
 var errCommitMessageRequired = errors.New("A commit message is required")

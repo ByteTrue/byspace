@@ -297,11 +297,18 @@ func runGitAttempt(ctx context.Context, cwd, input string, trimSpace bool, pull 
 }
 
 func runGitInSlot(cctx context.Context, cwd, input string, trimSpace bool, pull *pullAttempt, args ...string) (string, error) {
+	index, _ := cctx.Value(comparisonIndexKey{}).(string)
+	if index != "" {
+		args = append([]string{"-c", "core.splitIndex=false", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false"}, args...)
+	}
 	cmd := proc.CommandContext(cctx, "git", args...)
 	cmd.Dir = cwd
 	// GIT_TERMINAL_PROMPT=0: a fetch against a repository that needs credentials would
 	// otherwise sit waiting for a prompt nobody can answer, until the timeout fires.
 	cmd.Env = gitEnv(cmd.Environ())
+	if index != "" {
+		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
+	}
 	if pull != nil {
 		cmd.Env = append(cmd.Env, "GIT_TRACE2_EVENT="+pull.trace)
 	}
@@ -421,19 +428,12 @@ func GetCheckoutStatus(ctx context.Context, cwd, requestID string) CheckoutStatu
 	porcelain, _ := runGit(ctx, absCwd, "--no-optional-locks", "status", "--porcelain")
 	dirty := porcelain != ""
 
-	// The diff pane decides which comparison to show from this pair: `ahead > 0` on a clean tree is
-	// what makes the "See committed changes" link appear, and its absence left the uncommitted view
-	// stuck on "No changes to display" with no way out. Measured against the base branch the panel
-	// compares with, not against the upstream, which is a different question.
+	// The selected base identifies the comparison even while the tree is dirty.
 	var baseRefPtr *string
 	var aheadBehind any
-	if dirty {
-		// A dirty tree has uncommitted work, so the uncommitted view is never empty and the
-		// comparison stays put until the user asks otherwise; no base comparison is needed.
-		aheadBehind = nil
-	} else if base := checkoutDiffBase(ctx, absCwd, gitDir); base != "" {
+	if base := checkoutDiffBase(ctx, absCwd, gitDir); base != "" {
 		baseRefPtr = &base
-		if branch != "" && base != branch {
+		if !dirty && branch != "" && base != branch {
 			if out, behindErr := runGit(ctx, absCwd, "rev-list", "--left-right", "--count", base+"..."+head); behindErr == nil {
 				if fields := strings.Fields(out); len(fields) == 2 {
 					behind, behindErr := strconv.Atoi(fields[0])
@@ -604,7 +604,7 @@ func ListCommits(ctx context.Context, cwd string, limit int) (*string, []Commit,
 		if ancestor, mergeErr := runGit(ctx, cwd, "merge-base", base, "HEAD"); mergeErr == nil {
 			if trimmed := strings.TrimSpace(ancestor); trimmed != "" {
 				out, logErr := runGit(ctx, cwd, "log", "-n", strconv.Itoa(limit),
-					"--diff-merges=first-parent", "--format="+commitLogFormat, "--raw", "--numstat", "-M",
+					"--root", "--diff-merges=first-parent", "--format="+commitLogFormat, "--raw", "--numstat", "-M",
 					trimmed+"..HEAD")
 				if logErr != nil {
 					return nil, []Commit{}, logErr
@@ -627,7 +627,7 @@ func ListCommits(ctx context.Context, cwd string, limit int) (*string, []Commit,
 		}
 	}
 	baseOut, baseErr := runGit(ctx, cwd, "log", "-n", strconv.Itoa(commitBaseLogLimit),
-		"--diff-merges=first-parent", "--format="+commitLogFormat, "--raw", "--numstat", "-M", baseRevision)
+		"--root", "--diff-merges=first-parent", "--format="+commitLogFormat, "--raw", "--numstat", "-M", baseRevision)
 	if baseErr != nil {
 		return comparisonBase, ahead, nil
 	}
@@ -1238,7 +1238,7 @@ func GetWorkingDiff(ctx context.Context, cwd string, ignoreWhitespace bool) ([]P
 
 // GetCommitFileDiff returns the parsed unified diff for a single file in a specific commit.
 func GetCommitFileDiff(ctx context.Context, cwd, sha, relPath string) (*ParsedDiffFile, error) {
-	patch, err := gitPatch(ctx, cwd, "show", "--format=", "--end-of-options", sha, "--", relPath)
+	patch, err := gitPatch(ctx, cwd, "show", "--root", "--format=", "--end-of-options", sha, "--", ":(literal)"+relPath)
 	if err != nil || strings.TrimSpace(patch) == "" {
 		return nil, err
 	}
@@ -2457,13 +2457,11 @@ func checkoutDiffBase(ctx context.Context, cwd, gitDir string) string {
 	meta, _ := readWorktreeMetadata(gitDir)
 	if meta != nil {
 		ref := recordedWorktreeBase(ctx, cwd, meta)
-		if AssertSafeGitRef(ref, "worktree base") == nil {
+		if strings.HasPrefix(ref, "refs/heads/") || strings.HasPrefix(ref, "refs/remotes/") ||
+			AssertSafeGitRef(ref, "worktree base") == nil {
+			// Keep an exact ref after deletion so the comparison can report it
+			// missing and recover when it reappears.
 			return ref
-		}
-		if strings.HasPrefix(ref, "refs/heads/") || strings.HasPrefix(ref, "refs/remotes/") {
-			if _, err := ResolveBranchRef(ctx, cwd, ref); err == nil {
-				return ref
-			}
 		}
 	}
 	return resolveRepositoryBaseRef(ctx, cwd)

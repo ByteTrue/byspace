@@ -295,7 +295,7 @@ export interface ReviewAttachment {
   type: "review";
   mimeType: "application/byspace-review";
   cwd: string;
-  mode: "uncommitted" | "base";
+  mode: "uncommitted" | "base" | "all";
   baseRef?: string | null;
   comments: Array<ReviewAttachmentComment>;
 }
