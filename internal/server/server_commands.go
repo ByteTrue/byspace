@@ -10,8 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/schedule"
 	"github.com/ByteTrue/byspace/internal/terminal"
+	"github.com/ByteTrue/byspace/internal/workspace"
 )
 
 // commandPort is the shared mutation surface for the WebSocket RPC handlers and MCP tool
@@ -85,6 +87,7 @@ func (c *commandPort) createTerminal(ctx context.Context, input terminalCreateIn
 		WorkspaceID: input.WorkspaceID,
 		Command:     s.resolveTerminalCommand(input.Command),
 		Args:        input.Args,
+		Env:         home.ExternalProcessEnv(workspace.WithoutInheritedWorkspacePorts(os.Environ()), s.terminalWorktreeEnv(ctx, input.WorkspaceID, cwd)),
 		Rows:        rows,
 		Cols:        cols,
 		ActivityURL: s.terminalActivityURL(),

@@ -207,16 +207,19 @@ The scripts button in the workspace shows the URL and copies it to the clipboard
 
 ### Service-to-service
 
-Services launched from the same workspace see each other's ports. Given `web` and `api` above, each process gets:
+Services launched from the same workspace receive the local addresses of all declared services. For example, the `web` process receives the following values.
 
 ```
 PORT=3000                          # this service's port (also BYSPACE_PORT, WORKSPACE_SCRIPT_PORT)
 BYSPACE_PORT=3000
+BYSPACE_URL=http://localhost:3000
 BYSPACE_SERVICE_API_PORT=51732
+BYSPACE_SERVICE_API_URL=http://localhost:51732
 BYSPACE_SERVICE_WEB_PORT=3000
+BYSPACE_SERVICE_WEB_URL=http://localhost:3000
 ```
 
-Script names are upper-cased and non-alphanumerics become `_`. Point your frontend at `http://localhost:$BYSPACE_SERVICE_API_PORT` instead of hard-coding a port; the allocation is stable across peer restarts.
+Use `$BYSPACE_SERVICE_API_URL` to reach the API from the frontend. BySpace uppercases service names, replaces each run of punctuation with `_`, and trims leading and trailing underscores. Names such as `web.app` and `web-app` collide and must be renamed before launch. A running peer keeps the stopped service's address reserved so it can reconnect after a restart.
 
 ## Terminals
 
@@ -244,10 +247,11 @@ Setup, teardown, scripts, and services all see:
 Services additionally get:
 
 - `$PORT` / `$WORKSPACE_SCRIPT_PORT` / `$BYSPACE_PORT`, this service's assigned port
-- `$BYSPACE_SERVICE_<NAME>_PORT`, peer service ports (stable across restarts)
+- `$BYSPACE_URL`, this service’s local URL
+- `$BYSPACE_SERVICE_<NAME>_PORT` and `$BYSPACE_SERVICE_<NAME>_URL`, each service’s port and local URL
 - `$HOST`, `127.0.0.1` for local-only daemons, `0.0.0.0` when the daemon binds all interfaces
 
-BySpace injects these names for project scripts.
+Worktree setup assigns a separate base port as `$BYSPACE_WORKTREE_PORT`. Workspace terminals and teardown receive it when a base port is assigned to that worktree.
 
 ## Manage the workspace
 
