@@ -1,8 +1,9 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Page } from "../support/fixtures";
 import {
   openFileExplorer,
+  expandFolder,
   openFileFromExplorer,
   expectFileTabOpen,
 } from "../support/helpers/file-explorer";
@@ -280,6 +281,13 @@ test.describe("CodeMirror workspace file editing", () => {
       await expect(page.getByTestId("file-source-editor")).toBeVisible();
       await expect(page.getByLabel("Line 2, column 1")).toBeVisible();
       await expect(page.getByTestId("file-html-preview")).toHaveCount(0);
+      await editor(page).press("Control+End");
+      await selectFileView(page, "Preview");
+      await expect(htmlPreview(page).document.getByText("This HTML executed")).toBeVisible();
+      await page.getByTestId(`workspace-tab-agent_${session.agentId}`).first().click();
+      await page.getByText(target, { exact: true }).click();
+      await expect(page.getByLabel("Line 2, column 1")).toBeVisible();
+      await expect(page.getByTestId("file-html-preview")).toBeHidden();
     } finally {
       await session.cleanup();
     }
@@ -585,7 +593,7 @@ test.describe("CodeMirror workspace file editing", () => {
 
     await selectFileView(page, "Source");
     await expect(page.getByTestId("file-source-editor")).toBeVisible();
-    await expect(preview.host).toHaveCount(0);
+    await expect(preview.host).toBeHidden();
     await selectFileView(page, "Preview");
     await expect(preview.host).toBeVisible();
   });
@@ -644,18 +652,24 @@ test.describe("CodeMirror workspace file editing", () => {
     catch (error) { document.getElementById(id).textContent = label + " blocked"; }
   }
   report("parent", "Parent DOM", function () { return parent.document.body; });
-  report("storage", "Storage", function () { return localStorage.length; });
+  document.getElementById("storage").textContent = localStorage.getItem("host-marker") === null && sessionStorage.getItem("host-marker") === null ? "Host storage isolated" : "Host storage exposed";
   report("cookie", "Cookies", function () { return document.cookie; });
 </script>
 </body></html>`,
       "utf8",
     );
     await workspace.navigateTo();
+    await page.evaluate(() => {
+      localStorage.setItem("host-marker", "private");
+      sessionStorage.setItem("host-marker", "private");
+    });
     await openWorkspaceFile(page, "origin.html");
 
     const preview = htmlPreview(page);
     await expect(preview.document.getByText("Parent DOM blocked", { exact: true })).toBeVisible();
-    await expect(preview.document.getByText("Storage blocked", { exact: true })).toBeVisible();
+    await expect(
+      preview.document.getByText("Host storage isolated", { exact: true }),
+    ).toBeVisible();
     await expect(preview.document.getByText("Cookies blocked", { exact: true })).toBeVisible();
   });
 
@@ -756,4 +770,230 @@ test("the pane revalidates images and repairs missing and damaged cached bytes",
     await openWorkspaceFile(page, "other.txt");
     await expect(editor(page)).toContainText("other");
   }
+});
+
+test("a long document keeps source selection, undo and preview position across toggles", async ({
+  page,
+  withWorkspace,
+}) => {
+  const workspace = await withWorkspace({ prefix: "file-retain-" });
+  const pathOnDisk = path.join(workspace.repoPath, "long.md");
+  await writeFile(pathOnDisk, Array.from({ length: 300 }, (_, i) => `Paragraph ${i}`).join("\n\n"));
+  await workspace.navigateTo();
+  await openWorkspaceFile(page, "long.md");
+  const preview = page.getByTestId("file-markdown-preview");
+  await expect(preview.getByText("Paragraph 0", { exact: true })).toBeVisible();
+  await preview.evaluate((element) => {
+    element.scrollTop = 600;
+  });
+  await selectFileView(page, "Source");
+  const source = editor(page);
+  await source.press("Control+End");
+  await page.keyboard.insertText(" edited");
+  await source.press("Control+Shift+ArrowLeft");
+  await expect(page.getByLabel("Line 599, column 15")).toBeVisible();
+  const scroller = page.getByTestId("file-source-editor").locator(".cm-scroller");
+  await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBeGreaterThan(500);
+  const y = await scroller.evaluate((node) => node.scrollTop);
+  await selectFileView(page, "Preview");
+  await expect(preview.getByText("Paragraph 299 edited")).toBeVisible();
+  await expect.poll(() => preview.evaluate((node) => node.scrollTop)).toBe(600);
+  await expect(page.getByTestId("file-source-editor")).toBeHidden();
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("");
+  await page.keyboard.press("Control+z");
+  await selectFileView(page, "Source");
+  await expect(source).toContainText("Paragraph 299 edited");
+  await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBeCloseTo(y, -1);
+  await expect(page.getByLabel("Line 599, column 15")).toBeVisible();
+  await source.press("Control+z");
+  await expect(source).not.toContainText("edited");
+});
+
+test("nested Markdown uses the owning Host for images and read-only line links", async ({
+  page,
+  withWorkspace,
+}, testInfo) => {
+  const workspace = await withWorkspace({ prefix: "file-doc-assets-" });
+  const docs = path.join(workspace.repoPath, "docs");
+  const imageName = "雪 map.png";
+  await mkdir(path.join(docs, "assets"), { recursive: true });
+  await mkdir(path.join(workspace.repoPath, "assets"));
+  await writeFile(path.join(docs, "assets", imageName), RED_PIXEL);
+  await writeFile(path.join(workspace.repoPath, "assets", imageName), BLUE_PIXEL);
+  const outside = testInfo.outputPath("outside");
+  await mkdir(outside, { recursive: true });
+  await writeFile(path.join(outside, "denied.png"), BLUE_PIXEL);
+  await symlink(
+    outside,
+    path.join(docs, "alias"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  await writeFile(
+    path.join(docs, "plan one.html"),
+    [
+      "<!doctype html>",
+      ...Array(40).fill(""),
+      "<h1>Nested line</h1>",
+      "<!--" + "x".repeat(1024 * 1024) + "-->",
+    ].join("\n"),
+  );
+  await writeFile(path.join(workspace.repoPath, "plan one.html"), "wrong sibling");
+  await writeFile(
+    path.join(docs, "guide.md"),
+    [
+      "---\ntitle: Atlas\n---",
+      "# Guide",
+      "![Map](assets/雪%20map.png)",
+      "![Missing](missing.png)",
+      "![Denied](alias/denied.png)",
+      "![Unsupported](unsupported.tiff)",
+      "![Escape](../../escape.png)",
+      "[Open plan](plan%20one.html#L42)",
+    ].join("\n\n"),
+  );
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (
+      /map\.png|missing\.png|denied\.png|unsupported\.tiff|escape\.png|one\.html/i.test(
+        request.url(),
+      )
+    )
+      requests.push(request.url());
+  });
+  const reads: string[] = [];
+  const imageBodies: number[] = [];
+  page.on("websocket", (socket) => {
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string" || !payload.includes("file.explorer.response")) return;
+      const response = JSON.parse(payload).message?.payload;
+      if (response?.path === "docs/assets/雪 map.png" && response.file?.kind === "image")
+        imageBodies.push(
+          response.file.encoding === "none"
+            ? 0
+            : Buffer.byteLength(response.file.content, "base64"),
+        );
+    });
+    socket.on("framesent", ({ payload }) => {
+      if (typeof payload !== "string" || !payload.includes("file.explorer.request")) return;
+      const message = JSON.parse(payload).message;
+      if (message?.mode === "file") reads.push(message.path);
+    });
+  });
+  await workspace.navigateTo();
+  await openFileExplorer(page);
+  await expandFolder(page, "docs");
+  await openFileFromExplorer(page, "guide.md");
+  const rendered = page.getByTestId("file-markdown-preview").filter({ visible: true });
+  await expect(rendered.getByTestId("markdown-front-matter")).toContainText("Atlas");
+  const image = rendered.getByRole("img", { name: "Map", exact: true });
+  await expect(image).toHaveAttribute("src", /^blob:/);
+  expect(
+    await image.evaluate(async (node) =>
+      Array.from(new Uint8Array(await (await fetch(node.getAttribute("src")!)).arrayBuffer())),
+    ),
+  ).toEqual([...RED_PIXEL]);
+  await expect
+    .poll(() => reads)
+    .toEqual(
+      expect.arrayContaining([
+        "docs/assets/雪 map.png",
+        "docs/missing.png",
+        "docs/alias/denied.png",
+      ]),
+    );
+  await expect(rendered.locator("img")).toHaveCount(1);
+  await selectFileView(page, "Source");
+  await selectFileView(page, "Preview");
+  await expect(image).toHaveAttribute("src", /^blob:/);
+  expect(imageBodies).toEqual([RED_PIXEL.length, 0]);
+  await writeFile(path.join(outside, imageName), RED_PIXEL);
+  await rename(path.join(docs, "assets"), path.join(docs, "previous"));
+  await symlink(
+    outside,
+    path.join(docs, "assets"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  await expect(rendered.locator("img")).toHaveCount(0);
+  await rendered.getByText("Open plan", { exact: true }).click();
+  await expectFileTabOpen(page, "docs/plan one.html");
+  await expect(editor(page)).toContainText("Nested line");
+  await expect(editor(page)).toHaveAttribute("contenteditable", "false");
+  await selectFileView(page, "Preview");
+  await expect(
+    htmlPreview(page).document.getByRole("heading", { name: "Nested line" }),
+  ).toBeVisible();
+  await selectFileView(page, "Source");
+  await expect(editor(page)).toContainText("Nested line");
+  expect(requests).toEqual([]);
+});
+
+test("fragment navigation and storage stay in one sandbox document", async ({
+  page,
+  withWorkspace,
+}) => {
+  const workspace = await withWorkspace({ prefix: "file-memory-html-" });
+  const html = `<!doctype html><body>
+ <output>Starting</output><button>Increment</button><a href="#details">Jump</a>
+ <div style="height:2500px"></div><h2 id="details">Details</h2>
+ <script>
+ const show=()=>document.querySelector("output").textContent="Count "+(localStorage.getItem("count")||0)+" / "+sessionStorage.length;
+ document.querySelector("button").onclick=()=>{localStorage.setItem("count",Number(localStorage.getItem("count"))+1);sessionStorage.setItem("flag","yes");show();};
+ show();
+ </script>`;
+  await writeFile(path.join(workspace.repoPath, "memory.html"), html);
+  await workspace.navigateTo();
+  await openWorkspaceFile(page, "memory.html");
+  const preview = htmlPreview(page);
+  const count = preview.document.locator("output");
+  await expect(count).toHaveText("Count 0 / 0");
+  await preview.document.getByText("Increment").click();
+  await expect(count).toHaveText("Count 1 / 1");
+  await preview.document.getByText("Jump").click();
+  await expect(preview.document.getByRole("heading")).toBeInViewport();
+  await expect(count).toHaveText("Count 1 / 1");
+  await selectFileView(page, "Source");
+  await selectFileView(page, "Preview");
+  await expect(count).toHaveText("Count 1 / 1");
+  await expect(preview.document.getByRole("heading")).toBeInViewport();
+  await selectFileView(page, "Source");
+  await replaceEditorText(page, html.replace("Details", "Changed"));
+  await expect(count).toHaveText("Count 1 / 1");
+  await selectFileView(page, "Preview");
+  await expect(preview.document.getByRole("heading", { name: "Changed" })).toHaveCount(1);
+  await expect(count).toHaveText("Count 0 / 0");
+  await expect(preview.host).toHaveAttribute("sandbox", "allow-scripts");
+  await expect(preview.host).toHaveAttribute("referrerpolicy", "no-referrer");
+});
+
+test("a failed image and late asset read preserve a conflicting Markdown draft", async ({
+  page,
+  withWorkspace,
+}) => {
+  const workspace = await withWorkspace({ prefix: "file-doc-draft-" });
+  const file = path.join(workspace.repoPath, "draft.md");
+  const gate = await installDaemonWebSocketGate(page);
+  gate.holdFileReads("old.png");
+  await writeFile(file, "# Original\n\n![Old](old.png)");
+  await writeFile(path.join(workspace.repoPath, "old.png"), BLUE_PIXEL);
+  await writeFile(path.join(workspace.repoPath, "broken.png"), "invalid image");
+  await workspace.navigateTo();
+  await openWorkspaceFile(page, "draft.md");
+  await gate.waitForHeldFileRead();
+  await selectFileView(page, "Source");
+  await replaceEditorText(page, "# My draft\n\n![Broken](broken.png)");
+  await writeFile(file, "# External");
+  await selectFileView(page, "Preview");
+  const rendered = page.getByTestId("file-markdown-preview");
+  await expect(rendered.getByRole("heading", { name: "My draft" })).toBeVisible();
+  await gate.waitForFileSubscription("broken.png");
+  gate.releaseHeldFileRead();
+  const alert = page.getByTestId("workspace-file-pane").getByRole("alert");
+  await expect(alert).toContainText("Changed on disk");
+  await expect(alert.getByRole("button", { name: "Overwrite" })).toBeEnabled();
+  await expect(rendered.getByText("Broken", { exact: true })).toBeVisible();
+  await expect(rendered.locator("img")).toHaveCount(0);
+  await selectFileView(page, "Source");
+  await expect(editor(page)).toContainText("# My draft");
+  await expect(alert.getByRole("button", { name: "Reload" })).toBeEnabled();
+  expect(await readFile(file, "utf8")).toBe("# External");
 });

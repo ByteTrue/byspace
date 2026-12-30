@@ -15,3 +15,18 @@ export function filePreviewRenderKind(filePath: string): FilePreviewRenderKind |
   if (isRenderedHtmlFile(filePath)) return "html";
   return null;
 }
+
+export interface DocumentChoice {
+  revision: number;
+  mode: "preview" | "source";
+}
+
+// A line is a navigation request. A later explicit toggle belongs to that visit.
+export function documentMode(
+  lineStart: number | undefined,
+  revision: number,
+  choice?: DocumentChoice,
+) {
+  if (choice?.revision === revision) return choice.mode;
+  return lineStart ? "source" : "preview";
+}

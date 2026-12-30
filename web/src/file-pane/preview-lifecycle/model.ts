@@ -69,6 +69,15 @@ export class FilePreviewLifecycleModel {
 
   getSnapshot = (): FilePreviewLifecycleSnapshot => this.snapshot;
 
+  // Attachment persistence may outlive the document that requested it.
+  // Retire this generation before it can publish a URL or replace a cache entry.
+  close(): void {
+    this.generation++;
+    this.targetKey = null;
+    this.preparedSourceKey = null;
+    this.setSnapshot(initialSnapshot);
+  }
+
   setSource(input: { targetKey: string | null; liveFileSnapshot: LiveFileSnapshot }): void {
     const targetChanged = input.targetKey !== this.targetKey;
     const previous = targetChanged ? undefined : filePreviewFromLifecycle(this.snapshot);

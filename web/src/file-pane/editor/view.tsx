@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { useRetainedPanelActive } from "@/widgets/retained-panel";
 import { getLanguageForFile } from "@/highlight/parsers";
 import { getCM, vim } from "@replit/codemirror-vim";
 import { isRenderedMarkdownFile } from "@/file-pane/render-mode";
@@ -19,6 +20,7 @@ interface FileEditorViewProps {
   onVimModeChange(mode: string | null): void;
 }
 
+const activityCompartment = new Compartment();
 const languageCompartment = new Compartment();
 const wrappingCompartment = new Compartment();
 const themeCompartment = new Compartment();
@@ -38,6 +40,7 @@ export function FileEditorView({
   onCursorChange,
   onVimModeChange,
 }: FileEditorViewProps) {
+  const active = useRetainedPanelActive();
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
@@ -53,6 +56,7 @@ export function FileEditorView({
       state: EditorState.create({
         doc: values.content,
         extensions: [
+          activityCompartment.of([]),
           vimCompartment.of(values.vimEnabled ? vim() : []),
           ...editorBaseExtensions(() => void values.model.save()),
           languageCompartment.of(getLanguageForFile(values.filename)?.extension ?? []),
@@ -82,6 +86,24 @@ export function FileEditorView({
       viewRef.current = null;
     };
   }, []);
+
+  // Native undo can reach a previously focused contenteditable even when inert.
+  // Keep the history and accept only model updates until Source is visible.
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: activityCompartment.reconfigure(
+        active
+          ? []
+          : [
+              EditorView.editable.of(false),
+              EditorState.readOnly.of(true),
+              EditorState.transactionFilter.of((tr) =>
+                tr.docChanged && !tr.annotation(remoteUpdate) ? [] : tr,
+              ),
+            ],
+      ),
+    });
+  }, [active]);
 
   useEffect(() => {
     const view = viewRef.current;

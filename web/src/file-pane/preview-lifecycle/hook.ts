@@ -18,6 +18,8 @@ export function useFilePreview(input: {
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
   const { targetKey, liveFileSnapshot } = input;
 
+  useEffect(() => () => model.close(), [model]);
+
   useEffect(() => {
     model.setSource({ targetKey, liveFileSnapshot });
   }, [liveFileSnapshot, model, targetKey]);
