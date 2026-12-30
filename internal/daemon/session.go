@@ -16,6 +16,7 @@ import (
 
 // A physical connection, never clientId, owns the writer, liveness and subscriptions.
 type peer struct {
+	clientID                   string
 	pushToken                  string
 	renewAfter                 time.Time
 	presence                   presence
@@ -48,12 +49,13 @@ type peer struct {
 }
 
 type outbound struct {
-	transfer  func() error
-	binary    []byte
-	stream    *terminalStream
-	flushed   chan struct{}
-	frame     result
-	closeCode int
+	afterWrite func()
+	transfer   func() error
+	binary     []byte
+	stream     *terminalStream
+	flushed    chan struct{}
+	frame      result
+	closeCode  int
 }
 
 func (p *peer) offer(msg outbound) {
@@ -259,6 +261,9 @@ func (p *peer) write(done <-chan struct{}) {
 			if err != nil {
 				return
 			}
+			if msg.afterWrite != nil {
+				msg.afterWrite()
+			}
 		}
 	}
 }
@@ -438,6 +443,22 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 		if err == nil && data["enrolledCredentialId"] != nil {
 			before--
 		}
+	case "restart_server_request":
+		if !p.private || p.account != "owner" || !caller.can("daemon.manage") {
+			err = denied
+			break
+		}
+		if a.workerInstance == "" || r.KillTerminals {
+			err = errors.New("unsupported: Only a managed local restart preserving terminals is supported")
+			break
+		}
+		payload := result{"status": "restart_requested", "clientId": p.clientID, "requestId": r.RequestID}
+		if strings.TrimSpace(r.Reason) != "" {
+			payload["reason"] = r.Reason
+		}
+		// Only a successful write of the correlated acknowledgement may trigger restart.
+		p.offer(outbound{frame: result{"type": "session", "message": result{"type": "status", "payload": payload}}, afterWrite: func() { go a.restartLocalWorker() }})
+		return
 	case "daemon.get_status.request":
 		if !caller.can("daemon.read") {
 			err = denied

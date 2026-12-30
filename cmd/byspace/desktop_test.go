@@ -119,3 +119,34 @@ func TestExpoTransportPerWindow(t *testing.T) {
 		t.Fatal("stopped manually started instance")
 	}
 }
+
+func TestDesktopOwnerRestartRequest(t *testing.T) {
+	f, addr := startPrivate(t)
+	status := f.ok("status")
+	remote, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	req := record{"type": "restart_server_request", "reason": "settings"}
+	if got := rpc(t, remote, req, "rpc_error"); got["code"] != "permission_denied" {
+		t.Fatal(got)
+	}
+	c, err := daemon.DialDesktop(t.Context(), f.home, status["serverId"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	h := hello()
+	send(t, c, h)
+	receive(t, c)
+	if got := rpc(t, c, record{"type": "restart_server_request", "killTerminals": true}, "rpc_error"); got["code"] != "unsupported" {
+		t.Fatal(got)
+	}
+	if got := rpc(t, c, req, "status"); got["status"] != "restart_requested" || got["requestId"] != "call" || got["clientId"] != h["clientId"] || got["reason"] != "settings" {
+		t.Fatal(got)
+	}
+	for until := time.Now().Add(10 * time.Second); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
+		got := f.ok("status")
+		if got["pid"] == status["pid"] && got["workerPid"] != status["workerPid"] && got["localDaemon"] == "running" {
+			return
+		}
+	}
+	t.Fatal("worker did not restart")
+}

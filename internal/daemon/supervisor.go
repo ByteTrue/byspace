@@ -22,11 +22,16 @@ import (
 )
 
 type result = map[string]any
+type workerBoot struct {
+	Deployment bool
+	Instance   string
+}
 type worker struct {
-	cmd    *exec.Cmd
-	input  io.WriteCloser
-	output *json.Decoder
-	done   chan error
+	instance string
+	cmd      *exec.Cmd
+	input    io.WriteCloser
+	output   *json.Decoder
+	done     chan error
 }
 
 func spawn(home string, deployment bool) (*worker, error) {
@@ -48,9 +53,9 @@ func spawn(home string, deployment bool) (*worker, error) {
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
-	w := &worker{cmd: cmd, input: input, output: json.NewDecoder(output), done: make(chan error, 1)}
+	w := &worker{instance: rand.Text(), cmd: cmd, input: input, output: json.NewDecoder(output), done: make(chan error, 1)}
 	go func() { w.done <- cmd.Wait(); close(w.done) }()
-	if err = json.NewEncoder(input).Encode(deployment); err != nil {
+	if err = json.NewEncoder(input).Encode(workerBoot{Deployment: deployment, Instance: w.instance}); err != nil {
 		w.close()
 		return nil, err
 	}
@@ -77,12 +82,13 @@ func (w *worker) call(command request) (result, error) {
 }
 
 type request struct {
-	Terminal  *TerminalCommand
-	PID       int
-	StartedAt string
-	Home      string
-	Action    string
-	Access    AccessRequest
+	WorkerInstance string
+	Terminal       *TerminalCommand
+	PID            int
+	StartedAt      string
+	Home           string
+	Action         string
+	Access         AccessRequest
 }
 
 func serveOwner(ctx context.Context, ln net.Listener, clients chan<- net.Conn) {
@@ -199,6 +205,14 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 				c.Close()
 				continue
 			}
+			if req.Action == "worker-restart" {
+				if deployment || req.PID != w.cmd.Process.Pid || req.WorkerInstance != w.instance {
+					replyToOwner(c, result{"error": "DAEMON_CHANGED: worker ownership changed"})
+					c.Close()
+					continue
+				}
+				req.Action = "restart"
+			}
 			desktopStop := runtime.GOOS == "windows" && req.Action == "desktop-stop"
 			if req.Action == "desktop-stop" || req.Action == "desktop-restart" {
 				if req.PID != os.Getpid() || req.StartedAt != started.Format(time.RFC3339Nano) {
@@ -281,4 +295,21 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 			}
 		}
 	}
+}
+
+// An acknowledgement from an old connection cannot restart a replacement worker.
+func (a *access) restartLocalWorker() {
+	a.mu.Lock()
+	if a.restartPending {
+		a.mu.Unlock()
+		return
+	}
+	a.restartPending = true
+	a.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, _ = exchange(ctx, request{Home: a.home, Action: "worker-restart", PID: os.Getpid(), WorkerInstance: a.workerInstance})
+	a.mu.Lock()
+	a.restartPending = false
+	a.mu.Unlock()
 }

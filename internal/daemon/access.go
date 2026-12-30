@@ -34,6 +34,8 @@ func Preset(role string) []string {
 }
 
 type AccessRequest struct {
+	Reason                                            string
+	KillTerminals                                     bool
 	HostArgs                                          []string
 	Token                                             string
 	Preferences                                       *pushPreferences
@@ -117,6 +119,8 @@ type accessData struct {
 // worker, access changes and observations are serialized; never publish a
 // change, including consuming an invite, before its durable replacement.
 type access struct {
+	workerInstance      string
+	restartPending      bool
 	pushes              chan pushBatch
 	speechConfig        []any
 	speechDownloads     map[string]*modelDownload

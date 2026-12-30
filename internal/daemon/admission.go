@@ -265,7 +265,7 @@ func (a *access) admit(ws *sessionSocket, h hello, upgrade string, private bool)
 		return nil, "auth_required"
 	}
 	p := &peer{boundedTimeline: h.has("bounded_timeline_pages"), rewindOps: h.has("timeline_rewind_operations"),
-		private: private, id: "session_" + rand.Text(), connected: time.Now().UTC(),
+		private: private, clientID: h.ClientID, id: "session_" + rand.Text(), connected: time.Now().UTC(),
 		info: h.ClientInfo, version: h.AppVersion, clientType: h.ClientType,
 		ceiling: h.SessionPermissions, account: cred.AccountID, credential: cred.ID,
 		events: map[string][]string{}, subscriptions: map[string]string{},

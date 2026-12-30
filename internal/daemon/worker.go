@@ -20,10 +20,11 @@ import (
 // of the inherited pipes. Even a supervisor crash closes the input stream.
 func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) error {
 	dec := json.NewDecoder(in)
-	var deployment bool
-	if err := dec.Decode(&deployment); err != nil {
+	var boot workerBoot
+	if err := dec.Decode(&boot); err != nil {
 		return err
 	}
+	deployment := boot.Deployment
 	configureProxy()
 	live, err := config.Load(home, deployment)
 	if err != nil {
@@ -34,6 +35,9 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 		return err
 	}
 	defer acl.db.Close()
+	if !deployment {
+		acl.workerInstance = boot.Instance
+	}
 	acl.startAgents(ctx)
 	providers, _ := live.Value("agents.providers")
 	acl.sessions.instances = object(providers)
