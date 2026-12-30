@@ -17,6 +17,7 @@ import {
 import { SidebarHelpMenu, SidebarHelpSubmenu } from "@/sidebar/help-menu";
 import { RecentProjectsMenu } from "@/sidebar/recent-projects-menu";
 import { SidebarIconButton } from "@/sidebar/sidebar-icon-button";
+import { useCompactCloseRequest } from "@/app/use-compact-close-request";
 import { SidebarHeaderToggle } from "@/app/sidebar-toggle";
 import { withTheme } from "@/app/theme-object";
 import { BySpaceLogo } from "@/app/byspace-logo";
@@ -201,6 +202,7 @@ function SidebarNavMoreMenu({
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const [hostsPickerOpen, setHostsPickerOpen] = useState(false);
+  useCompactCloseRequest(!headerChrome && moreOpen, () => setMoreOpen(false));
   const hasHostsInMore = entries.some((entry) => entry.id === "hosts");
   const hasActiveOverflow = entries.some((entry) => entry.isActive);
 
@@ -285,6 +287,7 @@ function CompactCreateButton({
       <RecentProjectsMenu onBeforeNavigate={onBeforeNavigate} />
       <Button
         size="icon-lg"
+        className="size-12 rounded-full shadow-md [&_svg]:size-5"
         aria-label={entry.label}
         onClick={select}
         data-testid={SIDEBAR_NAV_TEST_IDS[entry.id]}
@@ -333,7 +336,7 @@ export function CompactSidebarFooter({
   const header = useSidebarHeaderNavEntries();
   const { primary, more } = useMemo(() => {
     const directEntries = entries
-      .filter((entry) => entry.compact && entry.id !== "hosts")
+      .filter((entry) => entry.compact && entry.id !== "hosts" && entry.id !== "add-project")
       .slice(0, 3);
     const primaryIds = new Set(directEntries.map((entry) => entry.id));
     const overflowEntries = entries.filter(
@@ -346,16 +349,18 @@ export function CompactSidebarFooter({
   const create = header.find((entry) => entry.id === "new-workspace");
   return (
     <div
-      className="shrink-0 border-t px-3 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)]"
+      className="shrink-0 bg-gradient-to-t from-sidebar to-transparent px-3 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]"
       data-testid="compact-sidebar-footer"
     >
       <div className="flex items-center gap-2" data-testid="sidebar-nav-rows">
-        {primary.map((entry) => (
-          <NavCompactIcon key={entry.id} entry={entry} onBeforeNavigate={onBeforeNavigate} />
-        ))}
-        {more.length > 0 ? (
-          <SidebarNavMoreMenu entries={more} onBeforeNavigate={onBeforeNavigate} />
-        ) : null}
+        <div className="flex items-center rounded-full border bg-popover p-0.5 text-popover-foreground shadow-md empty:hidden [&_button]:size-11 [&_button]:rounded-full [&_svg]:size-5">
+          {primary.map((entry) => (
+            <NavCompactIcon key={entry.id} entry={entry} onBeforeNavigate={onBeforeNavigate} />
+          ))}
+          {more.length > 0 ? (
+            <SidebarNavMoreMenu entries={more} onBeforeNavigate={onBeforeNavigate} />
+          ) : null}
+        </div>
         {create ? <CompactCreateButton entry={create} onBeforeNavigate={onBeforeNavigate} /> : null}
       </div>
     </div>

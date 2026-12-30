@@ -4,6 +4,7 @@
 // entry: it replaces the host entry (a workspace, /open-project or /), after popping the screens pushed
 // above it (Settings, History, Schedules...). So Back from a workspace leaves the app, as Android's
 // back button does in the Expo app, instead of walking through every workspace visited.
+import type { RouterState } from "react-router";
 import { router } from "@/platform/navigation";
 import {
   parseHostWorkspaceRouteFromPathname,
@@ -28,10 +29,51 @@ function isHostLevel(pathname: string): boolean {
   );
 }
 
-/** Called with every location the router commits (main.tsx). */
-export function noteHistoryEntry(pathname: string): void {
+interface WorkspaceIntent {
+  route: string;
+  accept: () => void;
+  popTo: number | null;
+}
+
+let pending: WorkspaceIntent | null = null;
+let committedKey: string | undefined;
+let blocked = false;
+
+// A blocked POP first moves the browser address and then rolls it back. Only
+// the data router knows whether the user actually accepted that traversal.
+export function noteHistoryEntry({ location, blockers, historyAction }: RouterState): void {
+  if (location.key === committedKey) {
+    const paused = Array.from(blockers.values()).some((b) => b.state !== "unblocked");
+    if (blocked && !paused) pending = null;
+    blocked = paused;
+    return;
+  }
+  committedKey = location.key;
+  blocked = false;
   const index = historyIndex();
-  if (index !== null) hostLevelByIndex.set(index, isHostLevel(pathname));
+  if (index !== null) hostLevelByIndex.set(index, isHostLevel(location.pathname));
+  const intent = pending;
+  if (!intent) return;
+  pending = null;
+  if (intent.popTo !== null) {
+    if (historyAction !== "POP" || index !== intent.popTo) return;
+    pending = intent;
+  } else if (historyAction === "REPLACE" && location.pathname + location.search === intent.route) {
+    intent.accept();
+  }
+}
+
+// Run after React has removed the departing editor's leave guard.
+export function finishWorkspaceTraversal(key: string): void {
+  if (
+    !pending ||
+    pending.popTo === null ||
+    key !== committedKey ||
+    historyIndex() !== pending.popTo
+  )
+    return;
+  pending.popTo = null;
+  router.replace(pending.route);
 }
 
 /** How many entries sit above the nearest host entry; 0 when it is unknown (a reload in between). */
@@ -46,17 +88,22 @@ function entriesAboveHost(): number {
   return 0;
 }
 
-export function navigateToHostWorkspaceRoute(route: string): void {
-  const depth = entriesAboveHost();
-  if (depth === 0) {
-    router.replace(route);
+export function navigateToHostWorkspaceRoute(route: string, accept: () => void): void {
+  // Consecutive selections above the same host need only one history traversal.
+  if (pending && pending.popTo !== null) {
+    pending.route = route;
+    pending.accept = accept;
     return;
   }
-  // Replace once the router has settled on the host entry.
-  window.addEventListener("popstate", () => setTimeout(() => router.replace(route), 0), {
-    once: true,
-  });
-  window.history.go(-depth);
+  const depth = entriesAboveHost();
+  const index = historyIndex();
+  if (depth && index !== null) {
+    pending = { route, accept, popTo: index - depth };
+    window.history.go(-depth);
+    return;
+  }
+  pending = { route, accept, popTo: null };
+  router.replace(route);
 }
 
 function getCurrentBrowserRoute(): string | null {
@@ -75,7 +122,7 @@ export function stripHostWorkspaceRouteEchoSearchFromBrowserUrl(): void {
   if (canonicalRoute === currentRoute) {
     return;
   }
-  window.history.replaceState(null, "", canonicalRoute);
+  window.history.replaceState(window.history.state, "", canonicalRoute);
 }
 
 export function stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit(): void {

@@ -1,3 +1,4 @@
+import { clickTopLevelNavItem } from "../support/helpers/sidebar-chrome";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -85,7 +86,7 @@ test.describe("Add project sheet", () => {
   test("Add host opens host setup when no hosts are connected", async ({ page }) => {
     await gotoAppShell(page);
     await disconnectAllHostsAndReload(page);
-    await page.locator('[data-testid="sidebar-add-project"]:visible').click();
+    await clickTopLevelNavItem(page, "sidebar-add-project");
     await expect(addProjectFlow(page)).toContainText("Connect a host to open a folder");
     await chooseAddHostFromProjectFlow(page);
     await expect(addProjectFlow(page)).toBeHidden();
@@ -594,7 +595,7 @@ test.describe("Compact Add project context", () => {
   test("opening Add project survives widening while the sidebar closes", async ({ page }) => {
     await gotoAppShell(page);
     await page.getByRole("button", { name: "Open menu", exact: true }).click();
-    await page.getByTestId("sidebar-add-project").click();
+    await clickTopLevelNavItem(page, "sidebar-add-project");
     await page.setViewportSize({ width: 1280, height: 900 });
     await expect(addProjectFlow(page)).toBeVisible();
     await page.keyboard.press("Escape");

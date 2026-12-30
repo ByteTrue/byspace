@@ -384,7 +384,8 @@ export function buildSchedulesRoute() {
   return "/schedules" as const;
 }
 
-export function buildOpenProjectRoute() {
+export function buildOpenProjectRoute(serverId?: string) {
+  if (serverId) return `/open-project?${new URLSearchParams({ serverId })}` as const;
   return "/open-project" as const;
 }
 
