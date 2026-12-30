@@ -99,8 +99,7 @@ func (a *access) loadPassword(l *config.Live, deployment bool) error {
 			a.envPassword = true
 		}
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	// Worker startup or a reload under a.mu.
 	if !a.envPassword || deployment {
 		a.replacePassword(hash, nil)
 	}

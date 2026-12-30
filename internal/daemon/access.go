@@ -31,6 +31,7 @@ func Preset(role string) []string {
 }
 
 type AccessRequest struct {
+	relayChange
 	SessionID                                string
 	ClientSentAt                             *int64
 	Source                                   avatarSource
@@ -105,6 +106,7 @@ type accessData struct {
 // change, including consuming an invite, before its durable replacement.
 type access struct {
 	db                  *sql.DB
+	relay               relayControl
 	clientSettings      result
 	password            string
 	envPassword         bool
@@ -195,6 +197,11 @@ func (a *access) owner(r AccessRequest) result {
 		data, err = a.directory(nil, directoryRequest{Type: r.Type})
 	} else {
 		data, err = a.command(a.data.Accounts[0], r)
+	}
+	if err == nil && r.Type == "access.invitation.create.request" && a.relay.live != nil {
+		if offer, e := a.pairingOffer(data["token"].(string)); e == nil && offer["relayEnabled"] == true {
+			data["links"] = result{"app": offer["url"], "relay": offer["relay"]}
+		}
 	}
 	if a.revision != before {
 		a.changed()
