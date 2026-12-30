@@ -16,11 +16,15 @@ import (
 	"github.com/ByteTrue/byspace/internal/config"
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/local"
+	"github.com/ByteTrue/byspace/internal/relay"
 )
 
 type result = map[string]any
 
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "relay" {
+		return relay.Run(ctx, args[1:], stdout, stderr)
+	}
 	if len(args) == 0 || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
 		_, err := io.WriteString(stdout, usage)
 		return err
