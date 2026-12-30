@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/home"
+	"github.com/ByteTrue/byspace/internal/netguard"
 	"github.com/ByteTrue/byspace/internal/proc"
 )
 
@@ -539,7 +540,7 @@ func dialListener(ctx context.Context, addr string) (net.Conn, error) {
 	}
 	var dialer net.Dialer
 	if target.Kind == "tcp" {
-		return dialer.DialContext(ctx, "tcp", DialAddress(parts[0]))
+		return netguard.Wrap(dialer.DialContext)(ctx, "tcp", DialAddress(parts[0]))
 	}
 	return dialer.DialContext(ctx, "unix", target.Path)
 }

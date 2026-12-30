@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/ByteTrue/byspace/internal/netguard"
 )
 
 const tunnelMaxWindowBytes int64 = 0x7fffffff
@@ -447,7 +449,7 @@ func (s *networkTunnelSession) dialValidatedAddresses(stream *networkTunnelStrea
 		}
 		dialer := &net.Dialer{Timeout: remaining}
 		address := net.JoinHostPort(entry.Address, fmt.Sprintf("%d", port))
-		conn, err := dialer.DialContext(s.ctx, "tcp", address)
+		conn, err := netguard.Wrap(dialer.DialContext)(s.ctx, "tcp", address)
 		if err == nil {
 			return conn, nil
 		}

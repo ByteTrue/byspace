@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/netguard"
 )
 
 type openCodeBasicAuthTransport struct {
@@ -32,7 +34,7 @@ func newOpenCodeHTTPClientWithTimeout(password string, timeout time.Duration) *h
 		Timeout: timeout,
 		Transport: openCodeBasicAuthTransport{
 			password: password,
-			base:     &http.Transport{Proxy: nil},
+			base:     &http.Transport{DialContext: netguard.Wrap(nil), Proxy: nil},
 		},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > 0 && !sameOpenCodeOrigin(req.URL, via[0].URL) {

@@ -26,6 +26,7 @@ import (
 
 	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/ByteTrue/byspace/internal/home"
+	"github.com/ByteTrue/byspace/internal/netguard"
 	"github.com/ByteTrue/byspace/internal/relay"
 	"github.com/ByteTrue/byspace/internal/server"
 	"github.com/ByteTrue/byspace/internal/store"
@@ -1111,7 +1112,7 @@ func probeHealth(addr string) (*healthStatus, error) {
 
 func probeHealthPath(addr, healthPath string) (*healthStatus, error) {
 	u := addr
-	transport := &http.Transport{Proxy: nil}
+	transport := &http.Transport{DialContext: netguard.Wrap(nil), Proxy: nil}
 	// A unix socket has no URL to build; the health check has to go over the same connection the
 	// rest of the client would use, or `daemon status` reports a running daemon as stopped.
 	if socketPath, ok := unixSocketPath(addr); ok {

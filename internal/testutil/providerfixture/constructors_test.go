@@ -40,7 +40,7 @@ func TestServerConstructorsUseProviderIsolation(t *testing.T) {
 					}
 					switch fn := adapter.Fun.(type) {
 					case *ast.Ident:
-						isolated = isolated || fn.Name == "isolatedServerOptions" || fn.Name == "isolatedCLIServerOptions"
+						isolated = isolated || fn.Name == "isolatedServerOptions" || fn.Name == "isolatedCLIServerOptions" || fn.Name == "isolatedStartupOptions"
 					case *ast.SelectorExpr:
 						owner, ok := fn.X.(*ast.Ident)
 						isolated = isolated || ok && owner.Name == "providerfixture" && fn.Sel.Name == "Configure"
@@ -60,12 +60,12 @@ func TestServerConstructorsUseProviderIsolation(t *testing.T) {
 	}
 }
 
-// Server and CLI suites must isolate the six ambient variable families before
+// Ordinary suites must isolate ambient variable families before
 // any test or fixture runs, including when a developer shell injects them.
 func TestServerAndCLIProveEnvironmentIsolationInTestMain(t *testing.T) {
 	_, source, _, _ := runtime.Caller(0)
 	internal := filepath.Join(filepath.Dir(source), "..", "..")
-	for _, pkg := range []string{"server", "cli"} {
+	for _, pkg := range []string{"server", "cli", "tray", "daemon", "agent/providers"} {
 		files, err := filepath.Glob(filepath.Join(internal, pkg, "*_test.go"))
 		if err != nil {
 			t.Fatal(err)

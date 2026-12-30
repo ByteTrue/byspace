@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ByteTrue/byspace/internal/netguard"
 )
 
 // UsageIntegration is an explicit, usage-only account scope, not an Agent provider.
@@ -37,7 +39,7 @@ type ExternalUsageReader struct{ client *http.Client }
 // Production uses a private transport: no ambient proxy, cookie jar, or redirects.
 func NewExternalUsageReader(transport http.RoundTripper) *ExternalUsageReader {
 	if transport == nil {
-		transport = &http.Transport{TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 15 * time.Second, DisableKeepAlives: true}
+		transport = &http.Transport{DialContext: netguard.Wrap(nil), TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 15 * time.Second, DisableKeepAlives: true}
 	}
 	return &ExternalUsageReader{client: &http.Client{Transport: transport, Timeout: externalUsageTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
