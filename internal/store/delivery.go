@@ -81,7 +81,7 @@ func (s *AgentStore) ReserveDelivery(agentID, messageID, digest string) (bool, e
 		if err != nil {
 			return false, err
 		}
-		if q.find(messageID) != nil {
+		if q.find(messageID) != nil || (q.LastWithdrawal != nil && q.LastWithdrawal.ID == messageID) {
 			return false, errors.New("message ID already queued")
 		}
 		return false, s.writeReceipt(agentID, deliveryReceipt{ID: messageID, Digest: digest})

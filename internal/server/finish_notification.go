@@ -19,10 +19,11 @@ const FinishNotificationMessageLimit = 4000
 
 // finishReasons are the reasons a parent is notified about, matching the node daemon.
 const (
-	finishReasonFinished  = "finished"
-	finishReasonErrored   = "errored"
-	finishReasonNeedsPerm = "needs permission"
-	finishReasonWasClosed = "was closed"
+	finishReasonInterrupted = "was interrupted with incomplete work"
+	finishReasonFinished    = "finished"
+	finishReasonErrored     = "errored"
+	finishReasonNeedsPerm   = "needs permission"
+	finishReasonWasClosed   = "was closed"
 )
 
 // Claim the same transition as a user send, without interrupting or steering.

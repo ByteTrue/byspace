@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -21,7 +22,8 @@ import (
 // and managed tasks have no authority to acquire a worker.
 type Workers struct {
 	dir, host, user, exe string
-	build                build
+	build, target        build
+	inherited            []identity
 	owner                election
 
 	unverified bool
@@ -46,7 +48,7 @@ func NewWorkers(dir, exe, version string, lock daemon.PIDLockInfo) (*Workers, er
 	if err != nil {
 		return nil, err
 	}
-	o := &Workers{dir: dir, host: lock.ServerID, owner: elected(lock), build: b, user: user, exe: exe}
+	o := &Workers{dir: dir, host: lock.ServerID, owner: elected(lock), build: b, target: b, user: user, exe: exe}
 	if !o.current() {
 		return nil, errFence
 	}
@@ -85,6 +87,49 @@ func StopPending(dir string) error {
 func (o *Workers) SameImage() bool {
 	b, err := image(o.exe, o.build.Version)
 	return err == nil && b == o.build
+}
+
+// PrepareSuccessor runs after installs and terminal requests drain. A replaced
+// path alone is never authority to issue a grant. Require the install receipt,
+// then ask that exact binary to check its own version and private protocol.
+func (o *Workers) PrepareSuccessor(version, digest string) (bool, error) {
+	if !o.current() {
+		return false, errFence
+	}
+	if version == "" || digest == "" {
+		return o.SameImage(), nil
+	}
+	target, err := image(o.exe, version)
+	if err != nil || target.Digest != digest {
+		return false, fmt.Errorf("installed executable no longer matches verified update: %w", errFence)
+	}
+	id := identity{Home: o.dir, Host: o.host, Nonce: rand.Text()}
+	var in bytes.Buffer
+	check := bootstrap{grant: grant{Session: id, Previous: o.owner, Target: target}, Probe: true}
+	if err := send(&in, check, maxControl); err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := proc.CommandContext(ctx, o.exe, WorkerRole)
+	detachWorker(cmd)
+	cmd.Stdin = &in
+	out, err := cmd.Output()
+	if err != nil || string(out) != id.Nonce {
+		return false, nil
+	}
+	o.target = target
+	return true, nil
+}
+
+// PreviousImageInUse includes unclaimed workers until their exit is confirmed.
+func (o *Workers) PreviousImageInUse() bool {
+	for _, id := range o.inherited {
+		if proc.ProcessStillMatches(id.PID, id.Birth) {
+			return true
+		}
+	}
+	return o.unverified
 }
 
 func (o *Workers) current() bool     { return o.owner.PID == os.Getpid() && o.owner.current(o.dir, o.host) }
@@ -194,12 +239,12 @@ func (o *Workers) Start(opts StartOptions) (*Session, error) {
 	if id.Birth == "" {
 		return nil, errFence
 	}
-	g := grant{Session: id, Target: o.build, Previous: o.owner, Epoch: 1, Cleanup: rand.Text()}
+	g := grant{Session: id, Origin: o.build, Target: o.build, Previous: o.owner, Epoch: 1, Cleanup: rand.Text()}
 	if err = o.save(g); err != nil {
 		return nil, err
 	}
 	g.Secret = rand.Text()
-	if err = send(stdin, g, maxControl); err == nil {
+	if err = send(stdin, bootstrap{grant: g}, maxControl); err == nil {
 		_ = stdin.Close()
 		var s *Session
 		s, err = o.attach(g, opts)
@@ -233,7 +278,11 @@ func (o *Workers) Recover(tabs []PersistedTerminalSession, activityURL string, c
 			continue
 		}
 		id := g.Session
-		if g.Epoch > 1 && g.Secret != "" && g.Target == o.build && counts[id.ID] == 1 && sessions[id.ID] == nil && len(sessions) < 256 {
+		if g.Origin != o.build {
+			o.inherited = append(o.inherited, id)
+		}
+		committed := g.Epoch > 1 && g.Secret != "" && g.Target == o.build && g.Origin.Protocol == o.build.Protocol
+		if committed && counts[id.ID] == 1 && sessions[id.ID] == nil && len(sessions) < 256 {
 			for _, tab := range tabs {
 				if id.ID != tab.ID || id.Workspace != tab.WorkspaceID || id.Cwd != filepath.Clean(tab.Cwd) {
 					continue
@@ -295,9 +344,10 @@ func (o *Workers) Seal(s *Session) error {
 	defer p.mu.Unlock()
 	g := p.grant
 	g.Epoch++
+	g.Target = o.target
 	g.Previous = o.owner
 	g.Secret = rand.Text()
-	if _, err := p.exchange(request{Op: "seal", Secret: g.Secret}); err != nil {
+	if _, err := p.exchange(request{Op: "seal", Secret: g.Secret, Target: &g.Target}); err != nil {
 		return err
 	}
 	p.sealed = true
@@ -306,8 +356,8 @@ func (o *Workers) Seal(s *Session) error {
 }
 
 func (o *Workers) Commit(sessions []*Session) error {
-	target, err := image(o.exe, o.build.Version)
-	if err != nil || target != o.build {
+	target, err := image(o.exe, o.target.Version)
+	if err != nil || target != o.target {
 		return errFence
 	}
 	for _, g := range o.pending {

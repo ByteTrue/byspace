@@ -679,6 +679,11 @@ export interface FetchAgentTimelineOptions {
   timeout?: number;
 }
 
+export type AgentTimelineSearchTextPayload = Extract<
+  SessionOutboundMessage,
+  { type: "agent.timeline.search_text.list.response" }
+>["payload"];
+
 export type AgentTimelinePromptIndexPayload = Extract<
   SessionOutboundMessage,
   { type: "agent.timeline.list_prompts.response" }
@@ -1444,6 +1449,10 @@ export interface AgentClient {
     agentId: string,
     options?: FetchAgentTimelineOptions,
   ): Promise<FetchAgentTimelinePayload>;
+  listAgentTimelineSearchText(
+    agentId: string,
+    cursor?: NonNullable<AgentTimelineSearchTextPayload["nextCursor"]>,
+  ): Promise<AgentTimelineSearchTextPayload>;
   listAgentTimelinePrompts(
     agentId: string,
     options?: { requestId?: string; timeout?: number },
@@ -1497,6 +1506,15 @@ export interface AgentClient {
   ): Promise<number>;
   setChangeWatch(agentId: string, number: number, enabled: boolean): Promise<void>;
   listAgentQueue(agentId: string): Promise<CorrelatedResponsePayload<"agent.queue.list.response">>;
+  withdrawQueuedMessage(
+    agentId: string,
+    messageId: string,
+  ): Promise<CorrelatedResponsePayload<"agent.queue.withdraw.response">>;
+  promoteQueuedMessage(
+    agentId: string,
+    messageId: string,
+    activeTurnBehavior: "steer" | "interrupt",
+  ): Promise<CorrelatedResponsePayload<"agent.queue.promote.response">>;
   reopenAgentQueue(agentId: string, revision: number): Promise<void>;
   getMessageDelivery(
     agentId: string,
@@ -4803,6 +4821,32 @@ class DaemonConnectionImpl
     return payload;
   }
 
+  async listAgentTimelineSearchText(
+    agentId: string,
+    cursor?: NonNullable<AgentTimelineSearchTextPayload["nextCursor"]>,
+  ): Promise<AgentTimelineSearchTextPayload> {
+    const requestId = this.createRequestId();
+    const message = SessionInboundMessageSchema.parse({
+      type: "agent.timeline.search_text.list.request",
+      agentId,
+      requestId,
+      cursor,
+    });
+    const payload = await this.sendRequest({
+      requestId,
+      message,
+      options: { skipQueue: true },
+      select: (response) =>
+        response.type === "agent.timeline.search_text.list.response" &&
+        response.payload.requestId === requestId &&
+        response.payload.agentId === agentId
+          ? response.payload
+          : null,
+    });
+    if (payload.error) throw new Error(payload.error);
+    return payload;
+  }
+
   async listAgentTimelinePrompts(
     agentId: string,
     options: { requestId?: string; timeout?: number } = {},
@@ -5106,6 +5150,30 @@ class DaemonConnectionImpl
     });
     if (payload.error || payload.agentId !== agentId)
       throw new Error(payload.error ?? "Unexpected queue");
+    return payload;
+  }
+
+  async withdrawQueuedMessage(agentId: string, messageId: string) {
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: { type: "agent.queue.withdraw.request", agentId, messageId },
+      responseType: "agent.queue.withdraw.response",
+    });
+    if (payload.agentId !== agentId || payload.messageId !== messageId || payload.error)
+      throw new Error(payload.error ?? "Unexpected queue response");
+    return payload;
+  }
+
+  async promoteQueuedMessage(
+    agentId: string,
+    messageId: string,
+    activeTurnBehavior: "steer" | "interrupt",
+  ) {
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: { type: "agent.queue.promote.request", agentId, messageId, activeTurnBehavior },
+      responseType: "agent.queue.promote.response",
+    });
+    if (payload.agentId !== agentId || payload.messageId !== messageId || payload.error)
+      throw new Error(payload.error ?? "Unexpected queue response");
     return payload;
   }
 
@@ -8971,6 +9039,7 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
     refreshAgent: (...args) => connection.refreshAgent(...args),
     fetchAgentTimeline: (...args) => connection.fetchAgentTimeline(...args),
     listAgentTimelinePrompts: (...args) => connection.listAgentTimelinePrompts(...args),
+    listAgentTimelineSearchText: (...args) => connection.listAgentTimelineSearchText(...args),
     managePiBackgroundTerminal: (...args) => connection.managePiBackgroundTerminal(...args),
     listProviderSubagents: (...args) => connection.listProviderSubagents(...args),
     fetchProviderSubagentTimeline: (...args) => connection.fetchProviderSubagentTimeline(...args),
@@ -8982,6 +9051,8 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
     admitQueuedMessage: (...args) => connection.admitQueuedMessage(...args),
     setChangeWatch: (...args) => connection.setChangeWatch(...args),
     listAgentQueue: (...args) => connection.listAgentQueue(...args),
+    withdrawQueuedMessage: (...args) => connection.withdrawQueuedMessage(...args),
+    promoteQueuedMessage: (...args) => connection.promoteQueuedMessage(...args),
     reopenAgentQueue: (...args) => connection.reopenAgentQueue(...args),
     getMessageDelivery: (...args) => connection.getMessageDelivery(...args),
     sendAgentMessage: (...args) => connection.sendAgentMessage(...args),

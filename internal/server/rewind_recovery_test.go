@@ -342,3 +342,44 @@ func TestP30RefusalAndTimeout(t *testing.T) {
 		t.Log(out, got)
 	}
 }
+
+func TestP30QueueFencedMutations(t *testing.T) {
+	s := newAgentCreateTestServer(t)
+	rec := idleTestAgentRecord(idleTestWorkspace(t, s, t.TempDir()), "target", "mock", time.Now())
+	rec.ManualTitleSet = true
+	p := &p30Session{}
+	p.status = "running"
+	p.SeedTimeline([]sdk.TimelineEntry{{Seq: 1, Item: sdk.TimelineItem{Type: "user_message", MessageID: "m1", Text: "prior"}}})
+	idleTestRegister(t, s, rec, p)
+	ctx, a, b := queueClients(t, s)
+	for i, id := range []string{"one", "two"} {
+		if out := localRequest(t, ctx, a, "agent.queue.admit.request", queueRequest(id, id)); out["seq"] != float64(i+1) {
+			t.Fatal(out)
+		}
+	}
+	// Simulate restart between recording an uncertain rewind and pausing the queue.
+	if _, updated, err := s.store.UpdateAgent(rec.ID, func(current *store.AgentRecord) bool {
+		current.Rewind = &store.RewindAttempt{ID: "pending", Conversation: "unknown"}
+		return true
+	}); err != nil || !updated {
+		t.Fatal("record rewind", err)
+	}
+	for _, op := range []string{"promote", "withdraw"} {
+		req := map[string]any{"agentId": "target", "requestId": op, "messageId": "two"}
+		if op == "promote" {
+			req["activeTurnBehavior"] = "interrupt"
+		} else {
+			req["messageId"] = "one"
+		}
+		if got := localRequest(t, ctx, b, "agent.queue."+op+".request", req); got["error"] == nil {
+			t.Errorf("%s succeeded during reconciliation", op)
+		}
+	}
+	if err := s.store.ClaimQueuedPrompt("target", 1, s.epoch); err != store.ErrRewindPending {
+		t.Fatal("claim during rewind", err)
+	}
+	q, err := s.store.ReadAgentQueue("target")
+	if err != nil || len(q.Items) != 2 || q.Items[0].ID != "one" || len(p.promptedTexts()) != 0 {
+		t.Fatal("fenced queue changed", err)
+	}
+}
