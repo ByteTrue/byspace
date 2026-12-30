@@ -33,9 +33,12 @@ import { focusWithRetries } from "@/platform/web-focus";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/ui/tooltip";
 import { Shortcut } from "@/widgets/shortcut";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
-import { formatShortcut, type ShortcutKey } from "@/lib/format-shortcut";
+import { formatShortcut } from "@/lib/format-shortcut";
 import { getShortcutOs } from "@/lib/shortcut-platform";
 import type { MessageInputKeyboardActionKind } from "@/keyboard/actions";
+import type { SendShortcut } from "@/hooks/use-settings/storage";
+import { getComposerSendKeys } from "@/keyboard/composer-send-keys";
+import { hardwareKeyboardPresence, useHardwareKeyboardPresent } from "@/lib/keyboard-availability";
 import { isImeComposingKeyboardEvent } from "@/keyboard/ime";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
@@ -50,6 +53,7 @@ import {
 import { resolveSendTooltipLabel, resolveSubmitAccessibilityLabel } from "@/composer/input/labels";
 import {
   resolveComposerSurfacePresentation,
+  resolveMessageInputEnterAction,
   runAlternateSendAction,
   runDefaultSendAction,
   runMessageInputKeyboardAction,
@@ -65,8 +69,6 @@ import { keepFocusElsewhere } from "@/platform/menu-focus";
 import { InputGroup } from "@/ui/input-group";
 
 type ShortcutChord = NonNullable<React.ComponentProps<typeof Shortcut>["chord"]>;
-
-const DEFAULT_SEND_KEYS: ShortcutKey[][] = [["Enter"]];
 
 export interface AttachmentMenuItem {
   id: string;
@@ -130,6 +132,7 @@ export interface MessageInputProps {
    *  running. "interrupt" and "steer" send immediately, "queue" queues. Required so the default
    *  lives only in DEFAULT_APP_SETTINGS. */
   defaultSendBehavior: "interrupt" | "steer" | "queue";
+  sendShortcut: SendShortcut;
   /** Callback for queue button when agent is running */
   onQueue?: (payload: MessagePayload) => void;
   /** Optional handler used when submit button is in loading state. */
@@ -305,7 +308,7 @@ function SendButtonContent({
 interface DesktopKeyPressContext {
   onKeyPressCallback: ((event: ComposerKeyPressEvent) => boolean) | undefined;
   input: ComposerKeyPressEvent["input"];
-  submitOnEnter: boolean;
+  sendShortcut: SendShortcut;
   isAgentRunning: boolean;
   onQueue: ((payload: MessagePayload) => void) | undefined;
   isSubmitDisabled: boolean;
@@ -313,6 +316,7 @@ interface DesktopKeyPressContext {
   disabled: boolean;
   canQueueWhileSending: boolean;
   defaultSendBehavior: MessageInputProps["defaultSendBehavior"];
+  beforeShortcutSend: (() => void) | undefined;
   handleAlternateSendAction: () => void;
   handleDefaultSendAction: () => void;
 }
@@ -348,17 +352,22 @@ function handleDesktopKeyPressImpl(
     if (handled) return;
   }
 
-  const { shiftKey, metaKey, ctrlKey } = event.nativeEvent;
-
-  if (event.nativeEvent.key !== "Enter") return;
-  if (shiftKey) return;
-
-  if (ctx.disabled) return;
+  const { key, shiftKey, metaKey, ctrlKey, repeat } = event.nativeEvent;
+  if (key !== "Enter" || ctx.disabled) return;
   const canQueue = ctx.isAgentRunning && Boolean(ctx.onQueue);
-  const alternate = (metaKey || ctrlKey) && canQueue;
-  // On compact layouts plain Enter inserts a newline. Keep the alternate
-  // action reachable from a hardware keyboard while a turn is running.
-  if (!ctx.submitOnEnter && !alternate) return;
+  const action = resolveMessageInputEnterAction({
+    sendShortcut: ctx.sendShortcut,
+    submitOnEnter: hardwareKeyboardPresence.getSnapshot(),
+    shiftKey,
+    modified: metaKey || ctrlKey,
+    canQueue,
+  });
+  if (!action) return;
+  if (repeat) {
+    event.preventDefault();
+    return;
+  }
+  const alternate = action === "alternate-send";
   // A running turn can appear before the previous send is acknowledged. Only
   // the queue action is safe during that window, never a second dispatch.
   if (ctx.isSubmitDisabled || ctx.isSubmitLoading) {
@@ -370,6 +379,7 @@ function handleDesktopKeyPressImpl(
     if (ctx.input.text.trimStart().startsWith("/")) return;
   }
   event.preventDefault();
+  ctx.beforeShortcutSend?.();
   if (alternate) ctx.handleAlternateSendAction();
   else ctx.handleDefaultSendAction();
 }
@@ -1120,18 +1130,26 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       [onSelectionChangeCallback],
     );
 
-    const shouldSubmitOnEnter = !isCompact;
+    const hasHardwareKeyboard = useHardwareKeyboardPresent();
+    const { sendShortcut } = props;
 
     const handleDesktopKeyPress = useCallback(
       (event: WebTextInputKeyPressEvent) => {
+        if (
+          composing ||
+          event.defaultPrevented ||
+          event.currentTarget.ownerDocument.activeElement !== event.currentTarget
+        ) {
+          return;
+        }
         handleDesktopKeyPressImpl(event, {
-          onKeyPressCallback,
+          onKeyPressCallback: editor ? undefined : onKeyPressCallback,
           input: getComposerInputSnapshot(
-            textInputRef.current,
+            editor ? editorRef.current : textInputRef.current,
             valueRef.current,
             selectionRef.current,
           ),
-          submitOnEnter: shouldSubmitOnEnter,
+          sendShortcut,
           isAgentRunning,
           onQueue,
           canQueueWhileSending,
@@ -1139,13 +1157,17 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           isSubmitDisabled,
           isSubmitLoading,
           disabled,
+          beforeShortcutSend: editor ? closeEditor : undefined,
           handleAlternateSendAction,
           handleDefaultSendAction,
         });
       },
       [
+        closeEditor,
+        composing,
+        editor,
         onKeyPressCallback,
-        shouldSubmitOnEnter,
+        sendShortcut,
         isAgentRunning,
         onQueue,
         canQueueWhileSending,
@@ -1322,7 +1344,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           submitLabel={submitLabel}
           submitButtonTestID={submitButtonTestID}
           buttonIconSize={buttonIconSize}
-          sendKeys={DEFAULT_SEND_KEYS}
+          sendKeys={hasHardwareKeyboard ? getComposerSendKeys(sendShortcut) : null}
           sendTooltipLabel={sendTooltipLabel}
         />
       ),
@@ -1343,6 +1365,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         submitButtonTestID,
         buttonIconSize,
         sendTooltipLabel,
+        hasHardwareKeyboard,
+        sendShortcut,
       ],
     );
     return (
@@ -1410,6 +1434,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             disabled={disabled}
             onClose={closeEditor}
             onChange={syncEditor}
+            onKeyDown={handleDesktopKeyPress}
             onSelectionChange={syncSelection}
             composing={composing}
             onComposing={setComposing}

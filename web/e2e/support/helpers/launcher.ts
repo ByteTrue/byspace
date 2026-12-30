@@ -73,7 +73,7 @@ export async function openNewTabMenuWithShortcut(page: Page): Promise<void> {
 
 export async function pressDirectNewTabShortcut(page: Page, key: string): Promise<void> {
   const modifier = process.platform === "darwin" ? "Meta" : "Control";
-  await page.keyboard.press(`${modifier}+Shift+${key}`);
+  await page.keyboard.press(key === "t" ? `${modifier}+j` : `${modifier}+Shift+${key}`);
 }
 
 // ─── Tab bar assertions ───────────────────────────────────────────────────

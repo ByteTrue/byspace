@@ -33,7 +33,7 @@ test("Chat and Tools & skills show the complete consequence beside each control"
 
     const send = page.getByRole("combobox", { name: /^Default send:/ });
     await expect(send).toBeVisible();
-    const shortcut = page.getByText(/Command\/Ctrl\+Enter queues\./);
+    const shortcut = page.getByText(/sending a message steers the active turn\./);
     await expectReadable(shortcut, send);
     // A short viewport can flip the menu above the trigger, over the shortcut.
     await page.setViewportSize({ width: 390, height: 340 });
@@ -48,7 +48,7 @@ test("Chat and Tools & skills show the complete consequence beside each control"
     const menuTop = await options.evaluate((list) => list.getBoundingClientRect().top);
     expect(menuTop).toBeGreaterThanOrEqual(hintBottom);
     await page.getByRole("option", { name: "Queue", exact: true }).tap();
-    await expectReadable(page.getByText(/Command\/Ctrl\+Enter submits\.$/), send);
+    await expectReadable(page.getByText(/sending a message adds it to the queue\.$/), send);
     await page.setViewportSize({ width: 390, height: 844 });
     await goBackInSettings(page);
     await openSettingsHostSection(page, getServerId(), "tools");
@@ -92,7 +92,7 @@ for (const [width, height, rootSize] of [
       await openCompactSettings(page, new URL(page.url()).pathname);
       await openSettingsSection(page, "chat");
       const send = page.getByRole("combobox", { name: /^Default send:/ });
-      const shortcut = page.getByText(/Command\/Ctrl\+Enter queues\./);
+      const shortcut = page.getByText(/sending a message steers the active turn\./);
       await expect(send).toBeVisible();
       await page.setViewportSize({ width, height });
       await page.addStyleTag({
@@ -117,7 +117,7 @@ for (const [width, height, rootSize] of [
         .toBe(true);
       await expect(menu.getByRole("option")).toHaveCount(3);
       await page.getByRole("option", { name: "Queue", exact: true }).tap();
-      await expectReadable(page.getByText(/Command\/Ctrl\+Enter submits\.$/), send);
+      await expectReadable(page.getByText(/sending a message adds it to the queue\.$/), send);
     } finally {
       await workspace.cleanup();
     }

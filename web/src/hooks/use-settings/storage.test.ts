@@ -100,6 +100,27 @@ describe("loadAppSettingsFromStorage", () => {
     expect((await loadAppSettingsFromStorage(deps)).sidebarRowItems.services).toBe(false);
   });
 
+  it("stores the send shortcut independently from the running-turn behavior", async () => {
+    const deps = makeDeps({
+      storage: createInMemoryKeyValueStorage({
+        [APP_SETTINGS_KEY]: JSON.stringify({ sendBehavior: "queue" }),
+      }),
+    });
+    const queryClient = new QueryClient();
+
+    expect((await loadAppSettingsFromStorage(deps)).sendShortcut).toBe("enter");
+    await saveAppSettings({ queryClient, updates: { sendShortcut: "mod-enter" }, deps });
+    expect(await loadAppSettingsFromStorage(deps)).toMatchObject({
+      sendShortcut: "mod-enter",
+      sendBehavior: "queue",
+    });
+    await saveAppSettings({ queryClient, updates: { sendBehavior: "interrupt" }, deps });
+    expect(await loadAppSettingsFromStorage(deps)).toMatchObject({
+      sendShortcut: "mod-enter",
+      sendBehavior: "interrupt",
+    });
+  });
+
   it("preserves an explicit interrupt send behavior", async () => {
     const deps = makeDeps({
       storage: createInMemoryKeyValueStorage({

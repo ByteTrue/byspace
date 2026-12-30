@@ -13,6 +13,9 @@ import {
   buildKeyboardShortcutHelpSections,
 } from "@/keyboard/keyboard-shortcuts";
 import { filterShortcutHelpSections } from "@/keyboard/shortcut-help-search";
+import { getComposerSendKeys } from "@/keyboard/composer-send-keys";
+import { useHardwareKeyboardPresent } from "@/lib/keyboard-availability";
+import { useAppSettings } from "@/hooks/use-settings";
 import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-overrides";
 
 export function KeyboardShortcutsDialog() {
@@ -24,13 +27,26 @@ export function KeyboardShortcutsDialog() {
   const shortcutOs = getShortcutOs();
   const isMac = shortcutOs === "mac";
   const { overrides } = useKeyboardShortcutOverrides();
+  const { settings } = useAppSettings();
+  const hardwareKeyboardPresent = useHardwareKeyboardPresent();
+  const { sendShortcut } = settings;
   // Effective bindings, so a shortcut the user unassigned lists no keys here
   // instead of advertising a default that no longer fires.
   const bindings = useMemo(() => buildEffectiveBindings(overrides), [overrides]);
-  const sections = useMemo(
-    () => buildKeyboardShortcutHelpSections({ isMac }, bindings),
-    [bindings, isMac],
-  );
+  const sections = useMemo(() => {
+    const help = buildKeyboardShortcutHelpSections({ isMac }, bindings);
+    if (hardwareKeyboardPresent) {
+      help
+        .find((section) => section.id === "agent-input")
+        ?.rows.unshift({
+          id: "message-input-send",
+          label: "Send shortcut",
+          labelKey: "settings.general.sendShortcut.label",
+          chord: getComposerSendKeys(sendShortcut),
+        });
+    }
+    return help;
+  }, [bindings, hardwareKeyboardPresent, isMac, sendShortcut]);
   const visibleSections = useMemo(
     () => filterShortcutHelpSections({ sections, query, translate: t, shortcutOs }),
     [query, sections, shortcutOs, t],

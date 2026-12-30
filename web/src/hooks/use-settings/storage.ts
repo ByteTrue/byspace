@@ -47,6 +47,7 @@ export function normalizeNotificationPreferences(value: unknown): NotificationPr
 export const APP_SETTINGS_QUERY_KEY = ["app-settings"];
 
 export type SendBehavior = ActiveTurnBehavior | "queue";
+export type SendShortcut = "enter" | "mod-enter";
 export type ReleaseChannel = "stable" | "beta";
 export type ServiceUrlBehavior = "ask" | "in-app" | "external";
 export type PullRequestOpenLocation = "main" | "side" | "explorer";
@@ -115,6 +116,7 @@ export interface AppSettings {
   terminalAppearance: TerminalAppearance;
   language: AppLanguage;
   sendBehavior: SendBehavior;
+  sendShortcut: SendShortcut;
   serviceUrlBehavior: ServiceUrlBehavior;
   terminalScrollbackLines: number;
   uiFontFamily: string; // "" = platform default UI stack
@@ -174,6 +176,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   terminalAppearance: "match",
   language: "system",
   sendBehavior: "steer",
+  sendShortcut: "enter",
   serviceUrlBehavior: "ask",
   terminalScrollbackLines: DEFAULT_TERMINAL_SCROLLBACK_LINES,
   uiFontFamily: "",
@@ -233,6 +236,7 @@ const StoredAppSettingsSchema = z
     terminalAppearance: z.enum(["match", "dark", "light"]).catch("match"),
     language: z.enum(["system", "en", "zh-CN"]).catch("system"),
     sendBehavior: z.enum(["interrupt", "steer", "queue"]).catch("steer"),
+    sendShortcut: z.enum(["enter", "mod-enter"]).catch("enter"),
     serviceUrlBehavior: z.enum(["ask", "in-app", "external"]).catch("ask"),
     terminalScrollbackLines: clampedNumber(
       MIN_TERMINAL_SCROLLBACK_LINES,

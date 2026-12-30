@@ -2905,12 +2905,26 @@ export const zhCN: TranslationResources = {
         success: "浏览器数据已清除。",
         error: "无法清除浏览器数据。",
       },
+      sendShortcut: {
+        label: "发送快捷键",
+        options: { enter: "Enter", "mod-enter": "{{modifier}}+Enter" },
+      },
       defaultSend: {
         label: "默认发送",
         descriptions: {
           interrupt: "Agent 运行时，Enter 会中断。Command/Ctrl+Enter 会排队。",
           steer: "Agent 运行时，Enter 会引导当前回合。Command/Ctrl+Enter 会排队。",
           queue: "Agent 运行时，Enter 会排队。Command/Ctrl+Enter 会提交。",
+        },
+        commandEnterDescriptions: {
+          interrupt: "Agent 运行时，{{modifier}}+Enter 会中断，Enter 会换行。",
+          steer: "Agent 运行时，{{modifier}}+Enter 会引导当前回合，Enter 会换行。",
+          queue: "Agent 运行时，{{modifier}}+Enter 会排队，Enter 会换行。",
+        },
+        touchDescriptions: {
+          interrupt: "Agent 运行时，发送消息会中断当前回合。",
+          steer: "Agent 运行时，发送消息会引导当前回合。",
+          queue: "Agent 运行时，发送的消息会加入队列。",
         },
         options: {
           interrupt: "中断",

@@ -21,7 +21,7 @@ import {
 import { getShortcutOs } from "@/lib/shortcut-platform";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-overrides";
-import { keyboardShortcutsAvailable } from "@/lib/keyboard-availability";
+import { hardwareKeyboardPresence } from "@/lib/keyboard-availability";
 import { isImeComposingKeyboardEvent } from "@/keyboard/ime";
 import { buildOpenProjectRoute } from "@/utils/host-routes";
 import { hasActiveWebOverlay } from "@/lib/overlay-root";
@@ -55,7 +55,6 @@ export function useKeyboardShortcuts({
   const resetModifiers = useKeyboardShortcutsStore((s) => s.resetModifiers);
   const { overrides } = useKeyboardShortcutOverrides();
   const bindings = useMemo(() => buildEffectiveBindings(overrides), [overrides]);
-  const shortcutsAvailable = keyboardShortcutsAvailable(isMobile);
   const isMac = getShortcutOs() === "mac";
   const chordStateRef = useRef<ChordState>({
     candidateIndices: [],
@@ -75,7 +74,6 @@ export function useKeyboardShortcuts({
 
   useEffect(() => {
     if (!enabled) return;
-    if (!shortcutsAvailable) return;
 
     // Only the modifier that actually performs the workspace-index jump on this
     // runtime should reveal the sidebar number badges (Alt on web, Cmd on
@@ -262,7 +260,7 @@ export function useKeyboardShortcuts({
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!shouldHandle()) {
+      if (!shouldHandle() || !hardwareKeyboardPresence.getSnapshot()) {
         return;
       }
 
@@ -322,12 +320,14 @@ export function useKeyboardShortcuts({
       resetModifiers();
     };
 
+    const stopObservingKeyboard = hardwareKeyboardPresence.subscribe(() => undefined);
     window.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("keyup", handleKeyUp, true);
     window.addEventListener("blur", handleBlurOrHide);
     document.addEventListener("visibilitychange", handleBlurOrHide);
 
     return () => {
+      stopObservingKeyboard();
       if (chordStateRef.current.timeoutId !== null) {
         clearTimeout(chordStateRef.current.timeoutId);
         chordStateRef.current = {
@@ -355,7 +355,6 @@ export function useKeyboardShortcuts({
     pathname,
     resetModifiers,
     router,
-    shortcutsAvailable,
     toggleAgentList,
     toggleBothSidebars,
   ]);

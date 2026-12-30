@@ -67,7 +67,6 @@ import {
   useAppSettings,
   parseTerminalScrollbackLines,
   type AppSettings,
-  type SendBehavior,
 } from "@/hooks/use-settings";
 import { useHosts } from "@/runtime/host-runtime";
 import {
@@ -85,6 +84,7 @@ import { Button } from "@/ui/button";
 import { CommunityLinks } from "@/screens/community-links";
 import { WebPushSection } from "@/settings/web-push-section";
 import { NotificationsSection } from "@/settings/notifications-section";
+import { SendingSection } from "@/settings/sending-section";
 import { KeyboardShortcutsSection } from "@/settings/keyboard-shortcuts-section";
 import { HostDetailPage, HostsSection } from "@/settings/device-hosts-page";
 import { RetainedPanel } from "@/widgets/retained-panel";
@@ -218,14 +218,6 @@ function renderHostSettingsContent(view: Extract<SettingsView, { kind: "host" }>
 // Trigger + sidebar style helpers
 // ---------------------------------------------------------------------------
 
-function getSendBehaviorOptions(t: TFunction) {
-  return [
-    { value: "interrupt" as const, label: t("settings.general.defaultSend.options.interrupt") },
-    { value: "steer" as const, label: t("settings.general.defaultSend.options.steer") },
-    { value: "queue" as const, label: t("settings.general.defaultSend.options.queue") },
-  ];
-}
-
 function getActiveLocale(language: string | undefined): SupportedLocale {
   const parsed = parseAppLanguage(language);
   return parsed && parsed !== "system" ? parsed : "en";
@@ -277,74 +269,6 @@ function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps)
               {LANGUAGE_OPTIONS.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
                   {formatLanguageOptionLabel(option, activeLocale, t(option.labelKey))}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Item>
-      </ItemGroup>
-    </SettingsSection>
-  );
-}
-
-interface SendingSectionProps {
-  settings: AppSettings;
-  handleSendBehaviorChange: (behavior: SendBehavior) => void;
-}
-
-function SendingSection({ settings, handleSendBehaviorChange }: SendingSectionProps) {
-  const { t } = useTranslation();
-  const sendTrigger = useRef<HTMLButtonElement>(null);
-  const sendBehaviorOptions = useMemo(() => getSendBehaviorOptions(t), [t]);
-  const shortcut = useRef<HTMLParagraphElement>(null);
-  const [menuPadding, setMenuPadding] = useState({ top: 0, bottom: 8 });
-  const handleSendMenuOpenChange = useCallback((open: boolean) => {
-    const trigger = sendTrigger.current;
-    if (!open || !trigger) return;
-    // Reserve the shortcut above the trigger. Radix measures the actual menu
-    // and scrolls its viewport when the remaining space is too short.
-    if (trigger.getBoundingClientRect().bottom > window.innerHeight / 2) {
-      shortcut.current?.scrollIntoView({ block: "start" });
-    }
-    setMenuPadding({ top: trigger.getBoundingClientRect().top, bottom: 8 });
-  }, []);
-  const handleSendBehaviorValue = useCallback(
-    (value: string) => {
-      const option = sendBehaviorOptions.find((candidate) => candidate.value === value);
-      if (option) handleSendBehaviorChange(option.value);
-    },
-    [handleSendBehaviorChange, sendBehaviorOptions],
-  );
-  const selectedSendBehaviorLabel =
-    sendBehaviorOptions.find((option) => option.value === settings.sendBehavior)?.label ??
-    settings.sendBehavior;
-  const sendBehaviorDescriptionKey = `settings.general.defaultSend.descriptions.${settings.sendBehavior}`;
-
-  return (
-    <SettingsSection title={t("settings.general.sending")}>
-      <ItemGroup>
-        <Item variant="outline" className="items-end">
-          <ItemContent className="basis-lg">
-            <ItemTitle>{t("settings.general.defaultSend.label")}</ItemTitle>
-            <ItemDescription ref={shortcut} className="line-clamp-none">
-              {t(sendBehaviorDescriptionKey)}
-            </ItemDescription>
-          </ItemContent>
-          <Select
-            value={settings.sendBehavior}
-            onValueChange={handleSendBehaviorValue}
-            onOpenChange={handleSendMenuOpenChange}
-          >
-            <SelectTrigger
-              ref={sendTrigger}
-              aria-label={`${t("settings.general.defaultSend.label")}: ${selectedSendBehaviorLabel}`}
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper" align="start" collisionPadding={menuPadding}>
-              {sendBehaviorOptions.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -872,7 +796,6 @@ interface SettingsContentInput {
   onSelectHost: (serverId: string) => void;
   onAddHost: () => void;
   onLanguageChange: (language: AppLanguage) => void;
-  onSendBehaviorChange: (behavior: SendBehavior) => void;
   onVimKeybindingsChange: (value: boolean) => void;
   onTerminalScrollbackLinesChange: (value: number) => void;
 }
@@ -887,7 +810,6 @@ function renderSettingsContent({
   onSelectHost,
   onAddHost,
   onLanguageChange,
-  onSendBehaviorChange,
   onVimKeybindingsChange,
   onTerminalScrollbackLinesChange,
 }: SettingsContentInput): ReactNode {
@@ -937,7 +859,7 @@ function renderSettingsContent({
       case "chat":
         return (
           <>
-            <SendingSection settings={settings} handleSendBehaviorChange={onSendBehaviorChange} />
+            <SendingSection />
             <ChatSection />
             <EditorSection
               settings={settings}
@@ -1080,13 +1002,6 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
       orderedHosts: sortedHosts,
     });
   }, [activeView, selectedSettingsHostServerId, localServerId, hosts, sortedHosts]);
-
-  const handleSendBehaviorChange = useCallback(
-    (behavior: SendBehavior) => {
-      void updateSettings({ sendBehavior: behavior });
-    },
-    [updateSettings],
-  );
 
   const handleLanguageChange = useCallback(
     (language: AppLanguage) => {
@@ -1272,7 +1187,6 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
     onSelectHost: handleOpenDeviceHostSettings,
     onAddHost: handleAddHost,
     onLanguageChange: handleLanguageChange,
-    onSendBehaviorChange: handleSendBehaviorChange,
     onVimKeybindingsChange: handleVimKeybindingsChange,
     onTerminalScrollbackLinesChange: handleTerminalScrollbackLinesChange,
   });
