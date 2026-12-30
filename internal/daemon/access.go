@@ -112,6 +112,7 @@ type accessData struct {
 // worker, access changes and observations are serialized; never publish a
 // change, including consuming an invite, before its durable replacement.
 type access struct {
+	mcp                 mcpService
 	heartbeatSeq        int
 	heartbeatEpoch      string
 	scheduleDue         map[string]time.Time
