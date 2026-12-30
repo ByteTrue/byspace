@@ -1,0 +1,244 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ByteTrue/byspace/internal/config"
+	"github.com/ByteTrue/byspace/internal/daemon"
+	"github.com/ByteTrue/byspace/internal/local"
+)
+
+type result = map[string]any
+
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) == 0 || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
+		_, err := io.WriteString(stdout, usage)
+		return err
+	}
+	if len(args) == 2 && (args[0] == "__worker" || args[0] == "__supervise") {
+		home, err := local.Home(args[1])
+		if err != nil {
+			return err
+		}
+		if err := local.Prepare(home); err != nil {
+			return err
+		}
+		switch args[0] {
+		case "__worker":
+			return daemon.ServeWorker(ctx, home, os.Stdin, stdout)
+		case "__supervise":
+			return daemon.Supervise(ctx, home, false, stdout)
+		}
+	}
+	opt, err := parse(args)
+	var out result
+	if err == nil {
+		out, err = run(ctx, opt, stdout)
+	}
+	if err != nil {
+		if !opt.json {
+			return err
+		}
+		code, message, ok := strings.Cut(err.Error(), ": ")
+		if !ok || strings.ContainsAny(code, " /\\") {
+			code, message = "COMMAND_FAILED", err.Error()
+		}
+		b, _ := json.Marshal(result{"code": code, "message": message})
+		return errors.New(string(b))
+	}
+	if out == nil {
+		return nil
+	}
+	return printResult(stdout, opt, out)
+}
+
+type options struct {
+	force           bool
+	setup           map[string]string
+	literal         bool
+	home, host, cmd string
+	args            []string
+	json            bool
+	timeout         time.Duration
+}
+
+func parse(args []string) (options, error) {
+	o := options{setup: map[string]string{}}
+	for len(args) > 0 {
+		a := args[0]
+		args = args[1:]
+		switch a {
+		case "--listen", "--port", "--voice", "--hostnames", "--allowed-hosts":
+			if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+				return o, fmt.Errorf("INVALID_OPTIONS: %s requires a value", a)
+			}
+			o.setup[a] = args[0]
+			args = args[1:]
+		case "--relay", "--no-relay", "--no-mcp", "--foreground", "--no-inject-mcp", "--web-ui", "--no-web-ui", "--relay-use-tls":
+			o.setup[a] = "true"
+		case "--force":
+			o.force = true
+		case "--string":
+			o.literal = true
+		case "--json":
+			o.json = true
+		case "--timeout":
+			if len(args) == 0 {
+				return o, errors.New("INVALID_TIMEOUT: expected seconds")
+			}
+			seconds, err := strconv.ParseFloat(args[0], 64)
+			o.timeout = time.Duration(seconds * float64(time.Second))
+			if err != nil || o.timeout <= 0 {
+				return o, errors.New("INVALID_TIMEOUT: expected positive seconds")
+			}
+			args = args[1:]
+		case "--home", "--host":
+			if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+				return o, fmt.Errorf("TARGET_INVALID: %s requires a non-empty value", a)
+			}
+			if a == "--host" {
+				o.host = args[0]
+			} else {
+				o.home = args[0]
+			}
+			args = args[1:]
+		default:
+			if strings.HasPrefix(a, "-") {
+				return o, fmt.Errorf("INVALID_OPTIONS: unknown option %s", a)
+			}
+			o.args = append(o.args, a)
+		}
+	}
+	nested := len(o.args) > 0 && o.args[0] == "daemon"
+	if nested {
+		o.args = o.args[1:]
+	}
+	if len(o.args) > 0 {
+		o.cmd, o.args = o.args[0], o.args[1:]
+	}
+	if o.force && o.cmd != "stop" {
+		return o, errors.New("INVALID_OPTIONS: --force requires daemon stop")
+	}
+	if o.cmd == "run" && !nested {
+		return o, errors.New("INVALID_OPTIONS: use byspace daemon run for foreground deployment")
+	}
+	if o.cmd != "onboard" && len(o.setup) > 0 {
+		return o, errors.New("REMOVED_LAUNCH_OPTION: use byspace daemon config set or byspace daemon run")
+	}
+	if o.home == "" && o.host == "" {
+		o.home = os.Getenv("BYSPACE_HOME")
+		if o.cmd != "config" && o.cmd != "onboard" && o.cmd != "start" && o.cmd != "run" {
+			o.host = os.Getenv("BYSPACE_HOST")
+		}
+	}
+	if o.host != "" {
+		if o.home != "" {
+			return o, errors.New("TARGET_AMBIGUOUS: Choose either --home or --host, not both")
+		}
+		return o, errors.New("LOCAL_OPERATION: use --home for local lifecycle management")
+	}
+	if o.home == "" {
+		root, err := os.UserHomeDir()
+		if err != nil {
+			return o, err
+		}
+		o.home = filepath.Join(root, ".byspace")
+	}
+	if o.timeout == 0 {
+		o.timeout = 15 * time.Second
+		if o.cmd == "start" || o.cmd == "onboard" || o.cmd == "restart" {
+			o.timeout = 10 * time.Minute
+		}
+	}
+	home, err := local.Home(o.home)
+	o.home = home
+	return o, err
+}
+
+func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
+	if o.cmd == "run" && len(o.args) == 0 {
+		if err := config.Ensure(o.home); err != nil {
+			return nil, err
+		}
+		probe, cancel := context.WithTimeout(ctx, o.timeout)
+		defer cancel()
+		current, err := daemon.Status(probe, o.home)
+		if err != nil {
+			return nil, err
+		}
+		if current["localDaemon"] == "running" {
+			return result{"action": "already_running", "pid": current["pid"]}, nil
+		}
+		if err := daemon.Supervise(ctx, o.home, true, stdout); err != nil {
+			return nil, err
+		}
+		return result{"action": "exited", "pid": os.Getpid()}, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, o.timeout)
+	defer cancel()
+	if o.cmd != "config" && len(o.args) > 0 {
+		return nil, errors.New("INVALID_OPTIONS: unexpected arguments")
+	}
+	switch o.cmd {
+	case "onboard":
+		return onboard(ctx, o, stdout)
+	case "status":
+		return daemon.Status(ctx, o.home)
+	case "start":
+		return daemon.Start(ctx, o.home)
+	case "restart":
+		return daemon.Restart(ctx, o.home)
+	case "reload":
+		return daemon.Reload(ctx, o.home, false)
+	case "stop":
+		return daemon.Stop(ctx, o.home, o.force)
+	case "config":
+		if len(o.args) == 2 && o.args[0] == "unset" {
+			if err := config.Edit(o.home, func(doc config.Document) error { return doc.Set(o.args[1], nil, true) }); err != nil {
+				return nil, err
+			}
+			return daemon.Reload(ctx, o.home, true)
+		}
+		if len(o.args) == 3 && o.args[0] == "set" {
+			raw := o.args[2]
+			var v any
+			if o.literal || json.Unmarshal([]byte(raw), &v) != nil {
+				v = raw
+			}
+			if err := config.Edit(o.home, func(doc config.Document) error { return doc.Set(o.args[1], v, false) }); err != nil {
+				return nil, err
+			}
+			return daemon.Reload(ctx, o.home, true)
+		}
+		doc, err := config.Read(o.home)
+		if err != nil {
+			return nil, err
+		}
+		if len(o.args) >= 1 && len(o.args) <= 2 && o.args[0] == "get" {
+			key := ""
+			if len(o.args) > 1 {
+				key = o.args[1]
+			}
+			v, set := doc.Get(key)
+			data := result{"source": "configured", "path": nil, "set": set}
+			if key != "" {
+				data["path"] = key
+			}
+			if set {
+				data["value"] = config.Redact(key, v)
+			}
+			return data, nil
+		}
+	}
+	return nil, errors.New("INVALID_OPTIONS: invalid BySpace command or arguments")
+}

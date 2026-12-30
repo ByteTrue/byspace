@@ -1,0 +1,173 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/ByteTrue/byspace/internal/config"
+	"github.com/ByteTrue/byspace/internal/local"
+	"github.com/ByteTrue/byspace/internal/web"
+)
+
+func call(ctx context.Context, home, action string) (result, error) {
+	c, err := local.Dial(ctx, home)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer c.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		c.SetDeadline(deadline)
+	}
+	if err := json.NewEncoder(c).Encode(request{home, action}); err != nil {
+		return nil, err
+	}
+	var data result
+	if err := json.NewDecoder(c).Decode(&data); err != nil {
+		return nil, err
+	}
+	if message, ok := data["error"].(string); ok {
+		return nil, errors.New(message)
+	}
+	return data, nil
+}
+
+func Status(ctx context.Context, home string) (result, error) {
+	d, configErr := config.Read(home)
+	data, err := call(ctx, home, "status")
+	if err != nil {
+		return nil, err
+	}
+	if data == nil {
+		data = result{"localDaemon": "stopped", "connectedDaemon": "not_probed", "pid": nil, "listen": nil}
+	}
+	if configErr == nil {
+		data["configuredListen"] = d.Listen()
+	} else {
+		data["configurationError"] = configErr.Error()
+		data["configuredListen"] = nil
+	}
+	data["home"] = home
+	data["logPath"] = filepath.Join(home, "daemon.log")
+	return data, nil
+}
+
+func Stop(ctx context.Context, home string, force bool) (result, error) {
+	action := "stop"
+	if force {
+		action = "stop_force"
+	}
+	data, err := call(ctx, home, action)
+	if err != nil {
+		return nil, err
+	}
+	if data == nil {
+		data = result{"action": "not_running", "pid": nil, "forced": false, "usedLifecycleRpc": false}
+	}
+	data["home"] = home
+	return data, nil
+}
+
+func Start(ctx context.Context, home string) (result, error) {
+	if err := local.Prepare(home); err != nil {
+		return nil, err
+	}
+	lock, err := local.Lock(home, "start.lock", true)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+	current, err := call(ctx, home, "status")
+	if err != nil {
+		return nil, err
+	}
+	if current != nil {
+		return launchResult(home, current, "already_running"), nil
+	}
+	log, err := local.Open(home, "daemon.log")
+	if err != nil {
+		return nil, err
+	}
+	defer log.Close()
+	if err = config.Ensure(home); err == nil {
+		var live *config.Live
+		live, err = config.Load(home, false)
+		if err == nil && live.WebEnabled() {
+			_, err = web.Handler()
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(log, err)
+		return nil, fmt.Errorf("DAEMON_START_FAILED: %w. Logs: %s", err, log.Name())
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(exe, "__supervise", home)
+	cmd.Stdout, cmd.Stderr = log, log
+	local.Detach(cmd)
+	if err = cmd.Start(); err != nil {
+		return nil, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	ticker := time.NewTicker(30 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("DAEMON_NOT_READY: %w. Logs: %s", ctx.Err(), log.Name())
+		case err := <-done:
+			return nil, fmt.Errorf("DAEMON_START_FAILED: %v. Logs: %s", err, log.Name())
+		case <-ticker.C:
+			if status, err := call(ctx, home, "status"); err == nil && status != nil {
+				return launchResult(home, status, "started"), nil
+			}
+		}
+	}
+}
+
+func launchResult(home string, status result, action string) result {
+	return result{"home": home, "action": action, "pid": status["pid"], "listen": status["listen"], "logPath": filepath.Join(home, "daemon.log")}
+}
+
+func Reload(ctx context.Context, home string, saved bool) (result, error) {
+	data, err := call(ctx, home, "reload")
+	if err != nil {
+		if saved {
+			return nil, fmt.Errorf("CONFIG_SAVED_RELOAD_FAILED: Saved; reload failed: %w", err)
+		}
+		return nil, err
+	}
+	if data == nil {
+		if !saved {
+			return nil, errors.New("DAEMON_NOT_RUNNING: daemon not running")
+		}
+		return result{"action": "saved", "applied": false, "message": "Saved; not applied to a running daemon", "nextCommand": fmt.Sprintf("byspace daemon start --home %q", home)}, nil
+	}
+	if saved {
+		data["action"] = "saved"
+	}
+	return data, nil
+}
+
+func Restart(ctx context.Context, home string) (result, error) {
+	data, err := call(ctx, home, "restart")
+	if err != nil {
+		return nil, fmt.Errorf("RESTART_NOT_CONFIRMED: %w", err)
+	}
+	if data == nil {
+		return nil, errors.New("DAEMON_NOT_RUNNING: daemon not running")
+	}
+	return data, nil
+}

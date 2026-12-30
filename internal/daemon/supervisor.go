@@ -1,0 +1,230 @@
+// Package daemon implements local lifecycle control. Only the supervisor
+// starts and stops workers. CLI commands never send signals to recorded PIDs.
+package daemon
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/ByteTrue/byspace/internal/local"
+)
+
+type result = map[string]any
+type worker struct {
+	cmd    *exec.Cmd
+	input  io.WriteCloser
+	output *json.Decoder
+	done   chan error
+}
+
+func spawn(home string, deployment bool) (*worker, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(exe, "__worker", home)
+	cmd.Stderr = os.Stderr
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		input.Close()
+		return nil, err
+	}
+	if err = cmd.Start(); err != nil {
+		return nil, err
+	}
+	w := &worker{cmd: cmd, input: input, output: json.NewDecoder(output), done: make(chan error, 1)}
+	go func() { w.done <- cmd.Wait(); close(w.done) }()
+	if err = json.NewEncoder(input).Encode(deployment); err != nil {
+		w.close()
+		return nil, err
+	}
+	return w, nil
+}
+
+func (w *worker) close() {
+	w.input.Close()
+	select {
+	case <-w.done:
+	case <-time.After(5 * time.Second):
+		w.cmd.Process.Kill() // Only the process handle returned by our own Start.
+		<-w.done
+	}
+}
+
+func (w *worker) call(command string) (result, error) {
+	if err := json.NewEncoder(w.input).Encode(command); err != nil {
+		return nil, err
+	}
+	var data result
+	err := w.output.Decode(&data)
+	return data, err
+}
+
+type request struct {
+	Home   string
+	Action string
+}
+
+func serveOwner(ctx context.Context, ln net.Listener, clients chan<- net.Conn) {
+	defer close(clients)
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		select {
+		case clients <- c:
+		case <-ctx.Done():
+			c.Close()
+			return
+		}
+	}
+}
+
+// Supervise keeps the installation lock across worker replacement. Control
+// requests are serialized so a second client cannot interleave two launches.
+func Supervise(ctx context.Context, home string, deployment bool, ready io.Writer) error {
+	lock, err := local.Lock(home, "daemon.lock", false)
+	if err != nil {
+		return fmt.Errorf("supervisor lock: %w", err)
+	}
+	defer lock.Close()
+	ln, err := local.Listen(home)
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	started := time.Now().UTC()
+	idPath := filepath.Join(home, "server-id")
+	id, err := os.ReadFile(idPath)
+	if os.IsNotExist(err) {
+		id = []byte(rand.Text())
+		err = os.WriteFile(idPath, id, 0600)
+	}
+	if err != nil {
+		return err
+	}
+	serverID := strings.TrimSpace(string(id))
+	if serverID == "" {
+		return errors.New("empty server-id")
+	}
+	var w *worker
+	launch := func() (result, error) {
+		next, err := spawn(home, deployment)
+		if err != nil {
+			return nil, err
+		}
+		status, err := next.call("status")
+		if err != nil {
+			next.close()
+			return nil, fmt.Errorf("daemon startup: %w", err)
+		}
+		w = next
+		fmt.Fprintf(ready, "Listening on %s (PID %d)\n", status["listen"], os.Getpid())
+		return status, nil
+	}
+	if _, err = launch(); err != nil {
+		return err
+	}
+	defer func() { w.close() }()
+	var lastCrash time.Time
+	clients := make(chan net.Conn)
+	go serveOwner(ctx, ln, clients)
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-w.done:
+			if ctx.Err() != nil {
+				return nil
+			}
+			if time.Since(lastCrash) < 10*time.Second {
+				return errors.New("worker repeatedly exited; refusing a restart loop")
+			}
+			lastCrash = time.Now()
+			fmt.Fprintln(ready, "Worker exited unexpectedly. Restarting.")
+			if _, err = launch(); err != nil {
+				return err
+			}
+		case c, ok := <-clients:
+			if !ok {
+				return errors.New("owner channel closed")
+			}
+			c.SetDeadline(time.Now().Add(10 * time.Second))
+			var req request
+			if err := json.NewDecoder(io.LimitReader(c, 4096)).Decode(&req); err != nil || req.Home != home {
+				c.Close()
+				continue
+			}
+			var data result
+			switch req.Action {
+			case "stop", "stop_force":
+				w.input.Close()
+				forced := false
+				select {
+				case <-w.done:
+				case <-time.After(5 * time.Second):
+					if req.Action != "stop_force" {
+						json.NewEncoder(c).Encode(result{"error": "STOP_NOT_CONFIRMED: worker still shutting down; use --force to permit cleanup"})
+						c.Close()
+						continue
+					}
+					forced = true
+					w.cmd.Process.Kill()
+					<-w.done
+				}
+				data = result{"action": "stopped", "forced": forced, "usedLifecycleRpc": true}
+			case "restart":
+				previous := w.cmd.Process.Pid
+				w.close()
+				var launchErr error
+				data, launchErr = launch()
+				if launchErr != nil {
+					json.NewEncoder(c).Encode(result{"error": "replacement worker did not become ready. See daemon.log"})
+					c.Close()
+					return launchErr
+				}
+				data["action"] = "restarted"
+				data["previousWorkerPid"] = previous
+				data["supervisorPid"] = os.Getpid()
+				fmt.Fprintf(ready, "Restarted worker PID %d on %s\n", w.cmd.Process.Pid, data["listen"])
+			case "status", "reload":
+				data, err = w.call(req.Action)
+				if err != nil {
+					// The worker may have crashed while the request was in flight. Do
+					// not replay a mutation; let the lifecycle loop observe its exit.
+					c.Close()
+					w.close()
+					continue
+				}
+			default:
+				c.Close()
+				continue
+			}
+			data["serverId"] = serverID
+			data["pid"] = os.Getpid()
+			data["startedAt"] = started
+			json.NewEncoder(c).Encode(data)
+			c.Close()
+			if req.Action == "stop" || req.Action == "stop_force" {
+				return nil
+			}
+		}
+	}
+}
