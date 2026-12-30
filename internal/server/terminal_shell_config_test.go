@@ -185,7 +185,7 @@ func TestEnsureTerminalSlotUsesConfiguredDefaultShell(t *testing.T) {
 	}
 }
 
-func TestRestorePersistedTerminalsUsesConfiguredDefaultShell(t *testing.T) {
+func TestStaleTabCannotLaunchConfiguredDefaultShell(t *testing.T) {
 	_, alternate := pickAlternateInstalledShell(t)
 	homeDir := t.TempDir()
 	cwd := t.TempDir()
@@ -202,21 +202,12 @@ func TestRestorePersistedTerminalsUsesConfiguredDefaultShell(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Startup restores automatically. Configure before startup so this tests
-	// the original shell, not a duplicate launch under the same ID.
 	if _, err := store.New(homeDir).SaveDaemonConfigChecked(map[string]any{"terminalDefaultShell": alternate}); err != nil {
 		t.Fatal(err)
 	}
 	srv := newIsolatedTestServer(t, homeDir)
 
-	srv.mu.Lock()
-	slot, ok := srv.terminalSlotsByID["term_restore_cfg"]
-	sess := srv.terminals[slot]
-	srv.mu.Unlock()
-	if !ok || sess == nil {
-		t.Fatal("restored terminal not registered")
-	}
-	if !strings.EqualFold(sess.Command(), alternate) {
-		t.Fatalf("restored terminal command = %q, want %q", sess.Command(), alternate)
+	if srv.queries().terminalSession("term_restore_cfg") != nil {
+		t.Fatal("stale tab was silently replaced with the configured shell")
 	}
 }

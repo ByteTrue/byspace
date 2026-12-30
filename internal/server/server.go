@@ -63,11 +63,12 @@ const (
 
 // Options configures the Go BySpace daemon server.
 type Options struct {
-	HomeDir      string
-	Version      string
-	WebUI        *webui.Handler
-	PiCommand    string
-	PiSessionDir string
+	TerminalWorkers *terminal.Workers
+	HomeDir         string
+	Version         string
+	WebUI           *webui.Handler
+	PiCommand       string
+	PiSessionDir    string
 	// ListenAddr is the address the daemon bound to; agents learn it as BYSPACE_HOST.
 	ListenAddr string
 	// RelayUseTLS marks the startup override relay as wss://. Set from --relay-use-tls.
@@ -384,6 +385,9 @@ type Server struct {
 	terminals             map[uint8]*terminal.Session
 	terminalSlotsByID     map[string]uint8
 	terminalStarting      [256]string
+	lostTerminals         []terminal.PersistedTerminalSession
+	terminalWorkers       *terminal.Workers
+	handoffTerminals      bool
 	terminalUsed          [256]bool
 	terminalDirectoryMu   sync.Mutex
 	pendingTerminalCloses map[string]*terminalClose
@@ -582,6 +586,7 @@ type Server struct {
 	// controlQueue holds the asks waiting for the owner, oldest first, and controlDraining reports
 	// whether a goroutine is handing them over. An ask is never turned away because another one is
 	// still waiting.
+	stopRequested   atomic.Bool
 	controlMu       sync.Mutex
 	controlQueue    []queuedControlRequest
 	controlDraining bool
@@ -1419,11 +1424,12 @@ func (s *Server) ensureTerminalSlot(slot uint8, sink frameSink) *terminal.Sessio
 		return nil
 	}
 	defer release()
-	created, err := s.startTerminalSession(terminal.StartOptions{
-		ID:      fmt.Sprintf("term_%d", slot),
-		Name:    fmt.Sprintf("Terminal %d", slot+1),
-		Cwd:     cwd,
-		Command: s.resolveTerminalCommand(""),
+	created, err := s.startUserTerminal(terminal.StartOptions{
+		ID:          fmt.Sprintf("term_%d", slot),
+		Name:        fmt.Sprintf("Terminal %d", slot+1),
+		Cwd:         cwd,
+		Command:     s.resolveTerminalCommand(""),
+		ActivityURL: s.terminalActivityURL(),
 	}, &slot)
 	if err != nil {
 		return nil
@@ -1434,15 +1440,14 @@ func (s *Server) ensureTerminalSlot(slot uint8, sink frameSink) *terminal.Sessio
 		_ = s.commands().killTerminal(created.ID)
 		return nil
 	}
-	binding.stop, _ = created.Subscribe(func(ev terminal.OutputEvent) {
-		select {
-		case <-binding.done:
-			return
-		default:
-		}
-		_ = s.sendTerminalFrame(context.Background(), binding, terminal.EncodeFrame(terminal.OpcodeOutput, slot, ev.Data))
-	})
+	s.subscribeTerminalOutput(context.Background(), binding, &terminalRestoreOptions{Mode: "live"})
 	close(binding.ready)
+	if binding.stop == nil {
+		s.releaseTerminalSubscriptions(sink, created.ID)
+		_ = s.commands().killTerminal(created.ID)
+		return nil
+	}
+	s.persistTerminalSessions()
 	s.watchTerminal(created)
 	return s.boundTerminal(sink, slot)
 }
@@ -5492,6 +5497,9 @@ type queuedControlRequest struct {
 // Reserve the FIFO position before sending the acknowledgement. The drainer waits for that
 // individual write, even when it was already delivering an earlier request.
 func (s *Server) requestControlAfterAck(req ControlRequest, acknowledge func()) {
+	if !req.Restart {
+		s.stopRequested.Store(true)
+	}
 	ready := make(chan struct{})
 	defer close(ready)
 	s.controlMu.Lock()

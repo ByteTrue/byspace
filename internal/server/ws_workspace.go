@@ -914,6 +914,9 @@ func (s *Server) handleListTerminals(ctx context.Context, sink frameSink, raw js
 		"terminals": list,
 		"requestId": req.RequestId,
 	}
+	if losses := s.terminalLosses([]terminalDirectorySubscription{{cwd: cwd, workspaceID: workspaceID}}, checker); len(losses) > 0 {
+		payload["lostTerminals"] = losses
+	}
 	if cwd != "" {
 		payload["cwd"] = cwd
 	}
@@ -991,14 +994,21 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 		return
 	}
 
+	s.subscribeTerminalOutput(ctx, binding, req.Restore)
+}
+
+// Both binary first-use and explicit subscriptions use the bounded sender.
+// A slow client must never block the worker's ordered reply reader.
+func (s *Server) subscribeTerminalOutput(ctx context.Context, binding *terminalBinding, restore *terminalRestoreOptions) {
+	sess, sink, slot := binding.sess, binding.sink, binding.slot
 	// Install the listener before sampling history. Queued revisions already
 	// covered by the sampled watermark are discarded by the single writer.
-	plan := planTerminalRestore(req.Restore)
+	plan := planTerminalRestore(restore)
 	buffer := newTerminalOutputBuffer()
 	unsubscribe, _ := sess.Subscribe(buffer.publish)
-	cursor, retained := s.terminalDeliveredRevision(sink, req.TerminalID)
+	cursor, retained := s.terminalDeliveredRevision(sink, sess.ID)
 	var gap *terminal.Resumption
-	if restoreResumes(req.Restore) && retained {
+	if restoreResumes(restore) && retained {
 		gap = sess.ResumeSince(cursor)
 	} else if plan.live {
 		gap = sess.ResumeSince(0)
@@ -1011,7 +1021,7 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 			return false
 		}
 		cursor = revision
-		s.markTerminalDelivered(sink, req.TerminalID, cursor)
+		s.markTerminalDelivered(sink, sess.ID, cursor)
 		if terminal.Opcode(frame[0]) == terminal.OpcodeSnapshot {
 			s.metrics.recordBinary("terminal_snapshot")
 		} else {
@@ -1021,7 +1031,7 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 	}
 	snapshot := func(sendCtx context.Context) bool {
 		frame, revision := sess.SnapshotFrame(slot, plan.scrollbackLines)
-		return deliver(sendCtx, frame, revision)
+		return len(frame) > 0 && deliver(sendCtx, frame, revision)
 	}
 	var restored bool
 	if gap == nil {

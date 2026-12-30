@@ -634,6 +634,8 @@ export const zhCN: TranslationResources = {
       findNext: "下一个匹配项",
       findClose: "关闭查找",
       hostDisconnected: "Host 未连接",
+      sessionLost: "无法验证“{{name}}”的终端会话。未重复执行命令。",
+      cleanupPending: "部分进程可能仍在运行。",
       unableToSubscribe: "无法订阅 Terminal",
       clipboardImageTooLarge: "剪贴板图片过大（最大 50 MiB）",
       clipboardReadFailed: "无法读取剪贴板图片",

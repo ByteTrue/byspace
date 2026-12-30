@@ -255,7 +255,15 @@ export const TerminalStateSchema = z.object({
     .optional(),
 });
 
+const LostTerminalSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  workspaceId: z.string(),
+  cleanupPending: z.boolean(),
+});
+
 const TerminalListResponsePayloadSchema = z.object({
+  lostTerminals: z.array(LostTerminalSchema).optional(),
   cwd: z.string().optional(),
   terminals: z.array(TerminalInfoSchema.partial({ cwd: true })),
   requestId: z.string(),
@@ -300,6 +308,7 @@ export const TerminalsChangedSchema = z.object({
   type: z.literal("terminals_changed"),
   payload: z.object({
     cwd: z.string(),
+    lostTerminals: z.array(LostTerminalSchema).optional(),
     terminals: z.array(TerminalInfoSchema.omit({ cwd: true })),
   }),
 });

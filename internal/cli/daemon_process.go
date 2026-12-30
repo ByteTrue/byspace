@@ -20,6 +20,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/selfupdate"
 	"github.com/ByteTrue/byspace/internal/server"
+	"github.com/ByteTrue/byspace/internal/terminal"
 	"github.com/ByteTrue/byspace/internal/tray"
 )
 
@@ -93,9 +94,21 @@ func runDaemonProcess(version string, args []string, stdout, stderr io.Writer, h
 	removePID := func() { removeOnce.Do(func() { daemon.RemovePID(resolvedHome, lock) }) }
 	defer removePID()
 
+	lock.ServerID, err = home.GetOrCreateServerID(resolvedHome)
+	if err != nil {
+		return err
+	}
+	if err = daemon.UpdatePIDLock(resolvedHome, lock, lock); err != nil {
+		return err
+	}
+	workers, err := terminal.NewWorkers(resolvedHome, startupExe, version, lock)
+	if err != nil {
+		return err
+	}
 	srv, err := server.New(server.Options{
-		HomeDir: resolvedHome,
-		Version: version,
+		TerminalWorkers: workers,
+		HomeDir:         resolvedHome,
+		Version:         version,
 		// Agents learn the address the daemon actually binds as BYSPACE_HOST, which for a unix
 		// socket or a wildcard bind is not what was passed on the command line.
 		ListenAddr:    mainListenAddr,
@@ -232,11 +245,14 @@ func runDaemonProcess(version string, args []string, stdout, stderr io.Writer, h
 		if !control.Restart {
 			return
 		}
+		if !daemon.Supervised() && workers.SameImage() {
+			srv.PrepareTerminalHandoff()
+		}
 		// A failed close leaves resources a successor would collide with, so do not hand off.
 		// Leave the pid lock and owner socket to the deferred cleanup and let the common exit
 		// path report the failure (under a service manager it keeps the exit clean so the
 		// manager does not start a replacement either).
-		if err := closeServer(); err != nil {
+		if err := closeServer(); err != nil || srv.StopRequested() {
 			return
 		}
 		// The pid lock and owner socket have to go before the replacement starts, or it fails the
@@ -256,7 +272,7 @@ func runDaemonProcess(version string, args []string, stdout, stderr io.Writer, h
 			restartArgs = withoutFlag(args, "addr")
 		}
 		if _, spawnErr := daemon.StartBackgroundReplacement(startupExe, srv.HomeDir(), restartArgs, myPID); spawnErr != nil {
-			handoffErr = fmt.Errorf("daemon restart: %w", spawnErr)
+			handoffErr = errors.Join(fmt.Errorf("daemon restart: %w", spawnErr), terminal.StopPending(resolvedHome))
 		}
 	}()
 

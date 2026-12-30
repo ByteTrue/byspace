@@ -120,10 +120,7 @@ func (r *mcpServerRuntime) mcpSendTerminalKeys(ctx context.Context, permissions 
 	}
 	keys, _ := input["keys"].(string)
 	literal := mcpBoolField(input, "literal")
-	preamble := ""
-	if sess.VT() != nil {
-		preamble = sess.VT().ReplayPreamble()
-	}
+	preamble := sess.ReplayPreamble()
 	data := terminal.ResolveTerminalKeyToken(keys, literal, preamble)
 	if err := sess.WriteInput([]byte(data)); err != nil {
 		return nil, err

@@ -79,7 +79,7 @@ func (c *commandPort) createTerminal(ctx context.Context, input terminalCreateIn
 		name = "Terminal"
 	}
 
-	sess, err := s.startTerminalSession(terminal.StartOptions{
+	sess, err := s.startUserTerminal(terminal.StartOptions{
 		ID:            termID,
 		DefaultColors: input.DefaultColors,
 		Name:          name,

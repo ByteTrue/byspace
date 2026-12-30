@@ -2,6 +2,7 @@
 // file's, unchanged; the view is DOM and Tailwind. Keep the two in step until the cutover deletes
 // The Expo app.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/workspace-screen.py; edit it directly.
+import { TerminalLossNotice } from "@/screens/workspace/terminals/terminal-loss-notice";
 import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import type { JsonValue } from "@/protocol/agent-types";
@@ -3767,6 +3768,13 @@ function WorkspaceScreenContent({
   const workspaceCenterColumn = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {rendersDesktopSplitContent ? null : renderWorkspaceScreenHeader()}
+      <TerminalLossNotice
+        key={persistenceKey}
+        data={terminalsQuery.data}
+        connected={isConnected}
+        pending={createTerminalMutation.isPending}
+        onCreate={handleCreateTerminal}
+      />
 
       {shouldRenderDesktopPaneFallback ? (
         <NewTabLauncherProvider value={newTabLauncher}>

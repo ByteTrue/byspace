@@ -18,6 +18,9 @@ func (s *Server) watchTerminal(sess *terminal.Session) {
 			s.mu.Unlock()
 			return
 		}
+		if sess.ManagedByWorker() && sess.ExitCode() == nil {
+			s.lostTerminals = append(s.lostTerminals, terminalTab(sess))
+		}
 		pending := s.detachTerminalLocked(slot, sess)
 		s.mu.Unlock()
 		_ = s.waitTerminalClose(pending)
@@ -76,13 +79,24 @@ func (s *Server) finishTerminal(sess *terminal.Session) {
 // A slot is reserved before spawning. Never run a command whose PTY cannot
 // be registered, and never hold the server mutex while starting a process.
 func (s *Server) startTerminalSession(opts terminal.StartOptions, fixed *uint8) (*terminal.Session, error) {
+	return s.launchTerminal(opts, fixed, terminal.StartSession)
+}
+
+func (s *Server) startUserTerminal(opts terminal.StartOptions, fixed *uint8) (*terminal.Session, error) {
+	if s.terminalWorkers != nil {
+		return s.launchTerminal(opts, fixed, s.terminalWorkers.Start)
+	}
+	return s.startTerminalSession(opts, fixed)
+}
+
+func (s *Server) launchTerminal(opts terminal.StartOptions, fixed *uint8, start func(terminal.StartOptions) (*terminal.Session, error)) (*terminal.Session, error) {
 	s.mu.Lock()
 	slot, err := s.reserveTerminalSlotLocked(opts.ID, fixed)
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	sess, err := terminal.StartSession(opts)
+	sess, err := start(opts)
 	s.mu.Lock()
 	s.terminalStarting[slot] = ""
 	if err != nil {

@@ -552,6 +552,9 @@ function applyTerminalsChanged(input: {
     input.queryClient.setQueryData<ListTerminalsPayload>(query.queryKey, (current) => ({
       cwd: input.message.payload.cwd,
       terminals: matchingTerminals,
+      lostTerminals: input.message.payload.lostTerminals?.filter(
+        (tab) => !tab.workspaceId || tab.workspaceId === route.workspaceId,
+      ),
       requestId: current?.requestId ?? `terminals-changed-${Date.now()}`,
     }));
   }

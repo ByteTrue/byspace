@@ -29,6 +29,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/relay"
 	"github.com/ByteTrue/byspace/internal/server"
 	"github.com/ByteTrue/byspace/internal/store"
+	"github.com/ByteTrue/byspace/internal/terminal"
 )
 
 // DefaultDevAddr is the address repository development listens on. It is not a fallback for
@@ -1299,12 +1300,20 @@ func runDaemonCmd(cliVersion string, args []string, stdout io.Writer) error {
 		if controlAddr, pid := runningDaemonAddr("", resolvedHome); controlAddr != "" &&
 			daemonControl(controlAddr, "requested by byspace daemon stop", false) &&
 			awaitDaemonStop(controlAddr, 20*time.Second) {
+			// HTTP stops accepting before the daemon finishes draining its PTYs.
+			daemon.WaitForShutdown(resolvedHome, controlAddr, 20*time.Second)
+			if err = terminal.StopPending(resolvedHome); err != nil {
+				return fmt.Errorf("stop pending terminals: %w", err)
+			}
 			fmt.Fprintf(stdout, "stopped  pid=%d  home=%s\n", pid, resolvedHome)
 			return nil
 		}
 		pid, stopped, err := daemon.StopRunningWithTimeout(resolvedHome, grace)
 		if err != nil {
 			return err
+		}
+		if err = terminal.StopPending(resolvedHome); err != nil {
+			return fmt.Errorf("stop pending terminals: %w", err)
 		}
 		if stopped {
 			fmt.Fprintf(stdout, "stopped  pid=%d  home=%s\n", pid, resolvedHome)
