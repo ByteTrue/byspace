@@ -36,48 +36,27 @@ function pushHistory(history: string[], path: string): string[] {
 }
 
 export interface FileExplorerWorkspaceScope {
+  serverId: string;
   workspaceId?: string | null;
   workspaceRoot?: string | null;
 }
 
-function normalizeWorkspaceValue(value: string | null | undefined): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
 export function buildWorkspaceExplorerStateKey(scope: FileExplorerWorkspaceScope): string | null {
-  const normalizedWorkspaceId = normalizeWorkspaceValue(scope.workspaceId);
-  if (normalizedWorkspaceId) {
-    return `workspace:${normalizedWorkspaceId}`;
-  }
-  const normalizedWorkspaceRoot = normalizeWorkspaceValue(scope.workspaceRoot);
-  if (!normalizedWorkspaceRoot) {
-    return null;
-  }
-  return `root:${normalizedWorkspaceRoot}`;
+  if (!scope.workspaceRoot) return null;
+  return JSON.stringify([scope.serverId, scope.workspaceId ?? null, scope.workspaceRoot]);
 }
 
-export function useFileExplorerActions(params: { serverId: string } & FileExplorerWorkspaceScope) {
+export function useFileExplorerActions(params: FileExplorerWorkspaceScope) {
   const { t } = useTranslation();
   const { serverId, workspaceId, workspaceRoot } = params;
   const connection = useSessionStore(
     (state) => state.sessions[serverId]?.connection?.workspaceGit ?? null,
   );
   const setFileExplorer = useSessionStore((state) => state.setFileExplorer);
-  const normalizedWorkspaceRoot = useMemo(
-    () => normalizeWorkspaceValue(workspaceRoot),
-    [workspaceRoot],
-  );
+  const normalizedWorkspaceRoot = workspaceRoot || null;
   const workspaceStateKey = useMemo(
-    () =>
-      buildWorkspaceExplorerStateKey({
-        workspaceId,
-        workspaceRoot: normalizedWorkspaceRoot,
-      }),
-    [workspaceId, normalizedWorkspaceRoot],
+    () => buildWorkspaceExplorerStateKey({ serverId, workspaceId, workspaceRoot }),
+    [serverId, workspaceId, workspaceRoot],
   );
 
   const updateExplorerState = useCallback(

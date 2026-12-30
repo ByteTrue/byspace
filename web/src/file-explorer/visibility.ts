@@ -7,6 +7,17 @@ export function isHiddenExplorerPath(path: string): boolean {
 }
 
 export function isExplorerPathVisible(path: string, showHiddenFiles: boolean): boolean {
+  // Wire entries use slash-separated relative names. Never turn a literal
+  // backslash or home alias into a different tab target.
+  if (
+    path.includes("\\") ||
+    path.includes("\0") ||
+    /^[A-Za-z]:/.test(path) ||
+    path === "~" ||
+    path.startsWith("~/") ||
+    path.split("/").some((part) => !part || part === "." || part === "..")
+  )
+    return false;
   return showHiddenFiles || !isHiddenExplorerPath(path);
 }
 
@@ -14,8 +25,5 @@ export function filterVisibleExplorerEntries(
   entries: ExplorerEntry[],
   showHiddenFiles: boolean,
 ): ExplorerEntry[] {
-  if (showHiddenFiles) {
-    return entries;
-  }
-  return entries.filter((entry) => !entry.name.startsWith("."));
+  return entries.filter((entry) => isExplorerPathVisible(entry.path, showHiddenFiles));
 }

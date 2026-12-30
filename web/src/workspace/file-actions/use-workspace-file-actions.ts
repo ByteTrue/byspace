@@ -42,7 +42,7 @@ export function useWorkspaceFileActions({
   const { t } = useTranslation();
   const toast = useToast();
   const isCompact = useIsCompactFormFactor();
-  const root = workspaceRoot.trim();
+  const root = workspaceRoot;
   const downloadFile = useFileDownload({ serverId, workspaceId, workspaceRoot: root });
   const { revealEntry } = useFileExplorerActions({ serverId, workspaceId, workspaceRoot: root });
 
@@ -52,9 +52,7 @@ export function useWorkspaceFileActions({
         workspaceRoot: root,
         fileManager: null,
         defaultApp: null,
-        writeClipboard: async (text) => {
-          await writeText(text);
-        },
+        writeClipboard: writeText,
         notifyCopied: (what) => toast.copied(t(COPIED_LABEL_KEYS[what])),
         notifyFailure: (failure, cause) =>
           toast.error(

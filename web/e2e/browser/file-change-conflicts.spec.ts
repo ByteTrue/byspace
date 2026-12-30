@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, unlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Page } from "../support/fixtures";
 import {
@@ -434,4 +434,29 @@ test.describe("Workspace file change conflicts", () => {
     await writeFile(filePath, "const external = true;\n", "utf8");
     await expectDirtyConflictCanReload(page);
   });
+});
+
+test("equal-stamp replacements refresh clean text and preserve dirty edits", async ({
+  page,
+  withWorkspace,
+}) => {
+  const workspace = await withWorkspace({ prefix: "file-same-stamp-" });
+  const file = path.join(workspace.repoPath, "live.ts");
+  const replace = async (name: string) => {
+    const tmp = file + ".tmp";
+    await writeFile(tmp, `const ${name} = true;\n`);
+    await utimes(tmp, 1700000000, 1700000000);
+    await rename(tmp, file);
+  };
+  await replace("original");
+  await workspace.navigateTo();
+  await openFile(page, "live.ts");
+  await expect(visibleEditor(page)).toContainText("original");
+  await replace("observed");
+  await expect(visibleEditor(page)).toContainText("observed");
+  await replaceEditorText(page, "const local = true;");
+  await replace("external");
+  await expectOnlyFileCallout(page, "Changed on disk");
+  await expect(visibleEditor(page)).toContainText("const local = true;");
+  await expectDirtyConflictCanReload(page);
 });

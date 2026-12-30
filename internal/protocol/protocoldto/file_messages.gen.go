@@ -249,6 +249,7 @@ type FileExplorerRequest struct {
 	Mode          string  `json:"mode"`
 	RequestId     string  `json:"requestId"`
 	AcceptBinary  *bool   `json:"acceptBinary,omitempty"`
+	ReadWindow    *bool   `json:"readWindow,omitempty"`
 	IfImageDigest *string `json:"ifImageDigest,omitempty"`
 	MaxBytes      *int    `json:"maxBytes,omitempty"`
 }

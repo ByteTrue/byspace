@@ -243,10 +243,12 @@ func (mp *managedAgent) closeSession() error {
 }
 
 type downloadTokenEntry struct {
-	absPath   string
+	target    workspace.DownloadTarget
+	session   SessionContext
+	cwd, path string
 	fileName  string
 	mimeType  string
-	size      int64
+	timer     *time.Timer
 	expiresAt time.Time
 }
 
@@ -388,7 +390,8 @@ type Server struct {
 	terminalDirectoryMu   sync.Mutex
 	pendingTerminalCloses map[string]*terminalClose
 	downloadTokens        map[string]downloadTokenEntry
-	fileSubs              map[string]fileSubscription
+	fileReads             map[fileRequestKey]*fileRead
+	fileSubs              map[fileRequestKey]*fileSubscription
 	// submittedPromptSeqs remembers which timeline row this daemon wrote for each submitted prompt,
 	// keyed by agent then the optimistic message identity. The provider echoes the prompt as a second
 	// row carrying the same identity, and some providers reuse it as their own message id, so the seq
@@ -759,7 +762,7 @@ func New(opts Options) (*Server, error) {
 		terminalUnsubscribers:       make(map[frameSink]map[string][]func()),
 		terminalDelivered:           make(map[frameSink]map[string]int64),
 		idempotentAgents:            make(map[string]string),
-		fileSubs:                    make(map[string]fileSubscription),
+		fileSubs:                    make(map[fileRequestKey]*fileSubscription),
 		connections:                 make(map[frameSink]bool),
 		connectionRegistry:          newConnectionRegistry(),
 		sinkClients:                 make(map[frameSink]*connectedClientSession),
@@ -1365,6 +1368,10 @@ func (s *Server) handleBinaryFrame(ctx context.Context, sink frameSink, raw []by
 	if len(raw) > 0 && terminal.IsFileTransferOpcode(terminal.Opcode(raw[0])) {
 		fileFrame, err := terminal.DecodeFileFrame(raw)
 		if err != nil {
+			return
+		}
+		if fileFrame.Opcode == terminal.OpcodeFileReadProgress {
+			s.fileReadProgress(sink, fileFrame.RequestID, fileFrame.Consumed)
 			return
 		}
 		if reply := s.receiveUploadFrame(sink, fileFrame); reply != nil {
@@ -4918,7 +4925,8 @@ func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType str
 	// Protect workspace replies, snapshots and prompt-bearing events. A blocked
 	// subscription acknowledgement must not prevent its newly subscribed stream.
 	switch msgType {
-	case "workspace.metadata.patch.response", "workspace.base.get.response", "workspace.base.set.response", "checkout.switch_branch.response":
+	case "workspace.metadata.patch.response", "workspace.base.get.response", "workspace.base.set.response", "checkout.switch_branch.response",
+		"file.explorer.response", "fs.file.subscribe.response", "file.download_token.response", "project.directory.suggest.response":
 		if session, ok := requestSessionContextFrom(ctx); ok && session.revoked != nil {
 			return s.sendAgentFrame(ctx, sink, msgType, payload)
 		}
