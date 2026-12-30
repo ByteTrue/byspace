@@ -57,18 +57,21 @@ for (const pkg of included) {
 }
 copyFileSync(join(root, "LICENSE"), join(licenseDir, "BySpace.txt"));
 
-const { outputText, diagnostics } = ts.transpileDeclaration(readFileSync(entry, "utf8"), {
-  fileName: entry,
-  compilerOptions: { module: ts.ModuleKind.ESNext, isolatedDeclarations: true },
-  reportDiagnostics: true,
-});
-if (diagnostics?.length) {
-  throw new Error(
-    ts.formatDiagnosticsWithColorAndContext(diagnostics, {
-      getCanonicalFileName: (file) => file,
-      getCurrentDirectory: () => root,
-      getNewLine: () => "\n",
-    }),
-  );
+for (const name of ["index", "agent-types"]) {
+  const source = join(root, "sdk", name + ".ts");
+  const { outputText, diagnostics } = ts.transpileDeclaration(readFileSync(source, "utf8"), {
+    fileName: source,
+    compilerOptions: { module: ts.ModuleKind.ESNext, isolatedDeclarations: true },
+    reportDiagnostics: true,
+  });
+  if (diagnostics?.length) {
+    throw new Error(
+      ts.formatDiagnosticsWithColorAndContext(diagnostics, {
+        getCanonicalFileName: (file) => file,
+        getCurrentDirectory: () => root,
+        getNewLine: () => "\n",
+      }),
+    );
+  }
+  writeFileSync(join(output, name + ".d.ts"), outputText);
 }
-writeFileSync(join(output, "index.d.ts"), outputText);

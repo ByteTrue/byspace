@@ -24,7 +24,7 @@ try {
   writeFileSync(join(consumer, "package.json"), '{"private":true,"type":"module"}');
   const [pack] = JSON.parse(npm(["pack", sdk, "--json"]));
   npm(["install", "--ignore-scripts", "--no-audit", "--no-fund", join(consumer, pack.filename)]);
-  for (const fixture of ["consumer.mjs", "types.mts"]) {
+  for (const fixture of ["consumer.mjs", "types.mts", "agent.mjs"]) {
     copyFileSync(new URL(fixture, import.meta.url), join(consumer, fixture));
   }
   execFileSync(
@@ -38,6 +38,17 @@ try {
     stdio: "inherit",
     timeout: 8_000,
   });
+  if (process.argv.includes("--agent")) {
+    execFileSync(
+      "go",
+      ["test", "-count=1", "-v", "./internal/server", "-run", "^TestInstalledAgentConsumer$"],
+      {
+        cwd: join(sdk, ".."),
+        env: { ...env, BYSPACE_SDK_CONSUMER: join(consumer, "agent.mjs") },
+        stdio: "inherit",
+      },
+    );
+  }
   console.log(
     `Packed ${pack.filename} (${pack.size} bytes compressed, ${pack.unpackedSize} bytes unpacked)`,
   );
