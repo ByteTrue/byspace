@@ -25,6 +25,7 @@ import {
   Columns2,
   ExternalLink,
   FileDiff,
+  FolderTree,
   ListChevronsDownUp,
   ListChevronsUpDown,
   Maximize,
@@ -72,6 +73,9 @@ import { confirmDialog } from "@/utils/confirm-dialog";
 import { Spinner } from "@/ui/spinner";
 import { cn } from "cn";
 import { Button } from "@/ui/button";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/ui/sheet";
+import { CompactReviewRecipients } from "@/review/compact-recipients";
+import type { ReviewBatch } from "@/review/compact-delivery";
 import {
   PaneContentToolbar,
   paneContentToolbarTrailingPadding,
@@ -1176,6 +1180,96 @@ function buildForgeSetupMessage(input: {
   return input.t("workspace.git.forgeSetup.signIn", { command, brand: brandLabel });
 }
 
+const EXPANDED_FOLDERS: string[] = [];
+
+function CompactDiffActions({
+  files,
+  mode,
+  onSelectFile,
+  reviewAttachment,
+}: {
+  files: ParsedDiffFile[];
+  mode: WorkingDiffMode;
+  onSelectFile: (path: string) => void;
+  reviewAttachment: ReviewBatch | null;
+}) {
+  if (!useIsCompactFormFactor()) return null;
+  const workspace = mode.workspaceFileDragScope;
+  const editing = Boolean(mode.reviewActions?.editor);
+  return (
+    <div className="absolute right-4 bottom-3 z-10 flex items-center gap-2">
+      {workspace && reviewAttachment ? (
+        <CompactReviewRecipients {...workspace} batch={reviewAttachment} disabled={editing} />
+      ) : null}
+      <CompactJumpToFile files={files} mode={mode} onSelectFile={onSelectFile} disabled={editing} />
+    </div>
+  );
+}
+
+function CompactJumpToFile({
+  files,
+  mode,
+  onSelectFile,
+  disabled,
+}: {
+  files: ParsedDiffFile[];
+  mode: WorkingDiffMode;
+  onSelectFile: (path: string) => void;
+  disabled: boolean;
+}) {
+  const { t } = useTranslation();
+  const title = t("workspace.git.diff.jumpToFile");
+  const [open, setOpen] = useState(false);
+  const [collapsedFolderPaths, setCollapsedFolderPaths] = useState(EXPANDED_FOLDERS);
+  const handleOpenChange = useCallback((nextOpen: boolean) => {
+    if (nextOpen) setCollapsedFolderPaths(EXPANDED_FOLDERS);
+    setOpen(nextOpen);
+  }, []);
+  const handleSelectFile = useCallback(
+    (path: string) => {
+      setOpen(false);
+      onSelectFile(path);
+    },
+    [onSelectFile],
+  );
+  return (
+    <Sheet open={open} onOpenChange={handleOpenChange}>
+      <SheetTrigger asChild>
+        <Button
+          variant="outline"
+          size="icon-lg"
+          className="size-12 rounded-full bg-popover text-muted-foreground shadow-sm dark:bg-popover"
+          aria-label={title}
+          data-testid="changes-jump-to-file"
+          disabled={disabled}
+        >
+          <FolderTree />
+        </Button>
+      </SheetTrigger>
+      <SheetContent
+        side="bottom"
+        className="h-[min(80dvh,36rem)] gap-0 rounded-t-xl pb-[env(safe-area-inset-bottom)]"
+        data-testid="changes-jump-to-file-sheet"
+        aria-describedby={undefined}
+      >
+        <SheetHeader className="border-b">
+          <SheetTitle className="flex items-center gap-2">
+            <FolderTree className="size-4 text-muted-foreground" />
+            {title}
+          </SheetTitle>
+        </SheetHeader>
+        <ChangedFilesTree
+          files={files}
+          mode={mode}
+          onSelectFile={handleSelectFile}
+          collapsedFolderPaths={collapsedFolderPaths}
+          onCollapsedFolderPathsChange={setCollapsedFolderPaths}
+        />
+      </SheetContent>
+    </Sheet>
+  );
+}
+
 function ChangedFilesTree({
   files,
   mode,
@@ -1687,7 +1781,6 @@ export function ChangesSurface({
     () => ({
       kind: "working" as const,
       reviewActions,
-      reviewAttachment,
       focusPath: documentFocusRequest?.path,
       focusRequestId: documentFocusRequest?.revision,
       workspaceFileDragScope: workspaceId ? { serverId, workspaceId } : undefined,
@@ -1705,7 +1798,6 @@ export function ChangesSurface({
     }),
     [
       reviewActions,
-      reviewAttachment,
       documentFocusRequest?.path,
       documentFocusRequest?.revision,
       serverId,
@@ -1784,12 +1876,20 @@ export function ChangesSurface({
       checkingRepositoryLabel={t("workspace.git.diff.checkingRepository")}
       notRepositoryLabel={t("workspace.git.diff.notRepository")}
     >
-      <DiffDocument
-        files={files}
-        collapseState={collapseState}
-        displayPreferences={sharedDisplayPreferences}
-        mode={workingMode}
-      />
+      <>
+        <DiffDocument
+          files={files}
+          collapseState={collapseState}
+          displayPreferences={sharedDisplayPreferences}
+          mode={workingMode}
+        />
+        <CompactDiffActions
+          files={files}
+          mode={workingMode}
+          onSelectFile={handleSelectTreeFile}
+          reviewAttachment={reviewAttachment}
+        />
+      </>
     </DiffBodyContent>
   );
   const bodyContent = (
