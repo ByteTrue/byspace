@@ -463,6 +463,7 @@ export interface AgentAttentionRequiredNotification {
 type AgentConfigOverrides = Partial<Omit<AgentSessionConfig, "provider" | "cwd">>;
 
 export interface CreateAgentRequestOptions extends AgentConfigOverrides {
+  background?: boolean;
   config?: AgentSessionConfig;
   provider?: AgentProvider;
   cwd?: string;
@@ -1412,6 +1413,10 @@ export interface AgentClient {
   archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
   detachAgent(agentId: string): Promise<void>;
   resolveAgentHandoff(agentId: string, recovery: AgentHandoffRecovery): Promise<void>;
+  setAgentMetadata(
+    agentId: string,
+    patch: Record<string, unknown>,
+  ): Promise<Record<string, unknown>>;
   updateAgent(
     agentId: string,
     updates: { name?: string; labels?: Record<string, string> },
@@ -3618,6 +3623,7 @@ class DaemonConnectionImpl
     const resolvedRequestId = this.createRequestId(options?.requestId);
     const message = SessionInboundMessageSchema.parse({
       type: "agent.list.request",
+      ...(options?.includeBackground ? { includeBackground: true } : {}),
       requestId: resolvedRequestId,
       ...(options?.scope ? { scope: options.scope } : {}),
       ...(options?.filter ? { filter: options.filter } : {}),
@@ -4180,6 +4186,7 @@ class DaemonConnectionImpl
 
     const message = SessionInboundMessageSchema.parse({
       type: "agent.create.request",
+      ...(options.background !== undefined ? { background: options.background } : {}),
       requestId,
       config,
       ...(options.env ? { env: options.env } : {}),
@@ -4346,6 +4353,21 @@ class DaemonConnectionImpl
         payload.error ?? "resolveAgentHandoff rejected",
       );
     }
+  }
+
+  async setAgentMetadata(
+    agentId: string,
+    patch: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.metadata.update.response">({
+        requestId: this.createRequestId(),
+        message: { type: "agent.metadata.update.request", agentId, patch },
+      });
+    if (!payload.accepted || !payload.metadata) {
+      throw new Error(payload.error ?? "setAgentMetadata rejected");
+    }
+    return payload.metadata;
   }
 
   async updateAgent(
@@ -8647,6 +8669,7 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
     archiveAgent: (...args) => connection.archiveAgent(...args),
     detachAgent: (...args) => connection.detachAgent(...args),
     resolveAgentHandoff: (...args) => connection.resolveAgentHandoff(...args),
+    setAgentMetadata: (...args) => connection.setAgentMetadata(...args),
     updateAgent: (...args) => connection.updateAgent(...args),
     resumeAgent: (...args) => connection.resumeAgent(...args),
     importAgent: (...args) => connection.importAgent(...args),

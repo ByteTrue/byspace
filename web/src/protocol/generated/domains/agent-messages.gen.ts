@@ -156,6 +156,8 @@ export interface AgentSnapshotPayload {
   handoffRecovery?: AgentHandoffRecovery;
   title: string | null;
   labels?: Record<string, string>;
+  metadata?: Record<string, unknown>;
+  background?: boolean;
   requiresAttention?: boolean;
   attentionReason?: "finished" | "error" | "permission" | null;
   attentionTimestamp?: string | null;
@@ -1108,6 +1110,19 @@ export interface AgentRewindResponseMessagePayload {
   error: string | null;
 }
 
+export interface AgentMetadataUpdateResponse {
+  type: "agent.metadata.update.response";
+  payload: AgentMetadataUpdateResponsePayload;
+}
+
+export interface AgentMetadataUpdateResponsePayload {
+  requestId: string;
+  agentId: string;
+  accepted: boolean;
+  metadata: Record<string, unknown> | null;
+  error: string | null;
+}
+
 export interface UpdateAgentResponseMessage {
   type: "agent.update.response";
   payload: AgentActionResponsePayload;
@@ -1203,6 +1218,7 @@ export interface CloseItemsTerminalResult {
 
 export interface FetchAgentsRequestMessage {
   type: "agent.list.request";
+  includeBackground?: boolean;
   requestId: string;
   scope?: "active";
   filter?: AgentDirectoryFilter;
@@ -1289,6 +1305,13 @@ export interface CloseItemsRequestMessage {
   requestId: string;
 }
 
+export interface AgentMetadataUpdateRequest {
+  type: "agent.metadata.update.request";
+  agentId: string;
+  patch: Record<string, unknown>;
+  requestId: string;
+}
+
 export interface UpdateAgentRequestMessage {
   type: "agent.update.request";
   agentId: string;
@@ -1370,6 +1393,7 @@ export interface AgentSkillsSaveSelectionRequest {
 
 export interface CreateAgentRequestMessage {
   type: "agent.create.request";
+  background?: boolean;
   idempotencyKey?: string;
   agentProfile?: string;
   launchSelection?: CreateAgentRequestMessageLaunchSelection;
@@ -2655,6 +2679,26 @@ const __contract: __ProtocolContract = {
             "values": {
               "kind": "string",
             },
+          },
+          "optional": true,
+        },
+        {
+          "name": "metadata",
+          "type": {
+            "kind": "record",
+            "keys": {
+              "kind": "string",
+            },
+            "values": {
+              "kind": "unknown",
+            },
+          },
+          "optional": true,
+        },
+        {
+          "name": "background",
+          "type": {
+            "kind": "boolean",
           },
           "optional": true,
         },
@@ -8295,6 +8339,68 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "AgentMetadataUpdateResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.metadata.update.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "AgentMetadataUpdateResponsePayload",
+          },
+        },
+      ],
+    },
+    "AgentMetadataUpdateResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "accepted",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "metadata",
+          "type": {
+            "kind": "record",
+            "keys": {
+              "kind": "string",
+            },
+            "values": {
+              "kind": "unknown",
+            },
+          },
+          "nullable": true,
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+      ],
+    },
     "UpdateAgentResponseMessage": {
       "kind": "object",
       "fields": [
@@ -8680,6 +8786,13 @@ const __contract: __ProtocolContract = {
             "kind": "literal",
             "value": "agent.list.request",
           },
+        },
+        {
+          "name": "includeBackground",
+          "type": {
+            "kind": "boolean",
+          },
+          "optional": true,
         },
         {
           "name": "requestId",
@@ -9143,6 +9256,42 @@ const __contract: __ProtocolContract = {
             },
           },
           "optional": true,
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+      ],
+    },
+    "AgentMetadataUpdateRequest": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.metadata.update.request",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "patch",
+          "type": {
+            "kind": "record",
+            "keys": {
+              "kind": "string",
+            },
+            "values": {
+              "kind": "unknown",
+            },
+          },
         },
         {
           "name": "requestId",
@@ -9944,6 +10093,13 @@ const __contract: __ProtocolContract = {
             "kind": "literal",
             "value": "agent.create.request",
           },
+        },
+        {
+          "name": "background",
+          "type": {
+            "kind": "boolean",
+          },
+          "optional": true,
         },
         {
           "name": "idempotencyKey",
@@ -11887,6 +12043,7 @@ const __contract: __ProtocolContract = {
     "agent.handoff.resolve.response": "AgentHandoffResolveResponseMessage",
     "agent.detach.response": "AgentDetachResponseMessage",
     "agent.rewind.response": "AgentRewindResponseMessage",
+    "agent.metadata.update.response": "AgentMetadataUpdateResponse",
     "agent.update.response": "UpdateAgentResponseMessage",
     "agent.wait_for_finish.response": "WaitForFinishResponseMessage",
     "agent.permission.requested": "AgentPermissionRequestMessage",
@@ -11902,6 +12059,7 @@ const __contract: __ProtocolContract = {
     "agent.delete.request": "DeleteAgentRequestMessage",
     "agent.archive.request": "ArchiveAgentRequestMessage",
     "agent.close_items.request": "CloseItemsRequestMessage",
+    "agent.metadata.update.request": "AgentMetadataUpdateRequest",
     "agent.update.request": "UpdateAgentRequestMessage",
     "agent.message.get_delivery.request": "GetMessageDeliveryRequest",
     "agent.message.send.request": "SendAgentMessageRequest",
@@ -12340,6 +12498,16 @@ export const protocolSchemas = {
       return result.data;
     },
   },
+  "agent.metadata.update.response": {
+    safeParse(input: unknown): ValidationResult<AgentMetadataUpdateResponse> {
+      return __safeParse<AgentMetadataUpdateResponse>(__contract, "agent.metadata.update.response", input);
+    },
+    parse(input: unknown): AgentMetadataUpdateResponse {
+      const result = __safeParse<AgentMetadataUpdateResponse>(__contract, "agent.metadata.update.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
   "agent.update.response": {
     safeParse(input: unknown): ValidationResult<UpdateAgentResponseMessage> {
       return __safeParse<UpdateAgentResponseMessage>(__contract, "agent.update.response", input);
@@ -12486,6 +12654,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): CloseItemsRequestMessage {
       const result = __safeParse<CloseItemsRequestMessage>(__contract, "agent.close_items.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.metadata.update.request": {
+    safeParse(input: unknown): ValidationResult<AgentMetadataUpdateRequest> {
+      return __safeParse<AgentMetadataUpdateRequest>(__contract, "agent.metadata.update.request", input);
+    },
+    parse(input: unknown): AgentMetadataUpdateRequest {
+      const result = __safeParse<AgentMetadataUpdateRequest>(__contract, "agent.metadata.update.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },

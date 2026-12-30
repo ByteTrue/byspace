@@ -186,6 +186,8 @@ type AgentSnapshotPayload struct {
 	HandoffRecovery           *AgentHandoffRecovery            `json:"handoffRecovery,omitempty"`
 	Title                     Nullable[string]                 `json:"title"`
 	Labels                    *map[string]string               `json:"labels,omitempty"`
+	Metadata                  *map[string]any                  `json:"metadata,omitempty"`
+	Background                *bool                            `json:"background,omitempty"`
 	RequiresAttention         *bool                            `json:"requiresAttention,omitempty"`
 	AttentionReason           Nullable[string]                 `json:"attentionReason,omitzero"`
 	AttentionTimestamp        Nullable[string]                 `json:"attentionTimestamp,omitzero"`
@@ -1452,6 +1454,19 @@ type AgentRewindResponseMessagePayload struct {
 	Error     Nullable[string] `json:"error"`
 }
 
+type AgentMetadataUpdateResponse struct {
+	Type    string                             `json:"type"`
+	Payload AgentMetadataUpdateResponsePayload `json:"payload"`
+}
+
+type AgentMetadataUpdateResponsePayload struct {
+	RequestId string                   `json:"requestId"`
+	AgentId   string                   `json:"agentId"`
+	Accepted  bool                     `json:"accepted"`
+	Metadata  Nullable[map[string]any] `json:"metadata"`
+	Error     Nullable[string]         `json:"error"`
+}
+
 type UpdateAgentResponseMessage struct {
 	Type    string                     `json:"type"`
 	Payload AgentActionResponsePayload `json:"payload"`
@@ -1546,14 +1561,15 @@ type CloseItemsTerminalResult struct {
 }
 
 type FetchAgentsRequestMessage struct {
-	Type      string                               `json:"type"`
-	RequestId string                               `json:"requestId"`
-	Scope     *string                              `json:"scope,omitempty"`
-	Filter    *AgentDirectoryFilter                `json:"filter,omitempty"`
-	Sort      *[]FetchAgentsRequestMessageSortItem `json:"sort,omitempty"`
-	Page      *FetchAgentsRequestMessagePage       `json:"page,omitempty"`
-	Subscribe *FetchAgentsRequestMessageSubscribe  `json:"subscribe,omitempty"`
-	Sync      *DirectorySyncRequest                `json:"sync,omitempty"`
+	Type              string                               `json:"type"`
+	IncludeBackground *bool                                `json:"includeBackground,omitempty"`
+	RequestId         string                               `json:"requestId"`
+	Scope             *string                              `json:"scope,omitempty"`
+	Filter            *AgentDirectoryFilter                `json:"filter,omitempty"`
+	Sort              *[]FetchAgentsRequestMessageSortItem `json:"sort,omitempty"`
+	Page              *FetchAgentsRequestMessagePage       `json:"page,omitempty"`
+	Subscribe         *FetchAgentsRequestMessageSubscribe  `json:"subscribe,omitempty"`
+	Sync              *DirectorySyncRequest                `json:"sync,omitempty"`
 }
 
 type AgentDirectoryFilter struct {
@@ -1636,6 +1652,13 @@ type CloseItemsRequestMessage struct {
 	AgentIds    *[]string `json:"agentIds,omitempty"`
 	TerminalIds *[]string `json:"terminalIds,omitempty"`
 	RequestId   string    `json:"requestId"`
+}
+
+type AgentMetadataUpdateRequest struct {
+	Type      string         `json:"type"`
+	AgentId   string         `json:"agentId"`
+	Patch     map[string]any `json:"patch"`
+	RequestId string         `json:"requestId"`
 }
 
 type UpdateAgentRequestMessage struct {
@@ -1812,6 +1835,7 @@ type AgentSkillsSaveSelectionRequest struct {
 
 type CreateAgentRequestMessage struct {
 	Type            string                                    `json:"type"`
+	Background      *bool                                     `json:"background,omitempty"`
 	IdempotencyKey  *string                                   `json:"idempotencyKey,omitempty"`
 	AgentProfile    *string                                   `json:"agentProfile,omitempty"`
 	LaunchSelection *CreateAgentRequestMessageLaunchSelection `json:"launchSelection,omitempty"`

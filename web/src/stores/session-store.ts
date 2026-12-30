@@ -96,6 +96,8 @@ export interface Agent {
   archivedAt?: Date | null;
   parentAgentId: string | null;
   labels: Record<string, string>;
+  background?: boolean;
+  metadata?: Record<string, unknown>;
   projectPlacement?: ProjectPlacementPayload | null;
 }
 

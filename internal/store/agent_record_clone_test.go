@@ -23,6 +23,7 @@ func recordWithEveryReferenceField() AgentRecord {
 		LastUserMessageAt: str("2026-01-01T00:00:00Z"),
 		Title:             str("title"),
 		Labels:            map[string]string{"team": "core"},
+		Metadata:          map[string]any{"card": map[string]any{"nested": []any{true}}},
 		LastModeID:        str("mode"),
 		Config: &AgentConfig{
 			ModeID:           str("mode"),
@@ -74,6 +75,7 @@ func TestAgentRecordCloneIsDeep(t *testing.T) {
 	*clone.LastUserMessageAt = "changed"
 	*clone.Title = "changed"
 	clone.Labels["team"] = "changed"
+	clone.Metadata["card"].(map[string]any)["nested"].([]any)[0] = false
 	*clone.LastModeID = "changed"
 	*clone.Config.ModeID = "changed"
 	*clone.Config.Model = "changed"

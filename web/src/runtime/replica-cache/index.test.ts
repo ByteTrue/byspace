@@ -250,9 +250,12 @@ describe("ReplicaCache", () => {
   });
 
   it("round-trips explicit directory and timeline commits", async () => {
+    const snapshot = directory();
+    const fields = { background: true, metadata: { card: { done: true } } };
+    snapshot.agents.set("agent-1", { ...agent(), ...fields });
     const storage = new MemoryStorage();
     const writer = createCache(storage);
-    commitDirectory(writer, SERVER_ID, directory());
+    commitDirectory(writer, SERVER_ID, snapshot);
     writer.commitTimeline(SERVER_ID, "agent-1", timeline());
     await writer.flush();
 
@@ -260,7 +263,10 @@ describe("ReplicaCache", () => {
     const restoredDirectory = await reader.readDirectory(SERVER_ID);
     const restoredTimeline = await reader.readTimeline(SERVER_ID, "agent-1");
 
-    expect(restoredDirectory.agents.get("agent-1")?.title).toBe("Cached agent");
+    expect(restoredDirectory.agents.get("agent-1")).toMatchObject({
+      title: "Cached agent",
+      ...fields,
+    });
     expect(restoredDirectory.workspaces.get("workspace-1")?.name).toBe("main");
     expect(restoredDirectory.projects.get("project-1")?.projectDisplayName).toBe("BySpace");
     expect(restoredDirectory.checkpoint).toEqual({ agents: { generation: "g", afterSeq: 12 } });

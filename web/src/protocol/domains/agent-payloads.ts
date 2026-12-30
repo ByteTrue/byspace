@@ -675,6 +675,8 @@ export const AgentSnapshotPayloadSchema = z.object({
   handoffRecovery: AgentHandoffRecoverySchema.optional(),
   title: z.string().nullable(),
   labels: z.record(z.string(), z.string()).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+  background: z.boolean().optional(),
   requiresAttention: z.boolean().optional(),
   attentionReason: z.enum(["finished", "error", "permission"]).nullable().optional(),
   attentionTimestamp: z.string().nullable().optional(),

@@ -215,6 +215,9 @@ func (s *Server) archiveAgentLifecycle(ctx context.Context, agentID, requestID s
 	}
 	// Duplicate requests acknowledge the existing stamp, even when no new
 	// changes were necessary. Workspace Undo depends on that exact identity.
+	if isClientHiddenAgent(*committed.Root) {
+		return committed, nil
+	}
 	s.broadcastSessionMsg("agent_archived", map[string]any{
 		"agentId":    agentID,
 		"archivedAt": *committed.Root.ArchivedAt,

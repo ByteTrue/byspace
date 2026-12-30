@@ -64,6 +64,13 @@ export const CloseItemsRequestMessageSchema = z.object({
   requestId: z.string(),
 });
 
+export const AgentMetadataUpdateRequestSchema = z.object({
+  type: z.literal("agent.metadata.update.request"),
+  agentId: z.string(),
+  patch: z.record(z.string(), z.unknown()),
+  requestId: z.string(),
+});
+
 export const UpdateAgentRequestMessageSchema = z.object({
   type: z.literal("agent.update.request"),
   agentId: z.string(),
@@ -117,6 +124,7 @@ export const DirectorySyncMetadataSchema = z.object({
 
 export const FetchAgentsRequestMessageSchema = z.object({
   type: z.literal("agent.list.request"),
+  includeBackground: z.boolean().optional(),
   requestId: z.string(),
   scope: z.enum(["active"]).optional(),
   filter: AgentDirectoryFilterSchema.optional(),
@@ -308,6 +316,7 @@ export type { CreateAgentWorktreeTarget };
 
 export const CreateAgentRequestMessageSchema = z.object({
   type: z.literal("agent.create.request"),
+  background: z.boolean().optional(),
   // A creation key requires initialPrompt to be sent separately with a stable messageId.
   idempotencyKey: z.string().min(1).max(512).optional(),
   agentProfile: z.string().min(1).optional(),
@@ -697,6 +706,17 @@ export const AgentRewindResponseMessageSchema = z.object({
     requestId: z.string(),
     agentId: z.string(),
     ok: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentMetadataUpdateResponseSchema = z.object({
+  type: z.literal("agent.metadata.update.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    accepted: z.boolean(),
+    metadata: z.record(z.string(), z.unknown()).nullable(),
     error: z.string().nullable(),
   }),
 });

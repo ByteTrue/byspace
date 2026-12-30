@@ -20,6 +20,7 @@ func (r AgentRecord) Clone() AgentRecord {
 	out.LastUserMessageAt = cloneStringPtr(r.LastUserMessageAt)
 	out.Title = cloneStringPtr(r.Title)
 	out.Labels = maps.Clone(r.Labels)
+	out.Metadata = cloneAnyMap(r.Metadata)
 	out.LastModeID = cloneStringPtr(r.LastModeID)
 	out.Config = r.Config.clone()
 	out.RuntimeInfo = r.RuntimeInfo.clone()

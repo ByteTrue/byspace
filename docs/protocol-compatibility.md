@@ -47,6 +47,12 @@ output streams follow `terminal.subscribe.request` and close on unsubscribe or d
 catalog events (`workspace.label.update`) follow the `subscribe` object on
 `workspace.label.list.request` (`{ subscriptionId }` with a non-empty id).
 
+An Agent created with `background: true` keeps its own identity in an ordinary Workspace.
+The active Agent directory omits background Agents and Agents in background Workspaces
+unless `includeBackground: true` is set. Each view has its own cursor. A new subscription
+selects the view for that socket. A one-time read leaves its subscription unchanged.
+History includes background Agents. Private helpers are excluded from both views and History.
+
 ## Relay wire contract
 
 The relay is a separate deployable (hosted Cloudflare Worker, self-hosted Go container), so its wire contract has to be explicit. It is v2 only; v1 (one socket per role) was removed. The relay deploys with the daemon; there is no mixed-version support.
