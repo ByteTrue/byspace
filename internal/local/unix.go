@@ -36,7 +36,7 @@ func Detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true
 
 func socket(home string) string {
 	name := filepath.Join(home, "owner.sock")
-	if len(name) < 103 {
+	if len(name) < 100 {
 		return name
 	}
 	// Unix socket paths are limited to 104 bytes on Darwin. Keep the fallback
@@ -46,7 +46,9 @@ func socket(home string) string {
 
 // Listen is called only while holding this home's supervisor lock.
 func Listen(home string) (net.Listener, error) {
-	name := socket(home)
+	return listen(socket(home))
+}
+func listen(name string) (net.Listener, error) {
 	if err := Prepare(filepath.Dir(name)); err != nil {
 		return nil, err
 	}
@@ -70,7 +72,9 @@ func Listen(home string) (net.Listener, error) {
 }
 
 func Dial(ctx context.Context, home string) (net.Conn, error) {
-	name := socket(home)
+	return dial(ctx, socket(home))
+}
+func dial(ctx context.Context, name string) (net.Conn, error) {
 	if err := checkPrivate(filepath.Dir(name)); err != nil {
 		return nil, err
 	}
@@ -82,4 +86,10 @@ func Dial(ctx context.Context, home string) (net.Conn, error) {
 		return nil, fmt.Errorf("untrusted local owner socket")
 	}
 	return (&net.Dialer{}).DialContext(ctx, "unix", name)
+}
+
+func DesktopPath(home string) string                  { return socket(home) + ".ui" }
+func ListenDesktop(home string) (net.Listener, error) { return listen(DesktopPath(home)) }
+func DialDesktop(ctx context.Context, home string) (net.Conn, error) {
+	return dial(ctx, DesktopPath(home))
 }
