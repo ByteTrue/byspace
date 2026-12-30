@@ -236,7 +236,7 @@ const mcpCreateAgentInputSchema = `{
     },"additionalProperties":false},
     "background":{"type":"boolean","description":"Hide the agent from tabs, default lists, subagent track, and notifications."},
     "detached":{"type":"boolean","description":"Agent-scoped only: create an independent agent with no parent link; rejected outside agent scope."},
-    "subscribe":{"type":"boolean","description":"Not supported by this stateless endpoint; omit or pass false."}
+    "subscribe":{"type":"boolean","description":"Agent-scoped subscriptions default on for attached children and off for detached agents."}
   },
   "required":["title","provider","initialPrompt"],
   "additionalProperties":false

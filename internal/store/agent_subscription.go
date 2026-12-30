@@ -12,6 +12,7 @@ import (
 // A subscription grants no access. The daemon revalidates both endpoints
 // against the original sender before using an edge.
 type AgentSubscription struct {
+	CreatedAt                    string `json:",omitempty"`
 	Caller, Target               string
 	CallerCreated, TargetCreated string
 	Authority                    json.RawMessage

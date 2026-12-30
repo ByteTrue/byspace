@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/protocol/protocoldto"
@@ -57,11 +58,20 @@ func (s *Server) updateAgentSubscription(ctx context.Context, session SessionCon
 		// Agent incarnation and survives routine credential rotation on reload.
 		sender.AccountID = p.ID()
 	}
-	if !local || !s.subscriptionAllowed(sender, caller, target) {
+	if !local {
+		return false, errSubscriptionUnavailable
+	}
+	return s.commitSubscription(ctx, caller, target, sender, req.Action, func() bool { return s.accessCurrent(session) })
+}
+
+// Caller holds the subscription serializer. Both transports revalidate their
+// own live grant before committing to the same durable edge.
+func (s *Server) commitSubscription(ctx context.Context, caller, target *store.AgentRecord, sender queueSender, action string, current func() bool) (bool, error) {
+	if !s.subscriptionAllowed(sender, caller, target) {
 		return false, errSubscriptionUnavailable
 	}
 	rows, err := s.store.AgentSubscriptions()
-	if err != nil || ctx.Err() != nil || !s.accessCurrent(session) {
+	if err != nil || ctx.Err() != nil || !current() {
 		return false, errSubscriptionUnavailable
 	}
 	i := slices.IndexFunc(rows, func(r store.AgentSubscription) bool { return r.Caller == caller.ID && r.Target == target.ID })
@@ -72,14 +82,14 @@ func (s *Server) updateAgentSubscription(ctx context.Context, session SessionCon
 			return false, errSubscriptionUnavailable
 		}
 		active := s.reportAllowed(r)
-		if req.Action == "get" || req.Action == "add" && active {
+		if action == "get" || action == "add" && active {
 			return active, nil
 		}
 		rows = slices.Delete(rows, i, i+1)
-	} else if req.Action == "get" || req.Action == "add" && parent {
+	} else if action == "get" || action == "add" && parent {
 		return parent, nil
 	}
-	add := req.Action == "add"
+	add := action == "add"
 	// Store only departures from the parent default. Repeated adds on an
 	// attached child must not convert it into an independent peer.
 	if add != parent {
@@ -87,7 +97,7 @@ func (s *Server) updateAgentSubscription(ctx context.Context, session SessionCon
 		if err != nil {
 			return false, errSubscriptionUnavailable
 		}
-		rows = append(rows, store.AgentSubscription{Caller: caller.ID, Target: target.ID, CallerCreated: caller.CreatedAt, TargetCreated: target.CreatedAt, Authority: authority, MutedParent: !add})
+		rows = append(rows, store.AgentSubscription{Caller: caller.ID, Target: target.ID, CallerCreated: caller.CreatedAt, TargetCreated: target.CreatedAt, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Authority: authority, MutedParent: !add})
 	}
 	if err := s.store.SaveAgentSubscriptions(rows); err != nil {
 		return false, errSubscriptionUnavailable

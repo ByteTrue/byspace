@@ -218,13 +218,15 @@ func (r *mcpServerRuntime) mcpCreateAgent(ctx context.Context, permissions []str
 	if detached && callerID == "" {
 		return nil, errors.New("detached is only valid in an agent-scoped session")
 	}
+	subscribed := callerID != "" && !detached
 	if value, present := input["subscribe"]; present {
 		flag, ok := value.(bool)
 		if !ok {
 			return nil, errors.New("subscribe must be a boolean")
 		}
-		if flag {
-			return nil, errors.New("Durable subscriptions are not supported by this endpoint; omit subscribe or pass false")
+		subscribed = flag
+		if flag && callerID == "" {
+			return nil, errors.New("Subscriptions are not supported outside an agent-scoped session")
 		}
 	}
 	workspaceID := strings.TrimSpace(mcpStringField(input, "workspaceId"))
@@ -244,6 +246,12 @@ func (r *mcpServerRuntime) mcpCreateAgent(ctx context.Context, permissions []str
 		Config:        config,
 		WorkspaceID:   workspaceID,
 	}
+	if callerID != "" && (subscribed || !detached) {
+		if _, _, _, err := r.s.subscriptionCaller(ctx, "agent.subscription.update.request"); err != nil {
+			return nil, err
+		}
+		request.mcpSubscribe = &subscribed
+	}
 	if callerID != "" && !detached {
 		request.CallerAgentID = callerID
 	}
@@ -251,7 +259,9 @@ func (r *mcpServerRuntime) mcpCreateAgent(ctx context.Context, permissions []str
 		converted := make(map[string]string, len(labels))
 		for key, value := range labels {
 			if text, ok := value.(string); ok {
-				converted[key] = text
+				if key != ParentAgentIDLabel {
+					converted[key] = text
+				}
 			}
 		}
 		request.Labels = converted
@@ -277,8 +287,11 @@ func (r *mcpServerRuntime) mcpCreateAgent(ctx context.Context, permissions []str
 		"currentModeId":  snap["currentModeId"],
 		"availableModes": snap["availableModes"],
 		"detached":       detached,
-		"subscribed":     false,
+		"subscribed":     subscribed,
 		"guidance":       mcpTopLevelCreateGuidance,
+	}
+	if subscribed {
+		out["guidance"] = subscriptionGuidance
 	}
 	if workspaceID, _ := snap["workspaceId"].(string); strings.TrimSpace(workspaceID) != "" {
 		out["workspaceId"] = workspaceID
@@ -345,6 +358,12 @@ func (r *mcpServerRuntime) mcpSendAgentPrompt(ctx context.Context, permissions [
 		"status":     status,
 		"subscribed": false,
 		"guidance":   mcpTopLevelPromptGuidance,
+	}
+	if mcpCallerAgentIDFromContext(ctx) != "" {
+		if active, err := r.s.mcpSubscriptionChange(ctx, agentID, "get"); err == nil && active {
+			out["subscribed"] = true
+			out["guidance"] = subscriptionGuidance
+		}
 	}
 	if sendBehavior == "steer" {
 		out["disposition"] = "steered"

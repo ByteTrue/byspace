@@ -39,7 +39,14 @@ func TestAgentMCPHeartbeat(t *testing.T) {
 	rules := cloneMCPPermissionRules(mcpToolPermissionRules)
 	rules["create_heartbeat"] = mcpToolPermissionRule{permission: "automation.manage", operations: []string{"schedule.create.request"}}
 	rules["delete_heartbeat"] = mcpToolPermissionRule{permission: "automation.manage", operations: []string{"schedule.delete.request"}}
-	if problems := validateMCPToolPermissions(names, append(mcpToolDefs(), mcpHeartbeatTools...), rules, authz.InboundPermission, authz.DaemonPermissions); len(problems) > 0 {
+	for _, name := range []string{"subscribe_agent", "unsubscribe_agent", "list_agent_subscriptions"} {
+		rules[name] = mcpToolPermissionRule{permission: "workspace.write", operations: []string{"agent.subscription.update.request"}, readOnly: name == "list_agent_subscriptions"}
+	}
+	for _, name := range []string{"subscribe_change_request", "unsubscribe_change_request"} {
+		rules[name] = mcpToolPermissionRule{permission: "workspace.write", operations: []string{"agent.change_watch.set.request"}}
+	}
+	defs := append(mcpToolDefs(), mcpHeartbeatTools...)
+	if problems := validateMCPToolPermissions(names, append(defs, mcpSubscriptionTools...), rules, authz.InboundPermission, authz.DaemonPermissions); len(problems) > 0 {
 		t.Fatal(problems)
 	}
 	invalid, callErr := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "create_heartbeat", Arguments: map[string]any{"agentId": "other", "prompt": "spoof", "cron": "0 9 * * *"}})

@@ -88,10 +88,20 @@ func (s *Server) wakeAgentQueue(id string) {
 }
 
 func (s *Server) queueSenderAllowed(sender queueSender, rec *store.AgentRecord) bool {
-	if !queueTarget(rec) || rec.WorkspaceID != sender.WorkspaceID || rec.Cwd != sender.Cwd || sender.AccountID == "" || sender.SessionID == "" {
+	if !queueTarget(rec) || rec.WorkspaceID != sender.WorkspaceID || rec.Cwd != sender.Cwd || sender.AccountID == "" {
 		return false
 	}
 	if checker := s.newScopeChecker(sender.Scope); checker != nil && !checker.allowsAgentRecord(*rec) {
+		return false
+	}
+	// Only the daemon can stamp an Agent watch digest. Its durable
+	// authority is limited to this same Agent incarnation and checkout.
+	if sender.Method == "agent_credential" {
+		return sender.SessionID == "" && sender.WatchAgentCreated != "" &&
+			sender.WatchAgentCreated == rec.CreatedAt && sender.AccountID == "agent:"+rec.ID &&
+			heartbeatTarget(rec) && authz.New(agentCredentialPermissions).AllowsInbound("agent.change_watch.set.request")
+	}
+	if sender.SessionID == "" {
 		return false
 	}
 	s.mu.Lock()
