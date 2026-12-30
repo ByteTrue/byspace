@@ -2448,6 +2448,9 @@ export const en = {
     },
   },
   scheduleEditor: {
+    offlineEstimate: "Offline estimate",
+    timingUnavailable: "Next run unavailable",
+    offlineUnavailable: "Offline · Next run unavailable",
     changed:
       "This schedule changed. Your draft is still here. Review the latest version before saving.",
     review: "Review latest",

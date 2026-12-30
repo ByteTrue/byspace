@@ -1,5 +1,6 @@
 // Port of archive/expo-app:packages/app/src/components/schedules/schedule-row.tsx: one schedule in the Schedules list; DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/schedules.py; edit it directly.
+import { ScheduleTiming } from "./schedule-timing";
 import { Button } from "@/ui/button";
 import { MoreVertical, Pause, Pencil, Play, RotateCw, Trash2 } from "lucide-react";
 import {
@@ -55,7 +56,7 @@ export interface ScheduleRowActions {
 
 interface ScheduleRowProps extends ScheduleRowActions {
   serverId: string;
-  schedule: ScheduleSummary;
+  schedule: ScheduleSummary & { offline?: boolean };
   /** App-derived target line (agent title / project / shortened path). */
   targetLabel: string;
   /** Provider glyph, resolved from the schedule config or the target agent. */
@@ -98,7 +99,7 @@ function buildMeta(
     `Created ${formatTimeAgo(new Date(schedule.createdAt))}`,
     schedule.lastRunAt ? `Last run ${formatTimeAgo(new Date(schedule.lastRunAt))}` : "Never run",
   ];
-  if (state === "active") {
+  if (state === "active" && schedule.target.type === "agent") {
     const next = formatNextRun(schedule.nextRunAt);
     if (next) {
       parts.push(`Next run ${next}`);
@@ -199,6 +200,9 @@ export function ScheduleRow({
             {targetLabel}
           </span>
           <ItemDescription className="truncate">{meta}</ItemDescription>
+          {schedule.target.type === "new-agent" && (state === "active" || schedule.offline) && (
+            <ScheduleTiming schedule={schedule} offline={schedule.offline ?? false} relative />
+          )}
         </div>
       </div>
 
@@ -206,16 +210,18 @@ export function ScheduleRow({
         <Badge variant="secondary" className={badge.className}>
           {badge.label}
         </Badge>
-        <ScheduleKebabMenu
-          schedule={schedule}
-          canRun={canRun}
-          pending={pending}
-          onEdit={onEdit}
-          onPause={onPause}
-          onResume={onResume}
-          onRunNow={onRunNow}
-          onDelete={onDelete}
-        />
+        {!schedule.offline && (
+          <ScheduleKebabMenu
+            schedule={schedule}
+            canRun={canRun}
+            pending={pending}
+            onEdit={onEdit}
+            onPause={onPause}
+            onResume={onResume}
+            onRunNow={onRunNow}
+            onDelete={onDelete}
+          />
+        )}
       </div>
     </Item>
   );

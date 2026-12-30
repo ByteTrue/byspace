@@ -200,6 +200,11 @@ function SchedulesScreenContent(): ReactElement {
         onClose={closeForm}
         mode={form.mode === "edit" ? "edit" : "create"}
         schedule={form.mode === "edit" ? form.schedule : undefined}
+        timing={
+          form.mode === "edit"
+            ? schedules.find((row) => row.serverId === form.serverId && row.id === form.schedule.id)
+            : undefined
+        }
       />
     </div>
   );

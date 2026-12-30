@@ -60,6 +60,7 @@ export const ScheduleRunSchema = z.object({
   workspaceId: z.string().nullable().optional(),
   output: z.string().nullable(),
   error: z.string().nullable(),
+  cleanupError: z.string().optional(),
 });
 export type { ScheduleRun };
 

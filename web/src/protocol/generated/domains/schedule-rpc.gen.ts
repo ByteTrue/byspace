@@ -126,6 +126,7 @@ export interface ScheduleRun {
   workspaceId?: string | null;
   output: string | null;
   error: string | null;
+  cleanupError?: string;
 }
 
 export interface ScheduleLogsResponse {
@@ -974,6 +975,13 @@ const __contract: __ProtocolContract = {
             "kind": "string",
           },
           "nullable": true,
+        },
+        {
+          "name": "cleanupError",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
         },
       ],
     },

@@ -25,6 +25,7 @@ export interface ScheduleRuntime {
 /** A schedule tagged with the host it came from, so the flat list can render a
  * per-row host label and scope mutations without host sections. */
 export interface AggregatedSchedule extends ScheduleSummary {
+  offline?: boolean;
   serverId: string;
   serverName: string;
 }

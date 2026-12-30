@@ -589,6 +589,7 @@ const mcpScheduleRunSchema = `{
     "agentId":{"type":["string","null"]},
     "workspaceId":{"type":["string","null"]},
     "output":{"type":["string","null"]},
+    "cleanupError":{"type":"string"},
     "error":{"type":["string","null"]}
   },
   "required":["id","scheduledFor","startedAt","endedAt","status","agentId","output","error"],
