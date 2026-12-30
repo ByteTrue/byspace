@@ -3,6 +3,7 @@ package terminal
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -16,6 +17,16 @@ type console struct {
 func coord(s Size) windows.Coord { return windows.Coord{X: int16(s.Cols), Y: int16(s.Rows)} }
 
 func open(l Launch) (device, error) {
+	if l.Command == "cmd.exe" {
+		dir, err := windows.GetSystemDirectory()
+		if err != nil {
+			return nil, err
+		}
+		l.Command = filepath.Join(dir, "cmd.exe")
+		if len(l.Args) == 0 {
+			l.Args = []string{"/d"}
+		}
+	}
 	executable, err := exec.LookPath(l.Command)
 	if err != nil {
 		return nil, err

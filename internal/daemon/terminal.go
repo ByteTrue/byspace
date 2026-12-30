@@ -32,6 +32,17 @@ func (a *access) restoreTerminals() {
 	defer a.mu.Unlock()
 	a.terminals = make(map[string]*terminal.Handle)
 	for _, h := range terminal.Discover(a.home) {
+		// A crash between committing an archive and signalling its worker
+		// must never make the archived stream available on the next start.
+		var archived bool
+		err := a.db.QueryRow("SELECT archived IS NOT NULL FROM workspaces WHERE id=? AND cwd=?", h.Info.WorkspaceID, h.Info.Cwd).Scan(&archived)
+		if err != nil || archived {
+			if archived {
+				h.Kill()
+			}
+			go h.Wait()
+			continue
+		}
 		a.track(h)
 	}
 }

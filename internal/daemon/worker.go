@@ -34,7 +34,6 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 		return err
 	}
 	defer acl.db.Close()
-	acl.restoreTerminals()
 	acl.startAgents(ctx)
 	defer acl.stopAgents()
 	if err := acl.loadPassword(live, deployment); err != nil {
@@ -65,6 +64,7 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 	if err := acl.identity(); err != nil {
 		return err
 	}
+	acl.restoreTerminals()
 	relayCtx, stopRelay := context.WithCancel(ctx)
 	defer stopRelay()
 	acl.relay.ctx = relayCtx

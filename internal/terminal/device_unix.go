@@ -19,7 +19,7 @@ func winsize(s Size) *pty.Winsize { return &pty.Winsize{Rows: uint16(s.Rows), Co
 func open(l Launch) (device, error) {
 	cmd := exec.Command(l.Command, l.Args...)
 	cmd.Dir = l.Info.Cwd
-	cmd.Env = append(cmd.Environ(), "TERM=xterm-256color", "BYSPACE_TERMINAL_ID="+l.Info.ID)
+	cmd.Env = cmd.Environ()
 	f, err := pty.StartWithSize(cmd, winsize(l.Size))
 	if err != nil {
 		return nil, err

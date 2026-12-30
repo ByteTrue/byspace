@@ -84,9 +84,8 @@ func (a *access) sendTerminal(p *peer, st *terminalStream, i terminal.Input) {
 	if !a.peers[p] || a.terminals[h.Info.ID] != h || !a.caller(p).can("workspace.write") || !a.caller(p).can("workspace.read") {
 		return
 	}
-	if _, _, err := a.terminalDirectory(h.Info.WorkspaceID, h.Info.Cwd); err != nil {
-		return
-	}
+	// Archive invalidates the handle and all its streams under the same
+	// grant lock. No directory lookup or disk access on each keystroke.
 	st.c.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
 	if json.NewEncoder(st.c).Encode(i) != nil {
 		st.c.Close()

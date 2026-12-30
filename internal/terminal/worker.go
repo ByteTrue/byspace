@@ -152,6 +152,14 @@ func Start(home string, l Launch) (*Handle, error) {
 		return nil, err
 	}
 	cmd := exec.Command(exe, "__pty", dir)
+	// A terminal starts a fresh interactive environment. Do not inherit
+	// deployment variables, auth settings, socket paths or injected agents.
+	cmd.Env = []string{"TERM=xterm-256color", "BYSPACE_TERMINAL_ID=" + l.Info.ID}
+	for _, k := range []string{"HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "SHELL", "PATH", "TMPDIR", "TMP", "TEMP", "SYSTEMROOT", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "WINDIR", "HOMEDRIVE", "HOMEPATH", "PROGRAMFILES", "PROGRAMDATA"} {
+		if v, ok := os.LookupEnv(k); ok {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+	}
 	local.Detach(cmd)
 	in, err := cmd.StdinPipe()
 	if err != nil {

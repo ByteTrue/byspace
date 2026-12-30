@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ByteTrue/byspace/internal/daemon"
 	"github.com/gorilla/websocket"
 )
 
@@ -285,5 +286,66 @@ func TestTerminalCrashRecovery(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal(got)
 		}
+	}
+}
+
+// Only session essentials belong in the PTY, never arbitrary daemon settings.
+func TestTerminalPrivateEnvironment(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	f := isolated(t)
+	f.env = append(f.env, "TEST_DAEMON_ONLY=synthetic-marker")
+	f.ok("daemon", "config", "set", "daemon.listen", "127.0.0.1:0")
+	f.ok("start")
+	defer f.cmd("stop").Run()
+	id := f.ok("terminal", "create", "--cwd", t.TempDir())["id"].(string)
+	defer f.cmd("terminal", "kill", id).Run()
+	f.ok("terminal", "send-keys", id, "echo value=$TEST_DAEMON_ONLY:$TERM", "Enter")
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		got := fmt.Sprint(f.ok("terminal", "capture", id)["lines"])
+		if strings.Contains(got, "synthetic-marker") {
+			t.Fatal("private daemon environment exposed")
+		}
+		if strings.Contains(got, "value=:xterm-256color") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestTerminalDesktopLifecycle(t *testing.T) {
+	f, _ := startPrivate(t)
+	status := f.ok("status")
+	c, err := daemon.DialDesktop(t.Context(), f.home, status["serverId"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	send(t, c, hello())
+	receive(t, c)
+	root := t.TempDir()
+	w := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}}, "workspace.create.response")["workspace"].(record)
+	list := rpc(t, c, record{"type": "list_terminals_request", "workspaceId": w["id"], "cwd": root}, "list_terminals_response")
+	if list["cwd"] != root || len(list["terminals"].([]any)) != 0 {
+		t.Fatal(list)
+	}
+	created := rpc(t, c, record{"type": "create_terminal_request", "workspaceId": w["id"], "cwd": root}, "create_terminal_response")
+	if created["error"] != nil {
+		t.Fatal(created)
+	}
+	id := created["terminal"].(record)["id"].(string)
+	defer f.cmd("terminal", "kill", id).Run()
+	if err = daemon.StopInstance(t.Context(), f.home, int(status["pid"].(float64)), status["startedAt"].(string)); err != nil {
+		t.Fatal(err)
+	}
+	f.ok("start")
+	after := f.ok("terminal", "ls", "--all")["terminals"].([]any)
+	if (len(after) == 0) != (runtime.GOOS == "windows") {
+		t.Fatal(after)
 	}
 }
