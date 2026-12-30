@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import {

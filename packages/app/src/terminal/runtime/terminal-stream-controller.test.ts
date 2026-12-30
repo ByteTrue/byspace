@@ -1,6 +1,6 @@
 import { resolveTerminalRestoreOptions } from "./terminal-restore-options";
 import type { SessionOutboundMessage, SubscribeTerminalRequest } from "@getpaseo/protocol/messages";
-import { DaemonRpcError } from "@getpaseo/client";
+import { DaemonRpcError } from "@byspace/client";
 import { describe, expect, it } from "vitest";
 import type { TerminalReplayCommitResult } from "@/components/terminal-emulator-contract";
 import {
@@ -14,7 +14,7 @@ function terminalOutput(text: string): Uint8Array {
   return new TextEncoder().encode(text);
 }
 
-type StreamEvent = import("@getpaseo/client").TerminalStreamEvent;
+type StreamEvent = import("@byspace/client").TerminalStreamEvent;
 type TerminalStreamEvent = StreamEvent extends infer Event
   ? Event extends StreamEvent
     ? Omit<Event, "subscriptionId">
@@ -113,7 +113,7 @@ function createHarness(input?: {
   const client = input?.client ?? new FakeTerminalStreamClient();
   const replayCommit = input?.replayCommit ?? "auto";
   const outputs: Array<{ terminalId: string; data: Uint8Array }> = [];
-  const replays: import("@getpaseo/client").TerminalReplayEvent[] = [];
+  const replays: import("@byspace/client").TerminalReplayEvent[] = [];
   const statuses: TerminalStreamControllerStatus[] = [];
   const exits: string[] = [];
   const statusWaiters = new Set<() => void>();
@@ -176,7 +176,7 @@ describe("terminal-stream-controller", () => {
     harness.client.nextSubscribeResults.push({ terminalId: "term-1", error: null });
 
     harness.controller.setTerminal({ terminalId: "term-1" });
-    const replay: import("@getpaseo/client").TerminalReplayEvent[] = [
+    const replay: import("@byspace/client").TerminalReplayEvent[] = [
       { type: "begin", rows: 24, cols: 80, retainedHistoryLines: 400 },
       { type: "data", data: terminalOutput("hello") },
       { type: "end" },
@@ -208,7 +208,7 @@ describe("terminal-stream-controller", () => {
     const begin = { type: "begin", rows: 24, cols: 80 } as const;
     const data = { type: "data", data: terminalOutput("restored") } as const;
     const end = { type: "end" } as const;
-    const emit = (replay: import("@getpaseo/client").TerminalReplayEvent) =>
+    const emit = (replay: import("@byspace/client").TerminalReplayEvent) =>
       harness.client.emit({ terminalId: "term-1", type: "replay", replay });
 
     harness.controller.setTerminal({ terminalId: "term-1" });
@@ -359,7 +359,7 @@ describe("terminal-stream-controller", () => {
 
     harness.controller.setTerminal({ terminalId: "term-1" });
     const restoreData = terminalOutput("restored");
-    const replay: import("@getpaseo/client").TerminalReplayEvent[] = [
+    const replay: import("@byspace/client").TerminalReplayEvent[] = [
       { type: "begin" },
       { type: "data", data: restoreData },
       { type: "end" },

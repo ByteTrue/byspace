@@ -1,6 +1,5 @@
 import { en, type TranslationResources } from "./en";
 import { mcpServer } from "./mcp-server";
-import { pluginSettings } from "./plugin-settings";
 
 export const fr: TranslationResources = {
   schedules: {
@@ -492,7 +491,7 @@ export const fr: TranslationResources = {
       details: "Détails",
     },
     dictation: {
-      insecureContext: "Ouvrez Paseo via HTTPS ou sur localhost pour utiliser le microphone.",
+      insecureContext: "Ouvrez BySpace via HTTPS ou sur localhost pour utiliser le microphone.",
       unsupported: "La dictée est indisponible dans ce navigateur.",
       noMicrophone: "Connectez un microphone, puis réessayez.",
       permissionDenied: "Autorisez l’accès au microphone, puis réessayez.",
@@ -647,7 +646,7 @@ export const fr: TranslationResources = {
       copied: "Copié",
     },
     linkActions: {
-      openInPaseo: "Ouvrir dans Paseo",
+      openInPaseo: "Ouvrir dans BySpace",
       openInDefaultBrowser: "Ouvrir dans le navigateur par défaut",
       openInExternalApp: "Ouvrir dans une application externe",
       copyLink: "Copier le lien",
@@ -1190,7 +1189,7 @@ export const fr: TranslationResources = {
           updateNoBase: "Branche de base introuvable.",
           updateDirty: "Commitez ou remisez les modifications locales avant la mise à jour.",
           updateCurrent: "Déjà à jour avec {{baseRef}}.",
-          archiveNotWorktree: "Seuls les worktrees Paseo peuvent être archivés ici.",
+          archiveNotWorktree: "Seuls les worktrees BySpace peuvent être archivés ici.",
           autoMergeCannotDisable:
             "La fusion automatique est activée, mais ce compte ne peut pas la désactiver.",
         },
@@ -1619,7 +1618,7 @@ export const fr: TranslationResources = {
       discord: "Discord",
       github: "Créer un ticket GitHub",
       whatsNew: "Nouveautés",
-      appName: "Paseo",
+      appName: "BySpace",
     },
     sections: {
       search: "Recherche",
@@ -1645,7 +1644,7 @@ export const fr: TranslationResources = {
       confirmations: {
         removeTitle: "Retirer le projet ?",
         removeMessage:
-          "Retirer « {{projectName}} » ?\n\nCela retirera le projet de Paseo. Les fichiers sur le disque ne seront pas modifiés.",
+          "Retirer « {{projectName}} » ?\n\nCela retirera le projet de BySpace. Les fichiers sur le disque ne seront pas modifiés.",
         removeMessageWithWorkspaces:
           "Retirer « {{projectName}} » ?\n\nCela archivera {{workspaces}} et fermera les terminaux. Les fichiers sur le disque ne seront pas modifiés.",
         removeMessageWithAgents:
@@ -1653,9 +1652,9 @@ export const fr: TranslationResources = {
         removeMessageWithRunningAgents:
           "Retirer « {{projectName}} » ?\n\nCela archivera {{workspaces}} et arrêtera {{runningAgents}} (en archivant {{agents}} et en fermant les terminaux). Les fichiers sur le disque ne seront pas modifiés.",
         removeMessageDisposingWorktrees:
-          "Retirer « {{projectName}} » ?\n\nCela archivera {{workspaces}}, fermera les terminaux et supprimera les worktrees Paseo. Votre dossier de projet ne sera pas modifié.",
+          "Retirer « {{projectName}} » ?\n\nCela archivera {{workspaces}}, fermera les terminaux et supprimera les worktrees BySpace. Votre dossier de projet ne sera pas modifié.",
         removeMessageDisposingWorktreesWithAgents:
-          "Retirer « {{projectName}} » ?\n\nCela archivera {{workspaces}} et {{agents}}, fermera les terminaux et supprimera les worktrees Paseo. Votre dossier de projet ne sera pas modifié.",
+          "Retirer « {{projectName}} » ?\n\nCela archivera {{workspaces}} et {{agents}}, fermera les terminaux et supprimera les worktrees BySpace. Votre dossier de projet ne sera pas modifié.",
         removeMessageWithWarnings: "Retirer « {{projectName}} » ?\n\n{{warnings}}",
         workspaceCount_one: "{{count}} espace de travail",
         workspaceCount_other: "{{count}} espaces de travail",
@@ -1830,7 +1829,7 @@ export const fr: TranslationResources = {
       close: "Fermer la fenêtre",
     },
     quitting: {
-      title: "Fermeture de Paseo…",
+      title: "Fermeture de BySpace…",
       detail: "Arrêt du daemon local.",
     },
     daemon: {
@@ -1842,7 +1841,7 @@ export const fr: TranslationResources = {
           "Ce daemon n’a pas été lancé par cette session de l’application de bureau.",
         stopTitle: "Arrêter le daemon local ?",
         stopMessage:
-          "{{ownership}}\nRépertoire Paseo : {{home}}\nPID du superviseur : {{pid}}\nLe travail des agents en cours sera interrompu.",
+          "{{ownership}}\nRépertoire BySpace : {{home}}\nPID du superviseur : {{pid}}\nLe travail des agents en cours sera interrompu.",
         stop: "Arrêter le daemon",
         stopping: "Arrêt…",
         stopFailed: "Impossible d’arrêter le daemon",
@@ -1863,20 +1862,20 @@ export const fr: TranslationResources = {
       },
       management: {
         title: "Gérer le daemon intégré",
-        hint: "Laisser Paseo démarrer et arrêter le daemon intégré",
+        hint: "Laisser BySpace démarrer et arrêter le daemon intégré",
         pauseTitle: "Suspendre le daemon intégré",
         pauseMessage:
           "Le daemon intégré sera arrêté immédiatement. Les agents en cours et les terminaux connectés au daemon intégré seront arrêtés.",
         pauseAndStop: "Suspendre et arrêter",
         registrationFailed:
-          "Le daemon intégré a démarré, mais Paseo n’a pas pu enregistrer la connexion localhost. Désactivez puis réactivez la gestion du daemon, ou ajoutez localhost manuellement.",
+          "Le daemon intégré a démarré, mais BySpace n’a pas pu enregistrer la connexion localhost. Désactivez puis réactivez la gestion du daemon, ou ajoutez localhost manuellement.",
         pausedStopFailed:
-          "La gestion du daemon intégré a été suspendue, mais Paseo n’a pas pu arrêter le daemon.",
+          "La gestion du daemon intégré a été suspendue, mais BySpace n’a pas pu arrêter le daemon.",
         updateFailed: "Impossible de mettre à jour la gestion du daemon intégré.",
       },
       keepRunning: {
         title: "Laisser le daemon tourner après la fermeture",
-        hint: "Le daemon continue de tourner quand vous quittez Paseo",
+        hint: "Le daemon continue de tourner quand vous quittez BySpace",
       },
       logs: {
         title: "Fichier journal",
@@ -1891,7 +1890,7 @@ export const fr: TranslationResources = {
       fullStatus: {
         title: "Statut complet",
         modalTitle: "Statut du daemon",
-        hint: "Exécute `paseo daemon status` et affiche la sortie",
+        hint: "Exécute `byspace daemon status` et affiche la sortie",
         view: "Afficher le statut",
         copied: "Statut copié dans le presse-papiers.",
         fetchFailed: "Impossible de récupérer le statut du daemon : {{message}}",
@@ -1942,7 +1941,7 @@ export const fr: TranslationResources = {
         installingTitle: "Installation de la mise à jour",
         failedTitle: "Échec de la mise à jour",
         availableTitle: "Mise à jour disponible",
-        genericError: "Impossible de mettre à jour Paseo. Réessayez.",
+        genericError: "Impossible de mettre à jour BySpace. Réessayez.",
         whatsNew: "Nouveautés",
         downloadingAction: "Téléchargement…",
         installingAction: "Installation…",
@@ -1964,7 +1963,7 @@ export const fr: TranslationResources = {
     },
     rosetta: {
       title: "Téléchargez la version Apple Silicon",
-      runningIntel: "Vous utilisez la version Intel de Paseo via Rosetta sur Apple Silicon.",
+      runningIntel: "Vous utilisez la version Intel de BySpace via Rosetta sur Apple Silicon.",
       highCpu:
         "Cela entraîne une forte utilisation du processeur. Téléchargez la version Apple Silicon pour corriger le problème.",
       download: "Télécharger",
@@ -2011,7 +2010,7 @@ export const fr: TranslationResources = {
         microphone: "L’état du microphone n’a pas encore été vérifié.",
       },
       testNotification: {
-        title: "Test de notification Paseo",
+        title: "Test de notification BySpace",
         body: "Si vous voyez ceci, les notifications de bureau fonctionnent.",
         notDelivered:
           "La notification n’a pas été délivrée. Vérifiez Réglages système > Notifications.",
@@ -2021,20 +2020,20 @@ export const fr: TranslationResources = {
     integrations: {
       cli: {
         statusFailed: "Impossible de vérifier l’installation de la CLI.",
-        installFailed: "Impossible d’installer la CLI Paseo.",
-        uninstallFailed: "Impossible de désinstaller la CLI Paseo.",
+        installFailed: "Impossible d’installer la CLI BySpace.",
+        uninstallFailed: "Impossible de désinstaller la CLI BySpace.",
         keptForeign:
-          "Une commande paseo qui n’a pas été installée par Paseo a été conservée. Supprimez-la vous-même pour la désinstaller.",
+          "Une commande byspace qui n’a pas été installée par BySpace a été conservée. Supprimez-la vous-même pour la désinstaller.",
       },
     },
   },
   rootError: {
-    title: "Paseo a planté",
+    title: "BySpace a planté",
     body: "Rechargez l’application pour continuer. Si cela se reproduit, joignez les détails ci-dessous dans un rapport de bug.",
     details: "Détails",
   },
   startup: {
-    errorTitle: "Impossible de démarrer Paseo",
+    errorTitle: "Impossible de démarrer BySpace",
     errorDescription:
       "Le daemon local n’a pas démarré. Consultez les journaux ci-dessous ou signalez le problème sur GitHub avec ces journaux.",
     logs: {
@@ -2118,7 +2117,7 @@ export const fr: TranslationResources = {
   },
   onboarding: {
     setup: {
-      title: "Paseo",
+      title: "BySpace",
       stepCounter: "Étape {{current}} sur {{total}}",
       skip: "Passer la configuration",
       continue: "Continuer",
@@ -2126,13 +2125,13 @@ export const fr: TranslationResources = {
       steps: {
         appearance: {
           label: "Apparence",
-          title: "Bienvenue dans Paseo",
+          title: "Bienvenue dans BySpace",
           description: "Commençons par choisir une apparence",
         },
         providers: {
           label: "Fournisseurs",
           title: "Vos fournisseurs",
-          description: "Paseo utilise les CLI d'agents déjà installées sur cet ordinateur",
+          description: "BySpace utilise les CLI d'agents déjà installées sur cet ordinateur",
         },
         projects: {
           label: "Projets",
@@ -2152,7 +2151,7 @@ export const fr: TranslationResources = {
         },
         orchestration: {
           label: "Orchestration",
-          title: "Laissez les agents utiliser Paseo",
+          title: "Laissez les agents utiliser BySpace",
           description:
             "Laissez vos agents créer des espaces de travail et parler à d'autres agents",
         },
@@ -2160,20 +2159,20 @@ export const fr: TranslationResources = {
           label: "Mobile",
           title: "Emportez vos agents partout",
           description:
-            "L'application mobile native complète vous permet de contrôler n'importe quel ordinateur Paseo depuis votre téléphone",
+            "L'application mobile native complète vous permet de contrôler n'importe quel ordinateur BySpace depuis votre téléphone",
           appStore: "App Store",
           googlePlay: "Google Play",
         },
       },
     },
-    title: "Bienvenue dans Paseo",
+    title: "Bienvenue dans BySpace",
     subtitle: "Connectez votre ordinateur pour commencer",
     actions: {
       settings: "Paramètres",
     },
     install: {
       npm: {
-        install: "Installez Paseo sur votre ordinateur",
+        install: "Installez BySpace sur votre ordinateur",
         start: "Lancez-le",
         getPairingLink: "Activez le relais pour obtenir un lien d’invitation",
         getQrCode: "Activez le relais pour obtenir un code QR",
@@ -2192,7 +2191,7 @@ export const fr: TranslationResources = {
         pairDevice: "Choisissez « {{label}} »",
       },
     },
-    alreadyRunning: "Paseo tourne déjà ?",
+    alreadyRunning: "BySpace tourne déjà ?",
   },
   modelSelector: {
     title: "Sélectionner le fournisseur",
@@ -2299,7 +2298,7 @@ export const fr: TranslationResources = {
       reconnecting: "Reconnexion...",
       unreachable: "Connexion impossible",
       off: "Désactivé",
-      launch: "Défini par PASEO_RELAY_ENABLED ou --relay",
+      launch: "Défini par BYSPACE_RELAY_ENABLED ou --relay",
       update: "Mettez cet hôte à jour pour contrôler le relais",
       statusError: "Impossible de vérifier le relais",
       turnOnError: "Impossible d’activer le relais",
@@ -2321,7 +2320,7 @@ export const fr: TranslationResources = {
       server: {
         title: "Serveur relais",
         default: "Par défaut",
-        defaultHint: "relay.paseo.sh (hébergé par Paseo)",
+        defaultHint: "{{endpoint}} (hébergé par BySpace)",
         custom: "Personnalisé",
         customHint: "Votre propre serveur relais",
         encryption: "Le trafic est chiffré de bout en bout. Le relais ne peut pas le lire.",
@@ -2362,7 +2361,7 @@ export const fr: TranslationResources = {
       waiting: "En attente du démarrage de Tailscale sur cet hôte",
       alwaysOn: "Toujours activé. Cet hôte écoute déjà sur Tailscale.",
       socket: "Indisponible sur un socket local",
-      launch: "Défini par PASEO_LISTEN ou --listen",
+      launch: "Défini par BYSPACE_LISTEN ou --listen",
       update: "Mettez cet hôte à jour pour utiliser Tailscale",
       address: "Sur un téléphone avec Tailscale, ajoutez un hôte à cette adresse",
       statusError: "Impossible de vérifier Tailscale",
@@ -2386,9 +2385,8 @@ export const fr: TranslationResources = {
       capabilityRunAgents:
         "Lancer des agents, utiliser des terminaux et modifier des fichiers dans chaque projet",
       capabilitySeeChats: "Voir chaque discussion, et ajouter ou retirer des projets",
-      capabilityHostSettingsCollaborator:
-        "Modifier les réglages de l'hôte ou installer des plugins",
-      capabilityHostSettingsOwner: "Modifier les réglages de l'hôte et installer des plugins",
+      capabilityHostSettingsCollaborator: "Modifier les réglages de l’hôte",
+      capabilityHostSettingsOwner: "Modifier les réglages de l’hôte",
       capabilityManagePeopleCollaborator:
         "Inviter ou retirer des comptes, ou connecter un second appareil",
       capabilityManagePeopleOwner:
@@ -2404,11 +2402,11 @@ export const fr: TranslationResources = {
       nameTooLong: "Utilisez {{max}} caractères maximum",
       relayOff: "Le relais est désactivé sur cet hôte",
       noAddress: "Cet hôte n'a aucune adresse à partager",
-      shareHint: "Scannez ceci avec Paseo ou ouvrez le lien",
-      shareHintNamed: "{{name}} peut scanner ceci avec Paseo ou ouvrir le lien",
-      shareHintAddress: "Scannez ceci avec Paseo ou collez le lien dans Ajouter un hôte",
+      shareHint: "Scannez ceci avec BySpace ou ouvrez le lien",
+      shareHintNamed: "{{name}} peut scanner ceci avec BySpace ou ouvrir le lien",
+      shareHintAddress: "Scannez ceci avec BySpace ou collez le lien dans Ajouter un hôte",
       shareHintAddressNamed:
-        "{{name}} peut scanner ceci avec Paseo ou coller le lien dans Ajouter un hôte",
+        "{{name}} peut scanner ceci avec BySpace ou coller le lien dans Ajouter un hôte",
       expiresMinutes: "Usage unique · Expire dans {{count}} min",
       expiresHours: "Usage unique · Expire dans {{count}} h",
       expiresDays: "Usage unique · Expire dans {{count}} j",
@@ -2443,7 +2441,7 @@ export const fr: TranslationResources = {
       passwordNotSetHint: "Toute personne pouvant joindre cet hôte peut se connecter",
       passwordOn: "Activé",
       passwordSetHint: "Requis pour les connexions distantes",
-      passwordEnvHint: "Défini par PASEO_PASSWORD",
+      passwordEnvHint: "Défini par BYSPACE_PASSWORD",
       yourAccountTitle: "Votre compte",
       sharedTitle: "Comptes",
       enableLabel: "Contrôle d'accès",
@@ -2521,7 +2519,7 @@ export const fr: TranslationResources = {
       signedInAs: "Connecté en tant que {{name}}",
       usesHostPassword: "Utilise le mot de passe de l'hôte",
       inviteVersion:
-        "Les appareils ont besoin de Paseo {{version}} ou d'une version ultérieure pour utiliser une invitation.",
+        "Les appareils ont besoin de BySpace {{version}} ou d'une version ultérieure pour utiliser une invitation.",
       clientsLoading: "Vérification des connexions en cours...",
       clientsUnavailable:
         "Impossible de charger les appareils connectés. Certains appareils pourraient être déconnectés.",
@@ -2679,10 +2677,10 @@ export const fr: TranslationResources = {
       description: "Le mot de passe enregistré a été refusé par cet hôte.",
     },
     updateRequired: {
-      title: "Mettez à jour Paseo pour vous connecter",
-      incompatibleDescription: "Cet hôte nécessite une version plus récente de Paseo.",
+      title: "Mettez à jour BySpace pour vous connecter",
+      incompatibleDescription: "Cet hôte nécessite une version plus récente de BySpace.",
       unsupportedAuthDescription:
-        "Cet hôte nécessite une méthode de connexion non prise en charge par cette version de Paseo.",
+        "Cet hôte nécessite une méthode de connexion non prise en charge par cette version de BySpace.",
     },
     pairingRequired: {
       title: "Invitation requise",
@@ -2779,7 +2777,7 @@ export const fr: TranslationResources = {
       keyChanged: {
         title: "L’identité de l’hôte a changé",
         description:
-          "Ce lien utilise le même identifiant d’hôte que « {{label}} », mais une clé de chiffrement différente. Cela arrive si vous avez réinitialisé Paseo sur cette machine, ou si quelqu’un tente d’usurper votre hôte.",
+          "Ce lien utilise le même identifiant d’hôte que « {{label}} », mais une clé de chiffrement différente. Cela arrive si vous avez réinitialisé BySpace sur cette machine, ou si quelqu’un tente d’usurper votre hôte.",
         passwordNote:
           "Remplacer l’identité efface le mot de passe enregistré pour cet hôte. Ne continuez que si vous avez réinitialisé cet hôte vous-même.",
         savedKeyLabel: "Clé enregistrée",
@@ -2842,7 +2840,8 @@ export const fr: TranslationResources = {
         failedToConnect: "Impossible de se connecter à {{endpoint}}.",
         noAdditionalDetails: "{{detail}}",
         timedOut: "Délai de connexion dépassé. Vérifiez l’hôte, le port et votre réseau.",
-        refused: "Connexion refusée. Vérifiez que Paseo est en cours d’exécution à cette adresse.",
+        refused:
+          "Connexion refusée. Vérifiez que BySpace est en cours d’exécution à cette adresse.",
         hostNotFound: "Hôte introuvable. Vérifiez le nom d’hôte et réessayez.",
         hostUnreachable: "Hôte inaccessible. Vérifiez votre réseau et votre pare-feu.",
         tlsError: "Erreur TLS. Désactivez SSL sauf si HTTPS est configuré devant cet hôte.",
@@ -2853,7 +2852,7 @@ export const fr: TranslationResources = {
     },
     remoteSsh: {
       title: "SSH distant",
-      helper: "Connectez-vous à un daemon Paseo qui tourne sur l’hôte distant.",
+      helper: "Connectez-vous à un daemon BySpace qui tourne sur l’hôte distant.",
       fields: {
         target: "Hôte SSH",
         password: "Mot de passe de l’hôte",
@@ -2915,7 +2914,7 @@ export const fr: TranslationResources = {
       enableDescription:
         "Le relais permet à cet appareil de se connecter depuis n’importe où. Le trafic est chiffré de bout en bout.",
       relayDocs: "Fonctionnement du relais",
-      relayDocsAccessibility: "Découvrir le fonctionnement du relais Paseo",
+      relayDocsAccessibility: "Découvrir le fonctionnement du relais BySpace",
       enableRelay: "Activer le relais",
       enablingRelay: "Activation…",
       notNow: "Pas maintenant",
@@ -2923,9 +2922,9 @@ export const fr: TranslationResources = {
         "Sans relais, connectez-vous directement via TCP, Tailscale ou un autre VPN. Aucun code QR n’est créé.",
       tailscaleDocs: "Configurer Tailscale",
       tailscaleDocsAccessibility: "Lire comment se connecter via Tailscale",
-      updateRequired: "Mettez à jour l’hôte pour activer le relais depuis Paseo Desktop.",
+      updateRequired: "Mettez à jour l’hôte pour activer le relais depuis BySpace Desktop.",
       unavailable: "Lien de connexion indisponible.",
-      hint: "Scannez ce code QR avec Paseo sur votre téléphone, ou copiez le lien ci-dessous.",
+      hint: "Scannez ce code QR avec BySpace sur votre téléphone, ou copiez le lien ci-dessous.",
       securityWarning:
         "Traitez ce lien comme un mot de passe. Toute personne qui le possède peut accéder à cet hôte.",
       passwordProtected:
@@ -2963,7 +2962,7 @@ export const fr: TranslationResources = {
   serviceUrl: {
     title: "Ouvrir l’URL du service",
     message: "Ouvrir {{url}} ?",
-    inPaseo: "Dans Paseo",
+    inPaseo: "Dans BySpace",
     externalBrowser: "Navigateur externe",
     dontAskAgain: "Ne plus demander",
   },
@@ -3021,7 +3020,7 @@ export const fr: TranslationResources = {
         alwaysUseFilename: "Toujours utiliser pour {{filename}}",
         option: "{{title}} — {{owner}}",
         builtin: {
-          owner: "Paseo",
+          owner: "BySpace",
           markdown: "Markdown",
           html: "HTML",
           image: "Image",
@@ -3119,8 +3118,8 @@ export const fr: TranslationResources = {
       other: "{{count}} autres outils utilisés",
     },
     paseoCalls: {
-      one: "{{count}} appel à Paseo",
-      other: "{{count}} appels à Paseo",
+      one: "{{count}} appel à BySpace",
+      other: "{{count}} appels à BySpace",
     },
     and: "et",
   },
@@ -3289,7 +3288,7 @@ export const fr: TranslationResources = {
     clientHosts: {
       routesTitle: "Comment cet appareil se connecte",
       routesInfo:
-        "Routes enregistrées utilisées par cet appareil pour joindre cet hôte. Paseo choisit la plus rapide disponible.",
+        "Routes enregistrées utilisées par cet appareil pour joindre cet hôte. BySpace choisit la plus rapide disponible.",
       addRoute: "Ajouter une route",
       activeRoute: "Active",
     },
@@ -3347,15 +3346,14 @@ export const fr: TranslationResources = {
       askAgain: "Redemander",
       askAgainFor: "Redemander pour {{label}}",
       unavailable: "Absent des hôtes connectés",
-      empty: "Les panneaux de fichier apparaissent ici quand un plugin en ajoute un",
+      empty: "Aucun panneau de fichier disponible",
     },
     notifications: {
       title: "Notifications",
       enabled: {
         label: "Activer les notifications",
-        description: "Recevoir les notifications des agents, terminaux et plugins sur cet appareil",
-        pausedDescription:
-          "Toutes les notifications, y compris celles des plugins, sont suspendues sur cet appareil",
+        description: "Recevoir les notifications des agents et des terminaux sur cet appareil",
+        pausedDescription: "Toutes les notifications sont suspendues sur cet appareil",
       },
       hidePreviews: {
         label: "Masquer les aperçus des notifications",
@@ -3385,15 +3383,6 @@ export const fr: TranslationResources = {
           description: "Quand une commande de terminal se termine",
         },
       },
-      plugins: {
-        title: "Plugins",
-        enabled: {
-          label: "Notifications des plugins",
-          description: "Autoriser les plugins installés à envoyer des notifications",
-        },
-        empty:
-          "Les plugins installés apparaissent ici pour les mettre en sourdine individuellement",
-      },
       legacyHostTitle: "Mettez à jour l’hôte pour les préférences push",
       legacyHostHint:
         "Mettez à jour les hôtes connectés pour synchroniser les préférences de notifications push de cet appareil",
@@ -3413,7 +3402,7 @@ export const fr: TranslationResources = {
       send: "Envoyer",
       sending: "Envoi…",
       sentTitle: "Notification de test envoyée",
-      sentDescription: "Paseo a transmis la notification au système d’exploitation.",
+      sentDescription: "BySpace a transmis la notification au système d’exploitation.",
       sendFailedTitle: "Impossible d’envoyer la notification de test",
     },
     hostSections: {
@@ -3428,22 +3417,20 @@ export const fr: TranslationResources = {
       providers: "Fournisseurs",
       usage: "Utilisation",
       terminals: "Terminaux",
-      plugins: "Plugins",
       host: "Aperçu",
       daemon: "Daemon",
     },
-    plugins: pluginSettings.fr,
     metadataGeneration: {
       title: "Génération de métadonnées",
       description:
-        "Choisissez le modèle et les instructions utilisés par Paseo pour les titres d’espaces de travail, les noms de branches, les messages de commit et les brouillons de pull request",
+        "Choisissez le modèle et les instructions utilisés par BySpace pour les titres d’espaces de travail, les noms de branches, les messages de commit et les brouillons de pull request",
       selection: "Sélection du modèle",
       automatic: "Automatique",
       preferred: "Manuel",
-      automaticHint: "Paseo choisit un modèle rapide disponible",
-      preferredHint: "Choisissez le modèle utilisé par Paseo",
+      automaticHint: "BySpace choisit un modèle rapide disponible",
+      preferredHint: "Choisissez le modèle utilisé par BySpace",
       model: "Modèle",
-      modelHint: "Seul ce modèle est utilisé. S’il échoue, Paseo n’essaie pas d’autre modèle",
+      modelHint: "Seul ce modèle est utilisé. S’il échoue, BySpace n’essaie pas d’autre modèle",
       instructions: "Instructions",
       instructionsHint: "Appliquées à toutes les métadonnées générées sur cet hôte",
       instructionsPlaceholder:
@@ -3543,15 +3530,6 @@ export const fr: TranslationResources = {
         description: "Rouvrir le guide de bienvenue",
         action: "Afficher",
       },
-      pluginExecutionBypass: {
-        label: "Exécuter les plugins sans demander",
-        description:
-          "Tout hôte connecté peut exécuter du code de plugin dans Paseo et accéder à vos autres hôtes",
-        confirmTitle: "Exécuter les plugins sans demander ?",
-        confirmMessage:
-          "Tout hôte connecté peut exécuter du code de plugin dans Paseo et accéder à vos autres hôtes connectés. Activez cette option uniquement si vous faites confiance à chaque hôte auquel vous vous connectez.",
-        confirmAction: "Activer",
-      },
       externalAppLinks: {
         label: "Liens vers des applications externes",
         empty: "Demander avant d'ouvrir des liens d'applications personnalisées",
@@ -3629,7 +3607,7 @@ export const fr: TranslationResources = {
       serviceUrls: {
         options: {
           ask: "Demander",
-          inApp: "Dans Paseo",
+          inApp: "Dans BySpace",
           external: "Navigateur externe",
         },
       },
@@ -3712,7 +3690,7 @@ export const fr: TranslationResources = {
         viewChanges: "Voir les modifications",
         confirmTitle: "Passer à Nightly ?",
         confirmMessage:
-          "Une nouvelle Nightly est compilée depuis main les jours où elle change. Des choses peuvent casser. Choisissez Stable si vous comptez sur Paseo au quotidien.",
+          "Une nouvelle Nightly est compilée depuis main les jours où elle change. Des choses peuvent casser. Choisissez Stable si vous comptez sur BySpace au quotidien.",
         confirmLabel: "Utiliser Nightly",
       },
       autoUpdate: {
@@ -3732,13 +3710,14 @@ export const fr: TranslationResources = {
         label: "Mises à jour de l’application",
         readyToInstall: "Prête à installer : {{version}}",
         downloadTitle: "Télécharger la mise à jour de l’app de bureau",
-        downloadMessage: "La mise à jour de Paseo sera téléchargée et installée sur cet ordinateur",
+        downloadMessage:
+          "La mise à jour de BySpace sera téléchargée et installée sur cet ordinateur",
         downloadConfirm: "Télécharger et installer",
         download: "Télécharger",
         downloadTo: "Télécharger {{version}}",
         downloading: "Téléchargement…",
         installTitle: "Installer la mise à jour de l’app de bureau",
-        installMessage: "Paseo sera mis à jour sur cet ordinateur",
+        installMessage: "BySpace sera mis à jour sur cet ordinateur",
         installConfirm: "Installer la mise à jour",
         update: "Mettre à jour",
         updateTo: "Mettre à jour vers {{version}}",
@@ -3933,7 +3912,7 @@ export const fr: TranslationResources = {
       commandLine: {
         title: "Ligne de commande",
         description: "Pilotez et scriptez vos agents depuis votre terminal",
-        accessibilityLabel: "Installer la CLI Paseo",
+        accessibilityLabel: "Installer la CLI BySpace",
       },
     },
     permissions: {
@@ -4038,16 +4017,16 @@ export const fr: TranslationResources = {
       skills: {
         sectionTitle: "Skills d’orchestration",
         title: "Skills d’orchestration",
-        description: "Apprenez à vos agents à utiliser les outils Paseo",
+        description: "Apprenez à vos agents à utiliser les outils BySpace",
         docs: "Skills",
         openDocs: "Ouvrir la documentation des skills",
         unavailable: "Connectez-vous à cet hôte pour gérer les skills d’orchestration",
         unsupported: "Mettez à jour cet hôte pour gérer les skills d’orchestration",
         updateAvailable: "Mise à jour disponible",
-        updateTitle: "Mettre à jour les skills Paseo ?",
-        uninstallTitle: "Désinstaller les skills Paseo ?",
+        updateTitle: "Mettre à jour les skills BySpace ?",
+        uninstallTitle: "Désinstaller les skills BySpace ?",
         uninstallMessage:
-          "Supprime tous les skills d’orchestration Paseo de ~/.agents, ~/.claude, ~/.codex et ~/.gemini/config sur cet hôte.",
+          "Supprime tous les skills d’orchestration BySpace de ~/.agents, ~/.claude, ~/.codex et ~/.gemini/config sur cet hôte.",
         choose: "Choisir les skills",
         chooseAll: "Tous les skills",
         chooseAllHint:
@@ -4080,7 +4059,6 @@ export const fr: TranslationResources = {
       tools: {
         instructionsTitle: "Instructions",
         toolsTitle: "Outils des agents",
-        pluginNote: "Les outils ajoutés par les plugins suivent aussi Activer les outils",
         updateHostForGroups: "Mettez à jour cet hôte pour configurer chaque groupe d'outils",
         groups: {
           orchestration: {
@@ -4097,7 +4075,7 @@ export const fr: TranslationResources = {
           },
           browser: {
             title: "Navigateur",
-            hint: "Contrôler les onglets du navigateur Paseo, y compris les sessions connectées. Activez uniquement pour des agents de confiance.",
+            hint: "Contrôler les onglets du navigateur BySpace, y compris les sessions connectées. Activez uniquement pour des agents de confiance.",
           },
         },
       },
@@ -4106,13 +4084,13 @@ export const fr: TranslationResources = {
         unavailable: "Connectez-vous à cet hôte pour gérer l’orchestration",
         enableTools: {
           title: "Activer les outils",
-          hint: "Autorise Paseo et les plugins à fournir des outils aux agents.",
+          hint: "Autorise BySpace à fournir des outils aux agents.",
           accessibilityLabel: "Activer les outils",
           updateFailed: "Impossible de mettre à jour les outils.",
         },
         defaultSystemPrompt: {
           title: "Prompt système par défaut",
-          hint: "Indique aux agents qu’ils s’exécutent dans Paseo et quelles fonctionnalités de Paseo sont activées",
+          hint: "Indique aux agents qu’ils s’exécutent dans BySpace et quelles fonctionnalités de BySpace sont activées",
         },
         systemPrompt: {
           title: "Prompt système",
@@ -4258,7 +4236,7 @@ export const fr: TranslationResources = {
           restarting: "Redémarrage…",
           unableToReconnectTitle: "Impossible de se reconnecter",
           unableToReconnectMessage:
-            "{{name}} n’est pas revenu en ligne. Vérifiez que Paseo est en cours d’exécution sur cette machine.",
+            "{{name}} n’est pas revenu en ligne. Vérifiez que BySpace est en cours d’exécution sur cette machine.",
           unavailableTitle: "Hôte indisponible",
           unavailableMessage:
             "Cet hôte n’est pas connecté. Attendez qu’il soit en ligne avant de redémarrer.",
@@ -4276,7 +4254,7 @@ export const fr: TranslationResources = {
         },
         update: {
           desktopManagedHint:
-            "Ce daemon est géré par Paseo Desktop. Mettez à jour Paseo Desktop sur l’hôte.",
+            "Ce daemon est géré par BySpace Desktop. Mettez à jour BySpace Desktop sur l’hôte.",
           title: "Mettre à jour le daemon",
           hint: "Met à jour le daemon vers la dernière version puis le redémarre",
           confirm: "Mettre à jour",
@@ -4290,7 +4268,7 @@ export const fr: TranslationResources = {
           phaseComplete: "Mise à jour terminée, redémarrage…",
           unableToReconnectTitle: "Impossible de se reconnecter",
           unableToReconnectMessage:
-            "{{name}} n’est pas revenu en ligne après la mise à jour. Vérifiez que Paseo est en cours d’exécution sur cette machine.",
+            "{{name}} n’est pas revenu en ligne après la mise à jour. Vérifiez que BySpace est en cours d’exécution sur cette machine.",
           unavailableTitle: "Hôte indisponible",
           unavailableMessage:
             "Cet hôte n’est pas connecté. Attendez qu’il soit en ligne avant de lancer la mise à jour.",
@@ -4381,12 +4359,12 @@ export const fr: TranslationResources = {
         defaultMode: "Par défaut",
         managedMode: "Géré",
         customMode: "Personnalisé",
-        managedHint: "Paseo gère ce dossier et le supprime avec le fournisseur.",
+        managedHint: "BySpace gère ce dossier et le supprime avec le fournisseur.",
         folderPath: "Chemin du dossier",
         copyField: "Copier {{label}}",
-        customHint: "Les dossiers hors du dossier géré par Paseo sont conservés.",
+        customHint: "Les dossiers hors du dossier géré par BySpace sont conservés.",
         removeDirectory:
-          "Supprime le fournisseur, ses clés enregistrées et tout dossier que Paseo gère pour lui. Les autres dossiers sont conservés.",
+          "Supprime le fournisseur, ses clés enregistrées et tout dossier que BySpace gère pour lui. Les autres dossiers sont conservés.",
         signInTitle: "Se connecter depuis un terminal",
         command: "commande",
         copySignInCommand: "Copier la commande de connexion",
@@ -4516,13 +4494,13 @@ export const fr: TranslationResources = {
         savedToast: "Projet mis à jour",
       },
       readFailures: {
-        invalidTitle: "Impossible d’analyser paseo.json",
+        invalidTitle: "Impossible d’analyser byspace.json",
         invalidDescription: "Corrigez le fichier sur le disque, puis rechargez.",
         missingTitle: "Ce projet n’existe pas sur cet hôte",
         missingSingleHost: "L’hôte sélectionné n’a aucune trace de ce projet.",
-        transportTitle: "Impossible de charger paseo.json",
+        transportTitle: "Impossible de charger byspace.json",
         transportFallback: "L’hôte n’a pas répondu.",
-        failedTitle: "Impossible de charger paseo.json",
+        failedTitle: "Impossible de charger byspace.json",
         failedDescription: "Rechargez pour réessayer.",
       },
       worktree: {
@@ -4533,7 +4511,7 @@ export const fr: TranslationResources = {
           "Consultez la documentation pour plus de détails et la liste des variables d’environnement disponibles pour ces commandes",
         setup: "Configuration",
         setupAccessibility: "Commandes de configuration du worktree",
-        uncommittedTitle: "Commitez les modifications de paseo.json",
+        uncommittedTitle: "Commitez les modifications de byspace.json",
         uncommittedDescription:
           "Les nouveaux worktrees utilisent le script de configuration de la branche de base sélectionnée.",
         teardown: "Démontage",
@@ -4558,7 +4536,7 @@ export const fr: TranslationResources = {
         newScript: "Nouveau script",
         editScript: "Modifier {{name}}",
         runAsService: "Exécuter comme service",
-        serviceHint: "Paseo supervise le processus et lui attribue un port via $PASEO_PORT",
+        serviceHint: "BySpace supervise le processus et lui attribue un port via $BYSPACE_PORT",
         actions: {
           add: "Ajouter un script",
           edit: "Modifier",
@@ -4567,7 +4545,7 @@ export const fr: TranslationResources = {
       },
       metadata: {
         title: "Génération des métadonnées",
-        info: "Instructions propres au projet, injectées dans les prompts IA que Paseo utilise pour générer les métadonnées : servez-vous-en pour imposer les conventions de votre équipe (nommage des branches, style de commit, format des PR).",
+        info: "Instructions propres au projet, injectées dans les prompts IA que BySpace utilise pour générer les métadonnées : servez-vous-en pour imposer les conventions de votre équipe (nommage des branches, style de commit, format des PR).",
         branchName: "Noms de branches",
         branchNamePlaceholder:
           "Préfixez les branches par feat/ ou fix/, et par mb/ pour les branches personnelles",
@@ -4580,8 +4558,8 @@ export const fr: TranslationResources = {
       writeFailures: {
         staleTitle: "Configuration modifiée sur le disque",
         staleDescription:
-          "Rechargez pour récupérer la dernière version de paseo.json avant d’enregistrer.",
-        failedTitle: "Impossible d’enregistrer paseo.json",
+          "Rechargez pour récupérer la dernière version de byspace.json avant d’enregistrer.",
+        failedTitle: "Impossible d’enregistrer byspace.json",
         failedDescription: "Réessayez ou rechargez la dernière version depuis le disque.",
       },
       actions: {
@@ -4593,7 +4571,7 @@ export const fr: TranslationResources = {
         cancel: "Annuler",
       },
       dangerZone: "Zone de danger",
-      removeHint: "Retire ce projet de Paseo sans supprimer les fichiers sur le disque",
+      removeHint: "Retire ce projet de BySpace sans supprimer les fichiers sur le disque",
       discardTitle: "Ignorer les modifications ?",
       discardMessage: "Vous avez des modifications non enregistrées pour ce projet.",
       discardConfirm: "Ignorer",

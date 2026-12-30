@@ -196,7 +196,7 @@ export function useGitActions({ serverId, cwd }: UseGitActionsInput): UseGitActi
     if (!gitStatus?.repoRoot) {
       return null;
     }
-    return `@paseo:changes-ship-default:${gitStatus.repoRoot}`;
+    return `@byspace:changes-ship-default:${gitStatus.repoRoot}`;
   }, [gitStatus?.repoRoot]);
 
   useEffect(() => {

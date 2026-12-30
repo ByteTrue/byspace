@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { ArchivedWorkspaceHead, type CollectionState } from "@getpaseo/client";
+import { ArchivedWorkspaceHead, type CollectionState } from "@byspace/client";
 import type { ArchivedWorkspaceHeadItem, ArchiveHeadMeta } from "@getpaseo/protocol/messages";
 import { useAppVisible } from "@/hooks/use-app-visible";
 import { useHosts } from "@/runtime/host-runtime";

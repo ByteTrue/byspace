@@ -64,7 +64,7 @@ export interface DirectConnectionLabels extends DirectConnectionHostLabels {
   emptyInvite: string;
 }
 
-const DEFAULT_PORT = "6767";
+const DEFAULT_PORT = "6867";
 
 export function openDirectConnection(): DirectConnectionForm {
   return { mode: "form", host: "", port: DEFAULT_PORT, useTls: false, password: "" };

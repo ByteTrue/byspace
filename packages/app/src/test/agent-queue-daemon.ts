@@ -1,8 +1,8 @@
 import {
   AgentQueueCollection,
-  type PaseoAgentQueueItem,
-  type PaseoAgentQueueState,
-} from "@getpaseo/client";
+  type BySpaceAgentQueueItem,
+  type BySpaceAgentQueueState,
+} from "@byspace/client";
 import {
   connectDaemonClient,
   createMemoryCollectionBackend,
@@ -16,8 +16,8 @@ import {
 
 export function queuedItem(
   id: string,
-  patch: Partial<PaseoAgentQueueItem> = {},
-): PaseoAgentQueueItem {
+  patch: Partial<BySpaceAgentQueueItem> = {},
+): BySpaceAgentQueueItem {
   return {
     id,
     seq: 1,
@@ -30,7 +30,7 @@ export function queuedItem(
   };
 }
 
-export function queueOf(...ids: string[]): PaseoAgentQueueState {
+export function queueOf(...ids: string[]): BySpaceAgentQueueState {
   return { held: false, items: ids.map((id, index) => queuedItem(id, { seq: index + 1 })) };
 }
 
@@ -65,7 +65,7 @@ function commandRoute(
  * deltas and subscription lifetimes end to end.
  */
 export async function startAgentQueueDaemon(options: { features?: Record<string, boolean> } = {}) {
-  const queues = new Map<string, PaseoAgentQueueState>();
+  const queues = new Map<string, BySpaceAgentQueueState>();
   const subscribed = new Set<string>();
   let syncFailure: string | null = null;
   let withdrawRefusal: "not_found" | "already_dispatching" | null = null;
@@ -186,7 +186,7 @@ export async function startAgentQueueDaemon(options: { features?: Record<string,
     /** Agents whose queue some client holds a live subscription to. */
     liveSubscriptions: () => [...subscribed],
     /** Replaces an agent's queue. Subscribers get only what changed. */
-    async publish(agentId: string, state: PaseoAgentQueueState) {
+    async publish(agentId: string, state: BySpaceAgentQueueState) {
       queues.set(agentId, state);
       await backend.notifyChanged({ agentId });
     },

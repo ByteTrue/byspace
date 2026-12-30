@@ -279,7 +279,7 @@ describe("access vocabulary (retired words check)", () => {
     }
     for (let i = 0; i < rawCliLines.length; i += 1) {
       const line = rawCliLines[i] ?? "";
-      if (line.includes("paseo daemon set-password")) {
+      if (line.includes("byspace daemon set-password")) {
         cliAccessLines.push({ num: i + 1, text: line });
       }
     }

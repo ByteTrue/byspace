@@ -14,7 +14,7 @@ import Layers from "lucide-react-native/icons/layers";
 import MessageSquare from "lucide-react-native/icons/message-square";
 import Undo2 from "lucide-react-native/icons/undo-2";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { AgentCapabilityFlags } from "@getpaseo/protocol/agent-types";
 import {
   DropdownMenu,

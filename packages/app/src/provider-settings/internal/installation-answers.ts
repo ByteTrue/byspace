@@ -1,5 +1,5 @@
 import type { QueryClient, QueryKey, QueryObserverResult } from "@tanstack/react-query";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { ProviderSnapshotEntry } from "@getpaseo/protocol/agent-types";
 import type {
   ProviderInstallation,

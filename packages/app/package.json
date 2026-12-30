@@ -1,5 +1,5 @@
 {
-  "name": "@getpaseo/app",
+  "name": "@byspace/app",
   "version": "0.23.2",
   "private": true,
   "main": "index.ts",
@@ -35,7 +35,6 @@
     "profile:side-pane": "playwright test --config playwright.profile.config.ts side-pane-performance.spec.ts",
     "profile:workspace-switching": "node ./scripts/profile-workspace-switching.mjs",
     "profile:workspace-tabs": "node ./scripts/profile-workspace-tabs.mjs",
-    "deploy:web": "npm run build:web && npm run check:web-size && wrangler pages deploy dist --project-name paseo-app --branch main",
     "generate:lucide-icon-names": "node ./scripts/generate-lucide-icon-names.mjs",
     "build:mermaid-runtime": "node ./src/components/markdown/fence/mermaid/build-runtime.mjs",
     "dev:android": "npm --prefix ../.. run build:client && cross-env APP_VARIANT=development expo prebuild --platform android --clean --non-interactive && cross-env APP_VARIANT=development expo run:android --variant=debug",
@@ -52,7 +51,7 @@
     "@codemirror/state": "6.7.1",
     "@codemirror/view": "6.43.6",
     "@floating-ui/react-native": "0.10.9",
-    "@getpaseo/client": "*",
+    "@byspace/client": "*",
     "@getpaseo/expo-two-way-audio": "*",
     "@getpaseo/highlight": "*",
     "@getpaseo/plugin": "*",

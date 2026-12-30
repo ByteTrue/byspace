@@ -86,10 +86,10 @@ describe("KeybindingRegistry", () => {
 
   it("keeps legacy binding ids so ShortcutOverrideStore overrides apply", async () => {
     const { registry, runnable, press, ran } = createHarness();
-    runnable("paseo.command-center.toggle");
+    runnable("byspace.command-center.toggle");
     registry.registerBinding({
       id: "command-center-toggle-cmd-k-mac",
-      actionId: "paseo.command-center.toggle",
+      actionId: "byspace.command-center.toggle",
       combo: "Cmd+K",
       when: { mac: true },
     });
@@ -117,7 +117,7 @@ describe("KeybindingRegistry", () => {
 
     await overrideStore.remove("command-center-toggle-cmd-k-mac");
     expect(press(CMD_K).handled).toBe(true);
-    expect(ran).toEqual(["paseo.command-center.toggle", "paseo.command-center.toggle"]);
+    expect(ran).toEqual(["byspace.command-center.toggle", "byspace.command-center.toggle"]);
 
     registry.setOverrides({ "command-center-toggle-cmd-k-mac": UNASSIGNED_COMBO });
     expect(registry.getBinding("command-center-toggle-cmd-k-mac")?.parsedChord).toEqual([]);
@@ -388,10 +388,10 @@ describe("KeybindingRegistry chords", () => {
 
   it("only reserves a chord prefix while its action can run", () => {
     const { registry, actions, runnable, press, ran } = createHarness();
-    runnable("paseo.command-center.toggle");
+    runnable("byspace.command-center.toggle");
     registry.registerBindings([
       { id: "chord-cmd-k-j", actionId: "inbox.chord.panel", combo: "Cmd+K J" },
-      { id: "single-cmd-k", actionId: "paseo.command-center.toggle", combo: "Cmd+K" },
+      { id: "single-cmd-k", actionId: "byspace.command-center.toggle", combo: "Cmd+K" },
     ]);
 
     expect(press(CMD_K)).toMatchObject({ handled: true, chordPending: false });
@@ -406,7 +406,7 @@ describe("KeybindingRegistry chords", () => {
       { enabled: () => enabled },
     );
     expect(press(CMD_K)).toMatchObject({ handled: true, chordPending: false });
-    expect(ran).toEqual(["paseo.command-center.toggle", "paseo.command-center.toggle"]);
+    expect(ran).toEqual(["byspace.command-center.toggle", "byspace.command-center.toggle"]);
 
     enabled = true;
     expect(press(CMD_K).chordPending).toBe(true);
@@ -417,11 +417,11 @@ describe("KeybindingRegistry chords", () => {
 
   it("keeps a core key from a later default chord, and gives it to a chord the user set", () => {
     const { registry, runnable, press, ran } = createHarness();
-    runnable("paseo.command-center.toggle");
+    runnable("byspace.command-center.toggle");
     runnable("inbox.chord.panel");
     registry.registerBinding({
       id: "single-cmd-k",
-      actionId: "paseo.command-center.toggle",
+      actionId: "byspace.command-center.toggle",
       combo: "Cmd+K",
     });
     registry.registerBinding({
@@ -432,20 +432,24 @@ describe("KeybindingRegistry chords", () => {
     });
 
     expect(press(CMD_K)).toMatchObject({ handled: true, chordPending: false });
-    expect(ran).toEqual(["paseo.command-center.toggle"]);
+    expect(ran).toEqual(["byspace.command-center.toggle"]);
 
     registry.setOverrides({ "chord-cmd-k-j": "Cmd+K L" });
     expect(press(CMD_K).chordPending).toBe(true);
     expect(press({ key: "l", code: "KeyL" }).handled).toBe(true);
-    expect(ran).toEqual(["paseo.command-center.toggle", "inbox.chord.panel"]);
+    expect(ran).toEqual(["byspace.command-center.toggle", "inbox.chord.panel"]);
     registry.dispose();
   });
 
   it("continues a chord the user set past a shorter default chord on the same keys", () => {
     const { registry, runnable, press, ran } = createHarness();
-    runnable("paseo.theme.cycle");
+    runnable("byspace.theme.cycle");
     runnable("inbox.chord.panel");
-    registry.registerBinding({ id: "theme-cycle", actionId: "paseo.theme.cycle", combo: "Cmd+Y" });
+    registry.registerBinding({
+      id: "theme-cycle",
+      actionId: "byspace.theme.cycle",
+      combo: "Cmd+Y",
+    });
     registry.registerBinding({
       id: "chord-cmd-g-j",
       actionId: "inbox.chord.panel",
@@ -457,12 +461,12 @@ describe("KeybindingRegistry chords", () => {
     expect(press({ key: "g", code: "KeyG", metaKey: true }).chordPending).toBe(true);
     expect(press(KEY_J).chordPending).toBe(true);
     expect(press({ key: "k", code: "KeyK" }).handled).toBe(true);
-    expect(ran).toEqual(["paseo.theme.cycle"]);
+    expect(ran).toEqual(["byspace.theme.cycle"]);
 
     registry.setOverrides({});
     press({ key: "g", code: "KeyG", metaKey: true });
     expect(press(KEY_J).handled).toBe(true);
-    expect(ran).toEqual(["paseo.theme.cycle", "inbox.chord.panel"]);
+    expect(ran).toEqual(["byspace.theme.cycle", "inbox.chord.panel"]);
     registry.dispose();
   });
 
@@ -497,29 +501,29 @@ describe("KeybindingRegistry display keys", () => {
     registry.registerBindings([
       {
         id: "toggle-mac",
-        actionId: "paseo.sidebar.toggle",
+        actionId: "byspace.sidebar.toggle",
         combo: "Cmd+B",
         when: { mac: true },
       },
       {
         id: "toggle-other",
-        actionId: "paseo.sidebar.toggle",
+        actionId: "byspace.sidebar.toggle",
         combo: "Ctrl+B",
         when: { mac: false },
       },
-      { id: "toggle-alt", actionId: "paseo.sidebar.toggle", combo: "Ctrl+Alt+B" },
+      { id: "toggle-alt", actionId: "byspace.sidebar.toggle", combo: "Ctrl+Alt+B" },
     ]);
     const mac = { isMac: true, usesDesktopBindings: true };
     const other = { isMac: false, usesDesktopBindings: true };
 
-    expect(registry.getDisplayKeys("paseo.sidebar.toggle", mac)).toEqual([["mod", "B"]]);
-    expect(registry.getDisplayKeys("paseo.sidebar.toggle", other)).toEqual([["ctrl", "B"]]);
+    expect(registry.getDisplayKeys("byspace.sidebar.toggle", mac)).toEqual([["mod", "B"]]);
+    expect(registry.getDisplayKeys("byspace.sidebar.toggle", other)).toEqual([["ctrl", "B"]]);
 
     registry.setOverrides({ "toggle-mac": "Cmd+Shift+B" });
-    expect(registry.getDisplayKeys("paseo.sidebar.toggle", mac)).toEqual([["mod", "shift", "B"]]);
+    expect(registry.getDisplayKeys("byspace.sidebar.toggle", mac)).toEqual([["mod", "shift", "B"]]);
 
     registry.setOverrides({ "toggle-mac": UNASSIGNED_COMBO });
-    expect(registry.getDisplayKeys("paseo.sidebar.toggle", mac)).toEqual([["ctrl", "alt", "B"]]);
+    expect(registry.getDisplayKeys("byspace.sidebar.toggle", mac)).toEqual([["ctrl", "alt", "B"]]);
     expect(registry.getDisplayKeys("paseo.missing", mac)).toBeNull();
     registry.dispose();
   });
@@ -559,7 +563,7 @@ describe("KeybindingRegistry conflicts", () => {
         combo: "Cmd+E",
         when: { mac: false },
       },
-      { id: "mod-b", actionId: "paseo.sidebar.left", combo: "Mod+B" },
+      { id: "mod-b", actionId: "byspace.sidebar.left", combo: "Mod+B" },
     ]);
 
     expect(
@@ -674,7 +678,7 @@ describe("KeybindingRegistry conflicts", () => {
 describe("KeybindingRegistry capture feedback", () => {
   const modeCycle = {
     id: "mode-cycle-shift-tab",
-    actionId: "paseo.message-input.mode-cycle",
+    actionId: "byspace.message-input.mode-cycle",
     combo: "Shift+Tab",
     when: { commandCenter: false, focusScope: "message-input" },
   } as const;
@@ -699,7 +703,7 @@ describe("KeybindingRegistry capture feedback", () => {
     const { registry } = createHarness();
     registry.registerBinding({
       id: "model-toggle",
-      actionId: "paseo.message-input.model-toggle",
+      actionId: "byspace.message-input.model-toggle",
       combo: "Mod+/",
       when: { focusScope: ["message-input", "editable", "other"] },
     });
@@ -711,25 +715,25 @@ describe("KeybindingRegistry capture feedback", () => {
   it("names the bindings a captured combo shares a context with", () => {
     const { registry } = createHarness();
     registry.registerBindings([
-      { id: "sidebar", actionId: "paseo.sidebar.toggle", combo: "Mod+B" },
-      { id: "theme", actionId: "paseo.theme.cycle", combo: "Mod+Shift+T" },
+      { id: "sidebar", actionId: "byspace.sidebar.toggle", combo: "Mod+B" },
+      { id: "theme", actionId: "byspace.theme.cycle", combo: "Mod+Shift+T" },
     ]);
 
     const check = registry.checkCapture("theme", "Mod+B", { mac: true });
     expect(check.canFire).toBe(true);
     expect(check.conflicts.map((c) => c.conflictingBinding.actionId)).toEqual([
-      "paseo.sidebar.toggle",
+      "byspace.sidebar.toggle",
     ]);
     registry.dispose();
   });
 
   it("fires a user-set binding ahead of a default registered earlier on the same key", () => {
     const { registry, runnable, press, ran } = createHarness();
-    runnable("paseo.sidebar.toggle");
-    runnable("paseo.theme.cycle");
+    runnable("byspace.sidebar.toggle");
+    runnable("byspace.theme.cycle");
     registry.registerBindings([
-      { id: "sidebar", actionId: "paseo.sidebar.toggle", combo: "Cmd+B" },
-      { id: "theme", actionId: "paseo.theme.cycle", combo: "Cmd+Shift+T" },
+      { id: "sidebar", actionId: "byspace.sidebar.toggle", combo: "Cmd+B" },
+      { id: "theme", actionId: "byspace.theme.cycle", combo: "Cmd+Shift+T" },
     ]);
     const cmdB = { key: "b", code: "KeyB", metaKey: true };
 
@@ -738,7 +742,11 @@ describe("KeybindingRegistry capture feedback", () => {
     expect(press(cmdB).binding?.id).toBe("theme");
     registry.setOverrides({});
     expect(press(cmdB).binding?.id).toBe("sidebar");
-    expect(ran).toEqual(["paseo.sidebar.toggle", "paseo.theme.cycle", "paseo.sidebar.toggle"]);
+    expect(ran).toEqual([
+      "byspace.sidebar.toggle",
+      "byspace.theme.cycle",
+      "byspace.sidebar.toggle",
+    ]);
     registry.dispose();
   });
 });
@@ -746,19 +754,19 @@ describe("KeybindingRegistry capture feedback", () => {
 describe("KeybindingRegistry silent aliases", () => {
   it("stays out of display keys and conflict queries while still dispatching", () => {
     const { registry, runnable, press, ran } = createHarness();
-    runnable("paseo.workspace.terminal.new");
+    runnable("byspace.workspace.terminal.new");
     runnable("paseo.other");
     registry.registerBindings([
       {
         id: "terminal-alias",
-        actionId: "paseo.workspace.terminal.new",
+        actionId: "byspace.workspace.terminal.new",
         combo: "Ctrl+`",
         when: { mac: true },
         silent: true,
       },
       {
         id: "terminal-primary",
-        actionId: "paseo.workspace.terminal.new",
+        actionId: "byspace.workspace.terminal.new",
         combo: "Cmd+J",
         when: { mac: true },
       },
@@ -771,7 +779,7 @@ describe("KeybindingRegistry silent aliases", () => {
     ]);
 
     expect(
-      registry.getDisplayKeys("paseo.workspace.terminal.new", {
+      registry.getDisplayKeys("byspace.workspace.terminal.new", {
         isMac: true,
         usesDesktopBindings: true,
       }),
@@ -792,30 +800,30 @@ describe("KeybindingRegistry silent aliases", () => {
 
   it("suppresses silent aliases only when an overlapping non-silent binding for the same action is overridden", () => {
     const { registry, runnable, press } = createHarness();
-    runnable("paseo.workspace.terminal.new");
+    runnable("byspace.workspace.terminal.new");
     registry.registerBindings([
       {
         id: "terminal-mac",
-        actionId: "paseo.workspace.terminal.new",
+        actionId: "byspace.workspace.terminal.new",
         combo: "Cmd+J",
         when: { mac: true },
       },
       {
         id: "terminal-non-mac",
-        actionId: "paseo.workspace.terminal.new",
+        actionId: "byspace.workspace.terminal.new",
         combo: "Ctrl+J",
         when: { mac: false },
       },
       {
         id: "terminal-alias-mac",
-        actionId: "paseo.workspace.terminal.new",
+        actionId: "byspace.workspace.terminal.new",
         combo: "Ctrl+`",
         when: { mac: true },
         silent: true,
       },
       {
         id: "terminal-alias-non-mac",
-        actionId: "paseo.workspace.terminal.new",
+        actionId: "byspace.workspace.terminal.new",
         combo: "Ctrl+`",
         when: { mac: false },
         silent: true,
@@ -841,19 +849,19 @@ describe("KeybindingRegistry silent aliases", () => {
 
   it("uses defaultWhen only for the shipped default combo while keeping terminal guards on unrelated overrides", () => {
     const { registry, runnable, press } = createHarness();
-    runnable("paseo.workspace.terminal.new");
-    runnable("paseo.project.open");
+    runnable("byspace.workspace.terminal.new");
+    runnable("byspace.project.open");
     registry.registerBindings([
       {
         id: "terminal-non-mac",
-        actionId: "paseo.workspace.terminal.new",
+        actionId: "byspace.workspace.terminal.new",
         combo: "Ctrl+J",
         when: { mac: false, commandCenter: false },
         defaultWhen: { mac: false, commandCenter: false, terminal: false },
       },
       {
         id: "project-open-non-mac",
-        actionId: "paseo.project.open",
+        actionId: "byspace.project.open",
         combo: "Ctrl+O",
         when: { mac: false, terminal: false },
       },
@@ -880,7 +888,7 @@ describe("KeybindingRegistry silent aliases", () => {
   it("matches findConflictsForBinding previews with registered getConflicts for a defaultWhen binding", () => {
     const { registry, runnable } = createHarness();
     runnable("paseo.terminal.only");
-    runnable("paseo.workspace.terminal.new");
+    runnable("byspace.workspace.terminal.new");
     registry.registerBinding({
       id: "terminal-only-ctrl-j",
       actionId: "paseo.terminal.only",
@@ -890,7 +898,7 @@ describe("KeybindingRegistry silent aliases", () => {
 
     const candidate = {
       id: "terminal-non-mac",
-      actionId: "paseo.workspace.terminal.new",
+      actionId: "byspace.workspace.terminal.new",
       combo: "Ctrl+J",
       when: { mac: false, commandCenter: false },
       defaultWhen: { mac: false, commandCenter: false, terminal: false },

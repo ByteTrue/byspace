@@ -2,7 +2,7 @@ import {
   LiveHeartbeatCollection,
   type CollectionState,
   type SyncOptimisticHandle,
-} from "@getpaseo/client";
+} from "@byspace/client";
 import { countedBackgroundWork, isAgentTurnRunning } from "@getpaseo/protocol/agent-state-bucket";
 import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 import { useQueryClient } from "@tanstack/react-query";

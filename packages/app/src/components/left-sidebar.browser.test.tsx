@@ -17,7 +17,6 @@ import {
   type PointerCapabilitiesSource,
 } from "@/hooks/pointer-capabilities";
 import { defaultHostAppearance } from "@/hosts/appearance";
-import { installTestPlugins } from "@/plugins/testing";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { LeadingShellFixture } from "@/shell-layout/testing";
 import type { ShellIntent } from "@/shell-layout/types";
@@ -200,52 +199,6 @@ describe("LeftSidebar footer glyph rails", () => {
       expect(footerTrailing).toBeCloseTo(topTrailing, 1);
     },
   );
-
-  it("keeps first and last footer glyphs on outer rails when plugin icons overflow", async () => {
-    const plugin = "rail-overflow-plugins";
-    const bundle = `(function(require) {
-      const React = require("react");
-      const ui = require("@getpaseo/plugin/client/ui");
-      return { default(client) {
-        const stops = ["one", "two", "three"].map((id) =>
-          client.addSidebarFooterIcon({
-            id,
-            title: "Plugin " + id,
-            Component() {
-              return React.createElement(ui.SidebarFooterIcon, { icon: "Bell", onPress() {} });
-            },
-          }),
-        );
-        return () => { for (const stop of stops) stop(); };
-      } };
-    })`;
-    const installed = installTestPlugins([{ id: plugin, clientBundle: bundle }], SERVER_ID);
-    mounted.push(() => installed.clear());
-
-    const container = await mountSidebar({
-      viewport: { width: 1280, height: 800 },
-      intent: { ...INTENT, leadingPreferredWidth: 200 },
-    });
-
-    await expect
-      .poll(() => container.querySelector('[data-testid="sidebar-footer-overflow"]'))
-      .not.toBeNull();
-
-    const topLeading = glyphCenterX(container, '[data-testid="menu-button"]');
-    const topTrailing = glyphCenterX(container, '[data-testid="sidebar-global-new-workspace"]');
-    const footerLeading = glyphCenterX(container, '[data-testid="sidebar-add-project"]');
-    const footerTrailing = glyphCenterX(container, '[data-testid="sidebar-settings"]');
-
-    expect(footerLeading).toBeCloseTo(topLeading, 1);
-    expect(footerTrailing).toBeCloseTo(topTrailing, 1);
-
-    // Open the overflow menu and prove all three registered plugin icons actually loaded and overflowed.
-    await page.getByTestId("sidebar-footer-overflow").click();
-    await expect.element(page.getByTestId("sidebar-footer-overflow-menu")).toBeVisible();
-    for (const id of ["one", "two", "three"]) {
-      await expect.element(page.getByRole("menuitem", { name: `Plugin ${id}` })).toBeVisible();
-    }
-  });
 });
 
 describe("LeftSidebar selected row inset", () => {
@@ -285,25 +238,6 @@ describe("LeftSidebar wide touch capsules", () => {
     if (!el) throw new Error(`Missing [data-testid="${testID}"]`);
     return el.getBoundingClientRect();
   };
-  const installBellPlugin = (pluginId: string) => {
-    const bundle = `(function(require) {
-      const React = require("react");
-      const ui = require("@getpaseo/plugin/client/ui");
-      return { default(client) {
-        const stop = client.addSidebarFooterIcon({
-          id: "bell",
-          title: "Plugin bell",
-          Component() {
-            return React.createElement(ui.SidebarFooterIcon, { icon: "Bell", onPress() {} });
-          },
-        });
-        return () => { stop(); };
-      } };
-    })`;
-    const installed = installTestPlugins([{ id: pluginId, clientBundle: bundle }], SERVER_ID);
-    mounted.push(() => installed.clear());
-  };
-
   it("renders 48pt top pills with 12pt clearance and two 48pt footer capsules on unfolded Duo portrait", async () => {
     const container = await mountSidebar({
       viewport: { width: 669, height: 951 },
@@ -373,9 +307,7 @@ describe("LeftSidebar wide touch capsules", () => {
     ).not.toBeNull();
   });
 
-  it("moves Archived inline at Duo landscape (318.67pt) and overflows plugin icons into the menu", async () => {
-    installBellPlugin("wide-touch-footer-plugins");
-
+  it("moves Archived inline at Duo landscape (318.67pt) without an extension entry", async () => {
     const container = await mountSidebar({
       viewport: { width: 951, height: 669 },
       intent: { ...INTENT, leadingPreferredWidth: 318.67 },
@@ -391,32 +323,6 @@ describe("LeftSidebar wide touch capsules", () => {
       )
       .not.toBeNull();
     expect(container.querySelector('[data-testid="sidebar-plugins"]')).toBeNull();
-
-    await page.getByTestId("sidebar-footer-overflow").click();
-    await expect.element(page.getByTestId("sidebar-footer-overflow-menu")).toBeVisible();
-    await expect.element(page.getByRole("menuitem", { name: "Plugin bell" })).toBeVisible();
-  });
-
-  it("renders inline plugin footer icons as 40pt circular pill buttons when wide enough", async () => {
-    installBellPlugin("wide-touch-inline-plugin");
-
-    const container = await mountSidebar({
-      viewport: { width: 1280, height: 800 },
-      intent: { ...INTENT, leadingPreferredWidth: 460 },
-      pointer: TOUCH,
-      safeArea: DUO_INSETS,
-    });
-
-    const pluginSelector =
-      '[data-testid="sidebar-footer-leading-capsule"] [aria-label="Plugin bell"]';
-    await expect.poll(() => container.querySelector(pluginSelector)).not.toBeNull();
-    const pluginBtn = container.querySelector<HTMLElement>(pluginSelector)!;
-    const btnRect = pluginBtn.getBoundingClientRect();
-    expect(btnRect.width).toBeCloseTo(FLOATING_CAPSULE_PITCH, 1);
-    expect(btnRect.height).toBeCloseTo(FLOATING_CAPSULE_PITCH, 1);
-    expect(Number.parseFloat(getComputedStyle(pluginBtn).borderRadius)).toBeGreaterThanOrEqual(
-      FLOATING_CAPSULE_PITCH / 2,
-    );
   });
 
   it("leaves pointer desktop docked sidebar on bare icons with no capsules", async () => {

@@ -5,7 +5,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import Copy from "lucide-react-native/icons/copy";
 import { openRecoveryStore } from "./recovery";
 import { openAuthenticationUrl, copyAuthenticationValue } from "./actions";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import {
   parseAuthAttemptState,
   readAuthStep,
@@ -93,7 +93,7 @@ function Account({
   useEffect(() => {
     const key = getOrCreateClientId().then(
       (id) =>
-        `@paseo:authentication-attempt:${JSON.stringify(
+        `@byspace:authentication-attempt:${JSON.stringify(
           accountScope
             ? [serverId, id, link.sourceId, accountScope]
             : [serverId, id, link.sourceId],
@@ -358,7 +358,9 @@ function Step({ model, attempt, size, disabled }: ViewProps & { attempt: AuthAtt
   return (
     <>
       <Text style={styles.text}>{attempt.step?.message}</Text>
-      {needsUpdate ? <Text style={styles.muted}>Update Paseo to continue this sign-in</Text> : null}
+      {needsUpdate ? (
+        <Text style={styles.muted}>Update BySpace to continue this sign-in</Text>
+      ) : null}
       {actions.map((action, index) => (
         <StepAction
           key={actionKey(action, index)}

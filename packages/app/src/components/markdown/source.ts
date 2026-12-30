@@ -139,7 +139,7 @@ export type MarkdownDestinations = "host" | "https";
 
 // Keyed by the combined source; reuse keeps the engine's regex identity stable.
 const textPatternsWithMatchers = new LRUCache<string, RegExp>(32);
-/** Paseo's own pattern is tried first, so matchers only get the prose it leaves. */
+/** BySpace's own pattern is tried first, so matchers only get the prose it leaves. */
 function withMatcherPatterns(
   own: RegExp,
   matcherPatterns: readonly MarkdownMatcherPattern[] = [],
@@ -275,7 +275,7 @@ interface MarkdownSourceOptions {
    *   nothing is recognized as a local file path.
    */
   destinations?: MarkdownDestinations;
-  /** Extra links to recognize in prose, after Paseo's own. Code spans are not matched. */
+  /** Extra links to recognize in prose, after BySpace's own. Code spans are not matched. */
   matcherPatterns?: readonly MarkdownMatcherPattern[];
 }
 
@@ -284,10 +284,10 @@ export interface PreparedMarkdownSource {
   readonly images: readonly MarkdownImage[];
   readonly linkRecognition: Readonly<{ text: RegExp; inlineCode: RegExp }>;
   readonly linkSource: typeof markdownLinkSource;
-  /** Whether a text match is one of Paseo's own links and not a matcher's. */
+  /** Whether a text match is one of BySpace's own links and not a matcher's. */
   readonly isBuiltInLink: (text: string) => boolean;
   /**
-   * `^(?:…)$` over Paseo's own links. The engine reports only the matched text, so this is how a
+   * `^(?:…)$` over BySpace's own links. The engine reports only the matched text, so this is how a
    * press or a style tells those links from a matcher's.
    */
   readonly builtInLinkPattern: string;

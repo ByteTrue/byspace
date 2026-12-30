@@ -5,7 +5,7 @@ import type { GitActions } from "@/git/policy";
 import { useGitActionRunner } from "@/git/use-actions";
 
 /**
- * Runs the `paseo.git.*` actions against one workspace's Git actions, so a shortcut or a
+ * Runs the `byspace.git.*` actions against one workspace's Git actions, so a shortcut or a
  * dispatch does exactly what the same button or menu row does.
  */
 export function useGitCommandHandlers(

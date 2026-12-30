@@ -364,7 +364,7 @@ export interface AppSignIn {
   clientId: string;
   verifier: string;
   redirectUri: string;
-  /** Where the app's browser returns, as Paseo shows it. */
+  /** Where the app's browser returns, as BySpace shows it. */
   redirectHost: string;
   callback: Server;
 }
@@ -381,7 +381,7 @@ async function startCallbackServer(): Promise<Server> {
 
 /**
  * Plays an MCP app: registers it, then opens its sign-in page in `browser` the way the app
- * would open the user's browser. Returns once the page asks the owner to approve in Paseo.
+ * would open the user's browser. Returns once the page asks the owner to approve in BySpace.
  */
 export async function startAppSignIn(browser: Page, clientName: string): Promise<AppSignIn> {
   const origin = getE2EDaemonOrigin();
@@ -407,7 +407,7 @@ export async function startAppSignIn(browser: Page, clientName: string): Promise
   }).toString();
   await browser.goto(authorize.toString());
   await expect(
-    browser.getByRole("heading", { name: "Approve this sign-in in Paseo" }),
+    browser.getByRole("heading", { name: "Approve this sign-in in BySpace" }),
   ).toBeVisible();
   return { browser, clientId, verifier, redirectUri, redirectHost, callback };
 }
@@ -419,7 +419,7 @@ export async function readSignInVerificationCode(signIn: AppSignIn): Promise<str
   return code;
 }
 
-/** Types an approval code on the app's sign-in page instead of approving in Paseo. */
+/** Types an approval code on the app's sign-in page instead of approving in BySpace. */
 export async function enterApprovalCode(signIn: AppSignIn, approvalCode: string): Promise<void> {
   await signIn.browser.getByRole("link", { name: "Enter an approval code" }).click();
   await signIn.browser.getByRole("textbox", { name: "Approval code" }).fill(approvalCode);
@@ -446,7 +446,7 @@ export async function finishAppSignIn(signIn: AppSignIn): Promise<string> {
   return ((await token.json()) as { access_token: string }).access_token;
 }
 
-/** Approves the app's sign-in from the prompt Paseo shows, with the chosen access. */
+/** Approves the app's sign-in from the prompt BySpace shows, with the chosen access. */
 export async function approveSignInPrompt(page: Page, preset: Preset): Promise<void> {
   await page.getByTestId(`mcp-server-approval-preset-${preset}`).click();
   await page.getByTestId("mcp-server-approval-approve").click();

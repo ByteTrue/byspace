@@ -8,7 +8,7 @@ import {
 } from "../support/helpers/release-channel";
 
 const NIGHTLY_WARNING =
-  "A new Nightly is built from main on days it changes. Things may break. Choose Stable if you rely on Paseo for everyday work.";
+  "A new Nightly is built from main on days it changes. Things may break. Choose Stable if you rely on BySpace for everyday work.";
 
 test("choosing Nightly warns first, then links to issues and changes", async ({ page }) => {
   await openDesktopUpdateSettings(page);

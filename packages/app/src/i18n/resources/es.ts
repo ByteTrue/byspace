@@ -1,6 +1,5 @@
 import { en, type TranslationResources } from "./en";
 import { mcpServer } from "./mcp-server";
-import { pluginSettings } from "./plugin-settings";
 
 export const es: TranslationResources = {
   schedules: {
@@ -491,7 +490,7 @@ export const es: TranslationResources = {
       details: "Detalles",
     },
     dictation: {
-      insecureContext: "Abre Paseo por HTTPS o en localhost para usar el micrófono.",
+      insecureContext: "Abre BySpace por HTTPS o en localhost para usar el micrófono.",
       unsupported: "El dictado no está disponible en este navegador.",
       noMicrophone: "Conecta un micrófono e inténtalo de nuevo.",
       permissionDenied: "Permite el acceso al micrófono e inténtalo de nuevo.",
@@ -646,7 +645,7 @@ export const es: TranslationResources = {
       copied: "Copiado",
     },
     linkActions: {
-      openInPaseo: "Abrir en Paseo",
+      openInPaseo: "Abrir en BySpace",
       openInDefaultBrowser: "Abrir en el navegador predeterminado",
       openInExternalApp: "Abrir en una aplicación externa",
       copyLink: "Copiar enlace",
@@ -1186,7 +1185,7 @@ export const es: TranslationResources = {
           updateNoBase: "No se pudo encontrar la rama base.",
           updateDirty: "Confirma o guarda en stash los cambios locales antes de actualizar.",
           updateCurrent: "Ya está actualizada con {{baseRef}}.",
-          archiveNotWorktree: "Aquí solo se pueden archivar worktrees de Paseo.",
+          archiveNotWorktree: "Aquí solo se pueden archivar worktrees de BySpace.",
           autoMergeCannotDisable:
             "La fusión automática está habilitada, pero esta cuenta no puede deshabilitarla.",
         },
@@ -1614,7 +1613,7 @@ export const es: TranslationResources = {
       discord: "Discord",
       github: "Crear incidencia en GitHub",
       whatsNew: "Novedades",
-      appName: "Paseo",
+      appName: "BySpace",
     },
     sections: {
       search: "Buscar",
@@ -1640,7 +1639,7 @@ export const es: TranslationResources = {
       confirmations: {
         removeTitle: "¿Quitar proyecto?",
         removeMessage:
-          '¿Quitar "{{projectName}}"?\n\nEsto quitará el proyecto de Paseo. Los archivos en el disco no se cambiarán.',
+          '¿Quitar "{{projectName}}"?\n\nEsto quitará el proyecto de BySpace. Los archivos en el disco no se cambiarán.',
         removeMessageWithWorkspaces:
           '¿Quitar "{{projectName}}"?\n\nEsto archivará {{workspaces}} y cerrará las terminales. Los archivos en el disco no se cambiarán.',
         removeMessageWithAgents:
@@ -1648,9 +1647,9 @@ export const es: TranslationResources = {
         removeMessageWithRunningAgents:
           '¿Quitar "{{projectName}}"?\n\nEsto archivará {{workspaces}} y detendrá {{runningAgents}} (archivando {{agents}} y cerrando las terminales). Los archivos en el disco no se cambiarán.',
         removeMessageDisposingWorktrees:
-          '¿Quitar "{{projectName}}"?\n\nEsto archivará {{workspaces}}, cerrará las terminales y eliminará los worktrees de Paseo. Tu carpeta del proyecto no se cambiará.',
+          '¿Quitar "{{projectName}}"?\n\nEsto archivará {{workspaces}}, cerrará las terminales y eliminará los worktrees de BySpace. Tu carpeta del proyecto no se cambiará.',
         removeMessageDisposingWorktreesWithAgents:
-          '¿Quitar "{{projectName}}"?\n\nEsto archivará {{workspaces}} y {{agents}}, cerrará las terminales y eliminará los worktrees de Paseo. Tu carpeta del proyecto no se cambiará.',
+          '¿Quitar "{{projectName}}"?\n\nEsto archivará {{workspaces}} y {{agents}}, cerrará las terminales y eliminará los worktrees de BySpace. Tu carpeta del proyecto no se cambiará.',
         removeMessageWithWarnings: '¿Quitar "{{projectName}}"?\n\n{{warnings}}',
         workspaceCount_one: "{{count}} espacio de trabajo",
         workspaceCount_other: "{{count}} espacios de trabajo",
@@ -1850,7 +1849,7 @@ export const es: TranslationResources = {
           "Esto detendrá el demonio incorporado inmediatamente. Se detendrán los agentes en ejecución y los terminales conectados al demonio integrado.",
         pauseAndStop: "Pausa y para",
         registrationFailed:
-          "Built-in daemon started, but Paseo could not save the localhost connection. Toggle daemon management off and on again, or add localhost manually.",
+          "Built-in daemon started, but BySpace could not save the localhost connection. Toggle daemon management off and on again, or add localhost manually.",
         pausedStopFailed:
           "La gestión del demonio integrado se pausó, peroPaseono pudo detener el demonio.",
         updateFailed: "No se puede actualizar la gestión de demonios integrada.",
@@ -1872,7 +1871,7 @@ export const es: TranslationResources = {
       fullStatus: {
         title: "Estado completo",
         modalTitle: "EstadoDaemon",
-        hint: "Ejecuta`paseo daemon status`y muestra la salida.",
+        hint: "Ejecuta`byspace daemon status`y muestra la salida.",
         view: "Ver estado",
         copied: "Estado copiado al portapapeles.",
         fetchFailed: "No se pudo recuperar el estado del demonio:{{message}}",
@@ -1923,7 +1922,7 @@ export const es: TranslationResources = {
         installingTitle: "Instalando actualización",
         failedTitle: "La actualización falló",
         availableTitle: "Actualización disponible",
-        genericError: "No se pudo actualizar Paseo. Inténtalo de nuevo.",
+        genericError: "No se pudo actualizar BySpace. Inténtalo de nuevo.",
         whatsNew: "Qué hay de nuevo",
         downloadingAction: "Descargando...",
         installingAction: "Instalando...",
@@ -2002,19 +2001,19 @@ export const es: TranslationResources = {
       cli: {
         statusFailed: "No se puede verificar el estado de instalación deCLI.",
         installFailed: "No se puede instalar elPaseoCLI.",
-        uninstallFailed: "No se pudo desinstalar la CLI de Paseo.",
+        uninstallFailed: "No se pudo desinstalar la CLI de BySpace.",
         keptForeign:
-          "Se conservó un comando paseo que Paseo no instaló. Elimínalo tú mismo para desinstalarlo.",
+          "Se conservó un comando byspace que BySpace no instaló. Elimínalo tú mismo para desinstalarlo.",
       },
     },
   },
   rootError: {
-    title: "Paseo dejó de funcionar",
+    title: "BySpace dejó de funcionar",
     body: "Recarga la aplicación para continuar. Si sigue ocurriendo, incluye los detalles de abajo al reportar el error.",
     details: "Detalles",
   },
   startup: {
-    errorTitle: "No se pudo iniciar Paseo",
+    errorTitle: "No se pudo iniciar BySpace",
     errorDescription:
       "El daemon local no se inició. Revisa los registros de abajo o reporta el problema en GitHub con estos registros.",
     logs: {
@@ -2096,7 +2095,7 @@ export const es: TranslationResources = {
   },
   onboarding: {
     setup: {
-      title: "Paseo",
+      title: "BySpace",
       stepCounter: "Paso {{current}} de {{total}}",
       skip: "Omitir configuración",
       continue: "Continuar",
@@ -2104,13 +2103,13 @@ export const es: TranslationResources = {
       steps: {
         appearance: {
           label: "Apariencia",
-          title: "Te damos la bienvenida a Paseo",
+          title: "Te damos la bienvenida a BySpace",
           description: "Empecemos por elegir una apariencia",
         },
         providers: {
           label: "Proveedores",
           title: "Tus proveedores",
-          description: "Paseo usa las CLI de agentes que ya están en este ordenador",
+          description: "BySpace usa las CLI de agentes que ya están en este ordenador",
         },
         projects: {
           label: "Proyectos",
@@ -2130,27 +2129,27 @@ export const es: TranslationResources = {
         },
         orchestration: {
           label: "Orquestación",
-          title: "Deja que los agentes usen Paseo",
+          title: "Deja que los agentes usen BySpace",
           description: "Deja que tus agentes creen espacios de trabajo y hablen con otros agentes",
         },
         phone: {
           label: "Móvil",
           title: "Lleva tus agentes contigo",
           description:
-            "La app móvil nativa completa te permite controlar cualquier ordenador con Paseo desde tu teléfono",
+            "La app móvil nativa completa te permite controlar cualquier ordenador con BySpace desde tu teléfono",
           appStore: "App Store",
           googlePlay: "Google Play",
         },
       },
     },
-    title: "Bienvenido a Paseo",
+    title: "Bienvenido a BySpace",
     subtitle: "Conecte su computadora para comenzar",
     actions: {
       settings: "Ajustes",
     },
     install: {
       npm: {
-        install: "Instala Paseo en tu ordenador",
+        install: "Instala BySpace en tu ordenador",
         start: "Inícialo",
         getPairingLink: "Activa el relay para obtener un enlace de invitación",
         getQrCode: "Activa el relay para obtener un código QR",
@@ -2169,7 +2168,7 @@ export const es: TranslationResources = {
         pairDevice: "Elige «{{label}}»",
       },
     },
-    alreadyRunning: "¿Ya tienes Paseo en marcha?",
+    alreadyRunning: "¿Ya tienes BySpace en marcha?",
   },
   modelSelector: {
     title: "Seleccionar proveedor",
@@ -2276,7 +2275,7 @@ export const es: TranslationResources = {
       reconnecting: "Reconectando...",
       unreachable: "No se puede conectar",
       off: "Desactivado",
-      launch: "Definido por PASEO_RELAY_ENABLED o --relay",
+      launch: "Definido por BYSPACE_RELAY_ENABLED o --relay",
       update: "Actualiza este host para controlar el relé",
       statusError: "No se pudo comprobar el relé",
       turnOnError: "No se pudo activar el relé",
@@ -2298,7 +2297,7 @@ export const es: TranslationResources = {
       server: {
         title: "Servidor de relé",
         default: "Predeterminado",
-        defaultHint: "relay.paseo.sh (alojado por Paseo)",
+        defaultHint: "{{endpoint}} (alojado por BySpace)",
         custom: "Personalizado",
         customHint: "Tu propio servidor de relé",
         encryption: "El tráfico está cifrado de extremo a extremo. El relé no puede leerlo.",
@@ -2339,7 +2338,7 @@ export const es: TranslationResources = {
       waiting: "Esperando a que Tailscale se inicie en este host",
       alwaysOn: "Siempre activado. Este host ya escucha en Tailscale.",
       socket: "No disponible en un socket local",
-      launch: "Definido por PASEO_LISTEN o --listen",
+      launch: "Definido por BYSPACE_LISTEN o --listen",
       update: "Actualiza este host para usar Tailscale",
       address: "En un teléfono con Tailscale, añade un host con esta dirección",
       statusError: "No se pudo comprobar Tailscale",
@@ -2363,8 +2362,8 @@ export const es: TranslationResources = {
       roleHeadingOwner: "Qué permite la aplicación a un propietario",
       capabilityRunAgents: "Ejecutar agentes, usar terminales y editar archivos en cada proyecto",
       capabilitySeeChats: "Ver todos los chats y añadir o eliminar proyectos",
-      capabilityHostSettingsCollaborator: "Cambiar ajustes del host o instalar complementos",
-      capabilityHostSettingsOwner: "Cambiar ajustes del host e instalar complementos",
+      capabilityHostSettingsCollaborator: "Cambiar la configuración del host",
+      capabilityHostSettingsOwner: "Cambiar la configuración del host",
       capabilityManagePeopleCollaborator:
         "Invitar o eliminar cuentas, o iniciar sesión en un segundo dispositivo",
       capabilityManagePeopleOwner:
@@ -2380,11 +2379,11 @@ export const es: TranslationResources = {
       nameTooLong: "Usa {{max}} caracteres o menos",
       relayOff: "El relay está desactivado en este host",
       noAddress: "Este host no tiene ninguna dirección para compartir",
-      shareHint: "Escanéalo con Paseo o abre el enlace",
-      shareHintNamed: "{{name}} puede escanearlo con Paseo o abrir el enlace",
-      shareHintAddress: "Escanéalo con Paseo o pega el enlace en Agregar anfitrión",
+      shareHint: "Escanéalo con BySpace o abre el enlace",
+      shareHintNamed: "{{name}} puede escanearlo con BySpace o abrir el enlace",
+      shareHintAddress: "Escanéalo con BySpace o pega el enlace en Agregar anfitrión",
       shareHintAddressNamed:
-        "{{name}} puede escanearlo con Paseo o pegar el enlace en Agregar anfitrión",
+        "{{name}} puede escanearlo con BySpace o pegar el enlace en Agregar anfitrión",
       expiresMinutes: "Un solo uso · Caduca en {{count}} min",
       expiresHours: "Un solo uso · Caduca en {{count}} h",
       expiresDays: "Un solo uso · Caduca en {{count}} d",
@@ -2418,7 +2417,7 @@ export const es: TranslationResources = {
       passwordNotSetHint: "Cualquiera que pueda acceder a este host puede conectarse",
       passwordOn: "Activada",
       passwordSetHint: "Obligatoria para conexiones remotas",
-      passwordEnvHint: "Definida por PASEO_PASSWORD",
+      passwordEnvHint: "Definida por BYSPACE_PASSWORD",
       yourAccountTitle: "Tu cuenta",
       sharedTitle: "Cuentas",
       enableLabel: "Control de acceso",
@@ -2494,7 +2493,7 @@ export const es: TranslationResources = {
       signedInAs: "Sesión iniciada como {{name}}",
       usesHostPassword: "Usa la contraseña del host",
       inviteVersion:
-        "Los dispositivos necesitan Paseo {{version}} o posterior para usar una invitación.",
+        "Los dispositivos necesitan BySpace {{version}} o posterior para usar una invitación.",
       clientsLoading: "Comprobando quién está conectado...",
       clientsUnavailable:
         "No se pueden cargar los dispositivos conectados. Algunos dispositivos podrían desconectarse.",
@@ -2653,10 +2652,10 @@ export const es: TranslationResources = {
       description: "Este host rechazó la contraseña guardada.",
     },
     updateRequired: {
-      title: "Actualiza Paseo para conectar",
-      incompatibleDescription: "Este host requiere una versión más reciente de Paseo.",
+      title: "Actualiza BySpace para conectar",
+      incompatibleDescription: "Este host requiere una versión más reciente de BySpace.",
       unsupportedAuthDescription:
-        "Este host requiere un método de inicio de sesión que esta versión de Paseo no admite.",
+        "Este host requiere un método de inicio de sesión que esta versión de BySpace no admite.",
     },
     pairingRequired: {
       title: "Invitación requerida",
@@ -2750,7 +2749,7 @@ export const es: TranslationResources = {
       keyChanged: {
         title: "La identidad del host cambió",
         description:
-          "Este enlace usa el mismo ID de host que «{{label}}», pero una clave de cifrado distinta. Esto ocurre si restableciste Paseo en esa máquina, o si alguien intenta suplantar tu host.",
+          "Este enlace usa el mismo ID de host que «{{label}}», pero una clave de cifrado distinta. Esto ocurre si restableciste BySpace en esa máquina, o si alguien intenta suplantar tu host.",
         passwordNote:
           "Reemplazar la identidad borra la contraseña guardada para este host. Continúa solo si restableciste este host tú mismo.",
         savedKeyLabel: "Clave guardada",
@@ -2813,7 +2812,7 @@ export const es: TranslationResources = {
         failedToConnect: "No se pudo conectar a {{endpoint}}.",
         noAdditionalDetails: "{{detail}}",
         timedOut: "Se agotó el tiempo de conexión. Verifique el host/porty su red.",
-        refused: "Conexión rechazada. Comprueba que Paseo se está ejecutando en esta dirección.",
+        refused: "Conexión rechazada. Comprueba que BySpace se está ejecutando en esta dirección.",
         hostNotFound: "Hostno encontrado. Verifique el nombre de host e inténtelo nuevamente.",
         hostUnreachable: "Hostes inalcanzable. Verifique su red y firewall.",
         tlsError:
@@ -2825,7 +2824,7 @@ export const es: TranslationResources = {
     },
     remoteSsh: {
       title: "SSH remoto",
-      helper: "Conéctate a un daemon de Paseo en el host remoto.",
+      helper: "Conéctate a un daemon de BySpace en el host remoto.",
       fields: {
         target: "Host SSH",
         password: "Contraseña del host",
@@ -2886,7 +2885,7 @@ export const es: TranslationResources = {
       enableDescription:
         "El relé permite conectar este dispositivo desde cualquier lugar. El tráfico está cifrado de extremo a extremo.",
       relayDocs: "Cómo funciona el relé",
-      relayDocsAccessibility: "Leer cómo funciona el relé de Paseo",
+      relayDocsAccessibility: "Leer cómo funciona el relé de BySpace",
       enableRelay: "Habilitar relé",
       enablingRelay: "Habilitando...",
       notNow: "Ahora no",
@@ -2894,7 +2893,7 @@ export const es: TranslationResources = {
         "Sin relé, conéctese directamente por TCP, Tailscale u otra VPN. No se crea ningún código QR.",
       tailscaleDocs: "Configurar Tailscale",
       tailscaleDocsAccessibility: "Leer cómo conectarse con Tailscale",
-      updateRequired: "Actualice el host para habilitar el relé desde Paseo Desktop.",
+      updateRequired: "Actualice el host para habilitar el relé desde BySpace Desktop.",
       unavailable: "Enlace de conexión no disponible.",
       hint: "Escanee este códigoQRconPaseoen su teléfono o copie el enlace a continuación.",
       securityWarning:
@@ -2992,7 +2991,7 @@ export const es: TranslationResources = {
         alwaysUseFilename: "Usar siempre para {{filename}}",
         option: "{{title}} — {{owner}}",
         builtin: {
-          owner: "Paseo",
+          owner: "BySpace",
           markdown: "Markdown",
           html: "HTML",
           image: "Imagen",
@@ -3091,8 +3090,8 @@ export const es: TranslationResources = {
       other: "usó {{count}} herramientas adicionales",
     },
     paseoCalls: {
-      one: "llamó a Paseo {{count}} vez",
-      other: "llamó a Paseo {{count}} veces",
+      one: "llamó a BySpace {{count}} vez",
+      other: "llamó a BySpace {{count}} veces",
     },
     and: "y",
   },
@@ -3259,7 +3258,7 @@ export const es: TranslationResources = {
     clientHosts: {
       routesTitle: "Cómo se conecta este dispositivo",
       routesInfo:
-        "Rutas guardadas que usa este dispositivo para llegar a este host. Paseo elige la más rápida disponible.",
+        "Rutas guardadas que usa este dispositivo para llegar a este host. BySpace elige la más rápida disponible.",
       addRoute: "Añadir ruta",
       activeRoute: "Activa",
     },
@@ -3275,15 +3274,14 @@ export const es: TranslationResources = {
       askAgain: "Volver a preguntar",
       askAgainFor: "Volver a preguntar para {{label}}",
       unavailable: "No está en un host conectado",
-      empty: "Los paneles de archivo aparecen aquí cuando un plugin añade uno",
+      empty: "No hay paneles de archivos disponibles",
     },
     notifications: {
       title: "Notificaciones",
       enabled: {
         label: "Activar notificaciones",
-        description: "Recibe notificaciones de agentes, terminales y plugins en este dispositivo",
-        pausedDescription:
-          "Todas las notificaciones, incluidas las de plugins, están en pausa en este dispositivo",
+        description: "Recibe notificaciones de agentes y terminales en este dispositivo",
+        pausedDescription: "Todas las notificaciones están en pausa en este dispositivo",
       },
       hidePreviews: {
         label: "Ocultar vistas previas de notificaciones",
@@ -3313,14 +3311,6 @@ export const es: TranslationResources = {
           description: "Cuando finaliza un comando de terminal",
         },
       },
-      plugins: {
-        title: "Plugins",
-        enabled: {
-          label: "Notificaciones de plugins",
-          description: "Permitir que los plugins instalados envíen notificaciones",
-        },
-        empty: "Los plugins instalados aparecen aquí para que puedas silenciarlos individualmente",
-      },
       legacyHostTitle: "Actualiza el host para preferencias push",
       legacyHostHint:
         "Actualiza los hosts conectados para sincronizar preferencias de notificaciones push desde este dispositivo",
@@ -3340,7 +3330,7 @@ export const es: TranslationResources = {
       send: "Enviar",
       sending: "Enviando...",
       sentTitle: "Notificación de prueba enviada",
-      sentDescription: "Paseo entregó la notificación al sistema operativo.",
+      sentDescription: "BySpace entregó la notificación al sistema operativo.",
       sendFailedTitle: "No se pudo enviar la notificación de prueba",
     },
     hostSections: {
@@ -3355,22 +3345,20 @@ export const es: TranslationResources = {
       providers: "Proveedores",
       usage: "Uso",
       terminals: "Terminals",
-      plugins: "Plugins",
       host: "Resumen",
       daemon: "Daemon",
     },
-    plugins: pluginSettings.es,
     metadataGeneration: {
       title: "Generación de metadatos",
       description:
-        "Elige el modelo y las instrucciones que Paseo usa para títulos de espacios de trabajo, nombres de ramas, mensajes de commit y borradores de pull requests",
+        "Elige el modelo y las instrucciones que BySpace usa para títulos de espacios de trabajo, nombres de ramas, mensajes de commit y borradores de pull requests",
       selection: "Selección de modelo",
       automatic: "Automática",
       preferred: "Manual",
-      automaticHint: "Paseo elige un modelo rápido disponible",
-      preferredHint: "Elige el modelo que usa Paseo",
+      automaticHint: "BySpace elige un modelo rápido disponible",
+      preferredHint: "Elige el modelo que usa BySpace",
       model: "Modelo",
-      modelHint: "Solo se usa este modelo. Si falla, Paseo no prueba otro modelo",
+      modelHint: "Solo se usa este modelo. Si falla, BySpace no prueba otro modelo",
       instructions: "Instrucciones",
       instructionsHint: "Se aplican a todos los metadatos generados en este host",
       instructionsPlaceholder:
@@ -3469,15 +3457,6 @@ export const es: TranslationResources = {
         label: "Configuración",
         description: "Volver a abrir la guía de bienvenida",
         action: "Mostrar",
-      },
-      pluginExecutionBypass: {
-        label: "Ejecutar plugins sin preguntar",
-        description:
-          "Cualquier host conectado puede ejecutar código de plugins en Paseo y acceder a tus otros hosts",
-        confirmTitle: "¿Ejecutar plugins sin preguntar?",
-        confirmMessage:
-          "Cualquier host conectado puede ejecutar código de plugins en Paseo y acceder a tus otros hosts conectados. Actívalo solo si confías en cada host al que te conectas.",
-        confirmAction: "Activar",
       },
       externalAppLinks: {
         label: "Enlaces a aplicaciones externas",
@@ -3637,7 +3616,7 @@ export const es: TranslationResources = {
         viewChanges: "Ver cambios",
         confirmTitle: "¿Cambiar a Nightly?",
         confirmMessage:
-          "Se compila una nueva Nightly desde main los días en que cambia. Algo puede fallar. Elige Stable si dependes de Paseo para tu trabajo diario.",
+          "Se compila una nueva Nightly desde main los días en que cambia. Algo puede fallar. Elige Stable si dependes de BySpace para tu trabajo diario.",
         confirmLabel: "Usar Nightly",
       },
       autoUpdate: {
@@ -3657,7 +3636,7 @@ export const es: TranslationResources = {
         label: "Actualizaciones de aplicaciones",
         readyToInstall: "Listo para instalar:{{version}}",
         downloadTitle: "Descargar actualización de escritorio",
-        downloadMessage: "Esto descarga e instala la actualización de Paseo en esta computadora.",
+        downloadMessage: "Esto descarga e instala la actualización de BySpace en esta computadora.",
         downloadConfirm: "Descargar e instalar",
         download: "Descargar",
         downloadTo: "Descargar {{version}}",
@@ -3857,7 +3836,7 @@ export const es: TranslationResources = {
       commandLine: {
         title: "línea de comando",
         description: "Agentes de control y script desde tu terminal",
-        accessibilityLabel: "Instalar la CLI de Paseo",
+        accessibilityLabel: "Instalar la CLI de BySpace",
       },
     },
     permissions: {
@@ -3962,12 +3941,12 @@ export const es: TranslationResources = {
         ...en.settings.host.skills,
         sectionTitle: "Habilidades de orquestación",
         title: "Habilidades de orquestación",
-        description: "Enseña a tus agentes a usar las herramientas de Paseo",
+        description: "Enseña a tus agentes a usar las herramientas de BySpace",
         updateAvailable: "Actualización disponible",
         updateTitle: "¿Actualizar las habilidades dePaseo?",
         uninstallTitle: "¿Desinstalar las habilidadesPaseo?",
         uninstallMessage:
-          "Elimina todas las habilidades de orquestación Paseo de ~/.agents, ~/.claude, ~/.codex y ~/.gemini/config.",
+          "Elimina todas las habilidades de orquestación BySpace de ~/.agents, ~/.claude, ~/.codex y ~/.gemini/config.",
         choose: "Elegir habilidades",
         chooseAll: "Todas las habilidades",
         chooseAllHint:
@@ -4000,7 +3979,6 @@ export const es: TranslationResources = {
       tools: {
         instructionsTitle: "Instrucciones",
         toolsTitle: "Herramientas de agentes",
-        pluginNote: "Las herramientas de los plugins también siguen Habilitar herramientas",
         updateHostForGroups: "Actualiza este host para configurar grupos de herramientas",
         groups: {
           orchestration: {
@@ -4017,7 +3995,7 @@ export const es: TranslationResources = {
           },
           browser: {
             title: "Navegador",
-            hint: "Controla las pestañas del navegador de Paseo, incluido el estado con sesión iniciada. Actívalo solo para agentes de confianza.",
+            hint: "Controla las pestañas del navegador de BySpace, incluido el estado con sesión iniciada. Actívalo solo para agentes de confianza.",
           },
         },
       },
@@ -4026,13 +4004,13 @@ export const es: TranslationResources = {
         unavailable: "Conéctese a este host para administrar la orquestación",
         enableTools: {
           title: "Habilitar herramientas",
-          hint: "Permite que Paseo y los plugins proporcionen herramientas a los agentes.",
+          hint: "Permite que BySpace proporcione herramientas a los agentes.",
           accessibilityLabel: "Habilitar herramientas",
           updateFailed: "No se pudieron actualizar las herramientas.",
         },
         defaultSystemPrompt: {
           title: "Aviso del sistema predeterminado",
-          hint: "Indica a los agentes que se ejecutan en Paseo y qué funciones de Paseo están habilitadas",
+          hint: "Indica a los agentes que se ejecutan en BySpace y qué funciones de BySpace están habilitadas",
         },
         systemPrompt: {
           title: "Aviso del sistema",
@@ -4176,7 +4154,7 @@ export const es: TranslationResources = {
           restarting: "Reiniciando...",
           unableToReconnectTitle: "No se puede volver a conectar",
           unableToReconnectMessage:
-            "{{name}} no volvió a conectarse. Comprueba que Paseo se está ejecutando en esa máquina.",
+            "{{name}} no volvió a conectarse. Comprueba que BySpace se está ejecutando en esa máquina.",
           unavailableTitle: "Hostno disponible",
           unavailableMessage:
             "Este host no está conectado. Espere a que se conecte antes de reiniciar.",
@@ -4196,7 +4174,7 @@ export const es: TranslationResources = {
         },
         update: {
           desktopManagedHint:
-            "Este daemon está administrado por Paseo Desktop. Actualiza Paseo Desktop en el host.",
+            "Este daemon está administrado por BySpace Desktop. Actualiza BySpace Desktop en el host.",
           title: "Update daemon",
           hint: "Update the daemon to the latest version and restart it",
           confirm: "Update",
@@ -4210,7 +4188,7 @@ export const es: TranslationResources = {
           phaseComplete: "Update complete, restarting...",
           unableToReconnectTitle: "Unable to reconnect",
           unableToReconnectMessage:
-            "{{name}} no volvió a conectarse después de actualizar. Comprueba que Paseo se está ejecutando en esa máquina.",
+            "{{name}} no volvió a conectarse después de actualizar. Comprueba que BySpace se está ejecutando en esa máquina.",
           unavailableTitle: "Host unavailable",
           unavailableMessage:
             "This host is not connected. Wait for it to come online before updating.",
@@ -4299,12 +4277,12 @@ export const es: TranslationResources = {
         defaultMode: "Predeterminada",
         managedMode: "Gestionada",
         customMode: "Personalizada",
-        managedHint: "Paseo gestiona esta carpeta y la elimina al quitar el proveedor.",
+        managedHint: "BySpace gestiona esta carpeta y la elimina al quitar el proveedor.",
         folderPath: "Ruta de la carpeta",
         copyField: "Copiar {{label}}",
-        customHint: "Se conservan las carpetas fuera de la carpeta gestionada por Paseo.",
+        customHint: "Se conservan las carpetas fuera de la carpeta gestionada por BySpace.",
         removeDirectory:
-          "Elimina el proveedor, sus claves guardadas y las carpetas que Paseo gestiona para él. Las demás se conservan.",
+          "Elimina el proveedor, sus claves guardadas y las carpetas que BySpace gestiona para él. Las demás se conservan.",
         signInTitle: "Iniciar sesión desde un terminal",
         command: "comando",
         copySignInCommand: "Copiar el comando de inicio de sesión",
@@ -4434,13 +4412,13 @@ export const es: TranslationResources = {
         savedToast: "Proyecto actualizado",
       },
       readFailures: {
-        invalidTitle: "paseo.json no se pudo analizar",
+        invalidTitle: "byspace.json no se pudo analizar",
         invalidDescription: "Fije el archivo en el disco y luego vuelva a cargarlo.",
         missingTitle: "Este anfitrión no tiene este proyecto",
         missingSingleHost: "El anfitrión seleccionado no tiene registro de este proyecto.",
-        transportTitle: "No se pudo cargar paseo.json",
+        transportTitle: "No se pudo cargar byspace.json",
         transportFallback: "El anfitrión no respondió.",
-        failedTitle: "No se pudo cargar paseo.json",
+        failedTitle: "No se pudo cargar byspace.json",
         failedDescription: "Vuelva a cargar para intentarlo de nuevo.",
       },
       worktree: {
@@ -4451,7 +4429,7 @@ export const es: TranslationResources = {
           "Consulte los documentos para obtener más detalles y las variables de entorno disponibles para estos comandos.",
         setup: "Configuración",
         setupAccessibility: "Comandos de configuración del árbol de trabajo",
-        uncommittedTitle: "Confirma los cambios de paseo.json",
+        uncommittedTitle: "Confirma los cambios de byspace.json",
         uncommittedDescription:
           "Los árboles de trabajo nuevos usan el script de configuración de la rama base que selecciones.",
         teardown: "Demoler",
@@ -4476,7 +4454,7 @@ export const es: TranslationResources = {
         newScript: "Nuevo guión",
         editScript: "Editar{{name}}",
         runAsService: "Ejecutar como servicio",
-        serviceHint: "Paseosupervisa el proceso y asigna un puerto vía $PASEO_PORT",
+        serviceHint: "Paseosupervisa el proceso y asigna un puerto vía $BYSPACE_PORT",
         actions: {
           add: "Agregar guión",
           edit: "Editar",
@@ -4496,8 +4474,8 @@ export const es: TranslationResources = {
       },
       writeFailures: {
         staleTitle: "Configuración cambiada en el disco",
-        staleDescription: "Vuelva a cargar para obtener el último paseo.json antes de guardar.",
-        failedTitle: "No se pudo guardar paseo.json",
+        staleDescription: "Vuelva a cargar para obtener el último byspace.json antes de guardar.",
+        failedTitle: "No se pudo guardar byspace.json",
         failedDescription: "Inténtelo de nuevo o vuelva a cargar la última versión desde el disco.",
       },
       actions: {
@@ -4509,7 +4487,7 @@ export const es: TranslationResources = {
         cancel: "Cancelar",
       },
       dangerZone: "Zona de peligro",
-      removeHint: "Quita este proyecto de Paseo sin eliminar los archivos en el disco",
+      removeHint: "Quita este proyecto de BySpace sin eliminar los archivos en el disco",
       discardTitle: "¿Descartar cambios?",
       discardMessage: "Tienes cambios sin guardar en este proyecto.",
       discardConfirm: "Descartar",

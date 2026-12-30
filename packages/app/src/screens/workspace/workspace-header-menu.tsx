@@ -471,7 +471,7 @@ export function WorkspaceHeaderMenuMobileContent({
   const scriptsMenu = useWorkspaceScriptsMenuPages(scripts);
   const pluginMenu = usePluginWorkspaceMenu(serverId, workspaceId);
   const archivedAgents = useArchivedAgentsMenu(workspace);
-  const reopenShortcutKeys = useShortcutKeys("paseo.workspace.tab.reopen-closed");
+  const reopenShortcutKeys = useShortcutKeys("byspace.workspace.tab.reopen-closed");
   const reopenShortcut = useMemo(
     () => (reopenShortcutKeys ? <Shortcut chord={reopenShortcutKeys} /> : undefined),
     [reopenShortcutKeys],

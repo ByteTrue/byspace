@@ -382,7 +382,7 @@ export function upsertHostConnectionInProfiles(input: {
     findReplacedRelayKey(savedConnections, normalizedConnection.daemonPublicKeyB64) !== null;
   const isRandomWindowsOwnerPipe =
     normalizedConnection.type === "directPipe" &&
-    normalizedConnection.path.startsWith("\\\\.\\pipe\\paseo-owner-");
+    normalizedConnection.path.startsWith("\\\\.\\pipe\\byspace-owner-");
   const keptConnections = (
     identityReplaced
       ? savedConnections.filter((connection) => connection.type !== "relay")
@@ -391,7 +391,7 @@ export function upsertHostConnectionInProfiles(input: {
     (connection) =>
       !isRandomWindowsOwnerPipe ||
       connection.type !== "directPipe" ||
-      !connection.path.startsWith("\\\\.\\pipe\\paseo-owner-") ||
+      !connection.path.startsWith("\\\\.\\pipe\\byspace-owner-") ||
       connection.id === normalizedConnection.id,
   );
   const nextConnections = upsertHostConnectionById(keptConnections, normalizedConnection);

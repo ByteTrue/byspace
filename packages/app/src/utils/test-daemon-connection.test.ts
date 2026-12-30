@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClientConfig } from "@byspace/client/internal/daemon-client";
 import {
   DaemonAuthenticationError,
   DaemonHelloRejectedError,
-} from "@getpaseo/client/internal/daemon-client";
+} from "@byspace/client/internal/daemon-client";
 import type { DaemonConnectionDependencies, DaemonProbeClient } from "./test-daemon-connection";
 import { createHostLogger } from "@/runtime/host-logger";
 import { createDeferred, type Deferred } from "@/test-utils/deferred";
@@ -77,9 +77,9 @@ class FakeDaemonProbe {
     createDesktopTransportFactory: () => null,
     buildDesktopTransportUrl: (target) => {
       if (target.transportType === "ssh") {
-        return `paseo+desktop://ssh?host=${encodeURIComponent(target.host)}`;
+        return `byspace+desktop://ssh?host=${encodeURIComponent(target.host)}`;
       }
-      return `paseo+desktop://${target.transportType}?path=${encodeURIComponent(target.transportPath)}`;
+      return `byspace+desktop://${target.transportType}?path=${encodeURIComponent(target.transportPath)}`;
     },
     createClient: (config) => {
       const client = new FakeDaemonClient(this, config);
@@ -243,21 +243,14 @@ describe("test-daemon-connection connectToDaemon", () => {
     expect(probe.createdConfigs()[0]?.transportFactory).toBeUndefined();
   });
 
-  it("keeps the bundle cache factory on a probe client that the host runtime can adopt", async () => {
+  it("does not allocate a plugin bundle cache when probing a host", async () => {
     const { connectToDaemon } = await import("./test-daemon-connection");
-    const createPluginClientBundleStore = () => ({
-      sha256: async () => "",
-      async load() {
-        return [];
-      },
-      async replace() {},
-    });
     const { client } = await connectToDaemon(
-      { id: "direct:lan:6767", type: "directTcp", endpoint: "lan:6767" },
-      { createPluginClientBundleStore },
+      { id: "direct:lan:6867", type: "directTcp", endpoint: "lan:6867" },
+      undefined,
       probe.deps,
     );
-    expect(client.config.createPluginClientBundleStore).toBe(createPluginClientBundleStore);
+    expect(client.config).not.toHaveProperty("createPluginClientBundleStore");
     await client.close();
   });
 
@@ -274,7 +267,9 @@ describe("test-daemon-connection connectToDaemon", () => {
     );
     await result.client.close();
 
-    expect(probe.createdConfigs()[0]?.url).toBe("paseo+desktop://socket?path=%2Ftmp%2Fpaseo.sock");
+    expect(probe.createdConfigs()[0]?.url).toBe(
+      "byspace+desktop://socket?path=%2Ftmp%2Fpaseo.sock",
+    );
   });
 
   it("uses the desktop transport for Remote SSH connections", async () => {
@@ -297,7 +292,7 @@ describe("test-daemon-connection connectToDaemon", () => {
     await result.client.close();
 
     expect(probe.createdConfigs()[0]).toMatchObject({
-      url: "paseo+desktop://ssh?host=deploy%40example.com",
+      url: "byspace+desktop://ssh?host=deploy%40example.com",
       transportFactory,
     });
   });
@@ -498,7 +493,7 @@ describe("test-daemon-connection connectToDaemon", () => {
 
   it("wires deviceKeyStore, serverId, and transient invite into buildClientConfig", async () => {
     const { buildClientConfig } = await import("./test-daemon-connection");
-    const { createMemoryDeviceKeyStore } = await import("@getpaseo/client");
+    const { createMemoryDeviceKeyStore } = await import("@byspace/client");
     const keyStore = createMemoryDeviceKeyStore();
     const config = await buildClientConfig(
       {
@@ -532,9 +527,9 @@ describe("test-daemon-connection connectToDaemon", () => {
     );
     const pipeConfig = await buildClientConfig(
       {
-        id: "pipe:\\\\.\\pipe\\paseo-owner-123",
+        id: "pipe:\\\\.\\pipe\\byspace-owner-123",
         type: "directPipe",
-        path: "\\\\.\\pipe\\paseo-owner-123",
+        path: "\\\\.\\pipe\\byspace-owner-123",
       },
       "srv_owner",
       {},

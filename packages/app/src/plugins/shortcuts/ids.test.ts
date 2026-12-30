@@ -13,7 +13,7 @@ describe("plugin shortcut ids", () => {
   });
 
   it("names no plugin for a core action id", () => {
-    expect(pluginIdOfAction("paseo.workspace.archive")).toBeNull();
+    expect(pluginIdOfAction("byspace.workspace.archive")).toBeNull();
   });
 
   it.each(["", "linear", ".open", "Linear.open", "linear/issue.next"])(

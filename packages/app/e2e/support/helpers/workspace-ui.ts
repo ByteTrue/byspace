@@ -229,7 +229,7 @@ export async function clickAgentNotification(
 ): Promise<void> {
   await page.evaluate((data) => {
     globalThis.dispatchEvent(
-      new CustomEvent("paseo:web-notification-click", {
+      new CustomEvent("byspace:web-notification-click", {
         detail: { data: { ...data, reason: "finished" } },
         cancelable: true,
       }),

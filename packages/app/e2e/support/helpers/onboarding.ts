@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
-import type { DaemonClient as InternalDaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient as InternalDaemonClient } from "@byspace/client/internal/daemon-client";
 import type {
   MutableDaemonConfig,
   MutableDaemonToolGroups,
@@ -28,9 +28,9 @@ export async function openAppAsNewUser(
   await blockDeveloperDaemon(page);
   await page.addInitScript(
     ({ registryHost, preferences }) => {
-      localStorage.setItem("@paseo:e2e", "1");
-      localStorage.setItem("@paseo:daemon-registry", JSON.stringify([registryHost]));
-      localStorage.setItem("@paseo:create-agent-preferences", JSON.stringify(preferences));
+      localStorage.setItem("@byspace:e2e", "1");
+      localStorage.setItem("@byspace:daemon-registry", JSON.stringify([registryHost]));
+      localStorage.setItem("@byspace:create-agent-preferences", JSON.stringify(preferences));
     },
     { registryHost: seededHost, preferences: buildCreateAgentPreferences() },
   );
@@ -185,7 +185,7 @@ async function readHostConfig(host: { port: number }): Promise<MutableDaemonConf
   }
 }
 
-/** Whether the host gives its agents Paseo tools, read from the host itself. */
+/** Whether the host gives its agents BySpace tools, read from the host itself. */
 export async function hostGivesAgentsPaseoTools(host: { port: number }): Promise<boolean> {
   const config = await readHostConfig(host);
   return config.tools?.enabled ?? config.mcp.injectIntoAgents !== false;

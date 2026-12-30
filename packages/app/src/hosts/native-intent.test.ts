@@ -4,9 +4,9 @@ import { redirectSystemPath } from "./native-intent";
 // Expo Router would treat these as routes and replace the whole app, and the
 // pairing sheet with it, with its unmatched-route screen.
 const connectionLinks = [
-  "paseo://pair#offer=abc",
-  "paseo://pair#connect=abc",
-  "paseo:///#offer=abc",
+  "byspace://pair#offer=abc",
+  "byspace://pair#connect=abc",
+  "byspace:///#offer=abc",
   "relay://relay.example.test:443?offer=abc",
 ];
 
@@ -19,7 +19,7 @@ describe("redirectSystemPath", () => {
     expect(redirectSystemPath({ path, initial: false })).toBeNull();
   });
 
-  it.each(["paseo://h/server-1/agent/agent-1", "paseo://settings/appearance", "paseo:///"])(
+  it.each(["byspace://h/server-1/agent/agent-1", "byspace://settings/appearance", "byspace:///"])(
     "routes %s as usual",
     (path) => {
       expect(redirectSystemPath({ path, initial: false })).toBe(path);

@@ -263,10 +263,6 @@ export async function expectDefaultNotificationSettings(page: Page): Promise<voi
     checked: false,
     disabled: false,
   });
-  await expectNotificationSwitchState(page, "Plugin notifications", {
-    checked: true,
-    disabled: false,
-  });
 }
 
 export async function setNotificationSwitch(
@@ -291,7 +287,6 @@ export async function expectNotificationSubControlsDisabled(
     "Agent finished",
     "Terminal needs input",
     "Terminal finished",
-    "Plugin notifications",
   ];
   for (const name of subSwitches) {
     const toggle = notificationSwitch(page, name);

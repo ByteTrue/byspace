@@ -76,7 +76,7 @@ function useCompactDrawerChromeMounted(
 }
 
 /**
- * The phone sidebar's chrome around its list: what leads the list (the Paseo mark, the plugin
+ * The phone sidebar's chrome around its list: what leads the list (the BySpace mark, the plugin
  * items, and an optional pointer close button), and either the horizontal floating controls on
  * regular phones or `VerticalBarSlot` on folded iPhone Duo. When `enabled` is false, the wrapper
  * providers stay mounted so the sidebar list keeps its tree identity across compact <-> wide
@@ -166,13 +166,13 @@ export const PhoneSidebarChrome = memo(function PhoneSidebarChrome({
 
 /**
  * The top line's fixed frame: matches `FLOATING_CONTROL_SIZE` so the inline top-right capsule sits
- * flush in the line and stays vertically centred with the Paseo lockup.
+ * flush in the line and stays vertically centred with the BySpace lockup.
  */
 const TOP_LINE_HEIGHT = FLOATING_CONTROL_SIZE;
 /** Matches the website's `SiteHeader` and `DocsSidebar` lockup height (`h-[22px]`). */
 const LOCKUP_HEIGHT = 22;
 /**
- * Visible left ink inset of the canonical 580×144 Paseo lockup (`minX 13.29` minus half-stroke
+ * Visible left ink inset of the canonical 580×144 BySpace lockup (`minX 13.29` minus half-stroke
  * `12.49 / 2`), scaled to `LOCKUP_HEIGHT`, so the butterfly's visible ink aligns to the 16pt
  * project-tile rail below.
  */
@@ -180,7 +180,7 @@ const LOCKUP_INK_LEFT_OFFSET =
   ((13.29 - PASEO_LOCKUP_STROKE_WIDTH / 2) * LOCKUP_HEIGHT) / PASEO_LOCKUP_HEIGHT;
 
 /**
- * The top line (Paseo lockup on the 16pt left rail and, when not hosted in `VerticalBarSlot`, the
+ * The top line (BySpace lockup on the 16pt left rail and, when not hosted in `VerticalBarSlot`, the
  * inline display/hosts capsule on the right rail), then the Usage summary strip when enabled in
  * the sidebar, then the Plugins group, then the rule above the list.
  */
@@ -241,7 +241,7 @@ const styles = StyleSheet.create((theme) => ({
     marginBottom: leadingLineGap(TOP_LINE_HEIGHT, iconSizeFor("md")),
   },
   // On folded Duo `leading.insets.top` already aligns the top row to `topBar.y` (26pt); using
-  // `BAR_HEIGHT.touch` (44pt) with no extra top padding centres the Paseo lockup on y = 48.
+  // `BAR_HEIGHT.touch` (44pt) with no extra top padding centres the BySpace lockup on y = 48.
   leadingLineVerticalBar: {
     paddingTop: 0,
     marginBottom: leadingLineGap(BAR_HEIGHT.touch, iconSizeFor("md")),

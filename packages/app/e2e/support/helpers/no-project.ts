@@ -77,7 +77,7 @@ export async function connectNoProjectHost(): Promise<NoProjectHost> {
         execFileSync("git", args, { cwd: workspace.directory, stdio: "ignore" });
       git("init", "-b", "main");
       git("config", "user.email", "e2e@paseo.test");
-      git("config", "user.name", "Paseo E2E");
+      git("config", "user.name", "BySpace E2E");
       writeFileSync(path.join(workspace.directory, "notes.md"), "# Notes\n");
       git("add", ".");
       git("commit", "-m", "Start notes");

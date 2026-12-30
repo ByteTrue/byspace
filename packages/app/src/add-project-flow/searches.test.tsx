@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { connectReconnectingHost } from "@/test/reconnecting-host";
@@ -39,7 +39,7 @@ describe("add-project-flow searches", () => {
     const repo = {
       id: "repo-1",
       nameWithOwner: "getpaseo/paseo",
-      cloneUrl: "https://github.com/getpaseo/paseo.git",
+      cloneUrl: "https://github.com/ByteTrue/byspace.git",
       description: "Paseo",
     };
     const connection = await connectReconnectingHost({

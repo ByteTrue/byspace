@@ -9,53 +9,56 @@ import type {
 // points must not load.
 import { ProjectRemoveBlockedError, type DaemonClientCore } from "../daemon-client-core.js";
 import { requireHostFeature } from "../host-features/index.js";
-import { toRequestOptions, type PaseoRequestOptions } from "../request-options/index.js";
+import { toRequestOptions, type BySpaceRequestOptions } from "../request-options/index.js";
 
-export type PaseoProject = WorkspaceProjectDescriptorPayload;
-export type PaseoProjectListOptions = Omit<ProjectListRequestMessage, "type" | "requestId"> & {
+export type BySpaceProject = WorkspaceProjectDescriptorPayload;
+export type BySpaceProjectListOptions = Omit<ProjectListRequestMessage, "type" | "requestId"> & {
   requestId?: string;
 };
-export type PaseoProjectListResult = ProjectListResponseMessage["payload"];
-export type PaseoProjectUpdate = Extract<
+export type BySpaceProjectListResult = ProjectListResponseMessage["payload"];
+export type BySpaceProjectUpdate = Extract<
   SessionOutboundMessage,
   { type: "project.update" }
 >["payload"];
-export type PaseoProjectUpdateHandler = (update: PaseoProjectUpdate) => void;
+export type BySpaceProjectUpdateHandler = (update: BySpaceProjectUpdate) => void;
 
 /** A workspace that stopped a project removal, and what archiving it would destroy or interrupt. */
-export type PaseoProjectRemoveBlockedWorkspace = ProjectRemoveBlockedWorkspace;
+export type BySpaceProjectRemoveBlockedWorkspace = ProjectRemoveBlockedWorkspace;
 
-export interface PaseoProjectRemoveOptions extends PaseoRequestOptions {
-  /** Remove even when Paseo or a plugin warns. Plugin checks do not run. */
+export interface BySpaceProjectRemoveOptions extends BySpaceRequestOptions {
+  /** Remove even when BySpace or a plugin warns. Plugin checks do not run. */
   force?: boolean;
 }
 
-export type PaseoProjectRemoveResult =
+export type BySpaceProjectRemoveResult =
   | { readonly status: "removed"; readonly removedWorkspaceIds: string[] }
   | {
       /** The project was kept. */
       readonly status: "blocked";
-      readonly blocked: PaseoProjectRemoveBlockedWorkspace[];
+      readonly blocked: BySpaceProjectRemoveBlockedWorkspace[];
       /** Usually empty. A warning raised during the removal leaves some already archived. */
       readonly removedWorkspaceIds: string[];
     };
 
-export interface PaseoProjectActions {
-  list(options?: PaseoProjectListOptions): Promise<PaseoProjectListResult>;
-  subscribe(handler: PaseoProjectUpdateHandler): () => void;
+export interface BySpaceProjectActions {
+  list(options?: BySpaceProjectListOptions): Promise<BySpaceProjectListResult>;
+  subscribe(handler: BySpaceProjectUpdateHandler): () => void;
   /** Registers a directory on the host as a project. */
-  add(cwd: string, options?: PaseoRequestOptions): Promise<PaseoProject>;
-  /** `null` returns to the name Paseo derives. */
+  add(cwd: string, options?: BySpaceRequestOptions): Promise<BySpaceProject>;
+  /** `null` returns to the name BySpace derives. */
   rename(
     projectId: string,
     customName: string | null,
-    options?: PaseoRequestOptions,
+    options?: BySpaceRequestOptions,
   ): Promise<{ customName: string | null }>;
   /**
-   * Removes the project and archives its workspaces. Resolves to `blocked` when Paseo or a plugin
+   * Removes the project and archives its workspaces. Resolves to `blocked` when BySpace or a plugin
    * warns about a workspace. Waits without a deadline unless `timeoutMs` is set.
    */
-  remove(projectId: string, options?: PaseoProjectRemoveOptions): Promise<PaseoProjectRemoveResult>;
+  remove(
+    projectId: string,
+    options?: BySpaceProjectRemoveOptions,
+  ): Promise<BySpaceProjectRemoveResult>;
 }
 
 /** @package */
@@ -65,7 +68,7 @@ export function createProjectActions(input: {
     event: "project.update",
     update: (message: SessionOutboundMessage) => void,
   ) => () => void;
-}): PaseoProjectActions {
+}): BySpaceProjectActions {
   const { client, subscribeEvent } = input;
   return {
     list: (options) => client.listProjects(options),

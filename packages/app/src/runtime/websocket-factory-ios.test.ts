@@ -1,4 +1,4 @@
-import type { WebSocketFactory } from "@getpaseo/client/internal/daemon-client-transport-types";
+import type { WebSocketFactory } from "@byspace/client/internal/daemon-client-transport-types";
 import { expect, test } from "vitest";
 import { withIpv6HandshakeHeaders } from "./websocket-factory.ios";
 

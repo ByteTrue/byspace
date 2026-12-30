@@ -19,7 +19,7 @@ import { gotoWorkspace } from "../support/helpers/launcher";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 
-const APP_SETTINGS_KEY = "@paseo:app-settings";
+const APP_SETTINGS_KEY = "@byspace:app-settings";
 
 function hasHorizontalOverflow(element: HTMLElement): boolean {
   return element.scrollWidth > element.clientWidth;
@@ -388,7 +388,7 @@ test.describe("CodeMirror workspace file editing", () => {
 
   test("applies the interface font to portaled tooltips", async ({ page, withWorkspace }) => {
     await page.addInitScript(() => {
-      localStorage.setItem("@paseo:app-settings", JSON.stringify({ uiFontFamily: "monospace" }));
+      localStorage.setItem("@byspace:app-settings", JSON.stringify({ uiFontFamily: "monospace" }));
     });
     const relativePath = "tooltip-font.txt";
     await openTrackedFile(page, withWorkspace, {

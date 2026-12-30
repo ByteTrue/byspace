@@ -1,5 +1,5 @@
-import { createMemoryDeviceKeyStore } from "@getpaseo/client";
-import { createHostClient } from "@getpaseo/client/node";
+import { createMemoryDeviceKeyStore } from "@byspace/client";
+import { createHostClient } from "@byspace/client/node";
 import { ACCESS_PERMISSION_PRESETS } from "@getpaseo/protocol/access";
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { ClientRequestRouteHandle, DaemonWebSocketGate } from "./daemon-websocket-gate";

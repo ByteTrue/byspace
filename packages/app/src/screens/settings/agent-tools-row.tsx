@@ -189,13 +189,11 @@ export function AgentToolsRow({
           onGroupChange={onGroupChange}
         />
       ))}
-      <View style={styles.noteRow}>
-        <Text style={styles.noteText}>
-          {supportsGroupControls
-            ? t("settings.host.tools.pluginNote")
-            : t("settings.host.tools.updateHostForGroups")}
-        </Text>
-      </View>
+      {!supportsGroupControls && (
+        <View style={styles.noteRow}>
+          <Text style={styles.noteText}>{t("settings.host.tools.updateHostForGroups")}</Text>
+        </View>
+      )}
     </SettingsCollapsibleRow>
   );
 }

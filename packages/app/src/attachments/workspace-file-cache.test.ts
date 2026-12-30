@@ -106,7 +106,7 @@ describe("workspace file cache", () => {
 
   it("ignores corrupt persisted payloads instead of crashing", async () => {
     const storage = createMemoryStorage();
-    storage.data.set("@paseo:workspace-file-cache:v1", "{not-valid-json");
+    storage.data.set("@byspace:workspace-file-cache:v1", "{not-valid-json");
     const cache = createWorkspaceFileCache({ storage, persistDelayMs: 0 });
     await expect(cache.get({ serverId: "srv-1", cwd: "/repo", path: "a.png" })).resolves.toBeNull();
   });

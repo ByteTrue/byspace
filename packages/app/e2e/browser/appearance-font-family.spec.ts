@@ -35,7 +35,7 @@ test("rejects an unfinished quote in a font family and keeps the saved one", asy
 test("opens settings with defaults when a malformed font was already saved", async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem(
-      "@paseo:app-settings",
+      "@byspace:app-settings",
       JSON.stringify({ monoFontFamily: "'foo", uiFontFamily: '"foo' }),
     );
   });

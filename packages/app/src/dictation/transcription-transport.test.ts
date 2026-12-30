@@ -3,8 +3,8 @@ import {
   DictationStreamError,
   type ConnectionState,
   type StartDictationStreamOptions,
-} from "@getpaseo/client";
-import { DaemonConnectionError, type DaemonClient } from "@getpaseo/client/internal/daemon-client";
+} from "@byspace/client";
+import { DaemonConnectionError, type DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { failDictationCapture } from "./capture-recovery";
 import {

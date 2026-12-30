@@ -1,6 +1,5 @@
 import { en, type TranslationResources } from "./en";
 import { mcpServer } from "./mcp-server";
-import { pluginSettings } from "./plugin-settings";
 
 export const ko: TranslationResources = {
   schedules: {
@@ -488,7 +487,7 @@ export const ko: TranslationResources = {
       details: "세부 정보",
     },
     dictation: {
-      insecureContext: "마이크를 사용하려면 HTTPS 또는 localhost에서 Paseo를 여세요.",
+      insecureContext: "마이크를 사용하려면 HTTPS 또는 localhost에서 BySpace를 여세요.",
       unsupported: "이 브라우저에서는 받아쓰기를 사용할 수 없습니다.",
       noMicrophone: "마이크를 연결한 후 다시 시도하세요.",
       permissionDenied: "마이크 접근을 허용한 후 다시 시도하세요.",
@@ -643,7 +642,7 @@ export const ko: TranslationResources = {
       copied: "복사됨",
     },
     linkActions: {
-      openInPaseo: "Paseo에서 열기",
+      openInPaseo: "BySpace에서 열기",
       openInDefaultBrowser: "기본 브라우저에서 열기",
       openInExternalApp: "외부 앱에서 열기",
       copyLink: "링크 복사",
@@ -1182,7 +1181,7 @@ export const ko: TranslationResources = {
           updateNoBase: "기준 브랜치를 찾을 수 없습니다.",
           updateDirty: "업데이트하기 전에 로컬 변경 사항을 커밋하거나 스태시하세요.",
           updateCurrent: "이미 {{baseRef}}와 최신 상태입니다.",
-          archiveNotWorktree: "여기서는 Paseo 워크트리만 보관할 수 있습니다.",
+          archiveNotWorktree: "여기서는 BySpace 워크트리만 보관할 수 있습니다.",
           autoMergeCannotDisable: "자동 병합이 켜져 있지만 이 계정에서는 끌 수 없습니다.",
         },
         toasts: {
@@ -1606,7 +1605,7 @@ export const ko: TranslationResources = {
       discord: "Discord",
       github: "GitHub 이슈 만들기",
       whatsNew: "새로운 소식",
-      appName: "Paseo",
+      appName: "BySpace",
     },
     sections: {
       search: "검색",
@@ -1640,9 +1639,9 @@ export const ko: TranslationResources = {
         removeMessageWithRunningAgents:
           '"{{projectName}}"을(를) 제거할까요?\n\n{{workspaces}}를 보관하고 {{runningAgents}}를 중단합니다({{agents}} 보관 및 터미널 종료). 디스크의 파일은 변경되지 않습니다.',
         removeMessageDisposingWorktrees:
-          '"{{projectName}}"을(를) 제거할까요?\n\n{{workspaces}}를 보관하고 터미널을 닫으며 Paseo 워크트리를 삭제합니다. 프로젝트 폴더는 변경되지 않습니다.',
+          '"{{projectName}}"을(를) 제거할까요?\n\n{{workspaces}}를 보관하고 터미널을 닫으며 BySpace 워크트리를 삭제합니다. 프로젝트 폴더는 변경되지 않습니다.',
         removeMessageDisposingWorktreesWithAgents:
-          '"{{projectName}}"을(를) 제거할까요?\n\n{{workspaces}}와 {{agents}}를 보관하고 터미널을 닫으며 Paseo 워크트리를 삭제합니다. 프로젝트 폴더는 변경되지 않습니다.',
+          '"{{projectName}}"을(를) 제거할까요?\n\n{{workspaces}}와 {{agents}}를 보관하고 터미널을 닫으며 BySpace 워크트리를 삭제합니다. 프로젝트 폴더는 변경되지 않습니다.',
         removeMessageWithWarnings: '"{{projectName}}"을(를) 제거할까요?\n\n{{warnings}}',
         workspaceCount_one: "워크스페이스 {{count}}개",
         workspaceCount_other: "워크스페이스 {{count}}개",
@@ -1817,7 +1816,7 @@ export const ko: TranslationResources = {
       close: "창 닫기",
     },
     quitting: {
-      title: "Paseo 종료 중...",
+      title: "BySpace 종료 중...",
       detail: "로컬 데몬을 중지하는 중입니다.",
     },
     daemon: {
@@ -1847,19 +1846,20 @@ export const ko: TranslationResources = {
       },
       management: {
         title: "내장 데몬 관리",
-        hint: "Paseo가 내장 데몬을 시작하고 중지하도록 허용합니다",
+        hint: "BySpace가 내장 데몬을 시작하고 중지하도록 허용합니다",
         pauseTitle: "내장 데몬 일시 중지",
         pauseMessage:
           "내장 데몬이 즉시 중지됩니다. 내장 데몬에 연결된 실행 중인 에이전트와 터미널이 중지됩니다.",
         pauseAndStop: "일시 중지 후 중지",
         registrationFailed:
-          "내장 데몬이 시작되었지만 Paseo가 localhost 연결을 저장하지 못했습니다. 데몬 관리를 껐다가 다시 켜거나 localhost를 수동으로 추가하세요.",
-        pausedStopFailed: "내장 데몬 관리가 일시 중지되었지만 Paseo가 데몬을 중지하지 못했습니다.",
+          "내장 데몬이 시작되었지만 BySpace가 localhost 연결을 저장하지 못했습니다. 데몬 관리를 껐다가 다시 켜거나 localhost를 수동으로 추가하세요.",
+        pausedStopFailed:
+          "내장 데몬 관리가 일시 중지되었지만 BySpace가 데몬을 중지하지 못했습니다.",
         updateFailed: "내장 데몬 관리를 업데이트할 수 없습니다.",
       },
       keepRunning: {
         title: "종료 후에도 데몬 계속 실행",
-        hint: "Paseo를 종료해도 데몬이 계속 실행됩니다",
+        hint: "BySpace를 종료해도 데몬이 계속 실행됩니다",
       },
       logs: {
         title: "로그 파일",
@@ -1874,7 +1874,7 @@ export const ko: TranslationResources = {
       fullStatus: {
         title: "전체 상태",
         modalTitle: "데몬 상태",
-        hint: "`paseo daemon status`를 실행하고 출력을 표시합니다",
+        hint: "`byspace daemon status`를 실행하고 출력을 표시합니다",
         view: "상태 보기",
         copied: "상태가 클립보드에 복사되었습니다.",
         fetchFailed: "데몬 상태를 가져오지 못했습니다: {{message}}",
@@ -1921,7 +1921,7 @@ export const ko: TranslationResources = {
         installingTitle: "업데이트 설치 중",
         failedTitle: "업데이트 실패",
         availableTitle: "업데이트 사용 가능",
-        genericError: "Paseo를 업데이트하지 못했습니다. 다시 시도하세요.",
+        genericError: "BySpace를 업데이트하지 못했습니다. 다시 시도하세요.",
         whatsNew: "새로운 기능",
         downloadingAction: "다운로드 중...",
         installingAction: "설치 중...",
@@ -1943,7 +1943,7 @@ export const ko: TranslationResources = {
     },
     rosetta: {
       title: "Apple Silicon 빌드 다운로드",
-      runningIntel: "Apple Silicon에서 Rosetta로 Paseo의 Intel 빌드를 실행하고 있습니다.",
+      runningIntel: "Apple Silicon에서 Rosetta로 BySpace의 Intel 빌드를 실행하고 있습니다.",
       highCpu:
         "이로 인해 CPU 사용량이 높아집니다. 이를 해결하려면 Apple Silicon 빌드를 다운로드하세요.",
       download: "다운로드",
@@ -1986,7 +1986,7 @@ export const ko: TranslationResources = {
         microphone: "마이크 상태를 아직 확인하지 않았습니다.",
       },
       testNotification: {
-        title: "Paseo 알림 테스트",
+        title: "BySpace 알림 테스트",
         body: "이 메시지가 보이면 데스크톱 알림이 작동하는 것입니다.",
         notDelivered: "알림이 전달되지 않았습니다. 시스템 설정 > 알림을 확인하세요.",
         failed: "알림을 보내지 못했습니다.",
@@ -1995,20 +1995,20 @@ export const ko: TranslationResources = {
     integrations: {
       cli: {
         statusFailed: "CLI 설치 상태를 확인할 수 없습니다.",
-        installFailed: "Paseo CLI를 설치할 수 없습니다.",
-        uninstallFailed: "Paseo CLI를 제거할 수 없습니다.",
+        installFailed: "BySpace CLI를 설치할 수 없습니다.",
+        uninstallFailed: "BySpace CLI를 제거할 수 없습니다.",
         keptForeign:
-          "Paseo가 설치하지 않은 paseo 명령은 그대로 두었습니다. 제거하려면 직접 삭제하세요.",
+          "BySpace가 설치하지 않은 byspace 명령은 그대로 두었습니다. 제거하려면 직접 삭제하세요.",
       },
     },
   },
   rootError: {
-    title: "Paseo가 비정상 종료되었습니다",
+    title: "BySpace가 비정상 종료되었습니다",
     body: "계속하려면 앱을 다시 로드하세요. 문제가 계속되면 아래 세부 정보를 포함해 버그를 신고하세요.",
     details: "세부",
   },
   startup: {
-    errorTitle: "Paseo를 시작하지 못했습니다",
+    errorTitle: "BySpace를 시작하지 못했습니다",
     errorDescription:
       "로컬 데몬이 시작되지 않았습니다. 아래 로그를 확인하거나 이 로그를 첨부해 GitHub에 문제를 신고하세요.",
     logs: {
@@ -2090,7 +2090,7 @@ export const ko: TranslationResources = {
   },
   onboarding: {
     setup: {
-      title: "Paseo",
+      title: "BySpace",
       stepCounter: "{{total}}단계 중 {{current}}단계",
       skip: "설정 건너뛰기",
       continue: "계속",
@@ -2098,13 +2098,13 @@ export const ko: TranslationResources = {
       steps: {
         appearance: {
           label: "모양",
-          title: "Paseo에 오신 것을 환영합니다",
+          title: "BySpace에 오신 것을 환영합니다",
           description: "먼저 모양을 골라 보세요",
         },
         providers: {
           label: "제공자",
           title: "제공자",
-          description: "Paseo는 이 컴퓨터에 이미 설치된 에이전트 CLI를 사용합니다",
+          description: "BySpace는 이 컴퓨터에 이미 설치된 에이전트 CLI를 사용합니다",
         },
         projects: {
           label: "프로젝트",
@@ -2124,27 +2124,27 @@ export const ko: TranslationResources = {
         },
         orchestration: {
           label: "오케스트레이션",
-          title: "에이전트가 Paseo를 사용하도록 허용",
+          title: "에이전트가 BySpace를 사용하도록 허용",
           description: "에이전트가 워크스페이스를 만들고 다른 에이전트와 대화하게 하세요",
         },
         phone: {
           label: "모바일",
           title: "어디서나 에이전트와 함께",
           description:
-            "모든 기능을 갖춘 네이티브 모바일 앱으로 휴대폰에서 어떤 Paseo 컴퓨터든 제어할 수 있습니다",
+            "모든 기능을 갖춘 네이티브 모바일 앱으로 휴대폰에서 어떤 BySpace 컴퓨터든 제어할 수 있습니다",
           appStore: "App Store",
           googlePlay: "Google Play",
         },
       },
     },
-    title: "Paseo에 오신 것을 환영합니다",
+    title: "BySpace에 오신 것을 환영합니다",
     subtitle: "시작하려면 컴퓨터를 연결하세요",
     actions: {
       settings: "설정",
     },
     install: {
       npm: {
-        install: "컴퓨터에 Paseo 설치",
+        install: "컴퓨터에 BySpace 설치",
         start: "시작하기",
         getPairingLink: "릴레이를 켜고 초대 링크 받기",
         getQrCode: "릴레이를 켜고 QR 코드 받기",
@@ -2163,7 +2163,7 @@ export const ko: TranslationResources = {
         pairDevice: "‘{{label}}’ 선택",
       },
     },
-    alreadyRunning: "이미 Paseo를 실행 중인가요?",
+    alreadyRunning: "이미 BySpace를 실행 중인가요?",
   },
   modelSelector: {
     title: "프로바이더 선택",
@@ -2270,7 +2270,7 @@ export const ko: TranslationResources = {
       reconnecting: "다시 연결 중...",
       unreachable: "연결할 수 없음",
       off: "꺼짐",
-      launch: "PASEO_RELAY_ENABLED 또는 --relay로 설정됨",
+      launch: "BYSPACE_RELAY_ENABLED 또는 --relay로 설정됨",
       update: "릴레이를 제어하려면 이 호스트를 업데이트하세요",
       statusError: "릴레이를 확인하지 못했습니다",
       turnOnError: "릴레이를 켜지 못했습니다",
@@ -2289,7 +2289,7 @@ export const ko: TranslationResources = {
       server: {
         title: "릴레이 서버",
         default: "기본값",
-        defaultHint: "relay.paseo.sh(Paseo에서 호스팅)",
+        defaultHint: "{{endpoint}}(BySpace에서 호스팅)",
         custom: "사용자 지정",
         customHint: "직접 운영하는 릴레이 서버",
         encryption: "트래픽은 엔드투엔드로 암호화됩니다. 릴레이는 내용을 읽을 수 없습니다.",
@@ -2326,7 +2326,7 @@ export const ko: TranslationResources = {
       waiting: "이 호스트에서 Tailscale이 시작되기를 기다리는 중",
       alwaysOn: "항상 켜짐. 이 호스트는 이미 Tailscale에서 수신 대기 중입니다.",
       socket: "로컬 소켓에서는 사용할 수 없습니다",
-      launch: "PASEO_LISTEN 또는 --listen으로 설정됨",
+      launch: "BYSPACE_LISTEN 또는 --listen으로 설정됨",
       update: "Tailscale을 사용하려면 이 호스트를 업데이트하세요",
       address: "Tailscale을 사용하는 휴대전화에서 이 주소로 호스트를 추가하세요",
       statusError: "Tailscale을 확인하지 못했습니다",
@@ -2349,8 +2349,8 @@ export const ko: TranslationResources = {
       roleHeadingOwner: "소유자에게 앱이 허용하는 작업",
       capabilityRunAgents: "모든 프로젝트에서 에이전트 실행, 터미널 사용 및 파일 편집",
       capabilitySeeChats: "모든 채팅 보기 및 프로젝트 추가 또는 제거",
-      capabilityHostSettingsCollaborator: "호스트 설정 변경 또는 플러그인 설치",
-      capabilityHostSettingsOwner: "호스트 설정 변경 및 플러그인 설치",
+      capabilityHostSettingsCollaborator: "호스트 설정 변경",
+      capabilityHostSettingsOwner: "호스트 설정 변경",
       capabilityManagePeopleCollaborator: "계정 초대 또는 제거, 두 번째 기기 로그인",
       capabilityManagePeopleOwner: "계정 초대 또는 제거, 추가 기기 로그인",
       capabilityHostUserStatement:
@@ -2364,11 +2364,11 @@ export const ko: TranslationResources = {
       nameTooLong: "{{max}}자 이하로 입력하세요",
       relayOff: "이 호스트에서 릴레이가 꺼져 있습니다",
       noAddress: "이 호스트에는 공유할 주소가 없습니다",
-      shareHint: "Paseo로 스캔하거나 링크를 여세요",
-      shareHintNamed: "{{name}}님이 Paseo로 스캔하거나 링크를 열 수 있습니다",
-      shareHintAddress: "Paseo로 스캔하거나 링크를 호스트 추가에 붙여넣으세요",
+      shareHint: "BySpace로 스캔하거나 링크를 여세요",
+      shareHintNamed: "{{name}}님이 BySpace로 스캔하거나 링크를 열 수 있습니다",
+      shareHintAddress: "BySpace로 스캔하거나 링크를 호스트 추가에 붙여넣으세요",
       shareHintAddressNamed:
-        "{{name}}님이 Paseo로 스캔하거나 링크를 호스트 추가에 붙여넣을 수 있습니다",
+        "{{name}}님이 BySpace로 스캔하거나 링크를 호스트 추가에 붙여넣을 수 있습니다",
       expiresMinutes: "1회용 · {{count}}분 후 만료",
       expiresHours: "1회용 · {{count}}시간 후 만료",
       expiresDays: "1회용 · {{count}}일 후 만료",
@@ -2401,7 +2401,7 @@ export const ko: TranslationResources = {
       passwordNotSetHint: "이 호스트에 접근할 수 있는 누구나 연결할 수 있습니다",
       passwordOn: "켜짐",
       passwordSetHint: "원격 연결에 필요",
-      passwordEnvHint: "PASEO_PASSWORD로 설정됨",
+      passwordEnvHint: "BYSPACE_PASSWORD로 설정됨",
       yourAccountTitle: "내 계정",
       sharedTitle: "계정",
       enableLabel: "액세스 제어",
@@ -2473,7 +2473,7 @@ export const ko: TranslationResources = {
       staysSignedIn: "로그인 상태 유지",
       signedInAs: "{{name}}(으)로 로그인됨",
       usesHostPassword: "호스트 비밀번호 사용 중",
-      inviteVersion: "초대를 사용하려면 기기에 Paseo {{version}} 이상이 필요합니다.",
+      inviteVersion: "초대를 사용하려면 기기에 BySpace {{version}} 이상이 필요합니다.",
       clientsLoading: "연결된 기기를 확인하는 중...",
       clientsUnavailable:
         "연결된 기기를 불러올 수 없습니다. 일부 기기의 연결이 끊어질 수 있습니다.",
@@ -2630,10 +2630,10 @@ export const ko: TranslationResources = {
       description: "저장된 비밀번호가 이 호스트에서 거부되었습니다.",
     },
     updateRequired: {
-      title: "연결하려면 Paseo를 업데이트하세요",
-      incompatibleDescription: "이 호스트에는 최신 버전의 Paseo가 필요합니다.",
+      title: "연결하려면 BySpace를 업데이트하세요",
+      incompatibleDescription: "이 호스트에는 최신 버전의 BySpace가 필요합니다.",
       unsupportedAuthDescription:
-        "이 호스트에는 현재 버전의 Paseo에서 지원하지 않는 로그인 방식이 필요합니다.",
+        "이 호스트에는 현재 버전의 BySpace에서 지원하지 않는 로그인 방식이 필요합니다.",
     },
     pairingRequired: {
       title: "초대 필요",
@@ -2725,7 +2725,7 @@ export const ko: TranslationResources = {
       keyChanged: {
         title: "호스트 식별 정보가 변경되었습니다",
         description:
-          "이 링크는 “{{label}}”과(와) 같은 호스트 ID를 사용하지만 암호화 키가 다릅니다. 해당 머신에서 Paseo를 초기화했거나, 누군가 호스트를 사칭하려는 경우에 발생합니다.",
+          "이 링크는 “{{label}}”과(와) 같은 호스트 ID를 사용하지만 암호화 키가 다릅니다. 해당 머신에서 BySpace를 초기화했거나, 누군가 호스트를 사칭하려는 경우에 발생합니다.",
         passwordNote:
           "식별 정보를 교체하면 이 호스트에 저장된 비밀번호가 삭제됩니다. 직접 이 호스트를 초기화한 경우에만 계속하세요.",
         savedKeyLabel: "저장된 키",
@@ -2788,7 +2788,7 @@ export const ko: TranslationResources = {
         failedToConnect: "{{endpoint}}에 연결하지 못했습니다.",
         noAdditionalDetails: "{{detail}}",
         timedOut: "연결 시간이 초과되었습니다. 호스트/포트와 네트워크를 확인하세요.",
-        refused: "연결이 거부되었습니다. 이 주소에서 Paseo가 실행 중인지 확인하세요.",
+        refused: "연결이 거부되었습니다. 이 주소에서 BySpace가 실행 중인지 확인하세요.",
         hostNotFound: "호스트를 찾을 수 없습니다. 호스트 이름을 확인하고 다시 시도하세요.",
         hostUnreachable: "호스트에 연결할 수 없습니다. 네트워크와 방화벽을 확인하세요.",
         tlsError: "TLS 오류. 이 호스트 앞에 HTTPS가 구성되어 있지 않다면 SSL을 끄세요.",
@@ -2799,7 +2799,7 @@ export const ko: TranslationResources = {
     },
     remoteSsh: {
       title: "원격 SSH",
-      helper: "원격 호스트에서 실행 중인 Paseo 데몬에 연결합니다.",
+      helper: "원격 호스트에서 실행 중인 BySpace 데몬에 연결합니다.",
       fields: {
         target: "SSH 호스트",
         password: "호스트 비밀번호",
@@ -2860,7 +2860,7 @@ export const ko: TranslationResources = {
       enableDescription:
         "릴레이를 사용하면 이 장치를 어디에서나 연결할 수 있습니다. 트래픽은 종단 간 암호화됩니다.",
       relayDocs: "릴레이 작동 방식",
-      relayDocsAccessibility: "Paseo 릴레이 작동 방식 읽기",
+      relayDocsAccessibility: "BySpace 릴레이 작동 방식 읽기",
       enableRelay: "릴레이 활성화",
       enablingRelay: "활성화 중...",
       notNow: "지금은 아님",
@@ -2868,9 +2868,9 @@ export const ko: TranslationResources = {
         "릴레이 없이 TCP, Tailscale 또는 다른 VPN을 통해 직접 연결하세요. QR 코드가 생성되지 않습니다.",
       tailscaleDocs: "Tailscale 설정",
       tailscaleDocsAccessibility: "Tailscale로 연결하는 방법 읽기",
-      updateRequired: "Paseo 데스크톱에서 릴레이를 활성화하려면 호스트를 업데이트하세요.",
+      updateRequired: "BySpace 데스크톱에서 릴레이를 활성화하려면 호스트를 업데이트하세요.",
       unavailable: "연결 링크를 사용할 수 없습니다.",
-      hint: "휴대폰의 Paseo로 이 QR 코드를 스캔하거나 아래 링크를 복사하세요.",
+      hint: "휴대폰의 BySpace로 이 QR 코드를 스캔하거나 아래 링크를 복사하세요.",
       securityWarning:
         "이 링크는 비밀번호처럼 취급하세요. 링크를 가진 사람은 누구나 이 호스트에 접근할 수 있습니다.",
       passwordProtected:
@@ -2908,7 +2908,7 @@ export const ko: TranslationResources = {
   serviceUrl: {
     title: "서비스 URL 열기",
     message: "{{url}}을(를) 열까요?",
-    inPaseo: "Paseo에서",
+    inPaseo: "BySpace에서",
     externalBrowser: "외부 브라우저",
     dontAskAgain: "다시 묻지 않기",
   },
@@ -2966,7 +2966,7 @@ export const ko: TranslationResources = {
         alwaysUseFilename: "{{filename}}에 항상 사용",
         option: "{{title}} — {{owner}}",
         builtin: {
-          owner: "Paseo",
+          owner: "BySpace",
           markdown: "Markdown",
           html: "HTML",
           image: "이미지",
@@ -3064,8 +3064,8 @@ export const ko: TranslationResources = {
       other: "기타 도구 {{count}}개 사용함",
     },
     paseoCalls: {
-      one: "Paseo를 {{count}}회 호출함",
-      other: "Paseo를 {{count}}회 호출함",
+      one: "BySpace를 {{count}}회 호출함",
+      other: "BySpace를 {{count}}회 호출함",
     },
     and: "그리고",
   },
@@ -3232,7 +3232,7 @@ export const ko: TranslationResources = {
     clientHosts: {
       routesTitle: "이 기기의 연결 방식",
       routesInfo:
-        "이 기기가 이 호스트에 연결할 때 사용하는 저장된 경로입니다. Paseo가 가장 빠른 경로를 선택합니다.",
+        "이 기기가 이 호스트에 연결할 때 사용하는 저장된 경로입니다. BySpace가 가장 빠른 경로를 선택합니다.",
       addRoute: "경로 추가",
       activeRoute: "활성",
     },
@@ -3284,14 +3284,14 @@ export const ko: TranslationResources = {
       askAgain: "다시 묻기",
       askAgainFor: "{{label}} 다시 묻기",
       unavailable: "연결된 호스트에 없음",
-      empty: "플러그인이 파일 패널을 추가하면 여기에 표시됩니다",
+      empty: "사용 가능한 파일 패널이 없습니다",
     },
     notifications: {
       title: "알림",
       enabled: {
         label: "알림 사용",
-        description: "이 기기에서 에이전트, 터미널, 플러그인 알림을 받습니다",
-        pausedDescription: "플러그인을 포함한 모든 알림이 이 기기에서 일시 중지되었습니다",
+        description: "이 기기에서 에이전트 및 터미널 알림을 받습니다",
+        pausedDescription: "모든 알림이 이 기기에서 일시 중지되었습니다",
       },
       hidePreviews: {
         label: "알림 미리보기 숨기기",
@@ -3321,14 +3321,6 @@ export const ko: TranslationResources = {
           description: "터미널 명령이 완료될 때",
         },
       },
-      plugins: {
-        title: "플러그인",
-        enabled: {
-          label: "플러그인 알림",
-          description: "설치된 플러그인이 알림을 보낼 수 있도록 허용",
-        },
-        empty: "설치된 플러그인이 여기에 표시되어 개별적으로 음소거할 수 있습니다",
-      },
       legacyHostTitle: "푸시 설정을 위해 호스트 업데이트 필요",
       legacyHostHint: "이 기기의 맞춤 푸시 알림 설정을 동기화하려면 연결된 호스트를 업데이트하세요",
       legacyHidePreviewsHostTitle: "미리보기를 숨기려면 호스트 업데이트 필요",
@@ -3347,7 +3339,7 @@ export const ko: TranslationResources = {
       send: "보내기",
       sending: "보내는 중...",
       sentTitle: "테스트 알림을 보냈습니다",
-      sentDescription: "Paseo가 알림을 운영 체제에 전달했습니다.",
+      sentDescription: "BySpace가 알림을 운영 체제에 전달했습니다.",
       sendFailedTitle: "테스트 알림을 보낼 수 없음",
     },
     hostSections: {
@@ -3362,21 +3354,8 @@ export const ko: TranslationResources = {
       providers: "프로바이더",
       usage: "사용량",
       terminals: "터미널",
-      plugins: "플러그인",
       host: "개요",
       daemon: "데몬",
-    },
-    plugins: {
-      ...pluginSettings.ko,
-      logs: {
-        action: "로그",
-        title: "로그: {{name}}",
-        loading: "로그 불러오는 중…",
-        refresh: "새로 고침",
-        refreshing: "새로 고치는 중…",
-        errorTitle: "플러그인 로그를 불러올 수 없습니다",
-        empty: "아직 플러그인 출력이 없습니다",
-      },
     },
     metadataGeneration: {
       title: "메타데이터 생성",
@@ -3385,10 +3364,10 @@ export const ko: TranslationResources = {
       selection: "모델 선택",
       automatic: "자동",
       preferred: "수동",
-      automaticHint: "Paseo가 사용 가능한 빠른 모델을 선택합니다",
-      preferredHint: "Paseo에서 사용할 모델을 선택하세요",
+      automaticHint: "BySpace가 사용 가능한 빠른 모델을 선택합니다",
+      preferredHint: "BySpace에서 사용할 모델을 선택하세요",
       model: "모델",
-      modelHint: "이 모델만 사용합니다. 실패해도 Paseo는 다른 모델을 시도하지 않습니다",
+      modelHint: "이 모델만 사용합니다. 실패해도 BySpace는 다른 모델을 시도하지 않습니다",
       instructions: "지침",
       instructionsHint: "이 호스트에서 생성되는 모든 메타데이터에 적용됩니다",
       instructionsPlaceholder:
@@ -3488,15 +3467,6 @@ export const ko: TranslationResources = {
         description: "시작 가이드를 다시 엽니다",
         action: "보기",
       },
-      pluginExecutionBypass: {
-        label: "확인 없이 플러그인 실행",
-        description:
-          "연결된 모든 호스트가 Paseo 내에서 플러그인 코드를 실행하고 다른 호스트에 접근할 수 있습니다",
-        confirmTitle: "확인 없이 플러그인을 실행할까요?",
-        confirmMessage:
-          "연결된 모든 호스트가 Paseo 내에서 플러그인 코드를 실행하고 연결된 다른 호스트에 접근할 수 있습니다. 연결하는 모든 호스트를 신뢰하는 경우에만 켜세요.",
-        confirmAction: "켜기",
-      },
       externalAppLinks: {
         label: "외부 앱 링크",
         empty: "사용자 지정 앱 링크를 열기 전에 확인",
@@ -3571,7 +3541,7 @@ export const ko: TranslationResources = {
       serviceUrls: {
         options: {
           ask: "물어보기",
-          inApp: "Paseo에서",
+          inApp: "BySpace에서",
           external: "외부 브라우저",
         },
       },
@@ -3652,7 +3622,7 @@ export const ko: TranslationResources = {
         viewChanges: "변경 사항 보기",
         confirmTitle: "Nightly로 전환할까요?",
         confirmMessage:
-          "Nightly는 main이 변경된 날에 새로 빌드됩니다. 문제가 생길 수 있습니다. 일상 업무에 Paseo를 사용한다면 안정 버전을 선택하세요.",
+          "Nightly는 main이 변경된 날에 새로 빌드됩니다. 문제가 생길 수 있습니다. 일상 업무에 BySpace를 사용한다면 안정 버전을 선택하세요.",
         confirmLabel: "Nightly 사용",
       },
       autoUpdate: {
@@ -3672,13 +3642,13 @@ export const ko: TranslationResources = {
         label: "앱 업데이트",
         readyToInstall: "설치 준비됨: {{version}}",
         downloadTitle: "데스크톱 업데이트 다운로드",
-        downloadMessage: "이 컴퓨터에 Paseo 업데이트를 다운로드하고 설치합니다",
+        downloadMessage: "이 컴퓨터에 BySpace 업데이트를 다운로드하고 설치합니다",
         downloadConfirm: "다운로드 및 설치",
         download: "다운로드",
         downloadTo: "{{version}} 다운로드",
         downloading: "다운로드 중...",
         installTitle: "데스크톱 업데이트 설치",
-        installMessage: "이 컴퓨터의 Paseo를 업데이트합니다",
+        installMessage: "이 컴퓨터의 BySpace를 업데이트합니다",
         installConfirm: "업데이트 설치",
         update: "업데이트",
         updateTo: "{{version}}(으)로 업데이트",
@@ -3869,7 +3839,7 @@ export const ko: TranslationResources = {
       commandLine: {
         title: "명령줄",
         description: "터미널에서 에이전트를 제어하고 스크립팅합니다",
-        accessibilityLabel: "Paseo CLI 설치",
+        accessibilityLabel: "BySpace CLI 설치",
       },
     },
     permissions: {
@@ -3978,12 +3948,12 @@ export const ko: TranslationResources = {
         unsupported: "오케스트레이션 스킬을 관리하려면 이 호스트를 업데이트하세요",
         sectionTitle: "오케스트레이션 스킬",
         title: "오케스트레이션 스킬",
-        description: "에이전트에게 Paseo 도구 사용법을 알려 줍니다",
+        description: "에이전트에게 BySpace 도구 사용법을 알려 줍니다",
         updateAvailable: "업데이트 사용 가능",
-        updateTitle: "Paseo 스킬을 업데이트할까요?",
-        uninstallTitle: "Paseo 스킬을 제거할까요?",
+        updateTitle: "BySpace 스킬을 업데이트할까요?",
+        uninstallTitle: "BySpace 스킬을 제거할까요?",
         uninstallMessage:
-          "~/.agents, ~/.claude, ~/.codex, ~/.gemini/config에서 모든 Paseo 오케스트레이션 스킬을 제거합니다.",
+          "~/.agents, ~/.claude, ~/.codex, ~/.gemini/config에서 모든 BySpace 오케스트레이션 스킬을 제거합니다.",
         choose: "스킬 선택",
         chooseAll: "모든 스킬",
         chooseAllHint: "나중에 추가되는 항목을 포함하여 모든 번들 스킬을 설치된 상태로 유지합니다.",
@@ -4015,7 +3985,6 @@ export const ko: TranslationResources = {
       tools: {
         instructionsTitle: "지침",
         toolsTitle: "에이전트 도구",
-        pluginNote: "플러그인이 추가한 도구도 도구 활성화 스위치를 따릅니다",
         updateHostForGroups: "개별 도구 그룹을 설정하려면 이 호스트를 업데이트하세요",
         groups: {
           orchestration: {
@@ -4032,7 +4001,7 @@ export const ko: TranslationResources = {
           },
           browser: {
             title: "브라우저",
-            hint: "로그인된 상태를 포함해 Paseo 브라우저 탭을 제어합니다. 신뢰하는 에이전트에만 활성화하세요.",
+            hint: "로그인된 상태를 포함해 BySpace 브라우저 탭을 제어합니다. 신뢰하는 에이전트에만 활성화하세요.",
           },
         },
       },
@@ -4041,13 +4010,13 @@ export const ko: TranslationResources = {
         unavailable: "오케스트레이션을 관리하려면 이 호스트에 연결하세요",
         enableTools: {
           title: "도구 활성화",
-          hint: "Paseo와 플러그인이 에이전트에 도구를 제공할 수 있게 합니다.",
+          hint: "BySpace가 에이전트에 도구를 제공할 수 있게 합니다.",
           accessibilityLabel: "도구 활성화",
           updateFailed: "도구를 업데이트할 수 없습니다.",
         },
         defaultSystemPrompt: {
           title: "기본 시스템 프롬프트",
-          hint: "에이전트에게 Paseo에서 실행 중이라는 것과 활성화된 Paseo 기능을 알려 줍니다",
+          hint: "에이전트에게 BySpace에서 실행 중이라는 것과 활성화된 BySpace 기능을 알려 줍니다",
         },
         systemPrompt: {
           title: "시스템 프롬프트",
@@ -4191,7 +4160,7 @@ export const ko: TranslationResources = {
           restarting: "재시작 중...",
           unableToReconnectTitle: "다시 연결할 수 없습니다",
           unableToReconnectMessage:
-            "{{name}}이(가) 다시 온라인이 되지 않았습니다. 해당 머신에서 Paseo가 실행 중인지 확인하세요.",
+            "{{name}}이(가) 다시 온라인이 되지 않았습니다. 해당 머신에서 BySpace가 실행 중인지 확인하세요.",
           unavailableTitle: "호스트를 사용할 수 없습니다",
           unavailableMessage:
             "이 호스트는 연결되어 있지 않습니다. 재시작하기 전에 온라인 상태가 될 때까지 기다리세요.",
@@ -4208,7 +4177,7 @@ export const ko: TranslationResources = {
         },
         update: {
           desktopManagedHint:
-            "이 데몬은 Paseo Desktop에서 관리됩니다. 호스트에서 Paseo 데스크톱을 업데이트합니다.",
+            "이 데몬은 BySpace Desktop에서 관리됩니다. 호스트에서 BySpace 데스크톱을 업데이트합니다.",
           title: "데몬 업데이트",
           hint: "데몬을 최신 버전으로 업데이트하고 다시 시작하세요.",
           confirm: "업데이트",
@@ -4222,7 +4191,7 @@ export const ko: TranslationResources = {
           phaseComplete: "업데이트 완료, 다시 시작 중...",
           unableToReconnectTitle: "다시 연결할 수 없습니다.",
           unableToReconnectMessage:
-            "업데이트 후 {{name}}이(가) 다시 온라인이 되지 않았습니다. 해당 머신에서 Paseo가 실행 중인지 확인하세요.",
+            "업데이트 후 {{name}}이(가) 다시 온라인이 되지 않았습니다. 해당 머신에서 BySpace가 실행 중인지 확인하세요.",
           unavailableTitle: "호스트를 사용할 수 없습니다",
           unavailableMessage:
             "이 호스트는 연결되어 있지 않습니다. 업데이트하기 전에 온라인 상태가 될 때까지 기다리십시오.",
@@ -4311,12 +4280,12 @@ export const ko: TranslationResources = {
         defaultMode: "기본값",
         managedMode: "관리형",
         customMode: "사용자 지정",
-        managedHint: "Paseo가 이 폴더를 관리하며 제공자를 삭제할 때 함께 삭제합니다.",
+        managedHint: "BySpace가 이 폴더를 관리하며 제공자를 삭제할 때 함께 삭제합니다.",
         folderPath: "폴더 경로",
         copyField: "{{label}} 복사",
-        customHint: "Paseo 관리 폴더 외부의 폴더는 유지됩니다.",
+        customHint: "BySpace 관리 폴더 외부의 폴더는 유지됩니다.",
         removeDirectory:
-          "제공자와 저장된 키, Paseo가 이 제공자용으로 관리하는 폴더를 삭제합니다. 다른 폴더는 유지됩니다.",
+          "제공자와 저장된 키, BySpace가 이 제공자용으로 관리하는 폴더를 삭제합니다. 다른 폴더는 유지됩니다.",
         signInTitle: "터미널에서 로그인",
         command: "명령",
         copySignInCommand: "로그인 명령 복사",
@@ -4445,13 +4414,13 @@ export const ko: TranslationResources = {
         savedToast: "프로젝트가 업데이트되었습니다.",
       },
       readFailures: {
-        invalidTitle: "paseo.json을 파싱할 수 없습니다",
+        invalidTitle: "byspace.json을 파싱할 수 없습니다",
         invalidDescription: "디스크의 파일을 수정한 후 다시 로드하세요.",
         missingTitle: "이 호스트에는 이 프로젝트가 없습니다",
         missingSingleHost: "선택한 호스트에 이 프로젝트의 기록이 없습니다.",
-        transportTitle: "paseo.json을 불러올 수 없습니다",
+        transportTitle: "byspace.json을 불러올 수 없습니다",
         transportFallback: "호스트가 응답하지 않았습니다.",
-        failedTitle: "paseo.json을 불러올 수 없습니다",
+        failedTitle: "byspace.json을 불러올 수 없습니다",
         failedDescription: "다시 로드하여 재시도하세요.",
       },
       worktree: {
@@ -4461,7 +4430,7 @@ export const ko: TranslationResources = {
         docsTooltip: "자세한 내용과 이 명령에 사용할 수 있는 환경 변수는 문서를 참조하세요",
         setup: "설정",
         setupAccessibility: "워크트리 설정 명령",
-        uncommittedTitle: "paseo.json 변경 사항을 커밋하세요",
+        uncommittedTitle: "byspace.json 변경 사항을 커밋하세요",
         uncommittedDescription: "새 워크트리는 선택한 기본 브랜치의 설정 스크립트를 사용합니다.",
         teardown: "정리",
         teardownAccessibility: "워크트리 정리 명령",
@@ -4485,7 +4454,7 @@ export const ko: TranslationResources = {
         newScript: "새 스크립트",
         editScript: "{{name}} 편집",
         runAsService: "서비스로 실행",
-        serviceHint: "Paseo가 프로세스를 감독하고 $PASEO_PORT를 통해 포트를 할당합니다",
+        serviceHint: "BySpace가 프로세스를 감독하고 $BYSPACE_PORT를 통해 포트를 할당합니다",
         actions: {
           add: "스크립트 추가",
           edit: "편집",
@@ -4494,7 +4463,7 @@ export const ko: TranslationResources = {
       },
       metadata: {
         title: "메타데이터 생성",
-        info: "Paseo가 메타데이터를 생성하는 데 사용하는 AI 프롬프트에 주입되는 프로젝트별 지침 - 브랜치 이름, 커밋 스타일, PR 형식 같은 팀 규칙을 적용하는 데 사용하세요",
+        info: "BySpace가 메타데이터를 생성하는 데 사용하는 AI 프롬프트에 주입되는 프로젝트별 지침 - 브랜치 이름, 커밋 스타일, PR 형식 같은 팀 규칙을 적용하는 데 사용하세요",
         branchName: "브랜치 이름",
         branchNamePlaceholder:
           "브랜치에 feat/ 또는 fix/를 접두사로, 개인 브랜치에는 mb/를 붙이세요",
@@ -4505,8 +4474,8 @@ export const ko: TranslationResources = {
       },
       writeFailures: {
         staleTitle: "디스크에서 구성이 변경되었습니다",
-        staleDescription: "저장하기 전에 다시 로드하여 최신 paseo.json을 가져오세요.",
-        failedTitle: "paseo.json을 저장할 수 없습니다",
+        staleDescription: "저장하기 전에 다시 로드하여 최신 byspace.json을 가져오세요.",
+        failedTitle: "byspace.json을 저장할 수 없습니다",
         failedDescription: "다시 시도하거나 디스크에서 최신 버전을 다시 로드하세요.",
       },
       actions: {
@@ -4518,7 +4487,7 @@ export const ko: TranslationResources = {
         cancel: "취소",
       },
       dangerZone: "위험 구역",
-      removeHint: "디스크의 파일을 삭제하지 않고 Paseo에서 이 프로젝트를 제거합니다",
+      removeHint: "디스크의 파일을 삭제하지 않고 BySpace에서 이 프로젝트를 제거합니다",
       discardTitle: "변경 사항을 버리시겠습니까?",
       discardMessage: "이 프로젝트에 저장되지 않은 변경 사항이 있습니다.",
       discardConfirm: "버리기",

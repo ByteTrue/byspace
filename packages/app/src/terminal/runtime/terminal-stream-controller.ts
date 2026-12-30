@@ -1,5 +1,5 @@
-import type { TerminalReplayEvent } from "@getpaseo/client";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { TerminalReplayEvent } from "@byspace/client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { SubscribeTerminalRequest } from "@getpaseo/protocol/messages";
 import type {
   TerminalOutputData,

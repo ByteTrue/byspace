@@ -1,4 +1,4 @@
-import { DictationStreamError } from "@getpaseo/client";
+import { DictationStreamError } from "@byspace/client";
 import { describe, expect, it } from "vitest";
 import { createDeferred } from "@/test-utils/deferred";
 import {

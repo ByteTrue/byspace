@@ -343,7 +343,7 @@ describe("TooltipTrigger on native desktop (GPUI)", () => {
       renderTooltip(
         <Tooltip open anchorRect={ANCHOR_RECT}>
           <TooltipContent side="top" align="start" offset={6} testID="anchored-tooltip">
-            <Text>https://paseo.sh/docs</Text>
+            <Text>https://github.com/ByteTrue/byspace/tree/HEAD/public-docs</Text>
           </TooltipContent>
         </Tooltip>,
       );
@@ -368,7 +368,7 @@ describe("TooltipTrigger on native desktop (GPUI)", () => {
       renderTooltip(
         <Tooltip open={false} anchorRect={ANCHOR_RECT}>
           <TooltipContent side="top" align="start" offset={6} testID="anchored-tooltip">
-            <Text>https://paseo.sh/docs</Text>
+            <Text>https://github.com/ByteTrue/byspace/tree/HEAD/public-docs</Text>
           </TooltipContent>
         </Tooltip>,
       );

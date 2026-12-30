@@ -94,7 +94,7 @@ describe("ReplicaCache startup module isolation", () => {
     expect(await bumpedStore.read("srv-1", ["project"])).toEqual([]);
   });
 
-  it("keeps @getpaseo/protocol/messages and @getpaseo/client root out of the bundled replica-cache graph", async () => {
+  it("keeps @getpaseo/protocol/messages and @byspace/client root out of the bundled replica-cache graph", async () => {
     const appDir = path.resolve(import.meta.dirname, "../../..");
     const result = await build({
       entryPoints: [path.join(import.meta.dirname, "index.ts")],

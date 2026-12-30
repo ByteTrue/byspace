@@ -1,5 +1,5 @@
 import { KeyboardTranslateView } from "@/keyboard/shift";
-import type { CreateWorkspaceRequestOptions } from "@getpaseo/client/internal/daemon-client";
+import type { CreateWorkspaceRequestOptions } from "@byspace/client/internal/daemon-client";
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -34,7 +34,7 @@ import {
 import type {
   CreateAgentRequestOptions,
   DaemonClient,
-} from "@getpaseo/client/internal/daemon-client";
+} from "@byspace/client/internal/daemon-client";
 import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-display-name";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";

@@ -1,5 +1,5 @@
 import { act } from "react";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { DaemonSessionSummary } from "@getpaseo/protocol/daemon-clients";
 import type {
   DaemonRelayStatus,

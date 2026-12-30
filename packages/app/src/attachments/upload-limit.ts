@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { i18n } from "@/i18n/i18next";
 
 const RELAY_UPLOAD_MAX_MEGABYTES = 50;

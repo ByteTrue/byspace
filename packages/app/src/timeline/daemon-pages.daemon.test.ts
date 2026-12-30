@@ -3,7 +3,7 @@
  * rows and whose live updates name the row they change.
  */
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
-import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
 import { createTestTimelineOwner } from "@/test/timeline-owner";

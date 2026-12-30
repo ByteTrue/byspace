@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { expect, test, type Page } from "../support/fixtures";
 import {
   buildHostAgentDetailRoute,
@@ -1387,6 +1387,8 @@ test.describe("Settings — compact master-detail", () => {
 
     await expect(page).toHaveURL(/\/welcome$/);
     await expect(page.getByTestId("welcome-direct-connection")).toBeVisible();
+    await expect(page.getByTestId("welcome-install-methods")).toContainText("CLI");
+    await expect(page.getByText("byspace daemon start", { exact: true })).toBeVisible();
   });
 });
 

@@ -816,9 +816,9 @@ describe("upsertHostConnectionInProfiles identity replacement", () => {
       profiles: [legacy],
       serverId: "srv-local",
       connection: {
-        id: "pipe:\\\\.\\pipe\\paseo-owner-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        id: "pipe:\\\\.\\pipe\\byspace-owner-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         type: "directPipe",
-        path: "\\\\.\\pipe\\paseo-owner-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        path: "\\\\.\\pipe\\byspace-owner-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       },
       preferConnection: true,
     });
@@ -826,18 +826,18 @@ describe("upsertHostConnectionInProfiles identity replacement", () => {
       profiles: winFirst.profiles,
       serverId: "srv-local",
       connection: {
-        id: "pipe:\\\\.\\pipe\\paseo-owner-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        id: "pipe:\\\\.\\pipe\\byspace-owner-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         type: "directPipe",
-        path: "\\\\.\\pipe\\paseo-owner-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        path: "\\\\.\\pipe\\byspace-owner-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       },
       preferConnection: true,
     });
     expect(winSecond.profiles[0].preferredConnectionId).toBe(
-      "pipe:\\\\.\\pipe\\paseo-owner-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "pipe:\\\\.\\pipe\\byspace-owner-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     );
     expect(winSecond.profiles[0].connections.map((c) => c.id)).toEqual([
       "direct:localhost:6767",
-      "pipe:\\\\.\\pipe\\paseo-owner-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "pipe:\\\\.\\pipe\\byspace-owner-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     ]);
   });
 });

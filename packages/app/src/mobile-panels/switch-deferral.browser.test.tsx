@@ -4,7 +4,7 @@ import { createCoreRegistries } from "@/core-actions";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { createMemoryRouteLocationStore, RouteLocationProvider } from "@/navigation/route-location";
 import { useSidebarSelectedWorkspace } from "@/components/sidebar/sidebar-selected-workspace";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import React, { act, useMemo, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";

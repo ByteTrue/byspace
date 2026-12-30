@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { QueryClient } from "@tanstack/react-query";
 import { useHostQuery, type HostQueryInput } from "@/data/host-query";
 import { checkoutPrStatusQueryKey } from "@/git/query-keys";

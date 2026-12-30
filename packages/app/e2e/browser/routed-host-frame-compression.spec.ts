@@ -328,7 +328,7 @@ test.describe("Routed host frame compression in browser", () => {
       `// ${startMarker}\n` +
       Array.from(
         { length: 450 },
-        (_, i) => `export const routedLine${i} = "Paseo routed browser deflate-raw line ${i}";`,
+        (_, i) => `export const routedLine${i} = "BySpace routed browser deflate-raw line ${i}";`,
       ).join("\n") +
       `\n// ${endMarker}\n`;
 
@@ -406,7 +406,7 @@ test.describe("Routed host frame compression in browser", () => {
     page,
   }) => {
     const bombB64 = deflateRawSync(Buffer.alloc(20 * 1024 * 1024), { level: 9 }).toString("base64");
-    const sampleText = "Paseo Chromium deflate-raw boundary check 🚀 ".repeat(200);
+    const sampleText = "BySpace Chromium deflate-raw boundary check 🚀 ".repeat(200);
     const result = await verifyProductionWebCodecInChromium(page, bombB64, sampleText);
 
     expect(result.exactMatch).toBe(true);

@@ -1,4 +1,4 @@
-import type { DiffState, DiffEntry } from "@getpaseo/client";
+import type { DiffState, DiffEntry } from "@byspace/client";
 import type {
   DiffError,
   ParsedDiffFile,

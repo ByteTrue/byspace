@@ -1,5 +1,5 @@
-import { DictationStreamError } from "@getpaseo/client";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { DictationStreamError } from "@byspace/client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { isDaemonConnectionLostError } from "@/utils/daemon-connection-error";
 import type { DictationTransportClient } from "./transcription-transport";
 

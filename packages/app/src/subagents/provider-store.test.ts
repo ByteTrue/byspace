@@ -1,6 +1,6 @@
 import { getProviderSubagentDescriptor, updateProviderDescriptor } from "./provider-index";
 import { createHistoryStartPagination } from "@/agent-stream/history-start-pagination";
-import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
+import { DaemonConnectionError } from "@byspace/client/internal/daemon-client";
 import { afterEach, describe, expect, expectTypeOf, test, vi } from "vitest";
 import type { ProviderSubagentDescriptorPayload } from "@getpaseo/protocol/messages";
 import {

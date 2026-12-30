@@ -1,72 +1,45 @@
 import { describe, expect, it } from "vitest";
 import { sourceFilePanel } from "@/file-panels/catalog";
 import type { PluginFilePanel } from "@/file-panels/panels";
-import { runPluginClientBundle } from "@/plugins/evaluate";
+import { createInstalledPlugin } from "@/test/installed-plugin";
 import type { InstalledPlugin } from "@/plugins/types";
 import { resolveActiveExplorerPanelMinWidth } from "./active-panel-min-width";
 
 function createTestPlugin(): InstalledPlugin {
-  const evaluated = runPluginClientBundle(
-    { serverId: "srv", pluginId: "min-width-plugin" },
-    `(function() {
-      return {
-        default: function(client) {
-          client.addWorkspacePanel({
-            id: "wide-workspace",
-            title: "Wide Workspace",
-            icon: "PanelsTopLeft",
-            locations: ["explorer"],
-            minWidth: 480,
-            Component: function() { return null; },
-          });
-          client.addAgentPanel({
-            id: "wide-agent",
-            title: "Wide Agent",
-            icon: "Scan",
-            locations: ["explorer"],
-            minWidth: 520,
-            Component: function() { return null; },
-          });
-          client.addFilePanel({
-            id: "wide-pdf",
-            title: "Wide PDF",
-            icon: "FileText",
-            files: { extensions: ["pdf"] },
-            minWidth: 600,
-            Component: function() { return null; },
-          });
-          return function() {};
-        }
-      };
-    })`,
-    {
-      i18n: {} as never,
-      playAudio: async () => {},
-      paseo: {} as never,
-      rpc: (async () => null) as never,
-      openSettings: () => {},
-      openScreen: () => {},
-      openSurface: () => {},
-      composers: (() => []) as never,
-      openPanel: () => {},
-      workspaceLayout: (() => ({})) as never,
-      subscribe: (() => ({ close: () => {} })) as never,
-      addComposerPill: () => ({ update: () => {}, remove: () => {} }),
-      addHeaderButton: () => ({ update: () => {}, remove: () => {} }),
-      hosts: {} as never,
-    },
-  );
+  const plugin = createInstalledPlugin("srv");
+  const Component = () => null;
   return {
-    ...evaluated,
-    lifetime: new AbortController(),
-    locale: "en",
-    i18n: {} as never,
-    paseo: {} as never,
-    invoke: async () => null,
-    subscribe: (() => () => {}) as never,
-    serverId: "srv",
-    clientBundle: "",
-    queryClient: {} as never,
+    ...plugin,
+    workspacePanels: [
+      {
+        id: "wide-workspace",
+        context: "workspace",
+        title: "Wide Workspace",
+        icon: "PanelsTopLeft",
+        locations: ["explorer"],
+        minWidth: 480,
+        Component,
+      },
+      {
+        id: "wide-agent",
+        context: "agent",
+        title: "Wide Agent",
+        icon: "Scan",
+        locations: ["explorer"],
+        minWidth: 520,
+        Component,
+      },
+    ],
+    filePanels: [
+      {
+        id: "wide-pdf",
+        title: "Wide PDF",
+        icon: "FileText",
+        files: { extensions: ["pdf"] },
+        minWidth: 600,
+        Component,
+      },
+    ],
   };
 }
 

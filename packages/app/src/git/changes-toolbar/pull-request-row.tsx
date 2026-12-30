@@ -32,7 +32,7 @@ const selectSavedPullRequest = ({ githubRuntime, forge }: WorkspaceDescriptor) =
   forge,
 });
 
-/** The branch's pull request, which opens in Paseo, and beside it a way to its page on the web. */
+/** The branch's pull request, which opens in BySpace, and beside it a way to its page on the web. */
 export function PullRequestRow({
   serverId,
   workspaceId,
@@ -58,7 +58,7 @@ export function PullRequestRow({
   return <PullRequestTargets pullRequest={pullRequest} compact={compact} onOpen={onOpen} />;
 }
 
-/** The two places a pull request opens: its tab in Paseo, and its page on the web. */
+/** The two places a pull request opens: its tab in BySpace, and its page on the web. */
 function PullRequestTargets({
   pullRequest,
   compact,

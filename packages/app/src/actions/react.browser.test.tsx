@@ -39,7 +39,7 @@ function Surface({ active, children }: { active: boolean; children: React.ReactN
 }
 
 function Dialog({ open, children }: { open: boolean; children: React.ReactNode }) {
-  const cover = useActionScope("paseo.dialog", { active: open, covers: true });
+  const cover = useActionScope("byspace.dialog", { active: open, covers: true });
   return open ? <ActionScope activation={cover}>{children}</ActionScope> : null;
 }
 
@@ -84,7 +84,7 @@ describe("useActionScope", () => {
     );
     const view = render(app(true));
 
-    expect(registries.scopes.getActiveScopes()).toEqual(["paseo.dialog", "inbox.list"]);
+    expect(registries.scopes.getActiveScopes()).toEqual(["byspace.dialog", "inbox.list"]);
     registries.actions.dispatch(NEXT);
 
     view.rerender(app(false));

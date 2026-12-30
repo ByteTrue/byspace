@@ -164,7 +164,7 @@ async function expectProjectConfigSaved(project: ProjectsSettingsProject): Promi
 }
 
 async function readProjectConfigFile(project: ProjectsSettingsProject): Promise<string> {
-  return readFile(path.join(project.path, "paseo.json"), "utf8");
+  return readFile(path.join(project.path, "byspace.json"), "utf8");
 }
 
 async function addProjectFromSidebar(page: Page, projectPath: string): Promise<string> {
@@ -365,7 +365,7 @@ test.describe("Projects settings — compact navigation", () => {
     await expect(page.getByTestId("settings-sidebar")).toBeVisible();
   });
 
-  test("remove project deletes the project from Paseo and returns to Projects", async ({
+  test("remove project deletes the project from BySpace and returns to Projects", async ({
     page,
     editableProject,
   }) => {
@@ -412,7 +412,7 @@ test.describe("Projects settings — error UX", () => {
     await expectProjectSettingsFormVisible(page);
   });
 
-  test("invalid paseo.json shows read-error callout, reload after fix shows form", async ({
+  test("invalid byspace.json shows read-error callout, reload after fix shows form", async ({
     page,
     editableProject,
   }) => {

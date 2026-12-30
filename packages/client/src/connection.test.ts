@@ -139,7 +139,19 @@ function connection(
   };
 }
 
-test("a plain client advertises every protocol capability and no host-owned capabilities", async () => {
+test("BySpace refuses to write legacy plugin or Hub config even through the generic patch API", async () => {
+  const h = connection();
+  try {
+    for (const patch of [{ pluginsEnabled: true }, { plugins: {} }, { hub: {} }]) {
+      await expect(h.client.patchDaemonConfig(patch)).rejects.toThrow("unsupported");
+    }
+    expect(h.sent).toEqual([]);
+  } finally {
+    await h.client.close();
+  }
+});
+
+test("BySpace advertises no plugin capabilities or management API", async () => {
   const h = connection();
   try {
     const ready = h.client.connect();
@@ -156,10 +168,20 @@ test("a plain client advertises every protocol capability and no host-owned capa
       providerSubagentArchive: _providerSubagentArchive,
       // Resource-backed: DaemonClient advertises deviceAuth when a deviceKeyStore is configured.
       deviceAuth: _deviceAuth,
+      pluginBinaryPayloads: _binary,
+      pluginTimelineItems: _timeline,
       ...protocolCapabilities
     } = CLIENT_CAPS;
     // Every new capability needs a deliberate default or a host-owned exception.
     expect(h.sent).toHaveLength(1);
+    for (const method of [
+      "getPluginCatalog",
+      "connectHub",
+      "invokePluginRpc",
+      "installPluginSource",
+    ]) {
+      expect(h.client).not.toHaveProperty(method);
+    }
     expect(h.sent[0].capabilities).toEqual(
       Object.fromEntries(Object.values(protocolCapabilities).map((key) => [key, true])),
     );
@@ -169,9 +191,9 @@ test("a plain client advertises every protocol capability and no host-owned capa
 });
 
 test("SDK timelines have independent lifetimes and fresh IDs on reconnect", async () => {
-  const { createPaseoApi } = await import("./index");
+  const { createBySpaceApi } = await import("./index");
   const h = connection();
-  const api = createPaseoApi(h.client);
+  const api = createBySpaceApi(h.client);
   try {
     const connecting = h.client.connect();
     h.open();
@@ -203,14 +225,14 @@ test("SDK timelines have independent lifetimes and fresh IDs on reconnect", asyn
 });
 
 test("SDK subscribers receive timeline replacement instead of silently losing history", async () => {
-  const { createPaseoApi } = await import("./index");
+  const { createBySpaceApi } = await import("./index");
   const h = connection();
   const received: unknown[] = [];
   try {
     const ready = h.client.connect();
     h.open();
     await ready;
-    const off = createPaseoApi(h.client)
+    const off = createBySpaceApi(h.client)
       .agents.ref("agent")
       .timeline.subscribe((event) => received.push(event));
     await off.ready;
@@ -226,14 +248,14 @@ test("SDK subscribers receive timeline replacement instead of silently losing hi
 });
 
 test("SDK subscribers receive a conversation rewind as a retired range", async () => {
-  const { createPaseoApi } = await import("./index");
+  const { createBySpaceApi } = await import("./index");
   const h = connection();
   const received: unknown[] = [];
   try {
     const ready = h.client.connect();
     h.open();
     await ready;
-    const off = createPaseoApi(h.client)
+    const off = createBySpaceApi(h.client)
       .agents.ref("agent")
       .timeline.subscribe((event) => received.push(event));
     await off.ready;
@@ -548,10 +570,10 @@ test.each([
   { name: "legacy selective", ownedSubscriptions: false, broadcasts: false },
   { name: "legacy broadcast", ownedSubscriptions: false, broadcasts: true },
 ])("$name timelines restore live delivery without requesting history", async (mode) => {
-  const { createPaseoApi } = await import("./index");
+  const { createBySpaceApi } = await import("./index");
   const h = connection(mode);
-  const api = createPaseoApi(h.client);
-  const received: import("./index").PaseoAgentTimelineEvent[][] = [[], [], []];
+  const api = createBySpaceApi(h.client);
+  const received: import("./index").BySpaceAgentTimelineEvent[][] = [[], [], []];
   try {
     const connected = h.client.connect();
     h.open();
@@ -608,10 +630,10 @@ test.each([
 });
 
 test("a consumer chooses its recovery cursor and a failed read leaves live delivery active", async () => {
-  const { createPaseoApi } = await import("./index");
+  const { createBySpaceApi } = await import("./index");
   const h = connection({ acknowledgeTimelineReads: false });
-  const api = createPaseoApi(h.client);
-  const received: import("./index").PaseoAgentTimelineEvent[] = [];
+  const api = createBySpaceApi(h.client);
+  const received: import("./index").BySpaceAgentTimelineEvent[] = [];
   let read: Promise<unknown> | undefined;
   try {
     const connected = h.client.connect();

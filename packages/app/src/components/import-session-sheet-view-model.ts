@@ -1,4 +1,4 @@
-import type { FetchRecentProviderSessionEntry } from "@getpaseo/client/internal/daemon-client";
+import type { FetchRecentProviderSessionEntry } from "@byspace/client/internal/daemon-client";
 import type { AgentProvider } from "@getpaseo/protocol/agent-types";
 import { isWindowsPath, normalizeWorkspacePath } from "@/utils/workspace-identity";
 import { i18n } from "@/i18n/i18next";

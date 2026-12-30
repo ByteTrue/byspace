@@ -27,7 +27,7 @@ interface StartupSplashScreenProps {
   bootstrapState?: StartupSplashBootstrapState;
 }
 
-const DOCS_URL = "https://paseo.sh/docs";
+const DOCS_URL = "https://github.com/ByteTrue/byspace/tree/HEAD/public-docs";
 
 function openDocs(): void {
   void openExternalUrl(DOCS_URL);

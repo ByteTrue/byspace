@@ -15,36 +15,36 @@ describe("link classification", () => {
     });
   });
 
-  it("classifies navigable paseo:// URLs as internal", () => {
-    expect(classifyLink("paseo://h/server-1/agent/agent-2")).toEqual({
+  it("classifies navigable byspace:// URLs as internal", () => {
+    expect(classifyLink("byspace://h/server-1/agent/agent-2")).toEqual({
       kind: "internal",
-      url: "paseo://h/server-1/agent/agent-2",
+      url: "byspace://h/server-1/agent/agent-2",
       target: { kind: "agent", serverId: "server-1", agentId: "agent-2" },
     });
-    expect(classifyLink("paseo://h/server-1/workspace/ws-9")).toEqual({
+    expect(classifyLink("byspace://h/server-1/workspace/ws-9")).toEqual({
       kind: "internal",
-      url: "paseo://h/server-1/workspace/ws-9",
+      url: "byspace://h/server-1/workspace/ws-9",
       target: { kind: "workspace", serverId: "server-1", workspaceId: "ws-9" },
     });
-    expect(classifyLink("paseo://settings/general")).toEqual({
+    expect(classifyLink("byspace://settings/general")).toEqual({
       kind: "internal",
-      url: "paseo://settings/general",
+      url: "byspace://settings/general",
       target: { kind: "route", route: "/settings/general" },
     });
   });
 
-  it("blocks unroutable or sensitive paseo:// URLs without falling through to external-protocol", () => {
+  it("blocks unroutable or sensitive byspace:// URLs without falling through to external-protocol", () => {
     for (const candidate of [
-      "paseo://app/chat",
-      "paseo://pair#offer=secret",
-      "paseo://pair#connect=secret",
-      "paseo://agent/abc",
-      "paseo://unknown",
-      "PASEO://settings/not-a-section",
+      "byspace://app/chat",
+      "byspace://pair#offer=secret",
+      "byspace://pair#connect=secret",
+      "byspace://agent/abc",
+      "byspace://unknown",
+      "BYSPACE://settings/not-a-section",
     ]) {
       expect(classifyLink(candidate), `expected unroutable-internal for ${candidate}`).toEqual({
         kind: "block",
-        protocol: "paseo:",
+        protocol: "byspace:",
         reason: "unroutable-internal",
       });
     }
@@ -122,7 +122,7 @@ describe("link classification", () => {
     for (const invalid of [
       "http:",
       "https:",
-      "paseo:",
+      "byspace:",
       "file:",
       "javascript:",
       "ms-msdt:",
@@ -136,4 +136,9 @@ describe("link classification", () => {
       expect(normalizePersistedExternalProtocol(invalid)).toBeNull();
     }
   });
+});
+
+it("does not route or hand a legacy Paseo deep link to an external process", () => {
+  expect(classifyLink("paseo://h/legacy/agent/agent-one").kind).toBe("block");
+  expect(normalizePersistedExternalProtocol("paseo:")).toBeNull();
 });

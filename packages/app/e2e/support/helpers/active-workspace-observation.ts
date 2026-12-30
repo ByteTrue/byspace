@@ -216,10 +216,10 @@ export async function openAppWithBranchAndDiffColumns(
   const nowIso = new Date().toISOString();
   await page.addInitScript(
     ({ host, preferences, settings }) => {
-      localStorage.setItem("@paseo:e2e", "1");
-      localStorage.setItem("@paseo:daemon-registry", JSON.stringify([host]));
-      localStorage.setItem("@paseo:settings", JSON.stringify(settings));
-      localStorage.setItem("@paseo:create-agent-preferences", JSON.stringify(preferences));
+      localStorage.setItem("@byspace:e2e", "1");
+      localStorage.setItem("@byspace:daemon-registry", JSON.stringify([host]));
+      localStorage.setItem("@byspace:settings", JSON.stringify(settings));
+      localStorage.setItem("@byspace:create-agent-preferences", JSON.stringify(preferences));
     },
     {
       host: buildSeededHost({

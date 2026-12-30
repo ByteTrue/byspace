@@ -1,5 +1,3 @@
-import { createHostPluginClientBundleStore } from "@/plugins/client-bundles";
-import { pluginExecutionApprovals } from "@/plugins/execution-approval";
 import { watchdog } from "@/watchdog";
 import { createHostLogger } from "./host-logger";
 import { startupAsyncStorage } from "./startup-storage";
@@ -10,8 +8,8 @@ import {
   type SetAgentArchiveDesiredBatchItem,
   type SetAgentArchiveDesiredOptions,
 } from "./agent-archive-reconciler";
-import { createHostChannelTransport } from "@getpaseo/client/internal/hosts";
-import type { OwnedSubscription, SyncPersistence } from "@getpaseo/client";
+import { createHostChannelTransport } from "@byspace/client/internal/hosts";
+import type { OwnedSubscription, SyncPersistence } from "@byspace/client";
 import type { HostDirectory } from "@getpaseo/protocol/hosts";
 import {
   createContext,
@@ -33,7 +31,7 @@ import {
   type ConnectionState,
   type FetchAgentsEntry,
   type FetchAgentsOptions,
-} from "@getpaseo/client/internal/daemon-client";
+} from "@byspace/client/internal/daemon-client";
 import {
   connectionFromListen,
   createRemoteSshHostConnection,
@@ -720,7 +718,6 @@ export async function buildRoutedProbeClientConfig(params: {
     ...(params.capabilities ? { capabilities: params.capabilities } : {}),
     ...(params.trace ? { trace: params.trace } : {}),
     ...(params.syncPersistence ? { syncPersistence: params.syncPersistence } : {}),
-    createPluginClientBundleStore: createHostPluginClientBundleStore,
   };
 }
 
@@ -823,7 +820,6 @@ export function buildRuntimeClientConfig(input: {
     trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
     logger: createHostLogger(() => host.serverId),
     providerSnapshots: "wire",
-    createPluginClientBundleStore: createHostPluginClientBundleStore,
     ...(isLocalIpcConnection(connection)
       ? {}
       : { deviceKeyStore: (input.getDeviceKeyStore ?? getAppDeviceKeyStore)() }),
@@ -911,7 +907,6 @@ function createDefaultDeps(
           ...(signal ? { signal } : {}),
           capabilities: appCapabilities,
           trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
-          createPluginClientBundleStore: createHostPluginClientBundleStore,
           ...(createSyncPersistence ? { createSyncPersistence } : {}),
         },
         { ...defaultDaemonConnectionDependencies, getDeviceKeyStore: () => deviceKeys },
@@ -2300,14 +2295,14 @@ export class HostRuntimeController {
   }
 }
 
-export const HOST_REGISTRY_STORAGE_KEY = "@paseo:daemon-registry";
+export const HOST_REGISTRY_STORAGE_KEY = "@byspace:daemon-registry";
 const REGISTRY_STORAGE_KEY = HOST_REGISTRY_STORAGE_KEY;
-const LOCALHOST_FALLBACK_ENDPOINT = "localhost:6767";
+const LOCALHOST_FALLBACK_ENDPOINT = "localhost:6867";
 const DEFAULT_LOCALHOST_BOOTSTRAP_TIMEOUT_MS = 2500;
 const DEFAULT_PASSWORD_SUBMIT_TIMEOUT_MS = 10_000;
-export const HOST_E2E_STORAGE_KEY = "@paseo:e2e";
+export const HOST_E2E_STORAGE_KEY = "@byspace:e2e";
 const E2E_STORAGE_KEY = HOST_E2E_STORAGE_KEY;
-const INITIAL_DAEMON_CONNECTION_HINT_GLOBAL_KEY = "__PASEO_INITIAL_DAEMON_CONNECTION__";
+const INITIAL_DAEMON_CONNECTION_HINT_GLOBAL_KEY = "__BYSPACE_INITIAL_DAEMON_CONNECTION__";
 
 export interface InitialDaemonConnectionHint {
   listen: string;
@@ -2487,8 +2482,7 @@ export class HostRuntimeStore {
       );
     this.accounts = createAccountsReplica(this.replicaCache);
     this.revokePushNotifications = input?.revokePushNotifications ?? revokePushNotifications;
-    this.onHostTrustReset =
-      input?.onHostTrustReset ?? ((serverId) => pluginExecutionApprovals.clearHost(serverId));
+    this.onHostTrustReset = input?.onHostTrustReset ?? (() => {});
     this.agentArchiveReconciler = createAgentArchiveReconciler({
       getDirectory: (serverId) => this.directorySyncByServer.get(serverId),
       getClient: (serverId) => this.getClient(serverId),
@@ -2565,10 +2559,10 @@ export class HostRuntimeStore {
       ? this.deps.readInitialConnectionHint()
       : readInitialDaemonConnectionHint();
     if (initialHint) {
-      const bootstrapped = await this.bootstrapInitialConnectionHint(initialHint);
-      if (bootstrapped) {
-        return;
-      }
+      // An embedded app belongs to this daemon. A refused connection must not
+      // silently pair with a different service on the default localhost port.
+      await this.bootstrapInitialConnectionHint(initialHint);
+      return;
     }
 
     if (override) {
@@ -2732,19 +2726,17 @@ export class HostRuntimeStore {
     }
   }
 
-  private async bootstrapInitialConnectionHint(
-    hint: InitialDaemonConnectionHint,
-  ): Promise<boolean> {
+  private async bootstrapInitialConnectionHint(hint: InitialDaemonConnectionHint): Promise<void> {
     const connection = connectionFromListen(hint.listen);
     if (!connection) {
-      return false;
+      return;
     }
     const connectionWithHint: HostConnection =
       connection.type === "directTcp"
         ? { ...connection, useTls: hint.useTls ?? connection.useTls ?? false }
         : connection;
     if (registryHasConnection(this.hosts, connectionWithHint)) {
-      return true;
+      return;
     }
 
     try {
@@ -2752,14 +2744,12 @@ export class HostRuntimeStore {
         connection: connectionWithHint,
         timeoutMs: DEFAULT_LOCALHOST_BOOTSTRAP_TIMEOUT_MS,
       });
-      return true;
     } catch (error) {
       console.warn("[HostRuntime] initial connection hint probe failed", {
         listen: hint.listen,
         useTls: hint.useTls,
         error,
       });
-      return false;
     }
   }
 
@@ -2992,7 +2982,7 @@ export class HostRuntimeStore {
   }): Promise<{ profile: HostProfile; serverId: string; hostname: string | null }> {
     return this.probeAndUpsertConnection({
       label: input.label,
-      // The daemon hashes and compares the password verbatim (`paseo daemon
+      // The daemon hashes and compares the password verbatim (`byspace daemon
       // set-password` keeps what it reads), so whitespace is significant here.
       password: input.password ? input.password : undefined,
       connection: createRemoteSshHostConnection(input),
@@ -4098,7 +4088,7 @@ export class HostRuntimeStore {
 }
 
 let singletonHostRuntimeStore: HostRuntimeStore | null = null;
-const HOST_RUNTIME_STORE_GLOBAL_KEY = "__paseoHostRuntimeStore";
+const HOST_RUNTIME_STORE_GLOBAL_KEY = "__byspaceHostRuntimeStore";
 
 export function getHostRuntimeStore(): HostRuntimeStore {
   if (singletonHostRuntimeStore) {

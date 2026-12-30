@@ -3,7 +3,6 @@ import { useMemo } from "react";
 import { router, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
 import ArrowLeftRight from "lucide-react-native/icons/arrow-left-right";
-import Blocks from "lucide-react-native/icons/blocks";
 import CalendarClock from "lucide-react-native/icons/calendar-clock";
 import CircleDashed from "lucide-react-native/icons/circle-dashed";
 import Copy from "lucide-react-native/icons/copy";
@@ -34,7 +33,6 @@ import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-fo
 import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import {
   buildNewWorkspaceRoute,
-  buildPluginsRoute,
   buildSchedulesRoute,
   buildSettingsRoute,
 } from "@/utils/host-routes";
@@ -48,7 +46,6 @@ const ThemedPlus = withUnistyles(Plus, (theme) => ({ color: theme.colors.foregro
 const ThemedFolderPlus = withUnistyles(FolderPlus, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
-const ThemedBlocks = withUnistyles(Blocks, (theme) => ({ color: theme.colors.foregroundMuted }));
 const ThemedCalendarClock = withUnistyles(CalendarClock, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
@@ -87,10 +84,6 @@ function SettingsIcon({ size }: CommandCenterIconProps) {
 
 function SchedulesIcon({ size }: CommandCenterIconProps) {
   return <ThemedCalendarClock size={size} strokeWidth={2.2} />;
-}
-
-function PluginsIcon({ size }: CommandCenterIconProps) {
-  return <ThemedBlocks size={size} strokeWidth={2.2} />;
 }
 
 function KeyboardIcon({ size }: CommandCenterIconProps) {
@@ -166,7 +159,7 @@ export function CommandCenterRootActions() {
           sectionTitle: t("shell.commandCenter.actions"),
           icon: AddProjectIcon,
           // The help id remains "new-agent" because user overrides are keyed by its binding id.
-          shortcutKeys: shortcutKeys("paseo.project.open"),
+          shortcutKeys: shortcutKeys("byspace.project.open"),
         },
       },
       {
@@ -177,14 +170,14 @@ export function CommandCenterRootActions() {
         keywords: ["new", "workspace", "worktree", "branch"],
         visibility: "always",
         run: () => {
-          actionRegistry.dispatch("paseo.workspace.new");
+          actionRegistry.dispatch("byspace.workspace.new");
         },
         presentation: {
           kind: "action",
           title: t("sidebar.actions.newWorkspace"),
           sectionTitle: t("shell.commandCenter.actions"),
           icon: PlusIcon,
-          shortcutKeys: shortcutKeys("paseo.workspace.new"),
+          shortcutKeys: shortcutKeys("byspace.workspace.new"),
         },
       },
       {
@@ -203,7 +196,7 @@ export function CommandCenterRootActions() {
           title: t("settings.shortcuts.help.switchRecentWorkspace"),
           sectionTitle: t("shell.commandCenter.actions"),
           icon: SwitchWorkspaceIcon,
-          shortcutKeys: shortcutKeys("paseo.workspace.switcher.next"),
+          shortcutKeys: shortcutKeys("byspace.workspace.switcher.next"),
         },
       },
       {
@@ -261,24 +254,6 @@ export function CommandCenterRootActions() {
         },
       },
       {
-        id: "plugins",
-        group: "actions",
-        groupRank: 0,
-        rank: 5.5,
-        keywords: ["plugins", "extensions", "directory", "install"],
-        visibility: "always",
-        run: () => {
-          clearCommandCenterFocusRestoreElement();
-          router.push(buildPluginsRoute());
-        },
-        presentation: {
-          kind: "action",
-          title: t("sidebar.plugins.title"),
-          sectionTitle: t("shell.commandCenter.actions"),
-          icon: PluginsIcon,
-        },
-      },
-      {
         id: "settings",
         group: "actions",
         groupRank: 0,
@@ -294,7 +269,7 @@ export function CommandCenterRootActions() {
           title: t("sidebar.actions.settings"),
           sectionTitle: t("shell.commandCenter.actions"),
           icon: SettingsIcon,
-          shortcutKeys: shortcutKeys("paseo.settings.toggle"),
+          shortcutKeys: shortcutKeys("byspace.settings.toggle"),
         },
       },
       // Toggle left sidebar is global: it calls the panel store directly and works on every route.
@@ -319,7 +294,7 @@ export function CommandCenterRootActions() {
           title: t("settings.shortcuts.help.toggleLeftSidebar"),
           sectionTitle: t("shell.commandCenter.actions"),
           icon: PanelLeftIcon,
-          shortcutKeys: shortcutKeys("paseo.sidebar.toggle.left"),
+          shortcutKeys: shortcutKeys("byspace.sidebar.toggle.left"),
         },
       },
     ];
@@ -364,7 +339,7 @@ export function CommandCenterRootActions() {
           title: t("sidebar.help.shortcuts"),
           sectionTitle: t("shell.commandCenter.actions"),
           icon: KeyboardIcon,
-          shortcutKeys: shortcutKeys("paseo.shortcuts-dialog.toggle"),
+          shortcutKeys: shortcutKeys("byspace.shortcuts-dialog.toggle"),
         },
       });
     }

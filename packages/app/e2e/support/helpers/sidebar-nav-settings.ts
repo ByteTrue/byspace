@@ -4,7 +4,7 @@ import { clickSettingsBackToWorkspace, openSettingsSection } from "./settings";
 import { expectFooterActionsInline } from "./sidebar-footer-overflow";
 import { expectDomTestIdOrder } from "./sidebar";
 
-const APP_SETTINGS_KEY = "@paseo:app-settings";
+const APP_SETTINGS_KEY = "@byspace:app-settings";
 
 /** Persisted nav key -> the testID the app shell renders that item with. */
 const SHELL_ROW_TEST_IDS = {

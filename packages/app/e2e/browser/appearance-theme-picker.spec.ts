@@ -46,7 +46,7 @@ test("keeps the selected workspace visible when switching themes", async ({ page
     ]) {
       await test.step(`Start with ${name} saved and select the workspace`, async () => {
         await page.evaluate((theme) => {
-          localStorage.setItem("@paseo:app-settings", JSON.stringify({ theme }));
+          localStorage.setItem("@byspace:app-settings", JSON.stringify({ theme }));
         }, preference);
 
         await gotoAppShell(page);
@@ -69,7 +69,7 @@ test("an existing System user keeps the teal dark side until they leave System",
   await page.addInitScript(() => {
     if (sessionStorage.getItem("theme-seeded")) return;
     sessionStorage.setItem("theme-seeded", "1");
-    localStorage.setItem("@paseo:app-settings", JSON.stringify({ theme: "auto" }));
+    localStorage.setItem("@byspace:app-settings", JSON.stringify({ theme: "auto" }));
   });
   await page.goto("/settings");
   await openSettingsSection(page, "appearance");
@@ -100,7 +100,7 @@ test("an existing System user keeps the teal dark side until they leave System",
 
 test("applies the interface font size to settings text", async ({ page }) => {
   await page.addInitScript(() => {
-    localStorage.setItem("@paseo:app-settings", JSON.stringify({ uiBaseFontSize: 21 }));
+    localStorage.setItem("@byspace:app-settings", JSON.stringify({ uiBaseFontSize: 21 }));
   });
   await page.goto("/settings");
   await expect(page.getByTestId("settings-sidebar")).toBeVisible();
@@ -166,7 +166,7 @@ test("keeps agent tab menu labels whole at the largest interface font size", asy
 }, testInfo) => {
   test.setTimeout(120_000);
   await page.addInitScript(() => {
-    localStorage.setItem("@paseo:app-settings", JSON.stringify({ uiBaseFontSize: 21 }));
+    localStorage.setItem("@byspace:app-settings", JSON.stringify({ uiBaseFontSize: 21 }));
   });
   const agent = await seedMockAgentWorkspace({
     repoPrefix: "tab-menu-font-size-",

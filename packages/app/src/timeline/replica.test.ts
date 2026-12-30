@@ -18,7 +18,7 @@ import type {
   AgentStreamEventPayload,
   WorkspaceDescriptorPayload,
 } from "@getpaseo/protocol/messages";
-import type { FetchAgentsEntry } from "@getpaseo/client/internal/daemon-client";
+import type { FetchAgentsEntry } from "@byspace/client/internal/daemon-client";
 import { AgentDirectoryReplica } from "@/runtime/directory-sync/agent-replica";
 import { WorkspaceDirectoryReplica } from "@/runtime/directory-sync/workspace-replica";
 import type { CachedTimeline } from "@/runtime/replica-cache";

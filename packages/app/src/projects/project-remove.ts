@@ -1,7 +1,7 @@
 import {
   ProjectRemoveBlockedError,
   type DaemonClient,
-} from "@getpaseo/client/internal/daemon-client";
+} from "@byspace/client/internal/daemon-client";
 import type { ProjectRemoveBlockedWorkspace } from "@getpaseo/protocol/messages";
 import { selectHostFeature } from "@/runtime/host-features";
 import { useSessionStore } from "@/stores/session-store";

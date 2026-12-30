@@ -1,5 +1,5 @@
 import { CancelledError, type QueryClient } from "@tanstack/react-query";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { GetProvidersSnapshotResponseMessage } from "@getpaseo/protocol/messages";
 import { providerSnapshotCache, type ProviderSnapshotCache } from "./provider-snapshot-cache";
 import { queryClient as singletonQueryClient } from "./query-client";

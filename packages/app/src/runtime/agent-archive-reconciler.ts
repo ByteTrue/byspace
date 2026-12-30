@@ -1,4 +1,4 @@
-import { DaemonConnectionError, type DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { DaemonConnectionError, type DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { Agent } from "@/stores/session-store";
 import {
   createDesiredStateReconciler,

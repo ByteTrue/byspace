@@ -39,7 +39,7 @@ export async function startRelayHost(serverId: string, options: { password?: str
   };
 }
 
-/** A daemon with Relay off and on Paseo's relay, beside two relays of its own to move it to. */
+/** A daemon with Relay off and on BySpace's relay, beside two relays of its own to move it to. */
 export async function startHostWithSpareRelays(serverId: string) {
   const relayA = await startLocalRelayBridge();
   const relayB = await startLocalRelayBridge().catch(async (error: unknown) => {

@@ -888,7 +888,7 @@ test("duplicates a provider, configures it, renames it and deletes it", async ({
     await test.step("deletes it with its saved key", async () => {
       await clickRemoveProviderAndAcceptWarning(page, {
         name: "Client account",
-        consequence: "any folder Paseo manages",
+        consequence: "any folder BySpace manages",
       });
       await expectProvidersListAlone(page);
       await expect(
@@ -1262,7 +1262,7 @@ test("acts on a provider from the menu on its row in the list", async ({ page })
       gate.holdNextServerMessage(CONFIG_RESPONSE);
       await clickRemoveProviderAndAcceptWarning(page, {
         name: ROW_RENAMED.name,
-        consequence: "any folder Paseo manages",
+        consequence: "any folder BySpace manages",
         choose: () => chooseRowAction(page, ROW_RENAMED.name, "Remove"),
       });
       await gate.waitForHeldServerMessage(CONFIG_RESPONSE);
@@ -1356,7 +1356,7 @@ test.describe("enabling and Remove, when the host is slow or says no", () => {
     refuseNextConfigWrite(gate, REFUSAL);
     await clickRemoveProviderAndAcceptWarning(page, {
       name: PROVIDER.name,
-      consequence: "any folder Paseo manages",
+      consequence: "any folder BySpace manages",
       choose: () => chooseRowAction(page, PROVIDER.name, "Remove"),
     });
 

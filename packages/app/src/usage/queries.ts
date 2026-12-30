@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { supportsUsageReports, type DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { supportsUsageReports, type DaemonClient } from "@byspace/client/internal/daemon-client";
 import { useCallback, useEffect, useMemo } from "react";
 import { UsageReportChangedStatusPayloadSchema } from "@getpaseo/protocol/messages";
 import {

@@ -77,7 +77,7 @@ import { LinkModeContext, type LinkMode } from "./link-mode";
 export type { MarkdownDestinations };
 export type MarkdownSoftBreaks = "break" | "join";
 
-/** Extra links in prose, supplied by whoever renders the Markdown. Paseo's own links win. */
+/** Extra links in prose, supplied by whoever renders the Markdown. BySpace's own links win. */
 export interface MarkdownMatchers {
   /** Recognized in this order. Pass a stable array. */
   readonly patterns: readonly MarkdownMatcherPattern[];
@@ -99,7 +99,7 @@ export interface MarkdownLinkVariantOptions {
   theme: Theme;
   /** The color of the surrounding prose. */
   proseColor: string;
-  /** From the prepared Markdown source. Paseo's own links keep the link look. */
+  /** From the prepared Markdown source. BySpace's own links keep the link look. */
   builtInLinkPattern: string;
 }
 

@@ -13,7 +13,7 @@ export interface MarkdownStylesResult {
 
 const markdownStylesCache = new WeakMap<Theme, Map<string, MarkdownStylesResult>>();
 
-/** How Paseo draws a link it recognizes itself. */
+/** How BySpace draws a link it recognizes itself. */
 export function markdownLinkLook(theme: Theme) {
   return { color: theme.colors.accentBright, underline: false };
 }

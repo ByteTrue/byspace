@@ -1,4 +1,4 @@
-import type { SetRelayConfigInput } from "@getpaseo/client";
+import type { SetRelayConfigInput } from "@byspace/client";
 import type { DaemonRelayStatus } from "@getpaseo/protocol/messages";
 import { useCallback } from "react";
 import {

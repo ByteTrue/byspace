@@ -19,8 +19,13 @@ export function getE2EDaemonPort(): string {
   if (!port) {
     throw new Error("E2E_DAEMON_PORT is not set (expected from the Playwright worker fixture).");
   }
-  if (port === "6767") {
-    throw new Error("E2E_DAEMON_PORT must not point at the developer daemon (6767).");
+  if (
+    !/^\d+$/.test(port) ||
+    [6767, 6867].includes(Number(port)) ||
+    Number(port) < 1 ||
+    Number(port) > 65535
+  ) {
+    throw new Error("E2E_DAEMON_PORT must be an isolated, non-default TCP port.");
   }
   return port;
 }

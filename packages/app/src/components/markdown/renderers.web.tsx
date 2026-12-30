@@ -91,7 +91,7 @@ function PressOnlyWebLink({ anchorProps, children }: WebLinkAppearanceProps) {
     onContextMenu: _onContextMenu,
     ...pressProps
   } = anchorProps;
-  // Selection copy pastes it as the text the reply showed, like any link Paseo recognized.
+  // Selection copy pastes it as the text the reply showed, like any link BySpace recognized.
   const copyProps = { [MARKDOWN_COPY_RECOGNIZED_LINK_ATTRIBUTE]: "true" };
   return (
     <a
@@ -125,14 +125,14 @@ function resolveWebAnchorHref(rawHref: string | undefined): string | undefined {
   }
   const classified = classifyLink(rawHref);
   if (classified.kind === "block") {
-    // Blocked schemes and unroutable paseo:// links become inert spans.
+    // Blocked schemes and unroutable byspace:// links become inert spans.
     // Non-URL strings (reason === "invalid") stay intact for relative/workspace file paths.
     return classified.reason === "invalid" ? rawHref : undefined;
   }
   if (classified.kind === "internal") {
-    // On plain browser Web, rewrite navigable paseo:// links to their in-app route so
-    // middle-click opens a new Paseo Web tab instead of launching Desktop. On Electron,
-    // keep paseo:// so setWindowOpenHandler routes it through the desktop opener.
+    // On plain browser Web, rewrite navigable byspace:// links to their in-app route so
+    // middle-click opens a new BySpace Web tab instead of launching Desktop. On Electron,
+    // keep byspace:// so setWindowOpenHandler routes it through the desktop opener.
     return getIsElectron() ? rawHref : buildInternalLinkRoute(classified.target);
   }
   return rawHref;
@@ -161,7 +161,7 @@ function NavigableWebLink({ link, anchorProps, plainText, children }: LinkRender
   );
   const hasTooltipContent = hasLinkTooltipContent(tooltipState);
   const pressableProps = usePressableLinkProps(anchorProps.style);
-  // Selection copy pastes a link Paseo recognized as the text the reply showed.
+  // Selection copy pastes a link BySpace recognized as the text the reply showed.
   const recognized = isRecognizedLink(link);
   const copyAnchorProps = useMemo(() => {
     const base =

@@ -107,16 +107,16 @@ function assertCanSaveKeypair(directory: string, keypair: DeviceKeypair): void {
   }
 }
 
-export type FileDeviceKeyStoreInput = { paseoHome: string } | { filePath: string };
+export type FileDeviceKeyStoreInput = { byspaceHome: string } | { filePath: string };
 
 type PerDaemonDeviceKeyStore = DeviceKeyStore & { perDaemon: PerDaemonDeviceKeys };
 
 /**
  * `filePath` names one key file, and the store holds that one key for every daemon.
- * `paseoHome` is a client's home, where the store holds one key per daemon.
+ * `byspaceHome` is a client's home, where the store holds one key per daemon.
  */
 export function createFileDeviceKeyStore(input: {
-  paseoHome: string;
+  byspaceHome: string;
   // `filePath` wins when both are given, and that store is not per-daemon.
   filePath?: never;
 }): PerDaemonDeviceKeyStore;
@@ -124,7 +124,7 @@ export function createFileDeviceKeyStore(input: FileDeviceKeyStoreInput): Device
 export function createFileDeviceKeyStore(input: FileDeviceKeyStoreInput): DeviceKeyStore {
   return "filePath" in input
     ? createSingleKeyStore(path.resolve(input.filePath))
-    : createPerDaemonKeyStore(path.resolve(input.paseoHome, CLIENT_KEYPAIR_FILENAME));
+    : createPerDaemonKeyStore(path.resolve(input.byspaceHome, CLIENT_KEYPAIR_FILENAME));
 }
 
 function createSingleKeyStore(filePath: string): DeviceKeyStore {

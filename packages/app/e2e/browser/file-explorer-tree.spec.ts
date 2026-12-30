@@ -179,7 +179,7 @@ test.describe("file explorer collapse and refresh", () => {
     });
   });
 
-  test("Files Refresh drops an expanded folder deleted outside Paseo", async ({ page }) => {
+  test("Files Refresh drops an expanded folder deleted outside BySpace", async ({ page }) => {
     await gotoWorkspace(page, workspace.workspaceId);
     await openFileExplorer(page);
     await expandFolder(page, "assets");

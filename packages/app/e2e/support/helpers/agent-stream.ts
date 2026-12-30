@@ -34,7 +34,7 @@ export async function waitForNextPaint(page: Page): Promise<void> {
  */
 export async function waitForSentRowsToShow(page: Page): Promise<void> {
   await page.evaluate(async (serverId) => {
-    const runtime = Reflect.get(globalThis, "__paseoHostRuntimeStore") as {
+    const runtime = Reflect.get(globalThis, "__byspaceHostRuntimeStore") as {
       getClient(id: string): { ping(): Promise<unknown> } | null;
     };
     const client = runtime.getClient(serverId);

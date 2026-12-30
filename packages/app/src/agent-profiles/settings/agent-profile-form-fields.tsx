@@ -313,7 +313,7 @@ function AgentProfileAdvancedFields({
 /**
  * Shared profile form body used by both the profile page and the model picker's sheet.
  *
- * Layout order keeps inputs above async provider options: Model first (using Paseo's
+ * Layout order keeps inputs above async provider options: Model first (using BySpace's
  * shared CombinedModelSelector), Name + icon second, Mode & Thinking, "When to use",
  * and provider options last so loading options never shift controls above them.
  */

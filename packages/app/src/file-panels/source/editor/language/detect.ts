@@ -90,7 +90,7 @@ const registry = createLanguageRegistry<EditorLanguageName>({
     ...Object.fromEntries(
       Object.entries(EXTENSIONS).map(([extension, name]) => [extension, () => name]),
     ),
-    // The names every Paseo highlighter reads the same way.
+    // The names every BySpace highlighter reads the same way.
     ...FILENAME_ALIAS_NAMES.byExtension,
   },
   byFilename: FILENAME_ALIAS_NAMES.byFilename,
@@ -102,7 +102,7 @@ export function getEditorExtensions(): string[] {
   return registry.extensions();
 }
 
-/** The canonical language ID of a file, or null when Paseo has no language rule for it. */
+/** The canonical language ID of a file, or null when BySpace has no language rule for it. */
 export function detectLanguageForFile(filename: string): EditorLanguageName | null {
   return registry.find(filename);
 }

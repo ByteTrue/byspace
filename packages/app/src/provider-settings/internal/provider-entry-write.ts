@@ -1,5 +1,5 @@
 // Writes to a field of one provider's config that the host replaces whole, such as `env`.
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { MutableDaemonConfig, MutableDaemonConfigPatch } from "@getpaseo/protocol/messages";
 import {
   MutationObserver,

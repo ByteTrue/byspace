@@ -9,25 +9,25 @@ import type {
   DaemonClient,
   UpdateScheduleOptions,
 } from "../daemon-client.js";
-import type { PaseoAgentConfig } from "../index.js";
+import type { BySpaceAgentConfig } from "../index.js";
 import { parseProviderModel } from "../provider-model/index.js";
-import { toRequestOptions, type PaseoRequestOptions } from "../request-options/index.js";
+import { toRequestOptions, type BySpaceRequestOptions } from "../request-options/index.js";
 
 /** A schedule without its run history. */
-export type PaseoScheduleSummary = ScheduleSummary;
+export type BySpaceScheduleSummary = ScheduleSummary;
 /** A schedule with its run history. */
-export type PaseoSchedule = StoredSchedule;
-export type PaseoScheduleRun = ScheduleRun;
+export type BySpaceSchedule = StoredSchedule;
+export type BySpaceScheduleRun = ScheduleRun;
 /** `every` appears only on schedules stored by older clients. New writes take `cron`. */
-export type PaseoScheduleCadence = ScheduleCadence;
+export type BySpaceScheduleCadence = ScheduleCadence;
 
-type CronCadence = Extract<PaseoScheduleCadence, { type: "cron" }>;
+type CronCadence = Extract<BySpaceScheduleCadence, { type: "cron" }>;
 
 /** Keeps a reused agent config or wire object from carrying a field the call would drop. */
 type Unsupported<K extends string> = Partial<Record<K, never>>;
 
 type NewAgentConfig = Pick<
-  PaseoAgentConfig,
+  BySpaceAgentConfig,
   "provider" | "modeId" | "thinkingOptionId" | "options" | "systemPrompt" | "mcpServers"
 > &
   Unsupported<"model" | "providerOptions" | "featureValues" | "toolPolicy"> & {
@@ -60,16 +60,16 @@ type NewAgentConfigPatch = Unsupported<
 };
 
 /** What a run drives: an existing agent, or a new one created for each run. */
-export type PaseoScheduleTarget =
+export type BySpaceScheduleTarget =
   | { type: "agent"; agentId: string }
   | { type: "new-agent"; config: NewAgentConfig };
 
-export interface PaseoScheduleCreateOptions extends PaseoRequestOptions {
+export interface BySpaceScheduleCreateOptions extends BySpaceRequestOptions {
   prompt: string;
   name?: string;
   /** A cron expression without a `timezone` runs in UTC. */
   cadence: CronCadence;
-  target: PaseoScheduleTarget;
+  target: BySpaceScheduleTarget;
   maxRuns?: number;
   /** ISO 8601 timestamp. */
   expiresAt?: string;
@@ -78,7 +78,7 @@ export interface PaseoScheduleCreateOptions extends PaseoRequestOptions {
 }
 
 /** Fields you omit keep their value. `null` clears `name`, `maxRuns` or `expiresAt`. */
-export interface PaseoScheduleUpdateOptions extends PaseoRequestOptions {
+export interface BySpaceScheduleUpdateOptions extends BySpaceRequestOptions {
   name?: string | null;
   prompt?: string;
   /** Without a `timezone`, a cron schedule keeps the one it has. */
@@ -90,24 +90,24 @@ export interface PaseoScheduleUpdateOptions extends PaseoRequestOptions {
 }
 
 /** Every call rejects when the host refuses it, including for an unknown schedule id. */
-export interface PaseoScheduleActions {
-  list(options?: PaseoRequestOptions): Promise<PaseoScheduleSummary[]>;
-  inspect(scheduleId: string, options?: PaseoRequestOptions): Promise<PaseoSchedule | null>;
-  logs(scheduleId: string, options?: PaseoRequestOptions): Promise<PaseoScheduleRun[]>;
-  create(options: PaseoScheduleCreateOptions): Promise<PaseoScheduleSummary>;
-  update(scheduleId: string, patch: PaseoScheduleUpdateOptions): Promise<PaseoSchedule>;
-  pause(scheduleId: string, options?: PaseoRequestOptions): Promise<PaseoScheduleSummary>;
-  resume(scheduleId: string, options?: PaseoRequestOptions): Promise<PaseoScheduleSummary>;
-  delete(scheduleId: string, options?: PaseoRequestOptions): Promise<void>;
+export interface BySpaceScheduleActions {
+  list(options?: BySpaceRequestOptions): Promise<BySpaceScheduleSummary[]>;
+  inspect(scheduleId: string, options?: BySpaceRequestOptions): Promise<BySpaceSchedule | null>;
+  logs(scheduleId: string, options?: BySpaceRequestOptions): Promise<BySpaceScheduleRun[]>;
+  create(options: BySpaceScheduleCreateOptions): Promise<BySpaceScheduleSummary>;
+  update(scheduleId: string, patch: BySpaceScheduleUpdateOptions): Promise<BySpaceSchedule>;
+  pause(scheduleId: string, options?: BySpaceRequestOptions): Promise<BySpaceScheduleSummary>;
+  resume(scheduleId: string, options?: BySpaceRequestOptions): Promise<BySpaceScheduleSummary>;
+  delete(scheduleId: string, options?: BySpaceRequestOptions): Promise<void>;
   /**
    * Runs the schedule now and resolves when that run ends. Waits without a deadline unless
    * `timeoutMs` is set. A failed run resolves; read its `status` and `error` from `runs`.
    */
-  runOnce(scheduleId: string, options?: PaseoRequestOptions): Promise<PaseoSchedule>;
+  runOnce(scheduleId: string, options?: BySpaceRequestOptions): Promise<BySpaceSchedule>;
 }
 
-export function createScheduleActions(client: DaemonClient): PaseoScheduleActions {
-  const target = (scheduleId: string, options: PaseoRequestOptions | undefined) => ({
+export function createScheduleActions(client: DaemonClient): BySpaceScheduleActions {
+  const target = (scheduleId: string, options: BySpaceRequestOptions | undefined) => ({
     id: scheduleId,
     ...toRequestOptions(options),
   });
@@ -164,7 +164,7 @@ function requireCron(cadence: CronCadence): void {
   if (cadence.type !== "cron") throw new Error('Schedules take a cadence of type "cron"');
 }
 
-function toDaemonTarget(target: PaseoScheduleTarget): CreateScheduleOptions["target"] {
+function toDaemonTarget(target: BySpaceScheduleTarget): CreateScheduleOptions["target"] {
   if (target.type === "agent") return target;
   const { provider: selection, options, ...config } = target.config;
   return {

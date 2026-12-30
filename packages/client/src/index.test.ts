@@ -3,8 +3,8 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import {
   AgentProviderSwitchError,
-  createPaseoApi,
-  createPaseoClient,
+  createBySpaceApi,
+  createBySpaceClient,
   DictationStreamError,
   HostFeatureUnsupportedError,
 } from "./index.js";
@@ -15,14 +15,14 @@ import {
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import { DaemonClient } from "./daemon-client.js";
 import type {
-  PaseoAgent,
-  PaseoAgentAttentionEvent,
-  PaseoAgentHandle,
-  PaseoClient,
-  PaseoClientConfig,
-  PaseoTerminalStreamEvent,
-  PaseoWorkspace,
-  PaseoWorkspaceLabelUpdate,
+  BySpaceAgent,
+  BySpaceAgentAttentionEvent,
+  BySpaceAgentHandle,
+  BySpaceClient,
+  BySpaceClientConfig,
+  BySpaceTerminalStreamEvent,
+  BySpaceWorkspace,
+  BySpaceWorkspaceLabelUpdate,
 } from "./index.js";
 
 type FakeWebSocketHandler = (...args: unknown[]) => void;
@@ -136,10 +136,10 @@ async function connectClient(
     providersSnapshotCwd: true,
     ownedSubscriptions: true,
   },
-  config: Partial<PaseoClientConfig> = {},
-): Promise<{ client: PaseoClient; ws: FakeWebSocket }> {
+  config: Partial<BySpaceClientConfig> = {},
+): Promise<{ client: BySpaceClient; ws: FakeWebSocket }> {
   const sockets: FakeWebSocket[] = [];
-  const client = createPaseoClient({
+  const client = createBySpaceClient({
     url: "ws://daemon.test",
     webSocketFactory: (url) => {
       const socket = new FakeWebSocket(url);
@@ -159,7 +159,7 @@ async function connectClient(
     clientType: "cli",
     protocolVersion: 1,
   });
-  expect(hello.clientId).toEqual(expect.stringMatching(/^paseo-sdk-/));
+  expect(hello.clientId).toEqual(expect.stringMatching(/^byspace-sdk-/));
   ws.message(
     sessionMessage({
       type: "status",
@@ -194,7 +194,7 @@ function acknowledgeObservation(ws: FakeWebSocket, subscriptionId: string): void
 
 /** Drops the connection and returns the next socket once the client asks for its events again. */
 async function reconnect(
-  client: PaseoClient,
+  client: BySpaceClient,
   ws: FakeWebSocket,
   features: Record<string, boolean>,
   resubscribe = "session.events.set_subscription.request",
@@ -223,13 +223,13 @@ async function reconnect(
   return next;
 }
 
-async function observeAgents(client: PaseoClient, ws: FakeWebSocket): Promise<string> {
+async function observeAgents(client: BySpaceClient, ws: FakeWebSocket): Promise<string> {
   const ready = client.agents.list({ subscribe: {} });
   acknowledgeObservation(ws, "agents-sdk");
   return (await ready).subscriptionId!;
 }
 
-function createWorkspace(input: Partial<PaseoWorkspace> = {}): PaseoWorkspace {
+function createWorkspace(input: Partial<BySpaceWorkspace> = {}): BySpaceWorkspace {
   return {
     id: "workspace_sdk",
     projectId: "project_sdk",
@@ -250,7 +250,7 @@ function createWorkspace(input: Partial<PaseoWorkspace> = {}): PaseoWorkspace {
   };
 }
 
-function createAgent(input: Partial<PaseoAgent> = {}): PaseoAgent {
+function createAgent(input: Partial<BySpaceAgent> = {}): BySpaceAgent {
   return {
     id: "agent_sdk",
     provider: "codex",
@@ -282,7 +282,7 @@ function createAgent(input: Partial<PaseoAgent> = {}): PaseoAgent {
   };
 }
 
-test("createPaseoClient exposes workspace list through the daemon client", async () => {
+test("createBySpaceClient exposes workspace list through the daemon client", async () => {
   const { client, ws } = await connectClient();
 
   const listPromise = client.workspaces.list({
@@ -327,14 +327,14 @@ test("createPaseoClient exposes workspace list through the daemon client", async
   await client.close();
 });
 
-test("createPaseoApi borrows daemon capabilities without exposing connection ownership", () => {
+test("createBySpaceApi borrows daemon capabilities without exposing connection ownership", () => {
   const daemonClient = new DaemonClient({
     url: "ws://daemon.test",
     clientId: "borrowed-api",
     reconnect: { enabled: false },
   });
 
-  const paseo = createPaseoApi(daemonClient);
+  const paseo = createBySpaceApi(daemonClient);
 
   expect(Object.keys(paseo).sort()).toEqual([
     "access",
@@ -732,14 +732,14 @@ function sentHello(ws: FakeWebSocket): { capabilities: Record<string, unknown> }
   return hello as { capabilities: Record<string, unknown> };
 }
 
-test("createPaseoClient asks for archive warnings and archived subagents unless the caller opts out", async () => {
+test("createBySpaceClient asks for archive warnings and archived subagents unless the caller opts out", async () => {
   const capabilities = [CLIENT_CAPS.workspaceArchiveWarnings, CLIENT_CAPS.providerSubagentArchive];
   const { ws } = await connectClient();
   for (const capability of capabilities) {
     expect(sentHello(ws).capabilities[capability]).toBe(true);
   }
 
-  const optedOut = createPaseoClient({
+  const optedOut = createBySpaceClient({
     url: "ws://daemon.test",
     webSocketFactory: (url) => new FakeWebSocket(url),
     reconnect: { enabled: false },
@@ -1226,27 +1226,6 @@ test("agent handles delegate create, send, timeline refetch, archive, and local 
   );
   await timelinePromise;
   expect(agent.current()).toEqual(timelineAgent);
-
-  const appendPromise = agent.timeline.append({
-    type: "plugin",
-    id: "review-1",
-    kind: "review",
-    version: 1,
-    data: { status: "running" },
-  });
-  const appendRequest = parseSentSessionMessage(ws.sent.at(-1));
-  expect(appendRequest).toMatchObject({
-    type: "agent.timeline.append.request",
-    agentId: "agent_sdk",
-    item: { id: "review-1", kind: "review" },
-  });
-  ws.message(
-    sessionMessage({
-      type: "agent.timeline.append.response",
-      payload: { requestId: appendRequest.requestId, seq: 8, epoch: "epoch-sdk" },
-    }),
-  );
-  await expect(appendPromise).resolves.toEqual({ seq: 8, epoch: "epoch-sdk" });
 
   const archivePromise = agent.archive();
   const archiveRequest = parseSentSessionMessage(ws.sent.at(-1));
@@ -1978,14 +1957,14 @@ test("agent config requires provider/model syntax", async () => {
 test("canceled timeline handles and captured state are collectible while their API stays alive", async () => {
   const source = `
     import assert from "node:assert/strict";
-    import { createPaseoApi } from ${JSON.stringify(new URL("./index.ts", import.meta.url).href)};
+    import { createBySpaceApi } from ${JSON.stringify(new URL("./index.ts", import.meta.url).href)};
     import { DaemonClient } from ${JSON.stringify(new URL("./daemon-client.ts", import.meta.url).href)};
     const drivers = [], apis = [];
     let errors = 0;
     async function batch(mode) {
       const driver = new DaemonClient({ url: "ws://127.0.0.1:1/ws", clientId: mode, reconnect: { enabled: false } });
       const scope = new AbortController();
-      const api = createPaseoApi(driver, { signal: scope.signal });
+      const api = createBySpaceApi(driver, { signal: scope.signal });
       drivers.push(driver); apis.push(api);
       const refs = [], ready = [];
       for (let i = 0; i < 100; i++) {
@@ -2663,7 +2642,10 @@ function lastSent(ws: FakeWebSocket): Record<string, unknown> {
 }
 
 /** Answers the read a handle issues to adopt the result of its own change. */
-async function answerSnapshotRead(ws: FakeWebSocket, snapshot: Partial<PaseoAgent>): Promise<void> {
+async function answerSnapshotRead(
+  ws: FakeWebSocket,
+  snapshot: Partial<BySpaceAgent>,
+): Promise<void> {
   await expect.poll(() => lastSent(ws).type).toBe("fetch_agent_request");
   answer(ws, "fetch_agent_response", {
     agent: createAgent(snapshot),
@@ -2673,8 +2655,8 @@ async function answerSnapshotRead(ws: FakeWebSocket, snapshot: Partial<PaseoAgen
 }
 
 async function connectAgent(
-  snapshot: Partial<PaseoAgent> = {},
-): Promise<{ client: PaseoClient; ws: FakeWebSocket; agent: PaseoAgentHandle }> {
+  snapshot: Partial<BySpaceAgent> = {},
+): Promise<{ client: BySpaceClient; ws: FakeWebSocket; agent: BySpaceAgentHandle }> {
   const { client, ws } = await connectClient(AGENT_CONTROL_FEATURES);
   return { client, ws, agent: client.agents.ref(createAgent(snapshot)) };
 }
@@ -2682,7 +2664,7 @@ async function connectAgent(
 test("agent handles read the rest of the observed snapshot through readonly properties", async () => {
   const { client } = await connectClient(AGENT_CONTROL_FEATURES);
   const unobserved = client.agents.ref("agent_sdk");
-  const read = (agent: PaseoAgentHandle) => ({
+  const read = (agent: BySpaceAgentHandle) => ({
     provider: agent.provider,
     title: agent.title,
     labels: agent.labels,
@@ -3391,11 +3373,11 @@ interface GatedSdkCall {
   feature?: string;
   /** What that older host still advertises. */
   olderHost?: Record<string, boolean>;
-  call: (client: PaseoClient) => unknown;
+  call: (client: BySpaceClient) => unknown;
 }
 
 interface RequestCall extends GatedSdkCall {
-  call: (client: PaseoClient, options?: { timeoutMs: number }) => Promise<unknown>;
+  call: (client: BySpaceClient, options?: { timeoutMs: number }) => Promise<unknown>;
 }
 
 const SCHEDULE_AGENT_ID = "00000000-0000-4000-8000-000000000001";
@@ -3571,9 +3553,9 @@ const gatedSdkCalls: Record<string, GatedSdkCall> = {
   },
 };
 
-const lostClients: Record<string, () => Promise<PaseoClient>> = {
+const lostClients: Record<string, () => Promise<BySpaceClient>> = {
   "before connecting": async () =>
-    createPaseoClient({
+    createBySpaceClient({
       url: "ws://daemon.test",
       webSocketFactory: (url) => new FakeWebSocket(url),
       reconnect: { enabled: false },
@@ -4127,7 +4109,7 @@ test.each(["unsubscribe", "release", "dispose"])(
   "a workspace label subscription delivers typed changes until %s",
   async (ending) => {
     const { client, ws } = await connectClient(WORKSPACE_FEATURES);
-    const updates: PaseoWorkspaceLabelUpdate[] = [];
+    const updates: BySpaceWorkspaceLabelUpdate[] = [];
     const subscription = client.workspaces.labels.subscribe((update) => updates.push(update));
     expect(lastSent(ws)).toMatchObject({ type: "workspace.label.list.request", subscribe: {} });
     answerLabelSubscription(ws, "labels-1");
@@ -4159,7 +4141,7 @@ test.each(["unsubscribe", "release", "dispose"])(
 
 test("a workspace label subscription delivers the fresh catalog after a reconnect", async () => {
   const { client, ws } = await connectClient(WORKSPACE_FEATURES);
-  const updates: PaseoWorkspaceLabelUpdate[] = [];
+  const updates: BySpaceWorkspaceLabelUpdate[] = [];
   const subscription = client.workspaces.labels.subscribe((update) => updates.push(update));
   answerLabelSubscription(ws, "labels-first");
   await subscription.ready;
@@ -4178,7 +4160,7 @@ test("a workspace label subscription delivers the fresh catalog after a reconnec
 
 test("a refused workspace label subscription rejects ready and delivers an error", async () => {
   const { client, ws } = await connectClient(WORKSPACE_FEATURES);
-  const updates: PaseoWorkspaceLabelUpdate[] = [];
+  const updates: BySpaceWorkspaceLabelUpdate[] = [];
   const subscription = client.workspaces.labels.subscribe((update) => updates.push(update));
 
   answer(ws, "rpc_error", {
@@ -4195,7 +4177,7 @@ test("a refused workspace label subscription rejects ready and delivers an error
 
 const ATTENTION_FEATURES = { ownedSubscriptions: true, explicitEventSubscriptions: true };
 
-const ATTENTION_EVENT: PaseoAgentAttentionEvent = {
+const ATTENTION_EVENT: BySpaceAgentAttentionEvent = {
   type: "attention",
   agentId: "agent_sdk",
   reason: "permission",
@@ -4219,7 +4201,7 @@ function sendAttention(ws: FakeWebSocket, subscriptionId: string): void {
 
 async function subscribeAttention() {
   const { client, ws } = await connectClient(ATTENTION_FEATURES);
-  const events: PaseoAgentAttentionEvent[] = [];
+  const events: BySpaceAgentAttentionEvent[] = [];
   const subscription = client.agents.subscribeAttention((event) => events.push(event));
   const request = lastSent(ws);
   acknowledgeObservation(ws, "attention-1");
@@ -4275,7 +4257,7 @@ test.each(["setup", "reconnect"])(
   "an attention subscription the host refuses at %s delivers an error event",
   async (phase) => {
     const { client, ws } = await connectClient(ATTENTION_FEATURES);
-    const events: PaseoAgentAttentionEvent[] = [];
+    const events: BySpaceAgentAttentionEvent[] = [];
     const subscription = client.agents.subscribeAttention((event) => events.push(event));
     let host = ws;
     if (phase === "reconnect") {
@@ -4458,7 +4440,7 @@ function sendTerminalExit(ws: FakeWebSocket, subscriptionId: string, error?: str
 
 async function subscribeTerminal(options?: { signal?: AbortSignal }) {
   const { client, ws } = await connectClient(WORKSPACE_FEATURES);
-  const events: PaseoTerminalStreamEvent[] = [];
+  const events: BySpaceTerminalStreamEvent[] = [];
   const subscription = client.terminals
     .ref(TERMINAL_SNAPSHOT.id)
     .subscribe((event) => events.push(event), options);
@@ -4474,7 +4456,10 @@ function releaseRequests(ws: FakeWebSocket): unknown[] {
 }
 
 /** Waits for a release the client started on its own, whether or not the host accepts it. */
-async function released(ws: FakeWebSocket, subscription: PaseoTerminalSubscription): Promise<void> {
+async function released(
+  ws: FakeWebSocket,
+  subscription: BySpaceTerminalSubscription,
+): Promise<void> {
   await vi.waitFor(() => expect(releaseRequests(ws)).toHaveLength(1));
   // Releasing again returns the release already under way.
   await subscription.release().catch(() => {});
@@ -4522,7 +4507,7 @@ test("a failed terminal observation ends the stream with its reason", async () =
 
 test("a refused terminal subscription rejects ready and delivers an error", async () => {
   const { client, ws } = await connectClient(WORKSPACE_FEATURES);
-  const events: PaseoTerminalStreamEvent[] = [];
+  const events: BySpaceTerminalStreamEvent[] = [];
   const subscription = client.terminals
     .ref("terminal_gone")
     .subscribe((event) => events.push(event), {
@@ -4573,7 +4558,7 @@ test.each(["release", "abort", "dispose"])(
   async (ending) => {
     const { client, ws } = await connectClient(WORKSPACE_FEATURES);
     const controller = new AbortController();
-    const events: PaseoTerminalStreamEvent[] = [];
+    const events: BySpaceTerminalStreamEvent[] = [];
     const subscription = client.terminals
       .ref("terminal_sdk")
       .subscribe((event) => events.push(event), { signal: controller.signal });

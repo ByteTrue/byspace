@@ -20,6 +20,7 @@ import {
 } from "@/devices/relay-disconnects";
 import {
   describeRelayServerForm,
+  getHostedRelay,
   savedRelayServerDraft,
   type RelayAddressField,
   type RelayServerChoice,
@@ -34,7 +35,8 @@ import { createChangeLock, runFromSheet, type SheetOutcome } from "./change-lock
 import { ConfirmChangeSheet, SheetIntro, type SheetForm } from "./confirm-change-sheet";
 
 const TEST_ID = "relay-server";
-const RELAY_ENCRYPTION_DOCS_URL = "https://paseo.sh/docs/security/relay-encryption";
+const RELAY_ENCRYPTION_DOCS_URL =
+  "https://github.com/ByteTrue/byspace/blob/HEAD/public-docs/security/relay-encryption.md";
 // An address, the same in every language.
 const ENDPOINT_PLACEHOLDER = "wss://relay.example.com";
 
@@ -60,7 +62,7 @@ function describeRelayServerView(
   return { form, disconnects: disconnectsAnyone(disconnects) ? disconnects : null };
 }
 
-/** Picks the relay a host connects to: the one Paseo hosts, or the user's own. */
+/** Picks the relay a host connects to: the one BySpace hosts, or the user's own. */
 export function RelayServerSheet({
   hostName,
   status,
@@ -123,6 +125,7 @@ function RelayServerFields({
   onEdit: (change: Partial<RelayServerDraft>) => void;
 }) {
   const { t } = useTranslation();
+  const hostedRelay = getHostedRelay();
   const { choice, endpoint } = form;
   const choose = useCallback((next: RelayServerChoice) => onEdit({ choice: next }), [onEdit]);
   const choiceDisabled = sheet.busy || endpoint.lock !== null;
@@ -132,9 +135,13 @@ function RelayServerFields({
         <SettingsChoiceRow
           value="default"
           label={t("devices.relay.server.default")}
-          hint={t("devices.relay.server.defaultHint")}
+          hint={
+            hostedRelay
+              ? t("devices.relay.server.defaultHint", { endpoint: hostedRelay.endpoint })
+              : ""
+          }
           selected={choice === "default"}
-          disabled={choiceDisabled}
+          disabled={choiceDisabled || !hostedRelay}
           onSelect={choose}
           testID={`${TEST_ID}-default`}
         />

@@ -1,4 +1,4 @@
-import type { DaemonClient, FileReadResult } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient, FileReadResult } from "@byspace/client/internal/daemon-client";
 import type { FileVersion } from "@getpaseo/protocol/messages";
 import { createAssistantImageFilePreviewAttachmentId } from "@/assistant-image/acquisition-cache";
 import {

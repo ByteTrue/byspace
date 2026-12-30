@@ -13,7 +13,7 @@ import { PageOutbox } from "./outbox";
 import type { HtmlFrameHandle, HtmlFrameProps } from "./types";
 import { useHtmlFrameState } from "./use-html-frame-state";
 
-// `allow-scripts` alone: an opaque origin, so the page cannot reach Paseo's DOM, cookies or
+// `allow-scripts` alone: an opaque origin, so the page cannot reach BySpace's DOM, cookies or
 // storage, and none of popups, forms, downloads or top navigation. Same token set as
 // file-panels/html-preview.web.tsx and the Mermaid runtime.
 const SANDBOX = "allow-scripts";

@@ -111,8 +111,8 @@ import {
   workspaceDeckEntryLocator,
 } from "../support/helpers/workspace-ui";
 
-const DISABLE_DEFAULT_SEED_ONCE_KEY = "@paseo:e2e-disable-default-seed-once";
-const SEED_NONCE_KEY = "@paseo:e2e-seed-nonce";
+const DISABLE_DEFAULT_SEED_ONCE_KEY = "@byspace:e2e-disable-default-seed-once";
+const SEED_NONCE_KEY = "@byspace:e2e-seed-nonce";
 const LEGACY_AGENT_ID = "10000000-0000-4000-8000-000000000001";
 const RESTART_SERVER_ID = `srv_restart_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
 
@@ -227,7 +227,7 @@ async function reloadWithPersistedPreferences(page: Page): Promise<void> {
 
 async function readRememberedThinking(page: Page, modelId: string): Promise<string | null> {
   return page.evaluate((selectedModelId) => {
-    const raw = localStorage.getItem("@paseo:create-agent-preferences");
+    const raw = localStorage.getItem("@byspace:create-agent-preferences");
     if (!raw) return null;
     const preferences = JSON.parse(raw) as {
       providerPreferences?: { mock?: { thinkingByModel?: Record<string, string> } };
@@ -238,7 +238,7 @@ async function readRememberedThinking(page: Page, modelId: string): Promise<stri
 
 async function seedLegacyModelPreference(page: Page): Promise<void> {
   await page.evaluate(() => {
-    const storageKey = "@paseo:create-agent-preferences";
+    const storageKey = "@byspace:create-agent-preferences";
     const raw = localStorage.getItem(storageKey);
     const preferences = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
     localStorage.setItem(
@@ -705,10 +705,10 @@ async function seedBrowserForDaemon(page: Page, input: { serverId: string; port:
   });
   await page.evaluate(
     ({ daemon, preferences }) => {
-      localStorage.setItem("@paseo:e2e", "1");
-      localStorage.setItem("@paseo:daemon-registry", JSON.stringify([daemon]));
-      localStorage.removeItem("@paseo:settings");
-      localStorage.setItem("@paseo:create-agent-preferences", JSON.stringify(preferences));
+      localStorage.setItem("@byspace:e2e", "1");
+      localStorage.setItem("@byspace:daemon-registry", JSON.stringify([daemon]));
+      localStorage.removeItem("@byspace:settings");
+      localStorage.setItem("@byspace:create-agent-preferences", JSON.stringify(preferences));
     },
     {
       daemon: host,
@@ -1005,7 +1005,7 @@ test.describe("Workspace model regressions", () => {
 
       await page.addInitScript(() => {
         localStorage.setItem(
-          "@paseo:create-agent-preferences",
+          "@byspace:create-agent-preferences",
           JSON.stringify({
             provider: "mock",
             providerPreferences: {

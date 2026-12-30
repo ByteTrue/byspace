@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import { createManualAfterPaintScheduler } from "@/test/after-paint";
-import { DaemonClient, type DaemonTransport } from "@getpaseo/client/internal/daemon-client";
+import { DaemonClient, type DaemonTransport } from "@byspace/client/internal/daemon-client";
 import type { SessionInboundMessage, SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import {
   planTimelineTailFetch,

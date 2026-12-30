@@ -1,5 +1,5 @@
 import { onTestFinished } from "vitest";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { OutputMute } from "@/audio/output-mute";
 import {
   createDictationStore,

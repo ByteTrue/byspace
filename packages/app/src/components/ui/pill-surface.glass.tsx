@@ -162,7 +162,7 @@ export function createGlassPillSurface(adapter: GlassSurfaceAdapter) {
       ) {
         const systemColorScheme = useColorScheme();
         // `UIGlassContainerEffect` has no colorScheme override in expo-glass-effect 57.x and inherits
-        // OS appearance, darkening/lightening child GlassViews whenever Paseo's explicit theme differs
+        // OS appearance, darkening/lightening child GlassViews whenever BySpace's explicit theme differs
         // from iOS appearance. Also skip the container when fewer than 2 siblings exist to blend.
         if (
           Children.toArray(children).length < 2 ||

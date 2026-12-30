@@ -8,7 +8,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { LigaturesAddon } from "@xterm/addon-ligatures/lib/addon-ligatures.mjs";
 import { Terminal, type ITheme, type IMarker } from "@xterm/xterm";
-import type { TerminalReplayEvent } from "@getpaseo/client";
+import type { TerminalReplayEvent } from "@byspace/client";
 import type { TerminalCharacterWidths } from "../character-widths";
 import {
   type TerminalInputModeState,

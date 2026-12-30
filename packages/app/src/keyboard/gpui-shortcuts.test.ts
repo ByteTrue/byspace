@@ -163,8 +163,8 @@ describe("GPUI keyboard shortcuts", () => {
     gpuiHardware.forwardGpuiKeyEvent(gpuiKey("2", "Digit2", { metaKey: true }), "down");
 
     expect(shortcuts.ranIds()).toEqual([
-      "paseo.command-center.toggle",
-      "paseo.workspace.navigate.index",
+      "byspace.command-center.toggle",
+      "byspace.workspace.navigate.index",
     ]);
     shortcuts.dispose();
   });
@@ -187,8 +187,8 @@ describe("GPUI keyboard shortcuts", () => {
       }
 
       expect(shortcuts.ranIds()).toEqual([
-        "paseo.workspace.pane.close",
-        "paseo.workspace.pane.close",
+        "byspace.workspace.pane.close",
+        "byspace.workspace.pane.close",
       ]);
     } finally {
       shortcuts.dispose();
@@ -201,7 +201,7 @@ describe("GPUI keyboard shortcuts", () => {
     gpuiHardware.forwardGpuiKeyEvent(gpuiKey("k", "KeyK", { metaKey: true }), "down");
     gpuiHardware.forwardGpuiKeyEvent(gpuiKey("k", "KeyK", { ctrlKey: true }), "down");
 
-    expect(shortcuts.ranIds()).toEqual(["paseo.command-center.toggle"]);
+    expect(shortcuts.ranIds()).toEqual(["byspace.command-center.toggle"]);
     shortcuts.dispose();
   });
 
@@ -301,7 +301,7 @@ describe("GPUI keyboard shortcuts", () => {
     onTestFinished(releaseComposer);
     expect(view.names()).not.toContain("Enter");
 
-    const dictation = shortcuts.scopes.activate("paseo.dictation");
+    const dictation = shortcuts.scopes.activate("byspace.dictation");
     onTestFinished(dictation.release);
     expect(view.names()).toContain("Enter");
 
@@ -346,7 +346,7 @@ describe("GPUI keyboard shortcuts", () => {
     expect(view.names()).toContain("Ctrl+KeyJ");
     expect(view.names()).not.toContain("Ctrl+KeyK");
     gpuiHardware.forwardGpuiKeyEvent(gpuiKey("j", "KeyJ", { ctrlKey: true }), "down");
-    expect(shortcuts.ranIds()).toEqual(["paseo.command-center.toggle"]);
+    expect(shortcuts.ranIds()).toEqual(["byspace.command-center.toggle"]);
   });
 
   it("stops claiming the silent terminal Backquote aliases when New terminal is overridden", () => {

@@ -1,4 +1,3 @@
-import { queryClient } from "./data/query-client";
 import { shouldUseDesktopDaemon } from "./desktop/daemon/desktop-daemon";
 import { loadDesktopSettings } from "./desktop/settings/desktop-settings";
 import { DEVICE_KEYPAIR_MIGRATION_STORAGE_KEY } from "./devices/device-key-store";
@@ -6,11 +5,6 @@ import {
   createHostRuntimeBootstrapController,
   startHostRuntimeBootstrap,
 } from "./navigation/host-runtime-bootstrap";
-import { pluginAudioOutput } from "./plugins/audio-output";
-import { startPluginCatalogSync } from "./plugins/catalog-sync";
-import { pluginExecutionApprovals } from "./plugins/execution-approval";
-import { invalidateHostPlugins } from "./plugins/plugin-list";
-import { pluginRegistry } from "./plugins/registry";
 import { PROJECT_ICON_CACHE_STORAGE_KEY } from "./projects/icon-cache";
 import { projectIconCacheUsesAsyncStorage } from "./projects/icon-cache-storage";
 import { getDaemonStartService } from "./runtime/daemon-start-service";
@@ -23,7 +17,6 @@ import {
 import { startupAsyncStorage } from "./runtime/startup-storage";
 import { LAST_WORKSPACE_SELECTION_STORAGE_KEY } from "./stores/last-workspace-selection";
 import { hydrateLastWorkspaceSelection } from "./stores/navigation-active-workspace-store";
-import { useSessionStore } from "./stores/session-store";
 import {
   ORPHANED_WORKSPACE_DRAFTS_SWEPT_STORAGE_KEY,
   sweepOrphanedWorkspaceDrafts,
@@ -32,7 +25,6 @@ import {
 export interface AppRuntimeDeps {
   prefetchStartupStorage: () => () => void;
   startHostRuntimeBootstrap: () => Promise<void>;
-  startPluginCatalogSync: () => () => void;
   sweepOrphanedWorkspaceDrafts: () => Promise<void>;
   hydrateLastWorkspaceSelection: () => Promise<void>;
 }
@@ -92,7 +84,6 @@ export function createAppRuntime(deps: AppRuntimeDeps): { start: () => () => voi
     }
 
     const disposePrefetch = deps.prefetchStartupStorage();
-    const stopPluginCatalogSync = deps.startPluginCatalogSync();
     const swept = deps.sweepOrphanedWorkspaceDrafts();
     // Startup routing waits for the remembered workspace and host registry; start reading both
     // before React mounts the first frame.
@@ -106,7 +97,6 @@ export function createAppRuntime(deps: AppRuntimeDeps): { start: () => () => voi
       }
       stopActiveRuntime = null;
       disposePrefetch();
-      stopPluginCatalogSync();
     };
     stopActiveRuntime = stop;
     return stop;
@@ -118,18 +108,6 @@ export function createAppRuntime(deps: AppRuntimeDeps): { start: () => () => voi
 const defaultRuntime = createAppRuntime({
   prefetchStartupStorage: () => startupAsyncStorage.prefetch(STARTUP_STORAGE_PREFETCH_KEYS),
   startHostRuntimeBootstrap: startAppHostRuntimeBootstrap,
-  startPluginCatalogSync: () =>
-    startPluginCatalogSync({
-      hosts: getHostRuntimeStore(),
-      features: {
-        get: (serverId) => useSessionStore.getState().sessions[serverId]?.serverInfo ?? null,
-        subscribe: (listener) => useSessionStore.subscribe(listener),
-      },
-      audio: pluginAudioOutput,
-      registry: pluginRegistry,
-      approvals: pluginExecutionApprovals,
-      onCatalogChanged: (serverId) => invalidateHostPlugins(queryClient, serverId),
-    }),
   sweepOrphanedWorkspaceDrafts,
   hydrateLastWorkspaceSelection,
 });

@@ -2,12 +2,12 @@ import {
   generateDeviceKeypair,
   parseDeviceKeypairJson,
   serializeDeviceKeypairJson,
-} from "@getpaseo/client";
+} from "@byspace/client";
 import { describe, expect, it } from "vitest";
 import { createAppDeviceKeyStore, type DeviceKeyStorage } from "./device-key-store";
 import { inMemoryDeviceKeyStorage } from "@/test-utils/device-key-storage";
 
-const SHARED_KEY = "@paseo:device-keypair-v1";
+const SHARED_KEY = "@byspace:device-keypair-v1";
 
 function storeSharedKey(items: Map<string, string>) {
   const shared = generateDeviceKeypair();
@@ -155,7 +155,7 @@ describe("createAppDeviceKeyStore", () => {
 
   it("treats a corrupted record as no key", async () => {
     const { items, storage } = inMemoryDeviceKeyStorage();
-    items.set("@paseo:host-device-keypair-v1:srv_a", "{");
+    items.set("@byspace:host-device-keypair-v1:srv_a", "{");
     const store = createAppDeviceKeyStore({ storage });
 
     expect(await store.peekPublicKeyB64("srv_a")).toBeNull();
@@ -269,7 +269,7 @@ describe("createAppDeviceKeyStore", () => {
 
   it("finishes immediately when migration is already done without calling the host ids getter", async () => {
     const { items, storage } = inMemoryDeviceKeyStorage();
-    items.set("@paseo:host-device-keypair-migration-v1", "done");
+    items.set("@byspace:host-device-keypair-migration-v1", "done");
     const store = createAppDeviceKeyStore({ storage });
     let getterCalls = 0;
 

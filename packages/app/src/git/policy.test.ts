@@ -1634,23 +1634,23 @@ describe("Git action menu", () => {
     const commandsOf = (actions: ReturnType<typeof buildGitActions>) =>
       actions.secondary.flatMap((action) => (action.commandId ? [action.commandId] : []));
 
-    expect(commandsOf(withPullRequest)).toContain("paseo.git.pr.view");
-    expect(commandsOf(withPullRequest).filter((id) => id === "paseo.git.pr.merge")).toEqual([
-      "paseo.git.pr.merge",
+    expect(commandsOf(withPullRequest)).toContain("byspace.git.pr.view");
+    expect(commandsOf(withPullRequest).filter((id) => id === "byspace.git.pr.merge")).toEqual([
+      "byspace.git.pr.merge",
     ]);
     expect(commandsOf(withoutPullRequest)).toEqual([
-      "paseo.git.fetch",
-      "paseo.git.pull",
-      "paseo.git.pull.rebase",
-      "paseo.git.push",
-      "paseo.git.push.force",
-      "paseo.git.sync",
-      "paseo.git.commit",
-      "paseo.git.commit.push",
-      "paseo.git.commit.pr",
-      "paseo.git.pr.create",
-      "paseo.git.branch.merge",
-      "paseo.git.branch.update",
+      "byspace.git.fetch",
+      "byspace.git.pull",
+      "byspace.git.pull.rebase",
+      "byspace.git.push",
+      "byspace.git.push.force",
+      "byspace.git.sync",
+      "byspace.git.commit",
+      "byspace.git.commit.push",
+      "byspace.git.commit.pr",
+      "byspace.git.pr.create",
+      "byspace.git.branch.merge",
+      "byspace.git.branch.update",
     ]);
   });
 

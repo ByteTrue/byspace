@@ -13,7 +13,7 @@ import { useComposerForgeAutoAttach } from "./forge-auto-attach";
 
 type ForgeSearchPayload = ForgeSearchResponse["payload"];
 
-const remoteUrl = "git@github.com:acme/paseo.git";
+const remoteUrl = "git@github.com:acme/byspace.git";
 const cwd = "/repo";
 
 const pr101: ForgeSearchItem = {
@@ -223,7 +223,7 @@ describe("useComposerForgeAutoAttach", () => {
         useHarness(client, {
           onChangeRequestDetected,
           onChangeRequestAdded,
-          remote: "git@gitlab.com:acme/paseo.git",
+          remote: "git@gitlab.com:acme/byspace.git",
         }),
       { wrapper: createWrapper() },
     );
@@ -248,7 +248,7 @@ describe("useComposerForgeAutoAttach", () => {
     const { result } = renderHook(
       () =>
         useHarness(client, {
-          remote: "git@gitea.example.com:acme/paseo.git",
+          remote: "git@gitea.example.com:acme/byspace.git",
         }),
       { wrapper: createWrapper() },
     );

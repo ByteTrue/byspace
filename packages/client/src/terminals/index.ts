@@ -3,10 +3,10 @@ import type { Own } from "../connection/index.js";
 import type { DaemonClientCore } from "../daemon-client-core.js";
 import { followSubscription, type FollowedSubscription } from "../followed-subscription/index.js";
 import { requireHostFeature } from "../host-features/index.js";
-import { toRequestOptions, type PaseoRequestOptions } from "../request-options/index.js";
+import { toRequestOptions, type BySpaceRequestOptions } from "../request-options/index.js";
 import type { TerminalReplayEvent } from "../terminal-stream-router.js";
 
-export interface PaseoTerminal {
+export interface BySpaceTerminal {
   id: string;
   workspaceId: string;
   cwd: string;
@@ -15,7 +15,7 @@ export interface PaseoTerminal {
   title?: string;
 }
 
-export type PaseoTerminalStreamEvent =
+export type BySpaceTerminalStreamEvent =
   | { readonly type: "output"; readonly data: Uint8Array }
   | { readonly type: "replay"; readonly replay: TerminalReplayEvent }
   | {
@@ -25,16 +25,16 @@ export type PaseoTerminalStreamEvent =
     }
   | { readonly type: "error"; readonly error: string };
 
-export interface PaseoTerminalSubscribeOptions {
+export interface BySpaceTerminalSubscribeOptions {
   /** Defaults to `{ mode: "full-snapshot" }`. */
   restore?: SubscribeTerminalRequest["restore"];
   signal?: AbortSignal;
   requestId?: string;
 }
 
-export type PaseoTerminalSubscription = FollowedSubscription;
+export type BySpaceTerminalSubscription = FollowedSubscription;
 
-function parseTerminal(value: unknown): PaseoTerminal {
+function parseTerminal(value: unknown): BySpaceTerminal {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Invalid terminal payload");
   }
@@ -56,7 +56,7 @@ function parseTerminal(value: unknown): PaseoTerminal {
   };
 }
 
-export interface PaseoTerminalCreateOptions {
+export interface BySpaceTerminalCreateOptions {
   workspaceId: string;
   /** Process working directory; defaults to the workspace directory. */
   cwd?: string;
@@ -67,7 +67,7 @@ export interface PaseoTerminalCreateOptions {
   requestId?: string;
 }
 
-export interface PaseoTerminalListOptions {
+export interface BySpaceTerminalListOptions {
   /** Ownership filter. When supplied, cwd does not restrict the results. */
   workspaceId?: string;
   /** Workspace root directory filter for unscoped listings. */
@@ -75,51 +75,53 @@ export interface PaseoTerminalListOptions {
   requestId?: string;
 }
 
-export interface PaseoTerminalListResult {
-  entries: PaseoTerminal[];
+export interface BySpaceTerminalListResult {
+  entries: BySpaceTerminal[];
   requestId: string;
 }
 
-export interface PaseoTerminalCaptureOptions {
+export interface BySpaceTerminalCaptureOptions {
   start?: number;
   end?: number;
   stripAnsi?: boolean;
   requestId?: string;
 }
 
-export type PaseoTerminalCaptureResult = Awaited<ReturnType<DaemonClientCore["captureTerminal"]>>;
+export type BySpaceTerminalCaptureResult = Awaited<ReturnType<DaemonClientCore["captureTerminal"]>>;
 
-export interface PaseoTerminalHandle {
+export interface BySpaceTerminalHandle {
   readonly id: string;
-  current(): PaseoTerminal | null;
-  refresh(options?: { requestId?: string }): Promise<PaseoTerminal | null>;
+  current(): BySpaceTerminal | null;
+  refresh(options?: { requestId?: string }): Promise<BySpaceTerminal | null>;
   /** Sends literal input and returns its UTF-16 length. Does not await command execution. */
   write(data: string): number;
   /** Expands CLI key tokens; other strings are literal. Returns the input's UTF-16 length. */
   sendKeys(keys: readonly string[]): number;
-  capture(options?: PaseoTerminalCaptureOptions): Promise<PaseoTerminalCaptureResult>;
+  capture(options?: BySpaceTerminalCaptureOptions): Promise<BySpaceTerminalCaptureResult>;
   kill(requestId?: string): Promise<void>;
-  rename(title: string, options?: PaseoRequestOptions): Promise<void>;
+  rename(title: string, options?: BySpaceRequestOptions): Promise<void>;
   /**
    * Streams the replay and then live PTY bytes until released, aborted, exited, or the owning API
    * is disposed. Await `ready` before writing input whose output must be observed. After a
    * reconnect a new replay starts.
    */
   subscribe(
-    listener: (event: PaseoTerminalStreamEvent) => void,
-    options?: PaseoTerminalSubscribeOptions,
-  ): PaseoTerminalSubscription;
+    listener: (event: BySpaceTerminalStreamEvent) => void,
+    options?: BySpaceTerminalSubscribeOptions,
+  ): BySpaceTerminalSubscription;
 }
 
-export interface PaseoTerminalActions {
-  create(options: PaseoTerminalCreateOptions): Promise<PaseoTerminalHandle>;
-  list(options?: PaseoTerminalListOptions): Promise<PaseoTerminalListResult>;
-  ref(terminal: string | PaseoTerminal): PaseoTerminalHandle;
+export interface BySpaceTerminalActions {
+  create(options: BySpaceTerminalCreateOptions): Promise<BySpaceTerminalHandle>;
+  list(options?: BySpaceTerminalListOptions): Promise<BySpaceTerminalListResult>;
+  ref(terminal: string | BySpaceTerminal): BySpaceTerminalHandle;
 }
 
-export interface PaseoWorkspaceTerminalActions {
-  create(options?: Omit<PaseoTerminalCreateOptions, "workspaceId">): Promise<PaseoTerminalHandle>;
-  list(options?: { requestId?: string }): Promise<PaseoTerminalListResult>;
+export interface BySpaceWorkspaceTerminalActions {
+  create(
+    options?: Omit<BySpaceTerminalCreateOptions, "workspaceId">,
+  ): Promise<BySpaceTerminalHandle>;
+  list(options?: { requestId?: string }): Promise<BySpaceTerminalListResult>;
 }
 
 type TerminalClient = Pick<
@@ -143,7 +145,7 @@ export function createTerminalActions(
   daemonClient: TerminalClient,
   resolveWorkspaceDirectory: (workspaceId: string) => Promise<string>,
   own: Own = unowned,
-): PaseoTerminalActions {
+): BySpaceTerminalActions {
   /** For calls that fail at once without a connection. */
   function connectedClient(): TerminalClient {
     // COMPAT(workspaceTerminals): added in v0.7.3, remove gate after 2027-09-05.
@@ -160,7 +162,9 @@ export function createTerminalActions(
     return connectedClient();
   }
 
-  const list = async (options: PaseoTerminalListOptions = {}): Promise<PaseoTerminalListResult> => {
+  const list = async (
+    options: BySpaceTerminalListOptions = {},
+  ): Promise<BySpaceTerminalListResult> => {
     const result = await client().listTerminals(options.cwd, options.requestId, {
       workspaceId: options.workspaceId,
     });
@@ -170,7 +174,7 @@ export function createTerminalActions(
     };
   };
 
-  const ref = (terminal: string | PaseoTerminal): PaseoTerminalHandle => {
+  const ref = (terminal: string | BySpaceTerminal): BySpaceTerminalHandle => {
     const id = typeof terminal === "string" ? terminal : terminal.id;
     let current = typeof terminal === "string" ? null : terminal;
     const write = (data: string): number => {
@@ -234,8 +238,8 @@ export function createTerminalActions(
 function followTerminal(
   client: TerminalClient,
   terminalId: string,
-  listener: (event: PaseoTerminalStreamEvent) => void,
-  { restore, signal, requestId }: PaseoTerminalSubscribeOptions,
+  listener: (event: BySpaceTerminalStreamEvent) => void,
+  { restore, signal, requestId }: BySpaceTerminalSubscribeOptions,
 ) {
   signal?.throwIfAborted();
   const observation = client.observeTerminal(
@@ -248,7 +252,7 @@ function followTerminal(
       ),
     { restore, requestId },
   );
-  return followSubscription<unknown, PaseoTerminalStreamEvent>({
+  return followSubscription<unknown, BySpaceTerminalStreamEvent>({
     observation,
     events: {
       // The host replays the screen again, which the replay events already announce.

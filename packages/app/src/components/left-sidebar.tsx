@@ -126,16 +126,11 @@ import { systemBackPress, type BackPressSource } from "@/components/ui/isolated-
 import { useCloseAgentListGesture } from "@/mobile-panels/gestures";
 import { MobilePanelOverlay } from "@/mobile-panels/presentation";
 import {
-  buildPluginsRoute,
   buildSchedulesRoute,
   buildSettingsHostSectionRoute,
   buildSettingsHostsRoute,
 } from "@/utils/host-routes";
-import {
-  useGetCurrentRouteLocation,
-  useIsPluginsRoute,
-  useIsSchedulesRoute,
-} from "@/navigation/route-location";
+import { useGetCurrentRouteLocation, useIsSchedulesRoute } from "@/navigation/route-location";
 import { getSettingsSidebarWorkspace } from "@/navigation/settings-presentation";
 import { openSettingsFromSidebar } from "@/navigation/settings-navigation";
 import { UsageSidebarItem, UsageSidebarRoot, useOpenSidebarUsage } from "@/usage";
@@ -173,7 +168,7 @@ const FOOTER_PADDING_RIGHT: SizingValue = {
   pointer: footerPaddingForSizing("pointer").right,
 };
 
-const DEV_BUILD_LABEL = process.env.EXPO_PUBLIC_PASEO_DEV_BUILD_LABEL?.trim() || null;
+const DEV_BUILD_LABEL = process.env.EXPO_PUBLIC_BYSPACE_DEV_BUILD_LABEL?.trim() || null;
 
 const ThemedGitBranch = withUnistyles(GitBranch);
 const accentForegroundColorMapping = (theme: Theme) => ({
@@ -201,7 +196,6 @@ interface SidebarLabels {
   archived: string;
   hosts: string;
   newWorkspace: string;
-  plugins: string;
   schedules: string;
   search: string;
   settings: string;
@@ -310,18 +304,12 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
     router.push(buildSchedulesRoute());
   }, [closeSidebar]);
 
-  const handlePlugins = useCallback(() => {
-    closeSidebar();
-    router.push(buildPluginsRoute());
-  }, [closeSidebar]);
-
   const labels = useMemo(
     (): SidebarLabels => ({
       addProject: t("sidebar.actions.addProject"),
       archived: t("sidebar.archived.title"),
       hosts: t("sidebar.actions.hosts"),
       newWorkspace: t(builtinSidebarNavLabelKey("new-workspace")),
-      plugins: t("sidebar.plugins.title"),
       schedules: t(builtinSidebarNavLabelKey("schedules")),
       search: t(builtinSidebarNavLabelKey("search")),
       settings: t("sidebar.actions.settings"),
@@ -456,7 +444,6 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
             <SidebarFooter
               handleOpenProject={handleOpenProject}
               handleArchived={handleArchived}
-              handlePlugins={handlePlugins}
               handleSchedules={handleSchedules}
               handleSettings={handleSettings}
               labels={labels}
@@ -479,7 +466,6 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
       handleManageHosts,
       handleOpenHostSettings,
       handleOpenProject,
-      handlePlugins,
       handleSchedules,
       handleSettings,
       hasDesktopNavRows,
@@ -867,7 +853,6 @@ function SidebarFooterLineFrame({
 export function SidebarFooter({
   handleOpenProject,
   handleArchived,
-  handlePlugins,
   handleSchedules,
   handleSettings,
   labels,
@@ -878,14 +863,12 @@ export function SidebarFooter({
 }: {
   handleOpenProject: () => void;
   handleArchived: () => void;
-  handlePlugins: () => void;
   handleSchedules: () => void;
   handleSettings: () => void;
   labels: {
     addProject: string;
     archived: string;
     hosts: string;
-    plugins: string;
     schedules: string;
     settings: string;
     searchHosts: string;
@@ -896,8 +879,8 @@ export function SidebarFooter({
   handleOpenHostSettings: (serverId: string) => void;
   onBeforeNavigate?: () => void;
 }) {
-  const newAgentKeys = useShortcutKeys("paseo.project.open");
-  const settingsKeys = useShortcutKeys("paseo.settings.toggle");
+  const newAgentKeys = useShortcutKeys("byspace.project.open");
+  const settingsKeys = useShortcutKeys("byspace.settings.toggle");
   const geometry = useLeadingRegionLayout();
   const toolbarStyle = useToolbarStyle();
   const isPill = toolbarStyle === "pill";
@@ -935,7 +918,6 @@ export function SidebarFooter({
     }
   }
   const schedulesOpen = useIsSchedulesRoute();
-  const pluginsOpen = useIsPluginsRoute();
   // Archived is a Command Center tab, not a route.
   const archivedOpen = useKeyboardShortcutsStore(
     (state) => state.commandCenterOpen && state.commandCenterTab === "archived",
@@ -944,7 +926,7 @@ export function SidebarFooter({
   const isInline = (action: SidebarFooterAction) => inline.includes(action);
 
   // One line of icons: Add project, Usage (unless the Usage item above opens it), Hosts,
-  // Schedules, Archived, Plugins, then Help and Settings at the end. Actions that don't fit move
+  // Schedules, Archived, then Help and Settings at the end. Actions that don't fit move
   // behind a caret before Settings. The one whose screen is open is highlighted.
   const iconLineContent = (
     <>
@@ -985,15 +967,6 @@ export function SidebarFooter({
             active={archivedOpen}
           />
         ) : null}
-        {isInline("plugins") ? (
-          <FooterIconButton
-            onPress={handlePlugins}
-            testID="sidebar-plugins"
-            label={labels.plugins}
-            icon="plugins"
-            active={pluginsOpen}
-          />
-        ) : null}
         {iconItems.map((item) =>
           inline.includes(item.key) ? (
             <PluginSidebarItem
@@ -1017,7 +990,6 @@ export function SidebarFooter({
             labels={labels}
             onAddProject={handleOpenProject}
             onArchived={handleArchived}
-            onPlugins={handlePlugins}
             onSchedules={handleSchedules}
             onSettings={handleSettings}
             onAddHost={handleAddHost}

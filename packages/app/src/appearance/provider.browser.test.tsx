@@ -5,88 +5,15 @@ import { createRoot, type Root } from "react-dom/client";
 import { UnistylesRuntime } from "react-native-unistyles";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import type { PluginThemeContribution } from "@getpaseo/plugin";
-import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { APP_SETTINGS_KEY, DEFAULT_CLIENT_SETTINGS, useAppSettings } from "@/hooks/use-settings";
 import { APP_SETTINGS_QUERY_KEY } from "@/hooks/use-settings/storage";
-import { pluginExecutionApprovals } from "@/plugins/execution-approval";
-import { pluginRegistry } from "@/plugins/registry";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { darkPureBlackTheme, darkTheme, THEME_TO_UNISTYLES } from "@/styles/theme";
 import { AppearanceProvider, useContributedThemes } from "./provider";
 import { useThemeOptions } from "./theme-options";
-import { catalogFixture } from "@/plugins/catalog-fixture";
-import { MOCHA_CONTRIBUTION } from "@/plugins/themes/fixture";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-
-const MOCHA_FORK_CONTRIBUTION: PluginThemeContribution = {
-  ...MOCHA_CONTRIBUTION,
-  colors: { ...MOCHA_CONTRIBUTION.colors, background: "#11111b", accent: "#f5c2e7" },
-};
-
-const MOCHA_ID = "catppuccin/theme/mocha";
-
-function themeBundle(contribution: PluginThemeContribution): string {
-  return `(function() {
-    return { default: function(plugin) {
-      plugin.addTheme(${JSON.stringify(contribution)});
-      return function() {};
-    } };
-  })`;
-}
-
-function createFakeClient(): DaemonClient {
-  return new DaemonClient({
-    url: "ws://127.0.0.1:1",
-    clientId: "appearance-provider-test",
-    reconnect: { enabled: false },
-  });
-}
-
-function installThemePlugin(serverId: string, contribution: PluginThemeContribution): void {
-  const client = createFakeClient();
-  pluginExecutionApprovals.setDecision(serverId, "catppuccin", "approved");
-  pluginRegistry.installCatalog(
-    serverId,
-    [
-      catalogFixture({
-        id: "catppuccin",
-        requirements: { paseo: `>=${appPackage.version}` },
-        clientBundle: themeBundle(contribution),
-      }),
-    ],
-    { client, audio: { play: async () => 0 } },
-  );
-  pluginRegistry.setCatalogStatus(serverId, "ready");
-}
-
-function setHostServerInfo(serverId: string, pluginsSupported: boolean): void {
-  useSessionStore.setState((state) => ({
-    sessions: {
-      ...state.sessions,
-      [serverId]: {
-        ...(state.sessions[serverId] ?? {
-          serverInfo: null,
-          projects: new Map(),
-          workspaces: new Map(),
-          agents: new Map(),
-          queuedMessages: new Map(),
-          workspacesLoaded: false,
-          agentsLoaded: false,
-        }),
-        serverInfo: {
-          serverId,
-          hostname: serverId,
-          version: "0.20.3",
-          capabilities: { providers: [] },
-          features: { plugins: pluginsSupported, pluginThemes: pluginsSupported },
-        } as NonNullable<(typeof state.sessions)[string]["serverInfo"]>,
-      },
-    },
-  }));
-}
 
 async function setHostProfiles(serverIds: readonly string[]): Promise<void> {
   const store = getHostRuntimeStore();
@@ -193,190 +120,11 @@ afterEach(async () => {
   recordedSelections.length = 0;
   selectBuiltInFn = null;
   resetSettingsFn = null;
-  pluginRegistry.removeHost("host-a");
-  pluginRegistry.removeHost("host-z");
-  pluginExecutionApprovals.clearHost("host-a");
-  pluginExecutionApprovals.clearHost("host-z");
   for (const host of getHostRuntimeStore().getHosts()) {
     await getHostRuntimeStore().removeHost(host.serverId);
   }
   useSessionStore.setState({ sessions: {} });
   await AsyncStorage.clear();
-});
-
-describe("AppearanceProvider pluginThemeSnapshot lifecycle", () => {
-  // This test must run before `getHostRuntimeStore().boot()` so `isHostRegistryLoaded()` starts false.
-  it("keeps the cached snapshot while the host registry has not hydrated yet", async () => {
-    expect(getHostRuntimeStore().isHostRegistryLoaded()).toBe(false);
-    await AsyncStorage.setItem(
-      APP_SETTINGS_KEY,
-      JSON.stringify({
-        theme: "plugin",
-        pluginThemeId: MOCHA_ID,
-        pluginThemeSnapshot: { id: MOCHA_ID, serverId: "host-a", contribution: MOCHA_CONTRIBUTION },
-      }),
-    );
-
-    await mountProvider();
-
-    expect(latestProbe?.selectedServerId).toBe("host-a");
-    expect(latestProbe?.selectedSwatch).toBe("#1e1e2e");
-    expect(latestProbe?.systemSelected).toBe(false);
-    expect((await readStoredAppSettings())?.pluginThemeSnapshot).not.toBeNull();
-  });
-
-  it("clears the snapshot when its host reports features.plugins === false", async () => {
-    await getHostRuntimeStore().boot();
-    await setHostProfiles(["host-a"]);
-    setHostServerInfo("host-a", false);
-    await AsyncStorage.setItem(
-      APP_SETTINGS_KEY,
-      JSON.stringify({
-        theme: "plugin",
-        pluginThemeId: MOCHA_ID,
-        pluginThemeSnapshot: { id: MOCHA_ID, serverId: "host-a", contribution: MOCHA_CONTRIBUTION },
-      }),
-    );
-
-    await mountProvider();
-    await act(async () => {
-      // Mirrors startPluginCatalogSync when supported === false.
-      pluginRegistry.removeHost("host-a");
-      pluginRegistry.setCatalogStatus("host-a", "ready");
-    });
-    await flushEffects();
-
-    expect(latestProbe?.selectedSwatch).toBeNull();
-    expect(latestProbe?.systemSelected).toBe(true);
-    expect((await readStoredAppSettings())?.pluginThemeSnapshot).toBeNull();
-  });
-
-  it("clears the snapshot and falls back to System once hydrated hosts exclude its serverId", async () => {
-    await getHostRuntimeStore().boot();
-    await setHostProfiles(["host-a"]);
-    await AsyncStorage.setItem(
-      APP_SETTINGS_KEY,
-      JSON.stringify({
-        theme: "plugin",
-        pluginThemeId: MOCHA_ID,
-        pluginThemeSnapshot: { id: MOCHA_ID, serverId: "host-a", contribution: MOCHA_CONTRIBUTION },
-      }),
-    );
-
-    await mountProvider();
-    expect(latestProbe?.selectedSwatch).toBe("#1e1e2e");
-    expect(latestProbe?.systemSelected).toBe(false);
-
-    await act(async () => {
-      await setHostProfiles([]);
-    });
-    await flushEffects();
-
-    expect(latestProbe?.selectedSwatch).toBeNull();
-    expect(latestProbe?.systemSelected).toBe(true);
-    expect((await readStoredAppSettings())?.pluginThemeSnapshot).toBeNull();
-  });
-
-  it("clears the snapshot on cold mount when the hydrated host list already lacks its serverId", async () => {
-    await getHostRuntimeStore().boot();
-    await setHostProfiles(["host-z"]);
-    await AsyncStorage.setItem(
-      APP_SETTINGS_KEY,
-      JSON.stringify({
-        theme: "plugin",
-        pluginThemeId: MOCHA_ID,
-        pluginThemeSnapshot: { id: MOCHA_ID, serverId: "host-a", contribution: MOCHA_CONTRIBUTION },
-      }),
-    );
-
-    await mountProvider();
-
-    expect(latestProbe?.selectedSwatch).toBeNull();
-    expect(latestProbe?.systemSelected).toBe(true);
-    expect((await readStoredAppSettings())?.pluginThemeSnapshot).toBeNull();
-  });
-
-  it("prefers the snapshot host synchronously when two hosts already loaded before render", async () => {
-    await getHostRuntimeStore().boot();
-    await setHostProfiles(["host-a", "host-z"]);
-    setHostServerInfo("host-a", true);
-    setHostServerInfo("host-z", true);
-    installThemePlugin("host-a", MOCHA_FORK_CONTRIBUTION);
-    installThemePlugin("host-z", MOCHA_CONTRIBUTION);
-    await AsyncStorage.setItem(
-      APP_SETTINGS_KEY,
-      JSON.stringify({
-        theme: "plugin",
-        pluginThemeId: MOCHA_ID,
-        pluginThemeSnapshot: { id: MOCHA_ID, serverId: "host-z", contribution: MOCHA_CONTRIBUTION },
-      }),
-    );
-
-    await mountProvider();
-
-    expect(recordedSelections).not.toContainEqual({ serverId: "host-a", swatch: "#11111b" });
-    expect(latestProbe?.selectedServerId).toBe("host-z");
-    expect(latestProbe?.selectedSwatch).toBe("#1e1e2e");
-    expect((await readStoredAppSettings())?.pluginThemeSnapshot).toEqual({
-      id: MOCHA_ID,
-      serverId: "host-z",
-      contribution: MOCHA_CONTRIBUTION,
-    });
-  });
-
-  it("refreshes snapshot colors on live plugin update, clears on built-in switch, and clears on resetSettings", async () => {
-    await getHostRuntimeStore().boot();
-    await setHostProfiles(["host-a"]);
-    setHostServerInfo("host-a", true);
-    installThemePlugin("host-a", MOCHA_CONTRIBUTION);
-    await AsyncStorage.setItem(
-      APP_SETTINGS_KEY,
-      JSON.stringify({
-        theme: "plugin",
-        pluginThemeId: MOCHA_ID,
-        pluginThemeSnapshot: { id: MOCHA_ID, serverId: "host-a", contribution: MOCHA_CONTRIBUTION },
-      }),
-    );
-
-    await mountProvider();
-
-    await act(async () => {
-      installThemePlugin("host-a", MOCHA_FORK_CONTRIBUTION);
-    });
-    await flushEffects();
-    expect(latestProbe?.selectedSwatch).toBe("#11111b");
-    expect((await readStoredAppSettings())?.pluginThemeSnapshot).toEqual({
-      id: MOCHA_ID,
-      serverId: "host-a",
-      contribution: MOCHA_FORK_CONTRIBUTION,
-    });
-
-    await act(async () => {
-      selectBuiltInFn?.("dark");
-    });
-    await flushEffects();
-    expect(latestProbe?.theme).toBe("dark");
-    expect(latestProbe?.selectedSwatch).toBeNull();
-    expect((await readStoredAppSettings())?.pluginThemeSnapshot).toBeNull();
-
-    // Re-seed a plugin theme snapshot and verify resetSettings() wipes it cleanly.
-    await AsyncStorage.setItem(
-      APP_SETTINGS_KEY,
-      JSON.stringify({
-        theme: "plugin",
-        pluginThemeId: MOCHA_ID,
-        pluginThemeSnapshot: { id: MOCHA_ID, serverId: "host-a", contribution: MOCHA_CONTRIBUTION },
-      }),
-    );
-    await act(async () => {
-      await resetSettingsFn?.();
-    });
-    await flushEffects();
-    const afterReset = await readStoredAppSettings();
-    expect(afterReset?.theme).toBe("system");
-    expect(afterReset?.pluginThemeId).toBeNull();
-    expect(afterReset?.pluginThemeSnapshot).toBeNull();
-  });
 });
 
 describe("AppearanceProvider System dark side", () => {

@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 
 /** The id the in-memory sync host announces in its server info. */

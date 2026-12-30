@@ -1,7 +1,7 @@
 import { mkdtemp, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { FormPreferences } from "@/create-agent-preferences/preferences";
 import { expect, type Page } from "../support/fixtures";
 import { test } from "../support/creation-fixtures";
@@ -87,7 +87,7 @@ test.use({
   },
 });
 
-const PREFERENCES_KEY = "@paseo:create-agent-preferences";
+const PREFERENCES_KEY = "@byspace:create-agent-preferences";
 
 // The sentinel becomes `$0` (a positional shell parameter, not string interpolation into the
 // script), so the prompt reaches a real process exactly as typed. `cat` waits until project

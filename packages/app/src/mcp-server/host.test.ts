@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { McpServerStatus } from "@getpaseo/protocol/messages";
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultHostAppearance } from "@/hosts/appearance";

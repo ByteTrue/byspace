@@ -118,13 +118,13 @@ test.describe("MCP Server settings", () => {
     await captureMcpScreenshot(page, "desktop-mcp-connect-clients");
     await page.getByTestId("mcp-server-connect-codex").click();
     const snippet = page.getByTestId("mcp-server-connect-snippet");
-    await expect(snippet).toContainText("export PASEO_MCP_TOKEN='<token>'");
+    await expect(snippet).toContainText("export BYSPACE_MCP_TOKEN='<token>'");
 
     await page.getByTestId("mcp-server-token-create").click();
     const token = (await page.getByTestId("mcp-server-token-value").textContent()) ?? "";
     expect(token).toMatch(/^pmcp_/);
     await expect(snippet).toHaveText(
-      `export PASEO_MCP_TOKEN=${token}\ncodex mcp add paseo --url ${mcpUrl} --bearer-token-env-var PASEO_MCP_TOKEN`,
+      `export BYSPACE_MCP_TOKEN=${token}\ncodex mcp add paseo --url ${mcpUrl} --bearer-token-env-var BYSPACE_MCP_TOKEN`,
     );
     const codexDocs = page.getByRole("link", { name: "Codex MCP docs" });
     await expect(codexDocs).toBeVisible();
@@ -154,7 +154,7 @@ test.describe("MCP Server settings", () => {
     { name: "desktop", viewport: { width: 1280, height: 720 } },
     { name: "compact", viewport: { width: 390, height: 844 } },
   ]) {
-    test(`${layout.name}: an app signs in once the owner approves it in Paseo, with only the access granted`, async ({
+    test(`${layout.name}: an app signs in once the owner approves it in BySpace, with only the access granted`, async ({
       page,
       context,
     }) => {
@@ -179,9 +179,9 @@ test.describe("MCP Server settings", () => {
         startAppSignIn(await context.newPage(), "E2E App"));
       const verificationCode = await readSignInVerificationCode(signIn);
 
-      await test.step("Paseo asks the owner with the same code", async () => {
+      await test.step("BySpace asks the owner with the same code", async () => {
         await page.bringToFront();
-        await expect(page.getByText("E2E App wants to use Paseo tools on")).toBeVisible();
+        await expect(page.getByText("E2E App wants to use BySpace tools on")).toBeVisible();
         await expect(page.getByTestId("mcp-server-approval-redirect")).toHaveText(
           signIn.redirectHost,
         );
@@ -371,8 +371,8 @@ test.describe("MCP Server settings", () => {
     await expect(sidebar.getByTestId("settings-host-section-mcp-server")).toHaveCount(0);
 
     await page.evaluate(() => {
-      const nonce = localStorage.getItem("@paseo:e2e-seed-nonce");
-      if (nonce) localStorage.setItem("@paseo:e2e-disable-default-seed-once", nonce);
+      const nonce = localStorage.getItem("@byspace:e2e-seed-nonce");
+      if (nonce) localStorage.setItem("@byspace:e2e-disable-default-seed-once", nonce);
     });
     await page.goto(buildSettingsHostSectionRoute(outdatedDaemon.serverId, "mcp-server"));
     await expect(page.getByTestId("mcp-server-unavailable")).toHaveText(

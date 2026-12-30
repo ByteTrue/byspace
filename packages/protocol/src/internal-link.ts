@@ -1,4 +1,4 @@
-export const PASEO_LINK_SCHEME = "paseo:";
+export const BYSPACE_LINK_SCHEME = "byspace:";
 
 export const INTERNAL_SETTINGS_SECTION_SLUGS = [
   "general",
@@ -66,7 +66,7 @@ export function buildInternalLinkRoute(target: PaseoInternalLinkTarget): string 
 }
 
 export function buildInternalLink(target: PaseoInternalLinkTarget): string {
-  return `paseo:/${buildInternalLinkRoute(target)}`;
+  return `${BYSPACE_LINK_SCHEME}/${buildInternalLinkRoute(target)}`;
 }
 
 function parseHostTarget(segments: readonly string[]): PaseoInternalLinkTarget | null {
@@ -107,7 +107,7 @@ function parseSettingsTarget(segments: readonly string[]): PaseoInternalLinkTarg
 
 function isPlainInternalUrl(url: URL): boolean {
   return (
-    url.protocol.toLowerCase() === PASEO_LINK_SCHEME &&
+    url.protocol.toLowerCase() === BYSPACE_LINK_SCHEME &&
     !url.username &&
     !url.password &&
     !url.port &&
@@ -117,11 +117,11 @@ function isPlainInternalUrl(url: URL): boolean {
 }
 
 /**
- * Parses a navigable in-app `paseo://` URL into a typed target.
+ * Parses a navigable in-app `byspace://` URL into a typed target.
  *
- * Intentionally rejects Electron's bundle origin (`paseo://app/...`), host pairing
- * links (`paseo://pair#offer=...` / `#connect=`), query/hash parameters, and unknown
- * paths so untrusted or non-navigable `paseo:` links are never routed or bounced out.
+ * Intentionally rejects Electron's bundle origin (`byspace://app/...`), host pairing
+ * links (`byspace://pair#offer=...` / `#connect=`), query/hash parameters, and unknown
+ * paths so untrusted or non-navigable `byspace:` links are never routed or bounced out.
  */
 export function parseInternalLink(input: string): PaseoInternalLinkTarget | null {
   let url: URL;

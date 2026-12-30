@@ -1,8 +1,8 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Text } from "react-native";
-import { createPaseoApi } from "@getpaseo/client";
-import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { createBySpaceApi } from "@byspace/client";
+import { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { PluginTranslationRuntime } from "@getpaseo/plugin/client/host";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -54,7 +54,7 @@ function makePlugin(
     serverId,
     clientBundle: "bundle",
     queryClient: new QueryClient(),
-    paseo: createPaseoApi(
+    paseo: createBySpaceApi(
       new DaemonClient({
         url: "ws://127.0.0.1:1",
         clientId: `sidebar-view-ctrl-test-${id}`,

@@ -21,8 +21,8 @@ import { workspaceRef } from "@/workspace/ref";
 import { recordWorkspaceVisit } from "@/workspace-switcher/mru";
 import { FloatingPlusLauncher } from "./floating-plus-launcher";
 
-const REGISTRY_STORAGE_KEY = "@paseo:daemon-registry";
-const E2E_STORAGE_KEY = "@paseo:e2e";
+const REGISTRY_STORAGE_KEY = "@byspace:daemon-registry";
+const E2E_STORAGE_KEY = "@byspace:e2e";
 const GESTURE_ROOT_STYLE = { width: 390, height: 600 } as const;
 
 function makeHostProfile(serverId: string, label: string, port: number): HostProfile {

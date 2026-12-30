@@ -2,7 +2,7 @@ export const MARKDOWN_COPY_TAG_ATTRIBUTE = "data-paseo-markdown-tag";
 export const MARKDOWN_COPY_IGNORE_ATTRIBUTE = "data-paseo-markdown-ignore";
 export const MARKDOWN_COPY_LIST_MARKER_ATTRIBUTE = "data-paseo-markdown-list-marker";
 export const MARKDOWN_COPY_UNWRAP_ATTRIBUTE = "data-paseo-markdown-unwrap";
-/** A link Paseo recognized in the reply text, as opposed to one the Markdown wrote. */
+/** A link BySpace recognized in the reply text, as opposed to one the Markdown wrote. */
 export const MARKDOWN_COPY_RECOGNIZED_LINK_ATTRIBUTE = "data-paseo-markdown-recognized-link";
 /** Preserves a link's Markdown title for selection copy while omitting native `title` tooltips. */
 export const MARKDOWN_COPY_LINK_TITLE_ATTRIBUTE = "data-paseo-markdown-link-title";

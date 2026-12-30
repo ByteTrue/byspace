@@ -1,7 +1,6 @@
 import { useMemo } from "react";
 import type { ShortcutSectionInput } from "@/core-actions";
-import { useConfiguredPluginsAcrossHosts } from "../plugin-list";
-import type { PluginShortcutInstallation } from "./connect";
+import type { InstalledPlugin } from "../types";
 import { pluginRegistryId } from "./ids";
 
 /**
@@ -10,7 +9,7 @@ import { pluginRegistryId } from "./ids";
  * its actions one row.
  */
 export function buildPluginShortcutSections(
-  plugins: readonly PluginShortcutInstallation[],
+  plugins: readonly Pick<InstalledPlugin, "id" | "actions" | "i18n" | "locale">[],
   names: ReadonlyMap<string, string>,
 ): ShortcutSectionInput[] {
   const sections = new Map<string, { title: string; rows: Map<string, string> }>();
@@ -36,14 +35,7 @@ export function buildPluginShortcutSections(
 
 /** The sections of `plugins`, the installed plugins, for Settings → Shortcuts and the shortcuts dialog. */
 export function usePluginShortcutSections(
-  plugins: readonly PluginShortcutInstallation[],
+  plugins: readonly Pick<InstalledPlugin, "id" | "actions" | "i18n" | "locale">[],
 ): ShortcutSectionInput[] {
-  const configured = useConfiguredPluginsAcrossHosts();
-  return useMemo(() => {
-    const names = new Map<string, string>();
-    for (const plugin of configured) {
-      if (plugin.name && !names.has(plugin.id)) names.set(plugin.id, plugin.name);
-    }
-    return buildPluginShortcutSections(plugins, names);
-  }, [configured, plugins]);
+  return useMemo(() => buildPluginShortcutSections(plugins, new Map()), [plugins]);
 }

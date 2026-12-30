@@ -416,10 +416,6 @@ export function buildSchedulesRoute() {
   return "/schedules" as const;
 }
 
-export function buildPluginsRoute() {
-  return "/plugins" as const;
-}
-
 export interface NewWorkspaceRouteOptions {
   serverId?: string;
   sourceDirectory?: string;
@@ -526,7 +522,6 @@ export const HOST_SECTION_SLUGS = [
   "voice",
   "usage",
   "terminals",
-  "plugins",
   "devices",
   "mcp-server",
   "daemon",
@@ -552,10 +547,6 @@ export function normalizeHostSectionSlug(value: string): HostSectionSlug | null 
     return value;
   }
   return LEGACY_HOST_SECTION_SLUGS[value] ?? null;
-}
-
-export function isPluginsPathname(pathname: string): boolean {
-  return pathname === "/plugins" || pathname.startsWith("/plugins/");
 }
 
 export function isSettingsPathname(pathname: string | null | undefined): boolean {

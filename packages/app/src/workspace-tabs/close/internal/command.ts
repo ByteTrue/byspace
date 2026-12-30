@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { createStore } from "zustand/vanilla";
 import type { DismissToast } from "@/components/toast-host";

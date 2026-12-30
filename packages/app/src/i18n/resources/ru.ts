@@ -1,6 +1,5 @@
 import { en, type TranslationResources } from "./en";
 import { mcpServer } from "./mcp-server";
-import { pluginSettings } from "./plugin-settings";
 
 export const ru: TranslationResources = {
   schedules: {
@@ -495,7 +494,7 @@ export const ru: TranslationResources = {
       details: "Подробности",
     },
     dictation: {
-      insecureContext: "Чтобы использовать микрофон, откройте Paseo по HTTPS или на localhost.",
+      insecureContext: "Чтобы использовать микрофон, откройте BySpace по HTTPS или на localhost.",
       unsupported: "Диктовка недоступна в этом браузере.",
       noMicrophone: "Подключите микрофон и попробуйте снова.",
       permissionDenied: "Разрешите доступ к микрофону и попробуйте снова.",
@@ -650,7 +649,7 @@ export const ru: TranslationResources = {
       copied: "Скопировано",
     },
     linkActions: {
-      openInPaseo: "Открыть в Paseo",
+      openInPaseo: "Открыть в BySpace",
       openInDefaultBrowser: "Открыть в браузере по умолчанию",
       openInExternalApp: "Открыть во внешнем приложении",
       copyLink: "Копировать ссылку",
@@ -1201,7 +1200,7 @@ export const ru: TranslationResources = {
           updateNoBase: "Не удалось найти базовую ветку.",
           updateDirty: "Закоммитьте или уберите в stash локальные изменения перед обновлением.",
           updateCurrent: "Уже синхронизировано с {{baseRef}}.",
-          archiveNotWorktree: "Здесь можно архивировать только worktree Paseo.",
+          archiveNotWorktree: "Здесь можно архивировать только worktree BySpace.",
           autoMergeCannotDisable: "Автослияние включено, но этот аккаунт не может его отключить.",
         },
         toasts: {
@@ -1631,7 +1630,7 @@ export const ru: TranslationResources = {
       discord: "Discord",
       github: "Создать issue на GitHub",
       whatsNew: "Что нового",
-      appName: "Paseo",
+      appName: "BySpace",
     },
     sections: {
       search: "Поиск",
@@ -1657,7 +1656,7 @@ export const ru: TranslationResources = {
       confirmations: {
         removeTitle: "Удалить проект?",
         removeMessage:
-          "Удалить проект «{{projectName}}»?\n\nПроект будет удалён из Paseo. Файлы на диске не будут изменены.",
+          "Удалить проект «{{projectName}}»?\n\nПроект будет удалён из BySpace. Файлы на диске не будут изменены.",
         removeMessageWithWorkspaces:
           "Удалить проект «{{projectName}}»?\n\nБудут архивированы {{workspaces}} и закрыты терминалы. Файлы на диске не будут изменены.",
         removeMessageWithAgents:
@@ -1665,9 +1664,9 @@ export const ru: TranslationResources = {
         removeMessageWithRunningAgents:
           "Удалить проект «{{projectName}}»?\n\nБудут архивированы {{workspaces}} и остановлено: {{runningAgents}} (с архивацией {{agents}} и закрытием терминалов). Файлы на диске не будут изменены.",
         removeMessageDisposingWorktrees:
-          "Удалить проект «{{projectName}}»?\n\nБудут архивированы {{workspaces}}, закрыты терминалы и удалены worktree Paseo. Папка проекта не будет изменена.",
+          "Удалить проект «{{projectName}}»?\n\nБудут архивированы {{workspaces}}, закрыты терминалы и удалены worktree BySpace. Папка проекта не будет изменена.",
         removeMessageDisposingWorktreesWithAgents:
-          "Удалить проект «{{projectName}}»?\n\nБудут архивированы {{workspaces}} и {{agents}}, закрыты терминалы и удалены worktree Paseo. Папка проекта не будет изменена.",
+          "Удалить проект «{{projectName}}»?\n\nБудут архивированы {{workspaces}} и {{agents}}, закрыты терминалы и удалены worktree BySpace. Папка проекта не будет изменена.",
         removeMessageWithWarnings: "Удалить проект «{{projectName}}»?\n\n{{warnings}}",
         workspaceCount_one: "{{count}} рабочее пространство",
         workspaceCount_few: "{{count}} рабочих пространства",
@@ -1849,7 +1848,7 @@ export const ru: TranslationResources = {
       close: "Закрыть окно",
     },
     quitting: {
-      title: "Завершение работы Paseo...",
+      title: "Завершение работы BySpace...",
       detail: "Остановка локального демона.",
     },
     daemon: {
@@ -1864,20 +1863,20 @@ export const ru: TranslationResources = {
       },
       management: {
         title: "Управление встроенным демоном",
-        hint: "Разрешить Paseo запускать и останавливать встроенный демон",
+        hint: "Разрешить BySpace запускать и останавливать встроенный демон",
         pauseTitle: "Приостановить встроенный демон",
         pauseMessage:
           "Это немедленно остановит встроенный демон. Запущенные агенты и терминалы, подключенные к встроенному демону, будут остановлены.",
         pauseAndStop: "Приостановить управление и остановить демон",
         registrationFailed:
-          "Встроенный демон запущен, но Paseo не удалось сохранить подключение к localhost. Выключите и снова включите управление демоном или добавьте localhost вручную.",
+          "Встроенный демон запущен, но BySpace не удалось сохранить подключение к localhost. Выключите и снова включите управление демоном или добавьте localhost вручную.",
         pausedStopFailed:
-          "Встроенное управление демоном было приостановлено, но Paseo не смог остановить демон.",
+          "Встроенное управление демоном было приостановлено, но BySpace не смог остановить демон.",
         updateFailed: "Не удалось изменить настройки управления встроенным демоном.",
       },
       keepRunning: {
         title: "Продолжать работу демона после выхода",
-        hint: "Демон продолжит работать после выхода из Paseo",
+        hint: "Демон продолжит работать после выхода из BySpace",
       },
       logs: {
         title: "Файл журнала",
@@ -1892,7 +1891,7 @@ export const ru: TranslationResources = {
       fullStatus: {
         title: "Полный статус",
         modalTitle: "Статус демона",
-        hint: "Выполняет команду `paseo daemon status` и показывает результат",
+        hint: "Выполняет команду `byspace daemon status` и показывает результат",
         view: "Посмотреть статус",
         copied: "Статус скопирован в буфер обмена.",
         fetchFailed: "Не удалось получить статус демона: {{message}}",
@@ -1943,7 +1942,7 @@ export const ru: TranslationResources = {
         installingTitle: "Установка обновления",
         failedTitle: "Обновление не выполнено",
         availableTitle: "Доступно обновление",
-        genericError: "Не удалось обновить Paseo. Повторите попытку.",
+        genericError: "Не удалось обновить BySpace. Повторите попытку.",
         whatsNew: "Что нового",
         downloadingAction: "Загрузка...",
         installingAction: "Установка...",
@@ -1965,7 +1964,7 @@ export const ru: TranslationResources = {
     },
     rosetta: {
       title: "Загрузите сборку Apple Silicon",
-      runningIntel: "Вы используете сборку Paseo для Intel через Rosetta на Apple Silicon.",
+      runningIntel: "Вы используете сборку BySpace для Intel через Rosetta на Apple Silicon.",
       highCpu:
         "Из-за этого процессор сильно загружен. Чтобы устранить проблему, скачайте сборку для Apple Silicon.",
       download: "Скачать",
@@ -2008,7 +2007,7 @@ export const ru: TranslationResources = {
         microphone: "Состояние микрофона ещё не проверялось.",
       },
       testNotification: {
-        title: "Тест уведомлений Paseo",
+        title: "Тест уведомлений BySpace",
         body: "Если вы это видите, уведомления на рабочем столе работают.",
         notDelivered:
           "Уведомление не доставлено. Проверьте раздел «Уведомления» в системных настройках.",
@@ -2018,20 +2017,20 @@ export const ru: TranslationResources = {
     integrations: {
       cli: {
         statusFailed: "Не удалось проверить состояние установки CLI.",
-        installFailed: "Не удалось установить Paseo CLI.",
-        uninstallFailed: "Не удалось удалить Paseo CLI.",
+        installFailed: "Не удалось установить BySpace CLI.",
+        uninstallFailed: "Не удалось удалить BySpace CLI.",
         keptForeign:
-          "Команда paseo, установленная не Paseo, оставлена. Чтобы удалить её, сделайте это вручную.",
+          "Команда byspace, установленная не BySpace, оставлена. Чтобы удалить её, сделайте это вручную.",
       },
     },
   },
   rootError: {
-    title: "Сбой Paseo",
+    title: "Сбой BySpace",
     body: "Перезагрузите приложение, чтобы продолжить. Если это повторяется, приложите приведённые ниже сведения к отчёту об ошибке.",
     details: "Подробности",
   },
   startup: {
-    errorTitle: "Не удалось запустить Paseo",
+    errorTitle: "Не удалось запустить BySpace",
     errorDescription:
       "Локальный демон не запустился. Проверьте журналы ниже или сообщите о проблеме на GitHub, приложив эти журналы.",
     logs: {
@@ -2114,7 +2113,7 @@ export const ru: TranslationResources = {
   },
   onboarding: {
     setup: {
-      title: "Paseo",
+      title: "BySpace",
       stepCounter: "Шаг {{current}} из {{total}}",
       skip: "Пропустить настройку",
       continue: "Продолжить",
@@ -2122,13 +2121,13 @@ export const ru: TranslationResources = {
       steps: {
         appearance: {
           label: "Оформление",
-          title: "Добро пожаловать в Paseo",
+          title: "Добро пожаловать в BySpace",
           description: "Начнём с выбора оформления",
         },
         providers: {
           label: "Провайдеры",
           title: "Ваши провайдеры",
-          description: "Paseo использует CLI агентов, уже установленные на этом компьютере",
+          description: "BySpace использует CLI агентов, уже установленные на этом компьютере",
         },
         projects: {
           label: "Проекты",
@@ -2150,7 +2149,7 @@ export const ru: TranslationResources = {
         },
         orchestration: {
           label: "Оркестрация",
-          title: "Дайте агентам доступ к Paseo",
+          title: "Дайте агентам доступ к BySpace",
           description:
             "Разрешите агентам создавать рабочие пространства и общаться с другими агентами",
         },
@@ -2158,20 +2157,20 @@ export const ru: TranslationResources = {
           label: "Мобильный",
           title: "Агенты всегда под рукой",
           description:
-            "Полнофункциональное нативное мобильное приложение позволяет управлять любым компьютером с Paseo с телефона",
+            "Полнофункциональное нативное мобильное приложение позволяет управлять любым компьютером с BySpace с телефона",
           appStore: "App Store",
           googlePlay: "Google Play",
         },
       },
     },
-    title: "Добро пожаловать в Paseo",
+    title: "Добро пожаловать в BySpace",
     subtitle: "Подключите компьютер, чтобы начать",
     actions: {
       settings: "Настройки",
     },
     install: {
       npm: {
-        install: "Установите Paseo на компьютер",
+        install: "Установите BySpace на компьютер",
         start: "Запустите его",
         getPairingLink: "Включите ретрансляцию, чтобы получить ссылку-приглашение",
         getQrCode: "Включите ретрансляцию, чтобы получить QR-код",
@@ -2190,7 +2189,7 @@ export const ru: TranslationResources = {
         pairDevice: "Выберите «{{label}}»",
       },
     },
-    alreadyRunning: "Paseo уже запущен?",
+    alreadyRunning: "BySpace уже запущен?",
   },
   modelSelector: {
     title: "Выберите провайдера",
@@ -2297,7 +2296,7 @@ export const ru: TranslationResources = {
       reconnecting: "Переподключение...",
       unreachable: "Не удаётся подключиться",
       off: "Выключен",
-      launch: "Задано через PASEO_RELAY_ENABLED или --relay",
+      launch: "Задано через BYSPACE_RELAY_ENABLED или --relay",
       update: "Обновите этот хост, чтобы управлять ретранслятором",
       statusError: "Не удалось проверить ретранслятор",
       turnOnError: "Не удалось включить ретранслятор",
@@ -2323,7 +2322,7 @@ export const ru: TranslationResources = {
       server: {
         title: "Сервер ретранслятора",
         default: "По умолчанию",
-        defaultHint: "relay.paseo.sh (размещён Paseo)",
+        defaultHint: "{{endpoint}} (размещён BySpace)",
         custom: "Свой",
         customHint: "Ваш собственный сервер ретранслятора",
         encryption: "Трафик защищён сквозным шифрованием. Ретранслятор не может его прочитать.",
@@ -2365,7 +2364,7 @@ export const ru: TranslationResources = {
       waiting: "Ожидаем запуска Tailscale на этом хосте",
       alwaysOn: "Всегда включено. Этот хост уже слушает Tailscale.",
       socket: "Недоступно на локальном сокете",
-      launch: "Задано через PASEO_LISTEN или --listen",
+      launch: "Задано через BYSPACE_LISTEN или --listen",
       update: "Обновите этот хост, чтобы использовать Tailscale",
       address: "На телефоне с Tailscale добавьте хост с этим адресом",
       statusError: "Не удалось проверить Tailscale",
@@ -2389,8 +2388,8 @@ export const ru: TranslationResources = {
       capabilityRunAgents:
         "Запускать агентов, использовать терминалы и править файлы в любом проекте",
       capabilitySeeChats: "Видеть все чаты, добавлять и удалять проекты",
-      capabilityHostSettingsCollaborator: "Менять настройки хоста или устанавливать плагины",
-      capabilityHostSettingsOwner: "Менять настройки хоста и устанавливать плагины",
+      capabilityHostSettingsCollaborator: "Менять настройки хоста",
+      capabilityHostSettingsOwner: "Менять настройки хоста",
       capabilityManagePeopleCollaborator:
         "Приглашать или удалять аккаунты, а также входить со второго устройства",
       capabilityManagePeopleOwner:
@@ -2406,11 +2405,11 @@ export const ru: TranslationResources = {
       nameTooLong: "Не более {{max}} символов",
       relayOff: "Ретрансляция отключена на этом хосте",
       noAddress: "У этого хоста нет адреса для передачи",
-      shareHint: "Отсканируйте это в Paseo или откройте ссылку",
-      shareHintNamed: "{{name}} может отсканировать это в Paseo или открыть ссылку",
-      shareHintAddress: "Отсканируйте это в Paseo или вставьте ссылку в «Добавить хост»",
+      shareHint: "Отсканируйте это в BySpace или откройте ссылку",
+      shareHintNamed: "{{name}} может отсканировать это в BySpace или открыть ссылку",
+      shareHintAddress: "Отсканируйте это в BySpace или вставьте ссылку в «Добавить хост»",
       shareHintAddressNamed:
-        "{{name}} может отсканировать это в Paseo или вставить ссылку в «Добавить хост»",
+        "{{name}} может отсканировать это в BySpace или вставить ссылку в «Добавить хост»",
       expiresMinutes: "Одноразовое · Истекает через {{count}} мин",
       expiresHours: "Одноразовое · Истекает через {{count}} ч",
       expiresDays: "Одноразовое · Истекает через {{count}} д",
@@ -2444,7 +2443,7 @@ export const ru: TranslationResources = {
       passwordNotSetHint: "Подключиться может любой, кому доступен этот хост",
       passwordOn: "Включён",
       passwordSetHint: "Требуется для удалённых подключений",
-      passwordEnvHint: "Задан через PASEO_PASSWORD",
+      passwordEnvHint: "Задан через BYSPACE_PASSWORD",
       yourAccountTitle: "Ваш аккаунт",
       sharedTitle: "Аккаунты",
       enableLabel: "Управление доступом",
@@ -2522,7 +2521,7 @@ export const ru: TranslationResources = {
       signedInAs: "Вход выполнен как {{name}}",
       usesHostPassword: "Использует пароль хоста",
       inviteVersion:
-        "Чтобы использовать приглашение, устройствам нужен Paseo {{version}} или новее.",
+        "Чтобы использовать приглашение, устройствам нужен BySpace {{version}} или новее.",
       clientsLoading: "Проверяем, кто подключён...",
       clientsUnavailable:
         "Не удалось загрузить список подключённых устройств. Некоторые устройства могут быть отключены.",
@@ -2677,10 +2676,10 @@ export const ru: TranslationResources = {
       description: "Сохранённый пароль был отклонён этим хостом.",
     },
     updateRequired: {
-      title: "Обновите Paseo для подключения",
-      incompatibleDescription: "Для этого хоста требуется более новая версия Paseo.",
+      title: "Обновите BySpace для подключения",
+      incompatibleDescription: "Для этого хоста требуется более новая версия BySpace.",
       unsupportedAuthDescription:
-        "Этот хост требует способ входа, который не поддерживается этой версией Paseo.",
+        "Этот хост требует способ входа, который не поддерживается этой версией BySpace.",
     },
     pairingRequired: {
       title: "Требуется приглашение",
@@ -2774,7 +2773,7 @@ export const ru: TranslationResources = {
       keyChanged: {
         title: "Идентификатор хоста изменился",
         description:
-          "Эта ссылка использует тот же ID хоста, что и «{{label}}», но другой ключ шифрования. Так бывает, если вы сбросили Paseo на этой машине, или если кто-то пытается выдать себя за ваш хост.",
+          "Эта ссылка использует тот же ID хоста, что и «{{label}}», но другой ключ шифрования. Так бывает, если вы сбросили BySpace на этой машине, или если кто-то пытается выдать себя за ваш хост.",
         passwordNote:
           "Замена удалит сохранённый пароль этого хоста. Продолжайте, только если вы сами сбросили этот хост.",
         savedKeyLabel: "Сохранённый ключ",
@@ -2837,7 +2836,7 @@ export const ru: TranslationResources = {
         failedToConnect: "Не удалось подключиться к {{endpoint}}.",
         noAdditionalDetails: "{{detail}}",
         timedOut: "Время подключения истекло. Проверьте адрес хоста, порт и сеть.",
-        refused: "В подключении отказано. Проверьте, запущен ли Paseo по этому адресу.",
+        refused: "В подключении отказано. Проверьте, запущен ли BySpace по этому адресу.",
         hostNotFound: "Хост не найден. Проверьте имя хоста и повторите попытку.",
         hostUnreachable: "Хост недоступен. Проверьте сеть и брандмауэр.",
         tlsError: "Ошибка TLS. Отключите SSL, если перед этим хостом не настроен HTTPS.",
@@ -2848,7 +2847,7 @@ export const ru: TranslationResources = {
     },
     remoteSsh: {
       title: "Удалённый SSH",
-      helper: "Подключитесь к демону Paseo на удалённом хосте.",
+      helper: "Подключитесь к демону BySpace на удалённом хосте.",
       fields: {
         target: "Хост SSH",
         password: "Пароль хоста",
@@ -2909,7 +2908,7 @@ export const ru: TranslationResources = {
       enableDescription:
         "Ретранслятор позволяет этому устройству подключаться откуда угодно. Трафик защищён сквозным шифрованием.",
       relayDocs: "Как работает ретранслятор",
-      relayDocsAccessibility: "Узнать, как работает ретранслятор Paseo",
+      relayDocsAccessibility: "Узнать, как работает ретранслятор BySpace",
       enableRelay: "Включить ретранслятор",
       enablingRelay: "Включение ретранслятора...",
       notNow: "Не сейчас",
@@ -2917,9 +2916,9 @@ export const ru: TranslationResources = {
         "Без ретранслятора подключайтесь напрямую через TCP, Tailscale или другую VPN. QR-код создаваться не будет.",
       tailscaleDocs: "Настроить Tailscale",
       tailscaleDocsAccessibility: "Узнать, как подключиться через Tailscale",
-      updateRequired: "Обновите хост, чтобы включить ретранслятор из Paseo Desktop.",
+      updateRequired: "Обновите хост, чтобы включить ретранслятор из BySpace Desktop.",
       unavailable: "Ссылка для подключения недоступна.",
-      hint: "Отсканируйте этот QR-код с помощью Paseo на телефоне или скопируйте ссылку ниже.",
+      hint: "Отсканируйте этот QR-код с помощью BySpace на телефоне или скопируйте ссылку ниже.",
       securityWarning:
         "Обращайтесь с этой ссылкой как с паролем. Любой, у кого она есть, может получить доступ к этому хосту.",
       passwordProtected:
@@ -2957,7 +2956,7 @@ export const ru: TranslationResources = {
   serviceUrl: {
     title: "Открыть URL сервиса",
     message: "Открыть {{url}}?",
-    inPaseo: "В Paseo",
+    inPaseo: "В BySpace",
     externalBrowser: "Внешний браузер",
     dontAskAgain: "Больше не спрашивать",
   },
@@ -3015,7 +3014,7 @@ export const ru: TranslationResources = {
         alwaysUseFilename: "Всегда использовать для {{filename}}",
         option: "{{title}} — {{owner}}",
         builtin: {
-          owner: "Paseo",
+          owner: "BySpace",
           markdown: "Markdown",
           html: "HTML",
           image: "Изображение",
@@ -3114,8 +3113,8 @@ export const ru: TranslationResources = {
       other: "использованы другие инструменты ({{count}})",
     },
     paseoCalls: {
-      one: "выполнен {{count}} вызов Paseo",
-      other: "выполнены вызовы Paseo ({{count}})",
+      one: "выполнен {{count}} вызов BySpace",
+      other: "выполнены вызовы BySpace ({{count}})",
     },
     and: "и",
   },
@@ -3283,7 +3282,7 @@ export const ru: TranslationResources = {
     clientHosts: {
       routesTitle: "Как подключается это устройство",
       routesInfo:
-        "Сохранённые маршруты, по которым это устройство подключается к хосту. Paseo выбирает самый быстрый.",
+        "Сохранённые маршруты, по которым это устройство подключается к хосту. BySpace выбирает самый быстрый.",
       addRoute: "Добавить маршрут",
       activeRoute: "Активный",
     },
@@ -3337,15 +3336,14 @@ export const ru: TranslationResources = {
       askAgain: "Спросить снова",
       askAgainFor: "Спросить снова для {{label}}",
       unavailable: "Нет на подключённых хостах",
-      empty: "Панели файлов появятся здесь, когда плагин добавит их",
+      empty: "Нет доступных файловых панелей",
     },
     notifications: {
       title: "Уведомления",
       enabled: {
         label: "Включить уведомления",
-        description: "Получать уведомления от агентов, терминалов и плагинов на этом устройстве",
-        pausedDescription:
-          "Все уведомления, включая уведомления от плагинов, приостановлены на этом устройстве",
+        description: "Получать уведомления от агентов и терминалов на этом устройстве",
+        pausedDescription: "Все уведомления приостановлены на этом устройстве",
       },
       hidePreviews: {
         label: "Скрывать предпросмотр уведомлений",
@@ -3375,14 +3373,6 @@ export const ru: TranslationResources = {
           description: "Когда команда в терминале завершается",
         },
       },
-      plugins: {
-        title: "Плагины",
-        enabled: {
-          label: "Уведомления плагинов",
-          description: "Разрешить установленным плагинам отправлять уведомления",
-        },
-        empty: "Установленные плагины появятся здесь, чтобы вы могли отключать их по отдельности",
-      },
       legacyHostTitle: "Обновите хост для настроек push-уведомлений",
       legacyHostHint:
         "Обновите подключённые хосты для синхронизации настроек push-уведомлений с этого устройства",
@@ -3402,7 +3392,7 @@ export const ru: TranslationResources = {
       send: "Отправить",
       sending: "Отправка...",
       sentTitle: "Тестовое уведомление отправлено",
-      sentDescription: "Paseo передал уведомление операционной системе.",
+      sentDescription: "BySpace передал уведомление операционной системе.",
       sendFailedTitle: "Не удалось отправить тестовое уведомление",
     },
     hostSections: {
@@ -3417,23 +3407,21 @@ export const ru: TranslationResources = {
       providers: "Провайдеры",
       usage: "Использование",
       terminals: "Терминалы",
-      plugins: "Плагины",
       host: "Обзор",
       daemon: "Демон",
     },
-    plugins: pluginSettings.ru,
     metadataGeneration: {
       title: "Генерация метаданных",
       description:
-        "Выберите модель и инструкции, которые Paseo будет использовать для названий рабочих пространств и веток, сообщений коммитов и черновиков PR",
+        "Выберите модель и инструкции, которые BySpace будет использовать для названий рабочих пространств и веток, сообщений коммитов и черновиков PR",
       selection: "Выбор модели",
       automatic: "Автоматически",
       preferred: "Вручную",
-      automaticHint: "Paseo выбирает быструю доступную модель",
-      preferredHint: "Выберите модель, которую использует Paseo",
+      automaticHint: "BySpace выбирает быструю доступную модель",
+      preferredHint: "Выберите модель, которую использует BySpace",
       model: "Модель",
       modelHint:
-        "Используется только эта модель. Если она не сработает, Paseo не будет пробовать другую модель",
+        "Используется только эта модель. Если она не сработает, BySpace не будет пробовать другую модель",
       instructions: "Инструкции",
       instructionsHint: "Применяются ко всем метаданным, создаваемым на этом хосте",
       instructionsPlaceholder:
@@ -3534,15 +3522,6 @@ export const ru: TranslationResources = {
         description: "Открыть приветственное руководство снова",
         action: "Показать",
       },
-      pluginExecutionBypass: {
-        label: "Запускать плагины без запроса",
-        description:
-          "Любой подключённый хост может выполнять код плагинов в Paseo и обращаться к другим вашим хостам",
-        confirmTitle: "Запускать плагины без запроса?",
-        confirmMessage:
-          "Любой подключённый хост может выполнять код плагинов в Paseo и обращаться к другим подключённым хостам. Включайте эту настройку, только если доверяете каждому хосту, к которому подключаетесь.",
-        confirmAction: "Включить",
-      },
       externalAppLinks: {
         label: "Ссылки на внешние приложения",
         empty: "Спрашивать перед открытием ссылок пользовательских приложений",
@@ -3619,7 +3598,7 @@ export const ru: TranslationResources = {
       serviceUrls: {
         options: {
           ask: "Спрашивать",
-          inApp: "В Paseo",
+          inApp: "В BySpace",
           external: "Внешний браузер",
         },
       },
@@ -3702,7 +3681,7 @@ export const ru: TranslationResources = {
         viewChanges: "Посмотреть изменения",
         confirmTitle: "Переключиться на Nightly?",
         confirmMessage:
-          "Новая сборка Nightly собирается из main в дни, когда он меняется. Что-то может сломаться. Выберите стабильный канал, если вы используете Paseo в повседневной работе.",
+          "Новая сборка Nightly собирается из main в дни, когда он меняется. Что-то может сломаться. Выберите стабильный канал, если вы используете BySpace в повседневной работе.",
         confirmLabel: "Использовать Nightly",
       },
       autoUpdate: {
@@ -3722,13 +3701,13 @@ export const ru: TranslationResources = {
         label: "Обновления приложения",
         readyToInstall: "Версия {{version}} готова к установке",
         downloadTitle: "Загрузить обновление настольного приложения",
-        downloadMessage: "Это загрузит и установит обновление Paseo на этом компьютере.",
+        downloadMessage: "Это загрузит и установит обновление BySpace на этом компьютере.",
         downloadConfirm: "Загрузить и установить",
         download: "Загрузить",
         downloadTo: "Загрузить {{version}}",
         downloading: "Загрузка...",
         installTitle: "Установить обновление настольного приложения",
-        installMessage: "Это обновит Paseo на этом компьютере.",
+        installMessage: "Это обновит BySpace на этом компьютере.",
         installConfirm: "Установить обновление",
         update: "Обновить",
         updateTo: "Обновить до {{version}}",
@@ -3922,7 +3901,7 @@ export const ru: TranslationResources = {
       commandLine: {
         title: "Командная строка",
         description: "Управляйте агентами и автоматизируйте их работу из терминала",
-        accessibilityLabel: "Установить Paseo CLI",
+        accessibilityLabel: "Установить BySpace CLI",
       },
     },
     permissions: {
@@ -4026,17 +4005,17 @@ export const ru: TranslationResources = {
       },
       skills: {
         sectionTitle: "Навыки",
-        title: "Навыки Paseo",
-        description: "Установить встроенные навыки справки, плагинов и оркестрации",
+        title: "Навыки BySpace",
+        description: "Установить встроенные навыки справки и оркестрации",
         docs: "Навыки",
         openDocs: "Открыть документацию по навыкам",
         unavailable: "Подключитесь к этому хосту, чтобы управлять навыками оркестрации",
         unsupported: "Обновите этот хост, чтобы управлять навыками оркестрации",
         updateAvailable: "Доступно обновление",
-        updateTitle: "Обновить навыки Paseo?",
-        uninstallTitle: "Удалить навыки Paseo?",
+        updateTitle: "Обновить навыки BySpace?",
+        uninstallTitle: "Удалить навыки BySpace?",
         uninstallMessage:
-          "Удаляет все навыки оркестрации Paseo из ~/.agents, ~/.claude, ~/.codex и ~/.gemini/config на этом хосте.",
+          "Удаляет все навыки оркестрации BySpace из ~/.agents, ~/.claude, ~/.codex и ~/.gemini/config на этом хосте.",
         choose: "Выбрать навыки",
         chooseAll: "Все навыки",
         chooseAllHint: "Устанавливать все встроенные навыки, включая добавленные позже.",
@@ -4068,7 +4047,6 @@ export const ru: TranslationResources = {
       tools: {
         instructionsTitle: "Инструкции",
         toolsTitle: "Инструменты агентов",
-        pluginNote: "Инструменты плагинов также зависят от переключателя «Включить инструменты»",
         updateHostForGroups: "Обновите этот хост, чтобы настраивать отдельные группы инструментов",
         groups: {
           orchestration: {
@@ -4085,7 +4063,7 @@ export const ru: TranslationResources = {
           },
           browser: {
             title: "Браузер",
-            hint: "Управление вкладками браузера Paseo, включая авторизованные сессии. Включайте только для доверенных агентов.",
+            hint: "Управление вкладками браузера BySpace, включая авторизованные сессии. Включайте только для доверенных агентов.",
           },
         },
       },
@@ -4094,13 +4072,13 @@ export const ru: TranslationResources = {
         unavailable: "Подключитесь к этому хосту, чтобы управлять оркестрацией.",
         enableTools: {
           title: "Включить инструменты",
-          hint: "Позволяет Paseo и плагинам предоставлять агентам инструменты.",
+          hint: "Позволяет BySpace предоставлять агентам инструменты.",
           accessibilityLabel: "Включить инструменты",
           updateFailed: "Не удалось обновить инструменты.",
         },
         defaultSystemPrompt: {
           title: "Системный промпт по умолчанию",
-          hint: "Сообщает агентам, что они работают в Paseo и какие функции Paseo включены",
+          hint: "Сообщает агентам, что они работают в BySpace и какие функции BySpace включены",
         },
         systemPrompt: {
           title: "Системный промпт",
@@ -4134,7 +4112,7 @@ export const ru: TranslationResources = {
         archiveAfterMerge: {
           label: "Архивировать рабочие пространства после слияния PR",
           description:
-            "Автоматически архивировать рабочие пространства Paseo без незафиксированных изменений после слияния их pull request",
+            "Автоматически архивировать рабочие пространства BySpace без незафиксированных изменений после слияния их pull request",
         },
         unavailable: "Подключитесь к этому хосту, чтобы управлять рабочими пространствами",
       },
@@ -4248,7 +4226,7 @@ export const ru: TranslationResources = {
           restarting: "Перезапуск...",
           unableToReconnectTitle: "Не удалось переподключиться",
           unableToReconnectMessage:
-            "Хост {{name}} не вернулся в сеть. Проверьте, запущен ли Paseo на этой машине.",
+            "Хост {{name}} не вернулся в сеть. Проверьте, запущен ли BySpace на этой машине.",
           unavailableTitle: "Хост недоступен",
           unavailableMessage:
             "Этот хост не подключён. Дождитесь его появления в сети перед перезапуском.",
@@ -4265,7 +4243,7 @@ export const ru: TranslationResources = {
         },
         update: {
           desktopManagedHint:
-            "Этот демон управляется Paseo Desktop. Обновите Paseo Desktop на хосте.",
+            "Этот демон управляется BySpace Desktop. Обновите BySpace Desktop на хосте.",
           title: "Обновить демон",
           hint: "Обновить демон до последней версии и перезапустить его",
           confirm: "Обновить",
@@ -4279,7 +4257,7 @@ export const ru: TranslationResources = {
           phaseComplete: "Обновление завершено. Перезапуск...",
           unableToReconnectTitle: "Не удалось переподключиться",
           unableToReconnectMessage:
-            "Хост {{name}} не вернулся в сеть после обновления. Проверьте, запущен ли Paseo на этой машине.",
+            "Хост {{name}} не вернулся в сеть после обновления. Проверьте, запущен ли BySpace на этой машине.",
           unavailableTitle: "Хост недоступен",
           unavailableMessage:
             "Этот хост не подключён. Дождитесь его появления в сети перед обновлением.",
@@ -4369,12 +4347,12 @@ export const ru: TranslationResources = {
         defaultMode: "По умолчанию",
         managedMode: "Управляемая",
         customMode: "Своя",
-        managedHint: "Paseo управляет этой папкой и удаляет её вместе с провайдером.",
+        managedHint: "BySpace управляет этой папкой и удаляет её вместе с провайдером.",
         folderPath: "Путь к папке",
         copyField: "Копировать {{label}}",
-        customHint: "Папки за пределами папки под управлением Paseo сохраняются.",
+        customHint: "Папки за пределами папки под управлением BySpace сохраняются.",
         removeDirectory:
-          "Удаляет провайдера, его сохранённые ключи и все папки, которыми Paseo управляет для него. Остальные папки сохраняются.",
+          "Удаляет провайдера, его сохранённые ключи и все папки, которыми BySpace управляет для него. Остальные папки сохраняются.",
         signInTitle: "Вход из терминала",
         command: "команда",
         copySignInCommand: "Копировать команду входа",
@@ -4503,13 +4481,13 @@ export const ru: TranslationResources = {
         savedToast: "Проект обновлён",
       },
       readFailures: {
-        invalidTitle: "Не удалось разобрать paseo.json",
+        invalidTitle: "Не удалось разобрать byspace.json",
         invalidDescription: "Исправьте файл на диске, затем загрузите его заново.",
         missingTitle: "У этого хоста нет этого проекта",
         missingSingleHost: "У выбранного хоста нет записей об этом проекте.",
-        transportTitle: "Не удалось загрузить paseo.json.",
+        transportTitle: "Не удалось загрузить byspace.json.",
         transportFallback: "Хост не ответил.",
-        failedTitle: "Не удалось загрузить paseo.json.",
+        failedTitle: "Не удалось загрузить byspace.json.",
         failedDescription: "Загрузите данные заново, чтобы повторить попытку.",
       },
       worktree: {
@@ -4520,7 +4498,7 @@ export const ru: TranslationResources = {
           "Дополнительную информацию и переменные среды, доступные для этих команд, см. в документации.",
         setup: "Настройка",
         setupAccessibility: "Команды настройки worktree",
-        uncommittedTitle: "Закоммитьте изменения в paseo.json",
+        uncommittedTitle: "Закоммитьте изменения в byspace.json",
         uncommittedDescription:
           "Новые worktree используют скрипт настройки из выбранной базовой ветки.",
         teardown: "Удаление",
@@ -4545,7 +4523,7 @@ export const ru: TranslationResources = {
         newScript: "Новый скрипт",
         editScript: "Изменить {{name}}",
         runAsService: "Запускать как сервис",
-        serviceHint: "Paseo управляет процессом и назначает порт через переменную $PASEO_PORT.",
+        serviceHint: "BySpace управляет процессом и назначает порт через переменную $BYSPACE_PORT.",
         actions: {
           add: "Добавить скрипт",
           edit: "Редактировать",
@@ -4554,7 +4532,7 @@ export const ru: TranslationResources = {
       },
       metadata: {
         title: "Генерация метаданных",
-        info: "Инструкции для этого проекта, добавляемые в промпты ИИ, с помощью которых Paseo генерирует метаданные. Используйте их, чтобы соблюдать принятые в команде правила именования веток, оформления коммитов и формата PR.",
+        info: "Инструкции для этого проекта, добавляемые в промпты ИИ, с помощью которых BySpace генерирует метаданные. Используйте их, чтобы соблюдать принятые в команде правила именования веток, оформления коммитов и формата PR.",
         branchName: "Названия веток",
         branchNamePlaceholder:
           "Добавляйте к веткам префиксы feat/ или fix/, а к личным веткам — mb/",
@@ -4566,9 +4544,9 @@ export const ru: TranslationResources = {
       },
       writeFailures: {
         staleTitle: "Конфигурация изменена на диске",
-        staleDescription: "Перед сохранением загрузите с диска последнюю версию paseo.json.",
-        failedTitle: "Не удалось сохранить paseo.json.",
-        failedDescription: "Повторите попытку или загрузите с диска последнюю версию paseo.json.",
+        staleDescription: "Перед сохранением загрузите с диска последнюю версию byspace.json.",
+        failedTitle: "Не удалось сохранить byspace.json.",
+        failedDescription: "Повторите попытку или загрузите с диска последнюю версию byspace.json.",
       },
       actions: {
         reload: "Загрузить заново",
@@ -4579,7 +4557,7 @@ export const ru: TranslationResources = {
         cancel: "Отмена",
       },
       dangerZone: "Опасная зона",
-      removeHint: "Удаляет проект из Paseo, не затрагивая файлы на диске",
+      removeHint: "Удаляет проект из BySpace, не затрагивая файлы на диске",
       discardTitle: "Отменить изменения?",
       discardMessage: "В этом проекте есть несохранённые изменения.",
       discardConfirm: "Отменить",

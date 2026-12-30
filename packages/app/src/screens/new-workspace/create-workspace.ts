@@ -1,7 +1,7 @@
 import type {
   CreateWorkspaceRequestOptions,
   DaemonClient,
-} from "@getpaseo/client/internal/daemon-client";
+} from "@byspace/client/internal/daemon-client";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type {
   AgentAttachment,

@@ -11,7 +11,7 @@ import Paperclip from "lucide-react-native/icons/paperclip";
 import Pause from "lucide-react-native/icons/pause";
 import Pencil from "lucide-react-native/icons/pencil";
 import X from "lucide-react-native/icons/x";
-import type { PaseoAgentQueueItem } from "@getpaseo/client";
+import type { BySpaceAgentQueueItem } from "@byspace/client";
 import { useAgentQueue } from "@/agent-queue";
 import { Button } from "@/components/ui/button";
 import { mutedIconColorMapping } from "@/components/ui/icon-button-chrome";
@@ -174,7 +174,7 @@ function LineIcon({ children }: { children: ReactNode }): ReactElement {
   return <View style={styles.lineIcon}>{children}</View>;
 }
 
-function selectSenderTitles(items: readonly PaseoAgentQueueItem[], hostId: string) {
+function selectSenderTitles(items: readonly BySpaceAgentQueueItem[], hostId: string) {
   return (state: ReturnType<typeof useSessionStore.getState>): Record<string, string> => {
     const titles: Record<string, string> = {};
     for (const { sender } of items) {

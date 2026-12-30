@@ -65,7 +65,7 @@ import { useDictation } from "@/hooks/use-dictation";
 import { hasFinePointer } from "@/hooks/pointer-capabilities";
 import { DictationOverlay } from "@/components/dictation-controls";
 import { RealtimeVoiceOverlay } from "@/components/realtime-voice-overlay";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { useSessionStore } from "@/stores/session-store";
 import { useVoiceOptional } from "@/contexts/voice-context";
 import { useToast } from "@/contexts/toast-context";
@@ -1092,7 +1092,7 @@ function isDictationProcessing(status: DictationStatus): boolean {
 // Kept as a leaf component so MessageInput does not subscribe to ActionScope's
 // enclosing-scope context and re-render on composer scope mount/activation.
 function ActiveDictationScope(): null {
-  useActionScope("paseo.dictation", { active: true });
+  useActionScope("byspace.dictation", { active: true });
   return null;
 }
 
@@ -1335,9 +1335,9 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const discGlyphSize = TOOLBAR_DISC_GLYPH_SIZES[controlSizing];
     const toast = useToast();
     const voice = useVoiceOptional();
-    const voiceMuteToggleKeys = useShortcutKeys("paseo.message-input.voice-mute-toggle");
-    const dictationToggleKeys = useShortcutKeys("paseo.message-input.dictation-toggle");
-    const focusInputKeys = useShortcutKeys("paseo.message-input.focus");
+    const voiceMuteToggleKeys = useShortcutKeys("byspace.message-input.voice-mute-toggle");
+    const dictationToggleKeys = useShortcutKeys("byspace.message-input.dictation-toggle");
+    const focusInputKeys = useShortcutKeys("byspace.message-input.focus");
     const layoutDeferral = useLayoutCommitDeferral();
     const [isInputFocused, setSessionInputFocused] = useKeyedState(editingSession, false);
     useKeyboardFocusSurface("message-input", isInputFocused && isPaneFocused);

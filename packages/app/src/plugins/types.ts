@@ -1,5 +1,5 @@
 import type { PluginText } from "@getpaseo/plugin/client";
-import type { PaseoApi } from "@getpaseo/client";
+import type { BySpaceApi } from "@byspace/client";
 import type { QueryClient } from "@tanstack/react-query";
 import type { PluginRequirements } from "@getpaseo/protocol/messages";
 import type { PluginMarkdownMatcher } from "./markdown-matchers/contribution";
@@ -134,7 +134,7 @@ export interface InstalledPlugin extends EvaluatedPlugin {
   locale: string;
   i18n: import("@getpaseo/plugin/client/host").PluginTranslationRuntime;
   /** The plugin's one Paseo client, `usePaseo()` in every surface; disposed at teardown. */
-  paseo: PaseoApi;
+  paseo: BySpaceApi;
   /** Calls one of the plugin's server RPC methods on its host. */
   invoke(method: string, input: unknown): Promise<unknown>;
   /** Subscribes to one of the plugin's server subscriptions; released with the lifetime. */

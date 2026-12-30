@@ -217,7 +217,7 @@ async function runArchiveFinished(
     }
   }
 
-  // Dispatch both Paseo and provider batches synchronously in the same frame so all finished
+  // Dispatch both BySpace and provider batches synchronously in the same frame so all finished
   // rows clear optimistically together, then await settlement in parallel.
   const paseoFailures = new Map<string, unknown>();
   if (eligiblePaseoAddresses.length > 0) {

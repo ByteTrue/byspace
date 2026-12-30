@@ -40,4 +40,4 @@ export function pluginIdOfAction(actionId: string): string | null {
 }
 
 /** The scope every mounted plugin surface activates, so its handlers follow its focus. */
-export const PLUGIN_SURFACE_SCOPE = "paseo.plugin-surface";
+export const PLUGIN_SURFACE_SCOPE = "byspace.plugin-surface";

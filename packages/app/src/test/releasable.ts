@@ -1,4 +1,4 @@
-import type { OwnedSubscription } from "@getpaseo/client";
+import type { OwnedSubscription } from "@byspace/client";
 
 /** The `release` and `closed` of a fake subscription: teardown runs once, then `closed` settles. */
 export function releasable(

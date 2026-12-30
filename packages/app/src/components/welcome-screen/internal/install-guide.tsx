@@ -3,9 +3,9 @@ import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import Download from "lucide-react-native/icons/download";
 import Monitor from "lucide-react-native/icons/monitor";
+import Terminal from "lucide-react-native/icons/square-terminal";
 import { StyleSheet } from "react-native-unistyles";
 import { DockerIcon } from "@/components/icons/docker-icon";
-import { NpmIcon } from "@/components/icons/npm-icon";
 import { Button } from "@/components/ui/button";
 import { ExternalLink } from "@/components/ui/external-link";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -25,15 +25,19 @@ function MonitorIcon({ color, size }: { color: string; size: number }) {
   return <Monitor color={color} size={size} />;
 }
 
-const METHOD_ICONS = { npm: NpmIcon, docker: DockerIcon, desktop: MonitorIcon };
+function TerminalIcon({ color, size }: { color: string; size: number }) {
+  return <Terminal color={color} size={size} />;
+}
 
-/** How to get Paseo running on a computer: one tab per way to install it. */
+const METHOD_ICONS = { npm: TerminalIcon, docker: DockerIcon, desktop: MonitorIcon };
+
+/** How to get BySpace running on a computer: one tab per way to install it. */
 export function InstallGuide() {
   const { t } = useTranslation();
   const [selected, setSelected] = useState<InstallMethod>("npm");
   const options = useMemo(() => {
     const labels: Record<InstallMethod, string> = {
-      npm: "npm",
+      npm: "CLI",
       docker: "Docker",
       desktop: t("onboarding.install.desktop.label"),
     };

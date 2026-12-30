@@ -187,7 +187,7 @@ export function createExternalProtocolPolicy<TContext = undefined>({
       if (classified.kind === "web") {
         return true;
       }
-      // Internal `paseo:` links are routed in-app, never authorized as OS external links.
+      // Internal `byspace:` links are routed in-app, never authorized as OS external links.
       if (classified.kind !== "external-protocol") {
         return false;
       }

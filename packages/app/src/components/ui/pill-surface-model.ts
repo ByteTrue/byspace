@@ -21,8 +21,8 @@ export function resolvePillMaterial(isLiquidGlassAvailable: boolean): PillMateri
 }
 
 /**
- * Maps Paseo's active theme onto explicit Liquid Glass props. Always emits `"light"` or `"dark"`
- * (never `"auto"`) so glass stays synchronized with Paseo's theme across live OS appearance flips.
+ * Maps BySpace's active theme onto explicit Liquid Glass props. Always emits `"light"` or `"dark"`
+ * (never `"auto"`) so glass stays synchronized with BySpace's theme across live OS appearance flips.
  */
 export function pillGlassThemeProps(theme: Theme, tone: PillTone): PillGlassThemeProps {
   return {

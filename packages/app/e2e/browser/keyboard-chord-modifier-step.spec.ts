@@ -4,7 +4,7 @@ import { gotoAppShell } from "../support/helpers/app";
 import { closeCommandCenter, openCommandCenter } from "../support/helpers/command-center";
 
 // Where Settings → Keyboard shortcuts persists a rebound shortcut.
-const OVERRIDE_STORAGE_KEY = "@paseo:keyboard-shortcut-overrides";
+const OVERRIDE_STORAGE_KEY = "@byspace:keyboard-shortcut-overrides";
 const COMMAND_CENTER_BINDINGS = [
   "command-center-toggle-cmd-k-mac",
   "command-center-toggle-ctrl-k-non-mac",

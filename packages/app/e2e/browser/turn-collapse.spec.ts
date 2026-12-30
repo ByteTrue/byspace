@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import path from "node:path";
 import {
   expectTimelinePromptVisible,
@@ -38,7 +38,7 @@ type ChatDisplay = "full" | "collapseToolCalls" | "collapseTurns";
 
 async function useChatDisplay(page: Page, chatDisplay: ChatDisplay): Promise<void> {
   await page.addInitScript((value) => {
-    localStorage.setItem("@paseo:app-settings", JSON.stringify({ chatDisplay: value }));
+    localStorage.setItem("@byspace:app-settings", JSON.stringify({ chatDisplay: value }));
   }, chatDisplay);
 }
 
@@ -213,7 +213,7 @@ export default function contribute(client) {
 
 test("received messages show their sender and open that agent", async ({ page }) => {
   await page.addInitScript(() =>
-    localStorage.setItem("@paseo:app-settings", JSON.stringify({ theme: "dark" })),
+    localStorage.setItem("@byspace:app-settings", JSON.stringify({ theme: "dark" })),
   );
   const recipient = await seedMockAgentWorkspace({
     repoPrefix: "sender-attribution-",
@@ -250,7 +250,7 @@ test("received messages show their sender and open that agent", async ({ page })
   }
 });
 
-/** Calls a Paseo MCP tool as `callerAgentId`, the way that agent's provider would. */
+/** Calls a BySpace MCP tool as `callerAgentId`, the way that agent's provider would. */
 async function callPaseoToolAs(
   callerAgentId: string,
   name: string,
@@ -530,7 +530,7 @@ test("reasoning follows Expand thinking when opening its turn", async ({ page })
   await page.addInitScript(() => {
     const initialSettings = { autoExpandReasoning: false, chatDisplay: "collapseToolCalls" };
     localStorage.setItem(
-      "@paseo:app-settings",
+      "@byspace:app-settings",
       sessionStorage.getItem("e2e-thinking-display") ?? JSON.stringify(initialSettings),
     );
   });

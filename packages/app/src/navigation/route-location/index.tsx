@@ -59,7 +59,7 @@ const RouteLocationContext = createContext<RouteLocationStore>(EMPTY_ROUTE_LOCAT
 
 export interface AppChromeRouteSlice {
   readonly routeServerId: string | null;
-  /** A screen for every host, such as New workspace, Schedules or Plugins. */
+  /** A screen for every host, such as New workspace, Schedules. */
   readonly isAppWide: boolean;
   readonly isSettings: boolean;
 }
@@ -75,7 +75,7 @@ function areAppChromeRouteSlicesEqual(a: AppChromeRouteSlice, b: AppChromeRouteS
 function selectAppChromeRouteSlice(location: RouteLocation): AppChromeRouteSlice {
   return {
     routeServerId: location.routeServerId,
-    isAppWide: location.isNewWorkspaceRoute || location.isSchedulesRoute || location.isPluginsRoute,
+    isAppWide: location.isNewWorkspaceRoute || location.isSchedulesRoute,
     isSettings: location.isSettingsRoute,
   };
 }
@@ -94,10 +94,6 @@ function selectIsSettingsRootRoute(location: RouteLocation): boolean {
 
 function selectIsSchedulesRoute(location: RouteLocation): boolean {
   return location.isSchedulesRoute;
-}
-
-function selectIsPluginsRoute(location: RouteLocation): boolean {
-  return location.isPluginsRoute;
 }
 
 function selectRouteServerId(location: RouteLocation): string | null {
@@ -266,11 +262,6 @@ export function useIsSettingsRootRoute(): boolean {
 
 export function useIsSchedulesRoute(): boolean {
   return useRouteLocationSelector(selectIsSchedulesRoute);
-}
-
-/** The Plugins screen or any plugin's page. */
-export function useIsPluginsRoute(): boolean {
-  return useRouteLocationSelector(selectIsPluginsRoute);
 }
 
 export function useRouteHostId(): string | null {

@@ -526,7 +526,7 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
 // Dark tint definitions
 // ---------------------------------------------------------------------------
 
-// Paseo — subtle teal-green tint (default)
+// BySpace — subtle teal-green tint (default)
 const paseoDarkColors = buildDarkSemanticColors({
   surface0: "#181B1A",
   surface1: "#1E2120",
@@ -811,7 +811,7 @@ export const darkGhosttyTheme = buildDarkTheme(ghosttyDarkColors);
 export const darkNikusTheme = buildDarkTheme(nikusDarkColors);
 
 // Pure black — zero-luminance background with high-contrast surfaces. A control over the
-// workspace surface (`surface2` on `surface1`) steps by a contrast ratio of 1.12, the step Paseo
+// workspace surface (`surface2` on `surface1`) steps by a contrast ratio of 1.12, the step BySpace
 // dark has there; the old `#111111` gave half of it.
 const pureBlackDarkColors = buildDarkSemanticColors({
   surface0: "#000000",

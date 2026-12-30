@@ -11,9 +11,9 @@ import {
   settingsHost,
 } from "./settings";
 
-const REGISTRY_KEY = "@paseo:daemon-registry";
-const SEED_NONCE_KEY = "@paseo:e2e-seed-nonce";
-const DISABLE_DEFAULT_SEED_ONCE_KEY = "@paseo:e2e-disable-default-seed-once";
+const REGISTRY_KEY = "@byspace:daemon-registry";
+const SEED_NONCE_KEY = "@byspace:e2e-seed-nonce";
+const DISABLE_DEFAULT_SEED_ONCE_KEY = "@byspace:e2e-disable-default-seed-once";
 const UNREACHABLE_ENDPOINT = "127.0.0.1:59999";
 
 type SeededHost = ReturnType<typeof buildSeededHost>;

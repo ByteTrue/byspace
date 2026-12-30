@@ -993,7 +993,7 @@ export function BrowserPane({
       }
     };
     onRegistered();
-    webview.addEventListener("paseo-profile-registered", onRegistered);
+    webview.addEventListener("byspace-profile-registered", onRegistered);
     releaseResidentBrowserWebview(browserId, webview);
     if (isPresentedRef.current) {
       presentBrowserWebview(browserId, webview, host, clip, browserViewportRef.current);
@@ -1133,7 +1133,7 @@ export function BrowserPane({
     }
 
     return () => {
-      webview.removeEventListener("paseo-profile-registered", onRegistered);
+      webview.removeEventListener("byspace-profile-registered", onRegistered);
       sizeObserver?.disconnect();
       webview.removeEventListener("did-start-loading", handleStartLoading);
       webview.removeEventListener("did-stop-loading", handleStopLoading);

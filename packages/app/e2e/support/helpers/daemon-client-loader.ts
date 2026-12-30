@@ -8,14 +8,8 @@ import { createNodeWebSocketFactory, type NodeWebSocketFactory } from "./node-ws
 export async function loadDaemonClientConstructor<ClientConfig, ClientInstance>(): Promise<
   new (config: ClientConfig) => ClientInstance
 > {
-  const repoRoot = path.resolve(__dirname, "../../../../../");
-  const moduleUrl = pathToFileURL(
-    path.join(repoRoot, "packages/client/dist/daemon-client.js"),
-  ).href;
-  const mod = (await import(moduleUrl)) as {
-    DaemonClient: new (config: ClientConfig) => ClientInstance;
-  };
-  return mod.DaemonClient;
+  const { UpstreamFixtureClient } = await import("./upstream-fixture-client");
+  return UpstreamFixtureClient as unknown as new (config: ClientConfig) => ClientInstance;
 }
 
 interface E2EDaemonClientConfig {
@@ -28,7 +22,17 @@ interface E2EDaemonClientConfig {
 }
 
 function resolveDaemonWsUrl(port?: number): string {
-  return `ws://127.0.0.1:${port ?? getE2EDaemonPort()}/ws`;
+  const isolatedPort = port ?? Number(getE2EDaemonPort());
+  if (
+    !Number.isInteger(isolatedPort) ||
+    isolatedPort < 1 ||
+    isolatedPort > 65535 ||
+    isolatedPort === 6767 ||
+    isolatedPort === 6867
+  ) {
+    throw new Error("Use an isolated, non-default TCP port for upstream fixtures.");
+  }
+  return `ws://127.0.0.1:${isolatedPort}/ws`;
 }
 
 export interface ConnectDaemonClientOptions {

@@ -3,7 +3,7 @@ import { compareMatchClasses, type MatchClass } from "@getpaseo/protocol/search/
 import { onOnlineHostFeaturesChange } from "@/runtime/host-features";
 import type { SearchHit, SearchSource } from "@/search";
 import { useSessionStore } from "@/stores/session-store";
-import { ARCHIVE_HEAD_LIMIT } from "@getpaseo/client";
+import { ARCHIVE_HEAD_LIMIT } from "@byspace/client";
 import {
   onWorkspaceHeadsChange,
   readWorkspaceHead,

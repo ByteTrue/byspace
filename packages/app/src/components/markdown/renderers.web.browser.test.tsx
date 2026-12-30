@@ -119,9 +119,9 @@ it("keeps what the library forwards on a press-only link, apart from the navigat
   expect(FORWARDED_CLICKS).toEqual(["click"]);
 });
 
-it("rewrites navigable paseo:// links to in-app web routes on browser web and keeps custom app schemes", () => {
+it("rewrites navigable byspace:// links to in-app web routes on browser web and keeps custom app schemes", () => {
   const internalAnchor = renderAnchor({
-    url: "paseo://h/srv-1/agent/agent-2",
+    url: "byspace://h/srv-1/agent/agent-2",
     sourceType: "markdown",
   });
   expect(internalAnchor.getAttribute("href")).toBe("/h/srv-1/agent/agent-2");
@@ -136,11 +136,11 @@ it("rewrites navigable paseo:// links to in-app web routes on browser web and ke
 const BLOCKED_LINKS = [
   { url: "javascript:alert(1)", sourceType: "markdown" as const },
   { url: "ms-msdt:/id%20PCWDiagnostic", sourceType: "markdown" as const },
-  { url: "paseo://pair#offer=secret", sourceType: "markdown" as const },
-  { url: "paseo://app/chat", sourceType: "markdown" as const },
+  { url: "byspace://pair#offer=secret", sourceType: "markdown" as const },
+  { url: "byspace://app/chat", sourceType: "markdown" as const },
 ];
 
-it("renders blocked and unroutable paseo:// links as inert spans without an anchor", () => {
+it("renders blocked and unroutable byspace:// links as inert spans without an anchor", () => {
   if (!Link) {
     throw new Error("Expected a web link renderer");
   }
@@ -211,7 +211,7 @@ function renderMarkdownWithProviders(
     content = (
       <ForgeShorthandProvider
         forge="github"
-        remoteUrl="https://github.com/paseo-app/paseo.git"
+        remoteUrl="https://github.com/paseo-app/byspace.git"
         forgeWeb={TEST_FORGE_WEB}
       >
         {content}
@@ -242,14 +242,18 @@ describe("web Markdown link tooltips", () => {
   });
 
   it("shows destination URL tooltip on hover and keyboard focus for external aliased links", async () => {
-    renderMarkdownWithProviders("Read [Paseo Docs](https://paseo.sh/docs).");
+    renderMarkdownWithProviders(
+      "Read [Paseo Docs](https://github.com/ByteTrue/byspace/tree/HEAD/public-docs).",
+    );
 
     const link = page.getByRole("link", { name: "Paseo Docs", exact: true });
     const tooltip = page.getByRole("tooltip");
 
     await link.hover();
     await expect.element(tooltip, { timeout: 2000 }).toBeVisible();
-    await expect.element(tooltip).toHaveTextContent("https://paseo.sh/docs");
+    await expect
+      .element(tooltip)
+      .toHaveTextContent("https://github.com/ByteTrue/byspace/tree/HEAD/public-docs");
 
     await page.getByRole("button", { name: "Before" }).hover();
     await expect.element(tooltip).not.toBeInTheDocument();
@@ -258,23 +262,25 @@ describe("web Markdown link tooltips", () => {
     await userEvent.keyboard("{Tab}");
     await expect.element(link).toHaveFocus();
     await expect.element(tooltip).toBeVisible();
-    await expect.element(tooltip).toHaveTextContent("https://paseo.sh/docs");
+    await expect
+      .element(tooltip)
+      .toHaveTextContent("https://github.com/ByteTrue/byspace/tree/HEAD/public-docs");
 
     await userEvent.keyboard("{Tab}");
     await expect.element(page.getByRole("button", { name: "After" })).toHaveFocus();
     await expect.element(tooltip).not.toBeInTheDocument();
   });
 
-  it("shows destination tooltips for paseo:// and custom-scheme links", async () => {
+  it("shows destination tooltips for byspace:// and custom-scheme links", async () => {
     renderMarkdownWithProviders(
-      "Open [worker](paseo://h/srv-1/agent/agent-2) or [editor](vscode://file/tmp/a.ts).",
+      "Open [worker](byspace://h/srv-1/agent/agent-2) or [editor](vscode://file/tmp/a.ts).",
     );
 
     const tooltip = page.getByRole("tooltip");
 
     await page.getByRole("link", { name: "worker", exact: true }).hover();
     await expect.element(tooltip, { timeout: 2000 }).toBeVisible();
-    await expect.element(tooltip).toHaveTextContent("paseo://h/srv-1/agent/agent-2");
+    await expect.element(tooltip).toHaveTextContent("byspace://h/srv-1/agent/agent-2");
 
     await page.getByRole("button", { name: "Before" }).hover();
     await expect.element(tooltip).not.toBeInTheDocument();
@@ -370,7 +376,7 @@ describe("web Markdown link tooltips", () => {
 
   it("renders Markdown link titles in TooltipContent and strips native anchor title", async () => {
     renderMarkdownWithProviders(
-      'See [Docs](https://paseo.sh/docs "Official documentation"), [Same](https://paseo.sh/same "https://paseo.sh/same"), and [https://example.com](https://example.com "Titled bare URL").',
+      'See [Docs](https://github.com/ByteTrue/byspace/tree/HEAD/public-docs "Official documentation"), [Same](https://paseo.sh/same "https://paseo.sh/same"), and [https://example.com](https://example.com "Titled bare URL").',
     );
 
     const tooltip = page.getByRole("tooltip");
@@ -380,7 +386,9 @@ describe("web Markdown link tooltips", () => {
     await docsLink.hover();
     await expect.element(tooltip, { timeout: 2000 }).toBeVisible();
     await expect.element(tooltip).toHaveTextContent("Official documentation");
-    await expect.element(tooltip).toHaveTextContent("https://paseo.sh/docs");
+    await expect
+      .element(tooltip)
+      .toHaveTextContent("https://github.com/ByteTrue/byspace/tree/HEAD/public-docs");
 
     await page.getByRole("button", { name: "Before" }).hover();
     await expect.element(tooltip).not.toBeInTheDocument();

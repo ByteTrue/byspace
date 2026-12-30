@@ -1,5 +1,5 @@
-import { DaemonRpcError } from "@getpaseo/client";
-import { describeDaemonRpcError } from "@getpaseo/client/internal/daemon-client";
+import { DaemonRpcError } from "@byspace/client";
+import { describeDaemonRpcError } from "@byspace/client/internal/daemon-client";
 import { RELAY_ROUTE_ID_PATTERN } from "@getpaseo/protocol/connection-offer";
 import type { ServerInfoStatusPayload } from "@getpaseo/protocol/messages";
 import type { HostRuntimeSnapshot } from "@/runtime/host-runtime";
@@ -31,7 +31,7 @@ export function formatAppDiagnosticHeader(input: {
   isDesktopApp: boolean;
   hostCount: number;
 }): string {
-  return formatDiagnosticSection("Paseo app diagnostics", [
+  return formatDiagnosticSection("BySpace app diagnostics", [
     { label: "Collected at", value: new Date().toISOString() },
     { label: "App version", value: input.appVersion ?? "unknown" },
     { label: "Platform", value: input.platform },
@@ -123,7 +123,7 @@ const RELAY_ROUTE_ID_GLOBAL_PATTERN = new RegExp(
 
 export function redactAppDiagnosticReport(report: string, hosts: HostProfile[]): string {
   let redacted = report
-    .replace(/paseo:\/\/\S+/gi, "paseo://[redacted]")
+    .replace(/(?:byspace|paseo):\/\/\S+/gi, "byspace://[redacted]")
     .replace(/(#(?:offer|connect)=)[^\s"']+/gi, "$1[redacted]")
     .replace(RELAY_ROUTE_ID_GLOBAL_PATTERN, "rt-[redacted]")
     .replace(/\b(?:preimage|grant)\.v1\.[^\s"']+/gi, "[redacted]");

@@ -1,4 +1,4 @@
-import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -8,8 +8,6 @@ import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { i18n } from "@/i18n/i18next";
 import { PaneFocusProvider, PaneProvider } from "@/panels/pane-context";
 import { ensurePanelsRegistered } from "@/panels/register-panels";
-import { pluginExecutionApprovals } from "@/plugins/execution-approval";
-import { pluginRegistry } from "@/plugins/registry";
 import {
   getHostRuntimeStore,
   HostRuntimeStore,
@@ -22,7 +20,6 @@ import { workspaceRef } from "@/workspace/ref";
 import { newTabPanelRegistration } from "./new-tab-panel";
 import { testPane } from "@/test/pane";
 import { connectHostRuntime, createConnectedHostClient } from "@/test/connected-host";
-import { catalogFixture } from "@/plugins/catalog-fixture";
 
 vi.mock("expo-router", () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -80,7 +77,7 @@ const LAUNCHER_VALUE = {
   launch: noop,
 };
 
-describe("NewTabPanel spacing and plugin panel grouping", () => {
+describe("NewTabPanel spacing", () => {
   let root: Root;
   let host: HTMLDivElement;
   const createdRuntimeStores: HostRuntimeStore[] = [];
@@ -94,37 +91,11 @@ describe("NewTabPanel spacing and plugin panel grouping", () => {
     host.style.display = "flex";
     document.body.appendChild(host);
     root = createRoot(host);
-
-    pluginExecutionApprovals.setDecision(SERVER_ID, "launcher-plugin", "approved");
-    pluginRegistry.installCatalog(
-      SERVER_ID,
-      [
-        catalogFixture({
-          id: "launcher-plugin",
-          requirements: { paseo: ">=0.8.0" },
-          clientBundle: `(function() {
-            const Component = () => null;
-            return { default: function(client) {
-              client.addWorkspacePanel({
-                id: "decision",
-                title: "Decision",
-                icon: "Scale",
-                Component,
-              });
-              return function() {};
-            }};
-          })`,
-        }),
-      ],
-      { client: fakeDaemon, audio: { play: async () => 0 } },
-    );
   });
 
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
-    pluginRegistry.removeHost(SERVER_ID);
-    pluginExecutionApprovals.clearHost(SERVER_ID);
     useSessionStore.setState((state) => ({ ...state, sessions: {} }));
     for (const store of createdRuntimeStores.splice(0)) {
       store.syncHosts([]);
@@ -134,7 +105,7 @@ describe("NewTabPanel spacing and plugin panel grouping", () => {
     vi.unstubAllGlobals();
   });
 
-  it("places plugin workspace panels right after built-in tabs and keeps rail and header gaps uniform", () => {
+  it("shows only built-in tabs and keeps rail and header gaps uniform", () => {
     const queryClient = new QueryClient();
 
     act(() => {
@@ -163,7 +134,6 @@ describe("NewTabPanel spacing and plugin panel grouping", () => {
       "workspace-new-tab-terminal",
       "workspace-new-tab-diff",
       "workspace-new-tab-browser",
-      "workspace-new-tab-plugin:launcher-plugin:decision",
     ]);
 
     const box = (selector: string) => {
@@ -175,7 +145,6 @@ describe("NewTabPanel spacing and plugin panel grouping", () => {
     const agentBox = box('[data-testid="workspace-new-tab-agent"]');
     const terminalBox = box('[data-testid="workspace-new-tab-terminal"]');
     const browserBox = box('[data-testid="workspace-new-tab-browser"]');
-    const decisionBox = box('[data-testid="workspace-new-tab-plugin:launcher-plugin:decision"]');
     const firstProfileBox = box('[data-testid="workspace-new-tab-terminal-profile:claude"]');
     const profileLabel = Array.from(host.querySelectorAll("*")).find(
       (node) => node.children.length === 0 && node.textContent === "Terminal profiles",
@@ -184,8 +153,7 @@ describe("NewTabPanel spacing and plugin panel grouping", () => {
     const profileHeaderBox = profileLabel!.parentElement!.getBoundingClientRect();
 
     expect(Math.round(terminalBox.top - agentBox.bottom)).toBe(4);
-    expect(Math.round(decisionBox.top - browserBox.bottom)).toBe(4);
-    expect(Math.round(profileHeaderBox.top - decisionBox.bottom)).toBe(32);
+    expect(Math.round(profileHeaderBox.top - browserBox.bottom)).toBe(32);
     expect(Math.round(firstProfileBox.top - profileHeaderBox.bottom)).toBe(4);
   });
 

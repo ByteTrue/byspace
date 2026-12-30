@@ -282,7 +282,7 @@ describe("host settings section slugs", () => {
     expect(normalizeHostSectionSlug("usage")).toBe("usage");
     expect(normalizeHostSectionSlug("terminals")).toBe("terminals");
     expect(normalizeHostSectionSlug("connection")).toBe("connection");
-    expect(normalizeHostSectionSlug("plugins")).toBe("plugins");
+    expect(normalizeHostSectionSlug("plugins")).toBeNull();
     expect(normalizeHostSectionSlug("devices")).toBe("devices");
     expect(normalizeHostSectionSlug("daemon")).toBe("daemon");
   });

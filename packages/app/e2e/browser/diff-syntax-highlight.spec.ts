@@ -9,7 +9,7 @@ import {
 } from "../support/helpers/file-explorer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
-const APP_SETTINGS_KEY = "@paseo:app-settings";
+const APP_SETTINGS_KEY = "@byspace:app-settings";
 
 /** A `#rrggbb` theme color in the form the browser reports a computed color. */
 function cssColor(hex: string): string {
@@ -37,7 +37,7 @@ const DIFF_FIXTURE = [
   "--- a/README.md",
   "+++ b/README.md",
   "@@ -1,2 +1,2 @@",
-  " # Paseo",
+  " # BySpace",
   "-Old description",
   "+New description",
   "```",
