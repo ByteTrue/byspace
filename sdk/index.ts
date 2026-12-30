@@ -1,3 +1,6 @@
+import { createAgentClient } from "./agent.js";
+import type { AgentClient } from "./agent-types.js";
+export * from "./agent-types.js";
 import {
   DaemonConnection,
   describeHelloRejection,
@@ -18,6 +21,7 @@ export interface DaemonStatus {
 }
 
 export interface BySpaceClientOptions {
+  serverId?: string;
   url: string;
   password?: string;
   reconnect?: boolean;
@@ -26,6 +30,7 @@ export interface BySpaceClientOptions {
 export type ConnectionStatus = "idle" | "connecting" | "connected" | "disconnected";
 
 export interface BySpaceClient {
+  readonly agent: AgentClient;
   connect(): Promise<void>;
   getDaemonStatus(options?: DaemonStatusOptions): Promise<DaemonStatus>;
   subscribeConnectionStatus(listener: (status: ConnectionStatus) => void): () => void;
@@ -46,8 +51,14 @@ export class BySpaceClientError extends Error {
 const quiet = () => {};
 
 export function createBySpaceClient(options: BySpaceClientOptions): BySpaceClient {
+  if (
+    options.serverId !== undefined &&
+    (!options.serverId.trim() || options.serverId.trim() !== options.serverId)
+  )
+    throw new Error("Expected an exact Host ID");
   const connection = new DaemonConnection({
     url: options.url,
+    serverId: options.serverId,
     password: options.password,
     connectionId: globalThis.crypto.randomUUID(),
     reconnect: { enabled: options.reconnect ?? true },
@@ -57,6 +68,7 @@ export function createBySpaceClient(options: BySpaceClientOptions): BySpaceClien
   const subscriptions = new Set<() => void>();
 
   return {
+    agent: createAgentClient(connection, subscriptions),
     async connect() {
       try {
         await connection.connect();
