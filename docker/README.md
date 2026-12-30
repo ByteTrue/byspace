@@ -1,48 +1,26 @@
-# Paseo Docker Image
+# BySpace headless image
 
-This directory contains the official Paseo daemon image.
+Build from the repository root on a Linux host with Go (see go.mod), Node 22,
+npm, the Debian or Ubuntu ca-certificates package, and Docker with Compose v2.
+Use a clean checkout with the workspace dependencies installed. Node is needed
+only on the build host to export Expo. Regenerate after frontend changes.
 
-The image runs the daemon headless and serves the bundled web UI from the same HTTP origin. Start it, then open the daemon URL in a browser.
-
-```bash
-docker run -d --name paseo \
-  -p 6767:6767 \
-  -e PASEO_PASSWORD=change-me \
-  -v "$PWD/paseo-home:/home/paseo" \
-  -v "$PWD:/workspace" \
-  ghcr.io/getpaseo/paseo:latest
+```sh
+EXPO_OFFLINE=1 EXPO_NO_TELEMETRY=1 go generate ./internal/web
+docker/build.sh
+node docker/smoke.mjs
 ```
 
-Then open `http://localhost:6767`.
+The build script stages the static Go executable with its embedded Expo assets,
+license notices and public Mozilla trust roots. The Docker build runs offline.
+The smoke test uses a fresh Compose project, a random loopback port and a
+temporary named volume. It removes that project's resources when finished.
 
-The base image does not bundle agent CLIs. Extend it with the agents you use:
+By default the image is tagged `byspace:local` for the build host architecture.
+Set `GOARCH=arm64 BYSPACE_IMAGE=byspace:arm64` when cross-building from amd64.
+Run the smoke test on a matching Linux host with the same `BYSPACE_IMAGE`.
+The manual Docker verification workflow runs both architectures natively and
+does not publish images.
 
-```Dockerfile
-FROM ghcr.io/getpaseo/paseo:latest
-
-USER root
-RUN npm install -g @openai/codex @anthropic-ai/claude-code
-```
-
-See the [Docker documentation](https://paseo.sh/docs/server/docker) for Compose, reverse proxy, security, agent authentication, and troubleshooting notes.
-
-## Building locally and publishing
-
-```bash
-docker build -f docker/base/Dockerfile -t paseo:local .
-
-# Assert the source tree version while building:
-docker build --build-arg PASEO_VERSION=0.1.102 -t paseo:0.1.102 -f docker/base/Dockerfile .
-```
-
-The Docker workflow runs non-publishing checks on `main`. Stable `vX.Y.Z` tags publish both the version tag and `latest`. Beta tags publish only the exact prerelease tag and leave `latest` unchanged.
-
-To replace a Docker image in place without triggering desktop, APK, or EAS rebuilds from a `v*` tag push, dispatch the workflow manually from a ref whose `package.json` version matches `paseo_version` (`docker/base/Dockerfile` enforces an exact match):
-
-```bash
-gh workflow run docker.yml --ref vX.Y.Z-beta.N -f paseo_version=X.Y.Z-beta.N -f publish=true
-```
-
-Manual publishes require an explicit `paseo_version` and build from the checked-out source tree. For prerelease versions, the workflow publishes only that exact prerelease tag.
-
-The published image is multi-arch (`linux/amd64` and `linux/arm64`). The Dockerfile builds workspace JavaScript once on the build host, then installs and traces the daemon closure per target architecture so native packages (`node-pty`, the sherpa speech runtime) match the image architecture. The runtime stage runs no `npm` command and never contacts the registry.
+See the [Docker guide](../public-docs/server/docker.md) for first login,
+persistent storage and foreground settings.

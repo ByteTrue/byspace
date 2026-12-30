@@ -1,6 +1,6 @@
 FROM scratch
 COPY --chmod=0555 byspace /usr/local/bin/byspace
-COPY --chmod=0444 LICENSE /usr/share/doc/byspace/LICENSE
+COPY --chmod=0555 notices/ /usr/share/doc/byspace/
 COPY --chmod=0444 ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --chown=10001:10001 home/ /home/byspace/
 USER 10001:10001

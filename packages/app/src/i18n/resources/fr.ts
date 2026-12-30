@@ -2178,8 +2178,8 @@ export const fr: TranslationResources = {
         getQrCode: "Activez le relais pour obtenir un code QR",
       },
       docker: {
-        run: "Choisissez votre mot de passe, puis lancez",
-        connect: "Utilisez « {{label}} » avec ce mot de passe",
+        run: "Créez l’image locale, puis lancez",
+        connect: "Utilisez « {{label}} » avec une invitation à usage unique",
         guide: "Guide",
       },
       desktop: {
