@@ -76,10 +76,11 @@ Omit a service `port` to let BySpace allocate one. An explicit numeric `port` is
 Services receive:
 
 - `PORT` / `WORKSPACE_SCRIPT_PORT` / `BYSPACE_PORT` — this service's assigned port
-- `BYSPACE_SERVICE_<NAME>_PORT` — a peer service's port (stable across restarts)
+- `BYSPACE_URL` — this service’s local URL
+- `BYSPACE_SERVICE_<NAME>_PORT` and `BYSPACE_SERVICE_<NAME>_URL` — each service’s assigned port and local URL
 - `HOST` — bind host chosen for the daemon context
 
-Script names are upper-cased for peer variables and runs of non-alphanumeric characters become `_`. Point a frontend at `http://localhost:$BYSPACE_SERVICE_API_PORT` to reach a peer instead of hard-coding a port.
+Script names are upper-cased for peer variables and runs of non-alphanumeric characters become `_`. Point a frontend at `$BYSPACE_SERVICE_API_URL` to reach the API. Service names that normalize to the same value block launch.
 
 A command is not ready to become a service until the underlying process actually binds to the assigned host/port. Inspect the project's real CLI/configuration rather than guessing a framework flag.
 
@@ -90,6 +91,8 @@ Lifecycle commands, scripts, and services receive:
 - `BYSPACE_SOURCE_CHECKOUT_PATH` — original repository root
 - `BYSPACE_WORKTREE_PATH` — created worktree directory
 - `BYSPACE_BRANCH_NAME` — worktree branch
+
+Worktree setup assigns `BYSPACE_WORKTREE_PORT`. Terminals and teardown receive this base port when it is assigned to their worktree.
 
 Use `BYSPACE_SOURCE_CHECKOUT_PATH` only when the project truly needs machine-local state from the source checkout. Ask before copying ignored files that may contain secrets.
 

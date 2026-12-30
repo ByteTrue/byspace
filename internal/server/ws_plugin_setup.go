@@ -11,6 +11,7 @@ import (
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/proc"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -311,6 +312,16 @@ func (s *Server) executeWorkspaceSetup(run *workspaceSetupRun, workspaceID, cwd,
 		s.broadcastSetupProgress(snap)
 	}
 
+	if len(commands) > 0 {
+		if err := s.assignWorktreePort(workspaceID, cwd); err != nil {
+			fail(err.Error())
+			return
+		}
+		if rec := s.findWorkspaceRecord(workspaceID); rec != nil {
+			maps.Copy(identityEnv, s.worktreePortEnv(*rec))
+		}
+	}
+
 	for index, command := range commands {
 		s.setupRunsMu.Lock()
 		stopping := run.stopping
@@ -340,7 +351,7 @@ func (s *Server) executeWorkspaceSetup(run *workspaceSetupRun, workspaceID, cwd,
 		cmd.Dir = cwd
 		// SanitizedShellEnv after ExternalProcessEnv: BASH_ENV would make a non-interactive
 		// bash source an arbitrary file before the project command runs.
-		cmd.Env = workspace.SanitizedShellEnv(home.ExternalProcessEnv(os.Environ(), map[string]string{"CI": "1", "BYSPACE_WORKSPACE_SETUP": "1"}, identityEnv))
+		cmd.Env = workspace.SanitizedShellEnv(home.ExternalProcessEnv(workspace.WithoutInheritedWorkspacePorts(os.Environ()), map[string]string{"CI": "1", "BYSPACE_WORKSPACE_SETUP": "1"}, identityEnv))
 		var output bytes.Buffer
 		cmd.Stdout = &output
 		cmd.Stderr = &output
@@ -469,15 +480,20 @@ type workspaceScriptSession interface {
 
 // workspaceScript is one running (or stopped) entry from byspace.json's `scripts` map.
 type workspaceScript struct {
-	WorkspaceID string
-	Name        string
-	Command     string
-	Status      string // "starting" | "running" | "stopped" | "failed"
-	IsService   bool
-	Port        int
-	StartedAt   string
-	FinishedAt  *string
-	ExitCode    *int
+	WorkspaceID   string
+	Name          string
+	Command       string
+	Cwd           string
+	Config        workspace.ScriptConfig
+	Services      map[string]workspace.ScriptConfig
+	Health        string
+	PreferredPort int
+	Status        string // "starting" | "running" | "stopped" | "failed"
+	IsService     bool
+	Port          int
+	StartedAt     string
+	FinishedAt    *string
+	ExitCode      *int
 	// terminalID is the terminal the script runs in. The client attaches to this id to show
 	// the script's output, and WorkspaceScriptPayloadSchema carries it as `terminalId`.
 	terminalID string
@@ -520,10 +536,15 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 		WorkspaceID: workspaceID,
 		Name:        name,
 		Command:     command,
+		Cwd:         cwd,
+		Config:      scriptCfg,
 		IsService:   scriptCfg.IsService(),
 		Status:      "starting",
 		cancelStart: cancel,
 		startDone:   make(chan struct{}),
+	}
+	if entry.IsService {
+		entry.Services = serviceConfigs(configs)
 	}
 	// A port script can itself do work. Claim the name before running it.
 	s.mu.Lock()
@@ -536,103 +557,47 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 	if s.workspaceScripts == nil {
 		s.workspaceScripts = make(map[string]*workspaceScript)
 	}
+	if previous != nil {
+		entry.PreferredPort = previous.Port
+	}
 	s.workspaceScripts[key] = entry
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		if entry.sess == nil && s.workspaceScripts[key] == entry {
-			s.scriptPorts.release(entry, entry.Port)
+			s.retireServicePortLocked(entry)
 			if previous == nil {
 				delete(s.workspaceScripts, key)
 			} else {
 				s.workspaceScripts[key] = previous
 			}
 		}
+		s.releaseIdleServicePlanLocked(workspaceID)
 		close(entry.startDone)
 		s.mu.Unlock()
 	}()
 
-	// A service script is told which port to bind. Without this the dev server picks its own
-	// and there is no stable URL to open. PORT is the framework convention;
-	// WORKSPACE_SCRIPT_PORT is the explicit name.
-	port := 0
-	if scriptCfg.IsService() {
-		preferred := 0
-		if previous != nil {
-			preferred = previous.Port
+	var serviceEnv map[string]string
+	if entry.IsService {
+		serviceEnv, err = s.planServiceLaunch(ctx, cwd, entry, entry.Services)
+		if err != nil {
+			return nil, err
 		}
-		// Three strategies, in the order the project asked for them: a script that knows the
-		// port, a constrained window, then any free port.
-		switch {
-		case strings.TrimSpace(scriptCfg.PortScript) != "":
-			// The branch is part of the published contract (a port script may want to keep a
-			// per-branch port). Ask the checkout rather than leaving the argument empty.
-			branch, _ := workspace.BranchName(ctx, cwd)
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			// Let the bounded allocator finish before releasing ownership. Canceling
-			// its shell alone can strand a child on Unix. A canceled launch never
-			// consumes the result or starts a terminal.
-			allocated, allocErr := AllocatePortFromScript(context.WithoutCancel(ctx), scriptCfg.PortScript, cwd, name, workspaceID, branch)
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if allocErr != nil {
-				return nil, allocErr
-			}
-			// A project allocator may advertise an external listener. Only
-			// another launch's reservation conflicts with its answer.
-			if !s.scriptPorts.reserve(entry, allocated) {
-				return nil, fmt.Errorf("port %d is already assigned to another script", allocated)
-			}
-			port = allocated
-		case strings.TrimSpace(scriptCfg.PortRange) != "":
-			window, rangeErr := ParsePortRange(scriptCfg.PortRange)
-			if rangeErr != nil {
-				return nil, rangeErr
-			}
-			allocated, allocErr := s.scriptPorts.AllocateFromRange(entry, window, preferred)
-			if allocErr != nil {
-				return nil, allocErr
-			}
-			port = allocated
-		default:
-			allocated, allocErr := s.scriptPorts.Allocate(entry, scriptCfg.Port, preferred)
-			if allocErr != nil {
-				return nil, allocErr
-			}
-			port = allocated
-		}
+		serviceEnv["PORT"] = serviceEnv["BYSPACE_PORT"]
+		serviceEnv["WORKSPACE_SCRIPT_PORT"] = serviceEnv["BYSPACE_PORT"]
+	}
+	// Allocation can run project commands and take time. Recheck the checkout
+	// before starting the terminal, including launches that reused a plan.
+	target, _, err := s.automationTarget(workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if target != cwd || (entry.IsService && !maps.Equal(entry.Services, serviceConfigs(workspace.ReadScriptConfigs(cwd)))) {
+		return nil, errors.New("workspace changed during script launch")
 	}
 
-	s.mu.Lock()
-	entry.Port = port
-	s.mu.Unlock()
-
-	// The session is started synchronously: the start response carries `terminalId` and the
-	// caller attaches to that terminal by id, so returning before the terminal exists gives
-	// the client nothing to attach to.
-	//
-	// bash -c, not -lc: a project-authored command must not depend on the user's login shell
-	// files, which can change PATH or cd elsewhere.
 	invocation := workspace.BuildShellInvocation(command)
-	// Sanitized: BASH_ENV would make bash source an arbitrary file before the script runs, and
-	// ExternalProcessEnv keeps the daemon's own identity out of the child.
-	env := workspace.SanitizedShellEnv(home.ExternalProcessEnv(os.Environ(), s.worktreeIdentityEnv(ctx, workspaceID, cwd, "")))
-	if port > 0 {
-		env = append(env,
-			fmt.Sprintf("PORT=%d", port),
-			fmt.Sprintf("WORKSPACE_SCRIPT_PORT=%d", port),
-		)
-		// Sibling ports, so one script can find another. Collisions are rejected before spawn:
-		// two scripts mapping to the same env name would shadow each other.
-		if serviceEnv, envErr := workspace.BuildServiceEnv(name, s.listenAddr, s.servicePeers(workspaceID)); envErr == nil {
-			for key, value := range serviceEnv {
-				env = append(env, key+"="+value)
-			}
-		}
-	}
+	env := workspace.SanitizedShellEnv(home.ExternalProcessEnv(workspace.WithoutInheritedWorkspacePorts(os.Environ()), s.worktreeIdentityEnv(ctx, workspaceID, cwd, ""), serviceEnv))
 
 	var idBytes [6]byte
 	_, _ = rand.Read(idBytes[:])
@@ -691,7 +656,11 @@ func (s *Server) startWorkspaceScript(ctx context.Context, workspaceID, name str
 }
 
 func (s *Server) waitForWorkspaceScriptExit(entry *workspaceScript) {
-	<-entry.sess.Exited()
+	if entry.IsService {
+		s.watchWorkspaceService(entry)
+	} else {
+		<-entry.sess.Exited()
+	}
 
 	code := entry.sess.ExitCode()
 	finished := time.Now().UTC().Format(time.RFC3339Nano)
@@ -701,13 +670,14 @@ func (s *Server) waitForWorkspaceScriptExit(entry *workspaceScript) {
 	// The PTY reports only the root exit. Once stop is requested, only tree
 	// shutdown can release the port, even if a failed stop needs a retry.
 	if !entry.stopRequested {
-		s.scriptPorts.release(entry, entry.Port)
+		s.retireServicePortLocked(entry)
 		entry.Status = "stopped"
 		nonzeroExit := code != nil && *code != 0
 		if nonzeroExit {
 			entry.Status = "failed"
 		}
 	}
+	s.releaseIdleServicePlanLocked(entry.WorkspaceID)
 	s.mu.Unlock()
 	s.closeWorkspaceScriptTunnelForTerminal(entry.WorkspaceID, entry.Name, entry.terminalID)
 	s.broadcastScriptStatus(entry.WorkspaceID)
@@ -761,11 +731,12 @@ func (s *Server) terminateWorkspaceScript(entry *workspaceScript) {
 	s.mu.Lock()
 	// Terminate can confirm tree shutdown before the PTY waiter publishes exit.
 	if err == nil {
-		s.scriptPorts.release(entry, entry.Port)
+		s.retireServicePortLocked(entry)
 		entry.Status = "stopped"
 	}
 	close(entry.stopping)
 	entry.stopping = nil
+	s.releaseIdleServicePlanLocked(entry.WorkspaceID)
 	s.mu.Unlock()
 }
 
@@ -784,15 +755,18 @@ func (s *Server) workspaceScriptSnapshot(workspaceID, name string) map[string]an
 	return s.renderWorkspaceScript(&snapshot)
 }
 
-// A service probe may block. Render a copy after releasing the server lock.
+// Trust and config reads may block. Render a copy after releasing the server lock.
 func (s *Server) renderWorkspaceScript(entry *workspaceScript) map[string]any {
 	payload := workspaceScriptPayload(entry)
-	runningService := entry.Status == "running" && entry.IsService && entry.Port > 0
-	if runningService {
+	if payload["port"] != nil {
+		if entry.Health != "" && !s.serviceConfigurationCurrent(entry) {
+			payload["health"] = nil
+		}
 		if tunnel := s.scriptTunnelSnapshot(entry.WorkspaceID, entry.Name); tunnel != nil {
 			payload["tunnel"] = tunnel
 		}
 	}
+
 	return payload
 }
 
@@ -806,20 +780,13 @@ func workspaceScriptPayload(entry *workspaceScript) map[string]any {
 	var port any
 	if entry.IsService {
 		scriptType = "service"
-		if entry.Port > 0 {
+		if entry.Port > 0 && entry.Status == "running" && !entry.stopRequested {
 			port = entry.Port
 		}
 	}
-	// A running service's health is whether anything is listening on its port. Without the
-	// proxy subsystem that is the only signal available, and it is the one that matters to the
-	// user: "it started" and "it is serving" are different facts.
 	var health any
-	if entry.IsService && entry.Status == "running" && entry.Port > 0 {
-		if isPortOpen(entry.Port) {
-			health = "healthy"
-		} else {
-			health = "unhealthy"
-		}
+	if port != nil && entry.Health != "" {
+		health = entry.Health
 	}
 	// Nullable, not absent: the schema declares terminalId as a nullable optional, and an
 	// empty string would be a terminal id that does not exist.
@@ -928,6 +895,8 @@ func (s *Server) workspaceDescriptor(ws store.WorkspaceRecord, prj store.Project
 // broadcastScriptStatus publishes the whole script list for a workspace, which is what
 // `script_status_update` carries.
 func (s *Server) broadcastScriptStatus(workspaceID string) {
+	s.scriptStatusMu.Lock()
+	defer s.scriptStatusMu.Unlock()
 	workspaces, _ := s.store.ListWorkspaces()
 	var cwd string
 	for _, ws := range workspaces {
@@ -943,31 +912,19 @@ func (s *Server) broadcastScriptStatus(workspaceID string) {
 	})
 }
 
-// servicePeers lists the workspace's running service scripts and their ports.
-func (s *Server) servicePeers(workspaceID string) []workspace.ServicePeer {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	peers := make([]workspace.ServicePeer, 0, 4)
-	for _, entry := range s.workspaceScripts {
-		if entry.WorkspaceID != workspaceID || !entry.IsService || entry.Port <= 0 {
-			continue
-		}
-		peers = append(peers, workspace.ServicePeer{ScriptName: entry.Name, Port: entry.Port})
-	}
-	return peers
-}
-
 // isPortOpen reports whether something accepts connections on a loopback port.
 //
 // Deliberately a connect test rather than an HTTP request: workspace services are not required
 // to speak HTTP, and a non-HTTP service that is listening is still healthy.
 func isPortOpen(port int) bool {
-	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 300*time.Millisecond)
-	if err != nil {
-		return false
+	for _, host := range []string{"127.0.0.1", "::1"} {
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, fmt.Sprint(port)), 150*time.Millisecond)
+		if err == nil {
+			_ = conn.Close()
+			return true
+		}
 	}
-	_ = conn.Close()
-	return true
+	return false
 }
 
 // Check source and cwd together, so script config and the warning refer to

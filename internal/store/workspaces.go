@@ -31,6 +31,7 @@ type WorkspaceRecord struct {
 	DisplayName                  string           `json:"displayName"`
 	Branch                       *string          `json:"branch"`
 	WorktreeRoot                 *string          `json:"worktreeRoot"`
+	WorktreePort                 *WorktreePort    `json:"worktreePort,omitempty"`
 	BaseBranch                   *string          `json:"baseBranch"`
 	IsBySpaceOwnedWorktree       bool             `json:"isBySpaceOwnedWorktree"`
 	MainRepoRoot                 *string          `json:"mainRepoRoot"`
@@ -56,6 +57,12 @@ type WorkspaceRecord struct {
 	IsBySpaceOwnedDirectory bool `json:"isBySpaceOwnedDirectory,omitempty"`
 	// ParentWorkspaceID records creation ancestry, independent of placement.
 	ParentWorkspaceID string `json:"parentWorkspaceId,omitempty"`
+}
+
+// WorktreePort is the base port given to setup and teardown for this checkout.
+type WorktreePort struct {
+	Cwd  string `json:"cwd"`
+	Port int    `json:"port"`
 }
 
 // IsScheduledLocalRun identifies records that must be addressed by ID.
