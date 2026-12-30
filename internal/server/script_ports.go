@@ -49,6 +49,16 @@ func (a *servicePortAllocator) release(entry *workspaceScript, port int) {
 	}
 }
 
+func (a *servicePortAllocator) transfer(from, to *workspaceScript, port int) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.owners[port] != from {
+		return false
+	}
+	a.owners[port] = to
+	return true
+}
+
 // Claim before probing. A temporary listener on another launch's port
 // could prevent the real service from binding it.
 func (a *servicePortAllocator) reserveFree(entry *workspaceScript, port int) error {
@@ -182,7 +192,7 @@ func AllocatePortFromScript(ctx context.Context, command, cwd, scriptName, works
 	invocation := workspace.PortScriptInvocation(command, []string{scriptName, workspaceID, branchName, cwd})
 	cmd := proc.CommandContext(sctx, invocation.Shell, invocation.Args...)
 	cmd.Dir = cwd
-	cmd.Env = home.ExternalProcessEnv(os.Environ())
+	cmd.Env = home.ExternalProcessEnv(workspace.WithoutInheritedWorkspacePorts(os.Environ()))
 	cmd.Env = append(cmd.Env,
 		"BYSPACE_SCRIPTNAME="+scriptName,
 		"BYSPACE_WORKSPACE_ID="+workspaceID,

@@ -80,13 +80,9 @@ export function WelcomeScreen({ onHostAdded }: WelcomeScreenProps) {
   const anyOnlineServerId = useAnyHostOnline(hosts.map((h) => h.serverId));
 
   useEffect(() => {
-    if (!anyOnlineServerId) return;
-    router.replace(buildOpenProjectRoute());
-  }, [anyOnlineServerId, router]);
-
-  const finishOnboarding = useCallback(() => {
-    router.replace(buildOpenProjectRoute());
-  }, [router]);
+    if (!anyOnlineServerId || isDirectOpen || isPasteLinkOpen || isSetupGuideOpen) return;
+    router.replace(buildOpenProjectRoute(anyOnlineServerId));
+  }, [anyOnlineServerId, isDirectOpen, isPasteLinkOpen, isSetupGuideOpen, router]);
 
   const handleOpenSettings = useCallback(() => {
     router.push("/settings");
@@ -102,9 +98,9 @@ export function WelcomeScreen({ onHostAdded }: WelcomeScreenProps) {
   const handleHostSaved = useCallback(
     ({ profile }: { profile: HostProfile; serverId: string }) => {
       onHostAdded?.(profile);
-      finishOnboarding();
+      router.replace(buildOpenProjectRoute(profile.serverId));
     },
-    [onHostAdded, finishOnboarding],
+    [onHostAdded, router],
   );
 
   // Web-only API: read inside component scope, never at module scope.

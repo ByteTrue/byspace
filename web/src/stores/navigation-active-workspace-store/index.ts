@@ -42,9 +42,11 @@ function navigateDeps(): NavigateToWorkspaceDeps {
     isWorkspaceLayoutHydrated: () => useWorkspaceLayoutStore.persist.hasHydrated(),
     openTab: (input) => useWorkspaceLayoutStore.getState().openTab(input),
     rememberLastWorkspace: (selection) => lastWorkspaceSelectionStore.remember(selection),
-    navigateToRoute: (route) => {
-      navigateToHostWorkspaceRoute(route);
-      stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit();
+    navigateToRoute: (route, accept) => {
+      navigateToHostWorkspaceRoute(route, () => {
+        accept();
+        stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit();
+      });
     },
   };
 }

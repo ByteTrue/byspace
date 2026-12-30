@@ -82,6 +82,7 @@ const usageText = `byspace — single-binary AI coding agent host, desktop & mob
   byspace chief <status|cron|heartbeat|dream|memory> ...
                                   manage Chief personal assistant, cron reminders, heartbeat, and memory
   byspace mcp-hub <serve|config>  serve the MCP Hub to an agent over stdio, or print its connect entry
+  byspace access <status|enable|disable|require-relay-invites|invite|ls|revoke> [options]
   byspace host <ls|add|update|inspect|enable|disable|rm|open> [options]
                                   manage hosts connected to the selected daemon
   byspace pair [--home <dir>] [--addr host:port] [--relay <label|address>] [--app-url <url>]
@@ -120,15 +121,21 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 		return runDaemonRoot(version, nil, stdout, stderr)
 	}
 
+	var globalHost *string
 	if len(args) >= 3 && args[0] == "--host" {
-		_ = os.Setenv("BYSPACE_HOST", args[1])
+		globalHost = &args[1]
 		args = args[2:]
-	} else if len(args) >= 1 && strings.HasPrefix(args[0], "--host=") {
-		_ = os.Setenv("BYSPACE_HOST", strings.TrimPrefix(args[0], "--host="))
+	} else if len(args) >= 2 && strings.HasPrefix(args[0], "--host=") {
+		host := strings.TrimPrefix(args[0], "--host=")
+		globalHost = &host
 		args = args[1:]
 	}
 	cmd := args[0]
 	rest := args[1:]
+	// Access validates the explicit target together with its command flags before dialing.
+	if globalHost != nil && cmd != "access" {
+		_ = os.Setenv("BYSPACE_HOST", *globalHost)
+	}
 
 	// A deep link opens the running daemon's interface at that link. It starts nothing: starting
 	// never opens the interface, and opening never starts.
@@ -221,6 +228,8 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
+	case "access":
+		return runAccess(rest, stdout, stderr, globalHost)
 	case "host":
 		if err := runHostCmd(rest, stdout); err != nil {
 			fmt.Fprintln(stderr, "byspace host:", err)
@@ -1609,6 +1618,13 @@ func sendSessionReq(ctx context.Context, ws cliWS, msg map[string]any) error {
 	return ws.Write(ctx, websocket.MessageText, b)
 }
 
+type rpcError struct {
+	code    string
+	message string
+}
+
+func (e *rpcError) Error() string { return e.message }
+
 func waitSessionResp(ctx context.Context, ws cliWS, wantType, wantStatus string) (map[string]any, error) {
 	for {
 		_, data, err := ws.Read(ctx)
@@ -1625,13 +1641,14 @@ func waitSessionResp(ctx context.Context, ws cliWS, wantType, wantStatus string)
 		}
 		if env.Type == "hello.rejected" {
 			reason := strings.TrimSpace(env.Reason)
+			code := reason
 			if reason == "" {
 				reason = "connection refused"
 			}
 			if reason == "password_required" {
 				reason = "Password required"
 			}
-			return nil, fmt.Errorf("daemon rejected hello: %s", reason)
+			return nil, &rpcError{code, "daemon rejected hello: " + reason}
 		}
 		if env.Type != "session" {
 			continue
@@ -1669,7 +1686,8 @@ func waitSessionResp(ctx context.Context, ws cliWS, wantType, wantStatus string)
 			if strings.TrimSpace(errMsg) == "" {
 				errMsg = "the daemon rejected the request"
 			}
-			return nil, errors.New(errMsg)
+			code, _ := msg.Payload["code"].(string)
+			return nil, &rpcError{code, errMsg}
 		}
 		if msg.Type != wantType {
 			continue

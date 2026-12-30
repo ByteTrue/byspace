@@ -36,7 +36,7 @@ export interface NavigateToWorkspaceDeps extends PrepareWorkspaceTabDeps {
   getSessionAgents: (serverId: string) => Iterable<Agent>;
   isWorkspaceLayoutHydrated: () => boolean;
   rememberLastWorkspace: (selection: ActiveWorkspaceSelection) => void;
-  navigateToRoute: (route: string) => void;
+  navigateToRoute: (route: string, onAccepted: () => void) => void;
 }
 
 export interface NavigateToLastWorkspaceDeps extends NavigateToWorkspaceDeps {
@@ -94,26 +94,6 @@ export function navigateToWorkspace(
   const shouldDeferAgentOpen = Boolean(
     input.target?.kind === "agent" && (!resolvedWorkspaceId || !deps.isWorkspaceLayoutHydrated()),
   );
-  if (input.target) {
-    if (!shouldDeferAgentOpen) {
-      prepareWorkspaceTab({ ...input, target: input.target }, deps);
-    }
-  } else {
-    const workspaceAgents = resolvedWorkspaceId
-      ? Array.from(deps.getSessionAgents(input.serverId)).filter(
-          (agent) => normalizeWorkspaceOpaqueId(agent.workspaceId) === resolvedWorkspaceId,
-        )
-      : [];
-    const attentionAgentId = pickAttentionAgent(workspaceAgents);
-    if (attentionAgentId && resolvedWorkspaceId) {
-      deps.openTab({
-        workspaceKey: `${input.serverId}:${resolvedWorkspaceId}`,
-        target: { kind: "agent", agentId: attentionAgentId },
-        intent: "reveal",
-      });
-    }
-  }
-
   const route =
     input.target?.kind === "agent" && shouldDeferAgentOpen
       ? buildHostWorkspaceOpenRoute(
@@ -122,8 +102,29 @@ export function navigateToWorkspace(
           `agent:${input.target.agentId}`,
         )
       : buildHostWorkspaceRoute(input.serverId, input.workspaceId);
-  deps.rememberLastWorkspace({ serverId: input.serverId, workspaceId: input.workspaceId });
-  deps.navigateToRoute(route);
+  deps.navigateToRoute(route, () => {
+    if (input.target) {
+      if (!shouldDeferAgentOpen) {
+        prepareWorkspaceTab({ ...input, target: input.target }, deps);
+      }
+    } else {
+      const workspaceAgents = resolvedWorkspaceId
+        ? Array.from(deps.getSessionAgents(input.serverId)).filter(
+            (agent) => normalizeWorkspaceOpaqueId(agent.workspaceId) === resolvedWorkspaceId,
+          )
+        : [];
+      const attentionAgentId = pickAttentionAgent(workspaceAgents);
+      if (attentionAgentId && resolvedWorkspaceId) {
+        deps.openTab({
+          workspaceKey: `${input.serverId}:${resolvedWorkspaceId}`,
+          target: { kind: "agent", agentId: attentionAgentId },
+          intent: "reveal",
+        });
+      }
+    }
+
+    deps.rememberLastWorkspace({ serverId: input.serverId, workspaceId: input.workspaceId });
+  });
   return route;
 }
 

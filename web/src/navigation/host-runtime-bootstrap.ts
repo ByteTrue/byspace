@@ -61,7 +61,6 @@ export interface ResolveIndexStartupRouteInput extends ResolveStartupRouteBaseIn
   route: IndexStartupRouteTarget;
   anyOnlineHostServerId: string | null;
   workspaceSelection: ActiveWorkspaceSelection | null;
-  workspaceSelectionStatus: WorkspaceSelectionStatus;
   isWorkspaceSelectionLoaded: boolean;
   hasGivenUpWaitingForHost: boolean;
 }
@@ -110,7 +109,7 @@ export function resolveHostIndexRoute(input: {
   ) {
     return buildHostWorkspaceRoute(input.serverId, input.workspaceSelection.workspaceId);
   }
-  return buildOpenProjectRoute();
+  return buildOpenProjectRoute(input.serverId);
 }
 
 function isIndexPathname(pathname: string) {
@@ -133,10 +132,7 @@ function resolveReadyIndexStartupRoute(input: ResolveIndexStartupRouteInput): St
     return { kind: "splash" };
   }
 
-  if (
-    shouldRestoreWorkspaceSelection(input) &&
-    hostExists(input.hosts, input.workspaceSelection.serverId)
-  ) {
+  if (input.workspaceSelection && hostExists(input.hosts, input.workspaceSelection.serverId)) {
     // Native cold launch must enter the host boundary first. The host index
     // owns workspace restore after its local dynamic params exist.
     return {

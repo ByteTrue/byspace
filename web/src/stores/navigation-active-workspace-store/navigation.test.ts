@@ -67,7 +67,10 @@ function createFakeDeps(overrides: Partial<NavigateToWorkspaceDeps> = {}) {
       return target.kind === "agent" ? target.agentId : null;
     },
     rememberLastWorkspace: (selection) => remembered.push(selection),
-    navigateToRoute: (route) => navigations.push(route),
+    navigateToRoute: (route, accept) => {
+      navigations.push(route);
+      accept();
+    },
     ...overrides,
   };
   return { deps, navigations, remembered, openedTabs };
@@ -110,6 +113,16 @@ describe("workspace navigation", () => {
 
     expect(navigations).toEqual(["/h/server-1/workspace/workspace-a"]);
     expect(remembered).toEqual([{ serverId: "server-1", workspaceId: "workspace-a" }]);
+  });
+
+  it("a refused route leaves both the tab and the remembered workspace alone", () => {
+    const { deps, openedTabs, remembered } = createFakeDeps({ navigateToRoute: () => {} });
+    navigateToWorkspace(
+      { serverId: "other", workspaceId: "b", target: { kind: "draft", draftId: "new" } },
+      deps,
+    );
+    expect(openedTabs).toEqual([]);
+    expect(remembered).toEqual([]);
   });
 
   it("focuses the attention agent's tab when a workspace has one", () => {

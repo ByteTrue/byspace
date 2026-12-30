@@ -1,3 +1,5 @@
+import { finishWorkspaceTraversal } from "@/navigation/workspace-route-navigation";
+import { useProjectPickerHost } from "@/navigation/use-project-picker-host";
 import { CompactExplorerSidebarHost } from "@/app/compact-explorer-sidebar-host";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Outlet, useLocation } from "react-router";
@@ -96,7 +98,8 @@ function AppChromeContent() {
   const sidebarScrollTop = useRef(0);
   // The closing sidebar still owns Escape; open the next modal after its layer is removed.
   const pendingSidebarAction = useRef<(() => void) | null>(null);
-  const { pathname } = useLocation();
+  const { pathname, key } = useLocation();
+  useEffect(() => finishWorkspaceTraversal(key), [key]);
   const hosts = useHosts();
   const storeReady = useStoreReady();
   const isCompactLayout = useIsCompactFormFactor();
@@ -105,6 +108,7 @@ function AppChromeContent() {
   const { open: openImportSession, sheet: importSessionSheet } = useImportSession();
   const { settings, updateSettings } = useAppSettings();
   const openAddProject = useOpenAddProject();
+  const pickerHostId = useProjectPickerHost()?.serverId;
   const showMobileAgent = usePanelStore((state) => state.showMobileAgent);
   const runSidebarAction = useCallback(
     (action: () => void) => {
@@ -118,8 +122,8 @@ function AppChromeContent() {
     [isCompactLayout, showMobileAgent],
   );
   const addProjectFromSidebar = useCallback(
-    () => runSidebarAction(openAddProject),
-    [openAddProject, runSidebarAction],
+    () => runSidebarAction(() => openAddProject(pickerHostId)),
+    [openAddProject, pickerHostId, runSidebarAction],
   );
   const importFromSidebar = useCallback(
     () => runSidebarAction(openImportSession),
