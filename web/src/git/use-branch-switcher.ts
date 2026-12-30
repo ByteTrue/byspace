@@ -154,6 +154,15 @@ export function useBranchSwitcher({
     },
     [operations, connectionScope, currentBranchName],
   );
+  // A successful switch changes the branch name while the restore check is pending.
+  // Invalidate the check if the user starts another switch or leaves this checkout.
+  const restoreVersion = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      restoreVersion.current++;
+    },
+    [operations, connectionScope],
+  );
   const cachedQuery = queryClient.getQueryCache().find({
     queryKey: branchSuggestionsQueryKey,
     exact: true,
@@ -243,11 +252,29 @@ export function useBranchSwitcher({
   }, [queryClient, normalizedServerId, workspaceDirectory]);
 
   const maybeRestoreStashForBranch = useCallback(
-    async (branchId: string) => {
+    async (branchId: string, version: number) => {
       if (!operations) return;
-      try {
-        const stashPayload = await operations.listBySpaceStashes();
-        const targetStash = stashPayload.entries.find((e) => e.branch === branchId);
+      let retried = false;
+      while (version === restoreVersion.current) {
+        const stashes = await operations.listBySpaceStashes().catch(() => null);
+        if (version !== restoreVersion.current) return;
+        if (!stashes || stashes.error) {
+          const retry = await confirmDialog({
+            title: t("branchSwitcher.stashListFailed"),
+            message: t("branchSwitcher.stashListRetry"),
+            confirmLabel: t("common.actions.retry"),
+            cancelLabel: t("common.actions.dismiss"),
+          });
+          if (!retry) return;
+          retried = true;
+          continue;
+        }
+        if (retried) {
+          await invalidateStashAndCheckout();
+          if (version !== restoreVersion.current) return;
+        }
+
+        const targetStash = stashes.entries.find((entry) => entry.branch === branchId);
         if (!targetStash) return;
         const shouldRestore = await confirmDialog({
           title: t("branchSwitcher.restoreStashTitle"),
@@ -255,16 +282,25 @@ export function useBranchSwitcher({
           confirmLabel: t("branchSwitcher.restore"),
           cancelLabel: t("branchSwitcher.later"),
         });
-        if (!shouldRestore) return;
-        const popPayload = await operations.popStash(targetStash.index);
-        if (popPayload.error) {
-          toast.error(popPayload.error.message);
-        } else {
-          toast.show(t("branchSwitcher.stashRestored"));
+        if (!shouldRestore || version !== restoreVersion.current) return;
+
+        const result = await operations.popStash(targetStash.index).catch(() => null);
+        if (version === restoreVersion.current) {
+          if (result?.error?.code === "MERGE_CONFLICT") {
+            toast.show(t("branchSwitcher.stashPopConflict"), {
+              variant: "error",
+              durationMs: null,
+            });
+          } else if (!result) {
+            toast.error(t("branchSwitcher.failedToRestoreStash"));
+          } else if (result.error) {
+            toast.error(result.error.message);
+          } else {
+            toast.show(t("branchSwitcher.stashRestored"));
+          }
         }
         await invalidateStashAndCheckout();
-      } catch {
-        // Non-critical — user can still restore on next branch switch
+        return;
       }
     },
     [operations, invalidateStashAndCheckout, toast, t],
@@ -317,6 +353,7 @@ export function useBranchSwitcher({
         if (!operations) return;
         try {
           const version = checkoutVersion.current;
+          const restoreAttempt = ++restoreVersion.current;
           const payload = await operations.switchBranch(branchId);
           if (payload.error) {
             // If the error is about uncommitted changes, offer the stash dialog
@@ -330,7 +367,7 @@ export function useBranchSwitcher({
           }
           // Success — refresh the checkout state and check for stashes on the target branch
           await invalidateStashAndCheckout();
-          await maybeRestoreStashForBranch(branchId);
+          await maybeRestoreStashForBranch(branchId, restoreAttempt);
         } catch (err) {
           toast.error(err instanceof Error ? err.message : t("branchSwitcher.failedToSwitch"));
         }

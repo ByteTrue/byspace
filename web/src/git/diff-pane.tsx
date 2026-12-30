@@ -442,6 +442,7 @@ interface ChangesComparisonToolbarModel {
 
 interface ChangesHeaderProps {
   compact: boolean;
+  isGit: boolean;
   repository: ChangesRepositoryToolbarModel;
   comparison: ChangesComparisonToolbarModel;
   sidebarSurface: boolean;
@@ -494,20 +495,28 @@ function buildChangesHeaderModel(input: BuildChangesHeaderModelInput): {
 
 // Presentation resolves into these two capability models before rendering. The rows
 // never infer which host or Changes presentation produced them.
-function ChangesHeader({ compact, repository, comparison, sidebarSurface }: ChangesHeaderProps) {
+function ChangesHeader({
+  compact,
+  isGit,
+  repository,
+  comparison,
+  sidebarSurface,
+}: ChangesHeaderProps) {
   if (comparison.mode.kind === "diff") {
-    return (
+    return isGit ? (
       <ChangesDiffOnlyToolbar
         compact={compact}
         mode={comparison.mode}
         sidebarSurface={sidebarSurface}
       />
-    );
+    ) : null;
   }
+  // Keep the branch switcher alive while damaged Git configuration hides checkout status.
   return (
-    <div>
+    <div hidden={!isGit}>
       <ChangesRepositoryToolbar
         compact={compact}
+        isGit={isGit}
         model={repository}
         sidebarSurface={sidebarSurface}
       />
@@ -572,10 +581,12 @@ function ChangesToolbarTrailing({ children }: { children: ReactNode }) {
 
 function ChangesRepositoryToolbar({
   compact,
+  isGit,
   model,
   sidebarSurface,
 }: {
   compact: boolean;
+  isGit: boolean;
   model: ChangesRepositoryToolbarModel;
   sidebarSurface: boolean;
 }) {
@@ -586,7 +597,7 @@ function ChangesRepositoryToolbar({
           currentBranchName={model.branchName}
           serverId={model.serverId}
           workspaceDirectory={model.cwd}
-          isGitCheckout
+          isGitCheckout={isGit}
           testID="changes-branch-switcher"
         />
         {model.workspaceId ? (
@@ -1897,14 +1908,13 @@ export function ChangesSurface({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" onContextMenu={preventContextMenu}>
-      {isGit ? (
-        <ChangesHeader
-          compact={isMobile}
-          repository={changesHeaderModel.repository}
-          comparison={changesHeaderModel.comparison}
-          sidebarSurface={presentation === "tree"}
-        />
-      ) : null}
+      <ChangesHeader
+        compact={isMobile}
+        isGit={isGit}
+        repository={changesHeaderModel.repository}
+        comparison={changesHeaderModel.comparison}
+        sidebarSurface={presentation === "tree"}
+      />
 
       {forgeSetupMessage ? (
         <Alert className="mx-3 my-2 w-auto" data-testid="forge-setup-callout">

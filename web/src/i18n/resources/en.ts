@@ -1664,6 +1664,12 @@ export const en = {
       "This branch has stashed changes from a previous session. Would you like to restore them?",
     restore: "Restore",
     later: "Later",
+    stashListFailed: "Could not list stashes",
+    stashListRetry: "Check the repository’s Git configuration and access, then try again.",
+    stashPopConflict:
+      "Stash pop conflicted. Git kept the stash. Resolve the conflicts in the checkout before restoring any remaining changes.",
+    failedToRestoreStash:
+      "Could not confirm the stash was restored. Check the checkout and stash before retrying.",
     stashRestored: "Stashed changes restored",
   },
   agentAutocomplete: {
