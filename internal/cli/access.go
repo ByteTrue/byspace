@@ -123,7 +123,10 @@ func access(ctx context.Context, o options) (result, error) {
 		} else {
 			target["accountId"] = r.TargetAccountID
 		}
-		links := result{}
+		links, _ := out["links"].(result)
+		if links == nil {
+			links = result{}
+		}
 		if addr, ok := out["listen"].(string); ok {
 			host, port, _ := net.SplitHostPort(addr)
 			if ip := net.ParseIP(host); ip != nil && !ip.IsUnspecified() {

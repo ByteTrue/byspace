@@ -30,7 +30,11 @@ func TestDesktopOnlyPrivateOwner(t *testing.T) {
 	}
 	network := socket(t, addr, "")
 	defer network.Close()
-	send(t, network, hello())
+	spoof := hello()
+	spoof["private"] = true
+	spoof["localCredentialAuth"] = true
+	spoof["serverId"] = id
+	send(t, network, spoof)
 	if got := receive(t, network); got["type"] != "hello.rejected" {
 		t.Fatal(got)
 	}

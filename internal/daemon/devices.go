@@ -42,6 +42,13 @@ func (a *access) clients(caller *peer, internal bool) []result {
 		if net.ParseIP(ip).IsLoopback() {
 			transport = "local"
 		}
+		source := "direct"
+		var remote any = ip
+		if p.ws.link != nil {
+			transport = "relay"
+			source = "relay"
+			remote = nil
+		}
 		method := "device_key"
 		if p.credential == "" {
 			method = "password"
@@ -57,7 +64,7 @@ func (a *access) clients(caller *peer, internal bool) []result {
 			"clientType": p.clientType, "name": display(c.Name), "platform": display(c.Platform),
 			"appVersion": display(p.version), "appKind": display(c.AppKind), "osName": display(c.OSName),
 			"osVersion": display(c.OSVersion), "browserName": display(c.BrowserName), "deviceModel": display(c.DeviceModel),
-			"transport": transport, "remoteIp": ip, "ipSource": "direct", "authMethod": method,
+			"transport": transport, "remoteIp": remote, "ipSource": source, "authMethod": method,
 			"connectedAt": p.connected, "socketCount": 1, "permissions": who.Permissions,
 		})
 	}

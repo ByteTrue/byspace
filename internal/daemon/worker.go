@@ -58,6 +58,11 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 	if err := acl.identity(); err != nil {
 		return err
 	}
+	relayCtx, stopRelay := context.WithCancel(ctx)
+	defer stopRelay()
+	acl.relay.ctx = relayCtx
+	acl.relay.live = live
+	acl.relay.listen = listener.Addr().String()
 	mux.HandleFunc("/ws", acl.connect)
 	mux.HandleFunc("GET /api/status", acl.status(listener.Addr().String()))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
@@ -68,6 +73,7 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 		p := live.Policy()
 		policy.Store(&p)
 		acl.settings(live.ClientSettings())
+		acl.applyRelay(nil)
 	}
 	updatePolicy()
 	closeDesktop, err := acl.listenDesktop()
@@ -126,7 +132,9 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 				data = acl.owner(command.Access)
 				data["listen"] = listener.Addr().String()
 			case "status":
+				acl.mu.Lock()
 				data = live.Settings()
+				acl.mu.Unlock()
 				data["extraListeners"] = extra.status(addresses[1:])
 				data["workerPid"] = os.Getpid()
 				data["listen"] = listener.Addr().String()
@@ -134,12 +142,14 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 				data["connectedDaemon"] = "reachable"
 
 			case "reload":
+				acl.mu.Lock()
 				data, err = live.Reload()
 				if err == nil {
 					err = acl.loadPassword(live, false)
 				}
 				updatePolicy()
 				addresses = live.Addresses()
+				acl.mu.Unlock()
 				extra.apply(addresses[1:], srv.Handler)
 				if err != nil {
 					data = result{"error": err.Error()}

@@ -74,6 +74,7 @@ func (a *access) identity() error {
 	if err != nil {
 		return errors.New("invalid daemon key")
 	}
+	a.relay.key = key.Bytes()
 	a.publicKey = base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
 	a.peers = make(map[*peer]bool)
 	return nil
@@ -101,7 +102,7 @@ func canonical(raw string, n int) []byte {
 	return b
 }
 
-func readHelloFrame(ws *websocket.Conn, frame any) bool {
+func readHelloFrame(ws *sessionSocket, frame any) bool {
 	kind, data, err := ws.ReadMessage()
 	if os.IsTimeout(err) {
 		ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(4001, "Hello timeout"), time.Now().Add(time.Second))
@@ -110,7 +111,7 @@ func readHelloFrame(ws *websocket.Conn, frame any) bool {
 	return err == nil && kind == websocket.TextMessage && utf8.Valid(data) && json.Unmarshal(data, frame) == nil
 }
 
-func (a *access) prove(ws *websocket.Conn, h hello) bool {
+func (a *access) prove(ws *sessionSocket, h hello) bool {
 	key := canonical(h.Device.PublicKeyB64, ed25519.PublicKeySize)
 	if !h.has("device_auth") || key == nil || h.Device.Alg != "ed25519" || utf8.RuneCountInString(h.Device.Label) > 128 {
 		return false
@@ -138,7 +139,7 @@ var closeReasons = map[string]string{
 	"invalid_invite": "Invalid invite", "invite_expired": "Invite expired", "invite_used": "Invite already used",
 }
 
-func reject(ws *websocket.Conn, h hello, reason string) {
+func reject(ws *sessionSocket, h hello, reason string) {
 	ws.SetWriteDeadline(time.Now().Add(2 * time.Second))
 	code := 4401
 	accepts := []string{"device_auth", "invite"}
@@ -171,6 +172,7 @@ func reject(ws *websocket.Conn, h hello, reason string) {
 func (a *access) connect(w http.ResponseWriter, r *http.Request) {
 	a.upgrade(w, r, false)
 }
+
 func (a *access) upgrade(w http.ResponseWriter, r *http.Request, private bool) {
 	if !websocket.IsWebSocketUpgrade(r) {
 		http.Error(w, "Authentication required", 401)
@@ -187,6 +189,10 @@ func (a *access) upgrade(w http.ResponseWriter, r *http.Request, private bool) {
 		return
 	}
 	defer ws.Close()
+	a.authenticate(&sessionSocket{Conn: ws}, upgrade, private)
+}
+
+func (a *access) authenticate(ws *sessionSocket, upgrade string, private bool) {
 	ws.SetReadLimit(64 << 10)
 	ws.SetReadDeadline(time.Now().Add(15 * time.Second))
 	var h hello
@@ -210,6 +216,10 @@ func (a *access) upgrade(w http.ResponseWriter, r *http.Request, private bool) {
 		reject(ws, h, "invalid_credential")
 		return
 	}
+	var codecs []string
+	json.Unmarshal(h.Capabilities["frame_codecs"], &codecs)
+	ws.codec = slices.Contains(codecs, "deflate-raw")
+	ws.chunks = h.has("binary_chunking_v1")
 	p, reason := a.admit(ws, h, upgrade, private)
 	if reason != "" {
 		reject(ws, h, reason)
@@ -218,9 +228,12 @@ func (a *access) upgrade(w http.ResponseWriter, r *http.Request, private bool) {
 	a.serve(p)
 }
 
-func (a *access) admit(ws *websocket.Conn, h hello, upgrade string, private bool) (*peer, string) {
+func (a *access) admit(ws *sessionSocket, h hello, upgrade string, private bool) (*peer, string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if ws.link != nil && (private || ws.link != a.relay.link) {
+		return nil, "auth_required"
+	}
 	var cred credential
 	var reason string
 	if private {

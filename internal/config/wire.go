@@ -22,8 +22,16 @@ func (l *Live) ClientSettings() map[string]any {
 		groups[name] = flag("daemon.tools.groups."+name, true)
 	}
 	groups["browser"] = flag("daemon.tools.groups.browser", flag("daemon.browserTools.enabled", false))
-	relay := object{"enabled": live["relayEnabled"]}
-	for _, key := range []string{"useTls", "publicUseTls", "requireProtectedSecurity"} {
+	relay := object{"enabled": live["relayEnabled"], "requireProtectedSecurity": true}
+	for _, key := range []string{"endpoint", "publicEndpoint"} {
+		if v, ok := l.Value("daemon.relay." + key); ok {
+			raw, _ := v.(string)
+			if addr, _, err := RelayEndpoint(raw); err == nil {
+				relay[key] = addr
+			}
+		}
+	}
+	for _, key := range []string{"useTls", "publicUseTls"} {
 		if v, ok := l.Value("daemon.relay." + key); ok {
 			if b, ok := v.(bool); ok {
 				relay[key] = b

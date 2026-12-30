@@ -47,6 +47,14 @@ func (d Document) validate() error {
 			}
 		}
 	}
+	for _, key := range []string{"daemon.relay.endpoint", "daemon.relay.publicEndpoint"} {
+		if raw, ok := d.Get(key); ok {
+			addr, _ := raw.(string)
+			if _, _, err := RelayEndpoint(addr); err != nil {
+				return fmt.Errorf("%s: %w", key, err)
+			}
+		}
+	}
 	if raw, ok := d.Get("daemon.auth.password"); ok {
 		hash, _ := raw.(string)
 		if _, err := bcrypt.Cost([]byte(hash)); err != nil {
