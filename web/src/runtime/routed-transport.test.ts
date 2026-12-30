@@ -91,7 +91,7 @@ test("routed transport opens a host route and forwards text and binary frames", 
   expect(fake.openCalls).toEqual([{ serverId: "srv_b", scopeId: "scope_1" }]);
 
   fake.resolveRoute("route_1");
-  await vi.waitFor(() => expect(onOpen).toHaveBeenCalled());
+  await vi.waitFor(() => expect(onOpen).toHaveBeenCalledTimes(1));
 
   transport.send("hello");
   transport.send(new Uint8Array([1, 2, 3]));

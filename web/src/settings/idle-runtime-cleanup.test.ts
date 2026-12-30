@@ -9,6 +9,8 @@ function configWith(idleRuntimeCleanup: boolean): MutableDaemonConfig {
     metadataGeneration: { providers: [] },
     autoArchiveAfterMerge: false,
     idleRuntimeCleanup,
+    resumeOnStartup: false,
+    resumePrompt: "Resume working.",
     appendSystemPrompt: "",
     update: {
       autoCheck: true,

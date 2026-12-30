@@ -1151,7 +1151,7 @@ func (s *OMPManagedSession) RewindConversation(ctx context.Context, messageID st
 	defer done()
 	messageID = strings.TrimSpace(messageID)
 	if messageID == "" {
-		return errors.New("rewind needs a message id")
+		return sdk.RewindRefused{Err: errors.New("rewind needs a message id")}
 	}
 	_, err := s.transport.Request(ctx, map[string]any{"type": "branch", "entryId": messageID})
 	if err != nil {

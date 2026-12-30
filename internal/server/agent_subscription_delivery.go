@@ -191,6 +191,11 @@ func (s *Server) deliverAgentReports(ctx context.Context, id string) (retry bool
 	}) {
 		return
 	}
+	// Avoid even starting a provider for a fenced recipient. The turn
+	// reservation checks the live record again before claiming reports.
+	if !queueTarget(s.subscriptionAgent(id)) {
+		return
+	}
 	mp, err := s.ensureAgentLoaded(id)
 	if err != nil {
 		slog.Warn("Agent report recipient unavailable", "agentId", id, "error", err)

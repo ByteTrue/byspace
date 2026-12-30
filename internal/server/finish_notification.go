@@ -35,7 +35,7 @@ func (s *Server) waitForNotificationTurn(ctx context.Context, parentID string, m
 		change := new(turnTransition)
 		s.mu.Lock()
 		terminated := s.closing || s.idleRestartCommitted || s.agents[parentID] != mp || mp.closing.Load() ||
-			s.lifecycleMutations[parentID] != 0
+			s.lifecycleMutations[parentID] != 0 || mp.recordSnapshot().Rewind != nil
 		if terminated {
 			s.mu.Unlock()
 			return nil
@@ -61,7 +61,7 @@ func (s *Server) waitForNotificationTurn(ctx context.Context, parentID string, m
 			if snapshot.notificationParentIdle() {
 				s.mu.Lock()
 				replaced := s.closing || s.idleRestartCommitted || s.agents[parentID] != mp || mp.closing.Load() ||
-					s.lifecycleMutations[parentID] != 0
+					s.lifecycleMutations[parentID] != 0 || mp.recordSnapshot().Rewind != nil
 				stillEligible := !replaced && mp.admittedPrompts == 0 && mp.transition.Load() == change
 				if stillEligible {
 					mp.admittedPrompts++

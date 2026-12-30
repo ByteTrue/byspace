@@ -303,6 +303,19 @@ export const en = {
       callout: "This agent is archived",
       unarchive: "Unarchive",
     },
+    rewindRecovery: {
+      title: "Review this rewind before sending",
+      conversation: "Conversation",
+      files: "Files",
+      applied: "rewound",
+      failed: "failed",
+      unknown: "unknown",
+      unchanged: "unchanged",
+      action: "Reconcile rewind",
+      check: "Check rewind outcome",
+      unsaved: "The Host has not confirmed the replacement session.",
+      hint: "Checking the result won’t resend anything or resume queued work.",
+    },
     handoffRecovery: {
       title: "Provider handoff is uncertain",
       description:
@@ -3435,6 +3448,15 @@ export const en = {
         instructionsTitle: "Agent instructions",
         systemPromptSectionTitle: "System prompt",
         unavailable: "Connect to this host to manage tools & skills",
+        restartRecovery: {
+          section: "Restart recovery",
+          title: "Resume interrupted agents",
+          description:
+            "When this Host restarts, send a new prompt to eligible agents that were running. This can use provider credits.",
+          edit: "Edit prompt",
+          prompt: "Continuation prompt",
+          changed: "The Host settings changed. Cancel and reopen to review the latest prompt.",
+        },
         idleRuntimeCleanup: {
           sectionTitle: "Idle runtime cleanup",
           sectionHint:

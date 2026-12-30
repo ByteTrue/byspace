@@ -319,11 +319,12 @@ func (w *wsSink) Close(code websocket.StatusCode, reason string) error {
 
 // Server is the unified BySpace HTTP + WebSocket daemon server.
 type Server struct {
-	queues        agentQueues
-	changeWatches changeWatches
-	homeDir       string
-	serverID      string
-	version       string
+	queues          agentQueues
+	changeWatches   changeWatches
+	restartRecovery sync.Once
+	homeDir         string
+	serverID        string
+	version         string
 	// epoch is the process-level timeline epoch. It changes on every daemon start, so a client can
 	// tell its cached sequence numbers are stale and must discard positions from the previous run.
 	//
@@ -2067,6 +2068,8 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "agent.profile.list.request":
 		s.handleAgentProfileList(ctx, sink, raw)
 
+	case "agent.rewind.resolve.request":
+		s.handleResolveRewind(ctx, sink, raw)
 	case "agent.handoff.resolve.request":
 		s.handleResolveHandoff(ctx, sink, raw)
 
@@ -4588,6 +4591,9 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 		"attentionReason":    rec.AttentionReason,
 		"attentionTimestamp": rec.AttentionTimestamp,
 	}
+	if rec.Rewind != nil {
+		payload["rewindRecovery"] = rewindView(rec.Rewind)
+	}
 	if h := rec.ProviderHistory; h != nil && h.ContextPending && h.ContextAttemptID != "" {
 		payload["handoffRecovery"] = map[string]any{
 			"attemptId": h.ContextAttemptID,
@@ -4997,7 +5003,7 @@ func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType str
 		if session, ok := requestSessionContextFrom(ctx); ok && session.revoked != nil {
 			return s.sendAgentFrame(ctx, sink, msgType, payload)
 		}
-	case "agent.subscription.update.response", "agent.metadata.update.response", "agent.change_watch.set.response", "agent.queue.admit.response", "agent.queue.list.response", "agent.queue.reopen.response", "agent.message.get_delivery.response",
+	case "agent.subscription.update.response", "agent.rewind.response", "agent.rewind.resolve.response", "agent.metadata.update.response", "agent.change_watch.set.response", "agent.queue.admit.response", "agent.queue.list.response", "agent.queue.reopen.response", "agent.message.get_delivery.response",
 		"agent.provider_subagents.list.response", "agent.provider_subagents.timeline.get.response", "agent.provider_subagents.update",
 		"agent.get.response", "agent.list.response", "agent.history.list.response", "agent.timeline.get.response",
 		"agent.wait_for_finish.response", "agent.create.response", "agent.cancel.response", "agent.resume.response",

@@ -1527,10 +1527,10 @@ func (s *MockSession) RewindConversation(_ context.Context, messageID string) er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.rewindError != "" {
-		return errors.New(s.rewindError)
+		return sdk.RewindRefused{Err: errors.New(s.rewindError)}
 	}
 	if err := s.validateRewindTargetLocked(messageID); err != nil {
-		return err
+		return sdk.RewindRefused{Err: err}
 	}
 	// A rewind interrupts whatever turn is running; clear it so the client leaves the running state.
 	if s.activeTurnID != "" {

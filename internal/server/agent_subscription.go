@@ -31,7 +31,9 @@ func (s *Server) handleAgentSubscription(ctx context.Context, sink frameSink, ra
 
 func (s *Server) subscriptionAgent(id string) *store.AgentRecord {
 	r, err := s.store.SubscriptionAgent(id)
-	if err != nil || !queueTarget(r) || agentlabels.IsChiefSession(r.Labels) {
+	// A rewind pauses dispatch, but owners must still be able to inspect
+	// or remove the edge, and completed reports must remain durable.
+	if err != nil || !queueVisible(r) || agentlabels.IsChiefSession(r.Labels) {
 		return nil
 	}
 	if label := parentAgentIDFromLabels(r.Labels); label != "" && label != managedParentID(*r) {

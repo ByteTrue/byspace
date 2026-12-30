@@ -148,6 +148,9 @@ func (s *AgentStore) AdmitQueuedPrompt(ctx context.Context, agentID, id, actor s
 	active := false
 	for _, agent := range agents {
 		if agent.ID == agentID && agent.ArchivedAt == nil && !agent.Internal {
+			if agent.Rewind != nil {
+				return 0, ErrRewindPending
+			}
 			active = true
 			break
 		}
@@ -249,6 +252,15 @@ func (s *AgentStore) ReopenAgentQueue(id string, revision int64) error {
 	q, err := s.queueLocked(id)
 	if err != nil {
 		return err
+	}
+	agents, readErr := s.scanAgentsLocked(agentScan{targetFile: id + ".json"})
+	if readErr != nil {
+		return readErr
+	}
+	for _, rec := range agents {
+		if rec.ID == id && rec.Rewind != nil {
+			return ErrRewindPending
+		}
 	}
 	if !q.Reopenable() || revision != q.Revision {
 		return ErrQueueChanged

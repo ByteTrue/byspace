@@ -144,6 +144,7 @@ import type {
 } from "@/protocol/messages";
 import type {
   AgentHandoffRecovery,
+  AgentRewindRecovery,
   AgentPermissionRequest,
   AgentPermissionResponse,
   AgentPersistenceHandle,
@@ -594,7 +595,7 @@ type WriteProjectConfigPayload = Extract<
 type ListCommandsPayload = ListCommandsResponse["payload"];
 type ListCommandsDraftConfig = Pick<
   AgentSessionConfig,
-  "provider" | "cwd" | "modeId" | "model" | "thinkingOptionId" | "featureValues"
+  "provider" | "cwd" | "modeId" | "model" | "thinkingOptionId" | "featureValues" | "providerOptions"
 >;
 export interface WriteProjectConfigInput {
   repoRoot: string;
@@ -1423,6 +1424,7 @@ export interface AgentClient {
   ): Promise<AgentSkillsSaveResult>;
   archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
   detachAgent(agentId: string): Promise<void>;
+  resolveAgentRewind(agentId: string, recovery: AgentRewindRecovery): Promise<void>;
   resolveAgentHandoff(agentId: string, recovery: AgentHandoffRecovery): Promise<void>;
   setAgentMetadata(
     agentId: string,
@@ -3283,6 +3285,24 @@ class DaemonConnectionImpl
             }),
           };
         }
+        // Older authorization responses use a correlated status rather than rpc_error.
+        const denied = `Permission denied for ${params.message.type}`;
+        if (
+          msg.type === "status" &&
+          msg.payload.status === "error" &&
+          msg.payload.requestId === params.requestId &&
+          msg.payload.error === denied
+        ) {
+          return {
+            kind: "error",
+            error: new DaemonRpcError({
+              requestId: params.requestId,
+              requestType: params.message.type,
+              error: denied,
+              code: "access_denied",
+            }),
+          };
+        }
         const value = params.select(msg);
         if (value === null) {
           return null;
@@ -4420,6 +4440,21 @@ class DaemonConnectionImpl
     }
   }
 
+  async resolveAgentRewind(agentId: string, recovery: AgentRewindRecovery): Promise<void> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.rewind.resolve.response">({
+        message: {
+          type: "agent.rewind.resolve.request",
+          agentId,
+          attemptId: recovery.attemptId,
+          serverId: recovery.serverId,
+          session: recovery.session,
+        },
+      });
+    if (payload.agentId !== agentId || !payload.accepted)
+      throw new Error(payload.error ?? "Agent rewind remains unresolved");
+  }
+
   async resolveAgentHandoff(agentId: string, recovery: AgentHandoffRecovery): Promise<void> {
     const payload =
       await this.sendNamespacedCorrelatedSessionRequest<"agent.handoff.resolve.response">({
@@ -5157,9 +5192,12 @@ class DaemonConnectionImpl
         return msg.payload;
       },
     });
-    if (!payload.ok) {
+    if (!payload.ok || payload.agentId !== agentId) {
       throw new Error(payload.error ?? "Agent rewind failed");
     }
+    // Acknowledge only the successful response to this live request. A lost
+    // reply leaves the Host's fence visible until someone reviews it.
+    if (payload.recovery) await this.resolveAgentRewind(agentId, payload.recovery);
     return payload;
   }
 
@@ -8922,6 +8960,7 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
     saveAgentSkillsSelection: (...args) => connection.saveAgentSkillsSelection(...args),
     archiveAgent: (...args) => connection.archiveAgent(...args),
     detachAgent: (...args) => connection.detachAgent(...args),
+    resolveAgentRewind: (...args) => connection.resolveAgentRewind(...args),
     resolveAgentHandoff: (...args) => connection.resolveAgentHandoff(...args),
     setAgentMetadata: (...args) => connection.setAgentMetadata(...args),
     updateAgent: (...args) => connection.updateAgent(...args),
