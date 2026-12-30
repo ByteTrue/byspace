@@ -16,12 +16,13 @@ import (
 const speechPCM = "audio/pcm;rate=16000;bits=16"
 const audioLimit = 16 << 20
 
-func wav(pcm []byte) []byte {
+func wav(pcm []byte) []byte { return wavAtRate(pcm, 16000) }
+func wavAtRate(pcm []byte, rate uint32) []byte {
 	b := bytes.NewBuffer(make([]byte, 0, 44+len(pcm)))
 	b.WriteString("RIFF")
 	binary.Write(b, binary.LittleEndian, uint32(36+len(pcm)))
 	b.WriteString("WAVEfmt ")
-	binary.Write(b, binary.LittleEndian, []uint32{16, 65537, 16000, 32000, 16<<16 | 2})
+	binary.Write(b, binary.LittleEndian, []uint32{16, 65537, rate, 2 * rate, 16<<16 | 2})
 	b.WriteString("data")
 	binary.Write(b, binary.LittleEndian, uint32(len(pcm)))
 	b.Write(pcm)

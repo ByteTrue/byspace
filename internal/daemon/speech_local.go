@@ -17,10 +17,7 @@ import (
 	"time"
 )
 
-// The installed Sherpa package documents an in-process JS API only. No
-// verified private text input is available for its standalone TTS command.
-// Never pass a reply as argv, even for an operator-pinned executable.
-const localTTSUnavailable = "Local speech synthesis unavailable: the CLI would expose replies in process arguments."
+const localTTSUnavailable = "Verified local speech synthesis runtime unavailable. BySpace will not pass replies in process arguments."
 
 // The operator supplies the official offline recognition tool and pins its digest via
 // local CLI config. Neither a workspace nor a speech RPC selects a command.
@@ -47,7 +44,7 @@ func (a *access) audioSite(feature, kind string) result {
 	return s
 }
 func speechAvailable(s result, kind string) bool {
-	return s["tool"] != nil || speechEndpoint(s, kind) != ""
+	return kind == "tts" && localModel(s, kind) != nil && ttsReady() || s["tool"] != nil || speechEndpoint(s, kind) != ""
 }
 
 func (t *speechTool) args(s result) []string {

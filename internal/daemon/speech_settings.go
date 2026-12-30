@@ -178,7 +178,7 @@ func (a *access) speechCapabilities() result {
 		reason := ""
 		if !enabled {
 			reason = "Turn on " + k + " in Settings > Voice."
-		} else if feature == "voiceMode" && a.speechSite(feature, "tts")["provider"] == "local" {
+		} else if feature == "voiceMode" && a.speechSite(feature, "tts")["provider"] == "local" && !ttsReady() {
 			reason = localTTSUnavailable
 		} else {
 			for _, kind := range []string{"stt", "tts"} {
