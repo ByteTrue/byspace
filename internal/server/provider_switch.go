@@ -82,11 +82,19 @@ func (s *Server) switchProvider(ctx context.Context, id string, choice providerS
 	if running && !interrupt {
 		return fail(errors.New("provider switch requires an idle agent or explicit interrupt"))
 	}
+	// The lifecycle wait and the queue claim can both outlive the grant.
+	// Even validating the launch may start a native catalog probe.
+	if err := s.checkProviderControlAccess(ctx, old, queued); err != nil {
+		return fail(err)
+	}
 	if old.recordSnapshot().Provider == provider {
 		if running {
 			return fail(errors.New("wait until idle before changing current provider settings"))
 		}
-		if err := s.applyQueuedSwitchSettings(ctx, old, choice, caller); err != nil {
+		if err := s.applyQueuedSwitchSettings(ctx, old, choice, caller, queued); err != nil {
+			return fail(err)
+		}
+		if err := s.checkProviderControlAccess(ctx, old, queued); err != nil {
 			return fail(err)
 		}
 		s.mu.Lock()
@@ -129,6 +137,9 @@ func (s *Server) switchProvider(ctx context.Context, id string, choice providerS
 	}
 	history := switchHistory(rec, provider, old.session.Timeline())
 	target.ProviderHistory = history
+	if err := s.checkProviderControlAccess(ctx, old, queued); err != nil {
+		return fail(err)
+	}
 	sess, target, err := s.prepareAgentSession(target)
 	if err != nil {
 		return fail(fmt.Errorf("start %s: %w", provider, err))
@@ -144,17 +155,11 @@ func (s *Server) switchProvider(ctx context.Context, id string, choice providerS
 	if state == nil || (state.SessionID == "" && state.SessionFile == "") {
 		return failPrepared(fmt.Errorf("target provider did not expose a resumable session"))
 	}
-	if err := ctx.Err(); err != nil {
-		return failPrepared(err)
-	}
 	if len(old.session.PendingPermissions()) > 0 {
 		return failPrepared(errors.New("resolve pending permissions before switching providers"))
 	}
-	if session, ok := requestSessionContextFrom(ctx); ok && !s.accessCurrent(session) {
-		return failPrepared(errors.New("provider switch access changed"))
-	}
-	if queued != nil && !s.queueSenderAllowed(queued.sender, &rec) {
-		return failPrepared(errors.New("queue authority changed"))
+	if err := s.checkProviderControlAccess(ctx, old, queued); err != nil {
+		return failPrepared(err)
 	}
 	if running && interrupt {
 		if err := old.interruptTurn(ctx); err != nil {
@@ -181,6 +186,9 @@ func (s *Server) switchProvider(ctx context.Context, id string, choice providerS
 	history.Previous[len(history.Previous)-1].Persistence = rec.Persistence
 	// Provider methods take native session locks; never acquire them under Server.mu.
 	sourceBusy := old.session.Status() == "running" || len(old.session.PendingPermissions()) > 0
+	if err := s.checkProviderControlAccess(ctx, old, queued); err != nil {
+		return failPrepared(err)
+	}
 	s.mu.Lock()
 	if s.agents[id] != old || old.settlingTurns != 0 || old.closing.Load() || sourceBusy {
 		s.mu.Unlock()

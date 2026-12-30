@@ -23,14 +23,16 @@ func (c *commandPort) setAgentModel(ctx context.Context, expectedProvider, agent
 	}
 
 	owner := mp.recordSnapshot()
-	selectedModel, modelApplied, applyErr := s.applyModelControl(ctx, mp, modelID)
+	selectedModel, modelApplied, applyErr := s.applyModelControl(ctx, mp, modelID, nil)
 
 	var selectedState *sdk.SessionState
 	if applyErr == nil {
 		selectedState, applyErr = s.agentControlState(ctx, mp)
 	}
 	if applyErr != nil && !modelApplied {
-		s.syncACPSelection(ctx, mp)
+		if s.checkProviderControlAccess(ctx, mp, nil) == nil {
+			s.syncACPSelection(ctx, mp)
+		}
 		return false, applyErr
 	}
 	if ownershipErr := s.checkAgentControl(mp); ownershipErr != nil {
@@ -161,7 +163,7 @@ func (c *commandPort) applyAgentConfig(ctx context.Context, expectedProvider, ag
 	if err != nil {
 		return false, err
 	}
-	applyErr := s.applyAgentControls(ctx, mp, config)
+	applyErr := s.applyAgentControls(ctx, mp, config, nil)
 	return applyErr == nil, applyErr
 }
 
