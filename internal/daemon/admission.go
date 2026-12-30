@@ -250,7 +250,7 @@ func (a *access) admit(ws *sessionSocket, h hello, upgrade string, private bool)
 	if a.data.account(cred.AccountID) == nil {
 		return nil, "auth_required"
 	}
-	p := &peer{
+	p := &peer{boundedTimeline: h.has("bounded_timeline_pages"), rewindOps: h.has("timeline_rewind_operations"),
 		private: private, id: "session_" + rand.Text(), connected: time.Now().UTC(),
 		info: h.ClientInfo, version: h.AppVersion, clientType: h.ClientType,
 		ceiling: h.SessionPermissions, account: cred.AccountID, credential: cred.ID,

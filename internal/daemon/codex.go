@@ -32,9 +32,12 @@ func object(v any) result { x, _ := v.(result); return x }
 func str(v any) string    { x, _ := v.(string); return x }
 
 func launchCodex(parent context.Context, home, cwd string) (*codexProcess, error) {
+	return startCodex(parent, filepath.Join(home, "codex"), cwd, false)
+}
+func startCodex(parent context.Context, dir, cwd string, history bool) (*codexProcess, error) {
 	ctx, cancel := context.WithCancel(parent)
 	c := &codexProcess{cancel: cancel, send: make(chan result, 8), messages: make(chan codexMessage, 32), done: make(chan struct{})}
-	cmd, err := codexCommand(ctx, home, cwd, "app-server")
+	cmd, err := codexCommand(ctx, dir, cwd, "app-server")
 	if err != nil {
 		cancel()
 		return nil, err
@@ -90,7 +93,7 @@ func launchCodex(parent context.Context, home, cwd string) (*codexProcess, error
 			}
 		}
 	}()
-	_, err = c.request("initialize", result{"clientInfo": result{"name": "byspace", "version": "1.0.0"}}, nil)
+	_, err = c.request("initialize", result{"capabilities": result{"experimentalApi": history}, "clientInfo": result{"name": "byspace", "version": "1.0.0"}}, nil)
 	if err != nil {
 		c.close()
 		return nil, err
@@ -167,7 +170,7 @@ func (c *codexProcess) thread(agent result) (string, error) {
 	return id, nil
 }
 
-func codexCommand(ctx context.Context, home, cwd, action string) (*exec.Cmd, error) {
+func codexCommand(ctx context.Context, dir, cwd, action string) (*exec.Cmd, error) {
 	// Resolve only the installed provider. The workspace never supplies executable,
 	// arguments, environment, or an inherited login from the daemon's parent.
 	cmd := exec.CommandContext(ctx, "codex", action)
@@ -175,7 +178,7 @@ func codexCommand(ctx context.Context, home, cwd, action string) (*exec.Cmd, err
 		return nil, errors.New("Codex CLI not found")
 	}
 	cmd.Dir = cwd
-	dir := filepath.Join(home, "codex")
+
 	if err := local.Prepare(dir); err != nil {
 		return nil, err
 	}
@@ -194,7 +197,7 @@ func LoginCodex(ctx context.Context, home string, out, stderr io.Writer) error {
 	if err := local.Prepare(home); err != nil {
 		return err
 	}
-	cmd, err := codexCommand(ctx, home, home, "login")
+	cmd, err := codexCommand(ctx, filepath.Join(home, "codex"), home, "login")
 	if err != nil {
 		return err
 	}

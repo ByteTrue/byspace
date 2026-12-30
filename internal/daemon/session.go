@@ -15,22 +15,23 @@ import (
 
 // A physical connection, never clientId, owns the writer, liveness and subscriptions.
 type peer struct {
-	streams                 map[byte]*terminalStream
-	terminalViews           map[string]terminalRequest
-	private                 bool
-	workspaceViews          map[string]*workspaceView
-	lastInfo                result
-	proven                  *credential
-	events                  map[string][]string
-	id, clientType, version string
-	info                    clientInfo
-	connected               time.Time
-	ceiling                 []string
-	subscriptions           map[string]string
-	ws                      *sessionSocket
-	account, credential     string
-	flushed                 chan struct{}
-	queue                   chan outbound
+	boundedTimeline, rewindOps bool
+	streams                    map[byte]*terminalStream
+	terminalViews              map[string]terminalRequest
+	private                    bool
+	workspaceViews             map[string]*workspaceView
+	lastInfo                   result
+	proven                     *credential
+	events                     map[string][]string
+	id, clientType, version    string
+	info                       clientInfo
+	connected                  time.Time
+	ceiling                    []string
+	subscriptions              map[string]string
+	ws                         *sessionSocket
+	account, credential        string
+	flushed                    chan struct{}
+	queue                      chan outbound
 }
 
 type outbound struct {
@@ -72,9 +73,12 @@ func (a *access) serverInfo(p *peer) result {
 		"currentCredentialId": credentialID,
 		"features": result{
 			"workspaceScriptTunnels": true, "tunnelProviders": true, "workspaceSetupRun": true, "workspaceSetupObservation": true, "workspaceScriptManagement": true,
+			"agentBackgroundWork": true, "agentBackgroundWorkStop": true, "agentConfigApply": true, "rewind": true, "timelineRewindOperations": true, "providerSwitching": true, "imperativeProviderSwitch": true, "agentHistorySearch": true, "archivedAgentsFilter": true, "unarchiveAgent": true,
+			"timelineFreshnessCheck": true, "agentTimelinePromptIndex": true, "agentForkContext": true, "agentForkContextCursor": true,
+			"agentMessageQueue": true, "nonAgentMessageQueue": true, "selectiveAgentTimeline": true, "agentTurnIdentity": true,
 			"terminal-grapheme-widths": true, "terminal-input-mode-replay": true,
 			"terminalCollection": true, "terminal-restore-modes": true, "terminal-size-ownership": true, "workspaceTerminals": true, "terminalCreateWithId": true, "terminalsSurviveRestart": true,
-			"usageSources": true, "selectiveAgentTimeline": true, "agentTurnIdentity": true,
+			"usageSources":      true,
 			"creationLifecycle": true, "agentRequestReceipts": true, "workspaceRequestReceipts": true,
 			"providersSnapshot": true, "providersSnapshotCwd": true, "providerInstallation": true,
 			"checkoutWorktreeList": true, "workspaceArchiveList": true, "workspaceArchiveUndo": true, "workspaceRecovery": true, "workspaceArchiveWarnings": true,

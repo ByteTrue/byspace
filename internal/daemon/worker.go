@@ -35,6 +35,8 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 	}
 	defer acl.db.Close()
 	acl.startAgents(ctx)
+	providers, _ := live.Value("agents.providers")
+	acl.sessions.instances = object(providers)
 	defer acl.stopAgents()
 	if err := acl.loadPassword(live, deployment); err != nil {
 		return err
@@ -84,6 +86,14 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 		acl.applyRelay(nil)
 	}
 	updatePolicy()
+	resume, _ := live.Value("agents.resumeOnStartup")
+	text, ok := live.Value("agents.resumePrompt")
+	if !ok {
+		text = "Resume working."
+	}
+	if err := acl.recoverAgents(resume == true, str(text)); err != nil {
+		return err
+	}
 	closeDesktop, err := acl.listenDesktop()
 	if err != nil {
 		return err

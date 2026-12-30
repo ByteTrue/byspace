@@ -189,6 +189,7 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 			if cancel := a.setupCancel[id]; cancel != nil {
 				cancel()
 			}
+			a.suspendRuntimes(id)
 			a.archiveTerminals(id)
 		}
 	}

@@ -288,7 +288,7 @@ func (a *access) createFrame(p *peer, raw []byte) bool {
 		finish("", "", "")
 		return true
 	}
-	if in.Config.Provider != "codex" {
+	if !a.codexInstance(in.Config.Provider) {
 		finish("agent", "provider_unavailable", "Unsupported provider")
 		return true
 	}
@@ -304,7 +304,7 @@ func (a *access) createFrame(p *peer, raw []byte) bool {
 		finish("agent", "agent_exists", "Agent already exists")
 		return true
 	}
-	run := &agentRun{a: a, owner: caller, agent: agentSnapshot(in, ws), text: in.InitialPrompt, messageID: in.ClientMessageID}
+	run := &agentRun{a: a, owner: caller, agent: agentSnapshot(in, ws), text: in.InitialPrompt, attachments: in.Attachments, messageID: in.ClientMessageID}
 	run.registered = func() error {
 		c.snapshot["agent"] = run.agent
 		return c.save(a, "agent_ready")
