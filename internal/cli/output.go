@@ -19,6 +19,8 @@ const usage = `BySpace
   byspace daemon reload                      Reload config.json
   byspace daemon restart [--timeout seconds]
   byspace daemon stop [--timeout seconds] [--force]
+  byspace relay [--listen host:port] [--allow-origin https://host]
+    Run a standalone Relay in the foreground on loopback (default 127.0.0.1:8787).
 
 Use --home <directory> or BYSPACE_HOME to select an installation. Use --json for
 structured output. Web and relay are off for new installations. To enable Web,
