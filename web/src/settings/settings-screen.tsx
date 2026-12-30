@@ -958,6 +958,7 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
   const [isAddHostMethodVisible, setIsAddHostMethodVisible] = useState(false);
   const [isDirectHostVisible, setIsDirectHostVisible] = useState(false);
   const [isPasteLinkVisible, setIsPasteLinkVisible] = useState(false);
+  const addHostOpenerRef = useRef<HTMLElement | null>(null);
   const lastOpenedAddHostIntentRef = useRef<string | null>(null);
   const beforeLeaveRef = useRef<(() => boolean | Promise<boolean>) | null>(null);
   const _registerBeforeLeave = useCallback((guard: (() => boolean | Promise<boolean>) | null) => {
@@ -1042,6 +1043,8 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
   }, []);
 
   const handleAddHost = useCallback(() => {
+    const opener = document.activeElement;
+    addHostOpenerRef.current = opener instanceof HTMLElement ? opener : null;
     setIsAddHostMethodVisible(true);
   }, []);
 
@@ -1058,6 +1061,7 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
     }
     if (openAddHostIntent.startsWith("direct")) {
       setIsAddHostMethodVisible(false);
+      addHostOpenerRef.current = null;
       setIsDirectHostVisible(true);
       setIsPasteLinkVisible(false);
       return;
@@ -1229,6 +1233,7 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
         onClose={closeAddConnectionFlow}
         onCancel={goBackToAddConnectionMethods}
         onSaved={handleHostAdded}
+        returnFocusRef={isAddHostMethodVisible ? undefined : addHostOpenerRef}
       />
       <PairLinkModal
         visible={isPasteLinkVisible}

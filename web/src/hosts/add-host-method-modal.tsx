@@ -42,6 +42,7 @@ export function AddHostMethodModal({
       header={header}
       visible={visible}
       onClose={onClose}
+      autoFocusOnCompact
       testID="add-host-method-modal"
     >
       <Item variant="outline" asChild className="text-left">

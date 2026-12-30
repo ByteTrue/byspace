@@ -182,6 +182,7 @@ function SheetHeaderRow({
 
 export interface AdaptiveModalSheetProps {
   header?: SheetHeader;
+  headerClassName?: string;
   title?: string;
   visible: boolean;
   onClose: () => void;
@@ -197,6 +198,12 @@ export interface AdaptiveModalSheetProps {
   desktopMaxWidth?: number;
   /** Bound an author-owned list without changing content-sized dialogs. */
   desktopHeight?: number | string;
+  /** Use a tall initial drawer for forms that need more room on compact screens. */
+  tallOnCompact?: boolean;
+  /** Focus the first interactive control when opening a compact drawer. */
+  autoFocusOnCompact?: boolean;
+  /** Override the captured opener when a preceding sheet has unmounted. */
+  returnFocusRef?: RefObject<HTMLElement | null>;
   /** Snap points on mobile drawers (accepted for cross-platform parity). */
   snapPoints?: readonly string[];
   /** Whether clicking outside or pressing Escape dismisses the sheet. */
@@ -216,6 +223,7 @@ export interface AdaptiveModalSheetProps {
 
 export function AdaptiveModalSheet({
   header: headerProp,
+  headerClassName,
   title,
   visible,
   onClose,
@@ -226,6 +234,9 @@ export function AdaptiveModalSheet({
   testID,
   desktopMaxWidth,
   desktopHeight,
+  tallOnCompact = false,
+  autoFocusOnCompact = false,
+  returnFocusRef,
   dismissable = true,
   keyboard,
   scrollable = true,
@@ -260,14 +271,14 @@ export function AdaptiveModalSheet({
   }, [visible]);
   const handleCloseAutoFocus = useCallback(
     (event: Event) => {
-      const opener = openerRef.current;
+      const opener = returnFocusRef?.current ?? openerRef.current;
       if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) {
         event.preventDefault();
         opener.focus();
       }
       if (isMobile && !visible) onDismissRef.current?.();
     },
-    [isMobile, visible],
+    [isMobile, returnFocusRef, visible],
   );
 
   const handleOpenChange = useCallback(
@@ -328,14 +339,20 @@ export function AdaptiveModalSheet({
 
   if (isMobile) {
     return (
-      <Drawer open={visible} onOpenChange={handleOpenChange} dismissible={dismissable}>
+      <Drawer
+        open={visible}
+        onOpenChange={handleOpenChange}
+        dismissible={dismissable}
+        autoFocus={autoFocusOnCompact}
+      >
         <DrawerContent
+          className={tallOnCompact ? "h-[80dvh] min-h-0" : undefined}
           data-testid={testID}
           aria-describedby={undefined}
           onCloseAutoFocus={handleCloseAutoFocus}
           onKeyDown={handleKeyDown}
         >
-          <DrawerHeader>
+          <DrawerHeader className={headerClassName}>
             <SheetHeaderRow header={header} Title={DrawerTitle} Description={DrawerDescription} />
             {header.search ? <SheetSearchField search={header.search} /> : null}
           </DrawerHeader>
@@ -371,7 +388,7 @@ export function AdaptiveModalSheet({
         className="flex max-h-[85vh] flex-col"
         style={desktopStyle}
       >
-        <DialogHeader className={cn(showCloseButton && "pr-8")}>
+        <DialogHeader className={cn(showCloseButton && "pr-8", headerClassName)}>
           <SheetHeaderRow header={header} Title={DialogTitle} Description={DialogDescription} />
           {header.search ? <SheetSearchField search={header.search} /> : null}
         </DialogHeader>
