@@ -24,9 +24,13 @@ func (s *Server) handleAgentSubscription(ctx context.Context, sink frameSink, ra
 		return
 	}
 	subscribed, err := s.updateAgentSubscription(ctx, s.requestSessionContext(ctx, sink), s.clientSessionID(sink), req)
-	_ = s.sendSessionMsg(ctx, sink, "agent.subscription.update.response", map[string]any{
+	out := map[string]any{
 		"requestId": req.RequestId, "agentId": req.AgentId, "targetAgentId": req.TargetAgentId, "subscribed": subscribed, "error": errorText(err),
-	})
+	}
+	if req.TargetServerId != nil {
+		out["targetServerId"] = *req.TargetServerId
+	}
+	_ = s.sendSessionMsg(ctx, sink, "agent.subscription.update.response", out)
 }
 
 func (s *Server) subscriptionAgent(id string) *store.AgentRecord {
@@ -41,6 +45,9 @@ func (s *Server) subscriptionAgent(id string) *store.AgentRecord {
 }
 
 func (s *Server) updateAgentSubscription(ctx context.Context, session SessionContext, sessionID string, req protocoldto.UpdateAgentSubscriptionRequest) (bool, error) {
+	if req.TargetServerId != nil {
+		return s.updateRemoteSubscription(ctx, session, sessionID, req)
+	}
 	defer s.beginSubscriptionCommit()()
 	caller, target := s.subscriptionAgent(req.AgentId), s.subscriptionAgent(req.TargetAgentId)
 	if caller == nil || target == nil || caller.ID == target.ID {
@@ -64,7 +71,9 @@ func (s *Server) updateAgentSubscription(ctx context.Context, session SessionCon
 	if err != nil || ctx.Err() != nil || !s.accessCurrent(session) {
 		return false, errSubscriptionUnavailable
 	}
-	i := slices.IndexFunc(rows, func(r store.AgentSubscription) bool { return r.Caller == caller.ID && r.Target == target.ID })
+	i := slices.IndexFunc(rows, func(r store.AgentSubscription) bool {
+		return r.Remote == nil && r.Caller == caller.ID && r.Target == target.ID
+	})
 	parent := managedParentID(*target) == caller.ID
 	if i >= 0 {
 		r := rows[i]
@@ -120,7 +129,16 @@ func (s *Server) restrictAgentSubscriptions(sessions []string, checker *scopeChe
 	n := len(rows)
 	rows = slices.DeleteFunc(rows, func(r store.AgentSubscription) bool {
 		var sender queueSender
-		return !r.BoundParent && !r.MutedParent && json.Unmarshal(r.Authority, &sender) == nil && slices.Contains(sessions, sender.SessionID) && (!checker.allowsAgent(r.Caller) || !checker.allowsAgent(r.Target))
+		if r.BoundParent || r.MutedParent || json.Unmarshal(r.Authority, &sender) != nil || !slices.Contains(sessions, sender.SessionID) {
+			return false
+		}
+		// A session scope cannot authorize Host routing. An equal local
+		// target ID says nothing about access to the remote Agent.
+		if r.Remote != nil {
+			s.stopRemoteWatch(r.Remote.ID)
+			return true
+		}
+		return !checker.allowsAgent(r.Caller) || !checker.allowsAgent(r.Target)
 	})
 	if len(rows) == n {
 		return nil

@@ -1486,6 +1486,7 @@ export interface AgentClient {
     agentId: string,
     targetAgentId: string,
     action: "add" | "remove" | "get",
+    targetServerId?: string,
   ): Promise<boolean>;
   admitQueuedMessage(
     agentId: string,
@@ -5011,12 +5012,23 @@ class DaemonConnectionImpl
     agentId: string,
     targetAgentId: string,
     action: "add" | "remove" | "get",
+    targetServerId?: string,
   ) {
     const payload = await this.sendCorrelatedSessionRequest({
-      message: { type: "agent.subscription.update.request", agentId, targetAgentId, action },
+      message: {
+        type: "agent.subscription.update.request",
+        agentId,
+        targetAgentId,
+        action,
+        targetServerId,
+      },
       responseType: "agent.subscription.update.response",
     });
-    if (payload.agentId !== agentId || payload.targetAgentId !== targetAgentId)
+    if (
+      payload.agentId !== agentId ||
+      payload.targetAgentId !== targetAgentId ||
+      payload.targetServerId !== targetServerId
+    )
       throw new DeliveryUnconfirmedError("Unexpected Agent subscription");
     if (payload.error) throw new Error(payload.error);
     return payload.subscribed;

@@ -218,6 +218,7 @@ export const UpdateAgentSubscriptionRequestSchema = z
     requestId: z.string(),
     agentId: z.string().min(1),
     targetAgentId: z.string().min(1),
+    targetServerId: z.string().min(1).optional(),
     action: z.enum(["add", "remove", "get"]),
   })
   .strict();
@@ -228,8 +229,32 @@ export const UpdateAgentSubscriptionResponseSchema = z.object({
     requestId: z.string(),
     agentId: z.string(),
     targetAgentId: z.string(),
+    targetServerId: z.string().min(1).optional(),
     subscribed: z.boolean(),
     error: z.string().nullable(),
+  }),
+});
+
+export const ReadAgentSubscriptionRequestSchema = z
+  .object({
+    type: z.literal("agent.subscription.read.request"),
+    requestId: z.string(),
+    agentId: z.string().min(1),
+    after: z.string().optional(),
+  })
+  .strict();
+
+export const ReadAgentSubscriptionResponseSchema = z.object({
+  type: z.literal("agent.subscription.read.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    createdAt: z.string(),
+    turn: z.string(),
+    busy: z.boolean(),
+    failure: z.boolean(),
+    incomplete: z.boolean(),
+    body: z.string(),
   }),
 });
 

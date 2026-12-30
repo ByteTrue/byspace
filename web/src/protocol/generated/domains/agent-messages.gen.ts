@@ -1033,8 +1033,25 @@ export interface UpdateAgentSubscriptionResponsePayload {
   requestId: string;
   agentId: string;
   targetAgentId: string;
+  targetServerId?: string;
   subscribed: boolean;
   error: string | null;
+}
+
+export interface ReadAgentSubscriptionResponse {
+  type: "agent.subscription.read.response";
+  payload: ReadAgentSubscriptionResponsePayload;
+}
+
+export interface ReadAgentSubscriptionResponsePayload {
+  requestId: string;
+  agentId: string;
+  createdAt: string;
+  turn: string;
+  busy: boolean;
+  failure: boolean;
+  incomplete: boolean;
+  body: string;
 }
 
 export interface AdmitAgentQueueResponse {
@@ -1405,7 +1422,15 @@ export interface UpdateAgentSubscriptionRequest {
   requestId: string;
   agentId: string;
   targetAgentId: string;
+  targetServerId?: string;
   action: "add" | "remove" | "get";
+}
+
+export interface ReadAgentSubscriptionRequest {
+  type: "agent.subscription.read.request";
+  requestId: string;
+  agentId: string;
+  after?: string;
 }
 
 export interface AdmitAgentQueueRequest {
@@ -8126,6 +8151,14 @@ const __contract: __ProtocolContract = {
           },
         },
         {
+          "name": "targetServerId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+          "optional": true,
+        },
+        {
           "name": "subscribed",
           "type": {
             "kind": "boolean",
@@ -8137,6 +8170,78 @@ const __contract: __ProtocolContract = {
             "kind": "string",
           },
           "nullable": true,
+        },
+      ],
+    },
+    "ReadAgentSubscriptionResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.subscription.read.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "ReadAgentSubscriptionResponsePayload",
+          },
+        },
+      ],
+    },
+    "ReadAgentSubscriptionResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "createdAt",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "turn",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "busy",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "failure",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "incomplete",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "body",
+          "type": {
+            "kind": "string",
+          },
         },
       ],
     },
@@ -9851,6 +9956,14 @@ const __contract: __ProtocolContract = {
           },
         },
         {
+          "name": "targetServerId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+          "optional": true,
+        },
+        {
           "name": "action",
           "type": {
             "kind": "enum",
@@ -9860,6 +9973,39 @@ const __contract: __ProtocolContract = {
               "get",
             ],
           },
+        },
+      ],
+    },
+    "ReadAgentSubscriptionRequest": {
+      "kind": "object",
+      "unknownKeys": "strict",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.subscription.read.request",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "after",
+          "type": {
+            "kind": "string",
+          },
+          "optional": true,
         },
       ],
     },
@@ -12673,6 +12819,7 @@ const __contract: __ProtocolContract = {
     "agent.clear_attention.response": "ClearAgentAttentionResponseMessage",
     "agent.change_watch.set.response": "SetChangeWatchResponse",
     "agent.subscription.update.response": "UpdateAgentSubscriptionResponse",
+    "agent.subscription.read.response": "ReadAgentSubscriptionResponse",
     "agent.queue.admit.response": "AdmitAgentQueueResponse",
     "agent.queue.list.response": "ListAgentQueueResponse",
     "agent.queue.reopen.response": "ReopenAgentQueueResponse",
@@ -12706,6 +12853,7 @@ const __contract: __ProtocolContract = {
     "agent.update.request": "UpdateAgentRequestMessage",
     "agent.change_watch.set.request": "SetChangeWatchRequest",
     "agent.subscription.update.request": "UpdateAgentSubscriptionRequest",
+    "agent.subscription.read.request": "ReadAgentSubscriptionRequest",
     "agent.queue.admit.request": "AdmitAgentQueueRequest",
     "agent.queue.list.request": "ListAgentQueueRequest",
     "agent.queue.reopen.request": "ReopenAgentQueueRequest",
@@ -13066,6 +13214,16 @@ export const protocolSchemas = {
       return result.data;
     },
   },
+  "agent.subscription.read.response": {
+    safeParse(input: unknown): ValidationResult<ReadAgentSubscriptionResponse> {
+      return __safeParse<ReadAgentSubscriptionResponse>(__contract, "agent.subscription.read.response", input);
+    },
+    parse(input: unknown): ReadAgentSubscriptionResponse {
+      const result = __safeParse<ReadAgentSubscriptionResponse>(__contract, "agent.subscription.read.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
   "agent.queue.admit.response": {
     safeParse(input: unknown): ValidationResult<AdmitAgentQueueResponse> {
       return __safeParse<AdmitAgentQueueResponse>(__contract, "agent.queue.admit.response", input);
@@ -13392,6 +13550,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): UpdateAgentSubscriptionRequest {
       const result = __safeParse<UpdateAgentSubscriptionRequest>(__contract, "agent.subscription.update.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.subscription.read.request": {
+    safeParse(input: unknown): ValidationResult<ReadAgentSubscriptionRequest> {
+      return __safeParse<ReadAgentSubscriptionRequest>(__contract, "agent.subscription.read.request", input);
+    },
+    parse(input: unknown): ReadAgentSubscriptionRequest {
+      const result = __safeParse<ReadAgentSubscriptionRequest>(__contract, "agent.subscription.read.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },

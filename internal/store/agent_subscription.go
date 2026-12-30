@@ -12,6 +12,7 @@ import (
 // A subscription grants no access. The daemon revalidates both endpoints
 // against the original sender before using an edge.
 type AgentSubscription struct {
+	Remote                       *RemoteSubscription `json:",omitempty"`
 	Caller, Target               string
 	CallerCreated, TargetCreated string
 	Authority                    json.RawMessage
@@ -19,6 +20,13 @@ type AgentSubscription struct {
 	LastTurn                     string
 	Interrupted                  bool `json:",omitempty"`
 	Pending                      []AgentReport
+}
+
+// ID distinguishes two subscriptions to the same target across removal.
+// Registration is pinned even when the same server is added again.
+type RemoteSubscription struct {
+	ID, ServerID, Registration string
+	Busy                       bool
 }
 
 func (s *AgentStore) AgentSubscriptions() ([]AgentSubscription, error) {
