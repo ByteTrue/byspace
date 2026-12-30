@@ -68,6 +68,7 @@ export function estimateStreamItemHeight(
       return item.images && item.images.length > 0 ? 220 : 96;
     case "assistant_message":
       return estimateAssistantMessageHeightFromCache(item.text, spacing) ?? 220;
+    case "turn_summary":
     case "tool_call":
       return COLLAPSED_TOOL_SEQUENCE_ROW_HEIGHT_ESTIMATE;
     case "thought":

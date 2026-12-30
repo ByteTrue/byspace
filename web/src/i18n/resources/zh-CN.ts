@@ -2554,6 +2554,10 @@ export const zhCN: TranslationResources = {
     input: "输入",
     output: "输出",
   },
+  turnSummary: {
+    details: "查看轮次详情",
+    partial: "部分",
+  },
   toolCallGroup: {
     thought: "已思考",
     thoughtFor: "已思考 {{duration}}",
@@ -2929,6 +2933,19 @@ export const zhCN: TranslationResources = {
         label: "终端回滚",
         description: "内置终端缓冲区保留的行数",
         accessibilityLabel: "终端回滚行数",
+      },
+      autoExpandReasoning: {
+        label: "始终展开推理过程",
+        description: "默认情况下完全展开 AI 的思考和推理过程",
+      },
+      chatDisplay: {
+        label: "聊天显示",
+        description: "聊天中显示多少智能体的工作",
+        options: {
+          full: "完整",
+          collapseToolCalls: "折叠工具调用",
+          collapseTurns: "折叠轮次",
+        },
       },
       timelineDetail: {
         label: "时间线显示",

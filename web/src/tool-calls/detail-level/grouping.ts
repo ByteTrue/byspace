@@ -65,9 +65,12 @@ export function describeToolCall(item: ToolCallItem): ToolCallDescriptor {
   };
 }
 
-export function isGroupableToolCall(item: StreamItem): item is GroupableItem {
+export function isGroupableToolCall(
+  item: StreamItem,
+  autoExpandReasoning = false,
+): item is GroupableItem {
   if (item.kind === "thought") {
-    return true;
+    return !autoExpandReasoning;
   }
   if (item.kind !== "tool_call") {
     return false;
@@ -123,6 +126,7 @@ function appendRun<TGroup>(input: {
 }
 
 export function prepareGroupedHistory<TGroup>(input: {
+  autoExpandReasoning?: boolean;
   tail: StreamItem[];
   buildGroup: (run: ToolCallRun) => TGroup;
 }): GroupedHistory<TGroup> {
@@ -131,7 +135,10 @@ export function prepareGroupedHistory<TGroup>(input: {
   let pending: GroupableItem[] = [];
 
   for (const item of input.tail) {
-    if (isGroupableToolCall(item) && !isTurnBoundary(pending.at(-1) ?? null, item)) {
+    if (
+      isGroupableToolCall(item, input.autoExpandReasoning) &&
+      !isTurnBoundary(pending.at(-1) ?? null, item)
+    ) {
       pending.push(item);
       continue;
     }
@@ -143,7 +150,7 @@ export function prepareGroupedHistory<TGroup>(input: {
       buildGroup: input.buildGroup,
     });
     pending = [];
-    if (isGroupableToolCall(item)) {
+    if (isGroupableToolCall(item, input.autoExpandReasoning)) {
       pending.push(item);
     } else {
       output.push(item);
@@ -166,6 +173,7 @@ export function prepareGroupedHistory<TGroup>(input: {
 }
 
 export function groupLiveToolCalls<TGroup>(input: {
+  autoExpandReasoning?: boolean;
   history: GroupedHistory<TGroup>;
   head: StreamItem[];
   isTurnActive: boolean;
@@ -197,7 +205,7 @@ export function groupLiveToolCalls<TGroup>(input: {
     if (isTurnBoundary(pending.at(-1) ?? null, item)) {
       flush(true);
     }
-    if (isGroupableToolCall(item)) {
+    if (isGroupableToolCall(item, input.autoExpandReasoning)) {
       if (pending.length === 0) {
         hostPlacement = "head";
       }

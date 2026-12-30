@@ -1,3 +1,4 @@
+import { collapseTurns } from "@/agent-stream/turn-collapse";
 import { describe, expect, it } from "vitest";
 import type { ToolCallDetail } from "@/protocol/agent-types";
 import type { StreamItem, ToolCallItem } from "@/types/stream";
@@ -502,4 +503,82 @@ describe("tool call detail-level projection", () => {
       grouped.groupsByHostId.get(thought.id),
     );
   });
+});
+
+it("keeps expanded thoughts out of both history and streaming tool groups", () => {
+  const thought = {
+    kind: "thought",
+    id: "reason",
+    text: "Checking",
+    status: "ready",
+    timestamp: new Date(),
+  } as const;
+  const call = toolCall("1", { type: "unknown", input: null, output: null });
+  const tail = [thought, call];
+  const projection = projectToolCallDetailLevel({
+    level: "overview",
+    tail,
+    head: [{ ...thought, id: "live", status: "loading" }],
+    preparedHistory: prepareToolCallHistory("overview", tail, true),
+    isTurnActive: true,
+  });
+  expect(projection.tail.map((row) => row.id)).toEqual(["reason", "1"]);
+  expect(projection.head.map((row) => row.id)).toEqual(["live"]);
+  expect(projection.groupsByHostId.get("1")?.run.calls).toEqual([call]);
+});
+
+it("folds only completed work and opens the original rows once, keeping the reply and markers", () => {
+  const thought = {
+    kind: "thought",
+    id: "reason",
+    text: "Checking",
+    status: "ready",
+    timestamp: new Date(),
+  } as const;
+  const call = toolCall("1", { type: "unknown", input: null, output: null });
+  const marker = {
+    kind: "custom_message",
+    id: "switch",
+    customType: "byspace-provider-switch",
+    content: "Switch",
+    timestamp: new Date(),
+  } as const;
+  const tail = [thought, call, assistant("progress"), marker, assistant("final")];
+  const projected = project({ level: "overview", tail });
+  const fold = (open: boolean, expanded: string[] = []) =>
+    collapseTurns(projected.tail, projected.groupsByHostId, open, new Set(expanded), false);
+  expect(fold(true).tail).toEqual(projected.tail);
+  const closed = fold(false);
+  expect(closed.tail.map((row) => row.id)).toEqual(["turn-summary:final", "switch", "final"]);
+  expect(closed.hosts.get("1")).toBe("turn-summary:final");
+  expect(fold(false, ["turn-summary:final"]).tail.slice(1)).toEqual(tail);
+  const held = fold(false, ["reason"]);
+  expect(held.tail).toEqual(projected.tail);
+  expect(
+    collapseTurns(projected.tail, projected.groupsByHostId, false, new Set(), false, held.unfolded)
+      .tail,
+  ).toEqual(projected.tail);
+});
+
+it("leaves reasoning-only work visible and keeps partial split replies together", () => {
+  const thought = {
+    kind: "thought",
+    id: "reason",
+    text: "Checking",
+    status: "ready",
+    durationMs: 1200,
+    timestamp: new Date(),
+  } as const;
+  const first = { ...assistant("first"), messageId: "reply" };
+  const last = { ...assistant("last"), messageId: "reply" };
+  const tail = [thought, first, last];
+  const fold = (items: StreamItem[]) => collapseTurns(items, new Map(), false, new Set(), true);
+  expect(fold(tail).tail).toEqual(tail);
+  const partial = fold([assistant("progress"), ...tail]);
+  expect(partial.tail).toEqual([
+    expect.objectContaining({ id: "turn-summary:reply", partial: true }),
+    first,
+    last,
+  ]);
+  expect(partial.replacements.get("progress")).toBe("turn-summary:reply");
 });

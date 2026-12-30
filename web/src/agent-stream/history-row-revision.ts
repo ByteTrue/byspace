@@ -2,22 +2,20 @@ import { useMemo } from "react";
 import type { StreamItem } from "@/types/stream";
 import type { StreamHistoryRowRevision } from "./strategy";
 
-interface HistoryRowDisplayVariants {
-  regular?: StreamItem;
-  compact?: StreamItem;
-}
+const historyRowDisplayVariants = new WeakMap<StreamItem, Map<string | boolean, StreamItem>>();
 
-const historyRowDisplayVariants = new WeakMap<StreamItem, HistoryRowDisplayVariants>();
-
-function getHistoryRowDisplayVariant(item: StreamItem, compact: boolean): StreamItem {
+function getHistoryRowDisplayVariant(item: StreamItem, display: string | boolean): StreamItem {
   let variants = historyRowDisplayVariants.get(item);
   if (!variants) {
-    variants = {};
+    variants = new Map();
     historyRowDisplayVariants.set(item, variants);
   }
-  const key = compact ? "compact" : "regular";
-  variants[key] ??= { ...item };
-  return variants[key];
+  let row = variants.get(display);
+  if (!row) {
+    row = { ...item };
+    variants.set(display, row);
+  }
+  return row;
 }
 
 // Item identity is the render signal for history rows: the row boundary in view.tsx bails out

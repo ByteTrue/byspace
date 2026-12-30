@@ -52,24 +52,22 @@ describe("formatOverviewSummary", () => {
     );
   });
 
-  it("includes thought at the start of the summary when thinking is folded into the group", () => {
+  it("labels only actions unless reasoning is the entire group", () => {
     expect(
       formatOverviewSummary(
         { ...EMPTY, thoughtCount: 1, readFileCount: 1, searchCount: 1 },
         buildT(),
         { capitalize: false },
       ),
-    ).toBe(
-      "toolcallgroup.thought, toolCallGroup.readFiles.one:1, toolCallGroup.and toolCallGroup.searches.one:1",
-    );
+    ).toBe("toolCallGroup.readFiles.one:1 toolCallGroup.and toolCallGroup.searches.one:1");
     expect(
       formatOverviewSummary(
         { ...EMPTY, thoughtCount: 1, thoughtDurationMs: 17_000, commandCount: 1 },
         buildT(),
       ),
-    ).toBe("Toolcallgroup.thoughtfor toolCallGroup.and toolCallGroup.commands.one:1");
+    ).toBe("ToolCallGroup.commands.one:1");
     expect(formatOverviewSummary({ ...EMPTY, thoughtCount: 2 }, buildT())).toBe(
-      "Toolcallgroup.thought",
+      "toolCallGroup.thought",
     );
   });
 });

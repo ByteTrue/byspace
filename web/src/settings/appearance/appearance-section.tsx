@@ -2,7 +2,13 @@
 // Converted from the Expo file by archive/expo-app:web/scripts/port/appearance-section.py; edit it directly.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { APP_SETTINGS_QUERY_KEY, CONTENT_WIDTHS } from "@/hooks/use-settings/storage";
+import {
+  CHAT_LEVELS,
+  chatDisplayFor,
+  expandsThinking,
+  APP_SETTINGS_QUERY_KEY,
+  CONTENT_WIDTHS,
+} from "@/hooks/use-settings/storage";
 import { ToggleGroup, ToggleGroupItem } from "@/ui/toggle-group";
 import { Button } from "@/ui/button";
 import {
@@ -17,9 +23,10 @@ import {
 } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, Monitor, Moon, Sun } from "lucide-react";
+import { Ellipsis, ChevronDown, Monitor, Moon, Sun } from "lucide-react";
 import { SYNTAX_THEME_OPTIONS } from "@/highlight/themes";
 import type { SyntaxThemeId, SyntaxThemeOption } from "@/highlight/themes";
+
 import { SettingsCard, SettingsRow, SettingsSwitch } from "@/components/settings";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import {
@@ -33,7 +40,6 @@ import {
   sanitizeFontFamily,
   useAppSettings,
   type AppSettings,
-  TIMELINE_DETAIL_LEVELS,
   type TimelineDetailLevel,
 } from "@/hooks/use-settings";
 import {
@@ -311,26 +317,6 @@ function ChatOutlineRow({ value, onChange }: ChatOutlineRowProps) {
   );
 }
 
-function getTimelineDetailLevelLabel(t: TFunction, value: TimelineDetailLevel): string {
-  return t(`settings.general.timelineDetail.options.${value}`);
-}
-
-interface TimelineDetailMenuItemProps {
-  value: TimelineDetailLevel;
-  selected: boolean;
-  onChange: (value: TimelineDetailLevel) => void;
-}
-
-function TimelineDetailMenuItem({ value, selected, onChange }: TimelineDetailMenuItemProps) {
-  const { t } = useTranslation();
-  const handleSelect = useCallback(() => onChange(value), [onChange, value]);
-  return (
-    <DropdownMenuCheckboxItem checked={selected} onSelect={handleSelect}>
-      {getTimelineDetailLevelLabel(t, value)}
-    </DropdownMenuCheckboxItem>
-  );
-}
-
 function ContentWidthRow() {
   const { t } = useTranslation();
   const { settings, updateSettings } = useAppSettings();
@@ -386,53 +372,6 @@ function ContentWidthRow() {
         {options}
       </ToggleGroup>
     </SettingsRow>
-  );
-}
-
-interface TimelineDetailRowProps {
-  value: TimelineDetailLevel;
-  onChange: (value: TimelineDetailLevel) => void;
-}
-
-function TimelineDetailRow({ value, onChange }: TimelineDetailRowProps) {
-  const { t } = useTranslation();
-  const selectedLabel = getTimelineDetailLevelLabel(t, value);
-  return (
-    <Item variant="outline">
-      <ItemContent>
-        <ItemTitle>{t("settings.general.timelineDetail.label")}</ItemTitle>
-        <ItemDescription>{t("settings.general.timelineDetail.description")}</ItemDescription>
-      </ItemContent>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="outline"
-            size="sm"
-            aria-label={t("settings.general.timelineDetail.accessibilityLabel", {
-              value: selectedLabel,
-            })}
-          >
-            <span className="text-sm leading-[normal] text-foreground">{selectedLabel}</span>
-            <ThemedChevronDown size={ICON_SIZE.sm} themeProps={mutedColorMapping} />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          side="bottom"
-          align="end"
-          className="w-[200px]"
-          onCloseAutoFocus={keepFocusElsewhere}
-        >
-          {TIMELINE_DETAIL_LEVELS.map((option) => (
-            <TimelineDetailMenuItem
-              key={option}
-              value={option}
-              selected={value === option}
-              onChange={onChange}
-            />
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </Item>
   );
 }
 
@@ -625,32 +564,129 @@ function SyntaxRow({ value, onChange }: SyntaxRowProps) {
   );
 }
 
+const modes = ["full", "collapseToolCalls", "collapseTurns"] as const;
+function ChatDisplayOption({
+  mode,
+  selected,
+  onChange,
+}: {
+  mode: (typeof modes)[number];
+  selected: boolean;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation();
+  const select = useCallback(() => onChange(mode), [mode, onChange]);
+  return (
+    <DropdownMenuCheckboxItem checked={selected} onSelect={select} className="h-11 pl-2 md:h-7">
+      {t(`settings.general.chatDisplay.options.${mode}`)}
+    </DropdownMenuCheckboxItem>
+  );
+}
+
+function focusFirstDisplay(event: FocusEvent<HTMLDivElement>) {
+  if (event.target === event.currentTarget)
+    event.currentTarget.querySelector<HTMLElement>('[role="menuitemcheckbox"]')?.focus();
+}
+
 export function ChatSection() {
   const { t } = useTranslation();
   const { settings, updateSettings } = useAppSettings();
 
-  const handleTimelineDetailLevelChange = useCallback(
-    (timelineDetailLevel: TimelineDetailLevel) => {
-      void updateSettings({ timelineDetailLevel });
-    },
+  const level = settings.timelineDetailLevel;
+  const display = chatDisplayFor(level);
+  const reasoning = expandsThinking(level);
+  const choose = useCallback(
+    (timelineDetailLevel: TimelineDetailLevel) => void updateSettings({ timelineDetailLevel }),
     [updateSettings],
   );
-
-  const handleChatOutlineChange = useCallback(
-    (chatOutlineEnabled: boolean) => {
-      void updateSettings({ chatOutlineEnabled });
+  const changeReasoning = useCallback(
+    (enabled: boolean) => choose(CHAT_LEVELS[display][enabled ? 1 : 0]),
+    [choose, display],
+  );
+  const changeDisplay = useCallback(
+    (value: string) => {
+      const mode = modes.find((candidate) => candidate === value);
+      if (mode) choose(CHAT_LEVELS[mode][reasoning ? 1 : 0]);
     },
+    [choose, reasoning],
+  );
+  const changeOutline = useCallback(
+    (chatOutlineEnabled: boolean) => void updateSettings({ chatOutlineEnabled }),
     [updateSettings],
+  );
+  const toggleLive = useCallback(
+    () => choose(level === "live" ? "detailed" : "live"),
+    [choose, level],
+  );
+  const toggleAll = useCallback(
+    () => choose(level === "expanded" ? "detailed" : "expanded"),
+    [choose, level],
+  );
+  const presets = useMemo(
+    () => (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={t("settings.general.timelineDetail.label")}
+          >
+            <Ellipsis />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {(["live", "expanded"] as const).map((option) => (
+            <DropdownMenuCheckboxItem
+              key={option}
+              checked={level === option}
+              onSelect={option === "live" ? toggleLive : toggleAll}
+            >
+              {t(`settings.general.timelineDetail.options.${option}`)}
+            </DropdownMenuCheckboxItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    ),
+    [level, t, toggleLive, toggleAll],
   );
 
   return (
-    <SettingsSection title={t("settings.appearance.detailLevel.title")}>
-      <SettingsCard>
-        <TimelineDetailRow
-          value={settings.timelineDetailLevel}
-          onChange={handleTimelineDetailLevelChange}
+    <SettingsSection title={t("settings.appearance.detailLevel.title")} trailing={presets}>
+      <SettingsCard className="gap-0 overflow-hidden rounded-lg border border-border bg-card [&_[data-slot=item-description]]:line-clamp-none [&_[data-slot=item-description]]:mt-1 [&_[data-slot=item-description]]:text-xs [&_[data-slot=item-description]]:leading-[17px] [&_[data-slot=item-title]]:font-normal [&>[data-slot=item]]:gap-0 [&>[data-slot=item]]:p-4 [&_[data-slot=switch]]:max-md:h-[26px] [&_[data-slot=switch]]:max-md:w-11 [&_[data-slot=switch-thumb]]:max-md:size-[22px] [&_[data-slot=switch-thumb][data-state=checked]]:max-md:translate-x-5 [&>[data-slot=item]]:flex-nowrap [&>[data-slot=item]]:rounded-none [&>[data-slot=item]]:border-x-0 [&>[data-slot=item]]:border-t-0 [&>[data-slot=item]:last-child]:border-b-0">
+        <SettingsSwitch
+          label={t("settings.general.autoExpandReasoning.label")}
+          hint={t("settings.general.autoExpandReasoning.description")}
+          value={reasoning}
+          onValueChange={changeReasoning}
         />
-        <ChatOutlineRow value={settings.chatOutlineEnabled} onChange={handleChatOutlineChange} />
+        <SettingsRow
+          label={t("settings.general.chatDisplay.label")}
+          hint={t("settings.general.chatDisplay.description")}
+        >
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="outline"
+                className="h-11 rounded-full bg-transparent px-6 font-normal dark:bg-transparent md:h-8 md:px-4"
+                aria-label={`${t("settings.general.chatDisplay.label")}: ${t(`settings.general.chatDisplay.options.${display}`)}`}
+              >
+                {t(`settings.general.chatDisplay.options.${display}`)}
+                <ChevronDown className="size-3 text-muted-foreground" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-[220px]" onFocus={focusFirstDisplay}>
+              {modes.map((mode) => (
+                <ChatDisplayOption
+                  key={mode}
+                  mode={mode}
+                  selected={mode === display}
+                  onChange={changeDisplay}
+                />
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </SettingsRow>
+        <ChatOutlineRow value={settings.chatOutlineEnabled} onChange={changeOutline} />
       </SettingsCard>
     </SettingsSection>
   );

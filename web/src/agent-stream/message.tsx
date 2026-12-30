@@ -20,6 +20,8 @@ import type MarkdownIt from "markdown-it";
 import {
   Check,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
   CircleDot,
   Copy,
   FileSymlink,
@@ -982,7 +984,26 @@ export const TodoListCard = memo(function TodoListCard({
 
 // ---- Expandable badge (tool calls, todos, custom messages) ----
 
+function summaryTitleClass(summary?: boolean) {
+  return summary
+    ? "shrink font-normal text-muted-foreground"
+    : "shrink-0 font-medium text-foreground/80 in-data-[status=error]:text-destructive";
+}
+
+function SummaryIcon({ icon, expanded }: { icon: ReactNode; expanded: boolean }) {
+  const Arrow = expanded ? ChevronDown : ChevronRight;
+  return (
+    <>
+      <span className="group-hover/trace-row:hidden group-focus-within/trace-row:hidden">
+        {icon}
+      </span>
+      <Arrow className="hidden group-hover/trace-row:block group-focus-within/trace-row:block" />
+    </>
+  );
+}
+
 interface ExpandableBadgeProps {
+  summary?: boolean;
   label: string;
   secondaryLabel?: string;
   icon?: ComponentType<{ size?: number; color?: string }>;
@@ -1000,6 +1021,7 @@ interface ExpandableBadgeProps {
 }
 
 export const ExpandableBadge = memo(function ExpandableBadge({
+  summary,
   label,
   className,
   secondaryLabel,
@@ -1049,13 +1071,10 @@ export const ExpandableBadge = memo(function ExpandableBadge({
   else if (isError) status = "error";
   const line = (
     <TraceLine status={status} className={cn("flex-1 gap-2.5", onOpenFile && onToggle && "pr-6")}>
-      <TraceIcon>{leadingIcon}</TraceIcon>
-      <TraceTitle
-        className={cn(
-          "shrink-0 font-medium text-foreground/80 in-data-[status=error]:text-destructive",
-          secondaryLabel && "min-w-20",
-        )}
-      >
+      <TraceIcon>
+        {summary ? <SummaryIcon expanded={isExpanded} icon={leadingIcon} /> : leadingIcon}
+      </TraceIcon>
+      <TraceTitle className={cn(summaryTitleClass(summary), secondaryLabel && "min-w-20")}>
         {label}
       </TraceTitle>
       {secondaryLabel ? (
@@ -1086,6 +1105,7 @@ export const ExpandableBadge = memo(function ExpandableBadge({
       data-testid={testID}
       className={cn(
         "*:has-[>[data-slot=trace-line]]:w-full",
+        { "[&_[data-slot=trace-collapsible-trigger]>[data-slot=trace-icon]]:hidden": summary },
         !resolvedDisableOuterSpacing && (isLastInSequence ? "mb-4" : "mb-1"),
         className,
       )}
@@ -1136,6 +1156,7 @@ export const ToolCall = memo(function ToolCall({
   isLastInSequence = false,
   disableOuterSpacing,
   onInlineDetailsHoverChange,
+  onInlineExpandedChange,
   onOpenFilePath,
   defaultExpanded,
   revealDetail = false,
@@ -1185,9 +1206,18 @@ export const ToolCall = memo(function ToolCall({
         showLoadingSkeleton: presentation.isLoadingDetails,
       });
     } else {
-      setIsExpanded((prev) => !prev);
+      onInlineExpandedChange?.(!manuallyExpanded);
+      setIsExpanded(!manuallyExpanded);
     }
-  }, [shouldRenderInline, openToolCall, toolName, presentation, effectiveDetail]);
+  }, [
+    shouldRenderInline,
+    openToolCall,
+    toolName,
+    presentation,
+    effectiveDetail,
+    manuallyExpanded,
+    onInlineExpandedChange,
+  ]);
   useEffect(() => {
     if (!onInlineDetailsHoverChange || !shouldRenderInline || isExpanded) return;
     onInlineDetailsHoverChange(false);

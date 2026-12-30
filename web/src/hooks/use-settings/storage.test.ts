@@ -36,6 +36,9 @@ function makeDeps(
 }
 
 describe("loadAppSettingsFromStorage", () => {
+  it("collapses turns on a fresh install", async () => {
+    expect((await loadAppSettingsFromStorage(makeDeps())).timelineDetailLevel).toBe("turns");
+  });
   it("defaults the conversation width independently of existing preferences", async () => {
     const deps = makeDeps({
       storage: createInMemoryKeyValueStorage({
@@ -333,6 +336,7 @@ describe("loadSettingsFromStorage", () => {
 
     expect(result).toEqual({
       ...DEFAULT_SETTINGS,
+      timelineDetailLevel: "detailed",
       theme: "light",
     });
   });
@@ -418,6 +422,7 @@ describe("saveAppSettings", () => {
 
     expect(JSON.parse(deps.storage.entries.get(APP_SETTINGS_KEY) ?? "null")).toEqual({
       ...DEFAULT_APP_SETTINGS,
+      timelineDetailLevel: "detailed",
       theme: "light",
     });
   });
@@ -472,6 +477,24 @@ describe("appearance settings", () => {
     expect(result.codeFontSize).toBe(DEFAULT_CODE_FONT_SIZE);
     expect(result.syntaxTheme).toBe("one");
     expect(result.timelineDetailLevel).toBe("detailed");
+  });
+
+  it.each([
+    "overview",
+    "detailed",
+    "thinking",
+    "live",
+    "expanded",
+    "overviewThinking",
+    "turns",
+    "turnsThinking",
+  ])("retains the saved chat display %s", async (timelineDetailLevel) => {
+    const deps = makeDeps({
+      storage: createInMemoryKeyValueStorage({
+        [APP_SETTINGS_KEY]: JSON.stringify({ timelineDetailLevel }),
+      }),
+    });
+    expect((await loadAppSettingsFromStorage(deps)).timelineDetailLevel).toBe(timelineDetailLevel);
   });
 
   it("keeps the expand-all-thinking level across a reload", async () => {

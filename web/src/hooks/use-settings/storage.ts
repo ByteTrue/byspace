@@ -53,31 +53,34 @@ export type PullRequestOpenLocation = "main" | "side" | "explorer";
 /** What a sidebar workspace row shows in the space to the right of its title. */
 export type SidebarWorkspaceTrailing = "diff" | "timestamp" | "none";
 export type ToolCallDetailLevel = "overview" | "detailed";
-/**
- * How much of the agent timeline renders expanded; the merged replacement for the retired
- * autoExpandReasoning toggle + toolCallDetailLevel picker.
- * - "overview": tool calls grouped into per-turn summaries, thinking collapsed ("Collapse all")
- * - "detailed": tool calls individually expandable, thinking collapsed ("Collapse details")
- * - "live": detailed + the thinking block at the tail expanded and pinned to its tail ("Show latest thinking")
- * - "thinking": detailed + every thinking block expanded ("Expand all thinking")
- * - "expanded": detailed + every thinking and tool call block expanded ("Expand all")
- */
-export type TimelineDetailLevel = "overview" | "detailed" | "live" | "thinking" | "expanded";
-/** Every level, in the order the picker shows them. Also the schema's single source of truth. */
-export const TIMELINE_DETAIL_LEVELS: [TimelineDetailLevel, ...TimelineDetailLevel[]] = [
+// Keep the five persisted values readable without rewriting preferences on load.
+export const TIMELINE_DETAIL_LEVELS = [
   "overview",
   "detailed",
   "live",
   "thinking",
   "expanded",
-];
-/** The projection/grouping machinery only cares about tool calls, not thinking. */
-export function toToolCallDetailLevel(level: TimelineDetailLevel): ToolCallDetailLevel {
-  return level === "overview" ? "overview" : "detailed";
+  "overviewThinking",
+  "turns",
+  "turnsThinking",
+] as const;
+export type TimelineDetailLevel = (typeof TIMELINE_DETAIL_LEVELS)[number];
+export const CHAT_LEVELS = {
+  full: ["detailed", "thinking"],
+  collapseToolCalls: ["overview", "overviewThinking"],
+  collapseTurns: ["turns", "turnsThinking"],
+} as const;
+export type ChatDisplay = keyof typeof CHAT_LEVELS;
+export function chatDisplayFor(level: TimelineDetailLevel): ChatDisplay {
+  if (level === "turns" || level === "turnsThinking") return "collapseTurns";
+  if (level === "overview" || level === "overviewThinking") return "collapseToolCalls";
+  return "full";
 }
-/** Levels that open every thinking block on their own. */
+export function toToolCallDetailLevel(level: TimelineDetailLevel): ToolCallDetailLevel {
+  return chatDisplayFor(level) === "full" ? "detailed" : "overview";
+}
 export function expandsThinking(level: TimelineDetailLevel): boolean {
-  return level === "thinking" || level === "expanded";
+  return level === "expanded" || level === CHAT_LEVELS[chatDisplayFor(level)][1];
 }
 /** Levels that open tool call details on their own. "Expand all" only, not the thinking levels. */
 export function expandsToolDetail(level: TimelineDetailLevel): boolean {
@@ -187,7 +190,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   sidebarRowItems: DEFAULT_SIDEBAR_ROW_ITEMS,
   sidebarChecksDisplay: DEFAULT_SIDEBAR_CHECKS_DISPLAY,
   sidebarNavItems: [],
-  timelineDetailLevel: "detailed",
+  timelineDetailLevel: "turns",
   chatOutlineEnabled: true,
   vimKeybindings: false,
   openInSidePane: DEFAULT_OPEN_IN_SIDE_PANE_PREFERENCES,
@@ -311,7 +314,7 @@ export async function saveAppSettings(input: {
 export async function loadAppSettingsFromStorage(deps: SettingsDeps): Promise<AppSettings> {
   try {
     const stored = await readSettingsObject(deps.storage, APP_SETTINGS_KEY);
-    return normalizeAppSettings(stored ?? StoredAppSettingsSchema.parse({}));
+    return normalizeAppSettings(stored ?? DEFAULT_APP_SETTINGS);
   } catch (error) {
     console.error("[AppSettings] Failed to load settings:", error);
     throw error;

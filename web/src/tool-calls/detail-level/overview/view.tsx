@@ -84,6 +84,7 @@ export const OverviewToolCallGroupView = memo(function OverviewToolCallGroupView
     return (
       <>
         <ExpandableBadge
+          summary
           testID="tool-call-group"
           label={aggregateSummary}
           icon={Wrench}
@@ -100,6 +101,7 @@ export const OverviewToolCallGroupView = memo(function OverviewToolCallGroupView
   }
   return (
     <ExpandableBadge
+      summary
       testID="tool-call-group"
       label={aggregateSummary}
       icon={Wrench}

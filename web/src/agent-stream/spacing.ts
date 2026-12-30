@@ -53,6 +53,7 @@ export function getGapBetweenStreamItems(
   if (item.kind === "user_message" && belowItem.kind === "assistant_message") {
     return 0;
   }
+  if (item.kind === "turn_summary") return isToolSequenceItem(belowItem) ? 0 : SPACING[1];
   if (isToolSequenceItem(item) && isToolSequenceItem(belowItem)) {
     return SPACING[1];
   }

@@ -20,11 +20,14 @@ import React, {
 import { useTranslation } from "react-i18next";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useMutation } from "@tanstack/react-query";
-import { Check, ChevronDown, X } from "lucide-react";
+import { collapseTurns } from "./turn-collapse";
+import { isTurnBoundary } from "./turn-membership";
+import { Check, ChevronDown, ListCollapse, X } from "lucide-react";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { openExplorerSidebarView } from "@/workspace-tabs/explorer-sidebar";
 import {
   AssistantMessage,
+  ExpandableBadge,
   SpeakMessage,
   UserMessage,
   Notification,
@@ -52,6 +55,7 @@ import { useFileExplorerActions } from "@/file-explorer/use-file-explorer-action
 import { useLoadOlderAgentHistory } from "@/agent-stream/use-load-older-agent-history";
 import { useAppSettings } from "@/hooks/use-settings";
 import {
+  chatDisplayFor,
   expandsThinking,
   expandsToolDetail,
   toToolCallDetailLevel,
@@ -422,6 +426,112 @@ function findToolGroupHost(id: string, projection: ReturnType<typeof projectTool
   );
 }
 
+function latestTurnOpen(
+  projection: ReturnType<typeof projectToolCallDetailLevel>,
+  active: TurnPresentation,
+) {
+  const last = projection.tail.at(-1);
+  const first = projection.head[0];
+  if (last?.turnId && active.turnId && active.turnId !== last.turnId) return false;
+  return first
+    ? first.kind !== "user_message" && !isTurnBoundary(last ?? null, first)
+    : active.isActive;
+}
+
+function bindExpansion(id: string, track: (id: string, expanded: boolean) => void) {
+  return (expanded: boolean) => track(id, expanded);
+}
+
+function useTurnProjection({
+  foldTurns,
+  preparedToolCallHistory,
+  projectedToolCalls,
+  effectiveTurnPresentation,
+  expandedToolCallGroupIds,
+  remoteHasOlder,
+  unfolded,
+  setUnfolded,
+}: {
+  foldTurns: boolean;
+  preparedToolCallHistory: ReturnType<typeof prepareToolCallHistory>;
+  projectedToolCalls: ReturnType<typeof projectToolCallDetailLevel>;
+  effectiveTurnPresentation: TurnPresentation;
+  expandedToolCallGroupIds: ReadonlySet<string>;
+  remoteHasOlder: boolean;
+  unfolded: ReadonlySet<string>;
+  setUnfolded: (ids: ReadonlySet<string>) => void;
+}) {
+  const [foundTurn, setFoundTurn] = useState<string | null>(null);
+  const latestOpen = latestTurnOpen(projectedToolCalls, effectiveTurnPresentation);
+  // Only finished runs use the prepared groups. A head-only text flush must not
+  // rebuild every retained summary or change the history window.
+  const turns = useMemo(
+    () =>
+      foldTurns && preparedToolCallHistory
+        ? collapseTurns(
+            projectedToolCalls.tail,
+            preparedToolCallHistory.grouped.groupsByHostId,
+            latestOpen,
+            foundTurn ? new Set(expandedToolCallGroupIds).add(foundTurn) : expandedToolCallGroupIds,
+            remoteHasOlder,
+            unfolded,
+          )
+        : null,
+    [
+      foldTurns,
+      foundTurn,
+      unfolded,
+      preparedToolCallHistory,
+      projectedToolCalls.tail,
+      latestOpen,
+      expandedToolCallGroupIds,
+      remoteHasOlder,
+    ],
+  );
+  if (turns && turns.unfolded !== unfolded) setUnfolded(turns.unfolded);
+  const displayTail = turns?.tail ?? projectedToolCalls.tail;
+
+  function syncFind(findSelectedId: string | null) {
+    if (foundTurn && (!findSelectedId || turns?.hosts.get(findSelectedId) !== foundTurn))
+      setFoundTurn(null);
+  }
+  return { turns, displayTail, setFoundTurn, syncFind, readingReplacements: turns?.replacements };
+}
+
+function TurnRail({ gap, children }: { gap: number; children: ReactNode }) {
+  const style = useMemo(() => ({ paddingBottom: gap }), [gap]);
+  return (
+    <div className="ml-2 border-l border-border pl-4" style={style}>
+      {children}
+    </div>
+  );
+}
+
+function TurnSummary({
+  item,
+  onToggle,
+}: {
+  item: Extract<StreamItem, { kind: "turn_summary" }>;
+  onToggle: (id: string, expanded: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const toggle = useCallback(
+    () => onToggle(item.id, !item.expanded),
+    [item.id, item.expanded, onToggle],
+  );
+  return (
+    <ExpandableBadge
+      summary
+      testID="turn-summary"
+      icon={ListCollapse}
+      label={formatOverviewSummary(item.tools, t) || t("turnSummary.details")}
+      secondaryLabel={item.partial ? t("turnSummary.partial") : undefined}
+      isExpanded={item.expanded}
+      onToggle={toggle}
+    />
+  );
+}
+
 const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamViewProps>(
   function AgentStreamView(
     {
@@ -452,6 +562,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
   ) {
     const { t } = useTranslation();
     const { timelineDetailLevel, chatOutlineEnabled, contentWidth } = useAppSettings().settings;
+    const autoExpandReasoning = expandsThinking(timelineDetailLevel);
+    const foldTurns = chatDisplayFor(timelineDetailLevel) === "collapseTurns";
     const toolCallDetailLevel = toToolCallDetailLevel(timelineDetailLevel);
     const viewportRef = useRef<StreamViewportHandle | null>(null);
     const pendingOptimisticMessageIds = useMemo(
@@ -470,6 +582,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const [expandedToolCallGroupIds, setExpandedToolCallGroupIds] = useState<Set<string>>(
       new Set(),
     );
+    const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(EMPTY_DETAIL_IDS);
     const [collapseRevision, setCollapseRevision] = useState(0);
     // Rows the user folded through "collapse all". The levels that open details on their own read
     // this at mount, so a fold outlives the remount the revision bump forces. The level is part of
@@ -531,6 +644,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     useEffect(() => {
       setIsNearBottom(true);
       setExpandedToolCallGroupIds(new Set());
+      setUnfolded(EMPTY_DETAIL_IDS);
       setCollapseRevision(0);
       setCollapsedDetailState((current) => ({ ...current, ids: EMPTY_DETAIL_IDS }));
     }, [agentId]);
@@ -688,8 +802,13 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     // Keep retained history outside the 48ms live-head flush path: depend on the projected tail
     // array, not on the projection object, which a head-only flush replaces every time.
     const preparedToolCallHistory = useMemo(
-      () => prepareToolCallHistory(toolCallDetailLevel, nestedCodemodeProjection.tail),
-      [nestedCodemodeProjection.tail, toolCallDetailLevel],
+      () =>
+        prepareToolCallHistory(
+          toolCallDetailLevel,
+          nestedCodemodeProjection.tail,
+          autoExpandReasoning,
+        ),
+      [nestedCodemodeProjection.tail, toolCallDetailLevel, autoExpandReasoning],
     );
     const projectedToolCalls = useMemo(
       () =>
@@ -702,9 +821,16 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         }),
       [nestedCodemodeProjection, isTurnActive, preparedToolCallHistory, toolCallDetailLevel],
     );
-    // Plugin timeline projection was removed with the plugin system (issue 025
-    // C6); the stream renders tool-call output directly.
-    const projectedPlugins = projectedToolCalls;
+    const { turns, displayTail, setFoundTurn, syncFind, readingReplacements } = useTurnProjection({
+      foldTurns,
+      preparedToolCallHistory,
+      projectedToolCalls,
+      effectiveTurnPresentation,
+      expandedToolCallGroupIds,
+      remoteHasOlder,
+      unfolded,
+      setUnfolded,
+    });
     const {
       start: historyWindowStart,
       hasLocalHistory,
@@ -712,7 +838,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       loadOlder,
     } = useStreamHistoryWindow({
       agentId,
-      items: projectedPlugins.tail,
+      items: displayTail,
       loadRemoteOlder,
     });
     const isLoadingOlder = remoteIsLoadingOlder;
@@ -723,16 +849,16 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       return buildAgentStreamRenderModel({
         isTurnActive,
         activeTurnStartedAt: effectiveTurnPresentation.startedAt,
-        tail: projectedPlugins.tail,
-        head: projectedPlugins.head,
+        tail: displayTail,
+        head: projectedToolCalls.head,
         isMobileBreakpoint: isMobile,
         historyStart: historyWindowStart,
       });
     }, [
       isMobile,
       isTurnActive,
-      projectedPlugins.head,
-      projectedPlugins.tail,
+      projectedToolCalls.head,
+      displayTail,
       effectiveTurnPresentation.startedAt,
       historyWindowStart,
     ]);
@@ -773,7 +899,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       [baseRenderModel.history, baseRenderModel.segments.liveHead],
     );
     const findDisplayHost = useStableEvent((id: string) =>
-      findToolGroupHost(id, projectedToolCalls),
+      turns?.hosts.has(id) ? id : findToolGroupHost(id, projectedToolCalls),
     );
     const chatFind = useChatFind({
       available: conversationFindEnabled,
@@ -788,12 +914,19 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       head: effectiveStreamHead,
       viewportRef,
       visibleItemIds: visibleHistoryItemIds,
-      revealLoadedItem: revealLoadedHistory,
+      revealLoadedItem: (id) => {
+        const host = id && turns?.hosts.get(id);
+        if (!host) return revealLoadedHistory(id);
+        revealLoadedHistory(host);
+        setFoundTurn(host);
+        return true;
+      },
       displayHost: findDisplayHost,
       detached: isTimelineDetached,
     });
     const findSelectedId = chatFind.selectedId;
     const findHostId = chatFind.selectedHostId;
+    syncFind(findSelectedId);
     const chatOutline = useChatOutline({
       agentId,
       serverId: resolvedServerId,
@@ -831,6 +964,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         scrollToBottom,
         collapseAll() {
           setExpandedToolCallGroupIds(new Set());
+          setUnfolded(EMPTY_DETAIL_IDS);
           setCollapseRevision((current) => current + 1);
           const collapsedIds = new Set<string>();
           for (const { item } of [...streamLayout.history, ...streamLayout.liveHead]) {
@@ -938,12 +1072,18 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       [agentId, connection, handleInlinePathPress, resolvedServerId, toast, workspaceRoot],
     );
 
+    // Only flat calls can keep their live turn open. Calls revealed by a summary
+    // stay inside it, including when opened from Find.
+    const trackInline = useStableEvent((id: string, expanded: boolean) => {
+      if (turns && !turns.hosts.has(id)) setToolCallGroupExpanded(id, expanded);
+    });
     const renderThoughtItem = useCallback(
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "thought" }>) => {
         const isLiveThought = timelineDetailLevel === "live" && item.id === liveThoughtId;
         return (
           <ThoughtSlot
             itemId={item.id}
+            onInlineExpandedChange={bindExpansion(item.id, trackInline)}
             // ToolCall reads defaultExpanded only at mount, so the key carries everything that
             // changes what "default expanded" means: the level (fold/expand-all switches) and,
             // in live mode, whether this row is the tail (the previous target folds, the new one
@@ -961,7 +1101,14 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           />
         );
       },
-      [timelineDetailLevel, collapsedDetailIds, collapseRevision, liveThoughtId, findSelectedId],
+      [
+        timelineDetailLevel,
+        collapsedDetailIds,
+        collapseRevision,
+        liveThoughtId,
+        findSelectedId,
+        trackInline,
+      ],
     );
 
     const renderSingleToolCallRow = useCallback(
@@ -1008,6 +1155,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
               onOpenFilePath={handleToolCallOpenFile}
               maxDetailHeight={maxDetailHeight}
               defaultExpanded={detailExpandedByLevel}
+              onInlineExpandedChange={bindExpansion(item.id, trackInline)}
             />
           );
         }
@@ -1024,6 +1172,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             onOpenFilePath={handleToolCallOpenFile}
             maxDetailHeight={maxDetailHeight}
             defaultExpanded={detailExpandedByLevel}
+            onInlineExpandedChange={bindExpansion(item.id, trackInline)}
           />
         );
       },
@@ -1034,6 +1183,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         timelineDetailLevel,
         handleToolCallOpenFile,
         getSubagentBinding,
+        trackInline,
       ],
     );
 
@@ -1100,7 +1250,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     // Read through a stable event so live group updates do not change the renderer identity
     // every tick; history hosts whose group changed are revised through `historyRowRevision`.
     const getToolCallGroup = useStableEvent((hostId: string) =>
-      projectedToolCalls.groupsByHostId.get(hostId),
+      turns?.nested.has(hostId) ? undefined : projectedToolCalls.groupsByHostId.get(hostId),
     );
     const renderToolCallItem = useCallback(
       (
@@ -1165,6 +1315,13 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       ],
     );
 
+    const toggleTurn = useCallback(
+      (id: string, expanded: boolean) => {
+        viewportRef.current?.holdRow?.(id);
+        setToolCallGroupExpanded(id, expanded);
+      },
+      [setToolCallGroupExpanded],
+    );
     const renderStreamItemContent = useCallback(
       (layoutItem: StreamLayoutItem) => {
         const item = layoutItem.item;
@@ -1178,6 +1335,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           case "thought":
           case "tool_call":
             return renderToolCallItem(layoutItem, item);
+
+          case "turn_summary":
+            return <TurnSummary item={item} onToggle={toggleTurn} />;
 
           case "notification":
             return <Notification level={item.level} message={item.message} />;
@@ -1205,22 +1365,30 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             return null;
         }
       },
-      [renderUserMessageItem, renderAssistantMessageItem, renderToolCallItem],
+      [renderUserMessageItem, renderAssistantMessageItem, renderToolCallItem, toggleTurn],
     );
 
     const bottomTurnFooterHost = streamLayout.auxiliaryTurnFooter;
 
     const renderStreamItem = useCallback(
       (layoutItem: StreamLayoutItem) => {
-        const content = renderStreamItemContent(layoutItem);
+        const row = renderStreamItemContent(layoutItem);
+        const nested = turns?.nested.has(layoutItem.item.id);
+        const continues =
+          nested && layoutItem.belowItem && turns?.nested.has(layoutItem.belowItem.id);
+        const content = nested ? (
+          <TurnRail gap={continues ? layoutItem.gapBelow : 0}>{row}</TurnRail>
+        ) : (
+          row
+        );
         return renderStreamItemWithTurnFooter({
           content,
-          layoutItem,
+          layoutItem: continues ? { ...layoutItem, gapBelow: 0 } : layoutItem,
           strategy: streamRenderStrategy,
           onForkAssistantTurn: readOnly ? undefined : handleForkAssistantTurn,
         });
       },
-      [handleForkAssistantTurn, readOnly, renderStreamItemContent, streamRenderStrategy],
+      [handleForkAssistantTurn, readOnly, renderStreamItemContent, streamRenderStrategy, turns],
     );
 
     const pendingPermissionItems = useMemo(() => {
@@ -1368,6 +1536,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const historyContentRevisionIds = useMemo(
       () => ({
         has: (id: string) =>
+          turns?.nested.has(id) ||
           collapseRevision > 0 ||
           id === findHostId ||
           id === findSelectedId ||
@@ -1376,6 +1545,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       }),
       [
         collapseRevision,
+        turns,
         findHostId,
         findSelectedId,
         nestedLiveParentItemIds,
@@ -1386,9 +1556,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       () => ({
         contentById: historyContentRevisionIds,
         displayStateById: expandedToolCallGroupIds,
-        globalDisplayState: isMobile,
+        globalDisplayState: `${isMobile}:${timelineDetailLevel}`,
       }),
-      [expandedToolCallGroupIds, historyContentRevisionIds, isMobile],
+      [expandedToolCallGroupIds, historyContentRevisionIds, isMobile, timelineDetailLevel],
     );
     const liveHeadRowRevision = useMemo(
       () => ({ collapseRevision, expandedToolCallGroupIds, findSelectedId }),
@@ -1412,6 +1582,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
               routeBottomAnchorRequest,
               isAuthoritativeHistoryReady,
               onNearBottomChange: setIsNearBottom,
+              readingReplacements,
               onReadingPositionChange: chatOutline.reportReadingPosition,
               onNearHistoryStart: loadOlder,
               isLoadingOlderHistory: isLoadingOlder,
@@ -1597,6 +1768,7 @@ AgentStreamView.displayName = "AgentStreamView";
 type ToolCallSlotProps = ComponentProps<typeof ToolCall>;
 
 interface ThoughtSlotProps {
+  onInlineExpandedChange?: (expanded: boolean) => void;
   itemId: string;
   text: string;
   status: Extract<StreamItem, { kind: "thought" }>["status"];
@@ -1608,6 +1780,7 @@ interface ThoughtSlotProps {
 
 // Reasoning text is paced the same way assistant text is; see @/hooks/use-revealed-text.
 function ThoughtSlot({
+  onInlineExpandedChange,
   itemId,
   text,
   status,
@@ -1626,6 +1799,7 @@ function ThoughtSlot({
     <div className="contents" data-chat-find-thought-id={itemId}>
       <ToolCallSlot
         toolName="thinking"
+        onInlineExpandedChange={onInlineExpandedChange}
         args={revealedText}
         status={isStreaming ? "executing" : "completed"}
         summaryOverride={durationLabel}

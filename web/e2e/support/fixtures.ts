@@ -193,6 +193,13 @@ const test = daemonTest.extend<{
           }
 
           localStorage.setItem("@byspace:e2e", "1");
+          // Existing timeline specs inspect individual rows. Keep their Full fixture unless a spec selects its own display.
+          if (!localStorage.getItem("@byspace:app-settings")) {
+            localStorage.setItem(
+              "@byspace:app-settings",
+              JSON.stringify({ timelineDetailLevel: "detailed" }),
+            );
+          }
           localStorage.setItem("@byspace:e2e-seed-nonce", nonce);
 
           const rawExtraHosts = localStorage.getItem(extraHostsKey);

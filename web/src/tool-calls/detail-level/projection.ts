@@ -13,6 +13,7 @@ export type ToolCallDetailGroup = OverviewToolCallGroup;
 
 export interface PreparedToolCallHistory {
   mode: "overview";
+  autoExpandReasoning: boolean;
   grouped: GroupedHistory<ToolCallDetailGroup>;
 }
 
@@ -23,13 +24,15 @@ const EMPTY_TOOL_CALL_GROUPS = new Map<string, ToolCallDetailGroup>();
 export function prepareToolCallHistory(
   level: ToolCallDetailLevel,
   tail: StreamItem[],
+  autoExpandReasoning = false,
 ): PreparedToolCallHistory | null {
   if (level === "detailed") {
     return null;
   }
   return {
     mode: "overview",
-    grouped: prepareGroupedHistory({ tail, buildGroup: buildOverviewGroup }),
+    autoExpandReasoning,
+    grouped: prepareGroupedHistory({ tail, autoExpandReasoning, buildGroup: buildOverviewGroup }),
   };
 }
 
@@ -55,6 +58,7 @@ export function projectToolCallDetailLevel(input: {
     history: input.preparedHistory.grouped,
     head: input.head,
     isTurnActive: input.isTurnActive,
+    autoExpandReasoning: input.preparedHistory.autoExpandReasoning,
     buildGroup: buildOverviewGroup,
   });
 }

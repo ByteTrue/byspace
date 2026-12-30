@@ -418,6 +418,8 @@ function serializeAgentToolCall(data: AgentToolCallData): StoredToolCall {
 function serializeTimelineItem(item: StreamItem): StoredTimelineItem | null {
   const base = timelineBase(item);
   switch (item.kind) {
+    case "turn_summary":
+      return null;
     case "user_message":
       return {
         ...base,

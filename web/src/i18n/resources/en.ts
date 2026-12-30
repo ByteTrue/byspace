@@ -2607,6 +2607,10 @@ export const en = {
     input: "Input",
     output: "Output",
   },
+  turnSummary: {
+    details: "View turn details",
+    partial: "Partial",
+  },
   toolCallGroup: {
     thought: "Thought",
     thoughtFor: "thought for {{duration}}",
@@ -2990,6 +2994,19 @@ export const en = {
         label: "Terminal scrollback",
         description: "Lines kept in the built-in terminal buffer",
         accessibilityLabel: "Terminal scrollback lines",
+      },
+      autoExpandReasoning: {
+        label: "Always expand reasoning",
+        description: "Show agent thinking and chain-of-thought blocks fully expanded by default",
+      },
+      chatDisplay: {
+        label: "Chat display",
+        description: "How much of an agent's work the chat shows",
+        options: {
+          full: "Full",
+          collapseToolCalls: "Collapse tool calls",
+          collapseTurns: "Collapse turns",
+        },
       },
       timelineDetail: {
         label: "Timeline detail",
