@@ -1473,6 +1473,11 @@ export interface AgentClient {
     agentId: string,
     messageId: string,
   ): Promise<CorrelatedResponsePayload<"agent.message.get_delivery.response">>;
+  updateAgentSubscription(
+    agentId: string,
+    targetAgentId: string,
+    action: "add" | "remove" | "get",
+  ): Promise<boolean>;
   admitQueuedMessage(
     agentId: string,
     messageId: string,
@@ -4963,6 +4968,21 @@ class DaemonConnectionImpl
       throw new Error(payload.error ?? "Unexpected delivery receipt");
     }
     return payload;
+  }
+
+  async updateAgentSubscription(
+    agentId: string,
+    targetAgentId: string,
+    action: "add" | "remove" | "get",
+  ) {
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: { type: "agent.subscription.update.request", agentId, targetAgentId, action },
+      responseType: "agent.subscription.update.response",
+    });
+    if (payload.agentId !== agentId || payload.targetAgentId !== targetAgentId)
+      throw new DeliveryUnconfirmedError("Unexpected Agent subscription");
+    if (payload.error) throw new Error(payload.error);
+    return payload.subscribed;
   }
 
   // The caller owns messageId before sending. Lost replies permit a receipt
@@ -8818,6 +8838,7 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
     subscribeAgentTimeline: (...args) => connection.subscribeAgentTimeline(...args),
     buildAgentForkContext: (...args) => connection.buildAgentForkContext(...args),
     getMessageReceipt: (...args) => connection.getMessageReceipt(...args),
+    updateAgentSubscription: (...args) => connection.updateAgentSubscription(...args),
     admitQueuedMessage: (...args) => connection.admitQueuedMessage(...args),
     listAgentQueue: (...args) => connection.listAgentQueue(...args),
     reopenAgentQueue: (...args) => connection.reopenAgentQueue(...args),

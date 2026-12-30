@@ -30,6 +30,7 @@ func (q *agentQueues) active(id string) bool {
 // Server for an offline command must never launch a provider.
 func (s *Server) StartAgentQueues() {
 	s.startBackgroundTask(func() {
+		s.recoverAgentReports()
 		agents, err := s.store.ListAgents()
 		if err != nil {
 			slog.Warn("could not read agents for queue recovery", "error", err)

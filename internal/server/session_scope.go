@@ -414,6 +414,7 @@ func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool
 		{"agentId", c.allowsAgent, "Agent"},
 		{"parentAgentId", c.allowsAgent, "Agent"},
 		{"callerAgentId", c.allowsAgent, "Agent"},
+		{"targetAgentId", c.allowsAgent, "Agent"},
 		{"terminalId", c.allowsTerminal, "Terminal"},
 	} {
 		if !checkIDValue(spec.key, spec.allow, spec.label) {
@@ -526,6 +527,7 @@ func (c *scopeChecker) requestAllowed(msgType string, raw json.RawMessage) (bool
 			{"agentId", c.allowsAgent, "Agent"},
 			{"parentAgentId", c.allowsAgent, "Agent"},
 			{"callerAgentId", c.allowsAgent, "Agent"},
+			{"targetAgentId", c.allowsAgent, "Agent"},
 			{"terminalId", c.allowsTerminal, "Terminal"},
 		} {
 			value := scopeFieldString(nested, spec.key)
@@ -953,6 +955,10 @@ func (s *Server) scopeOutboundMessageForScope(scope *sessionAccessScope, msgType
 		return payload, true
 	}
 	switch msgType {
+	case "agent.subscription.update.response":
+		m, ok := scopePayloadMap(payload)
+		checker := s.newScopeChecker(scope)
+		return payload, ok && checker.allowsAgent(firstScopeString(m, "agentId")) && checker.allowsAgent(firstScopeString(m, "targetAgentId"))
 	case "agent.metadata.update.response", "agent.queue.admit.response", "agent.queue.list.response", "agent.queue.reopen.response", "agent.message.get_delivery.response",
 		"agent_stream", "agent.permission.requested", "agent_permission_resolved",
 		"agent.timeline.replacement", "agent_attention_required", "agent_archived":

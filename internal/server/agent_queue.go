@@ -171,7 +171,7 @@ func (s *Server) restrictQueuedSenders(sessionIDs []string, scope *sessionAccess
 		}
 	}
 	s.mu.Unlock()
-	var problem error
+	problem := s.restrictAgentSubscriptions(sessionIDs, checker)
 	for _, target := range targets {
 		if !checker.allowsAgent(target.id) {
 			problem = errors.Join(problem, s.store.RevokeQueuedSender(target.id, target.session))

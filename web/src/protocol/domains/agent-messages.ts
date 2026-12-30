@@ -193,6 +193,27 @@ export const FetchAgentRequestMessageSchema = z.object({
   agentId: z.string(),
 });
 
+export const UpdateAgentSubscriptionRequestSchema = z
+  .object({
+    type: z.literal("agent.subscription.update.request"),
+    requestId: z.string(),
+    agentId: z.string().min(1),
+    targetAgentId: z.string().min(1),
+    action: z.enum(["add", "remove", "get"]),
+  })
+  .strict();
+
+export const UpdateAgentSubscriptionResponseSchema = z.object({
+  type: z.literal("agent.subscription.update.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    targetAgentId: z.string(),
+    subscribed: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const AdmitAgentQueueRequestSchema = z
   .object({
     type: z.literal("agent.queue.admit.request"),

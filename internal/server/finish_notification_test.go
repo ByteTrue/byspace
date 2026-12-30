@@ -260,3 +260,15 @@ func newNotificationTestServer(t *testing.T) *Server {
 	t.Cleanup(func() { _ = srv.Close() })
 	return srv
 }
+
+// Exercise the same handoff synchronously without the batching timer.
+func (s *Server) notifyParentChildFinished(ctx context.Context, id, key, reason string) {
+	child, _ := s.store.GetAgent(id)
+	ids, err := s.recordAgentReports(*child, key, reason)
+	if err != nil {
+		panic(err)
+	}
+	for _, recipient := range ids {
+		s.deliverAgentReports(ctx, recipient)
+	}
+}

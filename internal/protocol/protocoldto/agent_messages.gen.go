@@ -1353,6 +1353,19 @@ type ClearAgentAttentionResponseMessagePayload struct {
 	Agents    []AgentSnapshotPayload `json:"agents"`
 }
 
+type UpdateAgentSubscriptionResponse struct {
+	Type    string                                 `json:"type"`
+	Payload UpdateAgentSubscriptionResponsePayload `json:"payload"`
+}
+
+type UpdateAgentSubscriptionResponsePayload struct {
+	RequestId     string           `json:"requestId"`
+	AgentId       string           `json:"agentId"`
+	TargetAgentId string           `json:"targetAgentId"`
+	Subscribed    bool             `json:"subscribed"`
+	Error         Nullable[string] `json:"error"`
+}
+
 type AdmitAgentQueueResponse struct {
 	Type    string                         `json:"type"`
 	Payload AdmitAgentQueueResponsePayload `json:"payload"`
@@ -1715,6 +1728,14 @@ type UpdateAgentRequestMessage struct {
 	Name      *string            `json:"name,omitempty"`
 	Labels    *map[string]string `json:"labels,omitempty"`
 	RequestId string             `json:"requestId"`
+}
+
+type UpdateAgentSubscriptionRequest struct {
+	Type          string `json:"type"`
+	RequestId     string `json:"requestId"`
+	AgentId       string `json:"agentId"`
+	TargetAgentId string `json:"targetAgentId"`
+	Action        string `json:"action"`
 }
 
 type AdmitAgentQueueRequest struct {
