@@ -12,6 +12,9 @@ import (
 )
 
 func (c *codexProcess) openTool(s result) (string, error) {
+	if _, _, native := nativeModes(c.protocol); native {
+		return c.openNative(s)
+	}
 	if c.protocol == "MSP" {
 		return c.openMuse(s)
 	}
@@ -109,6 +112,9 @@ func (c *codexProcess) promptTool(id string, input result) (result, error) {
 	if c.protocol == "MSP" {
 		return c.musePrompt(id, blocks, input)
 	}
+	if _, _, native := nativeModes(c.protocol); native {
+		return c.promptNative(id, blocks)
+	}
 	c.next++
 	c.promptID = fmt.Sprint(c.next)
 	select {
@@ -120,6 +126,9 @@ func (c *codexProcess) promptTool(id string, input result) (result, error) {
 }
 
 func (r *agentRun) acceptTool(m codexMessage) bool {
+	if _, _, native := nativeModes(r.client.protocol); native {
+		return r.acceptNative(m)
+	}
 	if r.client.protocol == "MSP" {
 		return r.acceptMuse(m)
 	}

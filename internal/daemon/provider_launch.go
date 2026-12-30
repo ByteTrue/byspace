@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-type launchProvider func(context.Context, string) (*codexProcess, error)
+type launchProvider func(context.Context, string, result) (*codexProcess, error)
 
 // Resolve before dropping the session lock. Configuration changes cannot
 // replace the tool or its environment midway through a turn.
@@ -23,7 +23,9 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 		if err != nil {
 			return nil, err
 		}
-		return func(ctx context.Context, cwd string) (*codexProcess, error) { return startCodex(ctx, dir, cwd, true) }, nil
+		return func(ctx context.Context, cwd string, _ result) (*codexProcess, error) {
+			return startCodex(ctx, dir, cwd, true)
+		}, nil
 	}
 	tool, cfg, ok := a.resolveTool(id)
 	if !ok || cfg["enabled"] == false {
@@ -33,25 +35,50 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 	if err != nil {
 		return nil, err
 	}
+	if tool.id == "opencode" && strings.HasPrefix(path, "http://") {
+		return func(ctx context.Context, cwd string, s result) (*codexProcess, error) {
+			return openCodeClient(ctx, path, cwd, "", nil), nil
+		}, nil
+	}
+	if tool.id == "opencode" {
+		if cfg["command"] != nil || len(object(cfg["env"])) > 0 {
+			return nil, errors.New("OpenCode requires a managed executable or approved local server")
+		}
+		home := toolHome(a.home, id)
+		return func(ctx context.Context, cwd string, s result) (*codexProcess, error) {
+			return a.sessions.openCode.acquire(ctx, a.sessions.ctx, path, home, cwd)
+		}, nil
+	}
 	protocol := "ACP"
 	if tool.id == "muse" {
 		protocol = "MSP"
 	}
 	home := toolHome(a.home, id)
-	return func(parent context.Context, cwd string) (*codexProcess, error) {
+	return func(parent context.Context, cwd string, session result) (*codexProcess, error) {
 		if e := prepareToolHome(home); e != nil {
 			return nil, e
 		}
 		ctx, cancel := context.WithCancel(parent)
-		cmd := exec.CommandContext(ctx, path, tool.argv[1:]...)
+		args := tool.argv[1:]
+		wire := protocol
+		if _, _, native := nativeModes(tool.id); native {
+			wire = tool.id
+			extra, e := nativeArgs(tool.id, home, session)
+			if e != nil {
+				cancel()
+				return nil, e
+			}
+			args = append(args, extra...)
+		}
+		cmd := exec.CommandContext(ctx, path, args...)
 		cmd.Dir = cwd
-		cmd.Env = toolEnv(home)
+		cmd.Env = providerEnv(tool.id, home)
 		for key, value := range object(cfg["env"]) {
 			cmd.Env = append(cmd.Env, key+"="+str(value))
 		}
-		c, e := startStdio(ctx, cancel, cmd, protocol)
+		c, e := startStdio(ctx, cancel, cmd, wire)
 		if e == nil {
-			c.adapter = tool.id
+			c.adapter, c.home = tool.id, home
 		}
 		return c, e
 	}, nil
@@ -64,6 +91,11 @@ func (a *access) toolPath(id string, tool providerTool, cfg result) (string, err
 	if len(array(cfg["disallowedTools"])) != 0 || len(object(cfg["instanceSettings"])) != 0 {
 		return "", errors.New("Unsupported tool restriction or instance settings")
 	}
+	if tool.id == "opencode" && id == tool.id && cfg["command"] == nil && len(object(cfg["env"])) == 0 {
+		if endpoint, e := a.externalOpenCode(); e != nil || endpoint != "" {
+			return endpoint, e
+		}
+	}
 	command := tool.argv[0]
 	if cfg["command"] != nil || len(object(cfg["env"])) > 0 {
 		v, _ := a.relay.live.Value("agents.approvedProviderCommands." + id)
@@ -74,7 +106,7 @@ func (a *access) toolPath(id string, tool providerTool, cfg result) (string, err
 		}
 		for k := range object(cfg["env"]) {
 			switch strings.ToUpper(k) {
-			case "HOME", "USERPROFILE", "XDG_CONFIG_HOME", "LOCALAPPDATA", "APPDATA", "PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR":
+			case "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "HOME", "USERPROFILE", "XDG_CONFIG_HOME", "LOCALAPPDATA", "APPDATA", "PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR":
 				return "", errors.New("Cannot override isolated environment")
 			}
 		}

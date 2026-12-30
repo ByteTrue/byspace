@@ -21,19 +21,21 @@ type codexMessage struct {
 	Error          *struct{ Message string }
 }
 type codexProcess struct {
-	adapter  string
-	tools    map[string]result
-	buffered []codexMessage
-	protocol string
-	promptID string
-	caps     result
-	catalog  result
-	version  string
-	cancel   context.CancelFunc
-	send     chan result
-	messages chan codexMessage
-	done     chan struct{}
-	next     int
+	openCode     *openCodeConnection
+	home, handle string
+	adapter      string
+	tools        map[string]result
+	buffered     []codexMessage
+	protocol     string
+	promptID     string
+	caps         result
+	catalog      result
+	version      string
+	cancel       context.CancelFunc
+	send         chan result
+	messages     chan codexMessage
+	done         chan struct{}
+	next         int
 }
 
 func object(v any) result { x, _ := v.(result); return x }
@@ -62,7 +64,16 @@ func startCodex(parent context.Context, dir, cwd string, history bool) (*codexPr
 	c.send <- result{"method": "initialized", "params": result{}}
 	return c, nil
 }
-func (c *codexProcess) close() { c.cancel(); <-c.done }
+func (c *codexProcess) close() {
+	c.cancel()
+	<-c.done
+	if oc := c.openCode; oc != nil {
+		oc.client.CloseIdleConnections()
+		if oc.release != nil {
+			oc.release()
+		}
+	}
+}
 func (c *codexProcess) request(method string, params result, event func(codexMessage)) (result, error) {
 	name := "Codex"
 	if c.protocol != "" {
@@ -200,7 +211,7 @@ func startStdio(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, p
 			case <-ctx.Done():
 				return
 			case msg := <-c.send:
-				if protocol != "" {
+				if protocol == "ACP" || protocol == "MSP" {
 					msg["jsonrpc"] = "2.0"
 				}
 				if e.Encode(msg) != nil {
@@ -219,7 +230,12 @@ func startStdio(ctx context.Context, cancel context.CancelFunc, cmd *exec.Cmd, p
 		scan.Buffer(make([]byte, 65536), 16<<20)
 		for scan.Scan() {
 			var m codexMessage
-			if json.Unmarshal(scan.Bytes(), &m) != nil {
+			if _, _, native := nativeModes(protocol); native {
+				if json.Unmarshal(scan.Bytes(), &m.Params) != nil || m.Params == nil {
+					return
+				}
+				m.Method = str(m.Params["type"])
+			} else if json.Unmarshal(scan.Bytes(), &m) != nil {
 				return
 			}
 			select {

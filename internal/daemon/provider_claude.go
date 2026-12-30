@@ -1,0 +1,63 @@
+package daemon
+
+func (r *agentRun) acceptClaude(m codexMessage) bool {
+	p := m.Params
+	if id := str(p["session_id"]); id != "" && id != object(r.agent["persistence"])["sessionId"] {
+		r.fail("Claude session mismatch")
+		return true
+	}
+	switch m.Method {
+	case "control_request":
+		req := object(p["request"])
+		if req["subtype"] != "can_use_tool" {
+			return !r.writeNative(result{"type": "control_response", "response": result{"subtype": "error", "request_id": p["request_id"], "error": "Unsupported request"}})
+		}
+		input := object(req["input"])
+		var questions []any
+		if req["tool_name"] == "AskUserQuestion" {
+			questions = array(input["questions"])
+		}
+		return r.nativePermission(str(p["request_id"]), str(req["tool_name"]), input, questions, "")
+	case "stream_event":
+		event := object(p["event"])
+		if event["type"] == "message_start" {
+			delete(r.streamed, str(object(r.agent["activeTurn"])["turnId"]))
+		}
+		if event["type"] == "content_block_delta" {
+			delta := object(event["delta"])
+			switch delta["type"] {
+			case "text_delta":
+				return r.nativeText(str(delta["text"]), false)
+			case "thinking_delta":
+				return r.nativeText(str(delta["thinking"]), true)
+			}
+		}
+	case "assistant", "user":
+		streamed := r.streamed[str(object(r.agent["activeTurn"])["turnId"])]
+		for _, raw := range array(object(p["message"])["content"]) {
+			b := object(raw)
+			if b["type"] == "tool_use" && r.nativeTool(str(b["id"]), str(b["name"]), b["input"], nil, "running") {
+				return true
+			}
+			if b["type"] == "tool_result" {
+				status := "completed"
+				if b["is_error"] == true {
+					status = "failed"
+				}
+				if r.nativeTool(str(b["tool_use_id"]), "", nil, b["content"], status) {
+					return true
+				}
+			}
+			if m.Method == "assistant" && !streamed && b["type"] == "text" && r.nativeText(str(b["text"]), false) {
+				return true
+			}
+		}
+	case "result":
+		if (p["is_error"] == true || p["subtype"] != "success") && r.control == nil {
+			r.fail("Claude turn failed: " + str(p["subtype"]))
+			return true
+		}
+		return r.nativeEnd("completed")
+	}
+	return false
+}

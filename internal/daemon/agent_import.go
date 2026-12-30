@@ -117,18 +117,30 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 			fail(err.Error())
 			return
 		}
-		launch = func(ctx context.Context, cwd string) (*codexProcess, error) { return startCodex(ctx, dir, cwd, true) }
+		launch = func(ctx context.Context, cwd string, _ result) (*codexProcess, error) {
+			return startCodex(ctx, dir, cwd, true)
+		}
 	}
 	a.sessions.group.Add(1)
 	go func() {
 		defer a.sessions.group.Done()
 		ctx, cancel := context.WithTimeout(a.sessions.ctx, 30*time.Second)
 		defer cancel()
-		c, err := launch(ctx, req.Cwd)
+		var c *codexProcess
+		var err error
+		var nativeHandle string
+		localHistory := custom && (tool.id == "pi" || tool.id == "omp" || tool.id == "claude")
+		if !localHistory {
+			c, err = launch(ctx, req.Cwd, nil)
+		}
 		var items []historyItem
 		var list result
-		if err == nil {
-			if custom {
+		if localHistory {
+			list, items, nativeHandle, err = localToolHistory(ctx, toolHome(a.home, provider), tool.id, req.Cwd, thread)
+		} else if err == nil {
+			if c.openCode != nil {
+				list, items, err = c.openCode.history(thread)
+			} else if custom {
 				list, items, err = c.toolHistory(req.Cwd, thread)
 			} else if importing {
 				items, err = c.history(thread, req.Cwd)
@@ -198,6 +210,9 @@ func (a *access) providerHistory(p *peer, r agentRead, raw []byte) {
 			s["capabilities"] = result{"supportsStreaming": true, "supportsSessionPersistence": true, "supportsDynamicModes": true, "supportsMcpServers": false, "supportsReasoningStream": true, "supportsToolInvocations": true}
 		}
 		s["persistence"] = result{"provider": provider, "sessionId": thread}
+		if nativeHandle != "" {
+			object(s["persistence"])["nativeHandle"] = nativeHandle
+		}
 		if e := a.persistAgent(s, nil, true, 0, items...); e != nil {
 			fail(e.Error())
 			return

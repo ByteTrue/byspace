@@ -1,0 +1,92 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+)
+
+func arg(key string) string {
+	i := slices.Index(os.Args, key)
+	if i < 0 || i+1 >= len(os.Args) {
+		return ""
+	}
+	return os.Args[i+1]
+}
+func servePi(name string) {
+	if name == "omp" && (arg("--mode") != "rpc-ui" || arg("--approval-mode") != "always-ask") || name == "pi" && (arg("--mode") != "rpc" || arg("--tools") != "read,grep,find,ls") {
+		return
+	}
+	enc, dec := json.NewEncoder(os.Stdout), json.NewDecoder(os.Stdin)
+	file := filepath.Join(os.Getenv("HOME"), "session.jsonl")
+	if os.WriteFile(file, nil, 0600) != nil {
+		return
+	}
+	for {
+		var m obj
+		if dec.Decode(&m) != nil || m["jsonrpc"] != nil {
+			return
+		}
+		reply := func(data obj) {
+			enc.Encode(obj{"type": "response", "success": true, "id": m["id"], "command": m["type"], "data": data})
+		}
+		switch m["type"] {
+		case "get_available_models":
+			reply(obj{"models": []obj{{"id": "fast", "name": "Fast", "provider": "demo"}}})
+		case "get_state":
+			reply(obj{"sessionId": "private", "sessionFile": file, "isStreaming": false, "isCompacting": false, "messageCount": 0, "queuedMessageCount": 0})
+		case "get_commands", "get_available_commands":
+			reply(obj{"commands": []obj{{"name": "example", "description": "Example"}}})
+		case "abort":
+			reply(nil)
+			enc.Encode(obj{"type": "agent_end"})
+		case "extension_ui_response":
+			if m["id"] != "request" || name == "omp" && m["value"] != "Deny" || name == "pi" && m["confirmed"] != false {
+				return
+			}
+			enc.Encode(obj{"type": "message_update", "assistantMessageEvent": obj{"type": "text_delta", "delta": "Denied"}})
+			enc.Encode(obj{"type": "agent_end"})
+		case "prompt":
+			if arg("--model") != "fast" {
+				return
+			}
+			reply(nil)
+			switch m["message"] {
+			case "details":
+				enc.Encode(obj{"type": "tool_execution_start", "toolName": "read", "args": obj{"path": "sample"}, "toolCallId": "call_example"})
+				enc.Encode(obj{"type": "tool_execution_end", "toolName": "read", "result": obj{"content": []obj{{"type": "text", "text": "example"}}}, "toolCallId": "call_example"})
+			case "hold":
+				continue
+			case "exit":
+				return
+			case "permission":
+				if name == "omp" {
+					enc.Encode(obj{"type": "extension_ui_request", "id": "request", "method": "select", "options": []string{"Approve Once", "Always Approve", "Deny"}, "title": "Allow tool: write\nfile.txt"})
+				} else {
+					enc.Encode(obj{"type": "extension_ui_request", "id": "request", "method": "confirm", "title": "Continue?"})
+				}
+				continue
+			}
+			text := "Hello"
+			if m["message"] == "again" {
+				if arg("--session") != file {
+					return
+				}
+				text = "Resumed"
+			}
+			if name == "omp" {
+				enc.Encode(obj{"type": "agent_end", "isTerminal": false, "awaitingAsyncWork": true})
+			}
+			enc.Encode(obj{"type": "message_update", "assistantMessageEvent": obj{"type": "text_delta", "delta": text}})
+			if name == "pi" {
+				enc.Encode(obj{"type": "agent_end", "willRetry": false})
+				enc.Encode(obj{"type": "agent_settled"})
+			} else {
+				enc.Encode(obj{"type": "agent_end", "isTerminal": true})
+			}
+		default:
+			return
+		}
+	}
+}

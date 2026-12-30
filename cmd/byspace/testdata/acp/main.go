@@ -12,6 +12,32 @@ type obj = map[string]any
 
 func main() {
 	name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
+	if len(os.Args) > 1 {
+		args := strings.Join(os.Args[1:], " ")
+		if args == "auth login" && (name == "claude" || name == "opencode") {
+			os.Stdout.WriteString("local login\n")
+			return
+		}
+		if args == "update" || args == "upgrade" || strings.HasPrefix(args, "update ") {
+			expected := map[string]string{"pi": "update --self", "omp": "update", "claude": "update", "opencode": "upgrade", "copilot": "update"}
+			if expected[name] != args || os.Getenv("HOME") == "" || os.Getenv("HOME") != os.Getenv("USERPROFILE") {
+				os.Exit(15)
+			}
+			return
+		}
+	}
+	if name == "opencode" {
+		serveOpenCode()
+		return
+	}
+	if name == "claude" {
+		serveClaude()
+		return
+	}
+	if name == "pi" || name == "omp" {
+		servePi(name)
+		return
+	}
 	if name == "copilot" && (len(os.Args) == 1 || os.Args[1] == "update") {
 		if os.Getenv("HOME") == "" || os.Getenv("HOME") != os.Getenv("USERPROFILE") {
 			os.Exit(10)

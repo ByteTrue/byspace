@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -80,11 +81,14 @@ func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
 	}()
 }
 func probeTool(ctx context.Context, launch launchProvider, dir, base string) (toolCatalog, error) {
-	c, e := launch(ctx, dir)
+	c, e := launch(ctx, dir, nil)
 	if e != nil {
 		return toolCatalog{}, e
 	}
 	defer c.close()
+	if _, _, ok := nativeModes(c.protocol); ok {
+		return c.nativeCatalog()
+	}
 	if c.protocol == "MSP" {
 		if e = c.initMSP(); e != nil {
 			return toolCatalog{}, e
@@ -163,4 +167,53 @@ func (c *codexProcess) selectGoose(session, value string) error {
 		}
 	}
 	return nil
+}
+
+func (c *codexProcess) nativeCatalog() (toolCatalog, error) {
+	modes, mode, _ := nativeModes(c.protocol)
+	out := toolCatalog{modes: modes, mode: mode}
+	add := func(id, label string) {
+		if id == "" {
+			return
+		}
+		if label == "" {
+			label = id
+		}
+		out.models = append(out.models, result{"id": id, "label": label})
+	}
+	if c.openCode != nil {
+		var data result
+		if e := c.openCode.call("/provider", nil, &data); e != nil {
+			return out, e
+		}
+		for _, raw := range array(data["all"]) {
+			v := object(raw)
+			provider := str(v["id"])
+			if provider == "" || !slices.Contains(array(data["connected"]), any(provider)) {
+				continue
+			}
+			models := object(v["models"])
+			for _, key := range slices.Sorted(maps.Keys(models)) {
+				add(provider+"/"+key, str(object(models[key])["name"]))
+			}
+		}
+		return out, nil
+	}
+	frame := result{"type": "get_available_models"}
+	if c.protocol == "claude" {
+		frame = result{"subtype": "initialize"}
+	}
+	data, e := c.exchange(frame)
+	if e != nil {
+		return out, e
+	}
+	for _, raw := range array(data["models"]) {
+		model := object(raw)
+		if c.protocol == "claude" {
+			add(str(model["value"]), str(model["displayName"]))
+		} else if str(model["provider"]) != "" && str(model["id"]) != "" {
+			add(str(model["provider"])+"/"+str(model["id"]), str(model["name"]))
+		}
+	}
+	return out, nil
 }
