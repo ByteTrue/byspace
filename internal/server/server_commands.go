@@ -78,7 +78,7 @@ func (c *commandPort) createTerminal(ctx context.Context, input terminalCreateIn
 		name = "Terminal"
 	}
 
-	sess, err := terminal.StartSession(terminal.StartOptions{
+	sess, err := s.startTerminalSession(terminal.StartOptions{
 		ID:          termID,
 		Name:        name,
 		Cwd:         cwd,
@@ -93,13 +93,13 @@ func (c *commandPort) createTerminal(ctx context.Context, input terminalCreateIn
 		OnActivityChange: func(_state, reason string) {
 			s.terminalActivityChanged(termID, cwd, input.WorkspaceID, reason)
 		},
-	})
+	}, nil)
 	if err != nil {
 		return nil, err
 	}
 
-	s.registerTerminalSession(sess)
 	s.broadcastTerminalsChanged(sess.Cwd, sess.WorkspaceID)
+	s.watchTerminal(sess)
 	return terminalInfoPayload(sess, time.Now().UnixMilli()), nil
 }
 

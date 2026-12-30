@@ -1450,7 +1450,15 @@ func (s *Server) detachTerminalLocked(slot uint8, sess *terminal.Session) *termi
 }
 
 func (s *Server) waitTerminalClose(p *terminalClose) error {
-	p.start.Do(func() { p.attempt = startShutdownAttempt(p.session.Close) })
+	p.start.Do(func() {
+		p.attempt = startShutdownAttempt(func() error {
+			if err := p.session.Close(); err != nil {
+				return err
+			}
+			s.finishTerminal(p.session)
+			return nil
+		})
+	})
 	_, err := p.attempt.wait()
 	if err == nil {
 		s.mu.Lock()
@@ -1479,9 +1487,6 @@ func (s *Server) stopWorkspaceTerminals(workspaceID string) error {
 	var shutdownErr error
 	for _, p := range pending {
 		shutdownErr = errors.Join(shutdownErr, s.waitTerminalClose(p))
-	}
-	if len(pending) > 0 {
-		s.broadcastTerminalsChanged(pending[0].session.Cwd, workspaceID)
 	}
 	return shutdownErr
 }

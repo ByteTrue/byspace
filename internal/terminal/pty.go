@@ -247,10 +247,11 @@ func (s *Session) readLoop() {
 
 	flush := func() {
 		flushMu.Lock()
+		// EOF must join any timer still delivering the preceding batch.
+		defer flushMu.Unlock()
 		chunk := pending
 		pending = nil
 		pendingTimer = nil
-		flushMu.Unlock()
 		if len(chunk) == 0 {
 			return
 		}
@@ -446,7 +447,14 @@ func (s *Session) Close() error {
 		s.mu.Unlock()
 		s.closeErr = s.Terminate()
 		if ptmx != nil {
-			_ = ptmx.Close()
+			// Unix keeps a parent copy of the slave. Drop it to signal EOF,
+			// leaving the master readable until the last batch is delivered.
+			if unix, ok := ptmx.(interface{ Slave() *os.File }); ok && s.closeErr == nil {
+				_ = unix.Slave().Close()
+				defer ptmx.Close()
+			} else {
+				_ = ptmx.Close()
+			}
 		}
 		if s.closeErr == nil {
 			select {

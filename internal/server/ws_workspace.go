@@ -952,15 +952,9 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 	}
 	_ = json.Unmarshal(raw, &req)
 
-	s.mu.Lock()
-	slot, ok := s.terminalSlotsByID[req.TerminalID]
-	var sess *terminal.Session
-	if ok {
-		sess = s.terminals[slot]
-	}
-	s.mu.Unlock()
-
-	if sess == nil {
+	sess := s.queries().terminalSession(req.TerminalID)
+	binding := s.bindTerminal(ctx, sink, sess)
+	if binding == nil {
 		_ = s.sendSessionMsg(ctx, sink, "terminal.subscribe.response", map[string]any{
 			"terminalId": req.TerminalID,
 			"error":      "Terminal not found",
@@ -969,6 +963,7 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 		return
 	}
 
+	slot := binding.slot
 	_ = s.sendSessionMsg(ctx, sink, "terminal.subscribe.response", map[string]any{
 		"terminalId": req.TerminalID,
 		"slot":       slot,
@@ -981,7 +976,7 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 	// sends, and it carries the size it is about to render at; without applying it the pty keeps the
 	// size of whatever pane was focused before, and the client never sends a resize frame because it
 	// records this size as already sent.
-	if req.Restore != nil && req.Restore.Size != nil {
+	if req.Restore != nil && req.Restore.Size != nil && s.boundTerminal(sink, slot) == sess {
 		terminal.ApplySize(sess, sinkOwnerToken(sink), uint16(req.Restore.Size.Rows), uint16(req.Restore.Size.Cols), terminal.IntentClaim)
 	}
 
@@ -996,7 +991,7 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 		if delivered, ok := s.terminalDeliveredRevision(sink, req.TerminalID); ok {
 			if res := sess.ResumeSince(delivered); res != nil {
 				if res.Data != "" {
-					_ = sink.SendBinary(ctx, terminal.EncodeFrame(terminal.OpcodeOutput, slot, []byte(res.Data)))
+					_ = s.sendTerminalFrame(ctx, binding, terminal.EncodeFrame(terminal.OpcodeOutput, slot, []byte(res.Data)))
 				}
 				s.markTerminalDelivered(sink, req.TerminalID, res.Revision)
 				plan = terminalRestorePlan{}
@@ -1007,10 +1002,10 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 	if plan.sendSnapshot && sess.VT() != nil {
 		if plan.scrollbackLines > 0 {
 			_, snapFrame := sess.VT().SnapshotWithScrollback(slot, plan.scrollbackLines)
-			_ = sink.SendBinary(ctx, snapFrame)
+			_ = s.sendTerminalFrame(ctx, binding, snapFrame)
 		} else {
 			_, snapFrame := sess.VT().Snapshot(slot)
-			_ = sink.SendBinary(ctx, snapFrame)
+			_ = s.sendTerminalFrame(ctx, binding, snapFrame)
 		}
 	}
 	if plan.sendReplay {
@@ -1030,7 +1025,7 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 			replay.WriteString(res.Data)
 		}
 		if replay.Len() > 0 {
-			_ = sink.SendBinary(ctx, terminal.EncodeFrame(terminal.OpcodeOutput, slot, []byte(replay.String())))
+			_ = s.sendTerminalFrame(ctx, binding, terminal.EncodeFrame(terminal.OpcodeOutput, slot, []byte(replay.String())))
 		}
 	}
 
@@ -1044,7 +1039,9 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 	buffer := newTerminalOutputBuffer()
 	unsubscribe, currentRevision := sess.Subscribe(buffer.publish)
 	s.markTerminalDelivered(sink, req.TerminalID, currentRevision)
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		// Bytes this client has been sent since its last snapshot. Node's
 		// outputBytesSinceSnapshot: it only decides anything at the moment backpressure appears, so
 		// it accumulates harmlessly while the client keeps draining.
@@ -1055,9 +1052,6 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 				if len(batch) == 0 {
 					break
 				}
-				if checker := s.scopeCheckerForSink(sink); checker != nil && !checker.allowsTerminal(req.TerminalID) {
-					continue
-				}
 				for _, ev := range batch {
 					outputSinceSnapshot += int64(len(ev.Data))
 					if terminalOutputOverflow(outputSinceSnapshot, sink) {
@@ -1066,27 +1060,26 @@ func (s *Server) handleSubscribeTerminal(ctx context.Context, sink frameSink, ra
 						// authoritative grid, exactly as Node does on output overflow.
 						if sess.VT() != nil {
 							_, snapFrame := sess.VT().SnapshotWithScrollback(slot, maxTerminalOverflowScrollbackLines)
-							_ = sink.SendBinary(context.Background(), snapFrame)
+							_ = s.sendTerminalFrame(context.Background(), binding, snapFrame)
 							s.metrics.recordBinary("terminal_snapshot")
 						}
 						outputSinceSnapshot = 0
 						s.markTerminalDelivered(sink, req.TerminalID, ev.Revision)
 						continue
 					}
-					_ = sink.SendBinary(context.Background(), terminal.EncodeFrame(terminal.OpcodeOutput, slot, ev.Data))
+					_ = s.sendTerminalFrame(context.Background(), binding, terminal.EncodeFrame(terminal.OpcodeOutput, slot, ev.Data))
 					s.metrics.recordBinary("terminal_output")
 					s.markTerminalDelivered(sink, req.TerminalID, ev.Revision)
 				}
 			}
 		}
 	}()
-	cleanupSubscription := func() {
+	binding.stop = func() {
 		unsubscribe()
 		buffer.close()
+		<-drained
 	}
-	if !s.registerTerminalSubscription(sink, req.TerminalID, cleanupSubscription) {
-		cleanupSubscription()
-	}
+	close(binding.ready)
 }
 
 // registerTerminalSubscription records how to detach a sink from a terminal's output.
@@ -1102,6 +1095,10 @@ func (s *Server) registerTerminalSubscription(sink frameSink, terminalID string,
 	if _, connected := s.connections[sink]; !connected {
 		return false
 	}
+	return s.registerTerminalSubscriptionLocked(sink, terminalID, unsubscribe)
+}
+
+func (s *Server) registerTerminalSubscriptionLocked(sink frameSink, terminalID string, unsubscribe func()) bool {
 	if s.terminalUnsubscribers == nil {
 		s.terminalUnsubscribers = make(map[frameSink]map[string][]func())
 	}

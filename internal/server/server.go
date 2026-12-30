@@ -383,6 +383,9 @@ type Server struct {
 	agentRuntime
 	terminals             map[uint8]*terminal.Session
 	terminalSlotsByID     map[string]uint8
+	terminalStarting      [256]string
+	terminalUsed          [256]bool
+	terminalDirectoryMu   sync.Mutex
 	pendingTerminalCloses map[string]*terminalClose
 	downloadTokens        map[string]downloadTokenEntry
 	fileSubs              map[string]fileSubscription
@@ -1394,45 +1397,50 @@ func (s *Server) handleBinaryFrame(ctx context.Context, sink frameSink, raw []by
 
 func (s *Server) ensureTerminalSlot(slot uint8, sink frameSink) *terminal.Session {
 	s.mu.Lock()
-	sess, ok := s.terminals[slot]
+	record := s.connectionRegistry.record(sink)
+	unused := record != nil && s.connections[sink] && !s.terminalUsed[slot] && record.terminals[slot].id == ""
 	s.mu.Unlock()
-	if ok {
-		return sess
+	if !unused {
+		return s.boundTerminal(sink, slot)
+	}
+	access := s.sessionContextForSink(sink)
+	auth := access.principal.Authorization()
+	if !s.accessCurrent(access) || access.principal.Scope() != nil || !auth.Has("workspace.read") || !auth.Has("workspace.write") {
+		return nil
 	}
 
 	cwd, _ := os.Getwd()
-	created, err := terminal.StartSession(terminal.StartOptions{
+	release, err := s.reserveWorkspaceWriterStart("", cwd)
+	if err != nil {
+		return nil
+	}
+	defer release()
+	created, err := s.startTerminalSession(terminal.StartOptions{
 		ID:      fmt.Sprintf("term_%d", slot),
 		Name:    fmt.Sprintf("Terminal %d", slot+1),
 		Cwd:     cwd,
 		Command: s.resolveTerminalCommand(""),
-	})
+	}, &slot)
 	if err != nil {
 		return nil
 	}
 
-	s.mu.Lock()
-	if existing, ok := s.terminals[slot]; ok {
-		s.mu.Unlock()
-		_ = created.Close()
-		return existing
+	binding := s.bindTerminal(withRequestSessionContext(context.Background(), access), sink, created)
+	if binding == nil {
+		_ = s.commands().killTerminal(created.ID)
+		return nil
 	}
-	s.terminals[slot] = created
-	s.terminalSlotsByID[created.ID] = slot
-	s.mu.Unlock()
-
-	// The creator is a subscriber like any other; registering it means unsubscribe works for
-	// the socket that opened the terminal too.
-	unsubscribe, _ := created.Subscribe(func(ev terminal.OutputEvent) {
-		outFrame := terminal.EncodeFrame(terminal.OpcodeOutput, slot, ev.Data)
-		_ = sink.SendBinary(context.Background(), outFrame)
+	binding.stop, _ = created.Subscribe(func(ev terminal.OutputEvent) {
+		select {
+		case <-binding.done:
+			return
+		default:
+		}
+		_ = s.sendTerminalFrame(context.Background(), binding, terminal.EncodeFrame(terminal.OpcodeOutput, slot, ev.Data))
 	})
-	// This helper only knows the slot; the id map is the canonical key and may not have an
-	// entry yet, so key the subscription by the session's own id.
-	if !s.registerTerminalSubscription(sink, created.ID, unsubscribe) {
-		unsubscribe()
-	}
-	return created
+	close(binding.ready)
+	s.watchTerminal(created)
+	return s.boundTerminal(sink, slot)
 }
 
 func (inbound *inboundSession) handleTextFrame(raw []byte) {

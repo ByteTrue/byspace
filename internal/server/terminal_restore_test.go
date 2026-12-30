@@ -45,16 +45,18 @@ func TestRestoredTerminalsKeepTheirSlotMapping(t *testing.T) {
 	}
 
 	// The same insertion path every create handler uses must not reuse the restored slot.
-	created, err := terminal.StartSession(terminal.StartOptions{
+	created, err := srv.startTerminalSession(terminal.StartOptions{
 		ID:   "term_created",
 		Cwd:  cwd,
 		Rows: 10,
 		Cols: 40,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	createdSlot := srv.registerTerminalSession(created)
+	srv.mu.Lock()
+	createdSlot := srv.terminalSlotsByID[created.ID]
+	srv.mu.Unlock()
 	if createdSlot == restored {
 		t.Fatalf("created terminal reused the restored slot %d", restored)
 	}

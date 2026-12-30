@@ -6,7 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -88,4 +90,55 @@ func waitForPIDFile(t *testing.T, path string) string {
 	}
 	t.Fatal("terminal child PID was not written")
 	return ""
+}
+
+func TestCloseDrainsOutputBehindBusySubscriber(t *testing.T) {
+	sess, err := StartSession(StartOptions{Command: "/bin/sh", Args: []string{"-c", `read start; echo started; read finish; echo final-output`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	started := make(chan struct{})
+	resume := make(chan struct{})
+	var once sync.Once
+	defer once.Do(func() { close(resume) })
+	unsubscribe, _ := sess.Subscribe(func(ev OutputEvent) {
+		if strings.Contains(string(ev.Data), "started") {
+			close(started)
+			<-resume
+		}
+	})
+	defer unsubscribe()
+	if err := sess.WriteInput([]byte("go\r")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no first output")
+	}
+	if err := sess.WriteInput([]byte("end\r")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sess.Exited():
+	case <-time.After(5 * time.Second):
+		t.Fatal("child did not exit")
+	}
+	done := make(chan error, 1)
+	go func() { done <- sess.Close() }()
+	deadline := time.Now().Add(5 * time.Second)
+	for sess.WriteInput(nil) == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("close did not stop input")
+		}
+		runtime.Gosched()
+	}
+	once.Do(func() { close(resume) })
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if output := sess.ResumeSince(0); output == nil || !strings.Contains(output.Data, "final-output") {
+		t.Fatalf("lost tail: %+v", output)
+	}
 }

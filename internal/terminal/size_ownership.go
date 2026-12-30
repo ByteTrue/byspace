@@ -55,3 +55,12 @@ func ReleaseSizeOwnership(sess *Session) {
 	delete(sizeOwners, sess)
 	sizeOwnersMu.Unlock()
 }
+
+// ReleaseSizeOwnershipFor ignores delayed cleanup from a previous viewer.
+func ReleaseSizeOwnershipFor(sess *Session, owner string) {
+	sizeOwnersMu.Lock()
+	defer sizeOwnersMu.Unlock()
+	if sizeOwners[sess] == owner {
+		delete(sizeOwners, sess)
+	}
+}
