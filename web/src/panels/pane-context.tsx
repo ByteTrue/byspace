@@ -79,3 +79,7 @@ export function usePaneFocus(): PaneFocusContextValue {
   invariant(value, "PaneFocusContext is required");
   return value;
 }
+
+export function useIsPaneInteractive(): boolean {
+  return useContext(PaneFocusContext)?.isInteractive ?? false;
+}
