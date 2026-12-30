@@ -1634,6 +1634,11 @@ export const zhCN: TranslationResources = {
     restoreStashMessage: "此分支有上一会话 stashed 的变更。要恢复它们吗？",
     restore: "恢复",
     later: "稍后",
+    stashListFailed: "无法列出 stash",
+    stashListRetry: "请检查仓库的 Git 配置和访问权限，然后重试。",
+    stashPopConflict:
+      "恢复 stash 时发生冲突。Git 保留了 stash。请先解决当前检出中的冲突，再恢复其余变更。",
+    failedToRestoreStash: "无法确认 stash 已恢复。重试前请检查当前检出和 stash。",
     stashRestored: "Stashed 变更已恢复",
   },
   agentAutocomplete: {

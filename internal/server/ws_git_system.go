@@ -519,7 +519,14 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			BySpaceOnly bool   `json:"byspaceOnly"`
 		}
 		_ = json.Unmarshal(raw, &stashListReq)
-		entries := workspace.StashList(ctx, base.Cwd)
+		entries, err := workspace.StashList(ctx, base.Cwd)
+		var errObj any
+		if err != nil {
+			errObj = map[string]any{
+				"code":    CheckoutErrUnknown,
+				"message": "Could not list stashes. Check the repository's Git configuration and access, then retry.",
+			}
+		}
 		if stashListReq.BySpaceOnly {
 			filtered := entries[:0]
 			for _, e := range entries {
@@ -532,7 +539,7 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 		_ = s.sendSessionMsg(ctx, sink, "checkout.stash.list.response", map[string]any{
 			"cwd":       base.Cwd,
 			"entries":   entries,
-			"error":     nil,
+			"error":     errObj,
 			"requestId": base.RequestID,
 		})
 
@@ -546,9 +553,9 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(raw, &req)
-		label := strings.TrimSpace(req.Branch)
-		if label == "" {
-			label = req.Message
+		label := req.Message
+		if branch := strings.TrimSpace(req.Branch); branch != "" {
+			label = workspace.BySpaceAutoStashPrefix + branch
 		}
 		err := workspace.WithCheckoutMutation(ctx, req.Cwd, func() error {
 			return workspace.StashSave(ctx, req.Cwd, label)
@@ -575,8 +582,28 @@ func (s *Server) handleGitParityOps(ctx context.Context, sink frameSink, msgType
 			return workspace.StashPopIndex(ctx, base.Cwd, stashPopReq.StashIndex)
 		})
 		var errObj any
-		if err != nil {
+		switch {
+		case errors.Is(err, workspace.ErrStashPopConflict):
+			errObj = map[string]any{
+				"code":    CheckoutErrMergeConflict,
+				"message": "Stash pop conflicted. Git kept the stash. Resolve the conflicts in the checkout before restoring any remaining changes.",
+			}
+		case errors.Is(err, workspace.ErrStashPopRefused):
+			errObj = map[string]any{
+				"code":    CheckoutErrNotAllowed,
+				"message": "Git refused to pop the stash. Review the existing changes and resolve any outstanding conflicts before retrying.",
+			}
+		case errors.Is(err, workspace.ErrCheckoutMutationBusy):
 			errObj = checkoutErr(err.Error())
+		case err != nil:
+			code := CheckoutErrUnknown
+			if classifyCheckoutError(err.Error()) == CheckoutErrNotGitRepo {
+				code = CheckoutErrNotGitRepo
+			}
+			errObj = map[string]any{
+				"code":    code,
+				"message": "Could not pop the stash. Check the checkout and stash before retrying.",
+			}
 		}
 		_ = s.sendSessionMsg(ctx, sink, "checkout.stash.pop.response", map[string]any{
 			"cwd":       base.Cwd,

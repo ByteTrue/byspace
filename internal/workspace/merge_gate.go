@@ -490,6 +490,8 @@ func repositoryGate(commonDir string) chan struct{} {
 	return value.(chan struct{})
 }
 
+var ErrCheckoutMutationBusy = errors.New("another Git operation is running in this repository; retry when it finishes")
+
 // WithCheckoutMutation shares the merge gate across linked worktrees, including
 // requests from different clients. Refuse a busy repository rather than replay
 // a commit or discard on a different index after a failed operation.
@@ -511,7 +513,7 @@ func withRepositoryMutation(ctx context.Context, repo string, run func() error) 
 		defer func() { <-lock }()
 		return run()
 	default:
-		return errors.New("another Git operation is running in this repository; retry when it finishes")
+		return ErrCheckoutMutationBusy
 	}
 }
 

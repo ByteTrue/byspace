@@ -1,0 +1,97 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { buildHostWorkspaceRoute } from "../../src/utils/host-routes";
+import { expect, test } from "../support/fixtures";
+import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
+import { getServerId } from "../support/helpers/server-id";
+import {
+  openChangesTreePanel,
+  waitForWorkspaceTabsVisible,
+} from "../support/helpers/workspace-tabs";
+
+for (const layout of ["desktop", "compact"] as const) {
+  test(`Changes lets the user retry a stash read and explains a retained pop conflict (${layout})`, async ({
+    page,
+    withWorkspace,
+  }, testInfo) => {
+    const { repoPath, workspaceId } = await withWorkspace({ prefix: "stash-failure-" });
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: repoPath, encoding: "utf8" }).trim();
+    const file = path.join(repoPath, "README.md");
+    writeFileSync(file, "# Stashed change\n");
+    git("stash", "push", "-m", "byspace-auto-stash: main");
+    const stash = git("rev-parse", "refs/stash");
+    writeFileSync(file, "# Current change\n");
+    git("commit", "-am", "Current change");
+    git("switch", "-c", "away");
+
+    const config = path.join(repoPath, ".git", "config");
+    const healthy = readFileSync(config, "utf8");
+    let listingAttempts = 0;
+    let pops = 0;
+    await page.routeWebSocket(daemonWsRoutePattern(), (browser) => {
+      const daemon = browser.connectToServer();
+      browser.onMessage((frame) => {
+        if (typeof frame === "string") {
+          const { message } = JSON.parse(frame);
+          if (message?.cwd === repoPath) {
+            if (message.type === "checkout.stash.list.request" && ++listingAttempts === 1) {
+              // Break the real fixture after checkout succeeds, just before Git lists stashes.
+              writeFileSync(config, healthy + "\n[invalid fixture config\n");
+            }
+            if (message.type === "checkout.stash.pop.request") pops++;
+          }
+        }
+        daemon.send(frame);
+      });
+    });
+
+    await page.setViewportSize(
+      layout === "desktop" ? { width: 1400, height: 900 } : { width: 390, height: 844 },
+    );
+    await page.goto(buildHostWorkspaceRoute(getServerId(), workspaceId));
+    await waitForWorkspaceTabsVisible(page);
+    if (layout === "compact") {
+      await page.getByTestId("workspace-explorer-toggle").click();
+      await page.getByTestId("explorer-tab-changes").click();
+    } else {
+      await openChangesTreePanel(page);
+    }
+    const switcher = page.getByTestId("changes-branch-switcher").filter({ visible: true });
+    try {
+      await switcher.click();
+      await page.getByText("main", { exact: true }).click();
+      await expect(page.getByText("Could not list stashes", { exact: true })).toBeVisible();
+      await expect(switcher).toBeHidden();
+      await page.screenshot({ path: testInfo.outputPath("stash-list-failure.png") });
+      expect(listingAttempts).toBe(1);
+      expect(pops).toBe(0);
+      writeFileSync(config, healthy);
+
+      await page.getByRole("button", { name: "Retry", exact: true }).click();
+      await expect(page.getByText("Restore stashed changes?", { exact: true })).toBeVisible();
+      expect(listingAttempts).toBe(2);
+      expect(pops).toBe(0);
+      await page.screenshot({ path: testInfo.outputPath("stash-list-recovered.png") });
+      await page.getByRole("button", { name: "Restore", exact: true }).click();
+
+      await expect(
+        page.getByRole("alert").filter({ hasText: "Stash pop conflicted" }),
+      ).toBeVisible();
+      await expect(page.getByText(/Resolve the conflicts in the checkout/)).toBeVisible();
+      await expect(page.getByText(/Git kept the stash/)).toBeVisible();
+      const changes = page.getByTestId(
+        layout === "compact" ? "explorer-content-area" : "changes-tree-panel",
+      );
+      await expect(changes.getByText("README.md", { exact: true }).first()).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath("stash-pop-conflict.png") });
+      expect(git("branch", "--show-current")).toBe("main");
+      expect(git("status", "--porcelain")).toBe("UU README.md");
+      expect(git("rev-parse", "refs/stash")).toBe(stash);
+      expect(pops).toBe(1);
+    } finally {
+      writeFileSync(config, healthy);
+    }
+  });
+}

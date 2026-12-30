@@ -259,6 +259,7 @@ func runGit(ctx context.Context, cwd string, args ...string) (string, error) {
 type gitCommandError struct {
 	err     error
 	stderr  string
+	stdout  string
 	message string
 }
 
@@ -266,7 +267,10 @@ func (e *gitCommandError) Error() string {
 	if e.message != "" {
 		return e.message
 	}
-	return e.stderr
+	if e.stderr != "" {
+		return e.stderr
+	}
+	return e.err.Error()
 }
 
 func (e *gitCommandError) Unwrap() error {
@@ -336,8 +340,8 @@ func runGitInSlot(cctx context.Context, cwd, input string, trimSpace bool, pull 
 			}
 			message := fmt.Sprintf("git %s %s after %s", strings.Join(args, " "), reason, time.Since(startedAt).Round(time.Millisecond))
 			err = &gitCommandError{err: cctx.Err(), stderr: stderrMsg, message: message}
-		} else if stderrMsg != "" {
-			err = &gitCommandError{err: err, stderr: stderrMsg}
+		} else if stderrMsg != "" || out.Len() != 0 {
+			err = &gitCommandError{err: err, stderr: stderrMsg, stdout: out.String()}
 		}
 	}
 	traceGitCommand(cwd, args, startedAt, time.Since(startedAt), out.String(), err)
@@ -1784,11 +1788,14 @@ type StashEntry struct {
 	IsBySpace bool    `json:"isBySpace"`
 }
 
+// BySpaceAutoStashPrefix identifies stashes created by the branch switcher.
+const BySpaceAutoStashPrefix = "byspace-auto-stash: "
+
 // StashList returns git stash entries.
-func StashList(ctx context.Context, cwd string) []StashEntry {
+func StashList(ctx context.Context, cwd string) ([]StashEntry, error) {
 	out, err := runGit(ctx, cwd, "stash", "list", "--format=%gd\x1f%gs")
 	if err != nil || out == "" {
-		return []StashEntry{}
+		return []StashEntry{}, err
 	}
 	lines := strings.Split(out, "\n")
 	entries := make([]StashEntry, 0, len(lines))
@@ -1798,14 +1805,19 @@ func StashList(ctx context.Context, cwd string) []StashEntry {
 		if len(parts) == 2 {
 			msg = parts[1]
 		}
-		entries = append(entries, StashEntry{
+		_, label, _ := strings.Cut(msg, ": ")
+		branch, tagged := strings.CutPrefix(label, BySpaceAutoStashPrefix)
+		entry := StashEntry{
 			Index:     idx,
 			Message:   msg,
-			Branch:    nil,
-			IsBySpace: strings.Contains(msg, "byspace"),
-		})
+			IsBySpace: tagged || strings.Contains(msg, "byspace"),
+		}
+		if tagged && branch != "" {
+			entry.Branch = &branch
+		}
+		entries = append(entries, entry)
 	}
-	return entries
+	return entries, nil
 }
 
 // StashSave runs `git stash push -u -m <message>`.
@@ -1817,18 +1829,36 @@ func StashSave(ctx context.Context, cwd, message string) error {
 	return err
 }
 
-// StashPop runs `git stash pop`.
-func StashPop(ctx context.Context, cwd string) error {
-	_, err := runGit(ctx, cwd, "stash", "pop")
-	return err
-}
+var (
+	ErrStashPopConflict = errors.New("stash pop conflicted")
+	ErrStashPopRefused  = errors.New("stash pop refused")
+)
 
-// StashPopIndex pops a specific stash entry (`git stash pop stash@{n}`); index 0 = latest.
+// StashPopIndex pops a specific stash entry; index 0 = latest.
 func StashPopIndex(ctx context.Context, cwd string, index int) error {
-	if index <= 0 {
-		return StashPop(ctx, cwd)
+	args := []string{"stash", "pop"}
+	if index > 0 {
+		args = append(args, "stash@{"+strconv.Itoa(index)+"}")
 	}
-	_, err := runGit(ctx, cwd, "stash", "pop", "stash@{"+strconv.Itoa(index)+"}")
+	_, err := runGit(ctx, cwd, args...)
+	var failure *gitCommandError
+	var exit *exec.ExitError
+	if !errors.As(err, &failure) || !errors.As(err, &exit) {
+		return err
+	}
+
+	// Git reports merge conflicts on stdout. A refusal to overwrite local changes
+	// or to pop onto an already unmerged index is a different outcome.
+	if exit.ExitCode() == 1 {
+		for line := range strings.SplitSeq(failure.stdout, "\n") {
+			if strings.HasPrefix(line, "CONFLICT (") {
+				return ErrStashPopConflict
+			}
+		}
+	}
+	if strings.Contains(failure.stderr, "would be overwritten") || strings.Contains(failure.stdout, ": needs merge") {
+		return ErrStashPopRefused
+	}
 	return err
 }
 
