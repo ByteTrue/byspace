@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"runtime"
+	"strings"
 
 	"github.com/ByteTrue/byspace/internal/web"
 )
@@ -26,5 +28,5 @@ func Assets() (http.Handler, error) {
 	if err != nil {
 		return nil, errors.New("Missing desktop Expo export: run go generate ./internal/desktop and rebuild")
 	}
-	return web.DesktopHandler(files, string(html), preload), nil
+	return web.DesktopHandler(files, string(html), strings.Replace(preload, "__BYSPACE_PLATFORM__", runtime.GOOS, 1)), nil
 }

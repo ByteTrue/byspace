@@ -81,6 +81,9 @@ func (h *Host) profileCommand(cmd string, args json.RawMessage) (any, error) {
 		if h.profileUse[p.Slug] > 0 {
 			return nil, errors.New("Close this profile's browser tabs in all windows before clearing data")
 		}
+		if err := h.clearStores(h.profileRoot(p.Slug)); err != nil {
+			return nil, err
+		}
 		root, err := os.OpenRoot(h.home)
 		if err != nil {
 			return nil, err
