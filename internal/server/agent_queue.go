@@ -126,20 +126,9 @@ func (s *Server) admitQueue(ctx context.Context, session SessionContext, session
 	if err != nil || json.Unmarshal(content, &prompt) != nil || strings.TrimSpace(prompt.Text) == "" && len(prompt.Images) == 0 && len(prompt.Attachments) == 0 {
 		return 0, errors.New("empty or invalid prompt")
 	}
-	p := session.Principal()
-	sender := queueSender{AccountID: p.AccountID(), Label: p.AccountLabel(), CredentialID: p.CredentialID(), Method: p.AuthMethod(), Scope: p.Scope(), SessionID: sessionID, WorkspaceID: rec.WorkspaceID, Cwd: rec.Cwd}
-	s.mu.Lock()
-	client := s.clientSessions[sessionID]
-	if client != nil {
-		sender.LiveOnly = client.Routed || client.ViaSessionID != "" || sender.Method == "password"
-		if client.queuedAgents == nil {
-			client.queuedAgents = map[string]bool{}
-		}
-		client.queuedAgents[rec.ID] = true
-	}
-	s.mu.Unlock()
-	if client == nil || !s.queueSenderAllowed(sender, &rec) || !s.accessCurrent(session) {
-		return 0, errors.New("queue sender unavailable")
+	sender, err := s.queueSender(session, sessionID, rec)
+	if err != nil {
+		return 0, err
 	}
 	identity, err := json.Marshal(sender)
 	if err != nil {
@@ -171,11 +160,30 @@ func (s *Server) restrictQueuedSenders(sessionIDs []string, scope *sessionAccess
 		}
 	}
 	s.mu.Unlock()
-	var problem error
+	problem := errors.Join(s.restrictChangeWatches(sessionIDs, checker), s.restrictAgentSubscriptions(sessionIDs, checker))
 	for _, target := range targets {
 		if !checker.allowsAgent(target.id) {
 			problem = errors.Join(problem, s.store.RevokeQueuedSender(target.id, target.session))
 		}
 	}
 	return problem
+}
+
+func (s *Server) queueSender(session SessionContext, sessionID string, rec store.AgentRecord) (queueSender, error) {
+	p := session.Principal()
+	sender := queueSender{AccountID: p.AccountID(), Label: p.AccountLabel(), CredentialID: p.CredentialID(), Method: p.AuthMethod(), Scope: p.Scope(), SessionID: sessionID, WorkspaceID: rec.WorkspaceID, Cwd: rec.Cwd}
+	s.mu.Lock()
+	client := s.clientSessions[sessionID]
+	if client != nil {
+		sender.LiveOnly = client.Routed || client.ViaSessionID != "" || sender.Method == "password"
+		if client.queuedAgents == nil {
+			client.queuedAgents = map[string]bool{}
+		}
+		client.queuedAgents[rec.ID] = true
+	}
+	s.mu.Unlock()
+	if client == nil || !s.queueSenderAllowed(sender, &rec) || !s.accessCurrent(session) {
+		return queueSender{}, errors.New("queue sender unavailable")
+	}
+	return sender, nil
 }

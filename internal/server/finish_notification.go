@@ -4,25 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
-	agentlabels "github.com/ByteTrue/byspace/internal/agent/labels"
 	"github.com/ByteTrue/byspace/internal/agent/pi"
-	"github.com/ByteTrue/byspace/internal/agent/sdk"
 	"github.com/ByteTrue/byspace/internal/store"
 )
-
-// Child-agent finish notifications, ported from setupFinishNotification in agent-prompt.ts.
-//
-// A parent agent that creates a child and waits for it has no way to learn the child finished:
-// the child is a separate agent with its own turn. Without a notification the parent either
-// polls (which costs turns) or gives up and reports an answer derived from nothing. The node
-// daemon solves this by prompting the parent with a system envelope describing the outcome.
-//
-// The notification carries the child's last message so the parent can report a result without
-// reading the child's transcript.
 
 // FinishNotificationMessageLimit bounds the child's last message in the notification.
 //
@@ -37,74 +24,6 @@ const (
 	finishReasonNeedsPerm = "needs permission"
 	finishReasonWasClosed = "was closed"
 )
-
-// Close cancels pending notifications and drains them before closing the sessions.
-func (s *Server) startFinishNotification(child store.AgentRecord, turnKey, reason string) {
-	if managedParentID(child) == "" || !s.registerBackgroundGoroutine() {
-		return
-	}
-	go func() {
-		defer s.bgWg.Done()
-		s.notifyParentChildFinished(s.backgroundContext(), child.ID, turnKey, reason)
-	}()
-}
-
-func (s *Server) notifyParentChildFinished(ctx context.Context, childID, turnKey, reason string) {
-	if ctx.Err() != nil {
-		return
-	}
-	child, err := s.store.GetAgent(childID)
-	if err != nil {
-		slog.Warn("could not read finished subagent", "child", childID, "err", err)
-		return
-	}
-	if child == nil || child.ArchivedAt != nil {
-		return
-	}
-	parentID := managedParentID(*child)
-	if parentID == "" || parentID == childID {
-		return
-	}
-	// Only notify the live ordinary parent. Never resume a collected runtime.
-	s.mu.Lock()
-	mp := s.agents[parentID]
-	s.mu.Unlock()
-	if mp == nil || mp.session == nil || agentlabels.IsChiefSession(mp.recordSnapshot().Labels) {
-		return
-	}
-
-	s.notifiedChildrenMu.Lock()
-	if s.notifiedChildren == nil {
-		s.notifiedChildren = make(map[string]bool)
-	}
-	key := childID + "\x00" + turnKey + "\x00" + reason
-	if s.notifiedChildren[key] {
-		s.notifiedChildrenMu.Unlock()
-		return
-	}
-	s.notifiedChildren[key] = true
-	s.notifiedChildrenMu.Unlock()
-
-	prompt := sdk.FormatSystemNotificationPrompt(s.formatFinishNotificationBody(*child, reason))
-	change := s.waitForNotificationTurn(ctx, parentID, mp)
-	if change == nil {
-		return
-	}
-	defer mp.transition.CompareAndSwap(change, nil)
-	defer s.releasePromptAdmission(mp)
-	if !s.notificationStillAttached(childID, parentID, mp) || ctx.Err() != nil {
-		return
-	}
-	// Only the provider call is timed. The parent's existing turn can take longer.
-	notifyCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	change.prompting.Store(true)
-	if err := s.promptSession(notifyCtx, mp, prompt, nil, ""); err != nil && ctx.Err() == nil {
-		slog.Warn("could not notify parent of subagent result", "parent", parentID, "child", childID, "turn", turnKey, "err", err)
-		message := fmt.Sprintf("Could not deliver the result from subagent %s: %v", childID, err)
-		s.appendSystemErrorRow(mp.recordSnapshot(), mp.session, map[string]any{"error": message})
-	}
-}
 
 // Claim the same transition as a user send, without interrupting or steering.
 // Admission protects the runtime from collection only during the hand-off. Provider session
@@ -170,34 +89,6 @@ func (s *Server) waitForNotificationTurn(ctx context.Context, parentID string, m
 		}
 	}
 	return nil
-}
-
-// Check both ends in one store snapshot after waiting for the parent.
-func (s *Server) notificationStillAttached(childID, parentID string, mp *managedAgent) bool {
-	agents, err := s.store.ListAgents()
-	if err != nil {
-		slog.Warn("could not verify subagent relationship", "child", childID, "parent", parentID, "err", err)
-		return false
-	}
-	var attached, available bool
-	for _, rec := range agents {
-		switch rec.ID {
-		case childID:
-			attached = rec.ArchivedAt == nil && managedParentID(rec) == parentID
-		case parentID:
-			available = rec.ArchivedAt == nil && !agentlabels.IsChiefSession(rec.Labels)
-		}
-	}
-	if !attached || !available {
-		return false
-	}
-	snapshot, ok := s.snapshotAgentRuntimeFor(mp)
-	if !ok || snapshot.agentRecord.ID != parentID || snapshot.serverClosing || snapshot.runtimeClosing ||
-		snapshot.lifecycleMutating || snapshot.agentRecord.ArchivedAt != nil || !snapshot.notificationParentIdle() {
-		return false
-	}
-	after, ok := s.snapshotAgentRuntimeFor(mp)
-	return ok && sameAgentRuntimeState(snapshot, after) && snapshot.notificationParentIdle()
 }
 
 // formatFinishNotificationBody builds the text the parent reads.

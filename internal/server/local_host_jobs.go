@@ -26,6 +26,7 @@ type periodicBackupFunc func(context.Context)
 // workers and waits for them to exit, so the daemon does not leave sleep or backup work behind.
 func (s *Server) StartLocalHostJobs() func() {
 	s.StartAgentQueues()
+	s.startChangeWatches()
 	startBackup := func(ctx context.Context) {
 		backup.StartPeriodic(ctx, s.homeDir, s.store.ReadBackup)
 	}

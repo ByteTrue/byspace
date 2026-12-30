@@ -318,10 +318,11 @@ func (w *wsSink) Close(code websocket.StatusCode, reason string) error {
 
 // Server is the unified BySpace HTTP + WebSocket daemon server.
 type Server struct {
-	queues   agentQueues
-	homeDir  string
-	serverID string
-	version  string
+	queues        agentQueues
+	changeWatches changeWatches
+	homeDir       string
+	serverID      string
+	version       string
 	// epoch is the process-level timeline epoch. It changes on every daemon start, so a client can
 	// tell its cached sequence numbers are stale and must discard positions from the previous run.
 	//
@@ -602,12 +603,12 @@ type Server struct {
 	// updateExecutable is the binary an install replaces; empty resolves the running one.
 	updateExecutable string
 	// updateNow and updateWatchInterval are the clock and cadence the update watcher runs on.
-	updateNow           func() time.Time
-	updateWatchInterval time.Duration
-	updateWatchOnce     sync.Once
-	// notifiedChildren records which (child, reason) pairs already prompted their parent.
-	notifiedChildren     map[string]bool
-	notifiedChildrenMu   sync.Mutex
+	updateNow            func() time.Time
+	updateWatchInterval  time.Duration
+	updateWatchOnce      sync.Once
+	subscriptionWakes    map[string]chan struct{}
+	subscriptionTail     chan struct{}
+	subscriptionsMu      sync.Mutex
 	scriptPorts          *servicePortAllocator
 	idempotentAgents     map[string]string
 	providerAvailability providerAvailabilityState
@@ -2006,6 +2007,10 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "agent.create.request":
 		s.handleCreateAgent(ctx, sink, raw)
 
+	case "agent.change_watch.set.request":
+		s.handleSetChangeWatch(ctx, sink, raw)
+	case "agent.subscription.update.request":
+		s.handleAgentSubscription(ctx, sink, raw)
 	case "agent.queue.admit.request":
 		s.handleAdmitAgentQueue(ctx, sink, raw)
 	case "agent.queue.list.request":
@@ -3983,7 +3988,7 @@ func (s *Server) handleTurnCompleted(mp *managedAgent, rec store.AgentRecord, en
 	if !s.ownsTurn(mp, rec.ID, turnSeq) {
 		return
 	}
-	s.startFinishNotification(recCopy, turnKey, finishReasonFinished)
+
 	if settled.notify {
 		s.broadcastAgentAttention(recCopy, AttentionReasonFinished, nowStr)
 		if !s.ownsTurn(mp, rec.ID, turnSeq) {
@@ -4983,7 +4988,7 @@ func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType str
 		if session, ok := requestSessionContextFrom(ctx); ok && session.revoked != nil {
 			return s.sendAgentFrame(ctx, sink, msgType, payload)
 		}
-	case "agent.metadata.update.response", "agent.queue.admit.response", "agent.queue.list.response", "agent.queue.reopen.response", "agent.message.get_delivery.response",
+	case "agent.subscription.update.response", "agent.metadata.update.response", "agent.change_watch.set.response", "agent.queue.admit.response", "agent.queue.list.response", "agent.queue.reopen.response", "agent.message.get_delivery.response",
 		"agent.provider_subagents.list.response", "agent.provider_subagents.timeline.get.response", "agent.provider_subagents.update",
 		"agent.get.response", "agent.list.response", "agent.history.list.response", "agent.timeline.get.response",
 		"agent.wait_for_finish.response", "agent.create.response", "agent.cancel.response", "agent.resume.response",
