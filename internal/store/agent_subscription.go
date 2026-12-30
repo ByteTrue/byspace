@@ -17,6 +17,7 @@ type AgentSubscription struct {
 	Authority                    json.RawMessage
 	MutedParent, BoundParent     bool
 	LastTurn                     string
+	Interrupted                  bool `json:",omitempty"`
 	Pending                      []AgentReport
 }
 
@@ -52,7 +53,10 @@ func (s *AgentStore) SubscriptionAgent(id string) (*AgentRecord, error) {
 // Attempt is written before provider I/O. An uncertain provider effect
 // remains fenced even if the daemon dies before it can save the ACK.
 type AgentReport struct {
+	Turn    string   `json:",omitempty"`
+	Trail   []string `json:",omitempty"`
 	At      int64
 	Body    string
 	Attempt string
+	Failure bool `json:",omitempty"`
 }

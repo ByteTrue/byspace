@@ -16,7 +16,11 @@ import (
 )
 
 func (s *Server) startFinishNotification(child store.AgentRecord, key, reason string) {
-	ids, err := s.recordAgentReports(child, key, reason)
+	s.sendTurnReports(child, key, reason, finishOrigins{})
+}
+
+func (s *Server) sendTurnReports(child store.AgentRecord, key, reason string, origins finishOrigins) {
+	ids, err := s.saveTurnReports(child, key, reason, origins)
 	if err != nil {
 		slog.Warn("could not save Agent report", "agentId", child.ID, "error", err)
 		return
@@ -29,6 +33,10 @@ func (s *Server) startFinishNotification(child store.AgentRecord, key, reason st
 // Attachments are derived from the current Agent, never from a stale
 // provider callback. An explicit peer survives a change of parent.
 func (s *Server) recordAgentReports(child store.AgentRecord, key, reason string) ([]string, error) {
+	return s.saveTurnReports(child, key, reason, finishOrigins{})
+}
+
+func (s *Server) saveTurnReports(child store.AgentRecord, key, reason string, origins finishOrigins) ([]string, error) {
 	defer s.beginSubscriptionCommit()()
 	rows, err := s.store.AgentSubscriptions()
 	if err != nil {
@@ -47,6 +55,7 @@ func (s *Server) recordAgentReports(child store.AgentRecord, key, reason string)
 			rows = append(rows, store.AgentSubscription{Caller: parent, CallerCreated: caller.CreatedAt, Target: child.ID, TargetCreated: child.CreatedAt, BoundParent: true})
 		}
 	}
+	changed := false
 	var ids []string
 	var body string
 	for i := range rows {
@@ -54,24 +63,39 @@ func (s *Server) recordAgentReports(child store.AgentRecord, key, reason string)
 		if r.Target != child.ID || r.LastTurn == key || !s.reportAllowed(*r) {
 			continue
 		}
+		changed = true
+		r.LastTurn = key
+		r.Interrupted = reason == finishReasonInterrupted
+		// A later settled turn supersedes a still-deferred success. Never
+		// overwrite a dispatch attempt or discard an error.
+		r.Pending = slices.DeleteFunc(r.Pending, func(p store.AgentReport) bool { return !p.Failure && p.Attempt == "" })
+		_, direct := origins.direct[r.Caller]
+		// Return an error to the origin once. A failure while handling
+		// that return must not start another trip around the same cycle.
+		echo := slices.Contains(origins.trail, r.Caller)
+		if (reason == finishReasonFinished && (direct || echo)) || (echo && slices.Contains(origins.trail, child.ID)) {
+			continue
+		}
 		if body == "" {
 			body = s.formatFinishNotificationBody(child, reason)
 		}
-		r.Pending = append(r.Pending, store.AgentReport{At: time.Now().UnixNano(), Body: body})
-		r.LastTurn = key
+		r.Pending = append(r.Pending, store.AgentReport{Turn: key, At: time.Now().UnixNano(), Body: body, Failure: reason != finishReasonFinished, Trail: origins.trail})
 		ids = append(ids, r.Caller)
 	}
-	if len(ids) == 0 {
+	if !changed {
 		return nil, nil
 	}
 	return ids, s.store.SaveAgentSubscriptions(rows)
 }
 
 func (s *Server) reportAllowed(r store.AgentSubscription) bool {
+	return s.reportAllowedFor(r, s.subscriptionAgent(r.Caller), s.subscriptionAgent(r.Target))
+}
+
+func (s *Server) reportAllowedFor(r store.AgentSubscription, caller, target *store.AgentRecord) bool {
 	if r.MutedParent || r.Caller == r.Target {
 		return false
 	}
-	caller, target := s.subscriptionAgent(r.Caller), s.subscriptionAgent(r.Target)
 	if caller == nil || target == nil || caller.CreatedAt != r.CallerCreated || target.CreatedAt != r.TargetCreated {
 		return false
 	}
@@ -122,6 +146,10 @@ func (s *Server) reconcileAgentReports() (map[string]bool, error) {
 				}
 			}
 			if report.Attempt == "" {
+				if supersededReport(report, r.LastTurn) {
+					changed = true
+					continue
+				}
 				ids[r.Caller] = true
 			}
 			pending = append(pending, report)
@@ -186,9 +214,11 @@ func (s *Server) wakeAgentReports(id string) {
 
 func (s *Server) deliverAgentReports(ctx context.Context, id string) (retry bool) {
 	rows, err := s.store.AgentSubscriptions()
-	if err != nil || !slices.ContainsFunc(rows, func(r store.AgentSubscription) bool {
-		return r.Caller == id && len(r.Pending) > 0 && s.reportAllowed(r)
-	}) {
+	if err != nil {
+		return
+	}
+	ready := s.readyReports(id, rows)
+	if len(ready) == 0 {
 		return
 	}
 	mp, err := s.ensureAgentLoaded(id)
@@ -202,7 +232,7 @@ func (s *Server) deliverAgentReports(ctx context.Context, id string) (retry bool
 	}
 	defer mp.transition.CompareAndSwap(change, nil)
 	defer s.releasePromptAdmission(mp)
-	batch, err := s.claimAgentReports(ctx, id)
+	batch, err := s.claimAgentReports(ctx, id, ready)
 	if err != nil {
 		slog.Warn("could not claim Agent reports", "agentId", id, "error", err)
 		return
@@ -218,7 +248,9 @@ func (s *Server) deliverAgentReports(ctx context.Context, id string) (retry bool
 		mp.session.SetNextOptimisticMessageID("")
 	} else {
 		change.prompting.Store(true)
+		done := mp.turns.beginNotification(batch.trail)
 		err = s.promptSession(notifyCtx, mp, batch.prompt, nil, batch.id)
+		done()
 	}
 	rejected := stale || providers.IsNativePromptRejection(err)
 	if err == nil || rejected {
@@ -240,6 +272,8 @@ func (s *Server) deliverAgentReports(ctx context.Context, id string) (retry bool
 }
 
 type reportBatch struct {
+	ready               map[string]reportReadiness
+	trail               []string
 	id, prompt, subject string
 	count               int
 }
@@ -252,6 +286,7 @@ func (s *Server) batchStillAllowed(id string, batch reportBatch) bool {
 		return false
 	}
 	count := 0
+	var graph *finishGraph
 	for _, r := range rows {
 		if r.Caller != id {
 			continue
@@ -261,6 +296,19 @@ func (s *Server) batchStillAllowed(id string, batch reportBatch) bool {
 				if !s.reportAllowed(r) {
 					return false
 				}
+				if !p.Failure {
+					if graph == nil {
+						graph, err = s.finishGraph(rows)
+						if err != nil {
+							return false
+						}
+					}
+					want := batch.ready[r.Target]
+					state := graph.inspect(r.Target, id)
+					if r.LastTurn != want.turn || state.blocker != "" || state.incomplete != want.incomplete {
+						return false
+					}
+				}
 				count++
 			}
 		}
@@ -268,7 +316,7 @@ func (s *Server) batchStillAllowed(id string, batch reportBatch) bool {
 	return count == batch.count
 }
 
-func (s *Server) claimAgentReports(ctx context.Context, id string) (reportBatch, error) {
+func (s *Server) claimAgentReports(ctx context.Context, id string, ready map[string]reportReadiness) (reportBatch, error) {
 	defer s.beginSubscriptionCommit()()
 	rows, err := s.store.AgentSubscriptions()
 	if err != nil {
@@ -280,6 +328,7 @@ func (s *Server) claimAgentReports(ctx context.Context, id string) (reportBatch,
 		Body    string `json:"body"`
 		at      int64
 	}
+	var trail []string
 	var reports []result
 	for i := range rows {
 		r := &rows[i]
@@ -291,8 +340,23 @@ func (s *Server) claimAgentReports(ctx context.Context, id string) (reportBatch,
 			if report.Attempt != "" {
 				continue
 			}
+			body := report.Body
+			if !report.Failure {
+				state, ok := ready[r.Target]
+				if !ok || state.turn != r.LastTurn {
+					continue
+				}
+				if state.incomplete {
+					body = fmt.Sprintf("Agent %s has incomplete work. Check the interrupted child or unavailable peer.", r.Target)
+				}
+			}
+			for _, source := range append(slices.Clone(report.Trail), r.Target) {
+				if !slices.Contains(trail, source) {
+					trail = append(trail, source)
+				}
+			}
 			report.Attempt = batch
-			reports = append(reports, result{r.Target, report.Body, report.At})
+			reports = append(reports, result{r.Target, body, report.At})
 		}
 	}
 	if len(reports) == 0 || ctx.Err() != nil {
@@ -323,7 +387,12 @@ func (s *Server) claimAgentReports(ctx context.Context, id string) (reportBatch,
 	if len(reports) == 1 {
 		subject = "report from Agent " + reports[0].AgentID
 	}
-	return reportBatch{batch, prompt, subject, len(reports)}, err
+	return reportBatch{ready: ready, id: batch, prompt: prompt, subject: subject, count: len(reports), trail: trail}, err
+}
+
+// Only a definitely unsent success can be replaced by a later turn.
+func supersededReport(report store.AgentReport, latest string) bool {
+	return !report.Failure && report.Attempt == "" && report.Turn != "" && report.Turn != latest
 }
 
 func (s *Server) finishAgentReports(id, batch string, rejected bool) error {
@@ -343,6 +412,7 @@ func (s *Server) finishAgentReports(id, batch string, rejected bool) error {
 					r.Pending[j].Attempt = ""
 				}
 			}
+			r.Pending = slices.DeleteFunc(r.Pending, func(p store.AgentReport) bool { return supersededReport(p, r.LastTurn) })
 		} else {
 			r.Pending = slices.DeleteFunc(r.Pending, func(p store.AgentReport) bool { return p.Attempt == batch })
 		}

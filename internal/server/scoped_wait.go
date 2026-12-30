@@ -33,16 +33,18 @@ type turnOutcome struct {
 	state     turnState
 	problem   string
 	messageID string
+	origins   finishOrigins
 }
 
 // Timeline rows identify the prompt and answer but do not preserve lifecycle
 // events. Keep only recent outcomes for this runtime. Once the runtime or an
 // outcome is gone, a caller must get unknown, even if the agent is idle.
 type recentTurns struct {
-	mu          sync.Mutex
-	turns       []turnOutcome
-	changed     chan struct{}
-	historyRows int
+	mu           sync.Mutex
+	turns        []turnOutcome
+	changed      chan struct{}
+	historyRows  int
+	notification []string
 }
 
 // Restored rows keep their native turn IDs for history and can share those
@@ -153,6 +155,9 @@ func (r *recentTurns) append(t turnOutcome) {
 	r.notifyLocked()
 	if len(r.turns) == 128 {
 		r.turns = r.turns[1:]
+	}
+	if t.state == turnRunning {
+		t.origins.trail = r.notification
 	}
 	r.turns = append(r.turns, t)
 }
