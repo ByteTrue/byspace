@@ -118,6 +118,8 @@ type accessData struct {
 // change, including consuming an invite, before its durable replacement.
 type access struct {
 	pushes              chan pushBatch
+	speechConfig        []any
+	speechDownloads     map[string]*modelDownload
 	mcp                 mcpService
 	heartbeatSeq        int
 	heartbeatEpoch      string

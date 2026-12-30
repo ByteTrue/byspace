@@ -175,6 +175,9 @@ func main() {
 				enc.Encode(obj{"method": "turn/completed", "params": obj{"turn": obj{"id": "collab", "status": "completed"}}})
 				continue
 			}
+			if strings.HasPrefix(behavior, "<spoken-input>\nsynthetic spoken input\n</spoken-input>") {
+				behavior = `tool:{"tool":"speak","arguments":{"text":"Synthetic reply"}}`
+			}
 			if strings.HasPrefix(behavior, "tool:") {
 				var args obj
 				if json.Unmarshal([]byte(behavior[5:]), &args) != nil {

@@ -45,21 +45,22 @@ func onboard(ctx context.Context, o options, stdout io.Writer) (result, error) {
 		return nil, err
 	}
 	voice := o.setup["--voice"]
-	enabled := voice == "enable"
 	if voice == "" || voice == "ask" {
-		value, ok := d.Get("features.voiceMode.enabled")
-		if !ok {
-			value, ok = d.Get("features.dictation.enabled")
-		}
-		enabled = value == true
-		if stat, err := os.Stdin.Stat(); !ok && !o.json && err == nil && stat.Mode()&os.ModeCharDevice != 0 {
+		_, dict := d.Get("features.dictation.enabled")
+		_, talk := d.Get("features.voiceMode.enabled")
+		if stat, err := os.Stdin.Stat(); !dict && !talk && !o.json && err == nil && stat.Mode()&os.ModeCharDevice != 0 {
 			fmt.Fprint(stdout, "Enable voice features? [y/N] ")
 			answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-			enabled = strings.EqualFold(strings.TrimSpace(answer), "y") || strings.EqualFold(strings.TrimSpace(answer), "yes")
+			voice = "disable"
+			if strings.EqualFold(strings.TrimSpace(answer), "y") || strings.EqualFold(strings.TrimSpace(answer), "yes") {
+				voice = "enable"
+			}
 		}
 	}
-	settings["features.dictation.enabled"] = enabled
-	settings["features.voiceMode.enabled"] = enabled
+	if voice == "enable" || voice == "disable" {
+		settings["features.dictation.enabled"] = voice == "enable"
+		settings["features.voiceMode.enabled"] = voice == "enable"
+	}
 	if err := config.Edit(o.home, func(d config.Document) error {
 		for field, v := range settings {
 			if err := d.Set(field, v, false); err != nil {

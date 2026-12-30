@@ -19,6 +19,8 @@ type peer struct {
 	renewAfter                 time.Time
 	presence                   presence
 	notices                    map[string]bool
+	voice                      *voiceSession
+	dict                       *dictation
 	browser                    *browserCall
 	boundedTimeline, rewindOps bool
 	uploads                    map[string]*pendingFile
@@ -79,12 +81,12 @@ func (a *access) serverInfo(p *peer) result {
 	}
 	return result{
 		"status": "server_info", "protocolVersion": 1,
-		"serverId": a.serverID, "hostname": name,
+		"serverId": a.serverID, "hostname": name, "capabilities": a.speechCapabilities(),
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,
 		"features": result{
 			"pushTokenRevocation": true, "pushNotificationPreferences": true,
-			"mcpServer": true, "mcpServerOAuth": true,
+			"speechSettings": true, "mcpServer": true, "mcpServerOAuth": true,
 			"liveHeartbeats": true, "backgroundAgents": true, "providerSubagents": true, "providerSubagentArchive": true, "agentDetach": true, "daemonToolsConfig": true, "skillManagement": true, "agentProfiles": true, "metadataGenerationInstructions": true, "defaultSystemPrompt": true,
 			"workspaceScriptTunnels": true, "tunnelProviders": true, "workspaceSetupRun": true, "workspaceSetupObservation": true, "workspaceScriptManagement": true,
 			"agentBackgroundWork": true, "agentBackgroundWorkStop": true, "agentConfigApply": true, "rewind": true, "timelineRewindOperations": true, "providerSwitching": true, "imperativeProviderSwitch": true, "agentHistorySearch": true, "archivedAgentsFilter": true, "unarchiveAgent": true,
@@ -144,6 +146,8 @@ func (a *access) notifyInfo(p *peer) {
 }
 
 func (a *access) settings(next result) {
+	a.refreshSpeech()
+	next["features"] = a.readSpeech()
 	next["providers"] = a.providerSettings()
 	if reflect.DeepEqual(a.clientSettings, next) {
 		return
@@ -151,6 +155,7 @@ func (a *access) settings(next result) {
 	a.clientSettings = next
 	a.revokeSchedules()
 	for p := range a.peers {
+		a.notifyInfo(p)
 		if p.wants("status.daemon_config_changed") && a.caller(p).can("daemon.read") {
 			p.emit("status", result{"status": "daemon_config_changed", "config": next})
 		}
@@ -168,6 +173,7 @@ func (a *access) changed() {
 			}
 		}
 		if !ok {
+			p.stopSpeech()
 			p.releaseTerminal("")
 			a.releaseServices(p)
 			delete(a.peers, p)
@@ -175,6 +181,9 @@ func (a *access) changed() {
 			continue
 		}
 		caller := a.caller(p)
+		if !caller.can("workspace.write") {
+			p.stopSpeech()
+		}
 		if !a.canExpose(p) {
 			a.releaseServices(p)
 		}
@@ -240,6 +249,7 @@ func (a *access) serve(p *peer) {
 	defer func() {
 		close(done)
 		a.mu.Lock()
+		p.stopSpeech()
 		p.finishBrowser("", "Workspace desktop disconnected")
 		for _, w := range p.files {
 			w.timer.Stop()
@@ -291,7 +301,7 @@ func (a *access) serve(p *peer) {
 			case "ping":
 				p.offer(outbound{frame: result{"type": "pong"}})
 			case "session":
-				if !a.mcpFrame(p, in.Message) && !a.checkoutFrame(p, in.Message) && !a.fileFrame(p, in.Message) && !a.scriptFrame(p, in.Message) && !a.terminalFrame(p, in.Message) && !a.scheduleFrame(p, in.Message) && !a.agentFrame(p, in.Message) && !a.skillFrame(p, in.Message) && !a.childFrame(p, in.Message) && !a.createFrame(p, in.Message) && !a.providerFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
+				if !a.speechFrame(p, in.Message) && !a.mcpFrame(p, in.Message) && !a.checkoutFrame(p, in.Message) && !a.fileFrame(p, in.Message) && !a.scriptFrame(p, in.Message) && !a.terminalFrame(p, in.Message) && !a.scheduleFrame(p, in.Message) && !a.agentFrame(p, in.Message) && !a.skillFrame(p, in.Message) && !a.childFrame(p, in.Message) && !a.createFrame(p, in.Message) && !a.providerFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
 					var r AccessRequest
 					if json.Unmarshal(in.Message, &r) == nil {
 						a.dispatch(p, r)
@@ -395,6 +405,7 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 		}
 		p.emit(response, result{"requestId": r.RequestID, "evicted": len(targets)})
 		for _, other := range targets {
+			other.stopSpeech()
 			other.releaseTerminal("")
 			a.releaseServices(other)
 			delete(a.peers, other)
@@ -429,6 +440,10 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 		patch := r.Type == "set_daemon_config_request"
 		if patch {
 			response = "set_daemon_config_response"
+			if r.Config["features"] != nil && p.account != "owner" {
+				err = denied
+				break
+			}
 			if _, changesArchive := r.Config["autoArchiveAfterMerge"]; changesArchive && p.account != "owner" {
 				err = denied
 				break
