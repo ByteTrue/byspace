@@ -20,6 +20,13 @@ import { ScheduleFormSheet } from "@/schedules/schedule-form-sheet";
 import { Button } from "@/ui/button";
 import { formatHeartbeatInterval, formatHeartbeatNextRun } from "@/schedules/schedule-format";
 
+type HeartbeatAction = "pause" | "resume" | "run";
+interface HeartbeatFeedback {
+  id: string;
+  action: HeartbeatAction;
+  state: "pending" | "failed" | "finished";
+}
+
 interface HeartbeatEdit {
   id: string;
 }
@@ -85,7 +92,32 @@ function ConversationHeartbeats({ serverId, agentId }: AgentHeartbeatsProps) {
   const activeDialog =
     host && rows.some((row) => row.id === removing?.id) ? removing?.dialog : null;
   useEffect(() => () => activeDialog?.settle(false), [activeDialog]);
-  const { deleteSchedule, isDeleting } = useScheduleMutations({ serverId });
+  const { deleteSchedule, isDeleting, pauseSchedule, resumeSchedule, runScheduleNow } =
+    useScheduleMutations({ serverId });
+  // Keep the result on this conversation when the panel closes during a run.
+  const [feedback, setFeedback] = useState<HeartbeatFeedback | null>(null);
+  const perform = useCallback(
+    async (id: string, action: HeartbeatAction) => {
+      setFeedback({ id, action, state: "pending" });
+      try {
+        switch (action) {
+          case "pause":
+            await pauseSchedule(id);
+            break;
+          case "resume":
+            await resumeSchedule(id);
+            break;
+          case "run":
+            await runScheduleNow(id, agentId);
+            break;
+        }
+        setFeedback(action === "run" ? { id, action, state: "finished" } : null);
+      } catch {
+        setFeedback({ id, action, state: "failed" });
+      }
+    },
+    [agentId, pauseSchedule, resumeSchedule, runScheduleNow],
+  );
   const remove = useCallback(
     async ({ id, prompt }: ScheduleSummary) => {
       const confirmation = confirmDialog({
@@ -135,6 +167,9 @@ function ConversationHeartbeats({ serverId, agentId }: AgentHeartbeatsProps) {
                 onEdit={edit}
                 onRemove={remove}
                 disabled={isDeleting}
+                onAction={perform}
+                pending={feedback?.state === "pending"}
+                feedback={feedback?.id === row.id ? feedback : null}
               />
             ))
           )}
@@ -156,16 +191,32 @@ function HeartbeatRow({
   onEdit,
   onRemove,
   disabled,
+  feedback,
+  pending,
+  onAction,
 }: {
   heartbeat: ScheduleSummary;
   onEdit: (id: string) => void;
   onRemove: (row: ScheduleSummary) => Promise<void>;
   disabled: boolean;
+  feedback: HeartbeatFeedback | null;
+  pending: boolean;
+  onAction: (id: string, action: HeartbeatAction) => Promise<void>;
 }) {
   const remove = useCallback(() => void onRemove(heartbeat), [heartbeat, onRemove]);
   const edit = useCallback(() => onEdit(heartbeat.id), [heartbeat.id, onEdit]);
   const { t } = useTranslation();
   const { prompt, cadence, nextRunAt, status } = heartbeat;
+  const paused = status === "paused";
+  const blocked = disabled || pending;
+  const run = useCallback(() => void onAction(heartbeat.id, "run"), [heartbeat.id, onAction]);
+  const toggle = useCallback(
+    () => void onAction(heartbeat.id, paused ? "resume" : "pause"),
+    [heartbeat.id, onAction, paused],
+  );
+  const toggleLabel = paused ? t("agentHeartbeats.resume") : t("agentHeartbeats.pause");
+  const running = feedback?.state === "pending" && feedback.action === "run";
+  const toggling = feedback?.state === "pending" && feedback.action !== "run";
   let timeZone: string | undefined;
   let timing: string;
   if (cadence.type === "cron") {
@@ -180,14 +231,28 @@ function HeartbeatRow({
         <div className="whitespace-pre-wrap text-sm text-foreground">{prompt}</div>
         <div>{timing}</div>
         {status === "paused" && t("agentHeartbeats.paused")}
-        {nextRunAt && (
+        {!paused && nextRunAt && (
           <div>
             {t("agentHeartbeats.nextRun")}{" "}
             <time dateTime={nextRunAt}>{formatHeartbeatNextRun(nextRunAt, timeZone)}</time>
           </div>
         )}
-        <div className="mt-1 flex gap-2">
-          <Button type="button" variant="outline" size="xs" disabled={disabled} onClick={edit}>
+        {feedback?.state === "failed" && (
+          <div role="alert" className="text-destructive">
+            {feedback.action === "run"
+              ? t("agentHeartbeats.runUnconfirmed")
+              : t("agentHeartbeats.changeFailed")}
+          </div>
+        )}
+        {feedback?.state === "finished" && <div role="status">{t("agentHeartbeats.finished")}</div>}
+        <div className="mt-1 flex flex-wrap gap-1">
+          <Button type="button" variant="outline" size="xs" disabled={blocked} onClick={run}>
+            {running ? t("agentHeartbeats.running") : t("agentHeartbeats.run")}
+          </Button>
+          <Button type="button" variant="outline" size="xs" disabled={blocked} onClick={toggle}>
+            {toggling ? t("agentHeartbeats.changing") : toggleLabel}
+          </Button>
+          <Button type="button" variant="outline" size="xs" disabled={blocked} onClick={edit}>
             {t("agentHeartbeats.edit")}
           </Button>
           <Button type="button" variant="outline" size="xs" disabled={disabled} onClick={remove}>

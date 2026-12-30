@@ -7,11 +7,15 @@ import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import { useFetchQuery } from "@/data/query";
 import type { ProviderAccountUsageSchema } from "@/protocol/messages";
-import { useHostRuntimeConnection } from "@/runtime/host-runtime";
+import {
+  useHostRuntimeConnection,
+  useHostRuntimeIsConnected,
+  useHostRuntimeConnectionEpoch,
+} from "@/runtime/host-runtime";
 import localStorageAsync from "@/platform/local-storage-async";
 import { readValidatedJson } from "@/storage/validated-storage";
 import { AccountUsageReport } from "./account-usage-report";
-import { refreshAccountUsage } from "./account-usage-refresh";
+import { scopedUsageReports, refreshAccountUsage } from "./account-usage-refresh";
 import { accountUsageIdentity } from "./account-usage-presentation";
 
 const hiddenSchema = z.array(z.string());
@@ -35,12 +39,13 @@ interface UsageProps {
   provider?: string;
 }
 
-export function ProviderAccountUsage({ serverId, provider }: UsageProps) {
-  const { t } = useTranslation();
+export function useAccountReports(serverId: string, provider?: string) {
+  const connected = useHostRuntimeIsConnected(serverId);
+  const epoch = useHostRuntimeConnectionEpoch(serverId);
   const connection = useHostRuntimeConnection(serverId);
   const queryKey = useMemo(
-    () => ["host", serverId, "provider-account-usage", provider ?? "all"] as const,
-    [provider, serverId],
+    () => ["host", serverId, "provider-account-usage", epoch, provider ?? null] as const,
+    [provider, serverId, epoch],
   );
   const query = useFetchQuery({
     queryKey,
@@ -54,17 +59,38 @@ export function ProviderAccountUsage({ serverId, provider }: UsageProps) {
         );
       const result = await connection.listProviderAccountUsage({ sourceId: provider });
       signal.throwIfAborted();
-      return result.providers;
+      return scopedUsageReports(result, serverId);
     },
-    enabled: connection !== null,
+    enabled: connected && connection !== null,
     dataShape: "value",
     staleTimeMs: 0,
     retry: false,
   });
+  return {
+    query,
+    connected,
+    reports: connected && connection && query.isSuccess ? query.data : [],
+  };
+}
+
+export function visibilityOptions(serverId: string, id: string) {
+  const storageKey = `@byspace:usage-hidden:${serverId}:${id}`;
+  return {
+    queryKey: ["usage-visibility", serverId, id],
+    queryFn: async () =>
+      (await readValidatedJson(localStorageAsync, storageKey, hiddenSchema)) ?? [],
+    dataShape: "value" as const,
+    staleTimeMs: 60_000,
+  };
+}
+
+export function ProviderAccountUsage({ serverId, provider }: UsageProps) {
+  const { t } = useTranslation();
+  const { query, reports: allReports } = useAccountReports(serverId, provider);
   const refetch = query.refetch;
   const retry = useCallback(() => void refetch(), [refetch]);
   const groups = new Map<string, AccountUsage[]>();
-  for (const report of query.data ?? []) {
+  for (const report of allReports) {
     const group = groups.get(report.sourceId) ?? [];
     group.push(report);
     groups.set(report.sourceId, group);
@@ -100,6 +126,7 @@ function UsageSource({ serverId, reports }: { serverId: string; reports: Account
   const { t } = useTranslation();
   const connection = useHostRuntimeConnection(serverId);
   const queryClient = useQueryClient();
+  const epoch = useHostRuntimeConnectionEpoch(serverId);
   const source = reports[0];
   const refresh = useMutation({
     mutationFn: async () => {
@@ -110,7 +137,13 @@ function UsageSource({ serverId, reports }: { serverId: string; reports: Account
           "host-disconnected",
           "Host connection is unavailable",
         );
-      return refreshAccountUsage({ queryClient, connection, serverId, sourceId: source.sourceId });
+      return refreshAccountUsage({
+        queryClient,
+        connection,
+        serverId,
+        epoch,
+        sourceId: source.sourceId,
+      });
     },
   });
   const mutate = refresh.mutate;
@@ -158,13 +191,7 @@ function AccountUsageCard({ report, serverId }: { report: AccountUsage; serverId
   const queryClient = useQueryClient();
   const visibilityKey = ["usage-visibility", serverId, report.id];
   const storageKey = `@byspace:usage-hidden:${serverId}:${report.id}`;
-  const visibility = useFetchQuery({
-    queryKey: visibilityKey,
-    queryFn: async () =>
-      (await readValidatedJson(localStorageAsync, storageKey, hiddenSchema)) ?? [],
-    dataShape: "value",
-    staleTimeMs: 60_000,
-  });
+  const visibility = useFetchQuery(visibilityOptions(serverId, report.id));
   const setVisibility = useMutation({
     mutationFn: async (visible: boolean) => {
       const hidden = visible ? [] : [report.id];
@@ -174,7 +201,7 @@ function AccountUsageCard({ report, serverId }: { report: AccountUsage; serverId
     onSuccess: (hidden) => queryClient.setQueryData(visibilityKey, hidden),
   });
   const toggle = useCallback((value: boolean) => setVisibility.mutate(value), [setVisibility]);
-  const visible = !visibility.data?.includes(report.id);
+  const visible = visibility.isSuccess && !visibility.data.includes(report.id);
   const identity = accountUsageIdentity(report, t);
   return (
     <div

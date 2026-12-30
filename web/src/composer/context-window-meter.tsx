@@ -1,14 +1,10 @@
 // Port of archive/expo-app:packages/app/src/components/context-window-meter.tsx: a ring for how full the context
 // window is (grey, amber past 70%, red past 90%), a track-only ring while usage is pending, and a
 // tooltip with tokens and session cost.
-import { useState } from "react";
+import { UsageDetails } from "@/provider-settings/usage-details";
+import { AgentReports } from "@/provider-settings/usage-cards";
 import { useTranslation } from "react-i18next";
 import { formatTokenCount } from "@/composer/context-window-meter.utils";
-import {
-  InfoHoverCard,
-  InfoHoverCardContent,
-  InfoHoverCardTrigger,
-} from "@/widgets/info-hover-card";
 import { cn } from "cn";
 
 const SVG_SIZE = 14;
@@ -59,6 +55,8 @@ function getMeterGeometry(showPercentage: boolean, glyphSize?: number) {
 const CONTAINER = "flex h-7 items-center justify-center rounded-full";
 
 export function ContextWindowMeter({
+  serverId,
+  agentId,
   maxTokens,
   usedTokens,
   totalCostUsd,
@@ -66,6 +64,8 @@ export function ContextWindowMeter({
   pending = false,
   glyphSize,
 }: {
+  serverId: string;
+  agentId: string;
   maxTokens: number | null;
   usedTokens: number | null;
   totalCostUsd?: number | null;
@@ -76,7 +76,7 @@ export function ContextWindowMeter({
   glyphSize?: number;
 }) {
   const { t } = useTranslation();
-  const [isTooltipOpen, setIsTooltipOpen] = useState(false);
+
   const percentage =
     maxTokens !== null && usedTokens !== null ? getUsagePercentage(maxTokens, usedTokens) : null;
   const { svgSize, radius, strokeWidth, circumference } = getMeterGeometry(
@@ -96,87 +96,79 @@ export function ContextWindowMeter({
     />
   );
 
-  // No usage yet: reserve the footprint with a track-only ring while a session is
-  // active so the real ring fades in without shifting siblings. Render nothing when
-  // no usage is expected.
-  if (percentage === null || maxTokens === null || usedTokens === null) {
-    if (!pending) return null;
-    return (
-      <span className={containerClass}>
-        <svg
-          width={svgSize}
-          height={svgSize}
-          viewBox={`0 0 ${svgSize} ${svgSize}`}
-          className="-rotate-90"
-          aria-hidden="true"
-        >
-          {track}
-        </svg>
-        {showPercentage ? <span className="h-3.5 w-[22px] rounded-full bg-accent" /> : null}
-      </span>
-    );
-  }
-
-  const clampedPercentage = Math.max(0, Math.min(100, percentage));
-  const roundedPercentage = Math.round(percentage);
+  // Missing context must not hide this Agent's separately reported quota.
+  const clampedPercentage = Math.max(0, Math.min(100, percentage ?? 0));
+  const roundedPercentage = percentage === null ? null : Math.round(percentage);
   const dashOffset = circumference - (clampedPercentage / 100) * circumference;
   const formattedSessionCost =
     typeof totalCostUsd === "number" ? formatSessionCost(totalCostUsd) : null;
+  const trigger = (
+    <button
+      type="button"
+      className={containerClass}
+      data-testid="context-window-meter"
+      aria-label={
+        roundedPercentage === null
+          ? t("contextWindow.title")
+          : t("contextWindow.accessibility", {
+              percentage: roundedPercentage,
+            })
+      }
+    >
+      <svg
+        width={svgSize}
+        height={svgSize}
+        viewBox={`0 0 ${svgSize} ${svgSize}`}
+        className="-rotate-90"
+        aria-hidden="true"
+      >
+        {track}
+        <circle
+          cx={center}
+          cy={center}
+          r={radius}
+          fill="none"
+          stroke="currentColor"
+          className={meterProgressClass(clampedPercentage)}
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+        />
+      </svg>
+      {showPercentage && roundedPercentage !== null ? (
+        <span className="text-sm text-muted-foreground">{`${roundedPercentage}%`}</span>
+      ) : null}
+    </button>
+  );
   return (
-    <InfoHoverCard open={isTooltipOpen} onOpenChange={setIsTooltipOpen}>
-      <InfoHoverCardTrigger>
-        <button
-          type="button"
-          className={containerClass}
-          data-testid="context-window-meter"
-          role="img"
-          aria-label={t("contextWindow.accessibility", {
-            percentage: roundedPercentage,
-          })}
-        >
-          <svg
-            width={svgSize}
-            height={svgSize}
-            viewBox={`0 0 ${svgSize} ${svgSize}`}
-            className="-rotate-90"
-            aria-hidden="true"
-          >
-            {track}
-            <circle
-              cx={center}
-              cy={center}
-              r={radius}
-              fill="none"
-              stroke="currentColor"
-              className={meterProgressClass(clampedPercentage)}
-              strokeWidth={strokeWidth}
-              strokeLinecap="round"
-              strokeDasharray={circumference}
-              strokeDashoffset={dashOffset}
-            />
-          </svg>
-          {showPercentage ? (
-            <span className="text-sm text-muted-foreground">{`${roundedPercentage}%`}</span>
-          ) : null}
-        </button>
-      </InfoHoverCardTrigger>
-      <InfoHoverCardContent side="top">
-        <div className="flex min-w-[200px] flex-col gap-1.5">
-          <span>{t("contextWindow.title")}</span>
-          <span>{t("contextWindow.used", { percentage: roundedPercentage })}</span>
-          <span className="text-xs text-muted-foreground">
-            {t("contextWindow.tokens", {
-              used: formatTokenCount(usedTokens),
-              max: formatTokenCount(maxTokens),
-            })}
-          </span>
-          {formattedSessionCost ? (
+    <UsageDetails title={t("contextWindow.title")}>
+      {trigger}
+      <div className="flex min-w-[200px] flex-col gap-1.5">
+        {roundedPercentage === null || usedTokens === null || maxTokens === null ? (
+          <span>{t(pending ? "usage.pending" : "usage.unknown")}</span>
+        ) : (
+          <>
+            <span>{t("contextWindow.used", { percentage: roundedPercentage })}</span>
             <span className="text-xs text-muted-foreground">
-              {t("contextWindow.sessionCost", { cost: formattedSessionCost })}
+              {t("contextWindow.tokens", {
+                used: formatTokenCount(usedTokens),
+                max: formatTokenCount(maxTokens),
+              })}
             </span>
-          ) : null}
-        </div>
-      </InfoHoverCardContent>
-    </InfoHoverCard>
+          </>
+        )}
+        {formattedSessionCost ? (
+          <span className="text-xs text-muted-foreground">
+            {t("contextWindow.sessionCost", { cost: formattedSessionCost })}
+          </span>
+        ) : null}
+      </div>
+      <AgentReports
+        key={JSON.stringify([serverId, agentId])}
+        serverId={serverId}
+        agentId={agentId}
+      />
+    </UsageDetails>
   );
 }

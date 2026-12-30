@@ -11,6 +11,7 @@ import {
 import type { TurnFooterHost } from "@/agent-stream/layout";
 import { AssistantTurnFooter, LiveElapsed, type AssistantForkTarget } from "@/agent-stream/message";
 import { AssistantForkMenu } from "@/agent-stream/fork-menu";
+import { TurnMetrics } from "./turn-metrics";
 import { Spinner } from "@/ui/spinner";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
 import { SPACING } from "@/styles/theme";
@@ -89,6 +90,7 @@ export const CompletedTurnFooterRow = memo(function CompletedTurnFooterRow({
     () => strategy.collectAssistantResponseContent(items, startIndex),
     [strategy, items, startIndex],
   );
+  const response = items[startIndex];
   const boundary = resolveAssistantTurnForkBoundary({ items, startIndex });
   const handleFork = useCallback(
     (target: AssistantForkTarget) => {
@@ -106,6 +108,9 @@ export const CompletedTurnFooterRow = memo(function CompletedTurnFooterRow({
           durationMs={timing?.durationMs}
           onFork={boundary && onForkAssistantTurn ? handleFork : undefined}
         />
+        {response?.kind === "assistant_message" && response.turnUsage ? (
+          <TurnMetrics usage={response.turnUsage} />
+        ) : null}
       </div>
     </TurnFooterRow>
   );

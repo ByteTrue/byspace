@@ -3847,8 +3847,9 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			}
 
 		case "byspace_turn_completed":
+			usage, _ := ev["usage"].(*sdk.AgentUsage)
 			turnID, _ := ev["turnId"].(string)
-			s.handleTurnCompleted(mp, rec, turnEnd{seq: eventTurnSeq, id: turnID, token: eventString(ev, "turnToken"), at: nowStr})
+			s.handleTurnCompleted(mp, rec, turnEnd{usage: usage, seq: eventTurnSeq, id: turnID, token: eventString(ev, "turnToken"), at: nowStr})
 
 		case "agent_end":
 			if !isPi {
@@ -4007,6 +4008,9 @@ func (s *Server) handleTurnCompleted(mp *managedAgent, rec store.AgentRecord, en
 		"type":           "turn_completed",
 		"timelineEndSeq": settled.timelineEndSeq,
 		"provider":       rec.Provider,
+	}
+	if turnID != "" && end.usage != nil {
+		event["usage"] = end.usage
 	}
 	if turnID != "" || s.recordIsPiBacked(rec) {
 		event["turnId"] = turnID

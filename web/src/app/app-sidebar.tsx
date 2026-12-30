@@ -14,6 +14,7 @@ import {
   CompactSidebarHeader,
   CompactSidebarFooter,
 } from "@/sidebar/nav-menu";
+import { SidebarUsage } from "@/provider-settings/sidebar-usage";
 import { SidebarWorkspaceList } from "@/sidebar/workspace-list";
 
 const DEV_BUILD_LABEL = process.env.BYSPACE_DEV_BUILD_LABEL?.trim() || null;
@@ -104,6 +105,7 @@ export function AppSidebar({
           />
         )}
       </SidebarContent>
+      <SidebarUsage />
       {isCompact ? (
         <CompactSidebarFooter
           onBeforeNavigate={showMobileAgent}
