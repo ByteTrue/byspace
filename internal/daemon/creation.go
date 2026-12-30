@@ -288,7 +288,7 @@ func (a *access) createFrame(p *peer, raw []byte) bool {
 		finish("", "", "")
 		return true
 	}
-	if in.Config.Provider != "codex" {
+	if !a.codexInstance(in.Config.Provider) {
 		finish("agent", "provider_unavailable", "Unsupported provider")
 		return true
 	}

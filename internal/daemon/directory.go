@@ -190,6 +190,7 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 	// can contain other active workspaces with independent terminal owners.
 	for _, change := range d.changes {
 		if change["kind"] == "remove" {
+			a.suspendRuntimes(change["id"].(string))
 			a.archiveTerminals(change["id"].(string))
 		}
 	}

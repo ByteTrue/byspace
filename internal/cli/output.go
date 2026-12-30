@@ -31,6 +31,9 @@ const usage = `BySpace
     (IDs codex, omp, muse, antigravity). Remove an ID and reload to revoke.
   byspace agent ls                          List active agents
   byspace agent inspect <id>                Show agent status and usage
+  byspace agent send <id> <prompt> [--behavior interrupt|queue|steer] [--no-wait]
+  byspace agent stop <id> | queue <id>
+  byspace agent withdraw <id> <message-id> | promote <id> <message-id> [--behavior interrupt|steer]
   byspace agent logs <id>                   Show the latest timeline page
   byspace workspace ls                      List active workspaces
   byspace project ls                        List registered projects

@@ -123,7 +123,7 @@ func (a *access) uploadFrame(p *peer, b []byte) {
 		}
 		file := result{"type": "uploaded_file", "id": u.id, "fileName": r.FileName, "path": u.file.Name(), "size": r.Size, "mimeType": r.MimeType}
 		raw, _ := json.Marshal(file)
-		if _, e := a.db.Exec("INSERT INTO uploads(id,owner,device,descriptor,digest) VALUES(?,?,?,?,?)", u.id, p.account, p.credential, string(raw), u.digest.Sum(nil)); e != nil {
+		if _, e := a.db.Exec("INSERT INTO uploads(id,owner,device,descriptor,digest) VALUES(?,?,?,?,?)", u.id, p.account, p.fileDevice(), string(raw), u.digest.Sum(nil)); e != nil {
 			p.uploadError(id, "Upload not saved")
 			return
 		}

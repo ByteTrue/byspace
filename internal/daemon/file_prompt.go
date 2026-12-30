@@ -51,7 +51,7 @@ func (a *access) prepareAttachments(p *peer, workspace string, items, images []r
 		image := result{"id": id, "type": "uploaded_file", "fileName": name, "size": len(b), "mimeType": mime, "path": file}
 		raw, _ := json.Marshal(image)
 		sum := sha256.Sum256(b)
-		if _, e = a.db.Exec("INSERT INTO uploads(id,owner,device,workspace,descriptor,digest) VALUES(?,?,?,?,?,?)", id, p.account, p.credential, workspace, string(raw), sum[:]); e != nil {
+		if _, e = a.db.Exec("INSERT INTO uploads(id,owner,device,workspace,descriptor,digest) VALUES(?,?,?,?,?,?)", id, p.account, p.fileDevice(), workspace, string(raw), sum[:]); e != nil {
 			return nil, false
 		}
 		image["role"] = "image"
@@ -65,7 +65,7 @@ func (a *access) prepareAttachments(p *peer, workspace string, items, images []r
 			}
 		case "uploaded_file":
 			var raw, digest []byte
-			if a.db.QueryRow("SELECT descriptor,digest FROM uploads WHERE id=? AND owner=? AND device=? AND (workspace IS NULL OR workspace=?)", str(v["id"]), p.account, p.credential, workspace).Scan(&raw, &digest) != nil {
+			if a.db.QueryRow("SELECT descriptor,digest FROM uploads WHERE id=? AND owner=? AND device=? AND (workspace IS NULL OR workspace=?)", str(v["id"]), p.account, p.fileDevice(), workspace).Scan(&raw, &digest) != nil {
 				return nil, false
 			}
 			var saved result
@@ -164,7 +164,7 @@ func (a *access) readRoot(p *peer, r *fileRequest) (*os.Root, error) {
 		return a.fileRoot(r.Cwd)
 	}
 	var raw, digest []byte
-	if a.db.QueryRow("SELECT descriptor,digest FROM uploads u WHERE id=? AND owner=? AND device=? AND (workspace IS NULL OR EXISTS (SELECT 1 FROM workspaces WHERE id=u.workspace AND archived IS NULL))", r.uploadID, p.account, p.credential).Scan(&raw, &digest) != nil {
+	if a.db.QueryRow("SELECT descriptor,digest FROM uploads u WHERE id=? AND owner=? AND device=? AND (workspace IS NULL OR EXISTS (SELECT 1 FROM workspaces WHERE id=u.workspace AND archived IS NULL))", r.uploadID, p.account, p.fileDevice()).Scan(&raw, &digest) != nil {
 		return nil, outsideWorkspace
 	}
 	var item result
@@ -177,4 +177,60 @@ func (a *access) readRoot(p *peer, r *fileRequest) (*os.Root, error) {
 	}
 	r.Path = filepath.Base(name)
 	return os.OpenRoot(filepath.Dir(name))
+}
+
+// A password-only socket has no persistent device identity. Do not conflate
+// it with private IPC, or with another password login on the same account.
+func (p *peer) fileDevice() string {
+	if p.private {
+		return "private"
+	}
+	if p.credential != "" {
+		return p.credential
+	}
+	return p.id
+}
+
+// A queue item can outlive the submitting socket. Before dispatch, recheck
+// the original grant, workspace binding, and contents of every stored upload.
+func (a *access) attachmentsAvailable(items []result, owner, device, workspace string) bool {
+	if len(items) == 0 {
+		return true
+	}
+	account := a.data.account(owner)
+	if account == nil || !account.can("workspace.read") || !account.can("workspace.write") {
+		return false
+	}
+	allowed := device == "private" && owner == "owner"
+	for _, c := range a.data.Credentials {
+		if c.AccountID == owner && c.ID == device && c.RevokedAt == nil {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		for p := range a.peers {
+			if p.account == owner && p.fileDevice() == device {
+				allowed = true
+				break
+			}
+		}
+	}
+	if !allowed {
+		return false
+	}
+	for _, v := range items {
+		if v["type"] == "text" {
+			continue
+		}
+		var raw, digest []byte
+		if a.db.QueryRow("SELECT descriptor,digest FROM uploads WHERE id=? AND owner=? AND device=? AND workspace=?", str(v["id"]), owner, device, workspace).Scan(&raw, &digest) != nil {
+			return false
+		}
+		var saved result
+		if json.Unmarshal(raw, &saved) != nil || saved["path"] != v["path"] || !sameUpload(str(saved["path"]), digest, v["role"] == "image") {
+			return false
+		}
+	}
+	return true
 }

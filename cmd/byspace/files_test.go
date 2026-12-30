@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExplorerSharedFiles(t *testing.T) {
@@ -287,5 +288,106 @@ func TestExplorerLinkedOutside(t *testing.T) {
 	}
 	if got := rpc(t, c, record{"type": "file_explorer_request", "cwd": root, "path": "linked", "mode": "file"}, "file_explorer_response"); got["error"] == nil {
 		t.Fatal("linked data exposed")
+	}
+}
+
+func TestExplorerQueuedAttachment(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	created := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}, "idempotencyKey": "queue", "agent": record{"config": record{"provider": "codex", "cwd": ""}, "initialPrompt": "wait for approval", "clientMessageId": "first"}}, "workspace.create.response")
+	id := created["agent"].(record)["id"]
+	attachment := record{"type": "text", "mimeType": "text/plain", "text": "Workspace file: test.txt\nLines: 2-4"}
+	req := record{"type": "send_agent_message_request", "agentId": id, "messageId": "quoted", "activeTurnBehavior": "queue", "text": "Review this", "attachments": []record{attachment}}
+	sendDraft := func() record { return rpc(t, c, req, "send_agent_message_response") }
+	for range 2 {
+		if out := sendDraft(); out["deliveryStatus"] != "queued" {
+			t.Fatal(out)
+		}
+	}
+	attachment["text"] = "changed"
+	if out := sendDraft(); out["error"] != "message_id_conflict" {
+		t.Fatal(out)
+	}
+	attachment["text"] = "Workspace file: test.txt\nLines: 2-4"
+	snapshot := func() record {
+		return rpc(t, c, record{"type": "agent.queue.sync.request", "args": record{"agentId": id}}, "agent.queue.sync.response")["snapshot"].(record)
+	}
+	if items := snapshot()["items"].([]any); len(items) != 1 || items[0].(record)["value"].(record)["attachments"].([]any)[0].(record)["text"] != attachment["text"] {
+		t.Fatal(items)
+	}
+	if r := rpc(t, c, record{"type": "cancel_agent_request", "agentId": id}, "cancel_agent_response"); r["error"] != nil {
+		t.Fatal(r)
+	}
+	if q := snapshot(); q["meta"].(record)["held"] != true || len(q["items"].([]any)) != 1 {
+		t.Fatal(q)
+	}
+	if out := rpc(t, c, record{"type": "agent.queue.withdraw.request", "agentId": id, "messageId": "quoted"}, "agent.queue.withdraw.response"); out["withdrawn"] != true {
+		t.Fatal(out)
+	}
+	if out := sendDraft(); out["accepted"] != false {
+		t.Fatal("withdrawn attachment replay", out)
+	}
+	if q := snapshot(); len(q["items"].([]any)) != 0 {
+		t.Fatal(q)
+	}
+	for _, v := range f.ok("agent", "logs", id.(string))["entries"].([]any) {
+		if v.(record)["item"].(record)["messageId"] == "quoted" {
+			t.Fatal("cancelled attachment dispatched")
+		}
+	}
+}
+
+func TestExplorerDeniedTurnKeepsPendingAttachment(t *testing.T) {
+	f, a, b, id := conversation(t, "wait for approval")
+	for i := 0; i < 120; i++ {
+		s := rpc(t, b, record{"type": "fetch_agent_request", "agentId": id}, "fetch_agent_response")["agent"].(record)
+		if len(s["pendingPermissions"].([]any)) > 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	req := record{"type": "send_agent_message_request", "agentId": id, "messageId": "not-yet", "activeTurnBehavior": "queue", "text": "Review", "attachments": []record{{"type": "text", "mimeType": "text/plain", "text": "Workspace file: docs/brief.txt"}}}
+	if r := rpc(t, b, req, "send_agent_message_response"); r["deliveryStatus"] != "queued" {
+		t.Fatal(r)
+	}
+	send(t, a, record{"type": "session", "message": record{"type": "agent_permission_response", "agentId": id, "requestId": "permission-cmd", "response": record{"behavior": "deny"}}})
+	if got := receive(t, a)["message"].(record); got["type"] != "agent_permission_resolved" {
+		t.Fatal(got)
+	}
+	rpc(t, b, record{"type": "wait_for_finish_request", "agentId": id, "timeoutMs": 3000}, "wait_for_finish_response")
+	if q := queue(t, b, id); q["meta"].(record)["held"] != true || len(q["items"].([]any)) != 1 {
+		t.Fatal(q)
+	}
+	for _, v := range f.ok("agent", "logs", id)["entries"].([]any) {
+		if v.(record)["item"].(record)["messageId"] == "not-yet" {
+			t.Fatal("attachment dispatched after denial")
+		}
+	}
+}
+
+func TestExplorerQueuedImageRevocation(t *testing.T) {
+	f, addr := codexFixture(t)
+	a, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	b, info := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	created := rpc(t, a, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}, "idempotencyKey": "pending-image", "agent": record{"config": record{"provider": "codex", "cwd": ""}, "initialPrompt": "hold", "clientMessageId": "first"}}, "workspace.create.response")
+	id := created["agent"].(record)["id"].(string)
+	req := record{"type": "send_agent_message_request", "agentId": id, "messageId": "pending", "activeTurnBehavior": "queue", "text": "check image", "images": []record{{"mimeType": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="}}}
+	for range 2 {
+		if out := rpc(t, b, req, "send_agent_message_response"); out["deliveryStatus"] != "queued" {
+			t.Fatal(out)
+		}
+	}
+	if items := queue(t, a, id)["items"].([]any); len(items) != 1 || items[0].(record)["value"].(record)["attachments"].([]any)[0].(record)["role"] != "image" {
+		t.Fatal(items)
+	}
+	f.ok("access", "revoke", info["currentCredentialId"].(string))
+	if out := rpc(t, a, record{"type": "agent.queue.promote.request", "agentId": id, "messageId": "pending", "activeTurnBehavior": "interrupt"}, "agent.queue.promote.response"); out["promoted"] != false || out["error"] != "Invalid attachment" {
+		t.Fatal(out)
+	}
+	if q := queue(t, a, id); q["meta"].(record)["held"] != true || len(q["items"].([]any)) != 1 {
+		t.Fatal(q)
+	}
+	if rows := f.ok("agent", "logs", id)["entries"].([]any); len(rows) != 1 {
+		t.Fatal(rows)
 	}
 }
