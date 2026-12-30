@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -112,12 +113,27 @@ func TestOperationsRemainBoundToTheirSavedLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	launch.Env = append(launch.Env, "CONFIG_REVISION=3")
+	previous := launch
+	launch.Env = append(slices.Clone(launch.Env), "CONFIG_REVISION=3")
 	if _, err := service.Update("pi"); err == nil {
 		t.Fatal("returned an operation for the previous launch")
 	}
 	if err := service.Cancel("pi", current.ID); err != nil {
 		t.Fatal(err)
+	}
+	replacement := launch
+	launch = previous
+	waitOperation(t, service, "pi", "cancelled")
+	launch = replacement
+	next, err := service.Update("pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Cancel("pi", current.ID); err == nil {
+		t.Fatal("previous operation's ID cancelled the replacement")
+	}
+	if got := service.Snapshot("pi"); got == nil || got.ID != next.ID || got.Status != "running" {
+		t.Fatalf("replacement operation = %+v", got)
 	}
 }
 

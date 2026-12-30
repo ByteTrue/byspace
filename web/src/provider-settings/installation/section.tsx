@@ -1,4 +1,5 @@
-import { useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
@@ -7,10 +8,19 @@ import type {
   ProviderInstallationCheck,
   ProviderInstallationOperation,
 } from "@/protocol/generated/domains/agent-payloads.gen";
+import { canManageDaemon } from "@/devices/access-model";
+import { useDaemonConfig } from "@/hooks/use-daemon-config";
+import type { MutableDaemonConfig } from "@/protocol/messages";
+import {
+  getHostRuntimeStore,
+  isHostRuntimeConnected,
+  useHostRuntimeSnapshot,
+} from "@/runtime/host-runtime";
+import { useSessionStore } from "@/stores/session-store";
 import { Alert, AlertDescription } from "@/ui/alert";
 import { Button } from "@/ui/button";
 import { FieldError } from "@/ui/field";
-import { useInstallation } from "./use-installation";
+import { useInstallation, type InstallationTarget } from "./use-installation";
 
 interface InstallationSectionProps {
   serverId: string;
@@ -85,7 +95,132 @@ function readErrors(read: ReturnType<typeof useInstallation>) {
     .join("\n");
 }
 
-export function ProviderInstallationSection(props: InstallationSectionProps) {
+// Compare the saved launch inputs, including inherited settings, without putting
+// command arguments or environment values into a query key. The daemon resolves them.
+function savedLaunchInputs(config: MutableDaemonConfig, provider: string) {
+  const entries: unknown[] = [];
+  const visited = new Set<string>();
+  let id = provider;
+  while (id && !visited.has(id)) {
+    visited.add(id);
+    const entry = config.providers?.[id];
+    const { extends: parent, enabled, command, env, unsetEnv, options, params } = entry ?? {};
+    entries.push([
+      id,
+      entry !== undefined,
+      parent,
+      enabled,
+      command,
+      env,
+      unsetEnv,
+      options ?? params,
+    ]);
+    id = typeof parent === "string" ? parent.trim() : "";
+  }
+  return [config.providerUpdateChecks === false, ...entries];
+}
+
+export function ProviderInstallationSection({
+  serverId,
+  provider,
+  enabled,
+}: InstallationSectionProps) {
+  const { t } = useTranslation();
+  const host = useHostRuntimeSnapshot(serverId);
+  const info = useSessionStore((state) => state.sessions[serverId]?.serverInfo ?? null);
+  const retryConnection = useCallback(() => {
+    void getHostRuntimeStore().runProbeCycleNow(serverId);
+  }, [serverId]);
+  if (!enabled || !info || (info.permissions && !info.permissions.includes("daemon.read"))) {
+    return null;
+  }
+  const connection = host?.daemonConnection;
+  if (!connection || !isHostRuntimeConnected(host)) {
+    return (
+      <InstallationReadState
+        label={t("workspace.terminal.hostDisconnected")}
+        retry={retryConnection}
+      />
+    );
+  }
+  const canManage = canManageDaemon(info.permissions);
+  return (
+    <SavedInstallation
+      key={JSON.stringify([serverId, provider, host?.connectionEpoch, canManage])}
+      serverId={serverId}
+      provider={provider}
+      connection={connection}
+      canManage={canManage}
+    />
+  );
+}
+
+function InstallationReadState({ label, retry }: { label: string; retry?: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <SettingsSection title={t("settings.providers.installation.title")}>
+      <SettingsCard testID="provider-installation">
+        <SettingsRow label={label}>
+          {retry ? (
+            <Button variant="ghost" size="sm" onClick={retry}>
+              {t("settings.providers.installation.retry")}
+            </Button>
+          ) : null}
+        </SettingsRow>
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
+function SavedInstallation(props: InstallationTarget) {
+  const { t } = useTranslation();
+  const { config, readError, isFetching, refetchConfig } = useDaemonConfig(props.serverId);
+  const inputs = config ? savedLaunchInputs(config, props.provider) : null;
+  const [scope, setScope] = useState({ inputs, connection: props.connection, revision: 0 });
+  if (
+    replaceEqualDeep(scope.inputs, inputs) !== scope.inputs ||
+    scope.connection !== props.connection
+  ) {
+    setScope({ inputs, connection: props.connection, revision: scope.revision + 1 });
+  }
+  const [lastRunningId, setLastRunningId] = useState<string | null>(null);
+  const observe = useCallback((current: ProviderInstallationOperation) => {
+    setLastRunningId(current.status === "running" ? current.id : null);
+  }, []);
+  const clear = useCallback((id: string) => {
+    setLastRunningId((current) => (current === id ? null : current));
+  }, []);
+  if (config?.providers?.[props.provider]?.enabled === false) return null;
+  if (!config || readError || (isFetching && scope.revision === 0)) {
+    return (
+      <InstallationReadState
+        label={t(
+          readError
+            ? "settings.providers.installation.checkFailed"
+            : "settings.providers.installation.checking",
+        )}
+        retry={readError && !isFetching ? refetchConfig : undefined}
+      />
+    );
+  }
+  return (
+    <InstallationDetails
+      key={scope.revision}
+      {...props}
+      lastRunningId={lastRunningId}
+      onObserved={observe}
+      onPreviousCancel={clear}
+    />
+  );
+}
+
+function InstallationDetails(
+  props: InstallationTarget & {
+    lastRunningId: string | null;
+    onObserved: (operation: ProviderInstallationOperation) => void;
+    onPreviousCancel: (id: string) => void;
+  },
+) {
   const { t } = useTranslation();
   const read = useInstallation(props);
   const { inspection, checks, operation, refresh, update, cancel } = read;
@@ -94,12 +229,20 @@ export function ProviderInstallationSection(props: InstallationSectionProps) {
   const cancelMutation = cancel.mutate;
   const refreshClick = useCallback(() => refreshMutation(), [refreshMutation]);
   const updateClick = useCallback(() => updateMutation(), [updateMutation]);
-  const cancelClick = useCallback(() => cancelMutation(), [cancelMutation]);
-  if (!props.enabled) return null;
   const installed = inspection.data;
   const current = operation.data;
   const running = current?.status === "running";
+  const { canManage, lastRunningId, onObserved, onPreviousCancel } = props;
+  const previousId = operation.isSuccess && current === null ? lastRunningId : null;
+  const currentId = current?.id;
+  useEffect(() => {
+    if (canManage && current && operation.isSuccess) onObserved(current);
+  }, [canManage, current, onObserved, operation.isSuccess]);
+  const cancelClick = useCallback(() => {
+    if (currentId) cancelMutation(currentId);
+  }, [cancelMutation, currentId]);
   const busy = running || update.isPending;
+  const updateDisabled = busy || cancel.isPending || !operation.isSuccess;
   const errors = readErrors(read);
   const status = installedLabel(t, installed, inspection.isError);
   const updateStatus = checkedLabel(t, checks.data, installed?.version, checks.isError);
@@ -119,15 +262,15 @@ export function ProviderInstallationSection(props: InstallationSectionProps) {
         </SettingsRow>
         {installed?.status === "installed" ? (
           <SettingsRow label={updateStatus}>
-            {installed.canUpdate ? (
+            {installed.canUpdate && props.canManage ? (
               <Button
                 variant="outline"
                 size="sm"
-                disabled={busy}
+                disabled={updateDisabled}
                 onClick={updateClick}
                 data-testid="provider-installation-update"
               >
-                {running
+                {busy
                   ? t("settings.providers.installation.updating")
                   : t("settings.providers.installation.update")}
               </Button>
@@ -136,13 +279,47 @@ export function ProviderInstallationSection(props: InstallationSectionProps) {
         ) : null}
         {installed ? <InstallationLink installed={installed} /> : null}
         {errors ? <FieldError className="px-4 pb-3 text-xs">{errors}</FieldError> : null}
-        {current ? (
-          <UpdateOperation current={current} cancelling={cancel.isPending} cancel={cancelClick} />
+        {current && !update.isPending ? (
+          <UpdateOperation
+            current={current}
+            cancelling={cancel.isPending}
+            cancel={props.canManage ? cancelClick : undefined}
+          />
+        ) : null}
+        {previousId ? (
+          <PreviousUpdate id={previousId} cancel={cancel} onCancelled={onPreviousCancel} />
         ) : null}
       </SettingsCard>
     </SettingsSection>
   );
 }
+function PreviousUpdate({
+  id,
+  cancel,
+  onCancelled,
+}: {
+  id: string;
+  cancel: ReturnType<typeof useInstallation>["cancel"];
+  onCancelled: (id: string) => void;
+}) {
+  const { t } = useTranslation();
+  const mutate = cancel.mutate;
+  const click = useCallback(() => {
+    mutate(id, { onSuccess: () => onCancelled(id) });
+  }, [id, mutate, onCancelled]);
+  return (
+    <SettingsRow
+      label={t("settings.providers.installation.previousLaunch", {
+        defaultValue: "Previous saved command",
+      })}
+    >
+      <Button size="sm" variant="ghost" disabled={cancel.isPending} onClick={click}>
+        {t("settings.providers.installation.cancel")}
+      </Button>
+    </SettingsRow>
+  );
+}
+
 function InstallationLink({ installed }: { installed: ProviderInstallation }) {
   const { t } = useTranslation();
   const missing = installed.status === "not_installed";
@@ -164,7 +341,7 @@ function InstallationLink({ installed }: { installed: ProviderInstallation }) {
 interface UpdateOperationProps {
   current: ProviderInstallationOperation;
   cancelling: boolean;
-  cancel: () => void;
+  cancel?: () => void;
 }
 function UpdateOperation({ current, cancelling, cancel }: UpdateOperationProps) {
   const { t } = useTranslation();
@@ -178,7 +355,7 @@ function UpdateOperation({ current, cancelling, cancel }: UpdateOperationProps) 
         <span className="text-xs" role="status">
           {t(`settings.providers.installation.operation.${current.status}`)}
         </span>
-        {current.status === "running" ? (
+        {current.status === "running" && cancel ? (
           <Button size="sm" variant="ghost" disabled={cancelling} onClick={cancel}>
             {t("settings.providers.installation.cancel")}
           </Button>
