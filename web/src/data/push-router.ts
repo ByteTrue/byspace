@@ -1,3 +1,6 @@
+import { CheckoutDiffCompareSchema } from "@/protocol/domains/checkout-messages";
+import type { CheckoutDiffCompare } from "@/protocol/generated/domains/checkout-messages.gen";
+import { hashKey } from "@tanstack/react-query";
 import type { Query, QueryCacheNotifyEvent, QueryClient, QueryKey } from "@tanstack/react-query";
 import type {
   ListTerminalsResponse,
@@ -32,17 +35,12 @@ type CheckoutDiffResponsePayload = SubscribeCheckoutDiffResponseMessage["payload
 type CheckoutDiffCachePayload = Omit<CheckoutDiffResponsePayload, "subscriptionId">;
 type ListTerminalsPayload = ListTerminalsResponse["payload"];
 
-interface CheckoutDiffCompare {
-  mode: "uncommitted" | "base";
-  baseRef?: string;
-  ignoreWhitespace?: boolean;
-}
-
 interface CheckoutDiffRoute {
   domain: "checkoutDiff";
   enabled: boolean;
   serverId: string;
   subscriptionId: string;
+  queryHash: string;
   cwd: string;
   compare: CheckoutDiffCompare;
 }
@@ -130,6 +128,7 @@ export function checkoutDiffPushRoute(input: {
   enabled: boolean;
   serverId: string;
   subscriptionId: string;
+  queryKey: QueryKey;
   cwd: string;
   compare: CheckoutDiffCompare;
 }): ServerDataQueryMeta {
@@ -139,6 +138,7 @@ export function checkoutDiffPushRoute(input: {
       enabled: input.enabled,
       serverId: input.serverId,
       subscriptionId: input.subscriptionId,
+      queryHash: hashKey(input.queryKey),
       cwd: input.cwd,
       compare: input.compare,
     },
@@ -680,8 +680,9 @@ function readServerDataRoute(value: Record<string, unknown>): ServerDataRoute | 
 
   if (domain === "checkoutDiff") {
     const subscriptionId = value.subscriptionId;
-    const compare = readCheckoutDiffCompare(value.compare);
-    if (typeof subscriptionId !== "string" || !compare) {
+    const queryHash = value.queryHash;
+    const compare = CheckoutDiffCompareSchema.safeParse(value.compare);
+    if (typeof subscriptionId !== "string" || typeof queryHash !== "string" || !compare.success) {
       return null;
     }
     return {
@@ -689,8 +690,9 @@ function readServerDataRoute(value: Record<string, unknown>): ServerDataRoute | 
       enabled,
       serverId,
       subscriptionId,
+      queryHash,
       cwd,
-      compare,
+      compare: compare.data,
     };
   }
 
@@ -711,29 +713,6 @@ function readServerDataRoute(value: Record<string, unknown>): ServerDataRoute | 
   return null;
 }
 
-function readCheckoutDiffCompare(value: unknown): CheckoutDiffCompare | null {
-  if (!isRecord(value)) {
-    return null;
-  }
-  const mode = value.mode;
-  const baseRef = value.baseRef;
-  const ignoreWhitespace = value.ignoreWhitespace;
-  if (mode !== "uncommitted" && mode !== "base") {
-    return null;
-  }
-  if (baseRef !== undefined && typeof baseRef !== "string") {
-    return null;
-  }
-  if (ignoreWhitespace !== undefined && typeof ignoreWhitespace !== "boolean") {
-    return null;
-  }
-  return {
-    mode,
-    ...(baseRef ? { baseRef } : {}),
-    ...(ignoreWhitespace !== undefined ? { ignoreWhitespace } : {}),
-  };
-}
-
 function areCheckoutDiffRoutesEqual(
   left: CheckoutDiffRoute | undefined,
   right: CheckoutDiffRoute,
@@ -749,14 +728,7 @@ function areCheckoutDiffRoutesEqual(
 }
 
 function isCheckoutDiffQueryKeyForRoute(queryKey: QueryKey, route: CheckoutDiffRoute): boolean {
-  return (
-    queryKey[0] === "checkoutDiff" &&
-    queryKey[1] === route.serverId &&
-    queryKey[2] === route.cwd &&
-    queryKey[3] === route.compare.mode &&
-    queryKey[4] === (route.compare.baseRef ?? "") &&
-    queryKey[5] === (route.compare.ignoreWhitespace === true)
-  );
+  return hashKey(queryKey) === route.queryHash;
 }
 
 function areWorkspaceTerminalsRoutesEqual(

@@ -286,13 +286,6 @@ func (s *Server) checkoutStatus(ctx context.Context, cwd, requestID string) work
 	if mainRoot == "" {
 		return status
 	}
-	if status.BaseRef == nil {
-		baseRef := workspace.ResolveDiffBaseRef(ctx, *status.RepoRoot)
-		if baseRef == "" {
-			return status
-		}
-		status.BaseRef = &baseRef
-	}
 	status.MainRepoRoot = &mainRoot
 	status.IsBySpaceOwnedWorktree = true
 	return status

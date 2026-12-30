@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ParsedDiffFile } from "../messages.js";
+import { CheckoutDiffCompareSchema } from "../domains/checkout-messages.js";
 
 // Diff frames carry one revision of a comparison. Begin and End are JSON control frames because
 // they are schema-checked like every other daemon message; Bodies is binary so file text is never
@@ -27,11 +28,7 @@ export const DiffErrorSchema = z.object({
 export const DiffBeginHeaderSchema = z.object({
   revision: z.number().int().nonnegative(),
   cwd: z.string(),
-  compare: z.object({
-    mode: z.enum(["uncommitted", "base"]),
-    baseRef: z.string().optional(),
-    ignoreWhitespace: z.boolean().optional(),
-  }),
+  compare: CheckoutDiffCompareSchema,
   resolved: DiffResolvedSchema,
   entries: z.array(z.string()),
   error: DiffErrorSchema.nullable(),

@@ -1,3 +1,4 @@
+import type { CheckoutDiffCompare } from "@/protocol/generated/domains/checkout-messages.gen";
 import { shareCheckoutDiff } from "./diff-sharing";
 import { useMemo } from "react";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
@@ -7,12 +8,13 @@ import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import type { ParsedDiffFile, SubscribeCheckoutDiffResponse } from "@/protocol/messages";
 import { checkoutDiffQueryKey } from "@/git/query-keys";
 
-interface UseCheckoutDiffQueryOptions {
+// The server receives subscription IDs from every connected browser.
+const diffSubscriber = crypto.getRandomValues(new Uint32Array(4)).join("-");
+
+interface UseCheckoutDiffQueryOptions extends CheckoutDiffCompare {
   serverId: string;
   cwd: string;
-  mode: "uncommitted" | "base";
-  baseRef?: string;
-  ignoreWhitespace?: boolean;
+  baseRevision?: number;
   enabled?: boolean;
   queryScope?: string;
 }
@@ -25,11 +27,7 @@ export type DiffHunk = ParsedDiffFile["hunks"][number];
 export type DiffLine = DiffHunk["lines"][number];
 export type HighlightToken = NonNullable<DiffLine["tokens"]>[number];
 
-export function normalizeCheckoutDiffCompare(compare: {
-  mode: "uncommitted" | "base";
-  baseRef?: string;
-  ignoreWhitespace?: boolean;
-}): { mode: "uncommitted" | "base"; baseRef?: string; ignoreWhitespace?: boolean } {
+export function normalizeCheckoutDiffCompare(compare: CheckoutDiffCompare): CheckoutDiffCompare {
   const ignoreWhitespace = compare.ignoreWhitespace === true;
   if (compare.mode === "uncommitted") {
     return { mode: "uncommitted", ignoreWhitespace };
@@ -37,7 +35,7 @@ export function normalizeCheckoutDiffCompare(compare: {
   const ref = compare.baseRef;
   const baseRef =
     ref?.startsWith("refs/heads/") || ref?.startsWith("refs/remotes/") ? ref : ref?.trim();
-  return baseRef ? { mode: "base", baseRef, ignoreWhitespace } : { mode: "base", ignoreWhitespace };
+  return { mode: compare.mode, ...(baseRef ? { baseRef } : {}), ignoreWhitespace };
 }
 
 export function useCheckoutDiffQuery({
@@ -45,6 +43,7 @@ export function useCheckoutDiffQuery({
   cwd,
   mode,
   baseRef,
+  baseRevision = 0,
   ignoreWhitespace,
   enabled = true,
   queryScope,
@@ -67,10 +66,25 @@ export function useCheckoutDiffQuery({
       compareBaseRef,
       compareIgnoreWhitespace,
     );
+    const currentKey =
+      compareMode !== "uncommitted" && baseRevision > 0
+        ? [...comparisonKey, "baseRevision", baseRevision]
+        : comparisonKey;
     const normalizedScope = queryScope?.trim();
-    return normalizedScope ? [...comparisonKey, "scope", normalizedScope] : comparisonKey;
-  }, [serverId, cwd, compareMode, compareBaseRef, compareIgnoreWhitespace, queryScope]);
-  const subscriptionId = useMemo(() => `checkoutDiff:${JSON.stringify(queryKey)}`, [queryKey]);
+    return normalizedScope ? [...currentKey, "scope", normalizedScope] : currentKey;
+  }, [
+    serverId,
+    cwd,
+    compareMode,
+    compareBaseRef,
+    compareIgnoreWhitespace,
+    queryScope,
+    baseRevision,
+  ]);
+  const subscriptionId = useMemo(
+    () => `checkoutDiff:${diffSubscriber}:${JSON.stringify(queryKey)}`,
+    [queryKey],
+  );
   const routeEnabled = Boolean(queryEnabled && isConnected && cwd);
 
   const query = useReplicaQuery<CheckoutDiffQueryPayload>({
@@ -82,6 +96,7 @@ export function useCheckoutDiffQuery({
       enabled: routeEnabled,
       serverId,
       subscriptionId,
+      queryKey,
       cwd,
       compare: {
         mode: compareMode,

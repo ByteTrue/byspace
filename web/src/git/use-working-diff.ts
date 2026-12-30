@@ -39,7 +39,6 @@ export function useWorkingDiff({
     status?.error?.message ??
     (isStatusError && statusError instanceof Error ? statusError.message : null);
   const baseRef = gitStatus?.baseRef ?? undefined;
-  const hasUncommittedChanges = Boolean(gitStatus?.isDirty);
   const currentBranchName =
     gitStatus?.currentBranch && gitStatus.currentBranch !== "HEAD" ? gitStatus.currentBranch : null;
 
@@ -47,9 +46,9 @@ export function useWorkingDiff({
     serverId,
     workspaceId,
     cwd,
-    isDirty: hasUncommittedChanges,
   });
   const selectUncommitted = useCallback(() => selectComparison("uncommitted"), [selectComparison]);
+  const selectAll = useCallback(() => selectComparison("all"), [selectComparison]);
   const selectBase = useCallback(() => selectComparison("base"), [selectComparison]);
 
   const {
@@ -62,10 +61,12 @@ export function useWorkingDiff({
     cwd,
     mode: diffMode,
     baseRef,
+    baseRevision: gitStatus?.comparisonBaseRevision,
     ignoreWhitespace,
     enabled: enabled && isGit,
     queryScope,
   });
+  const reviewBaseRef = diffMode === "uncommitted" ? undefined : baseRef;
   const reviewDraftKey = useMemo(
     () =>
       buildReviewDraftKey({
@@ -73,10 +74,10 @@ export function useWorkingDiff({
         workspaceId,
         cwd,
         mode: diffMode,
-        baseRef,
+        baseRef: reviewBaseRef,
         ignoreWhitespace,
       }),
-    [baseRef, cwd, diffMode, ignoreWhitespace, serverId, workspaceId],
+    [reviewBaseRef, cwd, diffMode, ignoreWhitespace, serverId, workspaceId],
   );
   const reviewActions = useInlineReviewController({ reviewDraftKey });
   const reviewAttachment = useReviewAttachmentSnapshot({
@@ -84,7 +85,7 @@ export function useWorkingDiff({
     diffFiles: files,
     cwd,
     mode: diffMode,
-    baseRef,
+    baseRef: reviewBaseRef,
   });
 
   return {
@@ -97,6 +98,7 @@ export function useWorkingDiff({
     currentBranchName,
     diffMode,
     selectUncommitted,
+    selectAll,
     selectBase,
     files,
     diffPayloadError,

@@ -40,6 +40,7 @@ type WorktreeMetadata struct {
 	Version                   int                        `json:"version"`
 	BaseRefName               string                     `json:"baseRefName"`
 	BaseRef                   string                     `json:"baseRef,omitempty"`
+	BaseRefSelected           bool                       `json:"baseRefSelected,omitempty"`
 	ChangeRequestLookupTarget *ChangeRequestLookupTarget `json:"changeRequestLookupTarget,omitempty"`
 	// FirstAgentBranchAutoName records the pending auto-rename of a generated branch, so a
 	// restart mid-flow can finish it instead of leaving the placeholder name forever.
@@ -173,6 +174,9 @@ func parseWorktreeMetadata(raw []byte) (*WorktreeMetadata, error) {
 
 func recordedWorktreeBase(ctx context.Context, cwd string, meta *WorktreeMetadata) string {
 	ref := meta.BaseRef
+	if meta.BaseRefSelected {
+		return ref
+	}
 	if ref == "" {
 		// A v2 existing-branch checkout records the initial branch for display,
 		// never a comparison base. That remains true after a switch or rename.

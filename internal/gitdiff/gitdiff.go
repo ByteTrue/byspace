@@ -13,8 +13,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,16 +42,20 @@ const (
 	pathBatch = 100
 )
 
-// Key identifies one comparison. The resolved commits are not part of it: the same key keeps its
-// revision across a ref move, and each Result names the commits it was taken from.
+type Mode string
+
+const (
+	Uncommitted Mode = ""
+	Committed   Mode = "base"
+	All         Mode = "all"
+)
+
+// Key identifies one comparison. Resolved commits belong to its result so
+// a ref move advances the same subscription.
 type Key struct {
-	Cwd string
-	// Base is the ref the commits are compared against. Ignored unless Committed.
-	Base string
-	// Committed asks for the branch's own commits (`git diff <base>...HEAD`) instead of the
-	// working tree. An empty Base then means the checkout's default base, resolved on every
-	// computation because a fetch or a new branch can move it.
-	Committed        bool
+	Cwd              string
+	Base             string
+	Mode             Mode
 	IgnoreWhitespace bool
 }
 
@@ -243,6 +247,8 @@ func (t *target) stopTimerLocked() {
 
 func (t *target) invalidateLocked() {
 	t.generation++
+	// A late subscriber must wait for the recalculation after a base or file change.
+	t.committed = nil
 	if t.running || t.timer != nil {
 		// A running computation sees the moved generation and reschedules; a pending timer picks
 		// the new generation up when it fires.
@@ -306,42 +312,85 @@ type rawEntry struct {
 	path, oldPath    string
 }
 
+// Snapshot reads the same comparison as a live subscription.
+func Snapshot(ctx context.Context, key Key) Result {
+	result, _ := computeGit(ctx, key, nil)
+	if result.Files == nil {
+		result.Files = []workspace.ParsedDiffFile{}
+	}
+	return result
+}
+
 // computeGit reads the comparison from git.
 func computeGit(ctx context.Context, key Key, cache map[string]cachedFile) (Result, map[string]cachedFile) {
 	var res Result
 	cwd := key.Cwd
 
-	headSha, err := workspace.Git(ctx, cwd, "rev-parse", "HEAD")
+	headSha, err := workspace.Git(ctx, cwd, "rev-parse", "--verify", "HEAD^{commit}")
+	unborn := false
 	if err != nil {
-		res.Err = fmt.Errorf("resolve HEAD: %w", err)
-		return res, cache
+		if _, symbolicErr := workspace.Git(ctx, cwd, "symbolic-ref", "--quiet", "HEAD"); symbolicErr != nil {
+			res.Err = fmt.Errorf("resolve HEAD: %w", err)
+			return res, cache
+		}
+		unborn = true
 	}
-	diffTarget := "HEAD"
+	diffTarget := headSha
 	res.Resolved = Resolved{BaseSha: headSha, HeadSha: headSha, MergeBaseSha: headSha}
-	if key.Committed {
-		base := workspace.NormalizeDiffBaseRef(key.Base)
+	if key.Mode != Uncommitted {
+		base := key.Base
 		if base == "" {
 			base = workspace.ResolveDiffBaseRef(ctx, cwd)
 		}
-		if base == "" {
-			// No base to compare against: an empty comparison, not the whole repository against
-			// the empty tree.
-			res.Files = []workspace.ParsedDiffFile{}
+		if base == "" && !unborn {
+			res.Err = fmt.Errorf("No comparison base is available")
 			return res, cache
 		}
-		baseSha, err := workspace.Git(ctx, cwd, "rev-parse", base)
+		if base != "" {
+			baseSha, err := workspace.Git(ctx, cwd, "rev-parse", "--verify", "--end-of-options", base+"^{commit}")
+			if err != nil {
+				res.Err = fmt.Errorf("Comparison base %q is missing or invalid", base)
+				return res, cache
+			}
+			if !unborn {
+				mergeBase, err := workspace.Git(ctx, cwd, "merge-base", baseSha, headSha)
+				if err != nil {
+					res.Err = fmt.Errorf("No common ancestor with comparison base %q", base)
+					return res, cache
+				}
+				res.Resolved.BaseSha = baseSha
+				res.Resolved.MergeBaseSha = mergeBase
+				diffTarget = mergeBase
+				if key.Mode == Committed {
+					diffTarget += ".." + headSha
+				}
+			}
+		}
+	}
+	if unborn {
+		if key.Mode == Committed {
+			return res, cache
+		}
+		diffTarget, err = workspace.Git(ctx, cwd, "hash-object", "-t", "tree", "--stdin")
 		if err != nil {
-			res.Err = fmt.Errorf("resolve %s: %w", base, err)
+			res.Err = fmt.Errorf("resolve the empty tree: %w", err)
 			return res, cache
 		}
-		mergeBase, err := workspace.Git(ctx, cwd, "merge-base", base, "HEAD")
+	}
+
+	if key.Mode == All && !unborn {
+		untracked, err := listUntracked(ctx, cwd)
 		if err != nil {
-			res.Err = fmt.Errorf("merge base of %s: %w", base, err)
+			res.Err = fmt.Errorf("list untracked files: %w", err)
 			return res, cache
 		}
-		res.Resolved.BaseSha = baseSha
-		res.Resolved.MergeBaseSha = mergeBase
-		diffTarget = base + "...HEAD"
+		comparisonCtx, cleanup, err := workspace.WithComparisonIndex(ctx, cwd, diffTarget, untracked)
+		if err != nil {
+			res.Err = fmt.Errorf("prepare comparison index: %w", err)
+			return res, cache
+		}
+		defer cleanup()
+		ctx = comparisonCtx
 	}
 
 	// Config and attributes decide how git reads a file (filters, eol, binary detection), so they
@@ -366,13 +415,12 @@ func computeGit(ctx context.Context, key Key, cache map[string]cachedFile) (Resu
 	}
 
 	var untracked []string
-	if !key.Committed {
-		out, err := workspace.Git(ctx, cwd, "ls-files", "--others", "--exclude-standard", "-z")
+	if key.Mode != Committed {
+		untracked, err = listUntracked(ctx, cwd)
 		if err != nil {
 			res.Err = fmt.Errorf("list untracked files: %w", err)
 			return res, cache
 		}
-		untracked = splitZ(out)
 	}
 
 	// The worktree side of a raw diff is reported with all-zero object ids, so the content
@@ -384,7 +432,6 @@ func computeGit(ctx context.Context, key Key, cache map[string]cachedFile) (Resu
 			worktreePaths = append(worktreePaths, entries[i].path)
 		}
 	}
-	worktreePaths = append(worktreePaths, untracked...)
 	blobs := worktreeBlobs(ctx, cwd, worktreePaths)
 	for i := range entries {
 		if isZeroSha(entries[i].newSha) {
@@ -427,26 +474,24 @@ func computeGit(ctx context.Context, key Key, cache map[string]cachedFile) (Resu
 	for _, entry := range reread {
 		file, ok := bodies[entry.path]
 		if !ok {
-			// A pathspec diff omits a file whose body did not change — a mode-only change is the
-			// case — so the record comes from the raw listing instead.
-			file = workspace.ParsedDiffFile{Path: entry.path, Status: "ok"}
+			if key.IgnoreWhitespace && entry.status == "M" && entry.oldMode == entry.newMode {
+				continue
+			}
+			file = workspace.ParsedDiffFile{Path: entry.path, Hunks: []workspace.DiffHunk{}, Status: "ok"}
 		}
 		if entry.oldPath != "" {
-			file.OldPath = entry.oldPath
-		}
-		if entry.status[0] == 'R' || entry.status[0] == 'C' {
-			if len(file.Hunks) == 0 {
-				// A rename arrives as a header-only section. Diffing the destination on its own
-				// shows the file's content under its new name, which is what the panel renders.
-				renamed, readErr := readHunkBodies(ctx, key, diffTarget, []rawEntry{entry})
-				if readErr == nil {
-					if body, ok := renamed[entry.path]; ok && len(body.Hunks) > 0 {
-						body.OldPath = entry.oldPath
-						file = body
-					}
+			if key.Mode == Uncommitted && len(file.Hunks) == 0 {
+				// Preserve the working-only view of a pure staged rename.
+				destination := entry
+				destination.oldPath = ""
+				renamed, err := readHunkBodies(ctx, key, diffTarget, []rawEntry{destination})
+				if err == nil && len(renamed[entry.path].Hunks) > 0 {
+					file = renamed[entry.path]
 				}
 			}
+			file.OldPath = entry.oldPath
 		}
+
 		identity := shaOf(configHash, attrs[entry.path], entry.oldMode, entry.newMode,
 			entry.oldSha, entry.newSha, entry.status, entry.path, entry.oldPath)
 		next[entry.path] = cachedFile{identity: identity, file: file, bytes: bodyBytes(file)}
@@ -454,26 +499,32 @@ func computeGit(ctx context.Context, key Key, cache map[string]cachedFile) (Resu
 		res.Changed = append(res.Changed, entry.path)
 	}
 
-	for _, rel := range untracked {
-		absPath := filepath.Join(cwd, rel)
-		rawBytes, readErr := os.ReadFile(absPath)
-		if readErr != nil || len(rawBytes) > maxUntrackedBytes || bytes.IndexByte(rawBytes, 0) != -1 {
-			continue
+	if len(untracked) > 0 {
+		root, err := os.OpenRoot(cwd)
+		if err != nil {
+			res.Err = fmt.Errorf("open working tree: %w", err)
+			return res, cache
 		}
-		content := blobs[rel]
-		if content == "" {
-			content = shaOf(string(rawBytes))
+		defer root.Close()
+		for _, rel := range untracked {
+			raw, status, err := readUntracked(root, rel)
+			if err != nil {
+				continue // The file can disappear between listing and reading.
+			}
+			identity := shaOf(configHash, attrs[rel], "untracked", status, string(raw), rel)
+			if cached, ok := cache[rel]; ok && cached.identity == identity {
+				files = append(files, cached.file)
+				next[rel] = cached
+				continue
+			}
+			file := workspace.ParsedDiffFile{Path: rel, IsNew: true, Hunks: []workspace.DiffHunk{}, Status: status}
+			if status == "ok" && len(raw) > 0 {
+				file = untrackedFile(rel, raw)
+			}
+			next[rel] = cachedFile{identity: identity, file: file, bytes: bodyBytes(file)}
+			files = append(files, file)
+			res.Changed = append(res.Changed, rel)
 		}
-		identity := shaOf(configHash, attrs[rel], "untracked", content, rel)
-		if cached, ok := cache[rel]; ok && cached.identity == identity {
-			files = append(files, cached.file)
-			next[rel] = cached
-			continue
-		}
-		file := untrackedFile(rel, rawBytes)
-		next[rel] = cachedFile{identity: identity, file: file, bytes: bodyBytes(file)}
-		files = append(files, file)
-		res.Changed = append(res.Changed, rel)
 	}
 
 	files, omitted, tooLarge := applyBudget(files)
@@ -551,9 +602,12 @@ func readHunkBodies(ctx context.Context, key Key, diffTarget string, entries []r
 		if end > len(entries) {
 			end = len(entries)
 		}
-		args := []string{diffTarget, "--"}
+		args := []string{"-M", diffTarget, "--"}
 		for _, entry := range entries[start:end] {
-			args = append(args, entry.path)
+			args = append(args, ":(literal)"+entry.path)
+			if entry.oldPath != "" {
+				args = append(args, ":(literal)"+entry.oldPath)
+			}
 		}
 		out, err := workspace.GitDiff(ctx, key.Cwd, key.IgnoreWhitespace, args...)
 		if err != nil {
@@ -564,6 +618,43 @@ func readHunkBodies(ctx context.Context, key Key, diffTarget string, entries []r
 		}
 	}
 	return bodies, nil
+}
+
+func listUntracked(ctx context.Context, cwd string) ([]string, error) {
+	out, err := workspace.GitRawOutput(ctx, cwd, "ls-files", "--others", "--exclude-standard", "-z")
+	return splitZ(out), err
+}
+
+func readUntracked(root *os.Root, name string) ([]byte, string, error) {
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := root.Readlink(name)
+		return []byte(target), "ok", err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxUntrackedBytes {
+		return nil, "too_large", nil
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, "", err
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, maxUntrackedBytes+1))
+	if len(raw) > maxUntrackedBytes {
+		return nil, "too_large", err
+	}
+	if bytes.IndexByte(raw, 0) >= 0 {
+		return nil, "binary", err
+	}
+	for _, line := range bytes.Split(raw, []byte("\n")) {
+		if len(line) > workspace.MaxDiffLineChars {
+			return nil, "too_large", err
+		}
+	}
+	return raw, "ok", err
 }
 
 // untrackedFile builds the new-file diff an untracked file renders as, the same shape
