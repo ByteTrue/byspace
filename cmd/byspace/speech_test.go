@@ -174,8 +174,8 @@ func TestSpeechVoice(t *testing.T) {
 	rpc(t, other, record{"type": "ping"}, "pong")
 }
 
-func TestSpeechOffline(t *testing.T) {
-	f, c, _, id := conversation(t, "complete")
+func provisionSpeechFixtures(t *testing.T, f *fixture) {
+	t.Helper()
 	dir := filepath.Join(f.home, "speech-tools")
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		t.Fatal(e)
@@ -206,6 +206,12 @@ func TestSpeechOffline(t *testing.T) {
 		}
 	}
 	f.ok("reload")
+}
+
+func TestSpeechOffline(t *testing.T) {
+	f, c, _, id := conversation(t, "complete")
+	provisionSpeechFixtures(t, f)
+	dir := filepath.Join(f.home, "speech-tools")
 	set := func(enable bool) {
 		rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"features": record{"voiceMode": record{"enabled": enable}}}}, "set_daemon_config_response")
 	}

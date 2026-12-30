@@ -93,7 +93,7 @@ func (a *access) voiceFrame(p *peer, r speechRequest) {
 		out["reasonCode"] = "disabled"
 		return
 	}
-	if object(site["tts"])["provider"] == "local" {
+	if object(site["tts"])["provider"] == "local" && !ttsReady() {
 		out["error"], out["reasonCode"], out["retryable"] = localTTSUnavailable, "tts_unavailable", false
 		return
 	}
@@ -218,7 +218,15 @@ func (t *voiceTurn) speak(m codexMessage, text string) bool {
 		defer v.a.sessions.group.Done()
 		ctx, cancel := context.WithTimeout(t.ctx, 60*time.Second)
 		defer cancel()
-		audio, e := synthesize(ctx, site, text)
+		var audio []byte
+		var e error
+		format := "pcm"
+		if site["provider"] == "local" {
+			format = "wav"
+			audio, e = nativeSpeech(ctx, v.a.home, site, text)
+		} else {
+			audio, e = synthesize(ctx, site, text)
+		}
 		v.a.mu.Lock()
 		defer v.a.mu.Unlock()
 		t.speaking = false
@@ -230,7 +238,7 @@ func (t *voiceTurn) speak(m codexMessage, text string) bool {
 			return
 		}
 		t.playing = newAgentID()
-		v.p.emit("audio_output", result{"id": t.playing, "audio": base64.StdEncoding.EncodeToString(audio), "format": "pcm", "isVoiceMode": true})
+		v.p.emit("audio_output", result{"id": t.playing, "audio": base64.StdEncoding.EncodeToString(audio), "format": format, "isVoiceMode": true})
 		t.run.toolReply(m, result{"success": true}, "")
 	}()
 	return true

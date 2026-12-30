@@ -23,6 +23,9 @@ import (
 type result = map[string]any
 
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) == 1 && args[0] == "__tts" {
+		return daemon.ServeTTS()
+	}
 	if len(args) > 0 && args[0] == "relay" {
 		return relay.Run(ctx, args[1:], stdout, stderr)
 	}
