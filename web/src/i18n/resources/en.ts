@@ -3070,7 +3070,6 @@ export const en = {
       },
       theme: {
         title: "Theme",
-        accessibilityLabel: "Theme: {{value}}",
         options: {
           light: "Light",
           dark: "Dark",
@@ -3078,6 +3077,7 @@ export const en = {
           midnight: "Midnight",
           claude: "Claude",
           ghostty: "Ghostty",
+          nikus: "Nikus",
           pureBlack: "Pure black",
           auto: "System",
         },

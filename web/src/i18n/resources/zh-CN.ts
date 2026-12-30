@@ -3009,7 +3009,6 @@ export const zhCN: TranslationResources = {
       },
       theme: {
         title: "主题",
-        accessibilityLabel: "主题：{{value}}",
         options: {
           light: "Light",
           dark: "Dark",
@@ -3017,6 +3016,7 @@ export const zhCN: TranslationResources = {
           midnight: "Midnight",
           claude: "Claude",
           ghostty: "Ghostty",
+          nikus: "Nikus",
           pureBlack: "纯黑",
           auto: "系统",
         },

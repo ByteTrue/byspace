@@ -46,9 +46,11 @@ test("an offline save failure restores the previous width in place and allows re
   const wide = group.getByRole("radio", { name: "Wide" });
   const full = group.getByRole("radio", { name: "Full" });
   const syntax = page.getByText("Syntax", { exact: true });
-  const theme = page.getByLabel("Theme: Dark", { exact: true });
+  const theme = page
+    .getByRole("radiogroup", { name: "Theme", exact: true })
+    .getByRole("radio", { name: "Dark", exact: true });
   await expect(full).toBeChecked();
-  await expect(theme).toBeVisible();
+  await expect(theme).toBeChecked();
   await group.scrollIntoViewIfNeeded();
   const before = await syntax.boundingBox();
   await page.context().setOffline(true);
@@ -71,7 +73,7 @@ test("an offline save failure restores the previous width in place and allows re
     await wide.click();
     await expect(alert).toBeVisible();
     await expect(full).toBeChecked();
-    await expect(theme).toBeVisible();
+    await expect(theme).toBeChecked();
     await page.screenshot({ path: testInfo.outputPath("offline-error.png") });
     expect(await syntax.boundingBox()).toEqual(before);
   } finally {
@@ -86,7 +88,7 @@ test("an offline save failure restores the previous width in place and allows re
   await page.context().setOffline(false);
   await page.reload();
   await expect(wide).toBeChecked();
-  await expect(theme).toBeVisible();
+  await expect(theme).toBeChecked();
 });
 
 test("resizes the conversation and composer without losing a draft or place in history", async ({

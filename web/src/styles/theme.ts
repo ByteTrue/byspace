@@ -465,16 +465,15 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
 // Dark tint definitions
 // ---------------------------------------------------------------------------
 
-// BySpace (default) — shadcn/ui `neutral` dark. The sidebar (#171717) is lighter than the
-// workspace card (#0a0a0a), as in shadcn's inset sidebar; borders are white at 10% and 15%.
+// BySpace neutral dark uses the same three surface steps for System and explicit Dark.
 const byspaceDarkColors = buildDarkSemanticColors({
-  surface0: "#0a0a0a",
-  surface1: "#171717",
+  surface0: "#171717",
+  surface1: "#1f1f1f",
   surface2: "#262626",
   surface3: "#333333",
   surface4: "#404040",
   surfaceDiffEmpty: "#0a0a0a",
-  surfaceSidebar: "#171717",
+  surfaceSidebar: "#0a0a0a",
   foregroundMuted: "#a1a1a1",
   foregroundExtraMuted: "#737373",
   border: "rgba(255, 255, 255, 0.1)",
@@ -739,6 +738,31 @@ const pureBlackDarkColors = buildDarkSemanticColors({
   terminalBrightBlack: "#8a8a8a",
 });
 
+// Nikus uses warm charcoal surfaces, cream text and a muted gold accent.
+const nikusDarkColors = buildDarkSemanticColors({
+  surface0: "#222222",
+  surface1: "#262626",
+  surface2: "#2f2e2c",
+  surface3: "#42403c",
+  surface4: "#58554f",
+  surfaceDiffEmpty: "#222222",
+  surfaceSidebar: "#222222",
+  foreground: "#dad7cb",
+  foregroundMuted: "#9b968c",
+  foregroundExtraMuted: "#75716a",
+  border: "rgba(218, 215, 203, 0.14)",
+  borderAccent: "rgba(218, 215, 203, 0.22)",
+  accent: "#e1cd81",
+  accentBright: "#ecdca0",
+  accentForeground: "#1e1d1b",
+  destructive: "#ef8b80",
+  terminalBlack: "#1b1b19",
+  terminalBrightBlack: "#4e4c47",
+  ring: "#9b968c",
+});
+
+export const darkNikusTheme = buildDarkTheme(nikusDarkColors);
+
 export const darkPureBlackTheme = buildDarkTheme(pureBlackDarkColors);
 
 // shadcn/ui shadow-xs, shadow-md, shadow-lg (first layer of each).
@@ -779,67 +803,19 @@ export function buildLightTheme(semanticColors: ReturnType<typeof buildLightSema
 export const lightTheme = buildLightTheme(lightSemanticColors);
 
 export const THEME_OPTIONS = [
-  {
-    name: "light",
-    group: "primary",
-    theme: lightTheme,
-    swatch: "#ffffff",
-  },
-  {
-    name: "dark",
-    group: "primary",
-    theme: darkTheme,
-    swatch: "#171717",
-  },
-  { name: "auto", group: "primary" },
-  {
-    name: "zinc",
-    group: "variant",
-    theme: darkZincTheme,
-    swatch: "#808080",
-  },
-  {
-    name: "midnight",
-    group: "variant",
-    theme: darkMidnightTheme,
-    swatch: "#4A6BA8",
-  },
-  {
-    name: "claude",
-    group: "variant",
-    theme: darkClaudeTheme,
-    swatch: "#D97757",
-  },
-  {
-    name: "ghostty",
-    group: "variant",
-    theme: darkGhosttyTheme,
-    swatch: "#8caaee",
-  },
-  {
-    name: "pureBlack",
-    group: "variant",
-    theme: darkPureBlackTheme,
-    swatch: "#000000",
-  },
+  { name: "light", theme: lightTheme },
+  { name: "dark", theme: darkTheme },
+  { name: "auto" },
+  { name: "zinc", theme: darkZincTheme },
+  { name: "midnight", theme: darkMidnightTheme },
+  { name: "claude", theme: darkClaudeTheme },
+  { name: "ghostty", theme: darkGhosttyTheme },
+  { name: "nikus", theme: darkNikusTheme },
+  { name: "pureBlack", theme: darkPureBlackTheme },
 ] as const;
 
 export type ThemePreference = (typeof THEME_OPTIONS)[number]["name"];
-export type ThemeName = Exclude<ThemePreference, "auto">;
-type ConcreteThemeOption = Exclude<(typeof THEME_OPTIONS)[number], { name: "auto" }>;
-export type Theme = ConcreteThemeOption["theme"];
-
-const CONCRETE_THEME_OPTIONS = THEME_OPTIONS.filter(
-  (option): option is ConcreteThemeOption => option.name !== "auto",
-);
-
-type ThemeSwatches = {
-  [Name in ThemeName]: Extract<ConcreteThemeOption, { name: Name }>["swatch"];
-};
-
-export const THEME_SWATCHES = Object.fromEntries(
-  CONCRETE_THEME_OPTIONS.map((option) => [option.name, option.swatch]),
-) as ThemeSwatches;
+export type Theme = Exclude<(typeof THEME_OPTIONS)[number], { name: "auto" }>["theme"];
 
 export function getNextThemePreference(current: ThemePreference): ThemePreference {
   const currentIndex = THEME_OPTIONS.findIndex((option) => option.name === current);

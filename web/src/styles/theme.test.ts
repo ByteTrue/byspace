@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  darkNikusTheme,
   darkPureBlackTheme,
   darkTheme,
   FONT_SIZE,
@@ -35,10 +36,25 @@ describe("Theme catalog", () => {
       "midnight",
       "claude",
       "ghostty",
+      "nikus",
       "pureBlack",
     ]);
     expect(getNextThemePreference("dark")).toBe("auto");
     expect(getNextThemePreference("pureBlack")).toBe("light");
+  });
+});
+
+describe("Nikus theme", () => {
+  it("uses warm charcoal, cream and muted gold for its surfaces and text", () => {
+    expect(darkNikusTheme.colors).toMatchObject({
+      surface0: "#222222",
+      surfaceSidebar: "#222222",
+      surface1: "#262626",
+      foreground: "#dad7cb",
+      foregroundMuted: "#9b968c",
+      accent: "#e1cd81",
+      accentForeground: "#1e1d1b",
+    });
   });
 });
 
@@ -105,7 +121,7 @@ function flatten(rgba: string, surface: string): string {
 
 describe("text contrast", () => {
   it("keeps muted text at 4.5:1 or better on every surface it sits on", () => {
-    for (const theme of [lightTheme, darkTheme]) {
+    for (const theme of [lightTheme, darkTheme, darkNikusTheme]) {
       const { foregroundMuted, surface0, surface2, surfaceSidebar } = theme.colors;
       for (const surface of [surface0, surface2, surfaceSidebar]) {
         expect(contrastRatio(foregroundMuted, surface)).toBeGreaterThanOrEqual(4.5);
@@ -114,7 +130,7 @@ describe("text contrast", () => {
   });
 
   it("keeps destructive button text at 4.5:1 or better on its tinted fill", () => {
-    for (const theme of [lightTheme, darkTheme]) {
+    for (const theme of [lightTheme, darkTheme, darkNikusTheme]) {
       const { destructiveSoft, destructiveSoftForeground, surface0 } = theme.colors;
       const fill = flatten(destructiveSoft, surface0);
       expect(contrastRatio(destructiveSoftForeground, fill)).toBeGreaterThanOrEqual(4.5);
@@ -137,10 +153,11 @@ describe("shadcn/ui neutral palette", () => {
     });
   });
 
-  it("maps the dark neutral tokens with the inset sidebar lighter than the workspace", () => {
+  it("maps the dark neutral tokens from sidebar to workspace to raised surfaces", () => {
     expect(darkTheme.colors).toMatchObject({
-      surface0: "#0a0a0a",
-      surfaceSidebar: "#171717",
+      surface0: "#171717",
+      surface1: "#1f1f1f",
+      surfaceSidebar: "#0a0a0a",
       foreground: "#fafafa",
       foregroundMuted: "#a1a1a1",
       border: "rgba(255, 255, 255, 0.1)",
