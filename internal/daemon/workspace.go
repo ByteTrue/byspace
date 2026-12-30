@@ -40,6 +40,11 @@ func (d *directoryTx) loadWorkspace(id string) (result, error) {
 }
 
 func (d *directoryTx) storeWorkspace(w result, archive any) error {
+	if archive != nil {
+		if e := d.suspendAgents(w); e != nil {
+			return e
+		}
+	}
 	d.head++
 	w["syncSeq"] = d.head
 	w["updatedAt"] = nowISO()

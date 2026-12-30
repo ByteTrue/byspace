@@ -20,7 +20,7 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 	default:
 		return false
 	}
-	if !a.caller(p).can("daemon.read") || r.Provider != "" && r.Provider != "codex" {
+	if !a.caller(p).can("daemon.read") || r.Provider != "" && !a.codexInstance(r.Provider) {
 		p.emit("rpc_error", result{"requestId": r.RequestID, "requestType": r.Type, "code": "permission_denied", "error": "Provider unavailable"})
 		return true
 	}
@@ -49,7 +49,7 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 		case "list_provider_modes_request":
 			out["modes"] = codexModes
 		case "get_providers_snapshot_request", "refresh_providers_snapshot_request":
-			out = result{"entries": []result{entry}, "generatedAt": now}
+			out = result{"entries": a.instanceEntries(entry, models), "generatedAt": now}
 			if r.Cwd != "" {
 				out["cwd"] = r.Cwd
 			}
