@@ -42,3 +42,17 @@ Prefer `.web.*`, `.native.*`, and `.electron.*` (`PASEO_WEB_PLATFORM=electron`) 
 ## Writing docs
 
 Code, types, and tests are the source of truth; default to zero edits in `docs/`. Put only un-encodable gotchas, philosophy, and runbooks in `docs/` — no code mirrors, file catalogs, user tutorials (`public-docs/`), or QA artifacts (`.artifacts/`). Delete stale paragraphs instead of expanding them; integrate, never append; one fact, one doc. Load `writing` before editing any doc.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are GitHub issues in `ByteTrue/byspace`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the five existing default Matt triage labels. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout: root `GLOSSARY.md` and `docs/adr/`, with existing PASEO product glossary as reference. See `docs/agents/domain.md`.
