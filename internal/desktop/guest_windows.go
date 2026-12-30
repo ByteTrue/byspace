@@ -28,7 +28,7 @@ type nativeGuest struct {
 	ready                          chan error
 	origin                         string
 	visible, closed                bool
-	generation                     uint64
+	generation, navigationID       uint64
 }
 
 var unavailable = errors.New("Visible test page unavailable")
@@ -155,10 +155,22 @@ func (g *nativeGuest) start(a *webObject) {
 		g.fail("Navigation outside the approved test site blocked")
 		return
 	}
+	// NavigationStarting and NavigationCompleted expose the same 64-bit ID.
+	g.navigationID = 0
+	a.call(9, uintptr(unsafe.Pointer(&g.navigationID)))
 	g.emit("did-start-loading", nil)
 }
 func (g *nativeGuest) finish(a *webObject) {
+	var id uint64
+	if a.call(5, uintptr(unsafe.Pointer(&id))) == nil && g.navigationID != 0 && g.navigationID != id {
+		return
+	}
 	if a.number(3) != 1 {
+		const operationCanceled = 14 // COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
+		if a.number(4) == operationCanceled {
+			g.emit("load-cancelled", nil)
+			return
+		}
 		g.fail("Page failed to load")
 		return
 	}

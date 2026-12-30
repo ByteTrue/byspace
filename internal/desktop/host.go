@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
@@ -55,6 +56,7 @@ type Host struct {
 }
 
 type Window struct {
+	promptLocale   atomic.Pointer[promptText]
 	outputClosed   bool
 	Browser        BrowserSurface
 	ConfirmBrowser func(string) bool

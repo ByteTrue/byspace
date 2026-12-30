@@ -36,7 +36,7 @@
       const id = ++seq;
       pending.set(id, { resolve, reject });
       try {
-        sendNative(JSON.stringify({ id, command, args }));
+        sendNative(JSON.stringify({ id, command, args, language: document.documentElement?.lang }));
       } catch (e) {
         pending.delete(id);
         reject(e);
@@ -220,6 +220,7 @@
   on("guest", ({ webContentsId, event, ...detail }) => {
     const entry = guests.get(webContentsId);
     if (!entry) return;
+    if (event === "load-cancelled") return entry.emit("did-stop-loading", {});
     Object.assign(entry.state, detail);
     entry.emit(event, detail);
   });

@@ -84,9 +84,10 @@ func (w *Window) browserTool(ctx context.Context, c *websocket.Conn, session str
 	if e != nil || err != nil || testOrigin(raw) == "" || u.RawQuery != "" || u.Fragment != "" {
 		return
 	}
-	prompt := fmt.Sprintf("Agent %s requests %s %s\nWorkspace %s · %s · tab %s\n%s\nAllow once only on your own marked test page without sensitive data?", r.AgentID, r.Command, r.Ref, r.WorkspaceID, tab.slug, tab.BrowserID, raw)
+	text := w.prompts()
+	prompt := fmt.Sprintf("Agent %s · %s %s\n%s · %s · %s\n%s\n%s", r.AgentID, r.Command, r.Ref, r.WorkspaceID, tab.slug, tab.BrowserID, raw, text.consent)
 	if r.Command == "browser_fill" {
-		prompt += fmt.Sprintf("\nTest input: %q", r.Value)
+		prompt += fmt.Sprintf("\n%s: %q", text.input, r.Value)
 	}
 	if !w.ConfirmBrowser(prompt) || ctx.Err() != nil || !reply(fields{"ready": true}) {
 		return

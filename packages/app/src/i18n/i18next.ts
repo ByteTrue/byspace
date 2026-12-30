@@ -33,6 +33,12 @@ const bundledTranslations: BackendModule = {
 
 const i18n = createInstance();
 
+if (typeof document !== "undefined") {
+  i18n.on("languageChanged", (language) => {
+    document.documentElement.lang = language;
+  });
+}
+
 observeI18nInit(
   i18n
     .use(bundledTranslations)

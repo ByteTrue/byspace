@@ -108,19 +108,25 @@ func (s *shell) open(project string, target fields) {
 	v.session = s.host.Window(func(data any) { post(win, fields{"event": "local-daemon-transport-event", "value": data}) })
 	v.session.Browser = newBrowser(win)
 	v.session.ConfirmBrowser = func(message string) bool {
-		return s.confirm(win, "BySpace · Workspace browser", message, "Allow once", "Cancel")
+		t := v.session.prompts()
+		return s.confirm(win, "BySpace · "+t.browser, message, t.allow, t.cancel)
 	}
 	v.session.ConfirmUpdate = func(version string) bool {
-		return s.confirm(win, "BySpace", "Install BySpace "+version+" and restart?", "Install", "Cancel")
+		t := v.session.prompts()
+		return s.confirm(win, "BySpace", fmt.Sprintf(t.update, version), t.install, t.cancel)
 	}
 	v.session.ConfirmFile = func(name string) bool {
 		if !localPath(name) {
 			return false
 		}
 		info, err := os.Lstat(name)
-		return err == nil && info.Mode().IsRegular() && s.confirm(win, "Attach file", name, "Attach", "Cancel")
+		t := v.session.prompts()
+		return err == nil && info.Mode().IsRegular() && s.confirm(win, t.file, name, t.attach, t.cancel)
 	}
-	v.session.ConfirmSSH = func(endpoint string) bool { return s.confirm(win, "BySpace SSH", endpoint, "Connect", "Cancel") }
+	v.session.ConfirmSSH = func(endpoint string) bool {
+		t := v.session.prompts()
+		return s.confirm(win, "BySpace SSH", endpoint, t.connect, t.cancel)
+	}
 	s.windows.Store(win.ID(), v)
 	win.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
 		details := e.Context().DropTargetDetails()
@@ -183,14 +189,16 @@ func (s *shell) handle(win application.Window, raw string, origin *application.O
 		return
 	}
 	var req struct {
-		ID      int
-		Command string
-		Args    json.RawMessage
+		Language string
+		ID       int
+		Command  string
+		Args     json.RawMessage
 	}
 	if json.Unmarshal([]byte(raw), &req) != nil || req.ID <= 0 {
 		return
 	}
 	v := val.(*view)
+	v.session.setLanguage(req.Language)
 	result, err := s.invoke(win, v, origin, req.Command, req.Args)
 	reply := fields{"id": req.ID, "value": result}
 	if err != nil {
@@ -283,7 +291,7 @@ func (s *shell) invoke(win application.Window, v *view, origin *application.Orig
 			a.OkLabel = "OK"
 		}
 		if a.CancelLabel == "" {
-			a.CancelLabel = "Cancel"
+			a.CancelLabel = v.session.prompts().cancel
 		}
 		return s.confirm(win, a.Title, a.Message, a.OkLabel, a.CancelLabel), nil
 	case "openUrl":
@@ -291,7 +299,8 @@ func (s *shell) invoke(win application.Window, v *view, origin *application.Orig
 		if err != nil || u.User != nil || u.Hostname() == "" || u.Scheme != "https" && u.Scheme != "http" {
 			return nil, errors.New("Unsupported external URL")
 		}
-		if s.confirm(win, "BySpace", a.URL, "Open", "Cancel") {
+		t := v.session.prompts()
+		if s.confirm(win, "BySpace", a.URL, t.open, t.cancel) {
 			return nil, s.app.Browser.OpenURL(a.URL)
 		}
 	default:

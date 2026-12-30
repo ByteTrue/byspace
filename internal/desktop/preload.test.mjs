@@ -138,6 +138,15 @@ test("only a mounted workspace guest receives its native events and navigation",
   window.__byspaceReply({ event: "guest", value: state });
   assert.equal(view.getURL(), state.url);
   assert.equal(view.canGoBack(), true);
+  const events = [];
+  view.addEventListener("did-stop-loading", () => events.push("stopped"));
+  view.addEventListener("did-fail-load", ({ errorCode }) => events.push(errorCode));
+  window.__byspaceReply({ event: "guest", value: { ...state, event: "load-cancelled" } });
+  window.__byspaceReply({
+    event: "guest",
+    value: { ...state, event: "did-fail-load", errorCode: -2 },
+  });
+  assert.deepEqual(events, ["stopped", -2]);
   view.isConnected = false;
   const closing = bridge.unregisterWorkspaceBrowser("one");
   frames.shift()();
@@ -287,3 +296,17 @@ test(
     }
   },
 );
+
+test("desktop prompts follow the active renderer language without changing URL text", async () => {
+  const { window, messages } = render("http://wails.localhost", true);
+  for (const lang of ["zh-CN", "en"]) {
+    window.document.documentElement = { lang };
+    const url = "http://127.0.0.1:3456/Local";
+    const opening = window.paseoDesktop.opener.openUrl(url);
+    const request = messages.at(-1);
+    assert.equal(request.language, lang);
+    assert.equal(request.args.url, url);
+    window.__byspaceReply({ id: request.id });
+    await opening;
+  }
+});

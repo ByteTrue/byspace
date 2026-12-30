@@ -160,7 +160,7 @@ func (w *Window) guest(ctx context.Context, cmd string, raw json.RawMessage) (an
 		}
 		if origin != t.origin {
 			g.Unlock()
-			yes := w.ConfirmBrowser("Open your own local test site in this workspace?\n" + origin)
+			yes := w.ConfirmBrowser(w.prompts().visit + "\n" + origin)
 			g.Lock()
 			if !yes || g.tabs[id] != t || !t.visible {
 				return nil, errors.New("Navigation cancelled")

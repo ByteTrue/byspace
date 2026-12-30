@@ -50,12 +50,14 @@ static void changed(WebKitWebView *v, WebKitLoadEvent state, gpointer data) {
     int back = webkit_web_view_can_go_back(v), forward = webkit_web_view_can_go_forward(v);
     switch (state) {
     case WEBKIT_LOAD_STARTED:
+        g_object_set_data(G_OBJECT(v), "bs-load-failed", NULL);
         bsEvent((uintptr_t)data, "did-start-loading", NULL, 0, 0);
         break;
     case WEBKIT_LOAD_COMMITTED:
         bsEvent((uintptr_t)data, "did-navigate", uri, back, forward);
         break;
     case WEBKIT_LOAD_FINISHED:
+        if (g_object_get_data(G_OBJECT(v), "bs-load-failed")) break;
         bsEvent((uintptr_t)data, "dom-ready", NULL, 0, 0);
         bsEvent((uintptr_t)data, "did-stop-loading", uri, back, forward);
         break;
@@ -63,7 +65,10 @@ static void changed(WebKitWebView *v, WebKitLoadEvent state, gpointer data) {
     }
 }
 static gboolean failed(WebKitWebView *v, WebKitLoadEvent state, const char *uri, GError *error, gpointer data) {
-    bsEvent((uintptr_t)data, "did-fail-load", NULL, 0, 0);
+    // WebKit always emits FINISHED after load-failed, even on cancellation.
+    g_object_set_data(G_OBJECT(v), "bs-load-failed", GINT_TO_POINTER(1));
+    gboolean cancelled = g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED);
+    bsEvent((uintptr_t)data, cancelled ? "load-cancelled" : "did-fail-load", NULL, 0, 0);
     return TRUE;
 }
 static void title(WebKitWebView *v, GParamSpec *spec, gpointer data) {
