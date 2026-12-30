@@ -77,7 +77,7 @@ func validProviderPatch(id string, cfg result) bool {
 			}
 			for _, x := range array(v) {
 				m := object(x)
-				if str(m["id"]) == "" || str(m["label"]) == "" {
+				if !validModelOption(m, true) {
 					return false
 				}
 			}
@@ -179,4 +179,44 @@ func registeredProvider(id string) bool {
 }
 func optionalProvider(id string) bool {
 	return slices.ContainsFunc(providerTools, func(t providerTool) bool { return t.id == id && t.optional })
+}
+
+func validModelOption(v result, model bool) bool {
+	if str(v["id"]) == "" || str(v["label"]) == "" {
+		return false
+	}
+	for k, value := range v {
+		switch k {
+		case "isDefault", "isSelectable", "legacy":
+			if _, ok := value.(bool); !ok {
+				return false
+			}
+		case "description", "defaultThinkingOptionId":
+			if _, ok := value.(string); !ok {
+				return false
+			}
+		case "thinkingOptions":
+			if !model || array(value) == nil {
+				return false
+			}
+			for _, raw := range array(value) {
+				if !validModelOption(object(raw), false) {
+					return false
+				}
+			}
+		case "contextWindowMaxTokens":
+			if _, ok := value.(float64); !ok {
+				return false
+			}
+		case "aliases":
+			if !stringList(value) {
+				return false
+			}
+		case "metadata":
+			if object(value) == nil {
+				return false
+			}
+		}
+	}
+	return true
 }
