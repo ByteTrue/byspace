@@ -130,7 +130,138 @@
     }
     return resolved;
   }
+  // The Expo element is only an anchor. The actual guest is a sibling
+  // WebView2 controller with no preload, host objects or web messages.
+  const guests = new Map();
+  let guestSequence = 0;
+  let tail = Promise.resolve();
+  function sendGuest(command, args) {
+    const ordered = tail.then(() => invoke("guest." + command, args));
+    tail = ordered.catch(() => {});
+    return ordered;
+  }
+  function prepareGuest(element) {
+    const id = ++guestSequence;
+    const state = { url: element.src || "about:blank", back: false, forward: false };
+    const command = (name, args) => sendGuest(name, { ...args, webContentsId: id });
+    const emit = (event, detail) => element.dispatchEvent(Object.assign(new Event(event), detail));
+    const failure = (error) =>
+      emit("did-fail-load", { errorDescription: error.message, errorCode: -2 });
+    const entry = {
+      command,
+      state,
+      emit,
+      close: () => {
+        if (!guests.delete(id)) return;
+        return command("close").catch(failure);
+      },
+    };
+    guests.set(id, entry);
+    Object.assign(element, {
+      getWebContentsId: () => id,
+      getURL: () => state.url,
+      canGoBack: () => state.back,
+      canGoForward: () => state.forward,
+      loadURL: (url) => command("navigate", { url }),
+      goBack: () => command("back").catch(failure),
+      goForward: () => command("forward").catch(failure),
+      reload: () => command("reload").catch(failure),
+      stop: () => command("stop").catch(failure),
+    });
+    let previous;
+    function layout() {
+      if (!element.isConnected) {
+        void entry.close();
+        return;
+      }
+      if (!entry.started) {
+        entry.started = true;
+        emit("did-attach");
+      }
+      if (entry.ready) {
+        const surface = element.parentElement;
+        const r = surface.getBoundingClientRect();
+        const px = (n) => Math.round(n * window.devicePixelRatio);
+        const visible =
+          !document.hidden &&
+          surface.style.pointerEvents === "auto" &&
+          r.right > r.left &&
+          r.bottom > r.top &&
+          element.contains(
+            document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2),
+          );
+        const bounds = visible
+          ? { left: px(r.left), top: px(r.top), right: px(r.right), bottom: px(r.bottom) }
+          : {};
+        const next = JSON.stringify(bounds);
+        if (previous !== next) {
+          previous = next;
+          void command("bounds", bounds)
+            .then(() => {
+              if (visible && !entry.initialized) {
+                entry.initialized = true;
+                if (state.url !== "about:blank") return element.loadURL(state.url);
+              }
+              return undefined;
+            })
+            .catch(failure);
+        }
+      }
+      window.requestAnimationFrame(layout);
+    }
+    window.requestAnimationFrame(layout);
+  }
+  on("guest", ({ webContentsId, event, ...detail }) => {
+    const entry = guests.get(webContentsId);
+    if (!entry) return;
+    Object.assign(entry.state, detail);
+    entry.emit(event, detail);
+  });
+  on("guest-shortcut", ({ webContentsId, action: shortcut }) => {
+    const browserId = guests.get(webContentsId)?.browserId;
+    if (!browserId) return;
+    const newTab = shortcut === "new-tab";
+    window.__byspaceReply({
+      event: newTab ? "browser-new-tab-request" : "browser-shortcut",
+      value: newTab
+        ? { sourceBrowserId: browserId, url: "about:blank" }
+        : { browserId, action: shortcut },
+    });
+  });
+  const forBrowser = (browserId) => {
+    const entry = [...guests.values()].find((v) => v.browserId === browserId && v.ready);
+    if (!entry) throw new Error("Browser tab is unavailable");
+    return entry;
+  };
+  const browser = {
+    profilePartition: "persist:byspace-browser",
+    listProfiles: action("browser.listProfiles"),
+    createProfile: action("browser.createProfile"),
+    renameProfile: action("browser.renameProfile"),
+    removeProfile: action("browser.removeProfile"),
+    clearProfile: action("browser.clearProfile"),
+    prepareGuest,
+    registerAttachedBrowser: async (input) => {
+      const entry = guests.get(input.webContentsId);
+      if (!entry) throw new Error("Browser closed");
+      entry.browserId = input.browserId;
+      await sendGuest("attach", input);
+      entry.ready = true;
+    },
+    unregisterWorkspaceBrowser: async (id) => {
+      await Promise.all(
+        [...guests.values()]
+          .filter((entry) => entry.browserId === id)
+          .map((entry) => entry.close()),
+      );
+    },
+    focus: async (id) => forBrowser(id).command("focus"),
+    openDevTools: async (id) => forBrowser(id).command("devtools"),
+    capturePage: async (id) => forBrowser(id).command("capture"),
+    setWorkspaceActiveBrowser: (input) => sendGuest("active", input),
+  };
   window.paseoDesktop = {
+    browser,
     webUtils: { prepareDrop, getPathForFile: (file) => droppedPaths.get(file) ?? "" },
     platform: "win32",
     windowChromeMode: "custom-windows",

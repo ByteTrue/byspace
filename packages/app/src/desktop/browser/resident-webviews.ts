@@ -33,6 +33,7 @@ interface BrowserWebviewIdentity {
 }
 
 export interface BrowserWebviewProfileHost {
+  prepareGuest?: (element: HTMLElement) => void;
   readonly profilePartition?: string;
   registerAttachedBrowser(input: DesktopAttachedBrowserRegistration): Promise<void>;
 }
@@ -392,6 +393,7 @@ export function prepareBrowserWebview(
     },
     browser,
   );
+  browser.prepareGuest?.(webview);
 }
 
 export function getResidentBrowserWebviewPartition(webview: HTMLElement): string | null {

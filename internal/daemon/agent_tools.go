@@ -13,6 +13,10 @@ type sessionTool struct {
 }
 
 var sessionTools = map[string]sessionTool{
+	"browser_snapshot":         {"List opt-in test controls on one visible workspace test tab.", nil, []string{"browserId"}},
+	"browser_screenshot":       {"Request a visible test-page screenshot from the local user.", nil, []string{"browserId"}},
+	"browser_fill":             {"Fill one marked text input on a visible test page.", []string{"ref", "value"}, []string{"browserId"}},
+	"browser_upload":           {"Ask the local user to select a test file in the visible page.", []string{"ref"}, []string{"browserId"}},
 	"list_workspaces":          {"Find existing workspaces on this host.", nil, []string{"query", "projectId", "limit", "includeBackground"}},
 	"list_agents":              {"Find existing agents on this host.", nil, []string{"query", "workspaceId", "limit", "includeBackground", "includeArchived"}},
 	"list_profiles":            {"List configured launch profiles and their notes.", nil, nil},
@@ -98,7 +102,11 @@ func (r *agentRun) permitsTool(name string) bool {
 		}
 	}
 	tool := object(a.clientSettings["tools"])
-	if tool["enabled"] != true || object(tool["groups"])["orchestration"] != true {
+	group := "orchestration"
+	if strings.HasPrefix(name, "browser_") {
+		group = "browser"
+	}
+	if tool["enabled"] != true || object(tool["groups"])[group] != true {
 		return false
 	}
 	for _, id := range []string{"codex", str(r.agent["provider"])} {

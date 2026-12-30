@@ -1590,8 +1590,23 @@ export function BrowserPane({
       cancelElementSelector();
       return;
     }
+    const capture = getDesktopHost()?.browser?.capturePage;
+    if (capture) {
+      void capture(browserIdRef.current)
+        .then(async (data) => {
+          const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+          await navigator.clipboard.write([
+            new ClipboardItem({ "image/png": new Blob([bytes], { type: "image/png" }) }),
+          ]);
+          return toastRef.current?.show(t("workspace.browser.controls.screenshotCopied"), {
+            variant: "success",
+          });
+        })
+        .catch(() => toastRef.current?.error(t("workspace.browser.controls.screenshotFailed")));
+      return;
+    }
     startElementSelector("screenshot");
-  }, [cancelElementSelector, selectorActive, startElementSelector]);
+  }, [cancelElementSelector, selectorActive, startElementSelector, t]);
 
   const handleOpenDevTools = useCallback(() => {
     const currentBrowserId = browserIdRef.current;
