@@ -16,9 +16,11 @@ import {
   openProviderDetail,
   openSettingsHost,
   openSettingsHostSection,
+  selectSettingsHost,
 } from "../support/helpers/settings";
 import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
-import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
+import { daemonWsRoutePattern, wsRoutePatternForPort } from "../support/helpers/daemon-port";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 
 import { seedWorkspace } from "../support/helpers/seed-connection";
 
@@ -103,42 +105,214 @@ const providersForDisplay = [
   },
 ] as const;
 
-test("host quota sources distinguish unsupported and missing and refresh only on request", async ({
+const accessTest = test.extend({
+  e2eWorkerIsolation: ["host-usage-access", { scope: "worker" }],
+});
+
+accessTest(
+  "Host Usage is a separate destination from the Providers list and detail",
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoAppShell(page);
+    await openSettings(page);
+    const serverId = getServerId();
+    await openSettingsHostSection(page, serverId, "providers");
+    await expect(page.getByTestId("providers-section")).toBeVisible();
+    await expect(page.getByTestId("usage-source-omp")).toHaveCount(0);
+    await openProviderDetail(page, "Oh My Pi");
+    await expect(page.getByTestId("usage-source-omp")).toHaveCount(0);
+    await page.getByTestId("provider-detail-back").click();
+    await expect(page.getByTestId("providers-section")).toBeVisible();
+
+    const usage = page.getByTestId("settings-host-section-usage");
+    await usage.focus();
+    await usage.press("Enter");
+    await expect(usage).toHaveAttribute("aria-current", "page");
+    await expect(page).toHaveURL(new RegExp(`/settings/hosts/${serverId}/usage$`));
+    await expect(page.getByTestId("usage-source-omp")).toHaveCount(1);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await expect(page.getByText("Usage", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("usage-source-omp")).toBeVisible();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.getByTestId("settings-host-section-usage")).toBeVisible();
+    await openSettingsHostSection(page, serverId, "usage");
+    await expect(page.getByTestId("usage-source-omp")).toHaveCount(1);
+  },
+);
+
+accessTest(
+  "Host Usage keeps a pending refresh scoped through a Host switch and reconnect",
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const remote = await startIsolatedHostDaemon("usage-settings-b");
+    const local = await installDaemonWebSocketGate(page);
+    const other = await installDaemonWebSocketGate(
+      page,
+      wsRoutePatternForPort(String(remote.port)),
+    );
+    try {
+      await seedVisitHosts(page, remote);
+      await page.reload();
+      await openSettings(page);
+      await openSettingsHostSection(page, getServerId(), "usage");
+      const section = page.getByTestId("host-usage-section");
+      await expect(section).toContainText("Plan usage · Host A");
+      const omp = section.getByTestId("usage-source-omp");
+      const refresh = omp.getByRole("button", { name: "Refresh usage", exact: true });
+      await expect(refresh).toBeEnabled();
+      const held = local.deferServerReplies("provider.usage.list.response");
+      await refresh.click();
+      await expect.poll(held.count).toBe(1);
+
+      await selectSettingsHost(page, remote.serverId);
+      await expect(page).toHaveURL(new RegExp(`/settings/hosts/${remote.serverId}/usage$`));
+      await expect(section).toContainText("Plan usage · Host B");
+      await expect(section.getByText("No usage reports for this Host")).toBeVisible();
+      held.release();
+      await expect(section).not.toContainText("Fixture Plus");
+
+      await other.drop();
+      await expect(section).toContainText("Host is not connected");
+      await expect(section.locator('[data-testid^="usage-source-"]')).toHaveCount(0);
+      other.restore();
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await expect(section.getByText("No usage reports for this Host")).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(section).not.toContainText("Fixture Plus");
+
+      await selectSettingsHost(page, getServerId());
+      await expect(section).toContainText("Plan usage · Host A");
+      await expect(omp).toContainText("Fixture Plus");
+    } finally {
+      await remote.close();
+    }
+  },
+);
+
+accessTest(
+  "Host Usage hides cached reports when a read is denied and supports retry",
+  async ({ page }) => {
+    let denyReads = false;
+    await page.routeWebSocket(daemonWsRoutePattern(), (socket) => {
+      const daemon = socket.connectToServer();
+      socket.onMessage((raw) => {
+        const envelope = JSON.parse(raw.toString());
+        if (denyReads && envelope.message?.type === "provider.usage.list.request") {
+          socket.send(
+            JSON.stringify({
+              type: "session",
+              message: {
+                type: "status",
+                payload: {
+                  requestId: envelope.message.requestId,
+                  status: "error",
+                  error: "Permission denied for provider.usage.list.request",
+                },
+              },
+            }),
+          );
+        } else {
+          daemon.send(raw);
+        }
+      });
+      daemon.onMessage((raw) => socket.send(raw));
+    });
+
+    await gotoAppShell(page);
+    await openSettings(page);
+    await openSettingsHostSection(page, getServerId(), "usage");
+    const omp = page.getByTestId("usage-source-omp");
+    await omp.getByRole("button", { name: "Refresh usage", exact: true }).click();
+    await expect(omp).toContainText("Fixture Plus");
+
+    denyReads = true;
+    await page.getByRole("button", { name: "Refresh reports", exact: true }).click();
+    const alert = page.getByRole("alert").filter({ hasText: "usage reports was denied" });
+    await expect(alert).toBeVisible();
+    await expect(omp).toHaveCount(0);
+    denyReads = false;
+    await alert.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(alert).toHaveCount(0);
+    await expect(omp).toContainText("Fixture Plus");
+  },
+);
+
+test("host quota sources show reported sources and refresh only on request", async ({
   page,
-}) => {
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await gotoAppShell(page);
   await openSettings(page);
   await openSettingsHost(page, getServerId());
-  await openSettingsHostSection(page, getServerId(), "providers");
-  await expect(page.getByTestId("usage-source-claude")).toContainText("No account report");
-  await expect(page.getByTestId("usage-source-codex")).toContainText("No account report");
+  await openSettingsHostSection(page, getServerId(), "usage");
   const omp = page.getByTestId("usage-source-omp");
   await expect(omp).toContainText("Not refreshed");
   await expect(page.getByTestId("usage-source-muse")).toContainText("Not refreshed");
   await omp.getByRole("button", { name: "Refresh usage", exact: true }).click();
   await expect(omp).toContainText("Fixture Plus");
   await expect(page.getByTestId("usage-source-muse")).toContainText("Not refreshed");
-  await omp.getByRole("switch").click();
-  await expect(omp.getByText("Fixture Plus", { exact: true })).toHaveCount(0);
+  const options = page.getByRole("button", { name: "Usage options", exact: true });
+  await options.click();
+  await page.getByRole("menuitem", { name: /^Sources/ }).press("ArrowRight");
+  await expect(page.getByRole("menuitemcheckbox", { name: /^Claude/ })).toHaveCount(0);
+  await expect(page.getByRole("menuitemcheckbox", { name: /^Cursor/ })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("host-usage-sources-1440.png") });
+  await page.getByRole("menuitemcheckbox", { name: /^Oh My Pi/ }).click();
+  await page.keyboard.press("Escape");
+  await expect(options).toBeFocused();
+  await expect(omp).toHaveCount(0);
   await page.reload();
-  await expect(page.getByTestId("usage-source-omp").getByRole("switch")).not.toBeChecked();
+  await expect(page.getByTestId("usage-source-antigravity")).toBeVisible();
+  await expect(omp).toHaveCount(0);
 });
 
 test("Antigravity quota remains manual-only and renders native grouped limits", async ({
   page,
-}) => {
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await gotoAppShell(page);
   await openSettings(page);
   await openSettingsHost(page, getServerId());
-  await openSettingsHostSection(page, getServerId(), "providers");
+  await openSettingsHostSection(page, getServerId(), "usage");
   const agy = page.getByTestId("usage-source-antigravity");
   await expect(agy).toContainText("Not refreshed");
   await expect(agy.getByText("40%", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Refresh reports", exact: true }).click();
+  await expect(agy).toContainText("Not refreshed");
   await agy.getByRole("button", { name: "Refresh usage", exact: true }).click();
   await expect(agy.getByText("40%", { exact: true })).toBeVisible();
   await expect(agy.getByText("Claude models · Weekly Remaining", { exact: true })).toBeVisible();
-  await expect(agy.getByText("2030-01-06T00:00:00Z", { exact: true })).toBeVisible();
+  await expect(agy.getByText("Resets 2030-01-06T00:00:00Z", { exact: true })).toBeVisible();
   await expect(page.getByTestId("usage-source-muse")).toContainText("Not refreshed");
+  const omp = page.getByTestId("usage-source-omp");
+  await omp.getByRole("button", { name: "Refresh usage", exact: true }).click();
+  await expect(omp).toContainText("37%");
+  await expect(omp.getByRole("button", { name: "Refresh usage", exact: true })).toHaveAttribute(
+    "title",
+    /^Updated /,
+  );
+  await page.screenshot({ path: testInfo.outputPath("host-usage-1440.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(omp).toContainText("37%");
+  await expect(omp.getByText(/^Updated /)).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("host-usage-390.png") });
+
+  const options = page.getByRole("button", { name: "Usage options", exact: true });
+  await options.click();
+  const sheet = page.getByRole("dialog", { name: "Usage options" });
+  await sheet.getByRole("button", { name: /^Sources/ }).click();
+  await page.screenshot({ path: testInfo.outputPath("host-usage-sources-390.png") });
+  await page
+    .getByRole("dialog", { name: "Sources" })
+    .getByRole("checkbox", { name: "Antigravity" })
+    .click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(options).toBeFocused();
+  await expect(agy).toHaveCount(0);
+  await expect(omp).toBeVisible();
 });
 
 test("catalog Antigravity preset refreshes only explicitly through its ACP launch", async ({
@@ -198,9 +372,8 @@ test("catalog Antigravity preset refreshes only explicitly through its ACP launc
     await page.getByRole("textbox", { name: "Search providers" }).fill("Antigravity");
     await page.getByRole("button", { name: "Add Antigravity", exact: true }).click();
     await expect.poll(() => bound).toBe(true);
-    await expect(page.getByRole("button", { name: "Remove Antigravity", exact: true })).toBeVisible(
-      { timeout: 30_000 },
-    );
+    await expect(page.getByTestId("provider-row-agy")).toContainText("Antigravity");
+    await openSettingsHostSection(page, getServerId(), "usage");
     const source = page.getByTestId("usage-source-antigravity");
     await expect(source).toContainText("Not refreshed");
     expect(await calls()).toBe(0);
@@ -250,15 +423,15 @@ for (const provider of providersForDisplay) {
       await gotoAppShell(page);
       await openSettings(page);
       await openSettingsHost(page, getServerId());
-      await openSettingsHostSection(page, getServerId(), "providers");
-      await openProviderDetail(page, provider.title);
-      await page.getByRole("button", { name: "Refresh usage", exact: true }).click();
+      await openSettingsHostSection(page, getServerId(), "usage");
+      const source = page.getByTestId(`usage-source-${provider.id}`);
+      await source.getByRole("button", { name: "Refresh usage", exact: true }).click();
 
-      await expect(page.getByText(provider.tier, { exact: true })).toBeVisible();
+      await expect(source.getByText(provider.tier, { exact: true })).toBeVisible();
       for (const [label, percentage, reset] of provider.rows) {
-        await expect(page.getByText(label, { exact: true })).toBeVisible();
-        await expect(page.getByText(percentage, { exact: true })).toBeVisible();
-        await expect(page.getByText(reset, { exact: true })).toBeVisible();
+        await expect(source.getByText(label, { exact: true })).toBeVisible();
+        await expect(source.getByText(percentage, { exact: true })).toBeVisible();
+        await expect(source.getByText(`Resets ${reset}`, { exact: true })).toBeVisible();
       }
       if (provider.id === "omp") {
         await expect(
@@ -271,7 +444,7 @@ for (const provider of providersForDisplay) {
         fullPage: true,
       });
       await page.setViewportSize({ width: 390, height: 844 });
-      await expect(page.getByText(provider.tier, { exact: true })).toBeVisible();
+      await expect(source.getByText(provider.tier, { exact: true })).toBeVisible();
       await page.screenshot({
         path: testInfo.outputPath(`${provider.id}-native-quota-compact.png`),
         fullPage: true,
@@ -294,25 +467,30 @@ for (const provider of providersForDisplay) {
         await gotoAppShell(page);
         await openSettings(page);
         await openSettingsHost(page, getServerId());
-        await openSettingsHostSection(page, getServerId(), "providers");
-        await openProviderDetail(page, provider.title);
-        await page.getByRole("button", { name: "Refresh usage", exact: true }).click();
+        await openSettingsHostSection(page, getServerId(), "usage");
+        const source = page.getByTestId(`usage-source-${provider.id}`);
+        const refresh = source.getByRole("button", { name: "Refresh usage", exact: true });
+        await refresh.click();
 
-        await expect(page.getByText(provider.tier, { exact: true })).toBeVisible();
+        await expect(source.getByText(provider.tier, { exact: true })).toBeVisible();
 
         await connection.patchDaemonConfig({ providers: { [provider.id]: { failUsage: true } } });
-        await page.getByTestId("provider-detail-back").click();
-        await openProviderDetail(page, provider.title);
-        await page.getByRole("button", { name: "Refresh usage", exact: true }).click();
+        await refresh.click();
 
-        await expect(page.getByText(provider.tier, { exact: true })).toBeVisible();
+        await expect(source.getByText(provider.tier, { exact: true })).toBeVisible();
         for (const [label, percentage] of provider.rows) {
-          await expect(page.getByText(label, { exact: true })).toBeVisible();
-          await expect(page.getByText(percentage, { exact: true })).toBeVisible();
+          await expect(source.getByText(label, { exact: true })).toBeVisible();
+          await expect(source.getByText(percentage, { exact: true })).toBeVisible();
         }
-        await expect(page.getByText(provider.error, { exact: true })).toBeVisible();
+        await expect(source).toContainText(provider.error);
+        await expect(source).toContainText("Last successful observation");
         await expect(page.locator("body")).not.toContainText("fixture-secret");
         await expect(page.locator("body")).not.toContainText("C:/private/account.json");
+
+        await connection.patchDaemonConfig({ providers: { [provider.id]: { failUsage: false } } });
+        await refresh.click();
+        await expect(source).not.toContainText(provider.error);
+        await expect(source).toContainText(provider.tier);
       } finally {
         await connection.close();
       }

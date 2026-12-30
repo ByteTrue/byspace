@@ -29,6 +29,7 @@ import {
   Cpu,
   Crown,
   GitBranch,
+  Gauge,
   Smartphone,
   Globe,
   Sparkles,
@@ -110,6 +111,7 @@ import {
   HostProvidersPage,
   HostTerminalsPage,
   HostToolsPage,
+  HostUsagePage,
   HostMcpHubPage,
   HostWorkspacesPage,
 } from "@/settings/host-page";
@@ -177,6 +179,7 @@ const HOST_SECTION_ITEMS: HostSectionItem[] = [
   { id: "chief", labelKey: "settings.hostSections.chief", icon: Crown },
   { id: "projects", labelKey: "settings.hostSections.projects", icon: FolderGit2 },
   { id: "workspaces", labelKey: "settings.hostSections.workspaces", icon: GitBranch },
+  { id: "usage", labelKey: "usage.title", icon: Gauge },
   { id: "terminals", labelKey: "settings.hostSections.terminals", icon: SquareTerminal },
   { id: "devices", labelKey: "settings.hostSections.devices", icon: Smartphone },
   { id: "mcp-server", labelKey: "settings.hostSections.mcpServer", icon: Cable },
@@ -203,6 +206,8 @@ function renderHostSettingsContent(view: Extract<SettingsView, { kind: "host" }>
       return <ProjectsScreen serverId={view.serverId} />;
     case "workspaces":
       return <HostWorkspacesPage serverId={view.serverId} />;
+    case "usage":
+      return <HostUsagePage key={view.serverId} serverId={view.serverId} />;
     case "terminals":
       return <HostTerminalsPage serverId={view.serverId} />;
     case "devices":

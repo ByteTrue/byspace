@@ -12,7 +12,7 @@ import { RestartRecoverySection } from "@/settings/restart-recovery-section";
 import { IdleRuntimeCleanupSection } from "@/settings/idle-runtime-cleanup-section";
 import { McpHubSettings } from "@/mcp-hub/settings";
 import { McpServerSettings } from "@/mcp-server/settings-page";
-import { ProviderAccountUsage } from "@/provider-settings/account-usage";
+import { HostUsageSection } from "@/provider-settings/host-usage-section";
 import {
   ProviderList,
   ProviderRefreshButton,
@@ -524,7 +524,21 @@ export function HostProvidersPage({ serverId, selectedProviderId }: HostProvider
           onSelectProvider={openProvider}
         />
       </SettingsSection>
-      {!selectedProviderId && <ProviderAccountUsage serverId={serverId} />}
+    </div>
+  );
+}
+
+export function HostUsagePage({ serverId }: { serverId: string }) {
+  const host = useHostProfile(serverId);
+
+  if (!host) {
+    return <HostNotFound />;
+  }
+
+  return (
+    <div className="flex flex-col">
+      <HostConnectionError serverId={serverId} />
+      <HostUsageSection serverId={serverId} hostLabel={host.label} />
     </div>
   );
 }

@@ -26,7 +26,6 @@ import { ProviderModels } from "./provider-models";
 import { CodexEditor, useCodexSetup } from "./codex-setup";
 import { CodexVariables } from "./codex-variables";
 import { ProviderInstallationSection } from "../installation/section";
-import { ProviderAccountUsage } from "../account-usage";
 import { ProviderNotice } from "./provider-notice";
 import { ProviderRefreshButton, useCheckedLabel, type ProviderRefresh } from "./provider-refresh";
 
@@ -260,7 +259,6 @@ function ProviderDetailContent({
         provider={entry.provider}
         enabled={canInspect}
       />
-      <ProviderAccountUsage serverId={serverId} provider={entry.provider} />
 
       {sections.models ? (
         <ProviderModels

@@ -61,9 +61,13 @@ export function useUsageView(serverId: string, agentId?: string) {
     scoped.map((report) => visibilityOptions(serverId, report.id)),
   );
   const ranks = new Map(order.map((id, index) => [id, index]));
-  const visible = scoped.filter(
-    (report, index) => visibility[index].isSuccess && !visibility[index].data?.includes(report.id),
-  );
+  const sources = scoped.map((report, index) => ({
+    report,
+    canShow: report.status !== "missing" && report.status !== "unsupported",
+    ready: visibility[index].isSuccess,
+    visible: visibility[index].isSuccess && !visibility[index].data?.includes(report.id),
+  }));
+  const visible = sources.filter((source) => source.visible).map((source) => source.report);
   visible.sort(
     (a, b) =>
       (ranks.get(a.id) ?? Infinity) - (ranks.get(b.id) ?? Infinity) ||
@@ -109,22 +113,23 @@ export function useUsageView(serverId: string, agentId?: string) {
     mutationKey: ["usage-refresh", serverId, epoch, agentId],
     mutationFn: async (target: string | null) => {
       if (!connection) throw new Error("Host disconnected");
-      const sources = new Set(
+      const refreshSources = new Set(
         cards
           .filter((c) => c.canRefresh && (target === null || target === c.report.sourceId))
           .map((c) => c.report.sourceId),
       );
       const outcomes = await Promise.allSettled(
-        [...sources].map((sourceId) =>
+        [...refreshSources].map((sourceId) =>
           refreshAccountUsage({ queryClient, connection, serverId, sourceId, epoch }),
         ),
       );
-      if (outcomes.some((result) => result.status === "rejected"))
-        throw new Error("Usage refresh failed");
+      const failure = outcomes.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
     },
   });
   return {
     cards,
+    sources,
     query,
     connected,
     refresh,
