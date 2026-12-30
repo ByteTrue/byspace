@@ -2146,8 +2146,8 @@ export const ja: TranslationResources = {
         getQrCode: "リレーを有効にして QR コードを取得",
       },
       docker: {
-        run: "パスワードを自分で設定して実行",
-        connect: "そのパスワードで「{{label}}」を使用",
+        run: "ローカルイメージをビルドして実行",
+        connect: "使い切りの招待で「{{label}}」を使用",
         guide: "ガイド",
       },
       desktop: {

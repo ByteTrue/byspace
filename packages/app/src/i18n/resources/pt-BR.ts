@@ -2142,8 +2142,8 @@ export const ptBR: TranslationResources = {
         getQrCode: "Ative o relay para obter um QR code",
       },
       docker: {
-        run: "Defina sua própria senha e execute",
-        connect: "Use “{{label}}” com essa senha",
+        run: "Crie a imagem local e execute",
+        connect: "Use “{{label}}” com um convite de uso único",
         guide: "Guia",
       },
       desktop: {

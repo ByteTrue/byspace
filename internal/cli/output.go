@@ -13,6 +13,7 @@ const usage = `BySpace
   byspace daemon start [--timeout seconds]   Start from persistent configuration
   byspace daemon run                         Run in foreground with deployment overrides
   byspace daemon status                      Show live and configured settings
+  byspace daemon health                      Fail unless the local worker responds
   byspace daemon config get [path]
   byspace daemon config set <path> <value> [--string]
   byspace daemon config unset <path>

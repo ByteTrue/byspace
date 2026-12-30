@@ -1,6 +1,6 @@
 ---
 title: Docker
-description: Run the Paseo daemon and bundled web UI with the official Docker image.
+description: Run BySpace and its embedded Web client on a local Docker host.
 nav: Docker
 order: 61
 category: Server
@@ -8,167 +8,88 @@ category: Server
 
 # Docker
 
-The official Paseo Docker image runs the daemon and serves the bundled browser UI from the same HTTP origin. Use it on servers, dev boxes, NAS devices, and homelab hosts where you want Paseo running without the desktop app.
+[Build the local image](../../docker/README.md) first. The image runs the
+BySpace Daemon in the foreground as UID and GID 10001. It includes the Web
+client. A fresh installation starts with Web enabled and Relay disabled.
 
-Docker images follow the stable Paseo release cadence. `ghcr.io/getpaseo/paseo:latest` points at the latest stable release, not an arbitrary `main` build.
-
-```bash
-docker run -d --name paseo \
-  -p 6767:6767 \
-  -e PASEO_PASSWORD=change-me \
-  -v "$PWD/paseo-home:/home/paseo" \
-  -v "$PWD:/workspace" \
-  ghcr.io/getpaseo/paseo:latest
+```sh
+docker run --pull=never -d --name byspace \
+  -p 127.0.0.1:6867:6867 \
+  -v byspace-home:/home/byspace \
+  byspace:local
 ```
 
-Then open:
+Alternatively, from the repository root, run the Compose example. Choose one
+method so that only one container uses the port. The Compose project manages
+its own named volume.
 
-```text
-http://localhost:6767
+```sh
+docker compose -f docker/docker-compose.example.yml up -d --wait
 ```
 
-If you set `PASEO_PASSWORD`, enter that same password when adding the direct daemon connection in the web UI, mobile app, or CLI.
+## First login
 
-## What the image includes
+Open http://localhost:6867 on the Docker host. The page is public to clients
+that can reach this port. Control requires authorization even on localhost.
+In a private terminal on the host, issue a one-time invitation for your own
+browser.
 
-The official image:
-
-- Installs the Paseo daemon and CLI
-- Serves the bundled web UI with `PASEO_WEB_UI_ENABLED=true`
-- Listens on `0.0.0.0:6767` inside the container
-- Stores daemon state under `/home/paseo/.paseo`
-- Runs the daemon and launched agents as the non-root `paseo` user (uid/gid `1000:1000`)
-
-The base image does not bundle agent CLIs such as Claude Code, Codex, OpenCode, GitHub Copilot, Pi, or Muse Code. Add the agents you use in a child image.
-
-Host-side CLI commands must target the container explicitly over TCP and pass `PASEO_PASSWORD` when a password is set, for example `PASEO_PASSWORD=change-me paseo --host 127.0.0.1:6767 project ls`. Without an endpoint selector, the CLI looks for a local home supervisor. Container environment variables act as deployment overrides that worker restarts preserve; your container manager owns full supervisor replacement.
-
-## Docker Compose
-
-```yaml
-services:
-  paseo:
-    image: ghcr.io/getpaseo/paseo:latest
-    container_name: paseo
-    restart: unless-stopped
-    ports:
-      - "6767:6767"
-    environment:
-      PASEO_PASSWORD: "change-me"
-      # PASEO_HOSTNAMES: "paseo.example.com,.lan"
-    volumes:
-      - ./paseo-home:/home/paseo
-      - ./workspace:/workspace
+```sh
+docker exec byspace byspace access invite --add-device owner
 ```
 
-Start the service:
+For Compose, replace `docker exec byspace` in this guide with
+`docker compose -f docker/docker-compose.example.yml exec byspace`.
 
-```bash
-docker compose up -d
+Select **Direct connection** and the URI option. Enter
+`tcp://localhost:6867?invite=TOKEN` with the returned token. Keep the token
+private. On later visits the browser reuses its valid device authorization.
+Use `byspace access ls` inside the container to review devices and
+`byspace access revoke DEVICE_ID` to revoke a device.
+
+## Health and settings
+
+```sh
+docker ps --filter name=byspace
+docker logs byspace
+docker exec byspace byspace daemon status
+docker exec byspace byspace daemon config get
 ```
 
-## Install agent CLIs
+Docker checks the local Daemon worker through private IPC. On the host,
+`http://localhost:6867/api/health` also checks the published HTTP path.
+The status command reports active settings. The config command reports saved
+settings.
 
-Create a child image for the providers you want available:
+- The image sets `BYSPACE_LISTEN=0.0.0.0:6867` inside the container. Other
+  containers on the same network may reach it. Use a trusted private network.
+- The example publishes only to host loopback. With Compose, set
+  `BYSPACE_HOST_PORT` to change the host port. Use the same host port in the
+  browser and invitation URI. Publishing a port never grants access.
+- To disable Web persistently, run the commands below. Health and local
+  management remain available when the page returns 404.
 
-```Dockerfile
-FROM ghcr.io/getpaseo/paseo:latest
-
-USER root
-RUN npm install -g @openai/codex @anthropic-ai/claude-code opencode-ai
+```sh
+docker exec byspace byspace daemon config set features.webUi.enabled false
+docker restart byspace
 ```
 
-Build the image:
+With Compose use `docker compose -f docker/docker-compose.example.yml restart byspace`.
+To enable Web again, save `true` and restart. For a single deployment, add
+`-e BYSPACE_WEB_UI_ENABLED=false` to Docker run before the image name or set
+the equivalent Compose environment entry. Explicit deployment variables override
+saved values without rewriting them. Remove the override and recreate the
+container to restore the saved setting.
 
-```bash
-docker build -t paseo-with-agents .
-```
+## Storage and tools
 
-Then set `image: paseo-with-agents` in your Compose file.
+Stop the container normally before backing up or replacing it. Reuse the same
+volume to retain the Daemon identity, authorizations and configuration. Keep the
+entire volume private. Never mount an existing Paseo installation. If a volume
+is unreadable or has a newer incompatible schema, inspect the error and use a
+compatible version or a known-good backup. Keep the original data intact.
 
-Leave the child image user as `root`. The base entrypoint uses `root` only for first-run mounted-volume setup, then drops the daemon and launched agents to the non-root `paseo` user.
-
-Authenticate agents either by passing provider environment variables (such as `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`) or by running each provider login flow inside the container:
-
-```bash
-docker exec -it --user paseo paseo codex
-docker exec -it --user paseo paseo claude
-```
-
-Agent credentials persist in `/home/paseo`.
-
-## Volumes
-
-Mount two paths for most deployments:
-
-| Mount         | Purpose                                                                                   |
-| ------------- | ----------------------------------------------------------------------------------------- |
-| `/home/paseo` | Paseo state under `.paseo` plus agent configuration and credentials (`.codex`, `.claude`) |
-| `/workspace`  | Repositories and files that Paseo and launched agents can read and write                  |
-
-On Linux, the built-in `paseo` user runs as uid/gid `1000:1000`. Make mounted directories writable by `1000:1000`, or run the container with Docker's `--user` flag or Compose `user:` option to match your host uid/gid.
-
-## Reverse proxy
-
-Forward normal HTTP traffic and WebSocket upgrades to the container.
-
-### Caddy
-
-```caddy
-paseo.example.com {
-  reverse_proxy 127.0.0.1:6767
-}
-```
-
-### Nginx
-
-```nginx
-server {
-    listen 443 ssl;
-    server_name paseo.example.com;
-
-    ssl_certificate     /etc/letsencrypt/live/paseo.example.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/paseo.example.com/privkey.pem;
-
-    client_max_body_size 100m;
-
-    location / {
-        proxy_pass http://127.0.0.1:6767;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Host $http_host;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_buffering off;
-        proxy_read_timeout 3600s;
-        proxy_send_timeout 3600s;
-    }
-}
-```
-
-If you reach Paseo by DNS name, add that host to `PASEO_HOSTNAMES`:
-
-```yaml
-environment:
-  PASEO_HOSTNAMES: "paseo.example.com,.lan"
-```
-
-IP addresses and `localhost` are allowed by default. If your reverse proxy runs in another container rather than on loopback, also set `PASEO_TRUSTED_PROXIES` so the daemon trusts `X-Forwarded-Proto`. See [Self-hosted web UI](/docs/server/web-ui#https-and-tls).
-
-## Security
-
-Set `PASEO_PASSWORD` for any published port or network-reachable deployment. Terminate HTTPS at your reverse proxy for browser access outside localhost.
-
-The static web UI files load without daemon authentication so the login screen can render. The daemon API and WebSocket require the configured password before returning data or accepting commands.
-
-The container is the isolation boundary. Launched agents can read and write whatever you mount into `/workspace` and any credentials you store in `/home/paseo`. Scope both mounts to what the agents should access.
-
-See [Security overview](/docs/security) for the full daemon trust model and [Access & permissions](/docs/server/access-and-permissions) for password and device access controls.
-
-## Troubleshooting
-
-- **The UI loads but cannot connect**: If `PASEO_PASSWORD` is set, enter the same password when adding the direct connection.
-- **403 Host not allowed**: Set `PASEO_HOSTNAMES` to the DNS names you use. See [DNS rebinding protection](/docs/security#dns-rebinding-protection).
-- **Provider not available**: Install that agent CLI in a child image or make sure its binary is on `PATH`.
-- **Permission errors in `/workspace`**: Make the mounted directory writable by uid/gid `1000:1000`, or run the container with your host uid/gid.
-- **Logs**: Run `docker logs paseo`, or inspect `/home/paseo/.paseo/daemon.log` inside the container.
+The base image contains no shell, Node, Bun or agent CLIs. Tools requiring Git,
+a shell, a provider CLI or another runtime need a separately prepared compatible
+image. Only mount project directories you explicitly intend to share. Keep
+credentials and unrelated host files out of the container.

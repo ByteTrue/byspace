@@ -2188,8 +2188,8 @@ export const ar: TranslationResources = {
         getQrCode: "فعّل الترحيل للحصول على رمز QR",
       },
       docker: {
-        run: "عيّن كلمة مرور خاصة بك، ثم شغّل",
-        connect: "استخدم «{{label}}» مع كلمة المرور هذه",
+        run: "أنشئ الصورة المحلية، ثم شغّل",
+        connect: "استخدم «{{label}}» مع دعوة لمرة واحدة",
         guide: "الدليل",
       },
       desktop: {

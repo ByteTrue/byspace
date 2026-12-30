@@ -40,6 +40,8 @@ func Load(home string, deployment bool) (*Live, error) {
 	if !deployment {
 		return l, nil
 	}
+	// Image defaults are weaker than both saved settings and deployment overrides.
+	l.webDefault, _ = boolean(os.Getenv("BYSPACE_CONTAINER"))
 	if address, ok := os.LookupEnv("BYSPACE_LISTEN"); ok {
 		o["daemon.listen"] = address
 	} else if _, ok := d.Get("daemon.listen"); !ok && os.Getenv("PORT") != "" {
@@ -99,7 +101,10 @@ func (l *Live) WebEnabled() bool {
 	if v, ok := l.Overrides["features.webUi.enabled"]; ok {
 		return v == true
 	}
-	v, _ := l.Startup.Get("features.webUi.enabled")
+	v, set := l.Startup.Get("features.webUi.enabled")
+	if !set {
+		return l.webDefault
+	}
 	return v == true
 }
 

@@ -2144,8 +2144,8 @@ export const en = {
         getQrCode: "Enable the relay to get a QR code",
       },
       docker: {
-        run: "Set your own password, then run",
-        connect: "Use {{label}} with that password",
+        run: "Build the local image, then run",
+        connect: "Use {{label}} with a one-time invitation",
         guide: "Guide",
       },
       desktop: {

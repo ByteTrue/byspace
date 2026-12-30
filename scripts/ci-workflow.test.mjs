@@ -489,79 +489,22 @@ test("browser and desktop tests have exclusive, directory-owned suites", () => {
   ]);
 });
 
-test("Docker image installs the daemon closure traced from the lockfile tree", () => {
-  const dockerfile = readFileSync(dockerfilePath, "utf8").replace(/\\\n/g, " ");
-  const stages = dockerfile.split(/^FROM /m).slice(1);
-  const finalStage = stages.at(-1);
-
-  assert.doesNotMatch(dockerfile, /npm install\b/, "no install resolves dependencies afresh");
-  assert.doesNotMatch(dockerfile, /npm pack\b|paseo-packs/, "no workspace tarballs");
-  assert.match(dockerfile, /^RUN .*\bnpm ci\b/m, "dependencies come from package-lock.json");
-  assert.match(
-    dockerfile,
-    /scripts\/trace-daemon\.mjs/,
-    "the closure is traced like the Nix package",
-  );
-  const closureStage = stages.find((stage) => /\bAS closure\b/.test(stage.split("\n", 1)[0]));
-  assert.ok(closureStage, "a closure stage assembles the runtime tree");
-  assert.doesNotMatch(
-    closureStage.split("\n", 1)[0],
-    /--platform=\$BUILDPLATFORM/,
-    "native packages resolve for the target architecture",
-  );
-  assert.doesNotMatch(finalStage, /\bnpm\b/, "the final stage never talks to the npm registry");
-  assert.match(finalStage, /COPY --from=\S+ \/opt\/paseo \/opt\/paseo/);
-  assert.match(finalStage, /\/usr\/local\/bin\/paseo\b/, "paseo is on PATH");
-});
-
-test("Docker checks build every published platform on a native runner without publishing", () => {
+test("Docker checks run on both native Linux architectures without publishing", () => {
   const source = readFileSync(dockerWorkflowPath, "utf8");
-  const jobs = jobBlocks(source);
-  const build = jobs.get("build").join("\n");
-  const publish = jobs.get("publish").join("\n");
-  const platforms = /^  PLATFORMS: (.+)$/m.exec(source)[1].split(",");
-  const targets = [...build.matchAll(/- platform: (\S+)\s+runner: (\S+)/g)];
-  assert.deepEqual(
-    targets.map(([, platform]) => platform),
-    platforms,
-  );
-  for (const [, platform, runner] of targets) {
-    assert.equal(runner.endsWith("-arm"), platform === "linux/arm64");
-  }
+  assert.match(source, /^  workflow_dispatch:/m);
+  assert.doesNotMatch(source, /push:|pull_request:|packages: write|docker push|setup-qemu/);
+  assert.match(source, /contents: read/);
+  const build = jobBlocks(source).get("build").join("\n");
   assert.match(build, /runs-on: \$\{\{ matrix.runner \}\}/);
-  assert.match(build, /platforms: \$\{\{ matrix.platform \}\}/);
-  assert.match(build, /fail-fast: false/);
-  assert.match(build, /push: false/);
-  assert.doesNotMatch(build, /setup-qemu|packages: write|push: true/);
-  assert.match(publish, /platforms: \$\{\{ env.PLATFORMS \}\}/);
-  assert.match(publish, /push: true/);
+  assert.match(build, /ubuntu-24\.04, ubuntu-24\.04-arm/);
+  assert.match(build, /docker\/build\.sh/);
+  assert.match(build, /node docker\/smoke\.mjs/);
+  const image = readFileSync(dockerfilePath, "utf8");
+  assert.doesNotMatch(image, /\b(node|npm|bun)\b/);
+  assert.match(image, /^USER [1-9]\d*:/m);
 });
 
-test("Docker packaging runs on main while Nix verifies packaging PRs on Linux", () => {
-  const docker = readFileSync(dockerWorkflowPath, "utf8");
-  const dockerTrigger = docker.split("jobs:", 1)[0];
-  assert.match(dockerTrigger, /push:\s*\n\s+branches: \[main\]/);
-  assert.doesNotMatch(dockerTrigger, /pull_request/);
-  assert.doesNotMatch(docker, /dorny\/paths-filter/);
-  assert.match(
-    docker,
-    /group: docker-\$\{\{ github\.workflow \}\}-\$\{\{ github\.event_name == 'workflow_dispatch' && inputs\.publish == 'true' && format\('publish-\{0\}', inputs\.paseo_version \|\| github\.run_id\) \|\| github\.ref \}\}/,
-    "manual Docker release retries use their own concurrency group so main pushes never cancel them",
-  );
-  assert.equal(
-    cancelsInProgress(dockerWorkflowPath, { ref: "refs/tags/v1.0.0" }),
-    false,
-    "tag publishes finish",
-  );
-  const dispatch = (publish) =>
-    cancelsInProgress(dockerWorkflowPath, {
-      ref: "refs/heads/release/1.0",
-      event: "workflow_dispatch",
-      inputs: { publish },
-    });
-  assert.equal(dispatch("true"), false, "manual publishes finish");
-  assert.equal(dispatch("false"), true, "a newer manual check supersedes the running one");
-
+test("Nix verifies packaging PRs on Linux", () => {
   const nix = readFileSync(nixWorkflowPath, "utf8");
   const nixTrigger = nix.split("jobs:", 1)[0];
   assert.match(nixTrigger, /push:\s*\n\s+branches: \[main\]/);

@@ -40,14 +40,10 @@ export const DOWNLOAD_URL = "https://github.com/ByteTrue/byspace/releases";
 export const DOCKER_GUIDE_URL =
   "https://github.com/ByteTrue/byspace/blob/HEAD/public-docs/server/docker.md";
 
-// A shell reads the angle brackets as redirections, so pasting this without filling in a password
-// starts nothing. A plain example value would publish a daemon anyone could sign in to.
-const DOCKER_COMMAND = `docker run -d --name byspace \\
+const DOCKER_COMMAND = `docker run --pull=never -d --name byspace \\
   -p 127.0.0.1:6867:6867 \\
-  -e BYSPACE_PASSWORD=<your-password> \\
-  -v "$PWD/byspace-home:/home/byspace" \\
-  -v "$PWD:/workspace" \\
-  byspace:latest`;
+  -v byspace-home:/home/byspace \\
+  byspace:local`;
 
 export type InstallStepDetail =
   /** Text to copy. `copies` is what lands on the clipboard when it is more than what is shown. */

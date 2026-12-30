@@ -70,17 +70,20 @@ describe("install steps", () => {
     expect(copiedText("npm")).toEqual(["byspace daemon start"]);
   });
 
-  it("starts no container until the user replaces the password", () => {
+  it("uses the local Docker image with private storage and only a loopback port", () => {
     const [docker] = copiedText("docker");
-
-    const untouched = runWithFakeDocker(docker);
-    expect(untouched.status).not.toBe(0);
-    expect(untouched.args).toEqual([]);
-
-    const filledIn = runWithFakeDocker(docker.replace("<your-password>", "correct-horse"));
-    expect(filledIn.status).toBe(0);
-    expect(filledIn.args).toContain("BYSPACE_PASSWORD=correct-horse");
-    expect(filledIn.args.at(-1)).toBe("byspace:latest");
+    const { status, args } = runWithFakeDocker(docker);
+    expect(status).toBe(0);
+    expect(args).toContain("--pull=never");
+    expect(args).toContain("127.0.0.1:6867:6867");
+    expect(args).toContain("byspace-home:/home/byspace");
+    expect(args.filter((arg) => arg.includes(":"))).toEqual([
+      "127.0.0.1:6867:6867",
+      "byspace-home:/home/byspace",
+      "byspace:local",
+    ]);
+    expect(args.join(" ")).not.toContain("PASSWORD");
+    expect(args.at(-1)).toBe("byspace:local");
   });
 
   it("downloads on a computer and gives a phone the address to open elsewhere", () => {
