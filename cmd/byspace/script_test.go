@@ -345,3 +345,31 @@ func TestScriptApprovedWorktreeTerminal(t *testing.T) {
 		t.Fatal(result)
 	}
 }
+
+// A caller can wait longer than the owner socket's read timeout. Two bounded
+// peer allocations must still deliver the second allocator's actual error.
+func TestScriptSlowPeerFailure(t *testing.T) {
+	if runtime.GOOS == "windows" || testing.Short() {
+		t.Skip("slow POSIX port allocation fixture")
+	}
+	f := newWorktreeFixture(t)
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	f.write("allocate", fmt.Sprintf("#!/bin/sh\n/bin/sleep 6\nif [ -f attempted ]; then echo invalid; else : > attempted; echo %d; fi\n", port))
+	helper := filepath.Join(f.root, "allocate")
+	if err := os.Chmod(helper, 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.write("byspace.json", fmt.Sprintf(`{"worktree":{"servicePorts":{"portScript":%q}},"scripts":{"api":{"type":"service","command":"exit 1"},"ui":{"type":"service","command":"exit 1"}}}`, helper))
+	f.create(record{"kind": "directory", "path": f.root})
+	f.approve("@port")
+	f.approve("api")
+	out, err := f.cmd("--timeout", "45", "script", "start", "api", "--cwd", f.root).CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "portScript must print one TCP port") {
+		t.Fatalf("missing allocator error: %v %s", err, out)
+	}
+}

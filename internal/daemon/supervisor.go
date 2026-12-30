@@ -101,6 +101,13 @@ func serveOwner(ctx context.Context, ln net.Listener, clients chan<- net.Conn) {
 	}
 }
 
+// Time spent running a command must not consume its reply deadline. A lost
+// reply can leave the caller unsure whether a service was already started.
+func replyToOwner(c net.Conn, data result) {
+	c.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	json.NewEncoder(c).Encode(data)
+}
+
 // Supervise keeps the installation lock across worker replacement. Control
 // requests are serialized so a second client cannot interleave two launches.
 func Supervise(ctx context.Context, home string, deployment bool, ready io.Writer) error {
@@ -172,7 +179,7 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 			if !ok {
 				return errors.New("owner channel closed")
 			}
-			c.SetDeadline(time.Now().Add(10 * time.Second))
+			c.SetReadDeadline(time.Now().Add(10 * time.Second))
 			var req request
 			if err := json.NewDecoder(io.LimitReader(c, 4096)).Decode(&req); err != nil || req.Home != home {
 				c.Close()
@@ -181,7 +188,7 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 			desktopStop := runtime.GOOS == "windows" && req.Action == "desktop-stop"
 			if req.Action == "desktop-stop" || req.Action == "desktop-restart" {
 				if req.PID != os.Getpid() || req.StartedAt != started.Format(time.RFC3339Nano) {
-					json.NewEncoder(c).Encode(result{"error": "DAEMON_CHANGED: instance ownership changed"})
+					replyToOwner(c, result{"error": "DAEMON_CHANGED: instance ownership changed"})
 					c.Close()
 					continue
 				}
@@ -196,7 +203,7 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 				case <-w.done:
 				case <-time.After(5 * time.Second):
 					if req.Action != "stop_force" {
-						json.NewEncoder(c).Encode(result{"error": "STOP_NOT_CONFIRMED: worker still shutting down; use --force to permit cleanup"})
+						replyToOwner(c, result{"error": "STOP_NOT_CONFIRMED: worker still shutting down; use --force to permit cleanup"})
 						c.Close()
 						continue
 					}
@@ -207,7 +214,7 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 				if desktopStop {
 					for _, h := range terminal.Discover(home) {
 						if err := h.Stop(); err != nil {
-							json.NewEncoder(c).Encode(result{"error": "STOP_NOT_CONFIRMED: terminal cleanup incomplete"})
+							replyToOwner(c, result{"error": "STOP_NOT_CONFIRMED: terminal cleanup incomplete"})
 							c.Close()
 							return err
 						}
@@ -220,7 +227,7 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 				var launchErr error
 				data, launchErr = launch()
 				if launchErr != nil {
-					json.NewEncoder(c).Encode(result{"error": "replacement worker did not become ready. See daemon.log"})
+					replyToOwner(c, result{"error": "replacement worker did not become ready. See daemon.log"})
 					c.Close()
 					return launchErr
 				}
@@ -244,7 +251,7 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 			data["serverId"] = serverID
 			data["pid"] = os.Getpid()
 			data["startedAt"] = started
-			json.NewEncoder(c).Encode(data)
+			replyToOwner(c, data)
 			c.Close()
 			if req.Action == "stop" || req.Action == "stop_force" {
 				return nil
