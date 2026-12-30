@@ -255,7 +255,13 @@ func (s *Server) startCheckedProviderSession(launch providers.LaunchConfig, star
 	var sess providers.ManagedSession
 	err := s.runProviderProcess(launch, func(checked providers.LaunchConfig) error {
 		var startErr error
+		if err := s.prepareCodexLaunch(&checked); err != nil {
+			return errCredentialDenied
+		}
 		sess, startErr = start(checked)
+		if startErr != nil && checked.CodexSource == "api_key" {
+			return errCredentialDenied
+		}
 		return startErr
 	})
 	return sess, err

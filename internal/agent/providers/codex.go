@@ -143,6 +143,19 @@ func startCodexSessionWithArgs(cfg LaunchConfig, cmdOverride string, commandArgs
 	}
 	goalsEnabled := codexBinarySupportsGoals(bin, commandArgs...)
 	args := codexAppServerArgs(commandArgs)
+	if cfg.CodexSource != "" && providerEnvironmentValue(cfg.Env, "CODEX_HOME") != "" {
+		args = append(args, "-c", `cli_auth_credentials_store="file"`)
+	}
+	// Select the environment-backed provider before app-server initializes.
+	// Only the environment variable name and public endpoint belong in argv.
+	if cfg.CodexSource == "api_key" && instance != nil {
+		selected, _ := json.Marshal(instance.key)
+		args = append(args, "-c", "model_provider="+string(selected))
+		for _, field := range []string{"name", "base_url", "wire_api", "env_key", "requires_openai_auth"} {
+			value, _ := json.Marshal(instance.definition[field])
+			args = append(args, "-c", "model_providers."+string(selected)+"."+field+"="+string(value))
+		}
+	}
 	if goalsEnabled {
 		args = append(args, "--enable", "goals")
 	}

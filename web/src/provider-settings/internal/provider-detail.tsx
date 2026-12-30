@@ -23,6 +23,8 @@ import { DiagnosticSheet } from "./diagnostic-sheet";
 import { useProviderConfigActions, type ProviderEntry } from "./provider-config";
 import { ProviderControls, ProviderCredentialControl } from "./provider-controls";
 import { ProviderModels } from "./provider-models";
+import { CodexEditor, useCodexSetup } from "./codex-setup";
+import { CodexVariables } from "./codex-variables";
 import { ProviderInstallationSection } from "../installation/section";
 import { ProviderAccountUsage } from "../account-usage";
 import { ProviderNotice } from "./provider-notice";
@@ -178,6 +180,7 @@ function ProviderDetailContent({
 }) {
   const { t } = useTranslation();
   const [diagnosticOpen, setDiagnosticOpen] = useState(false);
+  const codex = useCodexSetup(serverId, entry.provider);
   const { sections, catalogEntry, showError, canManage, canInspect } = useDetailSections(
     serverId,
     entry,
@@ -196,6 +199,14 @@ function ProviderDetailContent({
 
   return (
     <div className="flex flex-col gap-5">
+      {codex ? <CodexEditor key={codex.identity} {...codex} /> : null}
+      {codex ? (
+        <CodexVariables
+          key={"env" + codex.identity}
+          {...codex}
+          disabled={codex.disabled || codex.editing}
+        />
+      ) : null}
       {showError ? (
         <div
           className="rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5"

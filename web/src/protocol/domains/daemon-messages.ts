@@ -21,6 +21,7 @@ import { NotificationPreferencesSchema } from "../notification-preferences.js";
 import { AgentSnapshotPayloadSchema } from "./agent-payloads.js";
 import {
   AgentProfileSchema,
+  CodexSetupSchema,
   DaemonPairingOfferSchema,
   MutableDaemonConfigPatchSchema,
   MutableDaemonConfigSchema,
@@ -111,17 +112,24 @@ export const SetDaemonConfigRequestMessageSchema = z.object({
     .strict()
     .optional(),
   providerCredential: z
-    .object({
-      serverId: z.string(),
-      provider: z.string(),
-      field: z.literal("apiKey"),
-      generation: z.string(),
-      revision: z.string(),
-      present: z.boolean(),
-      kind: z.enum(["set", "clear"]),
-      value: z.string().optional(),
-    })
-    .strict()
+    .union([
+      CodexSetupSchema.extend({
+        value: z.string().optional(),
+        clear: z.boolean().optional(),
+      }).strict(),
+      z
+        .object({
+          serverId: z.string(),
+          provider: z.string(),
+          field: z.literal("apiKey"),
+          generation: z.string(),
+          revision: z.string(),
+          present: z.boolean(),
+          kind: z.enum(["set", "clear"]),
+          value: z.string().optional(),
+        })
+        .strict(),
+    ])
     .optional(),
 });
 

@@ -108,8 +108,18 @@ func (s *Server) saveCheckedConfig(req configWrite, current map[string]any) erro
 }
 
 func (s *Server) protectedProviderPatch(patch map[string]any) bool {
-	for _, key := range []string{"providerCredentials", "providerCredential", "providerRevision", "providerBases", "previousAgentProfiles", "providerEdit"} {
+	for _, key := range []string{"codexSetups", "providerCredentials", "providerCredential", "providerRevision", "providerBases", "previousAgentProfiles", "providerEdit"} {
 		if _, ok := patch[key]; ok {
+			return true
+		}
+	}
+	if patch["providers"] != nil || patch["agents"] != nil || patch["daemon"] != nil {
+		current, err := s.store.LoadDaemonConfigChecked()
+		if err != nil {
+			return true
+		}
+		entries, _ := current["providers"].(map[string]any)
+		if _, found := codexPublicConfig(patch, entries); found {
 			return true
 		}
 	}
@@ -133,7 +143,9 @@ func (s *Server) configForSession(ctx context.Context, sink frameSink) (map[stri
 	if err != nil {
 		return nil, err
 	}
+	cfg, _ = codexPublicConfig(cfg, nil)
 	entries, _ := cfg["providers"].(map[string]any)
+	cfg["codexSetups"] = s.codexViews(ctx, sink, entries)
 	fields := map[string]credentialView{}
 	for id, f := range s.providerCredentials {
 		if entry, _ := entries[id].(map[string]any); entry == nil || entry["extends"] != f.base {
@@ -182,6 +194,10 @@ func (s *Server) changeProviderCredential(ctx context.Context, sink frameSink, r
 		return "", errCredentialDenied
 	}
 	body := frame["providerCredential"]
+	var tag struct{ Mode string }
+	if json.Unmarshal(body, &tag) == nil && tag.Mode != "" {
+		return s.changeCodex(ctx, sink, body)
+	}
 	fields, err := exactObject(body, "serverId", "provider", "field", "kind", "generation", "revision", "present", "value")
 	if err != nil || fields["present"] == nil {
 		return "", errCredentialDenied

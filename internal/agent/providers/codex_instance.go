@@ -20,12 +20,19 @@ type codexInstance struct {
 }
 
 func resolveCodexInstance(cfg LaunchConfig) (*codexInstance, error) {
-	if cfg.Provider == "codex" || cfg.ProviderConfig["extends"] != "codex" {
+	if cfg.CodexSource == "cli_login" || (cfg.CodexSource == "" && (cfg.Provider == "codex" || cfg.ProviderConfig["extends"] != "codex")) {
 		return nil, nil
 	}
 	raw, exists, err := codexConfiguredEnv(cfg.ProviderConfig, "OPENAI_BASE_URL")
 	if err != nil {
 		return nil, err
+	}
+	if cfg.CodexSource == "api_key" {
+		endpoint := providerEnvironmentValue(cfg.Env, "OPENAI_BASE_URL")
+		if endpoint == "" {
+			endpoint = "https://api.openai.com/v1"
+		}
+		raw, exists = endpoint, true
 	}
 	if !exists {
 		return nil, nil
@@ -52,6 +59,9 @@ func resolveCodexInstance(cfg LaunchConfig) (*codexInstance, error) {
 	}
 	parsed.Path, parsed.RawPath = path, ""
 	label, _ := cfg.ProviderConfig["label"].(string)
+	if cfg.CodexSource == "api_key" {
+		label = "OpenAI API key"
+	}
 	instance := &codexInstance{key: codexInstancePrefix + cfg.Provider, definition: map[string]any{
 		"name": label, "base_url": parsed.String(), "wire_api": "responses",
 	}}
@@ -60,7 +70,7 @@ func resolveCodexInstance(cfg LaunchConfig) (*codexInstance, error) {
 		return nil, err
 	}
 	key, _ := configuredKey.(string)
-	if strings.TrimSpace(key) != "" && (cfg.Env == nil || strings.TrimSpace(providerEnvironmentValue(cfg.Env, "OPENAI_API_KEY")) != "") {
+	if cfg.CodexSource == "api_key" || strings.TrimSpace(key) != "" && (cfg.Env == nil || strings.TrimSpace(providerEnvironmentValue(cfg.Env, "OPENAI_API_KEY")) != "") {
 		// Only the reference reaches Codex. An authoritative launch environment
 		// can remove/blank a configured key; ambient keys cannot opt into auth.
 		instance.definition["env_key"] = "OPENAI_API_KEY"

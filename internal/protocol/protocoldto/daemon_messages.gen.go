@@ -305,6 +305,7 @@ type MutableDaemonConfig struct {
 	TerminalDefaultShell  Nullable[string]                                        `json:"terminalDefaultShell,omitzero"`
 	ProviderRevision      *string                                                 `json:"providerRevision,omitempty"`
 	ProviderBases         *[]string                                               `json:"providerBases,omitempty"`
+	CodexSetups           *map[string]MutableDaemonConfigCodexSetupsValue         `json:"codexSetups,omitempty"`
 	ProviderCredentials   *map[string]MutableDaemonConfigProviderCredentialsValue `json:"providerCredentials,omitempty"`
 	ProviderOrder         *[]string                                               `json:"providerOrder,omitempty"`
 	AgentProfiles         *[]AgentProfile                                         `json:"agentProfiles,omitempty"`
@@ -362,6 +363,22 @@ type MutableStructuredGenerationProvider struct {
 	Provider         string  `json:"provider"`
 	Model            *string `json:"model,omitempty"`
 	ThinkingOptionId *string `json:"thinkingOptionId,omitempty"`
+}
+
+type MutableDaemonConfigCodexSetupsValue struct {
+	ServerId   string            `json:"serverId"`
+	Provider   string            `json:"provider"`
+	Generation string            `json:"generation"`
+	Revision   string            `json:"revision"`
+	Present    bool              `json:"present"`
+	Mode       string            `json:"mode"`
+	Path       string            `json:"path"`
+	Share      bool              `json:"share"`
+	Source     string            `json:"source"`
+	BaseUrl    string            `json:"baseUrl"`
+	Variables  map[string]string `json:"variables"`
+	Login      *string           `json:"login,omitempty"`
+	Managed    *string           `json:"managed,omitempty"`
 }
 
 type MutableDaemonConfigProviderCredentialsValue struct {
@@ -627,12 +644,12 @@ type GetDaemonConfigRequestMessage struct {
 }
 
 type SetDaemonConfigRequestMessage struct {
-	Type                  string                                           `json:"type"`
-	RequestId             string                                           `json:"requestId"`
-	Config                MutableDaemonConfigPatch                         `json:"config"`
-	PreviousAgentProfiles *[]AgentProfile                                  `json:"previousAgentProfiles,omitempty"`
-	ProviderEdit          *SetDaemonConfigRequestMessageProviderEdit       `json:"providerEdit,omitempty"`
-	ProviderCredential    *SetDaemonConfigRequestMessageProviderCredential `json:"providerCredential,omitempty"`
+	Type                  string                                     `json:"type"`
+	RequestId             string                                     `json:"requestId"`
+	Config                MutableDaemonConfigPatch                   `json:"config"`
+	PreviousAgentProfiles *[]AgentProfile                            `json:"previousAgentProfiles,omitempty"`
+	ProviderEdit          *SetDaemonConfigRequestMessageProviderEdit `json:"providerEdit,omitempty"`
+	ProviderCredential    any                                        `json:"providerCredential,omitempty"`
 }
 
 type MutableDaemonConfigPatch struct {
@@ -735,7 +752,23 @@ type SetDaemonConfigRequestMessageProviderEdit struct {
 	Id       string `json:"id"`
 }
 
-type SetDaemonConfigRequestMessageProviderCredential struct {
+type SetDaemonConfigRequestMessageProviderCredentialVariant1 struct {
+	ServerId   string            `json:"serverId"`
+	Provider   string            `json:"provider"`
+	Generation string            `json:"generation"`
+	Revision   string            `json:"revision"`
+	Present    bool              `json:"present"`
+	Mode       string            `json:"mode"`
+	Path       string            `json:"path"`
+	Share      bool              `json:"share"`
+	Source     string            `json:"source"`
+	BaseUrl    string            `json:"baseUrl"`
+	Variables  map[string]string `json:"variables"`
+	Value      *string           `json:"value,omitempty"`
+	Clear      *bool             `json:"clear,omitempty"`
+}
+
+type SetDaemonConfigRequestMessageProviderCredentialVariant2 struct {
 	ServerId   string  `json:"serverId"`
 	Provider   string  `json:"provider"`
 	Field      string  `json:"field"`

@@ -30,13 +30,14 @@ export function ProviderControls({ serverId, entry, label, onSetup, onRemoved }:
   const id = entry.provider;
   const preset = getAcpProviderCatalog().find((item) => item.id === id);
   const field = config?.providerCredentials?.[id];
+  const native = config?.codexSetups?.[id];
   const eligible = useMemo(
     () => ({
       check: entry.enabled && !(field?.required && !field.present),
       diagnostics: entry.enabled && entry.status !== "unavailable" && !field,
-      setup: onSetup && (field || preset || entry.status !== "ready"),
+      setup: onSetup && (native || field || preset || entry.status !== "ready"),
     }),
-    [entry, field, onSetup, preset],
+    [entry, field, native, onSetup, preset],
   );
   const openDiagnostic = useCallback(() => setDiagnostic(true), []);
   const closeDiagnostic = useCallback(() => setDiagnostic(false), []);
