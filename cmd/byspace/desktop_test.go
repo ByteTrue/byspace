@@ -1,0 +1,117 @@
+package main_test
+
+import (
+	"encoding/json"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/ByteTrue/byspace/internal/daemon"
+	"github.com/ByteTrue/byspace/internal/desktop"
+)
+
+func TestDesktopOnlyPrivateOwner(t *testing.T) {
+	f, addr := startPrivate(t)
+	status := f.ok("status")
+	id := status["serverId"].(string)
+	if c, err := daemon.DialDesktop(t.Context(), f.home, id+"other"); err == nil {
+		c.Close()
+		t.Fatal("wrong daemon accepted")
+	}
+	c, err := daemon.DialDesktop(t.Context(), f.home, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	send(t, c, hello())
+	data := receive(t, c)["message"].(record)["payload"].(record)
+	if data["serverId"] != id || data["currentAccount"].(record)["id"] != "owner" {
+		t.Fatal(data)
+	}
+	network := socket(t, addr, "")
+	defer network.Close()
+	send(t, network, hello())
+	if got := receive(t, network); got["type"] != "hello.rejected" {
+		t.Fatal(got)
+	}
+}
+
+func TestDesktopLifecycleMatchesOwner(t *testing.T) {
+	f, _ := startPrivate(t)
+	status := f.ok("status")
+	pid, stamp := int(status["pid"].(float64)), status["startedAt"].(string)
+	if err := daemon.StopInstance(t.Context(), f.home, pid, stamp+"stale"); err == nil {
+		t.Fatal("stale identity accepted")
+	}
+	if f.ok("status")["pid"] != status["pid"] {
+		t.Fatal("stopped replacement")
+	}
+	if err := daemon.StopInstance(t.Context(), f.home, pid, stamp); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExpoTransportPerWindow(t *testing.T) {
+	f, _ := startPrivate(t)
+	h, err := desktop.New(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := make(chan any, 4)
+	w := h.Window(func(event any) { events <- event })
+	other := h.Window(func(any) {})
+	call := func(w *desktop.Window, cmd string, args record) (any, error) {
+		b, _ := json.Marshal(args)
+		return w.Invoke(t.Context(), "http://wails.localhost/", "http://wails.localhost/", cmd, b)
+	}
+	raw, err := call(w, "start_desktop_daemon", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := raw.(record)
+	if _, err := call(w, "restart_desktop_daemon", nil); err == nil {
+		t.Fatal("restarted a manual daemon")
+	}
+	if s["ownedByDesktop"] != false {
+		t.Fatal(s)
+	}
+	kind := "socket"
+	if runtime.GOOS == "windows" {
+		kind = "pipe"
+	}
+	args := record{"sessionId": "s1", "target": record{"transportType": kind, "transportPath": s["ownerEndpoint"]}}
+	if _, err := call(w, "open_local_daemon_transport", args); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(other, "send_local_daemon_transport_message", record{"sessionId": "s1", "text": "bad"}); err == nil {
+		t.Fatal("session shared")
+	}
+	text, _ := json.Marshal(hello())
+	if _, err := call(w, "send_local_daemon_transport_message", record{"sessionId": "s1", "text": string(text)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"open", "message"} {
+		select {
+		case e := <-events:
+			data := e.(record)
+			if data["kind"] != kind {
+				t.Fatal(data)
+			}
+			if kind == "message" {
+				var msg record
+				if json.Unmarshal([]byte(data["text"].(string)), &msg) != nil || msg["type"] != "session" {
+					t.Fatal(data)
+				}
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("transport timeout")
+		}
+	}
+	w.Close()
+	if _, err := call(w, "stop_desktop_daemon", record{"reason": "quit"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.ok("status")["localDaemon"] != "running" {
+		t.Fatal("stopped manually started instance")
+	}
+}

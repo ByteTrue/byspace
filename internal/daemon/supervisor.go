@@ -75,9 +75,11 @@ func (w *worker) call(command request) (result, error) {
 }
 
 type request struct {
-	Home   string
-	Action string
-	Access AccessRequest
+	PID       int
+	StartedAt string
+	Home      string
+	Action    string
+	Access    AccessRequest
 }
 
 func serveOwner(ctx context.Context, ln net.Listener, clients chan<- net.Conn) {
@@ -172,6 +174,14 @@ func Supervise(ctx context.Context, home string, deployment bool, ready io.Write
 			if err := json.NewDecoder(io.LimitReader(c, 4096)).Decode(&req); err != nil || req.Home != home {
 				c.Close()
 				continue
+			}
+			if req.Action == "desktop-stop" || req.Action == "desktop-restart" {
+				if req.PID != os.Getpid() || req.StartedAt != started.Format(time.RFC3339Nano) {
+					json.NewEncoder(c).Encode(result{"error": "DAEMON_CHANGED: instance ownership changed"})
+					c.Close()
+					continue
+				}
+				req.Action = strings.TrimPrefix(req.Action, "desktop-")
 			}
 			var data result
 			switch req.Action {

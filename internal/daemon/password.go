@@ -114,7 +114,7 @@ func (a *access) replacePassword(hash string, keep *peer) int {
 	a.password = hash
 	count := 0
 	for p := range a.peers {
-		if p.credential == "" && p != keep {
+		if !p.private && p.credential == "" && p != keep {
 			delete(a.peers, p)
 			p.offer(outbound{closeCode: 4401})
 			count++
@@ -294,7 +294,7 @@ func (a *access) changePassword(p *peer, r AccessRequest) (result, error) {
 	}
 	old := a.data
 	var enrolled any
-	if value == nil && current != "" && p.credential == "" {
+	if !p.private && value == nil && current != "" && p.credential == "" {
 		conflict := errors.New("WOULD_LOCK_OUT_CALLER: a saved sign-in is required before removing the password")
 		if p.proven == nil {
 			return nil, conflict

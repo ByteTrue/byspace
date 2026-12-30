@@ -169,6 +169,9 @@ func reject(ws *websocket.Conn, h hello, reason string) {
 }
 
 func (a *access) connect(w http.ResponseWriter, r *http.Request) {
+	a.upgrade(w, r, false)
+}
+func (a *access) upgrade(w http.ResponseWriter, r *http.Request, private bool) {
 	if !websocket.IsWebSocketUpgrade(r) {
 		http.Error(w, "Authentication required", 401)
 		return
@@ -200,11 +203,14 @@ func (a *access) connect(w http.ResponseWriter, r *http.Request) {
 		reject(ws, h, "incompatible_protocol")
 		return
 	}
+	if private {
+		h.Device = nil
+	}
 	if h.Auth != nil && h.Auth.Kind != "password" || h.Device != nil && !a.prove(ws, h) {
 		reject(ws, h, "invalid_credential")
 		return
 	}
-	p, reason := a.admit(ws, h, upgrade)
+	p, reason := a.admit(ws, h, upgrade, private)
 	if reason != "" {
 		reject(ws, h, reason)
 		return
@@ -212,12 +218,14 @@ func (a *access) connect(w http.ResponseWriter, r *http.Request) {
 	a.serve(p)
 }
 
-func (a *access) admit(ws *websocket.Conn, h hello, upgrade string) (*peer, string) {
+func (a *access) admit(ws *websocket.Conn, h hello, upgrade string, private bool) (*peer, string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var cred credential
 	var reason string
-	if h.Invite != nil {
+	if private {
+		cred.AccountID = "owner"
+	} else if h.Invite != nil {
 		cred, reason = a.redeem(h)
 	} else if cred, reason = a.stored(h); cred.ID == "" && reason == "" {
 		cred, reason = a.withPassword(sourceIP(ws.RemoteAddr().String()), upgrade, h)
@@ -229,7 +237,7 @@ func (a *access) admit(ws *websocket.Conn, h hello, upgrade string) (*peer, stri
 		return nil, "auth_required"
 	}
 	p := &peer{
-		id: "session_" + rand.Text(), connected: time.Now().UTC(),
+		private: private, id: "session_" + rand.Text(), connected: time.Now().UTC(),
 		info: h.ClientInfo, version: h.AppVersion, clientType: h.ClientType,
 		ceiling: h.SessionPermissions, account: cred.AccountID, credential: cred.ID,
 		events: map[string][]string{}, subscriptions: map[string]string{},

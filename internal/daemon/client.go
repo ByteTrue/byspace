@@ -175,6 +175,9 @@ func Start(ctx context.Context, home string) (result, error) {
 			return nil, fmt.Errorf("DAEMON_START_FAILED: %v. Logs: %s", err, log.Name())
 		case <-ticker.C:
 			if status, err := call(ctx, home, "status"); err == nil && status != nil {
+				if status["pid"] != float64(cmd.Process.Pid) {
+					return launchResult(home, status, "already_running"), nil
+				}
 				return launchResult(home, status, "started"), nil
 			}
 		}
@@ -182,7 +185,7 @@ func Start(ctx context.Context, home string) (result, error) {
 }
 
 func launchResult(home string, status result, action string) result {
-	return result{"home": home, "action": action, "pid": status["pid"], "listen": status["listen"], "logPath": filepath.Join(home, "daemon.log")}
+	return result{"home": home, "action": action, "pid": status["pid"], "startedAt": status["startedAt"], "listen": status["listen"], "logPath": filepath.Join(home, "daemon.log")}
 }
 
 func Reload(ctx context.Context, home string, saved bool) (result, error) {
@@ -214,4 +217,19 @@ func Restart(ctx context.Context, home string) (result, error) {
 		return nil, errors.New("DAEMON_NOT_RUNNING: daemon not running")
 	}
 	return data, nil
+}
+
+// StopInstance verifies the captured identity within the supervisor's
+// serialized control loop, including when a new instance won a restart race.
+func StopInstance(ctx context.Context, home string, pid int, startedAt string) error {
+	_, err := exchange(ctx, request{Home: home, Action: "desktop-stop", PID: pid, StartedAt: startedAt})
+	return err
+}
+
+func RestartInstance(ctx context.Context, home string, pid int, startedAt string) error {
+	data, err := exchange(ctx, request{Home: home, Action: "desktop-restart", PID: pid, StartedAt: startedAt})
+	if err == nil && data == nil {
+		return errors.New("DAEMON_NOT_RUNNING: daemon not running")
+	}
+	return err
 }
