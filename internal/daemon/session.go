@@ -66,6 +66,9 @@ func (a *access) serverInfo(p *peer) result {
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,
 		"features": result{
+			"selectiveAgentTimeline": true, "agentTurnIdentity": true,
+			"creationLifecycle": true, "agentRequestReceipts": true, "workspaceRequestReceipts": true,
+			"providersSnapshot": true, "providersSnapshotCwd": true, "providerInstallation": true,
 			"workspaceArchiveList": true, "workspaceArchiveUndo": true, "workspaceRecovery": true, "workspaceArchiveWarnings": true,
 			"directorySync": true, "workspaceLabels": true, "workspaceMultiplicity": true, "projectlessWorkspaces": true, "workspacePinning": true,
 			"projectGithubClone": true, "stableProjectIdentity": true, "projectAdd": true, "projectList": true, "projectCreateDirectory": true,
@@ -214,7 +217,7 @@ func (a *access) serve(p *peer) {
 			case "ping":
 				p.offer(outbound{frame: result{"type": "pong"}})
 			case "session":
-				if !a.directoryFrame(p, in.Message) {
+				if !a.agentFrame(p, in.Message) && !a.createFrame(p, in.Message) && !a.providerFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
 					var r AccessRequest
 					if json.Unmarshal(in.Message, &r) == nil {
 						a.dispatch(p, r)

@@ -131,6 +131,9 @@ func (a *access) openDatabase() error {
 	if json.Unmarshal(raw, &a.data) != nil || a.data.Version != 1 || len(a.data.Accounts) == 0 || a.data.Accounts[0].ID != "owner" {
 		return errors.New("invalid access data; refusing to reset authorizations")
 	}
+	if _, err = tx.Exec(agentSchema); err != nil {
+		return err
+	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
