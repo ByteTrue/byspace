@@ -218,6 +218,9 @@ func TestSpeechOffline(t *testing.T) {
 	rpc(t, c, record{"type": "dictation_stream_start", "dictationId": "offline", "format": speechPCM}, "dictation_stream_ack")
 	rpc(t, c, record{"type": "dictation_stream_chunk", "dictationId": "offline", "format": speechPCM, "seq": 0, "audio": "AQI="}, "dictation_stream_ack")
 	rpc(t, c, record{"type": "dictation_stream_finish", "dictationId": "offline", "finalSeq": 0}, "dictation_stream_finish_accepted")
+	if out := receive(t, c)["message"].(record); out["type"] != "dictation_stream_partial" || out["payload"].(record)["text"] != "synthetic spoken input" {
+		t.Fatal(out)
+	}
 	if out := receive(t, c)["message"].(record); out["type"] != "dictation_stream_final" || out["payload"].(record)["text"] != "synthetic spoken input" {
 		t.Fatal(out)
 	}
@@ -288,4 +291,47 @@ func TestSpeechCancellation(t *testing.T) {
 		t.Fatal("speech request not cancelled")
 	}
 	rpc(t, c, record{"type": "ping"}, "pong")
+}
+
+func TestSpeechOfflineSegments(t *testing.T) {
+	f, addr := startPrivate(t)
+	provisionSpeechFixtures(t, f)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	other, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	const id = "segments"
+	chunk := func(seq int, pcm string) {
+		t.Helper()
+		rpc(t, c, record{"type": "dictation_stream_chunk", "dictationId": id, "format": speechPCM, "seq": seq, "audio": base64.StdEncoding.EncodeToString([]byte(pcm))}, "dictation_stream_ack")
+	}
+	expect := func(kind, text string) {
+		t.Helper()
+		m := receive(t, c)["message"].(record)
+		v := m["payload"].(record)
+		if m["type"] != "dictation_stream_"+kind || v["dictationId"] != id || v["text"] != text {
+			t.Fatal(m)
+		}
+	}
+	rpc(t, c, record{"type": "dictation_stream_start", "dictationId": id, "format": speechPCM}, "dictation_stream_ack")
+	chunk(1, strings.Repeat("ab", 120000))
+	chunk(1, "cd")
+	chunk(0, strings.Repeat("ab", 120000))
+	expect("partial", "first segment")
+	chunk(2, "cd")
+	rpc(t, c, record{"type": "dictation_stream_finish", "dictationId": id, "finalSeq": 2}, "dictation_stream_finish_accepted")
+	expect("partial", "first segment synthetic spoken input")
+	expect("final", "first segment synthetic spoken input")
+	// A quiet tail must not produce a fabricated transcript.
+	rpc(t, c, record{"type": "dictation_stream_start", "dictationId": id, "format": speechPCM}, "dictation_stream_ack")
+	chunk(0, "\x2b\x01\xd5\xfe") // +299, -299
+	rpc(t, c, record{"type": "dictation_stream_finish", "dictationId": id, "finalSeq": 0}, "dictation_stream_finish_accepted")
+	expect("final", "")
+	// Two individually valid responses exceed the total transcript budget.
+	rpc(t, c, record{"type": "dictation_stream_start", "dictationId": id, "format": speechPCM}, "dictation_stream_ack")
+	chunk(0, strings.Repeat("xx", 240000))
+	expect("partial", strings.Repeat("x", 1<<19))
+	chunk(1, strings.Repeat("xx", 240000))
+	if m := receive(t, c)["message"].(record); m["type"] != "dictation_stream_error" {
+		t.Fatalf("expected transcript limit error, got %v", m["type"])
+	}
+	rpc(t, other, record{"type": "ping"}, "pong")
 }
