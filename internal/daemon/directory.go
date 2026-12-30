@@ -277,8 +277,8 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 	a.publishWorkspaces(d.changes)
 	for _, event := range d.events {
 		for peer := range a.peers {
-			if a.caller(peer).can("workspace.read") && peer.wants("project.update") {
-				peer.emit("project.update", event)
+			if a.caller(peer).can("workspace.read") {
+				peer.emitEvent("project.update", "project.update", event)
 			}
 		}
 	}
