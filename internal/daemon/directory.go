@@ -14,6 +14,7 @@ import (
 )
 
 type directoryRequest struct {
+	BaseRef             string
 	CustomName          json.RawMessage
 	autoMergedURL       string
 	iconSource          avatarSource
@@ -51,9 +52,10 @@ type directoryRequest struct {
 }
 
 var directoryPermissions = map[string]string{
-	"project.remove.request": "workspace.manage",
-	"project.rename.request": "workspace.manage",
-	"project_icon_request":   "workspace.read", "project.icon.get.request": "workspace.read", "project.icon.set.request": "workspace.manage",
+	"workspace.base_branch.set.request": "workspace.manage",
+	"project.remove.request":            "workspace.manage",
+	"project.rename.request":            "workspace.manage",
+	"project_icon_request":              "workspace.read", "project.icon.get.request": "workspace.read", "project.icon.set.request": "workspace.manage",
 	"paseo_worktree_archive_request":         "workspace.manage",
 	"checkout.worktrees.list.request":        "workspace.read",
 	"paseo_worktree_list_request":            "workspace.read",
@@ -288,6 +290,8 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 
 func (d *directoryTx) run(r directoryRequest) (result, error) {
 	switch r.Type {
+	case "workspace.base_branch.set.request":
+		return d.setWorkspaceBase(r)
 	case "project.remove.request":
 		return d.removeProject(r)
 	case "project.rename.request":

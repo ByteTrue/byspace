@@ -56,6 +56,9 @@ func (a *access) commitAgent(s, item result, register bool) error {
 	return a.persistAgent(s, item, register, 0)
 }
 func (a *access) persistAgent(s, item result, register bool, retireFrom int, imported ...historyItem) error {
+	return a.saveAgentState(s, item, register, retireFrom, true, imported...)
+}
+func (a *access) saveAgentState(s, item result, register bool, retireFrom int, notify bool, imported ...historyItem) error {
 	tx, e := a.db.Begin()
 	if e != nil {
 		return e
@@ -92,7 +95,7 @@ func (a *access) persistAgent(s, item result, register bool, retireFrom int, imp
 	}
 	// Only a new attention transition may alert devices. Later timeline
 	// writes and edits can persist the same unread snapshot repeatedly.
-	alert := s["requiresAttention"] == true && s["archivedAt"] == nil && s["background"] != true && w["background"] != true
+	alert := notify && s["requiresAttention"] == true && s["archivedAt"] == nil && s["background"] != true && w["background"] != true
 	if alert && !register {
 		if e = tx.QueryRow(`SELECT json_extract(snapshot,'$.attentionReason') IS NOT ?
    OR json_extract(snapshot,'$.attentionTimestamp') IS NOT ? FROM agents WHERE id=?`, s["attentionReason"], s["attentionTimestamp"], s["id"]).Scan(&alert); e != nil {

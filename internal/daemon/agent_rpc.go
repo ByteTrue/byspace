@@ -111,7 +111,7 @@ func (a *access) agentList(r agentRead) (result, error) {
 	return out, rows.Err()
 }
 func (a *access) agentFrame(p *peer, raw []byte) bool {
-	if a.clearAgentAttention(p, raw) {
+	if a.clearAgentAttention(p, raw) || a.workspaceAttention(p, raw) {
 		return true
 	}
 	var r agentRead
