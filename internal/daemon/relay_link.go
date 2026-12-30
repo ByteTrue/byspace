@@ -54,6 +54,7 @@ func (a *access) applyRelay(caller *peer) {
 		for p := range a.peers {
 			if p.ws.link == old {
 				p.releaseTerminal("")
+				a.releaseServices(p)
 				delete(a.peers, p)
 			}
 		}

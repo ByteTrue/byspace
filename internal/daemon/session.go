@@ -76,6 +76,7 @@ func (a *access) serverInfo(p *peer) result {
 		"permissions": current.Permissions, "currentAccount": current.summary(),
 		"currentCredentialId": credentialID,
 		"features": result{
+			"workspaceScriptTunnels": true, "tunnelProviders": true, "workspaceSetupRun": true, "workspaceSetupObservation": true, "workspaceScriptManagement": true,
 			"agentBackgroundWork": true, "agentBackgroundWorkStop": true, "agentConfigApply": true, "rewind": true, "timelineRewindOperations": true, "providerSwitching": true, "imperativeProviderSwitch": true, "agentHistorySearch": true, "archivedAgentsFilter": true, "unarchiveAgent": true,
 			"timelineFreshnessCheck": true, "agentTimelinePromptIndex": true, "agentForkContext": true, "agentForkContextCursor": true,
 			"agentMessageQueue": true, "nonAgentMessageQueue": true, "selectiveAgentTimeline": true, "agentTurnIdentity": true,
@@ -155,11 +156,15 @@ func (a *access) changed() {
 		}
 		if !ok {
 			p.releaseTerminal("")
+			a.releaseServices(p)
 			delete(a.peers, p)
 			p.offer(outbound{closeCode: 4401})
 			continue
 		}
 		caller := a.caller(p)
+		if !a.canExpose(p) {
+			a.releaseServices(p)
+		}
 		if !caller.can("workspace.read") {
 			p.releaseTerminal("")
 		}
@@ -231,6 +236,7 @@ func (a *access) serve(p *peer) {
 		}
 		p.releaseTerminal("")
 		if a.peers[p] {
+			a.releaseServices(p)
 			delete(a.peers, p)
 			a.clientsChanged()
 		}
@@ -268,7 +274,7 @@ func (a *access) serve(p *peer) {
 			case "ping":
 				p.offer(outbound{frame: result{"type": "pong"}})
 			case "session":
-				if !a.fileFrame(p, in.Message) && !a.terminalFrame(p, in.Message) && !a.agentFrame(p, in.Message) && !a.createFrame(p, in.Message) && !a.providerFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
+				if !a.fileFrame(p, in.Message) && !a.scriptFrame(p, in.Message) && !a.terminalFrame(p, in.Message) && !a.agentFrame(p, in.Message) && !a.createFrame(p, in.Message) && !a.providerFrame(p, in.Message) && !a.directoryFrame(p, in.Message) {
 					var r AccessRequest
 					if json.Unmarshal(in.Message, &r) == nil {
 						a.dispatch(p, r)
@@ -330,6 +336,7 @@ func (a *access) dispatch(p *peer, r AccessRequest) {
 		p.emit(response, result{"requestId": r.RequestID, "evicted": len(targets)})
 		for _, other := range targets {
 			other.releaseTerminal("")
+			a.releaseServices(other)
 			delete(a.peers, other)
 			other.offer(outbound{closeCode: 4401})
 		}

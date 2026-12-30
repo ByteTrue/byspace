@@ -73,6 +73,7 @@ func (d *directoryTx) prepareTreeRemoval(w result, force bool) error {
 	}
 	w["branch"] = nullable(branch)
 	d.treePath = path
+	d.treeID = str(w["id"])
 	// Directory RPCs are serialized by access.mu through this post-commit
 	// step. An undo queued after it must reopen or reconstruct the checkout.
 	d.disposeTree = func() error {

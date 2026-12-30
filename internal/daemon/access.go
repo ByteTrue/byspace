@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -33,9 +34,10 @@ func Preset(role string) []string {
 }
 
 type AccessRequest struct {
-	ForceRefresh bool
-	ReportIDs    []string
-	AgentID      string
+	ScriptName, ScriptAction, WorkspaceID, Cwd string
+	ForceRefresh                               bool
+	ReportIDs                                  []string
+	AgentID                                    string
 	relayChange
 	SessionID                                string
 	ClientSentAt                             *int64
@@ -110,6 +112,12 @@ type accessData struct {
 // worker, access changes and observations are serialized; never publish a
 // change, including consuming an invite, before its durable replacement.
 type access struct {
+	serviceHealth       map[string]string
+	serviceProvider     serviceProvider
+	exposures           map[string]serviceGrant
+	scriptRevision      map[string]string
+	setupCancel         map[string]context.CancelFunc
+	cleaningTree        map[string]bool
 	terminals           map[string]*terminal.Handle
 	usage               map[string]*usageSource
 	sessions            agentSessions
@@ -199,7 +207,9 @@ func (a *access) owner(r AccessRequest) result {
 	before := a.revision
 	var data result
 	var err error
-	if r.Type == "local.password" {
+	if r.Type == "local.script" {
+		data, err = a.localScript(r)
+	} else if r.Type == "local.password" {
 		data, err = a.persistPassword(r.LocalHash, nil)
 	} else if r.Type == "fetch_agents_request" {
 		data, err = a.agentList(agentRead{})

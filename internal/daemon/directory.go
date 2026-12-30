@@ -143,11 +143,15 @@ type directoryTx struct {
 	disposeID   string
 	disposeTree func() error
 	treePath    string
+	treeID      string
 	generation  string
 	head        int64
 }
 
 func (a *access) directory(p *peer, r directoryRequest) (result, error) {
+	if len(a.cleaningTree) > 0 && directoryPermissions[r.Type] == "workspace.manage" {
+		return nil, errors.New("cleanup_in_progress: Wait for worktree cleanup")
+	}
 	if r.Type == "directory_suggestions_request" {
 		if r.Cwd != "" {
 			return a.searchEntries(r), nil
@@ -181,6 +185,7 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
+	createdTree := d.abortTree != nil
 	d.abortTree = nil
 	if d.releaseTreePin != nil {
 		d.releaseTreePin()
@@ -190,12 +195,25 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 	// can contain other active workspaces with independent terminal owners.
 	for _, change := range d.changes {
 		if change["kind"] == "remove" {
-			a.suspendRuntimes(change["id"].(string))
-			a.archiveTerminals(change["id"].(string))
+			id := change["id"].(string)
+			if cancel := a.setupCancel[id]; cancel != nil {
+				cancel()
+			}
+			a.suspendRuntimes(id)
+			a.archiveTerminals(id)
 		}
 	}
 	if d.disposeTree != nil {
-		if err := d.disposeTree(); err != nil {
+		if a.cleaningTree == nil {
+			a.cleaningTree = map[string]bool{}
+		}
+		a.cleaningTree[d.treePath] = true
+		err = a.teardown(p, d.treeID, d.treePath)
+		delete(a.cleaningTree, d.treePath)
+		if err == nil {
+			err = d.disposeTree()
+		}
+		if err != nil {
 			out["directoryLeftBehind"] = result{"path": d.treePath, "reason": err.Error()}
 		} else {
 			out["removedDirectory"] = true
@@ -234,6 +252,23 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 					peer.emit("workspace.label.update", payload)
 				}
 			}
+		}
+	}
+	if createdTree {
+		if w, ok := out["workspace"].(result); ok {
+			id, path := str(w["id"]), str(w["workspaceDirectory"])
+			a.beginSetup(p, id, path)
+			if state := a.lifecycleSnapshot(id, "setup"); state != nil {
+				w["setupStatus"] = state["status"]
+			}
+		}
+	}
+	if w, ok := out["workspace"].(result); ok {
+		a.scriptDescriptor(w)
+	}
+	if entries, ok := out["entries"].([]result); ok && r.Type == "fetch_workspaces_request" {
+		for _, w := range entries {
+			a.scriptDescriptor(w)
 		}
 	}
 	a.publishWorkspaces(d.changes)

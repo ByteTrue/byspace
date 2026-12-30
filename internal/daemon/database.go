@@ -131,6 +131,10 @@ func (a *access) openDatabase() error {
 	if json.Unmarshal(raw, &a.data) != nil || a.data.Version != 1 || len(a.data.Accounts) == 0 || a.data.Accounts[0].ID != "owner" {
 		return errors.New("invalid access data; refusing to reset authorizations")
 	}
+	if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS workspace_lifecycle(workspace TEXT REFERENCES workspaces(id),phase TEXT,state TEXT NOT NULL,PRIMARY KEY(workspace,phase));
+ UPDATE workspace_lifecycle SET state=json_set(state,'$.status','failed','$.error','Interrupted by restart') WHERE json_extract(state,'$.status')='running'`); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(agentSchema + uploadSchema); err != nil {
 		return err
 	}
