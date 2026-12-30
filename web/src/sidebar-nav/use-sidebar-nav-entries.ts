@@ -1,3 +1,4 @@
+import { useProjectPickerHost } from "@/navigation/use-project-picker-host";
 import { useCallback, useMemo } from "react";
 import { usePathname, router } from "@/platform/navigation";
 import {
@@ -82,6 +83,7 @@ export function useSidebarNavMenuEntries(options?: {
   const { t } = useTranslation();
   const pathname = usePathname();
   const openAddProject = useOpenAddProject();
+  const pickerHostId = useProjectPickerHost()?.serverId;
   const setCommandCenterOpen = useKeyboardShortcutsStore((state) => state.setCommandCenterOpen);
 
   const addProjectShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("add-project"));
@@ -97,8 +99,8 @@ export function useSidebarNavMenuEntries(options?: {
       onAddProjectProp();
       return;
     }
-    openAddProject();
-  }, [onAddProjectProp, openAddProject]);
+    openAddProject(pickerHostId);
+  }, [onAddProjectProp, openAddProject, pickerHostId]);
 
   const onSearch = useCallback(() => {
     setCommandCenterOpen(true);
@@ -229,11 +231,10 @@ export function useSidebarHeaderNavEntries(): SidebarNavEntry[] {
   const newWorkspaceShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("new-workspace"));
   const historyShortcut = useShortcutKeys(builtinSidebarNavShortcutAction("history"));
 
-  // Route without a host: the screen resolver owns the initial host. A known route serverId
-  // would bypass that chain, so this entry must not carry the active workspace's host.
+  const pickerHostId = useProjectPickerHost()?.serverId;
   const onNewWorkspace = useCallback(() => {
-    router.push(buildNewWorkspaceRoute());
-  }, []);
+    router.push(buildNewWorkspaceRoute({ serverId: pickerHostId }));
+  }, [pickerHostId]);
 
   const onHistory = useCallback(() => {
     router.push(buildSessionsRoute());

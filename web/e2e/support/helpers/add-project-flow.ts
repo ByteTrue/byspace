@@ -1,3 +1,4 @@
+import { clickTopLevelNavItem } from "./sidebar-chrome";
 import path from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
 
@@ -35,7 +36,7 @@ export async function openAddProjectFlow(
   page: Page,
   options: { expectFocus?: boolean } = {},
 ): Promise<void> {
-  await page.locator('[data-testid="sidebar-add-project"]:visible').click();
+  await clickTopLevelNavItem(page, "sidebar-add-project");
   await expect(addProjectFlow(page)).toBeVisible({ timeout: 30_000 });
   await expectAddProjectTab(page, "existing");
   if (options.expectFocus !== false) {

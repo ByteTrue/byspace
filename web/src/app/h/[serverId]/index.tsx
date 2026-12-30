@@ -1,3 +1,4 @@
+import { HostRouteBootstrapBoundary } from "@/app/host-route-bootstrap-boundary";
 import { Redirect } from "@/platform/navigation";
 import { useHostRouteServerId } from "@/navigation/host-route-context";
 import {
@@ -12,6 +13,14 @@ import {
 } from "@/stores/navigation-active-workspace-store";
 
 export default function HostIndexRoute() {
+  return (
+    <HostRouteBootstrapBoundary>
+      <HostIndex />
+    </HostRouteBootstrapBoundary>
+  );
+}
+
+function HostIndex() {
   const serverId = useHostRouteServerId();
   const workspaceSelection = useLastWorkspaceSelection();
   const isWorkspaceSelectionLoaded = useIsLastWorkspaceSelectionHydrated();
