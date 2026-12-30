@@ -34,10 +34,14 @@ func Preset(role string) []string {
 }
 
 type AccessRequest struct {
-	ScriptName, ScriptAction, WorkspaceID, Cwd string
-	ForceRefresh                               bool
-	ReportIDs                                  []string
-	AgentID                                    string
+	Token                                             string
+	Preferences                                       *pushPreferences
+	Notifications, AppVisible                         bool
+	FocusedAgentID, FocusedTerminalID, LastActivityAt string
+	ScriptName, ScriptAction, WorkspaceID, Cwd        string
+	ForceRefresh                                      bool
+	ReportIDs                                         []string
+	AgentID                                           string
 	relayChange
 	SessionID                                string
 	ClientSentAt                             *int64
@@ -112,6 +116,7 @@ type accessData struct {
 // worker, access changes and observations are serialized; never publish a
 // change, including consuming an invite, before its durable replacement.
 type access struct {
+	pushes              chan pushBatch
 	mcp                 mcpService
 	heartbeatSeq        int
 	heartbeatEpoch      string

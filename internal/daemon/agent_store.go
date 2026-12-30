@@ -79,6 +79,15 @@ func (a *access) persistAgent(s, item result, register bool, retireFrom int, imp
 	if e != nil {
 		return e
 	}
+	// Only a new attention transition may alert devices. Later timeline
+	// writes and edits can persist the same unread snapshot repeatedly.
+	alert := s["requiresAttention"] == true && s["archivedAt"] == nil && s["background"] != true && w["background"] != true
+	if alert && !register {
+		if e = tx.QueryRow(`SELECT json_extract(snapshot,'$.attentionReason') IS NOT ?
+   OR json_extract(snapshot,'$.attentionTimestamp') IS NOT ? FROM agents WHERE id=?`, s["attentionReason"], s["attentionTimestamp"], s["id"]).Scan(&alert); e != nil {
+			return e
+		}
+	}
 	query := "INSERT INTO agents(seq,snapshot,id,workspace) VALUES(?,?,?,?)"
 	if !register {
 		query = "UPDATE agents SET seq=?,snapshot=? WHERE id=? AND workspace=?"
@@ -178,6 +187,9 @@ func (a *access) persistAgent(s, item result, register bool, retireFrom int, imp
 		return e
 	}
 	a.agentChanged(str(s["id"]))
+	if alert {
+		a.agentAttention(s)
+	}
 	if changed {
 		a.publishWorkspaces(d.changes)
 	}

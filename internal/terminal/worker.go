@@ -22,6 +22,7 @@ import (
 )
 
 type Info struct {
+	Activity    *Activity      `json:"activity,omitempty"`
 	PeerPorts   map[string]int `json:"peerPorts,omitempty"`
 	IsScript    bool           `json:"isScript,omitempty"`
 	Port        int            `json:"port,omitempty"`
@@ -49,6 +50,7 @@ type Launch struct {
 	Size    Size
 }
 type Handle struct {
+	updates *json.Decoder
 	exited  chan struct{}
 	done    *scriptResult
 	Info    Info
@@ -57,11 +59,20 @@ type Handle struct {
 	parsed  bool
 }
 
-func (h *Handle) Wait() {
+func (h *Handle) Wait() { h.WaitActivity(nil) }
+func (h *Handle) WaitActivity(onChange func(*Activity)) {
 	if h.done != nil {
 		return
 	}
-	io.Copy(io.Discard, h.monitor)
+	for {
+		var activity *Activity
+		if h.updates.Decode(&activity) != nil {
+			break
+		}
+		if onChange != nil {
+			onChange(activity)
+		}
+	}
 	h.monitor.Close()
 	close(h.exited)
 }
@@ -87,6 +98,19 @@ func (h *Handle) Kill() error {
 		return nil
 	}
 	return h.control("kill")
+}
+
+// A delayed acknowledgement must not clear a newer program status.
+func (h *Handle) Acknowledge() bool {
+	current := h.Info.Activity
+	if current == nil || current.Attention == "" || h.done != nil {
+		return false
+	}
+	if h.control("acknowledge:"+strconv.FormatInt(current.Changed, 10)) != nil {
+		return false
+	}
+	h.Info.Activity = &Activity{State: "idle", Changed: time.Now().UnixMilli()}
+	return true
 }
 
 func (h *Handle) Rename(title string) error {
@@ -149,7 +173,8 @@ func liveWatch(dir string) (*Handle, error) {
 		Parsed  bool
 		Info    Info
 	}
-	if json.NewDecoder(c).Decode(&greeting) != nil || greeting.Version != 1 {
+	h.updates = json.NewDecoder(c)
+	if h.updates.Decode(&greeting) != nil || greeting.Version != 1 {
 		c.Close()
 		return nil, errors.New("unsupported terminal worker")
 	}
@@ -324,12 +349,21 @@ func serve(dir string) error {
 				infoMu.Lock()
 				info := l.Info
 				infoMu.Unlock()
-				enc.Encode(map[string]any{"Version": 1, "Info": info, "Parsed": true})
-				c.SetDeadline(time.Time{})
-				io.Copy(io.Discard, c)
+				screen.watch(c, info)
 			case "kill":
 				enc.Encode(d.kill() == nil)
 			default:
+				if stamp, ok := strings.CutPrefix(action, "acknowledge:"); ok {
+					screen.mu.Lock()
+					activity := screen.activity.current
+					matched := activity != nil && strconv.FormatInt(activity.Changed, 10) == stamp
+					if matched {
+						screen.activity.current = &Activity{State: "idle", Changed: time.Now().UnixMilli()}
+					}
+					screen.mu.Unlock()
+					enc.Encode(matched)
+					return
+				}
 				if n, ok := strings.CutPrefix(action, "attach:"); ok {
 					if count, err := strconv.Atoi(n); err == nil && count >= 0 {
 						screen.attach(c, d, count, false)
