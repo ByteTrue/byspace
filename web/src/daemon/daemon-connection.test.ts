@@ -987,6 +987,7 @@ test("sends new-agent run options when updating schedules", async () => {
   await connectPromise;
 
   const updatePromise = connection.schedules.scheduleUpdate({
+    expectedRevision: "read-revision",
     id: "schedule-1",
     requestId: "request-1",
     newAgentConfig: {
@@ -999,6 +1000,7 @@ test("sends new-agent run options when updating schedules", async () => {
   const request = parseSentFrame(mock.sent[0]);
   expect(request).toEqual({
     type: "schedule.update.request",
+    expectedRevision: "read-revision",
     requestId: "request-1",
     scheduleId: "schedule-1",
     newAgentConfig: {

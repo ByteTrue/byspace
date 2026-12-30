@@ -915,6 +915,7 @@ export interface UpdateScheduleNewAgentConfig {
   cwd?: string;
 }
 export interface UpdateScheduleOptions {
+  expectedRevision: string;
   id: string;
   name?: string | null;
   prompt?: string;
@@ -1550,7 +1551,11 @@ export interface AgentClient {
     predicate: (snapshot: AgentSnapshotPayload) => boolean,
     timeout?: number,
   ): Promise<AgentSnapshotPayload>;
-  waitForFinish(agentId: string, timeout?: number): Promise<WaitForFinishResult>;
+  waitForFinish(
+    agentId: string,
+    timeout?: number,
+    signal?: AbortSignal,
+  ): Promise<WaitForFinishResult>;
 }
 
 export interface WorkspaceGitClient {
@@ -3259,9 +3264,11 @@ class DaemonConnectionImpl
     requestId: string;
     message: SessionInboundMessage;
     timeout?: number;
+    signal?: AbortSignal;
     select: (msg: SessionOutboundMessage) => T | null;
     options?: { skipQueue?: boolean };
   }): Promise<T> {
+    params.signal?.throwIfAborted();
     const timeout = params.timeout ?? DEFAULT_SESSION_RPC_TIMEOUT_MS;
     const { promise, cancel } = this.waitForWithCancel<RpcWaitResult<T>>(
       (msg) => {
@@ -3295,11 +3302,20 @@ class DaemonConnectionImpl
       throw err;
     }
 
-    const result = await promise;
-    if (result.kind === "error") {
-      throw result.error;
+    const signal = params.signal;
+    const abort = () =>
+      cancel(
+        signal?.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"),
+      );
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort, { once: true });
+    try {
+      const result = await promise;
+      if (result.kind === "error") throw result.error;
+      return result.value;
+    } finally {
+      signal?.removeEventListener("abort", abort);
     }
-    return result.value;
   }
 
   private async sendCorrelatedRequest<
@@ -3309,6 +3325,7 @@ class DaemonConnectionImpl
     requestId: string;
     message: SessionInboundMessage;
     timeout?: number;
+    signal?: AbortSignal;
     responseType: TResponseType;
     options?: { skipQueue?: boolean };
     selectPayload?: (payload: CorrelatedResponsePayload<TResponseType>) => TResult | null;
@@ -3317,6 +3334,7 @@ class DaemonConnectionImpl
       requestId: params.requestId,
       message: params.message,
       timeout: params.timeout,
+      signal: params.signal,
       options: params.options,
       select: (msg) => {
         const payload = readCorrelatedResponsePayload(msg, params.responseType);
@@ -7131,7 +7149,11 @@ class DaemonConnectionImpl
     });
   }
 
-  async waitForFinish(agentId: string, timeout = 60000): Promise<WaitForFinishResult> {
+  async waitForFinish(
+    agentId: string,
+    timeout = 60000,
+    signal?: AbortSignal,
+  ): Promise<WaitForFinishResult> {
     const requestId = this.createRequestId();
     const hasTimeout = Number.isFinite(timeout) && timeout > 0;
     const message = SessionInboundMessageSchema.parse({
@@ -7144,6 +7166,7 @@ class DaemonConnectionImpl
       requestId,
       message,
       responseType: "agent.wait_for_finish.response",
+      signal,
       timeout: hasTimeout ? timeout + 5000 : 0,
       options: { skipQueue: true },
     });
@@ -7480,6 +7503,7 @@ class DaemonConnectionImpl
       requestId: options.requestId,
       message: {
         type: "schedule.update.request",
+        expectedRevision: options.expectedRevision,
         scheduleId: options.id,
         ...(options.name !== undefined ? { name: options.name } : {}),
         ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
