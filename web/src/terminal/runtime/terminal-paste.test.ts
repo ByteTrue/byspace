@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { encodeTerminalPaste, pasteTerminalClipboard } from "./terminal-paste";
+import { encodeTerminalPaste } from "./terminal-paste";
 
 describe("terminal paste encoding", () => {
   it("sends pasted text unchanged when bracketed paste mode is off", () => {
@@ -22,27 +22,5 @@ describe("terminal paste encoding", () => {
         bracketedPaste: true,
       }),
     ).toEqual("\x1b[200~echo safe[201~echo unsafe\n\x1b[201~");
-  });
-
-  it("reads clipboard through the explicit paste adapter", async () => {
-    const pasted: string[] = [];
-
-    await pasteTerminalClipboard({
-      clipboard: { readText: async () => "printf one\nprintf two" },
-      terminal: { paste: (text) => pasted.push(text) },
-    });
-
-    expect(pasted).toEqual(["printf one\nprintf two"]);
-  });
-
-  it("does not dispatch terminal input when clipboard is empty", async () => {
-    const pasted: string[] = [];
-
-    await pasteTerminalClipboard({
-      clipboard: { readText: async () => "" },
-      terminal: { paste: (text) => pasted.push(text) },
-    });
-
-    expect(pasted).toEqual([]);
   });
 });

@@ -8,9 +8,17 @@ type ListTerminalsResponse struct {
 }
 
 type TerminalListResponsePayload struct {
-	Cwd       *string                                    `json:"cwd,omitempty"`
-	Terminals []TerminalListResponsePayloadTerminalsItem `json:"terminals"`
-	RequestId string                                     `json:"requestId"`
+	LostTerminals *[]LostTerminal                            `json:"lostTerminals,omitempty"`
+	Cwd           *string                                    `json:"cwd,omitempty"`
+	Terminals     []TerminalListResponsePayloadTerminalsItem `json:"terminals"`
+	RequestId     string                                     `json:"requestId"`
+}
+
+type LostTerminal struct {
+	Id             string `json:"id"`
+	Name           string `json:"name"`
+	WorkspaceId    string `json:"workspaceId"`
+	CleanupPending bool   `json:"cleanupPending"`
 }
 
 type TerminalListResponsePayloadTerminalsItem struct {
@@ -50,8 +58,9 @@ type TerminalsChanged struct {
 }
 
 type TerminalsChangedPayload struct {
-	Cwd       string                                 `json:"cwd"`
-	Terminals []TerminalsChangedPayloadTerminalsItem `json:"terminals"`
+	Cwd           string                                 `json:"cwd"`
+	LostTerminals *[]LostTerminal                        `json:"lostTerminals,omitempty"`
+	Terminals     []TerminalsChangedPayloadTerminalsItem `json:"terminals"`
 }
 
 type TerminalsChangedPayloadTerminalsItem struct {

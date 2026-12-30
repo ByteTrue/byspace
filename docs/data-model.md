@@ -90,7 +90,8 @@ $BYSPACE_HOME/
 ├── chief/                               # Chief workspace; see "Chief workspace"
 ├── schedules/
 │   └── {scheduleId}.json                # One file per schedule
-├── terminal-sessions.json               # Terminal tab metadata for daemon-restart restore
+├── terminal-sessions.json               # Terminal tab identity and loss reporting
+├── terminal-workers/                    # Owner-only transfer and cleanup capabilities
 ├── projects/
 │   ├── projects.json                    # Project registry
 │   ├── workspaces.json                  # Workspace registry
@@ -213,7 +214,9 @@ Terminals are live daemon state, not persisted JSON records. A terminal carries 
 
 Terminal activity contributes to the workspace status bucket **per `workspaceId`**: a working terminal drives `running` onto the workspace it carries only. Same-`cwd` siblings are untouched; terminal visibility is likewise `workspaceId`-scoped.
 
-Tab **metadata** is persisted so daemon restarts (crash, auto-update, shutdown, a sleep that took the daemon down) can restore the tabs as fresh shells: `$BYSPACE_HOME/terminal-sessions.json` holds `{id, cwd, workspaceId, name, command?, args?}` per terminal, rewritten by `internal/terminal/persist.go` on every membership change. On boot the daemon recreates surviving entries with their original ids; running processes and scrollback are not preserved. Records whose cwd is gone or whose workspace is archived are dropped.
+A user Terminal has two separate records under the daemon home. `terminal-sessions.json` stores tab identity, directory, Workspace, name and title. It is never a launch recipe. A tab without a verified live session appears as a loss with an explicit New terminal action.
+
+`terminal-workers/` holds short-lived private credentials. Keep this directory out of exports, logs and support bundles. The active daemon keeps only cleanup authority on disk until a graceful same-image handoff. A successful claim retires the transfer secret. See [ADR 0008](adr/0008-one-executable-owns-its-lifecycle.md#transfer-contract) for the ownership boundary.
 
 ---
 

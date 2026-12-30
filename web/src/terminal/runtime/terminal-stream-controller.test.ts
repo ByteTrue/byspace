@@ -38,6 +38,7 @@ type TerminalStreamEvent =
 
 class FakeTerminalStreamConnection implements TerminalStreamControllerConnection {
   private readonly listeners = new Set<(event: TerminalStreamEvent) => void>();
+  public subscribeDelays: Promise<void>[] = [];
   public subscribeCalls: Array<{ terminalId: string; options?: unknown }> = [];
   public unsubscribeCalls: string[] = [];
   public resizeCalls: Array<{
@@ -57,6 +58,8 @@ class FakeTerminalStreamConnection implements TerminalStreamControllerConnection
     if (!result) {
       throw new Error("Missing fake subscribe result");
     }
+    const delay = this.subscribeDelays.shift();
+    if (delay) await delay;
     if (result.error) {
       return { terminalId: result.terminalId, error: result.error, requestId: "fake-request" };
     }
@@ -134,6 +137,39 @@ async function flushAsyncWork(): Promise<void> {
 }
 
 describe("terminal-stream-controller", () => {
+  it("does not settle a new subscription from an older reply for the same Terminal", async () => {
+    const harness = createHarness();
+    const older = Promise.withResolvers<void>();
+    const newer = Promise.withResolvers<void>();
+    harness.connection.subscribeDelays.push(older.promise, newer.promise);
+    harness.connection.nextSubscribeResults.push(
+      { terminalId: "term-1", error: null },
+      { terminalId: "term-1", error: "Synthetic attach failure" },
+    );
+
+    harness.controller.setTerminal({ terminalId: "term-1" });
+    harness.controller.setTerminal({ terminalId: null });
+    harness.controller.setTerminal({ terminalId: "term-1" });
+    older.resolve();
+    await older.promise;
+    await Promise.resolve();
+
+    expect(harness.statuses.at(-1)).toEqual({
+      terminalId: "term-1",
+      isAttaching: true,
+      error: null,
+    });
+    expect(harness.connection.resizeCalls).toEqual([]);
+    newer.resolve();
+    await newer.promise;
+    await Promise.resolve();
+    expect(harness.statuses.at(-1)).toEqual({
+      terminalId: "term-1",
+      isAttaching: false,
+      error: "Synthetic attach failure",
+    });
+  });
+
   it("subscribes, resizes, and forwards snapshot/output events", async () => {
     const harness = createHarness();
     harness.connection.nextSubscribeResults.push({ terminalId: "term-1", error: null });

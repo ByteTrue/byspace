@@ -12,7 +12,7 @@ func TestDetectInstalledShellsLiveWindowsSmoke(t *testing.T) {
 	if !shells[0].IsDefault {
 		t.Fatalf("expected first shell to be default, got %+v", shells[0])
 	}
-	sess, err := StartSession(StartOptions{Cwd: t.TempDir(), Rows: 24, Cols: 80})
+	sess, err := StartSession(StartOptions{Cwd: t.TempDir(), Rows: 24, Cols: 80, private: true})
 	if err != nil {
 		t.Fatalf("StartSession with default Windows shell failed: %v", err)
 	}

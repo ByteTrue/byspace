@@ -560,6 +560,22 @@ func runTerminalGroupCmd(args []string, stdout io.Writer) error {
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
+	workCwd := *cwd
+	if sub == "ls" || sub == "list" || sub == "create" {
+		if flagWasSet(fs, "cwd") && strings.TrimSpace(workCwd) == "" {
+			return errors.New("--cwd cannot be empty")
+		}
+		if sub == "create" && workCwd == "" {
+			workCwd = "."
+		}
+		if workCwd != "" {
+			resolvedCwd, err := resolveCallerPath(workCwd)
+			if err != nil {
+				return err
+			}
+			workCwd = resolvedCwd
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -571,7 +587,9 @@ func runTerminalGroupCmd(args []string, stdout io.Writer) error {
 
 	switch sub {
 	case "ls", "list":
-		_ = sendSessionReq(ctx, ws, map[string]any{"type": "terminal.list.request", "requestId": "cli_tl", "cwd": *cwd})
+		if err := sendSessionReq(ctx, ws, map[string]any{"type": "terminal.list.request", "requestId": "cli_tl", "cwd": workCwd}); err != nil {
+			return err
+		}
 		resp, err := waitSessionResp(ctx, ws, "terminal.list.response", "")
 		if err != nil {
 			return err
@@ -585,10 +603,6 @@ func runTerminalGroupCmd(args []string, stdout io.Writer) error {
 		return nil
 
 	case "create":
-		workCwd := *cwd
-		if workCwd == "" {
-			workCwd, _ = os.Getwd()
-		}
 		createRequest := map[string]any{
 			"type":      "terminal.create.request",
 			"requestId": "cli_tc",
@@ -605,10 +619,16 @@ func runTerminalGroupCmd(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if tMap, ok := resp["terminal"].(map[string]any); ok {
-			fmt.Fprintln(stdout, tMap["id"])
+		if message, _ := resp["error"].(string); message != "" {
+			return fmt.Errorf("could not create Terminal in %q: %s", workCwd, message)
 		}
-		return nil
+		created, _ := resp["terminal"].(map[string]any)
+		id, _ := created["id"].(string)
+		if id == "" {
+			return errors.New("Host did not return a Terminal ID")
+		}
+		_, err = fmt.Fprintln(stdout, id)
+		return err
 
 	case "kill":
 		if fs.NArg() < 1 {

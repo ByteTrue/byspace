@@ -1,20 +1,9 @@
-const DANGEROUS_NON_WINDOWS_PATH_CHARS = /[`$|&>~#!^*;<]/g;
-
 interface ContainsTarget extends EventTarget {
   contains: (other: EventTarget | null) => boolean;
 }
 
 export interface TerminalFileDrag {
   readonly types: ArrayLike<string>;
-}
-
-export interface TerminalDropSource {
-  readonly files: ArrayLike<object>;
-}
-
-function getLegacyFilePath(file: object): string | null {
-  const path = Reflect.get(file, "path");
-  return typeof path === "string" && path.length > 0 ? path : null;
 }
 
 export function isTerminalFileDrag(dataTransfer: TerminalFileDrag | null): boolean {
@@ -35,42 +24,26 @@ export function isTerminalDragLeaveOutside(input: {
   return !input.currentTarget.contains(input.relatedTarget);
 }
 
-export function extractTerminalDropPaths(dataTransfer: TerminalDropSource | null): string[] {
-  if (!dataTransfer) {
-    return [];
-  }
-
-  const paths: string[] = [];
-  for (const file of Array.from(dataTransfer.files)) {
-    const path = getLegacyFilePath(file);
-    if (path) {
-      paths.push(path);
-    }
-  }
-  return paths;
-}
-
-function escapeNonWindowsPath(path: string): string {
-  let nextPath = path;
-  if (nextPath.includes("\\")) {
-    nextPath = nextPath.replace(/\\/g, "\\\\");
-  }
-
-  nextPath = nextPath.replace(DANGEROUS_NON_WINDOWS_PATH_CHARS, "");
-
-  if (nextPath.includes("'") && nextPath.includes('"')) {
-    return `$'${nextPath.replace(/'/g, "\\'")}'`;
-  }
-  if (nextPath.includes("'")) {
-    return `'${nextPath.replace(/'/g, "\\'")}'`;
-  }
-  return `'${nextPath}'`;
-}
-
+/** Quote a path issued by the Host. Never interpolate a browser-local path into a shell. */
 export function prepareDroppedPathForTerminal(path: string): string {
-  return escapeNonWindowsPath(path);
+  const windows = /^[A-Za-z]:[\\/]|^\\\\/.test(path);
+  if ((!path.startsWith("/") && !windows) || Array.from(path).some(isTerminalControl)) {
+    throw new Error("Invalid Terminal upload path");
+  }
+  if (windows) {
+    // Use quoting shared by native Windows shells. Refuse characters that make a
+    // literal depend on the active shell (e.g. environment expansion in cmd).
+    if (/["“”„‟%!$`]/.test(path)) throw new Error("Unsupported Windows Terminal upload path");
+    return `"${path}"`;
+  }
+  return `'${path.replaceAll("'", "'\\''")}'`;
+}
+
+function isTerminalControl(character: string): boolean {
+  const code = character.charCodeAt(0);
+  return code < 32 || (code >= 127 && code <= 159);
 }
 
 export function prepareDroppedPathsForTerminal(paths: readonly string[]): string {
-  return paths.map((path) => prepareDroppedPathForTerminal(path)).join(" ");
+  return paths.map(prepareDroppedPathForTerminal).join(" ");
 }

@@ -12,9 +12,17 @@ export interface ListTerminalsResponse {
 }
 
 export interface TerminalListResponsePayload {
+  lostTerminals?: Array<LostTerminal>;
   cwd?: string;
   terminals: Array<TerminalListResponsePayloadTerminalsItem>;
   requestId: string;
+}
+
+export interface LostTerminal {
+  id: string;
+  name: string;
+  workspaceId: string;
+  cleanupPending: boolean;
 }
 
 export interface TerminalListResponsePayloadTerminalsItem {
@@ -55,6 +63,7 @@ export interface TerminalsChanged {
 
 export interface TerminalsChangedPayload {
   cwd: string;
+  lostTerminals?: Array<LostTerminal>;
   terminals: Array<TerminalsChangedPayloadTerminalsItem>;
 }
 
@@ -395,6 +404,17 @@ const __contract: __ProtocolContract = {
       "kind": "object",
       "fields": [
         {
+          "name": "lostTerminals",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "LostTerminal",
+            },
+          },
+          "optional": true,
+        },
+        {
           "name": "cwd",
           "type": {
             "kind": "string",
@@ -415,6 +435,35 @@ const __contract: __ProtocolContract = {
           "name": "requestId",
           "type": {
             "kind": "string",
+          },
+        },
+      ],
+    },
+    "LostTerminal": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "name",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "workspaceId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "cleanupPending",
+          "type": {
+            "kind": "boolean",
           },
         },
       ],
@@ -579,6 +628,17 @@ const __contract: __ProtocolContract = {
           "type": {
             "kind": "string",
           },
+        },
+        {
+          "name": "lostTerminals",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "LostTerminal",
+            },
+          },
+          "optional": true,
         },
         {
           "name": "terminals",
