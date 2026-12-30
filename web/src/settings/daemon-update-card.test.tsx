@@ -116,6 +116,31 @@ describe("DaemonUpdateCard", () => {
     cleanup();
   });
 
+  it("follows a detached install to pending restart without sending another ask", async () => {
+    let reads = 0;
+    const fake = createFakeDaemonUpdate({
+      state: runningState,
+      checkAndInstall: () => Promise.reject(new Error("Connection lost")),
+    });
+    fake.connection.getDaemonUpdateState = async () => {
+      reads++;
+      if (reads === 1) return runningState;
+      if (reads === 2) {
+        return { ...runningState, phase: "downloading", downloadedBytes: 512, totalBytes: 1024 };
+      }
+      return pendingRestartState;
+    };
+    renderCard(fake);
+    await screen.findByText("0.33.2");
+    const button = screen.getByTestId("host-page-update-button");
+    fireEvent.click(button);
+    await waitFor(() => expect(button.textContent).toContain("50%"));
+    expect(button.hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByTestId("host-page-update-error")).toBeNull();
+    await screen.findByTestId("host-page-update-restart-button", {}, { timeout: 3500 });
+    expect(fake.checkAndInstallCalls).toHaveLength(1);
+  });
+
   it("renders a configuration-driven pending restart, which has no installed version", async () => {
     const fake = createFakeDaemonUpdate({
       state: { ...runningState, pendingRestart: true, updateAvailable: false },

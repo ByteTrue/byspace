@@ -200,9 +200,18 @@ type daemonUpdateAsk struct {
 func (s *Server) runDaemonUpdate(ctx context.Context, ask daemonUpdateAsk) UpdateOutcome {
 	lastPhase := ""
 	lastProgressAt := time.Time{}
-	return s.update.Run(ctx, UpdateRun{
+	// A disconnected door stops receiving progress, but the admitted install
+	// belongs to the daemon. A reconnect can follow it through get_state.
+	runCtx := ctx
+	if ask.install {
+		runCtx = s.bgCtx
+	}
+	return s.update.Run(runCtx, UpdateRun{
 		Install: ask.install,
 		Progress: func(progress UpdateProgress) {
+			if ctx.Err() != nil {
+				return
+			}
 			if progress.Phase == lastPhase {
 				now := time.Now()
 				if now.Sub(lastProgressAt) < updateProgressInterval {

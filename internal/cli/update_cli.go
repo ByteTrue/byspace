@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ByteTrue/byspace/internal/daemon"
+	"github.com/ByteTrue/byspace/internal/daemonapi"
 	"github.com/ByteTrue/byspace/internal/home"
 	"github.com/ByteTrue/byspace/internal/selfupdate"
 	"github.com/ByteTrue/byspace/internal/server"
@@ -141,7 +144,7 @@ type updateAnswer struct {
 
 // runDaemonUpdateCmd triggers the daemon's update and renders its progress and its answer.
 func runDaemonUpdateCmd(version, addr string, checkOnly bool, stdout io.Writer) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	ws, err := dialDaemonWS(ctx, addr)
 	if err != nil {
@@ -167,7 +170,10 @@ func runDaemonUpdateCmd(version, addr string, checkOnly bool, stdout io.Writer) 
 		return err
 	}
 	printer := &updateProgressPrinter{out: stdout}
-	payload, err := readUpdateAnswer(ctx, ws, responseType, printer)
+	// The handshake is bounded separately from the reply.
+	reply, report, stop := daemonapi.WaitForUpdate(context.Background(), printer.report)
+	defer stop()
+	payload, err := readUpdateAnswer(reply, ws, responseType, report)
 	if err != nil {
 		return err
 	}
@@ -240,10 +246,13 @@ func decodeUpdateAnswer(payload map[string]any) (updateAnswer, error) {
 
 // readUpdateAnswer reads frames until the update response arrives, rendering the progress the
 // daemon reports on the way.
-func readUpdateAnswer(ctx context.Context, ws cliWS, responseType string, printer *updateProgressPrinter) (map[string]any, error) {
+func readUpdateAnswer(ctx context.Context, ws cliWS, responseType string, report func(server.UpdateProgress)) (map[string]any, error) {
 	for {
 		_, data, err := ws.Read(ctx)
 		if err != nil {
+			if responseType == "daemon.update.install.response" {
+				return nil, fmt.Errorf("lost the update response (%w) · run `byspace daemon status` to check the existing operation", err)
+			}
 			return nil, err
 		}
 		var env struct {
@@ -264,7 +273,7 @@ func readUpdateAnswer(ctx context.Context, ws cliWS, responseType string, printe
 				TotalBytes      int64  `json:"totalBytes"`
 			}
 			if json.Unmarshal(env.Message.Payload, &progress) == nil {
-				printer.report(server.UpdateProgress{
+				report(server.UpdateProgress{
 					Phase:           progress.Phase,
 					DownloadedBytes: progress.DownloadedBytes,
 					TotalBytes:      progress.TotalBytes,
@@ -405,8 +414,8 @@ func renderUpdateAnswer(stdout io.Writer, checkOnly bool, subject string, answer
 // runCoreUpdateCmd is the no-daemon path: this process runs the daemon's update core itself.
 // It installs the executable this process runs from, and there is nothing to restart.
 func runCoreUpdateCmd(version string, checkOnly bool, stdout io.Writer) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	subject := fmt.Sprintf("you have %s", version)
 	fmt.Fprintf(stdout, "checking for a newer byspace (%s) · no daemon is running …\n", subject)
 
@@ -478,6 +487,15 @@ func reportUpdateStatus(stdout io.Writer, addr string) {
 	fmt.Fprintf(stdout, "  current version  %s\n", state.CurrentVersion)
 	fmt.Fprintf(stdout, "  installed        %s\n", installed)
 	fmt.Fprintf(stdout, "  pending restart  %s\n", yesNo(state.PendingRestart))
+	if state.Phase != "" && state.Phase != server.UpdatePhaseIdle {
+		fmt.Fprintf(stdout, "  in progress      %s", state.Phase)
+		if state.Phase == server.UpdatePhaseDownloading && state.TotalBytes > 0 {
+			fmt.Fprintf(stdout, " · %s / %s", humanBytes(state.DownloadedBytes), humanBytes(state.TotalBytes))
+		}
+		fmt.Fprintln(stdout)
+	} else if state.Error != nil {
+		fmt.Fprintf(stdout, "  last error       %s\n", *state.Error)
+	}
 	fmt.Fprintf(stdout, "  preferences      auto-check %s · auto-download %s · idle auto-restart %s · check every %s\n",
 		onOff(prefs.AutoCheck), onOff(prefs.AutoDownload), onOff(prefs.IdleAutoRestart), updateIntervalText(prefs.CheckInterval))
 }

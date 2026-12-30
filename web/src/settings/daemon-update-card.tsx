@@ -44,6 +44,7 @@ type UpdateAction =
       totalBytes: number;
     }
   | { status: "restarting" }
+  | { status: "detached"; title: string; message: string }
   | { status: "failed"; title: string; message: string };
 
 const PHASE_LABEL_KEYS: Record<DaemonUpdateProgressPhase, string> = {
@@ -60,11 +61,29 @@ const REFUSAL_MESSAGE_KEYS: Record<Exclude<DaemonUpdateRefusal, "not_newer">, st
   already_updating: "settings.host.daemon.update.refusalAlreadyUpdating",
 };
 
+// An attached request receives events. After detachment, the snapshot
+// supplies both the progress label and the lock on the action buttons.
+function updateActivity(
+  action: UpdateAction,
+  state: DaemonUpdateState | null,
+  fetching: boolean,
+  connected: boolean,
+) {
+  const snapshot = state && state.phase !== "idle" ? { ...state, phase: state.phase } : null;
+  const progress = action.status === "checking" ? action : snapshot;
+  const reconciling = action.status === "detached" && (fetching || !connected);
+  const isBusy = Boolean(progress) || reconciling || action.status === "restarting";
+  return { progress, reconciling, isBusy };
+}
+
 // The button's label while a check runs: the phase the daemon reported, with how much of the
 // download has arrived once there is a total to show.
 function checkingLabel(
   t: TFunction,
-  action: Extract<UpdateAction, { status: "checking" }>,
+  action: Pick<
+    Extract<UpdateAction, { status: "checking" }>,
+    "phase" | "downloadedBytes" | "totalBytes"
+  >,
 ): string {
   if (action.phase === "downloading" && action.totalBytes > 0) {
     const percent = Math.min(100, Math.floor((action.downloadedBytes * 100) / action.totalBytes));
@@ -103,7 +122,10 @@ function resolveFailure(
   action: UpdateAction,
   state: DaemonUpdateState | null,
 ): { title: string; message: string } | null {
-  if (action.status === "failed") {
+  if (
+    action.status === "failed" ||
+    (action.status === "detached" && !state?.pendingRestart && !state?.error)
+  ) {
     return { title: action.title, message: action.message };
   }
   if (state?.error) {
@@ -131,6 +153,11 @@ export function DaemonUpdateCard({ serverId, connection, isConnected }: DaemonUp
     queryKey,
     dataShape: "value",
     staleTimeMs: 0,
+    // A reconnect or a second card can join an install via snapshots alone.
+    refetchInterval: (query) => {
+      const state = query.state.data;
+      return state && state.phase !== "idle" ? 1000 : false;
+    },
     enabled: Boolean(connection && isConnected),
     queryFn: async () => {
       if (!connection) {
@@ -140,6 +167,7 @@ export function DaemonUpdateCard({ serverId, connection, isConnected }: DaemonUp
     },
   });
   const state = stateQuery.data ?? null;
+  const { refetch } = stateQuery;
 
   const checkingRequestId = action.status === "checking" ? action.requestId : null;
   useEffect(() => {
@@ -182,7 +210,12 @@ export function DaemonUpdateCard({ serverId, connection, isConnected }: DaemonUp
       // Nothing failed when the daemon installed nothing without refusing or erroring: with its
       // auto-download preference off it reports the newer release and installs nothing, and the
       // snapshot says that.
-      if (result.installed || refusal === "not_newer" || (!refusal && !result.state.error)) {
+      if (
+        result.installed ||
+        (refusal === "already_updating" && result.state.phase !== "idle") ||
+        refusal === "not_newer" ||
+        (!refusal && !result.state.error)
+      ) {
         setAction({ status: "idle" });
         return;
       }
@@ -196,15 +229,17 @@ export function DaemonUpdateCard({ serverId, connection, isConnected }: DaemonUp
             }),
       });
     } catch (error) {
+      // The response may have been lost after admission. Never replay the install.
+      void refetch();
       setAction({
-        status: "failed",
+        status: "detached",
         title: t("settings.host.daemon.update.requestFailedTitle"),
         message: t("settings.host.daemon.update.requestFailedMessage", {
           error: error instanceof Error ? error.message : String(error),
         }),
       });
     }
-  }, [connection, queryClient, queryKey, serverId, t]);
+  }, [connection, queryClient, queryKey, refetch, serverId, t]);
 
   const handleRestart = useCallback(async () => {
     if (!connection) {
@@ -224,11 +259,16 @@ export function DaemonUpdateCard({ serverId, connection, isConnected }: DaemonUp
     }
   }, [connection, serverId, t]);
 
-  const isBusy = action.status === "checking" || action.status === "restarting";
+  const { progress, reconciling, isBusy } = updateActivity(
+    action,
+    state,
+    stateQuery.isFetching,
+    isConnected,
+  );
   const description = stateQuery.isError
     ? t("settings.host.daemon.update.stateFailedMessage", { error: stateQuery.error.message })
     : describeUpdateState(t, state, isConnected);
-  const failure = resolveFailure(t, action, state);
+  const failure = progress || reconciling ? null : resolveFailure(t, action, state);
 
   return (
     <ItemGroup data-testid="host-page-update-card">
@@ -263,9 +303,7 @@ export function DaemonUpdateCard({ serverId, connection, isConnected }: DaemonUp
             disabled={isBusy || !connection || !isConnected}
           >
             <ArrowUpToLine aria-hidden="true" />
-            {action.status === "checking"
-              ? checkingLabel(t, action)
-              : t("settings.host.daemon.update.check")}
+            {progress ? checkingLabel(t, progress) : t("settings.host.daemon.update.check")}
           </Button>
         </div>
       </Item>
