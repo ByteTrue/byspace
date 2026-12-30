@@ -22,9 +22,10 @@ type mcpServerAuthConfig struct {
 }
 
 type mcpServerStoredConfig struct {
+	// The config store deep-merges patches. Keep explicit nulls for cleared exposure fields.
 	Enabled          *bool                `json:"enabled,omitempty"`
-	TunnelProviderID *string              `json:"tunnelProviderId,omitempty"`
-	PublicURL        *string              `json:"publicUrl,omitempty"`
+	TunnelProviderID *string              `json:"tunnelProviderId"`
+	PublicURL        *string              `json:"publicUrl"`
 	Auth             *mcpServerAuthConfig `json:"auth,omitempty"`
 }
 
@@ -255,6 +256,11 @@ func (s *Server) configureMCPServer(patch mcpServerConfigPatch, grantor []string
 		}
 		normalizedPublicURL = &normalized
 	}
+	// Serialize persistence with asynchronous replacement and rollback.
+	if s.mcpServer != nil {
+		s.mcpServer.applyMu.Lock()
+		defer s.mcpServer.applyMu.Unlock()
+	}
 	err := s.updateMCPServerStoredConfig(func(current *mcpServerStoredConfig) error {
 		next := *current
 		if patch.Enabled != nil {
@@ -318,7 +324,7 @@ func (s *Server) configureMCPServer(patch mcpServerConfigPatch, grantor []string
 		return nil, err
 	}
 	if s.mcpServer != nil {
-		if err := s.mcpServer.apply(); err != nil {
+		if err := s.mcpServer.reconcile(); err != nil {
 			return nil, err
 		}
 	}

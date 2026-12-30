@@ -632,10 +632,14 @@ func (m *tunnelExposureManager) openExposure(ctx context.Context, input struct {
 }
 
 func (m *tunnelExposureManager) getExposure(exposureID string) map[string]any {
+	return m.getExposureOwned(exposureID, "")
+}
+
+func (m *tunnelExposureManager) getExposureOwned(exposureID, owner string) map[string]any {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	record, ok := m.exposures[exposureID]
-	if !ok || record == nil {
+	if !ok || record == nil || (owner != "" && record.Owner != owner) {
 		return nil
 	}
 	return m.snapshotLocked(record)
