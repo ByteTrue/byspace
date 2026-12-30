@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  extractTerminalDropPaths,
   isTerminalDragLeaveOutside,
   isTerminalFileDrag,
   prepareDroppedPathForTerminal,
@@ -15,14 +14,6 @@ function dataTransfer(input: { types?: string[]; files?: object[] }): {
     types: input.types ?? [],
     files: input.files ?? [],
   };
-}
-
-function fakeFile(input: { name: string; legacyPath?: string }): { name: string; path?: string } {
-  const file: { name: string; path?: string } = { name: input.name };
-  if (input.legacyPath !== undefined) {
-    file.path = input.legacyPath;
-  }
-  return file;
 }
 
 class FakeDropNode extends EventTarget {
@@ -57,24 +48,21 @@ describe("terminal file drop", () => {
     expect(isTerminalDragLeaveOutside({ currentTarget: null, relatedTarget: child })).toBe(true);
   });
 
-  it("extracts legacy browser file paths", () => {
-    const file = fakeFile({ name: "photo.png", legacyPath: "/tmp/legacy-photo.png" });
-
-    expect(extractTerminalDropPaths(dataTransfer({ types: ["Files"], files: [file] }))).toEqual([
-      "/tmp/legacy-photo.png",
-    ]);
-  });
-
-  it("drops browser files that have no filesystem path", () => {
-    const file = fakeFile({ name: "photo.png" });
-
-    expect(extractTerminalDropPaths(dataTransfer({ types: ["Files"], files: [file] }))).toEqual([]);
-  });
-
-  it("prepares POSIX paths with conservative escaping", () => {
+  it("quotes host paths without changing shell metacharacters or Unicode", () => {
     expect(prepareDroppedPathForTerminal("/tmp/my image.png")).toBe("'/tmp/my image.png'");
-    expect(prepareDroppedPathForTerminal("/tmp/a$(touch bad).png")).toBe("'/tmp/a(touch bad).png'");
-    expect(prepareDroppedPathForTerminal("/tmp/it's.png")).toBe("'/tmp/it\\'s.png'");
+    expect(prepareDroppedPathForTerminal("/tmp/a$(touch bad).png")).toBe(
+      "'/tmp/a$(touch bad).png'",
+    );
+    expect(prepareDroppedPathForTerminal("/tmp/it's 雪.png")).toBe("'/tmp/it'\\''s 雪.png'");
+  });
+
+  it("preserves Windows spaces and single quotes and rejects shell-dependent expansions", () => {
+    expect(prepareDroppedPathForTerminal("C:\\uploads\\it's 雪.txt")).toBe(
+      `"C:\\uploads\\it's 雪.txt"`,
+    );
+    expect(() => prepareDroppedPathForTerminal("C:\\uploads\\%PATH%.txt")).toThrow();
+    expect(() => prepareDroppedPathForTerminal("C:\\uploads\\$HOME.txt")).toThrow();
+    expect(() => prepareDroppedPathForTerminal("/tmp/a\ncommand")).toThrow();
   });
 
   it("joins multiple dropped paths for one terminal input", () => {

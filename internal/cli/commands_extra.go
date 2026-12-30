@@ -120,9 +120,16 @@ func runHeartbeatCmd(cmd string, args []string, stdout io.Writer) error {
 				"agentId": strings.TrimSpace(*agentID),
 			}
 		} else {
-			workCwd := strings.TrimSpace(*cwd)
+			workCwd := *cwd
+			if flagWasSet(fs, "cwd") && strings.TrimSpace(workCwd) == "" {
+				return errors.New("--cwd cannot be empty")
+			}
 			if workCwd == "" {
-				workCwd, _ = os.Getwd()
+				workCwd = "."
+			}
+			workCwd, cwdErr := resolveCallerPath(workCwd)
+			if cwdErr != nil {
+				return cwdErr
 			}
 			// The provider is required, as in the Node CLI: a schedule's runs start that provider,
 			// and the daemon refuses a new-agent target without one.

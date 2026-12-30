@@ -35,6 +35,17 @@ byspace --host devbox:6777 provider diagnostic opencode
 
 The diagnostic includes the configured command, daemon `PATH` and shell, matching binaries, resolved path, version, model count, and provider status. Use the global `--host` option for a remote daemon. This is the same diagnostic shown under **Settings → your host → Providers → provider → Diagnostic**.
 
+## Account usage
+
+List cached account reports on the selected Host and copy the exact report ID to inspect it.
+
+```bash
+byspace --host devbox:6777 usage ls
+byspace --host devbox:6777 usage inspect <report-id> --json
+```
+
+Use `--server-id` to require a specific Host ID. `usage ls -q` prints report IDs only. `--json` prints an array for `ls` and a single report for `inspect`. A report can contain an unavailable status and a last successful sample. Failed commands exit with code 1 and include a `code` and `error` in JSON mode.
+
 ## Running agents
 
 Use `byspace run` to start a new agent with a task:
@@ -50,6 +61,8 @@ byspace run --output-schema '{"type":"object","properties":{"summary":{"type":"s
 ```
 
 From a human shell, a bare `byspace run` creates a new local workspace for the current directory. Use `--workspace <id>` to add the agent to an existing workspace, or `--new-workspace local|worktree` to explicitly create a separate workspace for the run.
+
+For `run`, `terminal create`, `terminal ls`, and `schedule create`, a relative `--cwd` starts from the CLI's current directory. For a Host with a different directory layout, pass an absolute path on that Host.
 
 Worktree creation accepts `--worktree-mode branch-off|checkout-branch|checkout-pr` plus the matching `--new-branch`/`--base`, `--branch`, or `--pr-number`/`--forge` options. Use `--worktree-slug` to choose the managed directory slug.
 

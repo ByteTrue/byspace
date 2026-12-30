@@ -109,7 +109,7 @@ func (q *queryPort) captureTerminal(terminalID string, query terminalCaptureQuer
 	allLines := []string{}
 	found := sess != nil
 	if found {
-		allLines = sess.VT().CaptureRows(query.StripANSI)
+		allLines = sess.CaptureRows(query.StripANSI)
 	}
 	captured := terminal.CaptureLines(allLines, terminal.CaptureOptions{
 		Start:     query.Start,

@@ -7,20 +7,23 @@ change. Read this before touching `internal/terminal/`, the terminal paths in
 ## The pipeline
 
 ```
-pty (go-pty, in-process; internal/terminal/pty.go)
+pty (go-pty, internal/terminal/pty.go)
   → 32 KiB read loop; one goroutine per session
   → OSC 633 activity detection + OSC 10/11/12 color replies
   → coalescer: leading-edge synchronous flush, then a 5 ms trailing window
   → VTGrid.Write, revision++, Backlog.Append, subscriber fan-out
+  → private worker connection for user Terminals
   → per-sink sender goroutine + overflow gate (internal/server/ws_workspace.go)
   → binary frame [opcode:1][slot:1][payload] (internal/terminal/frames.go)
   → web/src/daemon/daemon-connection.ts → terminal-stream-router.ts
   → TerminalStreamController → terminal-emulator-runtime.ts (xterm.write)
 ```
 
-The PTY, grid, and coalescer run in the daemon process; there is no worker process or IPC hop.
+The elected daemon starts one private role of the same executable per user Terminal. The PTY, grid and coalescer remain together there across an eligible graceful restart. A wakeup samples the byte backlog from the last delivered revision. Eviction requires a snapshot. Device claims, slot mappings and client grants stay with the daemon and are established afresh. Managed tasks stay in process.
 The grid and backlog advance together at publication. Advancing the grid on each read would
 put unpublished bytes in a snapshot and repeat them in the next live frame.
+
+On Windows, an app execution alias such as the WindowsApps entry for PowerShell 7 can fail with access denied when the PTY starts inside its Job. Auto skips these aliases before launch and prefers an installed PowerShell 7 executable, then Windows PowerShell, then CMD. An explicit shell that fails to start reports its error. The worker never retries outside the Job.
 
 ## Invariants
 
@@ -38,7 +41,7 @@ put unpublished bytes in a snapshot and repeat them in the next live frame.
   and 4 MiB buffered, treating unknown transport pressure as behind. A separate 256 KiB queue
   limit covers a blocked write that cannot reach the wire gate. Either overflow replaces pending
   output with a screen at its own revision. Advance the cursor only after a successful send.
-- **Input-mode tracking runs in the daemon's VT grid.** `ReplayPreamble()` serializes the current
+- **Input-mode tracking runs in the PTY's VT grid.** `ReplayPreamble()` serializes the current
   bracketed-paste, application-keys, mouse, alt-screen, cursor, Kitty keyboard (`CSI >|=|< u`), and
   Windows ConPTY `win32-input-mode` (`CSI ? 9001 h/l`) state from `VTGrid`. The client mirrors
   those modes in `web/src/protocol/terminal-input-mode.ts` and encodes keys in

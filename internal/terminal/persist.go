@@ -8,21 +8,13 @@ import (
 	"github.com/ByteTrue/byspace/internal/home"
 )
 
-// PersistedTerminalSession is the metadata needed to recreate a tab.
-//
-// Ported from terminal/terminal-session-store.ts. The processes and their scrollback do not
-// survive a restart — nothing can bring a shell back — but the tabs themselves can, so the user
-// reopens the app to the terminal they were using instead of an empty panel.
-//
-// This is deliberately not a session snapshot: no output, no pty handle, no child pid. Restoring
-// a pid from a previous run would attach the UI to a process that is not there.
+// PersistedTerminalSession identifies a tab for loss reporting. It never authorizes a launch.
 type PersistedTerminalSession struct {
-	ID          string   `json:"id"`
-	Cwd         string   `json:"cwd"`
-	WorkspaceID string   `json:"workspaceId"`
-	Name        string   `json:"name"`
-	Command     string   `json:"command,omitempty"`
-	Args        []string `json:"args,omitempty"`
+	ID          string `json:"id"`
+	Cwd         string `json:"cwd"`
+	WorkspaceID string `json:"workspaceId"`
+	Name        string `json:"name"`
+	Title       string `json:"title,omitempty"`
 }
 
 // TerminalSessionsFile is where the tab list lives under $BYSPACE_HOME.
@@ -42,7 +34,7 @@ func LoadPersistedTerminals(homeDir string) []PersistedTerminalSession {
 	if json.Unmarshal(raw, &sessions) != nil {
 		return nil
 	}
-	// Entries missing an id or cwd cannot be recreated and would waste a tab slot.
+	// Loss notices need both an identity and a scope.
 	out := make([]PersistedTerminalSession, 0, len(sessions))
 	for _, session := range sessions {
 		if session.ID == "" || session.Cwd == "" {
@@ -55,8 +47,7 @@ func LoadPersistedTerminals(homeDir string) []PersistedTerminalSession {
 
 // SavePersistedTerminals writes the tab list atomically.
 //
-// Called on every membership change (create, exit, kill): a tab that existed when the process
-// died is exactly what the user expects to find again.
+// Record live tabs after membership changes and before committing a handoff.
 func SavePersistedTerminals(homeDir string, sessions []PersistedTerminalSession) error {
 	if sessions == nil {
 		sessions = []PersistedTerminalSession{}

@@ -23,6 +23,12 @@ func defaultProcessTreeOps() processTreeOps {
 	}
 }
 
+// WaitForProcessTreeExit only observes the original tree. On Windows the
+// ConPTY host can outlive both the last job member and the worker.
+func WaitForProcessTreeExit(pid int, identity string, timeout time.Duration) bool {
+	return pid > 0 && identity != "" && waitForProcessTreeExit(processTreeAlivePlatform, pid, nil, false, identity, timeout)
+}
+
 // ShutdownProcessTree gives the whole tree a bounded graceful phase, then force-kills whatever
 // remains. The caller retains ownership of exec.Cmd.Wait; done reports process/PTY completion.
 func ShutdownProcessTree(pid int, done <-chan struct{}, identity string) error {
