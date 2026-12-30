@@ -367,6 +367,8 @@ func TestTerminalSharedWorktree(t *testing.T) {
 		id := f.ok("terminal", "create", "--workspace", w["id"].(string))["id"].(string)
 		defer f.cmd("terminal", "kill", id).Run()
 	}
+	// Give the archive calls their own read budget after cold VT compilation.
+	f.c.SetReadDeadline(time.Now().Add(8 * time.Second))
 	res := rpc(t, f.c, record{"type": "paseo_worktree_archive_request", "workspaceId": second["id"]}, "paseo_worktree_archive_response")
 	list := f.ok("terminal", "ls", "--all")["terminals"].([]any)
 	if res["success"] != true || res["removedDirectory"] != false || len(list) != 1 || list[0].(record)["workspaceId"] != first["id"] {
