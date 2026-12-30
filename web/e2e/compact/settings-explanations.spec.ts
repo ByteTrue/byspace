@@ -36,6 +36,12 @@ test("Chat and Tools & skills show the complete consequence beside each control"
     const shortcut = page.getByText(/Command\/Ctrl\+Enter queues\./);
     await expectReadable(shortcut, send);
     await send.tap();
+    const options = page.getByRole("listbox");
+    await expect(options).toBeVisible();
+    const hint = await shortcut.boundingBox();
+    const menu = await options.boundingBox();
+    if (!hint || !menu) throw new Error("Expected both the shortcut and its options");
+    expect(menu.y).toBeGreaterThanOrEqual(hint.y + hint.height);
     await page.getByRole("option", { name: "Queue", exact: true }).tap();
     await expectReadable(page.getByText(/Enter queues\./), send);
     await goBackInSettings(page);

@@ -310,8 +310,8 @@ function SendingSection({ settings, handleSendBehaviorChange }: SendingSectionPr
   return (
     <SettingsSection title={t("settings.general.sending")}>
       <ItemGroup>
-        <Item variant="outline">
-          <ItemContent>
+        <Item variant="outline" className="items-end">
+          <ItemContent className="basis-lg">
             <ItemTitle>{t("settings.general.defaultSend.label")}</ItemTitle>
             <ItemDescription className="line-clamp-none">
               {t(sendBehaviorDescriptionKey)}
@@ -323,7 +323,7 @@ function SendingSection({ settings, handleSendBehaviorChange }: SendingSectionPr
             >
               <SelectValue />
             </SelectTrigger>
-            <SelectContent align="end">
+            <SelectContent position="popper" align="start">
               {sendBehaviorOptions.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
                   {option.label}
