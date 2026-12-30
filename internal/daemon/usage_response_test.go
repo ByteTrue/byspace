@@ -61,3 +61,23 @@ func TestUsageResponse(t *testing.T) {
 		})
 	}
 }
+
+func TestUsageRateEvents(t *testing.T) {
+	for _, tc := range []struct {
+		source, body, id string
+		pct              float64
+	}{
+		{"claude", `{"rate_limit_info":{"rateLimitType":"five_hour","utilization":0.95,"unifiedWindows":{"five_hour":{"utilization":0.1267,"resetsAt":1924992000}}}}`, "five_hour", 12.67},
+		{"codex", `{"rateLimits":{"limitId":"review","primary":{"usedPercent":27,"windowDurationMins":300,"resetsAt":1924992000}}}`, "limit:review:five_hour", 27},
+	} {
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(tc.body), &payload); err != nil {
+			t.Fatal(err)
+		}
+		got := daemon.DecodeUsageObservation(tc.source, payload)
+		windows := got["windows"].([]map[string]any)
+		if len(windows) != 1 || windows[0]["id"] != tc.id || windows[0]["usedPct"] != tc.pct || windows[0]["resetsAt"] != "2031-01-01T00:00:00Z" {
+			t.Fatal(got)
+		}
+	}
+}

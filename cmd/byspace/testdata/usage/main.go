@@ -61,6 +61,14 @@ func main() {
 			out = `{"schema":{"fingerprint":"test"}}`
 		case "initialized":
 			continue
+		case "thread/start", "thread/resume":
+			out = `{"thread":{"id":"usage-thread"}}`
+		case "turn/start":
+			fmt.Println(`{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":63,"windowDurationMins":300}}}}`)
+			fmt.Printf("{\"id\":%v,\"result\":{\"turn\":{\"id\":\"usage-turn\"}}}\n", req.ID)
+			fmt.Println(`{"method":"account/rateLimits/updated","params":{"accountId":"different","rateLimits":{"limitId":"codex","primary":{"usedPercent":99,"windowDurationMins":300}}}}`)
+			fmt.Println(`{"method":"turn/completed","params":{"turn":{"id":"usage-turn","status":"completed"}}}`)
+			continue
 		case "account/read":
 			if req.Params["refreshToken"] != false {
 				os.Exit(5)

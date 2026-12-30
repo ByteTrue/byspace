@@ -148,3 +148,85 @@ func TestUsageAccountRejection(t *testing.T) {
 		t.Fatalf("Old account still visible: %s", b)
 	}
 }
+
+func TestUsageObservation(t *testing.T) {
+	f, addr := usageFixture(t)
+	owner, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	watch, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	rpc(t, watch, record{"type": "session.events.set_subscription.request", "events": []string{"status.usage_report_changed"}}, "session.events.set_subscription.response")
+	var original record
+	for _, row := range usageList(f) {
+		if row["sourceId"] == "codex" {
+			original = row
+		}
+	}
+	created := toolConversation(t, owner, "codex", "check")
+	if created["agent"] == nil {
+		t.Fatal(created)
+	}
+	id := created["agent"].(record)["id"].(string)
+	awaitProvider(t, owner, id, "idle")
+	rows := usageList(f, "--agent", id)
+	if len(rows) != 1 || rows[0]["id"] != original["id"] {
+		t.Fatal(rows)
+	}
+	windows := rows[0]["report"].(record)["windows"].([]any)
+	if len(windows) != 2 || windows[0].(record)["usedPct"] != 63.0 || windows[1].(record)["usedPct"] != 74.0 {
+		t.Fatal(windows)
+	}
+	event := receive(t, watch)["message"].(record)["payload"].(record)
+	if event["status"] != "usage_report_changed" || event["report"].(record)["id"] != original["id"] {
+		t.Fatal(event)
+	}
+	if got := usageList(f, "--agent", id, "--refresh")[0]["report"].(record)["windows"].([]any)[0].(record)["usedPct"]; got != 42.0 {
+		t.Fatal(got)
+	}
+	f.ok("daemon", "config", "unset", "daemon.usage.sources")
+	f.ok("reload")
+	if m := message(t, owner, id, "again", "next", "queue"); m["accepted"] != true {
+		t.Fatal(m)
+	}
+	awaitProvider(t, owner, id, "idle")
+	if len(usageList(f)) != 0 {
+		t.Fatal("event resurrected a revoked grant")
+	}
+	rpc(t, watch, record{"type": "ping"}, "pong")
+}
+
+func TestUsageInstances(t *testing.T) {
+	f, addr := usageFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"work": record{"extends": "codex", "label": "Work"}}}}, "set_daemon_config_response")
+	if len(usageList(f)) != 4 {
+		t.Fatal("implicit instance access")
+	}
+	f.ok("daemon", "config", "set", "daemon.usage.sources", `["codex","work"]`)
+	f.ok("reload")
+	rows := usageList(f)
+	if len(rows) != 2 || rows[0]["id"] == rows[1]["id"] {
+		t.Fatal(rows)
+	}
+	created := toolConversation(t, c, "work", "hello")
+	if created["agent"] == nil {
+		t.Fatal(created)
+	}
+	id := created["agent"].(record)["id"].(string)
+	awaitProvider(t, c, id, "idle")
+	selected := usageList(f, "--agent", id)
+	if len(selected) != 1 || selected[0]["providerInstances"].([]any)[0].(record)["label"] != "Work" {
+		t.Fatal(selected)
+	}
+	for _, row := range usageList(f) {
+		want := 42.0
+		if row["id"] == selected[0]["id"] {
+			want = 63
+		}
+		if row["report"].(record)["windows"].([]any)[0].(record)["usedPct"] != want {
+			t.Fatal(row)
+		}
+	}
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"removeProviders": []string{"work"}}}, "set_daemon_config_response")
+	if len(usageList(f)) != 1 {
+		t.Fatal("stale removed instance")
+	}
+}

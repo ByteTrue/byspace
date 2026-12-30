@@ -101,6 +101,10 @@ func (c *codexProcess) request(method string, params result, event func(codexMes
 				return nil, errors.New(name + " app-server closed during " + method)
 			}
 			if msg.Method != "" {
+				if c.protocol == "" && msg.Method == "account/rateLimits/updated" && msg.ID == nil && method == "turn/start" && len(c.buffered) < 16 {
+					c.buffered = append(c.buffered, msg)
+					continue
+				}
 				if event != nil {
 					event(msg)
 				} else if msg.ID != nil {

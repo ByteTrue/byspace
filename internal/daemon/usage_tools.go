@@ -7,23 +7,19 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/ByteTrue/byspace/internal/local"
 )
 
 // Only installed tools can own sign-in. Each runs in its own BySpace profile,
 // without the daemon's login environment or a workspace-controlled launch.
-func fetchUsage(ctx context.Context, home, id string) []result {
+func fetchUsage(ctx context.Context, home, id, instance string, accountID *string) []result {
 	unavailable := func(reason string) []result { return []result{usageRow(id, "", "", noQuota(reason))} }
 	failed := func(reason string) []result { return []result{usageFailure(id, reason)} }
 	if id == "codex" {
-		c, err := launchCodex(ctx, home, home)
+		c, err := startCodex(ctx, toolHome(home, instance), home, false)
 		if err != nil {
 			return failed("Codex app-server unavailable")
 		}
@@ -43,8 +39,12 @@ func fetchUsage(ctx context.Context, home, id string) []result {
 		if err != nil {
 			return failed("Cannot read Codex rate limits")
 		}
+		*accountID = str(data["accountId"])
+		if *accountID == "" {
+			*accountID = str(object(info["workspaceRouting"])["chatgptAccountId"])
+		}
 		label := str(account["email"])
-		identity := str(info["userId"]) + "\x00" + str(data["accountId"]) + "\x00" + label
+		identity := str(info["userId"]) + "\x00" + *accountID + "\x00" + label
 		return []result{usageRow(id, identity, label, codexQuota(data))}
 	}
 	var command string
@@ -62,18 +62,13 @@ func fetchUsage(ctx context.Context, home, id string) []result {
 	default:
 		return []result{usageRow(id, "", "", DecodeUsageResponse(id, 0, nil))}
 	}
-	dir := filepath.Join(home, id)
-	if err := local.Prepare(dir); err != nil {
+	dir := toolHome(home, instance)
+	if err := prepareToolHome(dir); err != nil {
 		return failed("Usage profile unavailable")
 	}
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = dir
-	cmd.Env = []string{"HOME=" + dir, "USERPROFILE=" + dir, "XDG_CONFIG_HOME=" + filepath.Join(dir, ".config"), "APPDATA=" + dir, "LOCALAPPDATA=" + dir, "NO_COLOR=1", "AGY_CLI_DISABLE_AUTO_UPDATE=true"}
-	for _, key := range []string{"PATH", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR"} {
-		if value := os.Getenv(key); value != "" {
-			cmd.Env = append(cmd.Env, key+"="+value)
-		}
-	}
+	cmd.Env = append(providerEnv(id, dir), "NO_COLOR=1")
 	if cmd.Err != nil {
 		return unavailable(command + " CLI not installed")
 	}
