@@ -45,6 +45,8 @@ var reloadablePaths = []string{
 	"agents.providers",
 	"agents.metadataGeneration",
 	"agents.idleRuntimeCleanup",
+	"agents.resumeOnStartup",
+	"agents.resumePrompt",
 	"agents.skills.selection",
 	"agents.skills.targets",
 	"pluginsEnabled",
@@ -282,7 +284,7 @@ func (s *Server) daemonConfigSnapshotFor(cfg map[string]any) map[string]any {
 					agents[name] = setting
 				}
 			}
-		case "providers", "metadataGeneration", "skills", "skillTargets", "idleRuntimeCleanup":
+		case "providers", "metadataGeneration", "skills", "skillTargets", "idleRuntimeCleanup", "resumeOnStartup", "resumePrompt":
 			agents[key] = value
 		case "pluginsEnabled":
 			snapshot[key] = value

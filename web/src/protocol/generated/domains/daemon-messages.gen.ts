@@ -301,6 +301,8 @@ export interface MutableDaemonConfig {
   metadataGeneration?: MutableMetadataGenerationConfig;
   autoArchiveAfterMerge: boolean;
   idleRuntimeCleanup: boolean;
+  resumeOnStartup: boolean;
+  resumePrompt: string;
   terminalAgentHooks?: Record<string, boolean>;
   appendSystemPrompt: string;
   terminalDefaultShell?: string | null;
@@ -605,6 +607,8 @@ export interface MutableDaemonConfigPatch {
   metadataGeneration?: MutableMetadataGenerationConfigPatch;
   autoArchiveAfterMerge?: boolean;
   idleRuntimeCleanup?: boolean;
+  resumeOnStartup?: boolean;
+  resumePrompt?: string;
   terminalAgentHooks?: Record<string, boolean>;
   appendSystemPrompt?: string;
   terminalDefaultShell?: string | null;
@@ -2187,6 +2191,19 @@ const __contract: __ProtocolContract = {
           },
         },
         {
+          "name": "resumeOnStartup",
+          "type": {
+            "kind": "boolean",
+          },
+        },
+        {
+          "name": "resumePrompt",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
           "name": "terminalAgentHooks",
           "type": {
             "kind": "record",
@@ -3697,6 +3714,21 @@ const __contract: __ProtocolContract = {
           "name": "idleRuntimeCleanup",
           "type": {
             "kind": "boolean",
+          },
+          "optional": true,
+        },
+        {
+          "name": "resumeOnStartup",
+          "type": {
+            "kind": "boolean",
+          },
+          "optional": true,
+        },
+        {
+          "name": "resumePrompt",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
           },
           "optional": true,
         },

@@ -3276,6 +3276,15 @@ export const zhCN: TranslationResources = {
         instructionsTitle: "Agent 指令",
         systemPromptSectionTitle: "系统提示词",
         unavailable: "连接到这个 Host 以管理工具与技能",
+        restartRecovery: {
+          section: "重启恢复",
+          title: "继续运行中断的智能体",
+          description:
+            "主机重启时，向符合条件且之前正在运行的智能体发送新提示词。这可能消耗提供商额度。",
+          edit: "编辑提示词",
+          prompt: "继续运行提示词",
+          changed: "主机设置已更改。请取消并重新打开以查看最新提示词。",
+        },
         idleRuntimeCleanup: {
           sectionTitle: "空闲运行时清理",
           sectionHint: "关闭闲置满一小时的 Agent 运行时，Agent 会在下一条消息时重新启动。",

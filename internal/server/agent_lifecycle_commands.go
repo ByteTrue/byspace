@@ -306,6 +306,7 @@ func (c *commandPort) createAgent(ctx context.Context, req createAgentRequest) (
 
 type sendAgentMessageRequest struct {
 	queued             *queueAttempt
+	recovery           bool
 	RequestID          string                   `json:"requestId"`
 	AgentID            string                   `json:"agentId"`
 	Text               string                   `json:"text"`
@@ -358,7 +359,7 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 	}
 
 	if record, readErr := s.store.GetAgent(req.AgentID); readErr == nil && record != nil && record.ArchivedAt != nil {
-		if req.queued != nil {
+		if req.queued != nil || req.recovery {
 			return false, errors.New("agent archived")
 		}
 		if _, archiveErr := s.unarchiveAgent(ctx, req.AgentID); archiveErr != nil {
@@ -385,7 +386,7 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 
 	wantSteer := strings.EqualFold(strings.TrimSpace(req.ActiveTurnBehavior), "steer")
 	var change *turnTransition
-	if req.queued != nil {
+	if req.queued != nil || req.recovery {
 		// Never interrupt or join the running turn to drain a queue.
 		if turn, _ := mp.session.ActiveTurn(); turn != "" || mp.session.Status() == "running" || len(mp.session.PendingPermissions()) > 0 {
 			return false, errQueueBusy
@@ -398,11 +399,18 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 			mp.transition.CompareAndSwap(change, nil)
 			return false, errQueueBusy
 		}
-		if err = s.store.ClaimQueuedPrompt(req.AgentID, req.queued.seq, s.epoch); err != nil {
+		if req.recovery {
+			err = s.claimRestart(mp, req)
+		} else {
+			err = s.store.ClaimQueuedPrompt(req.AgentID, req.queued.seq, s.epoch)
+		}
+		if err != nil {
 			mp.transition.CompareAndSwap(change, nil)
 			return false, err
 		}
-		req.queued.claimed = true
+		if req.queued != nil {
+			req.queued.claimed = true
+		}
 	} else if err = s.yieldChiefReview(ctx, mp); err == nil {
 		change, err = s.beginTurnTransition(ctx, mp, wantSteer)
 	}
@@ -412,10 +420,10 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 
 	ownerID := req.AgentID
 	var reopen int64
-	if req.queued == nil {
+	if req.queued == nil && !req.recovery {
 		reopen = s.directQueueRevision(ownerID, text)
 	}
-	stamped, stampErr := s.stampAgentPrompt(mp)
+	stamped, stampErr := s.stampPrompt(mp, req.recovery)
 	if stampErr != nil {
 		mp.transition.CompareAndSwap(change, nil)
 		slog.Warn("could not save agent message timestamp", "agentId", ownerID, "error", stampErr)
@@ -451,6 +459,10 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 	}
 	mp.transition.CompareAndSwap(change, nil)
 	if promptErr != nil {
+		if req.recovery && !providers.IsNativePromptRejection(promptErr) {
+			// An error after calling Prompt is not proof of non-delivery.
+			track = false
+		}
 		if req.queued != nil && providers.IsNativePromptRejection(promptErr) {
 			req.queued.attempted = false
 		}

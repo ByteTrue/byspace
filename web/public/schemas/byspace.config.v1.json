@@ -711,6 +711,15 @@
           },
           "additionalProperties": false
         },
+        "resumeOnStartup": {
+          "type": "boolean",
+          "default": false
+        },
+        "resumePrompt": {
+          "type": "string",
+          "pattern": "\\S",
+          "default": "Resume working."
+        },
         "idleRuntimeCleanup": {
           "type": "boolean"
         },

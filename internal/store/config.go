@@ -157,7 +157,7 @@ func normalizeMetadataGenerationEntry(raw any) any {
 // the persisted schema and other readers of the home expect the nested block.
 func nestedAgentSettingKey(flat string) (string, bool) {
 	switch flat {
-	case "providers", "metadataGeneration", "idleRuntimeCleanup":
+	case "providers", "metadataGeneration", "idleRuntimeCleanup", "resumeOnStartup", "resumePrompt":
 		return flat, true
 	case "skillsSelection":
 		return "selection", true
@@ -195,8 +195,10 @@ func liftAgentSettings(cfg map[string]any, agentsRaw any) {
 		}
 		cfg[key] = value
 	}
-	if value, present := agents["idleRuntimeCleanup"]; present {
-		cfg["idleRuntimeCleanup"] = value
+	for _, key := range []string{"idleRuntimeCleanup", "resumeOnStartup", "resumePrompt"} {
+		if value, present := agents[key]; present {
+			cfg[key] = value
+		}
 	}
 	if skills, ok := agents["skills"].(map[string]any); ok {
 		if selection, present := skills["selection"]; present {
@@ -215,6 +217,8 @@ func daemonConfigDefaults() map[string]any {
 		"metadataGeneration":    map[string]any{"providers": []any{}},
 		"autoArchiveAfterMerge": false,
 		"idleRuntimeCleanup":    true,
+		"resumeOnStartup":       false,
+		"resumePrompt":          "Resume working.",
 		"terminalAgentHooks":    map[string]bool{},
 		"appendSystemPrompt":    "",
 		"agentProfiles":         []any{},

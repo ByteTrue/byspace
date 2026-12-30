@@ -3346,6 +3346,15 @@ export const en = {
         instructionsTitle: "Agent instructions",
         systemPromptSectionTitle: "System prompt",
         unavailable: "Connect to this host to manage tools & skills",
+        restartRecovery: {
+          section: "Restart recovery",
+          title: "Resume interrupted agents",
+          description:
+            "When this Host restarts, send a new prompt to eligible agents that were running. This can use provider credits.",
+          edit: "Edit prompt",
+          prompt: "Continuation prompt",
+          changed: "The Host settings changed. Cancel and reopen to review the latest prompt.",
+        },
         idleRuntimeCleanup: {
           sectionTitle: "Idle runtime cleanup",
           sectionHint:

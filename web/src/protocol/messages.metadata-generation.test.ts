@@ -7,6 +7,8 @@ const baseConfig = {
   providers: {},
   metadataGeneration: { providers: [] },
   idleRuntimeCleanup: true,
+  resumeOnStartup: false,
+  resumePrompt: "Resume working.",
   update: { autoCheck: true, autoDownload: true, idleAutoRestart: true, checkIntervalMinutes: 360 },
   keepAwake: "system",
   startAtLogin: true,

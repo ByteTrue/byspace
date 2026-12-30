@@ -316,10 +316,11 @@ func (w *wsSink) Close(code websocket.StatusCode, reason string) error {
 
 // Server is the unified BySpace HTTP + WebSocket daemon server.
 type Server struct {
-	queues   agentQueues
-	homeDir  string
-	serverID string
-	version  string
+	queues          agentQueues
+	restartRecovery sync.Once
+	homeDir         string
+	serverID        string
+	version         string
 	// epoch is the process-level timeline epoch. It changes on every daemon start, so a client can
 	// tell its cached sequence numbers are stale and must discard positions from the previous run.
 	//

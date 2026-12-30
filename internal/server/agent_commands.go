@@ -172,6 +172,9 @@ func (c *commandPort) cancelAgent(ctx context.Context, agentID string) (any, err
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := s.finishRestart(agentID, "", ""); err != nil {
+		return nil, err
+	}
 	if err := s.store.HoldAgentQueue(agentID); err != nil {
 		return nil, err
 	}
