@@ -503,7 +503,7 @@ function WorkspaceRowText({
     <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2">
       <span
         className={cn(
-          "min-h-5 min-w-[8ch] flex-1 basis-32 line-clamp-2 whitespace-normal break-words leading-5",
+          "min-h-5 min-w-0 flex-1 truncate leading-5",
           isCreating && "text-muted-foreground",
         )}
       >
@@ -521,7 +521,8 @@ function WorkspaceRowText({
       ) : null}
       <span className="w-full min-w-0 max-w-full basis-full">
         <WorkspaceMetaRow
-          projectName={leadingProjectName}
+          currentBranch={workspace.currentBranch}
+          projectName={leadingProjectName ?? workspace.projectName}
           projectNameCue={leadingProjectNameCue}
           hostBadge={hostBadge}
           prHint={workspace.prHint}
@@ -602,7 +603,8 @@ function WorkspaceRowKebab({
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger asChild>
         <SidebarMenuAction
-          showOnHover
+          showOnHover={!isCompact}
+          className={isCompact ? "size-7! top-1/2! -translate-y-1/2" : undefined}
           aria-label={t("sidebar.workspace.actions.menu")}
           data-testid={`sidebar-workspace-kebab-${workspaceKey}`}
           // Hover-revealed on desktop: not a Tab stop (docs/hover.md).
@@ -755,7 +757,8 @@ export const WorkspaceRow = memo(function WorkspaceRow(props: WorkspaceRowProps)
   // shadcn's two-line menu button is its lg size; a row without a meta line is the default one.
   const labels = useWorkspaceLabelDefinitions(workspace.serverId, workspace.labels);
   const metaItems = useWorkspaceMetaRowItems({
-    projectName: props.leadingProjectName ?? null,
+    currentBranch: workspace.currentBranch,
+    projectName: props.leadingProjectName ?? workspace.projectName,
     projectNameCue: props.leadingProjectNameCue ?? null,
     hostBadge: props.hostBadge ?? null,
     prHint: workspace.prHint,
@@ -766,7 +769,7 @@ export const WorkspaceRow = memo(function WorkspaceRow(props: WorkspaceRowProps)
   const isBulkSelected = useIsWorkspaceBulkSelected(workspace.workspaceKey);
   const showShortcut = props.showShortcutBadge && props.shortcutNumber !== null;
   // As in the Expo app, only rows that can be archived carry the kebab; the right-click menu is always there.
-  const hasKebab = actions.onArchive !== undefined;
+  const hasKebab = !isSelectionMode && !actions.isArchiving && actions.onArchive !== undefined;
 
   return (
     <SidebarMenuItem

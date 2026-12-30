@@ -1,3 +1,4 @@
+import { seedMixedSidebar } from "../support/helpers/sidebar";
 import type { Locator } from "@playwright/test";
 import { test, expect, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
@@ -22,7 +23,7 @@ import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 // - Pinned above Workspaces header, never duplicated in Active or Done sections
 // - Active status buckets (Needs input -> Failed -> Ready to review -> Working)
 // - Always-expanded idle Done Project blocks sorted local_checkout first, then worktrees by recency
-// - Empty or all-active projects omitted; zero collapse chevrons, Show more, Grouping, or Sort projects
+// - Empty or all-active projects omitted; status groups can collapse independently
 // - Deepest sidebar level is the workspace row (never tabs, agents, or terminals)
 
 async function readWorkspaceRowTestIds(rows: Locator): Promise<Array<string | null>> {
@@ -61,7 +62,10 @@ async function seedSecondWorktree(seeded: SeededWorkspace, branchName: string): 
   return created.workspace.id;
 }
 
-test.describe("Asymmetric flat sidebar shape", () => {
+test.describe("Mixed sidebar grouping", () => {
+  test.beforeEach(async ({ page }) => {
+    await seedMixedSidebar(page);
+  });
   test.describe.configure({ timeout: 180_000 });
 
   test("git and non-git projects render in always-expanded Done blocks, enforce 1:1 per directory, and order local_checkout first", async ({
@@ -152,7 +156,7 @@ test.describe("Asymmetric flat sidebar shape", () => {
     }
   });
 
-  test("puts active workspaces in status buckets, omits active-only projects, pins without duplication, and removes collapse/grouping controls", async ({
+  test("puts active workspaces in status buckets, omits active-only projects, pins without duplication, and exposes grouping controls", async ({
     page,
   }) => {
     const doneProject = await seedWorkspace({ repoPrefix: "model-b-flat-done-" });
@@ -204,20 +208,20 @@ test.describe("Asymmetric flat sidebar shape", () => {
 
       // Zero collapse chevrons, zero Show more buttons, zero Sort projects button.
       const scroller = page.getByTestId("sidebar-workspace-list-scroll");
-      await expect(
-        scroller.locator(
-          '[data-testid^="sidebar-status-group-"][aria-expanded], [data-testid="sidebar-pinned-section-header"] button, [data-testid^="sidebar-project-row-"] svg.lucide-chevron-right, [data-testid^="sidebar-project-row-"] svg.lucide-chevron-down, [data-testid^="sidebar-status-group-"] svg.lucide-chevron-right, [data-testid^="sidebar-status-group-"] svg.lucide-chevron-down',
-        ),
-      ).toHaveCount(0);
+      const running = page.getByTestId("sidebar-status-group-running");
+      await running.click();
+      await expect(workingRows).toBeHidden();
+      await running.click();
+      await expect(workingRows).toBeVisible();
       await expect(scroller.locator('[data-testid*="show-more"]')).toHaveCount(0);
       await expect(page.getByTestId("sidebar-sort-projects-button")).toHaveCount(0);
 
-      // Display preferences no longer expose Grouping or Show -> Project.
+      // Display preferences expose Grouping or Show -> Project.
       await page.getByTestId("sidebar-display-preferences-menu").click();
       await expect(page.getByTestId("sidebar-display-preferences-content")).toBeVisible();
-      await expect(page.getByTestId("sidebar-display-grouping")).toHaveCount(0);
+      await expect(page.getByTestId("sidebar-display-grouping")).toBeVisible();
       await page.getByTestId("sidebar-display-show").click();
-      await expect(page.getByTestId("sidebar-row-item-project")).toHaveCount(0);
+      await expect(page.getByTestId("sidebar-row-item-project")).toBeVisible();
       await closeSidebarDisplayPreferences(page);
 
       // Command center no longer lists grouping mode switches.

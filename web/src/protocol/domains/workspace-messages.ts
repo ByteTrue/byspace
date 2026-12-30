@@ -141,6 +141,7 @@ export const WorkspaceArchiveListRequestSchema = z.object({
   requestId: z.string(),
   limit: z.number().int().positive().max(200),
   query: z.string().optional(),
+  workspaceId: z.string().min(1).optional(),
   before: WorkspaceArchiveCursorSchema.optional(),
 });
 
@@ -154,6 +155,10 @@ export const WorkspaceArchiveListResponseSchema = z.object({
         projectName: z.string(),
         cwd: z.string(),
         branch: z.string().nullable(),
+        projectId: z.string().nullable(),
+        agents: z.array(
+          z.object({ id: z.string(), title: z.string().nullable(), provider: z.string() }),
+        ),
         agentCount: z.number().int().nonnegative(),
       }),
     ),

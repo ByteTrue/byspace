@@ -1,3 +1,4 @@
+import { seedMixedSidebar } from "../support/helpers/sidebar";
 import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -221,6 +222,7 @@ test("native executor failure is visible and a quoted error in the next turn is 
   page,
 }, testInfo) => {
   test.setTimeout(120_000);
+  await seedMixedSidebar(page);
   const native = await nativeAgent(page);
   try {
     await prompt(page, "Fail the native executor");

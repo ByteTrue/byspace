@@ -4,7 +4,8 @@ import {
   type SidebarProjectIconTarget,
 } from "@/sidebar/project-row-model";
 import { buildSidebarShortcutSections, type SidebarShortcutModel } from "@/sidebar/shortcuts";
-import { buildActiveStatusGroups, type StatusGroup } from "@/sidebar/status-view-model";
+import type { SidebarGroupMode } from "./view-store";
+import { buildStatusGroups, type StatusGroup } from "@/sidebar/status-view-model";
 import { splitPinnedSidebarGroups, type PinnedSidebarKeys } from "@/sidebar/use-sidebar-pins";
 import type {
   SidebarProjectEntry,
@@ -14,6 +15,7 @@ import type {
 import { sortDoneProjectWorkspaces } from "@/sidebar/workspaces-view-model";
 
 export interface SidebarProjectionInput {
+  groupMode?: SidebarGroupMode;
   /** Projects visible after host, project, and label filters. */
   projects: readonly SidebarProjectEntry[];
   /** All host-filtered projects before project/label narrowing (keeps Chief anchored at top). */
@@ -34,7 +36,7 @@ export interface SidebarProjection {
 }
 
 /**
- * Projects all sidebar data into one asymmetric flat structure:
+ * Chief and pins are shared by every view. The mixed layout uses this order:
  * 1. Chief rows fixed at top without an enclosing project header
  * 2. Pinned workspaces (never duplicated into active status buckets or Done projects)
  * 3. Active status buckets (Needs input -> Failed -> Ready to review -> Working)
@@ -58,14 +60,19 @@ export function buildSidebarProjection(input: SidebarProjectionInput): SidebarPr
   });
   const pinnedWorkspaces = pinnedGroups.pinnedChats;
 
+  const mode = input.groupMode ?? "mixed";
   const activeEntries: SidebarWorkspaceEntry[] = [];
   const doneProjects: SidebarProjectEntry[] = [];
 
   for (const project of pinnedGroups.unpinnedProjects) {
+    if (mode === "project") {
+      doneProjects.push(project);
+      continue;
+    }
     const donePlacements: SidebarWorkspacePlacement[] = [];
     for (const placement of project.workspaces) {
       const entry = input.workspaceEntriesByKey.get(placement.workspaceKey);
-      if (entry && entry.statusBucket !== "done") {
+      if (entry && (mode !== "mixed" || entry.statusBucket !== "done")) {
         activeEntries.push(entry);
       } else {
         donePlacements.push(placement);
@@ -79,11 +86,22 @@ export function buildSidebarProjection(input: SidebarProjectionInput): SidebarPr
     }
   }
 
-  const activeStatusGroups = buildActiveStatusGroups(
-    activeEntries,
-    new Map(input.projectNamesByViewKey),
-  );
+  const groups = buildStatusGroups(activeEntries, new Map(input.projectNamesByViewKey));
 
+  const activeStatusGroups: StatusGroup[] =
+    mode === "none" && activeEntries.length
+      ? [
+          {
+            bucket: "done",
+            label: "",
+            rows: activeEntries.sort(
+              (a, b) =>
+                (b.statusEnteredAt?.getTime() ?? 0) - (a.statusEnteredAt?.getTime() ?? 0) ||
+                a.workspaceKey.localeCompare(b.workspaceKey),
+            ),
+          },
+        ]
+      : groups;
   const renderedProjectViewKeys = new Set<string>();
   for (const workspace of pinnedWorkspaces) {
     renderedProjectViewKeys.add(workspace.projectViewKey);

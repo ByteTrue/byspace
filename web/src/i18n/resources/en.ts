@@ -62,6 +62,9 @@ export const en = {
       placeholder: "Search workspaces, files, and actions...",
       placeholderWithoutFiles: "Search workspaces and actions...",
       filePlaceholder: "Search files...",
+      archivedPlaceholder: "Search archived...",
+      recentlyArchived: "Recently archived",
+      showAllArchived: "Show all archived",
       workspacePlaceholder: "Search workspaces...",
       actionPlaceholder: "Search actions...",
       searching: "Searching...",
@@ -76,6 +79,7 @@ export const en = {
       workspaces: "Workspaces",
       recentWorkspaces: "Recent workspaces",
       tabs: {
+        archived: "Archived",
         all: "All",
         workspaces: "Workspaces",
         files: "Files",
@@ -1251,10 +1255,26 @@ export const en = {
     appMenu: {
       label: "BySpace",
     },
+    groups: {
+      needs_input: "Needs input",
+      failed: "Failed",
+      attention: "Ready to review",
+      running: "Working",
+      done: "Done",
+    },
     display: {
       trigger: "Display preferences",
       heading: "Display",
+      grouping: {
+        label: "Group by",
+        project: "Project",
+        status: "Status",
+        none: "None",
+        mixed: "Status and project",
+      },
       show: {
+        branch: "Branch",
+        project: "Project",
         label: "Show",
         host: "Host",
         changeRequest: "Pull request",

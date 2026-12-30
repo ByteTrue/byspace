@@ -64,6 +64,9 @@ export const zhCN: TranslationResources = {
       placeholder: "搜索工作区、文件和操作...",
       placeholderWithoutFiles: "搜索工作区和操作...",
       filePlaceholder: "搜索文件...",
+      archivedPlaceholder: "搜索归档...",
+      recentlyArchived: "最近归档",
+      showAllArchived: "查看所有归档",
       workspacePlaceholder: "搜索工作区...",
       actionPlaceholder: "搜索操作...",
       searching: "正在搜索...",
@@ -78,6 +81,7 @@ export const zhCN: TranslationResources = {
       workspaces: "工作区",
       recentWorkspaces: "最近的工作区",
       tabs: {
+        archived: "已归档",
         all: "全部",
         workspaces: "工作区",
         files: "文件",
@@ -1225,10 +1229,26 @@ export const zhCN: TranslationResources = {
     appMenu: {
       label: "BySpace",
     },
+    groups: {
+      needs_input: "需要输入",
+      failed: "失败",
+      attention: "待检查",
+      running: "工作中",
+      done: "已完成",
+    },
     display: {
       trigger: "显示偏好",
       heading: "显示",
+      grouping: {
+        label: "分组",
+        project: "项目",
+        status: "状态",
+        none: "不分组",
+        mixed: "状态和项目",
+      },
       show: {
+        branch: "分支",
+        project: "项目",
         label: "显示",
         host: "主机",
         changeRequest: "拉取请求",

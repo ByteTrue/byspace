@@ -1,11 +1,11 @@
-export const COMMAND_CENTER_TABS = ["all", "workspaces", "files", "actions"] as const;
+export const COMMAND_CENTER_TABS = ["all", "workspaces", "archived", "actions"] as const;
 
-export type CommandCenterTab = (typeof COMMAND_CENTER_TABS)[number];
+export type CommandCenterTab = (typeof COMMAND_CENTER_TABS)[number] | "files";
 
-export function availableCommandCenterTabs(options: {
+export function availableCommandCenterTabs(_options: {
   hasWorkspace: boolean;
 }): readonly CommandCenterTab[] {
-  return options.hasWorkspace ? COMMAND_CENTER_TABS : ["all", "workspaces", "actions"];
+  return COMMAND_CENTER_TABS;
 }
 
 export function resolveCommandCenterTab(

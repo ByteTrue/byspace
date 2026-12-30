@@ -511,8 +511,9 @@ test.describe("Half-screen desktop layout", () => {
       const action = topLevelNavItem(page, id);
       await action.click();
       await expect(page.getByTestId("command-center-input")).toBeFocused();
-      await expect(page.getByTestId("command-center-archived-scope")).toHaveCount(
-        id === "sidebar-archived" ? 1 : 0,
+      await expect(page.getByTestId("command-center-tab-archived")).toHaveAttribute(
+        "aria-pressed",
+        String(id === "sidebar-archived"),
       );
       await page.keyboard.press("Escape");
       await expect(action).toBeFocused();

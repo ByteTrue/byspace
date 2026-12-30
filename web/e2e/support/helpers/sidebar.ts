@@ -236,3 +236,21 @@ export async function expectMobileAgentSidebarVisible(page: Page): Promise<void>
 export async function expectMobileAgentSidebarHidden(page: Page): Promise<void> {
   await expect(page.getByTestId("sidebar-close")).not.toBeInViewport({ timeout: 5_000 });
 }
+
+export async function seedMixedSidebar(page: Page) {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("sidebar-view"))
+      localStorage.setItem(
+        "sidebar-view",
+        JSON.stringify({
+          version: 8,
+          state: {
+            groupMode: "mixed",
+            hostFilters: [],
+            projectFilters: [],
+            labelFilter: { labels: [] },
+          },
+        }),
+      );
+  });
+}

@@ -7,6 +7,7 @@ import type { DaemonConnection } from "@/daemon/daemon-connection";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { expect, test } from "../support/fixtures";
 import { createMockIdleAgent, openSessions } from "../support/helpers/archive-tab";
+import { openCommandCenter, closeCommandCenter } from "../support/helpers/command-center";
 import { gotoAppShell } from "../support/helpers/app";
 import { getE2EDaemonPort } from "../support/helpers/daemon-port";
 import { connectToDaemon } from "../support/helpers/daemon-connection-loader";
@@ -133,6 +134,22 @@ for (const [layout, viewport] of [
         };
 
         await gotoAppShell(page);
+        if (layout === "desktop") {
+          const panel = await openCommandCenter(page);
+          const dialog = page.getByRole("dialog").filter({ has: panel });
+          await panel.getByTestId("command-center-tab-archived").click();
+          const input = panel.getByTestId("command-center-input");
+          await input.fill("Unrelated fixture");
+          await expect(
+            panel.getByTestId("command-center-workspace-" + serverId + ":" + ids[21]),
+          ).toBeVisible();
+          await input.fill("zxqvnomatchfixture");
+          await expect(panel.getByText("No matches", { exact: true })).toBeVisible();
+          await expect(dialog).toHaveCSS("height", "560px");
+          await expect(dialog).toHaveCSS("width", "640px");
+          await expect(dialog).toHaveCSS("top", "48px");
+          await closeCommandCenter(page);
+        }
         await openHistory();
         const archiveView = page.getByRole("button", { name: "Archived workspaces", exact: true });
         await expect(archiveView).toBeVisible();

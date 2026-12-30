@@ -42,7 +42,11 @@ function toggleFilterEntry(list: readonly string[], key: string): string[] {
   return list.includes(key) ? list.filter((entry) => entry !== key) : [...list, key];
 }
 
+const groupModes = ["project", "status", "none", "mixed"] as const;
+export type SidebarGroupMode = (typeof groupModes)[number];
 interface SidebarViewStoreState {
+  groupMode: SidebarGroupMode;
+  setGroupMode: (mode: SidebarGroupMode) => void;
   // Empty means "all hosts". A non-empty list pins the sidebar to those hosts.
   hostFilters: string[];
   /**
@@ -71,6 +75,7 @@ const SidebarLabelFilterSchema = z.strictObject({
   labels: z.array(z.string()),
 });
 const SidebarViewPersistedStateSchema = z.strictObject({
+  groupMode: z.enum(groupModes).default("project"),
   hostFilters: z.array(z.string()),
   projectFilters: z.array(z.string()),
   labelFilter: SidebarLabelFilterSchema,
@@ -79,6 +84,8 @@ const SidebarViewPersistedStateSchema = z.strictObject({
 export const useSidebarViewStore = create<SidebarViewStoreState>()(
   persist(
     (set) => ({
+      groupMode: "project",
+      setGroupMode: (groupMode) => set({ groupMode }),
       hostFilters: [],
       projectFilters: [],
       labelFilter: emptyLabelFilter(),
@@ -124,6 +131,7 @@ export const useSidebarViewStore = create<SidebarViewStoreState>()(
       version: SIDEBAR_VIEW_STORE_VERSION,
       storage: createValidatedPersistStorage(localStorageAsync, SidebarViewPersistedStateSchema),
       partialize: (state) => ({
+        groupMode: state.groupMode,
         hostFilters: state.hostFilters,
         projectFilters: state.projectFilters,
         labelFilter: state.labelFilter,

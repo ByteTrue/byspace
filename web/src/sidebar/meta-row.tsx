@@ -3,6 +3,7 @@ import { useCallback, useMemo, type MouseEvent, type ReactNode } from "react";
 import {
   ExternalLink,
   Folder,
+  GitBranch,
   GitMerge,
   GitPullRequest,
   GitPullRequestClosed,
@@ -241,6 +242,13 @@ function MetaItem({
   hostBadge: HostBadgeModel | null;
 }): ReactNode {
   switch (item.kind) {
+    case "branch":
+      return (
+        <span className="flex min-w-0 items-center gap-[3px]">
+          <GitBranch className="size-3 shrink-0" />
+          <span className="truncate">{item.name}</span>
+        </span>
+      );
     case "project": {
       return (
         <span
@@ -288,6 +296,7 @@ const EMPTY_LABELS: readonly WorkspaceLabelDefinition[] = [];
 
 /** The line under a workspace name: project, host, change request, checks, labels, service. */
 interface WorkspaceMetaRowInput {
+  currentBranch?: string | null;
   projectName: string | null;
   projectNameCue?: string | null;
   hostBadge: HostBadgeModel | null;
@@ -298,6 +307,7 @@ interface WorkspaceMetaRowInput {
 
 /** What the meta row shows; empty when the display preferences leave nothing to show. */
 export function useWorkspaceMetaRowItems({
+  currentBranch,
   projectName,
   projectNameCue = null,
   hostBadge,
@@ -307,6 +317,7 @@ export function useWorkspaceMetaRowItems({
 }: WorkspaceMetaRowInput) {
   const { rowItems, checksDisplay } = useSidebarMetaPreferences();
   return selectMetaRowItems({
+    currentBranch,
     projectName,
     projectNameCue,
     hasHostBadge: hostBadge !== null,
@@ -324,7 +335,7 @@ export function WorkspaceMetaRow(props: WorkspaceMetaRowInput) {
   if (items.length === 0) return null;
   return (
     // The Expo app's meta row: 6px between items and the dots, 3px inside an item.
-    <span className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+    <span className="flex w-full min-w-0 max-w-full overflow-hidden items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
       {items.map((item, index) => (
         <span key={item.kind} className="inline-flex min-w-0 max-w-full items-center gap-1.5">
           {index > 0 ? (

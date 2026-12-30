@@ -74,12 +74,12 @@ export const useKeyboardShortcutsStore = create<KeyboardShortcutsState>((set, ge
     set({
       commandCenterOpen: open,
       commandCenterScope: open ? scope : null,
-      commandCenterTab: open && scope === "files" ? "files" : "all",
+      commandCenterTab: open ? (scope ?? "all") : "all",
     }),
   setCommandCenterScope: (scope) =>
     set({
       commandCenterScope: scope,
-      commandCenterTab: scope === "files" ? "files" : "all",
+      commandCenterTab: scope ?? "all",
     }),
   setCommandCenterTab: (tab) =>
     set({

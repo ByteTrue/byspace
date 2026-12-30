@@ -68,7 +68,7 @@ export function WorkspaceHistoryList({
 }
 
 function WorkspaceHistoryItem({ row }: { row: WorkspaceHistoryRow }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { serverId, workspaceId } = row;
   const openRecovery = useCallback(() => {
     navigateToHostWorkspaceRoute(
@@ -86,7 +86,18 @@ function WorkspaceHistoryItem({ row }: { row: WorkspaceHistoryRow }) {
         className="h-auto w-full flex-col items-start gap-1 px-3 py-2.5 text-left whitespace-normal"
         onClick={openRecovery}
       >
-        <span className="text-sm font-medium break-all">{row.name}</span>
+        <span className="flex w-full items-baseline gap-3">
+          <span className="min-w-0 flex-1 text-sm font-medium break-all">{row.name}</span>
+          <time
+            dateTime={row.archivedAt}
+            className="shrink-0 text-xs text-muted-foreground tabular-nums"
+          >
+            {new Date(row.archivedAt).toLocaleDateString(i18n.language)}
+          </time>
+        </span>
+        {row.agents[0]?.title ? (
+          <span className="max-w-full truncate text-xs">{row.agents[0].title}</span>
+        ) : null}
         <span className="text-xs break-all text-muted-foreground">{row.cwd}</span>
         <span className="text-xs text-muted-foreground">
           {[

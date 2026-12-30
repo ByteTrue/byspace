@@ -145,7 +145,11 @@ export function SidebarModelProvider({
       workspaceEntriesByKey,
     ],
   );
-  const projection = useMemo(() => buildSidebarProjection(projectionInput), [projectionInput]);
+  const groupMode = useSidebarViewStore((state) => state.groupMode);
+  const projection = useMemo(
+    () => buildSidebarProjection({ ...projectionInput, groupMode }),
+    [projectionInput, groupMode],
+  );
   const value = useMemo(
     () => ({
       ...list,

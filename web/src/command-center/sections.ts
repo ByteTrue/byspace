@@ -20,14 +20,18 @@ export interface CommandCenterSectionTitles {
   recentWorkspaces: string;
   workspaces: string;
   files: string;
+  archived: string;
+  recentlyArchived: string;
+  showAllArchived: string;
 }
 
 export interface CommandCenterSectionsInput {
   tab: CommandCenterTab;
+  showAllArchived(): void;
   query: string;
   rankWorkspaces: WorkspaceRanker;
   workspaces: readonly CommandCenterWorkspaceResult[];
-  archivedOnly?: boolean;
+  /** Host results for the current query, newest first at rest. */
   archivedWorkspaces: readonly CommandCenterWorkspaceResult[];
   /**
    * The host matched the archived workspaces for this exact query. Its search forgives typos,
@@ -61,28 +65,59 @@ function recentWorkspacesSection(input: CommandCenterSectionsInput): CommandCent
   };
 }
 
-/** Active matches first; archived ones are appended, so active rows never move when they land. */
+/** Keep active results in their own section when archived matches arrive. */
 function workspacesSection(input: CommandCenterSectionsInput): CommandCenterResultSection {
   const listed =
     input.query.trim() || input.showBackground
       ? input.workspaces
       : input.workspaces.filter((workspace) => !workspace.background);
-  const active = input.archivedOnly ? [] : input.rankWorkspaces(listed, input.query);
-  const archived =
-    input.archivedOnly || input.query.trim()
-      ? input.rankWorkspaces(input.archivedWorkspaces, input.query, {
-          keepUnmatched: input.archivedMatchedByHost,
-        })
-      : [];
+  const active = input.rankWorkspaces(listed, input.query);
   return {
     id: "workspaces",
     band: PINNED_SECTION_BAND,
     rank: 2,
     title: input.titles.workspaces,
-    results: [...active, ...archived],
+    results: active,
   };
 }
 
+function archiveSection(input: CommandCenterSectionsInput): CommandCenterResultSection {
+  const preview = !input.query.trim() && input.tab !== "archived";
+  const limit = input.tab === "all" ? 2 : 3;
+  const rows = input.rankWorkspaces(input.archivedWorkspaces, input.query, {
+    keepUnmatched: input.archivedMatchedByHost,
+  });
+  const results: CommandCenterResultSection["results"][number][] = preview
+    ? rows.slice(0, limit)
+    : rows;
+  if (preview && rows.length > 0) {
+    const run = input.showAllArchived;
+    results.push({
+      id: "archive.show-all",
+      kind: "contribution",
+      run,
+      contribution: {
+        id: "archive.show-all",
+        group: "archived",
+        groupRank: 0,
+        rank: 0,
+        keywords: [],
+        visibility: "always",
+        run,
+        presentation: { kind: "action", title: input.titles.showAllArchived },
+      },
+    });
+  }
+  const heading =
+    preview && input.tab === "all" ? input.titles.recentlyArchived : input.titles.archived;
+  return {
+    id: "archived",
+    band: preview && input.tab === "all" ? LEADING_SECTION_BAND : PINNED_SECTION_BAND,
+    rank: 3,
+    title: input.tab === "archived" ? undefined : heading,
+    results,
+  };
+}
 function filesSection(input: CommandCenterSectionsInput): CommandCenterResultSection {
   return {
     id: "files",
@@ -103,11 +138,14 @@ export function buildCommandCenterSections(
   switch (input.tab) {
     case "all": {
       const actions = buildContributionSections(input.contributions, input.query);
-      if (!input.query.trim()) return [recentWorkspacesSection(input), ...actions];
-      return [...actions, workspacesSection(input), filesSection(input)];
+      if (!input.query.trim())
+        return [recentWorkspacesSection(input), archiveSection(input), ...actions];
+      return [...actions, workspacesSection(input), archiveSection(input), filesSection(input)];
     }
     case "workspaces":
-      return [workspacesSection(input)];
+      return [workspacesSection(input), archiveSection(input)];
+    case "archived":
+      return [archiveSection(input)];
     case "files":
       return [filesSection(input)];
     case "actions":

@@ -1,5 +1,9 @@
 import { useCallback, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import {
+  GitBranch,
+  Folder,
+  Layers,
+  List,
   Captions,
   Circle,
   CircleCheck,
@@ -26,7 +30,12 @@ import {
 import { SIDEBAR_ROW_ITEMS, type SidebarRowItem } from "@/sidebar/display-preferences/row-items";
 import { useSidebarModel } from "@/sidebar/sidebar-model";
 import { useHosts } from "@/runtime/host-runtime";
-import { hasActiveSidebarLabelFilter, SIDEBAR_UNLABELLED_LABEL_KEY } from "@/sidebar/view-store";
+import {
+  useSidebarViewStore,
+  type SidebarGroupMode,
+  hasActiveSidebarLabelFilter,
+  SIDEBAR_UNLABELLED_LABEL_KEY,
+} from "@/sidebar/view-store";
 import { resolveSidebarProjectIconTargets } from "@/sidebar/project-row-model";
 import { useProjectIcons } from "@/projects/icons";
 import { useWorkspaceLabelProjection } from "@/workspace-labels";
@@ -50,9 +59,12 @@ import { SidebarIconButton } from "@/sidebar/sidebar-icon-button";
 import { WorkspaceLabelManagerModal } from "@/workspace-labels/manager-modal";
 import { WorkspaceLabelDot } from "@/workspace-labels/swatch";
 
+const groupTestId = (id: string) => `sidebar-grouping-${id}`;
 type Icon = ComponentType<{ className?: string }>;
 
 const ROW_ITEMS: Record<SidebarRowItem, [Icon, string]> = {
+  branch: [GitBranch, "sidebar.display.show.branch"],
+  project: [Folder, "sidebar.display.show.project"],
   host: [Server, "sidebar.display.show.host"],
   changeRequest: [GitPullRequest, "sidebar.display.show.changeRequest"],
   services: [Globe, "sidebar.display.show.services"],
@@ -177,6 +189,12 @@ function RadioSubmenu<T extends string>({
 }
 
 const checksDisplayTestId = (value: SidebarChecksDisplay) => `sidebar-checks-display-${value}`;
+const GROUP_OPTIONS: ReadonlyArray<[SidebarGroupMode, Icon, string]> = [
+  ["project", Folder, "sidebar.display.grouping.project"],
+  ["status", Circle, "sidebar.display.grouping.status"],
+  ["none", List, "sidebar.display.grouping.none"],
+  ["mixed", Layers, "sidebar.display.grouping.mixed"],
+];
 const CHECKS_OPTIONS: ReadonlyArray<[SidebarChecksDisplay, Icon, string]> =
   SIDEBAR_CHECKS_DISPLAYS.map((value) => [
     value,
@@ -389,6 +407,8 @@ function LabelFilterSubmenu({
 /** The Expo app's SidebarDisplayPreferencesMenu: grouping, titles, what each row shows, and filters. */
 export function SidebarDisplayPreferencesMenu() {
   const { t } = useTranslation();
+  const groupMode = useSidebarViewStore((state) => state.groupMode);
+  const setGroupMode = useSidebarViewStore((state) => state.setGroupMode);
   const preferences = useSidebarDisplayPreferences();
   const hosts = useHosts();
   const { allProjects, resolvedProjectFilters } = useSidebarModel();
@@ -424,6 +444,14 @@ export function SidebarDisplayPreferencesMenu() {
           className="w-[232px]"
           data-testid="sidebar-display-preferences-content"
         >
+          <RadioSubmenu
+            label={t("sidebar.display.grouping.label")}
+            value={groupMode}
+            onChange={setGroupMode}
+            options={GROUP_OPTIONS}
+            triggerTestId="sidebar-display-grouping"
+            optionTestId={groupTestId}
+          />
           <ShowSubmenu preferences={preferences} />
           {showHostFilter || showProjectFilter ? <DropdownMenuSeparator /> : null}
           {showHostFilter ? <HostFilterSubmenu preferences={preferences} /> : null}

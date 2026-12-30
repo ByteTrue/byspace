@@ -1,3 +1,4 @@
+import { seedMixedSidebar } from "../support/helpers/sidebar";
 import { test, expect } from "../support/fixtures";
 import { createMockIdleAgent, expectWorkspaceTabVisible } from "../support/helpers/archive-tab";
 import {
@@ -186,7 +187,8 @@ test.describe("Workspace model regressions", () => {
 
   test.describe.configure({ timeout: 240_000 });
 
-  test.beforeEach(async () => {
+  test.beforeEach(async ({ page }) => {
+    await seedMixedSidebar(page);
     connection = await connectNewWorkspaceDaemonConnection();
   });
 

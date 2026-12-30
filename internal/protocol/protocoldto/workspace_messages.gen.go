@@ -821,13 +821,21 @@ type WorkspaceArchiveListResponsePayload struct {
 }
 
 type WorkspaceArchiveListResponsePayloadWorkspacesItem struct {
-	ArchivedAt  string           `json:"archivedAt"`
-	WorkspaceId string           `json:"workspaceId"`
-	Name        string           `json:"name"`
-	ProjectName string           `json:"projectName"`
-	Cwd         string           `json:"cwd"`
-	Branch      Nullable[string] `json:"branch"`
-	AgentCount  int              `json:"agentCount"`
+	ArchivedAt  string                                                        `json:"archivedAt"`
+	WorkspaceId string                                                        `json:"workspaceId"`
+	Name        string                                                        `json:"name"`
+	ProjectName string                                                        `json:"projectName"`
+	Cwd         string                                                        `json:"cwd"`
+	Branch      Nullable[string]                                              `json:"branch"`
+	ProjectId   Nullable[string]                                              `json:"projectId"`
+	Agents      []WorkspaceArchiveListResponsePayloadWorkspacesItemAgentsItem `json:"agents"`
+	AgentCount  int                                                           `json:"agentCount"`
+}
+
+type WorkspaceArchiveListResponsePayloadWorkspacesItemAgentsItem struct {
+	Id       string           `json:"id"`
+	Title    Nullable[string] `json:"title"`
+	Provider string           `json:"provider"`
 }
 
 type WorkspaceArchiveCursor struct {
@@ -1096,11 +1104,12 @@ type WorkspaceLabelDeleteInspectRequest struct {
 }
 
 type WorkspaceArchiveListRequest struct {
-	Type      string                  `json:"type"`
-	RequestId string                  `json:"requestId"`
-	Limit     int                     `json:"limit"`
-	Query     *string                 `json:"query,omitempty"`
-	Before    *WorkspaceArchiveCursor `json:"before,omitempty"`
+	Type        string                  `json:"type"`
+	RequestId   string                  `json:"requestId"`
+	Limit       int                     `json:"limit"`
+	Query       *string                 `json:"query,omitempty"`
+	WorkspaceId *string                 `json:"workspaceId,omitempty"`
+	Before      *WorkspaceArchiveCursor `json:"before,omitempty"`
 }
 
 type WorkspaceRecoveryInspectRequest struct {

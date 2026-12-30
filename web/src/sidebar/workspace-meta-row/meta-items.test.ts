@@ -3,6 +3,7 @@ import type { WorkspaceLabelDefinition } from "@/protocol/workspace-labels";
 import type { PrHint } from "@/git/pr-hint";
 import { DEFAULT_SIDEBAR_CHECKS_DISPLAY } from "@/sidebar/display-preferences/checks-display";
 import { DEFAULT_SIDEBAR_ROW_ITEMS } from "@/sidebar/display-preferences/row-items";
+const projectVisible = { ...DEFAULT_SIDEBAR_ROW_ITEMS, project: true };
 import { selectMetaRowItems } from "./meta-items";
 import type { WorkspaceServiceSummary } from "./service-summary";
 
@@ -25,7 +26,7 @@ function select(overrides: Partial<Parameters<typeof selectMetaRowItems>[0]> = {
     prHint: PR_HINT,
     serviceSummary: SERVICE,
     labels: LABELS,
-    visible: DEFAULT_SIDEBAR_ROW_ITEMS,
+    visible: projectVisible,
     checksDisplay: DEFAULT_SIDEBAR_CHECKS_DISPLAY,
     ...overrides,
   });
@@ -34,6 +35,14 @@ function select(overrides: Partial<Parameters<typeof selectMetaRowItems>[0]> = {
 const kinds = (items: ReturnType<typeof selectMetaRowItems>) => items.map((item) => item.kind);
 
 describe("selectMetaRowItems", () => {
+  it("toggles branch and project independently", () => {
+    expect(
+      kinds(select({ visible: DEFAULT_SIDEBAR_ROW_ITEMS, currentBranch: "main" })),
+    ).not.toContain("project");
+    expect(
+      select({ visible: { ...DEFAULT_SIDEBAR_ROW_ITEMS, branch: true }, currentBranch: "main" })[0],
+    ).toEqual({ kind: "branch", name: "main" });
+  });
   it("puts the project item first when a project name is provided", () => {
     expect(kinds(select())).toEqual([
       "project",
@@ -82,9 +91,7 @@ describe("selectMetaRowItems", () => {
     ["services", ["project", "host", "changeRequest", "checks", "labels"]],
     ["labels", ["project", "host", "changeRequest", "checks", "services"]],
   ] as const)("drops %s and only %s when it is switched off", (item, expected) => {
-    expect(kinds(select({ visible: { ...DEFAULT_SIDEBAR_ROW_ITEMS, [item]: false } }))).toEqual(
-      expected,
-    );
+    expect(kinds(select({ visible: { ...projectVisible, [item]: false } }))).toEqual(expected);
   });
 
   it("drops checks and only checks when they are hidden", () => {
@@ -100,13 +107,13 @@ describe("selectMetaRowItems", () => {
   it("keeps checks when the change request is hidden", () => {
     // Each control answers for itself. A checks setting that drew nothing because a different
     // switch was off would be lying about its own state.
-    const items = select({ visible: { ...DEFAULT_SIDEBAR_ROW_ITEMS, changeRequest: false } });
+    const items = select({ visible: { ...projectVisible, changeRequest: false } });
     expect(kinds(items)).toEqual(["project", "host", "checks", "services", "labels"]);
   });
 
   it("draws nothing for checks when both are off", () => {
     const items = select({
-      visible: { ...DEFAULT_SIDEBAR_ROW_ITEMS, changeRequest: false },
+      visible: { ...projectVisible, changeRequest: false },
       checksDisplay: "none",
     });
     expect(kinds(items)).toEqual(["project", "host", "services", "labels"]);

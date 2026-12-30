@@ -9,9 +9,11 @@ import React, {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Archive, Check, ChevronRight, Folder, X } from "lucide-react";
+import { Archive, Check, ChevronRight, ArrowLeft, X } from "lucide-react";
 import { useArchivedWorkspaceSearch } from "@/archived-workspaces/internal/use-archived-workspace-search";
-import type { ArchivedWorkspace } from "@/archived-workspaces/internal/group";
+import { type WorkspaceHistoryRow } from "@/archived-workspaces/internal/use-workspace-history";
+import { navigateToHostWorkspaceRoute } from "@/navigation/workspace-route-navigation";
+import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
 import type { AggregatedAgent } from "@/types/agent-directory";
 import { useProjects } from "@/hooks/use-projects";
@@ -19,7 +21,7 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { isImeComposingKeyboardEvent } from "@/keyboard/ime";
 import { useKeyboardActionDispatcher } from "@/keyboard/keyboard-action-dispatcher-context";
 import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
-import { useKeyboardShortcutsStore, type CommandCenterScope } from "@/keyboard/shortcuts-store";
+import { useKeyboardShortcutsStore } from "@/keyboard/shortcuts-store";
 import { shallow, useShallow } from "zustand/shallow";
 import {
   navigateToWorkspace,
@@ -70,16 +72,16 @@ import { Badge } from "@/ui/badge";
 import { Button } from "@/ui/button";
 import {
   Command,
-  CommandDialog,
   CommandEmpty,
   CommandGroup,
-  CommandInput,
   CommandItem,
   CommandList,
   CommandSeparator,
 } from "@/ui/command";
 import { Spinner } from "@/ui/spinner";
-import { Tabs, TabsList, TabsTrigger } from "@/ui/tabs";
+import { Dialog, DialogOverlay, DialogPortal, DialogTitle, DialogClose } from "@/ui/dialog";
+import { Dialog as DialogPrimitive } from "radix-ui";
+import { Command as CommandPrimitive } from "cmdk";
 
 const NO_WORKSPACE_AGENTS: readonly CommandCenterWorkspaceAgent[] = [];
 const WORKSPACE_ICON_TEXT_STYLE = { fontSize: 10, fontWeight: 600 } as const;
@@ -107,9 +109,12 @@ function groupWorkspaceAgents(
   return byWorkspace;
 }
 
-function archivedAgents(agents: ArchivedWorkspace["agents"]): CommandCenterWorkspaceAgent[] {
+function archivedAgents(
+  agents: WorkspaceHistoryRow["agents"],
+  cwd: string,
+): CommandCenterWorkspaceAgent[] {
   // Untitled Agents are not searchable, but can still be the default archived target.
-  return agents.map(({ id, title, provider, cwd }) => {
+  return agents.map(({ id, title, provider }) => {
     const name = resolveAgentTitle(title) ?? "";
     return { id, title: name, provider, cwd };
   });
@@ -169,7 +174,7 @@ interface WorkspaceRows {
 
 function useWorkspaceRows(
   open: boolean,
-  archivedWorkspaces: readonly ArchivedWorkspace[],
+  archivedWorkspaces: readonly WorkspaceHistoryRow[],
 ): WorkspaceRows {
   const { agents } = useAggregatedAgents({ demand: open });
   const { projects } = useProjects({ enabled: open });
@@ -238,15 +243,16 @@ function useWorkspaceRows(
     const activeIds = new Set(active.map((row) => row.id));
     const hostLabels = new Map(hosts.map((host) => [host.serverId, host.label]));
     return archivedWorkspaces.flatMap<CommandCenterWorkspaceResult>((workspace) => {
-      const id = `workspace:${workspace.key}`;
+      const key = [workspace.serverId, workspace.workspaceId].join(":");
+      const id = "workspace:" + key;
       if (activeIds.has(id)) return [];
-      const project = workspace.projectKey
-        ? getProjectSummaryForHostProject(projects, workspace.serverId, workspace.projectKey)
+      const project = workspace.projectId
+        ? getProjectSummaryForHostProject(projects, workspace.serverId, workspace.projectId)
         : undefined;
       const projectName = project?.projectName ?? workspace.projectName ?? workspace.name;
       const openAgent = createArchivedAgentAction(workspace.serverId, workspace.workspaceId);
       const latestAgentId = workspace.agents[0]?.id;
-      if (!latestAgentId) return [];
+
       return [
         {
           kind: "workspace",
@@ -260,17 +266,26 @@ function useWorkspaceRows(
           serverId: workspace.serverId,
           workspaceId: workspace.workspaceId,
           project: {
-            viewKey: project?.viewKey ?? `archived:${workspace.key}`,
+            viewKey: project?.viewKey ?? `archived:${key}`,
             name: projectName,
             iconDataUri: project ? (iconDataByProjectViewKey.get(project.viewKey) ?? null) : null,
           },
           changeRequestNumber: null,
-          activityAt: workspace.archivedAt,
-          agents: archivedAgents(workspace.agents),
+          activityAt: new Date(workspace.archivedAt),
+          agents: archivedAgents(workspace.agents, workspace.cwd),
           matchedAgent: null,
-          archivedAgentId: latestAgentId,
+          archivedAgentId: latestAgentId ?? null,
+          archived: true,
           background: false,
-          run: () => openAgent(latestAgentId),
+          run: latestAgentId
+            ? () => openAgent(latestAgentId)
+            : () => {
+                clearCommandCenterFocusRestoreElement();
+                navigateToHostWorkspaceRoute(
+                  buildHostWorkspaceRoute(workspace.serverId, workspace.workspaceId) + "?recover=1",
+                  () => {},
+                );
+              },
           openAgent,
         },
       ];
@@ -313,7 +328,6 @@ function stillSelected(
 
 interface CommandCenterState {
   open: boolean;
-  scope: CommandCenterScope;
   clearScope(): void;
   tabs: readonly CommandCenterTab[];
   tab: CommandCenterTab;
@@ -328,11 +342,42 @@ interface CommandCenterState {
   workspaceSearchError: string | null;
   fileSearchFailed: boolean;
   loading: boolean;
+  loadMore(): void;
   close(): void;
   select(result: CommandCenterResult): void;
   key(event: { key: string; shiftKey?: boolean }): boolean;
 }
 
+function useSearchRows(open: boolean, query: string, tab: CommandCenterTab) {
+  const { t } = useTranslation();
+  const listsWorkspaces = tab === "all" || tab === "workspaces" || tab === "archived";
+  const archivedSearch = useArchivedWorkspaceSearch(query, open && listsWorkspaces);
+  const { search, searching } = archivedSearch;
+  const workspaceRows = useWorkspaceRows(
+    open,
+    searching || !listsWorkspaces ? [] : archivedSearch.rows,
+  );
+  let workspaceSearchError: string | null = null;
+  if (listsWorkspaces && archivedSearch.isError) {
+    workspaceSearchError = t("shell.commandCenter.archiveSearchFailed");
+  } else if (listsWorkspaces && archivedSearch.failedHosts.length > 0) {
+    workspaceSearchError = t("shell.commandCenter.workspaceSearchIncomplete", {
+      hosts: archivedSearch.failedHosts.map((host) => host.label).join(", "),
+    });
+  }
+  const workspacePending = searching || archivedSearch.isFetching || workspaceRows.loading;
+  return {
+    workspaceRows,
+    search,
+    workspaceSearchError,
+    loading: listsWorkspaces && workspacePending,
+    loadMore: archivedSearch.loadMore,
+  };
+}
+
+function wantsFiles(tab: CommandCenterTab, query: string) {
+  return tab === "files" || (tab === "all" && Boolean(query.trim()));
+}
 function useCommandCenterState(): CommandCenterState {
   const keyboardActionDispatcher = useKeyboardActionDispatcher();
   const { t } = useTranslation();
@@ -349,15 +394,16 @@ function useCommandCenterState(): CommandCenterState {
   const activeWorkspace = useActiveWorkspaceSelection();
   const hasWorkspace = activeWorkspace !== null;
   const tabs = useMemo(() => availableCommandCenterTabs({ hasWorkspace }), [hasWorkspace]);
-  const archivedOnly = scope === "archived";
-  const tab = resolveCommandCenterTab(archivedOnly ? "workspaces" : requestedTab, tabs);
+  const tab =
+    scope === "files" && hasWorkspace ? "files" : resolveCommandCenterTab(requestedTab, tabs);
   const showBackground = false;
-  const listsWorkspaces = tab === "all" || tab === "workspaces";
-  const archivedSearch = useArchivedWorkspaceSearch(query, {
-    enabled: open && listsWorkspaces,
-    requireQuery: !archivedOnly,
-  });
-  const workspaceRows = useWorkspaceRows(open, archivedSearch.workspaces);
+  const {
+    workspaceRows,
+    search,
+    workspaceSearchError,
+    loading: archiveLoading,
+    loadMore,
+  } = useSearchRows(open, query, tab);
   const currentWorkspaceId = activeWorkspace
     ? `workspace:${activeWorkspace.serverId}:${activeWorkspace.workspaceId}`
     : null;
@@ -371,10 +417,7 @@ function useCommandCenterState(): CommandCenterState {
     failed: fileSearchFailed,
     openFile,
   } = useWorkspaceFileSearch({
-    enabled:
-      open &&
-      tabs.includes("files") &&
-      (tab === "files" || (tab === "all" && Boolean(query.trim()))),
+    enabled: open && hasWorkspace && wantsFiles(tab, query),
     query,
   });
   const files = useMemo(
@@ -390,6 +433,11 @@ function useCommandCenterState(): CommandCenterState {
       })),
     [fileSearchEntries, fileSearchLoading, openFile],
   );
+  const showAllArchived = useCallback(() => {
+    setTab("archived");
+    setSelection(null);
+    inputRef.current?.focus();
+  }, [setTab]);
   const sections = useMemo(
     () =>
       open
@@ -398,25 +446,26 @@ function useCommandCenterState(): CommandCenterState {
             query,
             rankWorkspaces,
             workspaces: workspaceRows.active,
-            archivedOnly,
             archivedWorkspaces: workspaceRows.archived,
-            archivedMatchedByHost: archivedSearch.matchedByHost,
+            archivedMatchedByHost: search.length > 0,
             showBackground,
             currentWorkspaceId,
             contributions: snapshot.contributions,
             files,
+            showAllArchived,
             titles: {
+              archived: t("shell.commandCenter.tabs.archived"),
+              recentlyArchived: t("shell.commandCenter.recentlyArchived"),
+              showAllArchived: t("shell.commandCenter.showAllArchived"),
               recentWorkspaces: t("shell.commandCenter.recentWorkspaces"),
-              workspaces: archivedOnly
-                ? t("sidebar.sections.archive")
-                : t("shell.commandCenter.workspaces"),
+              workspaces: t("shell.commandCenter.workspaces"),
               files: t("shell.commandCenter.files"),
             },
           })
         : [],
     [
-      archivedOnly,
-      archivedSearch.matchedByHost,
+      showAllArchived,
+      search,
       currentWorkspaceId,
       files,
       open,
@@ -442,16 +491,7 @@ function useCommandCenterState(): CommandCenterState {
     },
     [currentWorkspaceId, projection.selectableResults],
   );
-  let workspaceSearchError: string | null = null;
-  if (archivedSearch.isError) {
-    workspaceSearchError = t("shell.commandCenter.archiveSearchFailed");
-  } else if (archivedSearch.hostErrors.length > 0) {
-    workspaceSearchError = t("shell.commandCenter.workspaceSearchIncomplete", {
-      hosts: archivedSearch.hostErrors.map((host) => host.serverName).join(", "),
-    });
-  }
-  const workspacePending = archivedSearch.pending || workspaceRows.loading;
-  const loading = fileSearchLoading || (listsWorkspaces && workspacePending);
+  const loading = fileSearchLoading || archiveLoading;
 
   const setQuery = useCallback((next: string) => {
     setQueryState(next);
@@ -461,7 +501,7 @@ function useCommandCenterState(): CommandCenterState {
   const close = useCallback(() => setOpen(false), [setOpen]);
   const select = useCallback(
     (result: CommandCenterResult) => {
-      setOpen(false);
+      if (result.id !== "archive.show-all") setOpen(false);
       void result.run();
     },
     [setOpen],
@@ -484,6 +524,7 @@ function useCommandCenterState(): CommandCenterState {
         return true;
       }
       if (pressed === "Tab") {
+        if (tab === "files") return true;
         selectTab(rotateCommandCenterTab(tab, event.shiftKey ? "previous" : "next", tabs));
         return true;
       }
@@ -539,7 +580,7 @@ function useCommandCenterState(): CommandCenterState {
 
   return {
     open,
-    scope,
+    loadMore,
     clearScope: () => selectTab("all"),
     tabs,
     tab,
@@ -616,7 +657,7 @@ function ResultContent({ result }: { result: CommandCenterResult }) {
             <span className="min-w-0 flex-1 truncate" data-testid="command-center-workspace-title">
               {result.title}
             </span>
-            {result.archivedAgentId ? (
+            {result.archived ? (
               <Badge variant="outline" className="h-4 shrink-0 gap-1 px-1.5 text-[10px]">
                 <Archive className="size-2.5" />
                 {t("workspace.git.statuses.archived")}
@@ -722,6 +763,7 @@ const ResultRow = memo(function ResultRow({
   const handleSelect = useCallback(() => onSelect(result), [onSelect, result]);
   return (
     <CommandItem
+      className="min-h-9 px-4 py-2 [&>svg:last-child.lucide-check.opacity-0]:hidden"
       value={result.id}
       disabled={result.kind === "file" && result.disabled}
       onSelect={handleSelect}
@@ -748,7 +790,7 @@ function ResultGroup({
   return (
     <>
       {divider ? <CommandSeparator /> : null}
-      <CommandGroup heading={group.title}>
+      <CommandGroup className="p-0 **:[[cmdk-group-heading]]:px-4" heading={group.title}>
         {group.results.map((result) => (
           <ResultRow key={result.id} result={result} onSelect={onSelect} />
         ))}
@@ -762,9 +804,19 @@ declare const CloseWatcher: new () => EventTarget & { destroy(): void };
 export function CommandCenter() {
   const { t } = useTranslation();
   const state = useCommandCenterState();
-  const handleTabChange = useCallback(
-    (value: string) => {
-      state.selectTab(value as CommandCenterTab);
+  const selectFilter = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) =>
+      state.selectTab(event.currentTarget.value as CommandCenterTab),
+    [state],
+  );
+  const handleScroll = useCallback(
+    (event: React.UIEvent<HTMLDivElement>) => {
+      const list = event.currentTarget;
+      if (
+        (state.tab === "archived" || state.query.trim()) &&
+        list.scrollHeight - list.scrollTop - list.clientHeight < 120
+      )
+        state.loadMore();
     },
     [state],
   );
@@ -801,14 +853,9 @@ export function CommandCenter() {
       ?.scrollIntoView({ block: "nearest" });
   }, [activeId, state.open]);
 
-  const ScopeIcon = state.scope === "archived" ? Archive : Folder;
-  const scopeLabel =
-    state.scope === "archived" ? t("sidebar.sections.archive") : t("shell.commandCenter.files");
-  const hasFiles = state.tabs.includes("files");
-  let placeholder = hasFiles
-    ? t("shell.commandCenter.placeholder")
-    : t("shell.commandCenter.placeholderWithoutFiles");
-  if (state.tab === "workspaces") {
+  let placeholder = t("shell.commandCenter.placeholderWithoutFiles");
+  if (state.tab === "archived") placeholder = t("shell.commandCenter.archivedPlaceholder");
+  else if (state.tab === "workspaces") {
     placeholder = t("shell.commandCenter.workspacePlaceholder");
   } else if (state.tab === "files") {
     placeholder = t("shell.commandCenter.filePlaceholder");
@@ -816,115 +863,157 @@ export function CommandCenter() {
     placeholder = t("shell.commandCenter.actionPlaceholder");
   }
 
-  return (
-    <CommandDialog
-      open={state.open}
-      onOpenChange={handleOpenChange}
-      title={placeholder}
-      description={placeholder}
-      className={
-        compact
-          ? "top-[calc(env(safe-area-inset-top)+1rem)] max-h-[calc(100%-env(safe-area-inset-top)-env(safe-area-inset-bottom)-2rem)] grid-rows-[minmax(0,1fr)]"
-          : "sm:max-w-2xl"
-      }
+  const searchStatus = (
+    <span
+      className="grid size-3.5 shrink-0 place-items-center"
+      data-testid="command-center-file-search-status"
     >
-      <Command
-        shouldFilter={false}
-        value={activeId ?? ""}
-        onValueChange={state.setActiveId}
-        onKeyDown={handleKeyDown}
-        data-testid="command-center-panel"
-      >
-        <div className="relative flex items-center gap-1" data-testid="command-center-header">
-          {state.scope ? (
-            <Button
-              variant="secondary"
-              size="xs"
-              type="button"
-              onClick={state.clearScope}
-              data-testid={`command-center-${state.scope}-scope`}
-              className="mt-1 ml-1"
+      {state.loading ? (
+        <Spinner
+          className="size-3.5 text-muted-foreground"
+          aria-label={t(
+            state.tab === "files"
+              ? "shell.commandCenter.searchingFiles"
+              : "shell.commandCenter.searching",
+          )}
+          data-testid="command-center-file-search-loading"
+        />
+      ) : null}
+    </span>
+  );
+  return (
+    <Dialog open={state.open} onOpenChange={handleOpenChange}>
+      <DialogPortal>
+        <DialogOverlay className="bg-black/50 supports-backdrop-filter:backdrop-blur-none" />
+        <DialogPrimitive.Content
+          aria-describedby={undefined}
+          className={
+            compact
+              ? "fixed inset-x-0 top-0 z-50 h-dvh bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+              : "fixed left-1/2 top-12 z-50 h-[560px] max-h-[80dvh] w-[640px] max-w-[92%] -translate-x-1/2 overflow-hidden rounded-lg border bg-background shadow-lg"
+          }
+        >
+          <DialogTitle className="sr-only">{placeholder}</DialogTitle>
+          <Command
+            className="p-0 bg-background text-foreground rounded-none!"
+            shouldFilter={false}
+            value={activeId ?? ""}
+            onValueChange={state.setActiveId}
+            onKeyDown={handleKeyDown}
+            data-testid="command-center-panel"
+          >
+            <div
+              className={
+                compact
+                  ? "order-last flex shrink-0 items-center gap-2 px-3 py-3"
+                  : "flex shrink-0 items-center border-b px-4 py-3"
+              }
+              data-testid="command-center-header"
             >
-              <ScopeIcon className="size-3.5 text-muted-foreground" />
-              {scopeLabel}
-              <X className="size-3 text-muted-foreground" />
-            </Button>
-          ) : null}
-          <div className="min-w-0 flex-1">
-            <CommandInput
-              ref={state.inputRef}
-              value={state.query}
-              onValueChange={state.setQuery}
-              placeholder={placeholder}
-              autoCapitalize="none"
-              autoCorrect="off"
-              data-testid="command-center-input"
-            />
-          </div>
-          <span
-            className="pointer-events-none absolute top-1/2 right-3 flex size-4 -translate-y-1/2 items-center justify-center"
-            data-testid="command-center-file-search-status"
-          >
-            {state.loading ? (
-              <Spinner
-                className="size-3.5 text-muted-foreground"
-                aria-label={
-                  state.tab === "files"
-                    ? t("shell.commandCenter.searchingFiles")
-                    : t("shell.commandCenter.searching")
+              <div
+                className={
+                  compact
+                    ? "flex h-12 min-w-0 flex-1 items-center rounded-full border bg-popover px-4 shadow-md"
+                    : "flex min-w-0 flex-1 items-center"
                 }
-                data-testid="command-center-file-search-loading"
-              />
-            ) : null}
-          </span>
-        </div>
-        <div className="border-b px-3 py-1.5" data-testid="command-center-tabs">
-          <Tabs value={state.tab} onValueChange={handleTabChange}>
-            <TabsList className="h-7">
-              {state.tabs.map((item) => (
-                <TabsTrigger
-                  key={item}
-                  value={item}
-                  className="px-2.5 py-0.5 text-xs"
-                  data-testid={`command-center-tab-${item}`}
+              >
+                <CommandPrimitive.Input
+                  className={
+                    compact
+                      ? "min-w-0 flex-1 text-base outline-none"
+                      : "min-w-0 flex-1 py-1 text-sm outline-none"
+                  }
+                  ref={state.inputRef}
+                  value={state.query}
+                  onValueChange={state.setQuery}
+                  placeholder={placeholder}
+                  aria-label={placeholder}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  data-testid="command-center-input"
+                />
+                {searchStatus}
+              </div>
+              {compact ? (
+                <DialogClose
+                  className="grid size-12 place-items-center rounded-full border bg-popover shadow-md"
+                  aria-label={t("common.actions.close")}
                 >
-                  {t(`shell.commandCenter.tabs.${item}`)}
-                </TabsTrigger>
+                  <X className="size-5" />
+                </DialogClose>
+              ) : null}
+            </div>
+            <div
+              className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto px-4 pt-2 pb-3"
+              data-testid="command-center-tabs"
+            >
+              {state.tab === "files" ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={state.clearScope}
+                  data-testid="command-center-files-scope"
+                >
+                  <ArrowLeft />
+                  {t("shell.commandCenter.files")}
+                </Button>
+              ) : (
+                state.tabs.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    value={item}
+                    onClick={selectFilter}
+                    tabIndex={-1}
+                    aria-pressed={state.tab === item}
+                    className="h-7 shrink-0 rounded-full px-3 text-sm text-muted-foreground hover:bg-muted aria-pressed:bg-muted aria-pressed:text-foreground"
+                    data-testid={`command-center-tab-${item}`}
+                  >
+                    {t(`shell.commandCenter.tabs.${item}`)}
+                  </button>
+                ))
+              )}
+            </div>
+            {state.workspaceSearchError ? (
+              <p
+                role="status"
+                className="border-b px-4 py-3 text-sm wrap-anywhere text-status-danger"
+              >
+                {state.workspaceSearchError}
+              </p>
+            ) : null}
+            {state.fileSearchFailed ? (
+              <p
+                aria-live="polite"
+                className="border-b px-4 py-3 text-sm text-status-danger"
+                data-testid="command-center-file-search-error"
+              >
+                {t("shell.commandCenter.fileSearchFailed")}
+              </p>
+            ) : null}
+            <CommandList
+              onScroll={handleScroll}
+              className="min-h-0 max-h-none flex-1 pb-3"
+              data-testid="command-center-results"
+            >
+              {state.groups.length === 0 &&
+              !state.workspaceSearchError &&
+              !state.fileSearchFailed &&
+              !state.loading ? (
+                <CommandEmpty>{t("shell.commandCenter.noMatches")}</CommandEmpty>
+              ) : null}
+              {state.groups.map((group, index) => (
+                <ResultGroup
+                  key={group.key}
+                  group={group}
+                  divider={index > 0}
+                  onSelect={state.select}
+                />
               ))}
-            </TabsList>
-          </Tabs>
-        </div>
-        {state.workspaceSearchError ? (
-          <p role="status" className="border-b px-4 py-3 text-sm wrap-anywhere text-status-danger">
-            {state.workspaceSearchError}
-          </p>
-        ) : null}
-        {state.fileSearchFailed ? (
-          <p
-            aria-live="polite"
-            className="border-b px-4 py-3 text-sm text-status-danger"
-            data-testid="command-center-file-search-error"
-          >
-            {t("shell.commandCenter.fileSearchFailed")}
-          </p>
-        ) : null}
-        <CommandList className="max-h-[min(28rem,60vh)]" data-testid="command-center-results">
-          {state.groups.length === 0 &&
-          !state.workspaceSearchError &&
-          !state.fileSearchFailed &&
-          !state.loading ? (
-            <CommandEmpty>{t("shell.commandCenter.noMatches")}</CommandEmpty>
-          ) : null}
-          {state.groups.map((group, index) => (
-            <ResultGroup
-              key={group.key}
-              group={group}
-              divider={index > 0}
-              onSelect={state.select}
-            />
-          ))}
-        </CommandList>
-      </Command>
-    </CommandDialog>
+            </CommandList>
+          </Command>
+        </DialogPrimitive.Content>
+      </DialogPortal>
+    </Dialog>
   );
 }

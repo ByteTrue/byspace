@@ -4,6 +4,8 @@ import { DEFAULT_SIDEBAR_ROW_ITEMS, parseSidebarRowItems } from "./row-items";
 describe("parseSidebarRowItems", () => {
   it("shows operational metadata by default", () => {
     expect(DEFAULT_SIDEBAR_ROW_ITEMS).toEqual({
+      branch: false,
+      project: false,
       host: true,
       changeRequest: true,
       services: true,

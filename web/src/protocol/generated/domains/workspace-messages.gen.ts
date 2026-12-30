@@ -768,7 +768,15 @@ export interface WorkspaceArchiveListResponsePayloadWorkspacesItem {
   projectName: string;
   cwd: string;
   branch: string | null;
+  projectId: string | null;
+  agents: Array<WorkspaceArchiveListResponsePayloadWorkspacesItemAgentsItem>;
   agentCount: number;
+}
+
+export interface WorkspaceArchiveListResponsePayloadWorkspacesItemAgentsItem {
+  id: string;
+  title: string | null;
+  provider: string;
 }
 
 export interface WorkspaceArchiveCursor {
@@ -1027,6 +1035,7 @@ export interface WorkspaceArchiveListRequest {
   requestId: string;
   limit: number;
   query?: string;
+  workspaceId?: string;
   before?: WorkspaceArchiveCursor;
 }
 
@@ -5377,11 +5386,52 @@ const __contract: __ProtocolContract = {
           "nullable": true,
         },
         {
+          "name": "projectId",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+        {
+          "name": "agents",
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "WorkspaceArchiveListResponsePayloadWorkspacesItemAgentsItem",
+            },
+          },
+        },
+        {
           "name": "agentCount",
           "type": {
             "kind": "number",
             "integer": true,
             "minimum": 0,
+          },
+        },
+      ],
+    },
+    "WorkspaceArchiveListResponsePayloadWorkspacesItemAgentsItem": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "id",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "title",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+        {
+          "name": "provider",
+          "type": {
+            "kind": "string",
           },
         },
       ],
@@ -6591,6 +6641,14 @@ const __contract: __ProtocolContract = {
           "name": "query",
           "type": {
             "kind": "string",
+          },
+          "optional": true,
+        },
+        {
+          "name": "workspaceId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
           },
           "optional": true,
         },

@@ -22,6 +22,7 @@ export type MetaRowItem =
    * explains the name, so it disappears with it when the project item is switched off.
    */
   | { kind: "project"; name: string; cue: string | null }
+  | { kind: "branch"; name: string }
   | { kind: "host" }
   | { kind: "changeRequest"; hint: PrHint }
   | { kind: "checks"; summary: CheckSummary; label: boolean }
@@ -39,6 +40,7 @@ export type MetaRowItem =
  * has no badge to hand down, so by the time a row sees one it is meant to be drawn.
  */
 export function selectMetaRowItems(input: {
+  currentBranch?: string | null;
   projectName: string | null;
   /**
    * The same-name disambiguation line, when this project's name collides with another visible
@@ -65,7 +67,9 @@ export function selectMetaRowItems(input: {
   } = input;
   const items: MetaRowItem[] = [];
 
-  if (projectName) {
+  if (input.currentBranch && visible.branch)
+    items.push({ kind: "branch", name: input.currentBranch });
+  if (projectName && visible.project) {
     items.push({ kind: "project", name: projectName, cue: projectNameCue ?? null });
   }
   if (hasHostBadge) {

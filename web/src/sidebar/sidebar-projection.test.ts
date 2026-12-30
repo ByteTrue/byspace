@@ -347,3 +347,39 @@ describe("buildSidebarProjection", () => {
     ]);
   });
 });
+
+describe("ordinary sidebar grouping", () => {
+  const working = makeWorkspace("active", {
+    statusBucket: "running",
+    statusEnteredAt: new Date(2000),
+  });
+  const done = makeWorkspace("done", { statusEnteredAt: new Date(1000) });
+  const project = makeProject([done.placement, working.placement]);
+  const input = {
+    projects: [project],
+    allProjects: [project],
+    pinnedKeys: { pinnedWorkspaceKeys: [], pinnedAtByKey: {} },
+    pinnedWorkspaceOrder: [],
+    workspaceEntriesByKey: new Map([working, done].map(({ entry }) => [entry.workspaceKey, entry])),
+    projectNamesByViewKey: new Map([["project", "Project"]]),
+  };
+  it("keeps every placement in project mode", () => {
+    const view = buildSidebarProjection({ ...input, groupMode: "project" });
+    expect(view.doneProjects).toEqual([project]);
+    expect(view.activeStatusGroups).toEqual([]);
+  });
+  it("includes completed workspaces in status mode", () => {
+    const view = buildSidebarProjection({ ...input, groupMode: "status" });
+    expect(view.doneProjects).toEqual([]);
+    expect(view.activeStatusGroups.map((group) => group.bucket)).toEqual(["running", "done"]);
+  });
+  it("orders ungrouped workspaces by activity without headers", () => {
+    const view = buildSidebarProjection({ ...input, groupMode: "none" });
+    expect(view.doneProjects).toEqual([]);
+    expect(view.activeStatusGroups.map((group) => group.label)).toEqual([""]);
+    expect(view.activeStatusGroups[0]?.rows.map((row) => row.workspaceId)).toEqual([
+      "active",
+      "done",
+    ]);
+  });
+});

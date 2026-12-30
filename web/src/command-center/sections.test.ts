@@ -80,7 +80,6 @@ function listed(
   tab: CommandCenterTab,
   query: string,
   options: {
-    archivedOnly?: boolean;
     archivedMatchedByHost?: boolean;
     showBackground?: boolean;
   } = {},
@@ -90,14 +89,21 @@ function listed(
     query,
     rankWorkspaces: createWorkspaceRanker(),
     workspaces,
-    archivedOnly: options.archivedOnly,
-    archivedWorkspaces: query || options.archivedOnly ? archived : [],
+    archivedWorkspaces: archived,
     archivedMatchedByHost: options.archivedMatchedByHost ?? true,
     showBackground: options.showBackground ?? false,
     currentWorkspaceId: "workspace:server:current",
     contributions,
     files: [file],
-    titles: { recentWorkspaces: "Recent workspaces", workspaces: "Workspaces", files: "Files" },
+    showAllArchived: () => {},
+    titles: {
+      archived: "Archived",
+      recentlyArchived: "Recently archived",
+      showAllArchived: "Show all archived",
+      recentWorkspaces: "Recent workspaces",
+      workspaces: "Workspaces",
+      files: "Files",
+    },
   });
   const projection = projectCommandCenterRows(sections);
   const rows: string[] = [];
@@ -115,6 +121,9 @@ describe("command center tabs", () => {
       "workspace:server:payments",
       "workspace:server:onboarding",
       "workspace:server:docs",
+      "# Recently archived",
+      "workspace:server:billing",
+      "archive.show-all",
       "# workspace",
       "New agent",
       "# actions",
@@ -135,7 +144,7 @@ describe("command center tabs", () => {
 
   it("All ranks every kind of result for a query, archived workspaces after active ones", () => {
     expect(listed("all", "i")).toEqual(
-      expect.arrayContaining(["Settings", "file:src/index.ts", "workspace:server:billing"]),
+      expect.arrayContaining(["Settings", "workspace:server:billing", "file:src/index.ts"]),
     );
     const rows = listed("all", "ing");
     const workspaceRows = rows.filter((row) => row.startsWith("workspace:"));
@@ -145,10 +154,7 @@ describe("command center tabs", () => {
 
   it("Archive lists only archived matches even before typing", () => {
     for (const query of ["", "billing"]) {
-      expect(listed("workspaces", query, { archivedOnly: true })).toEqual([
-        "# Workspaces",
-        "workspace:server:billing",
-      ]);
+      expect(listed("archived", query)).toEqual(["# ", "workspace:server:billing"]);
     }
   });
 
@@ -160,6 +166,9 @@ describe("command center tabs", () => {
       "workspace:server:onboarding",
       "workspace:server:docs",
       "workspace:server:search",
+      "# Archived",
+      "workspace:server:billing",
+      "archive.show-all",
     ]);
   });
 
@@ -167,6 +176,7 @@ describe("command center tabs", () => {
     expect(listed("workspaces", "receipts")).toEqual([
       "# Workspaces",
       "workspace:server:onboarding",
+      "# Archived",
       "workspace:server:billing",
     ]);
   });
@@ -177,11 +187,14 @@ describe("command center tabs", () => {
       "workspace:server:onboarding",
     ]);
     expect(listed("workspaces", "billing", { archivedMatchedByHost: false })).toEqual([
-      "# Workspaces",
+      "# Archived",
       "workspace:server:billing",
     ]);
   });
 
+  it("Archived excludes active results even when the query matches them", () => {
+    expect(listed("archived", "receipts")).toEqual(["# ", "workspace:server:billing"]);
+  });
   it("Files lists only files", () => {
     expect(listed("files", "")).toEqual(["# Files", "file:src/index.ts"]);
   });

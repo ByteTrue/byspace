@@ -1,6 +1,6 @@
 import { useProjectPickerHost } from "@/navigation/use-project-picker-host";
-import { useCallback, useMemo, useRef, type ReactNode } from "react";
-import { CircleAlert, CircleCheck, CircleDot, CircleX } from "lucide-react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, CircleAlert, CircleCheck, CircleDot, CircleX } from "lucide-react";
 import { useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import { isHomeProjectViewKey } from "@/chief/home-workspace";
@@ -187,15 +187,31 @@ const STATUS_GROUP_ICON: Record<StatusBucket, ReactNode> = {
 };
 
 function StatusGroup({ group, context }: { group: StatusGroupModel; context: ListContext }) {
+  const { t } = useTranslation();
+  const [collapsed, setCollapsed] = useState(false);
+  const toggle = useCallback(() => setCollapsed((value) => !value), []);
   return (
     <div className="flex flex-col pb-2">
-      <SidebarGroupLabel data-testid={`sidebar-status-group-${group.bucket}`}>
-        <span className="mr-2 flex size-4 items-center justify-center">
-          {STATUS_GROUP_ICON[group.bucket]}
-        </span>
-        {group.label}
-      </SidebarGroupLabel>
-      <SidebarMenu data-testid={`sidebar-status-group-rows-${group.bucket}`}>
+      {group.label ? (
+        <SidebarGroupLabel asChild data-testid={`sidebar-status-group-${group.bucket}`}>
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            onClick={toggle}
+            className="group w-full hover:bg-sidebar-accent"
+          >
+            <span className="mr-2 flex size-4 items-center justify-center">
+              {STATUS_GROUP_ICON[group.bucket]}
+            </span>
+            {t(`sidebar.groups.${group.bucket}`)}
+            <ChevronDown className="ml-auto size-3 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 group-aria-[expanded=false]:-rotate-90 group-aria-[expanded=false]:opacity-100" />
+          </button>
+        </SidebarGroupLabel>
+      ) : null}
+      <SidebarMenu
+        className={group.label && collapsed ? "hidden!" : undefined}
+        data-testid={`sidebar-status-group-rows-${group.bucket}`}
+      >
         {group.rows.map((workspace) => (
           <DetachedWorkspaceRow
             key={workspace.workspaceKey}
@@ -379,6 +395,7 @@ export function SidebarWorkspaceList({
   const { t } = useTranslation();
   const { pathname } = useLocation();
   const showShortcutBadges = useShowShortcutBadges();
+  const groupMode = useSidebarViewStore((state) => state.groupMode);
   const lookups = useHostLookups(allProjects);
   const autoHostLabelProjectKeys = useMemo(
     () =>
@@ -479,11 +496,13 @@ export function SidebarWorkspaceList({
         ) : null}
         {doneProjects.length > 0 ? (
           <div data-testid="sidebar-done-section">
-            <div className="px-2">
-              <SidebarGroupLabel data-testid="sidebar-done-section-header">
-                {t("sidebar.done.title")}
-              </SidebarGroupLabel>
-            </div>
+            {groupMode === "mixed" ? (
+              <div className="px-2">
+                <SidebarGroupLabel data-testid="sidebar-done-section-header">
+                  {t("sidebar.done.title")}
+                </SidebarGroupLabel>
+              </div>
+            ) : null}
             <ProjectList projects={doneProjects} context={context} onReorder={onProjectReorder} />
           </div>
         ) : null}

@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useFetchInfiniteQuery } from "@/data/query";
 import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { getHostRuntimeStore, isHostRuntimeConnected, useHosts } from "@/runtime/host-runtime";
@@ -12,12 +12,16 @@ export type WorkspaceHistoryRow = ArchivePage["workspaces"][number] & {
   serverName: string;
 };
 
-export function useWorkspaceHistory(selectedServerId: string | null, search: string) {
+export function useWorkspaceHistory(
+  selectedServerId: string | null,
+  search: string,
+  enabled = true,
+) {
   const runtime = getHostRuntimeStore();
   useSyncExternalStore(
     (notify) => runtime.subscribeAll(notify),
-    () => runtime.getVersion(),
-    () => runtime.getVersion(),
+    () => (enabled ? runtime.getVersion() : null),
+    () => (enabled ? runtime.getVersion() : null),
   );
   const hosts = useHosts()
     .filter((host) => selectedServerId === null || host.serverId === selectedServerId)
@@ -42,9 +46,9 @@ export function useWorkspaceHistory(selectedServerId: string | null, search: str
       search,
       hosts.map(({ serverId, epoch, client }) => [serverId, epoch, Boolean(client)]),
     ],
-    enabled: Object.keys(initialPageParam).length > 0,
+    enabled: enabled && Object.keys(initialPageParam).length > 0,
     // Re-entering History after recovery reloads the archive from the Host.
-    gcTime: 0,
+    gcTime: search ? 30_000 : 0,
     initialPageParam,
     queryFn: async ({ pageParam }) => {
       const targets = hosts.filter(({ serverId }) => Object.hasOwn(pageParam, serverId));
@@ -82,20 +86,27 @@ export function useWorkspaceHistory(selectedServerId: string | null, search: str
     getNextPageParam: ({ next }) => (Object.keys(next).length > 0 ? next : undefined),
   });
 
-  const rows = new Map<string, WorkspaceHistoryRow>();
+  const sortedRows = useMemo(() => {
+    const rows = new Map<string, WorkspaceHistoryRow>();
+    for (const page of query.data?.pages ?? [])
+      for (const row of page.rows) rows.set(JSON.stringify([row.serverId, row.workspaceId]), row);
+    return [...rows.values()].sort((a, b) => Date.parse(b.archivedAt) - Date.parse(a.archivedAt));
+  }, [query.data]);
   const failedHosts = new Set(
     hosts.filter(({ client }) => !client).map(({ serverId }) => serverId),
   );
   for (const page of query.data?.pages ?? []) {
     for (const id of page.errors) failedHosts.add(id);
-    for (const row of page.rows) rows.set(JSON.stringify([row.serverId, row.workspaceId]), row);
   }
   const { fetchNextPage, refetch } = query;
-  const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
+  const loadMore = useCallback(() => {
+    if (enabled && query.hasNextPage && !query.isFetching) void fetchNextPage();
+  }, [enabled, fetchNextPage, query.hasNextPage, query.isFetching]);
   const refresh = useCallback(() => void refetch(), [refetch]);
   return {
-    rows: [...rows.values()].sort((a, b) => Date.parse(b.archivedAt) - Date.parse(a.archivedAt)),
+    rows: sortedRows,
     failedHosts: hosts.filter(({ serverId }) => failedHosts.has(serverId)),
+    isError: query.isError || (hosts.length > 0 && failedHosts.size === hosts.length),
     isLoading: query.isLoading,
     isFetching: query.isFetching,
     hasMore: query.hasNextPage,

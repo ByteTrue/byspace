@@ -48,13 +48,27 @@ function parseSessionMessage(message: WebSocketMessage): Record<string, unknown>
 
 export async function holdSearchReplies(
   page: Page,
-  type: "project.directory.suggest.response" | "agent.history.list.response",
+  type: "project.directory.suggest.response" | "workspace.archive.list.response",
 ) {
   const replies: Array<() => void> = [];
   await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
     const server = ws.connectToServer();
+    // Let the initial archive previews through. Only hold typed searches.
+    const searches = new Set<unknown>();
+    ws.onMessage((message) => {
+      const request = parseSessionMessage(message);
+      if (request?.type === "workspace.archive.list.request" && request.query)
+        searches.add(request.requestId);
+      server.send(message);
+    });
     server.onMessage((message) => {
-      if (parseSessionMessage(message)?.type === type) replies.push(() => ws.send(message));
+      const response = parseSessionMessage(message);
+      const payload = response?.payload as { requestId?: string } | undefined;
+      if (
+        response?.type === type &&
+        (type !== "workspace.archive.list.response" || searches.delete(payload?.requestId))
+      )
+        replies.push(() => ws.send(message));
       else ws.send(message);
     });
   });
@@ -83,7 +97,7 @@ export async function delayDirectorySuggestionResponses(page: Page, delayMs = 40
 
 export async function failSearchRequests(
   page: Page,
-  type: "project.directory.suggest.request" | "agent.history.list.request",
+  type: "project.directory.suggest.request" | "workspace.archive.list.request",
   query?: string,
 ): Promise<void> {
   await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
