@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Page, TestInfo } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
@@ -176,10 +177,12 @@ async function measureAppObservingNodeBurstEcho(input: {
   harness: TerminalE2EHarness;
   terminalName: string;
 }) {
+  const inputLog = path.join(input.harness.tempRepo.path, "received.txt");
+  await writeFile(inputLog, "");
   const appTerminal = await input.harness.createTerminal({
     name: input.terminalName,
     command: process.execPath,
-    args: [WORKLOAD_FIXTURE, "--mode", "echo"],
+    args: [WORKLOAD_FIXTURE, "--mode", "echo", "--input-log", inputLog],
   });
   try {
     await input.harness.openTerminal(input.page, { terminalId: appTerminal.id });
@@ -191,6 +194,7 @@ async function measureAppObservingNodeBurstEcho(input: {
 
     await resetTerminalKeystrokeStressProbe(input.page);
 
+    const started = performance.now();
     for (const char of INPUT_TEXT) {
       input.harness.connection.terminal.sendTerminalInput(appTerminal.id, {
         type: "input",
@@ -198,7 +202,28 @@ async function measureAppObservingNodeBurstEcho(input: {
       });
     }
 
-    await waitForAppStressEcho(input.page, INPUT_TEXT);
+    // The alphabet repeats, so the last 80 characters alone also match a partial echo.
+    let echo = "";
+    let received = "";
+    try {
+      await expect
+        .poll(
+          async () => {
+            const screen = await getTerminalBufferText(input.page, { joinWrappedLines: true });
+            echo = screen.split("WORKLOAD_READY").at(-1)?.trim() ?? "";
+            return echo;
+          },
+          { timeout: STRESS_TIMEOUT_MS },
+        )
+        .toBe(INPUT_TEXT);
+    } finally {
+      const elapsedMs = performance.now() - started;
+      received = await readFile(inputLog, "utf8");
+      const trace = { sent: INPUT_TEXT, received, echo, elapsedMs };
+      await attachJson(test.info(), "terminal-second-client", trace);
+      console.log("[terminal-second-client]", JSON.stringify(trace));
+    }
+    expect(received).toBe(INPUT_TEXT);
     await waitForAppProbePayload(input.page, INPUT_TEXT.length);
 
     return readTerminalKeystrokeStressReport(input.page, INPUT_TEXT);
