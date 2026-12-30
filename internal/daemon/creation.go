@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strings"
 )
 
 type agentInput struct {
@@ -268,6 +269,12 @@ func (a *access) createFrame(p *peer, raw []byte) bool {
 		d.Cwd = in.Config.Cwd
 	}
 	w, e := a.directory(p, d)
+	if e != nil && d.Type == "workspace.create.request" && d.Source.Kind == "worktree" && e != denied {
+		if code, msg, ok := strings.Cut(e.Error(), ": "); ok && !strings.ContainsAny(code, " /\\") {
+			finish("workspace", code, msg)
+			return true
+		}
+	}
 	if e != nil || w["workspace"] == nil {
 		finish("workspace", "workspace_not_found", "Workspace not found")
 		return true

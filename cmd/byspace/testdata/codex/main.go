@@ -18,6 +18,12 @@ func main() {
 		fmt.Println("isolated login")
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "app-server" {
+		b, _ := os.ReadFile(filepath.Join("config", "local.sample"))
+		if err := os.WriteFile(filepath.Join(os.Getenv("CODEX_HOME"), "started"), b, 0600); err != nil {
+			os.Exit(1)
+		}
+	}
 	dec, enc := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 	for {
 		var req struct {

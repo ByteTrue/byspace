@@ -349,3 +349,23 @@ func TestTerminalDesktopLifecycle(t *testing.T) {
 		t.Fatal(after)
 	}
 }
+
+func TestTerminalSharedWorktree(t *testing.T) {
+	f := newWorktreeFixture(t)
+	first := f.create(record{"kind": "worktree", "cwd": f.root, "worktreeSlug": "shared"})
+	path := first["workspaceDirectory"].(string)
+	second := f.create(record{"kind": "directory", "path": path})
+	for _, w := range []record{first, second} {
+		id := f.ok("terminal", "create", "--workspace", w["id"].(string))["id"].(string)
+		defer f.cmd("terminal", "kill", id).Run()
+	}
+	res := rpc(t, f.c, record{"type": "paseo_worktree_archive_request", "workspaceId": second["id"]}, "paseo_worktree_archive_response")
+	list := f.ok("terminal", "ls", "--all")["terminals"].([]any)
+	if res["success"] != true || res["removedDirectory"] != false || len(list) != 1 || list[0].(record)["workspaceId"] != first["id"] {
+		t.Fatal(res, list)
+	}
+	res = rpc(t, f.c, record{"type": "paseo_worktree_archive_request", "worktreePath": path, "scope": "worktree"}, "paseo_worktree_archive_response")
+	if res["success"] != true || res["removedDirectory"] != true || len(f.ok("terminal", "ls", "--all")["terminals"].([]any)) != 0 {
+		t.Fatal(res)
+	}
+}
