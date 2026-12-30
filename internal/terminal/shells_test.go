@@ -136,6 +136,40 @@ func TestResolveDefaultShellHonoursConfigured(t *testing.T) {
 	}
 }
 
+type appExecutionAlias struct{ fakeFileInfo }
+
+func (appExecutionAlias) Mode() fs.FileMode { return fs.ModeIrregular | 0o666 }
+
+func TestWindowsAutoSkipsAppExecutionAlias(t *testing.T) {
+	alias := `C:\Users\alice\AppData\Local\Microsoft\WindowsApps\pwsh.exe`
+	pwsh := `C:\Program Files\PowerShell\7\pwsh.exe`
+	ps := `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`
+	env := map[string]string{"ProgramFiles": `C:\Program Files`, "LOCALAPPDATA": `C:\Users\alice\AppData\Local`, "SystemRoot": `C:\Windows`}
+	deps := fakeWindowsDeps(env, map[string]string{"pwsh.exe": alias}, []string{ps, pwsh})
+	stat := deps.stat
+	deps.stat = func(path string) (fs.FileInfo, error) {
+		if path == alias {
+			return appExecutionAlias{fakeFileInfo{name: path}}, nil
+		}
+		return stat(path)
+	}
+	if got := resolveDefaultShellWith("", deps); got != pwsh {
+		t.Fatalf("Auto = %q, want installed PowerShell 7 %q", got, pwsh)
+	}
+	delete(env, "ProgramFiles")
+	if got := resolveDefaultShellWith("", deps); got != ps {
+		t.Fatalf("Auto = %q, want Windows PowerShell %q", got, ps)
+	}
+	if shells := detectInstalledShellsWith(deps); len(shells) != 1 || !shells[0].IsDefault || shells[0].Path != ps {
+		t.Fatalf("picker disagrees with Auto: %+v", shells)
+	}
+	for configured, want := range map[string]string{alias: alias, "pwsh.exe": alias, ps: ps} {
+		if got := resolveDefaultShellWith(configured, deps); got != want {
+			t.Fatalf("redirected configured shell %q to %q", configured, got)
+		}
+	}
+}
+
 func TestDetectInstalledShellsWindowsPriorityAndNames(t *testing.T) {
 	pwsh := `C:\Users\alice\AppData\Local\Microsoft\WindowsApps\pwsh.exe`
 	ps := `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`

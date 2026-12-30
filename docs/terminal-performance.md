@@ -23,6 +23,8 @@ The elected daemon starts one private role of the same executable per user Termi
 The grid and backlog advance together at publication. Advancing the grid on each read would
 put unpublished bytes in a snapshot and repeat them in the next live frame.
 
+On Windows, an app execution alias such as the WindowsApps entry for PowerShell 7 can fail with access denied when the PTY starts inside its Job. Auto skips these aliases before launch and prefers an installed PowerShell 7 executable, then Windows PowerShell, then CMD. An explicit shell that fails to start reports its error. The worker never retries outside the Job.
+
 ## Invariants
 
 - **The coalescer is a leading+trailing throttle.** `outputCoalesceWindow` is 5 ms
