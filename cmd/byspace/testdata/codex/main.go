@@ -26,6 +26,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	var launch obj
 	var behavior string
 	dec, enc := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 	for {
@@ -40,15 +41,31 @@ func main() {
 		}
 		out := obj{"id": req.ID, "result": obj{}}
 		switch req.Method {
+		case "initialize":
+			out["result"] = obj{"userAgent": "codex-cli/0.172.0-alpha.2 (Linux) originator"}
+		case "skills/list":
+			cwd, _ := os.Getwd()
+			out["result"] = obj{"data": []obj{{"cwd": cwd, "skills": []obj{{"name": "local-review", "description": "Review a sample", "enabled": true}, {"name": "disabled", "description": "Unavailable", "enabled": false}}}}}
 		case "model/list":
 			out["result"] = obj{"data": []obj{{"id": "isolated", "model": "isolated", "displayName": "Isolated", "isDefault": true}}}
 		case "initialized":
 			continue
+		case "thread/compact/start", "thread/goal/clear", "thread/goal/set":
+			if req.Params["threadId"] != "test-thread" || req.Method == "thread/goal/set" && req.Params["status"] != "paused" {
+				return
+			}
 		case "thread/resume":
 			out["result"] = obj{"thread": obj{"id": req.Params["threadId"]}}
 		case "thread/start":
+			launch = req.Params
 			out["result"] = obj{"thread": obj{"id": "test-thread"}}
 		case "":
+			if req.ID == float64(71) {
+				b, _ := json.Marshal(req.Result)
+				enc.Encode(obj{"method": "item/agentMessage/delta", "params": obj{"itemId": "reply", "delta": string(b)}})
+				enc.Encode(obj{"method": "turn/completed", "params": obj{"turn": obj{"id": "tools", "status": "completed"}}})
+				continue
+			}
 			if req.ID == float64(21) {
 				answers := req.Result["answers"].(obj)["q"].(obj)["answers"].([]any)
 				if answers[0] != "Green" {
@@ -143,6 +160,30 @@ func main() {
 				return
 			}
 			behavior, _ = blocks[len(blocks)-1].(obj)["text"].(string)
+			if behavior == "child observation" {
+				enc.Encode(obj{"id": req.ID, "result": obj{"turn": obj{"id": "collab"}}})
+				for _, state := range []string{"running", "completed"} {
+					enc.Encode(obj{"method": "item/completed", "params": obj{"threadId": "test-thread", "turnId": "collab", "item": obj{"id": "native-call", "type": "collabAgentToolCall", "tool": "spawnAgent", "status": "completed", "prompt": "Review only", "senderThreadId": "test-thread", "receiverThreadIds": []string{"native-review"}, "agentsStates": obj{"native-review": obj{"status": state, "message": "Reviewed."}}}}})
+				}
+				enc.Encode(obj{"method": "turn/completed", "params": obj{"turn": obj{"id": "collab", "status": "completed"}}})
+				continue
+			}
+			if strings.HasPrefix(behavior, "tool:") {
+				var args obj
+				if json.Unmarshal([]byte(behavior[5:]), &args) != nil {
+					return
+				}
+				enc.Encode(obj{"id": req.ID, "result": obj{"turn": obj{"id": "tools"}}})
+				if launch != nil {
+					b, _ := json.Marshal(launch)
+					enc.Encode(obj{"method": "item/agentMessage/delta", "params": obj{"itemId": "launch", "delta": string(b)}})
+				}
+				args["threadId"] = "test-thread"
+				args["turnId"] = "tools"
+				args["callId"] = "local-call"
+				enc.Encode(obj{"id": 71, "method": "item/tool/call", "params": args})
+				continue
+			}
 			if behavior == "background" || behavior == "complete" || behavior == "long" {
 				enc.Encode(obj{"id": req.ID, "result": obj{"turn": obj{"id": "completed"}}})
 				if behavior == "background" {

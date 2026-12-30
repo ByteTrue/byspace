@@ -21,6 +21,7 @@ type codexMessage struct {
 	Error          *struct{ Message string }
 }
 type codexProcess struct {
+	version  string
 	cancel   context.CancelFunc
 	send     chan result
 	messages chan codexMessage
@@ -93,11 +94,12 @@ func startCodex(parent context.Context, dir, cwd string, history bool) (*codexPr
 			}
 		}
 	}()
-	_, err = c.request("initialize", result{"capabilities": result{"experimentalApi": history}, "clientInfo": result{"name": "byspace", "version": "1.0.0"}}, nil)
+	hello, err := c.request("initialize", result{"capabilities": result{"experimentalApi": history}, "clientInfo": result{"name": "byspace", "version": "1.0.0"}}, nil)
 	if err != nil {
 		c.close()
 		return nil, err
 	}
+	c.version = str(hello["userAgent"])
 	c.send <- result{"method": "initialized", "params": result{}}
 	return c, nil
 }
@@ -145,12 +147,15 @@ func (c *codexProcess) request(method string, params result, event func(codexMes
 		}
 	}
 }
-func (c *codexProcess) thread(agent result) (string, error) {
+func (c *codexProcess) thread(agent, options result) (string, error) {
 	mode := "workspace-write"
 	if agent["currentModeId"] == "read-only" {
 		mode = "read-only"
 	}
 	params := result{"cwd": agent["cwd"], "approvalPolicy": "on-request", "sandbox": mode, "approvalsReviewer": "user"}
+	for k, v := range options {
+		params[k] = v
+	}
 	if agent["model"] != nil {
 		params["model"] = agent["model"]
 	}
