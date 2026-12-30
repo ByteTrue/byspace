@@ -31,7 +31,9 @@ func Preset(role string) []string {
 }
 
 type AccessRequest struct {
-	AgentID string
+	ForceRefresh bool
+	ReportIDs    []string
+	AgentID      string
 	relayChange
 	SessionID                                string
 	ClientSentAt                             *int64
@@ -106,6 +108,7 @@ type accessData struct {
 // worker, access changes and observations are serialized; never publish a
 // change, including consuming an invite, before its durable replacement.
 type access struct {
+	usage               map[string]*usageSource
 	sessions            agentSessions
 	db                  *sql.DB
 	relay               relayControl

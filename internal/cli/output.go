@@ -19,6 +19,11 @@ const usage = `BySpace
   byspace daemon config unset <path>
   byspace daemon set-password [--stdin | --remove]
   byspace provider login codex              Sign in with the installed Codex CLI
+  byspace usage [ls] [--agent <id>] [--refresh]
+  byspace usage inspect <report-id> [--refresh]
+    Usage is opt-in. Set daemon.usage.sources to a JSON array of source IDs
+    and reload. Installed codex, omp, muse and agy use isolated BySpace profiles
+    (IDs codex, omp, muse, antigravity). Remove an ID and reload to revoke.
   byspace agent ls                          List active agents
   byspace agent inspect <id>                Show agent status and usage
   byspace agent logs <id>                   Show the latest timeline page
@@ -41,6 +46,9 @@ run byspace daemon config set features.webUi.enabled true and start or restart.
 `
 
 func printResult(w io.Writer, o options, out result) error {
+	if o.cmd == "usage" {
+		return printUsage(w, o, out)
+	}
 	if o.json {
 		return json.NewEncoder(w).Encode(out)
 	}
