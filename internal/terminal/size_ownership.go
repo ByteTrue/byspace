@@ -56,7 +56,7 @@ func ReleaseDeviceClaims(sess *Session) {
 	sess.sizeOwner = ""
 	sess.sizeResume = nil
 	sess.paletteOwner = ""
-	sess.colors = palette{}
+	sess.setColors(palette{})
 }
 
 func ReleaseDeviceClaimsFor(sess *Session, owner string, generation <-chan struct{}) {
@@ -64,7 +64,7 @@ func ReleaseDeviceClaimsFor(sess *Session, owner string, generation <-chan struc
 	defer sess.deviceMu.Unlock()
 	if sess.paletteOwner == owner {
 		sess.paletteOwner = ""
-		sess.colors = palette{}
+		sess.setColors(palette{})
 	}
 	if sess.sizeOwner == owner {
 		sess.sizeResume = generation

@@ -234,6 +234,7 @@ function dispatchTerminalPaste(input: {
   host: HTMLElement;
   text?: string;
   image?: File;
+  itemsOnly?: boolean;
 }): ClipboardEvent {
   const textarea = input.host.querySelector<HTMLTextAreaElement>("textarea");
   if (!textarea) {
@@ -246,6 +247,7 @@ function dispatchTerminalPaste(input: {
   if (input.image) {
     clipboardData.items.add(input.image);
   }
+  if (input.itemsOnly) Object.defineProperty(clipboardData, "files", { value: [] });
   const event = new ClipboardEvent("paste", {
     bubbles: true,
     cancelable: true,
@@ -948,20 +950,20 @@ describe("terminal emulator runtime in a real browser", () => {
     { mimeType: "image/gif", fileExtension: "gif" },
     { mimeType: "image/webp", fileExtension: "webp" },
   ])(
-    "uploads $mimeType clipboard data and pastes one forced bracketed path",
+    "uploads $mimeType clipboard data and pastes one quoted path when bracketed mode is disabled",
     async ({ mimeType, fileExtension }) => {
       await page.viewport(900, 600);
       const imageBytes = new Uint8Array([137, 80, 78, 71]);
       const uploadedImages: Array<{
         bytes: Uint8Array;
         mimeType: string;
-        fileExtension: string;
+        fileName: string;
       }> = [];
       const mounted = createTerminalHost({
         width: 720,
         height: 360,
         callbacks: {
-          onPasteImage: async (image) => {
+          onUploadPasteFile: async (image) => {
             uploadedImages.push(image);
             return `/tmp/clipboard image.${fileExtension}`;
           },
@@ -977,18 +979,18 @@ describe("terminal emulator runtime in a real browser", () => {
       await waitFor({ predicate: () => mounted.inputs.length === 1 });
       expect(uploadedImages).toHaveLength(1);
       expect([...uploadedImages[0]!.bytes]).toEqual([...imageBytes]);
-      expect(uploadedImages[0]).toMatchObject({ mimeType, fileExtension });
-      expect(mounted.inputs).toEqual([`\x1b[200~/tmp/clipboard image.${fileExtension}\x1b[201~`]);
+      expect(uploadedImages[0]).toMatchObject({ mimeType, fileName: `clipboard.${fileExtension}` });
+      expect(mounted.inputs).toEqual([`'/tmp/clipboard image.${fileExtension}'`]);
     },
   );
 
-  it("prefers one supported image over text from the same paste event", async () => {
+  it("prefers a clipboard image exposed only in items over text", async () => {
     await page.viewport(900, 600);
-    const onPasteImage = vi.fn(async () => "/tmp/uploaded.jpg");
+    const onUploadPasteFile = vi.fn(async () => "/tmp/uploaded.jpg");
     const mounted = createTerminalHost({
       width: 720,
       height: 360,
-      callbacks: { onPasteImage },
+      callbacks: { onUploadPasteFile },
     });
     const clipboardText = "/Users/example/PixPin/capture.jpg";
 
@@ -996,24 +998,25 @@ describe("terminal emulator runtime in a real browser", () => {
     dispatchTerminalPaste({
       host: mounted.host,
       text: clipboardText,
+      itemsOnly: true,
       image: new File([new Uint8Array([1, 2, 3])], "capture.jpg", {
         type: "image/jpeg",
       }),
     });
 
     await waitFor({ predicate: () => mounted.inputs.length === 1 });
-    expect(onPasteImage).toHaveBeenCalledTimes(1);
-    expect(mounted.inputs).toEqual(["\x1b[200~/tmp/uploaded.jpg\x1b[201~"]);
+    expect(onUploadPasteFile).toHaveBeenCalledTimes(1);
+    expect(mounted.inputs).toEqual(["'/tmp/uploaded.jpg'"]);
     expect(mounted.inputs.join("")).not.toContain(clipboardText);
   });
 
-  it("falls back to ordinary text paste for an unsupported image flavor", async () => {
+  it("uploads browser files with an available File even if an image flavor is unknown", async () => {
     await page.viewport(900, 600);
-    const onPasteImage = vi.fn(async () => "/tmp/unused.bmp");
+    const onUploadPasteFile = vi.fn(async () => "/tmp/unused.bmp");
     const mounted = createTerminalHost({
       width: 720,
       height: 360,
-      callbacks: { onPasteImage },
+      callbacks: { onUploadPasteFile },
     });
 
     await waitFor({ predicate: () => mounted.sizes.length > 0 });
@@ -1026,8 +1029,8 @@ describe("terminal emulator runtime in a real browser", () => {
     });
 
     await waitFor({ predicate: () => mounted.inputs.length === 1 });
-    expect(onPasteImage).not.toHaveBeenCalled();
-    expect(mounted.inputs).toEqual(["fallback text"]);
+    expect(onUploadPasteFile).toHaveBeenCalledTimes(1);
+    expect(mounted.inputs).toEqual(["'/tmp/unused.bmp'"]);
   });
 
   it("falls back to text when image upload is unavailable", async () => {
@@ -1052,11 +1055,11 @@ describe("terminal emulator runtime in a real browser", () => {
     try {
       await page.viewport(900, 600);
       const arrayBuffer = vi.fn(async () => new ArrayBuffer(0));
-      const onPasteImage = vi.fn(async () => "/tmp/unused.png");
+      const onUploadPasteFile = vi.fn(async () => "/tmp/unused.png");
       const mounted = createTerminalHost({
         width: 720,
         height: 360,
-        callbacks: { onPasteImage },
+        callbacks: { onUploadPasteFile },
       });
       const oversizedBlob = new Blob([]);
       Object.defineProperty(oversizedBlob, "size", {
@@ -1078,9 +1081,9 @@ describe("terminal emulator runtime in a real browser", () => {
       dispatchTerminalKey({ host: mounted.host, key: "v", altKey: true });
 
       await waitFor({ predicate: () => mounted.pasteErrors.length === 1 });
-      expect(mounted.pasteErrors).toEqual(["image-too-large"]);
+      expect(mounted.pasteErrors).toEqual(["file-too-large"]);
       expect(arrayBuffer).not.toHaveBeenCalled();
-      expect(onPasteImage).not.toHaveBeenCalled();
+      expect(onUploadPasteFile).not.toHaveBeenCalled();
       expect(mounted.inputs).toEqual([]);
     } finally {
       restorePlatform();
@@ -1089,14 +1092,14 @@ describe("terminal emulator runtime in a real browser", () => {
 
   it("continues queued image pastes after a failed upload", async () => {
     await page.viewport(900, 600);
-    const onPasteImage = vi
+    const onUploadPasteFile = vi
       .fn()
       .mockRejectedValueOnce(new Error("upload failed"))
       .mockResolvedValueOnce("/tmp/second.png");
     const mounted = createTerminalHost({
       width: 720,
       height: 360,
-      callbacks: { onPasteImage },
+      callbacks: { onUploadPasteFile },
     });
     const image = new File([new Uint8Array([1, 2, 3])], "clipboard.png", {
       type: "image/png",
@@ -1106,19 +1109,19 @@ describe("terminal emulator runtime in a real browser", () => {
     dispatchTerminalPaste({ host: mounted.host, image });
     dispatchTerminalPaste({ host: mounted.host, image });
 
-    await waitFor({ predicate: () => onPasteImage.mock.calls.length === 2 });
+    await waitFor({ predicate: () => onUploadPasteFile.mock.calls.length === 2 });
     await waitFor({ predicate: () => mounted.inputs.length === 1 });
-    expect(mounted.pasteErrors).toEqual(["clipboard-read-failed"]);
-    expect(mounted.inputs).toEqual(["\x1b[200~/tmp/second.png\x1b[201~"]);
+    expect(mounted.pasteErrors).toEqual(["file-paste-failed"]);
+    expect(mounted.inputs).toEqual(["'/tmp/second.png'"]);
   });
 
-  it("does not duplicate an upload error when the image callback returns no path", async () => {
+  it("reports an upload response with no usable path once", async () => {
     await page.viewport(900, 600);
-    const onPasteImage = vi.fn(async () => null);
+    const onUploadPasteFile = vi.fn(async () => "");
     const mounted = createTerminalHost({
       width: 720,
       height: 360,
-      callbacks: { onPasteImage },
+      callbacks: { onUploadPasteFile },
     });
 
     await waitFor({ predicate: () => mounted.sizes.length > 0 });
@@ -1129,9 +1132,9 @@ describe("terminal emulator runtime in a real browser", () => {
       }),
     });
 
-    await waitFor({ predicate: () => onPasteImage.mock.calls.length === 1 });
-    await nextFrame();
-    expect(mounted.pasteErrors).toEqual([]);
+    await waitFor({ predicate: () => onUploadPasteFile.mock.calls.length === 1 });
+    await waitFor({ predicate: () => mounted.pasteErrors.length === 1 });
+    expect(mounted.pasteErrors).toEqual(["file-paste-failed"]);
     expect(mounted.inputs).toEqual([]);
   });
 
@@ -1141,14 +1144,14 @@ describe("terminal emulator runtime in a real browser", () => {
     const firstUpload = new Promise<string>((resolve) => {
       resolveFirstUpload = resolve;
     });
-    const onPasteImage = vi
+    const onUploadPasteFile = vi
       .fn()
       .mockImplementationOnce(() => firstUpload)
       .mockResolvedValueOnce("/tmp/second.png");
     const mounted = createTerminalHost({
       width: 720,
       height: 360,
-      callbacks: { onPasteImage },
+      callbacks: { onUploadPasteFile },
     });
     const firstImage = new File([new Uint8Array([1])], "first.png", { type: "image/png" });
     const secondImage = new File([new Uint8Array([2])], "second.png", {
@@ -1158,22 +1161,18 @@ describe("terminal emulator runtime in a real browser", () => {
     await waitFor({ predicate: () => mounted.sizes.length > 0 });
     dispatchTerminalPaste({ host: mounted.host, image: firstImage });
     dispatchTerminalPaste({ host: mounted.host, image: secondImage });
-    await waitFor({ predicate: () => onPasteImage.mock.calls.length === 1 });
+    await waitFor({ predicate: () => onUploadPasteFile.mock.calls.length === 1 });
 
     getBrowserTerminal().input("ordinary-input", true);
     await waitFor({ predicate: () => mounted.inputs.length === 1 });
     expect(mounted.inputs).toEqual(["ordinary-input"]);
 
     resolveFirstUpload("/tmp/first.png");
-    await waitFor({ predicate: () => onPasteImage.mock.calls.length === 2 });
+    await waitFor({ predicate: () => onUploadPasteFile.mock.calls.length === 2 });
     await waitFor({ predicate: () => mounted.inputs.length === 3 });
-    expect([...onPasteImage.mock.calls[0]![0].bytes]).toEqual([1]);
-    expect([...onPasteImage.mock.calls[1]![0].bytes]).toEqual([2]);
-    expect(mounted.inputs).toEqual([
-      "ordinary-input",
-      "\x1b[200~/tmp/first.png\x1b[201~",
-      "\x1b[200~/tmp/second.png\x1b[201~",
-    ]);
+    expect([...onUploadPasteFile.mock.calls[0]![0].bytes]).toEqual([1]);
+    expect([...onUploadPasteFile.mock.calls[1]![0].bytes]).toEqual([2]);
+    expect(mounted.inputs).toEqual(["ordinary-input", "'/tmp/first.png'", "'/tmp/second.png'"]);
   });
 
   it("suppresses a stale uploaded path after unmount", async () => {
@@ -1182,11 +1181,11 @@ describe("terminal emulator runtime in a real browser", () => {
     const upload = new Promise<string>((resolve) => {
       resolveUpload = resolve;
     });
-    const onPasteImage = vi.fn(() => upload);
+    const onUploadPasteFile = vi.fn(() => upload);
     const mounted = createTerminalHost({
       width: 720,
       height: 360,
-      callbacks: { onPasteImage },
+      callbacks: { onUploadPasteFile },
     });
 
     await waitFor({ predicate: () => mounted.sizes.length > 0 });
@@ -1194,7 +1193,7 @@ describe("terminal emulator runtime in a real browser", () => {
       host: mounted.host,
       image: new File([new Uint8Array([1])], "clipboard.png", { type: "image/png" }),
     });
-    await waitFor({ predicate: () => onPasteImage.mock.calls.length === 1 });
+    await waitFor({ predicate: () => onUploadPasteFile.mock.calls.length === 1 });
 
     mounted.runtime.unmount();
     resolveUpload("/tmp/stale.png");
@@ -1208,11 +1207,11 @@ describe("terminal emulator runtime in a real browser", () => {
     const restorePlatform = setNavigatorPlatform("Win32");
     try {
       await page.viewport(900, 600);
-      const onPasteImage = vi.fn(async () => "/tmp/windows.png");
+      const onUploadPasteFile = vi.fn(async () => "/tmp/windows.png");
       const mounted = createTerminalHost({
         width: 720,
         height: 360,
-        callbacks: { onPasteImage },
+        callbacks: { onUploadPasteFile },
       });
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
@@ -1230,8 +1229,8 @@ describe("terminal emulator runtime in a real browser", () => {
       dispatchTerminalKey({ host: mounted.host, key: "v", altKey: true });
 
       await waitFor({ predicate: () => mounted.inputs.length === 1 });
-      expect(onPasteImage).toHaveBeenCalledTimes(1);
-      expect(mounted.inputs).toEqual(["\x1b[200~/tmp/windows.png\x1b[201~"]);
+      expect(onUploadPasteFile).toHaveBeenCalledTimes(1);
+      expect(mounted.inputs).toEqual(["'/tmp/windows.png'"]);
       expect(mounted.terminalKeys).toEqual([]);
     } finally {
       restorePlatform();
@@ -1245,7 +1244,7 @@ describe("terminal emulator runtime in a real browser", () => {
       const mounted = createTerminalHost({
         width: 720,
         height: 360,
-        callbacks: { onPasteImage: async () => null },
+        callbacks: { onUploadPasteFile: async () => "" },
       });
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
@@ -1272,7 +1271,7 @@ describe("terminal emulator runtime in a real browser", () => {
       const mounted = createTerminalHost({
         width: 720,
         height: 360,
-        callbacks: { onPasteImage: async () => null },
+        callbacks: { onUploadPasteFile: async () => "" },
       });
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
@@ -1331,7 +1330,7 @@ describe("terminal emulator runtime in a real browser", () => {
       const mounted = createTerminalHost({
         width: 720,
         height: 360,
-        callbacks: { onPasteImage: async () => null },
+        callbacks: { onUploadPasteFile: async () => "" },
       });
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
@@ -1358,7 +1357,7 @@ describe("terminal emulator runtime in a real browser", () => {
       const mounted = createTerminalHost({
         width: 720,
         height: 360,
-        callbacks: { onPasteImage: async () => null },
+        callbacks: { onUploadPasteFile: async () => "" },
       });
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
@@ -1394,7 +1393,7 @@ describe("terminal emulator runtime in a real browser", () => {
       const mounted = createTerminalHost({
         width: 720,
         height: 360,
-        callbacks: { onPasteImage: async () => null },
+        callbacks: { onUploadPasteFile: async () => "" },
       });
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,

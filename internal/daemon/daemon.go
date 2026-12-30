@@ -159,6 +159,17 @@ type PIDLockInfo struct {
 // mistaken for a dead one.
 const PidLockStaleAfter = 5 * time.Minute
 
+// WithCleanupOwner serializes offline cleanup against a concurrent launch.
+// It never publishes a listener or replaces a running daemon.
+func WithCleanupOwner(dir, host string, cleanup func(PIDLockInfo) error) error {
+	lock, err := AcquirePIDLock(dir, PIDLockInfo{PID: os.Getpid(), ServerID: host})
+	if err != nil {
+		return err
+	}
+	defer RemovePID(dir, lock)
+	return cleanup(lock)
+}
+
 // WritePID acquires the home's pid lock for pid.
 func WritePID(homeDir string, pid int) error {
 	return WritePIDLock(homeDir, PIDLockInfo{PID: pid})

@@ -1,3 +1,12 @@
+import {
+  pasteTerminalFiles,
+  type TerminalFilePasteError,
+  type TerminalFilePasteProgress,
+  type TerminalPasteFile,
+  type TerminalPasteSource,
+} from "./terminal-file-paste";
+import { encodeTerminalPaste } from "./terminal-paste";
+import type { LiveTerminalInputAttempt } from "./terminal-input-attempt";
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { FitAddon } from "@xterm/addon-fit";
 import { ImageAddon } from "@xterm/addon-image";
@@ -60,13 +69,7 @@ export interface TerminalEmulatorRuntimeAdapters {
   createWebglAddon?: () => TerminalEmulatorWebglAddon;
 }
 
-export interface TerminalClipboardImage {
-  bytes: Uint8Array;
-  mimeType: string;
-  fileExtension: string;
-}
-
-export type TerminalPasteErrorReason = "clipboard-read-failed" | "image-too-large";
+export type TerminalPasteErrorReason = "clipboard-read-failed" | TerminalFilePasteError;
 
 export interface TerminalEmulatorRuntimeMountInput {
   root: HTMLDivElement;
@@ -93,13 +96,21 @@ export interface TerminalEmulatorRuntimeCallbacks {
   onOpenExternalUrl?: (url: string) => Promise<void> | void;
   onResolveLocalFileLink?: (
     source: TerminalLocalFileLinkSource,
+    attempt?: LiveTerminalInputAttempt,
   ) => Promise<TerminalLocalFileLinkTarget | null> | TerminalLocalFileLinkTarget | null;
   onOpenLocalFileLink?: (
     target: TerminalLocalFileLinkTarget,
     disposition: "main" | "side",
+    attempt: LiveTerminalInputAttempt,
   ) => Promise<void> | void;
   onInputModeChange?: (state: TerminalInputModeState) => Promise<void> | void;
-  onPasteImage?: (image: TerminalClipboardImage) => Promise<string | null>;
+  captureInputAttempt?: () => LiveTerminalInputAttempt | null;
+  onUploadPasteFile?: (
+    file: TerminalPasteFile,
+    attempt: LiveTerminalInputAttempt,
+  ) => Promise<string>;
+  onFilePasteProgress?: (progress: TerminalFilePasteProgress | null) => void;
+  onFilePasteComplete?: () => void;
   onPasteError?: (reason: TerminalPasteErrorReason) => Promise<void> | void;
   onSelectionChange?: (hasSelection: boolean) => void;
 }
@@ -174,7 +185,6 @@ const isAppleHandheld =
 const DEFAULT_TOUCH_SCROLL_LINE_HEIGHT_PX = 18;
 const TOUCH_SELECTION_LONG_PRESS_MS = 500;
 const FIT_TIMEOUT_DELAYS_MS = [0, 16, 48, 120, 250, 500, 1_000, 2_000];
-const MAX_TERMINAL_CLIPBOARD_IMAGE_BYTES = 50 * 1024 * 1024;
 const TERMINAL_CLIPBOARD_IMAGE_EXTENSIONS: Readonly<Record<string, string>> = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -182,47 +192,46 @@ const TERMINAL_CLIPBOARD_IMAGE_EXTENSIONS: Readonly<Record<string, string>> = {
   "image/webp": "webp",
 };
 const TERMINAL_LINE_BREAK_RE = /[\r\n]/;
-const BRACKETED_PASTE_START = "\x1b[200~";
-const BRACKETED_PASTE_END = "\x1b[201~";
 const terminalOutputEncoder = new TextEncoder();
 
-interface TerminalClipboardImageSelection {
-  readBlob: () => Promise<Blob>;
-  mimeType: string;
-  fileExtension: string;
-}
-
-function findTerminalClipboardImageFile(
-  items: DataTransferItemList,
-): TerminalClipboardImageSelection | null {
-  for (let index = 0; index < items.length; index += 1) {
-    const item = items[index];
-    if (!item) {
-      continue;
-    }
-    const fileExtension = TERMINAL_CLIPBOARD_IMAGE_EXTENSIONS[item.type];
-    if (!fileExtension) {
-      continue;
-    }
-    const blob = item.getAsFile();
-    if (blob) {
-      return { readBlob: async () => blob, mimeType: item.type, fileExtension };
-    }
-  }
-  return null;
-}
-
-function findTerminalClipboardImage(
+async function readTerminalClipboard(
   items: readonly ClipboardItem[],
-): TerminalClipboardImageSelection | null {
+  isCurrent: () => boolean,
+): Promise<{ files: TerminalPasteSource[]; text: string }> {
+  const files: TerminalPasteSource[] = [];
   for (const item of items) {
     const mimeType = item.types.find((type) => TERMINAL_CLIPBOARD_IMAGE_EXTENSIONS[type]);
-    const fileExtension = mimeType ? TERMINAL_CLIPBOARD_IMAGE_EXTENSIONS[mimeType] : undefined;
-    if (mimeType && fileExtension) {
-      return { readBlob: () => item.getType(mimeType), mimeType, fileExtension };
-    }
+    if (!mimeType) continue;
+    if (!isCurrent()) return { files: [], text: "" };
+    const blob = await item.getType(mimeType);
+    if (!isCurrent()) return { files: [], text: "" };
+    files.push({
+      name: `clipboard-image.${TERMINAL_CLIPBOARD_IMAGE_EXTENSIONS[mimeType]}`,
+      type: mimeType,
+      size: blob.size,
+      arrayBuffer: () => blob.arrayBuffer(),
+    });
   }
-  return null;
+  if (files.length || !isCurrent()) return { files, text: "" };
+
+  const textItem = items.find((item) => item.types.includes("text/plain"));
+  if (!textItem) return { files, text: "" };
+  const blob = await textItem.getType("text/plain");
+  if (!isCurrent()) return { files, text: "" };
+  const text = await blob.text();
+  return { files, text: isCurrent() ? text : "" };
+}
+
+function getClipboardEventFiles(data: DataTransfer | null): File[] {
+  const files = Array.from(data?.files ?? []);
+  if (files.length) return files;
+  // Some clipboard implementations expose File objects only through their items list.
+  for (const item of data?.items ?? []) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (file) files.push(file);
+  }
+  return files;
 }
 
 function isTerminalPasteShortcut(event: KeyboardEvent): boolean {
@@ -249,20 +258,6 @@ function isWindowsPlatform(): boolean {
   if (typeof navigator === "undefined") return false;
   const platform = (navigator as Navigator & { platform?: string }).platform;
   return platform ? /^Win/i.test(platform) : /Windows/i.test(navigator.userAgent ?? "");
-}
-
-function pasteTerminalText(
-  terminal: Terminal,
-  text: string,
-  input?: { forceBracketed?: boolean },
-): void {
-  if (!input?.forceBracketed) {
-    terminal.paste(text);
-    return;
-  }
-
-  const normalized = text.replace(/\r?\n/g, "\r").replaceAll("\x1b", "\u241b");
-  terminal.input(`${BRACKETED_PASTE_START}${normalized}${BRACKETED_PASTE_END}`, true);
 }
 
 export function encodeTerminalOutput(text: string): TerminalOutputData {
@@ -338,82 +333,140 @@ export class TerminalEmulatorRuntime {
     this.touchSelectionEnabled = input.enabled;
   }
 
-  private queueClipboardPaste(operation: () => Promise<void>): void {
-    const queued = this.clipboardPasteQueue.then(operation);
-    this.clipboardPasteQueue = queued.catch(() => {});
+  private standalonePasteController = new AbortController();
+  private pasteQueueSignal: AbortSignal | null = null;
+
+  private capturePasteAttempt(terminal: Terminal): LiveTerminalInputAttempt | null {
+    const capture = this.callbacks.captureInputAttempt;
+    if (capture) return capture();
+    const signal = this.standalonePasteController.signal;
+    const isCurrent = () => !signal.aborted && terminal === this.terminal;
+    return {
+      serverId: "",
+      workspaceId: "",
+      terminalId: "",
+      signal,
+      isCurrent,
+      send: (data) => {
+        if (!isCurrent()) return false;
+        terminal.input(data, true);
+        return true;
+      },
+    };
   }
 
-  private async pasteTerminalClipboardImage(
+  private queuePaste(
+    attempt: LiveTerminalInputAttempt,
+    operation: () => Promise<void> | void,
+  ): void {
+    if (this.pasteQueueSignal !== attempt.signal) {
+      this.pasteQueueSignal = attempt.signal;
+      this.clipboardPasteQueue = Promise.resolve();
+    }
+    const queued = this.clipboardPasteQueue.then(() =>
+      attempt.isCurrent() ? operation() : undefined,
+    );
+    this.clipboardPasteQueue = queued.catch(() => {
+      if (attempt.isCurrent()) this.callbacks.onPasteError?.("clipboard-read-failed");
+    });
+  }
+
+  private pasteFilesForAttempt(
     terminal: Terminal,
-    image: TerminalClipboardImageSelection,
+    files: TerminalPasteSource[],
+    attempt: LiveTerminalInputAttempt,
   ): Promise<void> {
-    if (this.terminal !== terminal) {
-      return;
-    }
-
-    try {
-      const blob = await image.readBlob();
-      if (this.terminal !== terminal) {
-        return;
-      }
-      if (blob.size > MAX_TERMINAL_CLIPBOARD_IMAGE_BYTES) {
-        this.callbacks.onPasteError?.("image-too-large");
-        return;
-      }
-
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      if (this.terminal !== terminal) {
-        return;
-      }
-
-      const path = await this.callbacks.onPasteImage?.({
-        bytes,
-        mimeType: image.mimeType,
-        fileExtension: image.fileExtension,
-      });
-      if (this.terminal !== terminal) {
-        return;
-      }
-      if (path) {
-        pasteTerminalText(terminal, path, { forceBracketed: true });
-      }
-    } catch {
-      if (this.terminal === terminal) {
-        this.callbacks.onPasteError?.("clipboard-read-failed");
-      }
-    }
+    const upload = this.callbacks.onUploadPasteFile;
+    if (!upload) return Promise.resolve();
+    const onProgress = this.callbacks.onFilePasteProgress;
+    const onComplete = this.callbacks.onFilePasteComplete;
+    const onError = this.callbacks.onPasteError;
+    const clearProgress = () => onProgress?.(null);
+    attempt.signal.addEventListener("abort", clearProgress, { once: true });
+    return pasteTerminalFiles({
+      files,
+      attempt,
+      upload,
+      isBracketedPaste: () => terminal.modes.bracketedPasteMode,
+      progress: (value) => {
+        if (attempt.isCurrent()) onProgress?.(value);
+      },
+      complete: () => onComplete?.(),
+      fail: (error) => void onError?.(error),
+    }).finally(() => attempt.signal.removeEventListener("abort", clearProgress));
   }
 
-  private async pasteWindowsClipboardImage(terminal: Terminal): Promise<void> {
-    if (this.terminal !== terminal) {
-      return;
-    }
+  pasteFiles(files: File[]): void {
+    const terminal = this.terminal;
+    if (!terminal || !this.callbacks.onUploadPasteFile) return;
+    const attempt = this.capturePasteAttempt(terminal);
+    if (attempt)
+      this.queuePaste(attempt, () => this.pasteFilesForAttempt(terminal, files, attempt));
+  }
 
-    const read = navigator.clipboard?.read;
-    if (typeof read !== "function") {
-      this.forwardWindowsImagePasteShortcut(terminal);
-      return;
-    }
+  private sendPastedText(
+    terminal: Terminal,
+    text: string,
+    attempt: LiveTerminalInputAttempt,
+  ): void {
+    if (!text || !attempt.isCurrent()) return;
+    const forceBracketed = isWindowsPlatform() && TERMINAL_LINE_BREAK_RE.test(text);
+    const normalized = text.replace(/\r?\n/g, "\r");
+    attempt.send(
+      encodeTerminalPaste({
+        text: forceBracketed ? normalized.replaceAll("\x1b", "\u241b") : normalized,
+        bracketedPaste: forceBracketed || terminal.modes.bracketedPasteMode,
+      }),
+    );
+  }
 
-    let items: ClipboardItem[];
-    try {
-      items = await read.call(navigator.clipboard);
-    } catch {
-      if (this.terminal === terminal) {
-        this.callbacks.onPasteError?.("clipboard-read-failed");
+  pasteFromClipboard(windowsImageShortcut = false): void {
+    const terminal = this.terminal;
+    if (!terminal) return;
+    const attempt = this.capturePasteAttempt(terminal);
+    if (!attempt) return;
+
+    // Ask the browser during the initiating gesture. Commit in order once the read is available.
+    const clipboard = navigator.clipboard;
+    const read = async () => {
+      if (typeof clipboard?.read === "function") {
+        const items = await clipboard.read();
+        if (!attempt.isCurrent()) return null;
+        return readTerminalClipboard(items, attempt.isCurrent);
       }
-      return;
-    }
+      if (windowsImageShortcut) return { files: [], text: "" };
+      const text = await clipboard.readText();
+      return attempt.isCurrent() ? { files: [], text } : null;
+    };
+    const result = read().then(
+      (payload) => ({ payload }),
+      () => ({ payload: null, failed: true }),
+    );
+    this.queuePaste(attempt, async () => {
+      const outcome = await result;
+      if (!attempt.isCurrent()) return;
+      if ("failed" in outcome) {
+        this.callbacks.onPasteError?.("clipboard-read-failed");
+      } else if (outcome.payload?.files.length && this.callbacks.onUploadPasteFile) {
+        await this.pasteFilesForAttempt(terminal, outcome.payload.files, attempt);
+      } else if (windowsImageShortcut) {
+        this.forwardWindowsImagePasteShortcut(terminal);
+      } else if (outcome.payload?.text) {
+        this.sendPastedText(terminal, outcome.payload.text, attempt);
+      }
+    });
+  }
 
-    if (this.terminal !== terminal) {
+  private async activateLocalLink(
+    source: TerminalLocalFileLinkSource,
+    target: TerminalLocalFileLinkTarget,
+    disposition: "main" | "side",
+    attempt: LiveTerminalInputAttempt,
+  ): Promise<void> {
+    const current = await this.callbacks.onResolveLocalFileLink?.(source, attempt);
+    if (!attempt.isCurrent() || current?.path !== target.path || current.kind !== target.kind)
       return;
-    }
-    const image = findTerminalClipboardImage(items);
-    if (image) {
-      await this.pasteTerminalClipboardImage(terminal, image);
-      return;
-    }
-    this.forwardWindowsImagePasteShortcut(terminal);
+    await this.callbacks.onOpenLocalFileLink?.(current, disposition, attempt);
   }
 
   private forwardWindowsImagePasteShortcut(terminal: Terminal): void {
@@ -439,20 +492,28 @@ export class TerminalEmulatorRuntime {
     }
 
     if (isTerminalWindowsImagePasteShortcut(event)) {
-      if (!this.callbacks.onPasteImage || typeof navigator.clipboard?.read !== "function") {
+      if (!this.callbacks.onUploadPasteFile || typeof navigator.clipboard?.read !== "function") {
         return true;
       }
       event.preventDefault();
-      this.queueClipboardPaste(() => this.pasteWindowsClipboardImage(terminal));
+      this.pasteFromClipboard(true);
       return false;
     }
 
-    if (!isMacPlatform() && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) {
+    const pendingCtrl =
+      this.pendingModifiers.ctrl && !this.pendingModifiers.shift && !this.pendingModifiers.alt;
+    if (
+      ((!isMacPlatform() && event.ctrlKey) || pendingCtrl) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.metaKey
+    ) {
       const key = event.key.toLowerCase();
 
       // Ctrl+C: copy selection to clipboard if text is selected, otherwise let xterm send SIGINT
       if (key === "c" && terminal.hasSelection()) {
-        void navigator.clipboard.writeText(terminal.getSelection());
+        void navigator.clipboard.writeText(terminal.getSelection()).catch(() => {});
+        if (pendingCtrl) this.callbacks.onPendingModifiersConsumed?.();
         return false;
       }
 
@@ -522,8 +583,10 @@ export class TerminalEmulatorRuntime {
           const target = await this.callbacks.onResolveLocalFileLink?.(source);
           return target ?? null;
         },
-        openLink: (target, disposition) => {
-          void this.callbacks.onOpenLocalFileLink?.(target, disposition);
+        openLink: (target, disposition, _event, source) => {
+          const attempt = this.capturePasteAttempt(terminal);
+          if (!attempt) return;
+          void this.activateLocalLink(source, target, disposition, attempt);
         },
       }),
     );
@@ -684,24 +747,18 @@ export class TerminalEmulatorRuntime {
     });
 
     const pasteEventHandler = (event: ClipboardEvent): void => {
-      const image = event.clipboardData
-        ? findTerminalClipboardImageFile(event.clipboardData.items)
-        : null;
-      if (image && this.callbacks.onPasteImage) {
-        event.preventDefault();
-        event.stopPropagation();
-        this.queueClipboardPaste(() => this.pasteTerminalClipboardImage(terminal, image));
-        return;
-      }
-
-      const text = event.clipboardData?.getData("text/plain") ?? "";
-      if (!isWindowsPlatform() || !TERMINAL_LINE_BREAK_RE.test(text)) {
-        return;
-      }
-
       event.preventDefault();
       event.stopPropagation();
-      pasteTerminalText(terminal, text, { forceBracketed: true });
+      const attempt = this.capturePasteAttempt(terminal);
+      if (!attempt) return;
+
+      const files = getClipboardEventFiles(event.clipboardData);
+      if (files.length && this.callbacks.onUploadPasteFile) {
+        this.queuePaste(attempt, () => this.pasteFilesForAttempt(terminal, files, attempt));
+        return;
+      }
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      this.queuePaste(attempt, () => this.sendPastedText(terminal, text, attempt));
     };
     input.host.addEventListener("paste", pasteEventHandler, true);
 
@@ -909,9 +966,8 @@ export class TerminalEmulatorRuntime {
       return;
     }
 
-    pasteTerminalText(terminal, text, {
-      forceBracketed: isWindowsPlatform() && TERMINAL_LINE_BREAK_RE.test(text),
-    });
+    const attempt = this.capturePasteAttempt(terminal);
+    if (attempt) this.queuePaste(attempt, () => this.sendPastedText(terminal, text, attempt));
   }
 
   hasSelection(): boolean {
@@ -1127,6 +1183,9 @@ export class TerminalEmulatorRuntime {
   }
 
   unmount(): void {
+    this.standalonePasteController.abort();
+    this.standalonePasteController = new AbortController();
+    this.pasteQueueSignal = null;
     this.clipboardPasteQueue = Promise.resolve();
     this.outputPipeline.flushForUnmount();
 
@@ -1264,11 +1323,15 @@ export class TerminalEmulatorRuntime {
     let touchScrollRemainderPx = 0;
     let longPressTimer: number | null = null;
     let selectionAnchor: { startIndex: number; endIndex: number } | null = null;
-    const measuredLineHeight =
-      input.host.querySelector<HTMLElement>(".xterm-rows > div")?.getBoundingClientRect().height ??
-      0;
-    const touchScrollLineHeightPx =
-      measuredLineHeight > 0 ? measuredLineHeight : DEFAULT_TOUCH_SCROLL_LINE_HEIGHT_PX;
+    const terminalScreen = input.host.querySelector<HTMLElement>(".xterm-screen");
+    let swipeAttempt: LiveTerminalInputAttempt | null = null;
+    let deliveringTouchWheel = false;
+    const binaryWheel = input.terminal.onBinary((data) => {
+      // The legacy report is a byte string. ASCII reports survive the UTF-8 input transport.
+      if (deliveringTouchWheel && Array.from(data).every((byte) => byte.charCodeAt(0) < 128)) {
+        this.callbacks.onInput?.(data);
+      }
+    });
 
     const activeTouch = {
       identifier: -1,
@@ -1366,6 +1429,7 @@ export class TerminalEmulatorRuntime {
         return;
       }
 
+      swipeAttempt = this.callbacks.captureInputAttempt?.() ?? null;
       activeTouch.identifier = touch.identifier;
       activeTouch.startX = touch.clientX;
       activeTouch.startY = touch.clientY;
@@ -1408,6 +1472,39 @@ export class TerminalEmulatorRuntime {
       }, TOUCH_SELECTION_LONG_PRESS_MS);
     };
 
+    const scrollVertically = (touch: Touch, deltaY: number): void => {
+      const lineHeight =
+        (terminalScreen?.getBoundingClientRect().height ?? 0) / input.terminal.rows ||
+        DEFAULT_TOUCH_SCROLL_LINE_HEIGHT_PX;
+      touchScrollRemainderPx += deltaY;
+      const lineDelta = Math.trunc(touchScrollRemainderPx / lineHeight);
+      touchScrollRemainderPx -= lineDelta * lineHeight;
+
+      const tracking = input.terminal.modes.mouseTrackingMode;
+      if (tracking === "none" || input.terminal.buffer.active.type !== "alternate") {
+        if (lineDelta) input.terminal.scrollLines(-lineDelta);
+      } else if (tracking !== "x10" && terminalScreen && swipeAttempt?.isCurrent()) {
+        // Let xterm encode the wheel in the program's active tracking/encoding mode.
+        deliveringTouchWheel = true;
+        try {
+          for (let line = 0; line < Math.abs(lineDelta); line += 1) {
+            terminalScreen.dispatchEvent(
+              new WheelEvent("wheel", {
+                bubbles: true,
+                cancelable: true,
+                clientX: touch.clientX,
+                clientY: touch.clientY,
+                deltaY: -Math.sign(lineDelta),
+                deltaMode: WheelEvent.DOM_DELTA_LINE,
+              }),
+            );
+          }
+        } finally {
+          deliveringTouchWheel = false;
+        }
+      }
+    };
+
     const touchMoveHandler = (event: TouchEvent) => {
       if (event.touches.length !== 1) {
         return;
@@ -1420,6 +1517,8 @@ export class TerminalEmulatorRuntime {
         return;
       }
 
+      // xterm also handles touch moves at document level. One handler owns this gesture.
+      event.stopPropagation();
       if (activeTouch.mode === "selection") {
         activeTouch.lastX = touch.clientX;
         activeTouch.lastY = touch.clientY;
@@ -1456,13 +1555,7 @@ export class TerminalEmulatorRuntime {
         return;
       }
 
-      touchScrollRemainderPx += deltaY;
-      const lineDelta = Math.trunc(touchScrollRemainderPx / touchScrollLineHeightPx);
-      if (lineDelta !== 0) {
-        input.terminal.scrollLines(-lineDelta);
-        touchScrollRemainderPx -= lineDelta * touchScrollLineHeightPx;
-      }
-
+      scrollVertically(touch, deltaY);
       event.preventDefault();
     };
 
@@ -1471,15 +1564,17 @@ export class TerminalEmulatorRuntime {
         (touch) => touch.identifier === activeTouch.identifier,
       );
       if (activeTouchEnded || event.touches.length === 0) {
-        const wasSelecting = activeTouch.mode === "selection";
+        const handled = activeTouch.mode === "selection" || activeTouch.mode === "vertical";
+        swipeAttempt = null;
         finishActiveTouch();
-        if (wasSelecting) {
+        if (handled) {
           event.preventDefault();
         }
       }
     };
 
     const touchCancelHandler = () => {
+      swipeAttempt = null;
       finishActiveTouch();
     };
 
@@ -1490,6 +1585,7 @@ export class TerminalEmulatorRuntime {
 
     return () => {
       finishActiveTouch();
+      binaryWheel.dispose();
       input.root.removeEventListener("touchstart", touchStartHandler);
       input.root.removeEventListener("touchmove", touchMoveHandler);
       input.root.removeEventListener("touchend", touchEndHandler);

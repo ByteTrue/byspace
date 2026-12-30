@@ -490,6 +490,13 @@ func (v *VTGrid) Snapshot(slot uint8) (StateSnapshot, []byte) {
 // SnapshotFrame pairs one screen with its publication watermark. Encoding and
 // transport happen outside both locks, so a slow viewer cannot hold up the PTY.
 func (s *Session) SnapshotFrame(slot uint8, lines int) ([]byte, int64) {
+	if s.worker != nil {
+		r, err := s.worker.call(request{Op: "snapshot", Slot: slot, Lines: lines})
+		if err != nil {
+			return nil, 0
+		}
+		return r.Bytes, r.Revision
+	}
 	s.mu.Lock()
 	rev := s.revision
 	snap := s.vt.snapshot(lines)

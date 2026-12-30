@@ -58,6 +58,7 @@ export interface TerminalLocalFileLinkSource {
 
 export interface TerminalLocalFileLinkTarget {
   path: string;
+  kind?: "file" | "directory";
   lineStart?: number;
   lineEnd?: number;
 }
@@ -68,6 +69,7 @@ export interface TerminalLocalFileLinkProviderOptions {
     target: TerminalLocalFileLinkTarget,
     disposition: "main" | "side",
     event: TerminalLocalLinkActivationEvent,
+    source: TerminalLocalFileLinkSource,
   ) => void;
 }
 
@@ -168,7 +170,7 @@ function createLocalFileLink(input: {
     activate: (event) => {
       event.preventDefault();
       const disposition = event.metaKey || event.ctrlKey ? "side" : "main";
-      input.options.openLink(input.target, disposition, event);
+      input.options.openLink(input.target, disposition, event, input.source);
     },
   };
 }

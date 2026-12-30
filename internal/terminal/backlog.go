@@ -62,6 +62,23 @@ func (b *Backlog) Append(revision int64, data string) {
 	}
 }
 
+// chunksSince preserves revision boundaries when a worker coalesces several
+// notifications. A subscriber may already have restored part of this batch.
+// Like the socket sender, fall back to a snapshot on eviction or a long queue.
+func (b *Backlog) chunksSince(revision int64) [][]byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	count := b.lastRevision - revision
+	if b.hasReset || revision < b.droppedThroughRevision || count <= 0 || count > 4096 || count > int64(len(b.entries)) {
+		return nil
+	}
+	chunks := make([][]byte, 0, count)
+	for _, e := range b.entries[len(b.entries)-int(count):] {
+		chunks = append(chunks, []byte(e.data))
+	}
+	return chunks
+}
+
 func (b *Backlog) Since(revision int64) *Resumption {
 	b.mu.Lock()
 	defer b.mu.Unlock()

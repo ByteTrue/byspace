@@ -10,7 +10,7 @@ This extends [ADR-0003](0003-unified-release-binaries-and-windows-settle.md), wh
 
 ## Terminal handoff review · #565
 
-[W91](../audit/workspace.md#terminal-preservation) requires the original job across a graceful restart, including restart into an installed update. Keep [O-L and O-U](../audit/owners.md) under the daemon. This is a design decision for #567 and #570. The [current pipeline](../terminal-performance.md#the-pipeline) still runs in process.
+[W91](../audit/workspace.md#terminal-preservation) requires the original job across a graceful restart, including restart into an installed update. Keep [O-L and O-U](../audit/owners.md) under the daemon. This is a design decision for #567 and #570. The [Terminal pipeline](../terminal-performance.md#the-pipeline) separates user Terminals from managed scripts. Installed upgrades remain a separate gate.
 
 ### Evidence
 

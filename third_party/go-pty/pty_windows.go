@@ -79,6 +79,9 @@ func newPty() (ConPty, error) {
 	}, nil
 }
 
+// CloseInput requests a ConPTY shutdown while the output side keeps draining.
+func (p *conPty) CloseInput() error { return p.inPipe.Close() }
+
 // Close implements Pty.
 func (p *conPty) Close() error {
 	p.mtx.Lock()

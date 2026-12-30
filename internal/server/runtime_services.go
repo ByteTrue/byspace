@@ -213,6 +213,9 @@ func (s *Server) broadcastTerminalsChanged(cwd, workspaceID string) {
 				}
 			}
 			payload := map[string]any{"terminals": list}
+			if losses := s.terminalLosses(target.scopes, s.scopeCheckerForSink(target.sink)); len(losses) > 0 {
+				payload["lostTerminals"] = losses
+			}
 			if target.cwd != "" {
 				payload["cwd"] = target.cwd
 			}
@@ -961,22 +964,26 @@ func (s *Server) startWorkspacePlacementPoller() {
 	})
 }
 
-// persistTerminalSessions writes the tab list so a restart can recreate it.
-//
-// Only metadata: a shell process cannot be brought back, and restoring a previous run's pid would
-// attach the UI to a process that is not there.
+func terminalTab(t *terminal.Session) terminal.PersistedTerminalSession {
+	return terminal.PersistedTerminalSession{
+		ID: t.ID, Cwd: t.Cwd, WorkspaceID: t.WorkspaceID, Name: t.Name, Title: t.TitleValue(),
+	}
+}
+
 func (s *Server) persistTerminalSessions() {
 	s.terminalDirectoryMu.Lock()
 	defer s.terminalDirectoryMu.Unlock()
 	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		return
+	}
 	sessions := make([]terminal.PersistedTerminalSession, 0, len(s.terminals))
 	for _, t := range s.terminals {
-		sessions = append(sessions, terminal.PersistedTerminalSession{
-			ID:          t.ID,
-			Cwd:         t.Cwd,
-			WorkspaceID: t.WorkspaceID,
-			Name:        t.Name,
-		})
+		if !t.ManagedByWorker() {
+			continue
+		}
+		sessions = append(sessions, terminalTab(t))
 	}
 	s.mu.Unlock()
 	_ = terminal.SavePersistedTerminals(s.homeDir, sessions)
@@ -993,52 +1000,69 @@ func nullableReason(reason string) any {
 	return reason
 }
 
-// restorePersistedTerminals recreates the terminal tabs recorded by a previous run.
-//
-// Each restored terminal is a fresh shell under the original id: the process and its scrollback
-// cannot be recovered, but keeping the id means the client's saved layout references still
-// resolve instead of leaving empty panels.
+// Losses never enter the live slot table or an automation listing.
+func (s *Server) terminalLosses(scopes []terminalDirectorySubscription, checker *scopeChecker) []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var losses []map[string]any
+	for _, tab := range s.lostTerminals {
+		if checker != nil && !checker.allowsTerminalFields(tab.ID, tab.WorkspaceID, tab.Cwd) {
+			continue
+		}
+		for _, scope := range scopes {
+			if !terminalDirectoryScopeMatchesEvent(scope, tab.Cwd, tab.WorkspaceID) {
+				continue
+			}
+			name := tab.Title
+			if name == "" {
+				name = tab.Name
+			}
+			if name == "" {
+				name = tab.ID
+			}
+			pending := s.terminalWorkers != nil && s.terminalWorkers.CleanupPending(tab.ID)
+			losses = append(losses, map[string]any{"id": tab.ID, "name": name, "workspaceId": tab.WorkspaceID, "cleanupPending": pending})
+			break
+		}
+	}
+	return losses
+}
+
 func (s *Server) restorePersistedTerminals() {
-	sessions := terminal.LoadPersistedTerminals(s.homeDir)
-	if len(sessions) == 0 {
+	tabs := terminal.LoadPersistedTerminals(s.homeDir)
+	if s.terminalWorkers == nil {
+		s.lostTerminals = tabs
 		return
 	}
-
+	sessions := s.terminalWorkers.Recover(tabs, s.terminalActivityURL(), func(tab terminal.PersistedTerminalSession, reason string) {
+		s.terminalActivityChanged(tab.ID, tab.Cwd, tab.WorkspaceID, reason)
+	})
 	var running []*terminal.Session
-	restored := make([]terminal.PersistedTerminalSession, 0, len(sessions))
-	for _, record := range sessions {
-		// A directory that no longer exists cannot host a shell; keeping the tab would give the
-		// user a terminal that fails to start when they click it.
-		if info, err := os.Stat(record.Cwd); err != nil || !info.IsDir() {
+	for _, tab := range tabs {
+		sess := sessions[tab.ID]
+		if sess == nil {
+			s.lostTerminals = append(s.lostTerminals, tab)
 			continue
 		}
-		created, err := s.startTerminalSession(terminal.StartOptions{
-			ID:          record.ID,
-			Name:        record.Name,
-			Cwd:         record.Cwd,
-			WorkspaceID: record.WorkspaceID,
-			Command:     s.resolveTerminalCommand(record.Command),
-			Args:        record.Args,
-			ActivityURL: s.terminalActivityURL(),
-			OnActivityChange: func(_state, reason string) {
-				s.terminalActivityChanged(record.ID, record.Cwd, record.WorkspaceID, reason)
-			},
-		}, nil)
+		delete(sessions, tab.ID)
+		s.mu.Lock()
+		slot, err := s.reserveTerminalSlotLocked(tab.ID, nil)
+		if err == nil {
+			s.terminalStarting[slot] = ""
+			s.terminals[slot] = sess
+			s.terminalSlotsByID[tab.ID] = slot
+			s.terminalUsed[slot] = true
+			running = append(running, sess)
+		}
+		s.mu.Unlock()
 		if err != nil {
-			continue
+			_ = sess.Close()
+			s.lostTerminals = append(s.lostTerminals, tab)
 		}
-		running = append(running, created)
-		restored = append(restored, record)
 	}
-
-	// Rewrite the file with what actually came back, so a terminal that failed to start is not
-	// retried on every restart forever.
-	_ = terminal.SavePersistedTerminals(s.homeDir, restored)
+	s.persistTerminalSessions()
 	for _, sess := range running {
 		s.watchTerminal(sess)
-	}
-	if len(restored) > 0 {
-		fmt.Fprintf(os.Stderr, "restored %d terminal tab(s)\n", len(restored))
 	}
 }
 
