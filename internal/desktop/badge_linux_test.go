@@ -52,22 +52,30 @@ func TestDesktopBadgeOnPrivateBus(t *testing.T) {
 	w := h.Window(nil)
 	defer w.Close()
 	const app = "wails://localhost/"
+updates:
 	for _, count := range []int64{8, 0} {
 		args, _ := json.Marshal(map[string]int64{"count": count})
 		if _, err := w.Invoke(t.Context(), app, app, "setBadgeCount", args); err != nil {
 			t.Fatal(err)
 		}
-		select {
-		case event := <-events:
-			if event.Body[0] != "application://byspace.desktop" {
-				t.Fatal(event)
+		deadline := time.After(2 * time.Second)
+		for {
+			select {
+			case event := <-events:
+				if event.Name != "com.canonical.Unity.LauncherEntry.Update" {
+					continue
+				}
+				if event.Body[0] != "application://byspace.desktop" {
+					t.Fatal(event)
+				}
+				data := event.Body[1].(map[string]dbus.Variant)
+				if data["count"].Value() != count || data["count-visible"].Value() != (count > 0) {
+					t.Fatal(data)
+				}
+				continue updates
+			case <-deadline:
+				t.Fatal("no badge update")
 			}
-			data := event.Body[1].(map[string]dbus.Variant)
-			if data["count"].Value() != count || data["count-visible"].Value() != (count > 0) {
-				t.Fatal(data)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("no badge update")
 		}
 	}
 }
