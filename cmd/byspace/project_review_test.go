@@ -1,7 +1,9 @@
 package main_test
 
 import (
+	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -40,5 +42,46 @@ func TestProjectRenameProjection(t *testing.T) {
 	f.ok("restart")
 	if f.ok("project", "ls")["projects"].([]any)[0].(record)["projectDisplayName"] != "Saved" {
 		t.Fatal("name lost on restart")
+	}
+}
+
+func TestProjectSettingsSave(t *testing.T) {
+	f := newWorktreeFixture(t)
+	f.write("paseo.json", "original")
+	w := f.create(record{"kind": "directory", "path": f.root})
+	read := func() record {
+		return rpc(t, f.c, record{"type": "read_project_config_request", "repoRoot": f.root}, "read_project_config_response")
+	}
+	save := func(root string, revision, config any) record {
+		return rpc(t, f.c, record{"type": "write_project_config_request", "repoRoot": root, "config": config, "expectedRevision": revision}, "write_project_config_response")
+	}
+	config := record{"metadataGeneration": record{"branchName": record{"instructions": "Orchid"}}, "scripts": record{"test": record{"command": "echo test"}}}
+	if v := save(t.TempDir(), nil, config); v["ok"] != false || v["error"].(record)["code"] != "project_not_found" {
+		t.Fatal(v)
+	}
+	saved := save(f.root, nil, config)
+	if saved["ok"] != true || saved["revision"] == nil || !reflect.DeepEqual(read()["config"], config) {
+		t.Fatal(saved)
+	}
+	f.approve("test")
+	config["scripts"] = record{"test": record{"command": "echo changed"}}
+	newer := save(f.root, saved["revision"], config)
+	if newer["ok"] != true {
+		t.Fatal(newer)
+	}
+	if v := save(f.root, saved["revision"], record{}); v["ok"] != false || v["error"].(record)["code"] != "stale_project_config" || !reflect.DeepEqual(v["error"].(record)["currentRevision"], newer["revision"]) {
+		t.Fatal(v)
+	}
+	if v := save(f.root, newer["revision"], record{"scripts": "bad"}); v["ok"] != false || v["error"].(record)["code"] != "invalid_project_config" {
+		t.Fatal(v)
+	}
+	if !reflect.DeepEqual(read()["config"], config) {
+		t.Fatal("invalid or stale update changed file")
+	}
+	if b, err := os.ReadFile(filepath.Join(f.root, "paseo.json")); err != nil || string(b) != "original" {
+		t.Fatal("original file changed")
+	}
+	if v := rpc(t, f.c, record{"type": "workspace.script.start.request", "workspaceId": w["id"], "scriptName": "test"}, "workspace.script.start.response"); v["error"] == nil {
+		t.Fatal("changed script inherited permission")
 	}
 }

@@ -11,7 +11,10 @@ import (
 	"strings"
 )
 
-type scriptRequest struct{ Type, RequestID, WorkspaceID, RepoRoot, ScriptName, ProviderID string }
+type scriptRequest struct {
+	Type, RequestID, WorkspaceID, RepoRoot, ScriptName, ProviderID string
+	Config, ExpectedRevision                                       json.RawMessage
+}
 type scriptConfig struct {
 	raw      result
 	revision result
@@ -31,6 +34,11 @@ func readScripts(path string) (scriptConfig, error) {
 		return cfg, badProject
 	}
 	defer root.Close()
+	return readScriptsAt(root)
+}
+
+func readScriptsAt(root *os.Root) (scriptConfig, error) {
+	cfg := scriptConfig{scripts: map[string]result{}}
 	const file = "byspace.json"
 	st, e := root.Lstat(file)
 	if errors.Is(e, os.ErrNotExist) {
@@ -94,7 +102,7 @@ func (a *access) scriptFrame(p *peer, b []byte) bool {
 	}
 	write := false
 	switch r.Type {
-	case "workspace.script.tunnel.open.request", "workspace.script.tunnel.close.request", "workspace.setup.run.request", "workspace.script.start.request", "workspace.script.stop.request", "start_workspace_script_request":
+	case "write_project_config_request", "workspace.script.tunnel.open.request", "workspace.script.tunnel.close.request", "workspace.setup.run.request", "workspace.script.start.request", "workspace.script.stop.request", "start_workspace_script_request":
 		write = true
 	case "tunnel.providers.list.request", "workspace_setup_status_request", "workspace.setup.subscribe.request", "workspace.script.list.request", "read_project_config_request":
 	default:
@@ -112,17 +120,19 @@ func (a *access) scriptFrame(p *peer, b []byte) bool {
 		a.setupFrame(p, r)
 		return true
 	}
-	if r.Type == "read_project_config_request" {
+	if r.Type == "read_project_config_request" || r.Type == "write_project_config_request" {
 		out := result{"requestId": r.RequestID, "repoRoot": r.RepoRoot, "ok": false}
 		var ok bool
 		if a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM projects WHERE root=? UNION SELECT 1 FROM workspaces WHERE cwd=? AND archived IS NULL)", r.RepoRoot, r.RepoRoot).Scan(&ok) != nil || !ok {
 			out["error"] = result{"code": "project_not_found"}
+		} else if write {
+			saveProjectSettings(r, out)
 		} else if cfg, e := readScripts(r.RepoRoot); e != nil {
 			out["error"] = result{"code": "invalid_project_config"}
 		} else {
 			out["config"], out["revision"], out["ok"] = cfg.raw, cfg.revision, true
 		}
-		p.emit("read_project_config_response", out)
+		p.emit(strings.TrimSuffix(r.Type, "request")+"response", out)
 		return true
 	}
 	a.scriptReply(p, r)
