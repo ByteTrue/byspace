@@ -178,6 +178,8 @@ func (a *access) speechCapabilities() result {
 		reason := ""
 		if !enabled {
 			reason = "Turn on " + k + " in Settings > Voice."
+		} else if feature == "voiceMode" && a.speechSite(feature, "tts")["provider"] == "local" {
+			reason = localTTSUnavailable
 		} else {
 			for _, kind := range []string{"stt", "tts"} {
 				if kind == "tts" && feature == "dictation" {
@@ -203,7 +205,7 @@ func (a *access) speechCapabilities() result {
 // redaction, invalidates outstanding audio before the new endpoint is used.
 func (a *access) refreshSpeech() {
 	var next []any
-	for _, key := range []string{"features.dictation", "features.voiceMode", "providers.local.sttSha256", "providers.local.ttsSha256"} {
+	for _, key := range []string{"features.dictation", "features.voiceMode", "providers.local.sttSha256"} {
 		v, _ := a.relay.live.Value(key)
 		next = append(next, v)
 	}

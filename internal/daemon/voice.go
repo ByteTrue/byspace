@@ -93,6 +93,10 @@ func (a *access) voiceFrame(p *peer, r speechRequest) {
 		out["reasonCode"] = "disabled"
 		return
 	}
+	if object(site["tts"])["provider"] == "local" {
+		out["error"], out["reasonCode"], out["retryable"] = localTTSUnavailable, "tts_unavailable", false
+		return
+	}
 	for _, kind := range []string{"stt", "tts"} {
 		s := a.audioSite("voiceMode", kind)
 		if m := localModel(s, kind); m != nil && !m.installed(a.modelPath(m)) {
@@ -226,18 +230,14 @@ func (t *voiceTurn) speak(m codexMessage, text string) bool {
 			return
 		}
 		t.playing = newAgentID()
-		format := "pcm"
-		if site["provider"] == "local" {
-			format = "wav"
-		}
-		v.p.emit("audio_output", result{"id": t.playing, "audio": base64.StdEncoding.EncodeToString(audio), "format": format, "isVoiceMode": true})
+		v.p.emit("audio_output", result{"id": t.playing, "audio": base64.StdEncoding.EncodeToString(audio), "format": "pcm", "isVoiceMode": true})
 		t.run.toolReply(m, result{"success": true}, "")
 	}()
 	return true
 }
 func synthesize(ctx context.Context, s result, text string) ([]byte, error) {
-	if tool, ok := s["tool"].(*speechTool); ok {
-		return tool.run(ctx, s, nil, text)
+	if s["provider"] != "openai" {
+		return nil, errors.New(localTTSUnavailable)
 	}
 	model, voice := str(s["model"]), str(s["voice"])
 	if model == "" {

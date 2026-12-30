@@ -209,16 +209,36 @@ func TestSpeechOffline(t *testing.T) {
 	set := func(enable bool) {
 		rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"features": record{"voiceMode": record{"enabled": enable}}}}, "set_daemon_config_response")
 	}
+	rpc(t, c, record{"type": "dictation_stream_start", "dictationId": "offline", "format": speechPCM}, "dictation_stream_ack")
+	rpc(t, c, record{"type": "dictation_stream_chunk", "dictationId": "offline", "format": speechPCM, "seq": 0, "audio": "AQI="}, "dictation_stream_ack")
+	rpc(t, c, record{"type": "dictation_stream_finish", "dictationId": "offline", "finalSeq": 0}, "dictation_stream_finish_accepted")
+	if out := receive(t, c)["message"].(record); out["type"] != "dictation_stream_final" || out["payload"].(record)["text"] != "synthetic spoken input" {
+		t.Fatal(out)
+	}
 	set(true)
-	if v := rpc(t, c, record{"type": "set_voice_mode", "enabled": true, "agentId": id}, "set_voice_mode_response"); v["accepted"] != true {
+	v := rpc(t, c, record{"type": "set_voice_mode", "enabled": true, "agentId": id}, "set_voice_mode_response")
+	if v["accepted"] == true {
+		send(t, c, record{"type": "session", "message": record{"type": "voice_audio_chunk", "format": speechPCM, "audio": base64.StdEncoding.EncodeToString([]byte(strings.Repeat("ab", 3200))), "isLast": true}})
+		for _, kind := range []string{"voice_input_state", "voice_input_state", "transcription_result"} {
+			if got := receive(t, c)["message"].(record)["type"]; got != kind {
+				t.Fatal(got)
+			}
+		}
+		for i := 0; i < 100; i++ {
+			if _, e := os.Stat(filepath.Join(dir, "argv-leak")); e == nil {
+				t.Fatal("synthetic reply exposed in process arguments")
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+	}
+	if v["accepted"] != false || v["reasonCode"] != "tts_unavailable" || !strings.Contains(fmt.Sprint(v["error"]), "process arguments") {
 		t.Fatal(v)
 	}
-	send(t, c, record{"type": "session", "message": record{"type": "voice_audio_chunk", "format": speechPCM, "audio": base64.StdEncoding.EncodeToString([]byte(strings.Repeat("ab", 3200))), "isLast": true}})
-	for _, kind := range []string{"voice_input_state", "voice_input_state", "transcription_result", "audio_output"} {
-		m := receive(t, c)["message"].(record)
-		if m["type"] != kind || kind == "audio_output" && m["payload"].(record)["format"] != "wav" {
-			t.Fatal(m)
-		}
+	if _, e := os.Stat(filepath.Join(dir, "argv-leak")); !os.IsNotExist(e) {
+		t.Fatal("speech text was passed as argv")
+	}
+	if scratch, e := filepath.Glob(filepath.Join(filepath.Dir(f.home), "byspace-speech-*")); e != nil || len(scratch) > 0 {
+		t.Fatal("speech files retained", scratch, e)
 	}
 	set(false)
 	if v := rpc(t, c, record{"type": "speech.local_models.delete.request", "modelId": "kokoro-en-v0_19"}, "speech.local_models.delete.response"); v["error"] != nil {

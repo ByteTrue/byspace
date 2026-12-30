@@ -2,9 +2,9 @@
 package main
 
 import (
-	"encoding/binary"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -14,23 +14,10 @@ func main() {
 	}
 	args := os.Args[1:]
 	last := args[len(args)-1]
-	if last == "Synthetic reply" {
-		for _, arg := range args {
-			if path, ok := strings.CutPrefix(arg, "--output-filename="); ok {
-				data := []byte("RIFF....WAVEfmt ....................data........")
-				binary.LittleEndian.PutUint32(data[4:], 40)
-				binary.LittleEndian.PutUint32(data[16:], 16)
-				binary.LittleEndian.PutUint32(data[20:], 65537)
-				binary.LittleEndian.PutUint32(data[24:], 24000)
-				binary.LittleEndian.PutUint32(data[28:], 48000)
-				binary.LittleEndian.PutUint32(data[32:], 1048578)
-				binary.LittleEndian.PutUint32(data[40:], 4)
-				if os.WriteFile(path, data, 0600) != nil {
-					os.Exit(1)
-				}
-				return
-			}
-		}
+	// Report only the presence of the known synthetic marker, never argv.
+	if strings.Contains(strings.Join(args, " "), "Synthetic reply") {
+		exe, _ := os.Executable()
+		_ = os.WriteFile(filepath.Join(filepath.Dir(exe), "argv-leak"), []byte("marker"), 0600)
 		os.Exit(1)
 	}
 	b, e := os.ReadFile(last)

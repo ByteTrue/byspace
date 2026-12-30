@@ -80,7 +80,7 @@ func postSpeech(ctx context.Context, s result, kind, content string, body io.Rea
 
 func transcribe(ctx context.Context, s result, pcm []byte) (string, error) {
 	if tool, ok := s["tool"].(*speechTool); ok {
-		out, err := tool.run(ctx, s, pcm, "")
+		out, err := tool.recognize(ctx, s, pcm)
 		return string(out), err
 	}
 	var body bytes.Buffer
