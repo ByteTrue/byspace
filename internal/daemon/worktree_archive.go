@@ -53,8 +53,8 @@ func (d *directoryTx) prepareTreeRemoval(w result, force bool) error {
 	if err != nil || path == "" {
 		return err
 	}
-	var source string
-	if err = d.QueryRow("SELECT source FROM managed_trees WHERE path=?", path).Scan(&source); err != nil {
+	var source, stamp string
+	if err = d.QueryRow("SELECT source,stamp FROM managed_trees WHERE path=?", path).Scan(&source, &stamp); err != nil {
 		return err
 	}
 	if _, err = repository(source); err != nil {
@@ -79,11 +79,23 @@ func (d *directoryTx) prepareTreeRemoval(w result, force bool) error {
 		if !hasTreeStamp(d.a.db, path) {
 			return errors.New("Worktree ownership changed")
 		}
+		// Git drops a detached HEAD and its reflog when removing the tree.
+		// Pin it before crossing that boundary. The SQLite SHA alone cannot
+		// prevent collection. Never overwrite an existing reference.
+		if branch == "" {
+			ref := "refs/byspace/archived/" + stamp
+			if _, e := localGit(source, "", "update-ref", "--no-deref", ref, head, ""); e != nil {
+				return errors.New("Cannot preserve detached commit")
+			}
+		}
 		args := []string{"worktree", "remove"}
 		if force {
 			args = append(args, "--force")
 		}
 		_, err := localGit(source, "", append(args, "--", path)...)
+		if err != nil && branch == "" && hasTreeStamp(d.a.db, path) {
+			localGit(source, "", "update-ref", "--no-deref", "-d", "refs/byspace/archived/"+stamp, head)
+		}
 		return err
 	}
 	return nil
@@ -91,10 +103,10 @@ func (d *directoryTx) prepareTreeRemoval(w result, force bool) error {
 
 func (d *directoryTx) recoverTree(w result, restore bool) (string, error) {
 	dir := w["workspaceDirectory"].(string)
-	var source string
+	var source, stamp string
 	var plan treePlan
 	for path := dir; path != filepath.Dir(path); path = filepath.Dir(path) {
-		err := d.QueryRow("SELECT source,branch,head FROM managed_trees WHERE path=?", path).Scan(&source, &plan.branch, &plan.commit)
+		err := d.QueryRow("SELECT source,branch,head,stamp FROM managed_trees WHERE path=?", path).Scan(&source, &plan.branch, &plan.commit, &stamp)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -131,6 +143,11 @@ func (d *directoryTx) recoverTree(w result, restore bool) (string, error) {
 		}
 		w["branch"] = nullable(plan.branch)
 		w["gitRuntime"] = result{"currentBranch": nullable(plan.branch), "isPaseoOwnedWorktree": true}
+		if plan.branch == "" {
+			d.releaseTreePin = func() {
+				localGit(source, "", "update-ref", "--no-deref", "-d", "refs/byspace/archived/"+stamp, plan.commit)
+			}
+		}
 		return "restore", d.recordTree(source, path, plan)
 	}
 	if isDir(dir) {

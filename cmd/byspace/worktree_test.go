@@ -5,8 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 )
@@ -296,4 +298,192 @@ func TestWorktreeCopyGrant(t *testing.T) {
 		t.Fatal(r)
 	}
 	create()
+}
+
+// The only copy of this commit is the detached HEAD of a temporary linked
+// checkout. A normal Git object collection must not invalidate the archive.
+func TestWorktreeDetachedRecoveryAfterGC(t *testing.T) {
+	f := newWorktreeFixture(t)
+	w := f.create(record{"kind": "worktree", "cwd": f.root, "worktreeSlug": "detached"})
+	dir := w["workspaceDirectory"].(string)
+	f.git("-C", dir, "switch", "--detach")
+	if err := os.WriteFile(filepath.Join(dir, "draft.txt"), []byte("temporary"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.git("-C", dir, "add", "draft.txt")
+	f.git("-C", dir, "commit", "-m", "unreferenced draft")
+	head := f.git("-C", dir, "rev-parse", "HEAD")
+	if r := f.archive(w["id"], false); r["removedDirectory"] != true {
+		t.Fatal(r)
+	}
+	f.ok("stop")
+	f.git("reflog", "expire", "--expire=now", "--all")
+	f.git("gc", "--prune=now", "--quiet")
+	f.addr = f.ok("start")["listen"].(string)
+	f.c = f.connect()
+	r := rpc(t, f.c, record{"type": "workspace.archive.undo.request", "workspaceId": w["id"]}, "workspace.archive.undo.response")
+	if r["accepted"] != true || f.git("-C", dir, "rev-parse", "HEAD") != head || f.git("-C", dir, "branch", "--show-current") != "" || f.git("-C", dir, "show", "HEAD:draft.txt") != "temporary" {
+		t.Fatal(r)
+	}
+	t.Log("restored detached commit", head)
+}
+
+// Pause at the Git process boundary, after the real command has completed
+// but before its exit status reaches the Daemon. No repository hook runs.
+func (f *worktreeFixture) gateGit() string {
+	f.Helper()
+	if runtime.GOOS == "windows" {
+		f.Skip("requires a POSIX sh for the Git process gate")
+	}
+	bin := f.TempDir()
+	git, err := exec.LookPath("git")
+	if err != nil {
+		f.Fatal(err)
+	}
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+	script := "#!/bin/sh\nset -e\ngate=" + quote(bin) + "\n" + quote(git) + ` "$@"
+case " $* " in
+ *" worktree remove "*) event=removed ;;
+ *" rev-parse --show-toplevel "*) event=inspected ;;
+ *) exit 0 ;;
+esac
+if test -f "$gate/$event"; then
+ : > "$gate/waiting"
+ n=0
+ while test ! -f "$gate/released"; do
+  /bin/sleep 0.02
+  n=$((n+1))
+  test "$n" -lt 500 || exit 1
+ done
+fi
+`
+	if err = os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0700); err != nil {
+		f.Fatal(err)
+	}
+	f.ok("stop")
+	f.env = append(f.env, "PATH="+bin+":"+filepath.Dir(git))
+	f.addr = f.ok("start")["listen"].(string)
+	f.c = f.connect()
+	return bin
+}
+
+func TestWorktreeTwoDeviceUndo(t *testing.T) {
+	for _, event := range []string{"inspected", "removed"} {
+		t.Run(event, func(t *testing.T) {
+			f := newWorktreeFixture(t)
+			gate := f.gateGit()
+			w := f.create(record{"kind": "worktree", "cwd": f.root, "worktreeSlug": "shared"})
+			path := w["workspaceDirectory"].(string)
+			var sibling any
+			if event == "inspected" {
+				sibling = f.create(record{"kind": "directory", "path": path})["id"]
+				if err := os.WriteFile(filepath.Join(path, "pending.txt"), []byte("pending"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			second := f.connect()
+			for _, c := range []*websocket.Conn{f.c, second} {
+				c.SetReadDeadline(time.Now().Add(20 * time.Second))
+			}
+			if err := os.WriteFile(filepath.Join(gate, event), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			send(t, f.c, record{"type": "session", "message": record{"type": "archive_workspace_request", "workspaceId": w["id"], "requestId": "first", "force": true}})
+			deadline := time.Now().Add(8 * time.Second)
+			for {
+				if _, err := os.Stat(filepath.Join(gate, "waiting")); err == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("Git did not reach gate")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			_, err := os.Stat(path)
+			if (event == "removed") != os.IsNotExist(err) {
+				t.Fatal(event, err)
+			}
+			send(t, second, record{"type": "session", "message": record{"type": "workspace.archive.undo.request", "workspaceId": w["id"], "requestId": "second"}})
+			if err = os.WriteFile(filepath.Join(gate, "released"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			archive := receive(t, f.c)["message"].(record)["payload"].(record)
+			undo := receive(t, second)["message"].(record)["payload"].(record)
+			if archive["requestId"] != "first" || archive["removedDirectory"] != (event == "removed") || archive["error"] != nil || undo["requestId"] != "second" || undo["accepted"] != true {
+				t.Fatal(archive, undo)
+			}
+			current := map[any]bool{}
+			for _, v := range f.ok("workspace", "ls")["entries"].([]any) {
+				current[v.(record)["id"]] = true
+			}
+			if !current[w["id"]] || f.git("-C", path, "branch", "--show-current") != "shared" {
+				t.Fatal(current)
+			}
+			if sibling != nil {
+				if data, e := os.ReadFile(filepath.Join(path, "pending.txt")); e != nil || string(data) != "pending" || !current[sibling] {
+					t.Fatal("lost sibling or uncommitted data", e, current)
+				}
+			}
+			t.Log("undo sent at", event, archive, undo, "active", current)
+		})
+	}
+}
+
+func TestWorktreeWorkerInterruptedAfterRemoval(t *testing.T) {
+	f := newWorktreeFixture(t)
+	gate := f.gateGit()
+	w := f.create(record{"kind": "worktree", "cwd": f.root, "worktreeSlug": "interrupted"})
+	dir := w["workspaceDirectory"].(string)
+	before := f.ok("status")
+	worker, err := os.FindProcess(int(before["workerPid"].(float64)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.Release()
+	if err = os.WriteFile(filepath.Join(gate, "removed"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	send(t, f.c, record{"type": "session", "message": record{"type": "archive_workspace_request", "workspaceId": w["id"], "requestId": "interrupt"}})
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		if _, err = os.Stat(filepath.Join(gate, "waiting")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Git did not remove tree")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err = os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("directory still present", err)
+	}
+	if err = worker.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(gate, "released"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(15 * time.Second)
+	for {
+		var status record
+		b, e := f.cmd("status").Output()
+		if e == nil && json.Unmarshal(b, &status) == nil && status["pid"] == before["pid"] && status["workerPid"] != nil && status["workerPid"] != before["workerPid"] && status["connectedDaemon"] == "reachable" {
+			f.addr = status["listen"].(string)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("isolated worker did not restart")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	f.c = f.connect()
+	inspect := rpc(t, f.c, record{"type": "workspace.recovery.inspect.request", "workspaceId": w["id"]}, "workspace.recovery.inspect.response")["state"].(record)
+	if inspect["action"] != "restore" {
+		t.Fatal(inspect)
+	}
+	restored := rpc(t, f.c, record{"type": "workspace.recovery.restore.request", "workspaceId": w["id"]}, "workspace.recovery.restore.response")
+	if restored["accepted"] != true || f.git("-C", dir, "branch", "--show-current") != "interrupted" {
+		t.Fatal(restored)
+	}
+	t.Log("worker interrupted after disk removal", inspect, restored)
 }

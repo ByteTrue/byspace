@@ -123,6 +123,7 @@ func (a *access) directoryFrame(p *peer, raw []byte) bool {
 }
 
 type directoryTx struct {
+	releaseTreePin         func()
 	copyAllowed            bool
 	projectHead, labelHead int64
 	*sql.Tx
@@ -171,6 +172,9 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 		return nil, err
 	}
 	d.abortTree = nil
+	if d.releaseTreePin != nil {
+		d.releaseTreePin()
+	}
 	d.createdDir = ""
 	if d.disposeTree != nil {
 		if err := d.disposeTree(); err != nil {
