@@ -36,13 +36,16 @@ func (a *access) agentList(r agentRead) (result, error) {
 		if json.Unmarshal(raw, &agent) != nil || json.Unmarshal(workspace, &w) != nil {
 			return nil, errors.New("Invalid directory row")
 		}
+		if (agent["background"] == true || w["background"] == true) && !r.Filter.IncludeBackground {
+			continue
+		}
 		if agent["archivedAt"] != nil && !r.Filter.IncludeArchived && !r.Filter.ArchivedOnly {
 			if mode == "changes" {
 				removals = append(removals, result{"id": agent["id"], "seq": seq})
 			}
 			continue
 		}
-		if r.Filter.ArchivedOnly && agent["archivedAt"] == nil || r.Filter.ExcludeSubagents && object(agent["labels"])["byspace.parent-agent-id"] != nil {
+		if r.Filter.ArchivedOnly && agent["archivedAt"] == nil || r.Filter.ExcludeSubagents && object(agent["labels"])[parentAgentLabel] != nil {
 			continue
 		}
 		text := str(agent["title"])
@@ -119,7 +122,7 @@ func (a *access) agentFrame(p *peer, raw []byte) bool {
 	permission := "workspace.read"
 	switch r.Type {
 	case "agent.background_work.list.request", "fetch_recent_provider_sessions_request", "wait_for_finish_request", "fetch_agent_history_request", "agent.timeline.search.request", "agent.timeline.list_prompts.request", "agent.fork_context.request", "agent.queue.sync.request", "fetch_agent_request", "fetch_agents_request", "fetch_agent_timeline_request", "agent.timeline.set_subscription.request":
-	case "close_items_request", "agent.background_work.stop.request", "import_agent_request", "refresh_agent_request", "agent.rewind.request", "agent.config.apply.request", "set_agent_mode_request", "set_agent_model_request", "set_agent_thinking_request", "agent.provider.switch.request", "update_agent_request", "archive_agent_request", "delete_agent_request", "agent.unarchive.request", "agent.queue.promote.request", "cancel_agent_request", "agent.queue.withdraw.request", "agent_permission_response", "send_agent_message_request":
+	case "close_items_request", "agent.background_work.stop.request", "import_agent_request", "refresh_agent_request", "agent.rewind.request", "agent.detach.request", "agent.config.apply.request", "set_agent_mode_request", "set_agent_model_request", "set_agent_thinking_request", "agent.provider.switch.request", "update_agent_request", "archive_agent_request", "delete_agent_request", "agent.unarchive.request", "agent.queue.promote.request", "cancel_agent_request", "agent.queue.withdraw.request", "agent_permission_response", "send_agent_message_request":
 		permission = "workspace.write"
 	default:
 		return false
@@ -162,13 +165,17 @@ func (a *access) agentFrame(p *peer, raw []byte) bool {
 			out["error"] = "Agent not found"
 			err = nil
 		}
-	case "agent.config.apply.request", "set_agent_mode_request", "set_agent_model_request", "set_agent_thinking_request", "agent.provider.switch.request", "update_agent_request", "archive_agent_request", "delete_agent_request", "agent.unarchive.request":
+	case "agent.detach.request", "agent.config.apply.request", "set_agent_mode_request", "set_agent_model_request", "set_agent_thinking_request", "agent.provider.switch.request", "update_agent_request", "archive_agent_request", "delete_agent_request", "agent.unarchive.request":
 		a.agentAction(p, r, raw, nil)
 		return true
 	case "fetch_agent_history_request", "fetch_agents_request":
 		out, err = a.agentList(r)
 		if err == nil && len(r.Subscribe) > 0 {
-			p.subscribe(out, "agents")
+			topic := "agents"
+			if r.Filter.IncludeBackground {
+				topic = "agents.all"
+			}
+			p.subscribe(out, topic)
 		}
 	case "agent.timeline.search.request", "agent.timeline.list_prompts.request", "agent.fork_context.request":
 		out, err = a.timelineIndex(r)
@@ -188,7 +195,7 @@ func (a *access) agentFrame(p *peer, raw []byte) bool {
 	case "agent_permission_response":
 		var v struct{ Response result }
 		run := a.sessions.running[r.AgentID]
-		if json.Unmarshal(raw, &v) != nil || run == nil || !run.answer(r.RequestID, v.Response) {
+		if json.Unmarshal(raw, &v) != nil || run == nil || run.pending[r.RequestID].Method == "item/tool/call" && (p.account != run.owner.ID || !a.caller(p).can("daemon.read") || !a.caller(p).can("workspace.read")) || !run.answer(r.RequestID, v.Response) {
 			fail("invalid_permission_response")
 		} else if !p.wants("agent_permission_resolved") {
 			p.emit("agent_permission_resolved", result{"agentId": r.AgentID, "requestId": r.RequestID, "resolution": v.Response})

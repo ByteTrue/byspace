@@ -209,27 +209,6 @@ func (c relayChange) apply(d config.Document) error {
 }
 
 func (a *access) changeRelay(p *peer, c relayChange, patch bool) (result, error) {
-	if patch && len(c.Config) == 1 {
-		if enabled, ok := c.Config["autoArchiveAfterMerge"].(bool); ok {
-			if p.account != "owner" {
-				return nil, denied
-			}
-			if err := config.Edit(a.home, func(doc config.Document) error { return doc.Set("daemon.autoArchiveAfterMerge", enabled, false) }); err != nil {
-				return nil, err
-			}
-			live := a.relay.live
-			doc := maps.Clone(live.Current)
-			child := maps.Clone(object(doc["daemon"]))
-			if child == nil {
-				child = result{}
-			}
-			child["autoArchiveAfterMerge"] = enabled
-			doc["daemon"] = child
-			live.Current = doc
-			a.settings(live.ClientSettings())
-			return result{"config": a.clientSettings}, nil
-		}
-	}
 	if patch {
 		relay, _ := c.Config["relay"].(map[string]any)
 		enabled, ok := relay["enabled"].(bool)

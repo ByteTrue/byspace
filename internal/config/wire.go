@@ -57,5 +57,18 @@ func (l *Live) ClientSettings() map[string]any {
 			out[key] = v
 		}
 	}
+	if v, ok := l.Value("daemon.appendSystemPrompt"); ok {
+		out["appendSystemPrompt"] = v
+	}
+	metadata := object{"providers": []any{}}
+	for _, field := range []string{"providers", "instructions"} {
+		if v, ok := l.Value("agents.metadataGeneration." + field); ok {
+			metadata[field] = Redact(field, v)
+		}
+	}
+	out["metadataGeneration"] = metadata
+	if v, ok := l.Value("agents.skills.selection"); ok {
+		out["skills"] = object{"selection": v}
+	}
 	return out
 }
