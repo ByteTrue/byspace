@@ -1,0 +1,82 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"slices"
+)
+
+const usage = `BySpace
+
+  byspace onboard [--listen host:port] [--voice ask|enable|disable] [--no-relay] [--no-mcp]
+  byspace daemon start [--timeout seconds]   Start from persistent configuration
+  byspace daemon run                         Run in foreground with deployment overrides
+  byspace daemon status                      Show live and configured settings
+  byspace daemon config get [path]
+  byspace daemon config set <path> <value> [--string]
+  byspace daemon config unset <path>
+  byspace daemon reload                      Reload config.json
+  byspace daemon restart [--timeout seconds]
+  byspace daemon stop [--timeout seconds] [--force]
+  byspace relay [--listen host:port] [--allow-origin https://host]
+    Run a standalone Relay in the foreground on loopback (default 127.0.0.1:8787).
+
+Use --home <directory> or BYSPACE_HOME to select an installation. Use --json for
+structured output. Web and relay are off for new installations. To enable Web,
+run byspace daemon config set features.webUi.enabled true and start or restart.
+`
+
+func printResult(w io.Writer, o options, out result) error {
+	if o.json {
+		return json.NewEncoder(w).Encode(out)
+	}
+	switch o.cmd {
+	case "onboard", "start":
+		label := "Started"
+		if out["action"] == "already_running" {
+			label = "Already running"
+		}
+		_, err := fmt.Fprintf(w, "%s: PID %v, listening on %s\nLogs: %s\n", label, out["pid"], out["listen"], out["logPath"])
+		if err == nil && out["reload"] != nil {
+			err = printResult(w, options{cmd: "reload"}, out["reload"].(result))
+		}
+		return err
+	case "stop":
+		_, err := fmt.Fprintf(w, "%s: %s\n", out["action"], out["home"])
+		return err
+	case "reload":
+		fmt.Fprintln(w, "Configuration reloaded.")
+		if paths, _ := out["restartRequiredPaths"].([]any); len(paths) > 0 {
+			fmt.Fprintln(w, "Warning: These changes require a daemon restart:")
+			for _, p := range paths {
+				fmt.Fprintln(w, " ", p)
+			}
+			fmt.Fprintln(w, "Run:", out["restartCommand"])
+		}
+		if paths, _ := out["overrideControlledPaths"].([]any); len(paths) > 0 {
+			fmt.Fprintln(w, "Ignored (set by environment):", paths)
+		}
+		return nil
+	case "status":
+		keys := make([]string, 0, len(out))
+		for key := range out {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		for _, key := range keys {
+			value, ok := out[key].(string)
+			if !ok {
+				b, _ := json.Marshal(out[key])
+				value = string(b)
+			}
+			if _, err := fmt.Fprintf(w, "%s: %s\n", key, value); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(out)
+}

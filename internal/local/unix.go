@@ -1,0 +1,70 @@
+//go:build !windows
+
+package local
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+)
+
+func checkPrivate(dir string) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0077 != 0 {
+		return fmt.Errorf("%s must be a private directory owned by this user (mode 0700)", dir)
+	}
+	return nil
+}
+
+func lock(f *os.File, wait bool) error {
+	mode := syscall.LOCK_EX
+	if !wait {
+		mode |= syscall.LOCK_NB
+	}
+	return syscall.Flock(int(f.Fd()), mode)
+}
+
+func Detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
+
+func socket(home string) string {
+	name := filepath.Join(home, "owner.sock")
+	if len(name) < 103 {
+		return name
+	}
+	// Unix socket paths are limited to 104 bytes on Darwin. Keep the fallback
+	// in a user-private directory, never directly in the shared temporary dir.
+	return fmt.Sprintf("/tmp/byspace-%d/%x.sock", os.Geteuid(), sha256.Sum256([]byte(home)))
+}
+
+// Listen is called only while holding this home's supervisor lock.
+func Listen(home string) (net.Listener, error) {
+	name := socket(home)
+	if err := Prepare(filepath.Dir(name)); err != nil {
+		return nil, err
+	}
+	if info, err := os.Lstat(name); err == nil {
+		if info.Mode()&os.ModeSocket == 0 {
+			return nil, fmt.Errorf("occupied owner path %s", name)
+		}
+		if err := os.Remove(name); err != nil {
+			return nil, err
+		}
+	}
+	return net.Listen("unix", name)
+}
+
+func Dial(ctx context.Context, home string) (net.Conn, error) {
+	name := socket(home)
+	if err := checkPrivate(filepath.Dir(name)); err != nil {
+		return nil, err
+	}
+	return (&net.Dialer{}).DialContext(ctx, "unix", name)
+}
