@@ -246,7 +246,7 @@ func (s *Server) retireArchivedAgents(saved store.ArchivePlan, owners map[string
 		}
 		s.noteAgentArchived(rec.ID)
 		s.broadcastAgentUpdate(rec)
-		if saved.Root != nil && rec.ID != saved.Root.ID {
+		if saved.Root != nil && rec.ID != saved.Root.ID && !isClientHiddenAgent(rec) {
 			s.broadcastSessionMsg("agent_archived", map[string]any{"agentId": rec.ID, "archivedAt": *rec.ArchivedAt})
 		}
 	}

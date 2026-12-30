@@ -54,6 +54,9 @@ func (s *Server) presenceSnapshot() ([]frameSink, []attention.ConnectionPresence
 // push. Port of websocket-server.ts broadcastAgentAttention; without it no connection ever got a
 // shouldNotify, so the apps never notified.
 func (s *Server) broadcastAgentAttention(rec store.AgentRecord, reason, timestamp string) {
+	if isClientHiddenAgent(rec) {
+		return
+	}
 	sinks, states := s.presenceSnapshot()
 	plan := attention.ComputePlan(states, &attention.FocusTarget{Kind: "agent", ID: rec.ID},
 		true, time.Now())

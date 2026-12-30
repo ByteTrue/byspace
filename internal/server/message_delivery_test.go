@@ -65,3 +65,21 @@ func TestDeliveryQueryDuringPrompt(t *testing.T) {
 		t.Fatalf("cross-agent receipt: %v", out)
 	}
 }
+
+func TestPrivateAgentDelivery(t *testing.T) {
+	srv := newIsolatedTestServer(t, t.TempDir())
+	rec := throwawayChiefRecord("target", "ws", "running")
+	if err := srv.store.UpsertAgent(rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.store.ReserveDelivery(rec.ID, "original", "digest"); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.store.FinishDelivery(rec.ID, "original", true); err != nil {
+		t.Fatal(err)
+	}
+	got := deliveryRequest(t, srv, deliveryQuery, "agent.message.get_delivery.response")
+	if got["status"] != "unknown" || got["seq"] != nil {
+		t.Fatalf("private receipt: %v", got)
+	}
+}

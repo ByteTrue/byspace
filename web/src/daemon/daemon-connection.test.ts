@@ -6630,3 +6630,50 @@ test("non-generic transport error followed by close schedules reconnect once wit
     vi.useRealTimers();
   }
 });
+
+test("an unconfirmed queue admission permits a receipt lookup without replay", async () => {
+  const mock = createMockTransport();
+  const connection = new DaemonConnection({
+    url: "ws://test",
+    connectionId: "clsk_queue_receipt",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  connections.push(connection);
+  const ready = connection.connect();
+  mock.triggerOpen();
+  await ready;
+
+  const identity = { agentId: "recipient", messageId: "from-phone" };
+  const send = connection.agent.admitQueuedMessage(
+    identity.agentId,
+    identity.messageId,
+    "follow up",
+  );
+  const request = parseSentFrame(mock.sent[0]);
+  expect(request).toMatchObject({
+    ...identity,
+    type: "agent.queue.admit.request",
+    text: "follow up",
+  });
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "agent.queue.admit.response",
+      payload: { ...identity, requestId: request.requestId, seq: null, error: null },
+    }),
+  );
+  await expect(send).rejects.toThrow("Delivery unconfirmed");
+
+  const lookup = connection.agent.getMessageReceipt(identity.agentId, identity.messageId);
+  const query = parseSentFrame(mock.sent[1]);
+  expect(query).toMatchObject({ ...identity, type: "agent.message.get_delivery.request" });
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "agent.message.get_delivery.response",
+      payload: { ...identity, requestId: query.requestId, status: "unknown", error: null },
+    }),
+  );
+  await expect(lookup).resolves.toMatchObject({ ...identity, status: "unknown" });
+  expect(mock.sent).toHaveLength(2);
+});

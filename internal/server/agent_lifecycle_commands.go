@@ -305,6 +305,7 @@ func (c *commandPort) createAgent(ctx context.Context, req createAgentRequest) (
 }
 
 type sendAgentMessageRequest struct {
+	queued             *queueAttempt
 	RequestID          string                   `json:"requestId"`
 	AgentID            string                   `json:"agentId"`
 	Text               string                   `json:"text"`
@@ -333,7 +334,7 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 	}
 	text = appendAttachmentHints(text, req.Attachments)
 
-	track := normalizeOptimisticMessageID(req.MessageID) != ""
+	track := req.queued == nil && normalizeOptimisticMessageID(req.MessageID) != ""
 	if track {
 		rawContent, err := json.Marshal([]any{text, images, req.Attachments, req.ProviderSwitch})
 		if err != nil {
@@ -357,6 +358,9 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 	}
 
 	if record, readErr := s.store.GetAgent(req.AgentID); readErr == nil && record != nil && record.ArchivedAt != nil {
+		if req.queued != nil {
+			return false, errors.New("agent archived")
+		}
 		if _, archiveErr := s.unarchiveAgent(ctx, req.AgentID); archiveErr != nil {
 			return false, archiveErr
 		}
@@ -381,7 +385,25 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 
 	wantSteer := strings.EqualFold(strings.TrimSpace(req.ActiveTurnBehavior), "steer")
 	var change *turnTransition
-	if err = s.yieldChiefReview(ctx, mp); err == nil {
+	if req.queued != nil {
+		// Never interrupt or join the running turn to drain a queue.
+		if turn, _ := mp.session.ActiveTurn(); turn != "" || mp.session.Status() == "running" || len(mp.session.PendingPermissions()) > 0 {
+			return false, errQueueBusy
+		}
+		change, err = s.beginTurnTransition(ctx, mp, true)
+		if err != nil {
+			return false, errQueueBusy
+		}
+		if turn, _ := mp.session.ActiveTurn(); turn != "" || mp.session.Status() == "running" {
+			mp.transition.CompareAndSwap(change, nil)
+			return false, errQueueBusy
+		}
+		if err = s.store.ClaimQueuedPrompt(req.AgentID, req.queued.seq, s.epoch); err != nil {
+			mp.transition.CompareAndSwap(change, nil)
+			return false, err
+		}
+		req.queued.claimed = true
+	} else if err = s.yieldChiefReview(ctx, mp); err == nil {
 		change, err = s.beginTurnTransition(ctx, mp, wantSteer)
 	}
 	if err != nil {
@@ -389,6 +411,10 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 	}
 
 	ownerID := req.AgentID
+	var reopen int64
+	if req.queued == nil {
+		reopen = s.directQueueRevision(ownerID, text)
+	}
 	stamped, stampErr := s.stampAgentPrompt(mp)
 	if stampErr != nil {
 		mp.transition.CompareAndSwap(change, nil)
@@ -396,6 +422,13 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 		return false, fmt.Errorf("save message timestamp: %w", stampErr)
 	}
 
+	if req.queued != nil {
+		rec := mp.recordSnapshot()
+		if ctx.Err() != nil || !s.queueSenderAllowed(req.queued.sender, &rec) {
+			mp.transition.CompareAndSwap(change, nil)
+			return false, errors.New("queue authority changed")
+		}
+	}
 	if s.chief != nil {
 		s.chief.OnWebPromptSubmitted(mp.recordSnapshot(), text)
 	}
@@ -410,12 +443,29 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 		mp.session.SetNextOptimisticMessageID("")
 		promptErr = errors.New("another turn is active")
 	default:
+		if req.queued != nil {
+			req.queued.attempted = true
+		}
 		change.prompting.Store(true)
 		promptErr = s.promptSession(ctx, mp, text, images, optimisticMessageID)
 	}
 	mp.transition.CompareAndSwap(change, nil)
 	if promptErr != nil {
+		if req.queued != nil && providers.IsNativePromptRejection(promptErr) {
+			req.queued.attempted = false
+		}
 		return false, promptErr
+	}
+	if req.queued != nil {
+		if err := s.store.CompleteQueuedPrompt(ownerID, req.queued.seq, s.epoch); err != nil {
+			return false, err
+		}
+	} else if reopen != 0 {
+		if err := s.store.ReopenAgentQueue(ownerID, reopen); err == nil {
+			s.wakeAgentQueue(ownerID)
+		} else if !errors.Is(err, store.ErrQueueChanged) {
+			slog.Warn("could not reopen agent queue", "agentId", ownerID, "error", err)
+		}
 	}
 
 	if track {

@@ -316,6 +316,7 @@ func (w *wsSink) Close(code websocket.StatusCode, reason string) error {
 
 // Server is the unified BySpace HTTP + WebSocket daemon server.
 type Server struct {
+	queues   agentQueues
 	homeDir  string
 	serverID string
 	version  string
@@ -353,13 +354,14 @@ type Server struct {
 	// directory orders the app's directory replica: projects, workspaces and agents each get a
 	// sequence, and a deletion is remembered as a tombstone so a polling client can be told the row
 	// is gone. See internal/workspace/directorysync.
-	directory *directorysync.Service
-	keyPair   e2ee.KeyPair
-	pubKeyB64 string
-	vapidKeys home.VAPIDKeys
-	store     *store.Store
-	schedules *schedule.Service
-	chief     *chiefBridge
+	directory       *directorysync.Service
+	inclusiveAgents *directorysync.Service
+	keyPair         e2ee.KeyPair
+	pubKeyB64       string
+	vapidKeys       home.VAPIDKeys
+	store           *store.Store
+	schedules       *schedule.Service
+	chief           *chiefBridge
 	// checkoutTracker owns checkout observation, git invalidation, checkout facts, diff
 	// subscriptions and PR status.
 	*checkoutTracker
@@ -733,6 +735,7 @@ func New(opts Options) (*Server, error) {
 		startedAt:           time.Now(),
 		metrics:             newRuntimeMetrics(),
 		directory:           directorysync.NewService(),
+		inclusiveAgents:     directorysync.NewService(),
 		keyPair:             kp,
 		pubKeyB64:           pubB64,
 		vapidKeys:           vapidKeys,
@@ -1981,6 +1984,12 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "agent.create.request":
 		s.handleCreateAgent(ctx, sink, raw)
 
+	case "agent.queue.admit.request":
+		s.handleAdmitAgentQueue(ctx, sink, raw)
+	case "agent.queue.list.request":
+		s.handleListAgentQueue(ctx, sink, raw)
+	case "agent.queue.reopen.request":
+		s.handleReopenAgentQueue(ctx, sink, raw)
 	case "agent.message.get_delivery.request":
 		s.handleMessageDelivery(ctx, sink, raw)
 	case "agent.message.send.request":
@@ -2038,6 +2047,8 @@ func (s *Server) handleSessionMessage(ctx context.Context, sink frameSink, raw j
 	case "agent.archive.request":
 		s.handleArchiveAgent(ctx, sink, raw)
 
+	case "agent.metadata.update.request":
+		s.handleAgentMetadataUpdate(ctx, sink, raw)
 	case "agent.update.request":
 		s.handleUpdateAgent(ctx, sink, raw)
 
@@ -2598,11 +2609,12 @@ func (s *Server) handleWorkspaceCreate(ctx context.Context, sink frameSink, raw 
 
 func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType string, raw json.RawMessage) {
 	var req struct {
-		RequestID   string `json:"requestId"`
-		SearchQuery string `json:"searchQuery"`
-		Search      string `json:"search"`
-		Scope       string `json:"scope"`
-		Page        *struct {
+		RequestID         string `json:"requestId"`
+		IncludeBackground bool   `json:"includeBackground"`
+		SearchQuery       string `json:"searchQuery"`
+		Search            string `json:"search"`
+		Scope             string `json:"scope"`
+		Page              *struct {
 			Limit  int    `json:"limit"`
 			Cursor string `json:"cursor"`
 		} `json:"page"`
@@ -2690,13 +2702,14 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 		return
 	}
 	if reqType == "agent.list.request" && subscribeRequestObject(raw) {
-		s.markDirectorySubscribed(sink, true, false)
+		s.subscribeAgentDirectory(sink, req.IncludeBackground)
 	}
 	allRecords := catalog.Agents
 	checker := s.scopeCheckerForRequest(ctx, sink)
 	activeOrHist := make([]store.AgentRecord, 0, len(allRecords))
 	for _, rec := range allRecords {
-		if isClientHiddenAgent(rec) {
+		background := rec.Background || catalog.WorkspaceByID[rec.WorkspaceID].Background
+		if isClientHiddenAgent(rec) || (reqType == "agent.list.request" && !req.IncludeBackground && background) {
 			continue
 		}
 		if checker != nil && !checker.allowsAgentRecord(rec) {
@@ -2715,7 +2728,16 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 			}
 		}
 	}
-	records, hasMore, nextCursor := s.filterAndSortAgents(activeOrHist, searchQuery, req.Filter, sortField, limit, cursor)
+	// Inclusive pages have a different ordering domain. Restart at the first
+	// page when the caller changes views while paging.
+	const inclusivePage = "inclusive:"
+	if req.IncludeBackground != strings.HasPrefix(cursor, inclusivePage) {
+		cursor = ""
+	}
+	records, hasMore, nextCursor := s.filterAndSortAgents(activeOrHist, searchQuery, req.Filter, sortField, limit, strings.TrimPrefix(cursor, inclusivePage))
+	if req.IncludeBackground && nextCursor != nil {
+		*nextCursor = inclusivePage + *nextCursor
+	}
 
 	prjByID := catalog.ProjectByID
 	wsByID := catalog.WorkspaceByID
@@ -2788,7 +2810,18 @@ func (s *Server) handleFetchAgents(ctx context.Context, sink frameSink, reqType 
 	if req.Subscribe != nil && req.Subscribe.SubscriptionID != "" {
 		payload["subscriptionId"] = req.Subscribe.SubscriptionID
 	}
-	entries, meta := s.directory.SynchronizeAgents(entries, agentCursor, sequenced)
+	directory := s.directory
+	if req.IncludeBackground {
+		directory = s.inclusiveAgents
+	}
+	// A page, history search or scoped subset cannot replace a complete replica
+	// or expose its tombstones. Give partial projections snapshot semantics.
+	partial := reqType != "agent.list.request" || scope != "active" || len(req.Filter) != 0 ||
+		strings.TrimSpace(searchQuery) != "" || limit > 0 || cursor != ""
+	if partial || checker != nil {
+		directory = directorysync.NewService()
+	}
+	entries, meta := directory.SynchronizeAgents(entries, agentCursor, sequenced)
 	if sequenced {
 		s.markDirectorySyncSink(sink)
 	}
@@ -3418,6 +3451,7 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			if !s.acceptsTurnEnd(mp, ev) {
 				return
 			}
+			defer s.wakeAgentQueue(rec.ID)
 		}
 
 		// Provider-local prompt admission events update the UI, but do not prove that a model
@@ -4244,10 +4278,7 @@ func (s *Server) broadcastAgentUpdateContext(ctx context.Context, rec store.Agen
 		"agent":   s.buildAgentSnapshotPayload(rec),
 		"project": s.buildProjectPlacementForRecord(rec),
 	}
-	s.broadcastDirectoryUpdateContext(ctx, "agent_update", func(includeSequence bool) map[string]any {
-		payload := map[string]any{"kind": "upsert", "agent": entry["agent"], "project": entry["project"]}
-		return s.directory.SequenceAgentUpdate(payload, entry, rec.ID, includeSequence)
-	})
+	s.broadcastAgentDirectoryChange(ctx, rec, entry)
 	s.publishWorkspaceStatusChanges(ctx)
 }
 
@@ -4256,24 +4287,28 @@ func (s *Server) broadcastSessionMsg(msgType string, payload any) {
 }
 
 func (s *Server) broadcastSessionMsgContext(ctx context.Context, msgType string, payload any) {
-	// agent_stream is the only per-agent firehose: every turn's tokens, tool rows and status
-	// transitions for every agent. Each socket receives streams only for the timelines in its
-	// explicit subscription set. Other message types stay unconditional.
+	// Provider prompts are broadcast independently of timeline subscriptions.
+	// Neither channel may reveal a private runtime, even to a client that
+	// already knows its ID.
 	var agentID string
-	if msgType == "agent_stream" {
+	switch msgType {
+	case "agent_stream", "agent.permission.requested", "agent_permission_resolved", "agent.timeline.replacement":
 		if fields, ok := payload.(map[string]any); ok {
 			agentID, _ = fields["agentId"].(string)
 		}
 	}
-
 	s.mu.Lock()
+	if mp := s.agents[agentID]; mp != nil && mp.clientHidden() {
+		s.mu.Unlock()
+		return
+	}
 	sinks := make([]frameSink, 0, len(s.connections))
 	hasRelaySink := false
 	for sink, handshaked := range s.connections {
 		if !handshaked {
 			continue
 		}
-		if agentID != "" && !s.timelineViews[sink][agentID] {
+		if msgType == "agent_stream" && agentID != "" && !s.timelineViews[sink][agentID] {
 			continue
 		}
 		sinks = append(sinks, sink)
@@ -4523,6 +4558,9 @@ func (s *Server) buildAgentSnapshotPayload(rec store.AgentRecord) map[string]any
 			"provider":  rec.Provider,
 			"sessionId": handoffPersistenceID(rec),
 		}
+	}
+	if rec.Metadata != nil {
+		payload["metadata"] = rec.Metadata
 	}
 	if rec.Background {
 		payload["background"] = true
@@ -4922,7 +4960,8 @@ func (s *Server) sendSessionMsg(ctx context.Context, sink frameSink, msgType str
 		if session, ok := requestSessionContextFrom(ctx); ok && session.revoked != nil {
 			return s.sendAgentFrame(ctx, sink, msgType, payload)
 		}
-	case "agent.provider_subagents.list.response", "agent.provider_subagents.timeline.get.response", "agent.provider_subagents.update",
+	case "agent.metadata.update.response", "agent.queue.admit.response", "agent.queue.list.response", "agent.queue.reopen.response", "agent.message.get_delivery.response",
+		"agent.provider_subagents.list.response", "agent.provider_subagents.timeline.get.response", "agent.provider_subagents.update",
 		"agent.get.response", "agent.list.response", "agent.history.list.response", "agent.timeline.get.response",
 		"agent.wait_for_finish.response", "agent.create.response", "agent.cancel.response", "agent.resume.response",
 		"agent.import.response", "agent.clear_attention.response", "agent.permission.respond.response",
@@ -5242,6 +5281,10 @@ func (s *Server) broadcastDirectoryUpdate(msgType string, build func(includeSequ
 }
 
 func (s *Server) broadcastDirectoryUpdateContext(ctx context.Context, msgType string, build func(includeSequence bool) map[string]any) {
+	s.broadcastDirectoryView(ctx, msgType, false, build)
+}
+
+func (s *Server) broadcastDirectoryView(ctx context.Context, msgType string, inclusive bool, build func(bool) map[string]any) {
 	wantAgents, wantWorkspaces, ok := directoryUpdateAudience(msgType)
 	if !ok {
 		return
@@ -5253,7 +5296,7 @@ func (s *Server) broadcastDirectoryUpdateContext(ctx context.Context, msgType st
 			continue
 		}
 		subscription := s.directorySubscribers[sink]
-		if !((wantAgents && subscription.agents) || (wantWorkspaces && subscription.workspaces)) {
+		if !((wantAgents && subscription.agents && subscription.includeBackground == inclusive) || (wantWorkspaces && subscription.workspaces)) {
 			continue
 		}
 		if s.directorySyncSinks[sink] {
@@ -5971,8 +6014,11 @@ func (s *Server) discardCreatedAgent(mp *managedAgent, agentID string) {
 	}
 	s.revokeAgentMCPTokenQuietly(agentID)
 	s.revokeAgentCredentialQuietly(agentID)
+	rec, _ := s.store.GetAgent(agentID)
 	if err := s.store.DeleteAgent(agentID); err != nil {
 		slog.Warn("could not delete discarded agent record", "agentId", agentID, "error", err)
 	}
-	s.broadcastAgentRemoval(agentID)
+	if rec != nil && !isClientHiddenAgent(*rec) {
+		s.broadcastAgentDirectoryChange(context.Background(), *rec, nil)
+	}
 }

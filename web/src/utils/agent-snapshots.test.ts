@@ -40,6 +40,16 @@ function createSnapshot(
 }
 
 describe("normalizeAgentSnapshot", () => {
+  it("keeps background identity and metadata separate from labels", () => {
+    const fields = {
+      background: true,
+      metadata: { card: { done: true } },
+      labels: { team: "blue" },
+    };
+    const agent = normalizeAgentSnapshot({ ...createSnapshot(), ...fields }, "server-1");
+    expect(projectAgentSnapshot(agent)).toMatchObject(fields);
+  });
+
   it("round-trips identified active turns through the canonical snapshot boundary", () => {
     const snapshot = createSnapshot({
       status: "running",

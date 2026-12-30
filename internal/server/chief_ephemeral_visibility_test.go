@@ -96,18 +96,18 @@ func TestBroadcastAgentUpdateSkipsThrowawayChiefTurns(t *testing.T) {
 
 func TestDiscardCreatedAgentTellsClientsToDropTheRow(t *testing.T) {
 	srv, sink := throwawayVisibilityServer(t)
-	hidden := throwawayChiefRecord("agt_archiver", "ws_chief", "running")
-	if err := srv.store.UpsertAgent(hidden); err != nil {
+	visible := ordinaryAgentRecord("agt_visible", "ws_chief", "running")
+	if err := srv.store.UpsertAgent(visible); err != nil {
 		t.Fatal(err)
 	}
 
-	srv.discardCreatedAgent(nil, hidden.ID)
+	srv.discardCreatedAgent(nil, visible.ID)
 
 	payload := lastSessionPayload[map[string]any](t, sink, "agent_update")
-	if payload["kind"] != "remove" || payload["agentId"] != hidden.ID {
-		t.Fatalf("payload = %+v, want a removal of %s", payload, hidden.ID)
+	if payload["kind"] != "remove" || payload["agentId"] != visible.ID {
+		t.Fatalf("payload = %+v, want a removal of %s", payload, visible.ID)
 	}
-	if rec, _ := srv.store.GetAgent(hidden.ID); rec != nil {
+	if rec, _ := srv.store.GetAgent(visible.ID); rec != nil {
 		t.Fatalf("the record survived the discard: %+v", rec)
 	}
 }

@@ -601,6 +601,7 @@ func (s *Server) handleAccessSessionSetScope(ctx context.Context, sink frameSink
 			})
 		}
 		if scope != nil {
+			queueErr := s.restrictQueuedSenders(sessionIDs, scope)
 			affectedSinks := make([]frameSink, 0, len(targets)+len(childSinks))
 			affectedSinks = append(affectedSinks, targets...)
 			affectedSinks = append(affectedSinks, childSinks...)
@@ -612,6 +613,10 @@ func (s *Server) handleAccessSessionSetScope(ctx context.Context, sink frameSink
 				for _, sessionID := range sessionIDs {
 					s.networkTunnel.revokeSession(sessionID)
 				}
+			}
+			if queueErr != nil {
+				s.sendAccessRPCError(ctx, sink, req.RequestId, "access.session.set_scope.request", newAccessError("storage_error", "Scope changed but could not save queue revocation"))
+				return
 			}
 		}
 	}

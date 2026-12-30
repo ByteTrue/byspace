@@ -186,6 +186,8 @@ type AgentSnapshotPayload struct {
 	HandoffRecovery           *AgentHandoffRecovery            `json:"handoffRecovery,omitempty"`
 	Title                     Nullable[string]                 `json:"title"`
 	Labels                    *map[string]string               `json:"labels,omitempty"`
+	Metadata                  *map[string]any                  `json:"metadata,omitempty"`
+	Background                *bool                            `json:"background,omitempty"`
 	RequiresAttention         *bool                            `json:"requiresAttention,omitempty"`
 	AttentionReason           Nullable[string]                 `json:"attentionReason,omitzero"`
 	AttentionTimestamp        Nullable[string]                 `json:"attentionTimestamp,omitzero"`
@@ -1351,6 +1353,53 @@ type ClearAgentAttentionResponseMessagePayload struct {
 	Agents    []AgentSnapshotPayload `json:"agents"`
 }
 
+type AdmitAgentQueueResponse struct {
+	Type    string                         `json:"type"`
+	Payload AdmitAgentQueueResponsePayload `json:"payload"`
+}
+
+type AdmitAgentQueueResponsePayload struct {
+	RequestId string           `json:"requestId"`
+	AgentId   string           `json:"agentId"`
+	MessageId string           `json:"messageId"`
+	Seq       Nullable[int]    `json:"seq"`
+	Error     Nullable[string] `json:"error"`
+}
+
+type ListAgentQueueResponse struct {
+	Type    string                        `json:"type"`
+	Payload ListAgentQueueResponsePayload `json:"payload"`
+}
+
+type ListAgentQueueResponsePayload struct {
+	RequestId string                                   `json:"requestId"`
+	AgentId   string                                   `json:"agentId"`
+	Revision  int                                      `json:"revision"`
+	Held      bool                                     `json:"held"`
+	Items     []ListAgentQueueResponsePayloadItemsItem `json:"items"`
+	Error     Nullable[string]                         `json:"error"`
+}
+
+type ListAgentQueueResponsePayloadItemsItem struct {
+	MessageId string `json:"messageId"`
+	Seq       int    `json:"seq"`
+	Text      string `json:"text"`
+	AccountId string `json:"accountId"`
+	Author    string `json:"author"`
+	State     string `json:"state"`
+}
+
+type ReopenAgentQueueResponse struct {
+	Type    string                          `json:"type"`
+	Payload ReopenAgentQueueResponsePayload `json:"payload"`
+}
+
+type ReopenAgentQueueResponsePayload struct {
+	RequestId string           `json:"requestId"`
+	AgentId   string           `json:"agentId"`
+	Error     Nullable[string] `json:"error"`
+}
+
 type GetMessageDeliveryResponse struct {
 	Type    string                            `json:"type"`
 	Payload GetMessageDeliveryResponsePayload `json:"payload"`
@@ -1361,6 +1410,7 @@ type GetMessageDeliveryResponsePayload struct {
 	AgentId   string           `json:"agentId"`
 	MessageId string           `json:"messageId"`
 	Status    string           `json:"status"`
+	Seq       *int             `json:"seq,omitempty"`
 	Error     Nullable[string] `json:"error"`
 }
 
@@ -1450,6 +1500,19 @@ type AgentRewindResponseMessagePayload struct {
 	AgentId   string           `json:"agentId"`
 	Ok        bool             `json:"ok"`
 	Error     Nullable[string] `json:"error"`
+}
+
+type AgentMetadataUpdateResponse struct {
+	Type    string                             `json:"type"`
+	Payload AgentMetadataUpdateResponsePayload `json:"payload"`
+}
+
+type AgentMetadataUpdateResponsePayload struct {
+	RequestId string                   `json:"requestId"`
+	AgentId   string                   `json:"agentId"`
+	Accepted  bool                     `json:"accepted"`
+	Metadata  Nullable[map[string]any] `json:"metadata"`
+	Error     Nullable[string]         `json:"error"`
 }
 
 type UpdateAgentResponseMessage struct {
@@ -1546,14 +1609,15 @@ type CloseItemsTerminalResult struct {
 }
 
 type FetchAgentsRequestMessage struct {
-	Type      string                               `json:"type"`
-	RequestId string                               `json:"requestId"`
-	Scope     *string                              `json:"scope,omitempty"`
-	Filter    *AgentDirectoryFilter                `json:"filter,omitempty"`
-	Sort      *[]FetchAgentsRequestMessageSortItem `json:"sort,omitempty"`
-	Page      *FetchAgentsRequestMessagePage       `json:"page,omitempty"`
-	Subscribe *FetchAgentsRequestMessageSubscribe  `json:"subscribe,omitempty"`
-	Sync      *DirectorySyncRequest                `json:"sync,omitempty"`
+	Type              string                               `json:"type"`
+	IncludeBackground *bool                                `json:"includeBackground,omitempty"`
+	RequestId         string                               `json:"requestId"`
+	Scope             *string                              `json:"scope,omitempty"`
+	Filter            *AgentDirectoryFilter                `json:"filter,omitempty"`
+	Sort              *[]FetchAgentsRequestMessageSortItem `json:"sort,omitempty"`
+	Page              *FetchAgentsRequestMessagePage       `json:"page,omitempty"`
+	Subscribe         *FetchAgentsRequestMessageSubscribe  `json:"subscribe,omitempty"`
+	Sync              *DirectorySyncRequest                `json:"sync,omitempty"`
 }
 
 type AgentDirectoryFilter struct {
@@ -1638,6 +1702,13 @@ type CloseItemsRequestMessage struct {
 	RequestId   string    `json:"requestId"`
 }
 
+type AgentMetadataUpdateRequest struct {
+	Type      string         `json:"type"`
+	AgentId   string         `json:"agentId"`
+	Patch     map[string]any `json:"patch"`
+	RequestId string         `json:"requestId"`
+}
+
 type UpdateAgentRequestMessage struct {
 	Type      string             `json:"type"`
 	AgentId   string             `json:"agentId"`
@@ -1646,40 +1717,15 @@ type UpdateAgentRequestMessage struct {
 	RequestId string             `json:"requestId"`
 }
 
-type GetMessageDeliveryRequest struct {
-	Type      string `json:"type"`
-	RequestId string `json:"requestId"`
-	AgentId   string `json:"agentId"`
-	MessageId string `json:"messageId"`
+type AdmitAgentQueueRequest struct {
+	Type        string             `json:"type"`
+	RequestId   string             `json:"requestId"`
+	AgentId     string             `json:"agentId"`
+	MessageId   string             `json:"messageId"`
+	Text        string             `json:"text"`
+	Images      *[]ImageAttachment `json:"images,omitempty"`
+	Attachments *[]AgentAttachment `json:"attachments,omitempty"`
 }
-
-type SendAgentMessageRequest struct {
-	Type               string              `json:"type"`
-	RequestId          string              `json:"requestId"`
-	AgentId            string              `json:"agentId"`
-	Text               string              `json:"text"`
-	MessageId          *string             `json:"messageId,omitempty"`
-	ProviderSwitch     *ProviderSwitch     `json:"providerSwitch,omitempty"`
-	ActiveTurnBehavior *ActiveTurnBehavior `json:"activeTurnBehavior,omitempty"`
-	Images             *[]ImageAttachment  `json:"images,omitempty"`
-	Attachments        *[]AgentAttachment  `json:"attachments,omitempty"`
-}
-
-type ProviderSwitch struct {
-	Provider         string           `json:"provider"`
-	Model            Nullable[string] `json:"model,omitzero"`
-	ModeId           Nullable[string] `json:"modeId,omitzero"`
-	ThinkingOptionId Nullable[string] `json:"thinkingOptionId,omitzero"`
-	FeatureValues    *map[string]any  `json:"featureValues,omitempty"`
-	ProviderOptions  *map[string]any  `json:"providerOptions,omitempty"`
-}
-
-type ActiveTurnBehavior string
-
-const (
-	ActiveTurnBehaviorInterrupt ActiveTurnBehavior = "interrupt"
-	ActiveTurnBehaviorSteer     ActiveTurnBehavior = "steer"
-)
 
 type ImageAttachment struct {
 	Data     string `json:"data"`
@@ -1774,6 +1820,54 @@ type UploadedFileAttachment struct {
 	Path     string `json:"path"`
 }
 
+type ListAgentQueueRequest struct {
+	Type      string `json:"type"`
+	RequestId string `json:"requestId"`
+	AgentId   string `json:"agentId"`
+}
+
+type ReopenAgentQueueRequest struct {
+	Type      string `json:"type"`
+	RequestId string `json:"requestId"`
+	AgentId   string `json:"agentId"`
+	Revision  int    `json:"revision"`
+}
+
+type GetMessageDeliveryRequest struct {
+	Type      string `json:"type"`
+	RequestId string `json:"requestId"`
+	AgentId   string `json:"agentId"`
+	MessageId string `json:"messageId"`
+}
+
+type SendAgentMessageRequest struct {
+	Type               string              `json:"type"`
+	RequestId          string              `json:"requestId"`
+	AgentId            string              `json:"agentId"`
+	Text               string              `json:"text"`
+	MessageId          *string             `json:"messageId,omitempty"`
+	ProviderSwitch     *ProviderSwitch     `json:"providerSwitch,omitempty"`
+	ActiveTurnBehavior *ActiveTurnBehavior `json:"activeTurnBehavior,omitempty"`
+	Images             *[]ImageAttachment  `json:"images,omitempty"`
+	Attachments        *[]AgentAttachment  `json:"attachments,omitempty"`
+}
+
+type ProviderSwitch struct {
+	Provider         string           `json:"provider"`
+	Model            Nullable[string] `json:"model,omitzero"`
+	ModeId           Nullable[string] `json:"modeId,omitzero"`
+	ThinkingOptionId Nullable[string] `json:"thinkingOptionId,omitzero"`
+	FeatureValues    *map[string]any  `json:"featureValues,omitempty"`
+	ProviderOptions  *map[string]any  `json:"providerOptions,omitempty"`
+}
+
+type ActiveTurnBehavior string
+
+const (
+	ActiveTurnBehaviorInterrupt ActiveTurnBehavior = "interrupt"
+	ActiveTurnBehaviorSteer     ActiveTurnBehavior = "steer"
+)
+
 type WaitForFinishRequest struct {
 	Turn      *WaitForFinishRequestTurn `json:"turn,omitempty"`
 	Type      string                    `json:"type"`
@@ -1812,6 +1906,7 @@ type AgentSkillsSaveSelectionRequest struct {
 
 type CreateAgentRequestMessage struct {
 	Type            string                                    `json:"type"`
+	Background      *bool                                     `json:"background,omitempty"`
 	IdempotencyKey  *string                                   `json:"idempotencyKey,omitempty"`
 	AgentProfile    *string                                   `json:"agentProfile,omitempty"`
 	LaunchSelection *CreateAgentRequestMessageLaunchSelection `json:"launchSelection,omitempty"`
