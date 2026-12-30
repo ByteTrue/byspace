@@ -576,6 +576,7 @@ type CheckoutSwitchBranchResponsePayload struct {
 	Success   bool                    `json:"success"`
 	Branch    string                  `json:"branch"`
 	Source    *string                 `json:"source,omitempty"`
+	Dirty     *bool                   `json:"dirty,omitempty"`
 	Error     Nullable[CheckoutError] `json:"error"`
 	RequestId string                  `json:"requestId"`
 }
@@ -830,10 +831,12 @@ type PullRequestTimelineRequest struct {
 }
 
 type CheckoutSwitchBranchRequest struct {
-	Type      string `json:"type"`
-	Cwd       string `json:"cwd"`
-	Branch    string `json:"branch"`
-	RequestId string `json:"requestId"`
+	Type      string  `json:"type"`
+	Create    *bool   `json:"create,omitempty"`
+	BaseRef   *string `json:"baseRef,omitempty"`
+	Cwd       string  `json:"cwd"`
+	Branch    string  `json:"branch"`
+	RequestId string  `json:"requestId"`
 }
 
 type CheckoutRenameBranchRequest struct {

@@ -60,6 +60,13 @@ func (s *Server) handleProjectAdd(ctx context.Context, sink frameSink, raw json.
 		})
 		return
 	}
+	if session, ok := requestSessionContextFrom(ctx); ok && !s.accessCurrent(session) {
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": req.RequestID, "requestType": "project.add.request",
+			"error": "Session access changed", "code": "access_denied",
+		})
+		return
+	}
 	// Add project creates a project, not a workspace (Node: findOrCreateProjectForDirectory).
 	prj, err := s.store.FindOrCreateProjectForDirectory(cwd)
 	if err != nil {
@@ -701,6 +708,33 @@ func (s *Server) findWorkspaceRecord(workspaceID string) *store.WorkspaceRecord 
 		}
 	}
 	return nil
+}
+
+func (s *Server) handleWorkspaceMetadataPatch(ctx context.Context, sink frameSink, requestID string, raw json.RawMessage) {
+	req, err := protocoldto.DecodeProtocolRequest[protocoldto.WorkspaceMetadataPatchRequest]("workspace.metadata.patch.request", raw)
+	if err != nil || strings.TrimSpace(req.WorkspaceId) != req.WorkspaceId {
+		_ = s.sendSessionMsg(ctx, sink, "rpc_error", map[string]any{
+			"requestId": requestID, "requestType": "workspace.metadata.patch.request",
+			"code": "invalid_request", "error": "Provide an exact workspace ID and a metadata patch object",
+		})
+		return
+	}
+	reply := func(metadata map[string]any, message *string) {
+		_ = s.sendSessionMsg(ctx, sink, "workspace.metadata.patch.response", map[string]any{
+			"requestId": req.RequestId, "workspaceId": req.WorkspaceId,
+			"metadata": metadata, "error": message,
+		})
+	}
+	updated, err := s.commands().updateWorkspace(workspaceUpdateInput{
+		WorkspaceID: req.WorkspaceId, HasMetadata: true, Metadata: req.Patch,
+		accessCurrent: func() bool { return s.requestAccessCurrent(ctx) },
+	})
+	if err != nil {
+		message := err.Error()
+		reply(nil, &message)
+		return
+	}
+	reply(cloneWorkspaceMetadata(updated.Metadata), nil)
 }
 
 func (s *Server) handleWorkspacePinSet(ctx context.Context, sink frameSink, raw json.RawMessage) {
@@ -1610,14 +1644,14 @@ func worktreeSourceIntentInput(
 ) workspace.WorktreeIntentInput {
 	input := workspace.WorktreeIntentInput{
 		WorktreeSlug: strings.TrimSpace(worktreeSlug),
-		BranchName:   strings.TrimSpace(branchName),
-		RefName:      strings.TrimSpace(refName),
+		BranchName:   branchName,
+		RefName:      refName,
 		Action:       strings.TrimSpace(action),
 	}
 	// A branch-off with no explicit ref starts from the base the client resolved; without this the
 	// resolver would ask git for the default branch and ignore a base the user had already pinned.
 	if input.RefName == "" && input.Action == "branch-off" {
-		input.RefName = strings.TrimSpace(baseBranch)
+		input.RefName = baseBranch
 	}
 	if checkoutSource != nil {
 		input.CheckoutSource = &workspace.CheckoutSource{
@@ -1738,7 +1772,7 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 			unlock()
 		}
 	}()
-	wtPath, branch, err := workspace.CreateWorktreeFromIntent(ctx, projectRoot, wtBase, intent, slug)
+	wtPath, branch, err := intent.Create(ctx, projectRoot, wtBase, slug)
 	if err != nil {
 		return store.WorkspaceRecord{}, store.ProjectRecord{}, err
 	}
@@ -1802,7 +1836,6 @@ func (s *Server) createWorktreeWorkspaceWithProject(
 	}
 	wsRec.UntrustedSource = changeRequestSource(intent, wsRec.WorkspaceID)
 	// Publish the gate before registration so another opener cannot see a trusted checkout.
-	intent.BaseRef = intent.MetadataBaseRef(ctx, wtPath)
 	if err := s.writeCreatedWorktreeMetadata(wtPath, intent, branch, wsRec.WorkspaceID); err != nil && wsRec.UntrustedSource != nil {
 		return store.WorkspaceRecord{}, prj, errors.Join(err, rollback())
 	}

@@ -1510,6 +1510,21 @@ export const en = {
     },
   },
   openProject: {
+    recent: {
+      host: "Projects on {{host}}",
+      switchHost: "Switch host",
+      title: "Recent folders",
+      loading: "Looking for recent folders…",
+      partial: "Some recent folders could not be loaded.",
+      empty: "No more recent folders.",
+      activity: "{{count}} sessions · {{date}}",
+      retryFolder: "Retry {{name}}",
+      retry: "Retry",
+      pending: "Adding…",
+      add: "Add selected ({{count}})",
+      skip: "Skip",
+      refresh: "Refresh folders",
+    },
     tiles: {
       addProject: {
         title: "Add a project",
@@ -1557,6 +1572,13 @@ export const en = {
     },
     openPath: "Open path",
   },
+  comparisonBase: {
+    label: "Base: {{ref}}",
+    search: "Search comparison branches",
+    saving: "Updating base…",
+    failed: "Could not change the comparison base.",
+    loadFailed: "Could not load comparison branches.",
+  },
   branchSwitcher: {
     triggerTooltip: "Switch workspace branch",
     currentBranch: "Current branch: {{branchName}}. Press to switch branch.",
@@ -1570,6 +1592,7 @@ export const en = {
     uncommittedMessage: "You have uncommitted changes. Stash them before switching branches?",
     stashAndSwitch: "Stash & Switch",
     failedToStash: "Failed to stash changes",
+    stashKept: "{{error}} Your changes are saved in the stash.",
     failedToSwitch: "Failed to switch branch",
     restoreStashTitle: "Restore stashed changes?",
     restoreStashMessage:

@@ -26,8 +26,6 @@ export const BRANCH_RENAME_BLOCK_REASON_KEYS = {
   change_request: "sidebar.workspace.rename.guards.changeRequest",
 } as const satisfies Record<BranchRenameBlockReason, string>;
 
-const SAFE_GIT_REF_PATTERN = /^[A-Za-z0-9._/-]+$/;
-
 function normalizeBranchName(branch: string | null | undefined): string | null {
   const trimmed = branch?.trim();
   if (!trimmed || trimmed.toUpperCase() === "HEAD") {
@@ -63,21 +61,18 @@ export function getBranchRenameGuard(input: BranchRenameGuardInput): BranchRenam
 }
 
 export function isValidRenameBranchRef(branchName: string): boolean {
-  const trimmed = branchName.trim();
-  if (!trimmed || !SAFE_GIT_REF_PATTERN.test(trimmed)) {
-    return false;
-  }
-  if (
-    trimmed.startsWith("-") ||
-    trimmed.startsWith("/") ||
-    trimmed.endsWith("/") ||
-    trimmed.endsWith(".") ||
-    trimmed.endsWith(".lock") ||
-    trimmed.includes("..") ||
-    trimmed.includes("//") ||
-    trimmed.includes("@{")
-  ) {
-    return false;
-  }
-  return true;
+  // Git validates the final request. Never expand checkout shorthand or trim a literal.
+  return (
+    branchName !== "@" &&
+    branchName !== "HEAD" &&
+    !branchName.startsWith("-") &&
+    !branchName.endsWith(".") &&
+    !branchName.includes("..") &&
+    !branchName.includes("@{") &&
+    !/[~^:?*[\\]/.test(branchName) &&
+    !Array.from(branchName).some((char) => char <= " " || char === "\x7f") &&
+    branchName
+      .split("/")
+      .every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock"))
+  );
 }

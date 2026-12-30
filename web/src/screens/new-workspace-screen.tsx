@@ -1434,7 +1434,7 @@ function workspaceSource(input: NewWorkspaceCreateInput): WorkspaceCreateRequest
   const isWorktree = input.isolation === "worktree";
   const explicitBranch =
     isWorktree && input.checkoutRequest?.action !== "checkout"
-      ? input.explicitBranchName?.trim() || undefined
+      ? input.explicitBranchName || undefined
       : undefined;
   return isWorktree
     ? {
@@ -2949,7 +2949,8 @@ export function NewWorkspaceScreen({
           }, t)
         : undefined;
       const usesExplicitBranch = createsWorktree && startsNewBranch(checkoutRequest);
-      const explicitBranch = usesExplicitBranch ? explicitBranchName.trim() : "";
+      const explicitBranch =
+        usesExplicitBranch && explicitBranchName.trim() ? explicitBranchName : "";
       if (explicitBranch && !isValidRenameBranchRef(explicitBranch)) {
         throw new Error(t("newWorkspace.errors.invalidBranchName"));
       }

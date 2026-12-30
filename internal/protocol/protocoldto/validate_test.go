@@ -192,8 +192,8 @@ func TestProtocolContractCoversGeneratedDTOs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(contract.Messages) != 456 {
-		t.Fatalf("contract messages = %d, want 456", len(contract.Messages))
+	if len(contract.Messages) != 464 {
+		t.Fatalf("contract messages = %d, want 464", len(contract.Messages))
 	}
 	for message, ref := range contract.Messages {
 		name := ref.Ref

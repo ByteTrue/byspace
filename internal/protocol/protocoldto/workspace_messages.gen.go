@@ -38,6 +38,7 @@ type WorkspaceDescriptorPayload struct {
 	WorkspaceKind             string                                       `json:"workspaceKind"`
 	Name                      string                                       `json:"name"`
 	PinnedAt                  Nullable[string]                             `json:"pinnedAt,omitzero"`
+	Metadata                  *map[string]any                              `json:"metadata,omitempty"`
 	Labels                    *[]string                                    `json:"labels,omitempty"`
 	ArchivingAt               Nullable[string]                             `json:"archivingAt,omitzero"`
 	Status                    WorkspaceStateBucket                         `json:"status"`
@@ -320,6 +321,25 @@ type ProjectUpdateMessagePayloadRemove struct {
 	Seq        *int    `json:"seq,omitempty"`
 }
 
+type ProjectDiscoverResponse struct {
+	Type    string                         `json:"type"`
+	Payload ProjectDiscoverResponsePayload `json:"payload"`
+}
+
+type ProjectDiscoverResponsePayload struct {
+	RequestId   string                                          `json:"requestId"`
+	Suggestions []ProjectDiscoverResponsePayloadSuggestionsItem `json:"suggestions"`
+	Partial     bool                                            `json:"partial"`
+	Done        bool                                            `json:"done"`
+}
+
+type ProjectDiscoverResponsePayloadSuggestionsItem struct {
+	RootPath       string `json:"rootPath"`
+	Name           string `json:"name"`
+	SessionCount   int    `json:"sessionCount"`
+	LastActivityAt string `json:"lastActivityAt"`
+}
+
 type ProjectListResponseMessage struct {
 	Type    string                            `json:"type"`
 	Payload ProjectListResponseMessagePayload `json:"payload"`
@@ -597,6 +617,31 @@ type DirectoryLeftBehind struct {
 	Reason string `json:"reason"`
 }
 
+type WorkspaceBaseGetResponse struct {
+	Type    string                          `json:"type"`
+	Payload WorkspaceBaseGetResponsePayload `json:"payload"`
+}
+
+type WorkspaceBaseGetResponsePayload struct {
+	RequestId   string           `json:"requestId"`
+	BaseRef     *string          `json:"baseRef,omitempty"`
+	BaseRefName *string          `json:"baseRefName,omitempty"`
+	Refs        *[]string        `json:"refs,omitempty"`
+	Error       Nullable[string] `json:"error"`
+}
+
+type WorkspaceBaseSetResponse struct {
+	Type    string                          `json:"type"`
+	Payload WorkspaceBaseSetResponsePayload `json:"payload"`
+}
+
+type WorkspaceBaseSetResponsePayload struct {
+	RequestId   string           `json:"requestId"`
+	BaseRef     *string          `json:"baseRef,omitempty"`
+	BaseRefName *string          `json:"baseRefName,omitempty"`
+	Error       Nullable[string] `json:"error"`
+}
+
 type WorkspaceArchivePreviewResponse struct {
 	Type    string                `json:"type"`
 	Payload ArchivePreviewPayload `json:"payload"`
@@ -737,6 +782,18 @@ type ProjectRemovePreviewResponse struct {
 type ProjectRemoveCommitResponse struct {
 	Type    string                       `json:"type"`
 	Payload ProjectRemoveResponsePayload `json:"payload"`
+}
+
+type WorkspaceMetadataPatchResponse struct {
+	Type    string                                `json:"type"`
+	Payload WorkspaceMetadataPatchResponsePayload `json:"payload"`
+}
+
+type WorkspaceMetadataPatchResponsePayload struct {
+	RequestId   string                   `json:"requestId"`
+	WorkspaceId string                   `json:"workspaceId"`
+	Metadata    Nullable[map[string]any] `json:"metadata"`
+	Error       Nullable[string]         `json:"error"`
 }
 
 type WorkspacePinSetResponse struct {
@@ -895,6 +952,11 @@ type FetchWorkspacesRequestMessageSubscribe struct {
 	SubscriptionId *string `json:"subscriptionId,omitempty"`
 }
 
+type ProjectDiscoverRequest struct {
+	Type      string `json:"type"`
+	RequestId string `json:"requestId"`
+}
+
 type ProjectListRequestMessage struct {
 	Type      string                `json:"type"`
 	RequestId string                `json:"requestId"`
@@ -947,6 +1009,13 @@ type ProjectRemoveCommitRequest struct {
 	ProjectId string `json:"projectId"`
 	RequestId string `json:"requestId"`
 	Review    string `json:"review"`
+}
+
+type WorkspaceMetadataPatchRequest struct {
+	Type        string         `json:"type"`
+	WorkspaceId string         `json:"workspaceId"`
+	Patch       map[string]any `json:"patch"`
+	RequestId   string         `json:"requestId"`
 }
 
 type WorkspacePinSetRequest struct {
@@ -1132,6 +1201,20 @@ type ArchiveWorkspaceRequest struct {
 	Force       *bool  `json:"force,omitempty"`
 	WorkspaceId string `json:"workspaceId"`
 	RequestId   string `json:"requestId"`
+}
+
+type WorkspaceBaseGetRequest struct {
+	Type        string `json:"type"`
+	WorkspaceId string `json:"workspaceId"`
+	RequestId   string `json:"requestId"`
+	IncludeRefs bool   `json:"includeRefs"`
+}
+
+type WorkspaceBaseSetRequest struct {
+	Type        string `json:"type"`
+	WorkspaceId string `json:"workspaceId"`
+	RequestId   string `json:"requestId"`
+	BaseRef     string `json:"baseRef"`
 }
 
 type WorkspaceArchivePreviewRequest struct {

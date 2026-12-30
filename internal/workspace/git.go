@@ -410,14 +410,15 @@ func GetCheckoutStatus(ctx context.Context, cwd, requestID string) CheckoutStatu
 		}
 	}
 
-	head, _ := runGit(ctx, absCwd, "symbolic-ref", "--quiet", "HEAD")
+	head, _ := GitRawOutput(ctx, absCwd, "symbolic-ref", "--quiet", "HEAD")
+	head = trimPullLineEnding(head)
 	branch := strings.TrimPrefix(head, "refs/heads/")
 	var branchPtr *string
 	if branch != "" {
 		branchPtr = &branch
 	}
 
-	porcelain, _ := runGit(ctx, absCwd, "status", "--porcelain")
+	porcelain, _ := runGit(ctx, absCwd, "--no-optional-locks", "status", "--porcelain")
 	dirty := porcelain != ""
 
 	// The diff pane decides which comparison to show from this pair: `ahead > 0` on a clean tree is
@@ -810,9 +811,9 @@ func createWorktree(ctx context.Context, repoCwd, worktreesBaseDir, slug, branch
 	if err := AssertSafeWorktreeSlug(slug); err != nil {
 		return "", "", err
 	}
-	targetBranch := strings.TrimSpace(branchName)
+	targetBranch := branchName
 	if targetBranch != "" {
-		if err := AssertSafeGitRef(targetBranch, "branch"); err != nil {
+		if err := ValidateBranchName(ctx, repoCwd, targetBranch); err != nil {
 			return "", "", err
 		}
 	}
@@ -1266,31 +1267,9 @@ func DiscardChanges(ctx context.Context, cwd string) error {
 	return err
 }
 
-// SwitchBranch checks out an existing or new git branch.
-func SwitchBranch(ctx context.Context, cwd, branch string, create bool) error {
-	// Client-supplied: `git checkout -- <path>` and `-b`-style options both come from this
-	// position, so a value starting with '-' must never reach git.
-	if err := AssertSafeGitRef(branch, "branch"); err != nil {
-		return err
-	}
-	// A new branch also has to satisfy the protocol's own rules, or the client will not accept
-	// the name it just created.
-	if create {
-		if err := ValidateBranchSlug(branch); err != nil {
-			return err
-		}
-	}
-	if create {
-		_, err := runGit(ctx, cwd, "checkout", "--no-track", "-b", branch)
-		return err
-	}
-	_, err := runGit(ctx, cwd, "checkout", branch)
-	return err
-}
-
 // RenameBranch renames the current branch to newName.
 func RenameBranch(ctx context.Context, cwd, newName string) (string, error) {
-	if err := AssertSafeGitRef(newName, "branch name"); err != nil {
+	if err := ValidateBranchName(ctx, cwd, newName); err != nil {
 		return "", err
 	}
 	if _, err := runGit(ctx, cwd, "branch", "-m", newName); err != nil {
@@ -1300,14 +1279,10 @@ func RenameBranch(ctx context.Context, cwd, newName string) (string, error) {
 	return cur, nil
 }
 
-// ValidateBranch checks whether refName resolves to a valid git ref.
+// ValidateBranch checks only branch refs, never tags, paths or revision expressions.
 func ValidateBranch(ctx context.Context, cwd, refName string) (bool, string, bool) {
-	resolved, err := runGit(ctx, cwd, "rev-parse", "--verify", refName)
-	if err != nil || resolved == "" {
-		return false, "", false
-	}
-	isRemote := strings.HasPrefix(refName, "origin/") || strings.HasPrefix(refName, "refs/remotes/")
-	return true, resolved, isRemote
+	ref, err := ResolveBranchRef(ctx, cwd, refName)
+	return err == nil, ref.SHA, strings.HasPrefix(ref.Ref, "refs/remotes/")
 }
 
 // ListBranches returns local branch names for cwd.
@@ -1390,10 +1365,10 @@ func remoteBranchOIDs(ctx context.Context, cwd string) map[string]string {
 // Returns "" for entries that are not branch names: `HEAD` and a bare `origin` are ref bookkeeping, and listing them
 // as branches offers a checkout that would fail.
 func normalizeBranchSuggestionName(raw string) string {
-	name := strings.TrimSpace(raw)
-	name = strings.TrimPrefix(name, "refs/heads/")
-	name = strings.TrimPrefix(name, "refs/remotes/")
-	name = strings.TrimPrefix(name, "origin/")
+	name, local := strings.CutPrefix(raw, "refs/heads/")
+	if !local {
+		name = strings.TrimPrefix(raw, "refs/remotes/origin/")
+	}
 	if name == "" || name == "HEAD" || name == "origin" {
 		return ""
 	}
@@ -2485,6 +2460,11 @@ func checkoutDiffBase(ctx context.Context, cwd, gitDir string) string {
 		if AssertSafeGitRef(ref, "worktree base") == nil {
 			return ref
 		}
+		if strings.HasPrefix(ref, "refs/heads/") || strings.HasPrefix(ref, "refs/remotes/") {
+			if _, err := ResolveBranchRef(ctx, cwd, ref); err == nil {
+				return ref
+			}
+		}
 	}
 	return resolveRepositoryBaseRef(ctx, cwd)
 }
@@ -2509,6 +2489,15 @@ func resolveRepositoryBaseRef(ctx context.Context, cwd string) string {
 	return ""
 }
 
+// NormalizeDiffBaseRef preserves literal branch refs, including Unicode spaces
+// that distinguish otherwise identical names. Short query input may be padded.
+func NormalizeDiffBaseRef(ref string) string {
+	if strings.HasPrefix(ref, "refs/heads/") || strings.HasPrefix(ref, "refs/remotes/") {
+		return ref
+	}
+	return strings.TrimSpace(ref)
+}
+
 // GetBaseDiff lists the changes a branch carries relative to its base.
 //
 // This is the "Committed" comparison: `git diff <base>...HEAD`. Without it the picker's committed mode showed nothing,
@@ -2518,7 +2507,7 @@ func resolveRepositoryBaseRef(ctx context.Context, cwd string) string {
 // Untracked files are deliberately excluded: they are not part of any commit, so including them would make the
 // committed view disagree with what the branch actually contains.
 func GetBaseDiff(ctx context.Context, cwd, baseRef string, ignoreWhitespace bool) ([]ParsedDiffFile, error) {
-	base := strings.TrimSpace(baseRef)
+	base := NormalizeDiffBaseRef(baseRef)
 	if base == "" {
 		base = ResolveDiffBaseRef(ctx, cwd)
 	}

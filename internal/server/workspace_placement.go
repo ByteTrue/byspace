@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,7 +68,7 @@ func reconcileWorkspacePlacement(ctx context.Context, rec store.WorkspaceRecord)
 
 	var branch *string
 	if status.IsGit && status.CurrentBranch != nil && strings.TrimSpace(*status.CurrentBranch) != "" {
-		b := strings.TrimSpace(*status.CurrentBranch)
+		b := *status.CurrentBranch
 		branch = &b
 	}
 	if !ptrEqual(next.Branch, branch) {
@@ -139,18 +140,47 @@ func (s *Server) refreshWorkspacePlacementAtCwd(ctx context.Context, cwd string)
 		if rec.ArchivedAt != nil || !pathutil.AreEquivalent(rec.Cwd, cwd) {
 			continue
 		}
-		next, changed := reconcileWorkspacePlacement(ctx, rec)
-		if !changed {
-			continue
-		}
-		if err := s.store.UpsertWorkspace(next); err != nil {
+		next := s.refreshWorkspacePlacement(ctx, rec)
+		if next == nil {
 			continue
 		}
 		if ctx.Err() != nil || s.trackerClosed() {
 			return
 		}
-		s.broadcastWorkspaceRecord(s.trackerLifecycleContext(), next)
+		s.broadcastWorkspaceRecord(s.trackerLifecycleContext(), *next)
 	}
+}
+
+// Git inspection runs outside the store lock. Apply only checkout facts
+// to the still-active identity, preserving concurrent metadata and edits.
+func (s *Server) refreshWorkspacePlacement(ctx context.Context, rec store.WorkspaceRecord) *store.WorkspaceRecord {
+	next, changed := reconcileWorkspacePlacement(ctx, rec)
+	if !changed || ctx.Err() != nil || s.trackerClosed() {
+		return nil
+	}
+	saved, err := s.store.UpdateWorkspace(rec.WorkspaceID, func(current *store.WorkspaceRecord) error {
+		if current.ArchivedAt != nil || current.Cwd != rec.Cwd || current.ProjectID != rec.ProjectID ||
+			current.IsBySpaceOwnedWorktree != rec.IsBySpaceOwnedWorktree || !ptrEqual(current.Branch, rec.Branch) {
+			return errors.New("workspace placement changed")
+		}
+		current.Kind = next.Kind
+		if current.DisplayName == rec.DisplayName {
+			current.DisplayName = next.DisplayName
+		}
+		if !ptrEqual(current.Branch, next.Branch) {
+			current.Branch = next.Branch
+			current.BranchAutoNameEligible = false
+		}
+		if current.WorktreeRoot == nil {
+			current.WorktreeRoot = next.WorktreeRoot
+		}
+		current.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		return nil
+	})
+	if err != nil {
+		return nil
+	}
+	return saved
 }
 
 func ptrEqual(a, b *string) bool {
@@ -194,11 +224,8 @@ func (s *Server) reconcileAllWorkspacePlacements(ctx context.Context) int {
 		if filepath.Clean(rec.Cwd) == "" {
 			continue
 		}
-		next, changed := reconcileWorkspacePlacement(ctx, rec)
-		if !changed {
-			continue
-		}
-		if err := s.store.UpsertWorkspace(next); err != nil {
+		next := s.refreshWorkspacePlacement(ctx, rec)
+		if next == nil {
 			continue
 		}
 		updated++
@@ -208,7 +235,7 @@ func (s *Server) reconcileAllWorkspacePlacements(ctx context.Context) int {
 		prj, found := prjByID[next.ProjectID]
 		visible := found || next.IsProjectlessDirectory()
 		if visible {
-			s.broadcastWorkspaceUpsertContext(s.trackerLifecycleContext(), next, prj, "")
+			s.broadcastWorkspaceUpsertContext(s.trackerLifecycleContext(), *next, prj, "")
 		}
 	}
 	return updated

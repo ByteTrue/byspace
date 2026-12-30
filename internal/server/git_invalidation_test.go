@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
@@ -225,4 +226,31 @@ func containsInvalidation(kinds []gitInvalidation, want gitInvalidation) bool {
 		}
 	}
 	return false
+}
+
+// Changing only the Worktree metadata moves no Git ref. An already mounted
+// comparison must receive its new diff even without a filesystem watcher.
+func TestWorkspaceComparisonBaseInvalidatesSubscription(t *testing.T) {
+	t.Setenv("BYSPACE_DISABLE_FILE_OBSERVATION", "1")
+	srv := newWorktreeArchiveTestServer(t)
+	repo := t.TempDir()
+	gitInit(t, repo)
+	ws := createTestWorktreeWorkspace(t, srv, repo, nil)
+	writeRepoFile(t, ws.Cwd, "topic.txt", "one\n")
+	gitIn(t, ws.Cwd, "add", ".")
+	gitIn(t, ws.Cwd, "commit", "-m", "first")
+	gitIn(t, ws.Cwd, "branch", "intermediate")
+	writeRepoFile(t, ws.Cwd, "topic.txt", "one\ntwo\n")
+	gitIn(t, ws.Cwd, "commit", "-am", "second")
+	observer := addTestClient(srv)
+	srv.RegisterDiffSubscription("base", observer, ws.Cwd, map[string]any{"mode": "base"})
+	defer srv.UnregisterDiffSubscription("base")
+	waitForDiffUpdate(t, observer, func(payload map[string]any) bool { return addedLines(payload, "topic.txt") == 2 })
+	writer := &recordingSink{}
+	raw, _ := json.Marshal(map[string]any{"type": "workspace.base.set.request", "requestId": "retarget", "workspaceId": ws.WorkspaceID, "baseRef": "refs/heads/intermediate"})
+	srv.handleWorkspaceBase(t.Context(), writer, "workspace.base.set.request", raw)
+	if got := decodeLastSessionPayload(t, writer, "workspace.base.set.response"); got["error"] != nil {
+		t.Fatal(got)
+	}
+	waitForDiffUpdate(t, observer, func(payload map[string]any) bool { return addedLines(payload, "topic.txt") == 1 })
 }

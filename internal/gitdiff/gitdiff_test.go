@@ -532,3 +532,23 @@ func TestBudgetsTruncateRatherThanFail(t *testing.T) {
 		t.Fatalf("file budget result = %d kept, %d omitted, tooLarge=%v", len(kept), omitted, tooLarge)
 	}
 }
+
+func TestQualifiedBaseUsesLiteralTip(t *testing.T) {
+	dir := gitRepo(t)
+	ctx := t.Context()
+	const ref = "refs/heads/release\u00a0"
+	writeRepoFile(t, dir, "a.txt", "changed\n")
+	for _, args := range [][]string{{"update-ref", ref, "HEAD"}, {"commit", "-am", "changed"}, {"branch", "release"}} {
+		if _, err := workspace.Git(ctx, dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, _ := computeGit(ctx, Key{Cwd: dir, Base: ref, Committed: true}, nil)
+	if got.Err != nil || len(got.Files) != 1 || got.Files[0].Path != "a.txt" {
+		t.Errorf("subscription for %q: %+v", ref, got)
+	}
+	files, err := workspace.GetBaseDiff(ctx, dir, ref, false)
+	if err != nil || len(files) != 1 || files[0].Path != "a.txt" {
+		t.Errorf("base diff for %q: %+v %v", ref, files, err)
+	}
+}

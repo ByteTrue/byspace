@@ -2,9 +2,12 @@ package server
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/store"
@@ -181,5 +184,55 @@ func TestReconcileWorkspacePlacementIdempotent(t *testing.T) {
 	}
 	if _, again := reconcileWorkspacePlacement(context.Background(), first); again {
 		t.Fatal("a settled record must not report changes")
+	}
+}
+
+func TestPlacementPreservesConcurrentWorkspacePatches(t *testing.T) {
+	for _, mode := range []string{"switch", "rescan"} {
+		t.Run(mode, func(t *testing.T) {
+			srv := newIsolatedTestServer(t, t.TempDir())
+			dir := t.TempDir()
+			gitInit(t, dir)
+			_, ordinary, err := srv.ensureWorkspaceForCwd(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err := srv.store.CreateScheduledLocalWorkspace(dir, "scheduled")
+			if err != nil {
+				t.Fatal(err)
+			}
+			runGitOut(t, dir, "checkout", "-b", "next")
+			ids := []string{ordinary.WorkspaceID, run.WorkspaceID}
+			// Git status calls the fsmonitor synchronously after the placement scan
+			// took its snapshot. Patch both identities before letting status finish.
+			var patched atomic.Bool
+			barrier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if patched.CompareAndSwap(false, true) {
+					for _, id := range ids {
+						_, err := srv.commands().updateWorkspace(workspaceUpdateInput{WorkspaceID: id, HasMetadata: true, Metadata: map[string]any{"label": id}})
+						if err != nil {
+							t.Error(err)
+						}
+					}
+				}
+				http.NotFound(w, r)
+			}))
+			defer barrier.Close()
+			runGitOut(t, dir, "config", "core.fsmonitor", "git ls-remote "+barrier.URL+" >/dev/null 2>&1; exit 1;")
+			if mode == "switch" {
+				srv.refreshWorkspacePlacementAtCwd(t.Context(), dir)
+			} else {
+				srv.reconcileAllWorkspacePlacements(t.Context())
+			}
+			if !patched.Load() {
+				t.Fatal("status did not reach patch barrier")
+			}
+			for _, id := range ids {
+				got := srv.findWorkspaceRecord(id)
+				if got == nil || got.Branch == nil || *got.Branch != "next" || got.Metadata["label"] != id {
+					t.Errorf("lost branch or metadata for %s: %+v", id, got)
+				}
+			}
+		})
 	}
 }

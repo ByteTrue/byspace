@@ -1479,6 +1479,21 @@ export const zhCN: TranslationResources = {
     },
   },
   openProject: {
+    recent: {
+      host: "{{host}} 上的项目",
+      switchHost: "切换主机",
+      title: "最近使用的文件夹",
+      loading: "正在查找最近使用的文件夹…",
+      partial: "部分最近使用的文件夹未能加载。",
+      empty: "没有更多最近使用的文件夹。",
+      activity: "{{count}} 次会话 · {{date}}",
+      retryFolder: "重试 {{name}}",
+      retry: "重试",
+      pending: "正在添加…",
+      add: "添加所选项目（{{count}}）",
+      skip: "跳过",
+      refresh: "刷新文件夹",
+    },
     tiles: {
       addProject: {
         title: "添加 project",
@@ -1526,6 +1541,13 @@ export const zhCN: TranslationResources = {
     },
     openPath: "打开路径",
   },
+  comparisonBase: {
+    label: "基准：{{ref}}",
+    search: "搜索比较分支",
+    saving: "正在更新基准…",
+    failed: "无法更改比较基准。",
+    loadFailed: "无法加载比较分支。",
+  },
   branchSwitcher: {
     triggerTooltip: "切换工作区分支",
     currentBranch: "当前分支：{{branchName}}。按下以切换分支。",
@@ -1539,6 +1561,7 @@ export const zhCN: TranslationResources = {
     uncommittedMessage: "你有未 commit 的变更。切换分支前要先 stash 吗？",
     stashAndSwitch: "Stash 并切换",
     failedToStash: "Stash 变更失败",
+    stashKept: "{{error}} 更改已保存到 stash。",
     failedToSwitch: "切换分支失败",
     restoreStashTitle: "恢复 stashed 变更？",
     restoreStashMessage: "此分支有上一会话 stashed 的变更。要恢复它们吗？",

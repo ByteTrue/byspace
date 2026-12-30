@@ -52,7 +52,7 @@ func GetCheckoutDiffStat(ctx context.Context, cwd string) *CheckoutDiffStat {
 		return nil
 	}
 
-	shortstat, _ := runGit(ctx, topLevel, "diff", "--shortstat", mergeBase)
+	shortstat, _ := runGit(ctx, topLevel, "--no-optional-locks", "diff", "--shortstat", mergeBase)
 	additions, deletions, tracked := parseCheckoutShortstat(shortstat)
 	untracked := countUntrackedAdditions(ctx, topLevel)
 
@@ -72,6 +72,10 @@ func GetCheckoutDiffStat(ctx context.Context, cwd string) *CheckoutDiffStat {
 // instead of disappearing the moment the branch stops differing from itself.
 func resolveShortstatComparisonRef(ctx context.Context, cwd, currentBranch string) string {
 	base := ResolveDiffBaseRef(ctx, cwd)
+	// An explicit Worktree selection already names the exact comparison.
+	if strings.HasPrefix(base, "refs/heads/") || strings.HasPrefix(base, "refs/remotes/") {
+		return base
+	}
 	if base != "" && base != currentBranch {
 		name := strings.TrimPrefix(BranchNameFromRef(base), "origin/")
 		if name == "" {

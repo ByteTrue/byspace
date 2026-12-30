@@ -85,6 +85,23 @@ describe("isValidRenameBranchRef", () => {
   it("accepts ordinary git branch names and rejects unsafe refs", () => {
     expect(isValidRenameBranchRef("feat/auth-rework")).toBe(true);
     expect(isValidRenameBranchRef("fix_123.v2")).toBe(true);
+    for (const name of ["fix/#123-login", "功能/修复", "topic+one"]) {
+      expect(isValidRenameBranchRef(name)).toBe(true);
+    }
+    for (const name of [
+      "@",
+      "@{-1}",
+      "HEAD",
+      ".hidden",
+      "foo.lock/bar",
+      "x:y",
+      "x?",
+      "x[",
+      "x^",
+      " x",
+    ]) {
+      expect(isValidRenameBranchRef(name)).toBe(false);
+    }
 
     expect(isValidRenameBranchRef("")).toBe(false);
     expect(isValidRenameBranchRef("has space")).toBe(false);
