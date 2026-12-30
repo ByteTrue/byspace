@@ -159,6 +159,21 @@ func (r *agentRun) acceptTool(m codexMessage) bool {
 		}
 		return !r.ask(m)
 	}
+	if r.client.adapter == "hoplite" && m.Method == "_hoplite/run_phase" && str(m.Params["runId"]) != "" {
+		label := str(m.Params["label"])
+		status := "running"
+		if m.Params["phase"] == nil {
+			status, label = "completed", "Workspace ready"
+		} else if label == "" {
+			label = str(m.Params["phase"])
+		}
+		item := result{"type": "tool_call", "callId": "hoplite-run-phase:" + str(m.Params["runId"]), "name": "Hoplite workspace", "status": status, "detail": result{"type": "plain_text", "label": label, "icon": "wrench"}, "error": nil}
+		if e := r.a.commitAgent(r.agent, item, false); e != nil {
+			r.fail("Could not persist workspace progress")
+			return true
+		}
+		return false
+	}
 	if m.Method != "session/update" || m.Params["sessionId"] != session {
 		return false
 	}
@@ -184,23 +199,18 @@ func (r *agentRun) acceptTool(m codexMessage) bool {
 		if r.client.tools == nil {
 			r.client.tools = map[string]result{}
 		}
-		tool := combineProvider(r.client.tools[id], u)
+		previous := r.client.tools[id]
+		tool := combineProvider(previous, u)
+		detail := toolDetail(r.client.adapter, previous, tool, u)
 		r.client.tools[id] = tool
 		status := "running"
 		if u["status"] == "completed" || u["status"] == "failed" {
 			status = str(u["status"])
 			delete(r.client.tools, id)
 		}
-		detail := str(tool["title"])
-		for _, raw := range array(tool["content"]) {
-			part := object(object(raw)["content"])
-			if part["type"] == "text" {
-				detail += "\n" + str(part["text"])
-			}
-		}
-		item := result{"type": "tool_call", "callId": id, "name": str(tool["title"]), "status": status, "error": nil, "detail": result{"type": "plain_text", "text": detail}}
+		item := result{"type": "tool_call", "callId": id, "name": str(tool["title"]), "status": status, "error": nil, "detail": detail}
 		if status == "failed" {
-			item["error"] = detail
+			item["error"] = str(tool["title"])
 		}
 		if e := r.a.commitAgent(r.agent, item, false); e != nil {
 			r.fail("Could not persist ACP tool call")
@@ -258,4 +268,76 @@ func (c *codexProcess) initACP() error {
 	}
 	c.caps = object(out["agentCapabilities"])
 	return nil
+}
+
+// Tool descriptions are presentation data. No command or file operation
+// reported by a provider is executed by this adapter.
+func toolDetail(adapter string, previous, tool, patch result) result {
+	input, output := object(tool["rawInput"]), object(tool["rawOutput"])
+	var content strings.Builder
+	for _, raw := range array(tool["content"]) {
+		block := object(object(raw)["content"])
+		if block["type"] == "text" {
+			content.WriteString(str(block["text"]))
+		}
+	}
+	text := content.String()
+	if adapter == "fx" && str(input["path"]) != "" {
+		switch tool["title"] {
+		case "edit_file":
+			return result{"type": "edit", "filePath": input["path"], "oldString": str(input["old_string"]), "newString": str(input["new_string"])}
+		case "write_file":
+			return result{"type": "write", "filePath": input["path"], "content": str(input["content"])}
+		}
+	}
+	if adapter == "antigravity" {
+		switch tool["title"] {
+		case "read_file":
+			return result{"type": "read", "filePath": str(input["Path"]), "content": text}
+		case "write_file":
+			return result{"type": "write", "filePath": str(input["Path"]), "content": str(input["Content"])}
+		case "edit_file":
+			return result{"type": "edit", "filePath": str(input["Path"]), "oldString": str(input["Target"]), "newString": str(input["Replacement"])}
+		}
+	}
+	if tool["kind"] == "execute" {
+		command := str(input["command"])
+		switch adapter {
+		case "antigravity":
+			command = str(input["CommandLine"])
+		case "hermes":
+			if command == "" {
+				command = str(previous["commandText"])
+				if strings.HasPrefix(text, "$ ") {
+					command = strings.TrimPrefix(text, "$ ")
+					text = ""
+				}
+				tool["commandText"] = command
+			}
+		case "mistral-vibe":
+			if patch["content"] == nil {
+				text = ""
+			}
+			text = str(previous["transcript"]) + text
+			if str(output["stdout"]) != "" || str(output["stderr"]) != "" {
+				text = str(output["stdout"])
+				if text != "" && str(output["stderr"]) != "" && !strings.HasSuffix(text, "\n") {
+					text += "\n"
+				}
+				text += str(output["stderr"])
+			}
+			tool["transcript"] = text
+		}
+		if str(output["output"]) != "" {
+			text = str(output["output"])
+		}
+		if command != "" {
+			d := result{"type": "shell", "command": command, "output": text}
+			if code, ok := output["exit_code"].(float64); ok {
+				d["exitCode"] = code
+			}
+			return d
+		}
+	}
+	return result{"type": "plain_text", "label": str(tool["title"]), "text": text}
 }

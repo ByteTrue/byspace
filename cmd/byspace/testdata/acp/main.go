@@ -87,6 +87,29 @@ func main() {
 			prompt = m["id"]
 			text := p["prompt"].([]any)[0].(obj)["text"]
 			switch text {
+			case "details":
+				detail := func(u obj) {
+					u["toolCallId"] = "example"
+					send(obj{"method": "session/update", "params": obj{"sessionId": "private-session", "update": u}})
+				}
+				content := func(text string) []obj {
+					return []obj{{"type": "content", "content": obj{"type": "text", "text": text}}}
+				}
+				switch name {
+				case "hoplite":
+					send(obj{"method": "_hoplite/run_phase", "params": obj{"runId": "run", "phase": "provisioning", "label": "Preparing"}})
+				case "fx":
+					detail(obj{"sessionUpdate": "tool_call", "title": "edit_file", "kind": "edit", "rawInput": obj{"path": "sample", "old_string": "old", "new_string": "new"}, "status": "completed"})
+				case "agy":
+					detail(obj{"sessionUpdate": "tool_call", "title": "run_command", "kind": "execute", "rawInput": obj{"CommandLine": "example"}, "rawOutput": obj{"output": "result"}, "status": "completed"})
+				case "hermes":
+					detail(obj{"sessionUpdate": "tool_call", "title": "terminal", "kind": "execute", "content": content("$ example")})
+					detail(obj{"sessionUpdate": "tool_call_update", "content": content("done"), "status": "completed"})
+				case "vibe-acp":
+					detail(obj{"sessionUpdate": "tool_call", "title": "bash", "kind": "execute", "rawInput": obj{"command": "example"}, "content": content("one ")})
+					detail(obj{"sessionUpdate": "tool_call_update", "content": content("two"), "status": "completed"})
+				}
+				respond("done")
 			case "describe":
 				image := p["prompt"].([]any)[1].(obj)
 				if image["type"] != "image" || image["mimeType"] != "image/png" || image["data"] == nil {

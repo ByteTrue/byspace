@@ -244,8 +244,8 @@ func TestProviderAttachmentsCommands(t *testing.T) {
 	if len(rows) < 3 || rows[1].(record)["item"].(record)["type"] != "tool_call" || rows[len(rows)-1].(record)["item"].(record)["text"] != "Image received" {
 		t.Fatal(rows)
 	}
-	cmds := rpc(t, c, record{"type": "fetch_agent_request", "agentId": id}, "fetch_agent_response")["agent"].(record)
-	if cmds["providerCommands"].([]any)[0].(record)["name"] != "help" {
+	cmds := rpc(t, c, record{"type": "list_commands_request", "agentId": id}, "list_commands_response")
+	if cmds["commands"].([]any)[0].(record)["name"] != "help" {
 		t.Fatal(cmds)
 	}
 }
@@ -352,5 +352,43 @@ func TestProviderExplicitCatalogRefresh(t *testing.T) {
 	row := refresh()["muse"]
 	if row["status"] != "unavailable" || row["models"].([]any)[0].(record)["id"] != "msp-local" {
 		t.Fatal(row)
+	}
+}
+
+func TestProviderConfigBoundary(t *testing.T) {
+	f, addr := startPrivate(t)
+	owner, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	invite := rpc(t, owner, record{"type": "access.invitation.create.request", "targetKind": "new_account", "targetLabel": "Reader", "targetPermissions": []string{"daemon.read", "workspace.read"}}, "access.invitation.create.response")
+	reader, _ := invited(t, addr, invite["token"])
+	patch := record{"type": "set_daemon_config_request", "config": record{"providers": record{"fx": record{"enabled": true}}}}
+	if got := rpc(t, reader, patch, "rpc_error"); got["code"] != "permission_denied" {
+		t.Fatal(got)
+	}
+	patch["config"] = record{"providers": record{"fx": record{"enabled": true}, "copilot": record{"models": []record{{"id": "x", "label": "X", "thinkingOptions": "invalid"}}}}}
+	rpc(t, owner, patch, "rpc_error")
+	if e := providerEntries(t, owner)["fx"]; e != nil {
+		t.Fatal("partial config write", e)
+	}
+}
+
+func TestProviderToolDetails(t *testing.T) {
+	f, c := toolFixture(t, "fx", "hermes", "hoplite", "agy", "vibe-acp")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"fx": record{"enabled": true}, "hermes": record{"enabled": true}, "hoplite": record{"enabled": true}}}}, "set_daemon_config_response")
+	for id, want := range map[string]record{"antigravity": {"type": "shell", "command": "example", "output": "result"}, "mistral-vibe": {"type": "shell", "output": "one two"}, "hermes": {"type": "shell", "command": "example", "output": "done"}, "fx": {"type": "edit", "filePath": "sample", "oldString": "old", "newString": "new"}, "hoplite": {"type": "plain_text", "label": "Preparing"}} {
+		t.Run(id, func(t *testing.T) {
+			a := toolConversation(t, c, id, "details")["agent"].(record)
+			agent := a["id"].(string)
+			awaitProvider(t, c, agent, "idle")
+			rows := f.ok("agent", "logs", agent)["entries"].([]any)
+			if len(rows) < 3 {
+				t.Fatal(rows)
+			}
+			row := rows[len(rows)-2].(record)["item"].(record)
+			for key, value := range want {
+				if row["detail"].(record)[key] != value {
+					t.Fatal(row)
+				}
+			}
+		})
 	}
 }
