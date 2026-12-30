@@ -20,7 +20,9 @@ func TestUpdateTransferClock(t *testing.T) {
 	defer signal.Stop(interrupts)
 	t.Setenv("BYSPACE_HOME", t.TempDir())
 	t.Setenv("BYSPACE_PROXY", "direct")
-	t.Setenv("BYSPACE_HOST", "")
+	// Give discovery a single address that fails URL parsing before it can dial.
+	// The synthetic clock must not wait on the platform's loopback socket.
+	t.Setenv("BYSPACE_HOST", "http://127.0.0.1:invalid")
 	for _, chunks := range []int{10, 130, 0} {
 		t.Run(fmt.Sprint(chunks), func(t *testing.T) {
 			target := installTargetOfThisProcess(t)
