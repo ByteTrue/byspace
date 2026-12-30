@@ -7,6 +7,8 @@ func (r *agentRun) acceptClaude(m codexMessage) bool {
 		return true
 	}
 	switch m.Method {
+	case "rate_limit_event":
+		r.observeQuota("claude", DecodeUsageObservation("claude", p))
 	case "control_request":
 		req := object(p["request"])
 		if req["subtype"] != "can_use_tool" {

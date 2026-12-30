@@ -47,11 +47,13 @@ func Usage(ctx context.Context, home string, r AccessRequest) (result, error) {
 // A daemon's isolated provider profiles belong to its primary owner. A grant
 // enables exactly one built-in reader, never a path, command, URL or credential.
 type usageSource struct {
-	rows     []result
-	expires  time.Time
-	failures int
-	cancel   context.CancelFunc
-	waiters  []func([]result)
+	accountID               string
+	source, instance, label string
+	rows                    []result
+	expires                 time.Time
+	failures                int
+	cancel                  context.CancelFunc
+	waiters                 []func([]result)
 }
 
 func (a *access) configureUsage(live *config.Live) {
@@ -59,18 +61,41 @@ func (a *access) configureUsage(live *config.Live) {
 	if a.usage == nil {
 		a.usage = map[string]*usageSource{}
 	}
-	for id := range usageLabels {
-		if object(a.clientSettings["usage"])["enabled"] == true && slices.Contains(array(v), any(id)) {
-			if a.usage[id] == nil {
-				a.usage[id] = &usageSource{}
+	next := map[string]*usageSource{}
+	if object(a.clientSettings["usage"])["enabled"] == true {
+		for _, raw := range array(v) {
+			id := str(raw)
+			source, label := id, usageLabels[id]
+			if a.codexInstance(id) {
+				source = "codex"
+				label = "Codex"
+			} else if tool, cfg, ok := a.resolveTool(id); ok {
+				if cfg["command"] != nil || len(object(cfg["env"])) != 0 || object(a.sessions.instances[id])["enabled"] == false {
+					continue
+				}
+				source, label = tool.id, tool.label
+			} else if registeredProvider(id) {
+				continue
 			}
-		} else if old := a.usage[id]; old != nil {
-			delete(a.usage, id)
-			if old.cancel != nil {
-				old.cancel()
+			if usageLabels[source] == "" {
+				continue
 			}
+			if name := str(object(a.sessions.instances[id])["label"]); name != "" {
+				label = name
+			}
+			old := a.usage[id]
+			if old == nil || old.source != source || old.label != label {
+				old = &usageSource{source: source, instance: id, label: label}
+			}
+			next[id] = old
 		}
 	}
+	for id, old := range a.usage {
+		if next[id] != old && old.cancel != nil {
+			old.cancel()
+		}
+	}
+	a.usage = next
 }
 
 func (a *access) ownerUsage(r AccessRequest) result {
@@ -129,14 +154,14 @@ func (a *access) listUsage(p *peer, r AccessRequest, emit func(result), done fun
 		}
 	}
 	for id, s := range a.usage {
-		if agent != nil && !matchesUsage(id, str(agent["provider"]), str(agent["model"])) {
+		if agent != nil && !a.usageMatch(s, agent) {
 			continue
 		}
 		if r.ReportIDs != nil && !slices.ContainsFunc(s.rows, func(row result) bool { return slices.Contains(r.ReportIDs, str(row["id"])) }) {
 			continue
 		}
 		remaining++
-		a.readUsage(id, s, r.ForceRefresh, func(rows []result) {
+		a.readUsage(s, r.ForceRefresh, func(rows []result) {
 			if !a.usageAllowed(p) || s != a.usage[id] {
 				problem = "Usage access revoked"
 			} else {
@@ -152,10 +177,11 @@ func (a *access) listUsage(p *peer, r AccessRequest, emit func(result), done fun
 	finish()
 }
 
-func (a *access) readUsage(id string, s *usageSource, force bool, reply func([]result)) {
+func (a *access) readUsage(s *usageSource, force bool, reply func([]result)) {
+	id := s.source
 	if !force && id == "antigravity" {
 		if len(s.rows) == 0 {
-			s.rows = []result{usageRow(id, "", "", result{"status": "not_fetched"})}
+			s.rows = []result{s.decorate(usageRow(id, "", "", result{"status": "not_fetched"}))}
 		}
 		reply(s.rows)
 		return
@@ -165,7 +191,7 @@ func (a *access) readUsage(id string, s *usageSource, force bool, reply func([]r
 		return
 	}
 	if len(s.waiters) >= 64 || a.sessions.ctx.Err() != nil {
-		reply([]result{usageFailure(id, "Usage source busy")})
+		reply([]result{s.decorate(usageFailure(id, "Usage source busy"))})
 		return
 	}
 	s.waiters = append(s.waiters, reply)
@@ -177,11 +203,15 @@ func (a *access) readUsage(id string, s *usageSource, force bool, reply func([]r
 	a.sessions.group.Add(1)
 	go func() {
 		defer a.sessions.group.Done()
-		rows := fetchUsage(ctx, a.home, id)
+		var accountID string
+		rows := fetchUsage(ctx, a.home, id, s.instance, &accountID)
 		if ctx.Err() == context.DeadlineExceeded {
 			rows = []result{usageFailure(id, "Usage request timed out")}
 		}
 		cancel()
+		for _, row := range rows {
+			s.decorate(row)
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		s.cancel = nil
@@ -191,7 +221,7 @@ func (a *access) readUsage(id string, s *usageSource, force bool, reply func([]r
 			s.failures++
 			// Keep the selected report ID on transient failure. Never carry a
 			// snapshot across sign-out, account changes, or source revocation.
-			if len(s.rows) > 0 && rows[0]["id"] == id+":default" {
+			if len(s.rows) > 0 && rows[0]["id"] == s.reportID(id+":default") {
 				failure := rows[0]
 				rows = nil
 				for _, previous := range s.rows {
@@ -207,6 +237,7 @@ func (a *access) readUsage(id string, s *usageSource, force bool, reply func([]r
 			}
 		} else {
 			s.failures = 0
+			s.accountID = accountID
 		}
 		s.rows = rows
 		s.expires = time.Now().Add(ttl)
@@ -217,6 +248,34 @@ func (a *access) readUsage(id string, s *usageSource, force bool, reply func([]r
 	}()
 }
 
+func (s *usageSource) reportID(id string) string {
+	if s.instance == s.source {
+		return id
+	}
+	return fmt.Sprintf("%s:%x", s.source, sha256.Sum256([]byte(s.instance+"\x00"+id)))
+}
+func (s *usageSource) decorate(row result) result {
+	row["id"] = s.reportID(str(row["id"]))
+	if registeredProvider(s.instance) || s.instance != s.source {
+		row["providerInstances"] = []result{{"id": s.instance, "label": s.label}}
+	}
+	return row
+}
+func (a *access) usageMatch(s *usageSource, agent result) bool {
+	provider := str(agent["provider"])
+	if provider == s.instance {
+		return true
+	}
+	// Model hints alone are insufficient to expose another profile's balance.
+	// Only unavailable, account-free sources can be selected by model alone.
+	if s.instance != s.source || registeredProvider(s.source) {
+		return false
+	}
+	if tool, _, ok := a.resolveTool(provider); ok {
+		provider = tool.id
+	}
+	return matchesUsage(s.source, provider, str(agent["model"]))
+}
 func matchesUsage(id, provider, model string) bool {
 	if provider == id {
 		return true

@@ -24,6 +24,8 @@ type agentSessions struct {
 }
 type agentRun struct {
 	voice           *voiceTurn
+	usageGrant      *usageSource
+	usageReport     string
 	scheduled       bool
 	heartbeat       string
 	onExit          func()
@@ -73,6 +75,10 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		return
 	}
 	provider := str(run.agent["provider"])
+	run.usageGrant = a.usage[provider]
+	if g := run.usageGrant; g != nil && len(g.rows) == 1 {
+		run.usageReport = str(g.rows[0]["id"])
+	}
 	launch, e := a.providerLaunch(provider)
 	if e != nil {
 		ready(e)
