@@ -16,21 +16,23 @@ import (
 // The queue is the admission receipt until handoff. Completed receipts keep
 // only identity, sequence and digest. DeleteAgent owns this entire directory.
 type AgentQueue struct {
-	AgentID  string         `json:"agentId"`
-	Revision int64          `json:"revision"`
-	LastSeq  int64          `json:"lastSeq"`
-	Hold     int64          `json:"hold"`
-	Items    []QueuedPrompt `json:"items"`
+	AgentID        string           `json:"agentId"`
+	Revision       int64            `json:"revision"`
+	LastSeq        int64            `json:"lastSeq"`
+	Hold           int64            `json:"hold"`
+	LastWithdrawal *deliveryReceipt `json:"lastWithdrawal,omitempty"`
+	Items          []QueuedPrompt   `json:"items"`
 }
 
 type QueuedPrompt struct {
-	ID      string          `json:"id"`
-	Seq     int64           `json:"seq"`
-	Digest  string          `json:"digest"`
-	Content json.RawMessage `json:"content"`
-	Sender  json.RawMessage `json:"sender"`
-	Attempt string          `json:"attempt,omitempty"`
-	Revoked bool            `json:"revoked,omitempty"`
+	ID        string          `json:"id"`
+	Seq       int64           `json:"seq"`
+	Digest    string          `json:"digest"`
+	Content   json.RawMessage `json:"content"`
+	Sender    json.RawMessage `json:"sender"`
+	Promotion string          `json:"promotion,omitempty"`
+	Attempt   string          `json:"attempt,omitempty"`
+	Revoked   bool            `json:"revoked,omitempty"`
 }
 
 var ErrQueueChanged = errors.New("agent queue changed")
@@ -52,6 +54,15 @@ func (s *AgentStore) queueLocked(id string) (AgentQueue, error) {
 	var prev int64
 	for i, row := range q.Items {
 		if row.Seq <= prev || row.Seq > q.LastSeq || row.ID == "" || row.Digest == "" || len(row.Content) == 0 || len(row.Sender) == 0 || i > 0 && row.Attempt != "" {
+			return AgentQueue{}, ErrQueueStorage
+		}
+		if row.Promotion != "" {
+			if i != 0 || (row.Promotion != "interrupt" && row.Promotion != "steer") {
+				return AgentQueue{}, ErrQueueStorage
+			}
+			continue
+		}
+		if i > 0 && row.Seq == q.Items[0].Seq {
 			return AgentQueue{}, ErrQueueStorage
 		}
 		prev = row.Seq
@@ -130,6 +141,9 @@ func (s *AgentStore) AdmitQueuedPrompt(ctx context.Context, agentID, id, actor s
 	if err != nil {
 		return 0, ErrQueueStorage
 	}
+	if q.LastWithdrawal != nil && q.LastWithdrawal.ID == id {
+		r = q.LastWithdrawal
+	}
 	if row := q.find(id); row != nil {
 		r = &deliveryReceipt{ID: id, Seq: row.Seq, Digest: row.Digest}
 	}
@@ -185,6 +199,9 @@ func (s *AgentStore) MessageReceipt(agentID, messageID string) (string, int64, e
 	q, err := s.queueLocked(agentID)
 	if err != nil {
 		return "unknown", 0, err
+	}
+	if q.LastWithdrawal != nil && q.LastWithdrawal.ID == messageID {
+		return "accepted", q.LastWithdrawal.Seq, nil
 	}
 	if row := q.find(messageID); row != nil {
 		return "accepted", row.Seq, nil
@@ -308,4 +325,62 @@ func (s *AgentStore) RevokeQueuedSender(id, sessionID string) error {
 		return s.saveQueueLocked(q)
 	}
 	return nil
+}
+
+// Commit removal and its admission receipt together. Before replacing the
+// previous receipt, archive it by ID. A crash between writes can only leave
+// two identical receipts, never a runnable duplicate or an unreserved ID.
+func (s *AgentStore) WithdrawQueuedPrompt(id, messageID string) (QueuedPrompt, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q, err := s.queueLocked(id)
+	if err != nil {
+		return QueuedPrompt{}, err
+	}
+	for i, row := range q.Items {
+		if row.ID != messageID {
+			continue
+		}
+		if row.Attempt != "" || row.Promotion != "" && q.Hold == 0 {
+			return QueuedPrompt{}, ErrQueueChanged
+		}
+		if old := q.LastWithdrawal; old != nil {
+			if err := s.writeJSONValue(s.receiptPath(id, old.ID), old, 0600); err != nil {
+				return QueuedPrompt{}, ErrQueueStorage
+			}
+		}
+		q.LastWithdrawal = &deliveryReceipt{ID: row.ID, Digest: row.Digest, Seq: row.Seq, Accepted: true}
+		q.Items = append(q.Items[:i], q.Items[i+1:]...)
+		if len(q.Items) == 0 {
+			q.Hold = 0
+		}
+		if err := s.saveQueueLocked(q); err != nil {
+			return QueuedPrompt{}, err
+		}
+		return row, nil
+	}
+	return QueuedPrompt{}, ErrQueueChanged
+}
+
+// Only one promoted head may depart from admission order. Its immutable
+// sequence, payload and sender still identify the original admission.
+func (s *AgentStore) PromoteQueuedPrompt(id, messageID, behavior string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q, err := s.queueLocked(id)
+	if err != nil {
+		return err
+	}
+	if (behavior != "interrupt" && behavior != "steer") || q.Hold != 0 || len(q.Items) == 0 || q.Items[0].Attempt != "" || q.Items[0].Promotion != "" || q.Items[0].Revoked {
+		return ErrQueueChanged
+	}
+	for i, row := range q.Items {
+		if row.ID == messageID && !row.Revoked {
+			copy(q.Items[1:i+1], q.Items[:i])
+			row.Promotion = behavior
+			q.Items[0] = row
+			return s.saveQueueLocked(q)
+		}
+	}
+	return ErrQueueChanged
 }

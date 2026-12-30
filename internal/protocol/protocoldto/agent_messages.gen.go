@@ -1022,6 +1022,33 @@ type AgentTimelineListPromptsResponseMessagePayloadPromptsItem struct {
 	Preview   string `json:"preview"`
 }
 
+type AgentTimelineSearchTextListResponseMessage struct {
+	Type    string                                            `json:"type"`
+	Payload AgentTimelineSearchTextListResponseMessagePayload `json:"payload"`
+}
+
+type AgentTimelineSearchTextListResponseMessagePayload struct {
+	RequestId  string                                                      `json:"requestId"`
+	AgentId    string                                                      `json:"agentId"`
+	Epoch      string                                                      `json:"epoch"`
+	Rows       []AgentTimelineSearchTextListResponseMessagePayloadRowsItem `json:"rows"`
+	NextCursor Nullable[AgentTimelineSearchTextCursor]                     `json:"nextCursor"`
+	Error      Nullable[string]                                            `json:"error"`
+}
+
+type AgentTimelineSearchTextListResponseMessagePayloadRowsItem struct {
+	Seq  int    `json:"seq"`
+	Kind string `json:"kind"`
+	Text string `json:"text"`
+}
+
+type AgentTimelineSearchTextCursor struct {
+	Epoch   string `json:"epoch"`
+	NextSeq int    `json:"nextSeq"`
+	EndSeq  int    `json:"endSeq"`
+	Offset  int    `json:"offset"`
+}
+
 type AcpOnboardingPromptResponseMessage struct {
 	Type    string                                    `json:"type"`
 	Payload AcpOnboardingPromptResponseMessagePayload `json:"payload"`
@@ -1405,12 +1432,134 @@ type ListAgentQueueResponsePayload struct {
 }
 
 type ListAgentQueueResponsePayloadItemsItem struct {
-	MessageId string `json:"messageId"`
-	Seq       int    `json:"seq"`
-	Text      string `json:"text"`
-	AccountId string `json:"accountId"`
-	Author    string `json:"author"`
-	State     string `json:"state"`
+	MessageId       string `json:"messageId"`
+	Seq             int    `json:"seq"`
+	Text            string `json:"text"`
+	AccountId       string `json:"accountId"`
+	Author          string `json:"author"`
+	AttachmentCount int    `json:"attachmentCount"`
+	Editable        bool   `json:"editable"`
+	State           string `json:"state"`
+}
+
+type WithdrawAgentQueueResponse struct {
+	Type    string                            `json:"type"`
+	Payload WithdrawAgentQueueResponsePayload `json:"payload"`
+}
+
+type WithdrawAgentQueueResponsePayload struct {
+	RequestId   string             `json:"requestId"`
+	AgentId     string             `json:"agentId"`
+	MessageId   string             `json:"messageId"`
+	Text        string             `json:"text"`
+	Images      *[]ImageAttachment `json:"images,omitempty"`
+	Attachments *[]AgentAttachment `json:"attachments,omitempty"`
+	Error       Nullable[string]   `json:"error"`
+}
+
+type ImageAttachment struct {
+	Data     string `json:"data"`
+	MimeType string `json:"mimeType"`
+}
+
+// AgentAttachment flattens the discriminated union variants ForgeChangeRequestAttachment, ForgeIssueAttachment, TextAttachment, ReviewAttachment, UploadedFileAttachment.
+type AgentAttachment struct {
+	Type             string                                       `json:"type,omitempty"`
+	MimeType         string                                       `json:"mimeType,omitempty"`
+	Forge            Nullable[string]                             `json:"forge,omitzero"`
+	Number           Nullable[int]                                `json:"number,omitzero"`
+	Title            Nullable[string]                             `json:"title,omitzero"`
+	Url              Nullable[string]                             `json:"url,omitzero"`
+	Body             Nullable[string]                             `json:"body,omitzero"`
+	ProjectPath      Nullable[string]                             `json:"projectPath,omitzero"`
+	BaseRefName      Nullable[string]                             `json:"baseRefName,omitzero"`
+	HeadRefName      Nullable[string]                             `json:"headRefName,omitzero"`
+	ContextKind      Nullable[string]                             `json:"contextKind,omitzero"`
+	Text             Nullable[string]                             `json:"text,omitzero"`
+	ExternalResource Nullable[ExternalResourceAttachmentMetadata] `json:"externalResource,omitzero"`
+	Cwd              Nullable[string]                             `json:"cwd,omitzero"`
+	Mode             Nullable[string]                             `json:"mode,omitzero"`
+	BaseRef          Nullable[string]                             `json:"baseRef,omitzero"`
+	Comments         Nullable[[]ReviewAttachmentComment]          `json:"comments,omitzero"`
+	Id               Nullable[string]                             `json:"id,omitzero"`
+	FileName         Nullable[string]                             `json:"fileName,omitzero"`
+	Size             Nullable[int]                                `json:"size,omitzero"`
+	Path             Nullable[string]                             `json:"path,omitzero"`
+}
+
+type ForgeChangeRequestAttachment struct {
+	Type        string           `json:"type"`
+	MimeType    string           `json:"mimeType"`
+	Forge       *string          `json:"forge,omitempty"`
+	Number      int              `json:"number"`
+	Title       string           `json:"title"`
+	Url         string           `json:"url"`
+	Body        Nullable[string] `json:"body,omitzero"`
+	ProjectPath *string          `json:"projectPath,omitempty"`
+	BaseRefName Nullable[string] `json:"baseRefName,omitzero"`
+	HeadRefName Nullable[string] `json:"headRefName,omitzero"`
+}
+
+type ForgeIssueAttachment struct {
+	Type        string           `json:"type"`
+	MimeType    string           `json:"mimeType"`
+	Forge       *string          `json:"forge,omitempty"`
+	Number      int              `json:"number"`
+	Title       string           `json:"title"`
+	Url         string           `json:"url"`
+	Body        Nullable[string] `json:"body,omitzero"`
+	ProjectPath *string          `json:"projectPath,omitempty"`
+}
+
+type ReviewAttachment struct {
+	Type     string                    `json:"type"`
+	MimeType string                    `json:"mimeType"`
+	Cwd      string                    `json:"cwd"`
+	Mode     string                    `json:"mode"`
+	BaseRef  Nullable[string]          `json:"baseRef,omitzero"`
+	Comments []ReviewAttachmentComment `json:"comments"`
+}
+
+type ReviewAttachmentComment struct {
+	FilePath   string                         `json:"filePath"`
+	Side       string                         `json:"side"`
+	LineNumber int                            `json:"lineNumber"`
+	Body       string                         `json:"body"`
+	Context    ReviewAttachmentCommentContext `json:"context"`
+}
+
+type ReviewAttachmentCommentContext struct {
+	HunkHeader string                        `json:"hunkHeader"`
+	TargetLine ReviewAttachmentContextLine   `json:"targetLine"`
+	Lines      []ReviewAttachmentContextLine `json:"lines"`
+}
+
+type ReviewAttachmentContextLine struct {
+	OldLineNumber Nullable[int] `json:"oldLineNumber"`
+	NewLineNumber Nullable[int] `json:"newLineNumber"`
+	Type          string        `json:"type"`
+	Content       string        `json:"content"`
+}
+
+type UploadedFileAttachment struct {
+	Type     string `json:"type"`
+	Id       string `json:"id"`
+	FileName string `json:"fileName"`
+	MimeType string `json:"mimeType"`
+	Size     int    `json:"size"`
+	Path     string `json:"path"`
+}
+
+type PromoteAgentQueueResponse struct {
+	Type    string                           `json:"type"`
+	Payload PromoteAgentQueueResponsePayload `json:"payload"`
+}
+
+type PromoteAgentQueueResponsePayload struct {
+	RequestId string           `json:"requestId"`
+	AgentId   string           `json:"agentId"`
+	MessageId string           `json:"messageId"`
+	Error     Nullable[string] `json:"error"`
 }
 
 type ReopenAgentQueueResponse struct {
@@ -1767,104 +1916,33 @@ type AdmitAgentQueueRequest struct {
 	Attachments *[]AgentAttachment `json:"attachments,omitempty"`
 }
 
-type ImageAttachment struct {
-	Data     string `json:"data"`
-	MimeType string `json:"mimeType"`
-}
-
-// AgentAttachment flattens the discriminated union variants ForgeChangeRequestAttachment, ForgeIssueAttachment, TextAttachment, ReviewAttachment, UploadedFileAttachment.
-type AgentAttachment struct {
-	Type             string                                       `json:"type,omitempty"`
-	MimeType         string                                       `json:"mimeType,omitempty"`
-	Forge            Nullable[string]                             `json:"forge,omitzero"`
-	Number           Nullable[int]                                `json:"number,omitzero"`
-	Title            Nullable[string]                             `json:"title,omitzero"`
-	Url              Nullable[string]                             `json:"url,omitzero"`
-	Body             Nullable[string]                             `json:"body,omitzero"`
-	ProjectPath      Nullable[string]                             `json:"projectPath,omitzero"`
-	BaseRefName      Nullable[string]                             `json:"baseRefName,omitzero"`
-	HeadRefName      Nullable[string]                             `json:"headRefName,omitzero"`
-	ContextKind      Nullable[string]                             `json:"contextKind,omitzero"`
-	Text             Nullable[string]                             `json:"text,omitzero"`
-	ExternalResource Nullable[ExternalResourceAttachmentMetadata] `json:"externalResource,omitzero"`
-	Cwd              Nullable[string]                             `json:"cwd,omitzero"`
-	Mode             Nullable[string]                             `json:"mode,omitzero"`
-	BaseRef          Nullable[string]                             `json:"baseRef,omitzero"`
-	Comments         Nullable[[]ReviewAttachmentComment]          `json:"comments,omitzero"`
-	Id               Nullable[string]                             `json:"id,omitzero"`
-	FileName         Nullable[string]                             `json:"fileName,omitzero"`
-	Size             Nullable[int]                                `json:"size,omitzero"`
-	Path             Nullable[string]                             `json:"path,omitzero"`
-}
-
-type ForgeChangeRequestAttachment struct {
-	Type        string           `json:"type"`
-	MimeType    string           `json:"mimeType"`
-	Forge       *string          `json:"forge,omitempty"`
-	Number      int              `json:"number"`
-	Title       string           `json:"title"`
-	Url         string           `json:"url"`
-	Body        Nullable[string] `json:"body,omitzero"`
-	ProjectPath *string          `json:"projectPath,omitempty"`
-	BaseRefName Nullable[string] `json:"baseRefName,omitzero"`
-	HeadRefName Nullable[string] `json:"headRefName,omitzero"`
-}
-
-type ForgeIssueAttachment struct {
-	Type        string           `json:"type"`
-	MimeType    string           `json:"mimeType"`
-	Forge       *string          `json:"forge,omitempty"`
-	Number      int              `json:"number"`
-	Title       string           `json:"title"`
-	Url         string           `json:"url"`
-	Body        Nullable[string] `json:"body,omitzero"`
-	ProjectPath *string          `json:"projectPath,omitempty"`
-}
-
-type ReviewAttachment struct {
-	Type     string                    `json:"type"`
-	MimeType string                    `json:"mimeType"`
-	Cwd      string                    `json:"cwd"`
-	Mode     string                    `json:"mode"`
-	BaseRef  Nullable[string]          `json:"baseRef,omitzero"`
-	Comments []ReviewAttachmentComment `json:"comments"`
-}
-
-type ReviewAttachmentComment struct {
-	FilePath   string                         `json:"filePath"`
-	Side       string                         `json:"side"`
-	LineNumber int                            `json:"lineNumber"`
-	Body       string                         `json:"body"`
-	Context    ReviewAttachmentCommentContext `json:"context"`
-}
-
-type ReviewAttachmentCommentContext struct {
-	HunkHeader string                        `json:"hunkHeader"`
-	TargetLine ReviewAttachmentContextLine   `json:"targetLine"`
-	Lines      []ReviewAttachmentContextLine `json:"lines"`
-}
-
-type ReviewAttachmentContextLine struct {
-	OldLineNumber Nullable[int] `json:"oldLineNumber"`
-	NewLineNumber Nullable[int] `json:"newLineNumber"`
-	Type          string        `json:"type"`
-	Content       string        `json:"content"`
-}
-
-type UploadedFileAttachment struct {
-	Type     string `json:"type"`
-	Id       string `json:"id"`
-	FileName string `json:"fileName"`
-	MimeType string `json:"mimeType"`
-	Size     int    `json:"size"`
-	Path     string `json:"path"`
-}
-
 type ListAgentQueueRequest struct {
 	Type      string `json:"type"`
 	RequestId string `json:"requestId"`
 	AgentId   string `json:"agentId"`
 }
+
+type WithdrawAgentQueueRequest struct {
+	Type      string `json:"type"`
+	RequestId string `json:"requestId"`
+	AgentId   string `json:"agentId"`
+	MessageId string `json:"messageId"`
+}
+
+type PromoteAgentQueueRequest struct {
+	Type               string             `json:"type"`
+	RequestId          string             `json:"requestId"`
+	AgentId            string             `json:"agentId"`
+	MessageId          string             `json:"messageId"`
+	ActiveTurnBehavior ActiveTurnBehavior `json:"activeTurnBehavior"`
+}
+
+type ActiveTurnBehavior string
+
+const (
+	ActiveTurnBehaviorInterrupt ActiveTurnBehavior = "interrupt"
+	ActiveTurnBehaviorSteer     ActiveTurnBehavior = "steer"
+)
 
 type ReopenAgentQueueRequest struct {
 	Type      string `json:"type"`
@@ -1900,13 +1978,6 @@ type ProviderSwitch struct {
 	FeatureValues    *map[string]any  `json:"featureValues,omitempty"`
 	ProviderOptions  *map[string]any  `json:"providerOptions,omitempty"`
 }
-
-type ActiveTurnBehavior string
-
-const (
-	ActiveTurnBehaviorInterrupt ActiveTurnBehavior = "interrupt"
-	ActiveTurnBehaviorSteer     ActiveTurnBehavior = "steer"
-)
 
 type WaitForFinishRequest struct {
 	Turn      *WaitForFinishRequestTurn `json:"turn,omitempty"`
@@ -2204,6 +2275,13 @@ type AgentTimelineListPromptsRequestMessage struct {
 	Type      string `json:"type"`
 	AgentId   string `json:"agentId"`
 	RequestId string `json:"requestId"`
+}
+
+type AgentTimelineSearchTextListRequestMessage struct {
+	Type      string                         `json:"type"`
+	AgentId   string                         `json:"agentId"`
+	RequestId string                         `json:"requestId"`
+	Cursor    *AgentTimelineSearchTextCursor `json:"cursor,omitempty"`
 }
 
 type AcpOnboardingPromptRequestMessage struct {

@@ -430,8 +430,7 @@ async function expectInterruptedTurnOrderAfterReconnect(
     gate.setAgentStreamSuppressed(true);
     await page.getByRole("button", { name: "Send queued message now" }).click();
     const promptRow = page.getByTestId("user-message").filter({ hasText: prompt });
-    await expect(promptRow).toBeVisible();
-    await gate.waitForServerMessage("agent.message.send.response");
+    await gate.waitForServerMessage("agent.queue.promote.response");
     await gate.drop();
     await agent.connection.agent.waitForFinish(agent.agentId, 30_000);
     gate.setAgentStreamSuppressed(false);
@@ -1146,6 +1145,11 @@ test.describe("Agent message submission", () => {
       gate.holdNextServerMessage("agent.cancel.response");
       await page.getByRole("button", { name: "Stop agent", exact: true }).click();
       await gate.waitForHeldServerMessage();
+      await expect(page.getByRole("button", { name: "Resume queue" })).toBeVisible();
+      await expect(page.getByTestId("user-message").filter({ hasText: secondPrompt })).toHaveCount(
+        0,
+      );
+      await page.getByRole("button", { name: "Resume queue" }).click();
 
       await expect(page.getByTestId("user-message").filter({ hasText: secondPrompt })).toHaveCount(
         1,
@@ -1166,7 +1170,8 @@ test.describe("Agent message submission", () => {
       ).toBeVisible();
       gate.releaseHeldConnectionRequest();
       await expectVisibleAgentSurfacesIdle(page);
-      expect(gate.getConnectionRequests("agent.message.send.request")).toHaveLength(2);
+      expect(gate.getConnectionRequests("agent.message.send.request")).toHaveLength(1);
+      expect(gate.getConnectionRequests("agent.queue.reopen.request")).toHaveLength(1);
       expect(gate.getConnectionRequests("agent.cancel.request")).toHaveLength(2);
     } finally {
       await agent.cleanup();
@@ -1503,7 +1508,7 @@ test.describe("Agent message submission", () => {
     page,
   }, testInfo) => {
     test.setTimeout(120_000);
-    const gate = await gateNextAgentMessage(page);
+    const gate = await gateNextAgentMessage(page, "agent.queue.promote.request");
     const agent = await startRunningMockAgent(page, {
       prefix: `overlapping-queued-send-${testInfo.workerIndex}-`,
       model: "one-minute-stream",
@@ -1515,11 +1520,14 @@ test.describe("Agent message submission", () => {
       await queueMessage(page, prompts[1]);
       await page.getByRole("button", { name: "Send queued message now" }).first().click();
       await gate.waitForRequest(1);
-      await page.getByRole("button", { name: "Send queued message now" }).first().click();
+      await page.getByRole("button", { name: "Send queued message now" }).nth(1).click();
       await gate.waitForRequest(2);
       await gate.disconnect();
+      await page.reload();
+      await expectComposerVisible(page);
       await expectQueuedSendFailuresRestored(page, prompts);
     } finally {
+      await cancelAgent(page);
       await agent.cleanup();
     }
   });

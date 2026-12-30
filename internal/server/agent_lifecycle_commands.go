@@ -391,23 +391,36 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 	wantSteer := strings.EqualFold(strings.TrimSpace(req.ActiveTurnBehavior), "steer")
 	var change *turnTransition
 	if req.queued != nil {
-		// Never interrupt or join the running turn to drain a queue.
-		if turn, _ := mp.session.ActiveTurn(); turn != "" || mp.session.Status() == "running" || len(mp.session.PendingPermissions()) > 0 {
-			return false, errQueueBusy
-		}
+		// Own the turn transition before claiming. Stop can either hold the
+		// queue before that claim or observe an already committed dispatch.
 		change, err = s.beginTurnTransition(ctx, mp, true)
 		if err != nil {
 			return false, errQueueBusy
 		}
-		if turn, _ := mp.session.ActiveTurn(); turn != "" || mp.session.Status() == "running" {
-			mp.transition.CompareAndSwap(change, nil)
-			return false, errQueueBusy
+		if req.ActiveTurnBehavior == "" {
+			if turn, _ := mp.session.ActiveTurn(); turn != "" || mp.session.Status() == "running" || len(mp.session.PendingPermissions()) > 0 {
+				mp.transition.CompareAndSwap(change, nil)
+				return false, errQueueBusy
+			}
 		}
 		if err = s.store.ClaimQueuedPrompt(req.AgentID, req.queued.seq, s.epoch); err != nil {
 			mp.transition.CompareAndSwap(change, nil)
 			return false, err
 		}
 		req.queued.claimed = true
+		if req.ActiveTurnBehavior == "interrupt" {
+			if err = mp.interruptTurn(ctx); err != nil {
+				mp.transition.CompareAndSwap(change, nil)
+				return false, err
+			}
+			s.mu.Lock()
+			current := s.agents[req.AgentID]
+			s.mu.Unlock()
+			if current != mp || mp.closing.Load() {
+				mp.transition.CompareAndSwap(change, nil)
+				return false, errors.New("agent runtime changed during interruption")
+			}
+		}
 	} else if err = s.yieldChiefReview(ctx, mp); err == nil {
 		change, err = s.beginTurnTransition(ctx, mp, wantSteer)
 	}
@@ -443,6 +456,9 @@ func (c *commandPort) sendAgentMessage(ctx context.Context, req sendAgentMessage
 	joinRunningTurn := wantSteer && turnID != ""
 	switch {
 	case joinRunningTurn:
+		if req.queued != nil {
+			req.queued.attempted = true
+		}
 		promptErr = mp.session.Steer(ctx, text, images)
 	case turnID != "" || mp.session.Status() == "running":
 		mp.session.SetNextOptimisticMessageID("")

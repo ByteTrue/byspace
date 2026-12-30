@@ -2,6 +2,7 @@
 // attachments, forge links, slash commands, autocomplete, queue, send/steer/interrupt, keyboard
 // actions); the view is DOM and Tailwind.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/composer.py; edit it directly.
+import { useSharedQueue, restoreQueueAttachments, type SharedRow } from "./shared-queue";
 import type { ProviderSwitch } from "@/protocol/messages";
 import {
   failProviderSwitch,
@@ -170,7 +171,11 @@ const composerImageAttachmentPersister: Pick<
   persistFromFileUri: persistAttachmentFromFileUri,
 };
 
-type QueuedMessage = QueuedComposerMessage;
+type QueuedMessage = QueuedComposerMessage & {
+  shared?: SharedRow;
+  pending?: boolean;
+  heldByHost?: boolean;
+};
 
 type AttachmentListUpdater =
   | UserComposerAttachment[]
@@ -344,6 +349,8 @@ function renderAttachmentTray(args: RenderAttachmentTrayArgs): ReactElement | nu
 }
 
 interface RenderQueueTrackArgs {
+  compact: boolean;
+  sharedActions: Pick<QueuedMessageRowProps, "onEdit" | "onRemove" | "onSendNow">;
   queuedMessages: readonly QueuedMessage[];
   handleEditQueuedMessage: (id: string) => void;
   handleRemoveQueuedMessage: (id: string) => void;
@@ -357,14 +364,19 @@ function renderQueueTrack(args: RenderQueueTrackArgs): ReactElement | null {
     args;
   if (queuedMessages.length === 0) return null;
   return (
-    <div className="flex max-h-[25dvh] flex-col gap-2 overflow-y-auto overscroll-contain">
+    <div
+      className={cn(
+        "flex min-h-0 shrink-[1000] flex-col gap-2 overflow-y-auto overscroll-contain",
+        args.compact ? "max-h-[min(25dvh,8.75rem)]" : "max-h-[min(25dvh,15rem)]",
+      )}
+    >
       {queuedMessages.map((item) => (
         <QueuedMessageRow
-          key={item.id}
+          key={item.shared ? "shared:" + item.id : "private:" + item.id}
           item={item}
-          onEdit={handleEditQueuedMessage}
-          onRemove={args.handleRemoveQueuedMessage}
-          onSendNow={handleSendQueuedNow}
+          onEdit={item.shared ? args.sharedActions.onEdit : handleEditQueuedMessage}
+          onRemove={item.shared ? args.sharedActions.onRemove : args.handleRemoveQueuedMessage}
+          onSendNow={item.shared ? args.sharedActions.onSendNow : handleSendQueuedNow}
           editLabel={editLabel}
           sendNowLabel={sendNowLabel}
         />
@@ -597,9 +609,27 @@ function QueuedMessageRow({
   const handleSendNow = useCallback(() => {
     onSendNow(item.id);
   }, [onSendNow, item.id]);
+  const disabled = item.pending || (item.shared && item.shared.state !== "queued");
   return (
-    <Item variant="muted" size="sm">
+    <Item
+      variant="muted"
+      size="sm"
+      className="shrink-0 flex-nowrap"
+      aria-busy={item.pending || item.shared?.state === "dispatching"}
+    >
       <ItemContent className="min-w-0">
+        {item.shared && (
+          <ItemDescription className="truncate">
+            {item.shared.author || item.shared.accountId}
+            {item.shared.attachmentCount > 0 &&
+              t("composer.attachments.queueFiles", { count: item.shared.attachmentCount })}
+          </ItemDescription>
+        )}
+        {item.shared?.state === "unknown" && (
+          <span role="alert" className="text-xs text-destructive">
+            {t("composer.attachments.deliveryUnknown")}
+          </span>
+        )}
         <ItemDescription className="line-clamp-2 text-foreground">{item.text}</ItemDescription>
         {item.providerSwitch && (
           <ItemDescription>
@@ -614,22 +644,34 @@ function QueuedMessageRow({
           variant="secondary"
           size="icon"
           type="button"
+          disabled={disabled || item.shared?.editable === false}
           onClick={handleEdit}
           aria-label={editLabel}
         >
           <Pencil size={ICON_SIZE.sm} />
         </Button>
         <Button
+          disabled={disabled || item.heldByHost}
+          size="icon"
+          type="button"
+          onClick={handleSendNow}
+          aria-label={sendNowLabel}
+        >
+          {item.pending || item.shared?.state === "dispatching" ? (
+            <Spinner />
+          ) : (
+            <ArrowUp size={ICON_SIZE.sm} />
+          )}
+        </Button>
+        <Button
           variant="ghost"
           size="icon"
           type="button"
+          disabled={disabled}
           onClick={handleRemove}
           aria-label={t("composer.attachments.removeQueuedMessage")}
         >
           <X size={ICON_SIZE.sm} />
-        </Button>
-        <Button size="icon" type="button" onClick={handleSendNow} aria-label={sendNowLabel}>
-          <ArrowUp size={ICON_SIZE.sm} />
         </Button>
       </ItemActions>
     </Item>
@@ -1182,11 +1224,17 @@ function ComposerContentImpl({
     if (!connection || !isConnected || !retries?.length || onSubmitMessage) return;
     let cancelled = false;
     const timers = new Set<ReturnType<typeof setTimeout>>();
-    const check = async (id: string, attempt = 0) => {
+    const check = async (item: FailedMessage, attempt = 0) => {
+      const { id } = item;
       try {
-        const status = await connection.agent.getMessageDelivery(agentId, id);
+        const { status, seq } = await connection.agent.getMessageReceipt(agentId, id);
         if (cancelled) return;
-        if (status === "accepted") return dismissRetry(id);
+        if (status === "accepted" && (!item.queueAdmission || seq != null)) return dismissRetry(id);
+        if (item.queueAdmission) {
+          if (attempt < 4)
+            timers.add(setTimeout(() => void check(item, attempt + 1), 500 * 2 ** attempt));
+          return;
+        }
         if (status === "unknown") {
           const recovery = pendingRecovery.current.get(id);
           pendingRecovery.current.delete(id);
@@ -1198,13 +1246,13 @@ function ComposerContentImpl({
             dismissRetry(id);
           }
         } else if (attempt < 4) {
-          timers.add(setTimeout(() => void check(id, attempt + 1), 500 * 2 ** attempt));
+          timers.add(setTimeout(() => void check(item, attempt + 1), 500 * 2 ** attempt));
         }
       } catch {
         // Keep the manual review item until this host reconnects.
       }
     };
-    for (const item of retries) if (!item.sending && item.error === null) void check(item.id);
+    for (const item of retries) if (!item.sending && item.error === null) void check(item);
     return () => {
       cancelled = true;
       for (const timer of timers) clearTimeout(timer);
@@ -1470,6 +1518,20 @@ function ComposerContentImpl({
   );
   const hasAgent = agentState.status !== null;
 
+  const {
+    container,
+    queue,
+    admit,
+    act,
+    refresh,
+    pending: queuePending,
+    error: queueError,
+    dismiss,
+  } = useSharedQueue(
+    serverId,
+    agentId,
+    hasAgent && isConnected && !onSubmitMessage && !readOnly ? (connection?.agent ?? null) : null,
+  );
   const queueWriter = useMemo<QueueWriter>(
     () => ({
       read: (id) => useSessionStore.getState().sessions[serverId]?.queuedMessages?.get(id) ?? [],
@@ -1481,16 +1543,19 @@ function ComposerContentImpl({
   const queueMessage = useCallback(
     (queuedMessage: string, queuedAttachments: ComposerAttachment[]) => {
       const providerSwitch = captureProviderSwitch(serverId, agentId);
-      const result = queueComposerMessage({
-        agentId,
-        providerSwitch,
-        text: queuedMessage,
-        attachments: queuedAttachments,
-        queue: queueWriter,
-      });
-      if (!result.queued) return;
-      if (providerSwitch) settleProviderSwitch(serverId, agentId, providerSwitch);
-
+      if (!providerSwitch && !onSubmitMessage) {
+        admit(queuedMessage, queuedAttachments);
+      } else {
+        const result = queueComposerMessage({
+          agentId,
+          providerSwitch,
+          text: queuedMessage,
+          attachments: queuedAttachments,
+          queue: queueWriter,
+        });
+        if (!result.queued) return;
+        if (providerSwitch) settleProviderSwitch(serverId, agentId, providerSwitch);
+      }
       replaceUserInput("");
       setSelectedAttachments([]);
       resetSuppression();
@@ -1500,6 +1565,8 @@ function ComposerContentImpl({
       agentId,
       serverId,
       clearSentAttachments,
+      admit,
+      onSubmitMessage,
       queueWriter,
       resetSuppression,
       setSelectedAttachments,
@@ -2182,17 +2249,94 @@ function ComposerContentImpl({
     [handleOpenAttachment, handleRemoveAttachment, isComposerLocked, selectedAttachments, t],
   );
 
+  const refreshQueue = useCallback(() => refresh.current(), [refresh]);
+  const resumeQueue = useCallback(() => {
+    if (queue) void act("", (agent) => agent.reopenAgentQueue(agentId, queue.revision));
+  }, [act, agentId, queue]);
+  const editShared = useCallback(
+    (id: string) => {
+      const unchanged = captureDraft?.();
+      void act(id, async (agent, current) => {
+        const row = await agent.withdrawQueuedMessage(agentId, id);
+        const restored = await restoreQueueAttachments(row);
+        if (!current() || unchanged?.() === false) {
+          setRetries((items) => [
+            ...items,
+            {
+              id: generateMessageId(),
+              message: row.text,
+              attachments: restored,
+              error: t("composer.attachments.withdrawn"),
+            },
+          ]);
+          return;
+        }
+        replaceUserInput(row.text);
+        setSelectedAttachments(restored);
+        focusInput();
+      });
+    },
+    [
+      act,
+      agentId,
+      captureDraft,
+      focusInput,
+      replaceUserInput,
+      setRetries,
+      setSelectedAttachments,
+      t,
+    ],
+  );
   const queueList = useMemo(
     () =>
       renderQueueTrack({
-        queuedMessages,
+        queuedMessages: [
+          ...(queue?.items ?? []).map((shared) => ({
+            id: shared.messageId,
+            text: shared.text,
+            attachments: [],
+            shared,
+            pending: queuePending.has(shared.messageId),
+            heldByHost: queue?.held,
+          })),
+          ...queuedMessages,
+        ],
+        compact: isCompactLayout,
         handleEditQueuedMessage,
         handleRemoveQueuedMessage,
         handleSendQueuedNow,
+        sharedActions: {
+          onEdit: editShared,
+          onRemove: (id) =>
+            void act(id, async (agent) => {
+              await agent.withdrawQueuedMessage(agentId, id);
+            }),
+          onSendNow: (id) =>
+            void act(id, async (agent) => {
+              await agent.promoteQueuedMessage(
+                agentId,
+                id,
+                appSettings.sendBehavior === "interrupt" ? "interrupt" : "steer",
+              );
+            }),
+        },
         editLabel: t("composer.attachments.editQueuedMessage"),
         sendNowLabel: t("composer.attachments.sendQueuedMessageNow"),
       }),
-    [handleEditQueuedMessage, handleRemoveQueuedMessage, handleSendQueuedNow, queuedMessages, t],
+    [
+      handleEditQueuedMessage,
+      handleRemoveQueuedMessage,
+      handleSendQueuedNow,
+      queuedMessages,
+      isCompactLayout,
+      queue,
+      act,
+      agentId,
+      appSettings.sendBehavior,
+      editShared,
+      queuePending,
+      t,
+    ],
   );
 
   const messageInputContainerRef = useRef<HTMLDivElement | null>(null);
@@ -2241,8 +2385,37 @@ function ComposerContentImpl({
       >
         <AttachmentLightbox source={lightboxSource} onClose={handleLightboxClose} />
         {/* Input area */}
-        <div className={inputAreaContainerClassName} style={INPUT_AREA_STYLE}>
+        <div ref={container} className={inputAreaContainerClassName} style={INPUT_AREA_STYLE}>
           <div className="flex w-full max-w-(--conversation-max-width) shrink flex-col gap-3">
+            {queue === null && (
+              <div role="alert" className="flex items-center gap-2 text-sm">
+                {t("composer.attachments.queueUnavailable")}
+                <Button size="sm" variant="outline" onClick={refreshQueue}>
+                  {t("common.actions.retry")}
+                </Button>
+              </div>
+            )}
+            {queueError && (
+              <div role="alert" className="flex items-center gap-2 text-sm">
+                {queueError}
+                <Button size="sm" variant="ghost" onClick={dismiss}>
+                  {t("common.actions.dismiss")}
+                </Button>
+              </div>
+            )}
+            {queue?.held && (
+              <div className="flex items-center justify-between gap-2 text-sm">
+                {t("composer.attachments.held")}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={queuePending.has("") || queue.items[0]?.state !== "queued"}
+                  onClick={resumeQueue}
+                >
+                  {t("composer.attachments.resume")}
+                </Button>
+              </div>
+            )}
             {queueList}
             {sendError && (
               <span role="alert" className="text-sm text-destructive">
@@ -2255,7 +2428,9 @@ function ComposerContentImpl({
                 <FailedMessageAlert
                   key={item.id}
                   item={item}
-                  disabled={isSubmitLoadingVisible || isAgentRunning}
+                  disabled={
+                    isSubmitLoadingVisible || isAgentRunning || item.queueAdmission === true
+                  }
                   onRetry={retryMessage}
                   onDismiss={dismissRetry}
                 />

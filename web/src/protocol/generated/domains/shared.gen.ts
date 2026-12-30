@@ -260,11 +260,6 @@ export interface ExternalResourceAttachmentMetadata {
   url: string;
 }
 
-export interface DirectorySyncRequest {
-  generation?: string;
-  afterSeq?: number;
-}
-
 export type AgentAttachment = ForgeChangeRequestAttachment | ForgeIssueAttachment | TextAttachment | ReviewAttachment | UploadedFileAttachment;
 
 export interface ForgeChangeRequestAttachment {
@@ -328,6 +323,11 @@ export interface UploadedFileAttachment {
   mimeType: string;
   size: number;
   path: string;
+}
+
+export interface DirectorySyncRequest {
+  generation?: string;
+  afterSeq?: number;
 }
 
 export interface CheckoutError {

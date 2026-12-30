@@ -161,6 +161,7 @@ func (s *Server) dispatchQueuedPrompt(ctx context.Context, id string) bool {
 	} else {
 		req.AgentID = id
 		req.MessageID = row.ID
+		req.ActiveTurnBehavior = row.Promotion
 		req.queued = attempt
 		_, err = s.commands().sendAgentMessage(ctx, req, "")
 	}
