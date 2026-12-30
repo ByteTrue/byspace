@@ -294,7 +294,20 @@ interface SendingSectionProps {
 
 function SendingSection({ settings, handleSendBehaviorChange }: SendingSectionProps) {
   const { t } = useTranslation();
+  const sendTrigger = useRef<HTMLButtonElement>(null);
   const sendBehaviorOptions = useMemo(() => getSendBehaviorOptions(t), [t]);
+  const handleSendMenuOpenChange = useCallback(
+    (open: boolean) => {
+      const trigger = sendTrigger.current;
+      if (!open || !trigger) return;
+      // Reserve one control height per choice so the menu won't flip over the shortcut.
+      const menuHeight = sendBehaviorOptions.length * trigger.offsetHeight;
+      if (trigger.getBoundingClientRect().bottom + menuHeight > window.innerHeight) {
+        trigger.scrollIntoView({ block: "center" });
+      }
+    },
+    [sendBehaviorOptions.length],
+  );
   const handleSendBehaviorValue = useCallback(
     (value: string) => {
       const option = sendBehaviorOptions.find((candidate) => candidate.value === value);
@@ -317,8 +330,13 @@ function SendingSection({ settings, handleSendBehaviorChange }: SendingSectionPr
               {t(sendBehaviorDescriptionKey)}
             </ItemDescription>
           </ItemContent>
-          <Select value={settings.sendBehavior} onValueChange={handleSendBehaviorValue}>
+          <Select
+            value={settings.sendBehavior}
+            onValueChange={handleSendBehaviorValue}
+            onOpenChange={handleSendMenuOpenChange}
+          >
             <SelectTrigger
+              ref={sendTrigger}
               aria-label={`${t("settings.general.defaultSend.label")}: ${selectedSendBehaviorLabel}`}
             >
               <SelectValue />

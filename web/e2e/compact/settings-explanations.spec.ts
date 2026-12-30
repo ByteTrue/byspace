@@ -35,6 +35,12 @@ test("Chat and Tools & skills show the complete consequence beside each control"
     await expect(send).toBeVisible();
     const shortcut = page.getByText(/Command\/Ctrl\+Enter queues\./);
     await expectReadable(shortcut, send);
+    // A short viewport can flip the menu above the trigger, over the shortcut.
+    await page.setViewportSize({ width: 390, height: 340 });
+    await page.addStyleTag({
+      content:
+        "[data-slot=item-description], [data-slot=item-title] { font-size: 18px !important }",
+    });
     await send.tap();
     const options = page.getByRole("listbox");
     await expect(options).toBeVisible();
@@ -42,7 +48,8 @@ test("Chat and Tools & skills show the complete consequence beside each control"
     const menuTop = await options.evaluate((list) => list.getBoundingClientRect().top);
     expect(menuTop).toBeGreaterThanOrEqual(hintBottom);
     await page.getByRole("option", { name: "Queue", exact: true }).tap();
-    await expectReadable(page.getByText(/Enter queues\./), send);
+    await expectReadable(page.getByText(/Command\/Ctrl\+Enter submits\.$/), send);
+    await page.setViewportSize({ width: 390, height: 844 });
     await goBackInSettings(page);
     await openSettingsHostSection(page, getServerId(), "tools");
     const cleanup = page.getByTestId("idle-runtime-cleanup-switch");
