@@ -31,7 +31,7 @@ const usage = `BySpace
   byspace provider login <id>               Sign in interactively with the installed CLI
   byspace usage [ls] [--agent <id>] [--refresh]
   byspace usage inspect <report-id> [--refresh]
-    Usage is opt-in. Set daemon.usage.sources to a JSON array of source IDs
+    Usage is opt-in. Set daemon.usage.sources to a JSON array of source or instance IDs
     and reload. Installed codex, omp, muse and agy use isolated BySpace profiles
     (IDs codex, omp, muse, antigravity). Remove an ID and reload to revoke.
   byspace schedule create <prompt> --provider <provider/model> --cron <expr> [--timezone <iana>] [--cwd <dir>] [--run-now] [--no-archive-on-finish]

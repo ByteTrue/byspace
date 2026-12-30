@@ -93,6 +93,12 @@ func (r *agentRun) accept(m codexMessage) bool {
 	}
 	var item result
 	switch m.Method {
+	case "account/rateLimits/updated":
+		if account := str(p["accountId"]); account != "" && (r.usageGrant == nil || r.usageGrant.accountID != account) {
+			return false
+		}
+		r.observeQuota("codex", DecodeUsageObservation("codex", p))
+		return false
 	case "item/agentMessage/delta", "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
 		if str(p["delta"]) == "" {
 			return false

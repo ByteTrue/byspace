@@ -171,6 +171,7 @@ func (a *access) patchProviders(patch result) (result, error) {
 	live.Current = doc
 	a.sessions.instances = saved
 	a.settings(live.ClientSettings())
+	a.configureUsage(live)
 	return result{"config": a.clientSettings}, nil
 }
 
