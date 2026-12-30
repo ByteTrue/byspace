@@ -1479,6 +1479,7 @@ export interface AgentClient {
     text: string,
     options?: Pick<SendMessageOptions, "images" | "attachments">,
   ): Promise<number>;
+  setChangeWatch(agentId: string, number: number, enabled: boolean): Promise<void>;
   listAgentQueue(agentId: string): Promise<CorrelatedResponsePayload<"agent.queue.list.response">>;
   reopenAgentQueue(agentId: string, revision: number): Promise<void>;
   getMessageDelivery(
@@ -4994,6 +4995,15 @@ class DaemonConnectionImpl
     if (payload.error) throw new Error(payload.error);
     if (payload.seq === null) throw new DeliveryUnconfirmedError("Missing queue receipt");
     return payload.seq;
+  }
+
+  async setChangeWatch(agentId: string, number: number, enabled: boolean) {
+    const payload = await this.sendCorrelatedSessionRequest({
+      message: { type: "agent.change_watch.set.request", agentId, number, enabled },
+      responseType: "agent.change_watch.set.response",
+    });
+    if (payload.agentId !== agentId) throw new Error("Unexpected change watch recipient");
+    if (payload.error) throw new Error(payload.error);
   }
 
   async listAgentQueue(agentId: string) {
@@ -8819,6 +8829,7 @@ function createAgentClient(connection: DaemonConnectionImpl): AgentClient {
     buildAgentForkContext: (...args) => connection.buildAgentForkContext(...args),
     getMessageReceipt: (...args) => connection.getMessageReceipt(...args),
     admitQueuedMessage: (...args) => connection.admitQueuedMessage(...args),
+    setChangeWatch: (...args) => connection.setChangeWatch(...args),
     listAgentQueue: (...args) => connection.listAgentQueue(...args),
     reopenAgentQueue: (...args) => connection.reopenAgentQueue(...args),
     getMessageDelivery: (...args) => connection.getMessageDelivery(...args),

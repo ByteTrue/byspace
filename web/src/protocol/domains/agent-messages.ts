@@ -193,6 +193,25 @@ export const FetchAgentRequestMessageSchema = z.object({
   agentId: z.string(),
 });
 
+export const SetChangeWatchRequestSchema = z
+  .object({
+    type: z.literal("agent.change_watch.set.request"),
+    requestId: z.string(),
+    agentId: z.string().min(1),
+    number: z.number().int().positive(),
+    enabled: z.boolean(),
+  })
+  .strict();
+
+export const SetChangeWatchResponseSchema = z.object({
+  type: z.literal("agent.change_watch.set.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const AdmitAgentQueueRequestSchema = z
   .object({
     type: z.literal("agent.queue.admit.request"),

@@ -1013,6 +1013,17 @@ export interface ClearAgentAttentionResponseMessagePayload {
   agents: Array<AgentSnapshotPayload>;
 }
 
+export interface SetChangeWatchResponse {
+  type: "agent.change_watch.set.response";
+  payload: SetChangeWatchResponsePayload;
+}
+
+export interface SetChangeWatchResponsePayload {
+  requestId: string;
+  agentId: string;
+  error: string | null;
+}
+
 export interface AdmitAgentQueueResponse {
   type: "agent.queue.admit.response";
   payload: AdmitAgentQueueResponsePayload;
@@ -1366,6 +1377,14 @@ export interface UpdateAgentRequestMessage {
   name?: string;
   labels?: Record<string, string>;
   requestId: string;
+}
+
+export interface SetChangeWatchRequest {
+  type: "agent.change_watch.set.request";
+  requestId: string;
+  agentId: string;
+  number: number;
+  enabled: boolean;
 }
 
 export interface AdmitAgentQueueRequest {
@@ -8002,6 +8021,49 @@ const __contract: __ProtocolContract = {
         },
       ],
     },
+    "SetChangeWatchResponse": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.change_watch.set.response",
+          },
+        },
+        {
+          "name": "payload",
+          "type": {
+            "kind": "ref",
+            "name": "SetChangeWatchResponsePayload",
+          },
+        },
+      ],
+    },
+    "SetChangeWatchResponsePayload": {
+      "kind": "object",
+      "fields": [
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "error",
+          "type": {
+            "kind": "string",
+          },
+          "nullable": true,
+        },
+      ],
+    },
     "AdmitAgentQueueResponse": {
       "kind": "object",
       "fields": [
@@ -9637,6 +9699,46 @@ const __contract: __ProtocolContract = {
           "name": "requestId",
           "type": {
             "kind": "string",
+          },
+        },
+      ],
+    },
+    "SetChangeWatchRequest": {
+      "kind": "object",
+      "unknownKeys": "strict",
+      "fields": [
+        {
+          "name": "type",
+          "type": {
+            "kind": "literal",
+            "value": "agent.change_watch.set.request",
+          },
+        },
+        {
+          "name": "requestId",
+          "type": {
+            "kind": "string",
+          },
+        },
+        {
+          "name": "agentId",
+          "type": {
+            "kind": "string",
+            "minLength": 1,
+          },
+        },
+        {
+          "name": "number",
+          "type": {
+            "kind": "number",
+            "integer": true,
+            "minimum": 1,
+          },
+        },
+        {
+          "name": "enabled",
+          "type": {
+            "kind": "boolean",
           },
         },
       ],
@@ -12448,6 +12550,7 @@ const __contract: __ProtocolContract = {
     "agent.delete.response": "AgentDeleteResponse",
     "agent.cancel.response": "CancelAgentResponseMessage",
     "agent.clear_attention.response": "ClearAgentAttentionResponseMessage",
+    "agent.change_watch.set.response": "SetChangeWatchResponse",
     "agent.queue.admit.response": "AdmitAgentQueueResponse",
     "agent.queue.list.response": "ListAgentQueueResponse",
     "agent.queue.reopen.response": "ReopenAgentQueueResponse",
@@ -12479,6 +12582,7 @@ const __contract: __ProtocolContract = {
     "agent.close_items.request": "CloseItemsRequestMessage",
     "agent.metadata.update.request": "AgentMetadataUpdateRequest",
     "agent.update.request": "UpdateAgentRequestMessage",
+    "agent.change_watch.set.request": "SetChangeWatchRequest",
     "agent.queue.admit.request": "AdmitAgentQueueRequest",
     "agent.queue.list.request": "ListAgentQueueRequest",
     "agent.queue.reopen.request": "ReopenAgentQueueRequest",
@@ -12819,6 +12923,16 @@ export const protocolSchemas = {
       return result.data;
     },
   },
+  "agent.change_watch.set.response": {
+    safeParse(input: unknown): ValidationResult<SetChangeWatchResponse> {
+      return __safeParse<SetChangeWatchResponse>(__contract, "agent.change_watch.set.response", input);
+    },
+    parse(input: unknown): SetChangeWatchResponse {
+      const result = __safeParse<SetChangeWatchResponse>(__contract, "agent.change_watch.set.response", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
   "agent.queue.admit.response": {
     safeParse(input: unknown): ValidationResult<AdmitAgentQueueResponse> {
       return __safeParse<AdmitAgentQueueResponse>(__contract, "agent.queue.admit.response", input);
@@ -13125,6 +13239,16 @@ export const protocolSchemas = {
     },
     parse(input: unknown): UpdateAgentRequestMessage {
       const result = __safeParse<UpdateAgentRequestMessage>(__contract, "agent.update.request", input);
+      if (!result.success) throw new ValidationError(result.error.issues);
+      return result.data;
+    },
+  },
+  "agent.change_watch.set.request": {
+    safeParse(input: unknown): ValidationResult<SetChangeWatchRequest> {
+      return __safeParse<SetChangeWatchRequest>(__contract, "agent.change_watch.set.request", input);
+    },
+    parse(input: unknown): SetChangeWatchRequest {
+      const result = __safeParse<SetChangeWatchRequest>(__contract, "agent.change_watch.set.request", input);
       if (!result.success) throw new ValidationError(result.error.issues);
       return result.data;
     },
