@@ -34,6 +34,9 @@ func removeManagedDirectory(home, id string) error {
 }
 func (d *directoryTx) archiveWarnings(w result) ([]result, error) {
 	warnings := []result{}
+	if w["workspaceKind"] == "worktree" {
+		return d.treeWarnings(w)
+	}
 	if w["projectId"] != nil {
 		return warnings, nil
 	}
@@ -93,6 +96,11 @@ func (d *directoryTx) archive(r directoryRequest) (result, error) {
 				d.disposeID = id
 			}
 		}
+		if w["workspaceKind"] == "worktree" {
+			if err = d.prepareTreeRemoval(w, r.Force); err != nil {
+				return nil, err
+			}
+		}
 		out["archivedAt"] = nowISO()
 		if err = d.storeWorkspace(w, out["archivedAt"]); err != nil {
 			return nil, err
@@ -130,6 +138,11 @@ func (d *directoryTx) archive(r directoryRequest) (result, error) {
 			} else if !isDir(path) {
 				action = "recreate_directory"
 			}
+		} else if w["workspaceKind"] == "worktree" {
+			action, err = d.recoverTree(w, false)
+			if err != nil {
+				action = ""
+			}
 		} else if !isDir(path) {
 			action = ""
 		}
@@ -143,9 +156,20 @@ func (d *directoryTx) archive(r directoryRequest) (result, error) {
 		return result{"state": state}, nil
 	}
 	out := result{"workspaceId": id, "accepted": false, "error": nil}
+	if w == nil && r.Type == "workspace.archive.undo.request" {
+		if _, e := d.loadWorkspace(id); e == nil {
+			out["accepted"] = true
+			return out, nil
+		}
+	}
 	if state["kind"] != "recoverable" {
 		out["error"] = state["message"]
 		return out, nil
+	}
+	if action == "restore" {
+		if _, err = d.recoverTree(w, true); err != nil {
+			return nil, err
+		}
 	}
 	if action == "recreate_directory" {
 		path := w["workspaceDirectory"].(string)
