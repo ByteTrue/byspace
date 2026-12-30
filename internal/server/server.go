@@ -243,10 +243,12 @@ func (mp *managedAgent) closeSession() error {
 }
 
 type downloadTokenEntry struct {
-	absPath   string
+	target    workspace.DownloadTarget
+	session   SessionContext
+	cwd, path string
 	fileName  string
 	mimeType  string
-	size      int64
+	timer     *time.Timer
 	expiresAt time.Time
 }
 

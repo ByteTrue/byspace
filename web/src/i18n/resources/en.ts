@@ -28,7 +28,7 @@ export const en = {
       starting: "Starting...",
       copied: "Copied",
       copiedLabel: "Copied {{label}}",
-      downloadComplete: "Download complete",
+      downloadHandedOff: "Sent to browser",
       downloadFailed: "Download failed",
     },
     errors: {

@@ -30,7 +30,7 @@ export const zhCN: TranslationResources = {
       starting: "正在开始...",
       copied: "已复制",
       copiedLabel: "已复制 {{label}}",
-      downloadComplete: "下载完成",
+      downloadHandedOff: "已交给浏览器",
       downloadFailed: "下载失败",
     },
     errors: {

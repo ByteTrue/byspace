@@ -597,3 +597,35 @@ test("ignores a late filter reply and reissues the current query after reconnect
   await expect(page.getByTestId("file-filter-row-newtarget.txt")).toBeVisible({ timeout: 30000 });
   await expect(field).toHaveValue("newtarget");
 });
+
+test("retries a download from Files and hands the exact binary to the browser", async ({
+  page,
+}) => {
+  const gate = await installDaemonWebSocketGate(page);
+  const name = "雪 report.bin";
+  const file = path.join(workspace.repoPath, name);
+  const bytes = Buffer.from([0, 255, 1, 128]);
+  await writeFile(file, bytes);
+  await gotoWorkspace(page, workspace.workspaceId);
+  await openFileExplorer(page);
+  gate.holdNextConnectionRequest("file.download_token.request");
+  await page
+    .getByTestId("file-explorer-tree-scroll")
+    .getByText(name, { exact: true })
+    .click({ button: "right" });
+  await page.getByTestId(/file-explorer-row-\d+-download$/).click();
+  await gate.waitForHeldConnectionRequest();
+  const toast = page.getByTestId("download-toast");
+  await expect(toast).toContainText("Starting...");
+  await rm(file);
+  gate.releaseHeldConnectionRequest();
+  await expect(toast).toContainText("Download failed");
+  await writeFile(file, bytes);
+  const pending = page.waitForEvent("download");
+  await toast.getByRole("button", { name: "Retry" }).click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toBe(name);
+  expect(await readFile(await download.path())).toEqual(bytes);
+  await expect(toast).toContainText("Sent to browser");
+  await gate.drop();
+});
