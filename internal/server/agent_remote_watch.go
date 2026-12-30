@@ -51,6 +51,9 @@ func (s *Server) handleReadAgentSubscription(ctx context.Context, sink frameSink
 }
 
 func (s *Server) remoteSenderAllowed(sender queueSender, caller *store.AgentRecord) bool {
+	if sender.Method == "agent_credential" {
+		return s.remoteMCPAllowed(sender, caller)
+	}
 	if sender.Scope != nil || sender.Method == "password" || !s.queueSenderAllowed(sender, caller) {
 		return false
 	}
@@ -69,8 +72,20 @@ func (s *Server) updateRemoteSubscription(ctx context.Context, session SessionCo
 		return false, errSubscriptionUnavailable
 	}
 	sender := queueSender{AccountID: p.AccountID(), CredentialID: p.CredentialID(), Method: p.AuthMethod(), Scope: p.Scope(), SessionID: sessionID, WorkspaceID: caller.WorkspaceID, Cwd: caller.Cwd}
+	change, err := s.commitRemoteSubscription(ctx, caller, sender, req, func() bool { return s.accessCurrent(session) })
+	return change.row.Remote != nil, err
+}
+
+type remoteChange struct {
+	row     store.AgentSubscription
+	probe   remoteResult
+	removed bool
+}
+
+func (s *Server) commitRemoteSubscription(ctx context.Context, caller *store.AgentRecord, sender queueSender, req protocoldto.UpdateAgentSubscriptionRequest, authorized func() bool) (remoteChange, error) {
+	var change remoteChange
 	if !s.remoteSenderAllowed(sender, caller) {
-		return false, errSubscriptionUnavailable
+		return remoteChange{}, errSubscriptionUnavailable
 	}
 	server := *req.TargetServerId
 	row := store.AgentSubscription{Caller: caller.ID, CallerCreated: caller.CreatedAt, Target: req.TargetAgentId, Remote: &store.RemoteSubscription{ID: newClientSubscriptionID(), ServerID: server}}
@@ -81,23 +96,24 @@ func (s *Server) updateRemoteSubscription(ctx context.Context, session SessionCo
 		defer cancel()
 		route, err := s.openReportRoute(probe, row, sender)
 		if err != nil {
-			return false, errSubscriptionUnavailable
+			return remoteChange{}, errSubscriptionUnavailable
 		}
 		row.Remote.Registration = route.handle.registrationID
 		result, err := route.read(probe, row.Target, nil)
 		route.handle.closeLocal()
 		if err != nil {
-			return false, errSubscriptionUnavailable
+			return remoteChange{}, errSubscriptionUnavailable
 		}
 		row.TargetCreated = result.CreatedAt
 		row.LastTurn = result.Turn
 		row.Remote.Busy = result.Busy
+		change.probe = result
 	}
 	defer s.beginSubscriptionCommit()()
 	rows, err := s.store.AgentSubscriptions()
 	current := s.subscriptionAgent(caller.ID)
-	if err != nil || ctx.Err() != nil || current == nil || current.CreatedAt != caller.CreatedAt || !s.accessCurrent(session) || !s.remoteSenderAllowed(sender, current) {
-		return false, errSubscriptionUnavailable
+	if err != nil || ctx.Err() != nil || current == nil || current.CreatedAt != caller.CreatedAt || !authorized() || !s.remoteSenderAllowed(sender, current) {
+		return remoteChange{}, errSubscriptionUnavailable
 	}
 	i := slices.IndexFunc(rows, func(r store.AgentSubscription) bool {
 		return r.Remote != nil && r.Remote.ServerID == server && r.Target == row.Target && r.Caller == row.Caller
@@ -107,42 +123,52 @@ func (s *Server) updateRemoteSubscription(ctx context.Context, session SessionCo
 		old := rows[i]
 		var owner queueSender
 		if old.CallerCreated != caller.CreatedAt || json.Unmarshal(old.Authority, &owner) != nil || owner.AccountID != sender.AccountID {
-			return false, errSubscriptionUnavailable
+			return remoteChange{}, errSubscriptionUnavailable
+		}
+		if sender.Method == "agent_credential" {
+			if owner.Method != sender.Method || owner.CredentialID != sender.CredentialID || !s.remoteSenderAllowed(owner, caller) {
+				return remoteChange{}, errSubscriptionUnavailable
+			}
+			if req.Action == "add" && (old.Remote.Registration != row.Remote.Registration || old.TargetCreated != row.TargetCreated) {
+				return remoteChange{}, errSubscriptionUnavailable
+			}
 		}
 		if req.Action != "remove" && s.remoteSenderAllowed(owner, caller) {
 			_, problem := s.connectedHosts.reportConnection(server, old.Remote.Registration)
 			if problem != errSubscriptionUnavailable {
-				return true, nil
+				change.row = old
+				return change, nil
 			}
 		}
 		removed = old.Remote.ID
 		rows = slices.Delete(rows, i, i+1)
 	} else if req.Action != "add" {
-		return false, nil
+		return remoteChange{}, nil
 	}
 	if req.Action == "add" {
 		// Keep the per-caller Host route budget even across reconnects.
 		active := 0
 		for _, existing := range rows {
 			var owner queueSender
-			if existing.Remote != nil && json.Unmarshal(existing.Authority, &owner) == nil && owner.SessionID == sessionID {
+			if existing.Remote != nil && json.Unmarshal(existing.Authority, &owner) == nil && owner.SessionID == sender.SessionID {
 				active++
 			}
 		}
 		if active >= 32 {
-			return false, errSubscriptionUnavailable
+			return remoteChange{}, errSubscriptionUnavailable
 		}
 		if _, err := s.connectedHosts.reportConnection(server, row.Remote.Registration); err != nil {
-			return false, errSubscriptionUnavailable
+			return remoteChange{}, errSubscriptionUnavailable
 		}
+		row.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		row.Authority, err = json.Marshal(sender)
 		if err != nil {
-			return false, errSubscriptionUnavailable
+			return remoteChange{}, errSubscriptionUnavailable
 		}
 		rows = append(rows, row)
 	}
 	if err := s.store.SaveAgentSubscriptions(rows); err != nil {
-		return false, errSubscriptionUnavailable
+		return remoteChange{}, errSubscriptionUnavailable
 	}
 	if removed != "" {
 		s.stopRemoteWatch(removed)
@@ -150,7 +176,11 @@ func (s *Server) updateRemoteSubscription(ctx context.Context, session SessionCo
 	if req.Action == "add" {
 		s.startRemoteWatch(row)
 	}
-	return req.Action == "add", nil
+	if req.Action == "add" {
+		change.row = row
+	}
+	change.removed = removed != ""
+	return change, nil
 }
 
 // The subscription and cursor live on the requester. The target never

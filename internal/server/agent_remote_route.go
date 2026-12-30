@@ -31,10 +31,16 @@ func (r *connectedHosts) reportConnection(server, registration string) (*hostLin
 	if r.closed {
 		return nil, errReportOffline
 	}
-	for _, row := range r.rows {
-		if row.ServerID == nil || *row.ServerID != server || registration != "" && row.RegistrationID != registration {
-			continue
+	var row *storedConnectedHost
+	for _, candidate := range r.rows {
+		if candidate.ServerID != nil && *candidate.ServerID == server {
+			if row != nil {
+				return nil, errSubscriptionUnavailable
+			}
+			row = candidate
 		}
+	}
+	if row != nil && (registration == "" || row.RegistrationID == registration) {
 		if row.Status == "error" {
 			return nil, errSubscriptionUnavailable
 		}
