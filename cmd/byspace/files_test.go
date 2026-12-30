@@ -221,3 +221,71 @@ func TestExplorerIconAndPermissions(t *testing.T) {
 		}
 	}
 }
+func TestExplorerImageHistory(t *testing.T) {
+	f, addr := codexFixture(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	second, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	png := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+	req := record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}, "idempotencyKey": "image", "agent": record{"config": record{"provider": "codex", "cwd": ""}, "initialPrompt": "check image", "images": []record{{"data": png, "mimeType": "image/png"}}}}
+	created := rpc(t, c, req, "workspace.create.response")
+	agent := created["agent"].(record)
+	if agent["lastError"] != "Image received" {
+		t.Fatal(agent)
+	}
+	timeline := rpc(t, c, record{"type": "fetch_agent_timeline_request", "agentId": agent["id"]}, "fetch_agent_timeline_response")
+	img := timeline["entries"].([]any)[0].(record)["item"].(record)["images"].([]any)[0].(record)
+	name := img["path"].(string)
+	read := record{"type": "file_explorer_request", "mode": "file", "cwd": filepath.VolumeName(name) + "/", "path": name}
+	if out := rpc(t, second, read, "file_explorer_response"); out["error"] == nil {
+		t.Fatal(out)
+	}
+	out := rpc(t, c, read, "file_explorer_response")
+	if out["error"] != nil || out["file"].(record)["content"] != png {
+		t.Fatal(out)
+	}
+}
+
+func TestExplorerWriteLimit(t *testing.T) {
+	f, addr := startPrivate(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	root := t.TempDir()
+	rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}}, "workspace.create.response")
+	if e := os.WriteFile(filepath.Join(root, "note"), []byte("start"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	file := rpc(t, c, record{"type": "file_explorer_request", "cwd": root, "path": "note", "mode": "file"}, "file_explorer_response")["file"].(record)
+	req := record{"type": "fs.file.write.request", "cwd": root, "path": "note", "expectedModifiedAt": file["modifiedAt"], "expectedRevision": file["revision"], "content": strings.Repeat("z", 1<<20+1)}
+	if out := rpc(t, c, req, "fs.file.write.response")["result"].(record); out["error"] != "File is too large to edit" {
+		t.Fatal(out)
+	}
+	req["content"] = strings.Repeat("z", 1<<20)
+	if out := rpc(t, c, req, "fs.file.write.response")["result"].(record); out["status"] != "written" {
+		t.Fatal(out)
+	}
+}
+
+func TestExplorerTrackedRename(t *testing.T) {
+	f := newWorktreeFixture(t)
+	f.create(record{"kind": "directory", "path": f.root})
+	out := rpc(t, f.c, record{"type": "fs.entry.rename.request", "cwd": f.root, "path": "app/example.txt", "name": "renamed.txt"}, "fs.entry.rename.response")
+	if out["success"] != true || f.git("ls-files") != "app/renamed.txt" {
+		t.Fatal(out)
+	}
+}
+
+func TestExplorerLinkedOutside(t *testing.T) {
+	f, addr := startPrivate(t)
+	c, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	root := t.TempDir()
+	rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "directory", "path": root}}, "workspace.create.response")
+	other := filepath.Join(t.TempDir(), "other")
+	if e := os.WriteFile(other, []byte("unselected"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Link(other, filepath.Join(root, "linked")); e != nil {
+		t.Skip(e)
+	}
+	if got := rpc(t, c, record{"type": "file_explorer_request", "cwd": root, "path": "linked", "mode": "file"}, "file_explorer_response"); got["error"] == nil {
+		t.Fatal("linked data exposed")
+	}
+}

@@ -36,7 +36,7 @@ func describeFile(root *os.Root, r fileRequest) (result, error) {
 		v, _, e := readEntry(root, r.Path, 1<<20)
 		return v, e
 	}
-	f, e := root.Open(r.Path)
+	f, e := openRegular(root, r.Path)
 	if e != nil {
 		return nil, e
 	}
@@ -53,12 +53,15 @@ func (a *access) openDownload(p *peer, d download) (*os.File, result, error) {
 	if !a.peers[p] || !a.caller(p).can("workspace.read") {
 		return nil, nil, denied
 	}
-	root, e := a.fileRoot(d.request.Cwd)
+	root, e := a.readRoot(p, &d.request)
 	if e != nil {
 		return nil, nil, e
 	}
 	defer root.Close()
-	f, e := root.Open(d.request.Path)
+	if _, err := safeEntry(root, d.request.Path); err != nil {
+		return nil, nil, err
+	}
+	f, e := openRegular(root, d.request.Path)
 	if e != nil {
 		return nil, nil, e
 	}

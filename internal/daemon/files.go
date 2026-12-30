@@ -17,6 +17,7 @@ import (
 )
 
 type fileRequest struct {
+	uploadID                                                              string
 	Name, ParentPath, Kind                                                string
 	FileName, MimeType, ModifiedAt                                        string
 	Size                                                                  int64
@@ -136,7 +137,7 @@ func readEntry(root *os.Root, name string, limit int64) (result, []byte, error) 
 	if st.Size() > limit {
 		return nil, nil, tooLarge
 	}
-	f, e := root.Open(name)
+	f, e := openRegular(root, name)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -174,6 +175,15 @@ func (a *access) fileFrame(p *peer, raw []byte) bool {
 		p.emit("rpc_error", result{"requestId": r.RequestID, "requestType": r.Type, "error": "Permission denied", "code": "permission_denied"})
 		return true
 	}
+	if filepath.IsAbs(r.Path) {
+		if r.Type == "file_explorer_request" && r.Mode == "file" && filepath.Clean(r.Cwd) == filepath.VolumeName(r.Path)+string(filepath.Separator) && insideDir(filepath.Join(a.home, "uploads"), r.Path) {
+			r.uploadID = filepath.Base(filepath.Dir(r.Path))
+		} else if rel, e := filepath.Rel(r.Cwd, r.Path); e == nil && filepath.IsLocal(rel) {
+			r.Path = filepath.ToSlash(rel)
+		}
+	} else {
+		r.Path = filepath.ToSlash(r.Path)
+	}
 	if strings.HasPrefix(r.Type, "fs.entry.") {
 		a.mutateEntry(p, r)
 		return true
@@ -194,7 +204,7 @@ func (a *access) fileFrame(p *peer, raw []byte) bool {
 		return true
 	}
 	out := result{"requestId": r.RequestID, "cwd": r.Cwd, "path": r.Path, "mode": r.Mode, "file": nil, "directory": nil, "error": nil}
-	root, e := a.fileRoot(r.Cwd)
+	root, e := a.readRoot(p, &r)
 	if e == nil {
 		defer root.Close()
 		if r.Mode == "file" && r.AcceptBinary && len(r.RequestID) <= 255 {
@@ -236,4 +246,19 @@ func (a *access) fileFrame(p *peer, raw []byte) bool {
 	}
 	p.emit("file_explorer_response", out)
 	return true
+}
+
+// os.Root enforces path containment, but a hard link may also name a
+// file outside the selected tree. Check the open handle before reading.
+func openRegular(root *os.Root, name string) (*os.File, error) {
+	f, e := root.Open(name)
+	if e != nil {
+		return nil, e
+	}
+	st, e := f.Stat()
+	if e != nil || !st.Mode().IsRegular() || !singleFileLink(f, st) {
+		f.Close()
+		return nil, outsideWorkspace
+	}
+	return f, nil
 }

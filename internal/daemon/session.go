@@ -230,7 +230,7 @@ func (a *access) serve(p *peer) {
 	}()
 	go p.write(done)
 	ws := p.ws
-	ws.SetReadLimit(2 * sessionLimit)
+	ws.SetReadLimit(editFrameLimit * 3 / 2)
 	renew := func(string) error { return ws.SetReadDeadline(time.Now().Add(65 * time.Second)) }
 	ws.SetPongHandler(renew)
 	for {

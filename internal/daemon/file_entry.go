@@ -86,8 +86,23 @@ func changeEntry(root *os.Root, r fileRequest) (string, error) {
 		return "", root.RemoveAll(r.Path)
 	case "fs.entry.rename.request":
 		dest := path.Join(path.Dir(r.Path), name)
+		if dest == r.Path {
+			return dest, nil
+		}
 		if _, e := root.Lstat(dest); !errors.Is(e, os.ErrNotExist) {
 			return "", os.ErrExist
+		}
+		if repo, e := repository(r.Cwd); e == nil && insideDir(repo, r.Cwd) {
+			tracked, e := localGit(r.Cwd, "", "ls-files", "-z", "--", ":(literal)"+r.Path)
+			if e != nil {
+				return "", errors.New("Unable to check tracked path")
+			}
+			if tracked != "" {
+				if _, e := localGit(r.Cwd, "", "mv", "--", r.Path, dest); e != nil {
+					return "", errors.New("Unable to rename tracked path")
+				}
+				return dest, nil
+			}
 		}
 		return dest, root.Rename(r.Path, dest)
 	default:
@@ -129,7 +144,7 @@ func duplicateEntry(root *os.Root, src, dest string) error {
 			}
 			return e
 		}
-		in, e := root.Open(name)
+		in, e := openRegular(root, name)
 		if e != nil {
 			return e
 		}

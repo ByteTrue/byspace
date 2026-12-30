@@ -41,7 +41,7 @@ func (a *access) prepareAttachments(p *peer, workspace string, items, images []r
 		name := "image." + strings.TrimPrefix(mime, "image/")
 		id := "upload_" + newAgentID()
 		dir := filepath.Join(a.home, "uploads", id)
-		if os.MkdirAll(dir, 0700) != nil {
+		if safeTreeParent(filepath.Dir(dir), true) != nil || os.Mkdir(dir, 0700) != nil {
 			return nil, false
 		}
 		file := filepath.Join(dir, name)
@@ -106,7 +106,7 @@ func sameUpload(name string, digest []byte, image bool) bool {
 	}
 	defer f.Close()
 	st, e := f.Stat()
-	if e != nil || !st.Mode().IsRegular() || image && st.Size() > 50<<20 {
+	if e != nil || !st.Mode().IsRegular() || !singleFileLink(f, st) || image && st.Size() > 50<<20 {
 		return false
 	}
 	if image {
@@ -155,4 +155,26 @@ func promptBlocks(text string, attachments []result) []result {
 		}
 	}
 	return blocks
+}
+
+// History previews use a filesystem-root cwd and the absolute upload path.
+// Resolve only a registered device-owned file, never the requested root.
+func (a *access) readRoot(p *peer, r *fileRequest) (*os.Root, error) {
+	if r.uploadID == "" {
+		return a.fileRoot(r.Cwd)
+	}
+	var raw, digest []byte
+	if a.db.QueryRow("SELECT descriptor,digest FROM uploads u WHERE id=? AND owner=? AND device=? AND (workspace IS NULL OR EXISTS (SELECT 1 FROM workspaces WHERE id=u.workspace AND archived IS NULL))", r.uploadID, p.account, p.credential).Scan(&raw, &digest) != nil {
+		return nil, outsideWorkspace
+	}
+	var item result
+	if json.Unmarshal(raw, &item) != nil {
+		return nil, outsideWorkspace
+	}
+	name := str(item["path"])
+	if r.Path != name && r.Path != filepath.Base(name) || !sameUpload(name, digest, false) {
+		return nil, outsideWorkspace
+	}
+	r.Path = filepath.Base(name)
+	return os.OpenRoot(filepath.Dir(name))
 }
