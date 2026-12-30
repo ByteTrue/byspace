@@ -67,6 +67,42 @@ func waitOutput(t *testing.T, s *Session, needle string) {
 	t.Fatalf("missing %q", needle)
 }
 
+func TestWorkerRequiresVerifiedSuccessorBeforeHandoff(t *testing.T) {
+	dir := t.TempDir()
+	next, lock := electFixture(t, dir)
+	path := filepath.Join(dir, "prior")
+	if err := os.WriteFile(path, []byte("prior image"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := NewWorkers(dir, path, "prior", lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.exe = next.exe
+	if ok, err := a.PrepareSuccessor("", ""); ok || err != nil {
+		t.Fatal("unverified replacement", err)
+	}
+	if ok, err := a.PrepareSuccessor(next.build.Version, a.build.Digest); ok || !errors.Is(err, errFence) {
+		t.Fatal("substituted binary", err)
+	}
+	if ok, err := a.PrepareSuccessor("wrong-version", next.build.Digest); ok || err != nil {
+		t.Fatal("mismatched version", err)
+	}
+	if ok, err := a.PrepareSuccessor(next.build.Version, next.build.Digest); !ok || err != nil {
+		t.Fatal("verified successor refused", err)
+	}
+	if a.SameImage() || a.target != next.build {
+		t.Fatal("successor changed the running identity")
+	}
+	if _, err := a.Start(StartOptions{ID: "unexpected", Cwd: dir}); !errors.Is(err, errFence) {
+		t.Fatal("started via replacement path", err)
+	}
+	a.exe = path
+	if err := a.Commit(nil); !errors.Is(err, errFence) {
+		t.Fatal("target changed after preflight", err)
+	}
+}
+
 func TestWorkerSealRejectsStaleInputAndStopCancelsPendingGrant(t *testing.T) {
 	dir := t.TempDir()
 	a, _ := electFixture(t, dir)
@@ -246,7 +282,7 @@ func TestWorkerOutputEvictionResetsScreenAndKeepsInput(t *testing.T) {
 func TestWorkerLostReplyPinsOneClaimAndRejectsStaleGrant(t *testing.T) {
 	a, _ := electFixture(t, t.TempDir())
 	id := identity{Home: a.dir, Cwd: a.dir, Host: a.host, Principal: a.user, ID: "lost-ack", Nonce: rand.Text(), PID: a.owner.PID, Birth: a.owner.Birth}
-	g := grant{Session: id, Previous: a.owner, Target: a.build, Epoch: 1, Secret: rand.Text(), Cleanup: rand.Text()}
+	g := grant{Session: id, Previous: a.owner, Origin: a.build, Target: a.build, Epoch: 1, Secret: rand.Text(), Cleanup: rand.Text()}
 	ln, err := workerListen(id)
 	if err != nil {
 		t.Fatal(err)
@@ -293,6 +329,8 @@ func TestWorkerLostReplyPinsOneClaimAndRejectsStaleGrant(t *testing.T) {
 		func(p *proof) { p.Claim = rand.Text() },
 		func(p *proof) { p.Epoch++ },
 		func(p *proof) { p.Build.Protocol = "incompatible" },
+		func(p *proof) { p.Build.Digest = "wrong image" },
+		func(p *proof) { p.Build.Version = "wrong version" },
 		func(p *proof) { p.Owner.Started = "obsolete" },
 	} {
 		q := p

@@ -330,7 +330,7 @@ func TestDaemonUpdateInstallRefusesAnOlderRelease(t *testing.T) {
 }
 
 func TestDaemonUpdateOnlyOffersAndInstallsReleasesNewerThanThePendingInstall(t *testing.T) {
-	startUpdateFeed(t, "0.38.0", []byte("binary-0.38.0"))
+	firstFeed := startUpdateFeed(t, "0.38.0", []byte("binary-0.38.0"))
 	srv, executable := newUpdateTestDaemon(t, "0.36.0")
 	ctx, ws := dialUpdateSession(t, srv)
 
@@ -355,14 +355,20 @@ func TestDaemonUpdateOnlyOffersAndInstallsReleasesNewerThanThePendingInstall(t *
 		t.Errorf("a downgrade replaced the executable with %q", body)
 	}
 
-	startUpdateFeed(t, "0.39.0", []byte("binary-0.39.0"))
+	newFeed := startUpdateFeed(t, "0.39.0", []byte("binary-0.39.0"))
 	check, _ = requestUpdate(t, ctx, ws, "daemon.update.check.request", "daemon.update.check.response", "req_check_newer")
 	if state := updateStateOf(t, check); state["latestVersion"] != "0.39.0" || state["updateAvailable"] != true {
 		t.Fatalf("a newer release was not offered: %+v", state)
 	}
+	if version, digest := srv.update.installedImage(); version != firstFeed.version || digest != firstFeed.checksum {
+		t.Fatal("check-only or refused update changed the verified successor")
+	}
 	newer, _ := requestUpdate(t, ctx, ws, "daemon.update.install.request", "daemon.update.install.response", "req_newer")
 	if state := updateStateOf(t, newer); newer["installed"] != true || state["installedVersion"] != "0.39.0" || state["pendingRestart"] != true {
 		t.Fatalf("the newer release did not supersede the pending install: %+v", newer)
+	}
+	if version, digest := srv.update.installedImage(); version != newFeed.version || digest != newFeed.checksum {
+		t.Fatal("successful install did not supersede the verified successor")
 	}
 	if body := executableContents(t, executable); body != "binary-0.39.0" {
 		t.Fatalf("the newer install left the executable at %q", body)
