@@ -2,6 +2,12 @@ name: BySpace Docker verification
 
 on:
   workflow_dispatch:
+    inputs:
+      full_acceptance:
+        description: Also run BySpace desktop and mobile integration checks on this ref
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -32,3 +38,7 @@ jobs:
       - run: go generate ./internal/web
       - run: docker/build.sh
       - run: node docker/smoke.mjs
+
+  acceptance:
+    if: ${{ inputs.full_acceptance }}
+    uses: ./.github/workflows/byspace.yml
