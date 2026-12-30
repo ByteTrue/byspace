@@ -61,7 +61,10 @@ export function startSubscription(input: StartPushNotificationsInput): () => voi
     }
     lastRegisteredSignature = signature;
     if (supportsPreferences) {
-      input.client.registerPushToken(token, preferences);
+      input.client.registerPushToken(token, {
+        ...preferences,
+        plugins: { enabled: false, muted: [] },
+      });
     } else {
       input.client.registerPushToken(token);
     }

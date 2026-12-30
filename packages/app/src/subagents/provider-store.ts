@@ -3,7 +3,7 @@ import type {
   ProviderSubagentDescriptorPayload,
   SessionOutboundMessage,
 } from "@getpaseo/protocol/messages";
-import { DaemonConnectionError, type DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { DaemonConnectionError, type DaemonClient } from "@byspace/client/internal/daemon-client";
 import { create } from "zustand";
 import {
   getProviderSubagentDescriptor,

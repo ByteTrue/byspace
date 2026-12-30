@@ -1,6 +1,3 @@
-import { pluginComposersSource } from "./composer-items/source";
-import { getPluginClientApi } from "./client-state/api";
-import { callPluginRpc } from "@getpaseo/plugin/client/host";
 import type {
   PluginAgentCommandContext,
   PluginCommandCapabilities,
@@ -11,7 +8,6 @@ import type {
 import type { PluginClientStateSource } from "@getpaseo/plugin/client/host";
 import { resolvePluginPanelOpenLocation } from "./workspace-panels/locations";
 import { buildPluginPanelTarget } from "./workspace-panels/resolution";
-import { parsePluginOpenScreenInput } from "./surface-contribution";
 import type { InstalledPlugin } from "./types";
 import { pluginWorkspaceLayoutSource } from "./workspace-layout";
 
@@ -72,26 +68,10 @@ export function openPluginPanelFromLegacyCommand(input: {
 }
 
 export function createPluginCapabilities(
-  plugin: InstalledPlugin,
-  navigation: PluginNavigation,
+  _plugin: InstalledPlugin,
+  _navigation: PluginNavigation,
 ): PluginCommandCapabilities {
-  function openScreen(input: unknown) {
-    const { screenId, params } = parsePluginOpenScreenInput(plugin, input);
-    navigation.openSurface(plugin.id, screenId, params);
-  }
-  return {
-    paseo: getPluginClientApi(plugin).paseo,
-    rpc: (contract, input) => callPluginRpc(contract, plugin.invoke, input),
-    openSettings(screenId) {
-      if (!plugin.settingsScreens.some((screen) => screen.id === screenId))
-        throw new Error(`Plugin settings screen is unavailable: ${screenId}`);
-      navigation.openSettings(plugin.id, screenId);
-    },
-    openScreen,
-    composers: (selector) => pluginComposersSource(plugin).resolve(selector),
-    // COMPAT(pluginSidebarAliases): added in v0.11.0, remove after 2027-03-29
-    openSurface: (screenId) => openScreen({ screenId }),
-  };
+  throw new Error("This client does not run plugin commands.");
 }
 
 export function createPluginAgentActionContext(input: {

@@ -4,7 +4,6 @@ import { PluginSidebarItem } from "@/plugins/sidebar-items";
 import type { PluginSidebarNavItem } from "@/sidebar-nav";
 import { useTranslation } from "react-i18next";
 import Archive from "lucide-react-native/icons/archive";
-import Blocks from "lucide-react-native/icons/blocks";
 import CircleHelp from "lucide-react-native/icons/circle-question-mark";
 import FolderPlus from "lucide-react-native/icons/folder-plus";
 import Plus from "lucide-react-native/icons/plus";
@@ -39,7 +38,6 @@ const ThemedUsageIcon = withUnistyles(lucideIcon(builtinSidebarNavIcon("usage"))
 const ThemedServer = withUnistyles(Server);
 const ThemedSchedulesIcon = withUnistyles(lucideIcon(builtinSidebarNavIcon("schedules")));
 const ThemedArchive = withUnistyles(Archive);
-const ThemedBlocks = withUnistyles(Blocks);
 const ThemedCircleHelp = withUnistyles(CircleHelp);
 const ThemedSettings = withUnistyles(Settings);
 const ThemedPlus = withUnistyles(Plus);
@@ -48,7 +46,6 @@ const usageLeading = <ThemedUsageIcon size={ICON_SIZE.sm} uniProps={mutedIconMap
 const hostsLeading = <ThemedServer size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
 const schedulesLeading = <ThemedSchedulesIcon size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
 const archivedLeading = <ThemedArchive size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
-const pluginsLeading = <ThemedBlocks size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
 const helpLeading = <ThemedCircleHelp size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
 const settingsLeading = <ThemedSettings size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
 const addHostLeading = <ThemedPlus size={ICON_SIZE.sm} uniProps={mutedIconMapping} />;
@@ -68,14 +65,12 @@ export interface SidebarFooterOverflowMenuProps {
     addProject: string;
     archived: string;
     hosts: string;
-    plugins: string;
     schedules: string;
     settings: string;
     usage: string;
   };
   onAddProject: () => void;
   onArchived: () => void;
-  onPlugins: () => void;
   onSchedules: () => void;
   onSettings: () => void;
   onAddHost: () => void;
@@ -94,7 +89,6 @@ export function SidebarFooterOverflowMenu({
   labels,
   onAddProject,
   onArchived,
-  onPlugins,
   onSchedules,
   onSettings,
   onAddHost,
@@ -109,8 +103,8 @@ export function SidebarFooterOverflowMenu({
     onBeforePluginNavigate?.();
   }, [onBeforePluginNavigate]);
   const openUsage = useOpenSidebarUsage();
-  const newAgentKeys = useShortcutKeys("paseo.project.open");
-  const settingsKeys = useShortcutKeys("paseo.settings.toggle");
+  const newAgentKeys = useShortcutKeys("byspace.project.open");
+  const settingsKeys = useShortcutKeys("byspace.settings.toggle");
   const helpLabel = t("sidebar.help.trigger");
   const addProjectTrailing = useMemo(
     () => (newAgentKeys ? <Shortcut chord={newAgentKeys} /> : null),
@@ -198,17 +192,6 @@ export function SidebarFooterOverflowMenu({
             onSelect={onArchived}
           >
             {labels.archived}
-          </DropdownMenuItem>
-        );
-      case "plugins":
-        return (
-          <DropdownMenuItem
-            key={action}
-            testID="sidebar-plugins"
-            leading={pluginsLeading}
-            onSelect={onPlugins}
-          >
-            {labels.plugins}
           </DropdownMenuItem>
         );
       case "help":

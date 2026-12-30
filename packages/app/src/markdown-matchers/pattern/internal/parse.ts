@@ -26,7 +26,7 @@ const FLAG_PROBLEMS: Record<string, string> = {
   s: '"." is not supported, so it has no effect',
   u: "\\d, \\w and \\b always match ASCII only, on every platform",
   v: "\\d, \\w and \\b always match ASCII only, on every platform",
-  y: "Paseo decides where matching starts",
+  y: "BySpace decides where matching starts",
 };
 
 const UNSUPPORTED_SYNTAX: Record<string, string> = {

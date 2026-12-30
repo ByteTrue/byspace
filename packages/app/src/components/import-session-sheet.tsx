@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import type {
   DaemonClient,
   FetchRecentProviderSessionEntry,
-} from "@getpaseo/client/internal/daemon-client";
+} from "@byspace/client/internal/daemon-client";
 import type { AgentProvider } from "@getpaseo/protocol/agent-types";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
 import Inbox from "lucide-react-native/icons/inbox";

@@ -152,7 +152,7 @@ export function createNodeSqliteDriver(): NodeSqliteDriver {
  * connection for synchronous reads alongside in-flight write transactions.
  */
 export function createWalNodeSqliteDriver(): WalNodeSqliteDriver {
-  const dir = mkdtempSync(join(tmpdir(), "paseo-replica-wal-"));
+  const dir = mkdtempSync(join(tmpdir(), "byspace-replica-wal-"));
   const filePath = join(dir, "replica.db");
   const handles = new Set<DatabaseSync>();
 

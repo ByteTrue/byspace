@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { IsolatedHostDaemon } from "./isolated-host-daemon";
 import type { OutdatedDaemon } from "./daemon-update";
 import { DAEMONLESS_DESKTOP_SETTINGS } from "./desktop-settings";
@@ -56,7 +56,7 @@ export async function prepareLocalPairingHost(
         events: { on: async () => () => undefined },
         opener: {
           openUrl: async (url: string) => {
-            localStorage.setItem("@paseo:e2e-opened-url", url);
+            localStorage.setItem("@byspace:e2e-opened-url", url);
           },
         },
       };
@@ -687,7 +687,7 @@ export async function readPairingLink(page: Page): Promise<string> {
   return link.inputValue();
 }
 
-/** The shared link opens Paseo paired to this host and carries the invite the host just made. */
+/** The shared link opens BySpace paired to this host and carries the invite the host just made. */
 export async function expectPairingOffer(page: Page, host: { serverId: string }): Promise<void> {
   await expect(page.getByRole("img", { name: "Connection QR code" })).toBeVisible();
   const offer = parseConnectionOfferFromUrl(await readPairingLink(page));

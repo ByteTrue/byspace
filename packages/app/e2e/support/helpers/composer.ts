@@ -455,7 +455,7 @@ export async function failImageSaves(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
-      if (this.transaction.db.name === "paseo-attachment-bytes") {
+      if (this.transaction.db.name === "byspace-attachment-bytes") {
         throw new DOMException("No space left", "QuotaExceededError");
       }
       return put.apply(this, args);
@@ -811,13 +811,13 @@ export async function queueComposerWithButton(page: Page): Promise<void> {
 }
 export async function configureComposerQueueSend(page: Page): Promise<void> {
   await page.addInitScript(() =>
-    localStorage.setItem("@paseo:app-settings", JSON.stringify({ sendBehavior: "queue" })),
+    localStorage.setItem("@byspace:app-settings", JSON.stringify({ sendBehavior: "queue" })),
   );
 }
 
 export async function configureComposerInterruptSend(page: Page): Promise<void> {
   await page.addInitScript(() =>
-    localStorage.setItem("@paseo:app-settings", JSON.stringify({ sendBehavior: "interrupt" })),
+    localStorage.setItem("@byspace:app-settings", JSON.stringify({ sendBehavior: "interrupt" })),
   );
 }
 

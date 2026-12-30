@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { HostRuntimeSnapshot, HostRuntimeStore } from "@/runtime/host-runtime";
 
 /** Minimal host entry for observer and hook tests that supply fake host clients. */

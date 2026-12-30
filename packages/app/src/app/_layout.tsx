@@ -48,9 +48,6 @@ import { WorkspaceSwitcherHud } from "@/workspace-switcher";
 import { CommandCenterRootActions } from "@/command-center/root-registration";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { CommandCenterWorkspaceActions } from "@/command-center/workspace-registration";
-import { PluginCommandCenterActions } from "@/plugins/command-center/registration";
-import { PluginShortcuts, pluginActionOwnerOrder } from "@/plugins/shortcuts";
-import { pluginRegistry } from "@/plugins/registry";
 import { AddProjectFlowHost } from "@/components/add-project-flow-host";
 import { WorktreeSetupCalloutSource } from "@/components/worktree-setup-callout-source";
 import { DownloadToast } from "@/components/download-toast";
@@ -79,7 +76,6 @@ import { FloatingPanelPortalHost } from "@/components/ui/floating-panel-portal";
 import { HostChooserModal, useHostChooser } from "@/hosts/host-chooser";
 import { HostConfirmationSheet } from "@/hosts/host-confirmation-sheet";
 import { ExternalProtocolPromptSheet } from "@/external-protocol";
-import { PluginExecutionApprovalSheet } from "@/plugins/execution-approval/sheet";
 import { McpServerApprovalPrompts } from "@/mcp-server";
 import {
   HEADER_INNER_HEIGHT,
@@ -550,8 +546,6 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <WorktreeSetupCalloutSource />
         <CommandCenterRootActions />
         <CommandCenterWorkspaceActions />
-        <PluginCommandCenterActions />
-        <PluginShortcuts plugins={pluginRegistry} />
         <WorkspacePinShortcutHandler />
         <WorkspaceRenameHost />
         <WorkspaceArchiveUndoShortcutHost />
@@ -561,7 +555,6 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <HostChooserModal />
         <HostConfirmationSheet />
         <ExternalProtocolPromptSheet />
-        <PluginExecutionApprovalSheet />
         <McpServerApprovalPrompts />
         <ProviderSettingsHost />
         <WorkspaceSetupDialog />
@@ -920,7 +913,7 @@ function RootOverlayProviders({ children }: { children: ReactNode }) {
 
 function RootProviders({ children }: { children: ReactNode }) {
   return (
-    <CoreActionsProvider orderOwners={pluginActionOwnerOrder}>
+    <CoreActionsProvider>
       <ViewportProvider onCanDockSidebarsChange={syncWorkspaceLayoutMode}>
         <WindowChromeProvider>
           <KeyboardProvider>

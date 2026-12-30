@@ -1,4 +1,4 @@
-import { ProjectRemoveBlockedError } from "@getpaseo/client/internal/daemon-client";
+import { ProjectRemoveBlockedError } from "@byspace/client/internal/daemon-client";
 import { describe, expect, it } from "vitest";
 import {
   getProjectRemoveReadiness,

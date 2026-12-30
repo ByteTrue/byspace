@@ -550,7 +550,7 @@ describe("bare URL sentence punctuation", () => {
   it.each([".", ",", ";", ":", "!", "?", ")", ").", "...", "?!"])(
     "leaves %s outside the link and preserves the rendered sentence",
     async (punctuation) => {
-      const url = "https://github.com/getpaseo/paseo/pull/7357";
+      const url = "https://github.com/ByteTrue/byspace/pull/7357";
       const source = `${url}${punctuation} Not merged.`;
       const prepared = prepareMarkdownSource(source);
       const tree = recognizeTextLinks(

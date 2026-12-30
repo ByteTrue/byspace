@@ -168,7 +168,7 @@ describe("prepared source cache", () => {
 describe("markdown matcher patterns", () => {
   const forgeReferencePattern = createForgeShorthand({
     forge: "github",
-    remoteUrl: "https://github.com/getpaseo/paseo.git",
+    remoteUrl: "https://github.com/ByteTrue/byspace.git",
   })!.pattern;
 
   function compile(pattern: RegExp) {

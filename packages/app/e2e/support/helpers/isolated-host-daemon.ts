@@ -60,7 +60,7 @@ export interface IsolatedHostDaemonOptions {
   isolateHome?: boolean;
   mutableRelay?: {
     enabled: boolean;
-    /** Null leaves the relay Paseo hosts, for a test that keeps Relay off until it picks another. */
+    /** Null leaves the relay BySpace hosts, for a test that keeps Relay off until it picks another. */
     endpoint?: string | null;
   };
   paseoHome?: string;

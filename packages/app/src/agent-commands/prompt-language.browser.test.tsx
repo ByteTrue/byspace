@@ -3,12 +3,10 @@ import { act, cleanup, render } from "@testing-library/react";
 import { userEvent } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { RetainedPanelActivity } from "@/components/retained-panel";
 import { useComposerEditingSession } from "@/composer/editing-session";
 import { useComposerPromptLanguage } from "@/hooks/use-agent-autocomplete";
-import { pluginExecutionApprovals } from "@/plugins/execution-approval";
-import { pluginRegistry } from "@/plugins/registry";
 import { PromptEditor, type PromptEditorProps, type PromptLanguage } from "@/rich-text";
 import { HostRuntimeStore, HostRuntimeStoreProvider } from "@/runtime/host-runtime";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
@@ -28,13 +26,11 @@ import {
   type AgentCommandsClient,
   type DraftCommandTarget,
 } from ".";
-import { catalogFixture } from "@/plugins/catalog-fixture";
 
 // One prompt language per chat: what the composer and the transcript read a prompt's names with.
 
 const SERVER_ID = "prompt-language-server";
 const WORKSPACE_ID = "ws-1";
-const PLUGIN_ID = "notes-plugin";
 
 const DRAFT: DraftCommandTarget = {
   status: "ready",
@@ -129,8 +125,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  pluginRegistry.removeHost(SERVER_ID);
-  pluginExecutionApprovals.clearHost(SERVER_ID);
   useSessionStore.getState().clearSession(SERVER_ID);
   for (const runtime of runtimes.splice(0)) runtime.dispose();
   vi.unstubAllGlobals();
@@ -142,54 +136,6 @@ async function createScene(): Promise<Scene> {
   runtimes.push(runtime);
   const queryClient = new QueryClient();
   return { host, runtime, queryClient };
-}
-
-/** A plugin that adds `/notes`, `/clear` and `/review` to every workspace, and `/assign` to agents. */
-function installPlugin(client: DaemonClient) {
-  const workspace: WorkspaceDescriptor = {
-    createdAt: null,
-    lastUserMessageAt: null,
-    id: WORKSPACE_ID,
-    projectId: "project-1",
-    projectDisplayName: "project",
-    projectRootPath: "/repo",
-    workspaceDirectory: "/repo",
-    projectKind: "git",
-    workspaceKind: "local_checkout",
-    name: "main",
-    status: "done",
-    diffStat: null,
-    scripts: [],
-    statusEnteredAt: null,
-    archivingAt: null,
-  };
-  seedSessionWorkspaces(SERVER_ID, new Map([[WORKSPACE_ID, workspace]]));
-  const contributions = [
-    ["notes", "workspace"],
-    ["clear", "workspace"],
-    ["review", "workspace"],
-    ["assign", "agent"],
-  ]
-    .map(
-      ([name, context]) =>
-        `client.addSlashCommand({ name: "${name}", description: "Notes", argumentHint: "",` +
-        ` context: "${context}", onSubmit() {} });`,
-    )
-    .join("\n");
-  pluginExecutionApprovals.setDecision(SERVER_ID, PLUGIN_ID, "approved");
-  pluginRegistry.installCatalog(
-    SERVER_ID,
-    [
-      catalogFixture({
-        id: PLUGIN_ID,
-        requirements: { paseo: ">=0.8.0" },
-        clientBundle: `(function() {
-          return { default: function(client) { ${contributions} return function() {}; } };
-        })`,
-      }),
-    ],
-    { client, audio: { play: async () => 0 } },
-  );
 }
 
 function App({
@@ -415,25 +361,6 @@ describe("the chat's prompt language", () => {
     expect(scene.host.requests).toEqual(["agent-1"]);
   });
 
-  it("keeps Paseo's and plugins' names while the host is offline", async () => {
-    const scene = await createScene();
-    installPlugin(scene.host.client);
-    scene.host.connection.disconnect();
-
-    render(
-      <App scene={scene}>
-        <Chat>
-          <Row name="builtin" text={`/clear ${SENT}`} />
-          <Row name="plugin" text={`/notes ${SENT}`} />
-        </Chat>
-      </App>,
-    );
-
-    await expectPills("builtin", ["command:/clear", "file:a.ts"]);
-    await expectPills("plugin", ["command:/notes", "file:a.ts"]);
-    expect(scene.host.requests).toEqual([]);
-  });
-
   it("asks for commands only while its panel is active, and keeps them when hidden", async () => {
     const scene = await createScene();
     scene.host.answer("agent-1", [skill("deploy")]);
@@ -499,70 +426,6 @@ describe("the chat's prompt language", () => {
     await scene.queryClient.invalidateQueries();
     await expectPills("row", ["file:a.ts"]);
     expect(languageOf("row")).not.toBe(loaded);
-  });
-
-  it("gives a name to Paseo first, then a plugin at the start, and the skill after text", async () => {
-    const scene = await createScene();
-    installPlugin(scene.host.client);
-    scene.host.answer("agent-1", [skill("review")]);
-    render(
-      <App scene={scene}>
-        <Chat>
-          <Row name="builtin" text="/clear now" />
-          <Row name="start" text="/review this" />
-          <Row name="inline" text="then /review this" />
-        </Chat>
-      </App>,
-    );
-
-    await expectPills("builtin", ["command:/clear"]);
-    await expectPills("start", ["command:/review"]);
-    await expectPills("inline", ["skill:/review"]);
-  });
-
-  it("follows the plugin commands of the chat's workspace", async () => {
-    const scene = await createScene();
-    installPlugin(scene.host.client);
-    const app = (workspaceId: string | null) => (
-      <App scene={scene}>
-        <Chat workspaceId={workspaceId}>
-          <Row text="/notes now" />
-        </Chat>
-      </App>
-    );
-    const view = render(app(null));
-    await expectPills("row", []);
-
-    view.rerender(app(WORKSPACE_ID));
-    await expectPills("row", ["command:/notes"]);
-  });
-
-  it("gives a composer that mounts later the plugin commands its pills name", async () => {
-    const scene = await createScene();
-    installPlugin(scene.host.client);
-    const app = (composing: boolean) => (
-      <App scene={scene}>
-        <Chat>
-          <Row text="/notes now" />
-          {composing ? <ComposerPrompt text="/assign now" /> : null}
-        </Chat>
-      </App>
-    );
-    const view = render(app(false));
-    await expectPills("row", ["command:/notes"]);
-
-    // `/assign` needs an agent, which the session learns about after the chat mounted.
-    const agent = createTestIdleAgent({
-      serverId: SERVER_ID,
-      id: "agent-1",
-      workspaceId: WORKSPACE_ID,
-      title: "Agent",
-    });
-    useSessionStore.getState().setAgents(SERVER_ID, new Map([[agent.id, agent]]));
-    view.rerender(app(true));
-
-    // Whatever the menu offers, the prompt shows as a pill.
-    await expectPills("composer", offered.includes("assign") ? ["command:/assign"] : []);
   });
 
   it("never reads one agent's names into another's chat", async () => {

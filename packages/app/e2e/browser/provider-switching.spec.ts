@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import { expectAgentIdle, expectAgentReadyToInterrupt } from "../support/helpers/agent-stream";
@@ -144,7 +144,7 @@ async function stageProviderDesktop(
 async function rememberDirectProviderOptions(page: Page): Promise<void> {
   await page.addInitScript((provider) => {
     localStorage.setItem(
-      "@paseo:create-agent-preferences",
+      "@byspace:create-agent-preferences",
       JSON.stringify({
         providerPreferences: {
           [provider]: { options: { sandbox_mode: null, retired: true, voice: "direct" } },

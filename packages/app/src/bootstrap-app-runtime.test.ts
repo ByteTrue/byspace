@@ -22,7 +22,7 @@ afterEach(() => {
   useWorkspaceLayoutStore.setState({ layoutByWorkspace: {} });
 });
 
-it("starts catalog sync, discards only orphaned drafts, and hydrates workspace selection idempotently", async () => {
+it("discards only orphaned drafts, and hydrates workspace selection idempotently", async () => {
   const workspaceKey = buildWorkspaceTabPersistenceKey({
     serverId: SERVER_ID,
     workspaceId: WORKSPACE_ID,
@@ -64,8 +64,6 @@ it("starts catalog sync, discards only orphaned drafts, and hydrates workspace s
     },
   });
 
-  let catalogStarts = 0;
-  let catalogStops = 0;
   let hydrateCalls = 0;
   let prefetchCalls = 0;
   let prefetchDisposals = 0;
@@ -83,12 +81,6 @@ it("starts catalog sync, discards only orphaned drafts, and hydrates workspace s
       hostBootstrapCalls += 1;
       events.push("host-bootstrap");
     },
-    startPluginCatalogSync: () => {
-      catalogStarts += 1;
-      return () => {
-        catalogStops += 1;
-      };
-    },
     sweepOrphanedWorkspaceDrafts,
     hydrateLastWorkspaceSelection: async () => {
       hydrateCalls += 1;
@@ -103,8 +95,6 @@ it("starts catalog sync, discards only orphaned drafts, and hydrates workspace s
     runtime.start();
     expect(prefetchCalls).toBe(1);
     expect(hostBootstrapCalls).toBe(1);
-    expect(catalogStarts).toBe(1);
-    expect(catalogStops).toBe(0);
     expect(hydrateCalls).toBe(1);
     expect(events[0]).toBe("prefetch");
 
@@ -123,25 +113,19 @@ it("starts catalog sync, discards only orphaned drafts, and hydrates workspace s
     // Stopping twice invokes the underlying disposer exactly once.
     stop();
     stop();
-    expect(catalogStops).toBe(1);
 
     restartedStop = runtime.start();
     expect(prefetchCalls).toBe(2);
     expect(hostBootstrapCalls).toBe(2);
-    expect(catalogStarts).toBe(2);
-    expect(catalogStops).toBe(1);
     expect(hydrateCalls).toBe(2);
 
     // Calling the stale handle while the restarted runtime is active must not tear it down.
     stop();
-    expect(catalogStops).toBe(1);
     runtime.start();
-    expect(catalogStarts).toBe(2);
     expect(hydrateCalls).toBe(2);
 
     restartedStop();
     restartedStop();
-    expect(catalogStops).toBe(2);
   } finally {
     stop();
     restartedStop?.();

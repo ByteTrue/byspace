@@ -107,11 +107,6 @@ import {
   useIsAppPageAvailable,
   type RailSelection,
 } from "@/screens/settings/settings-nav";
-import {
-  pluginExecutionApprovals,
-  usePluginExecutionApprovalBypass,
-  usePluginExecutionBypassDisableUnsaved,
-} from "@/plugins/execution-approval";
 import { HostVoicePage } from "@/screens/settings/voice/voice-page";
 import ProjectsScreen from "@/screens/projects-screen";
 import ProjectSettingsScreen from "@/screens/project-settings-screen";
@@ -119,7 +114,6 @@ import { ProviderDetailPage, ProvidersListAndItem, useAddProvider } from "@/prov
 import { SETTINGS_DESKTOP_DETAIL_MIN_WIDTH, useIsCompactFormFactor } from "@/constants/layout";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import {
-  buildPluginsRoute,
   buildSettingsHostRoute,
   buildSettingsHostSectionRoute,
   buildSettingsRoute,
@@ -263,7 +257,6 @@ function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps)
           </DropdownMenu>
         </SettingsRow>
         {isNative ? null : <ShowSetupAgainRow />}
-        <PluginExecutionBypassRow />
         {getExternalProtocolApprovalsHandle() ? <ExternalAppLinksRow /> : null}
       </SettingsCard>
     </SettingsSection>
@@ -282,134 +275,6 @@ function ShowSetupAgainRow() {
         {t("settings.general.setup.action")}
       </Button>
     </SettingsRow>
-  );
-}
-
-function PluginExecutionBypassRow() {
-  const { t } = useTranslation();
-  const bypass = usePluginExecutionApprovalBypass();
-  const disableUnsaved = usePluginExecutionBypassDisableUnsaved();
-  const [confirming, setConfirming] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
-  const persistBypass = useCallback(
-    async (enabled: boolean) => {
-      setSaving(true);
-      setSaveError(null);
-      try {
-        await pluginExecutionApprovals.setBypassEnabled(enabled);
-      } catch {
-        if (!mountedRef.current) return;
-        setSaveError(t("common.errors.unableToSave"));
-      } finally {
-        if (mountedRef.current) {
-          setSaving(false);
-        }
-      }
-    },
-    [t],
-  );
-
-  const handleChange = useCallback(
-    (enabled: boolean) => {
-      if (enabled) {
-        setConfirming(true);
-        return;
-      }
-      void persistBypass(false);
-    },
-    [persistBypass],
-  );
-
-  const handleCancel = useCallback(() => {
-    setConfirming(false);
-  }, []);
-
-  const handleConfirm = useCallback(() => {
-    setConfirming(false);
-    void persistBypass(true);
-  }, [persistBypass]);
-
-  const handleRetryDisable = useCallback(() => {
-    void persistBypass(false);
-  }, [persistBypass]);
-
-  const confirmHeader = useMemo<SheetHeader>(
-    () => ({ title: t("settings.general.pluginExecutionBypass.confirmTitle") }),
-    [t],
-  );
-
-  const label = t("settings.general.pluginExecutionBypass.label");
-  const hint = t("settings.general.pluginExecutionBypass.description");
-  const visibleError = saveError ?? (disableUnsaved ? t("common.errors.unableToSave") : undefined);
-
-  return (
-    <>
-      {disableUnsaved ? (
-        <SettingsRow
-          label={label}
-          hint={hint}
-          error={visibleError}
-          testID="settings-plugin-execution-bypass-row"
-        >
-          <View style={styles.bypassControls}>
-            <Button variant="outline" onPress={handleRetryDisable} disabled={saving}>
-              {t("common.actions.retry")}
-            </Button>
-            <Switch
-              value={bypass}
-              onValueChange={handleChange}
-              disabled={saving}
-              accessibilityLabel={label}
-            />
-          </View>
-        </SettingsRow>
-      ) : (
-        <SettingsSwitch
-          label={label}
-          hint={hint}
-          value={bypass}
-          onValueChange={handleChange}
-          disabled={saving}
-          error={visibleError}
-          testID="settings-plugin-execution-bypass-row"
-        />
-      )}
-      {confirming ? (
-        <AdaptiveModalSheet
-          header={confirmHeader}
-          visible
-          onClose={handleCancel}
-          testID="plugin-execution-bypass-confirm-modal"
-        >
-          <Text style={styles.confirmText}>
-            {t("settings.general.pluginExecutionBypass.confirmMessage")}
-          </Text>
-          <View style={styles.confirmActions}>
-            <Button variant="secondary" style={FLEX_1_STYLE} onPress={handleCancel}>
-              {t("common.actions.cancel")}
-            </Button>
-            <Button
-              variant="destructive"
-              style={FLEX_1_STYLE}
-              onPress={handleConfirm}
-              testID="plugin-execution-bypass-confirm"
-            >
-              {t("settings.general.pluginExecutionBypass.confirmAction")}
-            </Button>
-          </View>
-        </AdaptiveModalSheet>
-      ) : null}
-    </>
   );
 }
 
@@ -1128,8 +993,7 @@ function SettingsScreenContent({ view, onContentLayout }: SettingsScreenProps) {
         if (view.kind !== "host") handleBackFromDetail();
         return;
       }
-      const target =
-        page === "plugins" ? buildPluginsRoute() : buildSettingsHostSectionRoute(serverId, page);
+      const target = buildSettingsHostSectionRoute(serverId, page);
       confirmLeave(() => navigateRoute(target));
     },
     [confirmLeave, handleBackFromDetail, navigateRoute, view],

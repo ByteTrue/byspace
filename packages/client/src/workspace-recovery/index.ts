@@ -1,13 +1,13 @@
 import type { ArchivedWorkspacePayload, WorkspaceRecoveryState } from "@getpaseo/protocol/messages";
 import type { DaemonClient } from "../daemon-client.js";
 import { requireHostFeature } from "../host-features/index.js";
-import { toRequestOptions, type PaseoRequestOptions } from "../request-options/index.js";
+import { toRequestOptions, type BySpaceRequestOptions } from "../request-options/index.js";
 
 /** Whether an archived workspace can be restored, and what restoring it does. */
-export type PaseoWorkspaceRecoveryState = WorkspaceRecoveryState;
-export type PaseoArchivedWorkspace = ArchivedWorkspacePayload;
+export type BySpaceWorkspaceRecoveryState = WorkspaceRecoveryState;
+export type BySpaceArchivedWorkspace = ArchivedWorkspacePayload;
 
-export interface PaseoWorkspaceArchivedListOptions extends PaseoRequestOptions {
+export interface BySpaceWorkspaceArchivedListOptions extends BySpaceRequestOptions {
   /** Page size, at most 200. Defaults to 50. */
   limit?: number;
   query?: string;
@@ -18,9 +18,9 @@ export interface PaseoWorkspaceArchivedListOptions extends PaseoRequestOptions {
   signal?: AbortSignal;
 }
 
-export interface PaseoWorkspaceArchivedListResult {
+export interface BySpaceWorkspaceArchivedListResult {
   /** Latest archive first. */
-  workspaces: PaseoArchivedWorkspace[];
+  workspaces: BySpaceArchivedWorkspace[];
   hasMore: boolean;
 }
 
@@ -28,8 +28,8 @@ const DEFAULT_ARCHIVED_PAGE_SIZE = 50;
 
 export async function listArchivedWorkspaces(
   client: DaemonClient,
-  options: PaseoWorkspaceArchivedListOptions = {},
-): Promise<PaseoWorkspaceArchivedListResult> {
+  options: BySpaceWorkspaceArchivedListOptions = {},
+): Promise<BySpaceWorkspaceArchivedListResult> {
   const { requestId, timeoutMs, limit = DEFAULT_ARCHIVED_PAGE_SIZE, ...query } = options;
   // COMPAT(workspaceArchiveList): added in v0.21.0, remove gate after 2027-06-07.
   requireHostFeature(
@@ -48,8 +48,8 @@ export async function listArchivedWorkspaces(
 export async function inspectWorkspaceRecovery(
   client: DaemonClient,
   workspaceId: string,
-  options?: PaseoRequestOptions,
-): Promise<PaseoWorkspaceRecoveryState> {
+  options?: BySpaceRequestOptions,
+): Promise<BySpaceWorkspaceRecoveryState> {
   requireWorkspaceRecovery(client);
   const { requestId, timeout } = toRequestOptions(options);
   return client.inspectWorkspaceRecovery(workspaceId, requestId, timeout);
@@ -58,7 +58,7 @@ export async function inspectWorkspaceRecovery(
 export async function restoreWorkspace(
   client: DaemonClient,
   workspaceId: string,
-  options?: PaseoRequestOptions,
+  options?: BySpaceRequestOptions,
 ): Promise<void> {
   requireWorkspaceRecovery(client);
   const { requestId, timeout } = toRequestOptions(options);

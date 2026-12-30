@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { useKeyboardShortcutOverrides } from "./use-keyboard-shortcut-overrides";
 
-const STORAGE_KEY = "@paseo:keyboard-shortcut-overrides";
+const STORAGE_KEY = "@byspace:keyboard-shortcut-overrides";
 
 function renderOverrides() {
   const queryClient = new QueryClient();

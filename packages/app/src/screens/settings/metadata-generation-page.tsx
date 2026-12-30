@@ -24,7 +24,8 @@ import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { settingsStyles } from "@/styles/settings";
 
-const METADATA_GENERATION_DOCS_URL = "https://paseo.sh/docs/metadata-generation";
+const METADATA_GENERATION_DOCS_URL =
+  "https://github.com/ByteTrue/byspace/blob/HEAD/public-docs/configuration.md#metadata-generation";
 type SelectionMode = "automatic" | "preferred";
 
 function MetadataInstructionsSheet({

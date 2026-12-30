@@ -1,4 +1,4 @@
-import type { PaseoAgentBackgroundWorkItem as AgentBackgroundWorkItem } from "@getpaseo/client";
+import type { BySpaceAgentBackgroundWorkItem as AgentBackgroundWorkItem } from "@byspace/client";
 
 interface Port {
   list(): Promise<AgentBackgroundWorkItem[]>;

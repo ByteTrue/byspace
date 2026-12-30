@@ -1,4 +1,4 @@
-import type { DaemonHelloRejection } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonHelloRejection } from "@byspace/client/internal/daemon-client";
 import { parseHelloRejectedAction } from "@getpaseo/protocol/access";
 import type { TFunction } from "i18next";
 

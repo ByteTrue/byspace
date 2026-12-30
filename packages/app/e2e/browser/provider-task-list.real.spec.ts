@@ -256,7 +256,7 @@ test("Claude keeps background work visible while accepting another turn", async 
 test("Claude background work remains readable in dark mode", async ({ page }) => {
   test.setTimeout(300_000);
   await page.addInitScript(() => {
-    localStorage.setItem("@paseo:app-settings", JSON.stringify({ theme: "pureBlack" }));
+    localStorage.setItem("@byspace:app-settings", JSON.stringify({ theme: "pureBlack" }));
   });
   const cwd = realpathSync(mkdtempSync(path.join(tmpdir(), "paseo-background-dark-")));
   let handle: AgentHandle | undefined;

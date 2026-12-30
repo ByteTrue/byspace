@@ -1,6 +1,5 @@
 import type { ComponentType } from "react";
 import Bell from "lucide-react-native/icons/bell";
-import Blocks from "lucide-react-native/icons/blocks";
 import Boxes from "lucide-react-native/icons/boxes";
 import Cable from "lucide-react-native/icons/cable";
 import FolderGit2 from "lucide-react-native/icons/folder-git-2";
@@ -46,7 +45,6 @@ export const HOST_PAGE_LABEL_KEYS: Record<HostSectionSlug, string> = {
   voice: "settings.hostSections.voice",
   usage: "settings.hostSections.usage",
   terminals: "settings.hostSections.terminals",
-  plugins: "settings.hostSections.plugins",
   devices: "devices.title",
   "mcp-server": "mcpServer.title",
   daemon: "settings.hostSections.daemon",
@@ -80,7 +78,6 @@ const DAEMON_PAGES: readonly NavPage<HostSectionSlug>[] = [
   { id: "voice", icon: Mic },
   { id: "usage", icon: lucideIcon(builtinSidebarNavIcon("usage")) },
   { id: "terminals", icon: SquareTerminal },
-  { id: "plugins", icon: Blocks },
   { id: "devices", icon: Smartphone },
   { id: "mcp-server", icon: Cable },
   { id: "daemon", icon: Server },

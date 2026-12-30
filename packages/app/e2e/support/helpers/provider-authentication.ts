@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { UpstreamFixtureClient as DaemonClient } from "./upstream-fixture-client";
 import { test as base, expect, type Page } from "../fixtures";
 import { expectProviderError, expectProviderStatus } from "./provider-header";
 import { connectDaemonClient } from "./daemon-client-loader";
@@ -25,7 +25,7 @@ export const authTest = base.extend<{ authentication: AuthenticationJourney }>({
     const browserServer = createServer((_request, response) => {
       response.setHeader("Content-Type", "text/html");
       response.end(
-        "<!doctype html><title>Synthetic sign-in</title><h1>Synthetic sign-in</h1><p>Compare the code shown in Paseo</p>",
+        "<!doctype html><title>Synthetic sign-in</title><h1>Synthetic sign-in</h1><p>Compare the code shown in BySpace</p>",
       );
     });
     await new Promise<void>((resolve) => browserServer.listen(0, "127.0.0.1", resolve));
@@ -43,7 +43,7 @@ export const authTest = base.extend<{ authentication: AuthenticationJourney }>({
         );
         await client.installDirectoryPlugin(target);
       }
-      await client.invokePluginRpc("authentication-fixture", "control", {
+      await client.configureAuthenticationFixture({
         operation: "browser-url",
         url: browserUrl,
       });
@@ -83,7 +83,7 @@ export async function answer(journey: AuthenticationJourney, label: string, valu
   await journey.page.getByRole("button", { name: "Submit answer", exact: true }).click();
 }
 export async function control(journey: AuthenticationJourney, operation: string) {
-  await journey.client.invokePluginRpc("authentication-fixture", "control", { operation });
+  await journey.client.configureAuthenticationFixture({ operation });
 }
 export async function expectConnected(journey: AuthenticationJourney, name: string) {
   await expect(journey.page.getByText(`Connected · ${name}`, { exact: true })).toBeVisible();
@@ -156,7 +156,7 @@ export async function loseNextAuthenticationReply(
 async function storedReceipts(journey: AuthenticationJourney) {
   const stored = await journey.page.evaluate(() =>
     Object.keys(localStorage)
-      .filter((key) => key.startsWith("@paseo:authentication-attempt:"))
+      .filter((key) => key.startsWith("@byspace:authentication-attempt:"))
       .map((key) => localStorage.getItem(key)),
   );
   for (const raw of stored)
@@ -212,12 +212,14 @@ export async function selectWorkspaceThenReturn(
   await openProviderAccount(journey.page);
 }
 export async function workspaceSelection(journey: AuthenticationJourney) {
-  return journey.page.evaluate(() => localStorage.getItem("paseo:last-workspace-route-selection"));
+  return journey.page.evaluate(() =>
+    localStorage.getItem("byspace:last-workspace-route-selection"),
+  );
 }
 export async function recoveryId(journey: AuthenticationJourney) {
   return journey.page.evaluate(() => {
     const key = Object.keys(localStorage).find((candidate) =>
-      candidate.startsWith("@paseo:authentication-attempt:"),
+      candidate.startsWith("@byspace:authentication-attempt:"),
     );
     return key ? (JSON.parse(localStorage.getItem(key)!).id as string) : null;
   });

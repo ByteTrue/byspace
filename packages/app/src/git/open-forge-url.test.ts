@@ -8,16 +8,16 @@ describe("openForgeUrl", () => {
       opened.push(url);
     });
 
-    await openForgeUrl("https://github.com/getpaseo/paseo/actions/runs/1", opener);
+    await openForgeUrl("https://github.com/ByteTrue/byspace/actions/runs/1", opener);
     await openForgeUrl("http://gitea.local/org/repo/pulls/2", opener);
     await openForgeUrl("vscode://file/tmp/a.ts", opener);
-    await openForgeUrl("paseo://h/s1/agent/a1", opener);
+    await openForgeUrl("byspace://h/s1/agent/a1", opener);
     await openForgeUrl("javascript:alert(1)", opener);
     await openForgeUrl(null, opener);
     await openForgeUrl(undefined, opener);
 
     expect(opened).toEqual([
-      "https://github.com/getpaseo/paseo/actions/runs/1",
+      "https://github.com/ByteTrue/byspace/actions/runs/1",
       "http://gitea.local/org/repo/pulls/2",
     ]);
   });

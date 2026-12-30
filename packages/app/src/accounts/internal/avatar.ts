@@ -1,4 +1,4 @@
-import type { AccessAccountAvatarGetResponse } from "@getpaseo/client";
+import type { AccessAccountAvatarGetResponse } from "@byspace/client";
 import { useHostQuery, type HostQueryInput } from "@/data/host-query";
 import { useHostFeature } from "@/runtime/host-features";
 

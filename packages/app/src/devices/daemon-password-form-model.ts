@@ -1,5 +1,5 @@
-import { DaemonRpcError } from "@getpaseo/client";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { DaemonRpcError } from "@byspace/client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { isLoopbackEndpoint } from "@/hosts/connection-display";
 import type { HostConnection } from "@/types/host-connection";
 import { isDaemonConnectionLostError } from "@/utils/daemon-connection-error";

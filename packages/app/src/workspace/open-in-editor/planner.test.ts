@@ -18,7 +18,7 @@ const desktopTargets = [
 
 const checkoutStatus = {
   isGit: true,
-  remoteUrl: "git@github.com:getpaseo/paseo.git",
+  remoteUrl: "git@github.com:getpaseo/byspace.git",
   currentBranch: "main",
 };
 
@@ -170,7 +170,7 @@ describe("planWorkspaceOpenTargets", () => {
         forge: "github",
         id: "github",
         label: "GitHub",
-        url: "https://github.com/getpaseo/paseo/blob/main/src/app.ts#L3-L5",
+        url: "https://github.com/ByteTrue/byspace/blob/main/src/app.ts#L3-L5",
       },
     ]);
     expect(treeTargets).toEqual([
@@ -179,7 +179,7 @@ describe("planWorkspaceOpenTargets", () => {
         forge: "github",
         id: "github",
         label: "GitHub",
-        url: "https://github.com/getpaseo/paseo/tree/main",
+        url: "https://github.com/ByteTrue/byspace/tree/main",
       },
     ]);
   });
@@ -348,20 +348,20 @@ describe("planWorkspaceOpenTargets", () => {
     expect(subdirBlob).toMatchObject([
       {
         source: "forge",
-        url: "https://github.com/getpaseo/paseo/blob/main/packages/app/src/app.ts#L12",
+        url: "https://github.com/ByteTrue/byspace/blob/main/packages/app/src/app.ts#L12",
       },
     ]);
     expect(outsideProjectBlob).toMatchObject([
-      { source: "forge", url: "https://github.com/getpaseo/paseo/blob/main/README.md" },
+      { source: "forge", url: "https://github.com/ByteTrue/byspace/blob/main/README.md" },
     ]);
     expect(symlinkRootBlob).toMatchObject([
-      { source: "forge", url: "https://github.com/getpaseo/paseo/blob/main/note.txt" },
+      { source: "forge", url: "https://github.com/ByteTrue/byspace/blob/main/note.txt" },
     ]);
     expect(legacySymlinkRootBlob).toMatchObject([
-      { source: "forge", url: "https://github.com/getpaseo/paseo/blob/main/note.txt" },
+      { source: "forge", url: "https://github.com/ByteTrue/byspace/blob/main/note.txt" },
     ]);
     expect(outsideRepoTree).toMatchObject([
-      { source: "forge", url: "https://github.com/getpaseo/paseo/tree/main" },
+      { source: "forge", url: "https://github.com/ByteTrue/byspace/tree/main" },
     ]);
   });
 });

@@ -2,7 +2,7 @@ import { HighlightStyle as CodeMirrorHighlightStyle } from "@codemirror/language
 import type { HighlightStyle } from "@getpaseo/highlight/themes";
 import { tags, type Tag } from "@lezer/highlight";
 
-/** The Paseo role each Lezer tag is painted as. */
+/** The BySpace role each Lezer tag is painted as. */
 const syntaxRoleTags: ReadonlyArray<{ tag: Tag; role: HighlightStyle }> = [
   { tag: tags.keyword, role: "keyword" },
   { tag: tags.controlKeyword, role: "keyword" },
@@ -49,7 +49,7 @@ const syntaxRoleTags: ReadonlyArray<{ tag: Tag; role: HighlightStyle }> = [
   { tag: tags.deleted, role: "diffDeletion" },
 ];
 
-/** Paints each Lezer tag in the color of its Paseo role, so the editor matches the other views. */
+/** Paints each Lezer tag in the color of its BySpace role, so the editor matches the other views. */
 export function createCodeMirrorHighlightStyle(colors: Record<HighlightStyle, string>) {
   return CodeMirrorHighlightStyle.define(
     syntaxRoleTags.map(({ tag, role }) => ({ tag, color: colors[role] })),

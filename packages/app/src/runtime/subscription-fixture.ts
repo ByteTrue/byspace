@@ -1,4 +1,4 @@
-import type { OwnedSubscription, SubscriptionObserver } from "@getpaseo/client";
+import type { OwnedSubscription, SubscriptionObserver } from "@byspace/client";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 
 /** Public observation dependency for the directory/host runtime tests. */

@@ -10,7 +10,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { WorkspaceArchiveWarning } from "@getpaseo/protocol/messages";
 import { clearWorkspaceArchivePending } from "@/contexts/session-workspace-upserts";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
@@ -271,7 +271,7 @@ async function mountArchiveHook(input: {
     aheadOfOrigin: input.aheadOfOrigin ?? 0,
     behindOfOrigin: 0,
     hasRemote: true,
-    remoteUrl: "git@example.com:me/paseo.git",
+    remoteUrl: "git@example.com:me/byspace.git",
     error: null,
   }));
   const client = {

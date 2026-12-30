@@ -1,4 +1,4 @@
-import { DaemonRpcError } from "@getpaseo/client";
+import { DaemonRpcError } from "@byspace/client";
 import { describe, expect, test } from "vitest";
 import {
   formatDiagnosticError,
@@ -179,7 +179,7 @@ describe("app diagnostics report", () => {
         "/tmp/paseo-secret.sock",
         "\\\\.\\pipe\\paseo-secret",
         "password=tcp-password",
-        "paseo://pairing-secret",
+        "byspace://pairing-secret",
         `route=${otherRouteId}`,
         `route: directTcp`,
         `routeId: ${otherRouteId}`,

@@ -168,7 +168,7 @@ async function installDictationFailureHarness(page: Page, beforeFinal?: () => Pr
   };
 }
 
-/** Made with git, not Paseo: the picker lists every git worktree of the repository. */
+/** Made with git, not BySpace: the picker lists every git worktree of the repository. */
 function addWorktree(repoPath: string, branch: string): void {
   execFileSync("git", ["worktree", "add", "-b", branch, path.join(repoPath, branch)], {
     cwd: repoPath,

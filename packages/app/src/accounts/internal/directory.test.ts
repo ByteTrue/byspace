@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished } from "vitest";
-import type { AccessAccountsSnapshot } from "@getpaseo/client";
+import type { AccessAccountsSnapshot } from "@byspace/client";
 import type {
   AccessAccountEntry,
   AccessAccountSummary,

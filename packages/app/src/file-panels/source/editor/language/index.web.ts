@@ -166,7 +166,7 @@ function isCodeMirrorLanguage(name: EditorLanguageName): name is CodeMirrorLangu
   return Object.prototype.hasOwnProperty.call(LANGUAGES, name);
 }
 
-/** The editor language of a file, or null when Paseo has no CodeMirror grammar for it. */
+/** The editor language of a file, or null when BySpace has no CodeMirror grammar for it. */
 export function getLanguageForFile(filename: string): Language | null {
   const detected = detectLanguageForFile(filename);
   if (!detected) return null;

@@ -6,7 +6,7 @@ import {
 
 describe("projectDisplayNameFromProjectId", () => {
   it("shows owner and repo for GitHub remote ids", () => {
-    expect(projectDisplayNameFromProjectId("remote:github.com/getpaseo/paseo")).toBe(
+    expect(projectDisplayNameFromProjectId("remote:github.com/ByteTrue/byspace")).toBe(
       "getpaseo/paseo",
     );
   });

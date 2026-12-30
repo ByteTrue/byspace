@@ -1094,7 +1094,7 @@ describe("SortableList browser behavior", () => {
         setItems(next);
       }, []);
       useOverlayKeyHandler({
-        name: "paseo.dialog",
+        name: "byspace.dialog",
         keys: ["Escape"],
         active: withModal,
         layer: OVERLAY_Z.modal,

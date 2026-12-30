@@ -157,10 +157,10 @@ test("chat Markdown links show destination and title tooltips on hover and keybo
     title: "Markdown link tooltips",
     featureValues: {
       mockStreamingAssistantResponse: [
-        "Visit [Paseo Docs](https://paseo.sh/docs),",
+        "Visit [BySpace Docs](https://github.com/ByteTrue/byspace/tree/HEAD/public-docs),",
         '[API](https://paseo.sh/api "API Reference"),',
         "[editor](vscode://file/tmp/a.ts),",
-        "[worker](paseo://h/srv-1/agent/agent-2),",
+        "[worker](byspace://h/srv-1/agent/agent-2),",
         "[the guide](./guide.md),",
         "and https://example.com.",
       ].join(" "),
@@ -174,8 +174,10 @@ test("chat Markdown links show destination and title tooltips on hover and keybo
     await agent.client.waitForFinish(agent.agentId, 30_000);
     await expect(page.getByRole("textbox", { name: "Message agent..." }).first()).toBeEnabled();
 
-    await test.step("aliased external, titled, custom-scheme, paseo://, and file links show tooltips on hover", async () => {
-      await expectLinkTooltipOnHover(page, "Paseo Docs", ["https://paseo.sh/docs"]);
+    await test.step("aliased external, titled, custom-scheme, byspace://, and file links show tooltips on hover", async () => {
+      await expectLinkTooltipOnHover(page, "BySpace Docs", [
+        "https://github.com/ByteTrue/byspace/tree/HEAD/public-docs",
+      ]);
       await leaveFileLink(page);
 
       await expectLinkTooltipOnHover(page, "API", ["API Reference", "https://paseo.sh/api"]);
@@ -184,7 +186,7 @@ test("chat Markdown links show destination and title tooltips on hover and keybo
       await expectLinkTooltipOnHover(page, "editor", ["vscode://file/tmp/a.ts"]);
       await leaveFileLink(page);
 
-      await expectLinkTooltipOnHover(page, "worker", ["paseo://h/srv-1/agent/agent-2"]);
+      await expectLinkTooltipOnHover(page, "worker", ["byspace://h/srv-1/agent/agent-2"]);
       await leaveFileLink(page);
 
       await expectLinkTooltipOnHover(page, "the guide", ["guide.md"]);
@@ -201,8 +203,8 @@ test("chat Markdown links show destination and title tooltips on hover and keybo
     });
 
     await test.step("keyboard Tab focus opens and closes destination tooltips", async () => {
-      await tabToLink(page, "Paseo Docs");
-      await expectOnlyTooltip(page, "https://paseo.sh/docs");
+      await tabToLink(page, "BySpace Docs");
+      await expectOnlyTooltip(page, "https://github.com/ByteTrue/byspace/tree/HEAD/public-docs");
 
       await page.keyboard.press("Tab");
       await expect(page.getByRole("link", { name: "API", exact: true })).toBeFocused();

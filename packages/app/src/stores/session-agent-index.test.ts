@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
 import {
   PARENT_AGENT_ID_LABEL,

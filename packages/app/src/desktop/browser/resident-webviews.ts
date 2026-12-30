@@ -86,7 +86,7 @@ function registerBrowserWhenAttached(
         });
         if (isCurrent()) {
           webview.dataset.registeredPartition = identity.partition;
-          webview.dispatchEvent(new Event("paseo-profile-registered"));
+          webview.dispatchEvent(new Event("byspace-profile-registered"));
         }
         return;
       }
@@ -367,7 +367,7 @@ export function prepareBrowserWebview(
   },
 ): void {
   const browser = getBrowserBridge(input.profileHost);
-  const targetPartition = input.partition ?? browser.profilePartition ?? "persist:paseo-browser";
+  const targetPartition = input.partition ?? browser.profilePartition ?? "persist:byspace-browser";
   webview.setAttribute(BROWSER_ID_ATTRIBUTE, input.browserId);
   webview.setAttribute("partition", targetPartition);
   webview.setAttribute("allowpopups", "true");
@@ -377,7 +377,7 @@ export function prepareBrowserWebview(
   // navigation; internal webviews (such as login) do not use this browser helper.
   webview.setAttribute(
     "useragent",
-    navigator.userAgent.replace(/\s+(?:Paseo|Electron)\/[\d.]+/g, ""),
+    navigator.userAgent.replace(/\s+(?:BySpace|Electron)\/[\d.]+/g, ""),
   );
   if (input.initialUrl) {
     (webview as BrowserWebviewElement).src = input.initialUrl;
@@ -416,7 +416,7 @@ export function ensureResidentBrowserWebview(input: {
   }
 
   const browser = getBrowserBridge(input.profileHost);
-  const desiredPartition = input.partition ?? browser.profilePartition ?? "persist:paseo-browser";
+  const desiredPartition = input.partition ?? browser.profilePartition ?? "persist:byspace-browser";
 
   const resident = residentWebviewsByBrowserId.get(browserId) ?? null;
   if (resident?.isConnected) {

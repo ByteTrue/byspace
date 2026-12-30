@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ActiveWorkspaceSelection } from "@/stores/last-workspace-selection";
 
-export const WORKSPACE_MRU_STORAGE_KEY = "paseo:workspace-mru";
+export const WORKSPACE_MRU_STORAGE_KEY = "byspace:workspace-mru";
 const DEFAULT_MAX_MRU_ENTRIES = 40;
 
 export interface WorkspaceMruStorage {

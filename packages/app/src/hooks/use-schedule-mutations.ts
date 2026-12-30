@@ -1,12 +1,12 @@
 import { useCallback } from "react";
-import type { SyncOptimisticHandle } from "@getpaseo/client";
+import type { SyncOptimisticHandle } from "@byspace/client";
 import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type {
   CreateScheduleOptions,
   DaemonClient,
   UpdateScheduleOptions,
-} from "@getpaseo/client/internal/daemon-client";
+} from "@byspace/client/internal/daemon-client";
 import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 import { useHostRuntimeStore } from "@/runtime/host-runtime";
 import { hostSchedulesQueryKey } from "@/schedules/aggregated-schedules";

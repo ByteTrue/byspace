@@ -1,6 +1,5 @@
 import type { DaemonRelayStatus } from "@getpaseo/protocol/messages";
 import {
-  DEFAULT_RELAY_ENDPOINT,
   parseRelayAddress,
   parseRelayEndpointInput,
   resolveRelayEndpoints,
@@ -51,7 +50,12 @@ interface RelayAddresses extends RelayEndpoint {
   publicUseTls: boolean;
 }
 
-const HOSTED_RELAY: RelayEndpoint = { endpoint: DEFAULT_RELAY_ENDPOINT, useTls: true };
+export function getHostedRelay(): RelayEndpoint | null {
+  const hosted = parseRelayAddress(process.env.EXPO_PUBLIC_BYSPACE_RELAY_ENDPOINT?.trim() ?? "");
+  return hosted.ok && hosted.impliedUseTls !== false
+    ? { endpoint: hosted.endpoint, useTls: true }
+    : null;
+}
 
 /** The text that reads back as `address`: a scheme is spelled out only where the port does not say. */
 function addressText({ endpoint, useTls }: RelayEndpoint): string {
@@ -85,10 +89,12 @@ function lockedPublicSideMayFollow(status: DaemonRelayStatus, next: RelayEndpoin
 
 /** What the host has now, which is how the sheet opens. */
 export function savedRelayServerDraft(status: DaemonRelayStatus): RelayServerDraft {
+  const hostedRelay = getHostedRelay();
   const sharesAddress = isSameRelay(publicSide(status), status);
   // A public address fixed at startup is not the user's choice, so it does not make one custom.
   const isDefault =
-    isSameRelay(status, HOSTED_RELAY) &&
+    hostedRelay !== null &&
+    isSameRelay(status, hostedRelay) &&
     (sharesAddress || status.publicEndpointLockedBy === "launch");
   return {
     choice: isDefault ? "default" : "custom",
@@ -104,11 +110,11 @@ function startupLocks(status: DaemonRelayStatus): {
   return {
     endpointLock:
       status.endpointLockedBy === "launch"
-        ? { source: status.endpointLockedBySource ?? "PASEO_RELAY_ENDPOINT" }
+        ? { source: status.endpointLockedBySource ?? "BYSPACE_RELAY_ENDPOINT" }
         : null,
     publicLock:
       status.publicEndpointLockedBy === "launch"
-        ? { source: status.publicEndpointLockedBySource ?? "PASEO_RELAY_PUBLIC_ENDPOINT" }
+        ? { source: status.publicEndpointLockedBySource ?? "BYSPACE_RELAY_PUBLIC_ENDPOINT" }
         : null,
   };
 }
@@ -137,7 +143,13 @@ export function describeRelayServerForm(
   const publicText = publicLock ? lockedPublicText : draft.publicEndpoint;
 
   const custom = parseRelayEndpointInput(endpointText);
-  const target = choice === "default" ? { ok: true as const, ...HOSTED_RELAY } : custom;
+  const hostedRelay = getHostedRelay();
+  const target =
+    choice === "custom"
+      ? custom
+      : hostedRelay
+        ? { ok: true as const, ...hostedRelay }
+        : { ok: false as const };
   const publicOverride = resolvePublicOverride({ status, choice, publicText, publicLock });
   const resolved = resolveRelayEndpoints({
     ...(target.ok && { endpoint: target.endpoint, useTls: target.useTls }),

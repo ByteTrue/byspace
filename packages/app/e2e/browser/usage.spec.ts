@@ -886,7 +886,7 @@ test.describe("usage modal and settings", () => {
       });
 
       await test.step("phone host selection switches from the primary host and keeps Usage open", async () => {
-        await removeStorageKey(page, "@paseo:app-settings");
+        await removeStorageKey(page, "@byspace:app-settings");
         await page.setViewportSize({ width: 375, height: 812 });
         await gotoAppShell(page);
         await addConnectedHostAndReload(page, {

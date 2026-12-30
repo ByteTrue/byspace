@@ -1,4 +1,4 @@
-import { DictationStreamError } from "@getpaseo/client";
+import { DictationStreamError } from "@byspace/client";
 import { beforeEach, describe, expect, it } from "vitest";
 import { AudioCaptureStartError } from "@/audio";
 import { useDraftStore } from "@/stores/draft-store";

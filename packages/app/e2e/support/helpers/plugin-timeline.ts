@@ -189,7 +189,7 @@ export async function withTimelinePlugin(
   info.setTimeout(120_000);
   await page.addInitScript(() => {
     localStorage.setItem(
-      "@paseo:app-settings",
+      "@byspace:app-settings",
       JSON.stringify({ chatDisplay: "collapseToolCalls" }),
     );
   });
@@ -622,5 +622,5 @@ export async function expectOldestPluginReplacementReadable(page: Page): Promise
       .getByText("First replacement 0", { exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Message agent..." }).first()).toBeVisible();
-  await expect(page.getByText("Paseo crashed", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("BySpace crashed", { exact: true })).toHaveCount(0);
 }

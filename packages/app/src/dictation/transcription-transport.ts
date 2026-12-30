@@ -2,7 +2,7 @@ import {
   DictationStreamError,
   type ConnectionState,
   type StartDictationStreamOptions,
-} from "@getpaseo/client";
+} from "@byspace/client";
 import type { AudioBufferReader } from "./local-audio-recording";
 
 export const DEFAULT_START_TIMEOUT_MS = 15_000;

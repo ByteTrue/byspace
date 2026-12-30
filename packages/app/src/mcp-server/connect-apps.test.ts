@@ -125,12 +125,12 @@ describe("setup snippets", () => {
   it("keeps the Codex token in an environment variable, out of its config", () => {
     // Quoted, so a pasted placeholder is not read as a shell redirect.
     expect(snippetText(app("codex"), { url, mode: tokensOn, token: null })).toContain(
-      "export PASEO_MCP_TOKEN='<token>'",
+      "export BYSPACE_MCP_TOKEN='<token>'",
     );
     expect(snippetText(app("codex"), { url, mode: tokensOn, token: "pmcp_x" })).toBe(
       [
-        "export PASEO_MCP_TOKEN=pmcp_x",
-        "codex mcp add paseo --url http://127.0.0.1:6767/mcp --bearer-token-env-var PASEO_MCP_TOKEN",
+        "export BYSPACE_MCP_TOKEN=pmcp_x",
+        "codex mcp add paseo --url http://127.0.0.1:6767/mcp --bearer-token-env-var BYSPACE_MCP_TOKEN",
       ].join("\n"),
     );
     expect(snippetText(app("codex"), { url, mode: tokensOff, token: null })).toBe(
@@ -195,13 +195,13 @@ describe("setup snippets", () => {
     expect(app("other").docsUrl).toBeUndefined();
   });
 
-  it("opens Claude and Poke with Paseo filled in, and gives Grok a message to send", () => {
+  it("opens Claude and Poke with BySpace filled in, and gives Grok a message to send", () => {
     const tunnelUrl = "https://abc.tunnel.example/mcp";
     expect(app("claude").open?.(tunnelUrl)).toBe(
-      "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Paseo&connectorUrl=https%3A%2F%2Fabc.tunnel.example%2Fmcp",
+      "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=BySpace&connectorUrl=https%3A%2F%2Fabc.tunnel.example%2Fmcp",
     );
     expect(app("poke").open?.(tunnelUrl)).toBe(
-      "https://poke.com/integrations/new?name=Paseo&url=https%3A%2F%2Fabc.tunnel.example%2Fmcp",
+      "https://poke.com/integrations/new?name=BySpace&url=https%3A%2F%2Fabc.tunnel.example%2Fmcp",
     );
     expect(snippetText(app("grok"), { url: tunnelUrl, mode: signIn, token: null })).toBe(
       `Add the MCP server ${tunnelUrl} and connect it.`,

@@ -115,7 +115,7 @@ describe("createFileDeviceKeyStore with a key file", () => {
 
   it("does not type a store with both inputs as per-daemon", async () => {
     const home = await makeTempHome();
-    const config = { paseoHome: home, filePath: path.join(home, CLIENT_KEYPAIR_FILENAME) };
+    const config = { byspaceHome: home, filePath: path.join(home, CLIENT_KEYPAIR_FILENAME) };
 
     const store = createFileDeviceKeyStore(config);
 
@@ -193,20 +193,20 @@ describe("createFileDeviceKeyStore with a client home", () => {
 
   /** Signs in to a host the way the client does: take a key, save it once admitted. */
   async function admit(home: string, serverId: string): Promise<DeviceKeypair> {
-    const store = createFileDeviceKeyStore({ paseoHome: home });
+    const store = createFileDeviceKeyStore({ byspaceHome: home });
     const keypair = await store.getOrCreateKeypair(serverId);
     await store.perDaemon.saveKeypair(serverId, keypair);
     return keypair;
   }
 
   async function savedPublicKey(home: string, serverId: string): Promise<string | undefined> {
-    const store = createFileDeviceKeyStore({ paseoHome: home });
+    const store = createFileDeviceKeyStore({ byspaceHome: home });
     return (await store.perDaemon.getKeypair(serverId))?.publicKeyB64;
   }
 
   it("writes a host's key only once admitted, and has it on disk when saveKeypair returns", async () => {
     const home = await makeTempHome();
-    const store = createFileDeviceKeyStore({ paseoHome: home });
+    const store = createFileDeviceKeyStore({ byspaceHome: home });
     const keypair = await store.getOrCreateKeypair("srv_a");
     expect(await readdir(home)).toEqual([]);
 
@@ -215,7 +215,7 @@ describe("createFileDeviceKeyStore with a client home", () => {
     expect(existsSync(hostKeyFile(home, "srv_a"))).toBe(true);
     await saved;
 
-    const reloaded = createFileDeviceKeyStore({ paseoHome: home });
+    const reloaded = createFileDeviceKeyStore({ byspaceHome: home });
     expect((await reloaded.getOrCreateKeypair("srv_a")).privateKeyBytes).toEqual(
       keypair.privateKeyBytes,
     );
@@ -236,7 +236,7 @@ describe("createFileDeviceKeyStore with a client home", () => {
 
   it("keeps one key per host, shared by concurrent callers", async () => {
     const home = await makeTempHome();
-    const store = createFileDeviceKeyStore({ paseoHome: home });
+    const store = createFileDeviceKeyStore({ byspaceHome: home });
 
     const [first, second, other] = await Promise.all([
       store.getOrCreateKeypair("srv_a"),
@@ -252,7 +252,7 @@ describe("createFileDeviceKeyStore with a client home", () => {
 
   it("never offers one unknown daemon the key made for another", async () => {
     const home = await makeTempHome();
-    const store = createFileDeviceKeyStore({ paseoHome: home });
+    const store = createFileDeviceKeyStore({ byspaceHome: home });
 
     const first = await store.getOrCreateKeypair();
     const second = await store.getOrCreateKeypair();
@@ -279,7 +279,7 @@ describe("createFileDeviceKeyStore with a client home", () => {
     const shared = await writeSharedKey(home);
 
     // The client offers a key before it knows the serverId, and again after.
-    const unknownHost = createFileDeviceKeyStore({ paseoHome: home });
+    const unknownHost = createFileDeviceKeyStore({ byspaceHome: home });
     const offered = await unknownHost.getOrCreateKeypair();
     expect(offered.publicKeyB64).toBe(shared.keypair.publicKeyB64);
     expect(await unknownHost.perDaemon.getKeypair("srv_a")).toBeNull();
@@ -295,19 +295,19 @@ describe("createFileDeviceKeyStore with a client home", () => {
     const home = await makeTempHome();
     const shared = await writeSharedKey(home);
     await admit(home, "srv_a");
-    const store = createFileDeviceKeyStore({ paseoHome: home });
+    const store = createFileDeviceKeyStore({ byspaceHome: home });
     const enrolled = store.perDaemon.createKeypair();
 
     await store.perDaemon.saveKeypair("srv_a", enrolled);
 
-    const next = await createFileDeviceKeyStore({ paseoHome: home }).getOrCreateKeypair("srv_a");
+    const next = await createFileDeviceKeyStore({ byspaceHome: home }).getOrCreateKeypair("srv_a");
     expect(next.publicKeyB64).toBe(enrolled.publicKeyB64);
     expect(await readFile(shared.file, "utf8")).toBe(shared.contents);
   });
 
   it("does not let a late admission replace the key a host already has", async () => {
     const home = await makeTempHome();
-    const slower = createFileDeviceKeyStore({ paseoHome: home });
+    const slower = createFileDeviceKeyStore({ byspaceHome: home });
     const late = await slower.getOrCreateKeypair("srv_a");
     const winner = await admit(home, "srv_a");
 
@@ -319,7 +319,7 @@ describe("createFileDeviceKeyStore with a client home", () => {
   it("does not write back a saved key that was removed while signing in", async () => {
     const home = await makeTempHome();
     await admit(home, "srv_a");
-    const store = createFileDeviceKeyStore({ paseoHome: home });
+    const store = createFileDeviceKeyStore({ byspaceHome: home });
     const inFlight = await store.getOrCreateKeypair("srv_a");
     await rm(hostKeyFile(home, "srv_a"));
 

@@ -19,7 +19,6 @@ import { useSessionStore } from "@/stores/session-store";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useKeyedState } from "@/hooks/use-keyed-state";
-import { pluginDisplayName, usePluginList } from "@/plugins/plugin-list";
 import { resolveProviderLabel } from "@/utils/provider-definitions";
 import type { ClientSlashCommand } from "@/client-slash-commands";
 import type { PluginClientSlashCommand } from "@/plugins/client-slash-commands";
@@ -180,7 +179,7 @@ function mapCommandToOption(
       command: entry.command,
       icon: CLIENT_COMMAND_ICONS[entry.command.kind],
       description: context.t(entry.command.descriptionKey),
-      tag: "Paseo",
+      tag: "BySpace",
     };
   }
   if (entry.source === "plugin") {
@@ -404,13 +403,7 @@ function useCommandSourceNames(input: {
     cwd: input.cwd,
     enabled: input.isCommandMenuOpen && input.commandsState !== "ready",
   });
-  const pluginList = usePluginList(input.serverId, {
-    enabled: input.isCommandMenuOpen && input.pluginCommandCount > 0,
-  });
-  const pluginNames = useMemo(
-    () => new Map((pluginList.data ?? []).map((plugin) => [plugin.id, pluginDisplayName(plugin)])),
-    [pluginList.data],
-  );
+  const pluginNames = useMemo(() => new Map<string, string>(), []);
   return {
     providerLabel: provider ? resolveProviderLabel(provider, providerEntries) : null,
     pluginNames,

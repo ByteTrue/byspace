@@ -1,5 +1,5 @@
 import { useAddHost } from "@/hosts/add-host";
-import type { CreateWorkspaceRequestOptions } from "@getpaseo/client/internal/daemon-client";
+import type { CreateWorkspaceRequestOptions } from "@byspace/client/internal/daemon-client";
 import type { AgentSnapshotPayload, CreationSnapshot } from "@getpaseo/protocol/messages";
 import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -95,7 +95,7 @@ import { useDraftWorkspaceAttachmentScopeKey } from "@/attachments/workspace-att
 import type { MessagePayload } from "@/composer/types";
 import type { UserComposerAttachment } from "@/attachments/types";
 import type { AgentAttachment, ForgeSearchItem } from "@getpaseo/protocol/messages";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { AgentProvider } from "@getpaseo/protocol/agent-types";
 import type { WorkspaceDraftTabSetup, WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { isEmptyWorkspaceSubmission, runCreateEmptyWorkspace } from "./new-workspace-empty";
@@ -217,7 +217,7 @@ function noopChangeAttachments() {}
 function noopClearDraft() {}
 const getTerminalDraftRevision = () => 0;
 
-const PROJECT_PICK_ACTIONS = ["paseo.workspace.project.pick", "paseo.workspace.new"] as const;
+const PROJECT_PICK_ACTIONS = ["byspace.workspace.project.pick", "byspace.workspace.new"] as const;
 
 interface WorkspaceIsolationState {
   isolation: "local" | "worktree";
@@ -1262,7 +1262,7 @@ export function NewWorkspaceScreen({
   // On this screen, both project-pick and new-workspace open the chooser. The
   // screen's scope takes them ahead of global new-workspace navigation, which
   // would drop the draft.
-  const actionScope = useActionScope("paseo.new-workspace", { active: isScreenFocused });
+  const actionScope = useActionScope("byspace.new-workspace", { active: isScreenFocused });
   useActionHandler(PROJECT_PICK_ACTIONS, openProjectPicker, {
     scope: actionScope,
     enabled: isStillOnCreateScreen,

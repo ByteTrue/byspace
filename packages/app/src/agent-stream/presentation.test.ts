@@ -1,5 +1,5 @@
-import { PluginTranslationRuntime } from "@getpaseo/plugin/client/host";
-import { runPluginClientBundle, type PluginClientRuntime } from "@/plugins/evaluate";
+import { createInstalledPlugin } from "@/test/installed-plugin";
+import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import { transformTimelineItem, type TimelineItemTransform } from "@/plugins/timeline/model";
 import type { InstalledPlugin } from "@/plugins/types";
 import {
@@ -11,73 +11,51 @@ import {
   type UserMessageItem,
 } from "@/types/stream";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
-import { QueryClient } from "@tanstack/react-query";
+
 import { describe, expect, it } from "vitest";
 import { buildAgentStreamRenderModel } from "./model";
 import { createStreamPresentation } from "./presentation";
 import { createReadingAnchor } from "./reading-anchor";
 import { continuesTurn } from "./turn-membership";
 
-const runtime = {
-  paseo: {},
-  async rpc() {},
-  openSettings() {},
-  openSurface() {},
-  openPanel() {},
-  addHeaderButton() {
-    return { update() {}, remove() {} };
-  },
-  addComposerPill() {
-    return { update() {}, remove() {} };
-  },
-} as unknown as PluginClientRuntime;
-
 function installProbe(
   itemType: "user_message" | "assistant_message" | "tool_call" | "reasoning",
-  condition = "true",
+  matches: (item: AgentTimelineItem, phase: "streaming" | "complete") => boolean = () => true,
   cards = 1,
 ): InstalledPlugin {
-  const clientBundle = `(function() {
-    return { default: function(client) {
-      client.addTimelineTransformer({
+  const probe = createInstalledPlugin("test-host");
+  return {
+    ...probe,
+    id: "probe-plugin",
+    timelineTransformers: [
+      {
         id: "probe",
-        query: { itemType: ${JSON.stringify(itemType)} },
-        transform: function({ item, phase }) {
-          if (!(${condition})) return undefined;
+        query: { itemType },
+        transform({ item, phase }: { item: AgentTimelineItem; phase: "streaming" | "complete" }) {
+          if (!matches(item, phase)) return undefined;
+          if (item.type !== "tool_call" && !("text" in item)) return undefined;
+          const data =
+            item.type === "tool_call"
+              ? {
+                  callId: item.callId,
+                  name: item.name,
+                  status: item.status,
+                  detail: item.detail,
+                  ...(item.metadata ? { metadata: item.metadata } : {}),
+                  error: item.error,
+                }
+              : { text: item.text, phase };
           return {
-            items: Array.from({ length: ${cards} }, () => ({
-              type: "plugin",
+            items: Array.from({ length: cards }, () => ({
+              type: "plugin" as const,
               kind: "probe",
               version: 1,
-              data: item.type === "tool_call"
-                ? { callId: item.callId, name: item.name, status: item.status,
-                    detail: item.detail, ...(item.metadata ? { metadata: item.metadata } : {}), error: item.error, phase: phase }
-                : { text: item.text, phase: phase }
-            }))
+              data: JSON.parse(JSON.stringify(data)),
+            })),
           };
-        }
-      });
-      return function() {};
-    } };
-  })`;
-  const evaluated = runPluginClientBundle(
-    { serverId: "test-host", pluginId: "probe-plugin" },
-    clientBundle,
-    runtime,
-  );
-  return {
-    ...evaluated,
-    serverId: "host-1",
-    clientBundle,
-    lifetime: new AbortController(),
-    locale: "en",
-    i18n: new PluginTranslationRuntime({ getLocale: () => "en", subscribe: () => () => {} }),
-    queryClient: new QueryClient(),
-    paseo: {} as InstalledPlugin["paseo"],
-    invoke: async () => undefined,
-    subscribe: () => {
-      throw new Error("Subscriptions are not used here");
-    },
+        },
+      },
+    ],
   };
 }
 
@@ -231,7 +209,10 @@ describe("stream presentation through installed plugins", () => {
     const harness = streamHarness();
     harness.send(assistant("Header\n\nBody"));
     const transform = installedTransform(
-      installProbe("assistant_message", 'item.text.includes("Body")'),
+      installProbe(
+        "assistant_message",
+        (item) => item.type === "assistant_message" && item.text.includes("Body"),
+      ),
     );
     expect(pluginData(rows(harness.render(transform)))).toEqual([
       { text: "Header\n\nBody", phase: "streaming" },
@@ -387,7 +368,9 @@ describe("stream presentation through installed plugins", () => {
       isTurnActive: false,
       tail: calls,
       head: [],
-      transform: installedTransform(installProbe("tool_call", 'item.name === "bash"')),
+      transform: installedTransform(
+        installProbe("tool_call", (item) => item.type === "tool_call" && item.name === "bash"),
+      ),
     });
     expect(result.groupsByHostId.get(result.tail[0]!.id)?.run.calls).toEqual(calls.slice(0, 2));
     expect(pluginData(rows(result))).toEqual([
@@ -681,8 +664,8 @@ it.each([
         installProbe(
           trigger,
           trigger === "tool_call"
-            ? 'item.name === "agent_message"'
-            : 'item.text === "second-prompt"',
+            ? (item) => item.type === "tool_call" && item.name === "agent_message"
+            : (item) => item.type === "user_message" && item.text === "second-prompt",
           cards,
         ),
       ),
@@ -713,7 +696,9 @@ it("folds work before a plugin-rendered reply and leaves the reply visible", () 
   ];
   const result = createStreamPresentation()({
     ...presentationOptions,
-    transform: installedTransform(installProbe("assistant_message", "phase === 'complete'")),
+    transform: installedTransform(
+      installProbe("assistant_message", (_, phase) => phase === "complete"),
+    ),
     tail,
     head: [],
     display: "collapseTurns",
@@ -741,7 +726,9 @@ it("keeps streaming replies native, then folds work without losing manual expans
   };
   const input = {
     ...presentationOptions,
-    transform: installedTransform(installProbe("assistant_message", "phase === 'complete'")),
+    transform: installedTransform(
+      installProbe("assistant_message", (_, phase) => phase === "complete"),
+    ),
     display: "collapseTurns" as const,
   };
   const present = createStreamPresentation();

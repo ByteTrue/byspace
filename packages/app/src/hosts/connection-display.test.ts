@@ -86,9 +86,9 @@ describe("describeHostConnection: local routes", () => {
   });
 
   it("strips the Windows pipe prefix in the detail view", () => {
-    expect(describeHostConnection(pipe("\\\\.\\pipe\\paseo-owner-9f3c2a"))).toEqual({
+    expect(describeHostConnection(pipe("\\\\.\\pipe\\byspace-owner-9f3c2a"))).toEqual({
       compact: { kind: "local" },
-      detail: { kind: "localPipe", endpoint: "paseo-owner-9f3c2a" },
+      detail: { kind: "localPipe", endpoint: "byspace-owner-9f3c2a" },
     });
   });
 
@@ -223,12 +223,12 @@ describe("describeDisplayedConnection", () => {
   it("describes only the active connection through describeActiveConnection", () => {
     const active: ActiveConnection = {
       type: "directPipe",
-      endpoint: "\\\\.\\pipe\\paseo-owner-9f3c2a",
+      endpoint: "\\\\.\\pipe\\byspace-owner-9f3c2a",
       display: "pipe",
     };
     expect(describeActiveConnection(active, { isLocalHost: true })).toEqual({
       compact: { kind: "local" },
-      detail: { kind: "localPipe", endpoint: "paseo-owner-9f3c2a" },
+      detail: { kind: "localPipe", endpoint: "byspace-owner-9f3c2a" },
     });
   });
 

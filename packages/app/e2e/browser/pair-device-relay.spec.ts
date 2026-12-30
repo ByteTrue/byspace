@@ -1,4 +1,4 @@
-import { createHostClient } from "@getpaseo/client/node";
+import { createHostClient } from "@byspace/client/node";
 import { expect } from "@playwright/test";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
 import {
@@ -236,7 +236,7 @@ test("hides Invite someone while access control is off, and shows honest role ca
     await submitInvite(page);
     await expect(page.getByTestId("pair-or-invite-sheet")).toContainText("Invite Alex");
     await expect(page.getByTestId("pair-or-invite-share-hint")).toHaveText(
-      "Alex can scan this with Paseo or open the link",
+      "Alex can scan this with BySpace or open the link",
     );
     await expectPairingOffer(page, daemon);
     await closePairOrInviteSheet(page);
@@ -1103,7 +1103,7 @@ test("moves a host between relays from Devices, warning before it cuts a phone o
       await expectConnection(page, "iPhone 18");
     });
 
-    await test.step("Default goes back to the relay Paseo hosts", async () => {
+    await test.step("Default goes back to the relay BySpace hosts", async () => {
       // Off, so the test never dials the hosted relay.
       await openTurnOffRelay(page);
       await confirmTurnOffRelay(page);

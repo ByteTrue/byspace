@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
@@ -176,7 +176,7 @@ test("shows the complete reasoning after a streamed turn finishes", async ({ pag
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.addInitScript(() => {
     localStorage.setItem(
-      "@paseo:app-settings",
+      "@byspace:app-settings",
       JSON.stringify({ toolCallDetailLevel: "detailed", autoExpandReasoning: true }),
     );
   });
@@ -241,7 +241,7 @@ test("manually expands complete reasoning after leaving output following", async
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.addInitScript(() => {
     localStorage.setItem(
-      "@paseo:app-settings",
+      "@byspace:app-settings",
       JSON.stringify({ chatDisplay: "full", autoExpandReasoning: false }),
     );
   });

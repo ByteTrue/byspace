@@ -90,7 +90,7 @@ export interface TerminalEmulatorHandle {
    * `undefined` when the renderer ref is not mounted.
    */
   replay: (
-    event: import("@getpaseo/client").TerminalReplayEvent,
+    event: import("@byspace/client").TerminalReplayEvent,
   ) => Promise<TerminalReplayCommitResult> | void;
   paste: (text: string) => void;
   copySelection: (clipboard: TerminalClipboardWriter) => Promise<string>;

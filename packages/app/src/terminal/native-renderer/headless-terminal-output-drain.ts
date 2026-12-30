@@ -14,7 +14,7 @@ export interface NativeTerminalParseSample {
 
 export interface NativeTerminalOutputDrain {
   replay(
-    event: import("@getpaseo/client").TerminalReplayEvent,
+    event: import("@byspace/client").TerminalReplayEvent,
   ): Promise<TerminalReplayCommitResult> | void;
   enqueueText(text: string): void;
   resize(): void;

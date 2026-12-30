@@ -16,7 +16,7 @@ import {
 import { connectSeedClient, type SeedDaemonClient } from "./helpers/seed-client";
 import { createWithWorkspace, type WithWorkspace } from "./helpers/with-workspace";
 
-const EXTRA_HOSTS_KEY = "@paseo:e2e-extra-hosts";
+const EXTRA_HOSTS_KEY = "@byspace:e2e-extra-hosts";
 
 interface TrackedProjectPickerFixture extends ProjectPickerFixture {
   rememberProjectId: (projectId: string) => void;
@@ -165,7 +165,7 @@ async function installPaseoBrowserSetup(
         // `addInitScript` runs on every navigation (including reloads). Some tests intentionally
         // override storage and reload; they can opt out of seeding for the *next* navigation by
         // setting this flag before the reload.
-        const disableOnceKey = "@paseo:e2e-disable-default-seed-once";
+        const disableOnceKey = "@byspace:e2e-disable-default-seed-once";
         const disableValue = localStorage.getItem(disableOnceKey);
         if (disableValue) {
           localStorage.removeItem(disableOnceKey);
@@ -174,25 +174,25 @@ async function installPaseoBrowserSetup(
           }
         }
 
-        localStorage.setItem("@paseo:e2e", "1");
-        localStorage.setItem("@paseo:e2e-seed-nonce", nonce);
+        localStorage.setItem("@byspace:e2e", "1");
+        localStorage.setItem("@byspace:e2e-seed-nonce", nonce);
 
         const rawExtraHosts = localStorage.getItem(extraHostsKey);
         const extraHosts = rawExtraHosts ? JSON.parse(rawExtraHosts) : [];
 
         // Hard-reset anything that could point to a developer's real daemon.
-        localStorage.setItem("@paseo:daemon-registry", JSON.stringify([daemon, ...extraHosts]));
-        localStorage.removeItem("@paseo:settings");
-        localStorage.setItem("@paseo:create-agent-preferences", JSON.stringify(preferences));
+        localStorage.setItem("@byspace:daemon-registry", JSON.stringify([daemon, ...extraHosts]));
+        localStorage.removeItem("@byspace:settings");
+        localStorage.setItem("@byspace:create-agent-preferences", JSON.stringify(preferences));
         // New installs collapse finished turns; specs assert on the rows inside them, so they
         // start from the full chat unless they seed their own settings.
-        if (!localStorage.getItem("@paseo:app-settings")) {
-          localStorage.setItem("@paseo:app-settings", JSON.stringify({ chatDisplay: "full" }));
+        if (!localStorage.getItem("@byspace:app-settings")) {
+          localStorage.setItem("@byspace:app-settings", JSON.stringify({ chatDisplay: "full" }));
         }
         // The shared daemon often has no projects, which would open first-run setup over the app.
-        if (onboardingCompleted && !localStorage.getItem("@paseo:onboarding")) {
+        if (onboardingCompleted && !localStorage.getItem("@byspace:onboarding")) {
           localStorage.setItem(
-            "@paseo:onboarding",
+            "@byspace:onboarding",
             JSON.stringify({ completedAt: new Date(0).toISOString() }),
           );
         }

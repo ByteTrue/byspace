@@ -533,7 +533,7 @@ export function MenuOverlay({
     [onClose],
   );
   const overlayHandle = useOverlayRegistration({
-    name: "paseo.menu",
+    name: "byspace.menu",
     keys: ["Escape"],
     active: visible,
     layer: floatingLayer,

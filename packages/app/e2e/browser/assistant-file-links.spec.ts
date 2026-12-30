@@ -22,9 +22,9 @@ const CONTEXT_MENU_REPLY = [
 ].join(" ");
 
 const UNIFIED_LINKS_REPLY = [
-  "Open [general settings](paseo://settings/general),",
+  "Open [general settings](byspace://settings/general),",
   "[editor link](vscode://file/tmp/example.ts),",
-  "[blocked pairing](paseo://pair#offer=secret),",
+  "[blocked pairing](byspace://pair#offer=secret),",
   "or [blocked script](javascript:alert(1)).",
 ].join(" ");
 
@@ -451,7 +451,7 @@ test.describe("Assistant link context menus and URL classification", () => {
 
       // Right-click menu labels match the unified link classification.
       await internalLink.click({ button: "right" });
-      await expectMenuItems(page, ["Open in Paseo", "Copy link"]);
+      await expectMenuItems(page, ["Open in BySpace", "Copy link"]);
       await dismissMenu(page);
 
       const editorLink = replyLink(page, "editor link");
@@ -468,7 +468,7 @@ test.describe("Assistant link context menus and URL classification", () => {
       await expect(replyLink(page, "blocked pairing")).toHaveCount(0);
       await expect(replyLink(page, "blocked script")).toHaveCount(0);
 
-      // Middle-clicking an internal paseo:// link opens its SPA route in a new browser tab.
+      // Middle-clicking an internal byspace:// link opens its SPA route in a new browser tab.
       const popupPromise = context.waitForEvent("page");
       await internalLink.click({ button: "middle" });
       const popup = await popupPromise;
@@ -478,7 +478,7 @@ test.describe("Assistant link context menus and URL classification", () => {
         await popup.close();
       }
 
-      // Left-clicking an internal paseo:// link navigates inside Paseo without opening a new tab.
+      // Left-clicking an internal byspace:// link navigates inside BySpace without opening a new tab.
       const pagesBeforeClick = context.pages().length;
       await internalLink.click();
       await expect(page).toHaveURL(/\/settings\/general$/);

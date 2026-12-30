@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { formatSyncPartitionKey, LiveHeartbeatCollection } from "@getpaseo/client";
+import { formatSyncPartitionKey, LiveHeartbeatCollection } from "@byspace/client";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 import { QueryClientProvider } from "@tanstack/react-query";

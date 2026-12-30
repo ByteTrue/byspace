@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { ArchivedAgentHead, type CollectionState } from "@getpaseo/client";
+import { ArchivedAgentHead, type CollectionState } from "@byspace/client";
 import type { ArchivedAgentHeadItem, ArchiveHeadMeta } from "@getpaseo/protocol/messages";
 import { useHostQuery } from "@/data/host-query";
 import { useAppVisible } from "@/hooks/use-app-visible";

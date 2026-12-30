@@ -1,4 +1,4 @@
-import type { DaemonHelloRejection } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonHelloRejection } from "@byspace/client/internal/daemon-client";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { isImportableConnectionLink } from "@/components/direct-connection-host";
 import type { LinkPairing, PairingOutcome } from "@/runtime/host-runtime";

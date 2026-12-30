@@ -66,7 +66,7 @@ import {
 } from "../support/helpers/sidebar";
 import { expectOpenRowShownOnce } from "../support/helpers/sidebar-sections";
 
-const CREATE_AGENT_PREFERENCES_KEY = "@paseo:create-agent-preferences";
+const CREATE_AGENT_PREFERENCES_KEY = "@byspace:create-agent-preferences";
 const DRAFT_AGENT_CONTROL_CHOICES = [
   {
     sublist: "Switch model" as const,

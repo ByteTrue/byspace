@@ -110,7 +110,7 @@ async function renderExternalLinkThroughGpuiUnistyles() {
         });
         const { ExternalLink } = await import(${JSON.stringify(EXTERNAL_LINK)});
         renderToStaticMarkup(
-          React.createElement(ExternalLink, { href: "https://paseo.sh/docs", label: "Docs" }),
+          React.createElement(ExternalLink, { href: "https://github.com/ByteTrue/byspace/tree/HEAD/public-docs", label: "Docs" }),
         );
         const link = captured.pressables.find((props) => props.accessibilityRole === "link");
         console.log(

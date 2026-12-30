@@ -64,10 +64,10 @@ test.describe("Worktree restore after daemon restart", () => {
     const nowIso = new Date().toISOString();
     await page.addInitScript(
       ({ host, preferences }) => {
-        localStorage.setItem("@paseo:e2e", "1");
-        localStorage.setItem("@paseo:daemon-registry", JSON.stringify([host]));
-        localStorage.removeItem("@paseo:settings");
-        localStorage.setItem("@paseo:create-agent-preferences", JSON.stringify(preferences));
+        localStorage.setItem("@byspace:e2e", "1");
+        localStorage.setItem("@byspace:daemon-registry", JSON.stringify([host]));
+        localStorage.removeItem("@byspace:settings");
+        localStorage.setItem("@byspace:create-agent-preferences", JSON.stringify(preferences));
       },
       {
         host: buildSeededHost({

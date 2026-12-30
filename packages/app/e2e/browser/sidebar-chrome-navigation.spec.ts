@@ -102,9 +102,9 @@ import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 const DISCORD_DESTINATION =
   /^https:\/\/(?:discord\.gg\/jz8T2uahpH|discord\.com\/invite\/jz8T2uahpH)(?:[/?#]|$)/;
 const GITHUB_ISSUE_DESTINATION =
-  /^https:\/\/github\.com\/(?:getpaseo\/paseo\/issues\/new\?template=bug-report\.yml&paseo-version=\d+\.\d+\.\d+|login\?return_to=https%3A%2F%2Fgithub\.com%2Fgetpaseo%2Fpaseo%2Fissues%2Fnew%3Ftemplate%3Dbug-report\.yml%26paseo-version%3D\d+\.\d+\.\d+)/;
+  /^https:\/\/github\.com\/(?:getpaseo\/paseo\/issues\/new\?template=bug-report\.yml&byspace-version=\d+\.\d+\.\d+|login\?return_to=https%3A%2F%2Fgithub\.com%2Fgetpaseo%2Fpaseo%2Fissues%2Fnew%3Ftemplate%3Dbug-report\.yml%26byspace-version%3D\d+\.\d+\.\d+)/;
 const CHANGELOG_DESTINATION = /^https:\/\/paseo\.sh\/changelog(?:[/?#]|$)/;
-const APP_VERSION = /^Paseo\s*v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const APP_VERSION = /^BySpace\s*v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 const PHONE_PLACES = { width: 354, height: 760 };
 const DESKTOP_PLACES = { width: 1280, height: 900 };
@@ -380,7 +380,7 @@ async function seedStockPlacesSettings(page: Page): Promise<void> {
     if (sessionStorage.getItem("places-stock-seeded")) return;
     sessionStorage.setItem("places-stock-seeded", "1");
     localStorage.setItem(
-      "@paseo:app-settings",
+      "@byspace:app-settings",
       JSON.stringify({
         sidebarNavItems: [{ key: "schedules", visible: false }],
         sidebarFooterItems: [{ key: "usage", visible: false }],
@@ -390,7 +390,7 @@ async function seedStockPlacesSettings(page: Page): Promise<void> {
 }
 
 async function clearAppSettings(page: Page): Promise<void> {
-  await page.evaluate(() => localStorage.removeItem("@paseo:app-settings"));
+  await page.evaluate(() => localStorage.removeItem("@byspace:app-settings"));
 }
 
 test.describe("Sidebar chrome, help, and settings", () => {
@@ -405,7 +405,7 @@ test.describe("Sidebar chrome, help, and settings", () => {
       "",
       "## 9.1.0 - 2026-03-04",
       "",
-      "- **Background tasks:** Paseo now shows the tasks an agent is running.",
+      "- **Background tasks:** BySpace now shows the tasks an agent is running.",
       "",
       "### Sparkles",
       "",
@@ -496,7 +496,7 @@ test.describe("Sidebar chrome, help, and settings", () => {
 
       await expect(latest.getByText("March 4, 2026", { exact: true })).toBeVisible();
       await expect(
-        latest.getByText("Paseo now shows the tasks an agent is running."),
+        latest.getByText("BySpace now shows the tasks an agent is running."),
       ).toBeVisible();
       await expect(latest.getByText("Added a brand new thing")).toHaveCount(0);
       await expect(latest.getByText("Fixed a crash")).toHaveCount(0);
@@ -511,7 +511,7 @@ test.describe("Sidebar chrome, help, and settings", () => {
       await hideAllChanges(latest);
       await expect(latest.getByText("Added a brand new thing")).toHaveCount(0);
       await expect(
-        latest.getByText("Paseo now shows the tasks an agent is running."),
+        latest.getByText("BySpace now shows the tasks an agent is running."),
       ).toBeVisible();
 
       await expect(older.getByText("Fixed an older thing")).toBeVisible();

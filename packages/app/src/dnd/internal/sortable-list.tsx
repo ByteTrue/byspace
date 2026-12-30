@@ -599,7 +599,7 @@ export function SortableList<T, K extends keyof DragPayloadMap = keyof DragPaylo
     return true;
   }, [controller]);
   useDragEscapeOverlay({
-    name: "paseo.dnd-keyboard-reorder",
+    name: "byspace.dnd-keyboard-reorder",
     active: isKeyboardLifting,
     onEscape: cancelKeyboardLiftOnEscape,
   });

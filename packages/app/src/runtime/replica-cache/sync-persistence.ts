@@ -1,5 +1,5 @@
-import type { PersistedSyncState, SyncPersistence } from "@getpaseo/client";
-import { parseSyncPartitionKey } from "@getpaseo/client/internal/sync-partition-codec";
+import type { PersistedSyncState, SyncPersistence } from "@byspace/client";
+import { parseSyncPartitionKey } from "@byspace/client/internal/sync-partition-codec";
 import type {
   SyncCollectionSnapshot,
   SyncCursor,
@@ -165,7 +165,7 @@ function isCollectionSnapshot(value: unknown): value is SyncCollectionSnapshot<u
   return isRecord(value) && Array.isArray(value.items) && "meta" in value;
 }
 
-/** Projects a cached `"sync"` entry into `@getpaseo/client`'s persisted hydration envelope. */
+/** Projects a cached `"sync"` entry into `@byspace/client`'s persisted hydration envelope. */
 export function toPersistedSyncState(entry: CachedSyncEntry): PersistedSyncState<unknown> {
   return {
     cursor: entry.cursor,
@@ -175,7 +175,7 @@ export function toPersistedSyncState(entry: CachedSyncEntry): PersistedSyncState
 }
 
 /**
- * Adapts `ReplicaCache` to `@getpaseo/client`'s `SyncPersistence` interface for one host.
+ * Adapts `ReplicaCache` to `@byspace/client`'s `SyncPersistence` interface for one host.
  * `save` and `delete` enqueue synchronously onto `ReplicaCache` so call order per key is preserved
  * before the debounced persist timer flushes.
  */

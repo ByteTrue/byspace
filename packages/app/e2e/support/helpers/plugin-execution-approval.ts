@@ -205,7 +205,7 @@ export async function expectChangedPluginCodePrompt(
   ).toBeVisible();
   await expect(
     page.getByText(
-      "The app code this host sends for this plugin is different from what you allowed. This happens when the plugin is updated, and sometimes when Paseo is updated on the host.",
+      "The app code this host sends for this plugin is different from what you allowed. This happens when the plugin is updated, and sometimes when BySpace is updated on the host.",
       { exact: true },
     ),
   ).toBeVisible();
@@ -303,9 +303,9 @@ export async function expectExecutedPluginMarkersContain(
 
 export async function reloadKeepingPersistedState(page: Page): Promise<void> {
   await page.evaluate(() => {
-    const nonce = localStorage.getItem("@paseo:e2e-seed-nonce");
+    const nonce = localStorage.getItem("@byspace:e2e-seed-nonce");
     if (!nonce) throw new Error("Expected e2e seed nonce before reload");
-    localStorage.setItem("@paseo:e2e-disable-default-seed-once", nonce);
+    localStorage.setItem("@byspace:e2e-disable-default-seed-once", nonce);
   });
   await page.reload();
 }

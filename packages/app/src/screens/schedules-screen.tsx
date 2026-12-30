@@ -334,7 +334,10 @@ function SchedulesEmptyState({
       <View style={styles.emptyTextStack}>
         <Text style={styles.emptyTitle}>{t("schedules.empty")}</Text>
         <Text style={styles.emptyDescription}>{t("schedules.emptyHint")}</Text>
-        <ExternalLink href="https://paseo.sh/docs/schedules" label={t("schedules.docs")} />
+        <ExternalLink
+          href="https://github.com/ByteTrue/byspace/blob/HEAD/public-docs/schedules.md"
+          label={t("schedules.docs")}
+        />
       </View>
       <Button variant="outline" leftIcon={Plus} onPress={onCreate} testID="schedules-empty-new">
         {t("schedules.new")}

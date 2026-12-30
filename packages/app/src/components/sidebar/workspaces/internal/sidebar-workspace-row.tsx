@@ -176,7 +176,7 @@ function SidebarWorkspaceRowBound({
   }, [onToggleWorkspacePin, workspace]);
   const onTogglePin = canPin ? handleTogglePin : undefined;
 
-  const archiveShortcutKeys = useShortcutKeys("paseo.workspace.archive");
+  const archiveShortcutKeys = useShortcutKeys("byspace.workspace.archive");
   const { hasClearableAttention, canMarkUnread, clearAttention, markUnread } =
     useWorkspaceReadState({
       serverId: workspace.serverId,

@@ -46,7 +46,7 @@ describe("deriveProjectDisplayName", () => {
   it("shows owner/repo for GitHub remote keys", () => {
     expect(
       deriveProjectDisplayName({
-        projectKey: "remote:github.com/getpaseo/paseo",
+        projectKey: "remote:github.com/ByteTrue/byspace",
         projectName: "paseo",
       }),
     ).toBe("getpaseo/paseo");
@@ -114,7 +114,7 @@ describe("groupAgents", () => {
     ];
 
     const { activeGroups } = groupAgents(agents, {
-      getRemoteUrl: () => "git@github.com:getpaseo/paseo.git",
+      getRemoteUrl: () => "git@github.com:getpaseo/byspace.git",
     });
 
     expect(activeGroups).toHaveLength(1);

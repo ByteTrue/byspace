@@ -27,7 +27,7 @@ function useAppName(): (app: ConnectApp) => string {
   return useCallback((app: ConnectApp) => app.name ?? t("mcpServer.connect.other"), [t]);
 }
 
-/** Setup guides for adding Paseo to an MCP client, for tokens, sign-in, or neither. */
+/** Setup guides for adding BySpace to an MCP client, for tokens, sign-in, or neither. */
 export function ConnectAppSheet({
   model,
   status,

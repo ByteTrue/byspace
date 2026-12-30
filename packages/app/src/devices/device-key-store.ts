@@ -6,7 +6,7 @@ import {
   type DeviceKeypair,
   type DeviceKeyStore,
   type PerDaemonDeviceKeys,
-} from "@getpaseo/client";
+} from "@byspace/client";
 import { z } from "zod";
 import { isPlaceholderServerId } from "@/types/host-connection";
 
@@ -14,10 +14,10 @@ import { isPlaceholderServerId } from "@/types/host-connection";
  * The one key older builds presented to every host. Read only by the migration, and left on disk so
  * an older build can still sign in with it.
  */
-const SHARED_KEYPAIR_STORAGE_KEY = "@paseo:device-keypair-v1";
-const HOST_KEYPAIR_STORAGE_PREFIX = "@paseo:host-device-keypair-v1:";
+const SHARED_KEYPAIR_STORAGE_KEY = "@byspace:device-keypair-v1";
+const HOST_KEYPAIR_STORAGE_PREFIX = "@byspace:host-device-keypair-v1:";
 /** Absent until the first attempt, then the hosts still to copy, then `MIGRATION_DONE`. */
-export const DEVICE_KEYPAIR_MIGRATION_STORAGE_KEY = "@paseo:host-device-keypair-migration-v1";
+export const DEVICE_KEYPAIR_MIGRATION_STORAGE_KEY = "@byspace:host-device-keypair-migration-v1";
 const MIGRATION_STORAGE_KEY = DEVICE_KEYPAIR_MIGRATION_STORAGE_KEY;
 const MIGRATION_DONE = "done";
 const PendingHostsSchema = z.array(z.string());

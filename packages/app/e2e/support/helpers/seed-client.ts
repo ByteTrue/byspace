@@ -29,9 +29,9 @@ interface SeedProjectDescriptor {
  * prefer those wrappers over reaching for this client directly.
  */
 export interface SeedDaemonClient {
-  fetchAgentTimeline: import("@getpaseo/client/internal/daemon-client").DaemonClient["fetchAgentTimeline"];
-  listAgentQueue: import("@getpaseo/client/internal/daemon-client").DaemonClient["listAgentQueue"];
-  withdrawAgentQueueItem: import("@getpaseo/client/internal/daemon-client").DaemonClient["withdrawAgentQueueItem"];
+  fetchAgentTimeline: import("@byspace/client/internal/daemon-client").DaemonClient["fetchAgentTimeline"];
+  listAgentQueue: import("@byspace/client/internal/daemon-client").DaemonClient["listAgentQueue"];
+  withdrawAgentQueueItem: import("@byspace/client/internal/daemon-client").DaemonClient["withdrawAgentQueueItem"];
   patchDaemonConfig(
     config: import("@getpaseo/protocol/messages").MutableDaemonConfigPatch,
   ): Promise<{ config: import("@getpaseo/protocol/messages").MutableDaemonConfig }>;
@@ -193,7 +193,7 @@ export interface SeedDaemonClient {
   ): Promise<void>;
   listAgentBackgroundWork(
     agentId: string,
-  ): Promise<import("@getpaseo/client").PaseoAgentBackgroundWorkItem[]>;
+  ): Promise<import("@byspace/client").BySpaceAgentBackgroundWorkItem[]>;
   scheduleCreate(options: {
     prompt: string;
     name?: string | null;

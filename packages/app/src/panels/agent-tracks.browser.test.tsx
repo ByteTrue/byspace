@@ -9,9 +9,6 @@ import { MobilePanelsProvider } from "@/mobile-panels/provider";
 import { AgentTracks } from "@/panels/agent-tracks";
 import { PaneProvider } from "@/panels/pane-context";
 import { pluginButtonStore } from "@/plugins/buttons/store";
-import { catalogFixture } from "@/plugins/catalog-fixture";
-import { pluginExecutionApprovals } from "@/plugins/execution-approval";
-import { pluginRegistry } from "@/plugins/registry";
 import { HostRuntimeStore, HostRuntimeStoreProvider } from "@/runtime/host-runtime";
 import { SheetPaneHostProvider } from "@/screens/workspace/sheet-pane/host";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
@@ -217,10 +214,6 @@ afterEach(() => {
   container?.remove();
   root = null;
   container = null;
-  act(() => {
-    pluginRegistry.removeHost(SERVER_ID);
-    pluginExecutionApprovals.clearHost(SERVER_ID);
-  });
   runtime?.dispose();
   runtime = null;
   queryClient?.clear();
@@ -252,7 +245,7 @@ describe("AgentTracks", () => {
     expect(byTestId("composer-track-scroll")).toBeNull();
   });
 
-  it("mounts immediately when tasks, diff stat, parent pill, or plugin pills appear on an empty agent", () => {
+  it("mounts immediately when tasks, diff stat, or parent pill appear on an empty agent", () => {
     renderTracks({ agentId: AGENT_EMPTY, parentAgentId: null });
     expect(byTestId("composer-track-scroll")).toBeNull();
 
@@ -284,37 +277,12 @@ describe("AgentTracks", () => {
     expect(byTestId("composer-track-scroll")).not.toBeNull();
     expect(byTestId("composer-diff-stat-pill")).not.toBeNull();
 
-    // Clear diff stat and switch to a fresh unlatched empty agent before installing a plugin pill.
+    // Clear diff stat and switch to a fresh unlatched empty agent.
     act(() => {
       seedSessionWorkspaces(SERVER_ID, new Map([[WORKSPACE_ID, makeWorkspace(null)]]));
     });
     renderTracks({ agentId: AGENT_PLUGIN_EMPTY, parentAgentId: null });
     expect(byTestId("composer-track-scroll")).toBeNull();
     expect(pluginButtonStore.getSnapshot()).toEqual([]);
-
-    act(() => {
-      pluginExecutionApprovals.setDecision(SERVER_ID, "pill-plugin", "approved");
-      pluginRegistry.installCatalog(
-        SERVER_ID,
-        [
-          catalogFixture({
-            id: "pill-plugin",
-            requirements: { paseo: ">=0.8.0" },
-            clientBundle: `(function() {
-              return { default: function(client) {
-                client.addComposerPillItem({
-                  id: "status",
-                  title: "Status",
-                  Component: function() { return null; }
-                });
-                return function() {};
-              } };
-            })`,
-          }),
-        ],
-        { audio: { play: async () => 0 } },
-      );
-    });
-    expect(byTestId("composer-track-scroll")).not.toBeNull();
   });
 });

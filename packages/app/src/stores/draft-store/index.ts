@@ -113,7 +113,7 @@ function cancelStagedDraftText(draftKey: string): void {
   stagedDraftText.delete(draftKey);
 }
 
-const DRAFT_STORE_STORAGE_KEY = "paseo-drafts";
+const DRAFT_STORE_STORAGE_KEY = "byspace-drafts";
 
 let gcScheduled = false;
 const draftPersistStorage = createDraftPersistStorage(
@@ -618,7 +618,7 @@ function parsePersistedDraftEnvelope(rawValue: string | null): DraftStoreState |
 }
 
 /**
- * Merges a serialized `paseo-drafts` payload written by another window/tab into
+ * Merges a serialized `byspace-drafts` payload written by another window/tab into
  * this window's draft store so drafts and their active attachment references stay
  * intact even if the originating window closes.
  */

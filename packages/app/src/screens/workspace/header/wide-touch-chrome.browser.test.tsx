@@ -17,7 +17,6 @@ import {
   type PointerCapabilitiesSource,
 } from "@/hooks/pointer-capabilities";
 import { checkoutStatusQueryKey } from "@/git/query-keys";
-import { installTestPlugins, type InstalledTestPlugins } from "@/plugins/testing";
 import {
   ShellLayoutProvider,
   useCenterChromeLayout,
@@ -86,22 +85,8 @@ const HEADER_NODE = (
 let root: Root;
 let host: HTMLDivElement;
 let queryClient: QueryClient;
-let installedPlugins: InstalledTestPlugins | null = null;
 const initialPanel = usePanelStore.getState();
 const initialSessions = useSessionStore.getState();
-
-const THREE_HEADER_BUTTONS_BUNDLE = `(function() {
-  return { default: function(plugin) {
-    for (const [id, title] of [["preview", "Preview App"], ["deploy", "Deploy Logs"], ["db", "Database UI"]]) {
-      plugin.addHeaderButton({
-        id,
-        workspaceId: "${WORKSPACE.workspaceId}",
-        button: { title, icon: "Inbox", behavior: { kind: "action", onPress: function() {} } },
-      });
-    }
-    return function() {};
-  }};
-})`;
 
 function CenterChromeHeightProbe() {
   const { headerHeight } = useCenterChromeLayout();
@@ -256,8 +241,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  installedPlugins?.clear();
-  installedPlugins = null;
   act(() => root.unmount());
   host.remove();
   queryClient.clear();
@@ -324,7 +307,7 @@ describe("Wide touch top rows and workspace accessory collapse", () => {
     await expect.element(menu.getByText("Commit")).not.toBeInTheDocument();
   });
 
-  it("keeps 32pt accessories inline on iPad landscape (890pt) and portrait (514pt), and folds multi-plugin rows so title keeps >= 140pt", async () => {
+  it("keeps 32pt accessories inline on iPad landscape (890pt) and portrait (514pt)", async () => {
     const dockedIntent = makeIntent({ leadingWantedDocked: true });
     renderInShell(makeViewport(1210, 834, IPAD_INSETS), dockedIntent, TOUCH, HEADER_NODE, 890);
     expect(Number(byId("solved-header-height")!.textContent)).toBe(82);
@@ -337,22 +320,6 @@ describe("Wide touch top rows and workspace accessory collapse", () => {
     expect(byId("header-sidebar-pill")).toBeNull();
     expect(byId("workspace-header-accessories")).not.toBeNull();
     expect(byId("workspace-header-trailing-capsule")).not.toBeNull();
-    expect(box("workspace-header-title").width).toBeGreaterThanOrEqual(140);
-
-    // 3 workspace plugin header buttons on a 650pt center (window >= 1100pt) fold into ⋯ instead of squeezing the title below 140pt.
-    await page.viewport(1100, 834);
-    installedPlugins = installTestPlugins(
-      [{ id: "multi-header-buttons", clientBundle: THREE_HEADER_BUTTONS_BUNDLE }],
-      WORKSPACE.serverId,
-    );
-    renderInShell(
-      makeViewport(1100, 834, IPAD_INSETS),
-      makeIntent({ leadingWantedDocked: true, leadingPreferredWidth: 450 }),
-      TOUCH,
-      HEADER_NODE,
-      650,
-    );
-    expect(byId("workspace-header-accessories")).toBeNull();
     expect(box("workspace-header-title").width).toBeGreaterThanOrEqual(140);
   });
 

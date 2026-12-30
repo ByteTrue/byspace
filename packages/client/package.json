@@ -1,11 +1,11 @@
 {
-  "name": "@getpaseo/client",
+  "name": "@byspace/client",
   "version": "0.23.2",
-  "description": "Paseo client SDK package",
+  "description": "BySpace TypeScript client SDK",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/getpaseo/paseo.git",
+    "url": "git+https://github.com/ByteTrue/byspace.git",
     "directory": "packages/client"
   },
   "files": [

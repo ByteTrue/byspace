@@ -17,7 +17,6 @@ import {
   type PointerCapabilitiesSource,
 } from "@/hooks/pointer-capabilities";
 import { defaultHostAppearance } from "@/hosts/appearance";
-import { installTestPlugins } from "@/plugins/testing";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { LeadingShellFixture } from "@/shell-layout/testing";
 import type { ShellIntent } from "@/shell-layout/types";
@@ -200,52 +199,6 @@ describe("LeftSidebar footer glyph rails", () => {
       expect(footerTrailing).toBeCloseTo(topTrailing, 1);
     },
   );
-
-  it("keeps first and last footer glyphs on outer rails when plugin icons overflow", async () => {
-    const plugin = "rail-overflow-plugins";
-    const bundle = `(function(require) {
-      const React = require("react");
-      const ui = require("@getpaseo/plugin/client/ui");
-      return { default(client) {
-        const stops = ["one", "two", "three"].map((id) =>
-          client.addSidebarFooterIcon({
-            id,
-            title: "Plugin " + id,
-            Component() {
-              return React.createElement(ui.SidebarFooterIcon, { icon: "Bell", onPress() {} });
-            },
-          }),
-        );
-        return () => { for (const stop of stops) stop(); };
-      } };
-    })`;
-    const installed = installTestPlugins([{ id: plugin, clientBundle: bundle }], SERVER_ID);
-    mounted.push(() => installed.clear());
-
-    const container = await mountSidebar({
-      viewport: { width: 1280, height: 800 },
-      intent: { ...INTENT, leadingPreferredWidth: 200 },
-    });
-
-    await expect
-      .poll(() => container.querySelector('[data-testid="sidebar-footer-overflow"]'))
-      .not.toBeNull();
-
-    const topLeading = glyphCenterX(container, '[data-testid="menu-button"]');
-    const topTrailing = glyphCenterX(container, '[data-testid="sidebar-global-new-workspace"]');
-    const footerLeading = glyphCenterX(container, '[data-testid="sidebar-add-project"]');
-    const footerTrailing = glyphCenterX(container, '[data-testid="sidebar-settings"]');
-
-    expect(footerLeading).toBeCloseTo(topLeading, 1);
-    expect(footerTrailing).toBeCloseTo(topTrailing, 1);
-
-    // Open the overflow menu and prove all three registered plugin icons actually loaded and overflowed.
-    await page.getByTestId("sidebar-footer-overflow").click();
-    await expect.element(page.getByTestId("sidebar-footer-overflow-menu")).toBeVisible();
-    for (const id of ["one", "two", "three"]) {
-      await expect.element(page.getByRole("menuitem", { name: `Plugin ${id}` })).toBeVisible();
-    }
-  });
 });
 
 describe("LeftSidebar selected row inset", () => {

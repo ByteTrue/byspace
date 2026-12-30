@@ -57,7 +57,7 @@ export function useGlobalWorkspacePinAction() {
     [getRouteLocation],
   );
 
-  useActionHandler("paseo.workspace.pin", handle, {
+  useActionHandler("byspace.workspace.pin", handle, {
     enabled: isEnabled,
   });
 }

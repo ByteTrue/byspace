@@ -16,7 +16,7 @@ const test = base.extend<{ projectWithTrailingSpace: string }>({
         "git",
         [
           "-c",
-          "user.name=Paseo Test",
+          "user.name=BySpace Test",
           "-c",
           "user.email=test@getpaseo.local",
           "-c",

@@ -1,7 +1,6 @@
 import { useRef, ReactNode, useCallback, useEffect } from "react";
 import { Buffer } from "buffer";
 import { AppState } from "react-native";
-import { isNative } from "@/constants/platform";
 import { observeOpenWorkspaceAgentIds } from "@/stores/workspace-layout-store";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -17,14 +16,12 @@ import { parseServerInfoStatusPayload } from "@getpaseo/protocol/messages";
 import type { AgentAttentionNotificationPayload } from "@getpaseo/protocol/agent-attention-notification";
 import {
   deliverAgentAttentionOsNotification,
-  deliverPluginOsNotification,
   deliverTerminalAttentionOsNotification,
   getCurrentNotificationPreferences,
 } from "./session-notifications";
 
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
-import { useHostFeature } from "@/runtime/host-features";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useVoiceAudioEngineOptional, useVoiceRuntimeOptional } from "@/contexts/voice-context";
 import type { AudioPlaybackSource } from "@/audio";
@@ -126,10 +123,6 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   const voiceAudioEngine = useVoiceAudioEngineOptional();
   const queryClient = useQueryClient();
   const isConnected = useHostRuntimeIsConnected(serverId);
-  // COMPAT(pluginNotifications): added in v0.18.0, remove gate after 2027-06-01.
-  const supportsPluginNotifications =
-    useHostFeature(serverId, "pluginNotifications") ||
-    client.getLastServerInfoMessage()?.features?.pluginNotifications === true;
   const toast = useToast();
 
   // Zustand store actions
@@ -575,41 +568,6 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     voiceRuntime,
     voiceAudioEngine,
   ]);
-
-  useEffect(() => {
-    // Native apps receive plugin alerts via remote push only (`sendOsNotification` is a no-op
-    // on native). Subscribing on native would mark the phone as the active in-app recipient and
-    // suppress its own Expo push without rendering anything in-app.
-    // COMPAT(pluginNotifications): added in v0.18.0, remove gate after 2027-06-01.
-    if (isNative || !supportsPluginNotifications) {
-      return;
-    }
-    const pluginNotificationsFeed = client.observeEvents(["plugin.notification"], {
-      notifications: true,
-    });
-    const unsubPluginNotification = pluginNotificationsFeed.subscribe({
-      snapshot: () => {},
-      update: (message) => {
-        if (message.type !== "plugin.notification") {
-          return;
-        }
-        deliverPluginOsNotification({
-          serverId,
-          payload: message.payload,
-          preferences: getCurrentNotificationPreferences(queryClient),
-          sendNotification: sendOsNotification,
-        });
-      },
-    });
-    return () => {
-      unsubPluginNotification();
-      void pluginNotificationsFeed
-        .release()
-        .catch((error) =>
-          console.warn("[Session] Failed to release plugin notifications feed", error),
-        );
-    };
-  }, [client, queryClient, serverId, supportsPluginNotifications]);
 
   const _cancelAgentRun = useCallback(
     (agentId: string) => {

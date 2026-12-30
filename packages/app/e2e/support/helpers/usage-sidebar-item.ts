@@ -555,7 +555,7 @@ type SeededUsagePin =
 /** Starts the device with these values pinned to the sidebar summary, as Usage would save them. */
 export async function seedUsagePins(page: Page, pins: SeededUsagePin[]): Promise<void> {
   await page.addInitScript((seededPins) => {
-    const key = "@paseo:app-settings";
+    const key = "@byspace:app-settings";
     const settings = JSON.parse(localStorage.getItem(key) ?? "{}");
     if (settings.usage) return;
     localStorage.setItem(

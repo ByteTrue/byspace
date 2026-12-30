@@ -21,8 +21,8 @@ export {
 } from "./device-key-store.js";
 export {
   createTerminalActions,
-  type PaseoTerminal,
-  type PaseoTerminalActions,
+  type BySpaceTerminal,
+  type BySpaceTerminalActions,
 } from "../terminals/index.js";
 
 /**

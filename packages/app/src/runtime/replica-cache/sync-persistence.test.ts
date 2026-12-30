@@ -1,4 +1,4 @@
-import { formatSyncPartitionKey } from "@getpaseo/client";
+import { formatSyncPartitionKey } from "@byspace/client";
 import {
   AgentQueueCollection,
   ArchivedAgentHead,

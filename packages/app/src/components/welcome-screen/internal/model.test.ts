@@ -58,7 +58,7 @@ describe("connect buttons", () => {
 });
 
 describe("install steps", () => {
-  it("ends npm in the thing this app can pair with", () => {
+  it("ends the CLI guide in the thing this app can pair with", () => {
     const last = (canScan: boolean, onPhone: boolean) =>
       installSteps("npm", { canScan, onPhone }).at(-1)?.textKey;
     expect(last(true, true)).toBe("onboarding.install.npm.getQrCode");
@@ -66,8 +66,8 @@ describe("install steps", () => {
     expect(last(false, false)).toBe("onboarding.install.npm.getPairingLink");
   });
 
-  it("copies the npm commands as they are typed", () => {
-    expect(copiedText("npm")).toEqual(["npm install -g @getpaseo/cli", "paseo"]);
+  it("copies only the BySpace daemon startup command", () => {
+    expect(copiedText("npm")).toEqual(["byspace daemon start"]);
   });
 
   it("starts no container until the user replaces the password", () => {
@@ -79,14 +79,18 @@ describe("install steps", () => {
 
     const filledIn = runWithFakeDocker(docker.replace("<your-password>", "correct-horse"));
     expect(filledIn.status).toBe(0);
-    expect(filledIn.args).toContain("PASEO_PASSWORD=correct-horse");
-    expect(filledIn.args.at(-1)).toBe("ghcr.io/getpaseo/paseo:latest");
+    expect(filledIn.args).toContain("BYSPACE_PASSWORD=correct-horse");
+    expect(filledIn.args.at(-1)).toBe("byspace:latest");
   });
 
   it("downloads on a computer and gives a phone the address to open elsewhere", () => {
     const install = (canScan: boolean, onPhone: boolean) =>
       installSteps("desktop", { canScan, onPhone })[0].detail;
-    const address = { kind: "copy", text: "paseo.sh/download", copies: DOWNLOAD_URL };
+    const address = {
+      kind: "copy",
+      text: "github.com/ByteTrue/byspace/releases",
+      copies: DOWNLOAD_URL,
+    };
     expect(install(false, false)).toEqual({ kind: "download" });
     expect(install(true, true)).toEqual(address);
     expect(install(false, true)).toEqual(address);

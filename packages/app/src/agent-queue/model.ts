@@ -1,5 +1,5 @@
-import { AgentQueueCollection, type PaseoAgentQueueItem, type SyncStatus } from "@getpaseo/client";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { AgentQueueCollection, type BySpaceAgentQueueItem, type SyncStatus } from "@byspace/client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { ActiveTurnBehavior } from "@getpaseo/protocol/messages";
 import {
   createHostSyncStore,
@@ -17,7 +17,7 @@ export interface AgentQueueSnapshot {
   /** The host waits for Send now or the next prompt before it sends these. */
   held: boolean;
   /** Admission order. The first row is sent next. */
-  items: readonly PaseoAgentQueueItem[];
+  items: readonly BySpaceAgentQueueItem[];
   /** Rows with a command or optimistic enqueue in flight. */
   busy: ReadonlySet<string>;
 }

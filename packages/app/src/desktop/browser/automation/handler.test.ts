@@ -682,7 +682,7 @@ describe("mountBrowserAutomationHandler", () => {
         preparedServers.push(serverId);
         return {
           ok: true,
-          partition: "persist:paseo-browser-host-0123456789abcdef",
+          partition: "persist:byspace-browser-host-0123456789abcdef",
           isRemoteHost: true,
         };
       },
@@ -700,7 +700,7 @@ describe("mountBrowserAutomationHandler", () => {
         serverId: "remote-1",
         workspaceId: "wks_workspace_a",
         url: "http://localhost:5173",
-        partition: "persist:paseo-browser-host-0123456789abcdef",
+        partition: "persist:byspace-browser-host-0123456789abcdef",
       },
     ]);
   });

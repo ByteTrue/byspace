@@ -14,7 +14,7 @@ export function AgentArchivedToast({ count = 1, onUndo }: { count?: number; onUn
     <ActionToast
       message={message}
       actionLabel={t("workspace.tabs.toasts.undoArchive")}
-      shortcutActionId={count === 1 ? "paseo.workspace.tab.reopen-closed" : null}
+      shortcutActionId={count === 1 ? "byspace.workspace.tab.reopen-closed" : null}
       actionTestID="agent-archived-toast-undo"
       onAction={onUndo}
     />

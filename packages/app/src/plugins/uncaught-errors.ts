@@ -24,7 +24,7 @@ interface PluginInstallation {
 const PLUGIN_SOURCE_SCHEME = "paseo-plugin://";
 const PLUGIN_FRAME = /paseo-plugin:\/\/([^\s():]+)/;
 // Shared across module instances, so a reloaded module does not wrap the handler again.
-const CONTAINING_HANDLER = Symbol.for("paseo.plugins.containingErrorHandler");
+const CONTAINING_HANDLER = Symbol.for("byspace.plugins.containingErrorHandler");
 const NativeFunction = globalThis.Function;
 
 /**

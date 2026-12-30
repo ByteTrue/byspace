@@ -40,25 +40,14 @@
       "environment": "production",
       "env": {
         "APP_VARIANT": "production",
-        "PASEO_IOS_NIGHTLY": "1"
+        "BYSPACE_IOS_NIGHTLY": "1"
       }
     },
     "nightly-apk": {
       "extends": "production-apk",
       "environment": "production",
       "env": {
-        "PASEO_ANDROID_NIGHTLY": "1"
-      }
-    }
-  },
-  "submit": {
-    "production": {
-      "ios": {
-        "ascAppId": "6758887924"
-      },
-      "android": {
-        "track": "production",
-        "releaseStatus": "completed"
+        "BYSPACE_ANDROID_NIGHTLY": "1"
       }
     }
   }

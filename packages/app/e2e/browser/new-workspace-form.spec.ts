@@ -87,8 +87,8 @@ const MANY_BRANCHES = Array.from(
 
 const PRIMARY_HOST_LABEL = "Primary host";
 const SECONDARY_HOST_LABEL = "Secondary host";
-const SHARED_PROJECT_NAME = "Paseo";
-const SHARED_REMOTE_URL = "https://github.com/getpaseo/paseo.git";
+const SHARED_PROJECT_NAME = "BySpace";
+const SHARED_REMOTE_URL = "https://github.com/ByteTrue/byspace.git";
 
 interface CreatedProject {
   projectId: string;
@@ -186,13 +186,13 @@ async function createCrossHostProjectScenario(): Promise<{
     const primarySharedProject = await createCrossHostProject(primaryClient, {
       projectPath: primarySharedRepo.path,
       projectName: SHARED_PROJECT_NAME,
-      workspaceName: "Primary Paseo workspace",
+      workspaceName: "Primary BySpace workspace",
     });
     primaryProjects.push(primarySharedProject);
     const primaryDuplicateProject = await createCrossHostProject(primaryClient, {
       projectPath: primaryDuplicateRepo.path,
-      projectName: "Paseo duplicate",
-      workspaceName: "Duplicate Paseo workspace",
+      projectName: "BySpace duplicate",
+      workspaceName: "Duplicate BySpace workspace",
     });
     primaryProjects.push(primaryDuplicateProject);
     secondaryProjects.push(
@@ -205,7 +205,7 @@ async function createCrossHostProjectScenario(): Promise<{
     const secondarySharedProject = await createCrossHostProject(secondaryClient, {
       projectPath: secondarySharedRepo.path,
       projectName: SHARED_PROJECT_NAME,
-      workspaceName: "Secondary Paseo workspace",
+      workspaceName: "Secondary BySpace workspace",
     });
     secondaryProjects.push(secondarySharedProject);
 
@@ -213,7 +213,7 @@ async function createCrossHostProjectScenario(): Promise<{
       primarySharedProject.projectKey !== primaryDuplicateProject.projectKey ||
       primarySharedProject.projectKey !== secondarySharedProject.projectKey
     ) {
-      throw new Error("Expected the Paseo clones to have the same equivalence key");
+      throw new Error("Expected the BySpace clones to have the same equivalence key");
     }
 
     return {

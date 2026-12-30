@@ -731,7 +731,7 @@ describe("ReplicaCache", () => {
       ],
       gitRuntime: {
         currentBranch: "feat/tunnel",
-        remoteUrl: "git@github.com:getpaseo/paseo.git",
+        remoteUrl: "git@github.com:getpaseo/byspace.git",
         isPaseoOwnedWorktree: true,
         isDirty: false,
         aheadBehind: { ahead: 1, behind: 0 },
@@ -774,7 +774,7 @@ describe("ReplicaCache", () => {
           cwd: "/repo/paseo",
           isGit: true,
           currentBranch: "feat/tunnel",
-          remoteUrl: "git@github.com:getpaseo/paseo.git",
+          remoteUrl: "git@github.com:getpaseo/byspace.git",
           worktreeRoot: "/repo/paseo",
           isPaseoOwnedWorktree: true,
           mainRepoRoot: "/repo/main",
@@ -2209,7 +2209,7 @@ it("retains workspace metadata across replica-cache reload and invalidates pre-m
   const withMetadata = normalizeWorkspaceDescriptor({
     ...workspacePayload(),
     metadata: {
-      issues: ["https://github.com/getpaseo/paseo/issues/42"],
+      issues: ["https://github.com/ByteTrue/byspace/issues/42"],
       body: "Persisted across app restart",
     },
   });
@@ -2220,17 +2220,17 @@ it("retains workspace metadata across replica-cache reload and invalidates pre-m
   const restoredDirectory = await createCache(storage).readDirectory(SERVER_ID);
   const restoredWorkspace = restoredDirectory.workspaces.get(withMetadata.id);
   expect(restoredWorkspace?.metadata).toEqual({
-    issues: ["https://github.com/getpaseo/paseo/issues/42"],
+    issues: ["https://github.com/ByteTrue/byspace/issues/42"],
     body: "Persisted across app restart",
   });
   expect(createPluginWorkspaceSnapshot(restoredWorkspace!, SERVER_ID).metadata).toEqual({
-    issues: ["https://github.com/getpaseo/paseo/issues/42"],
+    issues: ["https://github.com/ByteTrue/byspace/issues/42"],
     body: "Persisted across app restart",
   });
 
   const restoredSingle = await createCache(storage).readWorkspace(SERVER_ID, withMetadata.id);
   expect(restoredSingle?.workspace.metadata).toEqual({
-    issues: ["https://github.com/getpaseo/paseo/issues/42"],
+    issues: ["https://github.com/ByteTrue/byspace/issues/42"],
     body: "Persisted across app restart",
   });
 

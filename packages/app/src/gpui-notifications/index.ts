@@ -4,7 +4,7 @@ import type { NotificationOpenSource, NotificationTap } from "@/notification-ope
 /**
  * OS notifications on the GPUI desktop client.
  *
- * Owns how Paseo's notification payloads cross the `@react-native-gpui/notifications` boundary:
+ * Owns how BySpace's notification payloads cross the `@react-native-gpui/notifications` boundary:
  * the permission prompt, the encoding of the open target, and what counts as a tap. The two
  * platform seams (`utils/os-notifications.gpui.ts`, `notification-open/source.gpui.ts`) bind this
  * to the real native module in `./native`; tests bind it to a fake.
@@ -25,7 +25,7 @@ export interface GpuiNotificationEvent {
   notification: GpuiShowRequest & { id: string };
 }
 
-/** The part of `@react-native-gpui/notifications` Paseo uses. */
+/** The part of `@react-native-gpui/notifications` BySpace uses. */
 export interface GpuiNotificationsApi {
   show(request: GpuiShowRequest): Promise<string>;
   getPermission(): Promise<GpuiPermission>;

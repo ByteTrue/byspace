@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import Settings from "lucide-react-native/icons/settings";
 import { StyleSheet } from "react-native-unistyles";
-import type { DaemonHelloRejection } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonHelloRejection } from "@byspace/client/internal/daemon-client";
 import { parseHelloRejectedAction } from "@getpaseo/protocol/access";
 import { Alert as InlineAlert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";

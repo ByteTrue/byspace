@@ -1,6 +1,6 @@
 import { createSwitchDiagnostics } from "./workspace-switch";
 import { pairClocks } from "./clock";
-import type { DaemonClientTrace } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClientTrace } from "@byspace/client/internal/daemon-client";
 
 type Fields = Record<string, string>;
 interface RenderSample {

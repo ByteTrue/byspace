@@ -56,7 +56,7 @@ interface CleanupTask {
 }
 
 const cleanupTasks: CleanupTask[] = [];
-const APP_SETTINGS_KEY = "@paseo:app-settings";
+const APP_SETTINGS_KEY = "@byspace:app-settings";
 
 function changesTree(page: Page) {
   return page.getByTestId("changes-file-tree").filter({ visible: true });
@@ -107,7 +107,7 @@ async function failNextDiscardRequest(page: Page): Promise<void> {
   });
 }
 
-const CHANGES_PREFERENCES_KEY = "@paseo:changes-preferences";
+const CHANGES_PREFERENCES_KEY = "@byspace:changes-preferences";
 
 const BEFORE = `import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
@@ -656,7 +656,7 @@ test("a failed sign-in says so beside the branch, and pressing it fetches again"
   });
 });
 
-test("Changes shows the branch's pull request, which opens in Paseo or on its forge", async ({
+test("Changes shows the branch's pull request, which opens in BySpace or on its forge", async ({
   page,
   context,
 }) => {
@@ -2347,7 +2347,7 @@ function commitSubjects(repoPath: string, revision: string): string[] {
   return log.trim().split("\n");
 }
 
-// Paseo fetches only origin in the background, so the checkout learns about another remote's
+// BySpace fetches only origin in the background, so the checkout learns about another remote's
 // commits when the user fetches it.
 function fetchRemote(workspace: RemoteWorkspace, remoteName: string): void {
   execFileSync("git", ["fetch", "--quiet", remoteName], { cwd: workspace.repoPath });

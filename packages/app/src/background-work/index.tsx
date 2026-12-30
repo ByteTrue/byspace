@@ -5,7 +5,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { ComposerTrackPill, ComposerTrackRow } from "@/composer/tracks";
 import { LiveElapsed } from "@/components/message";
 import { Button } from "@/components/ui/button";
-import type { PaseoAgentBackgroundWorkItem } from "@getpaseo/client";
+import type { BySpaceAgentBackgroundWorkItem } from "@byspace/client";
 import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
 import { createHostBackgroundWorkModel } from "./host";
 import { backgroundWorkCount, backgroundWorkText, listedBackgroundWork } from "./presentation";
@@ -99,7 +99,7 @@ function BackgroundWorkRow({
   ready,
   stopStatus,
 }: {
-  item: PaseoAgentBackgroundWorkItem;
+  item: BySpaceAgentBackgroundWorkItem;
   model: ReturnType<typeof createHostBackgroundWorkModel>;
   live: boolean;
   ready: boolean;

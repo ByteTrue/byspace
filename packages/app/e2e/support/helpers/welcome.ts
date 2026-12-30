@@ -41,7 +41,7 @@ export async function followExternalLink(page: Page, name: string | RegExp): Pro
   await page
     .context()
     .route("https://paseo.sh/**", (route) =>
-      route.fulfill({ status: 200, contentType: "text/html", body: "<title>Paseo</title>" }),
+      route.fulfill({ status: 200, contentType: "text/html", body: "<title>BySpace</title>" }),
     );
   const popup = page.waitForEvent("popup");
   await page.getByRole("link", { name }).click();

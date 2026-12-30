@@ -1,7 +1,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AssistantFileLinkResolverProvider } from "@/assistant-file-links";
 import { ForgeShorthandProvider } from "@/git/forge-shorthand";
@@ -30,7 +30,7 @@ const CHANGELOG_FIXTURE_STATE: ChangelogState = {
       version: "0.19.0",
       date: "2026-12-01",
       highlights:
-        "Highlights see #123, [Release](https://paseo.sh/changelog), [Local](/etc/passwd), ![HighlightLocal](/tmp/secret.png)",
+        "Highlights see #123, [Release](https://github.com/ByteTrue/byspace/releases), [Local](/etc/passwd), ![HighlightLocal](/tmp/secret.png)",
       sections: [
         {
           title: "Fixed",
@@ -45,7 +45,7 @@ const CHANGELOG_FIXTURE_STATE: ChangelogState = {
       sections: [
         {
           title: "Added",
-          body: "Only sections ![DirectSectionLocal](/etc/passwd) [Docs](https://paseo.sh/docs) see #789",
+          body: "Only sections ![DirectSectionLocal](/etc/passwd) [Docs](https://github.com/ByteTrue/byspace/tree/HEAD/public-docs) see #789",
         },
       ],
     },
@@ -122,10 +122,16 @@ describe("changelog Markdown safety", () => {
       href: a.getAttribute("href"),
     }));
     expect(links).toContainEqual(
-      expect.objectContaining({ text: "Release", href: "https://paseo.sh/changelog" }),
+      expect.objectContaining({
+        text: "Release",
+        href: "https://github.com/ByteTrue/byspace/releases",
+      }),
     );
     expect(links).toContainEqual(
-      expect.objectContaining({ text: "Docs", href: "https://paseo.sh/docs" }),
+      expect.objectContaining({
+        text: "Docs",
+        href: "https://github.com/ByteTrue/byspace/tree/HEAD/public-docs",
+      }),
     );
     expect(links.some((l) => l.text === "#123" || l.text === "#789" || l.text === "Local")).toBe(
       false,

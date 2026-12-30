@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
+import { DaemonConnectionError } from "@byspace/client/internal/daemon-client";
 import {
   ACCESS_PERMISSION_PRESETS,
   type AccessAccountEntry,

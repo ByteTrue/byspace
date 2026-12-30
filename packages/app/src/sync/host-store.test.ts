@@ -4,7 +4,7 @@ import {
   formatSyncPartitionKey,
   type SyncSnapshot,
   type SyncStore,
-} from "@getpaseo/client";
+} from "@byspace/client";
 import type { ServerInfoStatusPayload } from "@getpaseo/protocol/messages";
 import { IDBKeyRange as FakeIDBKeyRange, indexedDB as fakeIndexedDb } from "fake-indexeddb";
 import { afterEach, describe, expect, it } from "vitest";
@@ -79,7 +79,7 @@ function makeArchiveItems(ids: string[]) {
 }
 
 function createMemoryStorage(): HostRuntimeStorage {
-  const entries = new Map<string, string>([["@paseo:e2e", "1"]]);
+  const entries = new Map<string, string>([["@byspace:e2e", "1"]]);
   return {
     getItem: async (key) => entries.get(key) ?? null,
     setItem: async (key, value) => {

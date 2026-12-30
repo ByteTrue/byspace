@@ -4,7 +4,7 @@ import {
   type NotificationPreferences,
 } from "@getpaseo/protocol/notification-preferences";
 import type { ServerInfoStatusPayload, SessionOutboundMessage } from "@getpaseo/protocol/messages";
-import type { ConnectionState } from "@getpaseo/client/internal/daemon-client";
+import type { ConnectionState } from "@byspace/client/internal/daemon-client";
 import { describe, expect, it, vi } from "vitest";
 import { createFakeDesktopBridge, createInMemoryKeyValueStorage } from "@/hooks/use-settings/fakes";
 import {
@@ -151,7 +151,10 @@ describe("startSubscription push notification preferences sync", () => {
       {
         token: "ExponentPushToken[device-1]",
         preferencesProvided: true,
-        preferences: DEFAULT_NOTIFICATION_PREFERENCES,
+        preferences: {
+          ...DEFAULT_NOTIFICATION_PREFERENCES,
+          plugins: { enabled: false, muted: [] },
+        },
       },
     ]);
 
@@ -198,7 +201,7 @@ describe("startSubscription push notification preferences sync", () => {
     expect(fake.registrations[1]).toEqual({
       token: "ExponentPushToken[device-1]",
       preferencesProvided: true,
-      preferences: updatedPreferences,
+      preferences: { ...updatedPreferences, plugins: { enabled: false, muted: [] } },
     });
 
     stop();
@@ -279,7 +282,7 @@ describe("startSubscription push notification preferences sync", () => {
     expect(fake.registrations[1]).toEqual({
       token: "ExponentPushToken[upgrade-device]",
       preferencesProvided: true,
-      preferences: DEFAULT_NOTIFICATION_PREFERENCES,
+      preferences: { ...DEFAULT_NOTIFICATION_PREFERENCES, plugins: { enabled: false, muted: [] } },
     });
 
     fake.setConnected(false);
@@ -289,7 +292,7 @@ describe("startSubscription push notification preferences sync", () => {
     expect(fake.registrations[2]).toEqual({
       token: "ExponentPushToken[upgrade-device]",
       preferencesProvided: true,
-      preferences: DEFAULT_NOTIFICATION_PREFERENCES,
+      preferences: { ...DEFAULT_NOTIFICATION_PREFERENCES, plugins: { enabled: false, muted: [] } },
     });
 
     stop();

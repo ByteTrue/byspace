@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import type { MeasuredWidthReader } from "@/hooks/use-measured-width";
 import { getAgentAttachmentPillContent } from "@/attachments/attachment-pill-content";

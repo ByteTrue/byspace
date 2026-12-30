@@ -13,14 +13,14 @@ import {
 const BROWSER_CONNECTIONS = ["Paste invite link", "Direct connection"];
 const DESKTOP_CONNECTIONS = ["Paste invite link", "Direct connection", "Remote SSH"];
 
-test("a new user in the browser installs Paseo and connects", async ({ page, context }) => {
+test("a new user in the browser installs BySpace and connects", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const startup = await startupScenario(page).asNewUser().openRoot();
   await startup.expectsWelcomeScreen();
 
   await test.step("npm is the first way to install", async () => {
     await expectInstallSteps(page, "npm", [
-      "Install Paseo on your computer",
+      "Install BySpace on your computer",
       "Start it",
       "Enable the relay to get an invite link",
     ]);
@@ -39,7 +39,9 @@ test("a new user in the browser installs Paseo and connects", async ({ page, con
     const command = await copyInstallCommand(page, "docker", 1);
     expect(command).toContain("docker run -d --name paseo \\\n");
     expect(command).toContain("ghcr.io/getpaseo/paseo:latest");
-    expect(await followExternalLink(page, /Guide/)).toBe("https://paseo.sh/docs/server/docker");
+    expect(await followExternalLink(page, /Guide/)).toBe(
+      "https://github.com/ByteTrue/byspace/tree/HEAD/public-docs/server/docker",
+    );
   });
 
   await test.step("the desktop app is a download", async () => {
@@ -51,7 +53,9 @@ test("a new user in the browser installs Paseo and connects", async ({ page, con
       "Choose Connect a device",
     ]);
     await expectConnectButtons(page, BROWSER_CONNECTIONS);
-    expect(await followExternalLink(page, "Download")).toBe("https://paseo.sh/download");
+    expect(await followExternalLink(page, "Download")).toBe(
+      "https://github.com/ByteTrue/byspace/releases",
+    );
   });
 
   await test.step("each button opens its connection form", async () => {

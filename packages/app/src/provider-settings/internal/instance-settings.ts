@@ -1,5 +1,5 @@
 // Where an edit to a provider's declared settings goes, and which secret it still needs.
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { MutableDaemonConfig } from "@getpaseo/protocol/messages";
 import {
   missingRequiredSecretFields,

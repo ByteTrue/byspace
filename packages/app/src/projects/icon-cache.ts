@@ -1,9 +1,9 @@
 import type { ProjectIcon } from "@getpaseo/protocol/messages";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import { projectIconCacheStorage } from "./icon-cache-storage";
 import type { ProjectIconTarget } from "./icon-target";
 
-export const PROJECT_ICON_CACHE_STORAGE_KEY = "@paseo:project-icon-cache";
+export const PROJECT_ICON_CACHE_STORAGE_KEY = "@byspace:project-icon-cache";
 const STORAGE_KEY = PROJECT_ICON_CACHE_STORAGE_KEY;
 const CACHE_VERSION = 1;
 const PERSIST_DELAY_MS = 250;

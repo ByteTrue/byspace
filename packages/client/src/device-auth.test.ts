@@ -1,7 +1,11 @@
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
-import { buildDeviceAuthTranscript, createMemoryDeviceKeyStore, createPaseoApi } from "./index.js";
+import {
+  buildDeviceAuthTranscript,
+  createMemoryDeviceKeyStore,
+  createBySpaceApi,
+} from "./index.js";
 import { generateDeviceKeypair, type DeviceKeypair, type DeviceKeyStore } from "./device-auth.js";
 import {
   DaemonClient,
@@ -1114,7 +1118,7 @@ describe("DaemonClient device authentication and access SDK", () => {
     clients.push(client);
     await client.connect();
 
-    const paseo = createPaseoApi(client);
+    const paseo = createBySpaceApi(client);
     const status = await paseo.access.status();
     expect(status.currentAccount.id).toBe("owner");
     const policy = await paseo.access.setPolicy({ mode: "protected", relayRequiresAuth: true });

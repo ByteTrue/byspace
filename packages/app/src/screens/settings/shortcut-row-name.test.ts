@@ -10,7 +10,7 @@ function explorerRows(overrides: Record<string, string | null> = {}): ShortcutRo
   const core = createRecordingCoreRegistries(overrides);
   core.keybindings.registerBinding({
     id: "sidebar-toggle-right-ctrl-backquote",
-    actionId: "paseo.sidebar.toggle.right",
+    actionId: "byspace.sidebar.toggle.right",
     combo: "Ctrl+`",
     when: { commandCenter: false },
   });
@@ -18,7 +18,7 @@ function explorerRows(overrides: Record<string, string | null> = {}): ShortcutRo
   core.keybindings.dispose();
   return buildShortcutSections({ bindings, platform: LINUX, translate: (key) => key })
     .flatMap((section) => section.rows)
-    .filter((row) => row.binding.actionId === "paseo.sidebar.toggle.right");
+    .filter((row) => row.binding.actionId === "byspace.sidebar.toggle.right");
 }
 
 describe("a Settings → Shortcuts row's menu name", () => {
@@ -59,7 +59,7 @@ describe("a Settings → Shortcuts row's menu name", () => {
     const bindings = createRecordingCoreRegistries().keybindings.getBindings();
     const rows = buildShortcutSections({ bindings, platform: LINUX, translate: (key) => key })
       .flatMap((section) => section.rows)
-      .filter((row) => row.binding.actionId === "paseo.theme.cycle");
+      .filter((row) => row.binding.actionId === "byspace.theme.cycle");
 
     expect(menuNamesByRow(rows, "non-mac").get(rows[0].id)).toBe(rows[0].label);
   });

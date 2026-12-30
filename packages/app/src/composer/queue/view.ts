@@ -1,4 +1,4 @@
-import type { PaseoAgentQueueItem } from "@getpaseo/client";
+import type { BySpaceAgentQueueItem } from "@byspace/client";
 import type { TFunction } from "i18next";
 import type { AgentQueueSnapshot } from "@/agent-queue";
 
@@ -64,7 +64,7 @@ export function presentQueue(queue: AgentQueueSnapshot, context: PresentQueueCon
 }
 
 function presentSender(
-  item: PaseoAgentQueueItem,
+  item: BySpaceAgentQueueItem,
   { t, agentTitle }: PresentQueueContext,
 ): Pick<QueueRowView, "icon" | "label" | "preview"> {
   const { sender } = item;

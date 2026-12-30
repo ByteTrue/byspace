@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { DaemonRpcError } from "@getpaseo/client";
-import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
+import { DaemonRpcError } from "@byspace/client";
+import { DaemonConnectionError } from "@byspace/client/internal/daemon-client";
 import {
   changeDaemonPassword,
   classifyPasswordSubmitError,

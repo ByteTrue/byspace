@@ -14,9 +14,9 @@ import type { GetProvidersSnapshotResponseMessage } from "@getpaseo/protocol/mes
 type SnapshotPayload = GetProvidersSnapshotResponseMessage["payload"];
 
 const CACHE_VERSION = 2;
-const CACHE_KEY_PREFIX = "@paseo/provider-snapshot/v2";
+const CACHE_KEY_PREFIX = "@byspace/provider-snapshot/v2";
 const CACHE_INDEX_VERSION = 3;
-const CACHE_INDEX_KEY = "@paseo/provider-snapshot-index/v3";
+const CACHE_INDEX_KEY = "@byspace/provider-snapshot-index/v3";
 const DEFAULT_MAX_CACHE_BYTES = 4 * 1024 * 1024;
 // Bodies outlive the catalogs they described until the byte budget evicts them. Naming only
 // the most recently confirmed keeps a request far smaller than the body it can save.
@@ -189,9 +189,9 @@ export function createProviderSnapshotCache(
     // COMPAT(providerSnapshotCache): added in v0.7.2, remove legacy cleanup after 2027-03-06.
     const legacyKeys = allKeys.filter(
       (key) =>
-        key.startsWith("@paseo/provider-snapshot/v1:") ||
-        key === "@paseo/provider-snapshot-index/v1" ||
-        key === "@paseo/provider-snapshot-index/v2",
+        key.startsWith("@byspace/provider-snapshot/v1:") ||
+        key === "@byspace/provider-snapshot-index/v1" ||
+        key === "@byspace/provider-snapshot-index/v2",
     );
     if (legacyKeys.length) await storage.multiRemove(legacyKeys);
     const keys = allKeys.filter((key) => key.startsWith(`${CACHE_KEY_PREFIX}:`));

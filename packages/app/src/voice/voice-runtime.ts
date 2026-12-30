@@ -6,7 +6,7 @@ import type { AudioEngine } from "@/audio";
 import type { ThinkingCue } from "@/voice/thinking-cue";
 
 const PCM_MIME_TYPE = "audio/pcm;rate=16000;bits=16";
-const KEEP_AWAKE_TAG = "paseo:voice";
+const KEEP_AWAKE_TAG = "byspace:voice";
 const THINKING_TONE_REPEAT_GAP_MS = 350;
 /**
  * A reply is spoken as one TTS segment per sentence, and the daemon starts the next segment

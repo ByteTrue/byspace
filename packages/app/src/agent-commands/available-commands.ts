@@ -23,7 +23,7 @@ export interface AvailableCommands {
 export interface AvailableCommandsInput {
   commands: readonly AgentSlashCommand[];
   pluginCommands: readonly PluginClientSlashCommand[];
-  /** A draft has no agent to run Paseo's own commands, but their names stay taken. */
+  /** A draft has no agent to run BySpace's own commands, but their names stay taken. */
   isDraftContext: boolean;
   onPluginCollision?: (command: PluginClientSlashCommand, winner: "built-in" | "plugin") => void;
 }

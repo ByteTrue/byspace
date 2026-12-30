@@ -1,4 +1,4 @@
-import { ProjectAddError } from "@getpaseo/client/internal/daemon-client";
+import { ProjectAddError } from "@byspace/client/internal/daemon-client";
 import { describe, expect, it } from "vitest";
 import {
   cloneGithubProjectDirectly,

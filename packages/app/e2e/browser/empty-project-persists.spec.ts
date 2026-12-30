@@ -320,7 +320,7 @@ test.describe("Project remove", () => {
         expect(await hostListsProject(client, projectId!)).toBe(true);
       });
 
-      await test.step("Confirm removes the project and deletes its Paseo worktree from disk", async () => {
+      await test.step("Confirm removes the project and deletes its BySpace worktree from disk", async () => {
         const confirmed = await answerRemoveProjectWarning(page, projectViewKey, "accept");
         expect(confirmed.message()).toContain(
           `${worktree.workspaceName}: 1 uncommitted file will be permanently deleted`,

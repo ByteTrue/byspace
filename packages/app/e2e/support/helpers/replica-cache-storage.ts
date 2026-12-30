@@ -2,10 +2,10 @@ import {
   AgentQueueCollection,
   formatSyncPartitionKey,
   LiveHeartbeatCollection,
-} from "@getpaseo/client";
+} from "@byspace/client";
 import { expect, type Page } from "@playwright/test";
 
-const DATABASE_NAME = "paseo-replica-row-store";
+const DATABASE_NAME = "byspace-replica-row-store";
 const STORE_NAME = "rows";
 const SINGLETON_ID = "singleton";
 

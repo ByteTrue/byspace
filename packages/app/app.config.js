@@ -85,11 +85,11 @@ function resolveBuildProfile(isFdroidBuild) {
 function resolveVariant(appVariant, isAndroidNightly) {
   if (isAndroidNightly) {
     return {
-      name: "Paseo Nightly",
-      packageId: "sh.paseo.nightly",
+      name: "BySpace Nightly",
+      packageId: "com.bytetrue.byspace.nightly",
       googleServicesFile: resolveSecretFile({
-        envKey: "GOOGLE_SERVICES_FILE_NIGHTLY",
-        fallbackRelativePath: "./.secrets/google-services.nightly.json",
+        envKey: "BYSPACE_GOOGLE_SERVICES_FILE_NIGHTLY",
+        fallbackRelativePath: "./.secrets/byspace/google-services.nightly.json",
       }),
       googleServiceInfoPlist: undefined,
     };
@@ -97,27 +97,27 @@ function resolveVariant(appVariant, isAndroidNightly) {
 
   const variants = {
     production: {
-      name: "Paseo",
-      packageId: "sh.paseo",
+      name: "BySpace",
+      packageId: "com.bytetrue.byspace",
       googleServicesFile: resolveSecretFile({
-        envKey: "GOOGLE_SERVICES_FILE_PROD",
-        fallbackRelativePath: "./.secrets/google-services.prod.json",
+        envKey: "BYSPACE_GOOGLE_SERVICES_FILE_PROD",
+        fallbackRelativePath: "./.secrets/byspace/google-services.prod.json",
       }),
       googleServiceInfoPlist: resolveSecretFile({
-        envKey: "GOOGLE_SERVICE_INFO_PLIST_PROD",
-        fallbackRelativePath: "./.secrets/GoogleService-Info.prod.plist",
+        envKey: "BYSPACE_GOOGLE_SERVICE_INFO_PLIST_PROD",
+        fallbackRelativePath: "./.secrets/byspace/GoogleService-Info.prod.plist",
       }),
     },
     development: {
-      name: "Paseo Debug",
-      packageId: "sh.paseo.debug",
+      name: "BySpace Debug",
+      packageId: "com.bytetrue.byspace.debug",
       googleServicesFile: resolveSecretFile({
-        envKey: "GOOGLE_SERVICES_FILE_DEBUG",
-        fallbackRelativePath: "./.secrets/google-services.debug.json",
+        envKey: "BYSPACE_GOOGLE_SERVICES_FILE_DEBUG",
+        fallbackRelativePath: "./.secrets/byspace/google-services.debug.json",
       }),
       googleServiceInfoPlist: resolveSecretFile({
-        envKey: "GOOGLE_SERVICE_INFO_PLIST_DEBUG",
-        fallbackRelativePath: "./.secrets/GoogleService-Info.debug.plist",
+        envKey: "BYSPACE_GOOGLE_SERVICE_INFO_PLIST_DEBUG",
+        fallbackRelativePath: "./.secrets/byspace/GoogleService-Info.debug.plist",
       }),
     },
   };
@@ -127,17 +127,17 @@ function resolveVariant(appVariant, isAndroidNightly) {
 
 module.exports = ({ config } = {}) => {
   const appVariant = process.env.APP_VARIANT ?? "production";
-  const isFdroidBuild = process.env.PASEO_FDROID_BUILD === "1";
-  const isWatchdogBuild = process.env.PASEO_WATCHDOG_BUILD === "1";
-  const isProfileBuild = process.env.PASEO_PROFILE_BUILD === "1";
-  const isIosNightly = process.env.PASEO_IOS_NIGHTLY === "1";
-  const isAndroidNightly = process.env.PASEO_ANDROID_NIGHTLY === "1";
+  const isFdroidBuild = process.env.BYSPACE_FDROID_BUILD === "1";
+  const isWatchdogBuild = process.env.BYSPACE_WATCHDOG_BUILD === "1";
+  const isProfileBuild = process.env.BYSPACE_PROFILE_BUILD === "1";
+  const isIosNightly = process.env.BYSPACE_IOS_NIGHTLY === "1";
+  const isAndroidNightly = process.env.BYSPACE_ANDROID_NIGHTLY === "1";
   const isMobileNightly = isIosNightly || isAndroidNightly;
 
   const nightlyVersionInput = isMobileNightly
-    ? (readTrimmedEnv("PASEO_NIGHTLY_VERSION") ?? config?.version ?? pkg.version)
+    ? (readTrimmedEnv("BYSPACE_NIGHTLY_VERSION") ?? config?.version ?? pkg.version)
     : (config?.version ?? pkg.version);
-  const nightlyCommit = readTrimmedEnv("PASEO_NIGHTLY_COMMIT");
+  const nightlyCommit = readTrimmedEnv("BYSPACE_NIGHTLY_COMMIT");
 
   const buildProfile = resolveBuildProfile(isFdroidBuild);
   const variant = resolveVariant(appVariant, isAndroidNightly);
@@ -148,11 +148,11 @@ module.exports = ({ config } = {}) => {
 
   return {
     name: variant.name,
-    slug: "voice-mobile",
+    slug: "byspace",
     version: appConfigVersion.version,
     orientation: "default",
     icon: "./assets/images/icon.png",
-    scheme: "paseo",
+    scheme: "byspace",
     userInterfaceStyle: "automatic",
     newArchEnabled: true,
     ios: {
@@ -260,13 +260,13 @@ module.exports = ({ config } = {}) => {
         ? { nightlyVersion: appConfigVersion.nightlyVersion }
         : {}),
       ...(nightlyCommit ? { nightlyCommit } : {}),
-      diagnosticRevision: process.env.PASEO_DIAGNOSTIC_REVISION,
-      diagnosticBuildTime: process.env.PASEO_DIAGNOSTIC_BUILD_TIME,
+      diagnosticRevision: process.env.BYSPACE_DIAGNOSTIC_REVISION,
+      diagnosticBuildTime: process.env.BYSPACE_DIAGNOSTIC_BUILD_TIME,
       router: {},
-      eas: {
-        projectId: "0e7f65ce-0367-46c8-a238-2b65963d235a",
-      },
+      ...(readTrimmedEnv("BYSPACE_EAS_PROJECT_ID")
+        ? { eas: { projectId: readTrimmedEnv("BYSPACE_EAS_PROJECT_ID") } }
+        : {}),
     },
-    owner: "getpaseo",
+    ...(readTrimmedEnv("BYSPACE_EAS_OWNER") ? { owner: readTrimmedEnv("BYSPACE_EAS_OWNER") } : {}),
   };
 };

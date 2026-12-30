@@ -35,7 +35,7 @@ export function parseSettingsPlace(pathname: string): SettingsPlace {
       serverId: decodeURIComponent(host[1]),
       section,
       // Plugins has its own screen outside Settings.
-      isPage: isHostSectionSlug(section) && section !== "plugins",
+      isPage: isHostSectionSlug(section),
     };
   }
   const section = APP_PATH.exec(pathname)?.[1] ?? "";

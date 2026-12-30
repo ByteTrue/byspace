@@ -137,7 +137,7 @@ describe("selectBestConnection", () => {
   it("prefers available local IPC over direct TCP even when TCP reports lower latency", () => {
     const tcp = makeDirect("direct:localhost:6767", "localhost:6767");
     const socket = makeSocket("socket:/tmp/owner.sock", "/tmp/owner.sock");
-    const pipe = makePipe("pipe:\\\\.\\pipe\\paseo-owner-a", "\\\\.\\pipe\\paseo-owner-a");
+    const pipe = makePipe("pipe:\\\\.\\pipe\\byspace-owner-a", "\\\\.\\pipe\\byspace-owner-a");
 
     expect(
       selectBestConnection({

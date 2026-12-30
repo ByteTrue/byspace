@@ -90,7 +90,7 @@ test.describe("retained terminal tab streams", () => {
       page,
     }) => {
       await page.addInitScript((limit) => {
-        const key = "@paseo:app-settings";
+        const key = "@byspace:app-settings";
         const settings = JSON.parse(localStorage.getItem(key) ?? "{}");
         localStorage.setItem(key, JSON.stringify({ ...settings, terminalScrollbackLines: limit }));
       }, SCROLLBACK_LIMIT);

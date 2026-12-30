@@ -1,4 +1,4 @@
-import type { AccessAccountsSnapshot } from "@getpaseo/client";
+import type { AccessAccountsSnapshot } from "@byspace/client";
 import {
   ACCESS_PERMISSION_PRESETS,
   type AccessInvitationRequest,
@@ -154,7 +154,7 @@ interface InviteFormFields {
 }
 
 /**
- * How the recipient uses a link: `open` is a web link that opens Paseo already paired, `paste` is a
+ * How the recipient uses a link: `open` is a web link that opens BySpace already paired, `paste` is a
  * host address that only Add host understands.
  */
 export type InviteLinkKind = "open" | "paste";

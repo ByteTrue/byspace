@@ -1,7 +1,7 @@
 import { act, useCallback, useState } from "react";
 import { Text } from "react-native";
 import { describe, expect, it, vi } from "vitest";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { MutableDaemonConfig, ServerInfoStatusPayload } from "@getpaseo/protocol/messages";
 import { Button } from "@/components/ui/button";
 import { byTestId, mountWithHost, queryTestId } from "@/test/mount-with-host";

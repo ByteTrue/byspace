@@ -469,7 +469,7 @@ export async function saveAppSettings(input: {
 }): Promise<void> {
   return enqueueSettingsMutation(input.queryClient, async () => {
     // An untouched startup seed (`dataUpdatedAt === 0`) may hold fallback defaults rather than the
-    // persisted settings (e.g. legacy `@paseo:settings` recovery or a failed sync read). Only merge
+    // persisted settings (e.g. legacy `@byspace:settings` recovery or a failed sync read). Only merge
     // synchronously against settled cache data; otherwise load from storage first.
     const queryState = input.queryClient.getQueryState<AppSettings>(APP_SETTINGS_QUERY_KEY);
     const storedCurrent =

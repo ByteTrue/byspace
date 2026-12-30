@@ -141,7 +141,7 @@ export function readUpstreamState(
   }
   // COMPAT(checkoutUpstreamState): added in v0.17.4, remove after 2027-05-23 once the daemon
   // floor reports upstreamState. Older daemons send a null upstream for both a never-pushed and
-  // a deleted remote branch. Only a Paseo worktree's null was trusted as never pushed.
+  // a deleted remote branch. Only a BySpace worktree's null was trusted as never pushed.
   if (status.aheadOfOrigin !== null) {
     return "tracked";
   }
@@ -172,7 +172,7 @@ export function readSyncRemotes(
   }
   // COMPAT(checkoutSyncRemotes): added in v0.17.5, remove after 2027-05-24 once the daemon floor
   // reports pullRemote and pushRemote. Older daemons pull and push only in checkouts that have
-  // origin. They make a first push from a Paseo worktree, and from a regular checkout only where
+  // origin. They make a first push from a BySpace worktree, and from a regular checkout only where
   // they report firstPushRemote.
   const isFirstPush = readUpstreamState(status) === "none";
   const canFirstPush = status.isPaseoOwnedWorktree || (status.firstPushRemote ?? null) !== null;
@@ -397,63 +397,63 @@ function presentAction(input: BuildGitActionsInput, id: GitActionId): ActionPres
   switch (id) {
     case "fetch":
       return {
-        commandId: "paseo.git.fetch",
+        commandId: "byspace.git.fetch",
         ...labelsFor(input, "fetch"),
         detail: getFetchDetail(input.fetchState),
       };
     case "pull":
       return {
-        commandId: "paseo.git.pull",
+        commandId: "byspace.git.pull",
         ...labelsFor(input, "pull"),
         unavailableMessage: getPullUnavailableMessage(input),
       };
     case "pull-rebase":
       return {
-        commandId: "paseo.git.pull.rebase",
+        commandId: "byspace.git.pull.rebase",
         ...labelsFor(input, "pullRebase"),
         unavailableMessage: getPullUnavailableMessage(input),
       };
     case "push":
       return {
-        commandId: "paseo.git.push",
+        commandId: "byspace.git.push",
         ...labelsFor(input, getPushLabelKey(input)),
         unavailableMessage: getPushUnavailableMessage(input),
       };
     case "force-push":
       return {
-        commandId: "paseo.git.push.force",
+        commandId: "byspace.git.push.force",
         ...labelsFor(input, "forcePush"),
         unavailableMessage: getForcePushUnavailableMessage(input),
       };
     case "sync":
       return {
-        commandId: "paseo.git.sync",
+        commandId: "byspace.git.sync",
         ...labelsFor(input, "sync"),
         unavailableMessage: getSyncUnavailableMessage(input),
       };
     case "commit":
       return {
-        commandId: "paseo.git.commit",
+        commandId: "byspace.git.commit",
         ...labelsFor(input, "commit"),
         unavailableMessage: getCommitUnavailableMessage(input),
         detail: getCommitDetail(input),
       };
     case "commit-and-push":
       return {
-        commandId: "paseo.git.commit.push",
+        commandId: "byspace.git.commit.push",
         ...labelsFor(input, "commitAndPush"),
         unavailableMessage:
           getCommitUnavailableMessage(input) ?? getPushAfterCommitUnavailableMessage(input),
       };
     case "commit-push-and-create-pr":
       return {
-        commandId: "paseo.git.commit.pr",
+        commandId: "byspace.git.commit.pr",
         ...labelsFor(input, "commitPushAndCreatePr"),
         unavailableMessage: getCommitPushAndCreatePrUnavailableMessage(input),
       };
     case "create-pr":
       return {
-        commandId: "paseo.git.pr.create",
+        commandId: "byspace.git.pr.create",
         ...labelsFor(input, "createPr"),
         unavailableMessage: getCreatePrUnavailableMessage(input),
       };
@@ -463,13 +463,13 @@ function presentAction(input: BuildGitActionsInput, id: GitActionId): ActionPres
       return presentDisableAutoMerge(input);
     case "merge-branch":
       return {
-        commandId: "paseo.git.branch.merge",
+        commandId: "byspace.git.branch.merge",
         ...labelsFor(input, "mergeBranch"),
         unavailableMessage: getMergeBranchUnavailableMessage(input),
       };
     case "merge-from-base":
       return {
-        commandId: "paseo.git.branch.update",
+        commandId: "byspace.git.branch.update",
         ...labelsFor(input, "mergeFromBase"),
         label: i18n.t("workspace.git.actions.mergeFromBase.label", { baseRef: input.baseRefLabel }),
         unavailableMessage: getMergeFromBaseUnavailableMessage(input),
@@ -503,7 +503,7 @@ function presentMergeMethodAction(
 function presentViewPr(input: BuildGitActionsInput): ActionPresentation {
   const label = i18n.t("workspace.git.actions.viewPr", { context: input.changeRequestContext });
   return {
-    commandId: "paseo.git.pr.view",
+    commandId: "byspace.git.pr.view",
     label,
     pendingLabel: label,
     successLabel: label,
@@ -523,7 +523,7 @@ function presentDirectMerge(
 ): ActionPresentation {
   const options = { context: input.changeRequestContext };
   return {
-    commandId: id === getPreferredDirectMergeActionId(input) ? "paseo.git.pr.merge" : undefined,
+    commandId: id === getPreferredDirectMergeActionId(input) ? "byspace.git.pr.merge" : undefined,
     label: i18n.t(`workspace.git.actions.mergePr.${method}`, options),
     buttonLabel: i18n.t("workspace.git.actions.mergePr.label", options),
     pendingLabel: i18n.t("workspace.git.actions.mergePr.pending", options),
@@ -597,7 +597,7 @@ function hasPushableCommits(input: BuildGitActionsInput): boolean {
       // Publishing creates the remote branch, so it has something to do without new commits.
       return true;
     case "unknown":
-      // The upstream is unreadable, so nothing counts the commits left to send. Paseo worktrees
+      // The upstream is unreadable, so nothing counts the commits left to send. BySpace worktrees
       // push whenever the branch is ahead of its base.
       return input.isPaseoOwnedWorktree && input.aheadCount > 0;
   }

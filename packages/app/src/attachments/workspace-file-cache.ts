@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { AttachmentMetadata, AttachmentStorageType } from "@/attachments/types";
 
-const STORAGE_KEY = "@paseo:workspace-file-cache:v1";
+const STORAGE_KEY = "@byspace:workspace-file-cache:v1";
 const CACHE_VERSION = 1;
 const DEFAULT_MAX_ENTRIES = 256;
 const PERSIST_DELAY_MS = 250;

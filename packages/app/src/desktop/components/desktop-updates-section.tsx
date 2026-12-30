@@ -478,7 +478,8 @@ export function LocalDaemonSection() {
   );
 }
 
-const ADVANCED_DAEMON_SETTINGS_URL = "https://paseo.sh/docs/configuration";
+const ADVANCED_DAEMON_SETTINGS_URL =
+  "https://github.com/ByteTrue/byspace/blob/HEAD/public-docs/configuration.md";
 
 const styles = StyleSheet.create((theme) => ({
   actionGroup: {

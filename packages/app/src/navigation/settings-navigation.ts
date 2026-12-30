@@ -67,7 +67,7 @@ export type SettingsView =
   /** A phone's list of one host's pages. */
   | { kind: "hostRoot"; serverId: string }
   /** Plugins has its own screen outside Settings. */
-  | { kind: "host"; serverId: string; section: Exclude<HostSectionSlug, "plugins"> }
+  | { kind: "host"; serverId: string; section: HostSectionSlug }
   | { kind: "project"; serverId: string; projectId: string }
   | { kind: "provider"; serverId: string; providerId: string }
   /** A null `profileId` is the page for a new profile. */

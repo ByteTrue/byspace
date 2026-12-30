@@ -1,4 +1,4 @@
-import type { AccessAccountsSnapshot } from "@getpaseo/client";
+import type { AccessAccountsSnapshot } from "@byspace/client";
 import type {
   AccessAccountEntry,
   AccessCredentialSummary,

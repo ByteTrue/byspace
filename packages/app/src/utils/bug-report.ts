@@ -1,7 +1,7 @@
 import { resolveAppVersion } from "@/utils/app-version";
 import { openExternalUrl } from "@/utils/open-external-url";
 
-const BUG_REPORT_FORM = "https://github.com/getpaseo/paseo/issues/new";
+const BUG_REPORT_FORM = "https://github.com/ByteTrue/byspace/issues/new";
 
 /**
  * The bug report form, with the version field filled in so a Nightly or a Stable build names
@@ -11,7 +11,7 @@ export function buildBugReportUrl(appVersion: string | null): string {
   const url = new URL(BUG_REPORT_FORM);
   url.searchParams.set("template", "bug-report.yml");
   if (appVersion) {
-    url.searchParams.set("paseo-version", appVersion);
+    url.searchParams.set("byspace-version", appVersion);
   }
   return url.toString();
 }

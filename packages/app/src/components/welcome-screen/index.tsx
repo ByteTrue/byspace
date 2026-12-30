@@ -29,7 +29,7 @@ const SHORT_LOGO_SIZE = 48;
 const SHORT_WINDOW_HEIGHT = 700;
 const COLUMN_WIDTH = 420;
 
-/** The first screen of an app with no hosts: how to run Paseo on a computer, and how to connect. */
+/** The first screen of an app with no hosts: how to run BySpace on a computer, and how to connect. */
 export function WelcomeScreen() {
   const { t } = useTranslation();
   const router = useRouter();

@@ -17,7 +17,7 @@ function createWorkspaceDescriptor(input: Partial<WorkspaceDescriptor> = {}): Wo
     createdAt: null,
     lastUserMessageAt: null,
     id: "/repo/main",
-    projectId: "remote:github.com/getpaseo/paseo",
+    projectId: "remote:github.com/ByteTrue/byspace",
     projectDisplayName: "getpaseo/paseo",
     projectRootPath: "/repo/main",
     workspaceDirectory: "/repo/main",

@@ -1,4 +1,4 @@
-import { DaemonClient, type ConnectionState } from "@getpaseo/client/internal/daemon-client";
+import { DaemonClient, type ConnectionState } from "@byspace/client/internal/daemon-client";
 import type { ServerInfoStatusPayload } from "@getpaseo/protocol/messages";
 import { expect, vi } from "vitest";
 import { defaultHostAppearance } from "@/hosts/appearance";

@@ -190,11 +190,11 @@ describe("Add Project keys", () => {
 
 describe("Add Project options", () => {
   it("offers manual URL and protocol-specific owner/repo clone choices", () => {
-    expect(buildManualGithubRepositoryChoices("git@github.com:getpaseo/paseo.git")).toEqual([
+    expect(buildManualGithubRepositoryChoices("git@github.com:getpaseo/byspace.git")).toEqual([
       expect.objectContaining({
-        id: "manual:git@github.com:getpaseo/paseo.git",
+        id: "manual:git@github.com:getpaseo/byspace.git",
         nameWithOwner: "getpaseo/paseo",
-        cloneUrl: "git@github.com:getpaseo/paseo.git",
+        cloneUrl: "git@github.com:getpaseo/byspace.git",
       }),
     ]);
     expect(buildManualGithubRepositoryChoices("getpaseo/paseo")).toEqual([

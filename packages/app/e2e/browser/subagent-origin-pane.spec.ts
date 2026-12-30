@@ -82,7 +82,7 @@ test("MCP delegates to self and B and opens both qualified children in ordinary 
       page.getByRole("button", { name: /Agent finished.*MCP child on B/ }).first(),
     ).toBeVisible();
     const owners = await page.evaluate(() => {
-      const runtime = Reflect.get(globalThis, "__paseoHostRuntimeStore") as {
+      const runtime = Reflect.get(globalThis, "__byspaceHostRuntimeStore") as {
         getHosts(): Array<{ serverId: string }>;
         getSnapshot(
           serverId: string,
@@ -121,7 +121,7 @@ async function openFleetParentWithDirectB(
     nowIso: new Date().toISOString(),
   });
   await page.evaluate((extraHost) => {
-    localStorage.setItem("@paseo:e2e-extra-hosts", JSON.stringify([extraHost]));
+    localStorage.setItem("@byspace:e2e-extra-hosts", JSON.stringify([extraHost]));
   }, host);
   await openAgentRoute(page, {
     workspaceId: fleet.workspace.workspaceId,
@@ -177,7 +177,7 @@ test("an unavailable B child opens its cached workspace with existing reconnecti
     await expect
       .poll(() =>
         page.evaluate((serverId) => {
-          const runtime = Reflect.get(globalThis, "__paseoHostRuntimeStore") as {
+          const runtime = Reflect.get(globalThis, "__byspaceHostRuntimeStore") as {
             getSnapshot(id: string): { serverId: string; connectionStatus: string } | null;
           };
           return runtime.getSnapshot(serverId);

@@ -15,15 +15,12 @@ import {
   resolveAgentLabel,
   terminalTabLabel,
 } from "@/panels/tab-labels";
-import { pluginExecutionApprovals } from "@/plugins/execution-approval";
-import { pluginRegistry } from "@/plugins/registry";
-import { resolvePluginPanelPresentation } from "@/plugins/workspace-panels/resolution";
 import { buildTerminalsQueryKey } from "@/screens/workspace/terminals/state";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { useSessionStore } from "@/stores/session-store";
 import { selectWorkspaceDirectory } from "@/stores/session-store-hooks/selectors";
 import { providerSubagentKey, useProviderSubagentStore } from "@/subagents/provider-store";
-import type { PluginWorkspaceTabTarget, WorkspaceTabTarget } from "@/workspace-tabs/model";
+import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 
 interface TabTitleInput {
   serverId: string;
@@ -70,7 +67,7 @@ export function readTabTitle({ serverId, workspaceId, target }: TabTitleInput): 
     case "working_diff":
       return i18n.t("panels.diff.diffLabel");
     case "plugin":
-      return readPluginPanelTitle(serverId, target);
+      return target.pluginId;
     case "setup":
       return i18n.t("workspace.setup.descriptor.label");
     case "commit_diff":
@@ -87,8 +84,6 @@ export function subscribeTabTitles(listener: () => void): () => void {
     useProviderSubagentStore.subscribe(listener),
     useBrowserStore.subscribe(listener),
     queryClient.getQueryCache().subscribe(listener),
-    pluginRegistry.subscribe(listener),
-    pluginExecutionApprovals.subscribe(listener),
     () => {
       i18n.off("languageChanged", listener);
     },
@@ -131,14 +126,4 @@ function readPullRequestTitle(serverId: string, workspaceId: string): string {
   );
   const prNumber = payload?.status?.number ?? null;
   return prNumber === null ? i18n.t("panels.pullRequest.label") : formatPrTabLabel(prNumber);
-}
-
-function readPluginPanelTitle(serverId: string, target: PluginWorkspaceTabTarget): string {
-  const plugin =
-    pluginRegistry
-      .getSnapshot()
-      .find((candidate) => candidate.serverId === serverId && candidate.id === target.pluginId) ??
-    null;
-  const decision = pluginExecutionApprovals.getEffectiveDecision(serverId, target.pluginId);
-  return resolvePluginPanelPresentation(plugin, target, decision, i18n.t).label;
 }

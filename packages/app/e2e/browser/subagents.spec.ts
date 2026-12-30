@@ -21,7 +21,7 @@ import {
 } from "../support/helpers/subagents";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
-const SETTINGS_KEY = "@paseo:app-settings";
+const SETTINGS_KEY = "@byspace:app-settings";
 
 async function openParentInRightPane(page: Page, parentId: string, workspaceId: string) {
   await page.setViewportSize({ width: 1400, height: 900 });

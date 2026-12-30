@@ -6,8 +6,8 @@ import {
   normalizeHelloRejection,
   type DaemonAuthFailureReason,
   type DaemonHelloRejection,
-} from "@getpaseo/client/internal/daemon-client";
-import type { DaemonClientConfig, DeviceKeyStore } from "@getpaseo/client/internal/daemon-client";
+} from "@byspace/client/internal/daemon-client";
+import type { DaemonClientConfig, DeviceKeyStore } from "@byspace/client/internal/daemon-client";
 import type { HostConnection } from "@/types/host-connection";
 import { createAppFrameCodecs } from "@/runtime/frame-codecs";
 import { createAppWebSocketFactory } from "@/runtime/websocket-factory";
@@ -188,7 +188,6 @@ export function getConnectionAuthFailureReason(error: unknown): DaemonAuthFailur
 interface ClientConfigOptions {
   capabilities?: DaemonClientConfig["capabilities"];
   trace?: DaemonClientConfig["trace"];
-  createPluginClientBundleStore?: DaemonClientConfig["createPluginClientBundleStore"];
   syncPersistence?: DaemonClientConfig["syncPersistence"];
   password?: string;
   invite?: string;
@@ -228,7 +227,6 @@ function buildBaseClientConfig(input: BaseClientConfigInput): Omit<DaemonClientC
     ...(options.capabilities ? { capabilities: options.capabilities } : {}),
     ...(options.trace ? { trace: options.trace } : {}),
     ...(options.syncPersistence ? { syncPersistence: options.syncPersistence } : {}),
-    createPluginClientBundleStore: options.createPluginClientBundleStore,
     ...(usesDesktopBridge && desktopTransportFactory
       ? { transportFactory: desktopTransportFactory }
       : {}),
@@ -412,7 +410,6 @@ interface ProbeOptions {
   acceptServerId?: DaemonClientConfig["acceptServerId"];
   capabilities?: DaemonClientConfig["capabilities"];
   trace?: DaemonClientConfig["trace"];
-  createPluginClientBundleStore?: DaemonClientConfig["createPluginClientBundleStore"];
   createSyncPersistence?: (
     getServerId: () => string | undefined,
   ) => DaemonClientConfig["syncPersistence"];

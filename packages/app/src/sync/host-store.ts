@@ -9,8 +9,8 @@ import {
   type SyncSnapshot,
   type SyncStore,
   type SyncStreamDescriptor,
-} from "@getpaseo/client";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+} from "@byspace/client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 import type { ServerInfoStatusPayload } from "@getpaseo/protocol/messages";
 import type { SyncDescriptor } from "@getpaseo/protocol/sync/descriptor";
 import { getHostRuntimeStore, type HostRuntimeStore } from "@/runtime/host-runtime";

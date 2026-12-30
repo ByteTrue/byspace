@@ -40,7 +40,6 @@ describe("deriveRouteLocationFromRootState", () => {
       isSettingsRoot: false,
       isNewWorkspaceRoute: false,
       isSchedulesRoute: false,
-      isPluginsRoute: false,
       atStartupIndex: true,
     });
 
@@ -325,7 +324,6 @@ describe("deriveRouteLocationFromRootState", () => {
       });
       expect(location, name).toMatchObject({
         pathname,
-        isPluginsRoute: true,
         isSettingsRoute: false,
         routeServerId: null,
         activeWorkspace: null,
@@ -349,7 +347,7 @@ describe("deriveRouteLocationFromRootState", () => {
                 name: "plugin/[pluginId]/[contributionKind]/[contributionId]",
                 params: {
                   serverId: "srv-1",
-                  pluginId: "@paseo/git",
+                  pluginId: "@byspace/git",
                   contributionKind: "surface",
                   contributionId: "overview",
                   "param.branch": "main",

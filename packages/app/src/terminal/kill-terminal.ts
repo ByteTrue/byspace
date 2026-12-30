@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient } from "@byspace/client/internal/daemon-client";
 
 /** Stops a terminal on its host. Throws when the host does not stop it. */
 export async function killTerminal(

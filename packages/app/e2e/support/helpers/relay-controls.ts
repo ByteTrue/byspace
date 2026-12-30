@@ -1,4 +1,4 @@
-import { createHostClient } from "@getpaseo/client/node";
+import { createHostClient } from "@byspace/client/node";
 import { parseConnectionOfferFromUrl } from "@getpaseo/protocol/connection-offer";
 import { expect, type Page } from "@playwright/test";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";

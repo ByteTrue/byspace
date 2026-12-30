@@ -159,11 +159,9 @@ export const DEFAULT_CLIENT_CAPABILITIES = {
   [CLIENT_CAPS.timelineRewindOperations]: true,
   [CLIENT_CAPS.boundedTimelinePages]: true,
   [CLIENT_CAPS.timelineNotifications]: true,
-  [CLIENT_CAPS.pluginTimelineItems]: true,
   [CLIENT_CAPS.timelineProviderSwitches]: true,
   [CLIENT_CAPS.workspaceSetupBlocked]: true,
   [CLIENT_CAPS.workspaceSetupObservation]: true,
-  [CLIENT_CAPS.pluginBinaryPayloads]: true,
   [CLIENT_CAPS.backgroundAgents]: true,
   [CLIENT_CAPS.explicitEventSubscriptions]: true,
   [CLIENT_CAPS.workspaceWaitingStatus]: true,
@@ -180,6 +178,8 @@ export const DEFAULT_CLIENT_CAPABILITIES = {
 } satisfies Record<
   Exclude<
     ClientCapability,
+    | typeof CLIENT_CAPS.pluginTimelineItems
+    | typeof CLIENT_CAPS.pluginBinaryPayloads
     | typeof CLIENT_CAPS.browserHost
     | typeof CLIENT_CAPS.frameCodecs
     | typeof CLIENT_CAPS.projectlessWorkspaces
@@ -190,7 +190,7 @@ export const DEFAULT_CLIENT_CAPABILITIES = {
   true
 >;
 
-/** What `createPaseoClient`, routed hosts and server plugins opt into. */
+/** What `createBySpaceClient`, routed hosts and server plugins opt into. */
 export const SDK_CLIENT_CAPABILITIES = {
   // COMPAT(workspaceArchiveWarnings): added in v0.22.0, remove after 2027-06-15.
   // The SDK's archive returns warnings and takes `force`, so it asks the daemon to check.
