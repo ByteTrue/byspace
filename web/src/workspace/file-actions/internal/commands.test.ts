@@ -24,6 +24,7 @@ class FakeHost implements WorkspaceFileCommandsHost {
 
   writeClipboard = async (text: string) => {
     this.clipboard.push(text);
+    return true;
   };
   notifyCopied: WorkspaceFileCommandsHost["notifyCopied"] = (what) => {
     this.copied.push(what);
@@ -195,4 +196,20 @@ describe("workspace file actions", () => {
     expect(host.revealedInFiles).toEqual([]);
     expect(host.failures).toEqual(["outsideWorkspace", "notFoundInFiles"]);
   });
+});
+
+it("copies literal paths at filesystem roots and respects clipboard denial", async () => {
+  const host = new FakeHost();
+  host.workspaceRoot = "/";
+  const commands = createWorkspaceFileCommands(host);
+  await commands.copyPath(" 雪.txt ");
+  await commands.copyRelativePath(" 雪.txt ");
+  expect(host.clipboard).toEqual(["/ 雪.txt ", " 雪.txt "]);
+  host.workspaceRoot = "C:\\";
+  await createWorkspaceFileCommands(host).copyPath(" 雪/文.txt");
+  expect(host.clipboard.at(-1)).toBe("C:\\ 雪\\文.txt");
+  host.writeClipboard = async () => false;
+  await commands.copyRelativePath(" 雪.txt ");
+  expect(host.failures).toEqual(["copy"]);
+  expect(host.copied).toEqual(["path", "relativePath", "path"]);
 });

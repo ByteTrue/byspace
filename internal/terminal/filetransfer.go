@@ -13,9 +13,10 @@ import (
 // anything could be written. The frames share the byte stream with terminal output, so they are
 // discriminated by opcode.
 const (
-	OpcodeFileBegin Opcode = 0x10
-	OpcodeFileChunk Opcode = 0x11
-	OpcodeFileEnd   Opcode = 0x12
+	OpcodeFileBegin        Opcode = 0x10
+	OpcodeFileChunk        Opcode = 0x11
+	OpcodeFileEnd          Opcode = 0x12
+	OpcodeFileReadProgress Opcode = 0x13 // client only: uint32 big-endian consumed bytes, zero cancels
 )
 
 // FileBeginMetadata describes the upload that follows.
@@ -34,6 +35,7 @@ type FileFrame struct {
 	RequestID string
 	Metadata  *FileBeginMetadata
 	Payload   []byte
+	Consumed  uint32
 }
 
 // DecodeFileFrame parses one frame.
@@ -78,6 +80,11 @@ func DecodeFileFrame(bytes []byte) (*FileFrame, error) {
 		copy(payload, rest)
 		return &FileFrame{Opcode: opcode, RequestID: requestID, Payload: payload}, nil
 
+	case OpcodeFileReadProgress:
+		if len(rest) != 4 {
+			return nil, fmt.Errorf("invalid file read progress")
+		}
+		return &FileFrame{Opcode: opcode, RequestID: requestID, Consumed: binary.BigEndian.Uint32(rest)}, nil
 	case OpcodeFileEnd:
 		return &FileFrame{Opcode: opcode, RequestID: requestID}, nil
 
@@ -133,5 +140,5 @@ func EncodeFileEnd(requestID string) ([]byte, error) {
 
 // IsFileTransferOpcode reports whether a binary frame belongs to the file-transfer family.
 func IsFileTransferOpcode(op Opcode) bool {
-	return op >= OpcodeFileBegin && op <= OpcodeFileEnd
+	return op >= OpcodeFileBegin && op <= OpcodeFileReadProgress
 }

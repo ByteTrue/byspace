@@ -28,6 +28,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 		Cwd           string `json:"cwd"`
 		Path          string `json:"path"`
 		Mode          string `json:"mode"` // "list" | "file"
+		ReadWindow    bool   `json:"readWindow"`
 		AcceptBinary  bool   `json:"acceptBinary"`
 		IfImageDigest string `json:"ifImageDigest"`
 		MaxBytes      int    `json:"maxBytes"`
@@ -35,11 +36,11 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 	_ = json.Unmarshal(raw, &req)
 
 	relPath := req.Path
-	if strings.TrimSpace(relPath) == "" {
+	if relPath == "" {
 		relPath = "."
 	}
-	cwd := strings.TrimSpace(req.Cwd)
-	if cwd == "" {
+	cwd := req.Cwd
+	if strings.TrimSpace(cwd) == "" {
 		_ = s.sendSessionMsg(ctx, sink, "file.explorer.response", map[string]any{
 			"cwd":       req.Cwd,
 			"path":      relPath,
@@ -69,7 +70,7 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 		if checker := s.scopeCheckerForRequest(ctx, sink); checker != nil && dir != nil {
 			filtered := make([]workspace.Entry, 0, len(dir.Entries))
 			for _, entry := range dir.Entries {
-				if checker.allowsPath(resolveScopePath(cwd, entry.Path)) {
+				if checker.allowsFile(cwd, entry.Path) {
 					filtered = append(filtered, entry)
 				}
 			}
@@ -89,7 +90,16 @@ func (s *Server) handleFileExplorer(ctx context.Context, sink frameSink, raw jso
 		return
 	}
 
-	fc, err := workspace.ReadFileIfImageChanged(cwd, relPath, req.MaxBytes, req.IfImageDigest)
+	var fc *workspace.FileContent
+	var err error
+	if req.AcceptBinary && req.ReadWindow {
+		fc, err = s.readWindowed(ctx, sink, req.RequestID, cwd, relPath, req.MaxBytes, req.IfImageDigest)
+		if (fc == nil && err == nil) || err == context.Canceled {
+			return
+		}
+	} else {
+		fc, err = workspace.ReadPreview(ctx, cwd, relPath, req.MaxBytes, req.IfImageDigest, nil)
+	}
 	if err == workspace.ErrFileTooLarge {
 		_ = s.sendSessionMsg(ctx, sink, "file.explorer.response", map[string]any{
 			"cwd":       cwd,
@@ -140,8 +150,7 @@ func (s *Server) handleFileSubscribe(ctx context.Context, sink frameSink, raw js
 		Path           string `json:"path"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	ver := workspace.StatFileVersion(req.Cwd, req.Path)
-	s.RegisterFileSubscription(req.SubscriptionID, sink, req.Cwd, req.Path, ver.Revision)
+	ver := s.registerFileSubscription(req.SubscriptionID, sink, req.Cwd, req.Path)
 	_ = s.sendSessionMsg(ctx, sink, "fs.file.subscribe.response", map[string]any{
 		"subscriptionId": req.SubscriptionID,
 		"initial":        ver,
@@ -155,7 +164,9 @@ func (s *Server) handleFileUnsubscribe(ctx context.Context, sink frameSink, raw 
 		SubscriptionID string `json:"subscriptionId"`
 	}
 	_ = json.Unmarshal(raw, &req)
-	s.UnregisterFileSubscription(req.SubscriptionID)
+	s.mu.Lock()
+	delete(s.fileSubs, fileRequestKey{sink, req.SubscriptionID})
+	s.mu.Unlock()
 	_ = s.sendSessionMsg(ctx, sink, "fs.file.unsubscribe.response", map[string]any{
 		"subscriptionId": req.SubscriptionID,
 		"requestId":      req.RequestID,

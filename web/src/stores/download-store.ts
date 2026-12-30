@@ -1,7 +1,6 @@
 import { create } from "zustand";
 import type { HostProfile } from "@/types/host-connection";
 import { buildDaemonWebSocketUrl } from "@/protocol/daemon-endpoints";
-import { openExternalUrl } from "@/platform/open-external-url";
 import { i18n } from "@/i18n/i18next";
 
 interface DownloadProgress {
@@ -17,8 +16,9 @@ export interface Download {
   serverId: string;
   scopeId: string;
   fileName: string;
-  status: "downloading" | "complete" | "error";
+  status: "downloading" | "handedOff" | "error";
   message?: string;
+  retry?: () => void;
   progress?: DownloadProgress;
   startedAt: number;
 }
@@ -42,8 +42,8 @@ interface DownloadState {
   }) => Promise<void>;
 
   updateProgress: (id: string, progress: DownloadProgress) => void;
-  completeDownload: (id: string) => void;
-  failDownload: (id: string, message: string) => void;
+  markHandedOff: (id: string) => void;
+  failDownload: (id: string, message: string, retry?: () => void) => void;
   dismissDownload: (id: string) => void;
   dismissAllCompleted: () => void;
 }
@@ -56,14 +56,8 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
   downloads: new Map(),
   activeDownloadId: null,
 
-  startDownload: async ({
-    serverId,
-    scopeId,
-    fileName,
-    path,
-    daemonProfile,
-    requestFileDownloadToken,
-  }) => {
+  startDownload: async (params) => {
+    const { serverId, scopeId, fileName, path, daemonProfile, requestFileDownloadToken } = params;
     const id = generateDownloadId();
     const download: Download = {
       id,
@@ -98,11 +92,13 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
       );
 
       triggerBrowserDownload(downloadUrl, resolvedFileName);
-      get().completeDownload(id);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : i18n.t("downloads.failed");
-      console.warn("[DownloadStore] Download failed:", message);
-      get().failDownload(id, message);
+      get().markHandedOff(id);
+    } catch {
+      get().failDownload(id, i18n.t("common.states.downloadFailed"), () => {
+        if (get().downloads.get(id)?.status !== "error") return;
+        get().dismissDownload(id);
+        void get().startDownload(params);
+      });
     }
   },
 
@@ -118,26 +114,26 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
     });
   },
 
-  completeDownload: (id) => {
+  markHandedOff: (id) => {
     set((state) => {
       const download = state.downloads.get(id);
       if (!download) {
         return state;
       }
       const updated = new Map(state.downloads);
-      updated.set(id, { ...download, status: "complete" });
+      updated.set(id, { ...download, status: "handedOff" });
       return { downloads: updated };
     });
   },
 
-  failDownload: (id, message) => {
+  failDownload: (id, message, retry) => {
     set((state) => {
       const download = state.downloads.get(id);
       if (!download) {
         return state;
       }
       const updated = new Map(state.downloads);
-      updated.set(id, { ...download, status: "error", message });
+      updated.set(id, { ...download, status: "error", message, retry });
       return { downloads: updated };
     });
   },
@@ -237,20 +233,16 @@ function buildDownloadUrl(
 }
 
 function triggerBrowserDownload(url: string, fileName: string) {
-  if (typeof document === "undefined") {
-    if (typeof window !== "undefined") {
-      void openExternalUrl(url);
-    }
-    return;
-  }
-
   const link = document.createElement("a");
   link.href = url;
   link.download = fileName;
   link.rel = "noopener";
   document.body.appendChild(link);
-  link.click();
-  link.remove();
+  try {
+    link.click();
+  } finally {
+    link.remove();
+  }
 }
 
 export function formatSpeed(bytesPerSecond: number): string {

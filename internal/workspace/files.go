@@ -1,9 +1,8 @@
 package workspace
 
 import (
-	"bytes"
+	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -95,10 +94,10 @@ func resolveScopedPath(root, rel string) (scopedPath, error) {
 // Only deletion may operate on a dangling final link. A missing target is
 // never a usable content path, and a parent must always resolve normally.
 func openScopedPath(root, rel string, allowDanglingLink bool) (scopedPath, error) {
-	if strings.TrimSpace(rel) == "" {
+	if rel == "" {
 		rel = "."
 	}
-	if !filepath.IsLocal(rel) || root == "" {
+	if !filepath.IsLocal(rel) || root == "" || !utf8.ValidString(root) || !utf8.ValidString(rel) {
 		return scopedPath{}, errors.New(AccessOutsideWorkspaceErr)
 	}
 	absRoot, err := filepath.Abs(root)
@@ -204,6 +203,10 @@ func ListDirectory(root, relPath string) (*DirectoryListing, error) {
 	entries := make([]Entry, 0, len(dirEntries))
 	for _, de := range dirEntries {
 		name := de.Name()
+		// JSON would replace invalid bytes, potentially naming a real sibling.
+		if !utf8.ValidString(name) {
+			continue
+		}
 		fi, err := de.Info()
 		if err != nil {
 			continue
@@ -256,97 +259,21 @@ func ReadFileWithLimit(root, relPath string, maxBytes int) (*FileContent, error)
 // ReadFileIfImageChanged omits image bytes only after checking scope, size and actual
 // contents. Images use the content digest alone so a timestamp change can reuse bytes.
 func ReadFileIfImageChanged(root, relPath string, maxBytes int, ifImageDigest string) (*FileContent, error) {
+	return readPreview(context.Background(), root, relPath, maxBytes, ifImageDigest, nil)
+}
+
+func resolvePreview(root, relPath string) (scopedPath, error) {
 	if filepath.IsAbs(relPath) {
 		absRoot, err := filepath.Abs(root)
 		if err != nil {
-			return nil, err
+			return scopedPath{}, err
 		}
 		relPath, err = filepath.Rel(absRoot, relPath)
 		if err != nil {
-			return nil, errors.New(AccessOutsideWorkspaceErr)
+			return scopedPath{}, errors.New(AccessOutsideWorkspaceErr)
 		}
 	}
-	p, err := resolveScopedPath(root, relPath)
-	if err != nil {
-		return nil, err
-	}
-	defer p.root.Close()
-	normalizedRel := p.display
-	info, err := p.root.Stat(p.target)
-	if err != nil {
-		return nil, err
-	}
-	if info.IsDir() {
-		// The message is user-visible: the file pane shows it verbatim when a tab's path became a directory. It is
-		// worded for that reader, not for a log.
-		return nil, errors.New("Requested path is not a file")
-	}
-
-	if maxBytes > 0 && info.Size() > int64(maxBytes) {
-		return nil, ErrFileTooLarge
-	}
-	raw, err := p.root.ReadFile(p.target)
-	if err != nil {
-		return nil, err
-	}
-
-	modAt := info.ModTime().UTC().Format(time.RFC3339Nano)
-	sum := sha256.Sum256(raw)
-	rev := fileRevision(info, sum[:])
-	ext := strings.ToLower(filepath.Ext(p.display))
-
-	if mime, ok := imageMimeByExt[ext]; ok {
-		if maxBytes > 0 && len(raw) > maxBytes {
-			return nil, ErrFileTooLarge
-		}
-		digest := fmt.Sprintf("%x", sum)
-		image := &FileContent{
-			ImageDigest: digest,
-			Path:        normalizedRel,
-			Kind:        "image",
-			Encoding:    "none",
-			MimeType:    mime,
-			Size:        int64(len(raw)),
-			ModifiedAt:  modAt,
-			Revision:    rev,
-		}
-		if ifImageDigest != digest {
-			image.Encoding = "base64"
-			image.Content = base64.StdEncoding.EncodeToString(raw)
-		}
-		return image, nil
-	}
-
-	sample := raw
-	if len(sample) > 8192 {
-		sample = sample[:8192]
-	}
-	if bytes.IndexByte(sample, 0) != -1 || !utf8.Valid(sample) {
-		return &FileContent{
-			Path:       normalizedRel,
-			Kind:       "binary",
-			Encoding:   "none",
-			MimeType:   "application/octet-stream",
-			Size:       info.Size(),
-			ModifiedAt: modAt,
-			Revision:   rev,
-		}, nil
-	}
-
-	mime := "text/plain"
-	if ext == ".json" {
-		mime = "application/json"
-	}
-	return &FileContent{
-		Path:       normalizedRel,
-		Kind:       "text",
-		Encoding:   "utf-8",
-		Content:    string(raw),
-		MimeType:   mime,
-		Size:       info.Size(),
-		ModifiedAt: modAt,
-		Revision:   rev,
-	}, nil
+	return resolveScopedPath(root, relPath)
 }
 
 // StatFileVersion returns the current FileVersion metadata for optimistic concurrency checks.
@@ -364,6 +291,7 @@ type versionPurpose int
 
 const (
 	forObservation versionPurpose = iota
+	forPreview
 	forEdit
 )
 
@@ -401,6 +329,9 @@ func (p scopedPath) fileDigest(purpose versionPurpose) (os.FileInfo, []byte, err
 	if err != nil {
 		return nil, nil, err
 	}
+	if purpose == forPreview && info.Size() > MaxPreviewBytes {
+		return nil, nil, ErrFileTooLarge
+	}
 	if purpose == forEdit {
 		if info.Size() > maxEditableBytes {
 			return nil, nil, errTooLargeToEdit
@@ -416,7 +347,15 @@ func (p scopedPath) fileDigest(purpose versionPurpose) (os.FileInfo, []byte, err
 		return info, sum[:], nil
 	}
 	h := sha256.New()
-	if _, err = io.Copy(h, f); err != nil {
+	var source io.Reader = f
+	if purpose == forPreview {
+		source = io.LimitReader(f, info.Size()+1)
+	}
+	n, err := io.Copy(h, source)
+	if err == nil && purpose == forPreview && n != info.Size() {
+		return nil, nil, errPreviewChanged
+	}
+	if err != nil {
 		return nil, nil, err
 	}
 	return info, h.Sum(nil), nil

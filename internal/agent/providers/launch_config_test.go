@@ -56,3 +56,16 @@ func TestResolveModelIdentitySplitsOnce(t *testing.T) {
 		t.Fatal("expected malformed provider/model to fail")
 	}
 }
+
+func TestInvalidOverrideNeverFallsBack(t *testing.T) {
+	for _, cfg := range []LaunchConfig{
+		{Provider: "codex", CommandOverride: "  "},
+		{Provider: "pi", PiCommand: "x\x00"},
+		{Provider: "work", ProviderConfig: map[string]any{"extends": "claude", "command": []any{"wrapper", " spaced "}}, Env: []string{"WORK_COMMAND=\t"}},
+		{Provider: "work", ProviderConfig: map[string]any{"extends": "acp"}, CommandOverride: "wrapper"},
+	} {
+		if _, cmd, argv, err := ProviderCommandForLaunch(cfg); err == nil || cmd != "" || argv != nil {
+			t.Errorf("%s accepted invalid override or missing command", cfg.Provider)
+		}
+	}
+}

@@ -450,11 +450,7 @@ export function HostAgentProfilesPage({ serverId }: { serverId: string }) {
     return <HostNotFound />;
   }
 
-  return (
-    <DaemonConfigGate serverId={serverId}>
-      <AgentProfilesPage key={serverId} serverId={serverId} />
-    </DaemonConfigGate>
-  );
+  return <AgentProfilesPage key={serverId} serverId={serverId} />;
 }
 
 export function HostWorkspacesPage({ serverId }: { serverId: string }) {

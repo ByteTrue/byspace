@@ -161,3 +161,14 @@ function decodeJsonPayload(bytes: Uint8Array): unknown {
     return null;
   }
 }
+
+// Client-only control for a negotiated readWindow. Zero cancels the read.
+export function encodeFileReadProgress(requestId: string, consumed: number): Uint8Array {
+  const id = encodeRequestId(requestId);
+  const bytes = new Uint8Array(6 + id.length);
+  bytes[0] = 0x13;
+  bytes[1] = id.length;
+  bytes.set(id, 2);
+  new DataView(bytes.buffer).setUint32(2 + id.length, consumed);
+  return bytes;
+}

@@ -20,6 +20,7 @@ import { DaemonPermissionSchema } from "../daemon-permissions.js";
 import { NotificationPreferencesSchema } from "../notification-preferences.js";
 import { AgentSnapshotPayloadSchema } from "./agent-payloads.js";
 import {
+  AgentProfileSchema,
   DaemonPairingOfferSchema,
   MutableDaemonConfigPatchSchema,
   MutableDaemonConfigSchema,
@@ -98,6 +99,30 @@ export const SetDaemonConfigRequestMessageSchema = z.object({
   type: z.literal("daemon.config.set.request"),
   requestId: z.string(),
   config: MutableDaemonConfigPatchSchema,
+  previousAgentProfiles: z.array(AgentProfileSchema).optional(),
+  providerEdit: z
+    .object({
+      serverId: z.string(),
+      provider: z.string(),
+      revision: z.string(),
+      kind: z.enum(["duplicate", "rename", "command", "remove"]),
+      id: z.string(),
+    })
+    .strict()
+    .optional(),
+  providerCredential: z
+    .object({
+      serverId: z.string(),
+      provider: z.string(),
+      field: z.literal("apiKey"),
+      generation: z.string(),
+      revision: z.string(),
+      present: z.boolean(),
+      kind: z.enum(["set", "clear"]),
+      value: z.string().optional(),
+    })
+    .strict()
+    .optional(),
 });
 
 export const ReadProjectConfigRequestMessageSchema = z.object({

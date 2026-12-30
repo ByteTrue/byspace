@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
+	"github.com/ByteTrue/byspace/internal/store"
 	"github.com/ByteTrue/byspace/internal/testutil/providerfixture"
 )
 
@@ -142,5 +143,65 @@ func TestPersistedInvalidProviderCommandFailsClosedAcrossConsumers(t *testing.T)
 	_, _, _, err := providers.ProviderCommandForLaunch(providers.LaunchConfig{Provider: "fixture-301", ProviderConfig: before})
 	if err == nil {
 		t.Fatal("persisted invalid command resolved to a launcher")
+	}
+}
+
+func TestProviderCommandRPCRejectsMalformedEnvironmentOverride(t *testing.T) {
+	verify := providerfixture.InstallSentinels(t)
+	srv := newCoordinatedCatalogServer(t)
+	defer func() { _ = srv.Close(); verify() }()
+	ctx, ws := dialUpdateSession(t, srv)
+	sendSessionFrame(t, ctx, ws, map[string]any{
+		"type": "daemon.config.set.request", "requestId": "override-550",
+		"config": map[string]any{"providers": map[string]any{
+			"work": map[string]any{"extends": "acp", "command": []any{"synthetic", " spaced "}, "env": map[string]any{"WORK_COMMAND": "private\x00override"}},
+		}},
+	})
+	response := readUntilSessionType(t, ctx, ws, "daemon.config.set.response", "")
+	message, _ := response["error"].(string)
+	if !strings.Contains(message, "command") || strings.Contains(message, "private") {
+		t.Fatal("expected a redacted override rejection")
+	}
+	if srv.store.LoadDaemonConfig()["providers"].(map[string]any)["work"] != nil {
+		t.Fatal("invalid override persisted")
+	}
+}
+
+func TestProviderCommandRepairSurvivesReopen(t *testing.T) {
+	verify := providerfixture.InstallSentinels(t)
+	srv := newCoordinatedCatalogServer(t)
+	defer func() { _ = srv.Close(); verify() }()
+	cwd, config := catalogSelectedLauncherConfig(t, "acp")
+	command := config["command"]
+	config["command"] = []any{"broken", ""}
+	config["label"] = "Keep"
+	if err := srv.store.SaveDaemonConfig(map[string]any{"providers": map[string]any{"work": config}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, ws := dialUpdateSession(t, srv)
+	sendSessionFrame(t, ctx, ws, map[string]any{
+		"type": "daemon.config.set.request", "requestId": "repair-550",
+		"config": map[string]any{"providers": map[string]any{"work": map[string]any{"command": command}}},
+	})
+	response := readUntilSessionType(t, ctx, ws, "daemon.config.set.response", "")
+	if message, _ := response["error"].(string); message != "" {
+		t.Fatal("command repair rejected")
+	}
+	reopened := store.New(srv.homeDir).LoadDaemonConfig()
+	work := reopened["providers"].(map[string]any)["work"].(map[string]any)
+	if work["label"] != "Keep" || !reflect.DeepEqual(work["command"], command) {
+		t.Fatal("repair changed metadata or lost argv")
+	}
+	launch := providers.LaunchConfig{Provider: "work", ProviderConfig: work, Cwd: cwd, HomeDir: srv.homeDir}
+	if err := providers.CheckLaunchAvailability(t.Context(), launch); err != nil {
+		t.Fatal(err)
+	}
+	session, err := providers.StartProviderSession(launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if state, err := session.GetState(t.Context()); err != nil || state.SessionID != "selected-acp" {
+		t.Fatal("repaired launcher did not start controlled session")
 	}
 }

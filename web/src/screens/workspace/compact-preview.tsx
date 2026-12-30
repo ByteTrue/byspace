@@ -76,6 +76,7 @@ export function CompactWorkspacePreview({
             <div data-vaul-no-drag="" className="flex h-[65dvh] min-h-0 flex-col overflow-hidden">
               {target.kind === "file" ? (
                 <FilePane
+                  openFileInWorkspace={content.paneContextValue.openFileInWorkspace}
                   serverId={serverId}
                   workspaceRoot={workspaceRoot}
                   location={target}

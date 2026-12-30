@@ -305,7 +305,12 @@ func probePiCatalog(ctx context.Context, req DriverProbe) (ProviderCatalog, erro
 	defer cancel()
 	models, _, err := pi.ProbeCatalog(probeCtx, options)
 	if err != nil || len(models) == 0 {
-		return ProviderCatalog{Models: stampCatalogModels(pi.DefaultFallbackModels(), req.Spec.ID)}, nil
+		fallback := ProviderCatalog{Models: stampCatalogModels(pi.DefaultFallbackModels(), req.Spec.ID)}
+		if err != nil {
+			// Keep the driver's cold fallback, but do not report a failed check as a fresh inventory.
+			fallback.Error = "Model discovery failed"
+		}
+		return fallback, nil
 	}
 	return stampCatalogProvider(ProviderCatalog{Models: models}, req.Spec.ID), nil
 }

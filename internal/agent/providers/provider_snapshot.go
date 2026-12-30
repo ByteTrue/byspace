@@ -116,8 +116,8 @@ func (b snapshotBuilder) entry(id string, cfg map[string]any, source string) map
 		}
 		if observed.Error != "" {
 			entry["status"], entry["error"] = "error", observed.Error
-			// Claude discovery returns a curated fallback alongside a probe error.
-			if spec.Protocol != sdk.ProtocolClaudeStream {
+			// Claude and Pi can supply a fallback alongside a probe error.
+			if spec.Protocol != sdk.ProtocolClaudeStream && !(spec.Protocol == sdk.ProtocolPiRPC && len(observed.Models) > 0) {
 				return entry
 			}
 		}

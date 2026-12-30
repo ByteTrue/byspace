@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/ByteTrue/byspace/internal/agent/providers"
@@ -12,7 +13,10 @@ import (
 )
 
 func (s *Server) installationLaunch(id string) (providerinstallation.Launch, error) {
-	config := s.store.LoadDaemonConfig()
+	config, err := s.store.LoadDaemonConfigChecked()
+	if err != nil {
+		return providerinstallation.Launch{}, fmt.Errorf("could not read saved provider configuration: %w", err)
+	}
 	resolved, err := selectProvider(id, config)
 	if err != nil {
 		return providerinstallation.Launch{}, err

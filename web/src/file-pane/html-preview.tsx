@@ -7,8 +7,8 @@ import { withPreviewCsp } from "./html-preview-csp";
 // cookies, or storage, and cannot navigate the top window. Agent-written HTML is
 // not trusted markup. No popup tokens — a preview is a viewer, not a browser, and
 // escaping the sandbox to open one buys nothing for reading a local plan. The same
-// isolation means storage APIs throw inside the frame; pages that want to persist
-// state have to export.
+// isolation blocks real storage. The document prologue supplies in-memory
+// storage methods that last only for this document.
 //
 // A sandboxed frame may still navigate *itself*, and nothing in CSP stops that
 // (see html-preview-csp.ts). That is the one hole left on web, it is bounded to

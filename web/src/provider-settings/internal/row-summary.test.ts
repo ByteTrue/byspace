@@ -54,3 +54,15 @@ describe("readRowSummary", () => {
     });
   });
 });
+
+it("does not advertise stale models as available", () => {
+  expect(
+    readRowSummary({
+      entry: makeEntry({
+        modelsStale: true,
+        models: [{ provider: "claude", id: "old", label: "Old" }],
+      }),
+      t,
+    }),
+  ).toEqual({ text: "settings.providers.list.stale", tone: "warning" });
+});

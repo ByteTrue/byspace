@@ -31,7 +31,7 @@ export interface WorkspaceFileCommandsHost {
   fileManager: { name: string; reveal: (absolutePath: string) => Promise<void> } | null;
   /** Null when this app cannot open files in the host's applications. */
   defaultApp: ((absolutePath: string) => Promise<void>) | null;
-  writeClipboard: (text: string) => Promise<void>;
+  writeClipboard: (text: string) => Promise<boolean>;
   notifyCopied: (what: "path" | "relativePath") => void;
   notifyFailure: (failure: WorkspaceFileActionFailure, cause?: unknown) => void;
   download: (input: { cwd: string; path: string; fileName: string }) => void;
@@ -68,7 +68,10 @@ export function createWorkspaceFileCommands(
 
   async function copy(text: string, what: "path" | "relativePath") {
     try {
-      await host.writeClipboard(text);
+      if (!(await host.writeClipboard(text))) {
+        host.notifyFailure("copy");
+        return;
+      }
     } catch (cause) {
       host.notifyFailure("copy", cause);
       return;

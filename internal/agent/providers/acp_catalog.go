@@ -25,26 +25,30 @@ type ProviderCatalog struct {
 
 // FetchACPProviderCatalog starts a disposable ACP session and snapshots its negotiated catalogs.
 func FetchACPProviderCatalog(ctx context.Context, providerID string, providerConfig map[string]any, cwd string) (ProviderCatalog, error) {
-	spec, _, err := ProviderSpecForLaunch(providerID, providerConfig)
+	return fetchACPCatalog(ctx, LaunchConfig{Provider: providerID, ProviderConfig: providerConfig, Cwd: cwd})
+}
+
+// The driver may already carry a process-only environment. Reconstructing it
+// from saved config would discard transient settings or revive a cleared key.
+func fetchACPCatalog(ctx context.Context, launch LaunchConfig) (ProviderCatalog, error) {
+	providerID := launch.Provider
+	spec, _, err := ProviderSpecForLaunch(providerID, launch.ProviderConfig)
 	if err != nil {
 		return ProviderCatalog{}, err
 	}
 	preset := spec.acpPreset
 	presetAdapter := acpPresetFor(preset)
-	if presetAdapter.emptyCatalogWithoutCwd && strings.TrimSpace(cwd) == "" {
+	if presetAdapter.emptyCatalogWithoutCwd && strings.TrimSpace(launch.Cwd) == "" {
 		return ProviderCatalog{Models: []sdk.CatalogModel{}, Modes: []ModeDefinition{}, ModelsProvided: true, ModesProvided: true}, nil
 	}
-	if cwd == "" {
+	if launch.Cwd == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
 			return ProviderCatalog{}, err
 		}
-		cwd = home
+		launch.Cwd = home
 	}
-	launch := LaunchConfig{
-		Provider: providerID, ProviderConfig: providerConfig, Cwd: cwd,
-		Env: acpCatalogEnvironment(providerConfig),
-	}
+	launch.Env = acpNoninteractiveEnvironment(launchEnvironment(launch))
 	spec, command, _, err := resolveProviderLaunch(launch)
 	if err != nil {
 		return ProviderCatalog{}, err
@@ -277,8 +281,11 @@ func modelMetadataForACP(models []sdk.Model, modelID string) map[string]any {
 }
 
 func acpCatalogEnvironment(providerConfig map[string]any) []string {
-	env := acpConformanceEnvironment(providerConfig)
-	filtered := env[:0]
+	return acpNoninteractiveEnvironment(acpConformanceEnvironment(providerConfig))
+}
+
+func acpNoninteractiveEnvironment(env []string) []string {
+	filtered := make([]string, 0, len(env)+1)
 	for _, entry := range env {
 		name, _, _ := strings.Cut(entry, "=")
 		if name == "NO_BROWSER" || runtime.GOOS == "windows" && strings.EqualFold(name, "NO_BROWSER") {

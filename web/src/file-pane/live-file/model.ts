@@ -16,7 +16,7 @@ export interface LiveFileSession {
     target: LiveFileTarget,
     onVersion: (version: FileVersion) => void,
   ): Promise<LiveFileSubscription>;
-  read(target: LiveFileTarget): Promise<FileReadResult>;
+  read(target: LiveFileTarget, signal: AbortSignal): Promise<FileReadResult>;
 }
 
 export type LiveFileReadState =
@@ -52,6 +52,7 @@ export class LiveFileModel {
   private subscriptionPending = false;
   private generation = 0;
   private issuedReadSequence = 0;
+  private controller: AbortController | null = null;
   private activeReadSequence: number | null = null;
   private activeReadRequested = false;
   private observedAfterReadSequence: number | null = null;
@@ -108,6 +109,8 @@ export class LiveFileModel {
 
   private reset(): void {
     this.generation += 1;
+    this.controller?.abort();
+    this.controller = null;
     this.unsubscribe?.();
     this.unsubscribe = null;
     this.session = null;
@@ -167,7 +170,8 @@ export class LiveFileModel {
     this.refreshQueued = false;
     this.requestedRefreshQueued = false;
     this.setSnapshot({ ...this.snapshot, read: { status: "pending", requested } });
-    void session.read(target).then(
+    this.controller = new AbortController();
+    void session.read(target, this.controller.signal).then(
       (file) => this.finishRead({ generation, sequence, target, file }),
       (error) => this.failRead({ generation, sequence, target, error }),
     );

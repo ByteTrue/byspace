@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { arrangeShownFirst, countShownModels, toggleShownModel } from "./shown-models";
+import {
+  unavailableShownModels,
+  arrangeShownFirst,
+  countShownModels,
+  toggleShownModel,
+} from "./shown-models";
 
 describe("shownModels", () => {
   it("toggles models in selection order", () => {
@@ -23,4 +28,11 @@ describe("shownModels", () => {
   it("counts only shown models present in the catalog", () => {
     expect(countShownModels([{ id: "a" }, { id: "b" }], ["a", "missing"])).toBe(1);
   });
+});
+
+it("reports the removed shown model without replacing the user's selection", () => {
+  const shown = ["retired", "current"];
+  const models = [{ id: "current" }];
+  expect(unavailableShownModels(models, shown)).toEqual(["retired"]);
+  expect(shown).toEqual(["retired", "current"]);
 });

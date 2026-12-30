@@ -3,11 +3,12 @@ import { useEffect, useMemo } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/contexts/toast-context";
+import { Button } from "@/ui/button";
 import { Spinner } from "@/ui/spinner";
 import { useDownloadStore, formatSpeed, formatEta, type Download } from "@/stores/download-store";
 
 const AUTO_DISMISS_DELAY = 3000;
-const DOWNLOAD_VARIANTS = { downloading: "default", complete: "success", error: "error" } as const;
+const DOWNLOAD_VARIANTS = { downloading: "default", handedOff: "default", error: "error" } as const;
 
 function getDownloadStatusText(download: Download, t: TFunction): string {
   if (download.status === "downloading") {
@@ -16,7 +17,7 @@ function getDownloadStatusText(download: Download, t: TFunction): string {
     }
     return t("common.states.starting");
   }
-  if (download.status === "complete") return t("common.states.downloadComplete");
+  if (download.status === "handedOff") return t("common.states.downloadHandedOff");
   return download.message ?? t("common.states.downloadFailed");
 }
 
@@ -37,6 +38,11 @@ export function DownloadToast(): null {
       <>
         <div className="font-medium">{activeDownload.fileName}</div>
         <div className="text-muted-foreground">{getDownloadStatusText(activeDownload, t)}</div>
+        {activeDownload.retry && (
+          <Button variant="outline" size="xs" onClick={activeDownload.retry}>
+            {t("common.actions.retry")}
+          </Button>
+        )}
       </>,
       {
         id: activeDownload.id,
@@ -44,7 +50,7 @@ export function DownloadToast(): null {
         testID: "download-toast",
         icon: pending ? <Spinner /> : undefined,
         variant: DOWNLOAD_VARIANTS[activeDownload.status],
-        durationMs: pending ? null : AUTO_DISMISS_DELAY,
+        durationMs: pending || activeDownload.retry ? null : AUTO_DISMISS_DELAY,
         onDismiss: () => {
           // Replacing progress with a result must not clear the new record.
           const store = useDownloadStore.getState();

@@ -5,13 +5,13 @@ import { Button } from "@/ui/button";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { WorkspaceGitClient } from "@/daemon/daemon-connection";
 import { useTranslation } from "react-i18next";
-import { useIsCompactFormFactor } from "@/constants/layout";
 import { useSessionStore, type ExplorerFile } from "@/stores/session-store";
-import { filePreviewRenderKind } from "@/file-pane/render-mode";
+import { documentMode, type DocumentChoice, filePreviewRenderKind } from "@/file-pane/render-mode";
 import { useAttachmentPreviewUrl } from "@/attachments/use-attachment-preview-url";
 import { getFileNameFromPath } from "@/attachments/utils";
 import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
-import type { WorkspaceFileLocation } from "@/workspace/file-open";
+import { MarkdownOrigin } from "./markdown-preview/assets";
+import type { WorkspaceFileOpenRequest, WorkspaceFileLocation } from "@/workspace/file-open";
 import { useRetainedPanelActive } from "@/widgets/retained-panel";
 import { useAppActivelyVisible } from "@/hooks/use-app-visible";
 import { isFileQueryEnabled } from "@/file-pane/enabled";
@@ -20,8 +20,7 @@ import { useLiveFile } from "@/file-pane/live-file/hook";
 import { useFilePreview } from "@/file-pane/preview-lifecycle/hook";
 import { resolveFilePreviewLifecycle } from "@/file-pane/preview-lifecycle/model";
 import { FilePanelBar } from "@/file-pane/bar";
-import { FileHtmlPreview } from "@/file-pane/html-preview";
-import { FileMarkdownPreview } from "@/file-pane/markdown-preview";
+import { DocumentViews } from "./document-views";
 import {
   FileEditorModel,
   getFileConflictCallout,
@@ -61,21 +60,12 @@ interface FilePreviewBodyProps {
   preview: ExplorerFile | null;
   mode?: "preview" | "source";
   isLoading: boolean;
-  isMobile: boolean;
   location: WorkspaceFileLocation;
   navigationRevision: number;
   imagePreviewUri: string | null;
 }
 
 type TextExplorerFile = ExplorerFile & { kind: "text" };
-
-function trimNonEmpty(value: string | null | undefined): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
 
 function ReadonlySource({
   preview,
@@ -132,20 +122,12 @@ function FilePreviewBody({
   preview,
   mode,
   isLoading,
-  isMobile: _isMobile,
   location,
   navigationRevision,
   imagePreviewUri,
 }: FilePreviewBodyProps) {
   const { t } = useTranslation();
   const filePath = location.path;
-  // A line target means the caller wants to land on that line, so fall back to
-  // the highlighted source view even for renderable files.
-  const renderKind =
-    preview?.kind === "text" && !location.lineStart && mode !== "source"
-      ? filePreviewRenderKind(filePath)
-      : null;
-
   if (isLoading && !preview) {
     return <LoadingState label={t("panels.file.loading")} testID="file-preview-loading" />;
   }
@@ -159,32 +141,15 @@ function FilePreviewBody({
   }
 
   if (preview.kind === "text") {
-    if (renderKind === "html") {
-      // The HTML document owns its own scrolling, so no ScrollView wrapper here.
-      return (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <FileHtmlPreview html={preview.content ?? ""} testID="file-html-preview" />
-        </div>
-      );
-    }
-
-    if (renderKind === "markdown") {
-      return (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 overflow-y-auto" data-testid="file-markdown-preview">
-            <FileMarkdownPreview source={preview.content ?? ""} />
-          </div>
-        </div>
-      );
-    }
-
     return (
-      <ReadonlySource
-        preview={preview}
-        filename={filePath}
-        location={location}
-        navigationRevision={navigationRevision}
-      />
+      <DocumentViews mode={mode} path={filePath} content={preview.content ?? ""}>
+        <ReadonlySource
+          preview={preview}
+          filename={filePath}
+          location={location}
+          navigationRevision={navigationRevision}
+        />
+      </DocumentViews>
     );
   }
 
@@ -204,13 +169,24 @@ function FilePreviewBody({
   );
 }
 
-export function FilePane({
+export function FilePane(props: Parameters<typeof TargetFilePane>[0]) {
+  return (
+    <TargetFilePane
+      key={JSON.stringify([props.serverId, props.workspaceRoot, props.location.path])}
+      {...props}
+    />
+  );
+}
+
+function TargetFilePane({
+  openFileInWorkspace,
   serverId,
   workspaceRoot,
   location,
   navigationRevision,
   readOnly = false,
 }: {
+  openFileInWorkspace: (request: WorkspaceFileOpenRequest) => void;
   serverId: string;
   workspaceRoot: string;
   readOnly?: boolean;
@@ -218,23 +194,23 @@ export function FilePane({
   navigationRevision: number;
 }) {
   const { t } = useTranslation();
-  const isMobile = useIsCompactFormFactor();
-  const [previewMode, setPreviewMode] = useState<"preview" | "source">("preview");
+  const origin = useMemo(
+    () => ({ serverId, cwd: workspaceRoot, path: location.path, open: openFileInWorkspace }),
+    [serverId, workspaceRoot, location.path, openFileInWorkspace],
+  );
+  const [choice, setChoice] = useState<DocumentChoice>();
+  const previewMode = documentMode(location.lineStart, navigationRevision, choice);
+  const setPreviewMode = useCallback(
+    (mode: DocumentChoice["mode"]) => setChoice({ mode, revision: navigationRevision }),
+    [navigationRevision],
+  );
 
   const connection = useSessionStore(
     (state) => state.sessions[serverId]?.connection?.workspaceGit ?? null,
   );
-  const normalizedWorkspaceRoot = useMemo(() => workspaceRoot.trim(), [workspaceRoot]);
-  const normalizedFilePath = useMemo(() => trimNonEmpty(location.path), [location.path]);
   const readTarget = useMemo(
-    () =>
-      normalizedFilePath
-        ? resolveFilePreviewReadTarget({
-            path: normalizedFilePath,
-            workspaceRoot: normalizedWorkspaceRoot,
-          })
-        : null,
-    [normalizedFilePath, normalizedWorkspaceRoot],
+    () => resolveFilePreviewReadTarget({ path: location.path, workspaceRoot }),
+    [location.path, workspaceRoot],
   );
 
   // Re-read the file when this pane becomes visible again (#445). `isActive`
@@ -248,6 +224,7 @@ export function FilePane({
     isAppVisible,
   });
   const liveFile = useLiveFile({
+    serverId,
     connection,
     cwd: readTarget?.cwd ?? null,
     path: readTarget?.path ?? null,
@@ -257,16 +234,14 @@ export function FilePane({
 
   const targetKey = readTarget ? `${readTarget.cwd}:${readTarget.path}` : null;
   const previewLifecycle = useFilePreview({
+    serverId,
     targetKey,
     liveFileSnapshot: liveFile.snapshot,
   });
 
-  useEffect(() => setPreviewMode("preview"), [targetKey]);
-
   const { file: preview, imageAttachment } = resolveFilePreviewLifecycle(previewLifecycle);
   const imagePreviewUri = useAttachmentPreviewUrl(imageAttachment);
-  const isRenderable = isRenderablePreview(preview, location.path);
-  const canTogglePreviewMode = isRenderable && !location.lineStart;
+  const canTogglePreviewMode = isRenderablePreview(preview, location.path);
   const lineCount =
     preview?.kind === "text" ? (preview.content ?? "").split("\n").length : undefined;
   const errorMessage = previewLifecycle.status === "error" ? previewLifecycle.message : null;
@@ -276,28 +251,29 @@ export function FilePane({
     previewLifecycle.status === "preparing";
 
   return (
-    <FilePanePresentation
-      key={JSON.stringify([serverId, readTarget?.cwd, readTarget?.path, readOnly])}
-      connection={connection}
-      readTarget={readTarget}
-      preview={preview}
-      liveFile={liveFile.model}
-      onRetryRead={liveFile.refresh}
-      retryingRead={liveFile.isRetrying}
-      retryLabel={t("common.actions.retry")}
-      filename={getFileNameFromPath(location.path) ?? location.path}
-      previewMode={canTogglePreviewMode ? previewMode : undefined}
-      onPreviewModeChange={canTogglePreviewMode ? setPreviewMode : undefined}
-      lineCount={lineCount}
-      readOnly={readOnly}
-      disconnectedMessage={t("workspace.terminal.hostDisconnected")}
-      errorMessage={errorMessage}
-      isLoading={isLoading}
-      isMobile={isMobile}
-      location={location}
-      navigationRevision={navigationRevision}
-      imagePreviewUri={imagePreviewUri}
-    />
+    <MarkdownOrigin value={origin}>
+      <FilePanePresentation
+        key={JSON.stringify([serverId, readTarget?.cwd, readTarget?.path, readOnly])}
+        connection={connection}
+        readTarget={readTarget}
+        preview={preview}
+        liveFile={liveFile.model}
+        onRetryRead={liveFile.refresh}
+        retryingRead={liveFile.isRetrying}
+        retryLabel={t("common.actions.retry")}
+        filename={getFileNameFromPath(location.path) ?? location.path}
+        previewMode={canTogglePreviewMode ? previewMode : undefined}
+        onPreviewModeChange={canTogglePreviewMode ? setPreviewMode : undefined}
+        lineCount={lineCount}
+        readOnly={readOnly}
+        disconnectedMessage={t("workspace.terminal.hostDisconnected")}
+        errorMessage={errorMessage}
+        isLoading={isLoading}
+        location={location}
+        navigationRevision={navigationRevision}
+        imagePreviewUri={imagePreviewUri}
+      />
+    </MarkdownOrigin>
   );
 }
 
@@ -325,7 +301,6 @@ function FilePanePresentation({
   disconnectedMessage,
   errorMessage,
   isLoading,
-  isMobile,
   location,
   navigationRevision,
   imagePreviewUri,
@@ -345,7 +320,6 @@ function FilePanePresentation({
   disconnectedMessage: string;
   errorMessage: string | null;
   isLoading: boolean;
-  isMobile: boolean;
   location: WorkspaceFileLocation;
   navigationRevision: number;
   imagePreviewUri: string | null;
@@ -378,8 +352,6 @@ function FilePanePresentation({
         filename={filename}
         mode={previewMode}
         onModeChange={onPreviewModeChange}
-        isLoading={isLoading}
-        isMobile={isMobile}
         location={location}
         navigationRevision={navigationRevision}
       />
@@ -424,7 +396,6 @@ function FilePanePresentation({
         preview={preview}
         mode={previewMode}
         isLoading={isLoading}
-        isMobile={isMobile}
         location={location}
         navigationRevision={navigationRevision}
         imagePreviewUri={imagePreviewUri}
@@ -445,8 +416,6 @@ function EditableFilePane({
   filename,
   mode,
   onModeChange,
-  isLoading,
-  isMobile,
   location,
   navigationRevision,
 }: {
@@ -461,8 +430,6 @@ function EditableFilePane({
   filename: string;
   mode?: "preview" | "source";
   onModeChange?: (mode: "preview" | "source") => void;
-  isLoading: boolean;
-  isMobile: boolean;
   location: WorkspaceFileLocation;
   navigationRevision: number;
 }) {
@@ -572,16 +539,6 @@ function EditableFilePane({
     retrying: retryingRead,
   });
   const handleVimModeChange = useCallback((nextMode: string | null) => setVimMode(nextMode), []);
-  const renderedPreview = useMemo<ExplorerFile>(
-    () => ({
-      ...preview,
-      content: snapshot.content,
-      size: snapshot.version.status === "ready" ? snapshot.version.size : preview.size,
-      modifiedAt:
-        snapshot.version.status === "ready" ? snapshot.version.modifiedAt : preview.modifiedAt,
-    }),
-    [preview, snapshot.content, snapshot.version],
-  );
   const showSource = mode !== "preview";
 
   return (
@@ -598,7 +555,7 @@ function EditableFilePane({
         mode={mode}
         onModeChange={onModeChange}
       />
-      {showSource ? (
+      <DocumentViews mode={mode} path={location.path} content={snapshot.content}>
         <FileEditorView
           model={model}
           filename={filename}
@@ -609,17 +566,7 @@ function EditableFilePane({
           onCursorChange={setCursor}
           onVimModeChange={handleVimModeChange}
         />
-      ) : (
-        <FilePreviewBody
-          preview={renderedPreview}
-          mode={mode}
-          isLoading={isLoading}
-          isMobile={isMobile}
-          location={location}
-          navigationRevision={navigationRevision}
-          imagePreviewUri={null}
-        />
-      )}
+      </DocumentViews>
     </div>
   );
 }

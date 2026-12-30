@@ -288,27 +288,31 @@ type GetDaemonConfigResponseMessagePayload struct {
 }
 
 type MutableDaemonConfig struct {
-	RelayEndpoints        []RelayEndpoint                               `json:"relayEndpoints"`
-	Hostnames             any                                           `json:"hostnames,omitempty"`
-	Cors                  *MutableDaemonConfigCors                      `json:"cors,omitempty"`
-	TrustedProxies        any                                           `json:"trustedProxies,omitempty"`
-	Git                   *MutableDaemonConfigGit                       `json:"git,omitempty"`
-	App                   *MutableDaemonConfigApp                       `json:"app,omitempty"`
-	Providers             *map[string]MutableDaemonConfigProvidersValue `json:"providers,omitempty"`
-	MetadataGeneration    *MutableMetadataGenerationConfig              `json:"metadataGeneration,omitempty"`
-	AutoArchiveAfterMerge *bool                                         `json:"autoArchiveAfterMerge,omitempty"`
-	IdleRuntimeCleanup    bool                                          `json:"idleRuntimeCleanup"`
-	TerminalAgentHooks    *map[string]bool                              `json:"terminalAgentHooks,omitempty"`
-	AppendSystemPrompt    *string                                       `json:"appendSystemPrompt,omitempty"`
-	TerminalDefaultShell  Nullable[string]                              `json:"terminalDefaultShell,omitzero"`
-	AgentProfiles         *[]AgentProfile                               `json:"agentProfiles,omitempty"`
-	Chief                 *ChiefConfig                                  `json:"chief,omitempty"`
-	Skills                *MutableDaemonConfigSkills                    `json:"skills,omitempty"`
-	SkillTargets          *[]AgentSkillTargetId                         `json:"skillTargets,omitempty"`
-	Network               *MutableDaemonConfigNetwork                   `json:"network,omitempty"`
-	Update                DaemonUpdatePreferences                       `json:"update"`
-	KeepAwake             KeepAwakeLevel                                `json:"keepAwake"`
-	StartAtLogin          bool                                          `json:"startAtLogin"`
+	RelayEndpoints        []RelayEndpoint                                         `json:"relayEndpoints"`
+	Hostnames             any                                                     `json:"hostnames,omitempty"`
+	Cors                  *MutableDaemonConfigCors                                `json:"cors,omitempty"`
+	TrustedProxies        any                                                     `json:"trustedProxies,omitempty"`
+	Git                   *MutableDaemonConfigGit                                 `json:"git,omitempty"`
+	App                   *MutableDaemonConfigApp                                 `json:"app,omitempty"`
+	Providers             *map[string]MutableDaemonConfigProvidersValue           `json:"providers,omitempty"`
+	MetadataGeneration    *MutableMetadataGenerationConfig                        `json:"metadataGeneration,omitempty"`
+	AutoArchiveAfterMerge *bool                                                   `json:"autoArchiveAfterMerge,omitempty"`
+	IdleRuntimeCleanup    bool                                                    `json:"idleRuntimeCleanup"`
+	TerminalAgentHooks    *map[string]bool                                        `json:"terminalAgentHooks,omitempty"`
+	AppendSystemPrompt    *string                                                 `json:"appendSystemPrompt,omitempty"`
+	TerminalDefaultShell  Nullable[string]                                        `json:"terminalDefaultShell,omitzero"`
+	ProviderRevision      *string                                                 `json:"providerRevision,omitempty"`
+	ProviderBases         *[]string                                               `json:"providerBases,omitempty"`
+	ProviderCredentials   *map[string]MutableDaemonConfigProviderCredentialsValue `json:"providerCredentials,omitempty"`
+	ProviderOrder         *[]string                                               `json:"providerOrder,omitempty"`
+	AgentProfiles         *[]AgentProfile                                         `json:"agentProfiles,omitempty"`
+	Chief                 *ChiefConfig                                            `json:"chief,omitempty"`
+	Skills                *MutableDaemonConfigSkills                              `json:"skills,omitempty"`
+	SkillTargets          *[]AgentSkillTargetId                                   `json:"skillTargets,omitempty"`
+	Network               *MutableDaemonConfigNetwork                             `json:"network,omitempty"`
+	Update                DaemonUpdatePreferences                                 `json:"update"`
+	KeepAwake             KeepAwakeLevel                                          `json:"keepAwake"`
+	StartAtLogin          bool                                                    `json:"startAtLogin"`
 }
 
 type RelayEndpoint struct {
@@ -356,6 +360,15 @@ type MutableStructuredGenerationProvider struct {
 	Provider         string  `json:"provider"`
 	Model            *string `json:"model,omitempty"`
 	ThinkingOptionId *string `json:"thinkingOptionId,omitempty"`
+}
+
+type MutableDaemonConfigProviderCredentialsValue struct {
+	ServerId   string `json:"serverId"`
+	Provider   string `json:"provider"`
+	Required   bool   `json:"required"`
+	Generation string `json:"generation"`
+	Revision   string `json:"revision"`
+	Present    bool   `json:"present"`
 }
 
 type AgentProfile struct {
@@ -612,9 +625,12 @@ type GetDaemonConfigRequestMessage struct {
 }
 
 type SetDaemonConfigRequestMessage struct {
-	Type      string                   `json:"type"`
-	RequestId string                   `json:"requestId"`
-	Config    MutableDaemonConfigPatch `json:"config"`
+	Type                  string                                           `json:"type"`
+	RequestId             string                                           `json:"requestId"`
+	Config                MutableDaemonConfigPatch                         `json:"config"`
+	PreviousAgentProfiles *[]AgentProfile                                  `json:"previousAgentProfiles,omitempty"`
+	ProviderEdit          *SetDaemonConfigRequestMessageProviderEdit       `json:"providerEdit,omitempty"`
+	ProviderCredential    *SetDaemonConfigRequestMessageProviderCredential `json:"providerCredential,omitempty"`
 }
 
 type MutableDaemonConfigPatch struct {
@@ -627,6 +643,7 @@ type MutableDaemonConfigPatch struct {
 	TerminalAgentHooks    *map[string]bool                                   `json:"terminalAgentHooks,omitempty"`
 	AppendSystemPrompt    *string                                            `json:"appendSystemPrompt,omitempty"`
 	TerminalDefaultShell  Nullable[string]                                   `json:"terminalDefaultShell,omitzero"`
+	ProviderOrder         *[]string                                          `json:"providerOrder,omitempty"`
 	AgentProfiles         *[]AgentProfile                                    `json:"agentProfiles,omitempty"`
 	Chief                 *ChiefConfigPatch                                  `json:"chief,omitempty"`
 	SkillTargets          *[]AgentSkillTargetId                              `json:"skillTargets,omitempty"`
@@ -704,6 +721,25 @@ type MutableDaemonConfigPatchUpdate struct {
 
 type MutableDaemonConfigPatchCors struct {
 	AllowedOrigins *[]string `json:"allowedOrigins,omitempty"`
+}
+
+type SetDaemonConfigRequestMessageProviderEdit struct {
+	ServerId string `json:"serverId"`
+	Provider string `json:"provider"`
+	Revision string `json:"revision"`
+	Kind     string `json:"kind"`
+	Id       string `json:"id"`
+}
+
+type SetDaemonConfigRequestMessageProviderCredential struct {
+	ServerId   string  `json:"serverId"`
+	Provider   string  `json:"provider"`
+	Field      string  `json:"field"`
+	Generation string  `json:"generation"`
+	Revision   string  `json:"revision"`
+	Present    bool    `json:"present"`
+	Kind       string  `json:"kind"`
+	Value      *string `json:"value,omitempty"`
 }
 
 type ReadProjectConfigRequestMessage struct {

@@ -464,7 +464,11 @@ func writeConfigFile(t *testing.T, dir, body string) {
 // destroyed the contents.
 func TestConfigWithUTF8BOMIsReadNotDiscarded(t *testing.T) {
 	dir := t.TempDir()
-	body := `{"version":1,"daemon":{"tunnel":{"enabled":true},"auth":{"password":"$2a$12$abc"}}}`
+	hash, err := HashDaemonPassword("fixture-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"version":1,"daemon":{"tunnel":{"enabled":true},"auth":{"password":"` + hash + `"}}}`
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), append([]byte{0xEF, 0xBB, 0xBF}, []byte(body)...), 0o600); err != nil {
 		t.Fatal(err)
 	}

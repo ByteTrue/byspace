@@ -1,11 +1,13 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Compartment, EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorView, drawSelection } from "@codemirror/view";
 import { getLanguageForFile } from "@/highlight/parsers";
 import type { WorkspaceFileLocation } from "@/workspace/file-open";
 import type { EditorVisualTheme } from "../editor/extensions";
 import { editorTheme } from "../editor/extensions";
 import { selectSourcePresentation, type SourcePresentation } from "./presentation";
+import { SourceFindModel } from "./find/model";
+import { SourceFind } from "./find/view";
 
 interface FileSourceViewProps {
   content: string;
@@ -61,6 +63,7 @@ function ReadonlyCodeMirror({
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const [find] = useState(() => new SourceFindModel());
   const initial = useRef({ content, filename, presentation, theme });
 
   useEffect(() => {
@@ -73,6 +76,9 @@ function ReadonlyCodeMirror({
         extensions: [
           EditorState.readOnly.of(true),
           EditorView.editable.of(false),
+          EditorView.contentAttributes.of({ tabindex: "0" }),
+          drawSelection(),
+          find.extension,
           languageCompartment.of(
             languageFor({ filename: values.filename, presentation: values.presentation }),
           ),
@@ -85,7 +91,7 @@ function ReadonlyCodeMirror({
       view.destroy();
       viewRef.current = null;
     };
-  }, []);
+  }, [find]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -110,7 +116,11 @@ function ReadonlyCodeMirror({
     view.dispatch({ effects: EditorView.scrollIntoView(from, { y: "center" }) });
   }, [location.lineStart, navigationRevision]);
 
-  return <div ref={hostRef} data-testid="file-source-editor" style={HOST_STYLE} />;
+  return (
+    <div ref={hostRef} data-testid="file-source-editor" style={HOST_STYLE}>
+      <SourceFind editor={viewRef} model={find} />
+    </div>
+  );
 }
 
 function languageFor(input: {
