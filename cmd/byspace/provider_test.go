@@ -129,26 +129,30 @@ func TestProviderSessions(t *testing.T) {
 }
 
 func TestProviderPermissionCancelExit(t *testing.T) {
-	f, c := toolFixture(t, "copilot")
-	got := toolConversation(t, c, "copilot", "permission")
-	id := got["agent"].(record)["id"].(string)
-	pending := awaitProvider(t, c, id, "permission")["pendingPermissions"].([]any)[0].(record)
-	send(t, c, record{"type": "session", "message": record{"type": "agent_permission_response", "agentId": id, "requestId": pending["id"], "response": record{"behavior": "deny"}}})
-	if msg := receive(t, c)["message"].(record); msg["type"] != "agent_permission_resolved" {
-		t.Fatal(msg)
-	}
-	awaitProvider(t, c, id, "idle")
-	rows := f.ok("agent", "logs", id)["entries"].([]any)
-	if len(rows) != 2 || rows[1].(record)["item"].(record)["text"] != "Denied" {
-		t.Fatal(rows)
-	}
-	message(t, c, id, "hang", "hold", "queue")
-	if out := rpc(t, c, record{"type": "cancel_agent_request", "agentId": id}, "cancel_agent_response"); out["error"] != nil || out["agent"].(record)["status"] != "idle" {
-		t.Fatal(out)
-	}
-	message(t, c, id, "exit", "exit", "queue")
-	if got := awaitProvider(t, c, id, "error"); got["lastError"] != "ACP disconnected" {
-		t.Fatal(got)
+	for provider, protocol := range map[string]string{"copilot": "ACP", "muse": "MSP"} {
+		t.Run(provider, func(t *testing.T) {
+			f, c := toolFixture(t, provider)
+			got := toolConversation(t, c, provider, "permission")
+			id := got["agent"].(record)["id"].(string)
+			pending := awaitProvider(t, c, id, "permission")["pendingPermissions"].([]any)[0].(record)
+			send(t, c, record{"type": "session", "message": record{"type": "agent_permission_response", "agentId": id, "requestId": pending["id"], "response": record{"behavior": "deny"}}})
+			if msg := receive(t, c)["message"].(record); msg["type"] != "agent_permission_resolved" {
+				t.Fatal(msg)
+			}
+			awaitProvider(t, c, id, "idle")
+			rows := f.ok("agent", "logs", id)["entries"].([]any)
+			if len(rows) != 2 || rows[1].(record)["item"].(record)["text"] != "Denied" {
+				t.Fatal(rows)
+			}
+			message(t, c, id, "hang", "hold", "queue")
+			if out := rpc(t, c, record{"type": "cancel_agent_request", "agentId": id}, "cancel_agent_response"); out["error"] != nil || out["agent"].(record)["status"] != "idle" {
+				t.Fatal(out)
+			}
+			message(t, c, id, "exit", "exit", "queue")
+			if got := awaitProvider(t, c, id, "error"); got["lastError"] != protocol+" disconnected" {
+				t.Fatal(got)
+			}
+		})
 	}
 }
 
@@ -300,5 +304,53 @@ func TestProviderHistoryImport(t *testing.T) {
 				t.Fatal(listed)
 			}
 		})
+	}
+}
+
+func TestProviderExplicitCatalogRefresh(t *testing.T) {
+	f, c := toolFixture(t, "muse", "goose", "hoplite")
+	rpc(t, c, record{"type": "set_daemon_config_request", "config": record{"providers": record{"goose": record{"enabled": true}, "hoplite": record{"enabled": true}}}}, "set_daemon_config_response")
+	w := rpc(t, c, record{"type": "workspace.create.request", "source": record{"kind": "managed_directory"}}, "workspace.create.response")["workspace"].(record)
+	cwd := w["workspaceDirectory"]
+	refresh := func() map[string]record {
+		send(t, c, record{"type": "session", "message": record{"type": "refresh_providers_snapshot_request", "requestId": "refresh", "providers": []string{"muse", "goose", "hoplite"}, "cwd": cwd}})
+		entries := map[string]record{}
+		ack := false
+		for !ack || len(entries) == 0 {
+			msg := receive(t, c)["message"].(record)
+			switch msg["type"] {
+			case "refresh_providers_snapshot_response":
+				ack = true
+			case "providers_snapshot_update":
+				for _, v := range msg["payload"].(record)["entries"].([]any) {
+					row := v.(record)
+					entries[row["provider"].(string)] = row
+				}
+			default:
+				t.Fatal(msg)
+			}
+		}
+		return entries
+	}
+	rows := refresh()
+	for id, model := range map[string]string{"muse": "msp-local", "goose": "demo/fast", "hoplite": "fast"} {
+		models, _ := rows[id]["models"].([]any)
+		if len(models) != 1 || models[0].(record)["id"] != model {
+			t.Fatal(rows[id])
+		}
+	}
+	if providerEntries(t, c)["hoplite"]["models"] != nil {
+		t.Fatal("Hoplite requires workspace")
+	}
+	path := filepath.Join(filepath.Dir(f.home), "muse")
+	if runtime.GOOS == "windows" {
+		path += ".exe"
+	}
+	if e := os.Rename(path, path+".disabled"); e != nil {
+		t.Fatal(e)
+	}
+	row := refresh()["muse"]
+	if row["status"] != "unavailable" || row["models"].([]any)[0].(record)["id"] != "msp-local" {
+		t.Fatal(row)
 	}
 }

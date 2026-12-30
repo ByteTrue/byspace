@@ -10,6 +10,7 @@ import (
 )
 
 type agentSessions struct {
+	probing   bool
 	updates   map[string]result
 	instances result
 	catalogs  map[string]toolCatalog

@@ -92,9 +92,28 @@ func (r *agentRun) acceptMuse(m codexMessage) bool {
 		return false
 	}
 	if m.Method == "" {
+		if m.Error != nil && (r.control == nil || r.control.id != string(m.ID)) {
+			r.fail(m.Error.Message)
+			return true
+		}
 		return r.accept(m)
 	}
 	switch m.Method {
+	case "approval/requested", "approval/updated":
+		if str(p["approvalId"]) == "" {
+			r.fail("Invalid Muse approval")
+			return true
+		}
+		if _, ok := r.pending["permission-"+str(p["approvalId"])]; ok {
+			r.clearMuseApproval(p)
+		}
+		m.Method = "approval/requested"
+		if !r.ask(m) {
+			r.fail("Could not request Muse approval")
+			return true
+		}
+	case "approval/resolved":
+		r.clearMuseApproval(p)
 	case "item/delta":
 		method := "item/agentMessage/delta"
 		if p["field"] == "reasoning" {
@@ -128,4 +147,39 @@ func (c *codexProcess) initMSP() error {
 	}
 	c.send <- result{"method": "initialized", "params": result{}}
 	return nil
+}
+
+func museChoice(params result, allow bool) string {
+	for _, decision := range []string{"approved", "denied", "abort"} {
+		if (decision == "approved") != allow {
+			continue
+		}
+		for _, v := range array(params["availableChoices"]) {
+			choice := object(v)
+			if choice["scope"] == "once" && choice["decision"] == decision {
+				return str(choice["choiceId"])
+			}
+		}
+	}
+	return ""
+}
+func (r *agentRun) clearMuseApproval(p result) {
+	id := "permission-" + str(p["approvalId"])
+	if _, ok := r.pending[id]; !ok {
+		return
+	}
+	delete(r.pending, id)
+	pending := []result{}
+	for _, item := range r.agent["pendingPermissions"].([]result) {
+		if item["id"] != id {
+			pending = append(pending, item)
+		}
+	}
+	r.agent["pendingPermissions"] = pending
+	if len(pending) == 0 {
+		r.agent["requiresAttention"], r.agent["attentionReason"] = false, nil
+	}
+	if r.a.commitAgent(r.agent, nil, false) != nil {
+		r.client.cancel()
+	}
 }

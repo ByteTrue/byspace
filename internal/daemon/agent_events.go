@@ -207,7 +207,7 @@ func (r *agentRun) ask(m codexMessage) bool {
 		key = str(p["itemId"])
 	}
 	id := "permission-" + key
-	if key == "" || r.pending[id].ID != nil {
+	if _, exists := r.pending[id]; key == "" || exists {
 		return false
 	}
 	meta := result{"itemId": p["itemId"], "threadId": p["threadId"], "turnId": p["turnId"]}
@@ -216,6 +216,15 @@ func (r *agentRun) ask(m codexMessage) bool {
 		request["description"] = reason
 	}
 	switch m.Method {
+	case "approval/requested":
+		if r.client.protocol != "MSP" {
+			return false
+		}
+		subject := object(p["subject"])
+		request["name"], request["title"] = str(p["toolName"]), str(p["toolName"])
+		request["input"] = subject
+		text := str(subject["command"]) + str(subject["path"]) + str(subject["host"])
+		request["detail"] = result{"type": "plain_text", "text": text}
 	case "session/request_permission":
 		if r.client.protocol != "ACP" {
 			return false
@@ -291,6 +300,16 @@ func (r *agentRun) answer(id string, response result) bool {
 	reply := result{"decision": "decline"}
 	if allow {
 		reply["decision"] = "accept"
+	}
+	if m.Method == "approval/requested" {
+		choice := museChoice(m.Params, allow)
+		if choice == "" {
+			return false
+		}
+		reply = result{"commandId": museCommandID(), "sessionId": object(r.agent["persistence"])["sessionId"], "approvalId": m.Params["approvalId"], "choiceId": choice}
+		if req := m.Params["currentRequirementId"]; req != nil {
+			reply["requirementId"] = req
+		}
 	}
 	if m.Method == "session/request_permission" {
 		kind := "reject_once"
@@ -368,5 +387,15 @@ func (r *agentRun) answer(id string, response result) bool {
 	}
 	delete(r.pending, id)
 	r.permissionEvent("permission_resolved", result{"requestId": id, "resolution": response})
+	if m.Method == "approval/requested" {
+		r.client.next++
+		select {
+		case r.client.send <- result{"id": r.client.next, "method": "approval/decide", "params": reply}:
+			return true
+		default:
+			r.client.cancel()
+			return false
+		}
+	}
 	return r.writeResult(m.ID, reply)
 }

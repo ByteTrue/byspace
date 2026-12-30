@@ -51,6 +51,12 @@ func (c *codexProcess) openTool(s result) (string, error) {
 		if v == "" {
 			continue
 		}
+		if key == "model" && c.adapter == "goose" && strings.Contains(v, "/") {
+			if e := c.selectGoose(id, v); e != nil {
+				return "", e
+			}
+			continue
+		}
 		var option result
 		for _, entry := range array(out["configOptions"]) {
 			cfg := object(entry)
@@ -60,7 +66,7 @@ func (c *codexProcess) openTool(s result) (string, error) {
 			}
 		}
 		if option != nil {
-			if option["currentValue"] != v || key == "model" && s["provider"] == "copilot" {
+			if option["currentValue"] != v || key == "model" && c.adapter == "copilot" {
 				_, e = c.request("session/set_config_option", result{"sessionId": id, "configId": option["id"], "value": v}, nil)
 			}
 		} else if key == "mode" {

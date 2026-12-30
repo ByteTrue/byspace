@@ -1,0 +1,166 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Only an explicitly named, bundled tool may be probed. In particular listing
+// the registry must not execute a configured command or package runner.
+func (a *access) refreshTools(p *peer, ids []string, cwd string, done func()) {
+	if len(ids) == 0 || p.account != a.data.Accounts[0].ID || !a.caller(p).can("workspace.write") {
+		done()
+		return
+	}
+	if cwd != "" {
+		var n int
+		if a.db.QueryRow("SELECT count(*) FROM workspaces WHERE cwd=? AND archived IS NULL", cwd).Scan(&n) != nil || n == 0 {
+			done()
+			return
+		}
+	}
+	if a.sessions.probing {
+		done()
+		return
+	}
+	a.sessions.probing = true
+	a.sessions.group.Add(1)
+	go func() {
+		defer a.sessions.group.Done()
+		ctx, cancel := context.WithTimeout(a.sessions.ctx, 20*time.Second)
+		defer cancel()
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		seen := map[string]bool{}
+		for _, id := range ids {
+			if !a.peers[p] || !a.caller(p).can("workspace.write") || ctx.Err() != nil {
+				break
+			}
+			t, cfg, ok := a.resolveTool(id)
+			if seen[id] || !ok || cfg["command"] != nil || len(object(cfg["env"])) != 0 || t.id == "hoplite" && cwd == "" {
+				continue
+			}
+			seen[id] = true
+			launch, e := a.providerLaunch(id)
+			if e != nil {
+				continue
+			}
+			dir := cwd
+			if dir == "" {
+				dir = toolHome(a.home, id)
+			}
+			a.mu.Unlock()
+			catalog, err := probeTool(ctx, launch, dir, t.id)
+			a.mu.Lock()
+			if !a.peers[p] || !a.caller(p).can("workspace.write") {
+				break
+			}
+			key := a.catalogKey(id, cwd)
+			if a.sessions.catalogs == nil {
+				a.sessions.catalogs = map[string]toolCatalog{}
+			}
+			prev := a.sessions.catalogs[key]
+			if err != nil {
+				prev.failure = "Catalog refresh failed for " + t.label
+				a.sessions.catalogs[key] = prev
+				continue
+			}
+			if len(catalog.models) == 0 {
+				catalog.models = prev.models
+			}
+			a.sessions.catalogs[key] = catalog
+		}
+		a.sessions.probing = false
+		if a.peers[p] && a.caller(p).can("daemon.read") {
+			done()
+		}
+	}()
+}
+func probeTool(ctx context.Context, launch launchProvider, dir, base string) (toolCatalog, error) {
+	c, e := launch(ctx, dir)
+	if e != nil {
+		return toolCatalog{}, e
+	}
+	defer c.close()
+	if c.protocol == "MSP" {
+		if e = c.initMSP(); e != nil {
+			return toolCatalog{}, e
+		}
+		data, e := c.request("model/list", result{}, nil)
+		if e != nil {
+			return toolCatalog{}, e
+		}
+		out := toolCatalog{modes: museModes, mode: "onRequest"}
+		for _, raw := range array(data["models"]) {
+			m := object(raw)
+			if str(m["modelId"]) == "" {
+				continue
+			}
+			item := result{"id": m["modelId"], "label": str(m["displayLabel"]), "isDefault": m["isDefault"] == true}
+			var levels []result
+			for _, x := range array(m["variants"]) {
+				if str(x) != "" {
+					levels = append(levels, result{"id": x, "label": x})
+				}
+			}
+			if len(levels) > 0 {
+				item["thinkingOptions"] = levels
+			}
+			if str(m["defaultReasoningEffort"]) != "" {
+				item["defaultThinkingOptionId"] = m["defaultReasoningEffort"]
+			}
+			out.models = append(out.models, item)
+		}
+		return out, nil
+	}
+	if _, e = c.openTool(result{"cwd": dir, "provider": base}); e != nil {
+		return toolCatalog{}, e
+	}
+	out := acpCatalog(c.catalog)
+	if base == "goose" {
+		if models, e := c.gooseModels(); e == nil && len(models) > 0 {
+			out.models = models
+		}
+	}
+	return out, nil
+}
+
+func (c *codexProcess) gooseModels() ([]result, error) {
+	data, e := c.request("_goose/unstable/providers/list", result{"providerIds": []string{}}, nil)
+	if e != nil {
+		return nil, e
+	}
+	var rows []result
+	for _, raw := range array(data["entries"]) {
+		entry := object(raw)
+		if entry["configured"] != true || str(entry["providerId"]) == "" {
+			continue
+		}
+		for _, model := range array(entry["models"]) {
+			m := object(model)
+			if str(m["id"]) != "" {
+				rows = append(rows, result{"id": str(entry["providerId"]) + "/" + str(m["id"]), "label": str(m["name"]), "description": str(entry["providerName"])})
+			}
+		}
+	}
+	return rows, nil
+}
+func (c *codexProcess) selectGoose(session, value string) error {
+	provider, model, _ := strings.Cut(value, "/")
+	rows, e := c.gooseModels()
+	if e != nil {
+		return e
+	}
+	if !slices.ContainsFunc(rows, func(row result) bool { return row["id"] == value }) {
+		return errors.New("Unknown goose provider/model")
+	}
+	for _, pair := range [][2]string{{"provider", provider}, {"model", model}} {
+		if _, e := c.request("session/set_config_option", result{"sessionId": session, "configId": pair[0], "value": pair[1]}, nil); e != nil {
+			return e
+		}
+	}
+	return nil
+}

@@ -11,7 +11,10 @@ import (
 const codexInstallURL = "https://developers.openai.com/codex/cli"
 
 func (a *access) providerFrame(p *peer, raw []byte) bool {
-	var r struct{ Type, RequestID, Provider, Cwd string }
+	var r struct {
+		Type, RequestID, Provider, Cwd string
+		Providers                      []string
+	}
 	if json.Unmarshal(raw, &r) != nil {
 		return false
 	}
@@ -114,7 +117,9 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 		out["requestId"] = r.RequestID
 		p.emit(strings.TrimSuffix(r.Type, "request")+"response", out)
 	}
-	if err == nil && a.codexInstance("codex") && (r.Provider == "" || a.codexInstance(r.Provider)) && (r.Type == "get_providers_snapshot_request" || r.Type == "list_provider_models_request" || r.Type == "refresh_providers_snapshot_request") {
+	if r.Type == "refresh_providers_snapshot_request" && len(r.Providers) > 0 {
+		a.refreshTools(p, r.Providers, r.Cwd, func() { deliver(a.sessions.models.entries, nil) })
+	} else if err == nil && a.codexInstance("codex") && (r.Provider == "" || a.codexInstance(r.Provider)) && (r.Type == "get_providers_snapshot_request" || r.Type == "list_provider_models_request" || r.Type == "refresh_providers_snapshot_request") {
 		a.discoverModels(p, r.Type == "refresh_providers_snapshot_request", deliver)
 	} else {
 		deliver(nil, nil)

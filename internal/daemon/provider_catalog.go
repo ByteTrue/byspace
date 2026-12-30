@@ -147,6 +147,9 @@ func (a *access) toolEntries(cwd string) []result {
 			}
 		}
 		cached := a.sessions.catalogs[a.catalogKey(id, cwd)]
+		if cached.failure != "" {
+			row["error"], row["status"] = cached.failure, "error"
+		}
 		if len(cached.modes) > 0 {
 			row["modes"], row["defaultModeId"] = cached.modes, nullable(cached.mode)
 		}
@@ -164,6 +167,7 @@ func (a *access) toolEntries(cwd string) []result {
 var museModes = []result{{"id": "onRequest", "label": "Default"}, {"id": "promptUnmatched", "label": "Ask"}, {"id": "denyUnmatched", "label": "Strict"}}
 
 type toolCatalog struct {
+	failure       string
 	models, modes []result
 	mode          string
 }

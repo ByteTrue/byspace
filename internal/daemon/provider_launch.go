@@ -49,7 +49,11 @@ func (a *access) providerLaunch(id string) (launchProvider, error) {
 		for key, value := range object(cfg["env"]) {
 			cmd.Env = append(cmd.Env, key+"="+str(value))
 		}
-		return startStdio(ctx, cancel, cmd, protocol)
+		c, e := startStdio(ctx, cancel, cmd, protocol)
+		if e == nil {
+			c.adapter = tool.id
+		}
+		return c, e
 	}, nil
 }
 

@@ -21,6 +21,7 @@ type codexMessage struct {
 	Error          *struct{ Message string }
 }
 type codexProcess struct {
+	adapter  string
 	tools    map[string]result
 	buffered []codexMessage
 	protocol string

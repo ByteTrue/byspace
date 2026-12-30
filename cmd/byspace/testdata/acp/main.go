@@ -53,6 +53,11 @@ func main() {
 				os.Exit(4)
 			}
 			out = obj{"protocolVersion": 1, "agentCapabilities": obj{"sessionCapabilities": obj{"list": obj{}}, "loadSession": true, "promptCapabilities": obj{"image": true}}}
+		case "_goose/unstable/providers/list":
+			if name != "goose" {
+				os.Exit(12)
+			}
+			out = obj{"entries": []obj{{"providerId": "demo", "providerName": "Demo", "configured": true, "models": []obj{{"id": "fast", "name": "Fast"}}}}}
 		case "session/list":
 			out = obj{"sessions": []obj{{"sessionId": "past", "title": "Old", "cwd": p["cwd"], "updatedAt": "2026-05-01T10:00:00Z"}, {"sessionId": "unlisted", "title": "Other workspace", "cwd": "other", "updatedAt": "2026-05-01T10:00:00Z"}}}
 		case "session/new", "session/load":

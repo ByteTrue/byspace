@@ -30,6 +30,8 @@ func serveMuse() {
 			out = obj{"schema": obj{"fingerprint": "sha256:e0e163db6ccf00dbe68402ce55d6319b3edc33c421f31e9583b587b2de8a118f"}}
 		case "initialized":
 			continue
+		case "model/list":
+			out = obj{"models": []obj{{"modelId": "msp-local", "providerId": "demo", "displayLabel": "Demo model", "isDefault": true, "variants": []string{"medium"}}}}
 		case "session/list":
 			out = obj{"sessions": []obj{{"sessionId": "past", "workspaceRoot": p["workspaceRoot"], "title": "Past", "updatedAt": "2026-05-01T10:00:00Z", "modelId": "fast"}}, "nextCursor": nil}
 		case "session/start", "session/resume":
@@ -49,6 +51,21 @@ func serveMuse() {
 				os.Exit(7)
 			}
 			out = obj{"session": obj{"sessionId": "native", "providerId": "demo", "modelId": "fast", "approvalMode": obj{"mode": "onRequest"}}, "viewCursor": "ok"}
+		case "approval/decide":
+			if p["choiceId"] != "no" || p["sessionId"] != "native" || p["approvalId"] != "choice" || p["commandId"] == nil {
+				os.Exit(10)
+			}
+			send(obj{"id": m["id"], "result": obj{}})
+			send(obj{"method": "item/delta", "params": obj{"itemId": "reply", "delta": "Denied"}})
+			send(obj{"method": "turn/completed", "params": obj{"turnId": "t", "terminal": "completed"}})
+			continue
+		case "turn/interrupt":
+			if p["turnId"] != "t" || p["sessionId"] != "native" || p["commandId"] == nil {
+				os.Exit(11)
+			}
+			send(obj{"id": m["id"], "result": obj{}})
+			send(obj{"method": "turn/completed", "params": obj{"turnId": "t", "terminal": "cancelled"}})
+			continue
 		case "turn/start":
 			if p["commandId"] == nil || p["sessionId"] != "native" || p["input"].([]any)[0].(obj)["text"] != p["displayText"] {
 				os.Exit(8)
@@ -58,6 +75,15 @@ func serveMuse() {
 				text = "Resumed"
 			}
 			send(obj{"id": m["id"], "result": obj{"turnId": "t", "disposition": "started"}})
+			switch p["displayText"] {
+			case "permission":
+				send(obj{"method": "approval/requested", "params": obj{"approvalId": "choice", "toolName": "Review", "subject": obj{"kind": "command", "command": "review"}, "availableChoices": []obj{{"decision": "denied", "choiceId": "no", "scope": "once", "label": "No"}}}})
+				continue
+			case "hold":
+				continue
+			case "exit":
+				os.Exit(20)
+			}
 			send(obj{"method": "item/delta", "params": obj{"itemId": "response", "delta": text}})
 			send(obj{"method": "turn/completed", "params": obj{"turnId": "t", "terminal": "completed"}})
 			continue
