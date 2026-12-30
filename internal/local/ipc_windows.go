@@ -65,5 +65,48 @@ func Dial(ctx context.Context, home string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return winio.DialPipeContext(ctx, name)
+	connection, err := winio.DialPipeContext(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyPipeServer(connection); err != nil {
+		connection.Close()
+		return nil, err
+	}
+	return connection, nil
+}
+
+// The user-only pipe DACL authenticates the caller. Check the other direction
+// before sending a private request: knowing a pipe name proves no identity.
+func verifyPipeServer(c net.Conn) error {
+	file, ok := c.(interface{ Fd() uintptr })
+	if !ok {
+		return fmt.Errorf("local owner pipe handle unavailable")
+	}
+	var pid uint32
+	if err := windows.GetNamedPipeServerProcessId(windows.Handle(file.Fd()), &pid); err != nil {
+		return err
+	}
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(process)
+	var token windows.Token
+	if err = windows.OpenProcessToken(process, windows.TOKEN_QUERY, &token); err != nil {
+		return err
+	}
+	defer token.Close()
+	peer, err := token.GetTokenUser()
+	if err != nil {
+		return err
+	}
+	current, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return err
+	}
+	if !peer.User.Sid.Equals(current.User.Sid) {
+		return fmt.Errorf("untrusted local owner pipe")
+	}
+	return nil
 }

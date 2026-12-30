@@ -6,12 +6,10 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
-	"time"
-
-	"github.com/gorilla/websocket"
 
 	"github.com/ByteTrue/byspace/internal/config"
 )
@@ -76,49 +74,56 @@ func protected(next http.Handler, pointer *atomic.Pointer[config.Policy]) http.H
 			scheme = "https"
 		}
 		r.URL.Scheme = scheme
+		if values := r.Header.Values("Origin"); len(values) > 1 || len(values) == 1 && values[0] == "" {
+			http.Error(w, "Invalid Origin", http.StatusForbidden)
+			return
+		}
 		if origin := r.Header.Get("Origin"); origin != "" {
-			if origin != scheme+"://"+r.Host && !slices.Contains(p.Origins, origin) {
+			u, err := url.Parse(origin)
+			if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || origin != u.Scheme+"://"+u.Host || origin != scheme+"://"+r.Host && !slices.Contains(p.Origins, origin) {
 				http.Error(w, "Invalid Origin", http.StatusForbidden)
 				return
 			}
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Add("Vary", "Origin")
+			if r.Method == "OPTIONS" {
+				w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		next.ServeHTTP(w, r)
 	})
 }
 
-// A Web page never inherits the native owner channel, even on loopback.
-// Keep the pre-login handshake understood by both legacy and current clients.
-func requireLogin(w http.ResponseWriter, r *http.Request) {
-	if !websocket.IsWebSocketUpgrade(r) {
-		http.Error(w, "Authentication required", http.StatusUnauthorized)
-		return
+// HTTP bearer authorization is independent of a saved WebSocket login.
+func (a *access) status(listen string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		a.mu.Lock()
+		hash := a.password
+		a.mu.Unlock()
+		ok := false
+		if token := bearer(r); hash != "" && token != "" {
+			var throttle bool
+			ok, throttle = a.limiter.verify(sourceIP(r.RemoteAddr), token, hash)
+			if throttle {
+				http.Error(w, "Too many attempts", http.StatusTooManyRequests)
+				return
+			}
+		}
+		a.mu.Lock()
+		authorized := ok && a.password == hash && a.data.Accounts[0].can("daemon.read")
+		a.mu.Unlock()
+		if !authorized {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "Authentication required", http.StatusUnauthorized)
+			return
+		}
+		name, _ := os.Hostname()
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(result{"status": "server_info", "serverId": a.serverID, "hostname": name, "listen": listen, "passwordConfigured": true, "passwordManagedByEnv": a.envPassword})
 	}
-	upgrade := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }} // protected validates origins first.
-	ws, err := upgrade.Upgrade(w, r, nil)
-	if err != nil {
-		return
-	}
-	defer ws.Close()
-	ws.SetReadLimit(64 << 10)
-	ws.SetReadDeadline(time.Now().Add(5 * time.Second))
-	var hello struct {
-		Type            string
-		ProtocolVersion int
-		Capabilities    map[string]json.RawMessage
-	}
-	if err := ws.ReadJSON(&hello); err != nil || hello.Type != "hello" {
-		return
-	}
-	ws.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	code, message := 4401, "Authentication required"
-	if hello.ProtocolVersion != 1 || string(hello.Capabilities["evolvable_hello_rejection"]) != "true" {
-		code, message = 4003, "Incompatible protocol"
-		ws.WriteJSON(result{"type": "hello.rejected", "reason": "incompatible_protocol", "accepts": []string{}})
-	} else {
-		ws.WriteJSON(result{"type": "hello.rejected", "reason": "auth_required", "accepts": []string{"device_auth", "invite"}})
-	}
-	ws.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(code, message))
 }

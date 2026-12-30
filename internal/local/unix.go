@@ -58,13 +58,28 @@ func Listen(home string) (net.Listener, error) {
 			return nil, err
 		}
 	}
-	return net.Listen("unix", name)
+	ln, err := net.Listen("unix", name)
+	if err != nil {
+		return nil, err
+	}
+	if err = os.Chmod(name, 0600); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	return ln, nil
 }
 
 func Dial(ctx context.Context, home string) (net.Conn, error) {
 	name := socket(home)
 	if err := checkPrivate(filepath.Dir(name)); err != nil {
 		return nil, err
+	}
+	info, err := os.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0600 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		return nil, fmt.Errorf("untrusted local owner socket")
 	}
 	return (&net.Dialer{}).DialContext(ctx, "unix", name)
 }

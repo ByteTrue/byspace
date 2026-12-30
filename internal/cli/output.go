@@ -16,6 +16,12 @@ const usage = `BySpace
   byspace daemon config get [path]
   byspace daemon config set <path> <value> [--string]
   byspace daemon config unset <path>
+  byspace daemon set-password [--stdin | --remove]
+  byspace access status | ls                 Show access, accounts and devices
+  byspace access invite --add-device owner   Authorize your first browser or device
+  byspace access invite --account <name> [--role collaborator|owner] [--expires 24h]
+  byspace access invite --add-device <accountId> [--expires 30m]
+  byspace access revoke <invitationId|credentialId|accountId>
   byspace daemon reload                      Reload config.json
   byspace daemon restart [--timeout seconds]
   byspace daemon stop [--timeout seconds] [--force]

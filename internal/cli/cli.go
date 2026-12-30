@@ -67,7 +67,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 }
 
 type options struct {
+	stdin, remove   bool
 	force           bool
+	access          map[string]string
 	setup           map[string]string
 	literal         bool
 	home, host, cmd string
@@ -77,11 +79,17 @@ type options struct {
 }
 
 func parse(args []string) (options, error) {
-	o := options{setup: map[string]string{}}
+	o := options{access: map[string]string{}, setup: map[string]string{}}
 	for len(args) > 0 {
 		a := args[0]
 		args = args[1:]
 		switch a {
+		case "--account", "--add-device", "--expires", "--role":
+			if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+				return o, errors.New("INVALID_OPTIONS: missing access option value")
+			}
+			o.access[a] = strings.TrimSpace(args[0])
+			args = args[1:]
 		case "--listen", "--port", "--voice", "--hostnames", "--allowed-hosts":
 			if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
 				return o, fmt.Errorf("INVALID_OPTIONS: %s requires a value", a)
@@ -90,6 +98,10 @@ func parse(args []string) (options, error) {
 			args = args[1:]
 		case "--relay", "--no-relay", "--no-mcp", "--foreground", "--no-inject-mcp", "--web-ui", "--no-web-ui", "--relay-use-tls":
 			o.setup[a] = "true"
+		case "--stdin":
+			o.stdin = true
+		case "--remove":
+			o.remove = true
 		case "--force":
 			o.force = true
 		case "--string":
@@ -129,6 +141,12 @@ func parse(args []string) (options, error) {
 	}
 	if len(o.args) > 0 {
 		o.cmd, o.args = o.args[0], o.args[1:]
+	}
+	if len(o.access) > 0 && (o.cmd != "access" || len(o.args) != 1 || o.args[0] != "invite") {
+		return o, errors.New("INVALID_OPTIONS: access options require access invite")
+	}
+	if (o.remove || o.stdin) && (o.cmd != "set-password" || (o.remove && o.stdin)) {
+		return o, errors.New("INVALID_OPTIONS: use daemon set-password [--remove | --stdin]")
 	}
 	if o.force && o.cmd != "stop" {
 		return o, errors.New("INVALID_OPTIONS: --force requires daemon stop")
@@ -190,10 +208,15 @@ func run(ctx context.Context, o options, stdout io.Writer) (result, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
+	if o.cmd == "access" {
+		return access(ctx, o)
+	}
 	if o.cmd != "config" && len(o.args) > 0 {
 		return nil, errors.New("INVALID_OPTIONS: unexpected arguments")
 	}
 	switch o.cmd {
+	case "set-password":
+		return setPassword(ctx, o)
 	case "onboard":
 		return onboard(ctx, o, stdout)
 	case "status":
