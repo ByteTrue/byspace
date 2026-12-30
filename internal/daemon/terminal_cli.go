@@ -85,7 +85,7 @@ func (a *access) terminalCLI(c *TerminalCommand) (result, error) {
 	case "capture":
 		return capture(h, c.Start, c.End, c.ANSI)
 	case "send-keys":
-		conn, _, err := h.Attach()
+		conn, _, err := h.Attach(-2, false)
 		if err != nil {
 			return nil, err
 		}
@@ -141,13 +141,13 @@ func (a *access) profile(r *terminalRequest, id string) error {
 var ansi = regexp.MustCompile("\x1b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|[@-_])")
 
 func capture(h *terminal.Handle, start, end *int, keep bool) (result, error) {
-	c, s, err := h.Attach()
+	c, s, err := h.Attach(-1, !keep)
 	if err != nil {
 		return nil, err
 	}
 	c.Close()
 	lines := strings.Split(strings.ReplaceAll(string(s.Bytes), "\r\n", "\n"), "\n")
-	for len(lines) < s.Rows {
+	for len(lines) < max(s.Rows, s.TotalRows) {
 		lines = append(lines, "")
 	}
 	total := len(lines)

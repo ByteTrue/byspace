@@ -230,6 +230,14 @@ func TestTerminalSlowObserverAndExit(t *testing.T) {
 		}
 	}
 	t.Logf("active device received %d payload bytes alongside stalled observer", count)
+	slow.Close()
+	restored, _ := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	rpc(t, restored, record{"type": "subscribe_terminal_request", "terminalId": id, "restore": record{"mode": "visible-snapshot", "scrollbackLines": 3}}, "subscribe_terminal_response")
+	k, replay, err := restored.ReadMessage()
+	if err != nil || k != 2 || len(replay) < 2 || replay[0] != 5 || len(replay) > 4096 || !bytes.Contains(replay, []byte("DRAINED")) {
+		t.Fatalf("failed to resume slow device: %d bytes (%v)", len(replay), err)
+	}
+
 	if err := active.WriteMessage(2, append([]byte{2, 0}, []byte("echo finished; exit 7\r")...)); err != nil {
 		t.Fatal(err)
 	}
@@ -367,5 +375,70 @@ func TestTerminalSharedWorktree(t *testing.T) {
 	res = rpc(t, f.c, record{"type": "paseo_worktree_archive_request", "worktreePath": path, "scope": "worktree"}, "paseo_worktree_archive_response")
 	if res["success"] != true || res["removedDirectory"] != true || len(f.ok("terminal", "ls", "--all")["terminals"].([]any)) != 0 {
 		t.Fatal(res)
+	}
+}
+
+func TestTerminalParsedReplay(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fixture")
+	}
+	f, addr := startPrivate(t)
+	root := t.TempDir()
+	id := f.ok("terminal", "create", "--cwd", root)["id"].(string)
+	defer f.cmd("terminal", "kill", id).Run()
+	f.ok("terminal", "send-keys", id, "printf '\\033[2J\\033[HPRIMARY界\\033[?1049h\\033[2J\\033[HOUTDATED\\r\\033[2K'; /usr/bin/head -c 2400000 /dev/zero; printf '\\033[2;3H\\033[31mALT界\\033[0m\\033[?2004h\\033[5 q\\033]4;1;rgb:aa/bb/cc\\007'; read answer", "Enter")
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		lines := fmt.Sprint(f.ok("terminal", "capture", id)["lines"])
+		if strings.Contains(lines, "ALT界") && !strings.Contains(lines, "printf") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("alternate screen not parsed (%d bytes)", len(lines))
+		}
+		time.Sleep(60 * time.Millisecond)
+	}
+	c, server := invited(t, addr, f.ok("access", "invite", "--add-device", "owner")["token"])
+	if f := server["features"].(record); f["terminal-grapheme-widths"] != true || f["terminal-input-mode-replay"] != true {
+		t.Fatal("terminal replay feature contract missing")
+	}
+	rpc(t, c, record{"type": "subscribe_terminal_request", "terminalId": id, "restore": record{"mode": "full-snapshot"}}, "subscribe_terminal_response")
+	k, b, err := c.ReadMessage()
+	if err != nil || k != 2 || len(b) < 2 || b[0] != 5 || !bytes.Contains(b, []byte("PRIMARY界")) || !bytes.Contains(b, []byte("ALT界")) || bytes.Contains(b, []byte("OUTDATED")) || bytes.Contains(b[2:], []byte{0}) || !bytes.Contains(b, []byte("?2004h")) {
+		t.Logf("snapshot %q", b[:min(len(b), 1024)])
+		t.Fatalf("expected parsed primary and alternate buffers with paste mode, got %d bytes (%v)", len(b), err)
+	}
+
+	if !bytes.Contains(b, []byte("\x1b[5 q")) || !bytes.Contains(b, []byte("]4;1;rgb:aa/bb/cc")) {
+		t.Fatalf("missing cursor or palette: %q", b)
+	}
+	if err := c.WriteMessage(2, append([]byte{3, 0}, []byte(`{"rows":18,"cols":64,"intent":"claim"}`)...)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.WriteMessage(2, []byte{2, 0, '\r'}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.ReadMessage(); err != nil {
+		t.Fatal(err)
+	}
+	_, key, _ := ed25519.GenerateKey(nil)
+	h := hello()
+	h["capabilities"].(record)["terminal_chunked_replay"] = true
+	h["invite"] = f.ok("access", "invite", "--add-device", "owner")["token"]
+	other := socket(t, addr, "")
+	info(t, sendProof(t, other, h, key, false))
+	rpc(t, other, record{"type": "subscribe_terminal_request", "terminalId": id, "restore": record{"mode": "visible-snapshot", "scrollbackLines": 0}}, "subscribe_terminal_response")
+	_, data, err := other.ReadMessage()
+	var meta record
+	if err != nil || len(data) < 3 || data[0] != 6 || json.Unmarshal(data[2:], &meta) != nil || meta["rows"] != float64(18) || meta["cols"] != float64(64) {
+		t.Fatal(meta, err)
+	}
+	_, data, err = other.ReadMessage()
+	if err != nil || data[0] != 7 || !bytes.Contains(data, []byte("ALT界")) {
+		t.Fatal(err, string(data))
+	}
+	_, data, err = other.ReadMessage()
+	if err != nil || data[0] != 8 {
+		t.Fatal(err, data)
 	}
 }

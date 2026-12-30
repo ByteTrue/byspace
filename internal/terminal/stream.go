@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,8 +13,6 @@ import (
 
 // Snapshot and registration share one lock. A subscriber sees each byte
 // either in its snapshot or in the subsequent live stream, never both.
-const historyLimit = 2 << 20
-
 type observer struct {
 	bytes atomic.Int64
 	queue chan []byte
@@ -21,7 +20,7 @@ type observer struct {
 type screen struct {
 	mu      sync.Mutex
 	size    Size
-	history []byte
+	engine  *vt
 	owner   net.Conn
 	clients map[net.Conn]*observer
 	drained chan struct{}
@@ -35,16 +34,29 @@ type Input struct {
 }
 type Snapshot struct {
 	Size
-	Bytes []byte
+	Bytes              []byte
+	History, TotalRows int
 }
 
-func (h *Handle) Attach() (net.Conn, Snapshot, error) {
-	c, err := h.connect("attach")
+func (h *Handle) Attach(limit int, plain bool) (net.Conn, Snapshot, error) {
+	action := "attach"
+	if h.parsed {
+		switch {
+		case plain:
+			action = "plain"
+		case limit == -2:
+			action = "live"
+		case limit >= 0:
+			action = "attach:" + strconv.Itoa(limit)
+		}
+	}
+	c, err := h.connect(action)
 	if err != nil {
 		return nil, Snapshot{}, err
 	}
+	c.SetDeadline(time.Now().Add(5 * time.Second))
 	var snapshot Snapshot
-	dec := json.NewDecoder(io.LimitReader(c, 4<<20))
+	dec := json.NewDecoder(io.LimitReader(c, 48<<20))
 	if err = dec.Decode(&snapshot); err != nil {
 		c.Close()
 		return nil, Snapshot{}, err
@@ -83,14 +95,7 @@ func (s *screen) pump(d device) {
 		if n > 0 {
 			b := bytes.Clone(buf[:n])
 			s.mu.Lock()
-			s.history = append(s.history, b...)
-			if len(s.history) > historyLimit {
-				start := len(s.history) - historyLimit*3/4
-				if nl := bytes.IndexByte(s.history[start:], '\n'); nl >= 0 {
-					start += nl + 1
-				}
-				s.history = bytes.Clone(s.history[start:])
-			}
+			s.engine.feed(b, s.size)
 			for c, o := range s.clients {
 				if o.bytes.Add(int64(n)) <= 4<<20 {
 					select {
@@ -110,7 +115,7 @@ func (s *screen) pump(d device) {
 	}
 }
 
-func (s *screen) attach(c net.Conn, d device) {
+func (s *screen) attach(c net.Conn, d device, limit int, plain bool) {
 	o := &observer{queue: make(chan []byte, 2048)}
 	s.mu.Lock()
 	if s.exiting {
@@ -119,7 +124,16 @@ func (s *screen) attach(c net.Conn, d device) {
 	}
 	s.writers.Add(1)
 	defer s.writers.Done()
-	snapshot := Snapshot{s.size, bytes.Clone(s.history)}
+	var snapshot Snapshot
+	if limit != -2 {
+		var err error
+		snapshot, err = s.engine.snapshot(limit, plain)
+		if err != nil {
+			s.mu.Unlock()
+			return
+		}
+	}
+	snapshot.Size = s.size
 	s.clients[c] = o
 	s.mu.Unlock()
 	defer func() {
@@ -153,6 +167,7 @@ func (s *screen) attach(c net.Conn, d device) {
 				if i.Valid() && (i.Intent == "claim" || i.Intent == "" || s.owner == c && i.Intent == "update") {
 					if d.resize(i.Size) == nil {
 						s.owner = c
+						s.engine.resize(i.Size)
 						s.size = i.Size
 					}
 				}

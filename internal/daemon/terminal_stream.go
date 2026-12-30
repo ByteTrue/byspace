@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"bytes"
 	"encoding/json"
 	"net"
 	"sync/atomic"
@@ -103,7 +102,17 @@ func (a *access) attachTerminal(p *peer, r terminalRequest) {
 		p.emit("subscribe_terminal_response", out)
 		return
 	}
-	c, snap, err := h.Attach()
+	limit := -1
+	if r.Restore.Mode == "visible-snapshot" {
+		limit = 200
+	}
+	if n := r.Restore.ScrollbackLines; n != nil {
+		limit = max(0, *n)
+	}
+	if r.Restore.Mode == "live" {
+		limit = -2
+	}
+	c, snap, err := h.Attach(limit, false)
 	if err != nil {
 		out["error"] = err.Error()
 		p.emit("subscribe_terminal_response", out)
@@ -155,22 +164,11 @@ func (a *access) forwardTerminal(p *peer, st *terminalStream, s terminal.Snapsho
 	}
 	if r.Restore.Mode != "live" {
 		history := s.Bytes
-		lines := bytes.Count(history, []byte{'\n'})
-		if r.Restore.Mode == "visible-snapshot" || r.Restore.ScrollbackLines != nil {
-			keep := 200
-			if n := r.Restore.ScrollbackLines; n != nil {
-				keep = max(0, *n)
-			}
-			for lines >= s.Rows && lines-s.Rows >= keep {
-				history = history[bytes.IndexByte(history, '\n')+1:]
-				lines--
-			}
-		}
 		if p.ws.replay {
-			meta, _ := json.Marshal(result{"rows": s.Rows, "cols": s.Cols, "retainedHistoryLines": max(0, lines+1-s.Rows)})
+			meta, _ := json.Marshal(result{"rows": s.Rows, "cols": s.Cols, "retainedHistoryLines": s.History})
 			emit(6, meta, false)
 			for len(history) > 0 {
-				n := min(len(history), 128<<10)
+				n := min(len(history), 64<<10)
 				emit(7, history[:n], false)
 				history = history[n:]
 			}

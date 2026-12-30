@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +47,7 @@ type Handle struct {
 	Info    Info
 	dir     string
 	monitor net.Conn
+	parsed  bool
 }
 
 func (h *Handle) Wait() { io.Copy(io.Discard, h.monitor); h.monitor.Close() }
@@ -111,6 +113,7 @@ func watch(dir string) (*Handle, error) {
 	}
 	var greeting struct {
 		Version int
+		Parsed  bool
 		Info    Info
 	}
 	if json.NewDecoder(c).Decode(&greeting) != nil || greeting.Version != 1 {
@@ -120,6 +123,7 @@ func watch(dir string) (*Handle, error) {
 	c.SetDeadline(time.Time{})
 	h.monitor = c
 	h.Info = greeting.Info
+	h.parsed = greeting.Parsed
 	return h, nil
 }
 
@@ -128,7 +132,7 @@ func Discover(home string) []*Handle {
 	entries, _ := os.ReadDir(base)
 	var out []*Handle
 	for _, e := range entries {
-		if !e.IsDir() {
+		if !e.IsDir() || len(e.Name()) != 26 {
 			continue
 		}
 		if h, err := watch(filepath.Join(base, e.Name())); err == nil {
@@ -177,7 +181,7 @@ func Start(home string, l Launch) (*Handle, error) {
 	defer out.Close()
 	json.NewEncoder(in).Encode(l)
 	in.Close()
-	out.(*os.File).SetReadDeadline(time.Now().Add(5 * time.Second))
+	out.(*os.File).SetReadDeadline(time.Now().Add(20 * time.Second))
 	var status string
 	if err = json.NewDecoder(out).Decode(&status); err != nil {
 		cmd.Process.Kill()
@@ -229,12 +233,17 @@ func serve(dir string) error {
 		return err
 	}
 	defer ln.Close()
+	engine, err := newVT(l.Size, filepath.Join(filepath.Dir(dir), "vt-cache"))
+	if err != nil {
+		return err
+	}
+	defer engine.close()
 	d, err := open(l)
 	if err != nil {
 		return err
 	}
 	defer d.Close()
-	screen := screen{size: l.Size, clients: make(map[net.Conn]*observer), drained: make(chan struct{})}
+	screen := screen{engine: engine, size: l.Size, clients: make(map[net.Conn]*observer), drained: make(chan struct{})}
 	go screen.pump(d)
 	var infoMu sync.Mutex
 	go func() {
@@ -267,17 +276,27 @@ func serve(dir string) error {
 			enc := json.NewEncoder(c)
 			switch action {
 			case "attach":
-				screen.attach(c, d)
+				screen.attach(c, d, -1, false)
+			case "live":
+				screen.attach(c, d, -2, false)
+			case "plain":
+				screen.attach(c, d, -1, true)
 			case "watch":
 				infoMu.Lock()
 				info := l.Info
 				infoMu.Unlock()
-				enc.Encode(map[string]any{"Version": 1, "Info": info})
+				enc.Encode(map[string]any{"Version": 1, "Info": info, "Parsed": true})
 				c.SetDeadline(time.Time{})
 				io.Copy(io.Discard, c)
 			case "kill":
 				enc.Encode(d.kill() == nil)
 			default:
+				if n, ok := strings.CutPrefix(action, "attach:"); ok {
+					if count, err := strconv.Atoi(n); err == nil && count >= 0 {
+						screen.attach(c, d, count, false)
+					}
+					return
+				}
 				if title, ok := strings.CutPrefix(action, "rename:"); ok {
 					infoMu.Lock()
 					l.Info.Title = title

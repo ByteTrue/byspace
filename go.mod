@@ -7,6 +7,7 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/flynn/noise v1.1.0
 	github.com/gorilla/websocket v1.5.3
+	github.com/tetratelabs/wazero v1.12.0
 	github.com/wailsapp/wails/v3 v3.2.0
 	golang.org/x/crypto v0.57.0
 	golang.org/x/sys v0.48.0
