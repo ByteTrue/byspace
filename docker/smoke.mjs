@@ -1,6 +1,9 @@
 // Run against a freshly built local image and an isolated Compose project.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 process.env.BYSPACE_HOST_PORT = "0";
@@ -10,12 +13,29 @@ const compose = (...args) =>
   docker("compose", "-p", project, "-f", "docker/docker-compose.example.yml", ...args);
 const config = JSON.parse(compose("config", "--format", "json"));
 const [service] = Object.values(config.services);
-assert.deepEqual(service.ports.map((port) => port.host_ip), ["127.0.0.1"]);
+assert.deepEqual(
+  service.ports.map((port) => port.host_ip),
+  ["127.0.0.1"],
+);
 const id = () => compose("ps", "-q", "byspace");
 const cli = (...args) => JSON.parse(compose("exec", "-T", "byspace", "byspace", "--json", ...args));
 const start = () => compose("up", "-d", "--wait", "--wait-timeout", "30");
 try {
   start();
+  const notices = mkdtempSync(join(tmpdir(), "byspace-notices-"));
+  try {
+    docker("cp", id() + ":/usr/share/doc/byspace/.", notices);
+    for (const file of [
+      "LICENSE",
+      ...readdirSync("third_party").filter((name) => /\.(LICENSE|NOTICE)$/.test(name)),
+    ]) {
+      const original = file === "LICENSE" ? file : join("third_party", file);
+      assert.deepEqual(readFileSync(join(notices, file)), readFileSync(original));
+    }
+    console.log("All license and notice files match the source tree");
+  } finally {
+    rmSync(notices, { recursive: true, force: true });
+  }
   const status = cli("daemon", "status");
   assert.equal(status.localDaemon, "running");
   assert.equal(status.webUiEnabled, true);
