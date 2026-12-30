@@ -264,7 +264,7 @@ function AppChromeContent() {
                   <div ref={setSlotElement} className="flex min-h-0 flex-1 flex-col" />
                 )}
                 {/* Focus mode hides the sidebar on purpose; the rail would only toggle it unseen.
-                Settings uses PASEO's fixed 240px desktop sidebar width. */}
+                Settings uses a fixed 240px desktop sidebar. */}
                 {chromeEnabled && !isCompactLayout && !isWorkspaceFocusModeEnabled ? (
                   <SidebarResizeRail
                     width={sidebarWidth}

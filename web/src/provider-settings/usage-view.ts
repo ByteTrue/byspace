@@ -1,3 +1,4 @@
+import { useAppSettings } from "@/hooks/use-settings";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
@@ -55,6 +56,7 @@ export function useUsageView(serverId: string, agentId?: string) {
   const { t, i18n } = useTranslation();
   const { query, connected, reports } = useAccountReports(serverId);
   const prefs = usePreferences(serverId);
+  const { settings } = useAppSettings();
   const { order, pins } = prefs.query.data ?? { order: [], pins: null };
   const scoped = reports.filter((r) => agentId === undefined || r.agentId === agentId);
   const visibility = useFetchQueries<string[]>(
@@ -79,8 +81,12 @@ export function useUsageView(serverId: string, agentId?: string) {
     const view = accountUsagePresentation(report, t, i18n.language);
     const data = report.status === "available" ? report : report.lastSuccessful;
     const rows = view.rows.map((row, index) => {
-      const percent = share(report, index);
+      const used = share(report, index);
       const window = data?.windows[index];
+      const percent =
+        window && settings.usagePercentages === "remaining"
+          ? (window.remainingPct ?? (used === null ? null : 100 - used))
+          : used;
       const value = window && percent !== null ? `${Math.round(percent)}%` : row.value;
       return {
         ...row,

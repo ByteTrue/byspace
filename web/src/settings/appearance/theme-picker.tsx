@@ -9,7 +9,7 @@ import {
   type ThemePreference,
 } from "@/styles/theme";
 
-// System leads the picker because it is the default (matching PASEO's resolveThemeCatalog):
+// System leads the picker because it is the default.
 // Row 1: System, Light, Dark, Zinc, Midnight
 // Row 2: Claude, Ghostty, Nikus, Pure black
 export const THEME_PICKER_OPTIONS = [

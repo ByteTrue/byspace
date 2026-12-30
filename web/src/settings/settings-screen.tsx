@@ -1,3 +1,4 @@
+import { SetupRow } from "./setup-guide";
 // Port of archive/expo-app:packages/app/src/screens/settings-screen.tsx: the settings sidebar, detail pane, General and About. Same logic, DOM view.
 import { SidebarSlotPortal } from "@/app/sidebar-slot";
 import {
@@ -25,10 +26,11 @@ import {
   MessageSquare,
   Keyboard,
   Server,
-  Bot,
-  Cpu,
+  Laptop,
+  Layers,
+  Boxes,
   Crown,
-  GitBranch,
+  FolderOpen,
   Gauge,
   Smartphone,
   Globe,
@@ -53,7 +55,6 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  SidebarSeparator,
 } from "@/ui/sidebar";
 import { HostIcon } from "@/hosts/host-icon";
 import { HostPicker as SharedHostPicker } from "@/hosts/host-picker";
@@ -153,7 +154,7 @@ interface SidebarSectionItem {
 
 const SIDEBAR_SECTION_ITEMS: SidebarSectionItem[] = [
   { id: "general", labelKey: "settings.sections.general", icon: Settings },
-  { id: "hosts", labelKey: "settings.sections.hosts", icon: Server },
+  { id: "hosts", labelKey: "settings.sections.hosts", icon: Laptop },
   { id: "appearance", labelKey: "settings.sections.appearance", icon: Palette },
   { id: "sidebar", labelKey: "settings.sections.sidebar", icon: PanelLeft },
   { id: "chat", labelKey: "settings.sections.chat", icon: MessageSquare },
@@ -169,13 +170,13 @@ interface HostSectionItem {
 }
 
 const HOST_SECTION_ITEMS: HostSectionItem[] = [
-  { id: "providers", labelKey: "settings.hostSections.providers", icon: Cpu },
-  { id: "agent-profiles", labelKey: "settings.hostSections.agentProfiles", icon: Bot },
+  { id: "providers", labelKey: "settings.hostSections.providers", icon: Boxes },
+  { id: "agent-profiles", labelKey: "settings.hostSections.agentProfiles", icon: Layers },
   { id: "tools", labelKey: "settings.hostSections.tools", icon: Sparkles },
   { id: "mcp-hub", labelKey: "settings.hostSections.mcpHub", icon: Plug },
   { id: "chief", labelKey: "settings.hostSections.chief", icon: Crown },
-  { id: "projects", labelKey: "settings.hostSections.projects", icon: FolderGit2 },
-  { id: "workspaces", labelKey: "settings.hostSections.workspaces", icon: GitBranch },
+  { id: "projects", labelKey: "settings.hostSections.projects", icon: FolderOpen },
+  { id: "workspaces", labelKey: "settings.hostSections.workspaces", icon: FolderGit2 },
   { id: "usage", labelKey: "usage.title", icon: Gauge },
   { id: "terminals", labelKey: "settings.hostSections.terminals", icon: SquareTerminal },
   { id: "devices", labelKey: "settings.hostSections.devices", icon: Smartphone },
@@ -275,6 +276,7 @@ function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps)
             </SelectContent>
           </Select>
         </SettingsRow>
+        <SetupRow />
       </SettingsCard>
     </SettingsSection>
   );
@@ -639,7 +641,6 @@ function SettingsSidebar({
           </SidebarMenu>
         </SidebarGroupContent>
       </SidebarGroup>
-      <SidebarSeparator />
       <SidebarGroup>
         {hasHosts ? (
           <>
@@ -695,7 +696,11 @@ function SettingsSidebar({
 
   if (!isDesktop) {
     return (
-      <nav aria-label={t("settings.title")} className="p-2" data-testid="settings-sidebar">
+      <nav
+        aria-label={t("settings.title")}
+        className="p-2 [&_[data-sidebar=menu]]:gap-0.5 [&_[data-sidebar=menu]]:overflow-hidden [&_[data-sidebar=menu]]:rounded-2xl [&_[data-sidebar=menu-button]]:h-[52px] [&_[data-sidebar=menu-button]]:gap-3 [&_[data-sidebar=menu-button]]:rounded-none [&_[data-sidebar=menu-button]]:bg-muted/40 [&_[data-sidebar=menu-button]]:px-4 [&_[data-sidebar=menu-button]]:text-base [&_[data-sidebar=group-label]]:px-4 [&_[data-sidebar=group-label]]:text-sm"
+        data-testid="settings-sidebar"
+      >
         {sidebarBody}
       </nav>
     );
@@ -703,7 +708,7 @@ function SettingsSidebar({
   return (
     <nav
       aria-label={t("settings.title")}
-      className="flex min-h-0 flex-1 flex-col"
+      className="flex min-h-0 flex-1 flex-col bg-muted/60 [&_[data-sidebar=menu]]:gap-0.5 [&_[data-sidebar=menu-button]]:h-7 [&_[data-sidebar=menu-button]]:font-normal [&_[data-sidebar=menu-button]]:text-muted-foreground [&_[data-sidebar=menu-button][aria-current=page]]:bg-foreground/10 [&_[data-sidebar=menu-button][aria-current=page]]:text-foreground [&_[data-sidebar=menu-button]]:before:hidden"
       data-testid="settings-sidebar"
     >
       <SidebarHeaderRow
@@ -769,7 +774,7 @@ function resolveSettingsDetailHeader(
     return { title: t("settings.projects"), Icon: FolderGit2 };
   }
   if (activeView.kind === "provider") {
-    return { title: t("settings.hostSections.providers"), Icon: Cpu };
+    return { title: t("settings.hostSections.providers"), Icon: Boxes };
   }
   return null;
 }
@@ -889,13 +894,13 @@ function SettingsSplitPane({
     <div className="flex h-full">
       <RetainedPanel
         active={width >= 1240}
-        className="w-[360px] flex-none overflow-y-auto border-r px-6 pt-8"
+        className="w-[360px] flex-none overflow-y-auto border-r px-4 pt-6"
         testID={kind + "-list-pane"}
       >
         {list}
       </RetainedPanel>
       <div className="min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[720px] p-4 pt-8">{children}</div>
+        <div className="mx-auto max-w-[720px] p-4 pt-6">{children}</div>
       </div>
     </div>
   );
@@ -939,9 +944,7 @@ function ProjectSettingsPane({
       kind="project"
       list={
         <>
-          <h1 className="mb-6 ml-1 text-[26px] leading-8 font-medium tracking-tight">
-            {t("settings.projects")}
-          </h1>
+          <h1 className="mb-6 ml-1 text-[26px] leading-8 font-normal">{t("settings.projects")}</h1>
           <ProjectsScreen serverId={view.serverId} selectedProjectId={view.projectId} />
         </>
       }
@@ -970,7 +973,7 @@ function renderDetailPane(view: SettingsView, content: ReactNode, desktopHeading
   const isWideDetail = view.kind === "host" && view.section === "agent-profiles";
   const detailKey = isWideDetail ? "agent-profiles" : undefined;
   const detailContainerClass = cn(
-    "mx-auto flex w-full flex-col p-4 pt-8",
+    "mx-auto flex w-full flex-col p-4 pt-6",
     isWideDetail ? "max-w-[1040px]" : "max-w-[720px]",
   );
   return (
@@ -1249,9 +1252,9 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
     (activeView.kind === "host" && activeView.section === "providers");
   const desktopPageHeading =
     detailHeader && !hasInlineDetailHeader ? (
-      <div className="mb-6 flex items-center justify-between gap-4">
+      <div className="mb-7 flex items-center justify-between gap-4">
         <h1
-          className="ml-1 min-w-0 truncate text-[26px] leading-8 font-medium tracking-tight text-foreground"
+          className="ml-1 min-w-0 truncate text-[26px] leading-8 font-normal text-foreground"
           data-testid="settings-detail-header-title"
         >
           {detailHeader.title}
@@ -1287,7 +1290,7 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
   // Mobile root: full-screen sidebar-as-list.
   if (isCompactLayout && activeView.kind === "root") {
     return (
-      <div className="flex h-full min-h-0 flex-1 flex-col bg-sidebar">
+      <div className="flex h-full min-h-0 flex-1 flex-col bg-background">
         <BackHeader title={t("settings.title")} onBack={handleBackToWorkspace} />
         <div className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
           <SettingsSidebar
@@ -1308,7 +1311,10 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
 
   if (isCompactLayout) {
     return (
-      <div className="flex h-full min-h-0 flex-1 flex-col bg-background">
+      <div
+        data-settings-surface=""
+        className="group/settings flex h-full min-h-0 flex-1 flex-col bg-background"
+      >
         <BackHeader
           title={detailHeader?.title}
           titleAccessory={detailHeader?.titleAccessory}
@@ -1321,7 +1327,11 @@ export default function SettingsScreen({ view, openAddHostIntent = null }: Setti
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col" data-testid="settings-detail-pane">
+    <div
+      data-settings-surface=""
+      className="group/settings flex h-full min-h-0 flex-1 flex-col"
+      data-testid="settings-detail-pane"
+    >
       <SidebarSlotPortal>
         <SettingsSidebar
           view={activeView}

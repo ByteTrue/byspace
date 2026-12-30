@@ -978,7 +978,7 @@ func normalizeEditorConfig(config map[string]any) error {
 		return err
 	}
 
-	// Paseo's editor schema catches malformed metadata containers and known
+	// The editor schema catches malformed metadata containers and known
 	// malformed entries as empty objects. Preserve unrelated and unknown data
 	// so an ordinary edit does not discard additional configuration.
 	if raw, present := config["metadataGeneration"]; present {

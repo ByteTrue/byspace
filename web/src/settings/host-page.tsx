@@ -536,7 +536,7 @@ export function HostProvidersPage({ serverId, selectedProviderId }: HostProvider
           {!compact && (
             <h1
               data-testid="settings-detail-header-title"
-              className="ml-1 min-w-0 truncate text-[26px] leading-8 font-medium tracking-tight"
+              className="ml-1 min-w-0 truncate text-[26px] leading-8 font-normal"
             >
               {t("settings.hostSections.providers")}
             </h1>

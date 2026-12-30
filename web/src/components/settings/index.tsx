@@ -60,7 +60,14 @@ export function SettingsCard({
   testID?: string;
 }) {
   return (
-    <ItemGroup className={cn(SETTINGS_CARD_CLASS, className)} data-testid={testID}>
+    <ItemGroup
+      className={cn(
+        SETTINGS_CARD_CLASS,
+        "group-data-[settings-surface]/settings:gap-0! group-data-[settings-surface]/settings:bg-muted/40",
+        className,
+      )}
+      data-testid={testID}
+    >
       {children}
     </ItemGroup>
   );
@@ -86,14 +93,28 @@ export function SettingsRow({
   const trailing = right ?? children;
   const content = (
     <>
-      {leading ? <div className="mr-3 flex shrink-0 items-center">{leading}</div> : null}
-      <div className={cn("mr-3 flex min-w-0 shrink grow basis-40 flex-col", muted && "opacity-60")}>
+      {leading ? (
+        <div className="mr-3 flex shrink-0 items-center group-data-[settings-surface]/settings:mr-0">
+          {leading}
+        </div>
+      ) : null}
+      <div
+        className={cn(
+          "mr-3 flex min-w-0 shrink grow basis-40 flex-col group-data-[settings-surface]/settings:mr-0 group-data-[settings-surface]/settings:grow-[999]",
+          hint
+            ? "group-data-[settings-surface]/settings:basis-[120px]"
+            : "group-data-[settings-surface]/settings:basis-[100px]",
+          muted && "opacity-60",
+        )}
+      >
         <div className="flex min-w-0 flex-row items-center gap-2">
-          <ItemTitle className="truncate font-normal text-foreground">{label}</ItemTitle>
+          <ItemTitle className="truncate font-normal text-foreground group-data-[settings-surface]/settings:line-clamp-none group-data-[settings-surface]/settings:whitespace-normal group-data-[settings-surface]/settings:leading-[17px]">
+            {label}
+          </ItemTitle>
           {labelAccessory}
         </div>
         {typeof hint === "string" ? (
-          <ItemDescription className="mt-0.5 line-clamp-none text-xs leading-[17px] text-muted-foreground">
+          <ItemDescription className="mt-0.5 line-clamp-none text-xs leading-[17px] group-data-[settings-surface]/settings:mt-1 group-data-[settings-surface]/settings:leading-[15px] text-muted-foreground">
             {hint}
           </ItemDescription>
         ) : null}
@@ -103,7 +124,7 @@ export function SettingsRow({
         {error ? (
           <ItemDescription
             role="alert"
-            className="mt-0.5 line-clamp-none text-xs leading-[17px] text-destructive"
+            className="mt-0.5 line-clamp-none text-xs leading-[17px] group-data-[settings-surface]/settings:mt-1 group-data-[settings-surface]/settings:leading-[15px] text-destructive"
             data-testid={errorTestID}
           >
             {error}
@@ -125,7 +146,7 @@ export function SettingsRow({
         asChild
         variant="default"
         className={cn(
-          "w-full rounded-none border-0 text-left",
+          "w-full rounded-none border-0 text-left group-data-[settings-surface]/settings:min-h-[52px] group-data-[settings-surface]/settings:flex-wrap group-data-[settings-surface]/settings:gap-3 group-data-[settings-surface]/settings:py-4 group-data-[settings-surface]/settings:whitespace-normal",
           compact && "flex-wrap gap-3",
           disabled && "pointer-events-none opacity-50",
         )}
@@ -147,7 +168,10 @@ export function SettingsRow({
   return (
     <Item
       variant="default"
-      className={cn("w-full rounded-none border-0 px-4 py-3", compact && "flex-wrap gap-3")}
+      className={cn(
+        "w-full rounded-none border-0 px-4 py-3 group-data-[settings-surface]/settings:min-h-[52px] group-data-[settings-surface]/settings:gap-3 group-data-[settings-surface]/settings:py-4",
+        compact && "flex-wrap gap-3",
+      )}
       data-testid={testID}
     >
       {content}
@@ -220,7 +244,7 @@ export function SettingsAddRow({
       asChild
       variant="default"
       className={cn(
-        "w-full rounded-none border-0 text-left",
+        "w-full rounded-none border-0 text-left group-data-[settings-surface]/settings:min-h-[52px] group-data-[settings-surface]/settings:flex-wrap group-data-[settings-surface]/settings:gap-3 group-data-[settings-surface]/settings:py-4 group-data-[settings-surface]/settings:whitespace-normal",
         separated && "border-t border-border",
       )}
     >
@@ -397,7 +421,11 @@ export function SettingsCollapsibleRow({
   }, [onToggle]);
   return (
     <div className="flex flex-col">
-      <Item asChild variant="default" className="w-full rounded-none border-0 text-left">
+      <Item
+        asChild
+        variant="default"
+        className="w-full rounded-none border-0 text-left group-data-[settings-surface]/settings:min-h-[52px] group-data-[settings-surface]/settings:flex-wrap group-data-[settings-surface]/settings:gap-3 group-data-[settings-surface]/settings:py-4 group-data-[settings-surface]/settings:whitespace-normal"
+      >
         <Button
           variant="ghost"
           className="h-auto w-full justify-between rounded-none px-4 py-3 font-normal hover:bg-muted/50"

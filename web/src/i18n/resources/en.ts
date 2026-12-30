@@ -1710,6 +1710,41 @@ export const en = {
     },
   },
   onboarding: {
+    setup: {
+      label: "Setup",
+      description: "Run the welcome guide again",
+      show: "Show",
+      counter: "Step {{current}} of {{total}}",
+      skip: "Skip setup",
+      next: "Continue",
+      finish: "Finish",
+      add: "Add project",
+      appearance: {
+        label: "Appearance",
+        title: "Welcome to BySpace",
+        description: "Let’s start by picking a look",
+      },
+      providers: {
+        label: "Providers",
+        title: "Your providers",
+        description: "BySpace runs the agent CLIs already on this computer",
+      },
+      projects: {
+        label: "Projects",
+        title: "Add your projects",
+        description: "Choose the projects your agents will work in",
+      },
+      orchestration: {
+        label: "Orchestration",
+        title: "Let agents use BySpace",
+        description: "Manage agent instructions and skills on this host",
+      },
+      mobile: {
+        label: "Mobile",
+        title: "Take your agents with you",
+        description: "Connect your phone to this host",
+      },
+    },
     title: "Welcome to BySpace",
     subtitle: "Connect your computer to get started",
     actions: {
@@ -2665,6 +2700,12 @@ export const en = {
     dismiss: "Dismiss",
   },
   usage: {
+    sidebarSummary: "Summary in sidebar",
+    sidebarSummaryHint: "Pinned windows show in the sidebar footer",
+    percentages: "Percentages",
+    usedPercent: "Used",
+    remainingPercent: "Remaining",
+
     unknown: "Context usage unavailable",
     pending: "Waiting for context usage",
     title: "Usage",

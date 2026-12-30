@@ -1,3 +1,7 @@
+import { useAppSettings } from "@/hooks/use-settings";
+import { useMutation } from "@tanstack/react-query";
+import { ToggleGroup, ToggleGroupItem } from "@/ui/toggle-group";
+import { SettingsSwitch, SettingsRow } from "@/components/settings";
 import {
   useCallback,
   useEffect,
@@ -48,9 +52,7 @@ export function HostUsageSection({ serverId, hostLabel }: { serverId: string; ho
           >
             {state.query.isFetching ? <Spinner /> : <RefreshCw />}
           </Button>
-          {state.sources.some(({ canShow }) => canShow) ? (
-            <UsageOptions serverId={serverId} state={state} />
-          ) : null}
+          <UsageOptions serverId={serverId} state={state} />
         </div>
       ) : null,
     [state, refreshReports, serverId, t],
@@ -176,6 +178,7 @@ export function UsageOptions({
           <ChevronRight />
         </Button>
       ) : null}
+      <UsageDisplayFields />
     </>
   );
   if (page === "host" && hostChoice) {
@@ -278,6 +281,7 @@ export function UsageOptions({
             </DropdownMenuSubContent>
           </DropdownMenuSub>
         ) : null}
+        <UsageDisplayFields />
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -338,5 +342,65 @@ function UsageSourceOption({
       {label}
       {hint ? <span className="text-xs text-muted-foreground">{hint}</span> : null}
     </DropdownMenuCheckboxItem>
+  );
+}
+
+function UsageDisplayFields() {
+  const { t } = useTranslation();
+  const { settings, updateSettings, isLoading } = useAppSettings();
+  const { mutate, isPending, isError } = useMutation({ mutationFn: updateSettings });
+  const setVisible = useCallback(
+    (showUsageInSidebar: boolean) => mutate({ showUsageInSidebar }),
+    [mutate],
+  );
+  const setPercentages = useCallback(
+    (value: string) => {
+      if (value === "used" || value === "remaining") mutate({ usagePercentages: value });
+    },
+    [mutate],
+  );
+  return (
+    <div className="divide-y [&:not(:first-child)]:border-t" data-testid="usage-options-fields">
+      <SettingsSwitch
+        label={t("usage.sidebarSummary")}
+        hint={t("usage.sidebarSummaryHint")}
+        value={settings.showUsageInSidebar}
+        onValueChange={setVisible}
+        disabled={isLoading || isPending}
+        testID="usage-show-in-sidebar"
+      />
+      <SettingsRow label={t("usage.percentages")}>
+        <ToggleGroup
+          data-testid="usage-display-as"
+          aria-label={t("usage.percentages")}
+          type="single"
+          size="sm"
+          value={settings.usagePercentages}
+          disabled={isLoading || isPending}
+          onValueChange={setPercentages}
+          className="rounded-full bg-muted p-1"
+        >
+          <ToggleGroupItem
+            data-testid="usage-display-used"
+            className="rounded-full data-[state=on]:bg-background"
+            value="used"
+          >
+            {t("usage.usedPercent")}
+          </ToggleGroupItem>
+          <ToggleGroupItem
+            data-testid="usage-display-remaining"
+            className="rounded-full data-[state=on]:bg-background"
+            value="remaining"
+          >
+            {t("usage.remainingPercent")}
+          </ToggleGroupItem>
+        </ToggleGroup>
+      </SettingsRow>
+      {isError ? (
+        <p role="alert" className="p-2 text-sm text-destructive">
+          {t("settings.providers.detail.accountVisibilityFailed")}
+        </p>
+      ) : null}
+    </div>
   );
 }

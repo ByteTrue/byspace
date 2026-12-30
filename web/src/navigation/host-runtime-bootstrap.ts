@@ -109,7 +109,7 @@ export function resolveHostIndexRoute(input: {
   ) {
     return buildHostWorkspaceRoute(input.serverId, input.workspaceSelection.workspaceId);
   }
-  // The composer owns project loading, selection and no-project entry, as in PASEO.
+  // The composer owns project loading, selection and no-project entry.
   return buildNewWorkspaceRoute({ serverId: input.serverId });
 }
 

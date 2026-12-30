@@ -66,7 +66,7 @@ async function seedFolder(name: string, age: number) {
   return cwd;
 }
 
-// The retired Open Project tile screen hosted this BySpace-only bulk review. PASEO v0.23.0
+// The retired Open Project tile screen hosted this BySpace-only bulk review. The entry route
 // redirects to the canonical composer; keep the old behavior tests pending a product decision
 // on a future discovery surface. Ordinary Add Project remains available in the composer.
 test.fixme("review recent folders on an empty Host and retry just the missing one", async ({

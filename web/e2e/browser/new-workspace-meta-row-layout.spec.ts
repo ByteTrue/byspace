@@ -173,8 +173,8 @@ test.describe("New workspace metadata row layout", () => {
       expect(projectBox!.width).toBeGreaterThan(340);
       expect(projectBox!.height).toBeGreaterThanOrEqual(32);
     }).toPass({ timeout: 5000 });
-    const field = page.locator('[data-slot="field"]').filter({ has: projectField });
-    await expect(field.getByText("Project", { exact: true })).toBeVisible();
+    await expect(projectField).toHaveAccessibleName("Workspace project");
+    await expect(projectField.getByText("Project", { exact: true })).toBeVisible();
     const importBox = await page.getByTestId("new-workspace-import-session").boundingBox();
     expect(importBox!.y).toBeLessThan(80);
     await page.getByTestId("new-workspace-import-session").click();

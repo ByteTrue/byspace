@@ -118,6 +118,8 @@ export interface AppSettings {
   theme: ThemePreference;
   terminalAppearance: TerminalAppearance;
   language: AppLanguage;
+  usagePercentages: "used" | "remaining";
+  showUsageInSidebar: boolean;
   sendBehavior: SendBehavior;
   sendShortcut: SendShortcut;
   serviceUrlBehavior: ServiceUrlBehavior;
@@ -178,6 +180,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   theme: DEFAULT_THEME_PREFERENCE,
   terminalAppearance: "match",
   language: "system",
+  usagePercentages: "used",
+  showUsageInSidebar: true,
   sendBehavior: "steer",
   sendShortcut: "enter",
   serviceUrlBehavior: "ask",
@@ -238,6 +242,8 @@ const StoredAppSettingsSchema = z
     theme: ThemePreferenceSchema.catch(DEFAULT_THEME_PREFERENCE),
     terminalAppearance: z.enum(["match", "dark", "light"]).catch("match"),
     language: z.enum(["system", "en", "zh-CN"]).catch("system"),
+    usagePercentages: z.enum(["used", "remaining"]).catch("used"),
+    showUsageInSidebar: z.boolean().catch(true),
     sendBehavior: z.enum(["interrupt", "steer", "queue"]).catch("steer"),
     sendShortcut: z.enum(["enter", "mod-enter"]).catch("enter"),
     serviceUrlBehavior: z.enum(["ask", "in-app", "external"]).catch("ask"),

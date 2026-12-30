@@ -125,13 +125,15 @@ const daemonTest = browserTest.extend<
 });
 
 const test = daemonTest.extend<{
+  e2eOnboardingCompleted: boolean;
   byspaceE2ESetup: void;
   outdatedDaemon: OutdatedDaemon;
   projectPickerFixture: TrackedProjectPickerFixture;
   withWorkspace: WithWorkspace;
 }>({
+  e2eOnboardingCompleted: [true, { option: true }],
   byspaceE2ESetup: [
-    async ({ page }, provide, testInfo) => {
+    async ({ page, e2eOnboardingCompleted }, provide, testInfo) => {
       const daemonPort = getE2EDaemonPort();
       const webPort = process.env.E2E_WEB_PORT;
       if (!webPort) {
@@ -179,7 +181,7 @@ const test = daemonTest.extend<{
       const createAgentPreferences = buildCreateAgentPreferences();
 
       await page.addInitScript(
-        ({ daemon, preferences, seedNonce: nonce, extraHostsKey }) => {
+        ({ daemon, preferences, seedNonce: nonce, extraHostsKey, onboardingCompleted }) => {
           // `addInitScript` runs on every navigation (including reloads). Some tests intentionally
           // override storage and reload; they can opt out of seeding for the *next* navigation by
           // setting this flag before the reload.
@@ -193,6 +195,9 @@ const test = daemonTest.extend<{
           }
 
           localStorage.setItem("@byspace:e2e", "1");
+          if (onboardingCompleted && !localStorage.getItem("@byspace:setup-completed")) {
+            localStorage.setItem("@byspace:setup-completed", new Date().toISOString());
+          }
           // Existing timeline specs inspect individual rows. Keep their Full fixture unless a spec selects its own display.
           if (!localStorage.getItem("@byspace:app-settings")) {
             localStorage.setItem(
@@ -215,6 +220,7 @@ const test = daemonTest.extend<{
           preferences: createAgentPreferences,
           seedNonce,
           extraHostsKey: EXTRA_HOSTS_KEY,
+          onboardingCompleted: e2eOnboardingCompleted,
         },
       );
 

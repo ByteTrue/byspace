@@ -709,12 +709,6 @@ export function AppearanceSection() {
     <div className="flex flex-col">
       <SettingsSection title={t("settings.appearance.theme.title")}>
         <ThemePicker value={settings.theme} onChange={handleThemeChange} />
-        <SettingsCard testID="appearance-terminal-card">
-          <TerminalAppearanceRow
-            value={settings.terminalAppearance}
-            onChange={handleTerminalAppearanceChange}
-          />
-        </SettingsCard>
       </SettingsSection>
 
       <SettingsSection title={t("settings.appearance.fonts.title")}>
@@ -777,6 +771,14 @@ export function AppearanceSection() {
         <div className="mt-4">
           <AppearancePreview overrides={previewOverrides} />
         </div>
+      </SettingsSection>
+      <SettingsSection>
+        <SettingsCard testID="appearance-terminal-card">
+          <TerminalAppearanceRow
+            value={settings.terminalAppearance}
+            onChange={handleTerminalAppearanceChange}
+          />
+        </SettingsCard>
       </SettingsSection>
     </div>
   );

@@ -162,7 +162,7 @@ test.describe("Settings — compact master-detail", () => {
 
   test("/settings renders only the sidebar list (no section content)", async ({ page }) => {
     await gotoAppShell(page);
-    await openCompactSettings(page, buildOpenProjectRoute());
+    await openCompactSettings(page, buildOpenProjectRoute(getServerId()));
 
     await expectSettingsSidebarSections(page, ["general", "notifications", "about"]);
     await expectCompactSettingsList(page);
@@ -174,7 +174,7 @@ test.describe("Settings — compact master-detail", () => {
 
   test("tapping a section pushes /settings/[section] and shows a back button", async ({ page }) => {
     await gotoAppShell(page);
-    await openCompactSettings(page, buildOpenProjectRoute());
+    await openCompactSettings(page, buildOpenProjectRoute(getServerId()));
 
     await openSettingsSection(page, "about");
     await expectAppRoute(page, buildSettingsSectionRoute("about"));
@@ -185,7 +185,7 @@ test.describe("Settings — compact master-detail", () => {
 
   test("back from a section detail returns to the /settings list", async ({ page }) => {
     await gotoAppShell(page);
-    await openCompactSettings(page, buildOpenProjectRoute());
+    await openCompactSettings(page, buildOpenProjectRoute(getServerId()));
 
     await openSettingsSection(page, "about");
     await expectAppRoute(page, buildSettingsSectionRoute("about"));
@@ -199,7 +199,7 @@ test.describe("Settings — compact master-detail", () => {
     page,
   }) => {
     await gotoAppShell(page);
-    await openCompactSettings(page, buildOpenProjectRoute());
+    await openCompactSettings(page, buildOpenProjectRoute(getServerId()));
 
     await openCompactSettingsHost(page);
     await expectSettingsBackButton(page);
@@ -208,7 +208,7 @@ test.describe("Settings — compact master-detail", () => {
 
   test("back from a host detail returns to the /settings list", async ({ page }) => {
     await gotoAppShell(page);
-    await openCompactSettings(page, buildOpenProjectRoute());
+    await openCompactSettings(page, buildOpenProjectRoute(getServerId()));
 
     await openCompactSettingsHost(page);
     await goBackInSettings(page);
@@ -251,7 +251,7 @@ test.describe("Settings — compact master-detail", () => {
       { serverId: secondaryServerId, label: secondaryHostLabel, endpoint },
     ]);
     await gotoAppShell(page);
-    await openCompactSettings(page, buildOpenProjectRoute());
+    await openCompactSettings(page, buildOpenProjectRoute(getServerId()));
 
     await selectSettingsHost(page, secondaryServerId);
 

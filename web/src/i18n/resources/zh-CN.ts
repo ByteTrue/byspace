@@ -1677,6 +1677,29 @@ export const zhCN: TranslationResources = {
     },
   },
   onboarding: {
+    setup: {
+      label: "设置",
+      description: "重新打开欢迎指南",
+      show: "显示",
+      counter: "第 {{current}} 步，共 {{total}} 步",
+      skip: "跳过设置",
+      next: "继续",
+      finish: "完成",
+      add: "添加项目",
+      appearance: { label: "外观", title: "欢迎使用 BySpace", description: "先选择界面外观" },
+      providers: {
+        label: "提供商",
+        title: "你的提供商",
+        description: "BySpace 运行本机已有的智能体命令行工具",
+      },
+      projects: { label: "项目", title: "添加你的项目", description: "选择智能体要使用的项目" },
+      orchestration: {
+        label: "编排",
+        title: "让智能体使用 BySpace",
+        description: "管理此主机上的智能体指令和技能",
+      },
+      mobile: { label: "移动端", title: "随时随地使用智能体", description: "将手机连接到此主机" },
+    },
     title: "欢迎使用 BySpace",
     subtitle: "连接你的电脑即可开始",
     actions: {
@@ -2611,6 +2634,12 @@ export const zhCN: TranslationResources = {
     dismiss: "关闭",
   },
   usage: {
+    sidebarSummary: "在侧边栏显示摘要",
+    sidebarSummaryHint: "置顶的用量窗口显示在侧边栏底部",
+    percentages: "百分比",
+    usedPercent: "已用",
+    remainingPercent: "剩余",
+
     unknown: "暂无上下文用量",
     pending: "正在等待上下文用量",
     title: "用量",

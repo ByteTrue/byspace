@@ -77,7 +77,7 @@ func TestProjectConfigRevision(t *testing.T) {
 	}
 }
 
-// Exercise the same user-visible editor read/edit/save contract as Paseo's
+// Exercise the editor read, edit and save contract with
 // raw-schema and BOM fixtures, without executing any configured script.
 func TestProjectConfigEditorRawRoundTrip(t *testing.T) {
 	srv := newIsolatedTestServer(t, t.TempDir())
@@ -206,4 +206,47 @@ func TestLateProjectConfigRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("")
+}
+
+// A browser can keep its editor open while the daemon restarts. Revisions
+// must still describe the file on disk, even for a previously missing file.
+func TestProjectSettingsAcrossDaemonRestart(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	gitInit(t, root)
+	call := func(t *testing.T, srv *Server, op string, revision, config any) map[string]any {
+		t.Helper()
+		sink := &recordingSink{}
+		srv.handleProjectConfig(t.Context(), sink, "project.config."+op+".request", request(t, map[string]any{
+			"requestId": op, "repoRoot": root, "expectedRevision": revision, "config": config,
+		}))
+		return decodeLastSessionPayload(t, sink, "project.config."+op+".response")
+	}
+	var original, saved any
+	draft := map[string]any{"worktree": map[string]any{"setup": "echo ready"}}
+	if !t.Run("save", func(t *testing.T) {
+		srv := newIsolatedTestServer(t, home)
+		before := call(t, srv, "read", nil, nil)
+		if before["ok"] != true {
+			t.Fatal(before)
+		}
+		original = before["revision"]
+		result := call(t, srv, "write", original, draft)
+		if result["ok"] != true || reflect.DeepEqual(result["revision"], original) {
+			t.Fatal(result)
+		}
+		saved = result["revision"]
+	}) {
+		return
+	}
+	t.Run("reopen", func(t *testing.T) {
+		srv := newIsolatedTestServer(t, home)
+		conflict := call(t, srv, "write", original, map[string]any{})
+		if conflict["ok"] != false || conflict["error"].(map[string]any)["code"] != "stale_project_config" {
+			t.Fatal(conflict)
+		}
+		current := call(t, srv, "read", nil, nil)
+		if current["ok"] != true || !reflect.DeepEqual(current["config"], draft) || !reflect.DeepEqual(current["revision"], saved) {
+			t.Fatal(current)
+		}
+	})
 }

@@ -9,6 +9,7 @@ import { useFocusEffect } from "@/platform/route-focus";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  X,
   ArrowUpRight,
   CircleAlert,
   MoreVertical,
@@ -680,10 +681,8 @@ function ProjectSettingsBody({
   }, [readQuery]);
 
   return (
-    <div role="main" className="flex flex-col gap-2 p-4">
-      {showBackToProjects ? <BackToProjectsButton onPress={onBackToProjects} /> : null}
-
-      <div className="mt-2 mb-4 flex flex-col gap-2">
+    <div role="main" className="flex flex-col gap-2">
+      <div className="mb-4 flex flex-col gap-2">
         <div className="flex flex-row items-center gap-3">
           <ProjectTitleIcon
             iconDataUri={projectIconDataUri}
@@ -692,7 +691,7 @@ function ProjectSettingsBody({
           />
           <span
             data-testid="project-settings-title"
-            className="shrink truncate text-sm leading-[normal] font-medium text-foreground"
+            className="shrink truncate text-[26px] leading-8 font-normal text-foreground"
           >
             {selectedHost.projectName}
           </span>
@@ -706,6 +705,18 @@ function ProjectSettingsBody({
           >
             <Pencil size={ICON_SIZE} />
           </Button>
+          {showBackToProjects ? (
+            <Button
+              data-testid="project-settings-back-link"
+              aria-label={t("settings.project.backToProjects")}
+              onClick={onBackToProjects}
+              variant="ghost"
+              size="icon-sm"
+              className="ml-auto text-muted-foreground"
+            >
+              <X />
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -721,10 +732,6 @@ function ProjectSettingsBody({
         snapshot={editSnapshot}
       />
 
-      {project.hostCount > 1 ? <DefaultHostSection project={project} /> : null}
-      <DefaultIsolationSection project={project} />
-      <DefaultBaseBranchSection project={project} />
-
       {renderContent({
         readQuery,
         loadedConfig,
@@ -739,6 +746,10 @@ function ProjectSettingsBody({
         onBackToProjects,
         showBackToProjects,
       })}
+
+      {project.hostCount > 1 ? <DefaultHostSection project={project} /> : null}
+      <DefaultIsolationSection project={project} />
+      <DefaultBaseBranchSection project={project} />
 
       {canRemoveProject && !readQuery.isLoading && !isHostGone ? (
         <div className="mt-6">
@@ -1196,13 +1207,6 @@ function ProjectConfigForm({
 
   return (
     <div className="flex flex-col">
-      <ProjectSetupAgentCard
-        connection={connection.agent}
-        hasConfig={revision !== null}
-        projectName={projectName}
-        selectedHost={selectedHost}
-      />
-
       <SettingsGroup
         title={t("settings.project.worktree.title")}
         info={t("settings.project.worktree.info")}
@@ -1356,6 +1360,14 @@ function ProjectConfigForm({
         </Button>
       </div>
 
+      <div className="mt-6">
+        <ProjectSetupAgentCard
+          connection={connection.agent}
+          hasConfig={revision !== null}
+          projectName={projectName}
+          selectedHost={selectedHost}
+        />
+      </div>
       {editingScript ? (
         <ScriptEditModal
           script={editingScript}

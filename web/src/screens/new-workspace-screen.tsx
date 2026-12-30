@@ -1,3 +1,4 @@
+import { LauncherSetup } from "@/settings/setup-guide";
 // Port of archive/expo-app:packages/app/src/screens/new-workspace-screen.tsx: same logic, DOM view.
 // Converted from the Expo file by archive/expo-app:web/scripts/port/new-workspace-screen.py; edit it directly.
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -3423,6 +3424,7 @@ export function NewWorkspaceScreen({
           </KeyboardTranslateView>
         </div>
       </div>
+      <LauncherSetup />
     </FileDropZone>
   );
 }

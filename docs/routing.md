@@ -42,7 +42,7 @@ The composer owns Host/Project selection, the No project option, Add project and
 Legacy `/open-project` and `/h/[serverId]/open-project` links redirect to `/new`, preserving any
 explicit Host scope. A removed Host falls back to the first saved Host; no saved Hosts means Welcome.
 The old tile page's bulk recent-folder review remains in source pending a product decision, but is no
-longer an entry screen in the PASEO-aligned flow. Add project's existing recommended directory
+longer an entry screen in the composer flow. Add project's existing recommended directory
 suggestions remain available.
 
 Restore the last workspace the user visited even when its Host is connecting or offline. The workspace screen owns that offline and loading state.

@@ -307,7 +307,6 @@ const RAW_BUTTON_EXEMPT = new Set([
   "web/src/provider-selection/model-browser.tsx",
   "web/src/screens/agent-list.tsx",
   "web/src/screens/open-project-screen.tsx",
-  "web/src/settings/settings-screen.tsx",
   "web/src/sidebar/meta-row.tsx",
 ]);
 

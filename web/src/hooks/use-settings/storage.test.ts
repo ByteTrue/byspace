@@ -239,6 +239,28 @@ describe("loadAppSettingsFromStorage", () => {
     expect(result.sidebarNavItems).toEqual([]);
   });
 
+  it("restores Usage display preferences and defaults malformed values", async () => {
+    const storage = createInMemoryKeyValueStorage({
+      [APP_SETTINGS_KEY]: JSON.stringify({
+        usagePercentages: "remaining",
+        showUsageInSidebar: false,
+      }),
+    });
+    const deps = makeDeps({ storage });
+    expect(await loadAppSettingsFromStorage(deps)).toMatchObject({
+      usagePercentages: "remaining",
+      showUsageInSidebar: false,
+    });
+    await storage.setItem(
+      APP_SETTINGS_KEY,
+      JSON.stringify({ usagePercentages: "other", showUsageInSidebar: "no" }),
+    );
+    expect(await loadAppSettingsFromStorage(deps)).toMatchObject({
+      usagePercentages: "used",
+      showUsageInSidebar: true,
+    });
+  });
+
   it("loads configured terminal scrollback lines from app settings", async () => {
     const deps = makeDeps({
       storage: createInMemoryKeyValueStorage({

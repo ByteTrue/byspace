@@ -1,3 +1,4 @@
+import { useAppSettings } from "@/hooks/use-settings";
 import { useState, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Gauge, RefreshCw } from "lucide-react";
@@ -60,10 +61,11 @@ function PinnedMeters({ state }: { state: UsageView }) {
 }
 
 export function SidebarUsage() {
+  const { settings } = useAppSettings();
   const hosts = useHosts();
   const active = useActiveWorkspaceSelection()?.serverId;
   const initial = hosts.find((host) => host.serverId === active) ?? hosts[0];
-  if (!initial) return null;
+  if (!initial || !settings.showUsageInSidebar) return null;
   return <UsageDialog key={initial.serverId} initial={initial.serverId} />;
 }
 
@@ -121,7 +123,7 @@ function UsageDialog({ initial }: { initial: string }) {
         >
           {refresh.isPending ? <Spinner /> : <RefreshCw />}
         </Button>
-        {hostChoice || state.sources.some(({ canShow }) => canShow) ? (
+        {state.connected ? (
           <UsageOptions serverId={serverId} state={state} hostChoice={hostChoice} />
         ) : null}
       </div>
