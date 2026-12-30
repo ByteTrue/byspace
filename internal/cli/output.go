@@ -23,7 +23,7 @@ const usage = `BySpace
   byspace terminal capture <id> [--start n] [--end n] [--ansi]
   byspace terminal send-keys <id> [--literal] <keys...>
   byspace terminal kill <id>
-  byspace provider login codex              Sign in with the installed Codex CLI
+  byspace provider login <id>               Sign in interactively with the installed CLI
   byspace usage [ls] [--agent <id>] [--refresh]
   byspace usage inspect <report-id> [--refresh]
     Usage is opt-in. Set daemon.usage.sources to a JSON array of source IDs

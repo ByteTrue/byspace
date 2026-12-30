@@ -230,7 +230,7 @@ func (a *access) sendAgent(p *peer, r agentRead, raw []byte) {
 			p.emit("send_agent_message_response", out)
 		}
 	}
-	if json.Unmarshal(raw, &m) != nil || strings.TrimSpace(m.Text) == "" && len(m.Images)+len(m.Attachments) == 0 || m.SourceAgentID != "" || m.ProviderSwitch != nil && (m.ActiveTurnBehavior != "queue" || !a.codexInstance(str(m.ProviderSwitch["provider"]))) {
+	if json.Unmarshal(raw, &m) != nil || strings.TrimSpace(m.Text) == "" && len(m.Images)+len(m.Attachments) == 0 || m.SourceAgentID != "" || m.ProviderSwitch != nil && (m.ActiveTurnBehavior != "queue" || !instanceName.MatchString(str(m.ProviderSwitch["provider"]))) {
 		reply("Unsupported message")
 		return
 	}

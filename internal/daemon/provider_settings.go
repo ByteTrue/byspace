@@ -1,0 +1,182 @@
+package daemon
+
+import (
+	"github.com/ByteTrue/byspace/internal/config"
+	"maps"
+	"slices"
+	"strings"
+)
+
+// Keep launch credentials and arbitrary runtime options off the public config.
+func (a *access) providerSettings() result {
+	out := result{}
+	for id, v := range a.sessions.instances {
+		cfg := object(v)
+		row := result{}
+		for _, k := range []string{"label", "description", "extends", "enabled", "order", "shownModels", "models", "additionalModels", "disallowedTools"} {
+			if value, ok := cfg[k]; ok {
+				row[k] = value
+			}
+		}
+		if cfg["byspaceTools"] != nil {
+			row["paseoTools"] = cfg["byspaceTools"]
+		}
+		out[id] = row
+	}
+	return out
+}
+
+func combineProvider(base, patch result) result {
+	out := result{}
+	maps.Copy(out, base)
+	for k, v := range patch {
+		if object(v) != nil && object(out[k]) != nil {
+			v = combineProvider(object(out[k]), object(v))
+		}
+		out[k] = v
+	}
+	return out
+}
+
+func stringList(v any) bool {
+	if array(v) == nil {
+		return false
+	}
+	for _, s := range array(v) {
+		if strings.TrimSpace(str(s)) == "" || strings.ContainsRune(str(s), 0) {
+			return false
+		}
+	}
+	return true
+}
+func validProviderPatch(id string, cfg result) bool {
+	if !instanceName.MatchString(id) || id == "acp" || id == "constructor" || id == "prototype" || cfg == nil {
+		return false
+	}
+	for k, v := range cfg {
+		switch k {
+		case "extends", "label", "description":
+			if _, ok := v.(string); !ok {
+				return false
+			}
+		case "enabled":
+			if _, ok := v.(bool); !ok {
+				return false
+			}
+		case "order":
+			if _, ok := v.(float64); !ok {
+				return false
+			}
+		case "disallowedTools", "shownModels", "command":
+			if !stringList(v) || k == "command" && len(array(v)) == 0 {
+				return false
+			}
+		case "models", "additionalModels":
+			if array(v) == nil {
+				return false
+			}
+			for _, x := range array(v) {
+				m := object(x)
+				if str(m["id"]) == "" || str(m["label"]) == "" {
+					return false
+				}
+			}
+		case "paseoTools":
+			if object(v) == nil {
+				return false
+			}
+			for key, value := range object(v) {
+				switch key {
+				case "enabled":
+					if _, ok := value.(bool); !ok {
+						return false
+					}
+				case "disabledTools":
+					if !stringList(value) {
+						return false
+					}
+				default:
+					return false
+				}
+			}
+		case "env", "params", "options", "instanceSettings":
+			if object(v) == nil {
+				return false
+			}
+			if k == "env" {
+				for key, item := range object(v) {
+					if _, ok := item.(string); !ok || key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(str(item), 0) {
+						return false
+					}
+				}
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+func (a *access) patchProviders(patch result) (result, error) {
+	for key := range patch {
+		if key != "providers" && key != "removeProviders" {
+			return nil, invalid
+		}
+	}
+	changes := object(patch["providers"])
+	if patch["providers"] != nil && changes == nil || patch["removeProviders"] != nil && !stringList(patch["removeProviders"]) {
+		return nil, invalid
+	}
+	var saved result
+	err := config.Edit(a.home, func(d config.Document) error {
+		prev, _ := d.Get("agents.providers")
+		saved = combineProvider(object(prev), nil)
+		for _, item := range array(patch["removeProviders"]) {
+			id := str(item)
+			if !instanceName.MatchString(id) || changes[id] != nil || registeredProvider(id) && !optionalProvider(id) {
+				return invalid
+			}
+			delete(saved, id)
+		}
+		for id, raw := range changes {
+			v := object(raw)
+			if !validProviderPatch(id, v) {
+				return invalid
+			}
+			if value, ok := v["paseoTools"]; ok {
+				v["byspaceTools"] = value
+				delete(v, "paseoTools")
+			}
+			cfg := combineProvider(object(saved[id]), v)
+			base := str(cfg["extends"])
+			if registeredProvider(id) {
+				if base != "" {
+					return invalid
+				}
+			} else if strings.TrimSpace(str(cfg["label"])) == "" || !registeredProvider(base) && base != "acp" || base == "acp" && len(array(cfg["command"])) == 0 {
+				return invalid
+			}
+			saved[id] = cfg
+		}
+		return d.Set("agents.providers", saved, false)
+	})
+	if err != nil {
+		return nil, err
+	}
+	live := a.relay.live
+	doc := maps.Clone(live.Current)
+	doc["agents"] = combineProvider(object(doc["agents"]), nil)
+	if err = doc.Set("agents.providers", saved, false); err != nil {
+		return nil, err
+	}
+	live.Current = doc
+	a.sessions.instances = saved
+	a.settings(live.ClientSettings())
+	return result{"config": a.clientSettings}, nil
+}
+
+func registeredProvider(id string) bool {
+	return slices.Contains([]string{"codex", "claude", "opencode", "pi", "omp"}, id) || slices.ContainsFunc(providerTools, func(t providerTool) bool { return t.id == id })
+}
+func optionalProvider(id string) bool {
+	return slices.ContainsFunc(providerTools, func(t providerTool) bool { return t.id == id && t.optional })
+}

@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
+
 	"strings"
 )
 
@@ -288,12 +288,12 @@ func (a *access) createFrame(p *peer, raw []byte) bool {
 		finish("", "", "")
 		return true
 	}
-	if !a.codexInstance(in.Config.Provider) {
-		finish("agent", "provider_unavailable", "Unsupported provider")
+	if _, e = a.providerLaunch(in.Config.Provider); e != nil {
+		finish("agent", "provider_unavailable", e.Error())
 		return true
 	}
-	if _, e = exec.LookPath("codex"); e != nil {
-		finish("agent", "provider_unavailable", "Codex CLI not found. Install Codex and run byspace provider login codex.")
+	if mode := in.Config.ModeID; a.codexInstance(in.Config.Provider) && mode != "" && mode != "auto" && mode != "read-only" {
+		finish("agent", "provider_options_invalid", "Unsupported Codex approval mode")
 		return true
 	}
 	if e = in.validate(); e != nil {

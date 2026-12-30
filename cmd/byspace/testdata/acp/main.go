@@ -1,0 +1,122 @@
+// Isolated protocol peer. No actual tool execution, network or credentials.
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+type obj = map[string]any
+
+func main() {
+	name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
+	if name == "copilot" && (len(os.Args) == 1 || os.Args[1] == "update") {
+		if os.Getenv("HOME") == "" || os.Getenv("HOME") != os.Getenv("USERPROFILE") {
+			os.Exit(10)
+		}
+		if len(os.Args) == 1 {
+			os.Stdout.WriteString("local login\n")
+		}
+		return
+	}
+	if name == "muse" {
+		serveMuse()
+		return
+	}
+	expect := map[string]string{"copilot": "--acp", "agy": "acp", "vibe-acp": "", "fx": "acp", "goose": "acp", "hoplite": "acp", "hermes": "acp", "approved": "acp"}
+	if strings.Join(os.Args[1:], " ") != expect[name] || os.Getenv("HOME") == "" {
+		os.Exit(2)
+	}
+	enc, dec := json.NewEncoder(os.Stdout), json.NewDecoder(os.Stdin)
+	send := func(v obj) { v["jsonrpc"] = "2.0"; enc.Encode(v) }
+	var prompt any
+	resumed := false
+	respond := func(text string) {
+		send(obj{"method": "session/update", "params": obj{"sessionId": "private-session", "update": obj{"sessionUpdate": "agent_message_chunk", "content": obj{"type": "text", "text": text}}}})
+		send(obj{"id": prompt, "result": obj{"stopReason": "end_turn"}})
+	}
+	for {
+		var m obj
+		if dec.Decode(&m) != nil {
+			return
+		}
+		if m["jsonrpc"] != "2.0" {
+			os.Exit(3)
+		}
+		p, _ := m["params"].(obj)
+		out := obj{}
+		switch m["method"] {
+		case "initialize":
+			if p["protocolVersion"] != float64(1) {
+				os.Exit(4)
+			}
+			out = obj{"protocolVersion": 1, "agentCapabilities": obj{"sessionCapabilities": obj{"list": obj{}}, "loadSession": true, "promptCapabilities": obj{"image": true}}}
+		case "session/list":
+			out = obj{"sessions": []obj{{"sessionId": "past", "title": "Old", "cwd": p["cwd"], "updatedAt": "2026-05-01T10:00:00Z"}, {"sessionId": "unlisted", "title": "Other workspace", "cwd": "other", "updatedAt": "2026-05-01T10:00:00Z"}}}
+		case "session/new", "session/load":
+			if p["sessionId"] == "past" {
+				for _, name := range []string{"user_message_chunk", "agent_message_chunk"} {
+					send(obj{"method": "session/update", "params": obj{"sessionId": "past", "update": obj{"sessionUpdate": name, "content": obj{"type": "text", "text": name}}}})
+				}
+				break
+			}
+			if cwd, _ := os.Getwd(); cwd != p["cwd"] {
+				os.Exit(5)
+			}
+			if m["method"] == "session/load" {
+				if p["sessionId"] != "private-session" {
+					os.Exit(6)
+				}
+				resumed = true
+			} else {
+				out["sessionId"] = "private-session"
+			}
+			out["configOptions"] = []obj{{"id": "model", "category": "model", "type": "select", "currentValue": "fast", "options": []obj{{"value": "fast", "name": "Fast"}}}}
+		case "session/set_config_option":
+			if p["configId"] != "model" || p["value"] != "fast" {
+				os.Exit(7)
+			}
+		case "session/prompt":
+			prompt = m["id"]
+			text := p["prompt"].([]any)[0].(obj)["text"]
+			switch text {
+			case "describe":
+				image := p["prompt"].([]any)[1].(obj)
+				if image["type"] != "image" || image["mimeType"] != "image/png" || image["data"] == nil {
+					os.Exit(11)
+				}
+				send(obj{"method": "session/update", "params": obj{"sessionId": "private-session", "update": obj{"sessionUpdate": "available_commands_update", "availableCommands": []obj{{"name": "help", "description": "Help"}}}}})
+				send(obj{"method": "session/update", "params": obj{"sessionId": "private-session", "update": obj{"sessionUpdate": "tool_call", "toolCallId": "look", "title": "Look", "status": "in_progress"}}})
+				send(obj{"method": "session/update", "params": obj{"sessionId": "private-session", "update": obj{"sessionUpdate": "tool_call_update", "toolCallId": "look", "status": "completed"}}})
+				respond("Image received")
+			case "exit":
+				os.Exit(20)
+			case "hold":
+				continue
+			case "permission":
+				send(obj{"id": 41, "method": "session/request_permission", "params": obj{"sessionId": "private-session", "toolCall": obj{"toolCallId": "tool-id", "title": "Review"}, "options": []obj{{"optionId": "yes", "kind": "allow_once", "name": "Yes"}, {"optionId": "never", "kind": "reject_once", "name": "No"}}}})
+			default:
+				if resumed {
+					respond("Resumed")
+				} else {
+					respond("Hello")
+				}
+			}
+			continue
+		case "session/cancel":
+			send(obj{"id": prompt, "result": obj{"stopReason": "cancelled"}})
+			continue
+		case nil:
+			if m["id"] != float64(41) || m["result"].(obj)["outcome"].(obj)["optionId"] != "never" {
+				os.Exit(8)
+			}
+			respond("Denied")
+			continue
+		default:
+			os.Exit(9)
+		}
+		send(obj{"id": m["id"], "result": out})
+	}
+}

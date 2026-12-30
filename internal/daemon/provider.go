@@ -16,18 +16,18 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 		return false
 	}
 	switch r.Type {
-	case "list_available_providers_request", "get_providers_snapshot_request", "refresh_providers_snapshot_request", "list_provider_models_request", "list_provider_modes_request", "list_provider_features_request", "provider.controls.list.request", "provider.installation.inspect.request", "provider.installation.check_updates.request", "provider_diagnostic_request":
+	case "list_available_providers_request", "get_providers_snapshot_request", "refresh_providers_snapshot_request", "list_provider_models_request", "list_provider_modes_request", "list_provider_features_request", "provider.controls.list.request", "provider.installation.inspect.request", "provider.installation.check_updates.request", "provider_diagnostic_request", "provider.installation.update.subscribe.request", "provider.installation.update.request":
 	default:
 		return false
 	}
-	if !a.caller(p).can("daemon.read") || r.Provider != "" && !a.codexInstance(r.Provider) {
+	if !a.caller(p).can("daemon.read") {
 		p.emit("rpc_error", result{"requestId": r.RequestID, "requestType": r.Type, "code": "permission_denied", "error": "Provider unavailable"})
 		return true
 	}
 	_, err := exec.LookPath("codex")
-	status, installed, reason := "ready", "installed", ""
+	status, reason := "ready", ""
 	if err != nil {
-		status, installed, reason = "unavailable", "not_installed", "Codex CLI not found. Install Codex and run byspace provider login codex."
+		status, reason = "unavailable", "Codex CLI not found. Install Codex and run byspace provider login codex."
 	}
 	now := nowISO()
 	entry := result{"provider": "codex", "label": "Codex", "enabled": true, "source": "builtin", "status": status, "fetchedAt": now, "signInCommand": "byspace provider login codex"}
@@ -35,21 +35,41 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 	if reason != "" {
 		entry["error"] = reason
 	}
-	out := result{"requestId": r.RequestID, "provider": "codex", "fetchedAt": now, "error": nullable(reason)}
+
 	deliver := func(models []result, discoveryErr error) {
 		if discoveryErr != nil {
 			entry["error"], entry["status"] = discoveryErr.Error(), "error"
-			out["error"] = discoveryErr.Error()
+			models = a.sessions.models.entries
 		} else if models != nil {
 			entry["models"] = models
 		}
+		entries := a.instanceEntries(entry, models, r.Cwd)
+		selected := entry
+		if r.Provider != "" {
+			selected = nil
+			for _, row := range entries {
+				if row["provider"] == r.Provider {
+					selected = row
+					break
+				}
+			}
+			if selected == nil {
+				p.emit("rpc_error", result{"requestId": r.RequestID, "requestType": r.Type, "code": "provider_unavailable", "error": "Unknown provider"})
+				return
+			}
+		}
+		out := result{"requestId": r.RequestID, "provider": selected["provider"], "fetchedAt": now, "error": selected["error"]}
 		switch r.Type {
 		case "list_provider_models_request":
-			out["models"] = models
+			if selected["models"] != nil {
+				out["models"] = selected["models"]
+			}
 		case "list_provider_modes_request":
-			out["modes"] = codexModes
+			if selected["modes"] != nil {
+				out["modes"] = selected["modes"]
+			}
 		case "get_providers_snapshot_request", "refresh_providers_snapshot_request":
-			out = result{"entries": a.instanceEntries(entry, models), "generatedAt": now}
+			out = result{"entries": entries, "generatedAt": now}
 			if r.Cwd != "" {
 				out["cwd"] = r.Cwd
 			}
@@ -58,15 +78,34 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 				out = result{"acknowledged": true}
 			}
 		case "list_available_providers_request":
-			out = result{"providers": []result{{"provider": "codex", "available": err == nil, "error": nullable(reason)}}, "error": nil, "fetchedAt": now}
+			available := []result{}
+			for _, row := range entries {
+				available = append(available, result{"provider": row["provider"], "available": row["status"] == "ready" && row["enabled"] == true, "error": row["error"]})
+			}
+			out = result{"providers": available, "error": nil, "fetchedAt": now}
 		case "provider.installation.inspect.request":
-			out["installation"] = result{"inspection": result{"status": installed}, "installUrl": codexInstallURL, "updateUrl": codexInstallURL, "canUpdate": false}
-			out["error"] = nil
+			url := codexInstallURL
+			if tool, _, ok := a.resolveTool(r.Provider); ok {
+				url = tool.install
+			}
+			out["installation"], out["error"] = nil, nil
+			if url != "" {
+				installed := "installed"
+				if selected["status"] == "unavailable" {
+					installed = "not_installed"
+				}
+				out["installation"] = result{"inspection": result{"status": installed}, "installUrl": url, "updateUrl": url, "canUpdate": installed == "installed" && a.canUpdateTool(p, r.Provider)}
+			}
+		case "provider.installation.update.subscribe.request":
+			out["update"], out["error"] = a.sessions.updates[r.Provider], nil
+			p.subscribe(out, "provider-update/"+r.Provider)
+		case "provider.installation.update.request":
+			a.updateTool(p, r.Provider, out)
 		case "provider.installation.check_updates.request":
-			out["updateCheck"] = result{"status": "unknown", "message": "Check for updates in Codex CLI"}
+			out["updateCheck"] = result{"status": "unknown", "message": "Check for updates in " + str(selected["label"]) + " CLI"}
 			out["error"] = nil
 		case "provider_diagnostic_request":
-			out["diagnostic"] = status + " " + reason
+			out["diagnostic"] = strings.TrimSpace(str(selected["status"]) + " " + str(selected["error"]))
 		case "list_provider_features_request":
 			out["features"] = []result{}
 		case "provider.controls.list.request":
@@ -75,7 +114,7 @@ func (a *access) providerFrame(p *peer, raw []byte) bool {
 		out["requestId"] = r.RequestID
 		p.emit(strings.TrimSuffix(r.Type, "request")+"response", out)
 	}
-	if err == nil && (r.Type == "get_providers_snapshot_request" || r.Type == "list_provider_models_request" || r.Type == "refresh_providers_snapshot_request") {
+	if err == nil && a.codexInstance("codex") && (r.Provider == "" || a.codexInstance(r.Provider)) && (r.Type == "get_providers_snapshot_request" || r.Type == "list_provider_models_request" || r.Type == "refresh_providers_snapshot_request") {
 		a.discoverModels(p, r.Type == "refresh_providers_snapshot_request", deliver)
 	} else {
 		deliver(nil, nil)

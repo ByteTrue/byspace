@@ -3,13 +3,16 @@ package daemon
 import (
 	"context"
 	"errors"
+	"maps"
 	"regexp"
 	"strings"
 	"sync"
 )
 
 type agentSessions struct {
+	updates   map[string]result
 	instances result
+	catalogs  map[string]toolCatalog
 	waiting   map[string]chan struct{}
 	models    modelCatalog
 	running   map[string]*agentRun
@@ -59,13 +62,14 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		return
 	}
 	provider := str(run.agent["provider"])
-	dir, e := a.codexDir(provider)
+	launch, e := a.providerLaunch(provider)
 	if e != nil {
 		ready(e)
 		return
 	}
 	ctx, cancel := context.WithCancel(a.sessions.ctx)
 	run.cancel = cancel
+	initial := maps.Clone(run.agent)
 	a.sessions.running[id] = run
 	a.sessions.group.Add(1)
 	go func() {
@@ -98,11 +102,15 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			}
 			run.replies = nil
 		}
-		proc, err := startCodex(ctx, dir, str(run.agent["cwd"]), false)
+		proc, err := launch(ctx, str(run.agent["cwd"]))
 		var thread string
 		if err == nil {
 			defer proc.close()
-			thread, err = proc.thread(run.agent)
+			if proc.protocol == "" {
+				thread, err = proc.thread(run.agent)
+			} else {
+				thread, err = proc.openTool(initial)
+			}
 		}
 		a.mu.Lock()
 		run.client = proc
@@ -111,6 +119,12 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			done(errors.New("Workspace archived"))
 			a.mu.Unlock()
 			return
+		}
+		if err == nil && proc.protocol != "" {
+			for _, key := range []string{"currentModeId", "availableModes", "capabilities", "model"} {
+				s[key] = initial[key]
+			}
+			a.rememberCatalog(provider, str(s["cwd"]), proc.catalog)
 		}
 		if err == nil && !register && s["persistence"] == nil {
 			s["persistence"] = result{"provider": provider, "sessionId": thread}
@@ -147,7 +161,12 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 		if s["thinkingOptionId"] != nil {
 			input["effort"] = s["thinkingOptionId"]
 		}
-		out, e := proc.request("turn/start", input, nil)
+		var out result
+		if proc.protocol == "" {
+			out, e = proc.request("turn/start", input, nil)
+		} else {
+			out, e = proc.promptTool(thread, input)
+		}
 		a.mu.Lock()
 		if run.disposed {
 			done(errors.New("Workspace archived"))
@@ -213,9 +232,6 @@ func (in *agentInput) validate() error {
 	}
 	if !agentUUID.MatchString(in.AgentID) || in.Internal || in.Background || len(in.Config.McpServers) > 0 || len(in.Env) > 0 || len(in.Config.ToolPolicy) > 0 || len(in.Config.ProviderOptions) > 0 {
 		return errors.New("Unsupported Codex session options")
-	}
-	if mode := in.Config.ModeID; mode != "" && mode != "auto" && mode != "read-only" {
-		return errors.New("Unsupported Codex approval mode")
 	}
 	if strings.ContainsRune(in.Config.Model, 0) {
 		return errors.New("Invalid model")

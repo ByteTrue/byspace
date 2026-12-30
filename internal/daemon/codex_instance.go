@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"path/filepath"
@@ -17,7 +18,7 @@ var instanceName = regexp.MustCompile("^[a-z][a-z0-9-]*$")
 // workflow. Never silently use the default account in place of an override.
 func (a *access) codexInstance(id string) bool {
 	v := object(a.sessions.instances[id])
-	if id != "codex" && (!instanceName.MatchString(id) || v["extends"] != "codex" || slices.Contains([]string{"claude", "copilot", "opencode", "pi", "omp"}, id)) {
+	if id != "codex" && (!instanceName.MatchString(id) || v["extends"] != "codex" || registeredProvider(id)) {
 		return false
 	}
 	if v["enabled"] == false {
@@ -49,49 +50,71 @@ func (a *access) codexDir(id string) (string, error) {
 	dir := filepath.Join(root, id)
 	return dir, local.Prepare(dir)
 }
-func (a *access) instanceEntries(base result, models []result) []result {
+func (a *access) instanceEntries(base result, models []result, cwd string) []result {
 	entries := []result{}
-	if a.codexInstance("codex") {
-		entries = append(entries, base)
-	}
-	for _, id := range slices.Sorted(maps.Keys(a.sessions.instances)) {
-		if id == "codex" || !a.codexInstance(id) {
+	parent := object(a.sessions.instances["codex"])
+	for _, id := range append([]string{"codex"}, slices.Sorted(maps.Keys(a.sessions.instances))...) {
+		cfg := object(a.sessions.instances[id])
+		if id == "codex" && len(entries) > 0 || id != "codex" && (registeredProvider(id) || cfg["extends"] != "codex" || !instanceName.MatchString(id)) {
 			continue
 		}
-		cfg := object(a.sessions.instances[id])
 		item := maps.Clone(base)
-		item["provider"], item["extends"], item["source"], item["label"] = id, "codex", "custom", id
-		delete(item, "signInCommand")
+		item["enabled"] = cfg["enabled"] != false
+		if id != "codex" {
+			item["provider"], item["extends"], item["source"], item["label"] = id, "codex", "custom", id
+			delete(item, "signInCommand")
+		}
 		if label := str(cfg["label"]); label != "" {
 			item["label"] = label
 		}
-		choices := []result{}
-		defs := cfg["models"]
-		if defs == nil {
-			defs = object(a.sessions.instances["codex"])["models"]
+		if cfg["shownModels"] != nil {
+			item["shownModels"] = cfg["shownModels"]
 		}
-		if defs == nil {
-			choices = slices.Clone(models)
+		if !a.codexInstance(id) {
+			item["status"], item["error"] = "unavailable", "Disabled or unsupported Codex configuration"
 		}
-		for _, v := range append(slices.Clone(array(defs)), array(cfg["additionalModels"])...) {
-			if model := object(v); model != nil {
-				choices = append(choices, model)
+		if choices := catalogModels(id, combineProvider(parent, cfg), models); choices != nil {
+			item["models"] = choices
+		}
+		entries = append(entries, item)
+	}
+	entries = append(entries, a.toolEntries(cwd)...)
+	order := func(row result) (float64, bool) {
+		v, ok := object(a.sessions.instances[str(row["provider"])])["order"].(float64)
+		return v, ok
+	}
+	slices.SortStableFunc(entries, func(x, y result) int {
+		l, ok := order(x)
+		r, other := order(y)
+		if ok && !other {
+			return -1
+		}
+		if other && !ok {
+			return 1
+		}
+		return cmp.Compare(l, r)
+	})
+	for i, row := range entries {
+		if _, ok := order(row); ok || row["extends"] == nil {
+			continue
+		}
+		for j := 0; j < i; j++ {
+			if entries[j]["provider"] == row["extends"] {
+				j++
+				for j < i && entries[j]["extends"] == row["extends"] {
+					j++
+				}
+				copy(entries[j+1:i+1], entries[j:i])
+				entries[j] = row
+				break
 			}
 		}
-		adjusted := []result{}
-		for _, v := range choices {
-			model := maps.Clone(v)
-			model["provider"] = id
-			adjusted = append(adjusted, model)
-		}
-		item["models"] = adjusted
-		entries = append(entries, item)
 	}
 	return entries
 }
 func (a *access) switchInstance(s, target result) error {
 	id := str(target["provider"])
-	if _, e := a.codexDir(id); e != nil {
+	if _, e := a.providerLaunch(id); e != nil {
 		return e
 	}
 	if id == s["provider"] {
@@ -99,6 +122,21 @@ func (a *access) switchInstance(s, target result) error {
 	}
 	old, model, thread := s["provider"], s["model"], object(s["persistence"])["sessionId"]
 	s["provider"], s["model"], s["thinkingOptionId"], s["persistence"] = id, nil, nil, nil
+	s["currentModeId"], s["availableModes"] = "auto", codexModes
+	if !a.codexInstance(id) {
+		s["currentModeId"], s["availableModes"] = nil, []result{}
+		for _, entry := range a.toolEntries(str(s["cwd"])) {
+			if entry["provider"] == id {
+				s["currentModeId"] = entry["defaultModeId"]
+				if entry["modes"] != nil {
+					s["availableModes"] = entry["modes"]
+				}
+				break
+			}
+		}
+	}
+	s["capabilities"] = result{"supportsRewindConversation": a.codexInstance(id), "supportsStreaming": true, "supportsSessionPersistence": true, "supportsDynamicModes": !a.codexInstance(id), "supportsMcpServers": false, "supportsReasoningStream": true, "supportsToolInvocations": true}
+	delete(s, "providerCommands")
 	delete(s, "lastUsage")
 	delete(s, "lastSettledTurnId")
 	if e := applySettings(s, target); e != nil {

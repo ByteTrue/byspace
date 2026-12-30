@@ -209,6 +209,9 @@ func (c relayChange) apply(d config.Document) error {
 }
 
 func (a *access) changeRelay(p *peer, c relayChange, patch bool) (result, error) {
+	if patch && (c.Config["providers"] != nil || c.Config["removeProviders"] != nil) {
+		return a.patchProviders(c.Config)
+	}
 	if patch {
 		relay, _ := c.Config["relay"].(map[string]any)
 		enabled, ok := relay["enabled"].(bool)

@@ -49,8 +49,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	opt, err := parse(args)
 	var out result
-	if err == nil && opt.cmd == "provider" && slices.Equal(opt.args, []string{"login", "codex"}) {
-		return daemon.LoginCodex(ctx, opt.home, stdout, stderr)
+	if err == nil && opt.cmd == "provider" && len(opt.args) == 2 && opt.args[0] == "login" && opt.host == "" {
+		return daemon.LoginProvider(ctx, opt.home, opt.args[1], stdout, stderr)
 	}
 	if err == nil {
 		out, err = run(ctx, opt, stdout)

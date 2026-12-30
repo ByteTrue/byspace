@@ -86,6 +86,8 @@ func (a *access) serverInfo(p *peer) result {
 			"usageSources":      true,
 			"creationLifecycle": true, "agentRequestReceipts": true, "workspaceRequestReceipts": true,
 			"providersSnapshot": true, "providersSnapshotCwd": true, "providerInstallation": true,
+			"fxProvider": true, "gooseProvider": true, "hermesProvider": true, "hopliteProvider": true,
+			"providerOrder": true, "providerInstances": true, "providerRemoval": true, "providerShownModels": true,
 			"checkoutWorktreeList": true, "workspaceArchiveList": true, "workspaceArchiveUndo": true, "workspaceRecovery": true, "workspaceArchiveWarnings": true,
 			"directorySync": true, "workspaceLabels": true, "workspaceMultiplicity": true, "projectlessWorkspaces": true, "workspacePinning": true,
 			"projectGithubClone": true, "stableProjectIdentity": true, "projectAdd": true, "projectList": true, "projectCreateDirectory": true,
@@ -130,6 +132,7 @@ func (a *access) notifyInfo(p *peer) {
 }
 
 func (a *access) settings(next result) {
+	next["providers"] = a.providerSettings()
 	if reflect.DeepEqual(a.clientSettings, next) {
 		return
 	}

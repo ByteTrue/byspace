@@ -31,8 +31,25 @@ func (r *agentRun) controlTurn(text string, done func(string)) {
 	}
 	r.client.next++
 	c := &turnControl{id: fmt.Sprint(r.client.next), steer: text != "", done: done}
+	frame := result{"method": method, "params": params, "id": r.client.next}
+	if r.client.protocol == "MSP" {
+		params["sessionId"], params["commandId"] = params["threadId"], museCommandID()
+		delete(params, "threadId")
+		if text != "" {
+			frame["method"] = "turn/start"
+			params["ifBusy"], params["displayText"] = "steer", text
+			delete(params, "expectedTurnId")
+		}
+	}
+	if r.client.protocol == "ACP" {
+		if text != "" {
+			done("ACP does not support steering")
+			return
+		}
+		frame = result{"method": "session/cancel", "params": result{"sessionId": params["threadId"]}}
+	}
 	select {
-	case r.client.send <- result{"method": method, "params": params, "id": r.client.next}:
+	case r.client.send <- frame:
 	default:
 		done("Provider unavailable")
 		return

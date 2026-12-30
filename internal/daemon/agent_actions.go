@@ -3,7 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
-	"os/exec"
+
 	"strings"
 )
 
@@ -16,10 +16,14 @@ func applySettings(s, v result) error {
 		return errors.New("Unsupported provider options")
 	}
 	if mode, ok := v["modeId"]; ok {
-		if mode == nil {
+		if object(s["capabilities"])["supportsDynamicModes"] == true {
+			if mode != nil && str(mode) == "" {
+				return errors.New("Invalid provider mode")
+			}
+		} else if mode == nil {
 			mode = "auto"
 		}
-		if mode != "auto" && mode != "read-only" {
+		if object(s["capabilities"])["supportsDynamicModes"] != true && mode != "auto" && mode != "read-only" {
 			return errors.New("Unsupported Codex approval mode")
 		}
 		s["currentModeId"] = mode
@@ -89,12 +93,12 @@ func (a *access) agentAction(p *peer, r agentRead, raw []byte, batch func(result
 			return
 		}
 		if switchProvider {
-			if !a.codexInstance(str(v["provider"])) || v["text"] != nil {
+			if v["text"] != nil {
 				reply(nil, "Unsupported provider switch")
 				return
 			}
-			if _, e = exec.LookPath("codex"); e != nil {
-				reply(nil, "Codex not installed")
+			if _, e = a.providerLaunch(str(v["provider"])); e != nil {
+				reply(nil, e.Error())
 				return
 			}
 		}
