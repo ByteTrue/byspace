@@ -8,9 +8,6 @@
     "url": "git+https://github.com/getpaseo/paseo.git",
     "directory": "packages/cli"
   },
-  "bin": {
-    "paseo": "bin/paseo"
-  },
   "files": [
     "bin",
     "dist",
