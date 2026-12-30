@@ -413,7 +413,7 @@ func LoadTimelineFromJSONL(filePath string) ([]TimelineEntry, error) {
 			Seq:       seq,
 			TurnID:    currentTurnID,
 			Timestamp: ts,
-			Item:      item,
+			Item:      sdk.LimitTimelineItemContent(item),
 		})
 		return len(entries) - 1
 	}
@@ -565,6 +565,7 @@ func LoadTimelineFromJSONL(filePath string) ([]TimelineEntry, error) {
 					entries[idx].Item.Error = nil
 				}
 				entries[idx].Item.Detail = BuildToolCallDetail(toolName, toolArgsByID[callID], msg)
+				entries[idx].Item = sdk.LimitTimelineItemContent(entries[idx].Item)
 			}
 		}
 	}

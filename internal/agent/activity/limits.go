@@ -2,7 +2,8 @@ package activity
 
 import (
 	"encoding/json"
-	"unicode/utf8"
+
+	"github.com/ByteTrue/byspace/internal/agent/sdk"
 )
 
 // Limits on what a timeline item may carry.
@@ -12,7 +13,7 @@ import (
 // on every timeline fetch. Without a cap, one `cat` of a 5 MB file multiplies by client count.
 const (
 	// ToolCallContentMaxLength bounds shell output, plain text, and failed-shell error content.
-	ToolCallContentMaxLength = 64 * 1024
+	ToolCallContentMaxLength = sdk.ToolCallContentMaxLength
 	// PluginTimelineDataMaxBytes bounds a plugin's free-form data payload.
 	PluginTimelineDataMaxBytes = 64 * 1024
 )
@@ -57,18 +58,7 @@ func (*oversizedError) Error() string {
 	return "plugin timeline item data exceeds the size limit"
 }
 
-// LimitTimelineItemContent caps the fields of a tool call item that can be arbitrarily large.
-//
-// Three fields, each with its own reason for existing:
-//
-//   - A failed shell call's error content is the command's stderr, which is where a failing build
-//     puts everything.
-//   - A plain_text detail is a label the tool chose; a tool that pastes a file into it would
-//     otherwise send the file.
-//   - A shell call's output is the command's stdout, the common case and the largest one.
-//
-// Truncating rather than dropping: unlike `details`, these are strings whose prefix is the useful
-// part, and the user is looking at them.
+// LimitTimelineItemContent applies the shared projection to a map-shaped tool call.
 func LimitTimelineItemContent(item map[string]any) map[string]any {
 	if item["type"] != "tool_call" {
 		return item
@@ -77,64 +67,13 @@ func LimitTimelineItemContent(item map[string]any) map[string]any {
 	if !ok {
 		return item
 	}
-
-	// A failed shell call carries its stderr in error.content.
-	if detail["type"] == "shell" && item["status"] == "failed" {
-		if record, ok := item["error"].(map[string]any); ok {
-			if content, ok := record["content"].(string); ok && len(content) > ToolCallContentMaxLength {
-				trimmed := *recordCopy(record)
-				trimmed["content"] = truncateRunes(content, ToolCallContentMaxLength)
-				item["error"] = trimmed
-			}
-		}
-	}
-
-	// A plain_text detail's text is a label; a tool can put anything there.
-	if detail["type"] == "plain_text" {
-		if text, ok := detail["text"].(string); ok && len(text) > ToolCallContentMaxLength {
-			replaced := *detailCopy(detail)
-			replaced["text"] = truncateRunes(text, ToolCallContentMaxLength)
-			item["detail"] = replaced
-		}
-	}
-
-	// A shell call's output is the command's stdout.
-	if detail["type"] == "shell" {
-		if output, ok := detail["output"].(string); ok && len(output) > ToolCallContentMaxLength {
-			replaced := *detailCopy(detail)
-			replaced["output"] = truncateRunes(output, ToolCallContentMaxLength)
-			item["detail"] = replaced
-		}
+	status, _ := item["status"].(string)
+	limited := sdk.LimitTimelineItemContent(sdk.TimelineItem{
+		Type: "tool_call", Status: status, Detail: detail, Error: item["error"],
+	})
+	item["detail"] = limited.Detail
+	if _, exists := item["error"]; exists {
+		item["error"] = limited.Error
 	}
 	return item
-}
-
-// recordCopy copies a map so the original is not mutated.
-func recordCopy(source map[string]any) *map[string]any {
-	copied := make(map[string]any, len(source))
-	for key, value := range source {
-		copied[key] = value
-	}
-	return &copied
-}
-
-// detailCopy copies a detail map so the original is not mutated.
-func detailCopy(source map[string]any) *map[string]any {
-	return recordCopy(source)
-}
-
-// truncateRunes cuts a string to at most n bytes without splitting a character.
-//
-// Byte slicing a UTF-8 string produces a replacement character at the boundary, which shows up as
-// mojibake in the terminal card. The limit is a byte budget because that is what the wire cares
-// about, so the cut walks back to the previous rune boundary.
-func truncateRunes(text string, limit int) string {
-	if len(text) <= limit {
-		return text
-	}
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(text[cut]) {
-		cut--
-	}
-	return text[:cut]
 }

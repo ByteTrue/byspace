@@ -3546,11 +3546,15 @@ func (s *Server) registerAgentSession(rec store.AgentRecord, sess providers.Mana
 			// Streamed deltas arrive here already merged, one frame per window, by the session that
 			// numbered them (sdk.StreamFrames): merging here, after the seq was taken, broke the seq
 			// continuity every client checks.
+			wireItem := ev["item"]
+			if item, ok := wireItem.(sdk.TimelineItem); ok {
+				wireItem = sdk.LimitTimelineItemContent(item)
+			}
 			event := map[string]any{
 				"type":     "timeline",
 				"provider": rec.Provider,
 				"turnId":   turnID,
-				"item":     ev["item"],
+				"item":     wireItem,
 			}
 			// Optional wire fields must be absent, not null: the client schema rejects null.
 			if replace, ok := ev["replace"].(bool); ok {
