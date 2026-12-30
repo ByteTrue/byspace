@@ -66,7 +66,7 @@ func (a *access) settleWatches() {
 		s := nodes[w.subscriber]
 		target := nodes[w.target]
 		account := a.data.account(w.owner)
-		if account == nil || !account.can("workspace.read") || !account.can("workspace.write") || s["archivedAt"] != nil || !a.activeWorkspace(s) {
+		if account == nil || !(&agentRun{a: a, owner: *account, agent: s}).permitsTool("subscribe_agent") {
 			a.db.Exec("DELETE FROM agent_watches WHERE subscriber=? AND target=?", w.subscriber, w.target)
 			continue
 		}
@@ -95,7 +95,8 @@ func (a *access) settleWatches() {
 					msg += "\n\n" + string([]rune(last)[:min(4000, len([]rune(last)))])
 				}
 			}
-			if a.commitAgent(s, result{"type": "notification", "level": "info", "message": msg}, false) != nil {
+			w.pending, w.notice = pending, reason
+			if a.commitAgent(s, result{"type": "notification", "level": "info", "message": msg, "watchDelivery": w}, false) != nil {
 				continue
 			}
 		}
@@ -158,11 +159,7 @@ func (a *access) archiveChildren(parent result) error {
 			}
 		}
 		if detach {
-			for k := range labels {
-				if k == parentAgentLabel || k == parentHostLabel || strings.HasPrefix(k, openTabPrefix) {
-					delete(labels, k)
-				}
-			}
+			clearParent(labels)
 			if run := a.sessions.running[id]; run != nil {
 				run.agent["labels"] = labels
 			}
@@ -188,4 +185,12 @@ func (a *access) archiveChildren(parent result) error {
 		}
 	}
 	return nil
+}
+
+func clearParent(labels result) {
+	for k := range labels {
+		if k == parentAgentLabel || k == parentHostLabel || strings.HasPrefix(k, openTabPrefix) {
+			delete(labels, k)
+		}
+	}
 }

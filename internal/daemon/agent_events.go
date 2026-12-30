@@ -85,6 +85,11 @@ func (r *agentRun) accept(m codexMessage) bool {
 	case "item/started", "item/completed":
 		v := object(p["item"])
 		switch v["type"] {
+		case "collabAgentToolCall":
+			item = r.observeChildren(v)
+			if item == nil {
+				return false
+			}
 		case "agentMessage":
 			if m.Method == "item/started" || r.streamed[str(v["id"])] || str(v["text"]) == "" {
 				return false
@@ -193,6 +198,9 @@ func (r *agentRun) ask(m codexMessage) bool {
 		if !sessionTools[name].valid(object(p["arguments"])) {
 			return r.toolReply(m, nil, "Invalid tool arguments")
 		}
+	}
+	if m.Method == "item/tool/call" {
+		key = newAgentID()
 	}
 	if key == "" {
 		key = str(p["itemId"])

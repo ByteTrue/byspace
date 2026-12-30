@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const agentSchema = subscriptionSchema + rewindSchema + `
+const agentSchema = providerChildrenSchema + subscriptionSchema + rewindSchema + `
  CREATE TABLE IF NOT EXISTS queue_heads(agent TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,head INTEGER,held INTEGER);
  CREATE TABLE IF NOT EXISTS queue_messages(agent TEXT REFERENCES agents(id) ON DELETE CASCADE,message TEXT,owner TEXT,body BLOB,state TEXT,created TEXT,seq INTEGER,PRIMARY KEY(agent,message));
  CREATE INDEX IF NOT EXISTS active_queue ON queue_messages(agent,seq) WHERE state IN ('queued','dispatching');
@@ -36,7 +36,7 @@ func agentSnapshot(in *agentInput, ws result) result {
 		chars := []rune(strings.Join(strings.Fields(first), " "))
 		title = strings.TrimSpace(string(chars[:min(60, len(chars))]))
 	}
-	return result{"id": in.AgentID, "provider": in.Config.Provider, "model": nullable(in.Config.Model), "thinkingOptionId": nullable(in.Config.ThinkingOptionID), "title": nullable(title), "currentModeId": mode, "availableModes": codexModes, "pendingPermissions": []result{}, "workspaceId": ws["id"], "cwd": ws["workspaceDirectory"], "status": "idle", "createdAt": now, "updatedAt": now, "lastUserMessageAt": nil, "persistence": nil, "labels": in.Labels, "capabilities": result{"supportsRewindConversation": true, "supportsStreaming": true, "supportsSessionPersistence": true, "supportsDynamicModes": false, "supportsMcpServers": false, "supportsReasoningStream": true, "supportsToolInvocations": true}}
+	return result{"background": in.Background, "id": in.AgentID, "provider": in.Config.Provider, "model": nullable(in.Config.Model), "thinkingOptionId": nullable(in.Config.ThinkingOptionID), "title": nullable(title), "currentModeId": mode, "availableModes": codexModes, "pendingPermissions": []result{}, "workspaceId": ws["id"], "cwd": ws["workspaceDirectory"], "status": "idle", "createdAt": now, "updatedAt": now, "lastUserMessageAt": nil, "persistence": nil, "labels": in.Labels, "capabilities": result{"supportsRewindConversation": true, "supportsStreaming": true, "supportsSessionPersistence": true, "supportsDynamicModes": false, "supportsMcpServers": false, "supportsReasoningStream": true, "supportsToolInvocations": true}}
 }
 
 func (a *access) loadAgent(id string) (result, error) {
@@ -109,6 +109,13 @@ func (a *access) persistAgent(s, item result, register bool, retireFrom int, imp
 	}
 	var entry result
 	if item != nil {
+		// Settle the durable watch in the same transaction as its notification.
+		if delivery, ok := item["watchDelivery"].(watch); ok {
+			delete(item, "watchDelivery")
+			if _, e = tx.Exec("UPDATE agent_watches SET pending=?,notice=? WHERE subscriber=? AND target=?", delivery.pending, delivery.notice, delivery.subscriber, delivery.target); e != nil {
+				return e
+			}
+		}
 		if item["type"] == "user_message" {
 			content := item["text"]
 			if item["receipt"] != nil {
@@ -150,10 +157,10 @@ func (a *access) persistAgent(s, item result, register bool, retireFrom int, imp
 	}
 	var bucket int
 	var recent sql.NullString
-	if e = tx.QueryRow(`SELECT max(CASE WHEN json_array_length(snapshot,'$.pendingPermissions')>0 THEN 4
+	if e = tx.QueryRow(`SELECT coalesce(max(CASE WHEN json_array_length(snapshot,'$.pendingPermissions')>0 THEN 4
  WHEN json_extract(snapshot,'$.attentionReason')='error' THEN 3
  WHEN json_extract(snapshot,'$.status')='running' OR json_extract(snapshot,'$.waitingOn')>0 THEN 2
- WHEN json_extract(snapshot,'$.attentionReason')='finished' THEN 1 ELSE 0 END),max(json_extract(snapshot,'$.lastUserMessageAt')) FROM agents WHERE workspace=?`, s["workspaceId"]).Scan(&bucket, &recent); e != nil {
+ WHEN json_extract(snapshot,'$.attentionReason')='finished' THEN 1 ELSE 0 END),0),max(json_extract(snapshot,'$.lastUserMessageAt')) FROM agents WHERE workspace=? AND coalesce(json_extract(snapshot,'$.background'),0)=0`, s["workspaceId"]).Scan(&bucket, &recent); e != nil {
 		return e
 	}
 	state := []string{"done", "attention", "running", "failed", "needs_input"}[bucket]
@@ -179,7 +186,10 @@ func (a *access) persistAgent(s, item result, register bool, retireFrom int, imp
 			continue
 		}
 		for sub, topic := range p.subscriptions {
-			if topic == "agents" {
+			if topic == "agents" && (s["background"] == true || w["background"] == true) {
+				continue
+			}
+			if topic == "agents" || topic == "agents.all" {
 				if s["archivedAt"] != nil {
 					p.emit("agent_update", result{"subscriptionId": sub, "kind": "remove", "agentId": s["id"], "generation": d.generation, "seq": seq})
 					continue
@@ -246,9 +256,9 @@ type agentRead struct {
 		AfterSeq   int
 	}
 	Filter struct {
-		WorkspaceID, Cwd                                string
-		ArchivedOnly, IncludeArchived, ExcludeSubagents bool
-		Query                                           string
+		WorkspaceID, Cwd                                                   string
+		ArchivedOnly, IncludeArchived, ExcludeSubagents, IncludeBackground bool
+		Query                                                              string
 	}
 }
 

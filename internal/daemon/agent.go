@@ -153,13 +153,35 @@ func (a *access) runAgent(run *agentRun, register bool, ready func(error)) {
 			}
 		}
 		a.mu.Unlock()
+		if status, e := proc.userCommand(thread, run.text, run.delegated); status != "" || e != nil {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			if run.disposed {
+				done(errors.New("Agent archived"))
+				return
+			}
+			if e == nil {
+				s["status"], s["requiresAttention"], s["attentionReason"] = "idle", false, nil
+				e = a.commitAgent(s, result{"type": "assistant_message", "text": status}, false)
+			}
+			if e != nil {
+				run.fail(e.Error())
+			}
+			delete(a.sessions.running, id)
+			done(e)
+			if e == nil {
+				a.drain(id)
+			}
+			a.settleWatches()
+			return
+		}
 		input := result{"threadId": thread, "input": promptBlocks(run.text, run.attachments)}
 		if s["thinkingOptionId"] != nil {
 			input["effort"] = s["thinkingOptionId"]
 		}
 		out, e := proc.request("turn/start", input, nil)
 		a.mu.Lock()
-		if run.disposed || run.authorized != nil && !run.authorized() {
+		if run.disposed {
 			done(errors.New("Delegation or workspace no longer available"))
 			a.mu.Unlock()
 			return
@@ -221,7 +243,7 @@ func (in *agentInput) validate() error {
 	if len([]rune(strings.TrimSpace(in.Config.Title))) > 200 {
 		return errors.New("Agent title exceeds 200 characters")
 	}
-	if !agentUUID.MatchString(in.AgentID) || in.Internal || in.Background || len(in.Config.McpServers) > 0 || len(in.Env) > 0 || len(in.Config.ToolPolicy) > 0 || len(in.Config.ProviderOptions) > 0 {
+	if !agentUUID.MatchString(in.AgentID) || in.Internal || len(in.Config.McpServers) > 0 || len(in.Env) > 0 || len(in.Config.ToolPolicy) > 0 || len(in.Config.ProviderOptions) > 0 {
 		return errors.New("Unsupported Codex session options")
 	}
 	if mode := in.Config.ModeID; mode != "" && mode != "auto" && mode != "read-only" {

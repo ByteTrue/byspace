@@ -78,6 +78,31 @@ func (a *access) agentAction(p *peer, r agentRead, raw []byte, batch func(result
 		reply(nil, "Agent not found")
 		return
 	}
+	if r.Type == "agent.detach.request" {
+		labels := object(s["labels"])
+		if parent := str(labels[parentAgentLabel]); parent != "" {
+			if _, e = a.db.Exec("DELETE FROM agent_watches WHERE subscriber=? AND target=? AND bound=1", parent, id); e != nil {
+				reply(nil, "Could not detach")
+				return
+			}
+			clearParent(labels)
+			if e = a.commitAgent(s, nil, false); e != nil {
+				reply(nil, "Could not detach")
+				return
+			}
+			if active := a.sessions.running[id]; active != nil {
+				active.agent["labels"] = labels
+			}
+			if current, e := a.loadAgent(parent); e == nil {
+				current["waitingOn"] = waitingCount(object(current["backgroundWork"])["count"])
+				current["localWaitingOn"] = current["waitingOn"]
+				a.commitAgent(current, nil, false)
+			}
+			a.settleWatches()
+		}
+		reply(s, "")
+		return
+	}
 	if archive {
 		if a.hold(id, true) != nil {
 			reply(nil, "Could not hold queue")
@@ -161,6 +186,15 @@ func (a *access) agentAction(p *peer, r agentRead, raw []byte, batch func(result
 			s["title"] = nullable(strings.TrimSpace(name))
 		}
 		if labels := object(v["labels"]); labels != nil {
+			for _, key := range []string{parentAgentLabel, parentHostLabel} {
+				if labels[key] != nil && labels[key] != object(s["labels"])[key] {
+					reply(nil, "Parent is managed by delegation")
+					return
+				}
+				if v := object(s["labels"])[key]; v != nil {
+					labels[key] = v
+				}
+			}
 			s["labels"] = labels
 		}
 	}
@@ -208,7 +242,7 @@ func (a *access) deleteAgent(id string) error {
 			continue
 		}
 		for sub, topic := range p.subscriptions {
-			if topic == "agents" {
+			if topic == "agents" || topic == "agents.all" {
 				p.emit("agent_update", result{"subscriptionId": sub, "kind": "remove", "agentId": id, "generation": gen, "seq": seq})
 			}
 		}

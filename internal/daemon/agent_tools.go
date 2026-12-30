@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -12,6 +13,8 @@ type sessionTool struct {
 }
 
 var sessionTools = map[string]sessionTool{
+	"list_workspaces":          {"Find existing workspaces on this host.", nil, []string{"query", "projectId", "limit", "includeBackground"}},
+	"list_agents":              {"Find existing agents on this host.", nil, []string{"query", "workspaceId", "limit", "includeBackground", "includeArchived"}},
 	"list_profiles":            {"List configured launch profiles and their notes.", nil, nil},
 	"create_agent":             {"Delegate to a read-only agent in this or another approved workspace. Use provider/model.", []string{"provider", "initialPrompt"}, []string{"workspaceId", "title", "settings", "detached", "subscribe", "background"}},
 	"get_agent_status":         {"Inspect one local agent.", []string{"agentId"}, nil},
@@ -23,7 +26,9 @@ var sessionTools = map[string]sessionTool{
 
 func toolArgument(key string) result {
 	switch key {
-	case "subscribe", "background", "detached":
+	case "limit":
+		return result{"type": "integer", "minimum": 1, "maximum": 100}
+	case "subscribe", "background", "detached", "includeBackground", "includeArchived":
 		return result{"type": "boolean"}
 	case "settings":
 		return result{"type": "object", "properties": result{"modeId": result{"type": "string", "enum": []string{"read-only"}}, "systemPrompt": result{"type": "string"}, "thinkingOptionId": result{"type": "string"}}, "additionalProperties": false}
@@ -52,6 +57,11 @@ func (t sessionTool) valid(args result) bool {
 			return false
 		}
 		switch toolArgument(k)["type"] {
+		case "integer":
+			n, ok := v.(float64)
+			if !ok || n < 1 || n > 100 || n != float64(int(n)) {
+				return false
+			}
 		case "string":
 			if str(v) == "" || len(str(v)) > 64000 {
 				return false
@@ -79,7 +89,7 @@ func (r *agentRun) permitsTool(name string) bool {
 	}
 	a := r.a
 	active := a.data.account(r.owner.ID)
-	if active == nil || r.disposed || r.agent["archivedAt"] != nil || !a.activeWorkspace(r.agent) {
+	if !a.codexInstance(str(r.agent["provider"])) || active == nil || r.disposed || r.agent["archivedAt"] != nil || !a.activeWorkspace(r.agent) {
 		return false
 	}
 	for _, permission := range []string{"daemon.read", "workspace.read", "workspace.write"} {
@@ -138,7 +148,8 @@ func (r *agentRun) launchOptions() result {
 	}
 	r.allowed = map[string]bool{}
 	tools := []result{}
-	for name, t := range sessionTools {
+	for _, name := range slices.Sorted(maps.Keys(sessionTools)) {
+		t := sessionTools[name]
 		if r.permitsTool(name) {
 			r.allowed[name] = true
 			tools = append(tools, result{"type": "function", "name": name, "description": t.description, "inputSchema": t.schema()})

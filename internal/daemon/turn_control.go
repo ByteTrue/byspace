@@ -91,6 +91,16 @@ func (a *access) dispatchPrompt(id, owner string, m prompt, done func(string)) {
 		return
 	}
 
+	// Delivery can be much later than approval. A provider switch, archive,
+	// mode change or policy revocation must leave the original item held.
+	if m.SourceAgentID != "" {
+		source, err := a.loadAgent(m.SourceAgentID)
+		origin := agentRun{a: a, owner: *acct, agent: source}
+		if err != nil || !origin.permitsTool("send_agent_prompt") || s["currentModeId"] != "read-only" || s["provider"] != source["provider"] || m.ProviderSwitch != nil || m.ActiveTurnBehavior != "queue" {
+			done("Delegation no longer allowed")
+			return
+		}
+	}
 	if !a.attachmentsAvailable(m.Attachments, owner, m.Device, str(s["workspaceId"])) {
 		done("Invalid attachment")
 		return

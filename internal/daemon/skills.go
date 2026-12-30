@@ -82,7 +82,7 @@ func (a *access) skillFrame(p *peer, raw []byte) bool {
 	perm := "daemon.manage"
 	switch op {
 	case "list_commands_request":
-		perm = "workspace.read"
+		perm = "daemon.read"
 	case "get_status":
 		perm = "daemon.read"
 	case "save_selection", "uninstall", "import_legacy_selection", "reconcile":
@@ -93,7 +93,7 @@ func (a *access) skillFrame(p *peer, raw []byte) bool {
 		p.emit("rpc_error", result{"requestId": req.RequestID, "requestType": req.Type, "code": reason, "error": reason})
 		return true
 	}
-	if !a.caller(p).can(perm) {
+	if !a.caller(p).can(perm) || op == "list_commands_request" && !a.caller(p).can("workspace.read") {
 		return fail("permission_denied")
 	}
 	out := a.skillStatus()
@@ -107,21 +107,33 @@ func (a *access) skillFrame(p *peer, raw []byte) bool {
 	}
 	switch op {
 	case "list_commands_request":
+		var session result
 		provider := str(req.DraftConfig["provider"])
 		if req.DraftConfig == nil {
 			s, e := a.loadAgent(req.AgentID)
 			if e != nil || !a.activeWorkspace(s) {
 				return fail("agent_not_found")
 			}
+			session = s
 			provider = str(s["provider"])
 		}
 		commands := []result{}
+		for _, raw := range array(session["providerCommands"]) {
+			if command := object(raw); command != nil {
+				commands = append(commands, command)
+			}
+		}
 		if a.codexInstance(provider) {
+			commands = append(commands, command("compact", "Summarize conversation to prevent hitting the context limit", "", "command"))
 			for _, n := range out["installed"].([]string) {
 				commands = append(commands, result{"name": n, "kind": "skill", "description": skillInstructions[n], "argumentHint": ""})
 			}
 		}
 		out = result{"agentId": req.AgentID, "commands": commands, "error": nil}
+		if session != nil && a.codexInstance(provider) {
+			a.sessionCommands(p, session, out)
+			return true
+		}
 	case "import_legacy_selection":
 		if _, ok := skillNames(req.Selection); !ok {
 			return fail("invalid_selection")

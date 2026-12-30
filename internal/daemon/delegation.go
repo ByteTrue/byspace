@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 )
 
@@ -29,6 +30,12 @@ func (r *agentRun) approvedTool(m codexMessage) bool {
 	a := r.a
 	id := str(r.agent["id"])
 	switch name {
+	case "list_agents", "list_workspaces":
+		out, e := a.discoverAgents(name, args)
+		if e != nil {
+			return r.toolReply(m, nil, "Directory unavailable")
+		}
+		return r.toolReply(m, out, "")
 	case "list_profiles":
 		profiles := array(a.clientSettings["agentProfiles"])
 		if profiles == nil {
@@ -178,4 +185,67 @@ func waitingCount(value any) int {
 		return n
 	}
 	return 0
+}
+
+// Use the same local directory projections as the clients. Do not disclose
+// provider credentials, device labels, raw configuration or prompt bodies.
+func (a *access) discoverAgents(name string, args result) (result, error) {
+	limit := 20
+	if n, ok := args["limit"].(float64); ok {
+		limit = int(n)
+	}
+	var list result
+	var e error
+	key := "agents"
+	if name == "list_agents" {
+		q := agentRead{Search: str(args["query"])}
+		q.Filter.WorkspaceID = str(args["workspaceId"])
+		q.Filter.IncludeArchived = args["includeArchived"] == true
+		q.Filter.IncludeBackground = args["includeBackground"] == true
+		q.Page.Limit = limit
+		list, e = a.agentList(q)
+	} else {
+		key = "workspaces"
+		q := directoryRequest{Type: "fetch_workspaces_request", Filter: workspaceFilter{Query: str(args["query"]), ProjectID: str(args["projectId"]), IncludeBackground: args["includeBackground"] == true}}
+		q.Page.Limit = limit
+		list, e = a.directory(nil, q)
+	}
+	if e != nil {
+		return nil, e
+	}
+	items := []result{}
+	for _, entry := range list["entries"].([]result) {
+		var item result
+		if key == "agents" {
+			s := object(entry["agent"])
+			provider := str(s["provider"])
+			if model := str(s["model"]); model != "" {
+				provider += "/" + model
+			}
+			item = result{"agentId": s["id"], "title": str(s["title"]), "provider": provider, "status": s["status"], "workspaceId": s["workspaceId"], "cwd": s["cwd"], "updatedAt": s["updatedAt"]}
+			if n := waitingCount(s["waitingOn"]); n > 0 {
+				item["waitingOn"] = n
+			}
+			if s["archivedAt"] != nil {
+				item["archivedAt"] = s["archivedAt"]
+			}
+			if s["background"] == true {
+				item["background"] = true
+			}
+		} else {
+			isolation := "local"
+			if entry["workspaceKind"] == "worktree" {
+				isolation = "worktree"
+			} else if entry["workspaceDirectory"] == filepath.Join(a.home, "workspaces", str(entry["id"])) {
+				isolation = "managed"
+			}
+			item = result{"workspaceId": entry["id"], "projectId": entry["projectId"], "project": entry["projectDisplayName"], "name": entry["name"], "cwd": entry["workspaceDirectory"], "isolation": isolation, "updatedAt": entry["activityAt"]}
+			if entry["background"] == true {
+				item["background"] = true
+			}
+		}
+		items = append(items, item)
+	}
+	page := object(list["pageInfo"])
+	return result{key: items, "totalCount": page["totalCount"], "hasMore": page["hasMore"]}, nil
 }

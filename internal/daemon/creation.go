@@ -296,6 +296,10 @@ func (a *access) createFrame(p *peer, raw []byte) bool {
 		finish("agent", "provider_unavailable", "Codex CLI not found. Install Codex and run byspace provider login codex.")
 		return true
 	}
+	if in.Labels[parentAgentLabel] != "" || in.Labels[parentHostLabel] != "" {
+		finish("agent", "invalid_request", "Parent is managed by delegation")
+		return true
+	}
 	if e = in.validate(); e != nil {
 		finish("agent", "provider_options_invalid", e.Error())
 		return true
