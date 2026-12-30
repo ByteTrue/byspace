@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -351,10 +352,44 @@ func (pr giteaWritePR) ready() bool {
 	return !pr.Draft && title != "" && !strings.HasPrefix(title, "wip:") && !strings.HasPrefix(title, "draft:") && !strings.HasPrefix(title, "[wip]") && boolOrFalse(pr.Mergeable)
 }
 
+// tea api --include writes HTTP headers to stderr and can exit zero even
+// on HTTP errors. Require one status line and keep diagnostics private.
+func (c giteaCheckout) apiStatus(ctx context.Context, args ...string) (string, int, error) {
+	args = append([]string{"api", "--login", c.login, "--include"}, args...)
+	body, headers, err := runForgeCLIWithStderr(ctx, forgeCommandTimeout, "tea", c.cwd, args...)
+	line, rest, _ := strings.Cut(strings.TrimSpace(headers), "\n")
+	fields := strings.Fields(line)
+	if len(fields) < 2 || len(fields[1]) != 3 || strings.Contains("\n"+rest, "\nHTTP/") {
+		return body, 0, err
+	}
+	if _, _, ok := http.ParseHTTPVersion(fields[0]); !ok {
+		return body, 0, err
+	}
+	code, _ := strconv.Atoi(fields[1])
+	return body, code, err
+}
+
+// The release handlers in Gitea 1.24–1.27 pass head_commit_id to the
+// merge service and only schedule if requested. Newer handlers may enqueue
+// even a direct POST. Verify the selected login and CLI before any write.
+var directGiteaVersion = regexp.MustCompile(`^1\.2[4-7]\.(0|[1-9][0-9]*)$`)
+
+func (c giteaCheckout) supportsDirectMerge(ctx context.Context) bool {
+	if strings.Contains(c.site, "forgejo") || c.site == "https://codeberg.org" {
+		return false
+	}
+	body, status, err := c.apiStatus(ctx, "version")
+	var server struct{ Version string }
+	return err == nil && status == http.StatusOK && json.Unmarshal([]byte(body), &server) == nil && directGiteaVersion.MatchString(server.Version)
+}
+
 func mergeGiteaPR(ctx context.Context, cwd, method string) error {
 	c, err := readGiteaCheckout(ctx, cwd, "")
 	if err != nil {
 		return err
+	}
+	if !c.supportsDirectMerge(ctx) {
+		return errors.New("direct merge unavailable: verify tea api --include support and a stable Gitea 1.24–1.27 server")
 	}
 	if !c.origin.Permissions.Push {
 		return errors.New("Gitea merge permission unavailable")
@@ -383,12 +418,23 @@ func mergeGiteaPR(ctx context.Context, cwd, method string) error {
 	if err := c.checkHead(ctx); err != nil {
 		return err
 	}
-	_, err = runTea(ctx, cwd, "pr", "merge", strconv.Itoa(pr.Number), "--login", c.login, "--repo", c.origin.FullName, "--style", method)
-	if err != nil {
-		result, lookupErr := c.detail(ctx, pr.Number)
-		if lookupErr != nil || result.Base.Ref != pr.Base.Ref || result.State != "closed" || !boolOrFalse(result.Merged) {
-			return errors.New("Gitea merge unconfirmed; refresh the pull request and check permissions")
-		}
+	body, status, err := c.apiStatus(ctx, "--method", "POST", "-f", "do="+method, "-f", "head_commit_id="+c.sha,
+		"-F", "force_merge=false", "-F", "merge_when_checks_succeed=false", "-F", "delete_branch_after_merge=false",
+		"repos/"+c.origin.FullName+"/pulls/"+strconv.Itoa(pr.Number)+"/merge")
+	if status == http.StatusConflict {
+		return errors.New("Gitea merge conflict (HTTP 409): refresh the pull request and review the current head")
 	}
-	return nil
+	if status == http.StatusOK && body == "" && err == nil {
+		return nil
+	}
+	if status != 0 && status != http.StatusOK {
+		return errors.New("Gitea direct merge unavailable (HTTP " + strconv.Itoa(status) + "). Refresh the pull request and check permissions")
+	}
+	// A lost response can follow a successful write. Reconcile by number,
+	// repository, base and reviewed SHA without issuing another POST.
+	result, lookupErr := c.detail(ctx, pr.Number)
+	if lookupErr == nil && result.Base.Ref == pr.Base.Ref && result.State == "closed" && boolOrFalse(result.Merged) {
+		return nil
+	}
+	return errors.New("Gitea direct merge unconfirmed. Refresh the pull request before retrying")
 }

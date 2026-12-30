@@ -106,16 +106,61 @@ func TestCheckoutGiteaMutation(t *testing.T) {
 			t.Fatalf("duplicate create: %s %v", calls, err)
 		}
 	})
-	const merge = "pr merge 42 --login work --repo org/app --style "
+	const probe = "api --login work --include version"
+	const ok = "HTTP/2.0 200 OK\nContent-Type: application/json\n\n"
+	const server = `{"version":"1.24.7"}`
+	merge := func(method string) string {
+		return "api --login work --include --method POST -f do=" + method + " -f head_commit_id=" + sha +
+			" -F force_merge=false -F merge_when_checks_succeed=false -F delete_branch_after_merge=false repos/org/app/pulls/42/merge"
+	}
+	for _, tc := range []struct{ name, header, body string }{
+		{"unsupported CLI", "", ""},
+		{"unknown server", ok, `{"version":"1.28.0"}`},
+		{"development server", ok, `{"version":"1.27.0+dev"}`},
+		{"missing version status", "", server},
+		{"rejected probe", "HTTP/1.1 403 Forbidden", server},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := forgefixture.Install(t, "tea", append(rules,
+				forgefixture.Rule{Args: probe, Stdout: tc.body, Stderr: tc.header},
+				forgefixture.Rule{Args: list, Stdout: "[" + pr + "]"},
+				forgefixture.Rule{Args: pulls + "/42", Stdout: pr}))
+			got := request(t, "merge", "merge")
+			calls, err := os.ReadFile(log)
+			if err != nil || got["success"] != false || !strings.Contains(fmt.Sprint(got["error"]), "direct merge unavailable") || strings.Contains(string(calls), "POST") || strings.Contains(string(calls), "pr merge") {
+				t.Fatalf("unsupported merge: %+v calls=%s", got, calls)
+			}
+		})
+	}
+	rules = append(rules, forgefixture.Rule{Args: probe, Stdout: server, Stderr: ok})
+	for _, tc := range []struct{ name, header string }{
+		{"conflict despite CLI success", "HTTP/1.1 409 Conflict"},
+		{"forbidden despite CLI success", "HTTP/2.0 403 Forbidden"},
+		{"scheduled response", "HTTP/1.1 201 Created"},
+		{"missing HTTP status", ""},
+		{"conflicting HTTP status", ok + "HTTP/1.1 409 Conflict"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := forgefixture.Install(t, "tea", append(rules,
+				forgefixture.Rule{Args: list, Stdout: "[" + pr + "]"},
+				forgefixture.Rule{Args: pulls + "/42", Stdout: pr},
+				forgefixture.Rule{Args: merge("merge"), Stderr: tc.header}))
+			got := request(t, "merge", "merge")
+			calls, err := os.ReadFile(log)
+			if err != nil || got["success"] != false || got["error"] == nil || strings.Count(string(calls), "POST") != 1 || strings.Contains(string(calls), "pr merge") {
+				t.Fatalf("unexpected merge: %+v calls=%s", got, calls)
+			}
+		})
+	}
 	for _, method := range []string{"merge", "squash", "rebase"} {
 		t.Run(method, func(t *testing.T) {
 			log := forgefixture.Install(t, "tea", append(rules,
 				forgefixture.Rule{Args: list, Stdout: "[" + pr + "]"},
 				forgefixture.Rule{Args: pulls + "/42", Stdout: pr},
-				forgefixture.Rule{Args: merge + method}))
+				forgefixture.Rule{Args: merge(method), Stderr: ok}))
 			got := request(t, "merge", method)
 			calls, err := os.ReadFile(log)
-			if got["success"] != true || err != nil || strings.Count(string(calls), merge+method) != 1 {
+			if got["success"] != true || err != nil || strings.Count(string(calls), merge(method)) != 1 {
 				t.Fatalf("merge: %+v calls=%s", got, calls)
 			}
 		})
@@ -142,17 +187,17 @@ func TestCheckoutGiteaMutation(t *testing.T) {
 			log := forgefixture.Install(t, "tea", fixtures)
 			got := request(t, "merge", "squash")
 			calls, err := os.ReadFile(log)
-			if err != nil || got["error"] == nil || got["success"] != false || strings.Contains(string(calls), "pr merge") {
+			if err != nil || got["error"] == nil || got["success"] != false || strings.Contains(string(calls), "pr merge") || strings.Contains(string(calls), "POST") {
 				t.Fatalf("unsafe merge: %+v calls=%s", got, calls)
 			}
 		})
 	}
 	t.Run("lost merge reply", func(t *testing.T) {
 		merged := strings.NewReplacer(`"merged":false`, `"merged":true`, `"state":"open"`, `"state":"closed"`).Replace(pr)
-		log := forgefixture.Install(t, "tea", append(rules, forgefixture.Rule{Args: list, Stdout: "[" + pr + "]"}, forgefixture.Rule{Args: pulls + "/42", Stdout: pr, ThirdStdout: merged}, forgefixture.Rule{Args: merge + "rebase", Exit: 1}))
+		log := forgefixture.Install(t, "tea", append(rules, forgefixture.Rule{Args: list, Stdout: "[" + pr + "]"}, forgefixture.Rule{Args: pulls + "/42", Stdout: pr, ThirdStdout: merged}, forgefixture.Rule{Args: merge("rebase"), Exit: 1}))
 		got := request(t, "merge", "rebase")
 		calls, err := os.ReadFile(log)
-		if err != nil || got["success"] != true || strings.Count(string(calls), "pr merge") != 1 {
+		if err != nil || got["success"] != true || strings.Count(string(calls), "POST") != 1 || strings.Contains(string(calls), "pr merge") {
 			t.Fatalf("reconciliation: %+v calls=%s", got, calls)
 		}
 	})
