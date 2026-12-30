@@ -1,8 +1,8 @@
 {
-  "name": "paseo",
+  "name": "byspace",
   "version": "0.23.2",
   "private": true,
-  "description": "Paseo: voice-controlled development environment for local AI coding agents",
+  "description": "BySpace: voice-controlled development environment for local AI coding agents",
   "keywords": [
     "development",
     "mcp",
@@ -10,7 +10,7 @@
     "voice",
     "voice-assistant"
   ],
-  "homepage": "https://paseo.sh",
+  "homepage": "https://github.com/ByteTrue/byspace",
   "license": "Apache-2.0",
   "author": {
     "name": "Mohamed Boudra",
@@ -18,7 +18,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/getpaseo/paseo.git"
+    "url": "https://github.com/ByteTrue/byspace.git"
   },
   "workspaces": [
     "plugins",
@@ -38,20 +38,17 @@
     "packages/cli"
   ],
   "scripts": {
-    "dev": "npm run dev:server",
-    "dev:win": "powershell ./scripts/dev.ps1",
-    "dev:server": "cross-env PASEO_LISTEN=127.0.0.1:6768 ./scripts/dev-daemon.sh",
-    "dev:server:watch": "npm run dev --workspace=@getpaseo/server -- --watch-dependencies",
-    "dev:server:raw": "npm run dev --workspace=@getpaseo/server",
-    "dev:app": "cross-env BYSPACE_LISTEN=127.0.0.1:6868 EXPO_PORT=8081 ./scripts/dev-app.sh",
+    "dev": "node scripts/byspace-dev.mjs web",
+    "dev:win": "node scripts/byspace-dev.mjs web",
+    "dev:server": "node scripts/byspace-dev.mjs web",
+    "dev:app": "node scripts/byspace-dev.mjs web",
     "dev:android": "npm run dev:android --workspace=@byspace/app",
     "dev:ios": "npm run dev:ios --workspace=@byspace/app",
     "test:e2e:mobile": "./scripts/test-mobile-agent-device.sh",
     "test:e2e:composer-keyboard:android": "./packages/app/e2e/mobile/composer-keyboard/android.sh",
-    "dev:website": "npm run dev --workspace=@getpaseo/website",
     "postinstall": "node scripts/postinstall-patches.mjs",
     "prepare": "lefthook install --force",
-    "build": "npm run build --workspaces --if-present",
+    "build": "npm run build:desktop",
     "build:apk": "node scripts/build-apk.mjs",
     "build:apk:arm64": "node scripts/build-apk.mjs arm64",
     "build:highlight": "npm run build --workspace=@getpaseo/highlight",
@@ -88,7 +85,7 @@
     "acp:version-drift": "node scripts/check-acp-catalog-version-drift.mjs",
     "acp:version-drift:check": "node scripts/check-acp-catalog-version-drift.mjs --fail-on-drift",
     "acp:version-drift:update": "node scripts/check-acp-catalog-version-drift.mjs --update",
-    "start": "npm run start --workspace=@getpaseo/server",
+    "start": "node scripts/byspace-dev.mjs web",
     "android": "npm run dev:android",
     "android:development": "npm run android:development --workspace=@byspace/app",
     "android:production": "npm run android:production --workspace=@byspace/app",
@@ -97,12 +94,11 @@
     "fdroid:changelogs": "node scripts/sync-fdroid-changelogs.mjs",
     "fdroid:changelogs:check": "node scripts/sync-fdroid-changelogs.mjs --check",
     "ios": "npm run dev:ios",
-    "web": "npm run web --workspace=@byspace/app",
-    "dev:desktop": "cross-env PASEO_LISTEN=127.0.0.1:6768 npm run dev --workspace=@getpaseo/desktop",
-    "dev:win:desktop": "npm run dev:win --workspace=@getpaseo/desktop",
-    "build:desktop": "npm run build:app-deps:clean && npm run build:clean --workspace=@getpaseo/server && npm run build:clean --workspace=@getpaseo/cli && cd packages/app && cross-env PASEO_WEB_PLATFORM=electron npx expo export --platform web && cd ../.. && node scripts/precompress-assets.mjs packages/app/dist && npm run build:package --workspace=@getpaseo/desktop --",
-    "db:query": "npm run db:query --workspace=@getpaseo/server --",
-    "cli": "./scripts/dev-home.sh npx tsx packages/cli/src/index.js",
+    "web": "node scripts/byspace-dev.mjs web",
+    "dev:desktop": "node scripts/byspace-dev.mjs desktop",
+    "dev:win:desktop": "node scripts/byspace-dev.mjs desktop",
+    "build:desktop": "npm run build:web && npm run build:desktop-assets && npm run build:wails",
+    "cli": "node scripts/byspace-dev.mjs cli",
     "version": "npm run version:sync-internal && npm run fdroid:changelogs && npm run release:prepare && git add -A",
     "version:sync-internal": "node scripts/sync-workspace-versions.mjs",
     "release:prepare": "npm install --workspaces --include-workspace-root",
@@ -129,10 +125,12 @@
     "release:ship": "npm run release:push",
     "release:ship:beta": "npm run release:push",
     "release:reconcile": "node scripts/reconcile-release.mjs",
-    "gpui:install": "node scripts/gpui.mjs install",
-    "gpui:bundle": "node scripts/gpui.mjs bundle",
-    "build:gpui": "node scripts/gpui.mjs build",
-    "dev:gpui": "node scripts/gpui.mjs run"
+    "test:entry": "node --test scripts/byspace-entry.test.mjs",
+    "build:web": "cross-env EXPO_OFFLINE=1 EXPO_NO_TELEMETRY=1 go generate ./internal/web",
+    "build:go": "go build -trimpath -o build/ ./cmd/byspace",
+    "build:desktop-assets": "cd internal/desktop && node export.mjs",
+    "build:wails": "go build -tags desktop,production -trimpath -o build/ ./cmd/byspace",
+    "build:headless": "npm run build:web && npm run build:go"
   },
   "devDependencies": {
     "@types/ws": "8.18.1",
