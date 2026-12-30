@@ -110,7 +110,12 @@ func (a *access) persistAgent(s, item result, register bool, retireFrom int, imp
 	var entry result
 	if item != nil {
 		if item["type"] == "user_message" {
-			if _, e = tx.Exec("INSERT INTO agent_messages(agent,message,owner,content) VALUES(?,?,?,?)", s["id"], item["messageId"], object(item["author"])["accountId"], item["text"]); e != nil {
+			content := item["text"]
+			if item["receipt"] != nil {
+				content = item["receipt"]
+				delete(item, "receipt")
+			}
+			if _, e = tx.Exec("INSERT INTO agent_messages(agent,message,owner,content) VALUES(?,?,?,?)", s["id"], item["messageId"], object(item["author"])["accountId"], content); e != nil {
 				return e
 			}
 		}

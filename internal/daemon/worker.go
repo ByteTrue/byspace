@@ -73,6 +73,7 @@ func ServeWorker(ctx context.Context, home string, in io.Reader, out io.Writer) 
 	acl.relay.live = live
 	acl.relay.listen = listener.Addr().String()
 	mux.HandleFunc("/ws", acl.connect)
+	mux.HandleFunc("GET /api/files/download", acl.downloadFile)
 	mux.HandleFunc("GET /api/status", acl.status(listener.Addr().String()))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Authentication required", http.StatusUnauthorized)

@@ -110,9 +110,13 @@ func (d *console) Write(b []byte) (int, error) { return d.input.Write(b) }
 
 func (d *console) resize(s Size) error { return windows.ResizePseudoConsole(d.hpc, coord(s)) }
 
-func (d *console) wait() error {
+func (d *console) wait() int {
 	_, err := windows.WaitForSingleObject(d.process, windows.INFINITE)
-	return err
+	var code uint32
+	if err != nil || windows.GetExitCodeProcess(d.process, &code) != nil {
+		return -1
+	}
+	return int(code)
 }
 
 func (d *console) kill() error { return windows.TerminateJobObject(d.job, 1) }

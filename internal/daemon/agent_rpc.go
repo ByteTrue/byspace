@@ -230,7 +230,7 @@ func (a *access) sendAgent(p *peer, r agentRead, raw []byte) {
 			p.emit("send_agent_message_response", out)
 		}
 	}
-	if json.Unmarshal(raw, &m) != nil || strings.TrimSpace(m.Text) == "" || m.SourceAgentID != "" || len(m.Images) > 0 || !validHistoryAttachments(m.Attachments) || m.ProviderSwitch != nil && (m.ActiveTurnBehavior != "queue" || !a.codexInstance(str(m.ProviderSwitch["provider"]))) {
+	if json.Unmarshal(raw, &m) != nil || strings.TrimSpace(m.Text) == "" && len(m.Images)+len(m.Attachments) == 0 || m.SourceAgentID != "" || m.ProviderSwitch != nil && (m.ActiveTurnBehavior != "queue" || !a.codexInstance(str(m.ProviderSwitch["provider"]))) {
 		reply("Unsupported message")
 		return
 	}
@@ -238,6 +238,8 @@ func (a *access) sendAgent(p *peer, r agentRead, raw []byte) {
 		m.MessageID = newAgentID()
 	}
 	var err error
+	m.Receipt = messageContent(m.Text, m.Attachments, m.Images)
+	m.Device = p.fileDevice()
 	queued, err = a.queuedReceipt(r.AgentID, p.account, m)
 	if err != nil {
 		reply(err.Error())
@@ -251,7 +253,7 @@ func (a *access) sendAgent(p *peer, r agentRead, raw []byte) {
 	var outcome sql.NullString
 	e := a.db.QueryRow("SELECT owner,content,outcome FROM agent_messages WHERE agent=? AND message=?", r.AgentID, m.MessageID).Scan(&who, &text, &outcome)
 	if e == nil {
-		if who != p.account || text != m.Text {
+		if who != p.account || text != m.Receipt {
 			reply("message_id_conflict")
 		} else if outcome.Valid {
 			if outcome.String == ":steered" {
@@ -293,6 +295,13 @@ func (a *access) sendAgent(p *peer, r agentRead, raw []byte) {
 		reply("Queue unavailable")
 		return
 	}
+	var valid bool
+	m.Attachments, valid = a.prepareAttachments(p, str(s["workspaceId"]), m.Attachments, m.Images)
+	if !valid {
+		reply("Invalid attachment")
+		return
+	}
+	m.Images = nil
 	switch m.ActiveTurnBehavior {
 	case "queue":
 		if a.sessions.running[r.AgentID] != nil || len(q.Items) > 0 {

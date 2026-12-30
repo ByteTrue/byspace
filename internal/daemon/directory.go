@@ -14,6 +14,7 @@ import (
 )
 
 type directoryRequest struct {
+	iconSource          avatarSource
 	WorktreePath, Scope string
 	RepoRoot            string
 	workspaceSource
@@ -48,6 +49,7 @@ type directoryRequest struct {
 }
 
 var directoryPermissions = map[string]string{
+	"project_icon_request": "workspace.read", "project.icon.get.request": "workspace.read", "project.icon.set.request": "workspace.manage",
 	"paseo_worktree_archive_request":         "workspace.manage",
 	"checkout.worktrees.list.request":        "workspace.read",
 	"paseo_worktree_list_request":            "workspace.read",
@@ -92,6 +94,11 @@ func (a *access) directoryFrame(p *peer, raw []byte) bool {
 	} else if json.Unmarshal(raw, &r) != nil || r.RequestID == "" {
 		err = errors.New("invalid_request: Invalid request")
 	} else {
+		if r.Type == "project.icon.set.request" {
+			var icon struct{ Source avatarSource }
+			json.Unmarshal(raw, &icon)
+			r.iconSource = icon.Source
+		}
 		if r.Type == "create_paseo_worktree_request" {
 			r.Source = r.workspaceSource
 			r.Source.Kind = "worktree"
@@ -136,12 +143,19 @@ type directoryTx struct {
 	disposeID   string
 	disposeTree func() error
 	treePath    string
+	treeID      string
 	generation  string
 	head        int64
 }
 
 func (a *access) directory(p *peer, r directoryRequest) (result, error) {
+	if len(a.cleaningTree) > 0 && directoryPermissions[r.Type] == "workspace.manage" {
+		return nil, errors.New("cleanup_in_progress: Wait for worktree cleanup")
+	}
 	if r.Type == "directory_suggestions_request" {
+		if r.Cwd != "" {
+			return a.searchEntries(r), nil
+		}
 		return suggestions(r), nil
 	}
 	tx, err := a.db.Begin()
@@ -171,6 +185,7 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
+	createdTree := d.abortTree != nil
 	d.abortTree = nil
 	if d.releaseTreePin != nil {
 		d.releaseTreePin()
@@ -180,12 +195,25 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 	// can contain other active workspaces with independent terminal owners.
 	for _, change := range d.changes {
 		if change["kind"] == "remove" {
-			a.suspendRuntimes(change["id"].(string))
-			a.archiveTerminals(change["id"].(string))
+			id := change["id"].(string)
+			if cancel := a.setupCancel[id]; cancel != nil {
+				cancel()
+			}
+			a.suspendRuntimes(id)
+			a.archiveTerminals(id)
 		}
 	}
 	if d.disposeTree != nil {
-		if err := d.disposeTree(); err != nil {
+		if a.cleaningTree == nil {
+			a.cleaningTree = map[string]bool{}
+		}
+		a.cleaningTree[d.treePath] = true
+		err = a.teardown(p, d.treeID, d.treePath)
+		delete(a.cleaningTree, d.treePath)
+		if err == nil {
+			err = d.disposeTree()
+		}
+		if err != nil {
 			out["directoryLeftBehind"] = result{"path": d.treePath, "reason": err.Error()}
 		} else {
 			out["removedDirectory"] = true
@@ -226,6 +254,23 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 			}
 		}
 	}
+	if createdTree {
+		if w, ok := out["workspace"].(result); ok {
+			id, path := str(w["id"]), str(w["workspaceDirectory"])
+			a.beginSetup(p, id, path)
+			if state := a.lifecycleSnapshot(id, "setup"); state != nil {
+				w["setupStatus"] = state["status"]
+			}
+		}
+	}
+	if w, ok := out["workspace"].(result); ok {
+		a.scriptDescriptor(w)
+	}
+	if entries, ok := out["entries"].([]result); ok && r.Type == "fetch_workspaces_request" {
+		for _, w := range entries {
+			a.scriptDescriptor(w)
+		}
+	}
 	a.publishWorkspaces(d.changes)
 	for _, event := range d.events {
 		for peer := range a.peers {
@@ -239,6 +284,8 @@ func (a *access) directory(p *peer, r directoryRequest) (result, error) {
 
 func (d *directoryTx) run(r directoryRequest) (result, error) {
 	switch r.Type {
+	case "project_icon_request", "project.icon.get.request", "project.icon.set.request":
+		return d.projectIcon(r)
 	case "paseo_worktree_archive_request":
 		return d.archiveTree(r)
 	case "checkout.worktrees.list.request", "paseo_worktree_list_request":

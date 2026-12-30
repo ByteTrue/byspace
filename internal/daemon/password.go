@@ -115,6 +115,7 @@ func (a *access) replacePassword(hash string, keep *peer) int {
 	for p := range a.peers {
 		if !p.private && p.credential == "" && p != keep {
 			p.releaseTerminal("")
+			a.releaseServices(p)
 			delete(a.peers, p)
 			p.offer(outbound{closeCode: 4401})
 			count++

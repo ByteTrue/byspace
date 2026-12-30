@@ -125,6 +125,27 @@ func main() {
 			}
 			continue
 		case "turn/start":
+			if a := req.Params["input"].([]any); len(a) == 2 && a[0].(obj)["text"] == "check image" && a[1].(obj)["type"] == "localImage" {
+				name := a[1].(obj)["path"].(string)
+				if filepath.Base(name) == "image.png" && strings.HasPrefix(filepath.Base(filepath.Dir(name)), "upload_") {
+					if b, e := os.ReadFile(name); e == nil && len(b) > 4 && string(b[1:4]) == "PNG" {
+						enc.Encode(obj{"id": req.ID, "error": obj{"code": -32602, "message": "Image received"}})
+						continue
+					}
+				}
+			}
+
+			if a := req.Params["input"].([]any); len(a) == 3 && a[0].(obj)["text"] == "verify" && a[2].(obj)["text"] == "context 660" {
+				_, rest, _ := strings.Cut(a[1].(obj)["text"].(string), "Path: ")
+				name, _, _ := strings.Cut(rest, "\n")
+				if filepath.Base(name) == "note.txt" && strings.HasPrefix(filepath.Base(filepath.Dir(name)), "upload_") {
+					if b, e := os.ReadFile(name); e == nil && string(b) == "proof" {
+						enc.Encode(obj{"id": req.ID, "error": obj{"code": -32602, "message": "Received proof and context"}})
+						continue
+					}
+				}
+			}
+
 			blocks := req.Params["input"].([]any)
 			if len(blocks) > 1 && !strings.HasPrefix(blocks[0].(obj)["text"].(string), "<chat-history-summary>") {
 				return

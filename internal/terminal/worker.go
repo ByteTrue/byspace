@@ -22,12 +22,16 @@ import (
 )
 
 type Info struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Cwd         string `json:"cwd"`
-	WorkspaceID string `json:"workspaceId"`
-	CreatedAt   string `json:"createdAt"`
-	Title       string `json:"title,omitempty"`
+	PeerPorts   map[string]int `json:"peerPorts,omitempty"`
+	IsScript    bool           `json:"isScript,omitempty"`
+	Port        int            `json:"port,omitempty"`
+	ExitCode    *int           `json:"exitCode,omitempty"`
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Cwd         string         `json:"cwd"`
+	WorkspaceID string         `json:"workspaceId"`
+	CreatedAt   string         `json:"createdAt"`
+	Title       string         `json:"title,omitempty"`
 }
 type Size struct {
 	Rows   int    `json:"rows"`
@@ -38,19 +42,29 @@ type Size struct {
 func (s Size) Valid() bool { return s.Rows > 0 && s.Cols > 0 && s.Rows <= 4096 && s.Cols <= 4096 }
 
 type Launch struct {
+	Env     []string
 	Info    Info
 	Command string
 	Args    []string
 	Size    Size
 }
 type Handle struct {
+	exited  chan struct{}
+	done    *scriptResult
 	Info    Info
 	dir     string
 	monitor net.Conn
 	parsed  bool
 }
 
-func (h *Handle) Wait() { io.Copy(io.Discard, h.monitor); h.monitor.Close() }
+func (h *Handle) Wait() {
+	if h.done != nil {
+		return
+	}
+	io.Copy(io.Discard, h.monitor)
+	h.monitor.Close()
+	close(h.exited)
+}
 
 func (h *Handle) connect(action string) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -67,7 +81,13 @@ func (h *Handle) connect(action string) (net.Conn, error) {
 	return c, nil
 }
 
-func (h *Handle) Kill() error { return h.control("kill") }
+func (h *Handle) Kill() error {
+	if h.done != nil {
+		h.Forget()
+		return nil
+	}
+	return h.control("kill")
+}
 
 func (h *Handle) Rename(title string) error {
 	if err := h.control("rename:" + title); err != nil {
@@ -78,6 +98,9 @@ func (h *Handle) Rename(title string) error {
 }
 
 func (h *Handle) Stop() error {
+	if h.done != nil {
+		return nil
+	}
 	defer h.monitor.Close()
 	if err := h.Kill(); err != nil {
 		return err
@@ -106,7 +129,17 @@ func (h *Handle) control(action string) error {
 // The watch greeting is additive. Older workers drain in place. Unsupported
 // workers are left alone, never signalled by pid or replaced at their path.
 func watch(dir string) (*Handle, error) {
-	h := &Handle{dir: dir}
+	h, e := liveWatch(dir)
+	if e == nil {
+		return h, nil
+	}
+	if h, err := completed(dir); err == nil {
+		return h, nil
+	}
+	return nil, e
+}
+func liveWatch(dir string) (*Handle, error) {
+	h := &Handle{dir: dir, exited: make(chan struct{})}
 	c, err := h.connect("watch")
 	if err != nil {
 		return nil, err
@@ -164,6 +197,7 @@ func Start(home string, l Launch) (*Handle, error) {
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}
 	}
+	cmd.Env = append(cmd.Env, l.Env...)
 	local.Detach(cmd)
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -196,7 +230,7 @@ func Start(home string, l Launch) (*Handle, error) {
 type device interface {
 	io.ReadWriteCloser
 	resize(Size) error
-	wait() error
+	wait() int
 	kill() error
 }
 
@@ -247,12 +281,17 @@ func serve(dir string) error {
 	go screen.pump(d)
 	var infoMu sync.Mutex
 	go func() {
-		d.wait()
+		code := d.wait()
 		// Drain final PTY bytes before closing the last observer. A descendant
 		// holding the slave or a blocked reader must not keep the worker alive.
 		select {
 		case <-screen.drained:
 		case <-time.After(500 * time.Millisecond):
+		}
+		if l.Info.IsScript {
+			infoMu.Lock()
+			screen.finish(dir, l.Info, code)
+			infoMu.Unlock()
 		}
 		ln.Close()
 	}()
